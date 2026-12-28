@@ -48,7 +48,10 @@ fn helper(h: &'static EmitHelper) -> SP<EmitHelper> {
 }
 
 // factory.go:245
-fn flatten_comma_element(node: P<Node>, mut expressions: Vec<P<Node>>) -> Vec<P<Node>> {
+fn flatten_comma_element<'db>(
+    node: P<'db, Node<'db>>,
+    mut expressions: Vec<P<'db, Node<'db>>>,
+) -> Vec<P<'db, Node<'db>>> {
     if ast::is_binary_expression(node)
         && ast::node_is_synthesized(node)
         && node.as_binary_expression().operator_token.kind() == Kind::CommaToken
@@ -62,7 +65,7 @@ fn flatten_comma_element(node: P<Node>, mut expressions: Vec<P<Node>>) -> Vec<P<
 }
 
 // factory.go:255
-fn flatten_comma_elements(expressions: &[P<Node>]) -> Vec<P<Node>> {
+fn flatten_comma_elements<'db>(expressions: &[P<'db, Node<'db>>]) -> Vec<P<'db, Node<'db>>> {
     let mut result = Vec::new();
     result = expressions.iter().fold(result, |mut result, &expression| {
         result = flatten_comma_element(expression, result);
@@ -72,23 +75,23 @@ fn flatten_comma_elements(expressions: &[P<Node>]) -> Vec<P<Node>> {
     result
 }
 
-impl crate::NodeFactory {
+impl<'db> crate::NodeFactory<'db> {
     //
     // Common Tokens
     //
 
     // factory.go:193
-    pub fn new_this_expression(&self) -> P<Node> {
+    pub fn new_this_expression(&self) -> P<'db, Node<'db>> {
         self.new_keyword_expression(Kind::ThisKeyword)
     }
 
     // factory.go:197
-    pub fn new_true_expression(&self) -> P<Node> {
+    pub fn new_true_expression(&self) -> P<'db, Node<'db>> {
         self.new_keyword_expression(Kind::TrueKeyword)
     }
 
     // factory.go:201
-    pub fn new_false_expression(&self) -> P<Node> {
+    pub fn new_false_expression(&self) -> P<'db, Node<'db>> {
         self.new_keyword_expression(Kind::FalseKeyword)
     }
 
@@ -97,7 +100,11 @@ impl crate::NodeFactory {
     //
 
     // factory.go:209
-    pub fn new_comma_expression(&self, left: P<Node>, right: P<Node>) -> P<Node> {
+    pub fn new_comma_expression(
+        &self,
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_binary_expression(
             None, /*modifiers*/
             left,
@@ -108,7 +115,11 @@ impl crate::NodeFactory {
     }
 
     // factory.go:217
-    pub fn new_logical_or_expression(&self, left: P<Node>, right: P<Node>) -> P<Node> {
+    pub fn new_logical_or_expression(
+        &self,
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_binary_expression(
             None, /*modifiers*/
             left,
@@ -119,7 +130,11 @@ impl crate::NodeFactory {
     }
 
     // factory.go:221
-    pub fn new_logical_and_expression(&self, left: P<Node>, right: P<Node>) -> P<Node> {
+    pub fn new_logical_and_expression(
+        &self,
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_binary_expression(
             None, /*modifiers*/
             left,
@@ -130,7 +145,11 @@ impl crate::NodeFactory {
     }
 
     // factory.go:233
-    pub fn new_strict_inequality_expression(&self, left: P<Node>, right: P<Node>) -> P<Node> {
+    pub fn new_strict_inequality_expression(
+        &self,
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_binary_expression(
             None, /*modifiers*/
             left,
@@ -146,7 +165,10 @@ impl crate::NodeFactory {
 
     // Converts a slice of expressions into a single comma-delimited expression. Returns nil if expressions is nil or empty.
     // factory.go:264
-    pub fn inline_expressions(&self, expressions: &[P<Node>]) -> Option<P<Node>> {
+    pub fn inline_expressions(
+        &self,
+        expressions: &[P<'db, Node<'db>>],
+    ) -> Option<P<'db, Node<'db>>> {
         if expressions.is_empty() {
             return None;
         }
@@ -169,7 +191,10 @@ impl crate::NodeFactory {
 //
 
 // factory.go:284
-pub fn create_entity_name_from_expression(f: &ast::NodeFactory, node: P<Node>) -> P<Node> {
+pub fn create_entity_name_from_expression<'db>(
+    f: &ast::NodeFactory<'db>,
+    node: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     if ast::is_identifier(node) {
         return f.deep_clone_node(Some(node)).unwrap();
     }
@@ -180,9 +205,9 @@ pub fn create_entity_name_from_expression(f: &ast::NodeFactory, node: P<Node>) -
     )
 }
 
-impl crate::NodeFactory {
+impl<'db> crate::NodeFactory<'db> {
     // factory.go:295
-    pub fn create_expression_from_entity_name(&self, node: P<Node>) -> P<Node> {
+    pub fn create_expression_from_entity_name(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if ast::is_qualified_name(node) {
             let left = self.create_expression_from_entity_name(node.as_qualified_name().left);
             let qn_right = node.as_qualified_name().right;
@@ -205,9 +230,9 @@ impl crate::NodeFactory {
     // factory.go:301
     pub fn restore_enclosing_label(
         &self,
-        node: P<Node>,
-        outermost_labeled_statement: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        outermost_labeled_statement: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let Some(outermost_labeled_statement) = outermost_labeled_statement else {
             return node;
         };
@@ -221,7 +246,11 @@ impl crate::NodeFactory {
 
     // CreateForOfBindingStatement creates a statement to bind the iteration value.
     // factory.go:317
-    pub fn create_for_of_binding_statement(&self, node: P<Node>, bound_value: P<Node>) -> P<Node> {
+    pub fn create_for_of_binding_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+        bound_value: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         if ast::is_variable_declaration_list(node) {
             let first_declaration = node.as_variable_declaration_list().declarations.nodes()[0];
             let updated_declaration = self.update_variable_declaration(
@@ -252,10 +281,10 @@ impl crate::NodeFactory {
     // factory.go:355
     pub fn new_method_call(
         &self,
-        object: P<Node>,
-        method_name: P<Node>,
-        arguments_list: Vec<P<Node>>,
-    ) -> P<Node> {
+        object: P<'db, Node<'db>>,
+        method_name: P<'db, Node<'db>>,
+        arguments_list: Vec<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         // Preserve the optionality of `object`.
         if ast::is_call_expression(object) && object.flags().intersects(NodeFlags::OptionalChain) {
             return self.new_call_expression(
@@ -280,11 +309,11 @@ impl crate::NodeFactory {
         &self,
         global_object_name: &str,
         method_name: &str,
-        arguments_list: Vec<P<Node>>,
-    ) -> P<Node> {
+        arguments_list: Vec<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_method_call(
-            self.new_identifier(alloc_str(global_object_name)),
-            self.new_identifier(alloc_str(method_name)),
+            self.new_identifier(alloc_str(self.db, global_object_name)),
+            self.new_identifier(alloc_str(self.db, method_name)),
             arguments_list,
         )
     }
@@ -292,10 +321,10 @@ impl crate::NodeFactory {
     // factory.go:379
     pub fn new_function_call_call(
         &self,
-        target: P<Node>,
-        this_arg: Option<P<Node>>,
-        arguments_list: &[P<Node>],
-    ) -> P<Node> {
+        target: P<'db, Node<'db>>,
+        this_arg: Option<P<'db, Node<'db>>>,
+        arguments_list: &[P<'db, Node<'db>>],
+    ) -> P<'db, Node<'db>> {
         let Some(this_arg) = this_arg else {
             panic!("Attempted to construct function call call without this argument expression");
         };
@@ -305,10 +334,16 @@ impl crate::NodeFactory {
     }
 
     // factory.go:387
-    pub fn new_array_slice_call(&self, array: P<Node>, start: usize) -> P<Node> {
+    pub fn new_array_slice_call(
+        &self,
+        array: P<'db, Node<'db>>,
+        start: usize,
+    ) -> P<'db, Node<'db>> {
         let mut args = Vec::new();
         if start != 0 {
-            args.push(self.new_numeric_literal(alloc_str(&start.to_string()), TokenFlags::None));
+            args.push(
+                self.new_numeric_literal(alloc_str(self.db, &start.to_string()), TokenFlags::None),
+            );
         }
         self.new_method_call(array, self.new_identifier("slice"), args)
     }
@@ -326,7 +361,7 @@ impl crate::NodeFactory {
     // the expression to maintain precedence, a new parenthesized expression should be created automatically when
     // the containing expression is created/updated.
     // factory.go:407
-    fn is_ignorable_paren(&self, node: P<Node>) -> bool {
+    fn is_ignorable_paren(&self, node: P<'db, Node<'db>>) -> bool {
         let ec = self.emit_context();
         ast::is_parenthesized_expression(node)
             && ast::node_is_synthesized(node)
@@ -339,9 +374,9 @@ impl crate::NodeFactory {
     // factory.go:416
     fn update_outer_expression(
         &self,
-        outer_expression: P<Node>, /*OuterExpression*/
-        expression: P<Node>,
-    ) -> P<Node> {
+        outer_expression: P<'db, Node<'db>>, /*OuterExpression*/
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         match outer_expression.kind() {
             Kind::ParenthesizedExpression => {
                 self.update_parenthesized_expression(outer_expression, expression)
@@ -381,10 +416,10 @@ impl crate::NodeFactory {
     // factory.go:437
     pub fn restore_outer_expressions(
         &self,
-        outer_expression: Option<P<Node>>,
-        inner_expression: P<Node>,
+        outer_expression: Option<P<'db, Node<'db>>>,
+        inner_expression: P<'db, Node<'db>>,
         kinds: OuterExpressionKinds,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         if let Some(outer_expression) = outer_expression
             && ast::is_outer_expression(outer_expression, kinds)
             && !self.is_ignorable_paren(outer_expression)
@@ -403,7 +438,7 @@ impl crate::NodeFactory {
 
     // Ensures `"use strict"` is the first statement of a slice of statements.
     // factory.go:448
-    pub fn ensure_use_strict(&self, statements: &[P<Node>]) -> Vec<P<Node>> {
+    pub fn ensure_use_strict(&self, statements: &[P<'db, Node<'db>>]) -> Vec<P<'db, Node<'db>>> {
         if let Some(&statement) = statements.first()
             && ast::is_prologue_directive(statement)
             && statement.expression().unwrap().text() == "use strict"
@@ -426,8 +461,8 @@ impl crate::NodeFactory {
     )]
     pub fn split_standard_prologue<'a>(
         &self,
-        source: &'a [P<Node>],
-    ) -> (&'a [P<Node>], &'a [P<Node>]) {
+        source: &'a [P<'db, Node<'db>>],
+    ) -> (&'a [P<'db, Node<'db>>], &'a [P<'db, Node<'db>>]) {
         if let Some(result) = source.iter().enumerate().find_map(|(i, &statement)| {
             if ast::is_prologue_directive(statement) {
                 None
@@ -444,8 +479,8 @@ impl crate::NodeFactory {
     // factory.go:472
     pub fn split_custom_prologue<'a>(
         &self,
-        source: &'a [P<Node>],
-    ) -> (&'a [P<Node>], &'a [P<Node>]) {
+        source: &'a [P<'db, Node<'db>>],
+    ) -> (&'a [P<'db, Node<'db>>], &'a [P<'db, Node<'db>>]) {
         if let Some(result) = source.iter().enumerate().find_map(|(i, &statement)| {
             if ast::is_prologue_directive(statement)
                 || !self.emit_context().emit_flags(statement).intersects(EmitFlags::CustomPrologue)
@@ -467,10 +502,10 @@ impl crate::NodeFactory {
     // factory.go:496
     fn get_name(
         &self,
-        node: Option<P<Node>>,
+        node: Option<P<'db, Node<'db>>>,
         mut emit_flags: EmitFlags,
         opts: AssignedNameOptions,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let mut node_name = None;
         if let Some(node) = node {
             if opts.ignore_assigned_name {
@@ -500,12 +535,16 @@ impl crate::NodeFactory {
     // declaration's immediate scope (classes, enums, namespaces). A local name will *never* be prefixed with a module or
     // namespace export modifier like "exports." when emitted as an expression.
     // factory.go:524
-    pub fn get_local_name(&self, node: P<Node>) -> P<Node> {
+    pub fn get_local_name(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.get_local_name_ex(node, AssignedNameOptions::default())
     }
 
     // factory.go:531
-    pub fn get_local_name_ex(&self, node: P<Node>, opts: AssignedNameOptions) -> P<Node> {
+    pub fn get_local_name_ex(
+        &self,
+        node: P<'db, Node<'db>>,
+        opts: AssignedNameOptions,
+    ) -> P<'db, Node<'db>> {
         self.get_name(Some(node), EmitFlags::LocalName, opts)
     }
 
@@ -514,23 +553,31 @@ impl crate::NodeFactory {
     // export name will *always* be prefixed with an module or namespace export modifier like
     // `"exports."` when emitted as an expression if the name points to an exported symbol.
     // factory.go:539
-    pub fn get_export_name(&self, node: P<Node>) -> P<Node> {
+    pub fn get_export_name(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.get_export_name_ex(node, AssignedNameOptions::default())
     }
 
     // factory.go:547
-    fn get_export_name_ex(&self, node: P<Node>, opts: AssignedNameOptions) -> P<Node> {
+    fn get_export_name_ex(
+        &self,
+        node: P<'db, Node<'db>>,
+        opts: AssignedNameOptions,
+    ) -> P<'db, Node<'db>> {
         self.get_name(Some(node), EmitFlags::ExportName, opts)
     }
 
     // Gets the name of a declaration to use during emit.
     // factory.go:552
-    pub fn get_declaration_name(&self, node: P<Node>) -> P<Node> {
+    pub fn get_declaration_name(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.get_declaration_name_ex(node, NameOptions::default())
     }
 
     // factory.go:557
-    pub fn get_declaration_name_ex(&self, node: P<Node>, opts: NameOptions) -> P<Node> {
+    pub fn get_declaration_name_ex(
+        &self,
+        node: P<'db, Node<'db>>,
+        opts: NameOptions,
+    ) -> P<'db, Node<'db>> {
         self.get_name(
             Some(node),
             EmitFlags::None,
@@ -545,10 +592,10 @@ impl crate::NodeFactory {
     // factory.go:561
     pub fn get_namespace_member_name(
         &self,
-        ns: P<Node>,
-        mut name: P<Node>,
+        ns: P<'db, Node<'db>>,
+        mut name: P<'db, Node<'db>>,
         opts: NameOptions,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let ec = self.emit_context();
         if !ec.has_auto_generate_info(Some(name)) {
             name = name.clone_node(self.as_node_factory());
@@ -576,11 +623,11 @@ impl crate::NodeFactory {
     // factory.go:580
     pub fn get_external_module_or_namespace_export_name(
         &self,
-        ns: Option<P<Node>>,
-        node: P<Node>,
+        ns: Option<P<'db, Node<'db>>>,
+        node: P<'db, Node<'db>>,
         allow_comments: bool,
         allow_source_maps: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         if let Some(ns) = ns
             && ast::has_syntactic_modifier(node, ModifierFlags::Export)
         {
@@ -603,13 +650,13 @@ impl crate::NodeFactory {
 
     // Allocates a new Identifier representing a reference to a helper function.
     // factory.go:593
-    pub fn new_unscoped_helper_name(&self, name: &str) -> P<Node> {
-        let node = self.new_identifier(alloc_str(name));
+    pub fn new_unscoped_helper_name(&self, name: &str) -> P<'db, Node<'db>> {
+        let node = self.new_identifier(alloc_str(self.db, name));
         self.emit_context().set_emit_flags(node, EmitFlags::HelperName);
         node
     }
 
-    fn new_helper_call(&self, name: &str, arguments: Vec<P<Node>>) -> P<Node> {
+    fn new_helper_call(&self, name: &str, arguments: Vec<P<'db, Node<'db>>>) -> P<'db, Node<'db>> {
         self.new_call_expression(
             self.new_unscoped_helper_name(name),
             None, /*questionDotToken*/
@@ -624,11 +671,11 @@ impl crate::NodeFactory {
     // factory.go:601
     pub fn new_decorate_helper(
         &self,
-        decorator_expressions: Vec<P<Node>>,
-        target: P<Node>,
-        member_name: Option<P<Node>>,
-        descriptor: Option<P<Node>>,
-    ) -> P<Node> {
+        decorator_expressions: Vec<P<'db, Node<'db>>>,
+        target: P<'db, Node<'db>>,
+        member_name: Option<P<'db, Node<'db>>>,
+        descriptor: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&DECORATE_HELPER));
 
         let mut arguments_array = Vec::new();
@@ -647,13 +694,17 @@ impl crate::NodeFactory {
     }
 
     // factory.go:623
-    pub fn new_metadata_helper(&self, metadata_key: &str, metadata_value: P<Node>) -> P<Node> {
+    pub fn new_metadata_helper(
+        &self,
+        metadata_key: &str,
+        metadata_value: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&METADATA_HELPER));
 
         self.new_helper_call(
             "__metadata",
             vec![
-                self.new_string_literal(alloc_str(metadata_key), TokenFlags::None),
+                self.new_string_literal(alloc_str(self.db, metadata_key), TokenFlags::None),
                 metadata_value,
             ],
         )
@@ -662,16 +713,16 @@ impl crate::NodeFactory {
     // factory.go:638
     pub fn new_param_helper(
         &self,
-        expression: P<Node>,
+        expression: P<'db, Node<'db>>,
         parameter_offset: usize,
         location: TextRange,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&PARAM_HELPER));
         let helper = self.new_helper_call(
             "__param",
             vec![
                 self.new_numeric_literal(
-                    alloc_str(&parameter_offset.to_string()),
+                    alloc_str(self.db, &parameter_offset.to_string()),
                     TokenFlags::None,
                 ),
                 expression,
@@ -686,10 +737,10 @@ impl crate::NodeFactory {
     // factory.go:653
     pub fn new_add_disposable_resource_helper(
         &self,
-        env_binding: P<Node>,
-        value: P<Node>,
+        env_binding: P<'db, Node<'db>>,
+        value: P<'db, Node<'db>>,
         async_: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&ADD_DISPOSABLE_RESOURCE_HELPER));
         self.new_helper_call(
             "__addDisposableResource",
@@ -706,7 +757,10 @@ impl crate::NodeFactory {
     }
 
     // factory.go:664
-    pub fn new_dispose_resources_helper(&self, env_binding: P<Node>) -> P<Node> {
+    pub fn new_dispose_resources_helper(
+        &self,
+        env_binding: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&DISPOSE_RESOURCES_HELPER));
         self.new_helper_call("__disposeResources", vec![env_binding])
     }
@@ -716,11 +770,11 @@ impl crate::NodeFactory {
     // factory.go:686
     pub fn new_class_private_field_get_helper(
         &self,
-        receiver: P<Node>,
-        state: P<Node>,
+        receiver: P<'db, Node<'db>>,
+        state: P<'db, Node<'db>>,
         kind: PrivateIdentifierKind,
-        fn_: Option<P<Node>>,
-    ) -> P<Node> {
+        fn_: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&CLASS_PRIVATE_FIELD_GET_HELPER));
         let args = match fn_ {
             None => vec![receiver, state, self.new_string_literal(kind.as_str(), TokenFlags::None)],
@@ -734,12 +788,12 @@ impl crate::NodeFactory {
     // factory.go:703
     pub fn new_class_private_field_set_helper(
         &self,
-        receiver: P<Node>,
-        state: P<Node>,
-        value: P<Node>,
+        receiver: P<'db, Node<'db>>,
+        state: P<'db, Node<'db>>,
+        value: P<'db, Node<'db>>,
         kind: PrivateIdentifierKind,
-        fn_: Option<P<Node>>,
-    ) -> P<Node> {
+        fn_: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&CLASS_PRIVATE_FIELD_SET_HELPER));
         let args = match fn_ {
             None => vec![
@@ -760,7 +814,11 @@ impl crate::NodeFactory {
     }
 
     // factory.go:720
-    pub fn new_class_private_field_in_helper(&self, state: P<Node>, receiver: P<Node>) -> P<Node> {
+    pub fn new_class_private_field_in_helper(
+        &self,
+        state: P<'db, Node<'db>>,
+        receiver: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&CLASS_PRIVATE_FIELD_IN_HELPER));
         self.new_helper_call("__classPrivateFieldIn", vec![state, receiver])
     }
@@ -769,8 +827,8 @@ impl crate::NodeFactory {
         &self,
         object: &'static str,
         method: &'static str,
-        arguments: Vec<P<Node>>,
-    ) -> P<Node> {
+        arguments: Vec<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_call_expression(
             self.new_property_access_expression(
                 self.new_identifier(object),
@@ -789,10 +847,10 @@ impl crate::NodeFactory {
     // factory.go:732
     pub fn new_object_define_property_call(
         &self,
-        target: P<Node>,
-        name: P<Node>,
-        descriptor: P<Node>,
-    ) -> P<Node> {
+        target: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
+        descriptor: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_global_property_call("Object", "defineProperty", vec![target, name, descriptor])
     }
 
@@ -800,10 +858,10 @@ impl crate::NodeFactory {
     // factory.go:748
     pub fn new_reflect_get_call(
         &self,
-        target: P<Node>,
-        property_key: P<Node>,
-        receiver: P<Node>,
-    ) -> P<Node> {
+        target: P<'db, Node<'db>>,
+        property_key: P<'db, Node<'db>>,
+        receiver: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_global_property_call("Reflect", "get", vec![target, property_key, receiver])
     }
 
@@ -811,11 +869,11 @@ impl crate::NodeFactory {
     // factory.go:764
     pub fn new_reflect_set_call(
         &self,
-        target: P<Node>,
-        property_key: P<Node>,
-        value: P<Node>,
-        receiver: P<Node>,
-    ) -> P<Node> {
+        target: P<'db, Node<'db>>,
+        property_key: P<'db, Node<'db>>,
+        value: P<'db, Node<'db>>,
+        receiver: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_global_property_call("Reflect", "set", vec![target, property_key, value, receiver])
     }
 
@@ -823,10 +881,10 @@ impl crate::NodeFactory {
     // factory.go:780
     pub fn new_function_bind_call(
         &self,
-        target: P<Node>,
-        this_arg: P<Node>,
-        arguments_list: &[P<Node>],
-    ) -> P<Node> {
+        target: P<'db, Node<'db>>,
+        this_arg: P<'db, Node<'db>>,
+        arguments_list: &[P<'db, Node<'db>>],
+    ) -> P<'db, Node<'db>> {
         let mut args = Vec::with_capacity(1 + arguments_list.len());
         args.push(this_arg);
         args.extend_from_slice(arguments_list);
@@ -835,7 +893,10 @@ impl crate::NodeFactory {
 
     // Creates `(() => { ...statements })()` — an immediately invoked arrow function.
     // factory.go:788
-    pub fn new_immediately_invoked_arrow_function(&self, statements: Vec<P<Node>>) -> P<Node> {
+    pub fn new_immediately_invoked_arrow_function(
+        &self,
+        statements: Vec<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let arrow = self.new_arrow_function(
             None,                                               /*modifiers*/
             None,                                               /*typeParameters*/
@@ -856,13 +917,13 @@ impl crate::NodeFactory {
 
     // Creates `export default <expression>;`.
     // factory.go:808
-    pub fn new_export_default(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_export_default(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_export_assignment(None, false, None, expression)
     }
 
     // Creates `export { <name> };`.
     // factory.go:813
-    pub fn new_external_module_export(&self, name: P<Node>) -> P<Node> {
+    pub fn new_external_module_export(&self, name: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let specifier = self.new_export_specifier(false, None, name);
         let named_exports = self.new_named_exports(self.new_node_list(vec![specifier]));
         self.new_export_declaration(None, false, Some(named_exports), None, None)
@@ -873,9 +934,9 @@ impl crate::NodeFactory {
     // factory.go:821
     pub fn new_assign_helper(
         &self,
-        attributes_segments: Vec<P<Node>>,
+        attributes_segments: Vec<P<'db, Node<'db>>>,
         _script_target: ScriptTarget,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.new_call_expression(
             self.new_property_access_expression(
                 self.new_identifier("Object"),
@@ -895,11 +956,11 @@ impl crate::NodeFactory {
     // factory.go:827
     pub fn new_rest_helper(
         &self,
-        value: P<Node>,
-        elements: &[P<Node>],
-        computed_temp_variables: Option<&[P<Node>]>,
+        value: P<'db, Node<'db>>,
+        elements: &[P<'db, Node<'db>>],
+        computed_temp_variables: Option<&[P<'db, Node<'db>>]>,
         location: TextRange,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&REST_HELPER));
         let mut property_names = Vec::new();
         let mut computed_temp_variable_offset = 0;
@@ -952,7 +1013,7 @@ impl crate::NodeFactory {
 
     // Allocates a new Call expression to the `__await` helper.
     // factory.go:871
-    pub fn new_await_helper(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_await_helper(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&AWAIT_HELPER));
         self.new_helper_call("__await", vec![expression])
     }
@@ -961,9 +1022,9 @@ impl crate::NodeFactory {
     // factory.go:883
     pub fn new_async_generator_helper(
         &self,
-        generator_func: P<Node>,
+        generator_func: P<'db, Node<'db>>,
         has_lexical_this: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let ec = self.emit_context();
         ec.request_emit_helper(helper(&AWAIT_HELPER));
         ec.request_emit_helper(helper(&ASYNC_GENERATOR_HELPER));
@@ -988,7 +1049,7 @@ impl crate::NodeFactory {
 
     // Allocates a new Call expression to the `__asyncDelegator` helper.
     // factory.go:914
-    pub fn new_async_delegator_helper(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_async_delegator_helper(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&AWAIT_HELPER));
         self.emit_context().request_emit_helper(helper(&ASYNC_DELEGATOR_HELPER));
         self.new_helper_call("__asyncDelegator", vec![expression])
@@ -996,7 +1057,7 @@ impl crate::NodeFactory {
 
     // Allocates a new Call expression to the `__asyncValues` helper.
     // factory.go:927
-    pub fn new_async_values_helper(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_async_values_helper(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&ASYNC_VALUES_HELPER));
         self.new_helper_call("__asyncValues", vec![expression])
     }
@@ -1008,10 +1069,10 @@ impl crate::NodeFactory {
     pub fn new_awaiter_helper(
         &self,
         has_lexical_this: bool,
-        arguments_expression: Option<P<Node>>,
-        parameters: Option<P<NodeList>>,
-        body: P<Node>,
-    ) -> P<Node> {
+        arguments_expression: Option<P<'db, Node<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        body: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let ec = self.emit_context();
         ec.request_emit_helper(helper(&AWAITER_HELPER));
 
@@ -1059,9 +1120,9 @@ impl crate::NodeFactory {
     // factory.go:1000
     pub fn new_es_decorate_class_context_object(
         &self,
-        name_expr: P<Node>,
-        metadata: P<Node>,
-    ) -> P<Node> {
+        name_expr: P<'db, Node<'db>>,
+        metadata: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let props = vec![
             self.new_property_assignment(
                 None,
@@ -1086,8 +1147,8 @@ impl crate::NodeFactory {
     fn new_es_decorate_class_element_access_get_method(
         &self,
         name_computed: bool,
-        name_expr: P<Node>,
-    ) -> P<Node> {
+        name_expr: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let accessor = if name_computed {
             self.new_element_access_expression(
                 self.new_identifier("obj"),
@@ -1130,8 +1191,8 @@ impl crate::NodeFactory {
     fn new_es_decorate_class_element_access_set_method(
         &self,
         name_computed: bool,
-        name_expr: P<Node>,
-    ) -> P<Node> {
+        name_expr: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let accessor = if name_computed {
             self.new_element_access_expression(
                 self.new_identifier("obj"),
@@ -1186,8 +1247,8 @@ impl crate::NodeFactory {
     fn new_es_decorate_class_element_access_has_method(
         &self,
         name_computed: bool,
-        name_expr: Option<P<Node>>,
-    ) -> P<Node> {
+        name_expr: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         // The property name for the "in" expression
         let property_name = match name_expr {
             Some(name_expr) if !name_computed && ast::is_identifier(name_expr) => {
@@ -1239,10 +1300,10 @@ impl crate::NodeFactory {
     fn new_es_decorate_class_element_access_object(
         &self,
         name_computed: bool,
-        name_expr: P<Node>,
+        name_expr: P<'db, Node<'db>>,
         has_get: bool,
         has_set: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let mut access_props = Vec::new();
 
         // "has" method: obj => name in obj
@@ -1276,13 +1337,13 @@ impl crate::NodeFactory {
         &self,
         kind: &str,
         name_computed: bool,
-        name_expr: P<Node>,
+        name_expr: P<'db, Node<'db>>,
         is_static: bool,
         is_private: bool,
         has_get: bool,
         has_set: bool,
-        metadata: P<Node>,
-    ) -> P<Node> {
+        metadata: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         // Build the name value for the context's "name" property
         let name_value = if !name_computed
             && (ast::is_private_identifier(name_expr) || ast::is_identifier(name_expr))
@@ -1312,7 +1373,7 @@ impl crate::NodeFactory {
                 self.new_identifier("kind"),
                 None,
                 None,
-                self.new_string_literal(alloc_str(kind), TokenFlags::None),
+                self.new_string_literal(alloc_str(self.db, kind), TokenFlags::None),
             ),
             self.new_property_assignment(None, self.new_identifier("name"), None, None, name_value),
             self.new_property_assignment(
@@ -1350,13 +1411,13 @@ impl crate::NodeFactory {
     // factory.go:1168
     pub fn new_es_decorate_helper(
         &self,
-        ctor: P<Node>,
-        descriptor_in: P<Node>,
-        decorators: P<Node>,
-        context_in: P<Node>,
-        initializers: P<Node>,
-        extra_initializers: P<Node>,
-    ) -> P<Node> {
+        ctor: P<'db, Node<'db>>,
+        descriptor_in: P<'db, Node<'db>>,
+        decorators: P<'db, Node<'db>>,
+        context_in: P<'db, Node<'db>>,
+        initializers: P<'db, Node<'db>>,
+        extra_initializers: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&ES_DECORATE_HELPER));
         self.new_helper_call(
             "__esDecorate",
@@ -1367,10 +1428,10 @@ impl crate::NodeFactory {
     // factory.go:1179
     pub fn new_run_initializers_helper(
         &self,
-        this_arg: P<Node>,
-        initializers: P<Node>,
-        value: Option<P<Node>>,
-    ) -> P<Node> {
+        this_arg: P<'db, Node<'db>>,
+        initializers: P<'db, Node<'db>>,
+        value: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&RUN_INITIALIZERS_HELPER));
         let arguments = match value {
             Some(value) => vec![this_arg, initializers, value],
@@ -1382,13 +1443,17 @@ impl crate::NodeFactory {
     // ES2015 Helpers
 
     // factory.go:1198
-    pub fn new_template_object_helper(&self, cooked_array: P<Node>, raw_array: P<Node>) -> P<Node> {
+    pub fn new_template_object_helper(
+        &self,
+        cooked_array: P<'db, Node<'db>>,
+        raw_array: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&MAKE_TEMPLATE_OBJECT_HELPER));
         self.new_helper_call("__makeTemplateObject", vec![cooked_array, raw_array])
     }
 
     // factory.go:1209
-    pub fn new_prop_key_helper(&self, expr: P<Node>) -> P<Node> {
+    pub fn new_prop_key_helper(&self, expr: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&PROP_KEY_HELPER));
         self.new_helper_call("__propKey", vec![expr])
     }
@@ -1396,15 +1461,15 @@ impl crate::NodeFactory {
     // factory.go:1220
     pub fn new_set_function_name_helper(
         &self,
-        fn_: P<Node>,
-        name: P<Node>,
+        fn_: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
         prefix: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&SET_FUNCTION_NAME_HELPER));
         let arguments = if prefix.is_empty() {
             vec![fn_, name]
         } else {
-            vec![fn_, name, self.new_string_literal(alloc_str(prefix), TokenFlags::None)]
+            vec![fn_, name, self.new_string_literal(alloc_str(self.db, prefix), TokenFlags::None)]
         };
         self.new_helper_call("__setFunctionName", arguments)
     }
@@ -1413,14 +1478,14 @@ impl crate::NodeFactory {
 
     // Allocates a new Call expression to the `__importDefault` helper.
     // factory.go:1240
-    pub fn new_import_default_helper(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_import_default_helper(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&IMPORT_DEFAULT_HELPER));
         self.new_helper_call("__importDefault", vec![expression])
     }
 
     // Allocates a new Call expression to the `__importStar` helper.
     // factory.go:1252
-    pub fn new_import_star_helper(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_import_star_helper(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&IMPORT_STAR_HELPER));
         self.new_helper_call("__importStar", vec![expression])
     }
@@ -1429,9 +1494,9 @@ impl crate::NodeFactory {
     // factory.go:1264
     pub fn new_export_star_helper(
         &self,
-        module_expression: P<Node>,
-        exports_expression: P<Node>,
-    ) -> P<Node> {
+        module_expression: P<'db, Node<'db>>,
+        exports_expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&EXPORT_STAR_HELPER));
         self.new_helper_call("__exportStar", vec![module_expression, exports_expression])
     }
@@ -1439,9 +1504,9 @@ impl crate::NodeFactory {
     // factory.go:1275
     pub fn new_assignment_target_wrapper(
         &self,
-        param_name: P<Node>,
-        expression: P<Node>,
-    ) -> P<Node> {
+        param_name: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let set_accessor = self.new_set_accessor_declaration(
             None, /*modifiers*/
             self.new_identifier("value"),
@@ -1471,11 +1536,11 @@ impl crate::NodeFactory {
     // factory.go:1300
     pub fn new_rewrite_relative_import_extensions_helper(
         &self,
-        first_argument: P<Node>,
+        first_argument: P<'db, Node<'db>>,
         preserve_jsx: bool,
         extra_extensions: &[tspath::ExtensionRewrite],
         use_case_sensitive_file_names: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.emit_context().request_emit_helper(helper(&REWRITE_RELATIVE_IMPORT_EXTENSIONS_HELPER));
         let mut arguments = vec![first_argument];
         if !tspath::has_runtime_extension_rewrites(extra_extensions) {
@@ -1496,10 +1561,16 @@ impl crate::NodeFactory {
             .map(|extension| {
                 self.new_property_assignment(
                     None,
-                    self.new_string_literal(alloc_str(&extension.source), TokenFlags::None),
+                    self.new_string_literal(
+                        alloc_str(self.db, &extension.source),
+                        TokenFlags::None,
+                    ),
                     None,
                     None,
-                    self.new_string_literal(alloc_str(&extension.target), TokenFlags::None),
+                    self.new_string_literal(
+                        alloc_str(self.db, &extension.target),
+                        TokenFlags::None,
+                    ),
                 )
             })
             .collect();

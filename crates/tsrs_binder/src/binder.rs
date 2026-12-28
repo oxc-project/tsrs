@@ -42,34 +42,34 @@ bitflags! {
 }
 
 #[derive(Clone, Copy)]
-pub struct ExpandoAssignmentInfo {
-    node: P<Node>,
-    container: Option<P<Node>>,
-    block_scope_container: Option<P<Node>>,
+pub struct ExpandoAssignmentInfo<'db> {
+    node: P<'db, Node<'db>>,
+    container: Option<P<'db, Node<'db>>>,
+    block_scope_container: Option<P<'db, Node<'db>>>,
 }
 
-struct Binder {
-    file: P<SourceFile>,
+struct Binder<'db> {
+    file: P<'db, SourceFile<'db>>,
     has_parse_diagnostics: bool,
-    unreachable_flow: P<FlowNode>,
+    unreachable_flow: P<'db, FlowNode<'db>>,
     // Reuse the predecessor buffers at each nesting depth across the file.
-    local_labels: Vec<Vec<P<FlowNode>>>,
+    local_labels: Vec<Vec<P<'db, FlowNode<'db>>>>,
     local_depth: usize,
 
-    container: Option<P<Node>>,
-    this_container: Option<P<Node>>,
-    block_scope_container: Option<P<Node>>,
-    last_container: Option<P<Node>>,
-    current_flow: Option<P<FlowNode>>,
-    current_break_target: Option<BranchTarget>,
-    current_continue_target: Option<BranchTarget>,
-    current_return_target: Option<P<FlowNode>>,
-    current_true_target: Option<BranchTarget>,
-    current_false_target: Option<BranchTarget>,
-    current_exception_target: Option<P<FlowNode>>,
-    pre_switch_case_flow: Option<P<FlowNode>>,
+    container: Option<P<'db, Node<'db>>>,
+    this_container: Option<P<'db, Node<'db>>>,
+    block_scope_container: Option<P<'db, Node<'db>>>,
+    last_container: Option<P<'db, Node<'db>>>,
+    current_flow: Option<P<'db, FlowNode<'db>>>,
+    current_break_target: Option<BranchTarget<'db>>,
+    current_continue_target: Option<BranchTarget<'db>>,
+    current_return_target: Option<P<'db, FlowNode<'db>>>,
+    current_true_target: Option<BranchTarget<'db>>,
+    current_false_target: Option<BranchTarget<'db>>,
+    current_exception_target: Option<P<'db, FlowNode<'db>>>,
+    pre_switch_case_flow: Option<P<'db, FlowNode<'db>>>,
     // Go keeps a linked list of ActiveLabel; the head of the list is the last element here.
-    active_label_list: Vec<ActiveLabel>,
+    active_label_list: Vec<ActiveLabel<'db>>,
     emit_flags: NodeFlags,
     seen_this_keyword: bool,
     has_explicit_return: bool,
@@ -77,50 +77,50 @@ struct Binder {
     in_assignment_pattern: bool,
     seen_parse_error: bool,
     symbol_count: usize,
-    not_const_enum_only_modules: FxHashSet<P<Symbol>>,
-    expando_assignments: Vec<ExpandoAssignmentInfo>,
+    not_const_enum_only_modules: FxHashSet<P<'db, Symbol<'db>>>,
+    expando_assignments: Vec<ExpandoAssignmentInfo<'db>>,
     // Go appends to file.BindDiagnostics on every report; they are collected here and stored on the
     // file once binding completes (nothing reads them in between).
-    bind_diagnostics: Vec<P<Diagnostic>>,
+    bind_diagnostics: Vec<P<'db, Diagnostic<'db>>>,
 
     seen_common_js_module_indicator: bool,
 
     /// Unused slots for one-element `symbol.declarations` slices. The arena aligns most allocations to 8 bytes, so
     /// a slice that holds a single 4-byte handle would waste as much again.
-    single_declarations: &'static [OnceCell<P<Node>>],
+    single_declarations: &'db [OnceCell<P<'db, Node<'db>>>],
 }
 
 // Loop back-edges and named labels can refer to an existing node. A forward branch
 // local to a statement or expression only needs a node if distinct paths join.
 #[derive(Clone, Copy)]
-enum BranchTarget {
-    Existing(P<FlowNode>),
+enum BranchTarget<'db> {
+    Existing(P<'db, FlowNode<'db>>),
     Local(u32),
 }
 
-struct ActiveLabel {
-    break_target: Option<P<FlowNode>>,
-    continue_target: Option<P<FlowNode>>,
-    name: &'static str,
+struct ActiveLabel<'db> {
+    break_target: Option<P<'db, FlowNode<'db>>>,
+    continue_target: Option<P<'db, FlowNode<'db>>>,
+    name: &'db str,
     referenced: bool,
 }
 
-impl ActiveLabel {
-    fn break_target(&self) -> Option<P<FlowNode>> {
+impl<'db> ActiveLabel<'db> {
+    fn break_target(&self) -> Option<P<'db, FlowNode<'db>>> {
         self.break_target
     }
-    fn continue_target(&self) -> Option<P<FlowNode>> {
+    fn continue_target(&self) -> Option<P<'db, FlowNode<'db>>> {
         self.continue_target
     }
 }
 
-pub fn bind_source_file(file: P<SourceFile>) {
+pub fn bind_source_file<'db>(file: P<'db, SourceFile<'db>>) {
     if !file.is_bound() {
         bind_source_file_worker(file);
     }
 }
 
-fn bind_source_file_worker(file: P<SourceFile>) {
+fn bind_source_file_worker<'db>(file: P<'db, SourceFile<'db>>) {
     file.bind_once(|| {
         let mut b = Binder::new(file);
         b.bind(file.as_node());
@@ -143,27 +143,32 @@ pub fn enable_lazy_dts() {
 /// binder state recorded at the list. Its bind diagnostics and symbol count are dropped: the CLI does not report bind
 /// diagnostics of files it does not check (only lists of such files are lazy), and `--extendedDiagnostics` counts only
 /// the symbols of lists bound while their file was bound (lists bound here, on first read, are not counted).
-fn bind_lazy_list(record: &LazyNodeList, file: P<SourceFile>, nodes: &[P<Node>]) {
+fn bind_lazy_list<'db>(
+    record: &LazyNodeList<'db>,
+    file: P<'db, SourceFile<'db>>,
+    nodes: &[P<'db, Node<'db>>],
+) {
     let ctx = record.bind_context().expect("a deferred list's binder state");
     Binder::new_for_lazy_list(file, &ctx).bind_each(nodes);
 }
 
-fn new_flow_node_value(
+fn new_flow_node_value<'db>(
+    db: tsrs_ast::Db<'db>,
     flags: FlowFlags,
-    node: Option<P<Node>>,
-    antecedent: Option<P<FlowNode>>,
-) -> P<FlowNode> {
-    P::new(FlowNode::new(flags, node, antecedent))
+    node: Option<P<'db, Node<'db>>>,
+    antecedent: Option<P<'db, FlowNode<'db>>>,
+) -> P<'db, FlowNode<'db>> {
+    tsrs_ast::store(db, FlowNode::new(flags, node, antecedent))
 }
 
-impl Binder {
+impl<'db> Binder<'db> {
     /// A binder in the state recorded at a deferred lazy list, to bind the list's members. Its container chain is
     /// empty: the members' containers are chained among themselves but not into the file's chain. Lists deferred one
     /// after another record the same `last_container`, so two threads forcing two of them would write that node's
     /// `next_container` at once (a data race that `ThreadSanitizer` reported in `fileregions::force_shared_lists`).
     /// Only declaration files have lazy lists, and the chain is read only for emitted files (`tsrs_printer` name
     /// generator), so nothing reads these links. The file's own binder links them in (`force_pending_lazy_list`).
-    fn new_for_lazy_list(file: P<SourceFile>, ctx: &LazyBindContext) -> Binder {
+    fn new_for_lazy_list(file: P<'db, SourceFile<'db>>, ctx: &LazyBindContext<'db>) -> Binder<'db> {
         let mut b = Binder::new_with(file, ctx.unreachable_flow, Vec::new());
         b.container = ctx.container;
         b.this_container = ctx.this_container;
@@ -172,16 +177,16 @@ impl Binder {
         b
     }
 
-    fn new(file: P<SourceFile>) -> Binder {
-        let unreachable_flow = new_flow_node_value(FlowFlags::Unreachable, None, None);
+    fn new(file: P<'db, SourceFile<'db>>) -> Binder<'db> {
+        let unreachable_flow = new_flow_node_value(file.db, FlowFlags::Unreachable, None, None);
         Binder::new_with(file, unreachable_flow, file.bind_diagnostics().to_vec())
     }
 
     fn new_with(
-        file: P<SourceFile>,
-        unreachable_flow: P<FlowNode>,
-        bind_diagnostics: Vec<P<Diagnostic>>,
-    ) -> Binder {
+        file: P<'db, SourceFile<'db>>,
+        unreachable_flow: P<'db, FlowNode<'db>>,
+        bind_diagnostics: Vec<P<'db, Diagnostic<'db>>>,
+    ) -> Binder<'db> {
         Binder {
             file,
             has_parse_diagnostics: !file.diagnostics().is_empty(),
@@ -216,12 +221,13 @@ impl Binder {
         }
     }
 
-    fn new_single_declaration(&mut self, declaration: P<Node>) -> &'static P<Node> {
+    fn new_single_declaration(&mut self, declaration: P<'db, Node<'db>>) -> &'db P<'db, Node<'db>> {
         if self.single_declarations.is_empty() {
             const {
                 assert!(std::mem::size_of::<OnceCell<P<Node>>>() == std::mem::size_of::<P<Node>>());
             }
-            self.single_declarations = tsrs_core::alloc([const { OnceCell::new() }; 8]);
+            self.single_declarations =
+                tsrs_core::alloc(self.file.db, [const { OnceCell::new() }; 8]);
         }
         // Only the binder sees the cells. Publish an immutable reference
         // after consuming a fresh slot from this block.
@@ -230,17 +236,17 @@ impl Binder {
         slot.get().unwrap()
     }
 
-    fn container(&self) -> P<Node> {
+    fn container(&self) -> P<'db, Node<'db>> {
         self.container.unwrap()
     }
 
-    fn current_flow(&self) -> P<FlowNode> {
+    fn current_flow(&self) -> P<'db, FlowNode<'db>> {
         self.current_flow.unwrap()
     }
 
-    fn new_symbol(&mut self, flags: SymbolFlags, name: &'static str) -> P<Symbol> {
+    fn new_symbol(&mut self, flags: SymbolFlags, name: &'db str) -> P<'db, Symbol<'db>> {
         self.symbol_count += 1;
-        Symbol::new(flags, name)
+        Symbol::new(self.file.db, flags, name)
     }
 
     /**
@@ -253,12 +259,12 @@ impl Binder {
      */
     fn declare_symbol(
         &mut self,
-        symbol_table: P<SymbolTable>,
-        parent: Option<P<Symbol>>,
-        node: P<Node>,
+        symbol_table: P<'db, SymbolTable<'db>>,
+        parent: Option<P<'db, Symbol<'db>>>,
+        node: P<'db, Node<'db>>,
         includes: SymbolFlags,
         excludes: SymbolFlags,
-    ) -> P<Symbol> {
+    ) -> P<'db, Symbol<'db>> {
         self.declare_symbol_ex(
             symbol_table,
             parent,
@@ -272,27 +278,27 @@ impl Binder {
 
     fn declare_symbol_ex(
         &mut self,
-        symbol_table: P<SymbolTable>,
-        parent: Option<P<Symbol>>,
-        node: P<Node>,
+        symbol_table: P<'db, SymbolTable<'db>>,
+        parent: Option<P<'db, Symbol<'db>>>,
+        node: P<'db, Node<'db>>,
         includes: SymbolFlags,
         excludes: SymbolFlags,
         is_replaceable_by_method: bool,
         is_computed_name: bool,
-    ) -> P<Symbol> {
+    ) -> P<'db, Symbol<'db>> {
         assert!(is_computed_name || !ast::has_dynamic_name(node));
         let is_default_export = ast::has_syntactic_modifier(node, ModifierFlags::Default)
             || ast::is_export_specifier(node)
                 && ast::module_export_name_is_default(node.name().unwrap());
         // The exported symbol for an export default function/class node is always named "default"
-        let name: &'static str = if is_computed_name {
+        let name: &'db str = if is_computed_name {
             ast::INTERNAL_SYMBOL_NAME_COMPUTED
         } else if is_default_export && parent.is_some() {
             ast::INTERNAL_SYMBOL_NAME_DEFAULT
         } else {
-            Self::get_declaration_name(node)
+            Self::get_declaration_name(self.file.db, node)
         };
-        let mut symbol: P<Symbol>;
+        let mut symbol: P<'db, Symbol<'db>>;
         if name == ast::INTERNAL_SYMBOL_NAME_MISSING {
             symbol = self.new_symbol(SymbolFlags::None, ast::INTERNAL_SYMBOL_NAME_MISSING);
         } else {
@@ -322,9 +328,9 @@ impl Binder {
             } else {
                 includes
             };
-            match symbol_table
-                .declare_if_absent(name, flags, parent, || self.new_single_declaration(node))
-            {
+            match symbol_table.declare_if_absent(self.file.db, name, flags, parent, || {
+                self.new_single_declaration(node)
+            }) {
                 Ok(symbol) => {
                     self.symbol_count += 1;
                     node.declaration_data().unwrap().symbol.set(Some(symbol));
@@ -344,7 +350,7 @@ impl Binder {
                             // Javascript constructor-declared symbols can be discarded in favor of
                             // prototype symbols like methods.
                             symbol = self.new_symbol(SymbolFlags::None, name);
-                            symbol_table.set(name, symbol);
+                            symbol_table.set(self.file.db, name, symbol);
                         } else if !(includes.intersects(SymbolFlags::Variable)
                             && flags.intersects(SymbolFlags::Assignment)
                             || includes.intersects(SymbolFlags::Assignment)
@@ -377,12 +383,12 @@ impl Binder {
     #[cold]
     fn report_duplicate_declaration(
         &mut self,
-        node: P<Node>,
-        symbol: P<Symbol>,
+        node: P<'db, Node<'db>>,
+        symbol: P<'db, Symbol<'db>>,
         includes: SymbolFlags,
-        name: &'static str,
+        name: &'db str,
         is_default_export: bool,
-    ) -> P<Symbol> {
+    ) -> P<'db, Symbol<'db>> {
         let mut message: &'static Message =
             if symbol.flags.get().intersects(SymbolFlags::BlockScopedVariable) {
                 &diagnostics::CANNOT_REDECLARE_BLOCK_SCOPED_VARIABLE_0
@@ -423,7 +429,7 @@ impl Binder {
         }
         let declaration_name = ast::get_name_of_declaration(Some(node)).unwrap_or(node);
         let diag = if message_needs_name {
-            let display_name = Self::get_display_name(node);
+            let display_name = Self::get_display_name(self.file.db, node);
             self.create_diagnostic_for_node(declaration_name, message, &[&display_name])
         } else {
             self.create_diagnostic_for_node(declaration_name, message, &[])
@@ -448,7 +454,7 @@ impl Binder {
         for (index, declaration) in declarations.iter().copied().enumerate() {
             let decl = ast::get_name_of_declaration(Some(declaration)).unwrap_or(declaration);
             let d = if message_needs_name {
-                let display_name = Self::get_display_name(declaration);
+                let display_name = Self::get_display_name(self.file.db, declaration);
                 self.create_diagnostic_for_node(decl, message, &[&display_name])
             } else {
                 self.create_diagnostic_for_node(decl, message, &[])
@@ -489,7 +495,7 @@ impl Binder {
 
     // Should not be called on a declaration with a computed property name,
     // unless it is a well known Symbol.
-    fn get_declaration_name(node: P<Node>) -> &'static str {
+    fn get_declaration_name(db: tsrs_ast::Db<'db>, node: P<'db, Node<'db>>) -> &'db str {
         if ast::is_export_assignment(node) {
             return if node.as_export_assignment().is_export_equals() {
                 ast::INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
@@ -508,14 +514,17 @@ impl Binder {
                 if matches!(pattern.kind, PatternKind::Wildcard(_))
                     && let Some(attributes) = node.as_module_declaration().attributes()
                 {
-                    return alloc_str(&format!(
-                        "{}\"{}\"pattern@{}",
-                        ast::INTERNAL_SYMBOL_NAME_PREFIX,
-                        module_name,
-                        ast::get_node_id(attributes).0
-                    ));
+                    return alloc_str(
+                        db,
+                        &format!(
+                            "{}\"{}\"pattern@{}",
+                            ast::INTERNAL_SYMBOL_NAME_PREFIX,
+                            module_name,
+                            ast::get_node_id(attributes).0
+                        ),
+                    );
                 }
-                return alloc_str(&format!("\"{module_name}\""));
+                return alloc_str(db, &format!("\"{module_name}\""));
             }
             if ast::is_private_identifier(name) {
                 // containingClass exists because private names only allowed inside classes
@@ -523,10 +532,13 @@ impl Binder {
                     // we can get here in cases where there is already a parse error.
                     return ast::INTERNAL_SYMBOL_NAME_MISSING;
                 };
-                return alloc_str(&get_symbol_name_for_private_identifier(
-                    containing_class.symbol().unwrap(),
-                    name.text(),
-                ));
+                return alloc_str(
+                    db,
+                    &get_symbol_name_for_private_identifier(
+                        containing_class.symbol().unwrap(),
+                        name.text(),
+                    ),
+                );
             }
             if ast::is_property_name_literal(name) || ast::is_jsx_namespaced_name(name) {
                 return name.text();
@@ -539,11 +551,14 @@ impl Binder {
                 }
                 if ast::is_signed_numeric_literal(name_expression) {
                     let unary_expression = name_expression.as_prefix_unary_expression();
-                    return alloc_str(&format!(
-                        "{}{}",
-                        scanner::token_to_string(unary_expression.operator()),
-                        unary_expression.operand().text()
-                    ));
+                    return alloc_str(
+                        db,
+                        &format!(
+                            "{}{}",
+                            scanner::token_to_string(unary_expression.operator()),
+                            unary_expression.operand().text()
+                        ),
+                    );
                 }
                 panic!("Only computed properties with literal names have declaration names");
             }
@@ -565,11 +580,11 @@ impl Binder {
         ast::INTERNAL_SYMBOL_NAME_MISSING
     }
 
-    fn get_display_name(node: P<Node>) -> String {
+    fn get_display_name(db: tsrs_ast::Db<'db>, node: P<'db, Node<'db>>) -> String {
         if let Some(name_node) = node.name() {
             return scanner::declaration_name_to_string(Some(name_node));
         }
-        let name = Self::get_declaration_name(node);
+        let name = Self::get_declaration_name(db, node);
         if name != ast::INTERNAL_SYMBOL_NAME_MISSING {
             return name.to_string();
         }
@@ -577,8 +592,8 @@ impl Binder {
     }
 }
 
-pub fn get_symbol_name_for_private_identifier(
-    containing_class_symbol: P<Symbol>,
+pub fn get_symbol_name_for_private_identifier<'db>(
+    containing_class_symbol: P<'db, Symbol<'db>>,
     description: &str,
 ) -> String {
     format!(
@@ -589,13 +604,13 @@ pub fn get_symbol_name_for_private_identifier(
     )
 }
 
-impl Binder {
+impl<'db> Binder<'db> {
     fn declare_module_member(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         symbol_flags: SymbolFlags,
         symbol_excludes: SymbolFlags,
-    ) -> P<Symbol> {
+    ) -> P<'db, Symbol<'db>> {
         let container = self.container();
         let has_export_modifier = ast::get_combined_modifier_flags(node)
             .intersects(ModifierFlags::Export)
@@ -605,7 +620,7 @@ impl Binder {
                 || (node.kind() == Kind::ImportEqualsDeclaration && has_export_modifier)
             {
                 return self.declare_symbol(
-                    ast::get_exports(container.symbol().unwrap()),
+                    ast::get_exports(self.file.db, container.symbol().unwrap()),
                     container.symbol(),
                     node,
                     symbol_flags,
@@ -613,7 +628,7 @@ impl Binder {
                 );
             }
             return self.declare_symbol(
-                ast::get_locals(container),
+                ast::get_locals(self.file.db, container),
                 None, /*parent*/
                 node,
                 symbol_flags,
@@ -640,10 +655,11 @@ impl Binder {
         {
             if !ast::is_locals_container(container)
                 || (ast::has_syntactic_modifier(node, ModifierFlags::Default)
-                    && Self::get_declaration_name(node) == ast::INTERNAL_SYMBOL_NAME_MISSING)
+                    && Self::get_declaration_name(self.file.db, node)
+                        == ast::INTERNAL_SYMBOL_NAME_MISSING)
             {
                 return self.declare_symbol(
-                    ast::get_exports(container.symbol().unwrap()),
+                    ast::get_exports(self.file.db, container.symbol().unwrap()),
                     container.symbol(),
                     node,
                     symbol_flags,
@@ -657,25 +673,25 @@ impl Binder {
                 SymbolFlags::None
             };
             let local = self.declare_symbol(
-                ast::get_locals(container),
+                ast::get_locals(self.file.db, container),
                 None, /*parent*/
                 node,
                 export_kind,
                 symbol_excludes,
             );
             let export_symbol = self.declare_symbol(
-                ast::get_exports(container.symbol().unwrap()),
+                ast::get_exports(self.file.db, container.symbol().unwrap()),
                 container.symbol(),
                 node,
                 symbol_flags,
                 symbol_excludes,
             );
-            local.set_export_symbol(Some(export_symbol));
+            local.set_export_symbol(self.file.db, Some(export_symbol));
             node.exportable_data().unwrap().local_symbol.set(Some(local));
             return local;
         }
         self.declare_symbol(
-            ast::get_locals(container),
+            ast::get_locals(self.file.db, container),
             None, /*parent*/
             node,
             symbol_flags,
@@ -685,14 +701,14 @@ impl Binder {
 
     fn declare_class_member(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         symbol_flags: SymbolFlags,
         symbol_excludes: SymbolFlags,
-    ) -> P<Symbol> {
+    ) -> P<'db, Symbol<'db>> {
         let container_symbol = self.container().symbol();
         if ast::is_static(node) {
             return self.declare_symbol(
-                ast::get_exports(container_symbol.unwrap()),
+                ast::get_exports(self.file.db, container_symbol.unwrap()),
                 container_symbol,
                 node,
                 symbol_flags,
@@ -700,7 +716,7 @@ impl Binder {
             );
         }
         self.declare_symbol(
-            ast::get_members(container_symbol.unwrap()),
+            ast::get_members(self.file.db, container_symbol.unwrap()),
             container_symbol,
             node,
             symbol_flags,
@@ -710,15 +726,15 @@ impl Binder {
 
     fn declare_source_file_member(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         symbol_flags: SymbolFlags,
         symbol_excludes: SymbolFlags,
-    ) -> P<Symbol> {
+    ) -> P<'db, Symbol<'db>> {
         if ast::is_external_module(self.file) {
             return self.declare_module_member(node, symbol_flags, symbol_excludes);
         }
         self.declare_symbol(
-            ast::get_locals(self.file.as_node()),
+            ast::get_locals(self.file.db, self.file.as_node()),
             None, /*parent*/
             node,
             symbol_flags,
@@ -728,10 +744,10 @@ impl Binder {
 
     fn declare_symbol_and_add_to_symbol_table(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         symbol_flags: SymbolFlags,
         symbol_excludes: SymbolFlags,
-    ) -> P<Symbol> {
+    ) -> P<'db, Symbol<'db>> {
         let container = self.container();
         match container.kind() {
             Kind::ModuleDeclaration => {
@@ -744,7 +760,7 @@ impl Binder {
                 self.declare_class_member(node, symbol_flags, symbol_excludes)
             }
             Kind::EnumDeclaration => self.declare_symbol(
-                ast::get_exports(container.symbol().unwrap()),
+                ast::get_exports(self.file.db, container.symbol().unwrap()),
                 container.symbol(),
                 node,
                 symbol_flags,
@@ -754,7 +770,7 @@ impl Binder {
             | Kind::ObjectLiteralExpression
             | Kind::InterfaceDeclaration
             | Kind::JsxAttributes => self.declare_symbol(
-                ast::get_members(container.symbol().unwrap()),
+                ast::get_members(self.file.db, container.symbol().unwrap()),
                 container.symbol(),
                 node,
                 symbol_flags,
@@ -777,7 +793,7 @@ impl Binder {
             | Kind::TypeAliasDeclaration
             | Kind::JSTypeAliasDeclaration
             | Kind::MappedType => self.declare_symbol(
-                ast::get_locals(container),
+                ast::get_locals(self.file.db, container),
                 None, /*parent*/
                 node,
                 symbol_flags,
@@ -787,26 +803,28 @@ impl Binder {
         }
     }
 
-    fn new_flow_node(flags: FlowFlags) -> P<FlowNode> {
-        new_flow_node_value(flags, None, None)
+    fn new_flow_node(db: tsrs_ast::Db<'db>, flags: FlowFlags) -> P<'db, FlowNode<'db>> {
+        new_flow_node_value(db, flags, None, None)
     }
 
-    fn create_loop_label() -> P<FlowNode> {
-        Self::new_flow_node(FlowFlags::LoopLabel)
+    fn create_loop_label(db: tsrs_ast::Db<'db>) -> P<'db, FlowNode<'db>> {
+        Self::new_flow_node(db, FlowFlags::LoopLabel)
     }
 
-    fn create_branch_label() -> P<FlowNode> {
-        Self::new_flow_node(FlowFlags::BranchLabel)
+    fn create_branch_label(db: tsrs_ast::Db<'db>) -> P<'db, FlowNode<'db>> {
+        Self::new_flow_node(db, FlowFlags::BranchLabel)
     }
 
     fn create_reduce_label(
-        target: P<FlowNode>,
-        antecedents: Option<P<FlowList>>,
-        antecedent: P<FlowNode>,
-    ) -> P<FlowNode> {
+        db: tsrs_ast::Db<'db>,
+        target: P<'db, FlowNode<'db>>,
+        antecedents: Option<P<'db, FlowList<'db>>>,
+        antecedent: P<'db, FlowNode<'db>>,
+    ) -> P<'db, FlowNode<'db>> {
         new_flow_node_value(
+            db,
             FlowFlags::ReduceLabel,
-            Some(ast::new_flow_reduce_label_data(target, antecedents)),
+            Some(ast::new_flow_reduce_label_data(db, target, antecedents)),
             Some(antecedent),
         )
     }
@@ -814,9 +832,9 @@ impl Binder {
     fn create_flow_condition(
         &self,
         flags: FlowFlags,
-        antecedent: P<FlowNode>,
-        expression: Option<P<Node>>,
-    ) -> P<FlowNode> {
+        antecedent: P<'db, FlowNode<'db>>,
+        expression: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, FlowNode<'db>> {
         if antecedent.flags.get().intersects(FlowFlags::Unreachable) {
             return antecedent;
         }
@@ -838,61 +856,72 @@ impl Binder {
             return antecedent;
         }
         set_flow_node_referenced(antecedent);
-        new_flow_node_value(flags, Some(expression), Some(antecedent))
+        new_flow_node_value(self.file.db, flags, Some(expression), Some(antecedent))
     }
 
     fn create_flow_mutation(
         &mut self,
         flags: FlowFlags,
-        antecedent: P<FlowNode>,
-        node: P<Node>,
-    ) -> P<FlowNode> {
+        antecedent: P<'db, FlowNode<'db>>,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, FlowNode<'db>> {
         set_flow_node_referenced(antecedent);
         self.has_flow_effects = true;
-        let result = new_flow_node_value(flags, Some(node), Some(antecedent));
+        let result = new_flow_node_value(self.file.db, flags, Some(node), Some(antecedent));
         if self.current_exception_target.is_some() {
-            Self::add_antecedent(self.current_exception_target, result);
+            Self::add_antecedent(self.file.db, self.current_exception_target, result);
         }
         result
     }
 
     fn create_flow_switch_clause(
-        antecedent: P<FlowNode>,
-        switch_statement: P<Node>,
+        db: tsrs_ast::Db<'db>,
+        antecedent: P<'db, FlowNode<'db>>,
+        switch_statement: P<'db, Node<'db>>,
         clause_start: usize,
         clause_end: usize,
-    ) -> P<FlowNode> {
+    ) -> P<'db, FlowNode<'db>> {
         set_flow_node_referenced(antecedent);
         new_flow_node_value(
+            db,
             FlowFlags::SwitchClause,
-            Some(ast::new_flow_switch_clause_data(switch_statement, clause_start, clause_end)),
+            Some(ast::new_flow_switch_clause_data(db, switch_statement, clause_start, clause_end)),
             Some(antecedent),
         )
     }
 
-    fn create_flow_call(&mut self, antecedent: P<FlowNode>, node: P<Node>) -> P<FlowNode> {
+    fn create_flow_call(
+        &mut self,
+        antecedent: P<'db, FlowNode<'db>>,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, FlowNode<'db>> {
         set_flow_node_referenced(antecedent);
         self.has_flow_effects = true;
-        new_flow_node_value(FlowFlags::Call, Some(node), Some(antecedent))
+        new_flow_node_value(self.file.db, FlowFlags::Call, Some(node), Some(antecedent))
     }
 
-    fn new_flow_list(head: P<FlowNode>, tail: Option<P<FlowList>>) -> P<FlowList> {
-        P::new(FlowList { flow: head, next: OwnedCell::new(tail) })
+    fn new_flow_list(
+        db: tsrs_ast::Db<'db>,
+        head: P<'db, FlowNode<'db>>,
+        tail: Option<P<'db, FlowList<'db>>>,
+    ) -> P<'db, FlowList<'db>> {
+        tsrs_ast::store(db, FlowList { flow: head, next: OwnedCell::new(tail) })
     }
 
     fn combine_flow_lists(
-        head: Option<P<FlowList>>,
-        tail: Option<P<FlowList>>,
-    ) -> Option<P<FlowList>> {
+        db: tsrs_ast::Db<'db>,
+        head: Option<P<'db, FlowList<'db>>>,
+        tail: Option<P<'db, FlowList<'db>>>,
+    ) -> Option<P<'db, FlowList<'db>>> {
         let Some(head) = head else {
             return tail;
         };
-        let rest = Self::combine_flow_lists(head.next.get(), tail);
-        Some(Self::new_flow_list(head.flow, rest))
+        let rest = Self::combine_flow_lists(db, head.next.get(), tail);
+        Some(Self::new_flow_list(db, head.flow, rest))
     }
 }
 
-fn set_flow_node_referenced(flow: P<FlowNode>) {
+fn set_flow_node_referenced<'db>(flow: P<'db, FlowNode<'db>>) {
     // On first reference we set the Referenced flag, thereafter we set the Shared flag
     let flags = flow.flags.get();
     if flags.intersects(FlowFlags::Referenced) {
@@ -904,14 +933,18 @@ fn set_flow_node_referenced(flow: P<FlowNode>) {
     }
 }
 
-impl Binder {
-    fn add_antecedent(label: Option<P<FlowNode>>, antecedent: P<FlowNode>) {
+impl<'db> Binder<'db> {
+    fn add_antecedent(
+        db: tsrs_ast::Db<'db>,
+        label: Option<P<'db, FlowNode<'db>>>,
+        antecedent: P<'db, FlowNode<'db>>,
+    ) {
         if antecedent.flags.get().intersects(FlowFlags::Unreachable) {
             return;
         }
         let label = label.unwrap();
         // If antecedent isn't already on the Antecedents list, add it to the end of the list
-        let mut last: Option<P<FlowList>> = None;
+        let mut last: Option<P<'db, FlowList<'db>>> = None;
         let mut list = label.antecedents();
         while let Some(l) = list {
             if l.flow == antecedent {
@@ -920,7 +953,7 @@ impl Binder {
             last = Some(l);
             list = l.next.get();
         }
-        let new_list = Self::new_flow_list(antecedent, None);
+        let new_list = Self::new_flow_list(db, antecedent, None);
         match last {
             None => label.set_antecedents(Some(new_list)),
             Some(last) => last.next.set(Some(new_list)),
@@ -928,7 +961,7 @@ impl Binder {
         set_flow_node_referenced(antecedent);
     }
 
-    fn finish_flow_label(&self, label: P<FlowNode>) -> P<FlowNode> {
+    fn finish_flow_label(&self, label: P<'db, FlowNode<'db>>) -> P<'db, FlowNode<'db>> {
         let Some(antecedents) = label.antecedents() else {
             return self.unreachable_flow;
         };
@@ -940,7 +973,7 @@ impl Binder {
 
     /// Reserve local labels in the order in which the enclosing construct will finish them.
     /// Nested constructs use higher slots, even when they target an outer branch.
-    fn create_local_labels<const N: usize>(&mut self) -> [BranchTarget; N] {
+    fn create_local_labels<const N: usize>(&mut self) -> [BranchTarget<'db>; N] {
         self.local_depth += N;
         if self.local_depth > self.local_labels.len() {
             self.local_labels.resize_with(self.local_depth, Vec::new);
@@ -952,12 +985,18 @@ impl Binder {
         })
     }
 
-    fn add_branch_antecedent(&mut self, target: Option<BranchTarget>, antecedent: P<FlowNode>) {
+    fn add_branch_antecedent(
+        &mut self,
+        target: Option<BranchTarget<'db>>,
+        antecedent: P<'db, FlowNode<'db>>,
+    ) {
         if antecedent.flags.get().intersects(FlowFlags::Unreachable) {
             return;
         }
         match target.unwrap() {
-            BranchTarget::Existing(label) => Self::add_antecedent(Some(label), antecedent),
+            BranchTarget::Existing(label) => {
+                Self::add_antecedent(self.file.db, Some(label), antecedent);
+            }
             BranchTarget::Local(slot) => {
                 let incoming = &mut self.local_labels[slot as usize];
                 if !incoming.contains(&antecedent) {
@@ -969,23 +1008,23 @@ impl Binder {
         }
     }
 
-    fn discard_local_label(&mut self, label: BranchTarget) {
+    fn discard_local_label(&mut self, label: BranchTarget<'db>) {
         let BranchTarget::Local(slot) = label else { unreachable!() };
         self.local_depth -= 1;
         assert_eq!(slot as usize, self.local_depth, "branch labels finished out of order");
     }
 
     /// Match finishFlowLabel without allocating a label or list for a zero- or one-way branch.
-    fn finish_local_flow_label(&mut self, label: BranchTarget) -> P<FlowNode> {
+    fn finish_local_flow_label(&mut self, label: BranchTarget<'db>) -> P<'db, FlowNode<'db>> {
         self.discard_local_label(label);
         match self.local_labels[self.local_depth].as_slice() {
             [] => self.unreachable_flow,
             [only] => *only,
             incoming => {
-                let label = Self::create_branch_label();
+                let label = Self::create_branch_label(self.file.db);
                 let mut list = None;
                 for &flow in incoming.iter().rev() {
-                    list = Some(Self::new_flow_list(flow, list));
+                    list = Some(Self::new_flow_list(self.file.db, flow, list));
                 }
                 label.set_antecedents(list);
                 label
@@ -993,7 +1032,7 @@ impl Binder {
         }
     }
 
-    fn bind(&mut self, node: impl Into<Option<P<Node>>>) -> bool {
+    fn bind(&mut self, node: impl Into<Option<P<'db, Node<'db>>>>) -> bool {
         let Some(node) = node.into() else {
             return false;
         };
@@ -1226,7 +1265,7 @@ impl Binder {
         false
     }
 
-    fn bind_property_worker(&mut self, node: P<Node>) {
+    fn bind_property_worker(&mut self, node: P<'db, Node<'db>>) {
         let is_auto_accessor = ast::is_auto_accessor_property_declaration(node);
         let includes = if is_auto_accessor { SymbolFlags::Accessor } else { SymbolFlags::Property };
         let excludes = if is_auto_accessor {
@@ -1251,7 +1290,7 @@ impl Binder {
             let file_node = self.file.as_node();
             let original_symbol = file_node.symbol();
             self.declare_symbol(
-                ast::get_exports(original_symbol.unwrap()),
+                ast::get_exports(self.file.db, original_symbol.unwrap()),
                 original_symbol,
                 file_node,
                 SymbolFlags::Property,
@@ -1262,12 +1301,14 @@ impl Binder {
     }
 
     fn bind_source_file_as_external_module(&mut self) {
-        let name =
-            alloc_str(&format!("\"{}\"", tspath::remove_file_extension(self.file.file_name())));
+        let name = alloc_str(
+            self.file.db,
+            &format!("\"{}\"", tspath::remove_file_extension(self.file.file_name())),
+        );
         self.bind_anonymous_declaration(self.file.as_node(), SymbolFlags::ValueModule, name);
     }
 
-    fn bind_module_declaration(&mut self, node: P<Node>) {
+    fn bind_module_declaration(&mut self, node: P<'db, Node<'db>>) {
         Self::set_export_context_flag(node);
         if ast::is_ambient_module(node) {
             if ast::has_syntactic_modifier(node, ModifierFlags::Export) {
@@ -1300,8 +1341,10 @@ impl Binder {
                     } else if matches!(pattern.kind, PatternKind::Wildcard(_)) {
                         let mut pattern_ambient_modules =
                             self.file.pattern_ambient_modules().to_vec();
-                        pattern_ambient_modules
-                            .push(P::new(ast::PatternAmbientModule { pattern, symbol }));
+                        pattern_ambient_modules.push(tsrs_ast::store(
+                            self.file.db,
+                            ast::PatternAmbientModule { pattern, symbol },
+                        ));
                         self.file.set_pattern_ambient_modules(&pattern_ambient_modules);
                     } else if attributes.is_some() {
                         self.error_on_node(
@@ -1332,7 +1375,7 @@ impl Binder {
         }
     }
 
-    fn declare_module_symbol(&mut self, node: P<Node>) -> ast::ModuleInstanceState {
+    fn declare_module_symbol(&mut self, node: P<'db, Node<'db>>) -> ast::ModuleInstanceState {
         let state = ast::get_module_instance_state(node);
         let instantiated = state != ast::ModuleInstanceState::NonInstantiated;
         self.declare_symbol_and_add_to_symbol_table(
@@ -1347,7 +1390,7 @@ impl Binder {
         state
     }
 
-    fn bind_namespace_export_declaration(&mut self, node: P<Node>) {
+    fn bind_namespace_export_declaration(&mut self, node: P<'db, Node<'db>>) {
         if node.modifiers().is_some() {
             self.error_on_node(node, &diagnostics::MODIFIERS_CANNOT_APPEAR_HERE, &[]);
         }
@@ -1371,7 +1414,7 @@ impl Binder {
                 &[],
             );
         } else {
-            let table = ast::get_symbol_table(&self.file.global_exports);
+            let table = ast::get_symbol_table(self.file.db, &self.file.global_exports);
             self.declare_symbol(
                 table,
                 self.file.as_node().symbol(),
@@ -1382,7 +1425,7 @@ impl Binder {
         }
     }
 
-    fn bind_import_clause(&mut self, node: P<Node>) {
+    fn bind_import_clause(&mut self, node: P<'db, Node<'db>>) {
         if node.name().is_some() {
             self.declare_symbol_and_add_to_symbol_table(
                 node,
@@ -1392,20 +1435,20 @@ impl Binder {
         }
     }
 
-    fn bind_export_declaration(&mut self, node: P<Node>) {
+    fn bind_export_declaration(&mut self, node: P<'db, Node<'db>>) {
         let decl = node.as_export_declaration();
         let container_symbol = self.container().symbol();
         match container_symbol {
             None => {
                 // Export * in some sort of block construct
-                let name = Self::get_declaration_name(node);
+                let name = Self::get_declaration_name(self.file.db, node);
                 self.bind_anonymous_declaration(node, SymbolFlags::ExportStar, name);
             }
             Some(container_symbol) => {
                 if let Some(export_clause) = decl.export_clause() {
                     if ast::is_namespace_export(export_clause) {
                         self.declare_symbol(
-                            ast::get_exports(container_symbol),
+                            ast::get_exports(self.file.db, container_symbol),
                             Some(container_symbol),
                             export_clause,
                             SymbolFlags::Alias,
@@ -1415,7 +1458,7 @@ impl Binder {
                 } else {
                     // All export * declarations are collected in an __export symbol
                     self.declare_symbol(
-                        ast::get_exports(container_symbol),
+                        ast::get_exports(self.file.db, container_symbol),
                         Some(container_symbol),
                         node,
                         SymbolFlags::ExportStar,
@@ -1426,11 +1469,11 @@ impl Binder {
         }
     }
 
-    fn bind_export_assignment(&mut self, node: P<Node>) {
+    fn bind_export_assignment(&mut self, node: P<'db, Node<'db>>) {
         let container = self.container();
         if container.symbol().is_none() && ast::is_export_assignment(node) {
             // Incorrect export assignment in some sort of block construct
-            let name = Self::get_declaration_name(node);
+            let name = Self::get_declaration_name(self.file.db, node);
             self.bind_anonymous_declaration(node, SymbolFlags::Value, name);
         } else {
             // If there is an `export default x;` alias declaration, can't `export default` anything else.
@@ -1441,7 +1484,7 @@ impl Binder {
                 SymbolFlags::Property
             };
             let symbol = self.declare_symbol(
-                ast::get_exports(container.symbol().unwrap()),
+                ast::get_exports(self.file.db, container.symbol().unwrap()),
                 container.symbol(),
                 node,
                 flags,
@@ -1449,12 +1492,12 @@ impl Binder {
             );
             if node.as_export_assignment().is_export_equals() {
                 // Ensure export assignments have a ValueDeclaration set.
-                set_value_declaration(symbol, node);
+                set_value_declaration(self.file.db, symbol, node);
             }
         }
     }
 
-    fn bind_jsx_attributes(&mut self, node: P<Node>) {
+    fn bind_jsx_attributes(&mut self, node: P<'db, Node<'db>>) {
         self.bind_anonymous_declaration(
             node,
             SymbolFlags::ObjectLiteral,
@@ -1464,14 +1507,14 @@ impl Binder {
 
     fn bind_jsx_attribute(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         symbol_flags: SymbolFlags,
         symbol_excludes: SymbolFlags,
     ) {
         self.declare_symbol_and_add_to_symbol_table(node, symbol_flags, symbol_excludes);
     }
 
-    fn set_export_context_flag(node: P<Node>) {
+    fn set_export_context_flag(node: P<'db, Node<'db>>) {
         // A declaration source file or ambient module declaration that contains no export declarations (but possibly regular
         // declarations with export modifiers) is an export context in which declarations are implicitly exported.
         if node.flags().intersects(NodeFlags::Ambient) && !Self::has_export_declarations(node) {
@@ -1481,8 +1524,8 @@ impl Binder {
         }
     }
 
-    fn has_export_declarations(node: P<Node>) -> bool {
-        let mut statements: &[P<Node>] = &[];
+    fn has_export_declarations(node: P<'db, Node<'db>>) -> bool {
+        let mut statements: &[P<'db, Node<'db>>] = &[];
         match node.kind() {
             Kind::SourceFile => {
                 statements = node.statements();
@@ -1499,7 +1542,7 @@ impl Binder {
         statements.iter().any(|&s| ast::is_export_declaration(s) || ast::is_export_assignment(s))
     }
 
-    fn bind_function_expression(&mut self, node: P<Node>) {
+    fn bind_function_expression(&mut self, node: P<'db, Node<'db>>) {
         if !self.file.is_declaration_file()
             && !node.flags().intersects(NodeFlags::Ambient)
             && ast::is_async_function(node)
@@ -1517,7 +1560,7 @@ impl Binder {
         self.bind_anonymous_declaration(node, SymbolFlags::Function, binding_name);
     }
 
-    fn bind_call_expression(&mut self, node: P<Node>) {
+    fn bind_call_expression(&mut self, node: P<'db, Node<'db>>) {
         // We're only inspecting call expressions to detect CommonJS modules, so we can skip
         // this check if we've already seen the module indicator
         if !self.seen_common_js_module_indicator
@@ -1530,7 +1573,7 @@ impl Binder {
     // setCommonJSModuleIndicator reports whether node's file is a CommonJS module, which the
     // parser has already determined. The file symbol is created at the first CommonJS construct
     // in the walk, rather than up front, to preserve symbol creation order.
-    fn set_common_js_module_indicator(&mut self, _node: P<Node>) -> bool {
+    fn set_common_js_module_indicator(&mut self, _node: P<'db, Node<'db>>) -> bool {
         if self.file.common_js_module_indicator.get().is_none() {
             assert!(
                 self.file
@@ -1556,7 +1599,7 @@ impl Binder {
         self.file.external_module_indicator.get().is_some() || self.seen_common_js_module_indicator
     }
 
-    fn bind_class_like_declaration(&mut self, node: P<Node>) {
+    fn bind_class_like_declaration(&mut self, node: P<'db, Node<'db>>) {
         let name = node.name();
         if !node.flags().intersects(NodeFlags::Ambient) {
             self.check_strict_mode_eval_or_arguments(node, name);
@@ -1590,7 +1633,7 @@ impl Binder {
         // that would clash with the built-in 'prototype' for the class.
         let prototype_symbol =
             self.new_symbol(SymbolFlags::Property | SymbolFlags::Prototype, "prototype");
-        let symbol_export = (*ast::get_exports(symbol)).get(prototype_symbol.name());
+        let symbol_export = (*ast::get_exports(self.file.db, symbol)).get(prototype_symbol.name());
         if let Some(symbol_export) = symbol_export {
             let first_declaration = symbol_export.declarations()[0];
             self.error_on_node(
@@ -1599,13 +1642,17 @@ impl Binder {
                 &[&ast::symbol_name(prototype_symbol)],
             );
         }
-        ast::get_exports(symbol).set(prototype_symbol.name(), prototype_symbol);
+        ast::get_exports(self.file.db, symbol).set(
+            self.file.db,
+            prototype_symbol.name(),
+            prototype_symbol,
+        );
         prototype_symbol.set_parent(Some(symbol));
     }
 
     fn bind_property_or_method_or_accessor(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         symbol_flags: SymbolFlags,
         symbol_excludes: SymbolFlags,
     ) {
@@ -1627,30 +1674,30 @@ impl Binder {
         }
     }
 
-    fn bind_function_or_constructor_type(&mut self, node: P<Node>) {
+    fn bind_function_or_constructor_type(&mut self, node: P<'db, Node<'db>>) {
         // For a given function symbol "<...>(...) => T" we want to generate a symbol identical
         // to the one we would get for: { <...>(...): T }
         //
         // We do that by making an anonymous type literal symbol, and then setting the function
         // symbol as its sole member. To the rest of the system, this symbol will be indistinguishable
         // from an actual type literal symbol you would have gotten had you used the long form.
-        let name = Self::get_declaration_name(node);
+        let name = Self::get_declaration_name(self.file.db, node);
         let symbol = self.new_symbol(SymbolFlags::Signature, name);
         self.add_declaration_to_symbol(symbol, node, SymbolFlags::Signature);
         let type_literal_symbol =
             self.new_symbol(SymbolFlags::TypeLiteral, ast::INTERNAL_SYMBOL_NAME_TYPE);
         self.add_declaration_to_symbol(type_literal_symbol, node, SymbolFlags::TypeLiteral);
-        let members = SymbolTable::new();
-        members.set(symbol.name(), symbol);
-        type_literal_symbol.set_members(Some(members));
+        let members = SymbolTable::new(self.file.db);
+        members.set(self.file.db, symbol.name(), symbol);
+        type_literal_symbol.set_members(self.file.db, Some(members));
     }
 
     fn add_late_bound_assignment_declaration_to_symbol(
         &mut self,
-        node: P<Node>,
-        symbol: P<Symbol>,
+        node: P<'db, Node<'db>>,
+        symbol: P<'db, Symbol<'db>>,
     ) {
-        let exports = ast::get_exports(symbol);
+        let exports = ast::get_exports(self.file.db, symbol);
         let assignment_symbol = if let Some(s) =
             (*exports).get(ast::INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION)
         {
@@ -1658,13 +1705,13 @@ impl Binder {
         } else {
             let s = self
                 .new_symbol(SymbolFlags::None, ast::INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION);
-            exports.set(ast::INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION, s);
+            exports.set(self.file.db, ast::INTERNAL_SYMBOL_NAME_ASSIGNMENT_DECLARATION, s);
             s
         };
-        assignment_symbol.append_declarations(&[node]);
+        assignment_symbol.append_declarations(self.file.db, &[node]);
     }
 
-    fn bind_module_exports_assignment(&mut self, node: P<Node>) {
+    fn bind_module_exports_assignment(&mut self, node: P<'db, Node<'db>>) {
         if self.set_common_js_module_indicator(node) {
             let container = self.file.as_node();
             let flags = if ast::expression_is_alias(node.as_binary_expression().right()) {
@@ -1673,17 +1720,17 @@ impl Binder {
                 SymbolFlags::Property
             };
             let symbol = self.declare_symbol(
-                ast::get_exports(container.symbol().unwrap()),
+                ast::get_exports(self.file.db, container.symbol().unwrap()),
                 container.symbol(),
                 node,
                 flags,
                 SymbolFlags::None,
             );
-            set_value_declaration(symbol, node);
+            set_value_declaration(self.file.db, symbol, node);
         }
     }
 
-    fn bind_expando_property_assignment(&mut self, node: P<Node>) {
+    fn bind_expando_property_assignment(&mut self, node: P<'db, Node<'db>>) {
         self.expando_assignments.push(ExpandoAssignmentInfo {
             node,
             container: self.container,
@@ -1704,7 +1751,7 @@ impl Binder {
     // If the given module symbol has an export= symbol, promote exports with a type or namespace meaning
     // from the module symbol onto the export= symbol and, if any such exports exist, mark the export=
     // symbol as a namespace module.
-    fn bind_common_js_type_exports(module_symbol: P<Symbol>) {
+    fn bind_common_js_type_exports(db: tsrs_ast::Db<'db>, module_symbol: P<'db, Symbol<'db>>) {
         let Some(module_exports) = module_symbol.exports() else {
             return;
         };
@@ -1714,7 +1761,7 @@ impl Binder {
                 if symbol.name() != ast::INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
                     && symbol.flags.get().intersects(SymbolFlags::Type | SymbolFlags::Namespace)
                 {
-                    ast::get_exports(export_equals).set(symbol.name(), symbol);
+                    ast::get_exports(db, export_equals).set(db, symbol.name(), symbol);
                     export_equals
                         .flags
                         .set(export_equals.flags.get() | SymbolFlags::NamespaceModule);
@@ -1723,7 +1770,7 @@ impl Binder {
         }
     }
 
-    fn bind_deferred_expando_assignment(&mut self, node: P<Node>) {
+    fn bind_deferred_expando_assignment(&mut self, node: P<'db, Node<'db>>) {
         let parent = get_parent_of_property_assignment(node);
         let mut symbol = self.lookup_entity(parent, self.block_scope_container.unwrap());
         if symbol.is_none() {
@@ -1740,8 +1787,8 @@ impl Binder {
                 self.add_late_bound_assignment_declaration_to_symbol(node, symbol);
             } else {
                 // We declare expandos only when there are no non-expando declarations for that name.
-                let exports = ast::get_exports(symbol);
-                let existing = (*exports).get(Self::get_declaration_name(node));
+                let exports = ast::get_exports(self.file.db, symbol);
+                let existing = (*exports).get(Self::get_declaration_name(self.file.db, node));
                 if existing.is_none()
                     || existing.unwrap().flags.get().intersects(SymbolFlags::Assignment)
                 {
@@ -1758,7 +1805,7 @@ impl Binder {
     }
 }
 
-fn get_parent_of_property_assignment(node: P<Node>) -> P<Node> {
+fn get_parent_of_property_assignment<'db>(node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     match node.kind() {
         Kind::BinaryExpression => node.as_binary_expression().left().expression().unwrap(),
         Kind::CallExpression => node.arguments()[0],
@@ -1766,8 +1813,8 @@ fn get_parent_of_property_assignment(node: P<Node>) -> P<Node> {
     }
 }
 
-impl Binder {
-    fn bind_exports_or_object_define_property(&mut self, node: P<Node>) {
+impl<'db> Binder<'db> {
+    fn bind_exports_or_object_define_property(&mut self, node: P<'db, Node<'db>>) {
         if self.set_common_js_module_indicator(node) {
             let container = self.file.as_node();
             let flags = if ast::is_binary_expression(node)
@@ -1778,7 +1825,7 @@ impl Binder {
                 SymbolFlags::FunctionScopedVariable
             };
             self.declare_symbol(
-                ast::get_exports(container.symbol().unwrap()),
+                ast::get_exports(self.file.db, container.symbol().unwrap()),
                 container.symbol(),
                 node,
                 flags,
@@ -1788,7 +1835,7 @@ impl Binder {
     }
 }
 
-fn get_initializer_symbol(symbol: Option<P<Symbol>>) -> Option<P<Symbol>> {
+fn get_initializer_symbol<'db>(symbol: Option<P<'db, Symbol<'db>>>) -> Option<P<'db, Symbol<'db>>> {
     let symbol = symbol?;
     let declaration = symbol.value_declaration()?;
     // For an assignment 'fn.xxx = ...', where 'fn' is a previously declared function or a previously
@@ -1816,8 +1863,8 @@ fn get_initializer_symbol(symbol: Option<P<Symbol>>) -> Option<P<Symbol>> {
     None
 }
 
-impl Binder {
-    fn bind_this_property_assignment(&mut self, node: P<Node>) {
+impl<'db> Binder<'db> {
+    fn bind_this_property_assignment(&mut self, node: P<'db, Node<'db>>) {
         if !ast::is_in_js_file(Some(node)) {
             return;
         }
@@ -1864,7 +1911,9 @@ impl Binder {
         }
     }
 
-    fn get_this_class_and_symbol_table(&self) -> (Option<P<Symbol>>, Option<P<SymbolTable>>) {
+    fn get_this_class_and_symbol_table(
+        &self,
+    ) -> (Option<P<'db, Symbol<'db>>>, Option<P<'db, SymbolTable<'db>>>) {
         let Some(this_container) = self.this_container else {
             return (None, None);
         };
@@ -1880,9 +1929,9 @@ impl Binder {
                 // this.property assignment in class member -- bind to the containing class
                 class_symbol = this_container.parent().unwrap().symbol();
                 if ast::is_static(this_container) {
-                    symbol_table = Some(ast::get_exports(class_symbol.unwrap()));
+                    symbol_table = Some(ast::get_exports(self.file.db, class_symbol.unwrap()));
                 } else {
-                    symbol_table = Some(ast::get_members(class_symbol.unwrap()));
+                    symbol_table = Some(ast::get_members(self.file.db, class_symbol.unwrap()));
                 }
             }
             // !!! constructor functions (FunctionDeclaration and FunctionExpression)
@@ -1891,7 +1940,7 @@ impl Binder {
         (class_symbol, symbol_table)
     }
 
-    fn bind_enum_declaration(&mut self, node: P<Node>) {
+    fn bind_enum_declaration(&mut self, node: P<'db, Node<'db>>) {
         if ast::is_enum_const(node) {
             self.bind_block_scoped_declaration(
                 node,
@@ -1907,7 +1956,7 @@ impl Binder {
         }
     }
 
-    fn bind_variable_declaration_or_binding_element(&mut self, node: P<Node>) {
+    fn bind_variable_declaration_or_binding_element(&mut self, node: P<'db, Node<'db>>) {
         self.check_strict_mode_eval_or_arguments(node, node.name());
         if let Some(name) = node.name()
             && !ast::is_binding_pattern(name)
@@ -1949,7 +1998,7 @@ impl Binder {
         }
     }
 
-    fn bind_parameter(&mut self, node: P<Node>) {
+    fn bind_parameter(&mut self, node: P<'db, Node<'db>>) {
         let decl = node.as_parameter_declaration();
         if !node.flags().intersects(NodeFlags::Ambient) {
             // It is a SyntaxError if the identifier eval or arguments appears within a FormalParameterList of a
@@ -1967,7 +2016,7 @@ impl Binder {
             self.bind_anonymous_declaration(
                 node,
                 SymbolFlags::FunctionScopedVariable,
-                alloc_str(&format!("__{index}")),
+                alloc_str(self.file.db, &format!("__{index}")),
             );
         } else {
             self.declare_symbol_and_add_to_symbol_table(
@@ -1987,7 +2036,7 @@ impl Binder {
                     SymbolFlags::None
                 };
             self.declare_symbol(
-                ast::get_members(class_declaration.symbol().unwrap()),
+                ast::get_members(self.file.db, class_declaration.symbol().unwrap()),
                 class_declaration.symbol(),
                 node,
                 flags,
@@ -1996,7 +2045,7 @@ impl Binder {
         }
     }
 
-    fn bind_function_declaration(&mut self, node: P<Node>) {
+    fn bind_function_declaration(&mut self, node: P<'db, Node<'db>>) {
         if !self.file.is_declaration_file()
             && !node.flags().intersects(NodeFlags::Ambient)
             && ast::is_async_function(node)
@@ -2011,7 +2060,7 @@ impl Binder {
         );
     }
 
-    fn get_infer_type_container(node: P<Node>) -> Option<P<Node>> {
+    fn get_infer_type_container(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let extends_type = ast::find_ancestor(Some(node), |n| {
             let parent = n.parent();
             match parent {
@@ -2027,9 +2076,9 @@ impl Binder {
 
     fn bind_anonymous_declaration(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         symbol_flags: SymbolFlags,
-        name: &'static str,
+        name: &'db str,
     ) {
         let symbol = self.new_symbol(symbol_flags, name);
         if symbol_flags.intersects(SymbolFlags::EnumMember | SymbolFlags::ClassMember) {
@@ -2040,7 +2089,7 @@ impl Binder {
 
     fn bind_block_scoped_declaration(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         symbol_flags: SymbolFlags,
         symbol_excludes: SymbolFlags,
     ) {
@@ -2054,7 +2103,7 @@ impl Binder {
             }
             _ => {
                 self.declare_symbol(
-                    ast::get_locals(block_scope_container),
+                    ast::get_locals(self.file.db, block_scope_container),
                     None, /*parent*/
                     node,
                     symbol_flags,
@@ -2064,19 +2113,19 @@ impl Binder {
         }
     }
 
-    fn bind_type_parameter(&mut self, node: P<Node>) {
+    fn bind_type_parameter(&mut self, node: P<'db, Node<'db>>) {
         if node.parent().unwrap().kind() == Kind::InferType {
             let container = Self::get_infer_type_container(node.parent().unwrap());
             if let Some(container) = container {
                 self.declare_symbol(
-                    ast::get_locals(container),
+                    ast::get_locals(self.file.db, container),
                     None, /*parent*/
                     node,
                     SymbolFlags::TypeParameter,
                     SymbolFlags::TypeParameterExcludes,
                 );
             } else {
-                let name = Self::get_declaration_name(node);
+                let name = Self::get_declaration_name(self.file.db, node);
                 self.bind_anonymous_declaration(node, SymbolFlags::TypeParameter, name);
             }
         } else {
@@ -2088,7 +2137,11 @@ impl Binder {
         }
     }
 
-    fn lookup_entity(&self, node: P<Node>, container: P<Node>) -> Option<P<Symbol>> {
+    fn lookup_entity(
+        &self,
+        node: P<'db, Node<'db>>,
+        container: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         if ast::is_identifier(node) {
             return Self::lookup_name(node.text(), container);
         }
@@ -2111,7 +2164,7 @@ impl Binder {
         None
     }
 
-    fn lookup_name(name: &str, container: P<Node>) -> Option<P<Symbol>> {
+    fn lookup_name(name: &str, container: P<'db, Node<'db>>) -> Option<P<'db, Symbol<'db>>> {
         if let Some(locals_container) = container.locals_container_data()
             && let Some(locals) = locals_container.locals.get()
             && let Some(local) = (*locals).get(name)
@@ -2129,7 +2182,7 @@ impl Binder {
     // The binder visits every node in the syntax tree so it is a convenient place to perform a single localized
     // check for reserved words used as identifiers in strict mode code, as well as `yield` or `await` in
     // [Yield] or [Await] contexts, respectively.
-    fn check_contextual_identifier(&mut self, node: P<Node>) {
+    fn check_contextual_identifier(&mut self, node: P<'db, Node<'db>>) {
         // Report error only if there are no parse errors in file
         if self.has_parse_diagnostics {
             return;
@@ -2161,7 +2214,7 @@ impl Binder {
 
     #[cold]
     #[inline(never)]
-    fn check_contextual_keyword(&mut self, node: P<Node>, original_keyword_kind: Kind) {
+    fn check_contextual_keyword(&mut self, node: P<'db, Node<'db>>, original_keyword_kind: Kind) {
         if original_keyword_kind >= Kind::FIRST_FUTURE_RESERVED_WORD
             && original_keyword_kind <= Kind::LAST_FUTURE_RESERVED_WORD
         {
@@ -2192,7 +2245,7 @@ impl Binder {
         }
     }
 
-    fn check_private_identifier(&mut self, node: P<Node>) {
+    fn check_private_identifier(&mut self, node: P<'db, Node<'db>>) {
         if node.text() == "#constructor" {
             // Report error only if there are no parse errors in file
             if self.file.diagnostics().is_empty() {
@@ -2205,7 +2258,7 @@ impl Binder {
         }
     }
 
-    fn get_strict_mode_identifier_message(&self, node: P<Node>) -> &'static Message {
+    fn get_strict_mode_identifier_message(&self, node: P<'db, Node<'db>>) -> &'static Message {
         // Provide specialized messages to help the user understand why we think they're in
         // strict mode.
         if ast::get_containing_class(node).is_some() {
@@ -2219,7 +2272,10 @@ impl Binder {
 }
 
 // Should be called only on prologue directives (ast.IsPrologueDirective(node) should be true)
-fn is_use_strict_prologue_directive(source_file: P<SourceFile>, node: P<Node>) -> bool {
+fn is_use_strict_prologue_directive<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let node_text = scanner::get_source_text_of_node_from_source_file(
         source_file,
         node.expression().unwrap(),
@@ -2230,10 +2286,10 @@ fn is_use_strict_prologue_directive(source_file: P<SourceFile>, node: P<Node>) -
     node_text == "\"use strict\"" || node_text == "'use strict'"
 }
 
-pub fn find_use_strict_prologue(
-    source_file: P<SourceFile>,
-    statements: &[P<Node>],
-) -> Option<P<Node>> {
+pub fn find_use_strict_prologue<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    statements: &[P<'db, Node<'db>>],
+) -> Option<P<'db, Node<'db>>> {
     if let Some(result) = statements.iter().find_map(|&statement| {
         if ast::is_prologue_directive(statement) {
             if is_use_strict_prologue_directive(source_file, statement) {
@@ -2250,15 +2306,15 @@ pub fn find_use_strict_prologue(
     None
 }
 
-impl Binder {
-    fn check_strict_mode_function_name(&mut self, node: P<Node>) {
+impl<'db> Binder<'db> {
+    fn check_strict_mode_function_name(&mut self, node: P<'db, Node<'db>>) {
         if !node.flags().intersects(NodeFlags::Ambient) {
             // It is a SyntaxError if the identifier eval or arguments appears within a FormalParameterList of a strict mode FunctionDeclaration or FunctionExpression (13.1))
             self.check_strict_mode_eval_or_arguments(node, node.name());
         }
     }
 
-    fn check_strict_mode_binary_expression(&mut self, node: P<Node>) {
+    fn check_strict_mode_binary_expression(&mut self, node: P<'db, Node<'db>>) {
         let expr = node.as_binary_expression();
         if ast::is_left_hand_side_expression(expr.left())
             && ast::is_assignment_operator(expr.operator_token().kind())
@@ -2269,7 +2325,7 @@ impl Binder {
         }
     }
 
-    fn check_strict_mode_catch_clause(&mut self, node: P<Node>) {
+    fn check_strict_mode_catch_clause(&mut self, node: P<'db, Node<'db>>) {
         // It is a SyntaxError if a TryStatement with a Catch occurs within strict code and the Identifier of the
         // Catch production is eval or arguments
         let clause = node.as_catch_clause();
@@ -2278,7 +2334,7 @@ impl Binder {
         }
     }
 
-    fn check_strict_mode_delete_expression(&mut self, node: P<Node>) {
+    fn check_strict_mode_delete_expression(&mut self, node: P<'db, Node<'db>>) {
         // Grammar checking
         let expr = node.as_delete_expression();
         if expr.expression().kind() == Kind::Identifier {
@@ -2292,7 +2348,7 @@ impl Binder {
         }
     }
 
-    fn check_strict_mode_postfix_unary_expression(&mut self, node: P<Node>) {
+    fn check_strict_mode_postfix_unary_expression(&mut self, node: P<'db, Node<'db>>) {
         // Grammar checking
         // The identifier eval or arguments may not appear as the LeftHandSideExpression of an
         // Assignment operator(11.13) or of a PostfixExpression(11.3) or as the UnaryExpression
@@ -2303,7 +2359,7 @@ impl Binder {
         );
     }
 
-    fn check_strict_mode_prefix_unary_expression(&mut self, node: P<Node>) {
+    fn check_strict_mode_prefix_unary_expression(&mut self, node: P<'db, Node<'db>>) {
         // Grammar checking
         let expr = node.as_prefix_unary_expression();
         if expr.operator() == Kind::PlusPlusToken || expr.operator() == Kind::MinusMinusToken {
@@ -2311,7 +2367,7 @@ impl Binder {
         }
     }
 
-    fn check_strict_mode_with_statement(&mut self, node: P<Node>) {
+    fn check_strict_mode_with_statement(&mut self, node: P<'db, Node<'db>>) {
         // Grammar checking for withStatement
         self.error_on_first_token(
             node,
@@ -2320,7 +2376,7 @@ impl Binder {
         );
     }
 
-    fn check_strict_mode_labeled_statement(&mut self, node: P<Node>) {
+    fn check_strict_mode_labeled_statement(&mut self, node: P<'db, Node<'db>>) {
         // Grammar checking for labeledStatement
         let data = node.as_labeled_statement();
         if ast::is_declaration_statement(data.statement())
@@ -2331,7 +2387,7 @@ impl Binder {
     }
 }
 
-fn is_eval_or_arguments_identifier(node: P<Node>) -> bool {
+fn is_eval_or_arguments_identifier<'db>(node: P<'db, Node<'db>>) -> bool {
     if ast::is_identifier(node) {
         let text = node.text();
         return text == "eval" || text == "arguments";
@@ -2339,11 +2395,11 @@ fn is_eval_or_arguments_identifier(node: P<Node>) -> bool {
     false
 }
 
-impl Binder {
+impl<'db> Binder<'db> {
     fn check_strict_mode_eval_or_arguments(
         &mut self,
-        context_node: P<Node>,
-        name: Option<P<Node>>,
+        context_node: P<'db, Node<'db>>,
+        name: Option<P<'db, Node<'db>>>,
     ) {
         if let Some(name) = name
             && is_eval_or_arguments_identifier(name)
@@ -2355,7 +2411,10 @@ impl Binder {
         }
     }
 
-    fn get_strict_mode_eval_or_arguments_message(&self, node: P<Node>) -> &'static Message {
+    fn get_strict_mode_eval_or_arguments_message(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> &'static Message {
         // Provide specialized messages to help the user understand why we think they're in strict mode
         if ast::is_class_like(node) || ast::get_containing_class(node).is_some() {
             return &diagnostics::CODE_CONTAINED_IN_A_CLASS_IS_EVALUATED_IN_JAVA_SCRIPT_S_STRICT_MODE_WHICH_DOES_NOT_ALLOW_THIS_USE_OF_0_FOR_MORE_INFORMATION_SEE_HTTPS_COLON_SLASH_SLASHDEVELOPER_MOZILLA_ORG_SLASHEN_US_SLASHDOCS_SLASH_WEB_SLASH_JAVA_SCRIPT_SLASH_REFERENCE_SLASH_STRICT_MODE;
@@ -2369,7 +2428,7 @@ impl Binder {
     // All container nodes are kept on a linked list in declaration order. This list is used by
     // the getLocalNameOfContainer function in the type checker to validate that the local name
     // used for a container is unique.
-    fn bind_container(&mut self, node: P<Node>, container_flags: ContainerFlags) {
+    fn bind_container(&mut self, node: P<'db, Node<'db>>, container_flags: ContainerFlags) {
         // Before we recurse into a node's children, we first save the existing parent, container
         // and block-container.  Then after we pop out of processing the children, we restore
         // these saved values.
@@ -2426,7 +2485,7 @@ impl Binder {
             // A non-async, non-generator IIFE is considered part of the containing control flow. Return statements behave
             // similarly to break statements that exit to a label just past the statement body.
             if !is_immediately_invoked {
-                let flow_start = Self::new_flow_node(FlowFlags::Start);
+                let flow_start = Self::new_flow_node(self.file.db, FlowFlags::Start);
                 self.current_flow = Some(flow_start);
                 if container_flags.intersects(
                     ContainerFlags::IsFunctionExpression
@@ -2438,7 +2497,8 @@ impl Binder {
             // We create a return control flow graph for IIFEs and constructors. For constructors
             // we use the return control flow graph in strict property initialization checks.
             if is_immediately_invoked || node.kind() == Kind::Constructor {
-                self.current_return_target = Some(Self::new_flow_node(FlowFlags::BranchLabel));
+                self.current_return_target =
+                    Some(Self::new_flow_node(self.file.db, FlowFlags::BranchLabel));
             } else {
                 self.current_return_target = None;
             }
@@ -2470,7 +2530,7 @@ impl Binder {
                 node.set_flags(node.flags() | self.emit_flags);
             }
             if let Some(return_target) = self.current_return_target {
-                Self::add_antecedent(self.current_return_target, self.current_flow());
+                Self::add_antecedent(self.file.db, self.current_return_target, self.current_flow());
                 self.current_flow = Some(self.finish_flow_label(return_target));
                 if node.kind() == Kind::Constructor
                     || node.kind() == Kind::ClassStaticBlockDeclaration
@@ -2531,35 +2591,35 @@ impl Binder {
         if ast::is_source_file(node) && self.is_external_or_common_js_module()
             || ast::is_ambient_module(node)
         {
-            Self::bind_common_js_type_exports(node.symbol().unwrap());
+            Self::bind_common_js_type_exports(self.file.db, node.symbol().unwrap());
         }
         self.container = save_container;
         self.this_container = save_this_container;
         self.block_scope_container = saved_block_scope_container;
     }
 
-    fn declare_common_js_variable(&mut self, name: &'static str) {
-        let locals = ast::get_locals(self.file.as_node());
+    fn declare_common_js_variable(&mut self, name: &'db str) {
+        let locals = ast::get_locals(self.file.db, self.file.as_node());
         if (*locals).get(name).is_none() {
             let symbol = self
                 .new_symbol(SymbolFlags::FunctionScopedVariable | SymbolFlags::ModuleExports, name);
-            symbol.set_declarations(&[self.file.as_node()]);
-            symbol.set_value_declaration(Some(self.file.as_node()));
+            symbol.set_declarations(self.file.db, &[self.file.as_node()]);
+            symbol.set_value_declaration(self.file.db, Some(self.file.as_node()));
             if name == "module" {
                 let exports_property =
                     self.new_symbol(SymbolFlags::ModuleExports | SymbolFlags::Property, "exports");
-                exports_property.set_declarations_static(symbol.declarations());
-                exports_property.set_value_declaration(symbol.value_declaration());
+                exports_property.set_declarations_static(self.file.db, symbol.declarations());
+                exports_property.set_value_declaration(self.file.db, symbol.value_declaration());
                 exports_property.set_parent(Some(symbol));
-                let members = SymbolTable::new();
-                members.set("exports", exports_property);
-                symbol.set_members(Some(members));
+                let members = SymbolTable::new(self.file.db);
+                members.set(self.file.db, "exports", exports_property);
+                symbol.set_members(self.file.db, Some(members));
             }
-            locals.set(name, symbol);
+            locals.set(self.file.db, name, symbol);
         }
     }
 
-    fn bind_children(&mut self, node: P<Node>) {
+    fn bind_children(&mut self, node: P<'db, Node<'db>>) {
         let save_in_assignment_pattern = self.in_assignment_pattern;
         // Most nodes aren't valid in an assignment pattern, so we clear the value here
         // and set it before we descend into nodes that could actually be part of an assignment pattern.
@@ -2658,7 +2718,7 @@ impl Binder {
     /// reachable, an owner symbol) the binder state is recorded on the list and the owner symbol, and the
     /// first reader binds the members with it; otherwise the list is parsed now and bound here, as if it had
     /// never been lazy.
-    fn bind_lazy_member_list(&mut self, node: P<Node>) {
+    fn bind_lazy_member_list(&mut self, node: P<'db, Node<'db>>) {
         if !matches!(
             node.kind(),
             Kind::InterfaceDeclaration
@@ -2691,16 +2751,19 @@ impl Binder {
             self.bind_each(nodes);
             return;
         }
-        let ctx = P::new(LazyBindContext {
-            container: self.container,
-            this_container: self.this_container,
-            block_scope_container: self.block_scope_container,
-            last_container: self.last_container,
-            current_flow: self.current_flow,
-            unreachable_flow: self.unreachable_flow,
-        });
+        let ctx = P::new(
+            self.file.db,
+            LazyBindContext {
+                container: self.container,
+                this_container: self.this_container,
+                block_scope_container: self.block_scope_container,
+                last_container: self.last_container,
+                current_flow: self.current_flow,
+                unreachable_flow: self.unreachable_flow,
+            },
+        );
         record.defer(ctx);
-        symbol.unwrap().set_lazy_list(Some(record));
+        symbol.unwrap().set_lazy_list(self.file.db, Some(record));
     }
 
     /// A declaration is about to merge into a symbol whose earlier declaration has a deferred member list: bind that
@@ -2708,7 +2771,7 @@ impl Binder {
     /// members are bound by a binder of their own in the state recorded at the list (as a later reader's would be,
     /// `bind_lazy_list`); containers they add to the container chain are linked in where the list is, before the
     /// containers bound after it, and their symbols and bind diagnostics count as this binder's.
-    fn force_pending_lazy_list(&mut self, record: &LazyNodeList) {
+    fn force_pending_lazy_list(&mut self, record: &LazyNodeList<'db>) {
         let file = self.file;
         record.force_inline(file, &mut |nodes| {
             let ctx = record.bind_context().expect("a deferred list's binder state");
@@ -2732,29 +2795,29 @@ impl Binder {
         });
     }
 
-    fn bind_each_child(&mut self, node: P<Node>) {
+    fn bind_each_child(&mut self, node: P<'db, Node<'db>>) {
         node.for_each_child(&mut |child| self.bind(child));
     }
 
-    fn bind_each(&mut self, nodes: &[P<Node>]) {
+    fn bind_each(&mut self, nodes: &[P<'db, Node<'db>>]) {
         for &node in nodes {
             self.bind(node);
         }
     }
 
-    fn bind_node_list(&mut self, node_list: Option<P<NodeList>>) {
+    fn bind_node_list(&mut self, node_list: Option<P<'db, NodeList<'db>>>) {
         if let Some(node_list) = node_list {
             self.bind_each(node_list.nodes());
         }
     }
 
-    fn bind_modifiers(&mut self, modifiers: Option<P<ast::ModifierList>>) {
+    fn bind_modifiers(&mut self, modifiers: Option<P<'db, ast::ModifierList<'db>>>) {
         if let Some(modifiers) = modifiers {
             self.bind_each(modifiers.nodes());
         }
     }
 
-    fn bind_each_statement_functions_first(&mut self, statements: P<NodeList>) {
+    fn bind_each_statement_functions_first(&mut self, statements: P<'db, NodeList<'db>>) {
         for &node in statements.nodes() {
             if node.kind() == Kind::FunctionDeclaration {
                 self.bind(node);
@@ -2767,7 +2830,11 @@ impl Binder {
         }
     }
 
-    fn set_continue_target(&mut self, node: P<Node>, target: P<FlowNode>) -> P<FlowNode> {
+    fn set_continue_target(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        target: P<'db, FlowNode<'db>>,
+    ) -> P<'db, FlowNode<'db>> {
         let mut node = node;
         let mut index = self.active_label_list.len();
         while index > 0 && node.parent().unwrap().kind() == Kind::LabeledStatement {
@@ -2780,10 +2847,10 @@ impl Binder {
 
     fn do_with_conditional_branches(
         &mut self,
-        action: fn(&mut Binder, Option<P<Node>>) -> bool,
-        value: Option<P<Node>>,
-        true_target: Option<BranchTarget>,
-        false_target: Option<BranchTarget>,
+        action: fn(&mut Binder<'db>, Option<P<'db, Node<'db>>>) -> bool,
+        value: Option<P<'db, Node<'db>>>,
+        true_target: Option<BranchTarget<'db>>,
+        false_target: Option<BranchTarget<'db>>,
     ) {
         let saved_true_target = self.current_true_target;
         let saved_false_target = self.current_false_target;
@@ -2796,9 +2863,9 @@ impl Binder {
 
     fn bind_condition(
         &mut self,
-        node: Option<P<Node>>,
-        true_target: Option<BranchTarget>,
-        false_target: Option<BranchTarget>,
+        node: Option<P<'db, Node<'db>>>,
+        true_target: Option<BranchTarget<'db>>,
+        false_target: Option<BranchTarget<'db>>,
     ) {
         self.do_with_conditional_branches(Binder::bind, node, true_target, false_target);
         let is_logical_like = match node {
@@ -2821,9 +2888,9 @@ impl Binder {
 
     fn bind_iterative_statement(
         &mut self,
-        node: P<Node>,
-        break_target: Option<BranchTarget>,
-        continue_target: Option<BranchTarget>,
+        node: P<'db, Node<'db>>,
+        break_target: Option<BranchTarget<'db>>,
+        continue_target: Option<BranchTarget<'db>>,
     ) {
         let save_break_target = self.current_break_target;
         let save_continue_target = self.current_continue_target;
@@ -2835,12 +2902,12 @@ impl Binder {
     }
 }
 
-fn is_logical_assignment_expression(node: P<Node>) -> bool {
+fn is_logical_assignment_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_logical_or_coalescing_assignment_expression(ast::skip_parentheses(node))
 }
 
-impl Binder {
-    fn bind_assignment_target_flow(&mut self, node: P<Node>) {
+impl<'db> Binder<'db> {
+    fn bind_assignment_target_flow(&mut self, node: P<'db, Node<'db>>) {
         match node.kind() {
             Kind::ArrayLiteralExpression => {
                 for &e in node.elements() {
@@ -2879,7 +2946,7 @@ impl Binder {
         }
     }
 
-    fn bind_destructuring_target_flow(&mut self, node: P<Node>) {
+    fn bind_destructuring_target_flow(&mut self, node: P<'db, Node<'db>>) {
         if ast::is_binary_expression(node)
             && node.as_binary_expression().operator_token().kind() == Kind::EqualsToken
         {
@@ -2889,12 +2956,12 @@ impl Binder {
         }
     }
 
-    fn bind_while_statement(&mut self, node: P<Node>) {
+    fn bind_while_statement(&mut self, node: P<'db, Node<'db>>) {
         let stmt = node.as_while_statement();
-        let loop_label = Self::create_loop_label();
+        let loop_label = Self::create_loop_label(self.file.db);
         let pre_while_label = self.set_continue_target(node, loop_label);
         let [pre_body_label, post_while_label] = self.create_local_labels();
-        Self::add_antecedent(Some(pre_while_label), self.current_flow());
+        Self::add_antecedent(self.file.db, Some(pre_while_label), self.current_flow());
         self.current_flow = Some(pre_while_label);
         self.bind_condition(Some(stmt.expression()), Some(pre_body_label), Some(post_while_label));
         self.current_flow = Some(self.finish_local_flow_label(pre_body_label));
@@ -2903,24 +2970,24 @@ impl Binder {
             Some(post_while_label),
             Some(BranchTarget::Existing(pre_while_label)),
         );
-        Self::add_antecedent(Some(pre_while_label), self.current_flow());
+        Self::add_antecedent(self.file.db, Some(pre_while_label), self.current_flow());
         self.current_flow = Some(self.finish_local_flow_label(post_while_label));
     }
 
-    fn bind_do_statement(&mut self, node: P<Node>) {
+    fn bind_do_statement(&mut self, node: P<'db, Node<'db>>) {
         let stmt = node.as_do_statement();
-        let pre_do_label = Self::create_loop_label();
-        let branch_label = Self::create_branch_label();
+        let pre_do_label = Self::create_loop_label(self.file.db);
+        let branch_label = Self::create_branch_label(self.file.db);
         let pre_condition_label = self.set_continue_target(node, branch_label);
         let [post_do_label] = self.create_local_labels();
-        Self::add_antecedent(Some(pre_do_label), self.current_flow());
+        Self::add_antecedent(self.file.db, Some(pre_do_label), self.current_flow());
         self.current_flow = Some(pre_do_label);
         self.bind_iterative_statement(
             stmt.statement(),
             Some(post_do_label),
             Some(BranchTarget::Existing(pre_condition_label)),
         );
-        Self::add_antecedent(Some(pre_condition_label), self.current_flow());
+        Self::add_antecedent(self.file.db, Some(pre_condition_label), self.current_flow());
         self.current_flow = Some(self.finish_flow_label(pre_condition_label));
         self.bind_condition(
             Some(stmt.expression()),
@@ -2930,7 +2997,7 @@ impl Binder {
         self.current_flow = Some(self.finish_local_flow_label(post_do_label));
     }
 
-    fn bind_for_statement(&mut self, node: P<Node>) {
+    fn bind_for_statement(&mut self, node: P<'db, Node<'db>>) {
         let stmt = node.as_for_statement();
         self.bind(stmt.initializer());
         if self.current_flow == Some(self.unreachable_flow) {
@@ -2944,10 +3011,10 @@ impl Binder {
             self.bind(stmt.incrementor());
             return;
         }
-        let loop_label = Self::create_loop_label();
+        let loop_label = Self::create_loop_label(self.file.db);
         let pre_loop_label = self.set_continue_target(node, loop_label);
         let [pre_body_label, pre_incrementor_label, post_loop_label] = self.create_local_labels();
-        Self::add_antecedent(Some(pre_loop_label), self.current_flow());
+        Self::add_antecedent(self.file.db, Some(pre_loop_label), self.current_flow());
         self.current_flow = Some(pre_loop_label);
         self.bind_condition(stmt.condition(), Some(pre_body_label), Some(post_loop_label));
         self.current_flow = Some(self.finish_local_flow_label(pre_body_label));
@@ -2959,11 +3026,11 @@ impl Binder {
         self.add_branch_antecedent(Some(pre_incrementor_label), self.current_flow());
         self.current_flow = Some(self.finish_local_flow_label(pre_incrementor_label));
         self.bind(stmt.incrementor());
-        Self::add_antecedent(Some(pre_loop_label), self.current_flow());
+        Self::add_antecedent(self.file.db, Some(pre_loop_label), self.current_flow());
         self.current_flow = Some(self.finish_local_flow_label(post_loop_label));
     }
 
-    fn bind_for_in_or_for_of_statement(&mut self, node: P<Node>) {
+    fn bind_for_in_or_for_of_statement(&mut self, node: P<'db, Node<'db>>) {
         let stmt = node.as_for_in_or_of_statement();
         self.bind(stmt.expression());
         if self.current_flow == Some(self.unreachable_flow) {
@@ -2976,10 +3043,10 @@ impl Binder {
             self.bind(stmt.statement());
             return;
         }
-        let loop_label = Self::create_loop_label();
+        let loop_label = Self::create_loop_label(self.file.db);
         let pre_loop_label = self.set_continue_target(node, loop_label);
         let [post_loop_label] = self.create_local_labels();
-        Self::add_antecedent(Some(pre_loop_label), self.current_flow());
+        Self::add_antecedent(self.file.db, Some(pre_loop_label), self.current_flow());
         self.current_flow = Some(pre_loop_label);
         if node.kind() == Kind::ForOfStatement {
             self.bind(stmt.await_modifier());
@@ -2994,11 +3061,11 @@ impl Binder {
             Some(post_loop_label),
             Some(BranchTarget::Existing(pre_loop_label)),
         );
-        Self::add_antecedent(Some(pre_loop_label), self.current_flow());
+        Self::add_antecedent(self.file.db, Some(pre_loop_label), self.current_flow());
         self.current_flow = Some(self.finish_local_flow_label(post_loop_label));
     }
 
-    fn bind_if_statement(&mut self, node: P<Node>) {
+    fn bind_if_statement(&mut self, node: P<'db, Node<'db>>) {
         let stmt = node.as_if_statement();
         let [then_label, else_label, post_if_label] = self.create_local_labels();
         self.bind_condition(Some(stmt.expression()), Some(then_label), Some(else_label));
@@ -3011,23 +3078,23 @@ impl Binder {
         self.current_flow = Some(self.finish_local_flow_label(post_if_label));
     }
 
-    fn bind_return_statement(&mut self, node: P<Node>) {
+    fn bind_return_statement(&mut self, node: P<'db, Node<'db>>) {
         self.bind(node.expression());
         if self.current_return_target.is_some() {
-            Self::add_antecedent(self.current_return_target, self.current_flow());
+            Self::add_antecedent(self.file.db, self.current_return_target, self.current_flow());
         }
         self.current_flow = Some(self.unreachable_flow);
         self.has_explicit_return = true;
         self.has_flow_effects = true;
     }
 
-    fn bind_throw_statement(&mut self, node: P<Node>) {
+    fn bind_throw_statement(&mut self, node: P<'db, Node<'db>>) {
         self.bind(node.expression());
         self.current_flow = Some(self.unreachable_flow);
         self.has_flow_effects = true;
     }
 
-    fn bind_break_statement(&mut self, node: P<Node>) {
+    fn bind_break_statement(&mut self, node: P<'db, Node<'db>>) {
         self.bind_break_or_continue_statement(
             node.label(),
             self.current_break_target,
@@ -3035,7 +3102,7 @@ impl Binder {
         );
     }
 
-    fn bind_continue_statement(&mut self, node: P<Node>) {
+    fn bind_continue_statement(&mut self, node: P<'db, Node<'db>>) {
         self.bind_break_or_continue_statement(
             node.label(),
             self.current_continue_target,
@@ -3045,9 +3112,9 @@ impl Binder {
 
     fn bind_break_or_continue_statement(
         &mut self,
-        label: Option<P<Node>>,
-        current_target: Option<BranchTarget>,
-        get_target: fn(&ActiveLabel) -> Option<P<FlowNode>>,
+        label: Option<P<'db, Node<'db>>>,
+        current_target: Option<BranchTarget<'db>>,
+        get_target: fn(&ActiveLabel<'db>) -> Option<P<'db, FlowNode<'db>>>,
     ) {
         self.bind(label);
         if let Some(label) = label {
@@ -3066,7 +3133,7 @@ impl Binder {
         self.active_label_list.iter().rposition(|label| label.name == name)
     }
 
-    fn bind_break_or_continue_flow(&mut self, flow_label: Option<BranchTarget>) {
+    fn bind_break_or_continue_flow(&mut self, flow_label: Option<BranchTarget<'db>>) {
         if flow_label.is_some() {
             self.add_branch_antecedent(flow_label, self.current_flow());
             self.current_flow = Some(self.unreachable_flow);
@@ -3074,7 +3141,7 @@ impl Binder {
         }
     }
 
-    fn bind_try_statement(&mut self, node: P<Node>) {
+    fn bind_try_statement(&mut self, node: P<'db, Node<'db>>) {
         // We conservatively assume that *any* code in the try block can cause an exception, but we only need
         // to track code that causes mutations (because only mutations widen the possible control flow type of
         // a variable). The exceptionLabel is the target label for control flows that result from exceptions.
@@ -3084,27 +3151,27 @@ impl Binder {
         let stmt = node.as_try_statement();
         let save_return_target = self.current_return_target;
         let save_exception_target = self.current_exception_target;
-        let normal_exit_label = Self::create_branch_label();
-        let return_label = Self::create_branch_label();
-        let mut exception_label = Self::create_branch_label();
+        let normal_exit_label = Self::create_branch_label(self.file.db);
+        let return_label = Self::create_branch_label(self.file.db);
+        let mut exception_label = Self::create_branch_label(self.file.db);
         if stmt.finally_block().is_some() {
             self.current_return_target = Some(return_label);
         }
-        Self::add_antecedent(Some(exception_label), self.current_flow());
+        Self::add_antecedent(self.file.db, Some(exception_label), self.current_flow());
         self.current_exception_target = Some(exception_label);
         self.bind(stmt.try_block());
-        Self::add_antecedent(Some(normal_exit_label), self.current_flow());
+        Self::add_antecedent(self.file.db, Some(normal_exit_label), self.current_flow());
         if stmt.catch_clause().is_some() {
             // Start of catch clause is the target of exceptions from try block.
             self.current_flow = Some(self.finish_flow_label(exception_label));
             // The currentExceptionTarget now represents control flows from exceptions in the catch clause.
             // Effectively, in a try-catch-finally, if an exception occurs in the try block, the catch block
             // acts like a second try block.
-            exception_label = Self::create_branch_label();
-            Self::add_antecedent(Some(exception_label), self.current_flow());
+            exception_label = Self::create_branch_label(self.file.db);
+            Self::add_antecedent(self.file.db, Some(exception_label), self.current_flow());
             self.current_exception_target = Some(exception_label);
             self.bind(stmt.catch_clause());
-            Self::add_antecedent(Some(normal_exit_label), self.current_flow());
+            Self::add_antecedent(self.file.db, Some(normal_exit_label), self.current_flow());
         }
         self.current_return_target = save_return_target;
         self.current_exception_target = save_exception_target;
@@ -3123,10 +3190,14 @@ impl Binder {
             // inject a ReduceLabel node into the control flow graph. This node contains an alternate reduced
             // set of antecedents for the pre-finally label. As control flow analysis passes by a ReduceLabel
             // node, the pre-finally label is temporarily switched to the reduced antecedent set.
-            let finally_label = Self::create_branch_label();
-            let rest =
-                Self::combine_flow_lists(exception_label.antecedents(), return_label.antecedents());
-            let combined = Self::combine_flow_lists(normal_exit_label.antecedents(), rest);
+            let finally_label = Self::create_branch_label(self.file.db);
+            let rest = Self::combine_flow_lists(
+                self.file.db,
+                exception_label.antecedents(),
+                return_label.antecedents(),
+            );
+            let combined =
+                Self::combine_flow_lists(self.file.db, normal_exit_label.antecedents(), rest);
             finally_label.set_antecedents(combined);
             self.current_flow = Some(finally_label);
             self.bind(stmt.finally_block());
@@ -3138,11 +3209,12 @@ impl Binder {
                 // flow that goes back through the finally block and back through only the return statements.
                 if self.current_return_target.is_some() && return_label.antecedents().is_some() {
                     let reduce = Self::create_reduce_label(
+                        self.file.db,
                         finally_label,
                         return_label.antecedents(),
                         self.current_flow(),
                     );
-                    Self::add_antecedent(self.current_return_target, reduce);
+                    Self::add_antecedent(self.file.db, self.current_return_target, reduce);
                 }
                 // If we have an outer exception target (i.e. a containing try-finally or try-catch-finally), add a
                 // control flow that goes back through the finally block and back through each possible exception source.
@@ -3150,17 +3222,19 @@ impl Binder {
                     && exception_label.antecedents().is_some()
                 {
                     let reduce = Self::create_reduce_label(
+                        self.file.db,
                         finally_label,
                         exception_label.antecedents(),
                         self.current_flow(),
                     );
-                    Self::add_antecedent(self.current_exception_target, reduce);
+                    Self::add_antecedent(self.file.db, self.current_exception_target, reduce);
                 }
                 // If the end of the finally block is reachable, but the end of the try and catch blocks are not,
                 // convert the current flow to unreachable. For example, 'try { return 1; } finally { ... }' should
                 // result in an unreachable current control flow.
                 if normal_exit_label.antecedents().is_some() {
                     self.current_flow = Some(Self::create_reduce_label(
+                        self.file.db,
                         finally_label,
                         normal_exit_label.antecedents(),
                         self.current_flow(),
@@ -3174,16 +3248,16 @@ impl Binder {
         }
     }
 
-    fn bind_switch_statement(&mut self, node: P<Node>) {
+    fn bind_switch_statement(&mut self, node: P<'db, Node<'db>>) {
         let stmt = node.as_switch_statement();
-        let post_switch_label = Self::create_branch_label();
+        let post_switch_label = Self::create_branch_label(self.file.db);
         self.bind(stmt.expression());
         let save_break_target = self.current_break_target;
         let save_pre_switch_case_flow = self.pre_switch_case_flow;
         self.current_break_target = Some(BranchTarget::Existing(post_switch_label));
         self.pre_switch_case_flow = self.current_flow;
         self.bind(stmt.case_block());
-        Self::add_antecedent(Some(post_switch_label), self.current_flow());
+        Self::add_antecedent(self.file.db, Some(post_switch_label), self.current_flow());
         let has_default = stmt
             .case_block()
             .as_case_block()
@@ -3192,22 +3266,27 @@ impl Binder {
             .iter()
             .any(|c| c.kind() == Kind::DefaultClause);
         if !has_default {
-            let clause =
-                Self::create_flow_switch_clause(self.pre_switch_case_flow.unwrap(), node, 0, 0);
-            Self::add_antecedent(Some(post_switch_label), clause);
+            let clause = Self::create_flow_switch_clause(
+                self.file.db,
+                self.pre_switch_case_flow.unwrap(),
+                node,
+                0,
+                0,
+            );
+            Self::add_antecedent(self.file.db, Some(post_switch_label), clause);
         }
         self.current_break_target = save_break_target;
         self.pre_switch_case_flow = save_pre_switch_case_flow;
         self.current_flow = Some(self.finish_flow_label(post_switch_label));
     }
 
-    fn bind_case_block(&mut self, node: P<Node>) {
+    fn bind_case_block(&mut self, node: P<'db, Node<'db>>) {
         let switch_statement = node.parent().unwrap();
         let clauses = node.as_case_block().clauses().nodes();
         let is_narrowing_switch = switch_statement.expression().unwrap().kind()
             == Kind::TrueKeyword
             || is_narrowing_expression(switch_statement.expression().unwrap());
-        let mut fallthrough_flow: P<FlowNode> = self.unreachable_flow;
+        let mut fallthrough_flow: P<'db, FlowNode<'db>> = self.unreachable_flow;
         let mut i = 0;
         while i < clauses.len() {
             let clause_start = i;
@@ -3218,18 +3297,19 @@ impl Binder {
                 self.bind(clauses[i]);
                 i += 1;
             }
-            let pre_case_label = Self::create_branch_label();
+            let pre_case_label = Self::create_branch_label(self.file.db);
             let mut pre_case_flow = self.pre_switch_case_flow.unwrap();
             if is_narrowing_switch {
                 pre_case_flow = Self::create_flow_switch_clause(
+                    self.file.db,
                     self.pre_switch_case_flow.unwrap(),
                     switch_statement,
                     clause_start,
                     i + 1,
                 );
             }
-            Self::add_antecedent(Some(pre_case_label), pre_case_flow);
-            Self::add_antecedent(Some(pre_case_label), fallthrough_flow);
+            Self::add_antecedent(self.file.db, Some(pre_case_label), pre_case_flow);
+            Self::add_antecedent(self.file.db, Some(pre_case_label), fallthrough_flow);
             self.current_flow = Some(self.finish_flow_label(pre_case_label));
             let clause = clauses[i];
             self.bind(clause);
@@ -3246,7 +3326,7 @@ impl Binder {
         }
     }
 
-    fn bind_case_or_default_clause(&mut self, node: P<Node>) {
+    fn bind_case_or_default_clause(&mut self, node: P<'db, Node<'db>>) {
         let clause = node.case_or_default_clause_data().unwrap();
         if node.kind() == Kind::CaseClause {
             let save_current_flow = self.current_flow;
@@ -3257,13 +3337,13 @@ impl Binder {
         self.bind_each(clause.statements().nodes());
     }
 
-    fn bind_expression_statement(&mut self, node: P<Node>) {
+    fn bind_expression_statement(&mut self, node: P<'db, Node<'db>>) {
         let stmt = node.as_expression_statement();
         self.bind(stmt.expression());
         self.maybe_bind_expression_flow_if_call(stmt.expression());
     }
 
-    fn maybe_bind_expression_flow_if_call(&mut self, node: P<Node>) {
+    fn maybe_bind_expression_flow_if_call(&mut self, node: P<'db, Node<'db>>) {
         // A top level or comma expression call expression with a dotted function name and at least one argument
         // is potentially an assertion and is therefore included in the control flow.
         if ast::is_call_expression(node) {
@@ -3274,9 +3354,9 @@ impl Binder {
         }
     }
 
-    fn bind_labeled_statement(&mut self, node: P<Node>) {
+    fn bind_labeled_statement(&mut self, node: P<'db, Node<'db>>) {
         let stmt = node.as_labeled_statement();
-        let post_statement_label = Self::create_branch_label();
+        let post_statement_label = Self::create_branch_label(self.file.db);
         self.active_label_list.push(ActiveLabel {
             name: stmt.label().text(),
             break_target: Some(post_statement_label),
@@ -3290,11 +3370,11 @@ impl Binder {
             stmt.label().set_flags(stmt.label().flags() | NodeFlags::Unreachable);
         }
         self.active_label_list.pop();
-        Self::add_antecedent(Some(post_statement_label), self.current_flow());
+        Self::add_antecedent(self.file.db, Some(post_statement_label), self.current_flow());
         self.current_flow = Some(self.finish_flow_label(post_statement_label));
     }
 
-    fn bind_prefix_unary_expression_flow(&mut self, node: P<Node>) {
+    fn bind_prefix_unary_expression_flow(&mut self, node: P<'db, Node<'db>>) {
         let expr = node.as_prefix_unary_expression();
         if expr.operator() == Kind::ExclamationToken {
             std::mem::swap(&mut self.current_true_target, &mut self.current_false_target);
@@ -3308,7 +3388,7 @@ impl Binder {
         }
     }
 
-    fn bind_postfix_unary_expression_flow(&mut self, node: P<Node>) {
+    fn bind_postfix_unary_expression_flow(&mut self, node: P<'db, Node<'db>>) {
         let expr = node.as_postfix_unary_expression();
         self.bind_each_child(node);
         if expr.operator() == Kind::PlusPlusToken || expr.operator() == Kind::MinusMinusToken {
@@ -3316,7 +3396,7 @@ impl Binder {
         }
     }
 
-    fn bind_destructuring_assignment_flow(&mut self, node: P<Node>) {
+    fn bind_destructuring_assignment_flow(&mut self, node: P<'db, Node<'db>>) {
         let expr = node.as_binary_expression();
         if self.in_assignment_pattern {
             self.in_assignment_pattern = false;
@@ -3336,7 +3416,7 @@ impl Binder {
         self.bind_assignment_target_flow(expr.left());
     }
 
-    fn bind_binary_expression_flow(&mut self, node: P<Node>) {
+    fn bind_binary_expression_flow(&mut self, node: P<'db, Node<'db>>) {
         let expr = node.as_binary_expression();
         let operator = expr.operator_token().kind();
         if ast::is_logical_or_coalescing_binary_operator(operator)
@@ -3396,9 +3476,9 @@ impl Binder {
 
     fn bind_logical_like_expression(
         &mut self,
-        node: P<Node>,
-        true_target: Option<BranchTarget>,
-        false_target: Option<BranchTarget>,
+        node: P<'db, Node<'db>>,
+        true_target: Option<BranchTarget<'db>>,
+        false_target: Option<BranchTarget<'db>>,
     ) {
         let expr = node.as_binary_expression();
         let [pre_right_label] = self.create_local_labels();
@@ -3436,7 +3516,7 @@ impl Binder {
         }
     }
 
-    fn bind_delete_expression_flow(&mut self, node: P<Node>) {
+    fn bind_delete_expression_flow(&mut self, node: P<'db, Node<'db>>) {
         let expr = node.as_delete_expression();
         self.bind_each_child(node);
         if expr.expression().kind() == Kind::PropertyAccessExpression {
@@ -3444,7 +3524,7 @@ impl Binder {
         }
     }
 
-    fn bind_conditional_expression_flow(&mut self, node: P<Node>) {
+    fn bind_conditional_expression_flow(&mut self, node: P<'db, Node<'db>>) {
         let expr = node.as_conditional_expression();
         let [true_label, false_label, post_expression_label] = self.create_local_labels();
         let save_current_flow = self.current_flow;
@@ -3468,7 +3548,7 @@ impl Binder {
         self.has_flow_effects = self.has_flow_effects || save_has_flow_effects;
     }
 
-    fn bind_variable_declaration_flow(&mut self, node: P<Node>) {
+    fn bind_variable_declaration_flow(&mut self, node: P<'db, Node<'db>>) {
         self.bind_each_child(node);
         if node.initializer().is_some()
             || ast::is_for_in_or_of_statement(node.parent().unwrap().parent().unwrap())
@@ -3477,7 +3557,7 @@ impl Binder {
         }
     }
 
-    fn bind_initialized_variable_flow(&mut self, node: P<Node>) {
+    fn bind_initialized_variable_flow(&mut self, node: P<'db, Node<'db>>) {
         let name = match node.kind() {
             Kind::VariableDeclaration | Kind::BindingElement => node.name(),
             _ => None,
@@ -3492,7 +3572,7 @@ impl Binder {
         }
     }
 
-    fn bind_access_expression_flow(&mut self, node: P<Node>) {
+    fn bind_access_expression_flow(&mut self, node: P<'db, Node<'db>>) {
         if ast::is_optional_chain(node) {
             self.bind_optional_chain_flow(node);
         } else {
@@ -3500,7 +3580,7 @@ impl Binder {
         }
     }
 
-    fn bind_optional_chain_flow(&mut self, node: P<Node>) {
+    fn bind_optional_chain_flow(&mut self, node: P<'db, Node<'db>>) {
         if is_top_level_logical_expression(node) {
             let [post_expression_label] = self.create_local_labels();
             let save_current_flow = self.current_flow;
@@ -3524,9 +3604,9 @@ impl Binder {
 
     fn bind_optional_chain(
         &mut self,
-        node: P<Node>,
-        true_target: Option<BranchTarget>,
-        false_target: Option<BranchTarget>,
+        node: P<'db, Node<'db>>,
+        true_target: Option<BranchTarget<'db>>,
+        false_target: Option<BranchTarget<'db>>,
     ) {
         // For an optional chain, we emulate the behavior of a logical expression:
         //
@@ -3573,9 +3653,9 @@ impl Binder {
 
     fn bind_optional_expression(
         &mut self,
-        node: P<Node>,
-        true_target: Option<BranchTarget>,
-        false_target: Option<BranchTarget>,
+        node: P<'db, Node<'db>>,
+        true_target: Option<BranchTarget<'db>>,
+        false_target: Option<BranchTarget<'db>>,
     ) {
         self.do_with_conditional_branches(Binder::bind, Some(node), true_target, false_target);
         if !ast::is_optional_chain(node) || ast::is_outermost_optional_chain(node) {
@@ -3594,7 +3674,7 @@ impl Binder {
         }
     }
 
-    fn bind_optional_chain_rest(&mut self, node: P<Node>) -> bool {
+    fn bind_optional_chain_rest(&mut self, node: P<'db, Node<'db>>) -> bool {
         match node.kind() {
             Kind::PropertyAccessExpression => {
                 self.bind(node.question_dot_token());
@@ -3614,7 +3694,7 @@ impl Binder {
         false
     }
 
-    fn bind_call_expression_flow(&mut self, node: P<Node>) {
+    fn bind_call_expression_flow(&mut self, node: P<'db, Node<'db>>) {
         let call = node.as_call_expression();
         if ast::is_optional_chain(node) {
             self.bind_optional_chain_flow(node);
@@ -3651,7 +3731,7 @@ impl Binder {
         }
     }
 
-    fn bind_non_null_expression_flow(&mut self, node: P<Node>) {
+    fn bind_non_null_expression_flow(&mut self, node: P<'db, Node<'db>>) {
         if ast::is_optional_chain(node) {
             self.bind_optional_chain_flow(node);
         } else {
@@ -3659,7 +3739,7 @@ impl Binder {
         }
     }
 
-    fn bind_binding_element_flow(&mut self, node: P<Node>) {
+    fn bind_binding_element_flow(&mut self, node: P<'db, Node<'db>>) {
         // When evaluating a binding pattern, the initializer is evaluated before the binding pattern, per:
         // - https://tc39.es/ecma262/#sec-destructuring-binding-patterns-runtime-semantics-iteratorbindinginitialization
         //   - `BindingElement: BindingPattern Initializer?`
@@ -3672,7 +3752,7 @@ impl Binder {
         self.bind(node.name());
     }
 
-    fn bind_parameter_flow(&mut self, node: P<Node>) {
+    fn bind_parameter_flow(&mut self, node: P<'db, Node<'db>>) {
         let param = node.as_parameter_declaration();
         self.bind_modifiers(node.modifiers());
         self.bind(param.dot_dot_dot_token());
@@ -3683,7 +3763,7 @@ impl Binder {
     }
 
     // a BindingElement/Parameter does not have side effects if initializers are not evaluated and used. (see GH#49759)
-    fn bind_initializer(&mut self, node: Option<P<Node>>) {
+    fn bind_initializer(&mut self, node: Option<P<'db, Node<'db>>>) {
         let Some(node) = node else {
             return;
         };
@@ -3692,20 +3772,23 @@ impl Binder {
         if entry_flow == Some(self.unreachable_flow) || entry_flow == self.current_flow {
             return;
         }
-        let exit_flow = Self::create_branch_label();
-        Self::add_antecedent(Some(exit_flow), entry_flow.unwrap());
-        Self::add_antecedent(Some(exit_flow), self.current_flow());
+        let exit_flow = Self::create_branch_label(self.file.db);
+        Self::add_antecedent(self.file.db, Some(exit_flow), entry_flow.unwrap());
+        Self::add_antecedent(self.file.db, Some(exit_flow), self.current_flow());
         self.current_flow = Some(self.finish_flow_label(exit_flow));
     }
 }
 
-fn set_flow_node(node: P<Node>, flow_node: Option<P<FlowNode>>) {
+fn set_flow_node<'db>(node: P<'db, Node<'db>>, flow_node: Option<P<'db, FlowNode<'db>>>) {
     if node.has_flow_node_data() {
         node.set_flow_node(flow_node);
     }
 }
 
-fn set_return_flow_node(node: P<Node>, return_flow_node: Option<P<FlowNode>>) {
+fn set_return_flow_node<'db>(
+    node: P<'db, Node<'db>>,
+    return_flow_node: Option<P<'db, FlowNode<'db>>>,
+) {
     match node.kind() {
         Kind::Constructor => {
             node.as_constructor_declaration().set_return_flow_node(return_flow_node);
@@ -3723,12 +3806,12 @@ fn set_return_flow_node(node: P<Node>, return_flow_node: Option<P<FlowNode>>) {
     }
 }
 
-fn is_generator_function_expression(node: P<Node>) -> bool {
+fn is_generator_function_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_function_expression(node) && node.body_data().unwrap().asterisk_token.is_some()
 }
 
-impl Binder {
-    fn add_to_container_chain(&mut self, next: P<Node>) {
+impl<'db> Binder<'db> {
+    fn add_to_container_chain(&mut self, next: P<'db, Node<'db>>) {
         if let Some(last_container) = self.last_container {
             last_container.locals_container_data().unwrap().next_container.set(Some(next));
         }
@@ -3737,8 +3820,8 @@ impl Binder {
 
     fn add_declaration_to_symbol(
         &mut self,
-        symbol: P<Symbol>,
-        node: P<Node>,
+        symbol: P<'db, Symbol<'db>>,
+        node: P<'db, Node<'db>>,
         symbol_flags: SymbolFlags,
     ) {
         // tsrs-only (`bind_lazy_member_list`): a declaration that fills a table the deferred list fills merges into the
@@ -3759,17 +3842,20 @@ impl Binder {
         node.declaration_data().unwrap().symbol.set(Some(symbol));
         let declarations = symbol.declarations();
         if declarations.is_empty() {
-            symbol.set_declarations_static(std::slice::from_ref(self.new_single_declaration(node)));
+            symbol.set_declarations_static(
+                self.file.db,
+                std::slice::from_ref(self.new_single_declaration(node)),
+            );
         } else if !declarations.contains(&node) {
-            symbol.append_declarations(&[node]);
+            symbol.append_declarations(self.file.db, &[node]);
         }
         self.check_const_enum_module(symbol, flags);
         if symbol_flags.intersects(SymbolFlags::Value) {
-            set_value_declaration(symbol, node);
+            set_value_declaration(self.file.db, symbol, node);
         }
     }
 
-    fn check_const_enum_module(&mut self, symbol: P<Symbol>, flags: SymbolFlags) {
+    fn check_const_enum_module(&mut self, symbol: P<'db, Symbol<'db>>, flags: SymbolFlags) {
         // A merge with a class, function or regular enum clears the const-enum-only marker.
         if flags.intersects(SymbolFlags::ConstEnumOnlyModule)
             && flags
@@ -3781,7 +3867,11 @@ impl Binder {
     }
 }
 
-pub fn set_value_declaration(symbol: P<Symbol>, node: P<Node>) {
+pub fn set_value_declaration<'db>(
+    db: tsrs_ast::Db<'db>,
+    symbol: P<'db, Symbol<'db>>,
+    node: P<'db, Node<'db>>,
+) {
     let value_declaration = symbol.value_declaration();
     let replace = match value_declaration {
         None => true,
@@ -3794,7 +3884,7 @@ pub fn set_value_declaration(symbol: P<Symbol>, node: P<Node>) {
     if replace {
         // Non-assignment declarations take precedence over assignment declarations and
         // non-namespace declarations take precedence over namespace declarations.
-        symbol.set_value_declaration(Some(node));
+        symbol.set_value_declaration(db, Some(node));
     }
 }
 
@@ -3803,7 +3893,7 @@ pub fn set_value_declaration(symbol: P<Symbol>, node: P<Node>) {
     reason = "Measured fewer binder instructions by inlining container classification"
 )]
 #[inline(always)]
-pub fn get_container_flags(node: P<Node>) -> ContainerFlags {
+pub fn get_container_flags<'db>(node: P<'db, Node<'db>>) -> ContainerFlags {
     match node.kind() {
         Kind::ClassExpression
         | Kind::ClassDeclaration
@@ -3897,7 +3987,7 @@ pub fn get_container_flags(node: P<Node>) -> ContainerFlags {
     }
 }
 
-fn is_narrowing_expression(expr: P<Node>) -> bool {
+fn is_narrowing_expression<'db>(expr: P<'db, Node<'db>>) -> bool {
     match expr.kind() {
         Kind::Identifier | Kind::ThisKeyword => true,
         Kind::PropertyAccessExpression | Kind::ElementAccessExpression => {
@@ -3916,7 +4006,7 @@ fn is_narrowing_expression(expr: P<Node>) -> bool {
     }
 }
 
-fn contains_narrowable_reference(expr: P<Node>) -> bool {
+fn contains_narrowable_reference<'db>(expr: P<'db, Node<'db>>) -> bool {
     if is_narrowable_reference(expr) {
         return true;
     }
@@ -3934,7 +4024,7 @@ fn contains_narrowable_reference(expr: P<Node>) -> bool {
     false
 }
 
-fn is_narrowable_reference(mut node: P<Node>) -> bool {
+fn is_narrowable_reference<'db>(mut node: P<'db, Node<'db>>) -> bool {
     loop {
         match node.kind() {
             Kind::Identifier | Kind::ThisKeyword | Kind::SuperKeyword | Kind::MetaProperty => {
@@ -3974,7 +4064,7 @@ fn is_narrowable_reference(mut node: P<Node>) -> bool {
     }
 }
 
-fn has_narrowable_argument(expr: P<Node>) -> bool {
+fn has_narrowable_argument<'db>(expr: P<'db, Node<'db>>) -> bool {
     let call = expr.as_call_expression();
     if call.arguments().nodes().iter().any(|&argument| contains_narrowable_reference(argument)) {
         return true;
@@ -3987,7 +4077,7 @@ fn has_narrowable_argument(expr: P<Node>) -> bool {
     false
 }
 
-fn is_narrowing_binary_expression(node: P<Node>) -> bool {
+fn is_narrowing_binary_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     let expr = node.as_binary_expression();
     match expr.operator_token().kind() {
         Kind::EqualsToken
@@ -4013,7 +4103,7 @@ fn is_narrowing_binary_expression(node: P<Node>) -> bool {
     }
 }
 
-fn is_narrowable_operand(expr: P<Node>) -> bool {
+fn is_narrowable_operand<'db>(expr: P<'db, Node<'db>>) -> bool {
     match expr.kind() {
         Kind::ParenthesizedExpression => return is_narrowable_operand(expr.expression().unwrap()),
         Kind::BinaryExpression => {
@@ -4029,16 +4119,16 @@ fn is_narrowable_operand(expr: P<Node>) -> bool {
     contains_narrowable_reference(expr)
 }
 
-fn is_narrowing_type_of_operands(expr1: P<Node>, expr2: P<Node>) -> bool {
+fn is_narrowing_type_of_operands<'db>(expr1: P<'db, Node<'db>>, expr2: P<'db, Node<'db>>) -> bool {
     ast::is_type_of_expression(expr1)
         && is_narrowable_operand(expr1.expression().unwrap())
         && ast::is_string_literal_like(expr2)
 }
 
-impl Binder {
+impl<'db> Binder<'db> {
     fn error_on_node(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         message: &'static Message,
         args: &[&dyn std::fmt::Display],
     ) {
@@ -4048,7 +4138,7 @@ impl Binder {
 
     fn error_on_first_token(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         message: &'static Message,
         args: &[&dyn std::fmt::Display],
     ) {
@@ -4056,7 +4146,13 @@ impl Binder {
             self.file,
             node.pos().expect_source("parsed nodes have source positions"),
         );
-        self.add_diagnostic(ast::new_diagnostic(Some(self.file), span, message, args));
+        self.add_diagnostic(ast::new_diagnostic(
+            self.file.db,
+            Some(self.file),
+            span,
+            message,
+            args,
+        ));
     }
 
     // Inside the binder, we may create a diagnostic for an as-yet unbound node (with potentially no parent pointers, implying no accessible source file)
@@ -4064,11 +4160,12 @@ impl Binder {
     // This version of `createDiagnosticForNode` uses the binder's context to account for this, and always yields correct diagnostics even in these situations.
     fn create_diagnostic_for_node(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         message: &'static Message,
         args: &[&dyn std::fmt::Display],
-    ) -> P<Diagnostic> {
+    ) -> P<'db, Diagnostic<'db>> {
         ast::new_diagnostic(
+            self.file.db,
             Some(self.file),
             scanner::get_error_range_for_node(self.file, node),
             message,
@@ -4076,19 +4173,19 @@ impl Binder {
         )
     }
 
-    fn add_diagnostic(&mut self, diagnostic: P<Diagnostic>) {
+    fn add_diagnostic(&mut self, diagnostic: P<'db, Diagnostic<'db>>) {
         self.bind_diagnostics.push(diagnostic);
     }
 }
 
-fn get_optional_symbol_flag_for_node(node: P<Node>) -> SymbolFlags {
+fn get_optional_symbol_flag_for_node<'db>(node: P<'db, Node<'db>>) -> SymbolFlags {
     match node.postfix_token() {
         Some(postfix_token) if postfix_token.kind() == Kind::QuestionToken => SymbolFlags::Optional,
         _ => SymbolFlags::None,
     }
 }
 
-fn is_statement_condition(node: P<Node>) -> bool {
+fn is_statement_condition<'db>(node: P<'db, Node<'db>>) -> bool {
     let parent = node.parent().unwrap();
     match parent.kind() {
         Kind::IfStatement | Kind::WhileStatement | Kind::DoStatement => {
@@ -4100,7 +4197,7 @@ fn is_statement_condition(node: P<Node>) -> bool {
     }
 }
 
-fn is_top_level_logical_expression(node: P<Node>) -> bool {
+fn is_top_level_logical_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     let mut node = node;
     loop {
         let parent = node.parent().unwrap();
@@ -4119,13 +4216,13 @@ fn is_top_level_logical_expression(node: P<Node>) -> bool {
         || (ast::is_optional_chain(parent) && parent.expression() == Some(node)))
 }
 
-fn is_assignment_declaration(decl: P<Node>) -> bool {
+fn is_assignment_declaration<'db>(decl: P<'db, Node<'db>>) -> bool {
     ast::is_binary_expression(decl)
         || ast::is_access_expression(decl)
         || ast::is_identifier(decl)
         || ast::is_call_expression(decl)
 }
 
-fn is_effective_module_declaration(node: P<Node>) -> bool {
+fn is_effective_module_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_module_declaration(node) || ast::is_identifier(node)
 }

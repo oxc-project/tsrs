@@ -21,10 +21,10 @@ pub enum ReferenceKind {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub enum FileIncludeKind {
+pub enum FileIncludeKind<'db> {
     Referenced {
         kind: ReferenceKind,
-        file: PackedStr,
+        file: PackedStr<'db>,
         // Keep the presence bit beside the tags so the full index fits in one word.
         index: usize,
         has_index: bool,
@@ -32,36 +32,40 @@ pub enum FileIncludeKind {
     },
     RootFile(usize),
     LibFile(Option<usize>),
-    AutomaticTypeDirectiveFile(P<AutomaticTypeDirectiveFileData>),
-    ContentMapperSupplemental(P<Path>),
+    AutomaticTypeDirectiveFile(P<'db, AutomaticTypeDirectiveFileData<'db>>),
+    ContentMapperSupplemental(P<'db, Path>),
 }
 
 // fileInclude.go:29
-pub struct FileIncludeReason {
-    pub(crate) kind: FileIncludeKind,
+pub struct FileIncludeReason<'db> {
+    pub(crate) kind: FileIncludeKind<'db>,
 }
 
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<FileIncludeReason>() == 24);
 
-impl FileIncludeReason {
-    pub(crate) fn new(kind: FileIncludeKind) -> Self {
+impl<'db> FileIncludeReason<'db> {
+    pub(crate) fn new(kind: FileIncludeKind<'db>) -> Self {
         Self { kind }
     }
 
     pub(crate) fn new_referenced(
+        db: tsrs_ast::Db<'db>,
         kind: ReferenceKind,
-        file: &'static str,
+        file: &'db str,
         index: Option<usize>,
         synthetic: SyntheticImportKind,
-    ) -> P<FileIncludeReason> {
-        P::new(Self::new(FileIncludeKind::Referenced {
-            kind,
-            file: PackedStr::new(file),
-            index: index.unwrap_or_default(),
-            has_index: index.is_some(),
-            synthetic,
-        }))
+    ) -> P<'db, FileIncludeReason<'db>> {
+        P::new(
+            db,
+            Self::new(FileIncludeKind::Referenced {
+                kind,
+                file: PackedStr::new(db, file),
+                index: index.unwrap_or_default(),
+                has_index: index.is_some(),
+                synthetic,
+            }),
+        )
     }
 
     pub(crate) fn is_referenced_file(&self) -> bool {
@@ -72,7 +76,7 @@ impl FileIncludeReason {
         matches!(self.kind, FileIncludeKind::RootFile(_))
     }
 
-    pub(crate) fn as_referenced_file_data(&self) -> ReferencedFileData {
+    pub(crate) fn as_referenced_file_data(&self) -> ReferencedFileData<'db> {
         let FileIncludeKind::Referenced { kind, file, index, has_index, synthetic } = self.kind
         else {
             panic!("expected a referenced file");
@@ -86,9 +90,9 @@ impl FileIncludeReason {
     }
 }
 
-pub struct ReferencedFileData {
+pub struct ReferencedFileData<'db> {
     pub(crate) kind: ReferenceKind,
-    file: &'static str,
+    file: &'db str,
     index: Option<usize>,
     synthetic: SyntheticImportKind,
 }
@@ -103,15 +107,15 @@ pub enum SyntheticImportKind {
     JSXRuntime,
 }
 
-pub struct ReferenceFileLocation {
-    file: P<SourceFile>,
-    node: Option<P<Node>>,
-    pub(crate) ref_: Option<P<FileReference>>,
-    package_id: PackageId,
+pub struct ReferenceFileLocation<'db> {
+    file: P<'db, SourceFile<'db>>,
+    node: Option<P<'db, Node<'db>>>,
+    pub(crate) ref_: Option<P<'db, FileReference>>,
+    package_id: PackageId<'db>,
     pub(crate) is_synthetic: bool,
 }
 
-impl ReferenceFileLocation {
+impl<'db> ReferenceFileLocation<'db> {
     fn text(&self) -> String {
         if let Some(node) = self.node {
             if ast::node_is_synthesized(node) {
@@ -140,35 +144,36 @@ impl ReferenceFileLocation {
 
     pub(crate) fn diagnostic_at(
         &self,
+        db: tsrs_ast::Db<'db>,
         message: &'static Message,
         args: &[&dyn Display],
-    ) -> P<Diagnostic> {
+    ) -> P<'db, Diagnostic<'db>> {
         if let Some(node) = self.node {
             tsoptions::create_diagnostic_for_node_in_source_file(self.file, node, message, args)
         } else {
-            new_diagnostic(Some(self.file), self.ref_.unwrap().text_range, message, args)
+            new_diagnostic(db, Some(self.file), self.ref_.unwrap().text_range, message, args)
         }
     }
 }
 
-pub struct AutomaticTypeDirectiveFileData {
-    pub(crate) type_reference: String,
-    pub(crate) package_id: PackageId,
+pub struct AutomaticTypeDirectiveFileData<'db> {
+    pub(crate) type_reference: &'db str,
+    pub(crate) package_id: PackageId<'db>,
 }
 
-pub fn is_referenced_file(r: Option<P<FileIncludeReason>>) -> bool {
+pub fn is_referenced_file<'db>(r: Option<P<'db, FileIncludeReason<'db>>>) -> bool {
     r.is_some_and(|r| r.is_referenced_file())
 }
 
-pub fn get_referenced_location(
-    r: P<FileIncludeReason>,
-    program: &Program,
-) -> ReferenceFileLocation {
+pub fn get_referenced_location<'db>(
+    r: P<'db, FileIncludeReason<'db>>,
+    program: &Program<'db>,
+) -> ReferenceFileLocation<'db> {
     let ref_ = r.as_referenced_file_data();
     let file = program.get_source_file_by_path_str(ref_.file).unwrap();
     match ref_.kind {
         ReferenceKind::Import => {
-            let mut specifier: Option<P<Node>> = None;
+            let mut specifier: Option<P<'db, Node<'db>>> = None;
             let is_synthetic = ref_.synthetic != SyntheticImportKind::None;
             let imports = file.imports();
             if ref_.synthetic == SyntheticImportKind::Helpers {
@@ -238,11 +243,11 @@ pub fn get_referenced_location(
     }
 }
 
-pub fn to_diagnostic(
-    r: P<FileIncludeReason>,
-    program: &Program,
+pub fn to_diagnostic<'db>(
+    r: P<'db, FileIncludeReason<'db>>,
+    program: &Program<'db>,
     relative_file_name: bool,
-) -> P<Diagnostic> {
+) -> P<'db, Diagnostic<'db>> {
     let key = (r, relative_file_name);
     if let Some(diagnostic) = program.include_processor.reason_diagnostics.lock().unwrap().get(&key)
     {
@@ -264,11 +269,11 @@ pub fn to_diagnostic(
     *program.include_processor.reason_diagnostics.lock().unwrap().entry(key).or_insert(diagnostic)
 }
 
-fn compute_diagnostic(
-    r: P<FileIncludeReason>,
-    program: &Program,
+fn compute_diagnostic<'db>(
+    r: P<'db, FileIncludeReason<'db>>,
+    program: &Program<'db>,
     to_file_name: &dyn Fn(&str) -> String,
-) -> P<Diagnostic> {
+) -> P<'db, Diagnostic<'db>> {
     match r.kind {
         FileIncludeKind::Referenced { .. } => {
             compute_reference_file_diagnostic(r, program, to_file_name)
@@ -283,6 +288,7 @@ fn compute_diagnostic(
                 let matched_file_spec = config.get_matched_file_spec(&file_name);
                 if !matched_file_spec.is_empty() {
                     return new_compiler_diagnostic(
+                        program.db,
                         &diagnostics::PART_OF_FILES_LIST_IN_TSCONFIG_JSON,
                         &[&matched_file_spec, &to_file_name(&file_name)],
                     );
@@ -290,39 +296,51 @@ fn compute_diagnostic(
                 let (matched_include_spec, is_default_include_spec) =
                     config.get_matched_include_spec(&file_name);
                 if matched_include_spec.is_empty() {
-                    new_compiler_diagnostic(&diagnostics::ROOT_FILE_SPECIFIED_FOR_COMPILATION, &[])
+                    new_compiler_diagnostic(
+                        program.db,
+                        &diagnostics::ROOT_FILE_SPECIFIED_FOR_COMPILATION,
+                        &[],
+                    )
                 } else if is_default_include_spec {
-                    new_compiler_diagnostic(&diagnostics::MATCHED_BY_DEFAULT_INCLUDE_PATTERN_ASTERISK_ASTERISK_SLASH_ASTERISK, &[])
+                    new_compiler_diagnostic(program.db, &diagnostics::MATCHED_BY_DEFAULT_INCLUDE_PATTERN_ASTERISK_ASTERISK_SLASH_ASTERISK, &[])
                 } else {
                     new_compiler_diagnostic(
+                        program.db,
                         &diagnostics::MATCHED_BY_INCLUDE_PATTERN_0_IN_1,
                         &[&matched_include_spec, &to_file_name(config.config_name())],
                     )
                 }
             } else {
-                new_compiler_diagnostic(&diagnostics::ROOT_FILE_SPECIFIED_FOR_COMPILATION, &[])
+                new_compiler_diagnostic(
+                    program.db,
+                    &diagnostics::ROOT_FILE_SPECIFIED_FOR_COMPILATION,
+                    &[],
+                )
             }
         }
         FileIncludeKind::AutomaticTypeDirectiveFile(data) => {
             if !program.options().uses_wildcard_types() {
                 if data.package_id.name.is_empty() {
                     new_compiler_diagnostic(
+                        program.db,
                         &diagnostics::ENTRY_POINT_OF_TYPE_LIBRARY_0_SPECIFIED_IN_COMPILER_OPTIONS,
                         &[&data.type_reference],
                     )
                 } else {
-                    new_compiler_diagnostic(
+                    new_compiler_diagnostic(program.db,
                         &diagnostics::ENTRY_POINT_OF_TYPE_LIBRARY_0_SPECIFIED_IN_COMPILER_OPTIONS_WITH_PACKAGE_ID_1,
                         &[&data.type_reference, &data.package_id.to_string()],
                     )
                 }
             } else if !data.package_id.name.is_empty() {
                 new_compiler_diagnostic(
+                    program.db,
                     &diagnostics::ENTRY_POINT_FOR_IMPLICIT_TYPE_LIBRARY_0_WITH_PACKAGE_ID_1,
                     &[&data.type_reference, &data.package_id.to_string()],
                 )
             } else {
                 new_compiler_diagnostic(
+                    program.db,
                     &diagnostics::ENTRY_POINT_FOR_IMPLICIT_TYPE_LIBRARY_0,
                     &[&data.type_reference],
                 )
@@ -331,21 +349,27 @@ fn compute_diagnostic(
         FileIncludeKind::LibFile(index) => {
             if let Some(index) = index {
                 return new_compiler_diagnostic(
+                    program.db,
                     &diagnostics::LIBRARY_0_SPECIFIED_IN_COMPILER_OPTIONS,
                     &[&program.options().lib.as_ref().unwrap()[index]],
                 );
             }
             let target = program.options().get_emit_script_target().string();
             if target.is_empty() {
-                new_compiler_diagnostic(&diagnostics::DEFAULT_LIBRARY, &[])
+                new_compiler_diagnostic(program.db, &diagnostics::DEFAULT_LIBRARY, &[])
             } else {
-                new_compiler_diagnostic(&diagnostics::DEFAULT_LIBRARY_FOR_TARGET_0, &[&target])
+                new_compiler_diagnostic(
+                    program.db,
+                    &diagnostics::DEFAULT_LIBRARY_FOR_TARGET_0,
+                    &[&target],
+                )
             }
         }
         // fileInclude.go:209
         FileIncludeKind::ContentMapperSupplemental(source) => {
             let canonical = program.get_source_file_by_path(&source).unwrap();
             new_compiler_diagnostic(
+                program.db,
                 &diagnostics::SUPPLEMENTAL_VIRTUAL_FILE_PRODUCED_BY_THE_CONTENT_MAPPER_FOR_FILE_0,
                 &[&to_file_name(canonical.file_name())],
             )
@@ -353,11 +377,11 @@ fn compute_diagnostic(
     }
 }
 
-fn compute_reference_file_diagnostic(
-    r: P<FileIncludeReason>,
-    program: &Program,
+fn compute_reference_file_diagnostic<'db>(
+    r: P<'db, FileIncludeReason<'db>>,
+    program: &Program<'db>,
     to_file_name: &dyn Fn(&str) -> String,
-) -> P<Diagnostic> {
+) -> P<'db, Diagnostic<'db>> {
     let reference_location = program.include_processor.get_reference_location(r, program);
     let reference_text = reference_location.text();
     let file_name = to_file_name(reference_location.file.file_name());
@@ -367,64 +391,73 @@ fn compute_reference_file_diagnostic(
             if !reference_location.is_synthetic {
                 if package_id.name.is_empty() {
                     new_compiler_diagnostic(
+                        program.db,
                         &diagnostics::IMPORTED_VIA_0_FROM_FILE_1,
                         &[&reference_text, &file_name],
                     )
                 } else {
                     new_compiler_diagnostic(
+                        program.db,
                         &diagnostics::IMPORTED_VIA_0_FROM_FILE_1_WITH_PACKAGE_ID_2,
                         &[&reference_text, &file_name, &package_id.to_string()],
                     )
                 }
             } else if r.as_referenced_file_data().synthetic == SyntheticImportKind::Helpers {
                 if package_id.name.is_empty() {
-                    new_compiler_diagnostic(
+                    new_compiler_diagnostic(program.db,
                         &diagnostics::IMPORTED_VIA_0_FROM_FILE_1_TO_IMPORT_IMPORT_HELPERS_AS_SPECIFIED_IN_COMPILER_OPTIONS,
                         &[&reference_text, &file_name],
                     )
                 } else {
-                    new_compiler_diagnostic(
+                    new_compiler_diagnostic(program.db,
                         &diagnostics::IMPORTED_VIA_0_FROM_FILE_1_WITH_PACKAGE_ID_2_TO_IMPORT_IMPORT_HELPERS_AS_SPECIFIED_IN_COMPILER_OPTIONS,
                         &[&reference_text, &file_name, &package_id.to_string()],
                     )
                 }
             } else if !package_id.name.is_empty() {
-                new_compiler_diagnostic(
+                new_compiler_diagnostic(program.db,
                     &diagnostics::IMPORTED_VIA_0_FROM_FILE_1_WITH_PACKAGE_ID_2_TO_IMPORT_JSX_AND_JSXS_FACTORY_FUNCTIONS,
                     &[&reference_text, &file_name, &package_id.to_string()],
                 )
             } else {
-                new_compiler_diagnostic(
+                new_compiler_diagnostic(program.db,
                     &diagnostics::IMPORTED_VIA_0_FROM_FILE_1_TO_IMPORT_JSX_AND_JSXS_FACTORY_FUNCTIONS,
                     &[&reference_text, &file_name],
                 )
             }
         }
         ReferenceKind::ReferenceFile => new_compiler_diagnostic(
+            program.db,
             &diagnostics::REFERENCED_VIA_0_FROM_FILE_1,
             &[&reference_text, &file_name],
         ),
         ReferenceKind::TypeReferenceDirective => {
             if package_id.name.is_empty() {
                 new_compiler_diagnostic(
+                    program.db,
                     &diagnostics::TYPE_LIBRARY_REFERENCED_VIA_0_FROM_FILE_1,
                     &[&reference_text, &file_name],
                 )
             } else {
                 new_compiler_diagnostic(
+                    program.db,
                     &diagnostics::TYPE_LIBRARY_REFERENCED_VIA_0_FROM_FILE_1_WITH_PACKAGE_ID_2,
                     &[&reference_text, &file_name, &package_id.to_string()],
                 )
             }
         }
         ReferenceKind::LibReferenceDirective => new_compiler_diagnostic(
+            program.db,
             &diagnostics::LIBRARY_REFERENCED_VIA_0_FROM_FILE_1,
             &[&reference_text, &file_name],
         ),
     }
 }
 
-pub fn to_related_info(r: P<FileIncludeReason>, program: &Program) -> Option<P<Diagnostic>> {
+pub fn to_related_info<'db>(
+    r: P<'db, FileIncludeReason<'db>>,
+    program: &Program<'db>,
+) -> Option<P<'db, Diagnostic<'db>>> {
     if r.is_referenced_file() {
         return compute_reference_file_related_info(r, program);
     }
@@ -474,7 +507,7 @@ pub fn to_related_info(r: P<FileIncludeReason>, program: &Program) -> Option<P<D
                 && let Some(types_syntax) = tsoptions::get_options_syntax_by_array_element_value(
                     program.include_processor.get_compiler_options_object_literal_syntax(program),
                     "types",
-                    &data.type_reference,
+                    data.type_reference,
                 )
             {
                 return Some(tsoptions::create_diagnostic_for_node_in_source_file(
@@ -527,24 +560,34 @@ pub fn to_related_info(r: P<FileIncludeReason>, program: &Program) -> Option<P<D
     None
 }
 
-fn compute_reference_file_related_info(
-    r: P<FileIncludeReason>,
-    program: &Program,
-) -> Option<P<Diagnostic>> {
+fn compute_reference_file_related_info<'db>(
+    r: P<'db, FileIncludeReason<'db>>,
+    program: &Program<'db>,
+) -> Option<P<'db, Diagnostic<'db>>> {
     let reference_location = program.include_processor.get_reference_location(r, program);
     if reference_location.is_synthetic {
         return None;
     }
     Some(match r.as_referenced_file_data().kind {
-        ReferenceKind::Import => {
-            reference_location.diagnostic_at(&diagnostics::FILE_IS_INCLUDED_VIA_IMPORT_HERE, &[])
-        }
-        ReferenceKind::ReferenceFile => {
-            reference_location.diagnostic_at(&diagnostics::FILE_IS_INCLUDED_VIA_REFERENCE_HERE, &[])
-        }
-        ReferenceKind::TypeReferenceDirective => reference_location
-            .diagnostic_at(&diagnostics::FILE_IS_INCLUDED_VIA_TYPE_LIBRARY_REFERENCE_HERE, &[]),
-        ReferenceKind::LibReferenceDirective => reference_location
-            .diagnostic_at(&diagnostics::FILE_IS_INCLUDED_VIA_LIBRARY_REFERENCE_HERE, &[]),
+        ReferenceKind::Import => reference_location.diagnostic_at(
+            program.db,
+            &diagnostics::FILE_IS_INCLUDED_VIA_IMPORT_HERE,
+            &[],
+        ),
+        ReferenceKind::ReferenceFile => reference_location.diagnostic_at(
+            program.db,
+            &diagnostics::FILE_IS_INCLUDED_VIA_REFERENCE_HERE,
+            &[],
+        ),
+        ReferenceKind::TypeReferenceDirective => reference_location.diagnostic_at(
+            program.db,
+            &diagnostics::FILE_IS_INCLUDED_VIA_TYPE_LIBRARY_REFERENCE_HERE,
+            &[],
+        ),
+        ReferenceKind::LibReferenceDirective => reference_location.diagnostic_at(
+            program.db,
+            &diagnostics::FILE_IS_INCLUDED_VIA_LIBRARY_REFERENCE_HERE,
+            &[],
+        ),
     })
 }

@@ -39,44 +39,48 @@ impl ParseConfigHost for SysParseConfigHost<'_> {
 }
 
 // tsrs-only, so on stderr: tsgo has no such message, and a script that captures stdout gets no error text.
-fn not_supported(sys: &dyn System, what: &str) -> CommandLineResult {
+fn not_supported<'db>(sys: &dyn System, what: &str) -> CommandLineResult<'db> {
     sys.write_error(&format!("error: {what} is not supported by tsrs.\n"));
     CommandLineResult { watcher: None, status: ExitStatus::NotImplemented }
 }
 
-pub fn command_line(
+pub fn command_line<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     ctx: &Context,
     sys: &'static dyn System,
     command_line_args: Vec<String>,
-) -> CommandLineResult {
-    command_line_with_testing(ctx, sys, command_line_args, None)
+) -> CommandLineResult<'db> {
+    command_line_with_testing(db, ctx, sys, command_line_args, None)
 }
 
 /// Run with a system shared by the command and its callbacks.
-pub fn command_line_shared(
+pub fn command_line_shared<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     ctx: &Context,
     sys: Arc<dyn System + Send>,
     command_line_args: Vec<String>,
-) -> CommandLineResult {
-    command_line_impl(ctx, SystemRef::Shared(sys), command_line_args, None)
+) -> CommandLineResult<'db> {
+    command_line_impl(db, ctx, SystemRef::Shared(sys), command_line_args, None)
 }
 
-pub fn command_line_with_testing(
+pub fn command_line_with_testing<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     ctx: &Context,
     sys: &'static dyn System,
     command_line_args: Vec<String>,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
-) -> CommandLineResult {
-    command_line_impl(ctx, SystemRef::Borrowed(sys), command_line_args, testing)
+) -> CommandLineResult<'db> {
+    command_line_impl(db, ctx, SystemRef::Borrowed(sys), command_line_args, testing)
 }
 
 // tsc.go:53 CommandLine(ctx, sys, commandLineArgs, testing)
-fn command_line_impl(
+fn command_line_impl<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     ctx: &Context,
     sys: SystemRef<'static>,
     command_line_args: Vec<String>,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
-) -> CommandLineResult {
+) -> CommandLineResult<'db> {
     if ctx.is_canceled() {
         return CommandLineResult { watcher: None, status: ExitStatus::Cancelled };
     }
@@ -84,12 +88,13 @@ fn command_line_impl(
         match tsrs_core::stringutil::go_strings_to_lower(first).as_str() {
             "-b" | "--b" | "-build" | "--build" => {
                 let host = parse_config_host(&*sys);
-                let mut command = tsoptions::parse_build_command_line(&command_line_args, &host);
+                let mut command =
+                    tsoptions::parse_build_command_line(db, &command_line_args, &host);
                 configure_performance(&command.raw);
                 if tsrs_core::NO_THREADS {
                     command.compiler_options.single_threaded = tsrs_core::Tristate::True;
                 }
-                return tsc_build_compilation(ctx, sys, Arc::new(command), testing);
+                return tsc_build_compilation(db, ctx, sys, Arc::new(command), testing);
             }
             _ => {}
         }
@@ -152,12 +157,12 @@ fn command_line_impl(
         args.drain(pos..pos + 2);
     }
     let host = parse_config_host(&*sys);
-    let mut command = tsoptions::parse_command_line(&args, &host);
+    let mut command = tsoptions::parse_command_line(db, &args, &host);
     configure_performance(&command.raw);
     if tsrs_core::NO_THREADS {
-        force_single_threaded(&mut command);
+        force_single_threaded(db, &mut command);
     }
-    tsc_compilation(ctx, &sys, &host, P::new(command), testing)
+    tsc_compilation(db, ctx, &sys, &host, db.store_config(command), testing)
 }
 
 fn configure_performance(raw: &CompilerOptionsValue) {
@@ -170,21 +175,25 @@ fn configure_performance(raw: &CompilerOptionsValue) {
 
 /// `tsrs_core::NO_THREADS`: `--singleThreaded`, set on the parsed options so every reader agrees (a config file
 /// cannot turn it off: command-line options win over it).
-fn force_single_threaded(command: &mut ParsedCommandLine) {
+fn force_single_threaded<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    command: &mut ParsedCommandLine<'db>,
+) {
     if let Some(options) = command.parsed_config.compiler_options {
         let mut options = (*options).clone();
         options.single_threaded = tsrs_core::Tristate::True;
-        command.parsed_config.compiler_options = Some(P::new(options));
+        command.parsed_config.compiler_options = Some(P::new_owned(db, options));
     }
 }
 
-fn tsc_compilation(
+fn tsc_compilation<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     ctx: &Context,
     system: &SystemRef<'static>,
     host: &SysParseConfigHost<'_>,
-    command_line: P<ParsedCommandLine>,
+    command_line: P<'db, ParsedCommandLine<'db>>,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
-) -> CommandLineResult {
+) -> CommandLineResult<'db> {
     let sys = &**system;
     let mut config_file_name = String::new();
     let command_line_options = command_line.compiler_options().unwrap();
@@ -218,6 +227,7 @@ fn tsc_compilation(
 
     if command_line_options.watch.is_true() && command_line_options.list_files_only.is_true() {
         report_diagnostic(new_compiler_diagnostic(
+            db,
             &diagnostics::OPTIONS_0_AND_1_CANNOT_BE_COMBINED,
             &[&"watch", &"listFilesOnly"],
         ));
@@ -231,6 +241,7 @@ fn tsc_compilation(
     if !command_line_options.project.is_empty() {
         if !command_line.file_names().is_empty() {
             report_diagnostic(new_compiler_diagnostic(
+                db,
                 &diagnostics::OPTION_PROJECT_CANNOT_BE_MIXED_WITH_SOURCE_FILES_ON_A_COMMAND_LINE,
                 &[],
             ));
@@ -245,6 +256,7 @@ fn tsc_compilation(
             config_file_name = tspath::combine_paths(&file_or_directory, &["tsconfig.json"]);
             if !fs.file_exists(&config_file_name) {
                 report_diagnostic(new_compiler_diagnostic(
+                    db,
                     &diagnostics::CANNOT_FIND_A_TSCONFIG_JSON_FILE_AT_THE_CURRENT_DIRECTORY_COLON_0,
                     &[&config_file_name],
                 ));
@@ -257,6 +269,7 @@ fn tsc_compilation(
             config_file_name.clone_from(&file_or_directory);
             if !fs.file_exists(&config_file_name) {
                 report_diagnostic(new_compiler_diagnostic(
+                    db,
                     &diagnostics::THE_SPECIFIED_PATH_DOES_NOT_EXIST_COLON_0,
                     &[&file_or_directory],
                 ));
@@ -273,7 +286,7 @@ fn tsc_compilation(
         if !command_line.file_names().is_empty() {
             if !config_file_name.is_empty() {
                 // Error to not specify config file
-                report_diagnostic(new_compiler_diagnostic(
+                report_diagnostic(new_compiler_diagnostic(db,
                     &diagnostics::X_TSCONFIG_JSON_IS_PRESENT_BUT_WILL_NOT_BE_LOADED_IF_FILES_ARE_SPECIFIED_ON_COMMANDLINE_USE_IGNORE_CONFIG_TO_SKIP_THIS_ERROR,
                     &[],
                 ));
@@ -285,6 +298,7 @@ fn tsc_compilation(
         } else if config_file_name.is_empty() {
             if command_line_options.show_config.is_true() {
                 report_diagnostic(new_compiler_diagnostic(
+                    db,
                     &diagnostics::CANNOT_FIND_A_TSCONFIG_JSON_FILE_AT_THE_CURRENT_DIRECTORY_COLON_0,
                     &[&tspath::normalize_path(sys.get_current_directory())],
                 ));
@@ -302,7 +316,8 @@ fn tsc_compilation(
     // !!! convert to options with absolute paths is usually done here, but for ease of implementation, it's done in `tsoptions.ParseCommandLine()`
     let compiler_options_from_command_line = command_line_options;
     let mut config_for_compilation = command_line;
-    let extended_config_cache: Arc<ExtendedConfigCache> = Arc::new(ExtendedConfigCache::default());
+    let extended_config_cache: Arc<ExtendedConfigCache<'db>> =
+        Arc::new(ExtendedConfigCache::new(db));
     let mut compile_times = CompileTimes::default();
     let mut report_diagnostic = report_diagnostic;
     // Wrap command line options in a "compilerOptions" key to match tsconfig.json structure
@@ -330,6 +345,7 @@ fn tsc_compilation(
             };
         let (config_parse_result, errors) = workers.install(|| {
             tsoptions::get_parsed_command_line_of_config_file(
+                db,
                 &config_file_name,
                 Some(&compiler_options_from_command_line),
                 command_line_raw.as_ref(),
@@ -348,7 +364,7 @@ fn tsc_compilation(
                 status: ExitStatus::DiagnosticsPresentOutputsGenerated,
             };
         }
-        config_for_compilation = P::new(config_parse_result.unwrap());
+        config_for_compilation = db.store_config(config_parse_result.unwrap());
         // Updater to reflect pretty
         report_diagnostic =
             create_diagnostic_reporter(system, Some(&command_line.compiler_options().unwrap()));
@@ -378,6 +394,7 @@ fn tsc_compilation(
         let backend = testing.and_then(crate::tsc::CommandLineTesting::watch_backend);
         host.stop_sharing_listings();
         let watcher = crate::watcher::run_watcher(
+            db,
             ctx,
             system.clone(),
             config_for_compilation,
@@ -388,7 +405,7 @@ fn tsc_compilation(
             testing,
             backend,
         );
-        let watcher = watcher.map(|w| w as Box<dyn tsc::Watcher>);
+        let watcher = watcher.map(|w| w as Box<dyn tsc::Watcher<'db> + 'db>);
         if ctx.is_canceled() {
             return CommandLineResult { status: ExitStatus::Cancelled, watcher };
         }
@@ -397,6 +414,7 @@ fn tsc_compilation(
     // tsc.go:245
     if config_for_compilation.compiler_options().unwrap().is_incremental() {
         return perform_incremental_compilation(
+            db,
             ctx,
             system,
             config_for_compilation,
@@ -409,6 +427,7 @@ fn tsc_compilation(
         );
     }
     perform_compilation(
+        db,
         ctx,
         system,
         config_for_compilation,
@@ -445,7 +464,7 @@ fn print_version(sys: &dyn System) {
 
 // tsc.go:28 startTracingIfNeeded. tsrs has no trace writer (Go's tracing package and the checker's type tracer), so
 // this is Go's branch for a trace that cannot be started: a warning, then the compilation runs untraced.
-fn start_tracing_if_needed(sys: &dyn System, config: &ParsedCommandLine) {
+fn start_tracing_if_needed(sys: &dyn System, config: &ParsedCommandLine<'_>) {
     if config.compiler_options().unwrap().generate_trace.is_empty() {
         return;
     }
@@ -464,26 +483,29 @@ fn leaf_freeing_allowed(
         && !options.explain_files.is_true()
 }
 
-fn perform_compilation(
+fn perform_compilation<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     ctx: &Context,
     system: &SystemRef<'static>,
-    config: P<ParsedCommandLine>,
-    report_diagnostic: &tsc::DiagnosticReporter,
-    format_diagnostic: Option<&tsc::DiagnosticFormatter>,
-    report_error_summary: &tsc::DiagnosticsReporter,
-    extended_config_cache: Arc<ExtendedConfigCache>,
+    config: P<'db, ParsedCommandLine<'db>>,
+    report_diagnostic: &tsc::DiagnosticReporter<'db, '_>,
+    format_diagnostic: Option<&tsc::DiagnosticFormatter<'db, '_>>,
+    report_error_summary: &tsc::DiagnosticsReporter<'db, '_>,
+    extended_config_cache: Arc<ExtendedConfigCache<'db>>,
     mut compile_times: CompileTimes,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
-) -> CommandLineResult {
+) -> CommandLineResult<'db> {
     let sys = &**system;
     let content_mapper_host =
         tsc::new_content_mapper_host(ctx, system.clone(), &config.compiler_options().unwrap());
-    let content_mapper_project = get_content_mapper_project(content_mapper_host.as_ref(), config);
+    let content_mapper_project =
+        get_content_mapper_project(db, content_mapper_host.as_ref(), config);
     let _close_content_mappers = tsc::ContentMapperCloser {
         host: content_mapper_host.clone(),
         project: content_mapper_project.clone(),
     };
     let host = new_cached_fs_compiler_host(
+        db,
         sys.get_current_directory(),
         fs,
         sys.default_library_path(),
@@ -535,7 +557,7 @@ fn perform_compilation(
                 sys,
                 config.compiler_options().unwrap().diagnostics_enabled(),
             );
-            let Ok(program) = new_program(ctx, program_options) else {
+            let Ok(program) = new_program(db, ctx, program_options) else {
                 return CommandLineResult { watcher: None, status: ExitStatus::Cancelled };
             };
             compile_times.parse_time = parse_start.elapsed();
@@ -569,26 +591,29 @@ fn perform_compilation(
 }
 
 // tsc.go:308
-fn perform_incremental_compilation(
+fn perform_incremental_compilation<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     ctx: &Context,
     system: &SystemRef<'static>,
-    config: P<ParsedCommandLine>,
-    report_diagnostic: &tsc::DiagnosticReporter,
-    format_diagnostic: Option<&tsc::DiagnosticFormatter>,
-    report_error_summary: &tsc::DiagnosticsReporter,
-    extended_config_cache: Arc<ExtendedConfigCache>,
+    config: P<'db, ParsedCommandLine<'db>>,
+    report_diagnostic: &tsc::DiagnosticReporter<'db, '_>,
+    format_diagnostic: Option<&tsc::DiagnosticFormatter<'db, '_>>,
+    report_error_summary: &tsc::DiagnosticsReporter<'db, '_>,
+    extended_config_cache: Arc<ExtendedConfigCache<'db>>,
     mut compile_times: CompileTimes,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
-) -> CommandLineResult {
+) -> CommandLineResult<'db> {
     let sys = &**system;
     let content_mapper_host =
         tsc::new_content_mapper_host(ctx, system.clone(), &config.compiler_options().unwrap());
-    let content_mapper_project = get_content_mapper_project(content_mapper_host.as_ref(), config);
+    let content_mapper_project =
+        get_content_mapper_project(db, content_mapper_host.as_ref(), config);
     let _close_content_mappers = tsc::ContentMapperCloser {
         host: content_mapper_host.clone(),
         project: content_mapper_project.clone(),
     };
     let host = new_cached_fs_compiler_host(
+        db,
         sys.get_current_directory(),
         fs,
         sys.default_library_path(),
@@ -613,6 +638,7 @@ fn perform_incremental_compilation(
     let read_build_info = || {
         let start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
         let old_program = tsrs_incremental::read_build_info_program(
+            db,
             config,
             &*tsrs_incremental::new_build_info_reader(Arc::clone(&host)),
             &*host,
@@ -646,7 +672,7 @@ fn perform_incremental_compilation(
             tsrs_compiler::enable_file_regions(leaf_settings, sys.get_current_directory());
             program_options.leaf_files = leaf_settings.mode;
         }
-        let program = new_program(ctx, program_options);
+        let program = new_program(db, ctx, program_options);
         (program, start.elapsed())
     };
     // Go starts tracing between the build info read and the program; nothing in between writes output.
@@ -712,15 +738,16 @@ fn perform_incremental_compilation(
 }
 
 // tsrs-only (notes/mem-lazy-dts-members.md): no declaration file of this program is type-checked.
-pub(crate) fn declaration_files_unchecked(config: P<ParsedCommandLine>) -> bool {
+pub(crate) fn declaration_files_unchecked<'db>(config: P<'db, ParsedCommandLine<'db>>) -> bool {
     let options = config.compiler_options().unwrap();
     options.skip_lib_check.is_true() || options.no_check.is_true()
 }
 
 // tsc.go:394
-pub(crate) fn get_content_mapper_project(
+pub(crate) fn get_content_mapper_project<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     host: Option<&Arc<dyn tsrs_contentmapper::Host>>,
-    config: P<ParsedCommandLine>,
+    config: P<'db, ParsedCommandLine<'db>>,
 ) -> Option<Arc<dyn tsrs_contentmapper::Project>> {
     let host = host?;
     if config.content_mappers().is_empty() {
@@ -729,12 +756,12 @@ pub(crate) fn get_content_mapper_project(
     host.project(tsrs_contentmapper::ProjectSpec {
         config_file_name: config.config_name().to_string(),
         mappers: config.shared_content_mappers(),
-        compiler_options: config.compiler_options(),
+        compiler_options: config.compiler_options().map(|options| db.mapper_options(options)),
     })
 }
 
 // tsc.go:422
-fn show_config(sys: &dyn System, config: &ParsedCommandLine, config_file_name: &str) {
+fn show_config(sys: &dyn System, config: &ParsedCommandLine<'_>, config_file_name: &str) {
     let ts_config = tsoptions::convert_to_tsconfig(config, config_file_name);
     if let Ok(text) = tsrs_core::json::marshal_indent(&ts_config.to_json(), "", "    ") {
         sys.write(&text);
@@ -742,12 +769,13 @@ fn show_config(sys: &dyn System, config: &ParsedCommandLine, config_file_name: &
 }
 
 // tsc.go:93
-fn tsc_build_compilation(
+fn tsc_build_compilation<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     ctx: &Context,
     system: SystemRef<'static>,
-    build_command: Arc<tsoptions::ParsedBuildCommandLine>,
+    build_command: Arc<tsoptions::ParsedBuildCommandLine<'db>>,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
-) -> CommandLineResult {
+) -> CommandLineResult<'db> {
     let sys = &*system;
     // tsrs-only: build mode has its own reporters (task output buffers, build status), which a sink does not cover.
     if sys.diagnostic_sink().is_some() {
@@ -783,6 +811,7 @@ fn tsc_build_compilation(
         return not_supported(sys, "watch mode (--watch) on this platform");
     }
     crate::build::orchestrator::run_cli(
+        db,
         ctx,
         crate::build::Options { sys: system, command: build_command, testing },
     )

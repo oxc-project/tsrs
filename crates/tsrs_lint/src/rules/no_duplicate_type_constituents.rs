@@ -34,7 +34,7 @@ impl UnionOrIntersection {
     }
 }
 
-fn type_nodes(node: P<Node>) -> &'static [P<Node>] {
+fn type_nodes<'db>(node: P<'db, Node<'db>>) -> &'db [P<'db, Node<'db>>] {
     if node.kind() == Kind::UnionType {
         node.as_union_type_node().types().nodes()
     } else {
@@ -42,7 +42,7 @@ fn type_nodes(node: P<Node>) -> &'static [P<Node>] {
     }
 }
 
-fn unwinded_parent_type(mut node: P<Node>, kind: Kind) -> Option<P<Node>> {
+fn unwinded_parent_type<'db>(mut node: P<'db, Node<'db>>, kind: Kind) -> Option<P<'db, Node<'db>>> {
     loop {
         node = node.parent()?;
         if node.kind() == kind {
@@ -62,7 +62,7 @@ fn source_range(range: TextRange) -> Range {
     Range { pos: range.source_pos().unwrap(), end: range.source_end().unwrap() }
 }
 
-fn unwrap_single_constituent(mut node: P<Node>) -> P<Node> {
+fn unwrap_single_constituent<'db>(mut node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     loop {
         match node.kind() {
             Kind::ParenthesizedType => node = node.as_parenthesized_type_node().type_,
@@ -78,10 +78,10 @@ fn unwrap_single_constituent(mut node: P<Node>) -> P<Node> {
     }
 }
 
-fn fixes(
-    context: &RuleContext<'_>,
-    constituent: P<Node>,
-    inner: P<Node>,
+fn fixes<'db>(
+    context: &RuleContext<'db, '_>,
+    constituent: P<'db, Node<'db>>,
+    inner: P<'db, Node<'db>>,
     inner_range: Range,
     kind: UnionOrIntersection,
 ) -> Vec<Fix> {
@@ -190,13 +190,13 @@ fn fixes(
     fixes
 }
 
-fn report(
-    context: &mut RuleContext<'_>,
+fn report<'db>(
+    context: &mut RuleContext<'db, '_>,
     with_fix: bool,
     kind: UnionOrIntersection,
     message: RuleMessage,
-    constituent: P<Node>,
-    first: Option<P<Node>>,
+    constituent: P<'db, Node<'db>>,
+    first: Option<P<'db, Node<'db>>>,
 ) {
     let labeled_ranges = first.map_or_else(Vec::new, |first| {
         let range = trim_node_range(context.source_file, first);
@@ -221,7 +221,7 @@ fn report(
     });
 }
 
-fn skip_parentheses(mut node: P<Node>) -> P<Node> {
+fn skip_parentheses<'db>(mut node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     loop {
         node = match node.kind() {
             Kind::ParenthesizedType => node.as_parenthesized_type_node().type_,
@@ -231,7 +231,7 @@ fn skip_parentheses(mut node: P<Node>) -> P<Node> {
     }
 }
 
-fn is_same_ast_node(a: P<Node>, b: P<Node>) -> bool {
+fn is_same_ast_node<'db>(a: P<'db, Node<'db>>, b: P<'db, Node<'db>>) -> bool {
     let a = skip_parentheses(a);
     let b = skip_parentheses(b);
     if a.kind() != b.kind() {
@@ -301,12 +301,12 @@ fn is_same_ast_node(a: P<Node>, b: P<Node>) -> bool {
     !mismatch && index == a_children.len()
 }
 
-fn report_duplicate(
-    context: &mut RuleContext<'_>,
+fn report_duplicate<'db>(
+    context: &mut RuleContext<'db, '_>,
     with_fix: bool,
     kind: UnionOrIntersection,
-    constituent: P<Node>,
-    previous: P<Node>,
+    constituent: P<'db, Node<'db>>,
+    previous: P<'db, Node<'db>>,
 ) {
     let text = &context.source_file.text()[previous.pos().expect_source("parsed lint node") as usize
         ..previous.end().expect_source("parsed lint node") as usize];
@@ -318,10 +318,10 @@ fn report_duplicate(
     report(context, with_fix, kind, message, constituent, Some(previous));
 }
 
-fn unwrap_nested_constituents(
-    mut node: P<Node>,
+fn unwrap_nested_constituents<'db>(
+    mut node: P<'db, Node<'db>>,
     kind: UnionOrIntersection,
-) -> Option<&'static [P<Node>]> {
+) -> Option<&'db [P<'db, Node<'db>>]> {
     loop {
         let without_parens = ast::skip_type_parentheses(node);
         if without_parens.kind() != kind.kind() {
@@ -336,7 +336,10 @@ fn unwrap_nested_constituents(
     }
 }
 
-fn has_non_undefined_constituent(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn has_non_undefined_constituent<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let node = ast::skip_type_parentheses(node);
     if node.kind() == Kind::UnionType {
         return node
@@ -350,13 +353,13 @@ fn has_non_undefined_constituent(context: &mut RuleContext<'_>, node: P<Node>) -
     !t.flags().intersects(TypeFlags::Undefined)
 }
 
-fn check_duplicate_recursively(
-    context: &mut RuleContext<'_>,
+fn check_duplicate_recursively<'db>(
+    context: &mut RuleContext<'db, '_>,
     with_fix: bool,
     kind: UnionOrIntersection,
-    constituent: P<Node>,
-    unique_constituents: &mut Vec<P<Node>>,
-    cached_types: &mut FxHashMap<P<Type>, P<Node>>,
+    constituent: P<'db, Node<'db>>,
+    unique_constituents: &mut Vec<P<'db, Node<'db>>>,
+    cached_types: &mut FxHashMap<P<'db, Type<'db>>, P<'db, Node<'db>>>,
     optional_parameter: bool,
 ) -> bool {
     if let Some(&previous) =
@@ -435,13 +438,13 @@ impl NoDuplicateTypeConstituents {
     }
 }
 
-impl Rule for NoDuplicateTypeConstituents {
+impl<'db> Rule<'db> for NoDuplicateTypeConstituents {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::IntersectionType) && !self.ignore_intersections
             || listener == Listener::Enter(Kind::UnionType) && !self.ignore_unions
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         if unwinded_parent_type(node, node.kind()).is_some() {
             return;
         }

@@ -7,11 +7,11 @@ use tsrs_core::{TextRange, stringutil, tspath};
 use tsrs_diagnostics as diagnostics;
 use tsrs_scanner as scanner;
 
-impl Checker {
+impl<'db> Checker<'db> {
     // grammarchecks.go:19
     pub(crate) fn grammar_error_on_first_token(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         message: &'static Message,
         args: &[&dyn Display],
     ) -> bool {
@@ -21,7 +21,13 @@ impl Checker {
                 source_file,
                 node.pos().expect_source("parsed nodes have source positions"),
             );
-            self.add_diagnostic(ast::new_diagnostic(Some(source_file), span, message, args));
+            self.add_diagnostic(ast::new_diagnostic(
+                self.db,
+                Some(source_file),
+                span,
+                message,
+                args,
+            ));
             return true;
         }
         false
@@ -30,7 +36,7 @@ impl Checker {
     // grammarchecks.go:29
     pub(crate) fn grammar_error_at_pos(
         &mut self,
-        node_for_source_file: P<Node>,
+        node_for_source_file: P<'db, Node<'db>>,
         start: u32,
         length: u32,
         message: &'static Message,
@@ -39,6 +45,7 @@ impl Checker {
         let source_file = ast::get_source_file_of_node(node_for_source_file).unwrap();
         if !Self::has_parse_diagnostics(source_file) {
             self.add_diagnostic(ast::new_diagnostic(
+                self.db,
                 Some(source_file),
                 TextRange::new(
                     start,
@@ -55,7 +62,7 @@ impl Checker {
     // grammarchecks.go:38
     pub(crate) fn grammar_error_on_node(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         message: &'static Message,
         args: &[&dyn Display],
     ) -> bool {
@@ -70,13 +77,13 @@ impl Checker {
     // grammarchecks.go:47
     fn grammar_error_on_node_skipped_on_no_emit(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         message: &'static Message,
         args: &[&dyn Display],
     ) -> bool {
         let source_file = ast::get_source_file_of_node(node).unwrap();
         if !Self::has_parse_diagnostics(source_file) {
-            let d = new_diagnostic_for_node(Some(node), Some(message), args);
+            let d = new_diagnostic_for_node(self.db, Some(node), Some(message), args);
             d.set_skipped_on_no_emit();
             self.add_diagnostic(d);
             return true;
@@ -90,7 +97,9 @@ impl Checker {
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) fn get_last_identifier_of_entity_name(name: P<Node>) -> P<Node> {
+pub(crate) fn get_last_identifier_of_entity_name<'db>(
+    name: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     if ast::is_qualified_name(name) {
         return name.as_qualified_name().right;
     }
@@ -102,7 +111,9 @@ pub(crate) fn get_last_identifier_of_entity_name(name: P<Node>) -> P<Node> {
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) fn get_identifier_from_entity_name_expression(node: P<Node>) -> Option<P<Node>> {
+pub(crate) fn get_identifier_from_entity_name_expression<'db>(
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     match node.kind() {
         Kind::Identifier => Some(node),
         Kind::PropertyAccessExpression => Some(node.as_property_access_expression().name),
@@ -112,11 +123,11 @@ pub(crate) fn get_identifier_from_entity_name_expression(node: P<Node>) -> Optio
 
 // Body of the scanner error callback installed by checkGrammarRegularExpressionLiteral. The Rust scanner buffers
 // errors instead of calling back, so they are drained (in report order) right after every scanner call.
-fn on_reg_exp_scanner_errors(
-    c: &mut Checker,
+fn on_reg_exp_scanner_errors<'db>(
+    c: &mut Checker<'db>,
     s: &mut Scanner,
-    source_file: P<SourceFile>,
-    last_error: &mut Option<P<Diagnostic>>,
+    source_file: P<'db, SourceFile<'db>>,
+    last_error: &mut Option<P<'db, Diagnostic<'db>>>,
 ) {
     for e in s.take_errors() {
         let (message, start, length) = (e.message, e.start, e.length);
@@ -125,11 +136,17 @@ fn on_reg_exp_scanner_errors(
             && last_error.is_some_and(|le| Some(start) == le.pos() && Some(length) == le.len())
         {
             // For providing spelling suggestions.
-            let err =
-                ast::new_diagnostic(None, TextRange::new(start, start + length), message, &args);
+            let err = ast::new_diagnostic(
+                c.db,
+                None,
+                TextRange::new(start, start + length),
+                message,
+                &args,
+            );
             last_error.unwrap().add_related_info(err);
         } else if last_error.is_none_or(|le| Some(start) != le.pos()) {
             let d = ast::new_diagnostic(
+                c.db,
                 Some(source_file),
                 TextRange::new(start, start + length),
                 message,
@@ -140,12 +157,15 @@ fn on_reg_exp_scanner_errors(
     }
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // grammarchecks.go:69
-    pub(crate) fn check_grammar_regular_expression_literal(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_regular_expression_literal(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         let source_file = ast::get_source_file_of_node(node).unwrap();
         if !Self::has_parse_diagnostics(source_file) {
-            let mut last_error: Option<P<Diagnostic>> = None;
+            let mut last_error: Option<P<'db, Diagnostic<'db>>> = None;
             let storage = tsrs_scanner::TokenStorage::default();
             let mut s = storage.scanner(source_file.text());
             s.set_script_target(self.language_version);
@@ -164,7 +184,10 @@ impl Checker {
     }
 
     // grammarchecks.go:100
-    pub(crate) fn check_grammar_private_identifier_expression(&mut self, priv_id: P<Node>) -> bool {
+    pub(crate) fn check_grammar_private_identifier_expression(
+        &mut self,
+        priv_id: P<'db, Node<'db>>,
+    ) -> bool {
         let priv_id_as_node = priv_id;
         if ast::get_containing_class(priv_id).is_none() {
             return self.grammar_error_on_node(
@@ -197,7 +220,7 @@ impl Checker {
     }
 
     // grammarchecks.go:120
-    pub(crate) fn check_grammar_mapped_type(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_mapped_type(&mut self, node: P<'db, Node<'db>>) -> bool {
         let members = node.as_mapped_type_node().members.unwrap();
         if !members.nodes().is_empty() {
             return self.grammar_error_on_node(
@@ -210,7 +233,7 @@ impl Checker {
     }
 
     // grammarchecks.go:127
-    pub(crate) fn check_grammar_decorator(&mut self, decorator: P<Node>) -> bool {
+    pub(crate) fn check_grammar_decorator(&mut self, decorator: P<'db, Node<'db>>) -> bool {
         let source_file = ast::get_source_file_of_node(decorator).unwrap();
         if !Self::has_parse_diagnostics(source_file) {
             let mut node = decorator.as_decorator().expression;
@@ -223,7 +246,7 @@ impl Checker {
             }
 
             let mut can_have_call_expression = true;
-            let mut error_node: Option<P<Node>> = None;
+            let mut error_node: Option<P<'db, Node<'db>>> = None;
             loop {
                 // Allow TS syntax such as non-null assertions and instantiation expressions
                 if is_expression_with_type_arguments(node) || is_non_null_expression(node) {
@@ -275,6 +298,7 @@ impl Checker {
             if let Some(error_node) = error_node {
                 let err = self.error(Some(decorator.as_decorator().expression), &diagnostics::EXPRESSION_MUST_BE_ENCLOSED_IN_PARENTHESES_TO_BE_USED_AS_A_DECORATOR, &[]);
                 err.add_related_info(create_diagnostic_for_node(
+                    self.db,
                     Some(error_node),
                     &diagnostics::INVALID_SYNTAX_IN_DECORATOR,
                     &[],
@@ -287,7 +311,7 @@ impl Checker {
     }
 
     // grammarchecks.go:199
-    pub(crate) fn check_grammar_export_declaration(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_export_declaration(&mut self, node: P<'db, Node<'db>>) -> bool {
         let export_decl = node.as_export_declaration();
         if export_decl.is_type_only
             && let Some(export_clause) = export_decl.export_clause
@@ -301,7 +325,7 @@ impl Checker {
     // grammarchecks.go:206
     pub(crate) fn check_grammar_module_element_context(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         error_message: &'static Message,
     ) -> bool {
         let parent_kind = node.parent().unwrap().kind();
@@ -315,7 +339,7 @@ impl Checker {
     }
 
     // grammarchecks.go:214
-    pub(crate) fn check_grammar_modifiers(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_modifiers(&mut self, node: P<'db, Node<'db>>) -> bool {
         if node.modifiers().is_none() {
             return false;
         }
@@ -334,11 +358,11 @@ impl Checker {
             block_scope_kind =
                 node.as_variable_statement().declaration_list.flags() & NodeFlags::BlockScoped;
         }
-        let mut last_static: Option<P<Node>> = None;
-        let mut last_declare: Option<P<Node>> = None;
-        let mut last_async: Option<P<Node>> = None;
-        let mut last_override: Option<P<Node>> = None;
-        let mut first_decorator: Option<P<Node>> = None;
+        let mut last_static: Option<P<'db, Node<'db>>> = None;
+        let mut last_declare: Option<P<'db, Node<'db>>> = None;
+        let mut last_async: Option<P<'db, Node<'db>>> = None;
+        let mut last_override: Option<P<'db, Node<'db>>> = None;
+        let mut first_decorator: Option<P<'db, Node<'db>>> = None;
         let mut flags = ModifierFlags::None;
         let mut saw_export_before_decorators = false;
         // We parse decorators and modifiers in four contiguous chunks:
@@ -368,7 +392,7 @@ impl Checker {
                     && (node.kind() == Kind::GetAccessor || node.kind() == Kind::SetAccessor)
                 {
                     let symbol = self.get_symbol_of_declaration(node).unwrap();
-                    let declarations: Vec<P<Node>> = symbol.declarations().to_vec();
+                    let declarations: Vec<P<'db, Node<'db>>> = symbol.declarations().to_vec();
                     let accessors =
                         ast::get_all_accessor_declarations_for_declaration(node, &declarations);
                     if ast::has_decorators(accessors.first_accessor)
@@ -394,6 +418,7 @@ impl Checker {
                     if !Self::has_parse_diagnostics(source_file) {
                         let err = self.error(Some(modifier), &diagnostics::DECORATORS_MAY_NOT_APPEAR_AFTER_EXPORT_OR_EXPORT_DEFAULT_IF_THEY_ALSO_APPEAR_BEFORE_EXPORT, &[]);
                         err.add_related_info(create_diagnostic_for_node(
+                            self.db,
                             first_decorator,
                             &diagnostics::DECORATOR_USED_BEFORE_EXPORT_HERE,
                             &[],
@@ -1042,7 +1067,7 @@ impl Checker {
     }
 
     // grammarchecks.go:571
-    fn report_obvious_modifier_errors(&mut self, node: P<Node>) -> bool {
+    fn report_obvious_modifier_errors(&mut self, node: P<'db, Node<'db>>) -> bool {
         let Some(modifier) = Self::find_first_illegal_modifier(node) else {
             return false;
         };
@@ -1050,7 +1075,10 @@ impl Checker {
     }
 
     // grammarchecks.go:579
-    fn find_first_modifier_except(node: P<Node>, allowed_modifier: Kind) -> Option<P<Node>> {
+    fn find_first_modifier_except(
+        node: P<'db, Node<'db>>,
+        allowed_modifier: Kind,
+    ) -> Option<P<'db, Node<'db>>> {
         let modifier = node.modifier_nodes().iter().copied().find(|&m| ast::is_modifier(m));
         if let Some(modifier) = modifier
             && modifier.kind() != allowed_modifier
@@ -1061,7 +1089,7 @@ impl Checker {
     }
 
     // grammarchecks.go:587
-    fn find_first_illegal_modifier(node: P<Node>) -> Option<P<Node>> {
+    fn find_first_illegal_modifier(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         match node.kind() {
             Kind::GetAccessor
             | Kind::SetAccessor
@@ -1127,7 +1155,7 @@ impl Checker {
     }
 
     // grammarchecks.go:642
-    fn report_obvious_decorator_errors(&mut self, node: P<Node>) -> bool {
+    fn report_obvious_decorator_errors(&mut self, node: P<'db, Node<'db>>) -> bool {
         let Some(decorator) = Self::find_first_illegal_decorator(node) else {
             return false;
         };
@@ -1139,7 +1167,7 @@ impl Checker {
     }
 
     // grammarchecks.go:650
-    fn find_first_illegal_decorator(node: P<Node>) -> Option<P<Node>> {
+    fn find_first_illegal_decorator(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if ast::can_have_illegal_decorators(node) {
             node.modifier_nodes().iter().copied().find(|&m| is_decorator(m))
         } else {
@@ -1150,8 +1178,8 @@ impl Checker {
     // grammarchecks.go:659
     fn check_grammar_async_modifier(
         &mut self,
-        node: P<Node>,
-        async_modifier: Option<P<Node>>,
+        node: P<'db, Node<'db>>,
+        async_modifier: Option<P<'db, Node<'db>>>,
     ) -> bool {
         match node.kind() {
             Kind::MethodDeclaration
@@ -1171,7 +1199,7 @@ impl Checker {
     // grammarchecks.go:671
     pub(crate) fn check_grammar_for_disallowed_trailing_comma(
         &mut self,
-        list: Option<P<NodeList>>,
+        list: Option<P<'db, NodeList<'db>>>,
         diag: &'static Message,
     ) -> bool {
         if let Some(list) = list
@@ -1194,8 +1222,8 @@ impl Checker {
     // grammarchecks.go:678
     fn check_grammar_type_parameter_list(
         &mut self,
-        type_parameters: Option<P<NodeList>>,
-        file: P<SourceFile>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        file: P<'db, SourceFile<'db>>,
     ) -> bool {
         if let Some(type_parameters) = type_parameters
             && type_parameters.nodes().is_empty()
@@ -1221,7 +1249,7 @@ impl Checker {
     }
 
     // grammarchecks.go:687
-    fn check_grammar_parameter_list(&mut self, parameters: P<NodeList>) -> bool {
+    fn check_grammar_parameter_list(&mut self, parameters: P<'db, NodeList<'db>>) -> bool {
         let mut seen_optional_parameter = false;
         let parameter_count = parameters.nodes().len();
 
@@ -1282,10 +1310,13 @@ impl Checker {
     }
 
     // grammarchecks.go:722
-    fn check_grammar_for_use_strict_simple_parameter_list(&mut self, node: P<Node>) -> bool {
+    fn check_grammar_for_use_strict_simple_parameter_list(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         if self.language_version >= ScriptTarget::ES2016 {
             let body = node.body();
-            let mut use_strict_directive: Option<P<Node>> = None;
+            let mut use_strict_directive: Option<P<'db, Node<'db>>> = None;
             if let Some(body) = body
                 && is_block(body)
             {
@@ -1295,7 +1326,7 @@ impl Checker {
                 );
             }
             if let Some(use_strict_directive) = use_strict_directive {
-                let non_simple_parameters: Vec<P<Node>> = node
+                let non_simple_parameters: Vec<P<'db, Node<'db>>> = node
                     .parameters()
                     .iter()
                     .copied()
@@ -1314,6 +1345,7 @@ impl Checker {
                             &[],
                         );
                         err.add_related_info(create_diagnostic_for_node(
+                            self.db,
                             Some(use_strict_directive),
                             &diagnostics::X_USE_STRICT_DIRECTIVE_USED_HERE,
                             &[],
@@ -1328,6 +1360,7 @@ impl Checker {
                             &diagnostics::X_AND_HERE
                         };
                         err.add_related_info(create_diagnostic_for_node(
+                            self.db,
                             Some(parameter),
                             related_message,
                             &[],
@@ -1342,7 +1375,10 @@ impl Checker {
     }
 
     // grammarchecks.go:758
-    pub(crate) fn check_grammar_function_like_declaration(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_function_like_declaration(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         // Prevent cascading error by short-circuit
         let file = ast::get_source_file_of_node(node).unwrap();
         let func_data = node.function_like_data().unwrap();
@@ -1355,14 +1391,18 @@ impl Checker {
     }
 
     // grammarchecks.go:767
-    pub(crate) fn check_grammar_class_like_declaration(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_class_like_declaration(&mut self, node: P<'db, Node<'db>>) -> bool {
         let file = ast::get_source_file_of_node(node).unwrap();
         self.check_grammar_class_declaration_heritage_clauses(node, file)
             || self.check_grammar_type_parameter_list(node.type_parameter_list(), file)
     }
 
     // grammarchecks.go:772
-    fn check_grammar_arrow_function(&mut self, node: P<Node>, file: P<SourceFile>) -> bool {
+    fn check_grammar_arrow_function(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        file: P<'db, SourceFile<'db>>,
+    ) -> bool {
         if !is_arrow_function(node) {
             return false;
         }
@@ -1402,7 +1442,7 @@ impl Checker {
     }
 
     // grammarchecks.go:796
-    fn check_grammar_index_signature_parameters(&mut self, node: P<Node>) -> bool {
+    fn check_grammar_index_signature_parameters(&mut self, node: P<'db, Node<'db>>) -> bool {
         let index_signature = node.as_index_signature_declaration();
         let parameters = index_signature.function_like_base.parameters.get().unwrap();
         let param_nodes = parameters.nodes();
@@ -1477,7 +1517,7 @@ impl Checker {
     }
 
     // grammarchecks.go:840
-    pub(crate) fn check_grammar_index_signature(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_index_signature(&mut self, node: P<'db, Node<'db>>) -> bool {
         // Prevent cascading error by short-circuit
         self.check_grammar_modifiers(node) || self.check_grammar_index_signature_parameters(node)
     }
@@ -1485,8 +1525,8 @@ impl Checker {
     // grammarchecks.go:845
     fn check_grammar_for_at_least_one_type_argument(
         &mut self,
-        node: P<Node>,
-        type_arguments: Option<P<NodeList>>,
+        node: P<'db, Node<'db>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
     ) -> bool {
         if let Some(type_arguments) = type_arguments
             && type_arguments.nodes().is_empty()
@@ -1515,8 +1555,8 @@ impl Checker {
     // grammarchecks.go:855
     pub(crate) fn check_grammar_type_arguments(
         &mut self,
-        node: P<Node>,
-        type_arguments: Option<P<NodeList>>,
+        node: P<'db, Node<'db>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
     ) -> bool {
         self.check_grammar_for_disallowed_trailing_comma(
             type_arguments,
@@ -1525,7 +1565,7 @@ impl Checker {
     }
 
     // grammarchecks.go:859
-    pub(crate) fn check_grammar_tagged_template_chain(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_tagged_template_chain(&mut self, node: P<'db, Node<'db>>) -> bool {
         let tagged_template = node.as_tagged_template_expression();
         if tagged_template.question_dot_token.is_some()
             || node.flags().intersects(NodeFlags::OptionalChain)
@@ -1540,7 +1580,7 @@ impl Checker {
     }
 
     // grammarchecks.go:866
-    fn check_grammar_heritage_clause(&mut self, node: P<Node>) -> bool {
+    fn check_grammar_heritage_clause(&mut self, node: P<'db, Node<'db>>) -> bool {
         let heritage_clause = node.as_heritage_clause();
         let types = heritage_clause.types.get();
         if self.check_grammar_for_disallowed_trailing_comma(
@@ -1565,7 +1605,10 @@ impl Checker {
     }
 
     // grammarchecks.go:885
-    pub(crate) fn check_grammar_expression_with_type_arguments(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_expression_with_type_arguments(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         if is_expression_with_type_arguments(node)
             && node.expression().unwrap().kind() == Kind::ImportKeyword
             && node.type_argument_list().is_some()
@@ -1578,8 +1621,8 @@ impl Checker {
     // grammarchecks.go:892
     fn check_grammar_class_declaration_heritage_clauses(
         &mut self,
-        node: P<Node>,
-        _file: P<SourceFile>,
+        node: P<'db, Node<'db>>,
+        _file: P<'db, SourceFile<'db>>,
     ) -> bool {
         let mut seen_extends_clause = false;
         let mut seen_implements_clause = false;
@@ -1644,7 +1687,7 @@ impl Checker {
     }
 
     // grammarchecks.go:935
-    pub(crate) fn check_grammar_interface_declaration(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_interface_declaration(&mut self, node: P<'db, Node<'db>>) -> bool {
         if let Some(heritage_clauses) = node.as_interface_declaration().heritage_clauses {
             let mut seen_extends_clause = false;
             for &heritage_clause_node in heritage_clauses.nodes() {
@@ -1680,7 +1723,7 @@ impl Checker {
     }
 
     // grammarchecks.go:961
-    pub(crate) fn check_grammar_computed_property_name(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_computed_property_name(&mut self, node: P<'db, Node<'db>>) -> bool {
         // If node is not a computedPropertyName, just skip the grammar checking
         if node.kind() != Kind::ComputedPropertyName {
             return false;
@@ -1701,7 +1744,7 @@ impl Checker {
     }
 
     // grammarchecks.go:974
-    pub(crate) fn check_grammar_for_generator(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_for_generator(&mut self, node: P<'db, Node<'db>>) -> bool {
         if let Some(body_data) = node.body_data()
             && let Some(asterisk_token) = body_data.asterisk_token
         {
@@ -1734,7 +1777,7 @@ impl Checker {
     // grammarchecks.go:990
     fn check_grammar_for_invalid_question_mark(
         &mut self,
-        postfix_token: Option<P<Node>>,
+        postfix_token: Option<P<'db, Node<'db>>>,
         message: &'static Message,
     ) -> bool {
         match postfix_token {
@@ -1749,7 +1792,7 @@ impl Checker {
     // grammarchecks.go:994
     fn check_grammar_for_invalid_exclamation_token(
         &mut self,
-        postfix_token: Option<P<Node>>,
+        postfix_token: Option<P<'db, Node<'db>>>,
         message: &'static Message,
     ) -> bool {
         match postfix_token {
@@ -1764,7 +1807,7 @@ impl Checker {
     // grammarchecks.go:998
     pub(crate) fn check_grammar_object_literal_expression(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         in_destructuring: bool,
     ) -> bool {
         let properties = node.as_object_literal_expression().properties.nodes();
@@ -1772,10 +1815,10 @@ impl Checker {
             return false;
         }
         let use_small = properties.len() <= 8;
-        let mut small_seen: [Option<(std::borrow::Cow<'static, str>, DeclarationMeaning)>; 8] =
+        let mut small_seen: [Option<(std::borrow::Cow<'db, str>, DeclarationMeaning)>; 8] =
             [const { None }; 8];
         let mut small_len = 0usize;
-        let mut seen: FxHashMap<std::borrow::Cow<'static, str>, DeclarationMeaning> =
+        let mut seen: FxHashMap<std::borrow::Cow<'db, str>, DeclarationMeaning> =
             FxHashMap::default();
 
         for &prop in properties {
@@ -1817,7 +1860,7 @@ impl Checker {
 
                     // Try to grab the last node prior to the initializer,
                     // then error on the first token following (which should be the `=` token).
-                    let mut last_node_before_initializer: Option<P<Node>> = None;
+                    let mut last_node_before_initializer: Option<P<'db, Node<'db>>> = None;
                     prop.for_each_child(&mut |child| {
                         if child != object_assignment_initializer {
                             last_node_before_initializer = Some(child);
@@ -1899,6 +1942,7 @@ impl Checker {
                         self.add_error_or_suggestion(
                             true,
                             create_diagnostic_for_node(
+                                self.db,
                                 Some(name),
                                 &diagnostics::A_BIGINT_LITERAL_CANNOT_BE_USED_AS_A_PROPERTY_NAME,
                                 &[],
@@ -1973,10 +2017,10 @@ impl Checker {
     }
 
     // grammarchecks.go:1138
-    pub(crate) fn check_grammar_jsx_element(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_jsx_element(&mut self, node: P<'db, Node<'db>>) -> bool {
         self.check_grammar_jsx_name(node.tag_name());
         self.check_grammar_type_arguments(node, node.type_argument_list());
-        let mut seen: FxHashSet<&'static str> = FxHashSet::default();
+        let mut seen: FxHashSet<&'db str> = FxHashSet::default();
         if let Some(result) = node.attributes().unwrap().properties().iter().find_map(|&attr_node| {
             if attr_node.kind() == Kind::JsxSpreadAttribute {
                 return None;
@@ -2001,7 +2045,7 @@ impl Checker {
     }
 
     // grammarchecks.go:1162
-    fn check_grammar_jsx_name(&mut self, node: P<Node>) -> bool {
+    fn check_grammar_jsx_name(&mut self, node: P<'db, Node<'db>>) -> bool {
         if is_property_access_expression(node) && is_jsx_namespaced_name(node.expression().unwrap())
         {
             return self.grammar_error_on_node(
@@ -2026,7 +2070,7 @@ impl Checker {
     }
 
     // grammarchecks.go:1174
-    pub(crate) fn check_grammar_jsx_expression(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_jsx_expression(&mut self, node: P<'db, Node<'db>>) -> bool {
         if let Some(expression) = node.as_jsx_expression().expression
             && ast::is_comma_sequence(expression)
         {
@@ -2039,7 +2083,7 @@ impl Checker {
     // grammarchecks.go:1182
     pub(crate) fn check_grammar_for_in_or_for_of_statement(
         &mut self,
-        for_in_or_of_statement: P<Node>,
+        for_in_or_of_statement: P<'db, Node<'db>>,
     ) -> bool {
         let as_node = for_in_or_of_statement;
         let stmt = for_in_or_of_statement.as_for_in_or_of_statement();
@@ -2055,7 +2099,7 @@ impl Checker {
             if ast::is_in_top_level_context(as_node) {
                 if !Self::has_parse_diagnostics(source_file) {
                     if !ast::is_effective_external_module(source_file, &self.compiler_options) {
-                        self.add_diagnostic(create_diagnostic_for_node(Some(await_modifier), &diagnostics::X_FOR_AWAIT_LOOPS_ARE_ONLY_ALLOWED_AT_THE_TOP_LEVEL_OF_A_FILE_WHEN_THAT_FILE_IS_A_MODULE_BUT_THIS_FILE_HAS_NO_IMPORTS_OR_EXPORTS_CONSIDER_ADDING_AN_EMPTY_EXPORT_TO_MAKE_THIS_FILE_A_MODULE, &[]));
+                        self.add_diagnostic(create_diagnostic_for_node(self.db, Some(await_modifier), &diagnostics::X_FOR_AWAIT_LOOPS_ARE_ONLY_ALLOWED_AT_THE_TOP_LEVEL_OF_A_FILE_WHEN_THAT_FILE_IS_A_MODULE_BUT_THIS_FILE_HAS_NO_IMPORTS_OR_EXPORTS_CONSIDER_ADDING_AN_EMPTY_EXPORT_TO_MAKE_THIS_FILE_A_MODULE, &[]));
                     }
                     let mut fallthrough_es = false;
                     let mut fallthrough_default = false;
@@ -2067,7 +2111,7 @@ impl Checker {
                             let source_file_meta_data =
                                 self.program.get_source_file_meta_data(source_file.path());
                             if source_file_meta_data.implied_node_format == ModuleKind::COMMON_JS {
-                                self.add_diagnostic(create_diagnostic_for_node(Some(await_modifier), &diagnostics::THE_CURRENT_FILE_IS_A_COMMON_JS_MODULE_AND_CANNOT_USE_AWAIT_AT_THE_TOP_LEVEL, &[]));
+                                self.add_diagnostic(create_diagnostic_for_node(self.db, Some(await_modifier), &diagnostics::THE_CURRENT_FILE_IS_A_COMMON_JS_MODULE_AND_CANNOT_USE_AWAIT_AT_THE_TOP_LEVEL, &[]));
                             } else {
                                 fallthrough_es = true;
                             }
@@ -2082,13 +2126,13 @@ impl Checker {
                         fallthrough_default = true;
                     }
                     if fallthrough_default {
-                        self.add_diagnostic(create_diagnostic_for_node(Some(await_modifier), &diagnostics::TOP_LEVEL_FOR_AWAIT_LOOPS_ARE_ONLY_ALLOWED_WHEN_THE_MODULE_OPTION_IS_SET_TO_ES2022_ESNEXT_SYSTEM_NODE16_NODE18_NODE20_NODENEXT_OR_PRESERVE_AND_THE_TARGET_OPTION_IS_SET_TO_ES2017_OR_HIGHER, &[]));
+                        self.add_diagnostic(create_diagnostic_for_node(self.db, Some(await_modifier), &diagnostics::TOP_LEVEL_FOR_AWAIT_LOOPS_ARE_ONLY_ALLOWED_WHEN_THE_MODULE_OPTION_IS_SET_TO_ES2022_ESNEXT_SYSTEM_NODE16_NODE18_NODE20_NODENEXT_OR_PRESERVE_AND_THE_TARGET_OPTION_IS_SET_TO_ES2017_OR_HIGHER, &[]));
                     }
                 }
             } else {
                 // use of 'for-await-of' in non-async function
                 if !Self::has_parse_diagnostics(source_file) {
-                    let diagnostic = create_diagnostic_for_node(Some(await_modifier), &diagnostics::X_FOR_AWAIT_LOOPS_ARE_ONLY_ALLOWED_WITHIN_ASYNC_FUNCTIONS_AND_AT_THE_TOP_LEVELS_OF_MODULES, &[]);
+                    let diagnostic = create_diagnostic_for_node(self.db, Some(await_modifier), &diagnostics::X_FOR_AWAIT_LOOPS_ARE_ONLY_ALLOWED_WITHIN_ASYNC_FUNCTIONS_AND_AT_THE_TOP_LEVELS_OF_MODULES, &[]);
                     let containing_func = ast::get_containing_function(for_in_or_of_statement);
                     if let Some(containing_func) = containing_func
                         && containing_func.kind() != Kind::Constructor
@@ -2099,6 +2143,7 @@ impl Checker {
                             "Enclosing function should never be an async function."
                         );
                         let related_info = create_diagnostic_for_node(
+                            self.db,
                             Some(containing_func),
                             &diagnostics::DID_YOU_MEAN_TO_MARK_THIS_FUNCTION_AS_ASYNC,
                             &[],
@@ -2187,7 +2232,7 @@ impl Checker {
     }
 
     // grammarchecks.go:1289
-    pub(crate) fn check_grammar_accessor(&mut self, accessor: P<Node>) -> bool {
+    pub(crate) fn check_grammar_accessor(&mut self, accessor: P<'db, Node<'db>>) -> bool {
         let body = accessor.body();
         let parent_kind = accessor.parent().unwrap().kind();
         if !accessor.flags().intersects(NodeFlags::Ambient)
@@ -2226,7 +2271,7 @@ impl Checker {
         }
 
         let func_data = accessor.function_like_data();
-        let mut type_parameters: Option<P<NodeList>> = None;
+        let mut type_parameters: Option<P<'db, NodeList<'db>>> = None;
         if let Some(func_data) = func_data {
             type_parameters = func_data.type_parameters.get();
         }
@@ -2293,7 +2338,7 @@ impl Checker {
     //	A `get` accessor has no parameters or a single `this` parameter.
     //	A `set` accessor has one parameter or a `this` parameter and one more parameter.
     // grammarchecks.go:1345
-    fn does_accessor_have_correct_parameter_count(accessor: P<Node>) -> bool {
+    fn does_accessor_have_correct_parameter_count(accessor: P<'db, Node<'db>>) -> bool {
         // `getAccessorThisParameter` returns `nil` if the accessor's arity is incorrect,
         // even if there is a `this` parameter declared.
         Self::get_accessor_this_parameter(accessor).is_some()
@@ -2301,7 +2346,7 @@ impl Checker {
     }
 
     // grammarchecks.go:1351
-    pub(crate) fn check_grammar_type_operator_node(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_type_operator_node(&mut self, node: P<'db, Node<'db>>) -> bool {
         let type_operator = node.as_type_operator_node();
         if type_operator.operator == Kind::UniqueKeyword {
             let inner_type = type_operator.type_;
@@ -2357,7 +2402,7 @@ impl Checker {
     // grammarchecks.go:1391
     fn check_grammar_for_invalid_dynamic_name(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         message: &'static Message,
     ) -> bool {
         if !self.is_non_bindable_dynamic_name(node) {
@@ -2378,12 +2423,12 @@ impl Checker {
 
     // Indicates whether a declaration name is a dynamic name that cannot be late-bound.
     // grammarchecks.go:1410
-    pub(crate) fn is_non_bindable_dynamic_name(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn is_non_bindable_dynamic_name(&mut self, node: P<'db, Node<'db>>) -> bool {
         ast::is_dynamic_name(node) && !self.is_late_bindable_name(node)
     }
 
     // grammarchecks.go:1414
-    pub(crate) fn check_grammar_method(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_method(&mut self, node: P<'db, Node<'db>>) -> bool {
         if self.check_grammar_function_like_declaration(node) {
             return true;
         }
@@ -2455,9 +2500,12 @@ impl Checker {
     }
 
     // grammarchecks.go:1462
-    pub(crate) fn check_grammar_break_or_continue_statement(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_break_or_continue_statement(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         let target_label = node.label();
-        let mut current: Option<P<Node>> = Some(node);
+        let mut current: Option<P<'db, Node<'db>>> = Some(node);
         while let Some(cur) = current {
             if ast::is_function_like_or_class_static_block_declaration(cur) {
                 return self.grammar_error_on_node(
@@ -2525,7 +2573,7 @@ impl Checker {
     }
 
     // grammarchecks.go:1518
-    pub(crate) fn check_grammar_binding_element(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_binding_element(&mut self, node: P<'db, Node<'db>>) -> bool {
         let binding_element = node.as_binding_element();
         if binding_element.dot_dot_dot_token().is_some() {
             let elements = node.parent().unwrap().element_list();
@@ -2571,7 +2619,7 @@ impl Checker {
     }
 
     // grammarchecks.go:1539
-    pub(crate) fn check_grammar_variable_declaration(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_variable_declaration(&mut self, node: P<'db, Node<'db>>) -> bool {
         let decl = node.as_variable_declaration();
         let node_flags = self.get_combined_node_flags_cached(node);
         let block_scope_kind = node_flags & NodeFlags::BlockScoped;
@@ -2663,7 +2711,10 @@ impl Checker {
     }
 
     // grammarchecks.go:1596
-    fn check_grammar_for_es_module_marker_in_binding_name(&mut self, name: P<Node>) -> bool {
+    fn check_grammar_for_es_module_marker_in_binding_name(
+        &mut self,
+        name: P<'db, Node<'db>>,
+    ) -> bool {
         if is_identifier(name) {
             if name.text() == "__esModule" {
                 return self.grammar_error_on_node_skipped_on_no_emit(name, &diagnostics::IDENTIFIER_EXPECTED_ES_MODULE_IS_RESERVED_AS_AN_EXPORTED_MARKER_WHEN_TRANSFORMING_ECMA_SCRIPT_MODULES, &[]);
@@ -2681,7 +2732,7 @@ impl Checker {
     }
 
     // grammarchecks.go:1611
-    fn check_grammar_name_in_let_or_const_declarations(&mut self, name: P<Node>) -> bool {
+    fn check_grammar_name_in_let_or_const_declarations(&mut self, name: P<'db, Node<'db>>) -> bool {
         if name.kind() == Kind::Identifier {
             if name.text() == "let" {
                 return self.grammar_error_on_node(name, &diagnostics::X_LET_IS_NOT_ALLOWED_TO_BE_USED_AS_A_NAME_IN_LET_OR_CONST_DECLARATIONS, &[]);
@@ -2701,7 +2752,7 @@ impl Checker {
     // grammarchecks.go:1628
     pub(crate) fn check_grammar_variable_declaration_list(
         &mut self,
-        declaration_list: P<Node>,
+        declaration_list: P<'db, Node<'db>>,
     ) -> bool {
         let declarations = declaration_list.as_variable_declaration_list().declarations;
         if self.check_grammar_for_disallowed_trailing_comma(
@@ -2772,7 +2823,7 @@ impl Checker {
     }
 
     // grammarchecks.go:1658
-    pub(crate) fn check_grammar_await_or_await_using(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_await_or_await_using(&mut self, node: P<'db, Node<'db>>) -> bool {
         // Grammar checking
         let mut has_error = false;
         let container = get_containing_function_or_class_static_block(node);
@@ -2802,7 +2853,8 @@ impl Checker {
                         } else {
                             &diagnostics::X_AWAIT_USING_STATEMENTS_ARE_ONLY_ALLOWED_AT_THE_TOP_LEVEL_OF_A_FILE_WHEN_THAT_FILE_IS_A_MODULE_BUT_THIS_FILE_HAS_NO_IMPORTS_OR_EXPORTS_CONSIDER_ADDING_AN_EMPTY_EXPORT_TO_MAKE_THIS_FILE_A_MODULE
                         };
-                        let diagnostic = ast::new_diagnostic(Some(source_file), span, message, &[]);
+                        let diagnostic =
+                            ast::new_diagnostic(self.db, Some(source_file), span, message, &[]);
                         self.add_diagnostic(diagnostic);
                         has_error = true;
                     }
@@ -2823,7 +2875,7 @@ impl Checker {
                                             .expect_source("parsed nodes have source positions"),
                                     );
                                 }
-                                self.add_diagnostic(ast::new_diagnostic(Some(source_file), span, &diagnostics::THE_CURRENT_FILE_IS_A_COMMON_JS_MODULE_AND_CANNOT_USE_AWAIT_AT_THE_TOP_LEVEL, &[]));
+                                self.add_diagnostic(ast::new_diagnostic(self.db, Some(source_file), span, &diagnostics::THE_CURRENT_FILE_IS_A_COMMON_JS_MODULE_AND_CANNOT_USE_AWAIT_AT_THE_TOP_LEVEL, &[]));
                                 has_error = true;
                             } else {
                                 fallthrough_es = true;
@@ -2851,6 +2903,7 @@ impl Checker {
                             &diagnostics::TOP_LEVEL_AWAIT_USING_STATEMENTS_ARE_ONLY_ALLOWED_WHEN_THE_MODULE_OPTION_IS_SET_TO_ES2022_ESNEXT_SYSTEM_NODE16_NODE18_NODE20_NODENEXT_OR_PRESERVE_AND_THE_TARGET_OPTION_IS_SET_TO_ES2017_OR_HIGHER
                         };
                         self.add_diagnostic(ast::new_diagnostic(
+                            self.db,
                             Some(source_file),
                             span,
                             message,
@@ -2872,12 +2925,14 @@ impl Checker {
                     } else {
                         &diagnostics::X_AWAIT_USING_STATEMENTS_ARE_ONLY_ALLOWED_WITHIN_ASYNC_FUNCTIONS_AND_AT_THE_TOP_LEVELS_OF_MODULES
                     };
-                    let diagnostic = ast::new_diagnostic(Some(source_file), span, message, &[]);
+                    let diagnostic =
+                        ast::new_diagnostic(self.db, Some(source_file), span, message, &[]);
                     if let Some(container) = container
                         && container.kind() != Kind::Constructor
                         && !has_async_modifier(container)
                     {
                         let related_info = new_diagnostic_for_node(
+                            self.db,
                             Some(container),
                             Some(&diagnostics::DID_YOU_MEAN_TO_MARK_THIS_FUNCTION_AS_ASYNC),
                             &[],
@@ -2906,7 +2961,7 @@ impl Checker {
     }
 
     // grammarchecks.go:1759
-    pub(crate) fn check_grammar_yield_expression(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_yield_expression(&mut self, node: P<'db, Node<'db>>) -> bool {
         let mut has_error = false;
         if !node.flags().intersects(NodeFlags::YieldContext) {
             self.grammar_error_on_first_token(
@@ -2930,7 +2985,7 @@ impl Checker {
     // grammarchecks.go:1772
     pub(crate) fn check_grammar_for_disallowed_block_scoped_variable_statement(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
     ) -> bool {
         if !Self::container_allows_block_scoped_variable(node.parent().unwrap()) {
             let block_scope_kind = self
@@ -2960,7 +3015,7 @@ impl Checker {
     }
 
     // grammarchecks.go:1796
-    pub(crate) fn container_allows_block_scoped_variable(parent: P<Node>) -> bool {
+    pub(crate) fn container_allows_block_scoped_variable(parent: P<'db, Node<'db>>) -> bool {
         match parent.kind() {
             Kind::IfStatement
             | Kind::DoStatement
@@ -2979,7 +3034,7 @@ impl Checker {
     }
 
     // grammarchecks.go:1813
-    pub(crate) fn check_grammar_meta_property(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_meta_property(&mut self, node: P<'db, Node<'db>>) -> bool {
         let meta_property = node.as_meta_property();
         let node_name = meta_property.name;
         let name_text = node_name.text();
@@ -3033,7 +3088,10 @@ impl Checker {
     }
 
     // grammarchecks.go:1841
-    pub(crate) fn check_grammar_constructor_type_parameters(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_constructor_type_parameters(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         let range_ = node.as_constructor_declaration().function_like_base.type_parameters.get();
         if let Some(range_) = range_ {
             let end = range_.end().expect_source("parsed node lists have source positions");
@@ -3058,7 +3116,10 @@ impl Checker {
     }
 
     // grammarchecks.go:1856
-    pub(crate) fn check_grammar_constructor_type_annotation(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_constructor_type_annotation(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         let t = node.as_constructor_declaration().function_like_base.type_.get();
         if let Some(t) = t {
             return self.grammar_error_on_node(
@@ -3071,7 +3132,7 @@ impl Checker {
     }
 
     // grammarchecks.go:1864
-    pub(crate) fn check_grammar_property(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_property(&mut self, node: P<'db, Node<'db>>) -> bool {
         let property_name = node.name().unwrap();
         let parent = node.parent().unwrap();
         if is_computed_property_name(property_name)
@@ -3168,9 +3229,9 @@ impl Checker {
     }
 
     // grammarchecks.go:1925
-    fn check_ambient_initializer(&mut self, node: P<Node>) -> bool {
-        let initializer: Option<P<Node>>;
-        let type_node: Option<P<Node>>;
+    fn check_ambient_initializer(&mut self, node: P<'db, Node<'db>>) -> bool {
+        let initializer: Option<P<'db, Node<'db>>>;
+        let type_node: Option<P<'db, Node<'db>>>;
         match node.kind() {
             Kind::VariableDeclaration => {
                 let var_decl = node.as_variable_declaration();
@@ -3217,7 +3278,7 @@ impl Checker {
 }
 
 // grammarchecks.go:1960
-fn is_initializer_string_or_number_literal_expression(expr: P<Node>) -> bool {
+fn is_initializer_string_or_number_literal_expression<'db>(expr: P<'db, Node<'db>>) -> bool {
     ast::is_string_or_numeric_literal_like(expr)
         || expr.kind() == Kind::PrefixUnaryExpression
             && expr.as_prefix_unary_expression().operator == Kind::MinusToken
@@ -3225,7 +3286,7 @@ fn is_initializer_string_or_number_literal_expression(expr: P<Node>) -> bool {
 }
 
 // grammarchecks.go:1965
-fn is_initializer_big_int_literal_expression(expr: P<Node>) -> bool {
+fn is_initializer_big_int_literal_expression<'db>(expr: P<'db, Node<'db>>) -> bool {
     if expr.kind() == Kind::BigIntLiteral {
         return true;
     }
@@ -3239,9 +3300,9 @@ fn is_initializer_big_int_literal_expression(expr: P<Node>) -> bool {
     false
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // grammarchecks.go:1978
-    fn is_initializer_simple_literal_enum_reference(&mut self, expr: P<Node>) -> bool {
+    fn is_initializer_simple_literal_enum_reference(&mut self, expr: P<'db, Node<'db>>) -> bool {
         if is_property_access_expression(expr) {
             return self.check_expression_cached(expr).flags().intersects(TypeFlags::EnumLike);
         }
@@ -3261,7 +3322,7 @@ impl Checker {
     // grammarchecks.go:1994
     fn check_grammar_top_level_element_for_required_declare_modifier(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
     ) -> bool {
         // A declare modifier is required for any top level .d.ts declaration except export=, export default, export as namespace
         // interfaces and imports categories:
@@ -3297,7 +3358,7 @@ impl Checker {
     // grammarchecks.go:2014
     fn check_grammar_top_level_elements_for_required_declare_modifier(
         &mut self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
     ) -> bool {
         file.statements.nodes().iter().any(|&decl| {
             (ast::is_declaration_node(decl) || decl.kind() == Kind::VariableStatement)
@@ -3306,13 +3367,16 @@ impl Checker {
     }
 
     // grammarchecks.go:2025
-    pub(crate) fn check_grammar_source_file(&mut self, node: P<SourceFile>) -> bool {
+    pub(crate) fn check_grammar_source_file(&mut self, node: P<'db, SourceFile<'db>>) -> bool {
         node.as_node().flags().intersects(NodeFlags::Ambient)
             && self.check_grammar_top_level_elements_for_required_declare_modifier(node)
     }
 
     // grammarchecks.go:2029
-    pub(crate) fn check_grammar_statement_in_ambient_context(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_statement_in_ambient_context(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         if node.flags().intersects(NodeFlags::Ambient) {
             // Find containing block which is either Block, ModuleBlock, SourceFile
             let links = self.node_links.ensure(node);
@@ -3359,11 +3423,7 @@ impl Checker {
     }
 
     // grammarchecks.go:2059
-    pub(crate) fn check_grammar_numeric_literal(&mut self, node: P<Node>) {
-        // tsrs: emits only suggestion diagnostics.
-        if !self.wants_suggestions {
-            return;
-        }
+    pub(crate) fn check_grammar_numeric_literal(&mut self, node: P<'db, Node<'db>>) {
         let node_text = scanner::get_text_of_node(node);
         let numeric_literal = node.as_numeric_literal();
 
@@ -3393,11 +3453,11 @@ impl Checker {
             return;
         }
 
-        self.add_error_or_suggestion(false, create_diagnostic_for_node(Some(node), &diagnostics::NUMERIC_LITERALS_WITH_ABSOLUTE_VALUES_EQUAL_TO_2_53_OR_GREATER_ARE_TOO_LARGE_TO_BE_REPRESENTED_ACCURATELY_AS_INTEGERS, &[]));
+        self.add_error_or_suggestion(false, create_diagnostic_for_node(self.db, Some(node), &diagnostics::NUMERIC_LITERALS_WITH_ABSOLUTE_VALUES_EQUAL_TO_2_53_OR_GREATER_ARE_TOO_LARGE_TO_BE_REPRESENTED_ACCURATELY_AS_INTEGERS, &[]));
     }
 
     // grammarchecks.go:2087
-    pub(crate) fn check_grammar_big_int_literal(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_big_int_literal(&mut self, node: P<'db, Node<'db>>) -> bool {
         let parent = node.parent().unwrap();
         let literal_type = is_literal_type_node(parent)
             || is_prefix_unary_expression(parent) && is_literal_type_node(parent.parent().unwrap());
@@ -3413,7 +3473,7 @@ impl Checker {
     }
 
     // grammarchecks.go:2100
-    pub(crate) fn check_grammar_import_clause(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_import_clause(&mut self, node: P<'db, Node<'db>>) -> bool {
         let import_clause = node.as_import_clause();
         match import_clause.phase_modifier.get() {
             Kind::TypeKeyword => {
@@ -3484,7 +3544,10 @@ impl Checker {
     }
 
     // grammarchecks.go:2123
-    pub(crate) fn check_grammar_import_attribute_values(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_import_attribute_values(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         let mut has_error = false;
         for &attribute in node.as_import_attributes().attributes.nodes() {
             let value = attribute.as_import_attribute().value;
@@ -3504,7 +3567,7 @@ impl Checker {
     // grammarchecks.go:2136
     fn check_grammar_type_only_named_imports_or_exports(
         &mut self,
-        named_bindings: P<Node>,
+        named_bindings: P<'db, Node<'db>>,
     ) -> bool {
         let node_list = named_bindings.element_list();
         if let Some(result) = node_list.nodes().iter().find_map(|&specifier| {
@@ -3531,7 +3594,7 @@ impl Checker {
     }
 
     // grammarchecks.go:2157
-    pub(crate) fn check_grammar_import_call_expression(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn check_grammar_import_call_expression(&mut self, node: P<'db, Node<'db>>) -> bool {
         if self.compiler_options.verbatim_module_syntax == Tristate::True
             && self.module_kind == ModuleKind::COMMON_JS
         {
@@ -3605,7 +3668,10 @@ impl Checker {
     }
 
     // grammarchecks.go:2200
-    pub(crate) fn check_grammar_import_attributes_type(&mut self, attributes: P<Node>) -> bool {
+    pub(crate) fn check_grammar_import_attributes_type(
+        &mut self,
+        attributes: P<'db, Node<'db>>,
+    ) -> bool {
         let members = attributes.as_type_literal_node().members;
         for &member in members.nodes() {
             if member.kind() != Kind::PropertySignature {

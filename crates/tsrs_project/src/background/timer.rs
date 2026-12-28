@@ -118,3 +118,12 @@ impl Timer {
         was_pending
     }
 }
+
+pub fn after_scoped<'db>(
+    workers: &tsrs_core::scoped::Workers<'db>,
+    delay: Duration,
+    f: impl Fn() + Send + Sync + 'db,
+) -> Timer {
+    let trigger = workers.register(f);
+    after_func(delay, move || trigger.notify())
+}

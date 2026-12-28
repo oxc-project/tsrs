@@ -2,7 +2,7 @@ use tsrs_core::{CompilerOptions, ModuleKind, P, compare_text_ranges};
 
 use crate::*;
 
-pub fn is_call_like_expression(node: P<Node>) -> bool {
+pub fn is_call_like_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::JsxOpeningElement
         | Kind::JsxSelfClosingElement
@@ -18,14 +18,14 @@ pub fn is_call_like_expression(node: P<Node>) -> bool {
     }
 }
 
-pub fn is_jsx_call_like(node: P<Node>) -> bool {
+pub fn is_jsx_call_like<'db>(node: P<'db, Node<'db>>) -> bool {
     matches!(
         node.kind(),
         Kind::JsxOpeningElement | Kind::JsxSelfClosingElement | Kind::JsxOpeningFragment
     )
 }
 
-pub fn is_this_in_type_query(mut node: P<Node>) -> bool {
+pub fn is_this_in_type_query<'db>(mut node: P<'db, Node<'db>>) -> bool {
     if !is_this_identifier(node) {
         return false;
     }
@@ -48,11 +48,11 @@ pub fn is_parameter_property_modifier(kind: Kind) -> bool {
     modifier_to_flag(kind).intersects(ModifierFlags::ParameterPropertyModifier)
 }
 
-pub fn is_type_reference_type(node: P<Node>) -> bool {
+pub fn is_type_reference_type<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TypeReference || node.kind() == Kind::ExpressionWithTypeArguments
 }
 
-pub fn is_variable_like(node: P<Node>) -> bool {
+pub fn is_variable_like<'db>(node: P<'db, Node<'db>>) -> bool {
     matches!(
         node.kind(),
         Kind::BindingElement
@@ -66,11 +66,13 @@ pub fn is_variable_like(node: P<Node>) -> bool {
     )
 }
 
-pub fn get_class_extends_heritage_element(node: P<Node>) -> Option<P<Node>> {
+pub fn get_class_extends_heritage_element<'db>(
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     get_heritage_elements(node, Kind::ExtendsKeyword).first().copied()
 }
 
-pub fn is_valid_type_only_alias_use_site(use_site: P<Node>) -> bool {
+pub fn is_valid_type_only_alias_use_site<'db>(use_site: P<'db, Node<'db>>) -> bool {
     use_site.flags().intersects(NodeFlags::Ambient | NodeFlags::JSDoc)
         || is_part_of_type_query(use_site)
         || is_identifier_in_non_emitting_heritage_clause(use_site)
@@ -78,7 +80,7 @@ pub fn is_valid_type_only_alias_use_site(use_site: P<Node>) -> bool {
         || !(is_expression_node(use_site) || is_shorthand_property_name_use_site(use_site))
 }
 
-fn is_identifier_in_non_emitting_heritage_clause(node: P<Node>) -> bool {
+fn is_identifier_in_non_emitting_heritage_clause<'db>(node: P<'db, Node<'db>>) -> bool {
     if !is_identifier(node) {
         return false;
     }
@@ -91,7 +93,9 @@ fn is_identifier_in_non_emitting_heritage_clause(node: P<Node>) -> bool {
             || is_interface_declaration(parent.parent().unwrap()))
 }
 
-fn is_part_of_possibly_valid_type_or_abstract_computed_property_name(mut node: P<Node>) -> bool {
+fn is_part_of_possibly_valid_type_or_abstract_computed_property_name<'db>(
+    mut node: P<'db, Node<'db>>,
+) -> bool {
     while node_kind_is(node, &[Kind::Identifier, Kind::PropertyAccessExpression]) {
         node = node.parent().unwrap();
     }
@@ -105,13 +109,15 @@ fn is_part_of_possibly_valid_type_or_abstract_computed_property_name(mut node: P
     node_kind_is(parent.parent().unwrap(), &[Kind::InterfaceDeclaration, Kind::TypeLiteral])
 }
 
-fn is_shorthand_property_name_use_site(use_site: P<Node>) -> bool {
+fn is_shorthand_property_name_use_site<'db>(use_site: P<'db, Node<'db>>) -> bool {
     is_identifier(use_site)
         && is_shorthand_property_assignment(use_site.parent().unwrap())
         && use_site.parent().unwrap().name() == Some(use_site)
 }
 
-pub fn get_property_name_for_property_name_node(name: P<Node>) -> std::borrow::Cow<'static, str> {
+pub fn get_property_name_for_property_name_node<'db>(
+    name: P<'db, Node<'db>>,
+) -> std::borrow::Cow<'db, str> {
     match name.kind() {
         Kind::Identifier
         | Kind::PrivateIdentifier
@@ -139,11 +145,11 @@ pub fn get_property_name_for_property_name_node(name: P<Node>) -> std::borrow::C
     }
 }
 
-pub fn is_part_of_type_only_import_or_export_declaration(node: P<Node>) -> bool {
+pub fn is_part_of_type_only_import_or_export_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     find_ancestor(node, is_type_only_import_or_export_declaration).is_some()
 }
 
-pub fn is_emittable_import(node: P<Node>) -> bool {
+pub fn is_emittable_import<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::ImportDeclaration => {
             node.import_clause().is_some_and(|import_clause| !import_clause.is_type_only())
@@ -154,7 +160,7 @@ pub fn is_emittable_import(node: P<Node>) -> bool {
     }
 }
 
-pub fn is_resolution_mode_override_host(node: impl Into<Option<P<Node>>>) -> bool {
+pub fn is_resolution_mode_override_host<'db>(node: impl Into<Option<P<'db, Node<'db>>>>) -> bool {
     match node.into() {
         Some(node) => matches!(
             node.kind(),
@@ -167,7 +173,7 @@ pub fn is_resolution_mode_override_host(node: impl Into<Option<P<Node>>>) -> boo
     }
 }
 
-pub fn has_resolution_mode_override(node: impl Into<Option<P<Node>>>) -> bool {
+pub fn has_resolution_mode_override<'db>(node: impl Into<Option<P<'db, Node<'db>>>>) -> bool {
     let Some(node) = node.into() else {
         return false;
     };
@@ -189,15 +195,17 @@ pub fn is_template_literal_kind(kind: Kind) -> bool {
     Kind::FIRST_TEMPLATE_TOKEN <= kind && kind <= Kind::LAST_TEMPLATE_TOKEN
 }
 
-pub fn get_external_module_import_equals_declaration_expression(node: P<Node>) -> Option<P<Node>> {
+pub fn get_external_module_import_equals_declaration_expression<'db>(
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     assert!(is_external_module_import_equals_declaration(node));
     node.as_import_equals_declaration().module_reference.expression()
 }
 
-pub fn create_modifiers_from_modifier_flags(
+pub fn create_modifiers_from_modifier_flags<'db>(
     flags: ModifierFlags,
-    mut create_modifier: impl FnMut(Kind) -> P<Node>,
-) -> Vec<P<Node>> {
+    mut create_modifier: impl FnMut(Kind) -> P<'db, Node<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
     let mut result = Vec::new();
     if flags.intersects(ModifierFlags::Export) {
         result.push(create_modifier(Kind::ExportKeyword));
@@ -247,7 +255,7 @@ pub fn create_modifiers_from_modifier_flags(
     result
 }
 
-pub fn get_this_parameter(signature: P<Node>) -> Option<P<Node>> {
+pub fn get_this_parameter<'db>(signature: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     // callback tags do not currently support this parameters
     let parameters = signature.parameters();
     if !parameters.is_empty() {
@@ -259,11 +267,11 @@ pub fn get_this_parameter(signature: P<Node>) -> Option<P<Node>> {
     None
 }
 
-pub fn replace_modifiers(
-    factory: &NodeFactory,
-    node: P<Node>,
-    modifier_array: Option<P<ModifierList>>,
-) -> P<Node> {
+pub fn replace_modifiers<'db>(
+    factory: &NodeFactory<'db>,
+    node: P<'db, Node<'db>>,
+    modifier_array: Option<P<'db, ModifierList<'db>>>,
+) -> P<'db, Node<'db>> {
     match node.kind() {
         Kind::TypeParameter => {
             let d = node.as_type_parameter_declaration();
@@ -537,7 +545,7 @@ pub fn replace_modifiers(
     )
 }
 
-pub fn is_late_visibility_painted_statement(node: P<Node>) -> bool {
+pub fn is_late_visibility_painted_statement<'db>(node: P<'db, Node<'db>>) -> bool {
     matches!(
         node.kind(),
         Kind::ImportDeclaration
@@ -554,17 +562,21 @@ pub fn is_late_visibility_painted_statement(node: P<Node>) -> bool {
     )
 }
 
-pub fn is_external_module_augmentation(node: P<Node>) -> bool {
+pub fn is_external_module_augmentation<'db>(node: P<'db, Node<'db>>) -> bool {
     is_ambient_module(node) && is_module_augmentation_external(node)
 }
 
-pub fn get_source_file_of_module(module: P<Symbol>) -> Option<P<SourceFile>> {
+pub fn get_source_file_of_module<'db>(
+    module: P<'db, Symbol<'db>>,
+) -> Option<P<'db, SourceFile<'db>>> {
     let declaration =
         module.value_declaration().or_else(|| get_non_augmentation_declaration(module));
     get_source_file_of_node(declaration)
 }
 
-pub fn get_non_augmentation_declaration(symbol: P<Symbol>) -> Option<P<Node>> {
+pub fn get_non_augmentation_declaration<'db>(
+    symbol: P<'db, Symbol<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     symbol
         .declarations()
         .iter()
@@ -572,7 +584,7 @@ pub fn get_non_augmentation_declaration(symbol: P<Symbol>) -> Option<P<Node>> {
         .find(|&d| !is_external_module_augmentation(d) && !is_global_scope_augmentation(d))
 }
 
-pub fn is_type_declaration(node: P<Node>) -> bool {
+pub fn is_type_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::TypeParameter
         | Kind::ClassDeclaration
@@ -588,13 +600,13 @@ pub fn is_type_declaration(node: P<Node>) -> bool {
     }
 }
 
-pub fn is_type_declaration_name(name: P<Node>) -> bool {
+pub fn is_type_declaration_name<'db>(name: P<'db, Node<'db>>) -> bool {
     name.kind() == Kind::Identifier
         && is_type_declaration(name.parent().unwrap())
         && get_name_of_declaration(name.parent()) == Some(name)
 }
 
-pub fn is_right_side_of_qualified_name_or_property_access(node: P<Node>) -> bool {
+pub fn is_right_side_of_qualified_name_or_property_access<'db>(node: P<'db, Node<'db>>) -> bool {
     let parent = node.parent().unwrap();
     match parent.kind() {
         Kind::QualifiedName => parent.as_qualified_name().right == node,
@@ -617,15 +629,15 @@ pub fn should_transform_import_call(
     implied_node_format_for_emit < ModuleKind::ES2015
 }
 
-pub fn has_question_token(node: P<Node>) -> bool {
+pub fn has_question_token<'db>(node: P<'db, Node<'db>>) -> bool {
     is_question_token(node.question_token())
 }
 
-pub fn is_jsx_opening_like_element(node: P<Node>) -> bool {
+pub fn is_jsx_opening_like_element<'db>(node: P<'db, Node<'db>>) -> bool {
     is_jsx_opening_element(node) || is_jsx_self_closing_element(node)
 }
 
-pub fn get_invoked_expression(node: P<Node>) -> P<Node> {
+pub fn get_invoked_expression<'db>(node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     match node.kind() {
         Kind::TaggedTemplateExpression => node.as_tagged_template_expression().tag,
         Kind::JsxOpeningElement | Kind::JsxSelfClosingElement => node.tag_name(),
@@ -635,7 +647,7 @@ pub fn get_invoked_expression(node: P<Node>) -> P<Node> {
     }
 }
 
-pub fn is_call_or_new_expression(node: P<Node>) -> bool {
+pub fn is_call_or_new_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     is_call_expression(node) || is_new_expression(node)
 }
 
@@ -649,16 +661,19 @@ fn binary_search_func<T: Copy, U: Copy>(
     (i, i < items.len() && cmp(items[i], target).is_eq())
 }
 
-pub fn index_of_node(nodes: &[P<Node>], node: P<Node>) -> Option<usize> {
+pub fn index_of_node<'db>(nodes: &[P<'db, Node<'db>>], node: P<'db, Node<'db>>) -> Option<usize> {
     let (index, ok) = binary_search_func(nodes, node, compare_node_positions);
     ok.then_some(index)
 }
 
-pub fn compare_node_positions(n1: P<Node>, n2: P<Node>) -> std::cmp::Ordering {
+pub fn compare_node_positions<'db>(
+    n1: P<'db, Node<'db>>,
+    n2: P<'db, Node<'db>>,
+) -> std::cmp::Ordering {
     compare_text_ranges(n1.loc(), n2.loc())
 }
 
-pub fn is_unterminated_literal(node: P<Node>) -> bool {
+pub fn is_unterminated_literal<'db>(node: P<'db, Node<'db>>) -> bool {
     is_literal_kind(node.kind())
         && node.literal_like_data().unwrap().token_flags().intersects(TokenFlags::Unterminated)
         || is_template_literal_kind(node.kind())
@@ -670,11 +685,11 @@ pub fn is_unterminated_literal(node: P<Node>) -> bool {
 }
 
 // Gets a value indicating whether a class element is either a static or an instance property declaration with an initializer.
-pub fn is_initialized_property(member: P<Node>) -> bool {
+pub fn is_initialized_property<'db>(member: P<'db, Node<'db>>) -> bool {
     member.kind() == Kind::PropertyDeclaration && member.initializer().is_some()
 }
 
-pub fn has_decorators(node: P<Node>) -> bool {
+pub fn has_decorators<'db>(node: P<'db, Node<'db>>) -> bool {
     has_syntactic_modifier(node, ModifierFlags::Decorator)
 }
 
@@ -693,7 +708,7 @@ impl HasFileName for HasFileNameImpl {
     }
 }
 
-pub fn get_semantic_jsx_children(children: &[P<Node>]) -> Vec<P<Node>> {
+pub fn get_semantic_jsx_children<'db>(children: &[P<'db, Node<'db>>]) -> Vec<P<'db, Node<'db>>> {
     children
         .iter()
         .copied()
@@ -705,11 +720,13 @@ pub fn get_semantic_jsx_children(children: &[P<Node>]) -> Vec<P<Node>> {
         .collect()
 }
 
-pub fn is_assignment_pattern(node: P<Node>) -> bool {
+pub fn is_assignment_pattern<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ArrayLiteralExpression || node.kind() == Kind::ObjectLiteralExpression
 }
 
-pub fn get_elements_of_binding_or_assignment_pattern(name: P<Node>) -> &'static [P<Node>] {
+pub fn get_elements_of_binding_or_assignment_pattern<'db>(
+    name: P<'db, Node<'db>>,
+) -> &'db [P<'db, Node<'db>>] {
     match name.kind() {
         // `a` in `{a}`
         // `a` in `[a]`
@@ -722,7 +739,7 @@ pub fn get_elements_of_binding_or_assignment_pattern(name: P<Node>) -> &'static 
     }
 }
 
-pub fn is_declaration_binding_element(binding_element: P<Node>) -> bool {
+pub fn is_declaration_binding_element<'db>(binding_element: P<'db, Node<'db>>) -> bool {
     matches!(
         binding_element.kind(),
         Kind::VariableDeclaration | Kind::Parameter | Kind::BindingElement
@@ -732,7 +749,9 @@ pub fn is_declaration_binding_element(binding_element: P<Node>) -> bool {
 /**
  * Gets the name of an `BindingOrAssignmentElement`.
  */
-pub fn get_target_of_binding_or_assignment_element(binding_element: P<Node>) -> Option<P<Node>> {
+pub fn get_target_of_binding_or_assignment_element<'db>(
+    binding_element: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     if is_declaration_binding_element(binding_element) {
         // `a` in `let { a } = ...`
         // `a` in `let { a = 1 } = ...`
@@ -812,25 +831,25 @@ pub fn get_target_of_binding_or_assignment_element(binding_element: P<Node>) -> 
     Some(binding_element)
 }
 
-pub fn is_jsdoc_name_reference_context(node: P<Node>) -> bool {
+pub fn is_jsdoc_name_reference_context<'db>(node: P<'db, Node<'db>>) -> bool {
     node.flags().intersects(NodeFlags::JSDoc)
         && find_ancestor(node, |node| is_jsdoc_name_reference(node) || is_jsdoc_link_like(node))
             .is_some()
 }
 
 // GetJSDocRoot returns the containing JSDoc node for a node inside a JSDoc comment.
-fn get_jsdoc_root(node: P<Node>) -> Option<P<Node>> {
+fn get_jsdoc_root<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     find_ancestor(node.parent(), |n| n.kind() == Kind::JSDoc)
 }
 
 // GetJSDocHost returns the declaration that the JSDoc comment containing the given node is attached to.
-fn get_jsdoc_host(node: P<Node>) -> Option<P<Node>> {
+fn get_jsdoc_host<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     get_jsdoc_root(node)?.parent()
 }
 
 // GetHostSignatureFromJSDoc returns the function-like declaration that hosts the JSDoc comment
 // containing the given node. This is used to resolve @link references to parameters.
-pub fn get_host_signature_from_jsdoc(node: P<Node>) -> Option<P<Node>> {
+pub fn get_host_signature_from_jsdoc<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     let host = get_jsdoc_host(node)?;
     // !!! Strada's getEffectiveJSDocHost applies JS assignment pattern transforms (getSourceOfAssignment, getSourceOfDefaultedAssignment, etc.) not yet ported
     if is_property_signature_declaration(host)
@@ -848,7 +867,7 @@ pub fn get_host_signature_from_jsdoc(node: P<Node>) -> Option<P<Node>> {
 // Finds the declaration that owns the JSDoc for a function-like node.
 // Keep these hosts aligned with JSDoc parameter reparsing so unmatched @param diagnostics use the same attachment rules.
 // Keep in sync with getNextJSDocCommentLocation in the API's src/ast/jsdoc.ts
-pub fn get_next_jsdoc_comment_location(node: P<Node>) -> Option<P<Node>> {
+pub fn get_next_jsdoc_comment_location<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     if let Some(parent) = node.parent() {
         match parent.kind() {
             Kind::PropertyAssignment
@@ -870,11 +889,11 @@ pub fn get_next_jsdoc_comment_location(node: P<Node>) -> Option<P<Node>> {
     None
 }
 
-pub fn is_import_or_import_equals_declaration(node: P<Node>) -> bool {
+pub fn is_import_or_import_equals_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     is_import_declaration(node) || is_import_equals_declaration(node)
 }
 
-pub fn is_variable_parameter_or_property(node: P<Node>) -> bool {
+pub fn is_variable_parameter_or_property<'db>(node: P<'db, Node<'db>>) -> bool {
     matches!(
         node.kind(),
         Kind::VariableDeclaration
@@ -884,7 +903,7 @@ pub fn is_variable_parameter_or_property(node: P<Node>) -> bool {
     )
 }
 
-pub fn is_primitive_literal_value(node: P<Node>, include_big_int: bool) -> bool {
+pub fn is_primitive_literal_value<'db>(node: P<'db, Node<'db>>, include_big_int: bool) -> bool {
     match node.kind() {
         Kind::TrueKeyword
         | Kind::FalseKeyword
@@ -907,7 +926,7 @@ pub fn is_primitive_literal_value(node: P<Node>, include_big_int: bool) -> bool 
     }
 }
 
-pub fn has_inferred_type(node: P<Node>) -> bool {
+pub fn has_inferred_type<'db>(node: P<'db, Node<'db>>) -> bool {
     // Debug.type<HasInferredType>(node); // !!!
     match node.kind() {
         Kind::Parameter
@@ -933,13 +952,13 @@ pub fn is_keyword(token: Kind) -> bool {
     Kind::FIRST_KEYWORD <= token && token <= Kind::LAST_KEYWORD
 }
 
-pub fn has_modifier(node: P<Node>, flags: ModifierFlags) -> bool {
+pub fn has_modifier<'db>(node: P<'db, Node<'db>>, flags: ModifierFlags) -> bool {
     node.modifier_flags().intersects(flags)
 }
 
-pub fn is_expando_initializer(
-    declaration: P<Node>,
-    initializer: impl Into<Option<P<Node>>>,
+pub fn is_expando_initializer<'db>(
+    declaration: P<'db, Node<'db>>,
+    initializer: impl Into<Option<P<'db, Node<'db>>>>,
 ) -> bool {
     let Some(initializer) = initializer.into() else {
         return false;
@@ -956,11 +975,11 @@ pub fn is_expando_initializer(
     false
 }
 
-pub fn get_containing_function(node: P<Node>) -> Option<P<Node>> {
+pub fn get_containing_function<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     find_ancestor(node.parent(), is_function_like)
 }
 
-pub fn is_implicitly_exported_jsdoc_declaration(node: P<Node>) -> bool {
+pub fn is_implicitly_exported_jsdoc_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     let parent = node.parent().unwrap();
     if !is_source_file(parent) || !is_external_or_common_js_module(parent.as_source_file_p()) {
         return false;
@@ -973,7 +992,7 @@ pub fn is_implicitly_exported_jsdoc_declaration(node: P<Node>) -> bool {
     is_module_declaration(node) && node.flags().intersects(NodeFlags::Reparsed)
 }
 
-pub fn has_context_sensitive_parameters(node: P<Node>) -> bool {
+pub fn has_context_sensitive_parameters<'db>(node: P<'db, Node<'db>>) -> bool {
     // Functions with type parameters are not context sensitive.
     if node.type_parameter_list().is_none() {
         // Functions with any parameters that lack type annotations are context sensitive.
@@ -996,7 +1015,7 @@ pub fn is_infinity_or_nan_string(name: &str) -> bool {
     name == "Infinity" || name == "-Infinity" || name == "NaN"
 }
 
-pub fn get_first_constructor_with_body(node: P<Node>) -> Option<P<Node>> {
+pub fn get_first_constructor_with_body<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     node.members()
         .iter()
         .copied()
@@ -1004,7 +1023,7 @@ pub fn get_first_constructor_with_body(node: P<Node>) -> Option<P<Node>> {
 }
 
 // Returns true for nodes that are considered executable for the purposes of unreachable code detection.
-pub fn is_potentially_executable_node(node: P<Node>) -> bool {
+pub fn is_potentially_executable_node<'db>(node: P<'db, Node<'db>>) -> bool {
     if Kind::FIRST_STATEMENT <= node.kind() && node.kind() <= Kind::LAST_STATEMENT {
         if is_variable_statement(node) {
             let declaration_list = node.as_variable_statement().declaration_list;
@@ -1019,19 +1038,19 @@ pub fn is_potentially_executable_node(node: P<Node>) -> bool {
     is_class_declaration(node) || is_enum_declaration(node) || is_module_declaration(node)
 }
 
-pub fn has_abstract_modifier(node: P<Node>) -> bool {
+pub fn has_abstract_modifier<'db>(node: P<'db, Node<'db>>) -> bool {
     has_syntactic_modifier(node, ModifierFlags::Abstract)
 }
 
-pub fn has_ambient_modifier(node: P<Node>) -> bool {
+pub fn has_ambient_modifier<'db>(node: P<'db, Node<'db>>) -> bool {
     has_syntactic_modifier(node, ModifierFlags::Ambient)
 }
 
-pub fn node_can_be_decorated(
+pub fn node_can_be_decorated<'db>(
     use_legacy_decorators: bool,
-    node: P<Node>,
-    parent: Option<P<Node>>,
-    grandparent: Option<P<Node>>,
+    node: P<'db, Node<'db>>,
+    parent: Option<P<'db, Node<'db>>>,
+    grandparent: Option<P<'db, Node<'db>>>,
 ) -> bool {
     // private names cannot be used with decorators yet
     if use_legacy_decorators && node.name().is_some_and(is_private_identifier) {
@@ -1078,9 +1097,9 @@ pub fn node_can_be_decorated(
     }
 }
 
-pub fn class_or_constructor_parameter_is_decorated(
+pub fn class_or_constructor_parameter_is_decorated<'db>(
     use_legacy_decorators: bool,
-    node: P<Node>,
+    node: P<'db, Node<'db>>,
 ) -> bool {
     if node_is_decorated(use_legacy_decorators, node, None, None) {
         return true;
@@ -1090,12 +1109,12 @@ pub fn class_or_constructor_parameter_is_decorated(
     })
 }
 
-pub fn class_element_or_class_element_parameter_is_decorated(
+pub fn class_element_or_class_element_parameter_is_decorated<'db>(
     use_legacy_decorators: bool,
-    node: P<Node>,
-    parent: P<Node>,
+    node: P<'db, Node<'db>>,
+    parent: P<'db, Node<'db>>,
 ) -> bool {
-    let mut parameters: Option<P<NodeList>> = None;
+    let mut parameters: Option<P<'db, NodeList<'db>>> = None;
     if is_accessor(node) {
         let decls = get_all_accessor_declarations(parent.members(), node);
         let first_accessor_with_decorators = if has_decorators(decls.first_accessor) {
@@ -1130,29 +1149,29 @@ pub fn class_element_or_class_element_parameter_is_decorated(
     false
 }
 
-pub fn node_is_decorated(
+pub fn node_is_decorated<'db>(
     use_legacy_decorators: bool,
-    node: P<Node>,
-    parent: Option<P<Node>>,
-    grandparent: Option<P<Node>>,
+    node: P<'db, Node<'db>>,
+    parent: Option<P<'db, Node<'db>>>,
+    grandparent: Option<P<'db, Node<'db>>>,
 ) -> bool {
     has_decorators(node) && node_can_be_decorated(use_legacy_decorators, node, parent, grandparent)
 }
 
-pub fn node_or_child_is_decorated(
+pub fn node_or_child_is_decorated<'db>(
     use_legacy_decorators: bool,
-    node: P<Node>,
-    parent: Option<P<Node>>,
-    grandparent: Option<P<Node>>,
+    node: P<'db, Node<'db>>,
+    parent: Option<P<'db, Node<'db>>>,
+    grandparent: Option<P<'db, Node<'db>>>,
 ) -> bool {
     node_is_decorated(use_legacy_decorators, node, parent, grandparent)
         || child_is_decorated(use_legacy_decorators, node, parent)
 }
 
-pub fn child_is_decorated(
+pub fn child_is_decorated<'db>(
     use_legacy_decorators: bool,
-    node: P<Node>,
-    parent: Option<P<Node>>,
+    node: P<'db, Node<'db>>,
+    parent: Option<P<'db, Node<'db>>>,
 ) -> bool {
     match node.kind() {
         Kind::ClassDeclaration | Kind::ClassExpression => node
@@ -1169,17 +1188,17 @@ pub fn child_is_decorated(
 
 // The accessor fields hold the accessor nodes (Go's typed `*SetAccessorDeclaration` etc. are data pointers of these nodes).
 #[derive(Clone, Copy, Debug)]
-pub struct AllAccessorDeclarations {
-    pub first_accessor: P<Node>,
-    pub second_accessor: Option<P<Node>>,
-    pub set_accessor: Option<P<Node>>,
-    pub get_accessor: Option<P<Node>>,
+pub struct AllAccessorDeclarations<'db> {
+    pub first_accessor: P<'db, Node<'db>>,
+    pub second_accessor: Option<P<'db, Node<'db>>>,
+    pub set_accessor: Option<P<'db, Node<'db>>>,
+    pub get_accessor: Option<P<'db, Node<'db>>>,
 }
 
-pub fn get_all_accessor_declarations_for_declaration(
-    accessor: P<Node>,
-    declarations_of_symbol: &[P<Node>],
-) -> AllAccessorDeclarations {
+pub fn get_all_accessor_declarations_for_declaration<'db>(
+    accessor: P<'db, Node<'db>>,
+    declarations_of_symbol: &[P<'db, Node<'db>>],
+) -> AllAccessorDeclarations<'db> {
     let other_kind = if accessor.kind() == Kind::SetAccessor {
         Kind::GetAccessor
     } else if accessor.kind() == Kind::GetAccessor {
@@ -1204,10 +1223,10 @@ pub fn get_all_accessor_declarations_for_declaration(
     AllAccessorDeclarations { first_accessor, second_accessor, set_accessor, get_accessor }
 }
 
-pub fn get_all_accessor_declarations(
-    parent_declarations: &[P<Node>],
-    accessor: P<Node>,
-) -> AllAccessorDeclarations {
+pub fn get_all_accessor_declarations<'db>(
+    parent_declarations: &[P<'db, Node<'db>>],
+    accessor: P<'db, Node<'db>>,
+) -> AllAccessorDeclarations<'db> {
     if has_dynamic_name(accessor) {
         // dynamic names can only be match up via checker symbol lookup, just return an object with just this accessor
         return get_all_accessor_declarations_for_declaration(accessor, &[accessor]);
@@ -1226,7 +1245,7 @@ pub fn get_all_accessor_declarations(
     get_all_accessor_declarations_for_declaration(accessor, &matches)
 }
 
-pub fn is_async_function(node: P<Node>) -> bool {
+pub fn is_async_function<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::FunctionDeclaration
         | Kind::FunctionExpression
@@ -1249,7 +1268,9 @@ pub fn is_async_function(node: P<Node>) -> bool {
  *
  * @internal
  */
-pub fn get_rest_parameter_element_type(node: impl Into<Option<P<Node>>>) -> Option<P<Node>> {
+pub fn get_rest_parameter_element_type<'db>(
+    node: impl Into<Option<P<'db, Node<'db>>>>,
+) -> Option<P<'db, Node<'db>>> {
     let node = node.into()?;
     if node.kind() == Kind::ArrayType {
         return Some(node.as_array_type_node().element_type);
@@ -1262,7 +1283,7 @@ pub fn get_rest_parameter_element_type(node: impl Into<Option<P<Node>>>) -> Opti
     None
 }
 
-pub fn tag_names_are_equivalent(lhs: P<Node>, rhs: P<Node>) -> bool {
+pub fn tag_names_are_equivalent<'db>(lhs: P<'db, Node<'db>>, rhs: P<'db, Node<'db>>) -> bool {
     if lhs.kind() != rhs.kind() {
         return false;
     }
@@ -1282,7 +1303,7 @@ pub fn tag_names_are_equivalent(lhs: P<Node>, rhs: P<Node>) -> bool {
     }
 }
 
-pub fn is_tag_name(node: P<Node>) -> bool {
+pub fn is_tag_name<'db>(node: P<'db, Node<'db>>) -> bool {
     node.parent().is_some_and(|parent| is_jsdoc_tag(parent) && parent.tag_name() == node)
 }
 
@@ -1290,14 +1311,16 @@ pub fn is_tag_name(node: P<Node>) -> bool {
 // related to a declaration.  So, if we have 'import x = require("something")'
 // then we want 'something' to be in the name table.  Similarly, if we have
 // "a['propname']" then we want to store "propname" in the name table.
-pub(crate) fn literal_is_name(node: P<Node>) -> bool {
+pub(crate) fn literal_is_name<'db>(node: P<'db, Node<'db>>) -> bool {
     is_declaration_name(node)
         || node.parent().unwrap().kind() == Kind::ExternalModuleReference
         || is_argument_of_element_access_expression(node)
         || is_literal_computed_property_declaration_name(node)
 }
 
-fn is_argument_of_element_access_expression(node: impl Into<Option<P<Node>>>) -> bool {
+fn is_argument_of_element_access_expression<'db>(
+    node: impl Into<Option<P<'db, Node<'db>>>>,
+) -> bool {
     let Some(node) = node.into() else {
         return false;
     };
@@ -1309,7 +1332,9 @@ fn is_argument_of_element_access_expression(node: impl Into<Option<P<Node>>>) ->
 
 // If the given node is part of a subtree of JSDoc nodes that have been cloned into a reparsed construct,
 // return the corresponding reparsed clone in the subtree. Otherwise, just return the node.
-pub fn get_reparsed_node_for_node(node: impl Into<Option<P<Node>>>) -> Option<P<Node>> {
+pub fn get_reparsed_node_for_node<'db>(
+    node: impl Into<Option<P<'db, Node<'db>>>>,
+) -> Option<P<'db, Node<'db>>> {
     let node = node.into()?;
     if node.flags().intersects(NodeFlags::JSDoc)
         && !node.flags().intersects(NodeFlags::Reparsed)
@@ -1333,7 +1358,10 @@ pub fn get_reparsed_node_for_node(node: impl Into<Option<P<Node>>>) -> Option<P<
     Some(node)
 }
 
-fn find_clone_in_node(mut node: P<Node>, original: P<Node>) -> Option<P<Node>> {
+fn find_clone_in_node<'db>(
+    mut node: P<'db, Node<'db>>,
+    original: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     loop {
         if node.kind() == original.kind() && node.loc() == original.loc() {
             return Some(node);
@@ -1353,18 +1381,18 @@ fn find_clone_in_node(mut node: P<Node>, original: P<Node>) -> Option<P<Node>> {
     }
 }
 
-pub fn is_expando_property_declaration(node: impl Into<Option<P<Node>>>) -> bool {
+pub fn is_expando_property_declaration<'db>(node: impl Into<Option<P<'db, Node<'db>>>>) -> bool {
     node.into().is_some_and(is_binary_expression)
 }
 
 // IsSuperProperty checks if a node is super.x or super[x].
-pub fn is_super_property(node: P<Node>) -> bool {
+pub fn is_super_property<'db>(node: P<'db, Node<'db>>) -> bool {
     (is_property_access_expression(node) || is_element_access_expression(node))
         && node.expression().unwrap().kind() == Kind::SuperKeyword
 }
 
 // Indicates whether a node is a potential source of an assigned name for a class, function, or arrow function.
-pub fn is_named_evaluation_source(node: P<Node>) -> bool {
+pub fn is_named_evaluation_source<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::PropertyAssignment => !is_proto_setter(node.name().unwrap()),
         Kind::ShorthandPropertyAssignment => {
@@ -1400,7 +1428,7 @@ pub fn is_named_evaluation_source(node: P<Node>) -> bool {
 // Per the ECMA-262 spec, this only matters for property assignments whose name is
 // the Identifier `__proto__`, or the string literal `"__proto__"`, but not for
 // computed property names.
-fn is_proto_setter(node: P<Node>) -> bool {
+fn is_proto_setter<'db>(node: P<'db, Node<'db>>) -> bool {
     (is_identifier(node) || is_string_literal(node)) && node.text() == "__proto__"
 }
 
@@ -1415,7 +1443,7 @@ pub fn is_non_contextual_keyword(token: Kind) -> bool {
 }
 
 // utilities.go:1703
-pub fn is_external_module_indicator(node: P<Node>) -> bool {
+pub fn is_external_module_indicator<'db>(node: P<'db, Node<'db>>) -> bool {
     // Exported top-level member indicates moduleness
     is_any_import_or_re_export(node)
         || is_export_assignment(node)
@@ -1425,25 +1453,25 @@ pub fn is_external_module_indicator(node: P<Node>) -> bool {
 // Language-service-only utilities (added for tsrs_ls; the batch port skipped them).
 
 // utilities.go:687
-pub fn is_statement_but_not_declaration(node: P<Node>) -> bool {
+pub fn is_statement_but_not_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     is_statement_kind_but_not_declaration_kind(node.kind())
 }
 
 // utilities.go:2201
-pub fn is_non_whitespace_token(node: P<Node>) -> bool {
+pub fn is_non_whitespace_token<'db>(node: P<'db, Node<'db>>) -> bool {
     is_token_kind(node.kind()) && !is_whitespace_only_jsx_text(node)
 }
 
 // utilities.go:2205
-pub fn is_whitespace_only_jsx_text(node: P<Node>) -> bool {
+pub fn is_whitespace_only_jsx_text<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JsxText && node.as_jsx_text().contains_only_trivia_white_spaces
 }
 
 // utilities.go:3056
-pub fn for_each_child_and_jsdoc(
-    node: P<Node>,
-    source_file: &SourceFile,
-    v: &mut dyn FnMut(P<Node>) -> bool,
+pub fn for_each_child_and_jsdoc<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: &SourceFile<'db>,
+    v: &mut dyn FnMut(P<'db, Node<'db>>) -> bool,
 ) -> bool {
     if node.jsdoc(Some(source_file)).iter().any(|&jsdoc| v(jsdoc)) {
         return true;
@@ -1452,7 +1480,7 @@ pub fn for_each_child_and_jsdoc(
 }
 
 // utilities.go:3144
-pub fn is_jsdoc_single_comment_node_list(node_list: Option<P<NodeList>>) -> bool {
+pub fn is_jsdoc_single_comment_node_list<'db>(node_list: Option<P<'db, NodeList<'db>>>) -> bool {
     let Some(node_list) = node_list else {
         return false;
     };
@@ -1466,7 +1494,7 @@ pub fn is_jsdoc_single_comment_node_list(node_list: Option<P<NodeList>>) -> bool
 }
 
 // utilities.go:3156
-pub fn is_jsdoc_single_comment_node_comment(node: Option<P<Node>>) -> bool {
+pub fn is_jsdoc_single_comment_node_comment<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
     let Some(node) = node else {
         return false;
     };
@@ -1477,7 +1505,7 @@ pub fn is_jsdoc_single_comment_node_comment(node: Option<P<Node>>) -> bool {
 }
 
 // utilities.go:3165
-pub fn is_jsdoc_single_comment_node(node: P<Node>) -> bool {
+pub fn is_jsdoc_single_comment_node<'db>(node: P<'db, Node<'db>>) -> bool {
     has_comment(node.kind()) && node.comment_list().is_some_and(|l| l.nodes().len() == 1)
 }
 
@@ -1518,12 +1546,12 @@ fn has_comment(kind: Kind) -> bool {
 
 // Used by the checker's language-service API (services.go).
 // utilities.go:3017
-pub fn is_call_like_or_function_like_expression(node: P<Node>) -> bool {
+pub fn is_call_like_or_function_like_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     is_call_like_expression(node) || is_function_expression_or_arrow_function(node)
 }
 
 // utilities.go:3063
-pub fn has_type_arguments(node: P<Node>) -> bool {
+pub fn has_type_arguments<'db>(node: P<'db, Node<'db>>) -> bool {
     matches!(
         node.kind(),
         Kind::CallExpression
@@ -1541,17 +1569,17 @@ pub fn has_type_arguments(node: P<Node>) -> bool {
 // Used by tsrs_ls (lscore).
 // utilities.go:1240
 #[inline]
-pub fn is_deprecated_declaration(declaration: P<Node>) -> bool {
+pub fn is_deprecated_declaration<'db>(declaration: P<'db, Node<'db>>) -> bool {
     is_deprecated_declaration_with_cached_flags(declaration, get_combined_node_flags(declaration))
 }
 
 // utilities.go:3043
-pub fn is_let(node: P<Node>) -> bool {
+pub fn is_let<'db>(node: P<'db, Node<'db>>) -> bool {
     get_combined_node_flags(node) & NodeFlags::BlockScoped == NodeFlags::Let
 }
 
 // utilities.go:3086
-pub fn has_initializer(node: P<Node>) -> bool {
+pub fn has_initializer<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::VariableDeclaration
         | Kind::Parameter
@@ -1568,18 +1596,21 @@ pub fn has_initializer(node: P<Node>) -> bool {
 }
 
 // utilities.go:3274
-pub fn is_string_text_containing_node(node: P<Node>) -> bool {
+pub fn is_string_text_containing_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::StringLiteral || is_template_literal_kind(node.kind())
 }
 
 // utilities.go:3646
-pub fn is_right_side_of_property_access(node: P<Node>) -> bool {
+pub fn is_right_side_of_property_access<'db>(node: P<'db, Node<'db>>) -> bool {
     let parent = node.parent().unwrap();
     parent.kind() == Kind::PropertyAccessExpression && parent.name() == Some(node)
 }
 
 // utilities.go:1864
-pub fn get_super_container(node: P<Node>, stop_on_functions: bool) -> Option<P<Node>> {
+pub fn get_super_container<'db>(
+    node: P<'db, Node<'db>>,
+    stop_on_functions: bool,
+) -> Option<P<'db, Node<'db>>> {
     let mut node = node;
     loop {
         node = node.parent()?;
@@ -1622,8 +1653,8 @@ pub fn get_super_container(node: P<Node>, stop_on_functions: bool) -> Option<P<N
 }
 
 // utilities.go:2592
-pub fn is_default_import(
-    node: P<Node>, /*ImportDeclaration | ImportEqualsDeclaration | ExportDeclaration*/
+pub fn is_default_import<'db>(
+    node: P<'db, Node<'db>>, /*ImportDeclaration | ImportEqualsDeclaration | ExportDeclaration*/
 ) -> bool {
     match node.kind() {
         Kind::ImportDeclaration | Kind::JSImportDeclaration => {
@@ -1636,7 +1667,7 @@ pub fn is_default_import(
 }
 
 // utilities.go:3650
-pub fn is_argument_expression_of_element_access(node: P<Node>) -> bool {
+pub fn is_argument_expression_of_element_access<'db>(node: P<'db, Node<'db>>) -> bool {
     node.parent().is_some_and(|parent| {
         parent.kind() == Kind::ElementAccessExpression
             && parent.as_element_access_expression().argument_expression == node
@@ -1644,7 +1675,7 @@ pub fn is_argument_expression_of_element_access(node: P<Node>) -> bool {
 }
 
 // utilities.go:3654
-pub fn climb_past_property_access(node: P<Node>) -> P<Node> {
+pub fn climb_past_property_access<'db>(node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     if is_right_side_of_property_access(node) {
         return node.parent().unwrap();
     }
@@ -1652,7 +1683,7 @@ pub fn climb_past_property_access(node: P<Node>) -> P<Node> {
 }
 
 // utilities.go:3661
-fn climb_past_property_or_element_access(node: P<Node>) -> P<Node> {
+fn climb_past_property_or_element_access<'db>(node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     if is_right_side_of_property_access(node) || is_argument_expression_of_element_access(node) {
         return node.parent().unwrap();
     }
@@ -1660,7 +1691,9 @@ fn climb_past_property_or_element_access(node: P<Node>) -> P<Node> {
 }
 
 // utilities.go:3668
-fn select_expression_of_call_or_new_expression_or_decorator(node: P<Node>) -> Option<P<Node>> {
+fn select_expression_of_call_or_new_expression_or_decorator<'db>(
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     if is_call_expression(node) || is_new_expression(node) || is_decorator(node) {
         return node.expression();
     }
@@ -1668,7 +1701,9 @@ fn select_expression_of_call_or_new_expression_or_decorator(node: P<Node>) -> Op
 }
 
 // utilities.go:3675
-fn select_tag_of_tagged_template_expression(node: P<Node>) -> Option<P<Node>> {
+fn select_tag_of_tagged_template_expression<'db>(
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     if is_tagged_template_expression(node) {
         return Some(node.as_tagged_template_expression().tag);
     }
@@ -1676,7 +1711,9 @@ fn select_tag_of_tagged_template_expression(node: P<Node>) -> Option<P<Node>> {
 }
 
 // utilities.go:3682
-fn select_tag_name_of_jsx_opening_like_element(node: P<Node>) -> Option<P<Node>> {
+fn select_tag_name_of_jsx_opening_like_element<'db>(
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     if is_jsx_opening_element(node) || is_jsx_self_closing_element(node) {
         return Some(node.tag_name());
     }
@@ -1684,8 +1721,8 @@ fn select_tag_name_of_jsx_opening_like_element(node: P<Node>) -> Option<P<Node>>
 }
 
 // utilities.go:3689
-pub fn is_call_expression_target(
-    node: P<Node>,
+pub fn is_call_expression_target<'db>(
+    node: P<'db, Node<'db>>,
     include_element_access: bool,
     skip_past_outer_expressions: bool,
 ) -> bool {
@@ -1699,8 +1736,8 @@ pub fn is_call_expression_target(
 }
 
 // utilities.go:3693
-pub fn is_new_expression_target(
-    node: P<Node>,
+pub fn is_new_expression_target<'db>(
+    node: P<'db, Node<'db>>,
     include_element_access: bool,
     skip_past_outer_expressions: bool,
 ) -> bool {
@@ -1714,8 +1751,8 @@ pub fn is_new_expression_target(
 }
 
 // utilities.go:3697
-pub fn is_call_or_new_expression_target(
-    node: P<Node>,
+pub fn is_call_or_new_expression_target<'db>(
+    node: P<'db, Node<'db>>,
     include_element_access: bool,
     skip_past_outer_expressions: bool,
 ) -> bool {
@@ -1729,8 +1766,8 @@ pub fn is_call_or_new_expression_target(
 }
 
 // utilities.go:3701
-pub fn is_tagged_template_tag(
-    node: P<Node>,
+pub fn is_tagged_template_tag<'db>(
+    node: P<'db, Node<'db>>,
     include_element_access: bool,
     skip_past_outer_expressions: bool,
 ) -> bool {
@@ -1744,8 +1781,8 @@ pub fn is_tagged_template_tag(
 }
 
 // utilities.go:3705
-pub fn is_decorator_target(
-    node: P<Node>,
+pub fn is_decorator_target<'db>(
+    node: P<'db, Node<'db>>,
     include_element_access: bool,
     skip_past_outer_expressions: bool,
 ) -> bool {
@@ -1759,8 +1796,8 @@ pub fn is_decorator_target(
 }
 
 // utilities.go:3709
-pub fn is_jsx_opening_like_element_tag_name(
-    node: P<Node>,
+pub fn is_jsx_opening_like_element_tag_name<'db>(
+    node: P<'db, Node<'db>>,
     include_element_access: bool,
     skip_past_outer_expressions: bool,
 ) -> bool {
@@ -1774,10 +1811,10 @@ pub fn is_jsx_opening_like_element_tag_name(
 }
 
 // utilities.go:3713
-fn is_callee_worker(
-    node: P<Node>,
-    pred: fn(P<Node>) -> bool,
-    callee_selector: fn(P<Node>) -> Option<P<Node>>,
+fn is_callee_worker<'db>(
+    node: P<'db, Node<'db>>,
+    pred: fn(P<'db, Node<'db>>) -> bool,
+    callee_selector: fn(P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>>,
     include_element_access: bool,
     skip_past_outer_expressions: bool,
 ) -> bool {
@@ -1796,7 +1833,7 @@ fn is_callee_worker(
 }
 
 // utilities.go:4195
-pub fn import_from_module_specifier(node: P<Node>) -> P<Node> {
+pub fn import_from_module_specifier<'db>(node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     if let Some(result) = try_get_import_from_module_specifier(node) {
         return result;
     }
@@ -1804,9 +1841,9 @@ pub fn import_from_module_specifier(node: P<Node>) -> P<Node> {
 }
 
 // utilities.go:4203
-pub fn try_get_import_from_module_specifier(
-    node: P<Node>, /*StringLiteralLike*/
-) -> Option<P<Node>> {
+pub fn try_get_import_from_module_specifier<'db>(
+    node: P<'db, Node<'db>>, /*StringLiteralLike*/
+) -> Option<P<'db, Node<'db>>> {
     let parent = node.parent().unwrap();
     match parent.kind() {
         Kind::ImportDeclaration | Kind::JSImportDeclaration | Kind::ExportDeclaration => {
@@ -1835,7 +1872,7 @@ pub fn try_get_import_from_module_specifier(
 }
 
 // utilities.go:3021
-pub fn node_has_kind(node: Option<P<Node>>, kind: Kind) -> bool {
+pub fn node_has_kind<'db>(node: Option<P<'db, Node<'db>>>, kind: Kind) -> bool {
     let Some(node) = node else {
         return false;
     };
@@ -1843,7 +1880,7 @@ pub fn node_has_kind(node: Option<P<Node>>, kind: Kind) -> bool {
 }
 
 // utilities.go:3106
-pub fn get_type_annotation_node(node: P<Node>) -> Option<P<Node>> {
+pub fn get_type_annotation_node<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     match node.kind() {
         Kind::VariableDeclaration
         | Kind::Parameter
@@ -1879,27 +1916,27 @@ pub fn get_type_annotation_node(node: P<Node>) -> Option<P<Node>> {
 }
 
 // utilities.go:3123
-pub fn is_object_type_declaration(node: P<Node>) -> bool {
+pub fn is_object_type_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     is_class_like(node) || is_interface_declaration(node) || is_type_literal_node(node)
 }
 
 // utilities.go:3127
-pub fn is_class_or_type_element(node: P<Node>) -> bool {
+pub fn is_class_or_type_element<'db>(node: P<'db, Node<'db>>) -> bool {
     is_class_element(node) || is_type_element(node)
 }
 
 // utilities.go:3139
-pub fn is_type_keyword_token(node: P<Node>) -> bool {
+pub fn is_type_keyword_token<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TypeKeyword
 }
 
 // utilities.go:3282
-pub fn is_template_literal_token(node: P<Node>) -> bool {
+pub fn is_template_literal_token<'db>(node: P<'db, Node<'db>>) -> bool {
     is_template_literal_kind(node.kind())
 }
 
 // ast.go:3092
-pub fn get_declaration_name(declaration: P<Node>) -> String {
+pub fn get_declaration_name<'db>(declaration: P<'db, Node<'db>>) -> String {
     let name = get_non_assigned_name_of_declaration(declaration);
     if let Some(name) = name {
         if is_computed_property_name(name) {
@@ -1917,9 +1954,9 @@ pub fn get_declaration_name(declaration: P<Node>) -> String {
 }
 
 // utilities.go:3961 (added for emit)
-pub fn try_get_property_name_of_binding_or_assignment_element(
-    binding_element: P<Node>,
-) -> Option<P<Node>> {
+pub fn try_get_property_name_of_binding_or_assignment_element<'db>(
+    binding_element: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     match binding_element.kind() {
         Kind::BindingElement => {
             // `a` in `let { a: b } = ...`
@@ -1966,7 +2003,7 @@ pub fn try_get_property_name_of_binding_or_assignment_element(
 }
 
 // utilities.go:1708 (added for emit)
-pub fn is_export_namespace_as_default_declaration(node: P<Node>) -> bool {
+pub fn is_export_namespace_as_default_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     if is_export_declaration(node) {
         let export_clause = node.as_export_declaration().export_clause.unwrap();
         return is_namespace_export(export_clause)
@@ -1976,9 +2013,9 @@ pub fn is_export_namespace_as_default_declaration(node: P<Node>) -> bool {
 }
 
 // utilities.go:4046 (added for emit)
-pub fn get_rest_indicator_of_binding_or_assignment_element(
-    binding_element: P<Node>,
-) -> Option<P<Node>> {
+pub fn get_rest_indicator_of_binding_or_assignment_element<'db>(
+    binding_element: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     match binding_element.kind() {
         Kind::Parameter => binding_element.as_parameter_declaration().dot_dot_dot_token(),
         Kind::BindingElement => binding_element.as_binding_element().dot_dot_dot_token(),

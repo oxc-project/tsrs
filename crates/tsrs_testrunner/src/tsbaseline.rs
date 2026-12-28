@@ -16,9 +16,9 @@ use crate::harnessutil::TestFile;
 // IO
 const HARNESS_NEW_LINE: &str = "\r\n";
 
-pub(crate) fn content_mapper_baseline(
-    mapped: &[(P<SourceFile>, &tsrs_contentmapper::Mapper)],
-    diagnostics: &[P<Diagnostic>],
+pub(crate) fn content_mapper_baseline<'db>(
+    mapped: &[(P<'db, SourceFile<'db>>, &tsrs_contentmapper::Mapper)],
+    diagnostics: &[P<'db, Diagnostic<'db>>],
 ) -> String {
     let mut output = String::new();
     for (file, mapper) in mapped {

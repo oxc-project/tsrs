@@ -1,32 +1,32 @@
 use super::*;
 
 #[derive(Default)]
-pub struct ExternalModuleInfo {
-    external_imports: Vec<P<Node>>, // ImportDeclaration | ImportEqualsDeclaration | ExportDeclaration. imports and reexports of other external modules
-    pub(crate) export_specifiers: MultiMap<&'static str, P<Node>>, // Maps local names to their associated export specifiers (excludes reexports)
-    pub(crate) exported_bindings: MultiMap<P<Node>, P<Node>>, // Maps local declarations to their associated export aliases
-    pub(crate) exported_names: Vec<P<Node>>, // all exported names in the module, both local and re-exported, excluding the names of locally exported function declarations
-    pub(crate) exported_functions: OrderedSet<P<Node>>, // all of the top-level exported function declarations
-    pub(crate) export_equals: Option<P<Node>>, // an export=/module.exports= declaration if one was present
-    has_export_stars_to_export_values: bool,   // whether this module contains export*
+pub struct ExternalModuleInfo<'db> {
+    external_imports: Vec<P<'db, Node<'db>>>, // ImportDeclaration | ImportEqualsDeclaration | ExportDeclaration. imports and reexports of other external modules
+    pub(crate) export_specifiers: MultiMap<&'db str, P<'db, Node<'db>>>, // Maps local names to their associated export specifiers (excludes reexports)
+    pub(crate) exported_bindings: MultiMap<P<'db, Node<'db>>, P<'db, Node<'db>>>, // Maps local declarations to their associated export aliases
+    pub(crate) exported_names: Vec<P<'db, Node<'db>>>, // all exported names in the module, both local and re-exported, excluding the names of locally exported function declarations
+    pub(crate) exported_functions: OrderedSet<P<'db, Node<'db>>>, // all of the top-level exported function declarations
+    pub(crate) export_equals: Option<P<'db, Node<'db>>>, // an export=/module.exports= declaration if one was present
+    has_export_stars_to_export_values: bool,             // whether this module contains export*
 }
 
-struct ExternalModuleInfoCollector {
-    source_file: P<SourceFile>,
-    emit_context: Rc<EmitContext>,
-    resolver: ReferenceResolverRef,
-    unique_exports: Set<&'static str>,
+struct ExternalModuleInfoCollector<'db> {
+    source_file: P<'db, SourceFile<'db>>,
+    emit_context: Rc<EmitContext<'db>>,
+    resolver: ReferenceResolverRef<'db>,
+    unique_exports: Set<&'db str>,
     has_export_default: bool,
-    output: ExternalModuleInfo,
+    output: ExternalModuleInfo<'db>,
 }
 
 // externalmoduleinfo.go:35
-pub fn collect_external_module_info(
-    source_file: P<SourceFile>,
-    _compiler_options: P<CompilerOptions>,
-    emit_context: Rc<EmitContext>,
-    resolver: ReferenceResolverRef,
-) -> ExternalModuleInfo {
+pub fn collect_external_module_info<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    _compiler_options: P<'db, CompilerOptions>,
+    emit_context: Rc<EmitContext<'db>>,
+    resolver: ReferenceResolverRef<'db>,
+) -> ExternalModuleInfo<'db> {
     let c = ExternalModuleInfoCollector {
         source_file,
         emit_context,
@@ -35,12 +35,12 @@ pub fn collect_external_module_info(
         has_export_default: false,
         output: ExternalModuleInfo::default(),
     };
-    c.collect()
+    c.collect(source_file.db)
 }
 
-impl ExternalModuleInfoCollector {
+impl<'db> ExternalModuleInfoCollector<'db> {
     // externalmoduleinfo.go:46
-    fn collect(mut self) -> ExternalModuleInfo {
+    fn collect(mut self, db: tsrs_ast::Db<'db>) -> ExternalModuleInfo<'db> {
         let mut has_import_star = false;
         let mut has_import_default = false;
         for &node in self.source_file.statements.nodes() {
@@ -95,7 +95,7 @@ impl ExternalModuleInfoCollector {
                             }
                             Some(export_clause) if ast::is_named_exports(export_clause) => {
                                 // export { x, y } from "mod"
-                                self.add_exported_names_for_export_declaration(node);
+                                self.add_exported_names_for_export_declaration(db, node);
                                 if !has_import_default {
                                     has_import_default =
                                         contains_default_reference(Some(export_clause));
@@ -115,7 +115,7 @@ impl ExternalModuleInfoCollector {
                         }
                     } else {
                         // export { x, y }
-                        self.add_exported_names_for_export_declaration(node);
+                        self.add_exported_names_for_export_declaration(db, node);
                     }
                 }
 
@@ -178,7 +178,7 @@ impl ExternalModuleInfoCollector {
     }
 
     // externalmoduleinfo.go:162
-    fn add_unique_export(&mut self, name: &'static str) -> bool {
+    fn add_unique_export(&mut self, name: &'db str) -> bool {
         if !self.unique_exports.has(&name) {
             self.unique_exports.add(name);
             return true;
@@ -187,7 +187,7 @@ impl ExternalModuleInfoCollector {
     }
 
     // externalmoduleinfo.go:170
-    fn add_exported_binding(&mut self, decl: P<Node>, name: P<Node>) {
+    fn add_exported_binding(&mut self, decl: P<'db, Node<'db>>, name: P<'db, Node<'db>>) {
         self.output
             .exported_bindings
             .add(self.emit_context.most_original(Some(decl)).unwrap(), name);
@@ -196,18 +196,22 @@ impl ExternalModuleInfoCollector {
     // externalmoduleinfo.go:174
     fn add_external_import(
         &mut self,
-        node: P<Node>, /*ImportDeclaration | ImportEqualsDeclaration | ExportDeclaration*/
+        node: P<'db, Node<'db>>, /*ImportDeclaration | ImportEqualsDeclaration | ExportDeclaration*/
     ) {
         self.output.external_imports.push(node);
     }
 
     // externalmoduleinfo.go:178
-    fn add_exported_name(&mut self, name: P<Node>) {
+    fn add_exported_name(&mut self, name: P<'db, Node<'db>>) {
         self.output.exported_names.push(name);
     }
 
     // externalmoduleinfo.go:182
-    fn add_exported_names_for_export_declaration(&mut self, node: P<Node>) {
+    fn add_exported_names_for_export_declaration(
+        &mut self,
+        db: tsrs_ast::Db<'db>,
+        node: P<'db, Node<'db>>,
+    ) {
         let n = node.as_export_declaration();
         for &specifier in n.export_clause.unwrap().elements() {
             let specifier_name_text = specifier.name().unwrap().text();
@@ -219,10 +223,12 @@ impl ExternalModuleInfoCollector {
                     }
 
                     let mut decl = self.resolver.get_referenced_import_declaration(
+                        db,
                         self.emit_context.most_original(Some(name)).unwrap(),
                     );
                     if decl.is_none() {
                         decl = self.resolver.get_referenced_value_declaration(
+                            db,
                             self.emit_context.most_original(Some(name)).unwrap(),
                         );
                     }
@@ -248,8 +254,8 @@ impl ExternalModuleInfoCollector {
     // externalmoduleinfo.go:211
     fn add_exported_function_declaration(
         &mut self,
-        node: P<Node>,
-        name: Option<P<Node>>,
+        node: P<'db, Node<'db>>,
+        name: Option<P<'db, Node<'db>>>,
         is_default: bool,
     ) {
         self.output.exported_functions.insert(self.emit_context.most_original(Some(node)).unwrap());
@@ -276,7 +282,7 @@ impl ExternalModuleInfoCollector {
     // externalmoduleinfo.go:235
     fn collect_exported_variable_info(
         &mut self,
-        decl: P<Node>, /*VariableDeclaration | BindingElement*/
+        decl: P<'db, Node<'db>>, /*VariableDeclaration | BindingElement*/
     ) {
         let name = decl.name().unwrap();
         if ast::is_binding_pattern(name) {
@@ -300,15 +306,15 @@ impl ExternalModuleInfoCollector {
 const EXTERNAL_HELPERS_MODULE_NAME_TEXT: &str = "tslib";
 
 // externalmoduleinfo.go:257
-pub fn create_external_helpers_import_declaration_if_needed(
-    emit_context: &EmitContext,
-    source_file: P<SourceFile>,
+pub fn create_external_helpers_import_declaration_if_needed<'db>(
+    emit_context: &EmitContext<'db>,
+    source_file: P<'db, SourceFile<'db>>,
     compiler_options: &CompilerOptions,
     file_module_kind: ModuleKind,
     has_export_stars_to_export_values: bool,
     has_import_star: bool,
     has_import_default: bool,
-) -> Option<P<Node>> /*ImportDeclaration | ImportEqualsDeclaration*/ {
+) -> Option<P<'db, Node<'db>>> /*ImportDeclaration | ImportEqualsDeclaration*/ {
     if compiler_options.import_helpers.is_true()
         && ast::is_effective_external_module(source_file, compiler_options)
     {
@@ -344,7 +350,7 @@ pub fn create_external_helpers_import_declaration_if_needed(
         } else {
             // When we emit as an ES module, generate an `import` declaration that uses named imports for helpers.
             // If we cannot determine the implied module kind under `module: preserve` we assume ESM.
-            let mut helper_names: Vec<&'static str> = Vec::new();
+            let mut helper_names: Vec<&'db str> = Vec::new();
             for helper in &helpers {
                 let import_name = helper.import_name;
                 if !import_name.is_empty() && !helper_names.contains(&import_name) {
@@ -357,7 +363,7 @@ pub fn create_external_helpers_import_declaration_if_needed(
                 // Alias the imports if the names are used somewhere in the file.
                 // NOTE: We don't need to care about global import collisions as this is a module.
 
-                let import_specifiers: Vec<P<Node>> = helper_names
+                let import_specifiers: Vec<P<'db, Node<'db>>> = helper_names
                     .iter()
                     .map(|&name| {
                         if emit_context.is_file_level_unique_name(
@@ -404,9 +410,9 @@ pub fn create_external_helpers_import_declaration_if_needed(
 }
 
 // externalmoduleinfo.go:318
-fn get_imported_helpers(
-    emit_context: &EmitContext,
-    source_file: P<SourceFile>,
+fn get_imported_helpers<'db>(
+    emit_context: &EmitContext<'db>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> Vec<SP<EmitHelper>> {
     let mut helpers = Vec::new();
     helpers.extend(
@@ -419,15 +425,15 @@ fn get_imported_helpers(
 }
 
 // externalmoduleinfo.go:328
-fn get_or_create_external_helpers_module_name_if_needed(
-    emit_context: &EmitContext,
-    node: P<SourceFile>,
+fn get_or_create_external_helpers_module_name_if_needed<'db>(
+    emit_context: &EmitContext<'db>,
+    node: P<'db, SourceFile<'db>>,
     _compiler_options: &CompilerOptions,
     helpers: &[SP<EmitHelper>],
     has_export_stars_to_export_values: bool,
     has_import_star_or_import_default: bool,
     file_module_kind: ModuleKind,
-) -> Option<P<Node>> {
+) -> Option<P<'db, Node<'db>>> {
     let external_helpers_module_name = emit_context.get_external_helpers_module_name(node);
     if external_helpers_module_name.is_some() {
         return external_helpers_module_name;
@@ -448,24 +454,26 @@ fn get_or_create_external_helpers_module_name_if_needed(
 }
 
 // externalmoduleinfo.go:349
-fn is_named_default_reference(e: P<Node> /*ImportSpecifier | ExportSpecifier*/) -> bool {
+fn is_named_default_reference<'db>(
+    e: P<'db, Node<'db>>, /*ImportSpecifier | ExportSpecifier*/
+) -> bool {
     ast::module_export_name_is_default(e.property_name_or_name().unwrap())
 }
 
 // externalmoduleinfo.go:353
-pub fn contains_default_reference(
-    node: Option<P<Node>>, /*NamedImportBindings | NamedExportBindings*/
+pub fn contains_default_reference<'db>(
+    node: Option<P<'db, Node<'db>>>, /*NamedImportBindings | NamedExportBindings*/
 ) -> bool {
     matches!(node, Some(node) if (ast::is_named_imports(node) || ast::is_named_exports(node)) && node.elements().iter().any(|&e| is_named_default_reference(e)))
 }
 
 // externalmoduleinfo.go:357
-pub fn get_export_needs_import_star_helper(node: P<Node>) -> bool {
+pub fn get_export_needs_import_star_helper<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::get_namespace_declaration_node(node).is_some()
 }
 
 // externalmoduleinfo.go:361
-pub fn get_import_needs_import_star_helper(node: P<Node>) -> bool {
+pub fn get_import_needs_import_star_helper<'db>(node: P<'db, Node<'db>>) -> bool {
     if ast::get_namespace_declaration_node(node).is_some() {
         return true;
     }
@@ -493,7 +501,7 @@ pub fn get_import_needs_import_star_helper(node: P<Node>) -> bool {
 }
 
 // externalmoduleinfo.go:385
-pub fn get_import_needs_import_default_helper(node: P<Node>) -> bool {
+pub fn get_import_needs_import_default_helper<'db>(node: P<'db, Node<'db>>) -> bool {
     // Import default is needed if there's a default import or a default ref and no other refs (meaning an import star helper wasn't requested)
     let import_clause = node.as_import_declaration().import_clause;
     !get_import_needs_import_star_helper(node)

@@ -1,12 +1,8 @@
 //! Borrowed arena handles and Go-style heap pointers for the port.
 //!
-//! The direct allocator ties every copy of an `ArenaPtr` to the region it borrows.
-//! The older P alias still relies on external ownership for thread-selected allocations.
-//!
-//! The Go compiler is a graph of long-lived, mutually referencing, identity-compared
-//! heap objects (nodes, symbols, types, links). `P<T>` is a copyable handle.
-//! A reference obtained with `get` borrows the handle. The handle itself does
-//! not pin storage. Its owner must retain the allocation while it is reachable.
+//! `P<'db, T>` is a copyable borrow of a record. Allocation requires a graph
+//! or a region and every handle keeps the owner's lifetime. A reference
+//! obtained through `get` also borrows the handle.
 //! Equality, hashing and ordering are by identity, like Go pointers. With compressed pointers (the default on
 //! unix, `cfg(compressed_ptrs)`) a `P<T>` is a 32-bit handle: the value's offset in 8-byte units from the one
 //! reserved range every arena allocates from (`reserve`). Handles are position independent: nothing that stores a
@@ -84,11 +80,10 @@ fn init_current() -> &'static Arena {
     a
 }
 
-/// The current allocation target: a region entered on this thread (`arena::Region::enter`), else the thread's own
-/// arena. A region is not `'static`, but it outlives every allocation made while it is entered by contract (see
-/// `arena`), like the thread arena outlives everything.
+/// Inspect the active allocator for accounting and typed reuse tokens.
+/// A borrow of the target cannot leave the callback.
 #[inline]
-fn with_arena<R>(f: impl FnOnce(&'static Arena) -> R) -> R {
+fn with_arena<R>(f: impl FnOnce(&Arena) -> R) -> R {
     let p = arena::CURRENT.with(std::cell::Cell::get);
     let a = if p.is_null() {
         init_current()
@@ -134,7 +129,7 @@ pub fn take_for_reuse<T: Copy + Send + 'static>(class: u8) -> Option<T> {
 impl<T: Copy + Send + 'static> arena::ReuseCache<T> {
     /// Return a token only if its live object belongs to the active arena.
     #[inline]
-    pub fn keep_local<U>(&self, class: u8, object: P<U>, token: T) {
+    pub fn keep_local<U>(&self, class: u8, object: P<'_, U>, token: T) {
         with_arena(|arena| {
             if arena.owns(object.addr()) {
                 arena.keep(class, token, Some(self));
@@ -146,39 +141,6 @@ impl<T: Copy + Send + 'static> arena::ReuseCache<T> {
     #[inline]
     pub fn take(&self, class: u8) -> Option<T> {
         with_arena(|arena| arena.reuse(class, Some(self)))
-    }
-}
-
-/// The thread's scratch region (`arena::Region::enter_scratch`) if one is entered, else the current target
-/// (`with_arena`).
-#[inline]
-fn with_scratch_arena<R>(f: impl FnOnce(&'static Arena) -> R) -> R {
-    let s = arena::scratch_arena();
-    if s.is_null() {
-        return with_arena(f);
-    }
-    // SAFETY: the scratch region is kept alive (and locked by this thread) by its entered `ScratchScope`.
-    f(unsafe { &*s })
-}
-
-/// The arena value `offset` bytes from `r`, in the same arena allocation: a node's or a type's data struct
-/// after its header, the header before it, or (offset 0) the struct whose first field `r` is.
-///
-/// A reference's provenance covers only its referent (`&Node` the 24-byte header), so a pointer stepped from
-/// it to a neighbour is out of bounds under Stacked Borrows; the address is rebuilt with the provenance the
-/// arena exposed for the whole chunk (`Arena::new_chunk_at`).
-///
-/// # Safety
-/// `r` must be an arena value, and a `U` must live at `offset` bytes from it in the same allocation
-/// throughout this borrow.
-#[inline]
-pub unsafe fn arena_neighbor<T: ?Sized, U>(r: &T, offset: isize) -> &U {
-    // SAFETY: the address is in an arena chunk, whose provenance was exposed, and holds a live `U` (this function's
-    // contract).
-    unsafe {
-        &*std::ptr::with_exposed_provenance::<U>(
-            std::ptr::from_ref(r).addr().wrapping_add_signed(offset),
-        )
     }
 }
 
@@ -194,98 +156,26 @@ pub struct ArenaPtr<'owner, T: ?Sized>(std::ptr::NonNull<T>, std::marker::Phanto
 #[repr(transparent)]
 pub struct ArenaPtr<'owner, T: ?Sized>(std::num::NonZeroU32, std::marker::PhantomData<&'owner T>);
 
-/// The existing compiler graph still selects its owner through the thread's
-/// allocation target. Its callers must keep that target alive for all uses.
-///
-/// New region clients use the lifetime returned by `Region::allocator`.
-pub type P<T> = ArenaPtr<'static, T>;
+/// A graph handle. Each copy borrows its allocation's owner.
+pub type P<'db, T> = ArenaPtr<'db, T>;
 
-/// The allocation behind `P::new_with_data`. Its header starts at the block
-/// address. The public payload field lets callers compute its aligned offset.
-#[repr(C)]
-pub struct WithHeader<H, D> {
-    pub node: H,
-    pub data: D,
-}
-
-impl<H, D> P<WithHeader<H, D>> {
-    #[inline]
-    fn header_handle(self) -> P<H> {
-        const { assert!(std::mem::offset_of!(WithHeader<H,D>, node) == 0) };
-        #[cfg(compressed_ptrs)]
-        let ptr = self.0;
-        #[cfg(not(compressed_ptrs))]
-        let ptr = self.0.cast::<H>();
-        ArenaPtr(ptr, std::marker::PhantomData)
+impl<T: Send> P<'static, T> {
+    pub fn new_permanent(value: T) -> Self {
+        ArenaPtr::from_allocation(own_arena().allocate(value))
     }
 }
-
-impl<T: Send> P<T> {
-    /// Allocates in the current region, falling back to the thread arena.
-    /// A region registers destructors and may be reclaimed while handles
-    /// still exist. Keep its owner alive for every use of the result.
-    #[inline]
-    pub fn new(value: T) -> P<T> {
-        with_arena(|a| ArenaPtr::from_allocation(a.allocate(value)))
+impl<'db, T: Send> P<'db, T> {
+    pub fn new_owned(db: &'db crate::arena::GraphArena<impl Sized>, value: T) -> Self
+    where
+        T: 'static,
+    {
+        db.local().alloc_owned(value)
     }
 
-    /// Allocate and register the whole record for destruction, exposing only its header.
+    /// Allocate a record without drop glue in this graph.
     #[inline]
-    pub fn new_with_data<D: Send + Sync + 'static>(header: T, data: D) -> P<T> {
-        Self::new_with_data_in(false, header, data)
-    }
-
-    /// Allocate the header and payload together on the selected target.
-    #[inline]
-    pub fn new_with_data_in<D: Send + Sync + 'static>(scratch: bool, header: T, data: D) -> P<T> {
-        P::new_in(scratch, WithHeader { node: header, data }).header_handle()
-    }
-
-    /// Publish both typed handles from the original allocation. Only whole
-    /// eight-byte units can be addressed with compressed pointers.
-    #[inline]
-    pub fn new_with_data_handles<D: Send + Sync + 'static>(
-        scratch: bool,
-        header: T,
-        data: D,
-    ) -> (P<T>, P<D>) {
-        const {
-            assert!(std::mem::size_of::<D>() != 0);
-            assert!(
-                !cfg!(compressed_ptrs)
-                    || std::mem::offset_of!(WithHeader<T, D>, data).is_multiple_of(8)
-            );
-        }
-        let block = P::new_in(scratch, WithHeader { node: header, data });
-        // Derive the payload handle from the live block and its concrete
-        // layout, before the factory publishes either handle.
-        #[cfg(compressed_ptrs)]
-        let ptr = block
-            .0
-            .checked_add(
-                u32::try_from(
-                    std::mem::offset_of!(WithHeader<T, D>, data) >> crate::reserve::UNIT_SHIFT,
-                )
-                .expect("header exceeds the arena reservation"),
-            )
-            .expect("payload outside the arena reservation");
-        #[cfg(not(compressed_ptrs))]
-        let ptr = std::ptr::NonNull::from_ref(&block.data);
-        let payload = ArenaPtr(ptr, std::marker::PhantomData);
-        (block.header_handle(), payload)
-    }
-
-    /// `P::new` in the thread's scratch region if one is entered (`arena::Region::enter_scratch`), even while escaped
-    /// from it: for values known to die with the scratch region (a node builder call's state, emit's nodes).
-    #[inline]
-    pub fn new_scratch(value: T) -> P<T> {
-        with_scratch_arena(|a| ArenaPtr::from_allocation(a.allocate(value)))
-    }
-
-    /// `P::new` or `P::new_scratch`.
-    #[inline]
-    pub fn new_in(scratch: bool, value: T) -> P<T> {
-        if scratch { P::new_scratch(value) } else { P::new(value) }
+    pub fn new(db: &'db crate::arena::GraphArena<impl Sized>, value: T) -> P<'db, T> {
+        db.local().alloc_dropless(value)
     }
 }
 
@@ -614,16 +504,8 @@ impl<T> fmt::Debug for SP<T> {
     }
 }
 
-pub type PackedStr = PackedText<'static>;
-pub type ThinSlice<T> = PackedSlice<'static, T>;
-
-/// A static input can outlive any active region. Only the overflow
-/// descriptor needs a permanent home. The thread arena never reclaims it.
-#[cfg(target_pointer_width = "64")]
-#[cold]
-fn permanent_descriptor<T: Copy + 'static>(value: T) -> &'static T {
-    &own_arena().alloc_slice_copy(std::slice::from_ref(&value))[0]
-}
+pub type PackedStr<'db> = PackedText<'db>;
+pub type ThinSlice<'db, T> = PackedSlice<'db, T>;
 
 /// An immutable string borrow in eight bytes. On 64-bit targets the upper
 /// 16 bits store the length, or a marker for an out-of-line descriptor.
@@ -636,11 +518,21 @@ pub struct PackedText<'a>(std::ptr::NonNull<u8>, std::marker::PhantomData<&'a st
 #[cfg(target_pointer_width = "32")]
 pub struct PackedText<'a>(&'a str);
 
-impl PackedStr {
-    #[inline]
-    pub fn new(text: &'static str) -> Self {
+impl<'db> PackedStr<'db> {
+    pub const fn empty() -> Self {
         #[cfg(target_pointer_width = "64")]
-        return Self::pack(text, permanent_descriptor);
+        {
+            Self(std::ptr::NonNull::dangling(), std::marker::PhantomData)
+        }
+        #[cfg(target_pointer_width = "32")]
+        {
+            Self("")
+        }
+    }
+    #[inline]
+    pub fn new(db: &'db crate::arena::GraphArena<impl Sized>, text: &'db str) -> Self {
+        #[cfg(target_pointer_width = "64")]
+        return Self::pack(text, |s| &db.local().alloc_slice(std::slice::from_ref(&s))[0]);
         #[cfg(target_pointer_width = "32")]
         return Self(text);
     }
@@ -737,11 +629,11 @@ pub struct PackedSlice<'a, T>(std::ptr::NonNull<()>, std::marker::PhantomData<&'
 #[cfg(target_pointer_width = "32")]
 pub struct PackedSlice<'a, T>(&'a [T]);
 
-impl<T> ThinSlice<T> {
+impl<'db, T> ThinSlice<'db, T> {
     #[inline]
-    pub fn new(items: &'static [T]) -> Self {
+    pub fn new(db: &'db crate::arena::GraphArena<impl Sized>, items: &'db [T]) -> Self {
         #[cfg(target_pointer_width = "64")]
-        return Self::pack(items, permanent_descriptor);
+        return Self::pack(items, |s| &db.local().alloc_slice(std::slice::from_ref(&s))[0]);
         #[cfg(target_pointer_width = "32")]
         return Self(items);
     }
@@ -971,127 +863,92 @@ impl<'a, T> crate::frozen::SharedValue for Option<PackedSlice<'a, T>> {
 
 /// A `Cell<&'static [T]>` in one word on 64-bit targets (a `ThinSlice`). `get` returns exactly the slice last `set` (same pointer and
 /// length).
-pub struct ThinSliceCell<T: 'static>(crate::SharedCell<ThinSlice<T>>);
+pub struct ThinSliceCell<'db, T: 'db>(crate::SharedCell<ThinSlice<'db, T>>);
 
-impl<T> ThinSliceCell<T> {
+impl<'db, T> ThinSliceCell<'db, T> {
     #[inline]
-    pub fn new(s: &'static [T]) -> Self {
-        ThinSliceCell(crate::SharedCell::new(ThinSlice::new(s)))
+    pub fn new(db: &'db crate::arena::GraphArena<impl Sized>, s: &'db [T]) -> Self {
+        ThinSliceCell(crate::SharedCell::new(ThinSlice::new(db, s)))
     }
     #[inline]
-    pub fn get(&self) -> &'static [T] {
+    pub fn get(&self) -> &'db [T] {
         self.0.get().get()
     }
     #[inline]
-    pub fn set(&self, s: &'static [T]) {
-        self.0.set(ThinSlice::new(s));
+    pub fn set(&self, db: &'db crate::arena::GraphArena<impl Sized>, s: &'db [T]) {
+        self.0.set(ThinSlice::new(db, s));
     }
 }
 
-impl<T> Default for ThinSliceCell<T> {
+impl<T> Default for ThinSliceCell<'_, T> {
     fn default() -> Self {
-        ThinSliceCell::new(&[])
+        ThinSliceCell(crate::SharedCell::new(ThinSlice::default()))
     }
 }
 
-/// A `Cell<Option<&'static [T]>>` in one word, like `ThinSliceCell` (for Go slices whose nil differs from empty).
-pub struct OptionThinSliceCell<T: 'static>(crate::SharedCell<Option<ThinSlice<T>>>);
+/// A `Cell<Option<&'db [T]>>` in one word, like `ThinSliceCell` (for Go slices whose nil differs from empty).
+pub struct OptionThinSliceCell<'db, T: 'db>(crate::SharedCell<Option<ThinSlice<'db, T>>>);
 
-impl<T> OptionThinSliceCell<T> {
+impl<'db, T> OptionThinSliceCell<'db, T> {
     #[inline]
-    fn new(s: Option<&'static [T]>) -> Self {
-        OptionThinSliceCell(crate::SharedCell::new(s.map(ThinSlice::new)))
-    }
-    #[inline]
-    pub fn get(&self) -> Option<&'static [T]> {
+    pub fn get(&self) -> Option<&'db [T]> {
         self.0.get().map(ThinSlice::get)
     }
     #[inline]
-    pub fn set(&self, s: Option<&'static [T]>) {
-        self.0.set(s.map(ThinSlice::new));
+    pub fn set(&self, db: &'db crate::arena::GraphArena<impl Sized>, s: Option<&'db [T]>) {
+        self.0.set(s.map(|s| ThinSlice::new(db, s)));
     }
 }
 
-impl<T> Default for OptionThinSliceCell<T> {
+impl<T> Default for OptionThinSliceCell<'_, T> {
     fn default() -> Self {
-        OptionThinSliceCell::new(None)
+        OptionThinSliceCell(crate::SharedCell::new(None))
     }
 }
 
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(
-    std::mem::size_of::<ThinSliceCell<u16>>() == 8
-        && std::mem::size_of::<OptionThinSliceCell<u16>>() == 8
+    std::mem::size_of::<ThinSliceCell<'static, u16>>() == 8
+        && std::mem::size_of::<OptionThinSliceCell<'static, u16>>() == 8
 );
 
 /// Keep ordinary slices as references. Inference lists store a single
 /// word on 64-bit targets, with the same checked overflow path as type lists.
-pub type SliceCell<T> = std::cell::Cell<&'static [T]>;
-pub type OptionSliceCell<T> = std::cell::Cell<Option<&'static [T]>>;
-pub type PSliceCell<T> = ThinSliceCell<T>;
+pub type SliceCell<'db, T> = std::cell::Cell<&'db [T]>;
+pub type OptionSliceCell<'db, T> = std::cell::Cell<Option<&'db [T]>>;
+pub type PSliceCell<'db, T> = ThinSliceCell<'db, T>;
 
 /// Copies a slice into the arena. Use for Go slices that are stored in long-lived objects.
 #[inline]
-pub fn alloc_slice<T: Copy>(items: &[T]) -> &'static [T] {
-    if items.is_empty() {
-        return &[];
-    }
-    let s: &'static [T] = with_arena(|a| a.alloc_slice_copy(items));
-    s
+pub fn alloc_slice<'db, T: Copy>(
+    db: &'db crate::arena::GraphArena<impl Sized>,
+    items: &[T],
+) -> &'db [T] {
+    db.local().alloc_slice(items)
 }
 
-/// `alloc_slice` in the thread's scratch region if one is entered (see `P::new_scratch`), else like `alloc_slice`.
+/// Move a vector of records without drop glue into the graph.
 #[inline]
-pub fn alloc_slice_scratch<T: Copy>(items: &[T]) -> &'static [T] {
-    if items.is_empty() {
-        return &[];
-    }
-    let s: &'static [T] = with_scratch_arena(|a| a.alloc_slice_copy(items));
-    s
-}
-
-/// `alloc_vec` in the thread's scratch region if one is entered (see `P::new_scratch`), else like `alloc_vec`.
-#[inline]
-pub fn alloc_vec_scratch<T: Send + 'static>(items: Vec<T>) -> &'static [T] {
-    if items.is_empty() {
-        return &[];
-    }
-    with_scratch_arena(|a| a.alloc_vec(items))
-}
-
-/// Moves a `Vec` of arbitrary (possibly non-`Copy`) items into the arena.
-#[inline]
-pub fn alloc_vec<T: Send + 'static>(items: Vec<T>) -> &'static [T] {
-    if items.is_empty() {
-        return &[];
-    }
-    with_arena(|a| a.alloc_vec(items))
+pub fn alloc_vec<'db, T: Send + 'db>(
+    db: &'db crate::arena::GraphArena<impl Sized>,
+    items: Vec<T>,
+) -> &'db [T] {
+    db.local().alloc_vec_dropless(items)
 }
 
 /// Copies a string into the arena.
 #[inline]
-pub fn alloc_str(s: &str) -> &'static str {
-    if s.is_empty() {
-        return "";
-    }
-    let r: &'static str = with_arena(|a| a.alloc_str(s));
-    r
+pub fn alloc_str<'db>(db: &'db crate::arena::GraphArena<impl Sized>, s: &str) -> &'db str {
+    db.local().alloc_str(s)
 }
 
-/// `alloc_str` in the thread's scratch region if one is entered (see `P::new_scratch`), else like `alloc_str`.
+/// Return a graph borrow for a record that needs no handle or destructor.
 #[inline]
-pub fn alloc_str_scratch(s: &str) -> &'static str {
-    if s.is_empty() {
-        return "";
-    }
-    let r: &'static str = with_scratch_arena(|a| a.alloc_str(s));
-    r
-}
-
-/// Allocates a plain `&'static T` (for values that do not need pointer identity semantics).
-#[inline]
-pub fn alloc<T: Send + 'static>(value: T) -> &'static T {
-    with_arena(|a| a.allocate(value).get())
+pub fn alloc<'db, T: Send + 'db>(
+    db: &'db crate::arena::GraphArena<impl Sized>,
+    value: T,
+) -> &'db T {
+    db.local().alloc_ref_dropless(value)
 }
 
 /// Bytes in use in the current allocation target (the thread's arena or an entered region), for measurements.

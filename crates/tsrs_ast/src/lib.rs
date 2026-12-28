@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 pub mod ast;
 pub mod checkflags;
 pub mod deepclone;
@@ -45,3 +47,7 @@ pub use utilities_1::*;
 pub use utilities_2::*;
 pub use utilities_3::*;
 pub use visitor::*;
+
+mod storage;
+pub(crate) use storage::store_local;
+pub use storage::{Db, FileRecord, FileStorage, store};

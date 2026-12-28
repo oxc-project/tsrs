@@ -10,6 +10,8 @@ use std::marker::PhantomData;
 
 /// A fixed binary tree whose leaves identify the possible payloads.
 pub trait Family {
+    /// Number of significant bits in a path. A complete tree can use dense labels.
+    const BITS: u8 = 8;
     type Tree;
 }
 
@@ -34,7 +36,8 @@ impl<S: Family, T> Clone for Path<S, T> {
 
 impl<S: Family> Path<S, S::Tree> {
     pub const fn root() -> Self {
-        Self { tag: 0, depth: 0, invariant: PhantomData }
+        assert!(S::BITS <= 8);
+        Self { tag: 0, depth: 8 - S::BITS, invariant: PhantomData }
     }
 }
 
@@ -176,38 +179,67 @@ impl<S: Family, H: Send, L: Label + Send, D: Send + Sync> Block<S, H, L, D> {
     }
 }
 
+/// A concrete one-byte discriminator and an immutable flag.
+/// Validate the discriminator against the payload path at construction.
+#[repr(C)]
+pub struct Choice<T> {
+    pub kind: T,
+    pub flag: bool,
+}
+impl<T: zerocopy::IntoBytes + zerocopy::Immutable> Label for Choice<T> {
+    #[inline]
+    fn with_tag(self, tag: u8) -> Self {
+        assert_eq!(self.tag(), tag, "wrong record variant");
+        self
+    }
+    #[inline]
+    fn tag(&self) -> u8 {
+        const { assert!(size_of::<T>() == 1) };
+        self.kind.as_bytes()[0]
+    }
+}
 use super::ArenaPtr;
 #[cfg(all(not(compressed_ptrs), target_pointer_width = "64"))]
 use super::HeaderLink;
-use crate::SharedCell;
+use crate::OwnedCell;
 
 /// A parent, a small kind, the payload index and two marker bits.
 /// Only the parent and markers can change after allocation.
 #[cfg(any(compressed_ptrs, target_pointer_width = "32"))]
-pub struct Parent<'a, N, K> {
-    parent: SharedCell<Option<ArenaPtr<'a, N>>>,
+pub struct Parent<'a, N, K, T = u8> {
+    parent: OwnedCell<Option<ArenaPtr<'a, N>>>,
     kind: K,
-    tag: u8,
-    markers: SharedCell<u8>,
+    tag: T,
+    markers: OwnedCell<u8>,
 }
 
 #[cfg(any(compressed_ptrs, target_pointer_width = "32"))]
-impl<N, K> Label for Parent<'_, N, K> {
+impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable> Label for Parent<'_, N, K, T> {
+    #[inline]
     fn with_tag(self, tag: u8) -> Self {
-        Self { tag, ..self }
+        assert_eq!(self.tag(), tag, "wrong record variant");
+        self
     }
 
     #[inline]
     fn tag(&self) -> u8 {
-        self.tag
+        const { assert!(size_of::<T>() == 1) };
+        self.tag.as_bytes()[0]
     }
 }
 
 #[cfg(any(compressed_ptrs, target_pointer_width = "32"))]
-impl<'a, N: Sync, K: Copy> Parent<'a, N, K> {
+impl<'a, N: Sync, K: Copy, T: Copy + zerocopy::IntoBytes + zerocopy::Immutable>
+    Parent<'a, N, K, T>
+{
     #[inline]
-    pub fn new(kind: K, _code: u16, markers: u8) -> Self {
-        Self { parent: SharedCell::new(None), kind, tag: 0, markers: SharedCell::new(markers) }
+    pub fn new(kind: K, _code: u16, markers: u8, tag: T) -> Self {
+        Self { parent: OwnedCell::new(None), kind, tag, markers: OwnedCell::new(markers) }
+    }
+
+    #[inline]
+    pub fn variant(&self, _decode: impl FnOnce(u8) -> T) -> T {
+        self.tag
     }
 
     #[inline]
@@ -237,20 +269,17 @@ impl<'a, N: Sync, K: Copy> Parent<'a, N, K> {
 }
 
 #[cfg(all(not(compressed_ptrs), target_pointer_width = "64"))]
-pub struct Parent<'a, N, K> {
-    link: SharedCell<HeaderLink<'a, N>>,
-    kind: PhantomData<K>,
+pub struct Parent<'a, N, K, T = u8> {
+    link: OwnedCell<HeaderLink<'a, N>>,
+    kind: PhantomData<(K, T)>,
 }
 
 #[cfg(all(not(compressed_ptrs), target_pointer_width = "64"))]
-impl<N, K> Label for Parent<'_, N, K> {
+impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable> Label for Parent<'_, N, K, T> {
     #[inline]
     fn with_tag(self, tag: u8) -> Self {
-        let bits = self.link.get().metadata() & !(0xff << 9);
-        Self {
-            link: SharedCell::new(HeaderLink::new(None, bits | (u32::from(tag) << 9))),
-            kind: PhantomData,
-        }
+        assert_eq!(self.tag(), tag, "wrong record variant");
+        self
     }
 
     #[inline]
@@ -260,13 +289,22 @@ impl<N, K> Label for Parent<'_, N, K> {
 }
 
 #[cfg(all(not(compressed_ptrs), target_pointer_width = "64"))]
-impl<'a, N: Sync, K: Copy> Parent<'a, N, K> {
+impl<'a, N: Sync, K: Copy, T: Copy + zerocopy::IntoBytes + zerocopy::Immutable>
+    Parent<'a, N, K, T>
+{
     #[inline]
-    pub fn new(_kind: K, code: u16, markers: u8) -> Self {
+    pub fn new(_kind: K, code: u16, markers: u8, tag: T) -> Self {
         assert!(code < 512);
         let markers = (markers & 1) | (u8::from(markers > 1) << 1);
-        let bits = u32::from(code) | (u32::from(markers) << 17);
-        Self { link: SharedCell::new(HeaderLink::new(None, bits)), kind: PhantomData }
+        const { assert!(size_of::<T>() == 1) };
+        let bits =
+            u32::from(code) | (u32::from(tag.as_bytes()[0]) << 9) | (u32::from(markers) << 17);
+        Self { link: OwnedCell::new(HeaderLink::new(None, bits)), kind: PhantomData }
+    }
+
+    #[inline]
+    pub fn variant(&self, decode: impl FnOnce(u8) -> T) -> T {
+        decode(self.tag())
     }
 
     #[inline]
@@ -302,11 +340,11 @@ impl<'a, N: Sync, K: Copy> Parent<'a, N, K> {
 /// choice made when allocating the record.
 pub struct Link<'a, A, B, const BIT: u32> {
     #[cfg(compressed_ptrs)]
-    word: SharedCell<super::TaggedLink<'a, A, B, BIT>>,
+    word: OwnedCell<super::TaggedLink<'a, A, B, BIT>>,
     #[cfg(not(compressed_ptrs))]
-    target: SharedCell<super::PointerPair<'a, A, B>>,
+    target: OwnedCell<super::PointerPair<'a, A, B>>,
     #[cfg(not(compressed_ptrs))]
-    flags: SharedCell<u32>,
+    flags: OwnedCell<u32>,
 }
 
 impl<A: Sync, B: Sync, const BIT: u32> Label for Link<'_, A, B, BIT> {
@@ -328,11 +366,11 @@ impl<'a, A: Sync, B: Sync, const BIT: u32> Link<'a, A, B, BIT> {
         const { assert!(BIT != 1 << 31) };
         Self {
             #[cfg(compressed_ptrs)]
-            word: SharedCell::new(link),
+            word: OwnedCell::new(link),
             #[cfg(not(compressed_ptrs))]
-            target: SharedCell::new(link.target()),
+            target: OwnedCell::new(link.target()),
             #[cfg(not(compressed_ptrs))]
-            flags: SharedCell::new(link.flags()),
+            flags: OwnedCell::new(link.flags()),
         }
     }
 

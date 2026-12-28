@@ -15,7 +15,9 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
 
 #[test]
 fn visit_each_child_required_child() {
-    let factory = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let factory = NodeFactory::fresh(db);
     let cases: [(&str, P<Node>, Kind, NodeVisitorHooks); 5] = [
         (
             "node",
@@ -35,7 +37,7 @@ fn visit_each_child_required_child() {
         ),
         (
             "raw list",
-            factory.new_syntax_list(alloc_slice(&[factory.new_identifier("x")])),
+            factory.new_syntax_list(alloc_slice(db, &[factory.new_identifier("x")])),
             Kind::Identifier,
             NodeVisitorHooks::default(),
         ),
@@ -54,6 +56,7 @@ fn visit_each_child_required_child() {
     ];
     for (name, node, kind, hooks) in cases {
         let mut visitor = new_node_visitor(
+            db,
             Some(Rc::new(
                 move |_: &mut NodeVisitor, node: P<Node>| {
                     if node.kind() == kind { None } else { Some(node) }
@@ -72,9 +75,12 @@ fn visit_each_child_required_child() {
 
 #[test]
 fn visit_each_child_elision() {
-    let factory = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let factory = NodeFactory::fresh(db);
     let node = factory.new_return_statement(Some(factory.new_identifier("x")));
     let mut visitor = new_node_visitor(
+        db,
         Some(Rc::new(|_: &mut NodeVisitor, _: P<Node>| None)),
         Some(factory.clone()),
         NodeVisitorHooks::default(),
@@ -91,12 +97,14 @@ fn visit_each_child_elision() {
 
 #[test]
 fn borrowed_visitor_flattens_and_removes_children_with_one_stack_borrow() {
-    let f = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
     let first = f.new_empty_statement();
     let second = f.new_return_statement(None);
     let third = f.new_expression_statement(f.new_identifier("x"));
     let block = f.new_block(f.new_node_list(vec![first, second, third]), false);
-    let pair = f.new_syntax_list(alloc_slice(&[second, first]));
+    let pair = f.new_syntax_list(alloc_slice(db, &[second, first]));
     let mut visited = Vec::new();
     let result = block.visit_each_child(&mut BorrowedVisitor {
         factory: &f,
@@ -117,10 +125,10 @@ fn borrowed_visitor_flattens_and_removes_children_with_one_stack_borrow() {
 }
 
 // deepclone_test.go:18
-fn get_children(node: P<Node>) -> Vec<P<Node>> {
+fn get_children<'db>(db: tsrs_ast::Db<'db>, node: P<'db, Node<'db>>) -> Vec<P<'db, Node<'db>>> {
     let mut children = Vec::new();
     node.visit_each_child(&mut BorrowedVisitor {
-        factory: &NodeFactory::default(),
+        factory: &NodeFactory::fresh(db),
         visit: &mut |child| {
             children.push(child);
             Some(child)
@@ -132,7 +140,9 @@ fn get_children(node: P<Node>) -> Vec<P<Node>> {
 // deepclone_test.go:79 TestVisitEachChildJSDocParameterTagOrder
 #[test]
 fn visit_each_child_jsdoc_parameter_tag_order() {
-    let factory = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let factory = NodeFactory::fresh(db);
     for is_name_first in [false, true] {
         let tag_name = factory.new_identifier("param");
         let name = factory.new_identifier("x");
@@ -158,13 +168,15 @@ fn visit_each_child_jsdoc_parameter_tag_order() {
             vec![tag_name, type_expression, name]
         };
         assert_eq!(for_each_child_order, expected);
-        assert_eq!(get_children(tag), expected);
+        assert_eq!(get_children(db, tag), expected);
     }
 }
 
 #[test]
 fn deep_clone_reparse_copies_subtree_and_sets_parents() {
-    let f = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
     let left = f.new_identifier("a");
     left.set_loc(TextRange::new(0, 1));
     let right = f.new_identifier("b");
@@ -188,7 +200,9 @@ fn deep_clone_reparse_copies_subtree_and_sets_parents() {
 
 #[test]
 fn reparse_cloner_clones_repeatedly() {
-    let f = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
     let mut cloner = f.reparse_cloner();
     let a = f.new_identifier("a");
     let b = f.new_identifier("b");

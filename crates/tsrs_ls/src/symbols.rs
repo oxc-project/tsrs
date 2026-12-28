@@ -51,7 +51,7 @@ pub fn doc_sym_to_lsp(symbol: &DocSym) -> lsproto::DocumentSymbol {
     }
 }
 
-impl LanguageService {
+impl LanguageService<'_> {
     // symbols.go:25
     #[expect(
         clippy::unnecessary_wraps,
@@ -136,16 +136,21 @@ fn flatten_document_symbols(
 }
 
 // The closures of getDocumentSymbolsForChildren share `symbols` and `expandoTargets`.
-struct DocumentSymbolsVisitor<'a> {
-    ls: &'a LanguageService,
+struct DocumentSymbolsVisitor<'db, 'a> {
+    ls: &'a LanguageService<'db>,
     ctx: &'a Context,
-    file: P<SourceFile>,
+    file: P<'db, SourceFile<'db>>,
     symbols: Vec<DocSym>,
     expando_targets: FxHashSet<String>,
 }
 
-impl DocumentSymbolsVisitor<'_> {
-    fn add_symbol_for_node(&mut self, node: P<Node>, name: Option<P<Node>>, children: Vec<DocSym>) {
+impl<'db> DocumentSymbolsVisitor<'db, '_> {
+    fn add_symbol_for_node(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        name: Option<P<'db, Node<'db>>>,
+        children: Vec<DocSym>,
+    ) {
         if !node.flags().intersects(NodeFlags::Reparsed)
             && let Some(symbol) = self.ls.new_document_symbol(node, name, children)
         {
@@ -153,7 +158,7 @@ impl DocumentSymbolsVisitor<'_> {
         }
     }
 
-    fn get_symbols_for_children(&mut self, node: Option<P<Node>>) -> Vec<DocSym> {
+    fn get_symbols_for_children(&mut self, node: Option<P<'db, Node<'db>>>) -> Vec<DocSym> {
         let mut result = Vec::new();
         if let Some(node) = node {
             let save_expando_targets = std::mem::take(&mut self.expando_targets);
@@ -175,8 +180,8 @@ impl DocumentSymbolsVisitor<'_> {
     fn end_node(
         &mut self,
         saved: (Vec<DocSym>, FxHashSet<String>),
-        node: P<Node>,
-        name: Option<P<Node>>,
+        node: P<'db, Node<'db>>,
+        name: Option<P<'db, Node<'db>>>,
     ) {
         let (save_symbols, save_expando_targets) = saved;
         let result = std::mem::replace(&mut self.symbols, save_symbols);
@@ -184,7 +189,7 @@ impl DocumentSymbolsVisitor<'_> {
         self.add_symbol_for_node(node, name, result);
     }
 
-    fn get_symbols_for_node(&mut self, node: Option<P<Node>>) -> Vec<DocSym> {
+    fn get_symbols_for_node(&mut self, node: Option<P<'db, Node<'db>>>) -> Vec<DocSym> {
         let mut result = Vec::new();
         if let Some(node) = node {
             let save_symbols = std::mem::take(&mut self.symbols);
@@ -194,7 +199,7 @@ impl DocumentSymbolsVisitor<'_> {
         result
     }
 
-    fn visit(&mut self, node: P<Node>) -> bool {
+    fn visit(&mut self, node: P<'db, Node<'db>>) -> bool {
         if self.ctx.err().is_some() {
             return true;
         }
@@ -329,10 +334,10 @@ impl DocumentSymbolsVisitor<'_> {
                         node.for_each_child(&mut |c| self.visit(c));
                     }
                     JSDeclarationKind::Property | JSDeclarationKind::ObjectDefinePropertyValue => {
-                        let target: P<Node>;
-                        let mut target_function: P<Node>;
-                        let definition: P<Node>;
-                        let property_name: Option<P<Node>>;
+                        let target: P<'db, Node<'db>>;
+                        let mut target_function: P<'db, Node<'db>>;
+                        let definition: P<'db, Node<'db>>;
+                        let property_name: Option<P<'db, Node<'db>>>;
                         // `A.b = ... ` or `A.prototype.b = ...`
                         if ast::is_binary_expression(node) {
                             let binary_expr = node.as_binary_expression();
@@ -391,13 +396,13 @@ impl DocumentSymbolsVisitor<'_> {
     }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // symbols.go:94
     fn get_document_symbols_for_children(
         &self,
         ctx: &Context,
-        node: P<Node>,
-        file: P<SourceFile>,
+        node: P<'db, Node<'db>>,
+        file: P<'db, SourceFile<'db>>,
     ) -> Vec<DocSym> {
         let mut v = DocumentSymbolsVisitor {
             ls: self,
@@ -413,7 +418,7 @@ impl LanguageService {
 
 // Target is `f.prototype`.
 // symbols.go:282
-fn is_prototype_expando(target: P<Node>) -> bool {
+fn is_prototype_expando<'db>(target: P<'db, Node<'db>>) -> bool {
     if ast::is_access_expression(target) {
         let access_name = ast::get_element_or_property_access_name(target);
         return access_name.is_some_and(|n| n.text() == "prototype");
@@ -424,12 +429,12 @@ fn is_prototype_expando(target: P<Node>) -> bool {
 // symbols.go:290
 const MAX_LENGTH: usize = 150;
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // symbols.go:292
     fn new_document_symbol(
         &self,
-        node: P<Node>,
-        name: Option<P<Node>>,
+        node: P<'db, Node<'db>>,
+        name: Option<P<'db, Node<'db>>>,
         children: Vec<DocSym>,
     ) -> Option<DocSym> {
         let file = ast::get_source_file_of_node(node).unwrap();
@@ -629,7 +634,7 @@ fn is_anonymous_name(name: &str) -> bool {
 }
 
 // symbols.go:429
-fn get_text_of_name(node: P<Node>) -> String {
+fn get_text_of_name<'db>(node: P<'db, Node<'db>>) -> String {
     match node.kind() {
         Kind::Identifier | Kind::PrivateIdentifier | Kind::NumericLiteral => {
             return node.text().to_string();
@@ -657,7 +662,7 @@ fn get_text_of_name(node: P<Node>) -> String {
 }
 
 // symbols.go:445
-fn get_unnamed_node_label(node: P<Node>) -> String {
+fn get_unnamed_node_label<'db>(node: P<'db, Node<'db>>) -> String {
     if let Some(parent) = ast::walk_up_parenthesized_expressions(node.parent())
         && ast::is_export_assignment(parent)
     {
@@ -700,7 +705,7 @@ fn get_unnamed_node_label(node: P<Node>) -> String {
 }
 
 // symbols.go:486
-fn get_call_expression_name(node: P<Node>) -> String {
+fn get_call_expression_name<'db>(node: P<'db, Node<'db>>) -> String {
     match node.kind() {
         Kind::Identifier | Kind::PrivateIdentifier => node.text().to_string(),
         Kind::PropertyAccessExpression => {
@@ -716,7 +721,7 @@ fn get_call_expression_name(node: P<Node>) -> String {
 }
 
 // symbols.go:501
-fn get_call_expression_literal_args(call_expr: P<Node>) -> String {
+fn get_call_expression_literal_args<'db>(call_expr: P<'db, Node<'db>>) -> String {
     let mut parts = Vec::new();
     parts.extend(call_expr.arguments().iter().filter_map(|&arg| {
         if ast::is_string_literal_like(arg) || ast::is_template_expression(arg) {
@@ -739,7 +744,7 @@ fn clean_callback_text(text: &str) -> String {
 }
 
 // symbols.go:524
-pub fn get_interior_module(node: P<Node>) -> P<Node> {
+pub fn get_interior_module<'db>(node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     let mut node = node;
     while let Some(body) = node.body().filter(|b| ast::is_module_declaration(*b)) {
         node = body;
@@ -748,7 +753,7 @@ pub fn get_interior_module(node: P<Node>) -> P<Node> {
 }
 
 // symbols.go:531
-fn get_module_name(node: P<Node>) -> String {
+fn get_module_name<'db>(node: P<'db, Node<'db>>) -> String {
     let mut node = node;
     let mut result = node.name().unwrap().text().to_string();
     while let Some(body) = node.body().filter(|b| ast::is_module_declaration(*b)) {
@@ -759,9 +764,9 @@ fn get_module_name(node: P<Node>) -> String {
 }
 
 // symbols.go:540
-struct DeclarationInfo {
+struct DeclarationInfo<'db> {
     name: String,
-    declaration: P<Node>,
+    declaration: P<'db, Node<'db>>,
     match_score: usize,
 }
 
@@ -770,9 +775,9 @@ struct DeclarationInfo {
     clippy::unnecessary_wraps,
     reason = "Language service operations share the fallible response signature used by LSP and cross-project dispatch."
 )]
-pub fn provide_workspace_symbols(
+pub fn provide_workspace_symbols<'db>(
     ctx: &Context,
-    programs: &[std::sync::Arc<Program>],
+    programs: &[std::sync::Arc<Program<'db>>],
     converters: &Converters,
     preferences: &UserPreferences,
     query: &str,
@@ -780,7 +785,7 @@ pub fn provide_workspace_symbols(
     let exclude_library_symbols = preferences.exclude_library_symbols_in_nav_to.is_true();
     // Obtain set of non-declaration source files from all active programs.
     // (Go iterates a map in random order; the matches are sorted below.)
-    let mut source_files: FxHashMap<Path, P<SourceFile>> = FxHashMap::default();
+    let mut source_files: FxHashMap<Path, P<'db, SourceFile<'db>>> = FxHashMap::default();
     for program in programs {
         source_files.extend(program.source_files().iter().filter_map(|&source_file| {
             if (program.has_ts_file() || !source_file.is_declaration_file.get())
@@ -793,7 +798,7 @@ pub fn provide_workspace_symbols(
         }));
     }
     // Create DeclarationInfos for all declarations in the source files.
-    let mut infos: Vec<DeclarationInfo> = Vec::new();
+    let mut infos: Vec<DeclarationInfo<'db>> = Vec::new();
     #[expect(
         clippy::iter_over_hash_type,
         reason = "infos are sorted by a total key (score, name, path, pos) before truncation; Go ranges maps too"
@@ -868,9 +873,9 @@ pub fn provide_workspace_symbols(
 }
 
 // symbols.go:615
-fn should_exclude_file(
-    file: P<SourceFile>,
-    program: &Program,
+fn should_exclude_file<'db>(
+    file: P<'db, SourceFile<'db>>,
+    program: &Program<'db>,
     exclude_library_symbols: bool,
 ) -> bool {
     exclude_library_symbols
@@ -920,7 +925,10 @@ fn get_match_score(s: &str, pattern: &str) -> Option<usize> {
 // Sort DeclarationInfos by ascending match score, then ascending case insensitive name, then
 // ascending case sensitive name, and finally by source file name and position.
 // symbols.go:649
-fn compare_declaration_infos(d1: &DeclarationInfo, d2: &DeclarationInfo) -> Ordering {
+fn compare_declaration_infos<'db>(
+    d1: &DeclarationInfo<'db>,
+    d2: &DeclarationInfo<'db>,
+) -> Ordering {
     if d1.match_score != d2.match_score {
         return d1.match_score.cmp(&d2.match_score);
     }
@@ -943,7 +951,7 @@ fn compare_declaration_infos(d1: &DeclarationInfo, d2: &DeclarationInfo) -> Orde
 // getSymbolKindFromNode converts an AST node to an LSP SymbolKind.
 // Combines getNodeKind with VS Code's fromProtocolScriptElementKind.
 // symbols.go:669
-pub fn get_symbol_kind_from_node(node: P<Node>) -> lsproto::SymbolKind {
+pub fn get_symbol_kind_from_node<'db>(node: P<'db, Node<'db>>) -> lsproto::SymbolKind {
     match node.kind() {
         Kind::SourceFile => {
             if ast::is_external_module(node.as_source_file_p()) {

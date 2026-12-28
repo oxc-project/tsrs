@@ -136,11 +136,11 @@ impl RestrictPlusOperands {
         })
     }
 
-    fn check_invalid_plus_operand(
+    fn check_invalid_plus_operand<'db>(
         &self,
-        base_type: P<Type>,
-        other_type: P<Type>,
-        context: &mut RuleContext<'_>,
+        base_type: P<'db, Type<'db>>,
+        other_type: P<'db, Type<'db>>,
+        context: &mut RuleContext<'db, '_>,
     ) -> (TypeFlags, Option<String>) {
         let mut found_invalid = false;
         let mut flags = TypeFlags::None;
@@ -166,7 +166,11 @@ impl RestrictPlusOperands {
         (flags, found_invalid.then_some(base_type_string))
     }
 
-    fn check_plus_operands(&self, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn check_plus_operands<'db>(
+        &self,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         let expression = node.as_binary_expression();
         let left_type = utils::get_constrained_type_at_location(context.checker, expression.left);
         let left_type = context.checker.get_base_type_of_literal_type(left_type);
@@ -236,12 +240,12 @@ impl RestrictPlusOperands {
     }
 }
 
-impl Rule for RestrictPlusOperands {
+impl<'db> Rule<'db> for RestrictPlusOperands {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::BinaryExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let operator = node.as_binary_expression().operator_token.kind();
         if operator == Kind::PlusToken
             || (!self.skip_compound_assignments && operator == Kind::PlusEqualsToken)

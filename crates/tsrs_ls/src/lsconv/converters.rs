@@ -67,7 +67,7 @@ pub trait Script {
     fn original_text(&self) -> &str;
 }
 
-impl Script for SourceFile {
+impl Script for SourceFile<'_> {
     fn file_name(&self) -> &str {
         SourceFile::file_name(self)
     }
@@ -85,7 +85,7 @@ impl Script for SourceFile {
     }
 }
 
-impl Script for P<SourceFile> {
+impl<'db> Script for P<'db, SourceFile<'db>> {
     fn file_name(&self) -> &str {
         self.get().file_name()
     }
@@ -289,12 +289,12 @@ impl Converters {
         clippy::wrong_self_convention,
         reason = "The method name and mutable receiver match the upstream Go operation."
     )]
-    pub(crate) fn from_lsp_range_for_source_file(
+    pub(crate) fn from_lsp_range_for_source_file<'db>(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         text_range: lsproto::Range,
         feature: Feature,
-    ) -> Vec<MappedSpan<P<SourceFile>>> {
+    ) -> Vec<MappedSpan<P<'db, SourceFile<'db>>>> {
         let files = source_file_projections(file);
         self.lsp_range_to_virtual_for_scripts(&files, text_range, feature)
     }
@@ -314,12 +314,12 @@ impl Converters {
         clippy::wrong_self_convention,
         reason = "The method name and mutable receiver match the upstream Go operation."
     )]
-    pub fn from_lsp_range_intersecting_for_source_file(
+    pub fn from_lsp_range_intersecting_for_source_file<'db>(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         text_range: lsproto::Range,
         feature: Feature,
-    ) -> Vec<MappedSpan<P<SourceFile>>> {
+    ) -> Vec<MappedSpan<P<'db, SourceFile<'db>>>> {
         let files = source_file_projections(file);
         let mut result = Vec::with_capacity(files.len());
         for script in files {
@@ -424,12 +424,12 @@ impl Converters {
         clippy::wrong_self_convention,
         reason = "The method name and mutable receiver match the upstream Go operation."
     )]
-    pub fn from_lsp_position_for_source_file(
+    pub fn from_lsp_position_for_source_file<'db>(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         position: lsproto::Position,
         feature: Feature,
-    ) -> Vec<MappedPosition<P<SourceFile>>> {
+    ) -> Vec<MappedPosition<P<'db, SourceFile<'db>>>> {
         let files = source_file_projections(file);
         self.lsp_position_to_virtual_for_scripts(&files, position, feature)
     }
@@ -457,7 +457,7 @@ impl Converters {
 }
 
 // converters.go:232
-fn source_file_projections(file: P<SourceFile>) -> Vec<P<SourceFile>> {
+fn source_file_projections<'db>(file: P<'db, SourceFile<'db>>) -> Vec<P<'db, SourceFile<'db>>> {
     let supplemental = file.supplemental_source_files();
     let mut files = Vec::with_capacity(1 + supplemental.len());
     files.push(file);
@@ -822,10 +822,10 @@ struct DiagnosticOptions {
 
 // DiagnosticToLSPPull converts a diagnostic for pull diagnostics (textDocument/diagnostic)
 // converters.go:459
-pub(crate) fn diagnostic_to_lsp_pull(
+pub(crate) fn diagnostic_to_lsp_pull<'db>(
     ctx: &Context,
     converters: &Converters,
-    diagnostic: P<Diagnostic>,
+    diagnostic: P<'db, Diagnostic<'db>>,
     report_style_checks_as_warnings: bool,
 ) -> lsproto::Diagnostic {
     let client_caps = lsproto::get_client_capabilities(ctx);
@@ -845,10 +845,10 @@ pub(crate) fn diagnostic_to_lsp_pull(
 
 // DiagnosticToLSPPush converts a diagnostic for push diagnostics (textDocument/publishDiagnostics)
 // converters.go:471
-pub fn diagnostic_to_lsp_push(
+pub fn diagnostic_to_lsp_push<'db>(
     ctx: &Context,
     converters: &Converters,
-    diagnostic: P<Diagnostic>,
+    diagnostic: P<'db, Diagnostic<'db>>,
 ) -> lsproto::Diagnostic {
     let client_caps = lsproto::get_client_capabilities(ctx);
     let client_diagnostic_caps = &client_caps.text_document.publish_diagnostics;
@@ -883,10 +883,10 @@ static STYLE_CHECK_DIAGNOSTICS: LazyLock<FxHashSet<i32>> = LazyLock::new(|| {
 });
 
 // converters.go:493
-fn diagnostic_to_lsp(
+fn diagnostic_to_lsp<'db>(
     _ctx: &Context,
     converters: &Converters,
-    diagnostic: P<Diagnostic>,
+    diagnostic: P<'db, Diagnostic<'db>>,
     opts: &DiagnosticOptions,
 ) -> lsproto::Diagnostic {
     // Go reads locale.FromContext(ctx) here; only English messages are ported.
@@ -995,7 +995,7 @@ fn diagnostic_to_lsp(
 // converters.go:577 (Go also accepts a nil file and returns it; both callers pass a non-nil file or dereference
 // it right after)
 fn diagnostic_script_and_range<'a>(
-    file: &'a SourceFile,
+    file: &'a SourceFile<'_>,
     loc: TextRange,
     source: &str,
 ) -> (AnyScript<'a>, TextRange) {
@@ -1059,7 +1059,7 @@ fn diagnostic_severity(category: Category) -> lsproto::DiagnosticSeverity {
 }
 
 // converters.go:621
-fn message_chain_to_string(diagnostic: P<Diagnostic>) -> String {
+fn message_chain_to_string<'db>(diagnostic: P<'db, Diagnostic<'db>>) -> String {
     if diagnostic.message_chain().is_empty() {
         return diagnostic.localize();
     }

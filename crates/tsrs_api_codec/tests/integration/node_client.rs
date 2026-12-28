@@ -37,7 +37,7 @@ fn json_quote(s: &str) -> String {
     out
 }
 
-fn expected_lines(node: P<Node>, depth: usize, out: &mut Vec<String>) {
+fn expected_lines<'db>(node: P<'db, Node<'db>>, depth: usize, out: &mut Vec<String>) {
     let k = node.kind();
     let text = match k {
         Kind::NumericLiteral
@@ -59,8 +59,8 @@ fn expected_lines(node: P<Node>, depth: usize, out: &mut Vec<String>) {
 }
 
 /// A synthesized tree like the checker's `typeToTypeNode` output (no positions, factory-made, WTF-8 text).
-fn synthesized(f: &NodeFactory) -> P<Node> {
-    let lone = alloc_str(&format!("a{}b", encode_js_string_rune(0xD800)));
+fn synthesized<'db>(db: tsrs_ast::Db<'db>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
+    let lone = alloc_str(db, &format!("a{}b", encode_js_string_rune(0xD800)));
     let str_lit = f.new_literal_type_node(f.new_string_literal(lone, TokenFlags::None));
     let reference = f.new_type_reference_node(
         f.new_identifier("Map"),
@@ -89,21 +89,23 @@ fn synthesized(f: &NodeFactory) -> P<Node> {
 #[test]
 #[ignore = "needs node and TSRS_CODEC_ORACLE set to an installed typescript@7.1.2 package directory"]
 fn rust_encodings_decode_in_the_pinned_js_client() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let oracle = std::env::var("TSRS_CODEC_ORACLE")
         .expect("TSRS_CODEC_ORACLE must name an installed typescript@7.1.2 package directory");
     let out_dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("codec_node_client");
     let _ = std::fs::remove_dir_all(&out_dir);
     std::fs::create_dir_all(&out_dir).unwrap();
     for (name, text) in fixtures() {
-        let (_region, file) = parse_like_server(&name, &text);
+        let file = parse_like_server(db, &name, &text);
         let (bytes, _) = encode_source_file(file.get()).unwrap();
         std::fs::write(out_dir.join(format!("{name}.rust.bin")), bytes).unwrap();
     }
     let region = tsrs_core::arena::Region::new(1 << 14);
     {
         let _scope = region.enter();
-        let root = synthesized(&NodeFactory::default());
-        let (bytes, _) = encode_node(root, None).unwrap();
+        let root = synthesized(db, &NodeFactory::fresh(db));
+        let (bytes, _) = encode_node(db, root, None).unwrap();
         std::fs::write(out_dir.join("synthetic.union.rust.bin"), &bytes).unwrap();
         let mut lines = Vec::new();
         expected_lines(root, 0, &mut lines);
@@ -111,8 +113,8 @@ fn rust_encodings_decode_in_the_pinned_js_client() {
             .unwrap();
         // What a Rust printNode (decode + tsrs_printer) prints for these bytes; node_client.mjs compares it with the
         // pinned server's printNode when TSRS_CODEC_TSC is set.
-        let decoded = decode_nodes(&bytes).unwrap();
-        let text = decoded.print(tsrs_printer::PrinterOptions::default());
+        let decoded = decode_nodes(db, &bytes).unwrap();
+        let text = decoded.print(db, tsrs_printer::PrinterOptions::default());
         std::fs::write(out_dir.join("synthetic.union.rust.print.txt"), text).unwrap();
     }
     // Client-encoded synthesized/mixed trees (0xFFFFFFFF positions) decoded and re-encoded in Rust must look to
@@ -126,8 +128,8 @@ fn rust_encodings_decode_in_the_pinned_js_client() {
         };
         let go = crate_dir().join(format!("tests/golden/reencode/{case}.client.goreencoded.bin"));
         let bytes = std::fs::read(print_dir.join(&f)).unwrap();
-        let decoded = decode_nodes(&bytes).unwrap();
-        let re = decoded.reencode().unwrap();
+        let decoded = decode_nodes(db, &bytes).unwrap();
+        let re = decoded.reencode(db).unwrap();
         std::fs::copy(&go, out_dir.join(format!("print_{case}.orig.bin"))).unwrap();
         std::fs::write(out_dir.join(format!("print_{case}.rust.bin")), &re).unwrap();
         reencoded += 1;

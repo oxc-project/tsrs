@@ -53,12 +53,12 @@ impl<T: fmt::Debug> fmt::Debug for FrozenCell<T> {
 /// Checked builds verify that with `shared_check` (`TSRS_CHECK_SHARED=1`); fields are synchronized even without these extra checks.
 #[repr(transparent)]
 #[derive(Default)]
-pub struct OwnedCell<T: SharedValue>(SharedCell<T>);
+pub struct OwnedCell<T: SharedValue>(crate::sharedgraph::OvExact<T>);
 
 impl<T: SharedValue> OwnedCell<T> {
     #[inline]
     pub fn new(value: T) -> OwnedCell<T> {
-        OwnedCell(SharedCell::new(value))
+        OwnedCell(crate::sharedgraph::OvExact::new(value))
     }
 }
 
@@ -68,27 +68,19 @@ impl<T: SharedValue> OwnedCell<T> {
     #[inline]
     pub fn set(&self, value: T)
     where
-        T: Send + 'static,
+        T: Send,
     {
         crate::ptr::shared_check::assert_not_shared(self, "OwnedCell");
-        if crate::sharedgraph::any_frozen() && crate::sharedgraph::set_if_frozen(self, value) {
-            return;
-        }
+
         self.0.set(value);
     }
 
     #[inline]
     pub fn get(&self) -> T
     where
-        T: 'static,
+        T: Copy,
     {
-        let seed = self.0.get();
-        let addr = std::ptr::from_ref(self).addr();
-        if crate::sharedgraph::dirty(addr) {
-            crate::sharedgraph::overlay_get_frozen(addr, seed)
-        } else {
-            seed
-        }
+        self.0.get()
     }
 }
 
@@ -177,10 +169,12 @@ macro_rules! shared_fallback {
     };
 }
 
-impl<T> SharedValue for &'static [T] {
+impl<T> SharedValue for &[T] {
     crate::shared_fallback!(@body);
 }
-crate::shared_fallback!(&'static str);
+impl SharedValue for &str {
+    crate::shared_fallback!(@body);
+}
 crate::shared_fallback!(u128);
 crate::shared_fallback!(Option<crate::TextRange>);
 

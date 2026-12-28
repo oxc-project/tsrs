@@ -1,25 +1,25 @@
 use super::*;
 
 // optionalchain.go:10
-struct OptionalChainTransformer {
-    base: Transformer,
+struct OptionalChainTransformer<'db> {
+    base: Transformer<'db>,
 }
 
-impl OptionalChainTransformer {
-    fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> OptionalChainTransformer<'db> {
+    fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor {
+    fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
     // optionalchain.go:14
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if !node.subtree_facts().intersects(SubtreeFacts::ContainsOptionalChaining) {
             return Some(node);
         }
@@ -37,7 +37,11 @@ impl OptionalChainTransformer {
     }
 
     // optionalchain.go:34
-    fn visit_call_expression(&self, node: P<Node>, capture_this_arg: bool) -> P<Node> {
+    fn visit_call_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+        capture_this_arg: bool,
+    ) -> P<'db, Node<'db>> {
         if node.flags().intersects(NodeFlags::OptionalChain) {
             // If `node` is an optional chain, then it is the outermost chain of an optional expression.
             return self.visit_optional_expression(node, capture_this_arg, false);
@@ -76,10 +80,10 @@ impl OptionalChainTransformer {
     // optionalchain.go:57
     fn visit_parenthesized_expression(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         capture_this_arg: bool,
         is_delete: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let expr = self.visit_non_optional_expression(
             node.expression().unwrap(),
             capture_this_arg,
@@ -102,10 +106,10 @@ impl OptionalChainTransformer {
     // optionalchain.go:70
     fn visit_property_or_element_access_expression(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         capture_this_arg: bool,
         is_delete: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         if node.flags().intersects(NodeFlags::OptionalChain) {
             // If `node` is an optional chain, then it is the outermost chain of an optional expression.
             return self.visit_optional_expression(node, capture_this_arg, is_delete);
@@ -116,7 +120,7 @@ impl OptionalChainTransformer {
         );
         let f = self.factory();
 
-        let mut this_arg: Option<P<Node>> = None;
+        let mut this_arg: Option<P<'db, Node<'db>>> = None;
         if capture_this_arg {
             if is_simple_copiable_expression(expression.unwrap()) {
                 this_arg = expression;
@@ -156,7 +160,7 @@ impl OptionalChainTransformer {
     }
 
     // optionalchain.go:105
-    fn visit_delete_expression(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_delete_expression(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let unwrapped = ast::skip_parentheses(node.expression().unwrap());
         if unwrapped.flags().intersects(NodeFlags::OptionalChain) {
             return Some(self.visit_non_optional_expression(
@@ -171,10 +175,10 @@ impl OptionalChainTransformer {
     // optionalchain.go:113
     fn visit_non_optional_expression(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         capture_this_arg: bool,
         is_delete: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         match node.kind() {
             Kind::ParenthesizedExpression => {
                 self.visit_parenthesized_expression(node, capture_this_arg, is_delete)
@@ -189,20 +193,20 @@ impl OptionalChainTransformer {
 }
 
 // optionalchain.go:126
-struct FlattenResult {
-    expression: P<Node>,
-    chain: Vec<P<Node>>,
+struct FlattenResult<'db> {
+    expression: P<'db, Node<'db>>,
+    chain: Vec<P<'db, Node<'db>>>,
 }
 
 // optionalchain.go:131
-fn is_non_null_chain(node: P<Node>) -> bool {
+fn is_non_null_chain<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_non_null_expression(node) && node.flags().intersects(NodeFlags::OptionalChain)
 }
 
 // optionalchain.go:135
-fn flatten_chain(mut chain: P<Node>) -> FlattenResult {
+fn flatten_chain<'db>(mut chain: P<'db, Node<'db>>) -> FlattenResult<'db> {
     assert!(!is_non_null_chain(chain));
-    let mut links: Vec<P<Node>> = vec![chain];
+    let mut links: Vec<P<'db, Node<'db>>> = vec![chain];
     while !ast::is_tagged_template_expression(chain) && chain.question_dot_token().is_none() {
         chain = ast::skip_partially_emitted_expressions(chain.expression().unwrap());
         assert!(!is_non_null_chain(chain));
@@ -212,18 +216,18 @@ fn flatten_chain(mut chain: P<Node>) -> FlattenResult {
 }
 
 // optionalchain.go:146
-fn is_call_chain(node: P<Node>) -> bool {
+fn is_call_chain<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_call_expression(node) && node.flags().intersects(NodeFlags::OptionalChain)
 }
 
-impl OptionalChainTransformer {
+impl<'db> OptionalChainTransformer<'db> {
     // optionalchain.go:150
     fn visit_optional_expression(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         capture_this_arg: bool,
         is_delete: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let r = flatten_chain(node);
         let expression = r.expression;
@@ -233,7 +237,7 @@ impl OptionalChainTransformer {
             is_call_chain(chain[0]),
             false,
         );
-        let mut left_this_arg: Option<P<Node>> = None;
+        let mut left_this_arg: Option<P<'db, Node<'db>>> = None;
         let mut captured_left = left;
         if ast::is_synthetic_reference_expression(left) {
             left_this_arg = Some(left.as_synthetic_reference_expression().this_arg);
@@ -250,7 +254,7 @@ impl OptionalChainTransformer {
             left_expression = f.new_assignment_expression(captured_left, left_expression);
         }
         let mut right_expression = captured_left;
-        let mut this_arg: Option<P<Node>> = None;
+        let mut this_arg: Option<P<'db, Node<'db>>> = None;
 
         for (i, &segment) in chain.iter().enumerate() {
             match segment.kind() {
@@ -358,7 +362,9 @@ impl OptionalChainTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_optional_chain_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_optional_chain_transformer<'db>(
+    opt: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let tx = Rc::new(OptionalChainTransformer { base: Transformer::default() });
     Some(tx.base.new_transformer(&tx, OptionalChainTransformer::visit, Rc::clone(&opt.context)))
 }

@@ -43,16 +43,16 @@ const FOR_AWAIT_HIERARCHY_FACTS_ITERATION_STATEMENT_EXCLUDES: ForAwaitHierarchyF
     FOR_AWAIT_HIERARCHY_FACTS_NONE;
 
 // forawait.go:43
-struct ForawaitTransformer {
-    base: Transformer,
-    super_access_state: Rc<SuperAccessState>,
+struct ForawaitTransformer<'db> {
+    base: Transformer<'db>,
+    super_access_state: Rc<SuperAccessState<'db>>,
 
     enclosing_function_flags: Cell<FunctionFlags>,
     for_await_hierarchy_facts: Cell<ForAwaitHierarchyFacts>,
     exported_variable_statement: Cell<bool>,
 
-    fallback_node_visitor: OnceCell<NodeVisitor>,
-    no_async_modifier_visitor: OnceCell<NodeVisitor>,
+    fallback_node_visitor: OnceCell<NodeVisitor<'db>>,
+    no_async_modifier_visitor: OnceCell<NodeVisitor<'db>>,
 }
 
 // forawait.go:56
@@ -64,7 +64,9 @@ struct ForawaitTransformer {
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) fn newforawait_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+pub(crate) fn newforawait_transformer<'db>(
+    opt: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let tx = Rc::new(ForawaitTransformer {
         base: Transformer::default(),
         super_access_state: Rc::default(),
@@ -80,7 +82,7 @@ pub(crate) fn newforawait_transformer(opt: &TransformOptions) -> Option<Transfor
         tx.emit_context().new_node_visitor(weak_visit(&tx, ForawaitTransformer::visit_fallback)),
     );
     let _ = tx.no_async_modifier_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
-        |_: &mut NodeVisitor, node: P<Node>| {
+        |_: &mut NodeVisitor<'db>, node: P<'db, Node<'db>>| {
             if node.kind() == Kind::AsyncKeyword {
                 return None;
             }
@@ -90,20 +92,20 @@ pub(crate) fn newforawait_transformer(opt: &TransformOptions) -> Option<Transfor
     Some(result)
 }
 
-impl ForawaitTransformer {
-    fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> ForawaitTransformer<'db> {
+    fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor {
+    fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
-    fn sas(&self) -> &SuperAccessState {
+    fn sas(&self) -> &SuperAccessState<'db> {
         &self.super_access_state
     }
 
@@ -148,19 +150,19 @@ impl ForawaitTransformer {
     // forawait.go:91
     fn visit_modifiers_no_async(
         &self,
-        modifiers: Option<P<ModifierList>>,
-    ) -> Option<P<ModifierList>> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> Option<P<'db, ModifierList<'db>>> {
         self.no_async_modifier_visitor.get().unwrap().clone().visit_modifiers(modifiers)
     }
 
     // forawait.go:95
     fn do_with_hierarchy_facts(
         &self,
-        cb: fn(&ForawaitTransformer, P<Node>) -> Option<P<Node>>,
-        node: P<Node>,
+        cb: fn(&ForawaitTransformer<'db>, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>>,
+        node: P<'db, Node<'db>>,
         exclude_facts: ForAwaitHierarchyFacts,
         include_facts: ForAwaitHierarchyFacts,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         if self.affects_subtree(exclude_facts, include_facts) {
             let ancestor_facts = self.enter_subtree(exclude_facts, include_facts);
             let result = cb(self, node);
@@ -171,12 +173,12 @@ impl ForawaitTransformer {
     }
 
     // forawait.go:105
-    fn visit_default(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_default(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         self.visitor().visit_each_child(Some(node))
     }
 
     // forawait.go:109
-    fn fallback_visitor(&self, node: P<Node>) -> Option<P<Node>> {
+    fn fallback_visitor(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if self.sas().captured_super_properties.borrow().is_none() {
             return Some(node);
         }
@@ -196,12 +198,12 @@ impl ForawaitTransformer {
     }
 
     // forawait.go:122
-    fn visit_fallback(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_fallback(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         self.fallback_visitor(node)
     }
 
     // forawait.go:126
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if !node.subtree_facts().intersects(SubtreeFacts::ContainsForAwaitOrAsyncGenerator) {
             return self.fallback_visitor(node);
         }
@@ -275,7 +277,7 @@ impl ForawaitTransformer {
     }
 
     // forawait.go:221
-    fn visit_await_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_await_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if self.is_async_generator() {
             let f = self.factory();
             let result = f.new_yield_expression(
@@ -292,7 +294,7 @@ impl ForawaitTransformer {
     }
 
     // forawait.go:234
-    fn visit_yield_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_yield_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if self.is_async_generator() {
             let f = self.factory();
             let y = node.as_yield_expression();
@@ -336,7 +338,7 @@ impl ForawaitTransformer {
     }
 
     // forawait.go:281
-    fn visit_return_statement(&self, node: P<Node>) -> P<Node> {
+    fn visit_return_statement(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if self.is_async_generator() {
             let r = node.as_return_statement();
             let expression = if r.expression().is_some() {
@@ -353,7 +355,7 @@ impl ForawaitTransformer {
     }
 
     // forawait.go:298
-    fn visit_labeled_statement(&self, node: P<Node>) -> P<Node> {
+    fn visit_labeled_statement(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if self.enclosing_function_flags.get().intersects(FunctionFlags::Async) {
             let statement = unwrap_innermost_statement_of_label(node);
             if statement.kind() == Kind::ForOfStatement
@@ -370,7 +372,7 @@ impl ForawaitTransformer {
     }
 
     // forawait.go:319
-    fn visit_source_file(&self, node: P<Node>) -> P<Node> {
+    fn visit_source_file(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let ancestor_facts = self.enter_subtree(
             FOR_AWAIT_HIERARCHY_FACTS_SOURCE_FILE_EXCLUDES,
             FOR_AWAIT_HIERARCHY_FACTS_STRICT_MODE_SOURCE_FILE_INCLUDES,
@@ -386,9 +388,9 @@ impl ForawaitTransformer {
     // forawait.go:332
     fn visit_for_of_statement(
         &self,
-        node: P<Node>,
-        outermost_labeled_statement: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        outermost_labeled_statement: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let ancestor_facts = self.enter_subtree(
             FOR_AWAIT_HIERARCHY_FACTS_ITERATION_STATEMENT_EXCLUDES,
             FOR_AWAIT_HIERARCHY_FACTS_ITERATION_STATEMENT_INCLUDES,
@@ -408,10 +410,10 @@ impl ForawaitTransformer {
     // forawait.go:344
     fn convert_for_of_statement_head(
         &self,
-        node: P<Node>,
-        bound_value: P<Node>,
-        non_user_code: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        bound_value: P<'db, Node<'db>>,
+        non_user_code: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let n = node.as_for_in_or_of_statement();
         let value = f.new_temp_variable();
@@ -450,7 +452,7 @@ impl ForawaitTransformer {
     }
 
     // forawait.go:381
-    fn create_downlevel_await(&self, expression: P<Node>) -> P<Node> {
+    fn create_downlevel_await(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if self.enclosing_function_flags.get().intersects(FunctionFlags::Generator) {
             return self.factory().new_yield_expression(
                 None, /*asteriskToken*/
@@ -463,10 +465,10 @@ impl ForawaitTransformer {
     // forawait.go:391
     fn transform_for_await_of_statement(
         &self,
-        node: P<Node>,
-        outermost_labeled_statement: Option<P<Node>>,
+        node: P<'db, Node<'db>>,
+        outermost_labeled_statement: Option<P<'db, Node<'db>>>,
         ancestor_facts: ForAwaitHierarchyFacts,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let ec = self.emit_context();
         let n = node.as_for_in_or_of_statement();
@@ -661,7 +663,7 @@ impl ForawaitTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_constructor_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_constructor_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let saved_enclosing_function_flags =
             self.enclosing_function_flags.replace(ast::get_function_flags(Some(node)));
         let parameters =
@@ -685,7 +687,7 @@ impl ForawaitTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_get_accessor_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_get_accessor_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let saved_enclosing_function_flags =
             self.enclosing_function_flags.replace(ast::get_function_flags(Some(node)));
         let name = self.visitor().visit_node(node.name()).unwrap();
@@ -711,7 +713,7 @@ impl ForawaitTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_set_accessor_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_set_accessor_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let saved_enclosing_function_flags =
             self.enclosing_function_flags.replace(ast::get_function_flags(Some(node)));
         let name = self.visitor().visit_node(node.name()).unwrap();
@@ -737,7 +739,7 @@ impl ForawaitTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_method_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_method_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let saved_enclosing_function_flags =
             self.enclosing_function_flags.replace(ast::get_function_flags(Some(node)));
         let flags = self.enclosing_function_flags.get();
@@ -790,7 +792,7 @@ impl ForawaitTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_function_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_function_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let saved_enclosing_function_flags =
             self.enclosing_function_flags.replace(ast::get_function_flags(Some(node)));
         let flags = self.enclosing_function_flags.get();
@@ -841,7 +843,7 @@ impl ForawaitTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_arrow_function(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_arrow_function(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let saved_enclosing_function_flags =
             self.enclosing_function_flags.replace(ast::get_function_flags(Some(node)));
         let parameters =
@@ -866,7 +868,7 @@ impl ForawaitTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_function_expression(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_function_expression(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let saved_enclosing_function_flags =
             self.enclosing_function_flags.replace(ast::get_function_flags(Some(node)));
         let flags = self.enclosing_function_flags.get();
@@ -913,7 +915,10 @@ impl ForawaitTransformer {
     }
 
     // forawait.go:743
-    fn transform_async_generator_function_parameter_list(&self, node: P<Node>) -> P<NodeList> {
+    fn transform_async_generator_function_parameter_list(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, NodeList<'db>> {
         if is_simple_parameter_list(node.parameters()) {
             return self
                 .emit_context()
@@ -922,7 +927,7 @@ impl ForawaitTransformer {
         }
         // Add fixed parameters to preserve the function's `length` property.
         let f = self.factory();
-        let mut new_parameters: Vec<P<Node>> = Vec::new();
+        let mut new_parameters: Vec<P<'db, Node<'db>>> = Vec::new();
         new_parameters.extend(node.parameters().iter().map_while(|&parameter| {
             let param = parameter.as_parameter_declaration();
             if param.initializer().is_some() || param.dot_dot_dot_token().is_some() {
@@ -950,11 +955,14 @@ impl ForawaitTransformer {
     }
 
     // forawait.go:770
-    fn transform_async_generator_function_body(&self, node: P<Node>) -> P<Node> {
+    fn transform_async_generator_function_body(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let ec = self.emit_context();
         let s = self.sas();
-        let mut inner_parameters: Option<P<NodeList>> = None;
+        let mut inner_parameters: Option<P<'db, NodeList<'db>>> = None;
         if !is_simple_parameter_list(node.parameters()) {
             inner_parameters = ec.visit_parameters(node.parameter_list(), &mut self.visitor());
         }
@@ -1018,7 +1026,9 @@ impl ForawaitTransformer {
         ec.start_variable_environment();
         if emit_super_helpers && !s.captured_super_properties.borrow().as_ref().unwrap().is_empty()
         {
-            ec.add_initialization_statement(s.create_super_access_variable_statement());
+            ec.add_initialization_statement(
+                s.create_super_access_variable_statement(self.base.factory().db),
+            );
         }
 
         let outer_statements = vec![return_statement];
@@ -1053,7 +1063,7 @@ impl ForawaitTransformer {
 
 // unwrapInnermostStatementOfLabel follows LabeledStatement chains to find the innermost statement.
 // forawait.go:309
-fn unwrap_innermost_statement_of_label(mut node: P<Node>) -> P<Node> {
+fn unwrap_innermost_statement_of_label<'db>(mut node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     loop {
         let statement = node.as_labeled_statement().statement;
         if statement.kind() != Kind::LabeledStatement {

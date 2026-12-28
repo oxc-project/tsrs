@@ -41,7 +41,7 @@ impl OutputPathsHost for MockModuleSpecifierGenerationHost {
     }
 }
 
-impl ModuleSpecifierGenerationHost for MockModuleSpecifierGenerationHost {
+impl<'db> ModuleSpecifierGenerationHost<'db> for MockModuleSpecifierGenerationHost {
     fn get_symlink_cache(&self) -> &KnownSymlinks {
         self.symlink_cache.as_ref().unwrap()
     }
@@ -51,13 +51,16 @@ impl ModuleSpecifierGenerationHost for MockModuleSpecifierGenerationHost {
     fn get_project_reference_from_source(
         &self,
         _path: &Path,
-    ) -> Option<P<SourceOutputAndProjectReference>> {
+    ) -> Option<P<'db, SourceOutputAndProjectReference<'db>>> {
         None
     }
     fn get_redirect_targets(&self, _path: &Path) -> Vec<String> {
         Vec::new()
     }
-    fn get_source_of_project_reference_if_output_included(&self, file: P<SourceFile>) -> String {
+    fn get_source_of_project_reference_if_output_included(
+        &self,
+        file: P<'db, SourceFile<'db>>,
+    ) -> String {
         file.file_name().to_string()
     }
     fn file_exists(&self, _path: &str) -> bool {
@@ -72,20 +75,23 @@ impl ModuleSpecifierGenerationHost for MockModuleSpecifierGenerationHost {
     ) -> Option<Arc<packagejson::InfoCacheEntry>> {
         None
     }
-    fn get_default_resolution_mode_for_file(&self, _file: P<SourceFile>) -> ResolutionMode {
+    fn get_default_resolution_mode_for_file(
+        &self,
+        _file: P<'db, SourceFile<'db>>,
+    ) -> ResolutionMode {
         RESOLUTION_MODE_NONE
     }
     fn get_resolved_module_from_module_specifier(
         &self,
-        _file: P<SourceFile>,
-        _module_specifier: P<Node>,
-    ) -> Option<P<ResolvedModule>> {
+        _file: P<'db, SourceFile<'db>>,
+        _module_specifier: P<'db, Node<'db>>,
+    ) -> Option<P<'db, ResolvedModule<'db>>> {
         None
     }
     fn get_mode_for_usage_location(
         &self,
-        _file: P<SourceFile>,
-        _module_specifier: P<Node>,
+        _file: P<'db, SourceFile<'db>>,
+        _module_specifier: P<'db, Node<'db>>,
     ) -> ResolutionMode {
         RESOLUTION_MODE_NONE
     }

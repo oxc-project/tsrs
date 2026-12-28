@@ -1,4 +1,6 @@
-use std::cell::Cell;
+use ref_cast::RefCast;
+use tsrs_core::ptr::record::{Block, Family, Leaf, Link, Path, Record};
+
 use std::hash::BuildHasher;
 use std::sync::atomic::AtomicU32;
 
@@ -18,46 +20,60 @@ use crate::*;
 // a SymbolData payload. Instantiated symbols allocate only the header and store the ordinary owner in
 // the link. The owner holds the table and declaration tags for all its instances.
 
-#[repr(C, align(8))]
-pub struct Symbol {
+#[repr(transparent)]
+#[derive(RefCast)]
+pub struct Symbol<'db>(Record<SymbolFamily<'db>, SymbolFields, LinkFields<'db>>);
+
+impl std::ops::Deref for Symbol<'_> {
+    type Target = SymbolFields;
+    #[inline]
+    fn deref(&self) -> &SymbolFields {
+        self.0.fields()
+    }
+}
+
+#[doc(hidden)]
+pub struct SymbolFields {
     pub flags: OwnedCell<SymbolFlags>,
     pub(crate) id: AtomicU32, // Low 31 bits for ordinary ids; high bit tags Go's reserved block range.
-    link: LinkFields,
 }
 
 #[repr(C)]
-pub struct SymbolData {
-    name: OwnedCell<PackedStr>,
+pub struct SymbolData<'db> {
+    name: OwnedCell<PackedStr<'db>>,
     // Go slice: shared by copies, replaced (not mutated) on append. ThinSlice keeps this 8 bytes
     // with compressed and plain pointers, with a long form for unusually large declaration lists.
-    declarations: OwnedCell<ThinSlice<P<Node>>>,
+    declarations: OwnedCell<ThinSlice<'db, P<'db, Node<'db>>>>,
 }
 
-impl SymbolData {
+impl<'db> SymbolData<'db> {
     #[inline]
-    fn new(name: &'static str) -> Self {
-        Self { name: OwnedCell::new(PackedStr::new(name)), declarations: OwnedCell::default() }
+    fn new(db: crate::Db<'db>, name: &'db str) -> Self {
+        Self { name: OwnedCell::new(PackedStr::new(db, name)), declarations: OwnedCell::default() }
     }
 }
 
-impl Default for SymbolData {
-    fn default() -> Self {
-        Self::new("")
-    }
+#[doc(hidden)]
+pub struct SymbolFamily<'db>(std::marker::PhantomData<&'db ()>);
+impl<'db> Family for SymbolFamily<'db> {
+    type Tree = (Leaf<SymbolData<'db>>, Leaf<()>);
 }
 
-type SymbolWithData = tsrs_core::ptr::WithHeader<Symbol, SymbolData>;
+type LinkFields<'db> = Link<'db, Symbol<'db>, SymbolTables<'db>, TAG_TABLES>;
+pub type SymbolBlock<'db, D> = Block<SymbolFamily<'db>, SymbolFields, LinkFields<'db>, D>;
+pub type SymbolWithData<'db> = SymbolBlock<'db, SymbolData<'db>>;
+type Target<'db> = tsrs_core::ptr::PointerPair<'db, Symbol<'db>, SymbolTables<'db>>;
 
 #[derive(Default)]
-pub struct SymbolTables {
-    parent: OwnedCell<Option<P<Symbol>>>,
-    members: OwnedCell<Option<P<SymbolTable>>>,
-    exports: OwnedCell<Option<P<SymbolTable>>>,
-    export_symbol: OwnedCell<Option<P<Symbol>>>,
-    value_declaration: OwnedCell<Option<P<Node>>>, // when it is not the first declaration
+pub struct SymbolTables<'db> {
+    parent: OwnedCell<Option<P<'db, Symbol<'db>>>>,
+    members: OwnedCell<Option<P<'db, SymbolTable<'db>>>>,
+    exports: OwnedCell<Option<P<'db, SymbolTable<'db>>>>,
+    export_symbol: OwnedCell<Option<P<'db, Symbol<'db>>>>,
+    value_declaration: OwnedCell<Option<P<'db, Node<'db>>>>, // when it is not the first declaration
     // tsrs-only: a member list of one of the symbol's declarations that is parsed and bound on first use
     // (`lazylist`); `members` and `exports` force it first. Written by the binder of the file only.
-    lazy: OwnedCell<Option<P<crate::lazylist::LazyNodeList>>>,
+    lazy: OwnedCell<Option<P<'db, crate::lazylist::LazyNodeList<'db>>>>,
 }
 
 pub const SHARED_DATA: u32 = 1 << 31;
@@ -67,160 +83,29 @@ const TAG_VALUE_FIRST: u32 = 1 << 30;
 const TAG_TABLES: u32 = 1 << 29;
 const LAYOUT_MASK: u32 = SHARED_DATA | TAG_TABLES | TAG_VALUE_FIRST;
 const _: () = assert!(CheckFlags::all().bits() & LAYOUT_MASK == 0);
-const _: () = assert!(std::mem::offset_of!(SymbolWithData, data) == std::mem::size_of::<Symbol>());
+const _: () = assert!(SymbolWithData::PAYLOAD_OFFSET == std::mem::size_of::<Symbol>());
 #[cfg(target_pointer_width = "64")]
-const _: () = {
-    // Wide headers have room for a typed payload pointer.
-    let header = if tsrs_core::COMPRESSED_PTRS { 16 } else { 32 };
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    // A wide parent pointer and its flags occupy two words.
+    let header = if tsrs_core::COMPRESSED_PTRS { 16 } else { 24 };
     assert!(std::mem::size_of::<Symbol>() == header);
     assert!(std::mem::size_of::<SymbolWithData>() == header + 16);
 };
 #[cfg(target_pointer_width = "32")]
-const _: () = {
-    // A fat string and a fat slice each need a four-byte borrow counter.
-    assert!(std::mem::size_of::<Symbol>() == 16);
-    assert!(std::mem::size_of::<SymbolWithData>() == 40);
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    {
+        // A fat string and a fat slice each need a four-byte borrow counter.
+        assert!(std::mem::size_of::<Symbol>() == 16);
+        assert!(std::mem::size_of::<SymbolWithData>() == 40);
+    };
 };
 
 // A parent and its replacement table always share one atomic slot.
-type SymbolLink = tsrs_core::ptr::TaggedLink<'static, Symbol, SymbolTables, TAG_TABLES>;
+type SymbolLink<'db> = tsrs_core::ptr::TaggedLink<'db, Symbol<'db>, SymbolTables<'db>, TAG_TABLES>;
 
-type LinkFields = <tsrs_core::PKey as SymbolLayout>::Fields;
-
-trait SymbolLayout {
-    type Fields: SymbolFields;
-}
-impl SymbolLayout for u32 {
-    type Fields = OwnedCell<SymbolLink>;
-}
-impl SymbolLayout for usize {
-    type Fields = PointerFields;
-}
-
-trait SymbolFields: Sized {
-    type Tail: Send + Sync + 'static;
-    fn ordinary(link: SymbolLink, data: SymbolData) -> (Self, Self::Tail);
-    fn shared(owner: P<Symbol>) -> Self;
-    fn payload(&self) -> Option<&SymbolData>;
-    fn snapshot(&self) -> SymbolLink;
-    fn publish(&self, link: SymbolLink);
-}
-
-impl SymbolFields for OwnedCell<SymbolLink> {
-    type Tail = SymbolData;
-
+impl<'db> Symbol<'db> {
     #[inline]
-    fn ordinary(link: SymbolLink, data: SymbolData) -> (Self, SymbolData) {
-        (Self::new(link), data)
-    }
-
-    #[inline]
-    fn shared(owner: P<Symbol>) -> Self {
-        Self::new(SymbolLink::new(SHARED_DATA, Target::Direct(Some(owner))))
-    }
-
-    #[inline]
-    fn payload(&self) -> Option<&SymbolData> {
-        None
-    }
-
-    #[inline]
-    fn snapshot(&self) -> SymbolLink {
-        self.get()
-    }
-
-    #[inline]
-    fn publish(&self, link: SymbolLink) {
-        self.set(link);
-    }
-}
-
-// Wide pointers leave enough space in the former checked link for a typed
-// payload pointer. Only the target selects its pointee type. It travels with
-// that discriminant in one atomic pointer, independently of the symbol flags.
-type Target = tsrs_core::ptr::PointerPair<'static, Symbol, SymbolTables>;
-
-struct PointerFields {
-    #[cfg(target_pointer_width = "64")]
-    data: Option<P<SymbolData>>,
-    target: OwnedCell<Target>,
-    flags: OwnedCell<u32>,
-}
-
-impl SymbolFields for PointerFields {
-    #[cfg(target_pointer_width = "64")]
-    type Tail = ();
-    #[cfg(target_pointer_width = "32")]
-    type Tail = SymbolData;
-
-    #[inline]
-    fn ordinary(link: SymbolLink, data: SymbolData) -> (Self, Self::Tail) {
-        let flags = link.flags();
-        (
-            Self {
-                #[cfg(target_pointer_width = "64")]
-                data: Some(P::new(data)),
-                target: OwnedCell::new(link.target()),
-                flags: OwnedCell::new(flags),
-            },
-            #[cfg(target_pointer_width = "64")]
-            (),
-            #[cfg(target_pointer_width = "32")]
-            data,
-        )
-    }
-
-    #[inline]
-    fn shared(owner: P<Symbol>) -> Self {
-        Self {
-            #[cfg(target_pointer_width = "64")]
-            data: None,
-            target: OwnedCell::new(Target::Direct(Some(owner))),
-            flags: OwnedCell::new(SHARED_DATA),
-        }
-    }
-
-    #[inline]
-    fn payload(&self) -> Option<&SymbolData> {
-        #[cfg(target_pointer_width = "32")]
-        return None;
-        #[cfg(target_pointer_width = "64")]
-        Some(self.data.as_deref().expect("instance has no ordinary payload"))
-    }
-
-    #[inline]
-    fn snapshot(&self) -> SymbolLink {
-        let flags = self.flags.get();
-        SymbolLink::new(flags, self.target.get())
-    }
-
-    #[inline]
-    fn publish(&self, link: SymbolLink) {
-        // As on compressed targets, the binder or the creating checker is the
-        // only writer. Shared instances never replace their data owner.
-        self.flags.set(link.flags());
-        self.target.set(link.target());
-    }
-}
-
-impl SymbolWithData {
-    #[inline]
-    fn new(flags: SymbolFlags, layout: u32, name: &'static str) -> SymbolWithData {
-        SymbolWithData {
-            symbol: Symbol {
-                flags: OwnedCell::new(flags),
-                check_flags_and_kind: OwnedCell::new(layout),
-                id: AtomicU32::new(0),
-                parent_or_tables: OwnedCell::new(0),
-            },
-            data: SymbolData { name: OwnedTaggedStrCell::new(name), ..Default::default() },
-        }
-    }
-}
-
-impl Symbol {
-    #[inline]
-    fn link_owner(link: SymbolLink) -> Option<P<Symbol>> {
+    fn link_owner(link: SymbolLink<'db>) -> Option<P<'db, Symbol<'db>>> {
         if link.flags() & SHARED_DATA == 0 {
             return None;
         }
@@ -231,7 +116,7 @@ impl Symbol {
     }
 
     #[inline]
-    fn link_parent(link: SymbolLink) -> Option<P<Symbol>> {
+    fn link_parent(link: SymbolLink<'db>) -> Option<P<'db, Symbol<'db>>> {
         debug_assert_eq!(link.flags() & SHARED_DATA, 0);
         match link.target() {
             Target::Direct(parent) => parent,
@@ -240,9 +125,13 @@ impl Symbol {
     }
 
     /// Allocates a fresh symbol (Go `&ast.Symbol{Flags: flags, Name: name}`).
-    pub fn new(flags: SymbolFlags, name: &'static str) -> P<Symbol> {
-        let s =
-            Symbol::alloc(flags, SymbolData::new(name), SymbolLink::new(0, Target::Direct(None)));
+    pub fn new(db: crate::Db<'db>, flags: SymbolFlags, name: &'db str) -> P<'db, Symbol<'db>> {
+        let s = Symbol::alloc(
+            db,
+            flags,
+            SymbolData::new(db, name),
+            SymbolLink::new(0, Target::Direct(None)),
+        );
         if tsrs_core::sharedgraph::on_seed_thread() {
             crate::get_symbol_id(s);
         }
@@ -251,22 +140,19 @@ impl Symbol {
 
     /// Construct a binder symbol with its first declaration and parent already
     /// installed. A new symbol cannot have lazy members or a prior value.
-    #[expect(
-        clippy::trivially_copy_pass_by_ref,
-        reason = "the declaration list borrows this exact arena slot"
-    )]
     pub fn new_declared(
+        db: crate::Db<'db>,
         flags: SymbolFlags,
-        name: &'static str,
-        parent: Option<P<Symbol>>,
-        declaration: &'static P<Node>,
-    ) -> P<Symbol> {
+        name: &'db str,
+        parent: Option<P<'db, Symbol<'db>>>,
+        declaration: &'db P<'db, Node<'db>>,
+    ) -> P<'db, Symbol<'db>> {
         let data = SymbolData {
-            declarations: OwnedCell::new(ThinSlice::new(std::slice::from_ref(declaration))),
-            ..SymbolData::new(name)
+            declarations: OwnedCell::new(ThinSlice::new(db, std::slice::from_ref(declaration))),
+            ..SymbolData::new(db, name)
         };
         let tags = if flags.intersects(SymbolFlags::Value) { TAG_VALUE_FIRST } else { 0 };
-        let s = Symbol::alloc(flags, data, SymbolLink::new(tags, Target::Direct(parent)));
+        let s = Symbol::alloc(db, flags, data, SymbolLink::new(tags, Target::Direct(parent)));
         if tsrs_core::sharedgraph::on_seed_thread() {
             crate::get_symbol_id(s);
         }
@@ -280,21 +166,40 @@ impl Symbol {
     /// before the table.
     #[cold]
     #[inline(never)]
-    fn new_name_proxy(name: &'static str, target: P<Symbol>, table: usize) -> P<Symbol> {
+    fn new_name_proxy(
+        db: crate::Db<'db>,
+        name: &'db str,
+        target: P<'db, Symbol<'db>>,
+        table: usize,
+    ) -> P<'db, Symbol<'db>> {
         let _owner = tsrs_core::arena::enter_table_owner(table);
         // Read back by SymbolMapEntry::proxy_target.
         Symbol::alloc(
+            db,
             SymbolFlags::NameProxy,
-            SymbolData::new(name),
+            SymbolData::new(db, name),
             SymbolLink::new(0, Target::Direct(Some(target))),
         )
     }
 
     /// An ordinary data owner without an id.
     #[inline]
-    fn alloc(flags: SymbolFlags, data: SymbolData, link: SymbolLink) -> P<Symbol> {
-        let (link, tail) = LinkFields::ordinary(link, data);
-        P::new_with_data(Symbol { flags: OwnedCell::new(flags), id: AtomicU32::new(0), link }, tail)
+    fn alloc(
+        db: crate::Db<'db>,
+        flags: SymbolFlags,
+        data: SymbolData<'db>,
+        link: SymbolLink<'db>,
+    ) -> P<'db, Symbol<'db>> {
+        let block = Path::<SymbolFamily<'db>, _>::root().split().0.pack(
+            SymbolFields { flags: OwnedCell::new(flags), id: AtomicU32::new(0) },
+            LinkFields::new(link),
+            data,
+        );
+        let record = tsrs_core::shared_graph!(
+            block.allocate(&crate::storage::symbols(db).split().0),
+            block.allocate_local(db.local())
+        );
+        record.handle(Self::ref_cast(record))
     }
 
     /// `new` with the links of the checker that makes the symbol in front of it (`links_offset`), `state` in them.
@@ -345,13 +250,21 @@ impl Symbol {
 
     /// A transient symbol with its own flags, check flags and id, sharing the source's data.
     /// Go `newSharedDataSymbol` stores the same `symbolData` pointer on both symbols.
-    pub fn new_shared_data(source: P<Symbol>) -> P<Symbol> {
+    pub fn new_shared_data(db: crate::Db<'db>, source: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
         let data = source.shared_data_owner().unwrap_or(source);
-        let s = P::new(Symbol {
-            flags: OwnedCell::new(source.flags() | SymbolFlags::Transient),
-            id: AtomicU32::new(0),
-            link: SymbolFields::shared(data),
-        });
+        let block = Path::<SymbolFamily<'db>, _>::root().split().1.pack(
+            SymbolFields {
+                flags: OwnedCell::new(source.flags() | SymbolFlags::Transient),
+                id: AtomicU32::new(0),
+            },
+            LinkFields::new(SymbolLink::new(SHARED_DATA, Target::Direct(Some(data)))),
+            (),
+        );
+        let record = tsrs_core::shared_graph!(
+            block.allocate(&crate::storage::symbols(db).split().1),
+            block.allocate_local(db.local())
+        );
+        let s = record.handle(Self::ref_cast(record));
         if tsrs_core::sharedgraph::on_seed_thread() {
             crate::get_symbol_id(s);
         }
@@ -359,40 +272,38 @@ impl Symbol {
 
     #[inline]
     pub fn shares_data(&self) -> bool {
-        self.link.snapshot().flags() & SHARED_DATA != 0
+        self.0.label().snapshot().flags() & SHARED_DATA != 0
     }
 
     /// Payload of an ordinary data owner; shared instances never call this on themselves.
     #[inline]
-    fn own_data(&self) -> &SymbolData {
-        debug_assert!(!self.shares_data());
-        if let Some(data) = self.link.payload() {
-            return data;
-        }
-        // SAFETY: only alloc (behind new and new_name_proxy) and new_shared_data construct Symbol. An ordinary compact
-        // header is the first field of SymbolWithData, whose live payload is at this offset in the same arena
-        // allocation.
-        unsafe {
-            tsrs_core::ptr::arena_neighbor(
-                self,
-                std::mem::offset_of!(SymbolWithData, data) as isize,
-            )
+    fn own_data(&self) -> &SymbolData<'db> {
+        self.0.payload(Path::<SymbolFamily<'db>, _>::root().split().0)
+    }
+
+    // Ordinary symbols are much more frequent. The successful payload check
+    // also tells us this isn't a shared link, saving a second atomic load.
+    #[inline]
+    fn with_data<R>(&self, read: impl FnOnce(&SymbolData<'db>) -> R) -> R {
+        match self.0.try_payload(Path::<SymbolFamily<'db>, _>::root().split().0) {
+            Some(data) => read(data),
+            None => read(self.shared_data_owner().expect("missing shared symbol owner").own_data()),
         }
     }
 
     /// The ordinary owner shared by instantiated symbols. Nested instances
     /// refer directly to this owner, which holds the data payload.
     #[inline]
-    pub fn shared_data_owner(&self) -> Option<P<Symbol>> {
-        Self::link_owner(self.link.snapshot())
+    pub fn shared_data_owner(&self) -> Option<P<'db, Symbol<'db>>> {
+        Self::link_owner(self.0.label().snapshot())
     }
 
     /// Read the link of the ordinary data owner, following at most one shared link.
     #[inline]
-    fn data_link(&self) -> (Option<P<Symbol>>, SymbolLink) {
-        let link = self.link.snapshot();
+    fn data_link(&self) -> (Option<P<'db, Symbol<'db>>>, SymbolLink<'db>) {
+        let link = self.0.label().snapshot();
         match Self::link_owner(link) {
-            Some(owner) => (Some(owner), owner.link.snapshot()),
+            Some(owner) => (Some(owner), owner.0.label().snapshot()),
             None => (None, link),
         }
     }
@@ -407,73 +318,72 @@ impl Symbol {
     }
     #[inline]
     pub fn check_flags(&self) -> CheckFlags {
-        CheckFlags::from_bits_retain(self.link.snapshot().flags() & !LAYOUT_MASK)
+        CheckFlags::from_bits_retain(self.0.label().snapshot().flags() & !LAYOUT_MASK)
     }
     /// Updating semantic check flags preserves the allocation, table and declaration tags.
     #[inline]
     pub fn set_check_flags(&self, flags: CheckFlags) {
         assert_eq!(flags.bits() & LAYOUT_MASK, 0, "check flags overlap the symbol layout tags");
-        let mut link = self.link.snapshot();
+        let mut link = self.0.label().snapshot();
         link.set_flags(flags.bits() | (link.flags() & LAYOUT_MASK));
-        self.link.publish(link);
+        self.0.label().publish(link);
     }
     #[inline]
-    pub fn name(&self) -> &'static str {
-        self.shared_data_owner().as_deref().unwrap_or(self).own_data().name.get().as_str()
+    pub fn name(&self) -> &'db str {
+        self.with_data(|data| data.name.get().as_str())
     }
     #[inline]
-    pub fn set_name(&self, name: &'static str) {
-        self.shared_data_owner()
-            .as_deref()
-            .unwrap_or(self)
-            .own_data()
-            .name
-            .set(PackedStr::new(name));
+    pub fn set_name(&self, db: crate::Db<'db>, name: &'db str) {
+        self.with_data(|data| data.name.set(PackedStr::new(db, name)));
     }
     #[inline]
-    pub fn declarations(&self) -> &'static [P<Node>] {
+    pub fn declarations(&self) -> &'db [P<'db, Node<'db>>] {
         self.declaration_storage().get()
     }
     #[inline]
-    pub fn declaration_storage(&self) -> ThinSlice<P<Node>> {
-        self.shared_data_owner().as_deref().unwrap_or(self).own_data().declarations.get()
+    pub fn declaration_storage(&self) -> ThinSlice<'db, P<'db, Node<'db>>> {
+        self.with_data(|data| data.declarations.get())
     }
     /// Go `symbol.Declarations = slices.Clone(declarations)`-like: stores a copy.
     #[inline]
-    pub fn set_declarations(&self, declarations: &[P<Node>]) {
-        self.set_declarations_static(tsrs_core::alloc_slice(declarations));
+    pub fn set_declarations(&self, db: crate::Db<'db>, declarations: &[P<'db, Node<'db>>]) {
+        self.set_declarations_static(db, tsrs_core::alloc_slice(db, declarations));
     }
     /// Go `symbol.Declarations = declarations` (shares the slice).
-    pub fn set_declarations_static(&self, declarations: &'static [P<Node>]) {
+    pub fn set_declarations_static(
+        &self,
+        db: crate::Db<'db>,
+        declarations: &'db [P<'db, Node<'db>>],
+    ) {
         let (owner, mut link) = self.data_link();
         let data = owner.as_deref().unwrap_or(self);
         if link.flags() & TAG_VALUE_FIRST != 0 {
             let value_declaration = data.own_data().declarations.get().get()[0];
             if declarations.first() != Some(&value_declaration) {
                 link.set_flags(link.flags() & !TAG_VALUE_FIRST);
-                data.link.publish(link);
-                data.tables_for_write().value_declaration.set(Some(value_declaration));
+                data.0.label().publish(link);
+                data.tables_for_write(db).value_declaration.set(Some(value_declaration));
             }
         }
-        data.own_data().declarations.set(ThinSlice::new(declarations));
+        data.own_data().declarations.set(ThinSlice::new(db, declarations));
     }
     /// Go `append(symbol.Declarations, declarations...)`.
-    pub fn append_declarations(&self, declarations: &[P<Node>]) {
+    pub fn append_declarations(&self, db: crate::Db<'db>, declarations: &[P<'db, Node<'db>>]) {
         if declarations.is_empty() {
             return;
         }
         let current = self.declarations();
         if current.is_empty() {
-            self.set_declarations(declarations);
+            self.set_declarations(db, declarations);
             return;
         }
         let mut result = Vec::with_capacity(current.len() + declarations.len());
         result.extend_from_slice(current);
         result.extend_from_slice(declarations);
-        self.set_declarations_static(tsrs_core::alloc_vec(result));
+        self.set_declarations_static(db, tsrs_core::alloc_vec(db, result));
     }
     #[inline]
-    pub fn value_declaration(&self) -> Option<P<Node>> {
+    pub fn value_declaration(&self) -> Option<P<'db, Node<'db>>> {
         let (owner, link) = self.data_link();
         if link.flags() & TAG_VALUE_FIRST != 0 {
             let data = owner.as_deref().unwrap_or(self);
@@ -482,7 +392,9 @@ impl Symbol {
         link.indirect()?.value_declaration.get()
     }
     #[inline]
-    pub fn declarations_and_value_declaration(&self) -> (&'static [P<Node>], Option<P<Node>>) {
+    pub fn declarations_and_value_declaration(
+        &self,
+    ) -> (&'db [P<'db, Node<'db>>], Option<P<'db, Node<'db>>>) {
         let (owner, link) = self.data_link();
         let data = owner.as_deref().unwrap_or(self);
         let declarations = data.own_data().declarations.get().get();
@@ -493,45 +405,49 @@ impl Symbol {
         };
         (declarations, value_declaration)
     }
-    pub fn set_value_declaration(&self, value_declaration: Option<P<Node>>) {
+    pub fn set_value_declaration(
+        &self,
+        db: crate::Db<'db>,
+        value_declaration: Option<P<'db, Node<'db>>>,
+    ) {
         let (owner, mut link) = self.data_link();
         let data = owner.as_deref().unwrap_or(self);
         if value_declaration.is_some()
             && data.own_data().declarations.get().get().first().copied() == value_declaration
         {
             link.set_flags(link.flags() | TAG_VALUE_FIRST);
-            data.link.publish(link);
+            data.0.label().publish(link);
             if let Some(tables) = link.indirect() {
                 tables.value_declaration.set(None);
             }
             return;
         }
         link.set_flags(link.flags() & !TAG_VALUE_FIRST);
-        data.link.publish(link);
+        data.0.label().publish(link);
         if value_declaration.is_some() || link.indirect().is_some() {
-            data.tables_for_write().value_declaration.set(value_declaration);
+            data.tables_for_write(db).value_declaration.set(value_declaration);
         }
     }
     #[inline]
-    pub fn tables(&self) -> Option<P<SymbolTables>> {
+    pub fn tables(&self) -> Option<P<'db, SymbolTables<'db>>> {
         self.data_link().1.indirect()
     }
     #[inline]
-    fn tables_for_write(&self) -> P<SymbolTables> {
+    fn tables_for_write(&self, db: crate::Db<'db>) -> P<'db, SymbolTables<'db>> {
         let (owner, link) = self.data_link();
         if let Some(tables) = link.indirect() {
             return tables;
         }
-        let tables = P::new(SymbolTables {
-            parent: OwnedCell::new(Self::link_parent(link)),
-            ..Default::default()
-        });
+        let tables = crate::store(
+            db,
+            SymbolTables { parent: OwnedCell::new(Self::link_parent(link)), ..Default::default() },
+        );
         let data = owner.as_deref().unwrap_or(self);
-        data.link.publish(SymbolLink::new(link.flags(), Target::Indirect(tables)));
+        data.0.label().publish(SymbolLink::new(link.flags(), Target::Indirect(tables)));
         tables
     }
     #[inline]
-    pub fn members(&self) -> Option<P<SymbolTable>> {
+    pub fn members(&self) -> Option<P<'db, SymbolTable<'db>>> {
         let t = self.tables()?;
         if let Some(lazy) = t.lazy.get() {
             lazy.ensure();
@@ -539,13 +455,13 @@ impl Symbol {
         t.members.get()
     }
     #[inline]
-    pub fn set_members(&self, members: Option<P<SymbolTable>>) {
+    pub fn set_members(&self, db: crate::Db<'db>, members: Option<P<'db, SymbolTable<'db>>>) {
         if members.is_some() || self.tables().is_some() {
-            self.tables_for_write().members.set(members);
+            self.tables_for_write(db).members.set(members);
         }
     }
     #[inline]
-    pub fn exports(&self) -> Option<P<SymbolTable>> {
+    pub fn exports(&self) -> Option<P<'db, SymbolTable<'db>>> {
         let t = self.tables()?;
         if let Some(lazy) = t.lazy.get()
             && lazy.fills_exports()
@@ -557,44 +473,52 @@ impl Symbol {
 
     /// The pending lazy member list of one of this symbol's declarations (`lazylist`), if any (forced or not).
     #[inline]
-    pub fn lazy_list(&self) -> Option<P<crate::lazylist::LazyNodeList>> {
+    pub fn lazy_list(&self) -> Option<P<'db, crate::lazylist::LazyNodeList<'db>>> {
         self.tables()?.lazy.get()
     }
 
     /// Binder: `list` (a member list of a declaration of this symbol) is bound on first use.
-    pub fn set_lazy_list(&self, list: Option<P<crate::lazylist::LazyNodeList>>) {
+    pub fn set_lazy_list(
+        &self,
+        db: crate::Db<'db>,
+        list: Option<P<'db, crate::lazylist::LazyNodeList<'db>>>,
+    ) {
         if list.is_some() || self.tables().is_some() {
-            self.tables_for_write().lazy.set(list);
+            self.tables_for_write(db).lazy.set(list);
         }
     }
     #[inline]
-    pub fn set_exports(&self, exports: Option<P<SymbolTable>>) {
+    pub fn set_exports(&self, db: crate::Db<'db>, exports: Option<P<'db, SymbolTable<'db>>>) {
         if exports.is_some() || self.tables().is_some() {
-            self.tables_for_write().exports.set(exports);
+            self.tables_for_write(db).exports.set(exports);
         }
     }
     #[inline]
-    pub fn parent(&self) -> Option<P<Symbol>> {
+    pub fn parent(&self) -> Option<P<'db, Symbol<'db>>> {
         Self::link_parent(self.data_link().1)
     }
     #[inline]
-    pub fn set_parent(&self, parent: Option<P<Symbol>>) {
+    pub fn set_parent(&self, parent: Option<P<'db, Symbol<'db>>>) {
         let (owner, mut link) = self.data_link();
         if let Some(tables) = link.indirect() {
             tables.parent.set(parent);
         } else {
             link = SymbolLink::new(link.flags(), Target::Direct(parent));
-            owner.as_deref().unwrap_or(self).link.publish(link);
+            owner.as_deref().unwrap_or(self).0.label().publish(link);
         }
     }
     #[inline]
-    pub fn export_symbol(&self) -> Option<P<Symbol>> {
+    pub fn export_symbol(&self) -> Option<P<'db, Symbol<'db>>> {
         self.tables()?.export_symbol.get()
     }
     #[inline]
-    pub fn set_export_symbol(&self, export_symbol: Option<P<Symbol>>) {
+    pub fn set_export_symbol(
+        &self,
+        db: crate::Db<'db>,
+        export_symbol: Option<P<'db, Symbol<'db>>>,
+    ) {
         if export_symbol.is_some() || self.tables().is_some() {
-            self.tables_for_write().export_symbol.set(export_symbol);
+            self.tables_for_write(db).export_symbol.set(export_symbol);
         }
     }
 
@@ -615,7 +539,9 @@ impl Symbol {
 // GetSourceFileOfSymbol returns the owning file of a published binder symbol, or
 // nil for a non-file-owned symbol, even if it borrows declarations from a file.
 // Ownership recovery walks only the first declaration's AST parents.
-pub fn get_source_file_of_symbol(symbol: P<Symbol>) -> Option<P<SourceFile>> {
+pub fn get_source_file_of_symbol<'db>(
+    symbol: P<'db, Symbol<'db>>,
+) -> Option<P<'db, SourceFile<'db>>> {
     let mut symbol = symbol;
     if symbol.flags.get().intersects(SymbolFlags::Transient) {
         return None;
@@ -656,7 +582,7 @@ pub fn get_source_file_of_symbol(symbol: P<Symbol>) -> Option<P<SourceFile>> {
 // Entries cache a fingerprint and a typed symbol handle. A proxy represents a key
 // that differs from the symbol's name. Each lookup checks the full text on a hit.
 #[derive(Default)]
-pub struct SymbolTable(FrozenCell<SymbolMap>);
+pub struct SymbolTable<'db>(FrozenCell<SymbolMap<'db>>);
 
 const SYMBOL_TABLE_LINEAR_MAX: usize = 16;
 
@@ -665,22 +591,22 @@ const SYMBOL_TABLE_LINEAR_MAX: usize = 16;
 // On promotion recover the entire fingerprint from the key. Fixed-size linear
 // buffers have thin box pointers and use the same full entries as the index.
 #[repr(u8)]
-enum SymbolMap {
+enum SymbolMap<'db> {
     Empty { reserve: u8, filter: u32 },
-    Inline { len: u8, tags: [u8; 2], filter: u32, stored: [P<Symbol>; 2] },
-    Four { len: u8, filter: u32, entries: Box<[SymbolMapEntry; 4]> },
-    Eight { len: u8, filter: u32, entries: Box<[SymbolMapEntry; 8]> },
-    Sixteen { len: u8, filter: u32, entries: Box<[SymbolMapEntry; 16]> },
-    Indexed { filter: u32, map: Box<IndexedMap> },
+    Inline { len: u8, tags: [u8; 2], filter: u32, stored: [P<'db, Symbol<'db>>; 2] },
+    Four { len: u8, filter: u32, entries: Box<[SymbolMapEntry<'db>; 4]> },
+    Eight { len: u8, filter: u32, entries: Box<[SymbolMapEntry<'db>; 8]> },
+    Sixteen { len: u8, filter: u32, entries: Box<[SymbolMapEntry<'db>; 16]> },
+    Indexed { filter: u32, map: Box<IndexedMap<'db>> },
 }
 
 #[derive(Clone)]
-struct IndexedMap {
-    entries: Vec<SymbolMapEntry>,
+struct IndexedMap<'db> {
+    entries: Vec<SymbolMapEntry<'db>>,
     index: HashTable<u32>,
 }
 
-impl Clone for SymbolMap {
+impl Clone for SymbolMap<'_> {
     fn clone(&self) -> Self {
         // The checker refills a scratch table for every member layout. Its
         // high-water mark can be hundreds of times the size of a snapshot.
@@ -711,7 +637,7 @@ impl Clone for SymbolMap {
     }
 }
 
-impl Default for SymbolMap {
+impl Default for SymbolMap<'_> {
     fn default() -> Self {
         Self::Empty { reserve: 0, filter: 0 }
     }
@@ -727,8 +653,8 @@ const _: () = {
 /// misses skip reading the symbol. A proxy carries the key for a renamed entry.
 #[derive(Clone, Copy)]
 #[repr(C, packed(4))]
-struct SymbolMapEntry {
-    stored: P<Symbol>,
+struct SymbolMapEntry<'db> {
+    stored: P<'db, Symbol<'db>>,
     metadata: u32,
 }
 
@@ -753,39 +679,51 @@ impl KeyPrint {
     }
 }
 
-impl SymbolMapEntry {
+impl<'db> SymbolMapEntry<'db> {
     const PROXY: u32 = 1 << 31;
 
     #[inline]
-    fn new(key: &'static str, symbol: P<Symbol>, print: KeyPrint, table: usize) -> SymbolMapEntry {
+    fn new(
+        db: crate::Db<'db>,
+        key: &'db str,
+        symbol: P<'db, Symbol<'db>>,
+        print: KeyPrint,
+        table: usize,
+    ) -> SymbolMapEntry<'db> {
         let mut e = SymbolMapEntry { stored: symbol, metadata: print.0 };
-        e.set_symbol(key, symbol, table);
+        e.set_symbol(db, key, symbol, table);
         e
     }
 
     #[cold]
-    fn proxy_target(proxy: P<Symbol>) -> P<Symbol> {
+    fn proxy_target(proxy: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
         proxy.parent().expect("name proxy has a target")
     }
 
     #[inline]
-    fn handle(self) -> EntryHandle {
+    fn handle(self) -> EntryHandle<'db> {
         EntryHandle { stored: self.stored, tag: (self.metadata >> 24) as u8 }
     }
 
     #[inline]
-    fn key(self) -> &'static str {
+    fn key(self) -> &'db str {
         let stored = self.stored;
         stored.name()
     }
 
     #[inline]
-    fn set_symbol(&mut self, key: &'static str, symbol: P<Symbol>, table: usize) {
+    fn set_symbol(
+        &mut self,
+        db: crate::Db<'db>,
+        key: &'db str,
+        symbol: P<'db, Symbol<'db>>,
+        table: usize,
+    ) {
         if same_text(symbol.name(), key) {
             self.stored = symbol;
             self.metadata &= !Self::PROXY;
         } else {
-            self.stored = Symbol::new_name_proxy(key, symbol, table);
+            self.stored = Symbol::new_name_proxy(db, key, symbol, table);
             self.metadata |= Self::PROXY;
         }
     }
@@ -799,28 +737,28 @@ impl SymbolMapEntry {
 /// The common part of inline and full entries. The filter uses different bits
 /// from this tag, so most misses can skip both name reads.
 #[derive(Clone, Copy)]
-struct EntryHandle {
-    stored: P<Symbol>,
+struct EntryHandle<'db> {
+    stored: P<'db, Symbol<'db>>,
     tag: u8,
 }
 
-impl EntryHandle {
+impl<'db> EntryHandle<'db> {
     const PROXY: u8 = (SymbolMapEntry::PROXY >> 24) as u8;
 
     #[inline]
-    fn key(self) -> &'static str {
+    fn key(self) -> &'db str {
         self.stored.name()
     }
 
     #[inline]
-    fn symbol(self) -> P<Symbol> {
+    fn symbol(self) -> P<'db, Symbol<'db>> {
         if self.tag & Self::PROXY != 0 {
             return SymbolMapEntry::proxy_target(self.stored);
         }
         self.stored
     }
 
-    fn full(self) -> SymbolMapEntry {
+    fn full(self) -> SymbolMapEntry<'db> {
         let print = KeyPrint::of(hash_name(self.key()));
         let proxy = ((self.tag as u32) << 24) & SymbolMapEntry::PROXY;
         SymbolMapEntry { stored: self.stored, metadata: print.0 | proxy }
@@ -832,16 +770,16 @@ impl EntryHandle {
 /// Keeping that bit with the index lets search return two scalars, while
 /// the symbol stays a typed handle in both pointer representations.
 #[derive(Clone, Copy)]
-struct FoundEntry {
-    stored: P<Symbol>,
+struct FoundEntry<'db> {
+    stored: P<'db, Symbol<'db>>,
     position: usize,
 }
 
-impl FoundEntry {
+impl<'db> FoundEntry<'db> {
     const PROXY: usize = 1 << (usize::BITS - 1);
 
     #[inline]
-    fn new(index: usize, entry: EntryHandle) -> Self {
+    fn new(index: usize, entry: EntryHandle<'db>) -> Self {
         debug_assert!(isize::try_from(index).is_ok());
         let proxy = usize::from(entry.tag & EntryHandle::PROXY) << (usize::BITS - 8);
         Self { stored: entry.stored, position: index | proxy }
@@ -853,7 +791,7 @@ impl FoundEntry {
     }
 
     #[inline]
-    fn symbol(self) -> P<Symbol> {
+    fn symbol(self) -> P<'db, Symbol<'db>> {
         if self.position & Self::PROXY != 0 {
             return SymbolMapEntry::proxy_target(self.stored);
         }
@@ -928,8 +866,8 @@ fn index_hash(hash: u32) -> u64 {
     h | (h << 44)
 }
 
-impl SymbolMap {
-    fn with_capacity(n: usize) -> SymbolMap {
+impl<'db> SymbolMap<'db> {
+    fn with_capacity(n: usize) -> SymbolMap<'db> {
         if n <= SYMBOL_TABLE_LINEAR_MAX {
             // Reserve on the first insertion, when we have a valid handle for each slot.
             Self::Empty { reserve: n as u8, filter: 0 }
@@ -944,7 +882,7 @@ impl SymbolMap {
         }
     }
 
-    fn inline(a: SymbolMapEntry, b: SymbolMapEntry, len: u8, filter: u32) -> Self {
+    fn inline(a: SymbolMapEntry<'db>, b: SymbolMapEntry<'db>, len: u8, filter: u32) -> Self {
         Self::Inline {
             len,
             tags: [a.handle().tag, b.handle().tag],
@@ -953,8 +891,8 @@ impl SymbolMap {
         }
     }
 
-    fn linear(old: &[SymbolMapEntry], capacity: usize, filter: u32) -> Self {
-        fn copy<const N: usize>(old: &[SymbolMapEntry]) -> Box<[SymbolMapEntry; N]> {
+    fn linear(old: &[SymbolMapEntry<'db>], capacity: usize, filter: u32) -> Self {
+        fn copy<'db, const N: usize>(old: &[SymbolMapEntry<'db>]) -> Box<[SymbolMapEntry<'db>; N]> {
             let mut entries = Box::new([old[0]; N]);
             entries[..old.len()].copy_from_slice(old);
             entries
@@ -981,7 +919,7 @@ impl SymbolMap {
     }
 
     #[inline]
-    fn entry(&self, i: usize) -> EntryHandle {
+    fn entry(&self, i: usize) -> EntryHandle<'db> {
         match self {
             Self::Inline { len, tags, stored, .. } => {
                 assert!(i < *len as usize);
@@ -994,7 +932,7 @@ impl SymbolMap {
     /// Entries of tables with full fingerprints. Inline tables use `entry` for
     /// reads and `with_full_entries` for promotion or a combined name filter.
     #[inline]
-    fn full_entries(&self) -> &[SymbolMapEntry] {
+    fn full_entries(&self) -> &[SymbolMapEntry<'db>] {
         match self {
             Self::Empty { .. } => &[],
             Self::Inline { .. } => unreachable!(),
@@ -1005,7 +943,7 @@ impl SymbolMap {
         }
     }
 
-    fn with_full_entries<R>(&self, f: impl FnOnce(&[SymbolMapEntry]) -> R) -> R {
+    fn with_full_entries<R>(&self, f: impl FnOnce(&[SymbolMapEntry<'db>]) -> R) -> R {
         match self {
             Self::Inline { len: 0, .. } => f(&[]),
             Self::Inline { len: 1, .. } => f(&[self.entry(0).full()]),
@@ -1015,7 +953,7 @@ impl SymbolMap {
     }
 
     #[inline]
-    fn linear_buffer(&mut self) -> (&mut u8, &mut u32, &mut [SymbolMapEntry]) {
+    fn linear_buffer(&mut self) -> (&mut u8, &mut u32, &mut [SymbolMapEntry<'db>]) {
         match self {
             Self::Four { len, filter, entries } => (len, filter, &mut entries[..]),
             Self::Eight { len, filter, entries } => (len, filter, &mut entries[..]),
@@ -1064,7 +1002,7 @@ impl SymbolMap {
     }
 
     #[inline]
-    fn find(&self, name: &str, hash: u32) -> Option<FoundEntry> {
+    fn find(&self, name: &str, hash: u32) -> Option<FoundEntry<'db>> {
         let bits = Self::bits(hash);
         if self.filter() & bits != bits {
             return None;
@@ -1075,11 +1013,12 @@ impl SymbolMap {
     #[inline]
     fn insert(
         &mut self,
-        key: HashedName<'static>,
-        symbol: P<Symbol>,
+        db: crate::Db<'db>,
+        key: HashedName<'db>,
+        symbol: P<'db, Symbol<'db>>,
         replace: bool,
         table: usize,
-    ) -> Result<usize, (usize, P<Symbol>)> {
+    ) -> Result<usize, (usize, P<'db, Symbol<'db>>)> {
         let HashedName { name, hash } = key;
         if let Some(entry) = self.find(name, hash) {
             let i = entry.index();
@@ -1088,16 +1027,16 @@ impl SymbolMap {
             }
             match self {
                 Self::Inline { tags, stored, .. } => {
-                    let e = SymbolMapEntry::new(name, symbol, KeyPrint::of(hash), table);
+                    let e = SymbolMapEntry::new(db, name, symbol, KeyPrint::of(hash), table);
                     tags[i] = e.handle().tag;
                     stored[i] = e.stored;
                 }
-                Self::Indexed { map, .. } => map.entries[i].set_symbol(name, symbol, table),
-                _ => self.linear_buffer().2[i].set_symbol(name, symbol, table),
+                Self::Indexed { map, .. } => map.entries[i].set_symbol(db, name, symbol, table),
+                _ => self.linear_buffer().2[i].set_symbol(db, name, symbol, table),
             }
             return Ok(i);
         }
-        let entry = SymbolMapEntry::new(name, symbol, KeyPrint::of(hash), table);
+        let entry = SymbolMapEntry::new(db, name, symbol, KeyPrint::of(hash), table);
         Ok(self.push(entry, hash))
     }
 
@@ -1107,7 +1046,7 @@ impl SymbolMap {
     /// every search ends here (a miss, or a hit on a short name), and without a call on this path the function saves
     /// no registers.
     #[inline(never)]
-    fn search(&self, name: &str, hash: u32) -> Option<FoundEntry> {
+    fn search(&self, name: &str, hash: u32) -> Option<FoundEntry<'db>> {
         let print = KeyPrint::of(hash);
         let (i, entry) = match self {
             Self::Empty { .. } => return None,
@@ -1149,7 +1088,7 @@ impl SymbolMap {
     /// unique, so a candidate with the same text is the answer; after a fingerprint collision the linear scan goes on
     /// past `i` and the index is probed again.
     #[inline(never)]
-    fn search_text(&self, name: &str, hash: u32, i: usize) -> Option<FoundEntry> {
+    fn search_text(&self, name: &str, hash: u32, i: usize) -> Option<FoundEntry<'db>> {
         if let Self::Inline { len, .. } = self {
             // Both entries may have the same seven-bit fingerprint.
             let at = (i..*len as usize).find(|&j| same_text(self.entry(j).key(), name))?;
@@ -1206,7 +1145,7 @@ impl SymbolMap {
         });
     }
 
-    fn push(&mut self, entry: SymbolMapEntry, hash: u32) -> usize {
+    fn push(&mut self, entry: SymbolMapEntry<'db>, hash: u32) -> usize {
         let bits = Self::bits(hash);
         // Only growth can change the representation. In the common case read the
         // length, publish the entry and update the filter in a single match.
@@ -1274,7 +1213,7 @@ impl SymbolMap {
             Self::Indexed { filter: self.filter(), map: Box::new(IndexedMap { entries, index }) };
     }
 
-    fn make_index(entries: &[SymbolMapEntry], capacity: usize) -> HashTable<u32> {
+    fn make_index(entries: &[SymbolMapEntry<'db>], capacity: usize) -> HashTable<u32> {
         let mut index = HashTable::with_capacity(capacity);
         for (i, entry) in entries.iter().enumerate() {
             index.insert_unique(index_hash(entry.print().0), i as u32, |&j| {
@@ -1333,7 +1272,7 @@ impl SymbolMap {
         }
     }
 
-    fn collect_entries<T>(&self, f: impl Fn(EntryHandle) -> T) -> Vec<T> {
+    fn collect_entries<T>(&self, f: impl Fn(EntryHandle<'db>) -> T) -> Vec<T> {
         if let Self::Inline { .. } = self {
             (0..self.len()).map(|i| f(self.entry(i))).collect()
         } else {
@@ -1398,15 +1337,15 @@ impl NameFilter {
         [(hash >> 12) & 255, (hash >> 20) & 255]
     }
 
-    pub fn add_keys(&mut self, table: &SymbolTable) {
+    pub fn add_keys(&mut self, table: &SymbolTable<'_>) {
         self.add_map(&table.0.borrow());
     }
 
-    pub fn add_layout_keys(&mut self, members: &LayoutMembers) {
+    pub fn add_layout_keys(&mut self, members: &LayoutMembers<'_>) {
         self.add_map(&members.0);
     }
 
-    fn add_map(&mut self, m: &SymbolMap) {
+    fn add_map(&mut self, m: &SymbolMap<'_>) {
         m.with_full_entries(|entries| {
             for entry in entries {
                 for b in Self::bit_positions(entry.print().0) {
@@ -1428,17 +1367,17 @@ impl NameFilter {
 ///
 /// Every key is its symbol's own name, so these entries never need proxies.
 #[derive(Default, Clone)]
-pub struct LayoutMembers(SymbolMap);
+pub struct LayoutMembers<'db>(SymbolMap<'db>);
 
-impl LayoutMembers {
+impl<'db> LayoutMembers<'db> {
     /// Return an existing member, or insert a new one with the given name.
     /// Exclusive access keeps the vacant slot valid across recursive checking.
     #[inline]
     pub fn insert_with(
         &mut self,
         name: &str,
-        create: impl FnOnce() -> P<Symbol>,
-    ) -> Option<P<Symbol>> {
+        create: impl FnOnce() -> P<'db, Symbol<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         let hash = hash_name(name);
         if let Some(entry) = self.0.find(name, hash) {
             return Some(entry.stored);
@@ -1450,13 +1389,13 @@ impl LayoutMembers {
     }
 
     /// Move a completed member map into a shared symbol table.
-    pub fn into_table(self) -> P<SymbolTable> {
-        P::new(SymbolTable(FrozenCell::new(self.0)))
+    pub fn into_table(self, db: crate::Db<'db>) -> P<'db, SymbolTable<'db>> {
+        crate::store(db, SymbolTable(FrozenCell::new(self.0)))
     }
 
     /// Keep the first symbol at its insertion slot, including across base layouts.
     #[inline]
-    pub fn insert(&mut self, symbol: P<Symbol>) -> bool {
+    pub fn insert(&mut self, symbol: P<'db, Symbol<'db>>) -> bool {
         let name = symbol.name();
         let hash = hash_name(name);
         if self.0.find(name, hash).is_some() {
@@ -1479,12 +1418,12 @@ impl LayoutMembers {
     /// A layout contains direct entries. Keep the symbol from the search
     /// for a caller that needs to initialize the corresponding lazy slot.
     #[inline]
-    pub fn find_hashed(&self, key: HashedName<'_>) -> Option<(usize, P<Symbol>)> {
+    pub fn find_hashed(&self, key: HashedName<'_>) -> Option<(usize, P<'db, Symbol<'db>>)> {
         self.0.find(key.name, key.hash).map(|entry| (entry.index(), entry.stored))
     }
 
     #[inline]
-    pub fn symbol_at(&self, i: usize) -> P<Symbol> {
+    pub fn symbol_at(&self, i: usize) -> P<'db, Symbol<'db>> {
         self.0.entry(i).stored
     }
 
@@ -1498,15 +1437,15 @@ impl LayoutMembers {
         self.len() == 0
     }
 
-    pub fn values(&self) -> Vec<P<Symbol>> {
+    pub fn values(&self) -> Vec<P<'db, Symbol<'db>>> {
         self.0.collect_entries(|e| e.stored)
     }
 }
 
-impl SymbolTable {
+impl<'db> SymbolTable<'db> {
     /// `lookup` of a name hashed beforehand.
     #[inline]
-    pub fn lookup_hashed(&self, key: HashedName<'_>) -> Option<P<Symbol>> {
+    pub fn lookup_hashed(&self, key: HashedName<'_>) -> Option<P<'db, Symbol<'db>>> {
         let m = self.0.borrow();
         m.find(key.name, key.hash).map(FoundEntry::symbol)
     }
@@ -1518,33 +1457,34 @@ impl SymbolTable {
     }
 
     /// Go `make(ast.SymbolTable)`.
-    pub fn new() -> P<SymbolTable> {
-        P::new(SymbolTable::default())
+    pub fn new(db: crate::Db<'db>) -> P<'db, SymbolTable<'db>> {
+        crate::store(db, SymbolTable::default())
     }
 
     /// Go `make(ast.SymbolTable, n)`.
-    pub fn with_capacity(n: usize) -> P<SymbolTable> {
-        P::new(SymbolTable(FrozenCell::new(SymbolMap::with_capacity(n))))
+    pub fn with_capacity(db: crate::Db<'db>, n: usize) -> P<'db, SymbolTable<'db>> {
+        crate::store(db, SymbolTable(FrozenCell::new(SymbolMap::with_capacity(n))))
     }
 
     /// Build a private table in insertion order, replacing duplicate keys as in `set`.
     pub fn from_entries(
-        entries: impl ExactSizeIterator<Item = (&'static str, P<Symbol>)>,
-    ) -> P<SymbolTable> {
+        db: crate::Db<'db>,
+        entries: impl ExactSizeIterator<Item = (&'db str, P<'db, Symbol<'db>>)>,
+    ) -> P<'db, SymbolTable<'db>> {
         // Allocate first so name proxies use the table's region. No caller can
         // see this table while the iterator produces the entries.
-        let table = Self::with_capacity(entries.len());
+        let table = Self::with_capacity(db, entries.len());
         {
             let mut map = table.get().0.borrow_mut();
             for (name, symbol) in entries {
-                let _ = map.insert(HashedName::new(name), symbol, true, table.addr());
+                let _ = map.insert(db, HashedName::new(name), symbol, true, table.addr());
             }
         }
         table
     }
 
     /// An inline table pre-sized for `n` entries (no arena allocation until promoted with `P::new`).
-    pub fn with_capacity_value(n: usize) -> SymbolTable {
+    pub fn with_capacity_value(n: usize) -> SymbolTable<'db> {
         SymbolTable(FrozenCell::new(SymbolMap::with_capacity(n)))
     }
 
@@ -1558,18 +1498,19 @@ impl SymbolTable {
     #[inline]
     pub fn declare_if_absent(
         &self,
-        name: &'static str,
+        db: crate::Db<'db>,
+        name: &'db str,
         flags: SymbolFlags,
-        parent: Option<P<Symbol>>,
-        allocate_slot: impl FnOnce() -> &'static P<Node>,
-    ) -> Result<P<Symbol>, P<Symbol>> {
+        parent: Option<P<'db, Symbol<'db>>>,
+        allocate_slot: impl FnOnce() -> &'db P<'db, Node<'db>>,
+    ) -> Result<P<'db, Symbol<'db>>, P<'db, Symbol<'db>>> {
         let mut map = self.0.borrow_mut();
         let hash = hash_name(name);
         if let Some(entry) = map.find(name, hash) {
             return Err(entry.symbol());
         }
         // The new symbol's own name is the key, so it never needs a proxy.
-        let symbol = Symbol::new_declared(flags, name, parent, allocate_slot());
+        let symbol = Symbol::new_declared(db, flags, name, parent, allocate_slot());
         map.push(SymbolMapEntry { stored: symbol, metadata: KeyPrint::of(hash).0 }, hash);
         Ok(symbol)
     }
@@ -1579,11 +1520,13 @@ impl SymbolTable {
     #[inline]
     pub fn insert_if_absent(
         &self,
-        name: &'static str,
-        symbol: P<Symbol>,
-    ) -> Result<usize, (usize, P<Symbol>)> {
+        db: crate::Db<'db>,
+        name: &'db str,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> Result<usize, (usize, P<'db, Symbol<'db>>)> {
         // The guarded map can be boxed. Proxy allocations follow the outer table.
         self.0.borrow_mut().insert(
+            db,
             HashedName::new(name),
             symbol,
             false,
@@ -1593,13 +1536,13 @@ impl SymbolTable {
 
     /// A copy of the table as a value (shared graph: a checker's copy of a frozen table held inline).
     #[must_use]
-    pub fn clone_value(&self) -> SymbolTable {
+    pub fn clone_value(&self) -> SymbolTable<'db> {
         SymbolTable(FrozenCell::new(self.0.borrow().clone()))
     }
 
     /// Go `maps.Clone(table)` for a non-nil table.
-    pub fn clone_table(&self) -> P<SymbolTable> {
-        P::new(SymbolTable(FrozenCell::new(self.0.borrow().clone())))
+    pub fn clone_table(&self, db: crate::Db<'db>) -> P<'db, SymbolTable<'db>> {
+        crate::store(db, SymbolTable(FrozenCell::new(self.0.borrow().clone())))
     }
 
     /// Keep storage for refilling unless the index is much larger than the live set.
@@ -1616,26 +1559,27 @@ impl SymbolTable {
     /// Go `table[name]`. On a `P<SymbolTable>` receiver `table.get(name)` resolves to `P::get`, so use
     /// `table.lookup(name)` (same thing) there.
     #[inline]
-    pub fn get(&self, name: &str) -> Option<P<Symbol>> {
+    pub fn get(&self, name: &str) -> Option<P<'db, Symbol<'db>>> {
         self.lookup(name)
     }
 
     #[inline]
-    pub fn lookup(&self, name: &str) -> Option<P<Symbol>> {
+    pub fn lookup(&self, name: &str) -> Option<P<'db, Symbol<'db>>> {
         let m = self.0.borrow();
         m.find(name, hash_name(name)).map(FoundEntry::symbol)
     }
 
     /// `lookup` that also returns the stored key.
     #[inline]
-    pub fn lookup_entry(&self, name: &str) -> Option<(&'static str, P<Symbol>)> {
+    pub fn lookup_entry(&self, name: &str) -> Option<(&'db str, P<'db, Symbol<'db>>)> {
         let m = self.0.borrow();
         m.find(name, hash_name(name)).map(|entry| (entry.stored.name(), entry.symbol()))
     }
 
     #[inline]
-    pub fn set(&self, name: &'static str, symbol: P<Symbol>) {
+    pub fn set(&self, db: crate::Db<'db>, name: &'db str, symbol: P<'db, Symbol<'db>>) {
         let _ = self.0.borrow_mut().insert(
+            db,
             HashedName::new(name),
             symbol,
             true,
@@ -1646,11 +1590,17 @@ impl SymbolTable {
     /// Cache a property under a previously hashed lookup key. Recursive calls
     /// can populate the table, so check the current entries before inserting.
     #[inline]
-    pub fn cache_property(&self, key: HashedName<'_>, symbol: P<Symbol>) {
+    pub fn cache_property(
+        &self,
+        db: crate::Db<'db>,
+        key: HashedName<'_>,
+        symbol: P<'db, Symbol<'db>>,
+    ) {
         let name = symbol.name();
-        let name = if same_text(name, key.name) { name } else { tsrs_core::alloc_str(key.name) };
+        let name =
+            if same_text(name, key.name) { name } else { tsrs_core::alloc_str(db, key.name) };
         let key = HashedName { name, hash: key.hash };
-        let _ = self.0.borrow_mut().insert(key, symbol, true, std::ptr::from_ref(self).addr());
+        let _ = self.0.borrow_mut().insert(db, key, symbol, true, std::ptr::from_ref(self).addr());
     }
 
     pub fn delete(&self, name: &str) {
@@ -1673,20 +1623,22 @@ impl SymbolTable {
     }
 
     /// Iterates over a snapshot, so `f` may mutate the table.
-    pub fn for_each(&self, mut f: impl FnMut(&'static str, P<Symbol>)) {
+    pub fn for_each(&self, mut f: impl FnMut(&'db str, P<'db, Symbol<'db>>)) {
         for (name, symbol) in self.entries() {
             f(name, symbol);
         }
     }
 
-    pub fn entries(&self) -> Vec<(&'static str, P<Symbol>)> {
+    pub fn entries(&self) -> Vec<(&'db str, P<'db, Symbol<'db>>)> {
         self.0.borrow().collect_entries(|e| (e.key(), e.symbol()))
     }
 
     /// Visit entries with one shared borrow. Drop the iterator before any
     /// callback that might mutate this table, including recursive resolution.
     #[inline]
-    pub fn read_entries(&self) -> impl ExactSizeIterator<Item = (&'static str, P<Symbol>)> + '_ {
+    pub fn read_entries(
+        &self,
+    ) -> impl ExactSizeIterator<Item = (&'db str, P<'db, Symbol<'db>>)> + '_ {
         let map = self.0.borrow();
         (0..map.len()).map(move |i| {
             let entry = map.entry(i);
@@ -1698,7 +1650,7 @@ impl SymbolTable {
     /// length read first visits what `entries()` would, as long as nothing is deleted meanwhile (a `set` replaces in
     /// place or appends past the end).
     #[inline]
-    pub fn entry(&self, i: usize) -> (&'static str, P<Symbol>) {
+    pub fn entry(&self, i: usize) -> (&'db str, P<'db, Symbol<'db>>) {
         let m = self.0.borrow();
         let entry = m.entry(i);
         (entry.key(), entry.symbol())
@@ -1712,16 +1664,16 @@ impl SymbolTable {
 
     /// Go `SymbolMap.SymbolAt`: the symbol of the `i`-th entry in insertion order (`entry(i).1`).
     #[inline]
-    pub fn symbol_at(&self, i: usize) -> P<Symbol> {
+    pub fn symbol_at(&self, i: usize) -> P<'db, Symbol<'db>> {
         self.0.borrow().entry(i).symbol()
     }
 
-    pub fn keys(&self) -> Vec<&'static str> {
+    pub fn keys(&self) -> Vec<&'db str> {
         let m = self.0.borrow();
         m.collect_entries(EntryHandle::key)
     }
 
-    pub fn values(&self) -> Vec<P<Symbol>> {
+    pub fn values(&self) -> Vec<P<'db, Symbol<'db>>> {
         self.0.borrow().collect_entries(EntryHandle::symbol)
     }
 }
@@ -1754,7 +1706,7 @@ pub const INTERNAL_SYMBOL_NAME_DEFAULT: &str = "default"; // Default export symb
 pub const INTERNAL_SYMBOL_NAME_THIS: &str = "this";
 pub const INTERNAL_SYMBOL_NAME_MODULE_EXPORTS: &str = "module.exports";
 
-pub fn symbol_name(symbol: P<Symbol>) -> &'static str {
+pub fn symbol_name<'db>(symbol: P<'db, Symbol<'db>>) -> &'db str {
     let name = symbol.name();
     if name.as_bytes().first() == Some(&INTERNAL_SYMBOL_NAME_PREFIX_BYTE)
         && let Some(value_declaration) = symbol.value_declaration()

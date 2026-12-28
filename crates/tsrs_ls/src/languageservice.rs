@@ -16,11 +16,11 @@ use crate::lsutil::{FormatCodeSettings, UserPreferences};
 use crate::sourcemap::{self, DocumentPositionMapper, ECMALineInfo};
 
 // languageservice.go:16
-pub struct LanguageService {
+pub struct LanguageService<'db> {
     pub(crate) project_id: ProjectID,
-    pub(crate) host: Arc<dyn Host>,
+    pub(crate) host: Arc<dyn Host + 'db>,
     active_config: UserPreferences,
-    program: Arc<Program>,
+    program: Arc<Program<'db>>,
     pub(crate) converters: Arc<Converters>,
     // Go mutates a plain map through the *LanguageService (one goroutine per service); a Mutex keeps the service
     // Sync so it can be shared like Go's pointer.
@@ -28,12 +28,12 @@ pub struct LanguageService {
 }
 
 // languageservice.go:25
-pub fn new_language_service(
+pub fn new_language_service<'db>(
     project_id: ProjectID,
-    program: &Program,
-    host: Arc<dyn Host>,
+    program: &Program<'db>,
+    host: Arc<dyn Host + 'db>,
     active_file: &str,
-) -> LanguageService {
+) -> LanguageService<'db> {
     LanguageService {
         project_id,
         converters: host.converters(),
@@ -44,7 +44,7 @@ pub fn new_language_service(
     }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // languageservice.go:41
     pub(crate) fn to_path(&self, file_name: &str) -> Path {
         tspath::to_path(
@@ -55,7 +55,7 @@ impl LanguageService {
     }
 
     // languageservice.go:45
-    pub fn get_program(&self) -> &Program {
+    pub fn get_program(&self) -> &Program<'db> {
         &self.program
     }
 
@@ -73,7 +73,7 @@ impl LanguageService {
     pub(crate) fn try_get_program_and_file(
         &self,
         file_name: &str,
-    ) -> (&Program, Option<P<SourceFile>>) {
+    ) -> (&Program<'db>, Option<P<'db, SourceFile<'db>>>) {
         let program = self.get_program();
         let file = program.get_source_file(file_name);
         (program, file)
@@ -83,7 +83,7 @@ impl LanguageService {
     pub(crate) fn get_program_and_file(
         &self,
         document_uri: &lsproto::DocumentUri,
-    ) -> (&Program, P<SourceFile>) {
+    ) -> (&Program<'db>, P<'db, SourceFile<'db>>) {
         let file_name = document_uri.file_name();
         let (program, file) = self.try_get_program_and_file(&file_name);
         let Some(file) = file else {
@@ -130,8 +130,8 @@ impl LanguageService {
     // languageservice.go:95
     pub(crate) fn get_prepared_auto_import_view(
         &self,
-        from_file: P<SourceFile>,
-    ) -> Result<autoimport::View, lsproto::Error> {
+        from_file: P<'db, SourceFile<'db>>,
+    ) -> Result<autoimport::View<'db>, lsproto::Error> {
         let registry = self.host.auto_import_registry();
         let mut registry_file = from_file;
         if let Some(canonical) = from_file.canonical_source_file() {
@@ -160,8 +160,8 @@ impl LanguageService {
     // languageservice.go:111
     pub(crate) fn get_current_auto_import_view(
         &self,
-        from_file: P<SourceFile>,
-    ) -> autoimport::View {
+        from_file: P<'db, SourceFile<'db>>,
+    ) -> autoimport::View<'db> {
         autoimport::new_view(
             self.host.auto_import_registry(),
             from_file,
@@ -202,7 +202,7 @@ impl LanguageService {
 }
 
 // LanguageService is the sourcemap host Go passes to `sourcemap.GetDocumentPositionMapper(l, fileName)`.
-impl sourcemap::Host for LanguageService {
+impl sourcemap::Host for LanguageService<'_> {
     fn use_case_sensitive_file_names(&self) -> bool {
         LanguageService::use_case_sensitive_file_names(self)
     }

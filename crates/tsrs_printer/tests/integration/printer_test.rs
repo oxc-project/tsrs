@@ -11,9 +11,12 @@ use tsrs_printer::printer_1::*;
 use tsrs_printer::singlelinestringwriter::*;
 use tsrs_printer::textwriter::*;
 
-fn parse_type_script(text: &str, jsx: bool) -> P<SourceFile> {
+use tsrs_ast::NodeFactory;
+
+fn parse_type_script<'db>(db: tsrs_ast::Db<'db>, text: &str, jsx: bool) -> P<'db, SourceFile<'db>> {
     let file_name = if jsx { "/main.tsx" } else { "/main.ts" };
     tsrs_parser::parse_source_file(
+        db,
         SourceFileParseOptions {
             file_name: file_name.to_string(),
             path: Path::new(file_name.to_string()),
@@ -27,12 +30,14 @@ fn parse_type_script(text: &str, jsx: bool) -> P<SourceFile> {
 
 // Go emittestutil.CheckEmit: prints with LF newlines, trims the trailing newline, and checks that the output reparses
 // without diagnostics.
-fn check_emit(
-    emit_context: Option<std::rc::Rc<EmitContext>>,
-    file: P<SourceFile>,
+fn check_emit<'db>(
+    db: tsrs_ast::Db<'db>,
+    emit_context: Option<std::rc::Rc<EmitContext<'db>>>,
+    file: P<'db, SourceFile<'db>>,
     expected: &str,
 ) -> Result<(), String> {
     let mut printer = new_printer(
+        db,
         PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
         PrintHandlers::default(),
         emit_context,
@@ -42,14 +47,17 @@ fn check_emit(
     if actual != expected {
         return Err(format!("expected {expected:?}, got {actual:?}"));
     }
-    let file2 = parse_type_script(&text, file.language_variant() == LanguageVariant::JSX);
+    let file2 = parse_type_script(db, &text, file.language_variant() == LanguageVariant::JSX);
     if !file2.diagnostics().is_empty() {
         return Err(format!("error on reparse of {text:?}"));
     }
     Ok(())
 }
 
-fn synthetic_source_file(f: &NodeFactory, statements: Vec<P<Node>>) -> P<SourceFile> {
+fn synthetic_source_file<'db>(
+    f: &NodeFactory<'db>,
+    statements: Vec<P<'db, Node<'db>>>,
+) -> P<'db, SourceFile<'db>> {
     let statements = f.new_node_list(statements);
     let eof = f.new_token(Kind::EndOfFile);
     f.new_source_file(
@@ -628,14 +636,16 @@ const EMIT_CASES: &[(&str, &str, &str, bool)] = &[
 
 #[test]
 fn test_emit() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let mut failures = Vec::new();
     for &(title, input, output, jsx) in EMIT_CASES {
-        let file = parse_type_script(input, jsx);
+        let file = parse_type_script(db, input, jsx);
         if !file.diagnostics().is_empty() {
             failures.push(format!("{title}: input has parse diagnostics"));
             continue;
         }
-        if let Err(e) = check_emit(None, file, output) {
+        if let Err(e) = check_emit(db, None, file, output) {
             failures.push(format!("{title}: {e}"));
         }
     }
@@ -650,7 +660,9 @@ fn test_emit() {
 
 #[test]
 fn test_parenthesize_decorator() {
-    let f = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
     let a = f.new_identifier("a");
     let plus = f.new_token(Kind::PlusToken);
     let b = f.new_identifier("b");
@@ -661,12 +673,14 @@ fn test_parenthesize_decorator() {
     let members = f.new_node_list(vec![]);
     let class = f.new_class_declaration(Some(modifiers), Some(name), None, None, members);
     let file = synthetic_source_file(&f, vec![class]);
-    check_emit(None, file, "@(a + b)\nclass C {\n}").unwrap();
+    check_emit(db, None, file, "@(a + b)\nclass C {\n}").unwrap();
 }
 
 #[test]
 fn test_parenthesize_computed_property_name() {
-    let f = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
     let a = f.new_identifier("a");
     let comma = f.new_token(Kind::CommaToken);
     let b = f.new_identifier("b");
@@ -678,12 +692,14 @@ fn test_parenthesize_computed_property_name() {
     let name = f.new_identifier("C");
     let class = f.new_class_declaration(None, Some(name), None, None, members);
     let file = synthetic_source_file(&f, vec![class]);
-    check_emit(None, file, "class C {\n    [(a, b)];\n}").unwrap();
+    check_emit(db, None, file, "class C {\n    [(a, b)];\n}").unwrap();
 }
 
 #[test]
 fn test_parenthesize_array_literal() {
-    let f = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
     let a = f.new_identifier("a");
     let comma = f.new_token(Kind::CommaToken);
     let b = f.new_identifier("b");
@@ -693,13 +709,15 @@ fn test_parenthesize_array_literal() {
     let array = f.new_array_literal_expression(elements, false /*multiLine*/);
     let statement = f.new_expression_statement(array);
     let file = synthetic_source_file(&f, vec![statement]);
-    check_emit(None, file, "[(a, b)];").unwrap();
+    check_emit(db, None, file, "[(a, b)];").unwrap();
 }
 
 // printer_test.go: TestEmitTrailingArrayHoles
 #[test]
 fn test_emit_trailing_array_holes() {
-    let f = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
     let one = f.new_numeric_literal("1", TokenFlags::None);
     let hole = f.new_omitted_expression();
     let array =
@@ -719,11 +737,13 @@ fn test_emit_trailing_array_holes() {
         f.new_variable_declaration_list(f.new_node_list(vec![declaration]), NodeFlags::Const);
     let statement2 = f.new_variable_statement(None, list);
     let file = synthetic_source_file(&f, vec![statement1, statement2]);
-    check_emit(None, file, "[1, ,];\nconst [a, ,] = b;").unwrap();
+    check_emit(db, None, file, "[1, ,];\nconst [a, ,] = b;").unwrap();
 }
 
 #[test]
 fn test_parenthesize_binary_expression_mixing_nullish_coalescing() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let tests: &[(&str, Kind, Kind, &str, &str)] = &[
         // inner ?? on left side of || or &&
         (
@@ -787,7 +807,7 @@ fn test_parenthesize_binary_expression_mixing_nullish_coalescing() {
         ),
     ];
     for &(title, inner_op, outer_op, side, output) in tests {
-        let f = NodeFactory::default();
+        let f = NodeFactory::fresh(db);
         let outer_expr = if side == "left" {
             let a = f.new_identifier("a");
             let inner_token = f.new_token(inner_op);
@@ -820,7 +840,7 @@ fn test_parenthesize_binary_expression_mixing_nullish_coalescing() {
         };
         let statement = f.new_expression_statement(outer_expr);
         let file = synthetic_source_file(&f, vec![statement]);
-        if let Err(e) = check_emit(None, file, output) {
+        if let Err(e) = check_emit(db, None, file, output) {
             panic!("{title}: {e}");
         }
     }
@@ -828,7 +848,9 @@ fn test_parenthesize_binary_expression_mixing_nullish_coalescing() {
 
 #[test]
 fn test_name_generation() {
-    let ec = new_emit_context();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let ec = new_emit_context(db);
     let file = {
         let f = &ec.factory;
         let temp1 = f.new_temp_variable();
@@ -857,20 +879,23 @@ fn test_name_generation() {
         );
         synthetic_source_file(f.as_node_factory(), vec![statement1, function])
     };
-    check_emit(Some(ec), file, "var _a;\nfunction f() {\n    var _a;\n}").unwrap();
+    check_emit(db, Some(ec), file, "var _a;\nfunction f() {\n    var _a;\n}").unwrap();
 }
 
 #[test]
 fn test_omit_trailing_semicolon() {
-    let f = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
     let name = f.new_identifier("m");
     let parameters = f.new_node_list(vec![]);
     let void = f.new_keyword_type_node(Kind::VoidKeyword);
     let method_signature =
         f.new_method_signature_declaration(None, name, None, None, Some(parameters), Some(void));
-    let file = parse_type_script("interface I {}", false);
+    let file = parse_type_script(db, "interface I {}", false);
 
     let mut default_printer = new_printer(
+        db,
         PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
         PrintHandlers::default(),
         None,
@@ -878,6 +903,7 @@ fn test_omit_trailing_semicolon() {
     assert_eq!(default_printer.emit(method_signature, Some(file)), "m(): void;");
 
     let mut omit_printer = new_printer(
+        db,
         PrinterOptions {
             new_line: NewLineKind::LF,
             omit_trailing_semicolon: true,
@@ -889,7 +915,7 @@ fn test_omit_trailing_semicolon() {
     assert_eq!(omit_printer.emit(method_signature, Some(file)), "m(): void");
     assert_eq!(omit_printer.emit(method_signature, Some(file)), "m(): void");
 
-    let for_file = parse_type_script("for (;;) {}", false);
+    let for_file = parse_type_script(db, "for (;;) {}", false);
     let got = omit_printer.emit_source_file(for_file);
     assert_eq!(got.strip_suffix('\n').unwrap_or(&got), "for (;;) { }");
 }
@@ -898,15 +924,18 @@ fn test_omit_trailing_semicolon() {
 fn write_borrows_outputs_for_one_call() {
     // Keep the trait object's lifetime tied to this borrow. A writer may itself
     // refer to caller-owned data.
-    fn write_file(
-        printer: &mut Printer,
-        file: P<SourceFile>,
-        writer: &mut dyn EmitTextWriter,
+    fn write_file<'db>(
+        printer: &mut Printer<'db>,
+        file: P<'db, SourceFile<'db>>,
+        writer: &mut dyn EmitTextWriter<'db>,
         map: &mut SourceMapGenerator,
     ) {
         printer.write(file.as_node(), Some(file), writer, Some(map));
     }
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let mut printer = new_printer(
+        db,
         PrinterOptions {
             source_map: true,
             inline_sources: true,
@@ -917,7 +946,7 @@ fn write_borrows_outputs_for_one_call() {
         None,
     );
     for (text, jsx) in [("let a = 1;", false), ("let b = 2;", true)] {
-        let file = parse_type_script(text, jsx);
+        let file = parse_type_script(db, text, jsx);
         let mut writer = new_text_writer("\n", 0);
         let mut map =
             tsrs_sourcemap::new_generator("main.js", "/", "/", ComparePathsOptions::default());
@@ -933,8 +962,10 @@ fn write_borrows_outputs_for_one_call() {
 
 #[test]
 fn test_writers_used_by_checker() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     // The checker prints type nodes through `new_text_writer("", 0)` and `get_single_line_string_writer()`.
-    let ec = new_emit_context();
+    let ec = new_emit_context(db);
     let node = {
         let f = &ec.factory;
         let a = f.new_keyword_type_node(Kind::StringKeyword);
@@ -943,6 +974,7 @@ fn test_writers_used_by_checker() {
         f.new_union_type_node(types)
     };
     let mut p = new_printer(
+        db,
         PrinterOptions { remove_comments: true, ..Default::default() },
         PrintHandlers::default(),
         Some(ec),
@@ -958,10 +990,12 @@ fn test_writers_used_by_checker() {
 
 #[test]
 fn test_synthetic_comments_with_and_without_source_file() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     // nodebuilderimpl.go attaches "/*unresolved*/" and "/*elided*/" comments; they print whenever comments are enabled,
     // with or without a current source file (checker printer.go uses the default printer for the unresolved type).
-    let ec = new_emit_context();
-    let file = parse_type_script("let x;", false);
+    let ec = new_emit_context(db);
+    let file = parse_type_script(db, "let x;", false);
     let any = {
         let f = &ec.factory;
         f.new_keyword_type_node(Kind::AnyKeyword)
@@ -973,6 +1007,7 @@ fn test_synthetic_comments_with_and_without_source_file() {
         false, /*hasTrailingNewLine*/
     );
     let mut p = new_printer(
+        db,
         PrinterOptions::default(),
         PrintHandlers::default(),
         Some(std::rc::Rc::clone(&ec)),
@@ -1005,6 +1040,7 @@ fn test_synthetic_comments_with_and_without_source_file() {
     assert_eq!(writer.string(), "{ a: string; /*elided*/ }");
 
     let mut p = new_printer(
+        db,
         PrinterOptions { remove_comments: true, ..Default::default() },
         PrintHandlers::default(),
         Some(ec),
@@ -1016,6 +1052,8 @@ fn test_synthetic_comments_with_and_without_source_file() {
 // TestSyntheticLeadingCommentsIntroducingNewLine
 #[test]
 fn test_synthetic_leading_comments_introducing_new_line() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let comment =
         |kind: Kind, text: &str, has_leading_new_line: bool, has_trailing_new_line: bool| {
             SynthesizedComment {
@@ -1060,7 +1098,7 @@ fn test_synthetic_leading_comments_introducing_new_line() {
 
     for keyword in ["return", "throw"] {
         for (name, comment, operand) in &tests {
-            let emit_context = new_emit_context();
+            let emit_context = new_emit_context(db);
             let operand_node = emit_context.factory.new_identifier("x");
             emit_context.set_synthetic_leading_comments(operand_node, vec![comment.clone()]);
             let statement = if keyword == "throw" {
@@ -1069,6 +1107,7 @@ fn test_synthetic_leading_comments_introducing_new_line() {
                 emit_context.factory.new_return_statement(Some(operand_node))
             };
             let mut p = new_printer(
+                db,
                 PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
                 PrintHandlers::default(),
                 Some(emit_context),
@@ -1084,11 +1123,13 @@ fn test_synthetic_leading_comments_introducing_new_line() {
 
 #[test]
 fn test_node_visitor_environment_hooks() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     // Regression: the EmitContext visitor hooks (emitcontext.go VisitParameters/VisitFunctionBody) must move parameter
     // initializers and binding patterns into the body when a temp is hoisted while visiting the parameter list, and the
     // hooks must be re-entrant (a RefCell borrow held across the visit callback panics here).
-    let ec = new_emit_context();
-    let file = parse_type_script("function f(a = 1, { b } = {}) {\n    return a;\n}", false);
+    let ec = new_emit_context(db);
+    let file = parse_type_script(db, "function f(a = 1, { b } = {}) {\n    return a;\n}", false);
     let callback = std::rc::Rc::clone(&ec);
     let visit: VisitFn = std::rc::Rc::new(move |v, n| {
         if n.kind() == Kind::NumericLiteral {
@@ -1100,6 +1141,7 @@ fn test_node_visitor_environment_hooks() {
     let mut visitor = ec.get().new_node_visitor(visit);
     let visited = visitor.visit_source_file(file.as_node());
     let mut printer = new_printer(
+        db,
         PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
         PrintHandlers::default(),
         Some(ec),
@@ -1113,10 +1155,13 @@ fn test_node_visitor_environment_hooks() {
 
 #[test]
 fn emit_context_is_released_after_its_last_visitor_and_printer() {
-    let context = new_emit_context();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let context = new_emit_context(db);
     let weak = std::rc::Rc::downgrade(&context);
     let visitor = context.new_node_visitor(std::rc::Rc::new(|_, node| Some(node)));
-    let printer = new_printer(PrinterOptions::default(), PrintHandlers::default(), Some(context));
+    let printer =
+        new_printer(db, PrinterOptions::default(), PrintHandlers::default(), Some(context));
     drop(printer);
     assert!(weak.upgrade().is_some());
     drop(visitor);
@@ -1154,6 +1199,7 @@ fn source_map_can_borrow_an_original_source_owned_by_the_mapper() {
             Some((self, self.line_map[1] + pos))
         }
     }
+    let db = &tsrs_ast::FileStorage::new(8192);
 
     let text = Rc::<str>::from("// original\nlet x = 1;");
     let weak = Rc::downgrade(&text);
@@ -1163,11 +1209,12 @@ fn source_map_can_borrow_an_original_source_owned_by_the_mapper() {
         text,
     };
     let mut printer = new_printer(
+        db,
         PrinterOptions { source_map: true, inline_sources: true, ..Default::default() },
         PrintHandlers { map_source_position: Some(Box::new(original)), ..Default::default() },
         None,
     );
-    let file = parse_type_script("let x = 1;", false);
+    let file = parse_type_script(db, "let x = 1;", false);
     let mut writer = new_text_writer("\n", 0);
     let mut map =
         tsrs_sourcemap::new_generator("main.js", "/", "/", ComparePathsOptions::default());

@@ -28,10 +28,10 @@ impl MessageId {
     }
 }
 
-fn find_enclosing_expression_statement_at_start(
-    source_file: P<SourceFile>,
-    node: P<Node>,
-) -> Option<P<Node>> {
+fn find_enclosing_expression_statement_at_start<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let start = trim_node_range(source_file, node).pos;
     let mut ancestor = node.parent();
     while let Some(parent) = ancestor {
@@ -46,7 +46,10 @@ fn find_enclosing_expression_statement_at_start(
     None
 }
 
-fn statement_ends_without_asi_hazard(source_text: &str, mut statement: Option<P<Node>>) -> bool {
+fn statement_ends_without_asi_hazard<'db>(
+    source_text: &str,
+    mut statement: Option<P<'db, Node<'db>>>,
+) -> bool {
     while let Some(stmt) = statement {
         let end = stmt.end().expect_source("parsed lint node") as usize;
         if end > 0 && source_text.as_bytes().get(end - 1) == Some(&b';') {
@@ -79,7 +82,10 @@ fn statement_ends_without_asi_hazard(source_text: &str, mut statement: Option<P<
     false
 }
 
-fn statement_starts_with_asi_continuation(source_file: P<SourceFile>, statement: P<Node>) -> bool {
+fn statement_starts_with_asi_continuation<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    statement: P<'db, Node<'db>>,
+) -> bool {
     matches!(
         tsrs_scanner::scan_token_at_position(
             source_file,
@@ -97,7 +103,11 @@ fn statement_starts_with_asi_continuation(source_file: P<SourceFile>, statement:
     )
 }
 
-fn needs_leading_semicolon(source_file: P<SourceFile>, node: P<Node>, replacement: &str) -> bool {
+fn needs_leading_semicolon<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+    replacement: &str,
+) -> bool {
     if !matches!(replacement.as_bytes().first(), Some(b'(' | b'[' | b'`' | b'/')) {
         return false;
     }
@@ -114,10 +124,10 @@ fn needs_leading_semicolon(source_file: P<SourceFile>, node: P<Node>, replacemen
     idx > 0 && !statement_ends_without_asi_hazard(source_file.text(), Some(stmts[idx - 1]))
 }
 
-fn removing_statement_causes_asi_hazard(
-    source_file: P<SourceFile>,
-    parent: P<Node>,
-    statement: P<Node>,
+fn removing_statement_causes_asi_hazard<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    parent: P<'db, Node<'db>>,
+    statement: P<'db, Node<'db>>,
 ) -> bool {
     let stmts = parent.statements();
     let Some(idx) = stmts.iter().position(|&stmt| stmt == statement) else {
@@ -129,10 +139,10 @@ fn removing_statement_causes_asi_hazard(
         && statement_starts_with_asi_continuation(source_file, stmts[idx + 1])
 }
 
-fn needs_start_of_statement_or_arrow_parens(
-    source_file: P<SourceFile>,
-    node: P<Node>,
-    inner: P<Node>,
+fn needs_start_of_statement_or_arrow_parens<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+    inner: P<'db, Node<'db>>,
 ) -> bool {
     let storage = tsrs_scanner::TokenStorage::default();
     let mut scanner = storage
@@ -154,7 +164,11 @@ fn needs_start_of_statement_or_arrow_parens(
     ) || utils::is_start_of_arrow_function_body_needing_parentheses(source_file, node, first_token)
 }
 
-fn needs_numeric_literal_member_parens(node: P<Node>, inner: P<Node>, code: &str) -> bool {
+fn needs_numeric_literal_member_parens<'db>(
+    node: P<'db, Node<'db>>,
+    inner: P<'db, Node<'db>>,
+    code: &str,
+) -> bool {
     if inner.kind() != Kind::NumericLiteral
         || code
             .bytes()
@@ -198,11 +212,11 @@ fn needs_trailing_space(source_text: &str, end: u32, replacement: &str) -> bool 
         && tsrs_scanner::is_identifier_part(u32::from(next_char))
 }
 
-fn does_underlying_type_match_flag(t: P<Type>, flag: TypeFlags) -> bool {
+fn does_underlying_type_match_flag<'db>(t: P<'db, Type<'db>>, flag: TypeFlags) -> bool {
     union_type_parts(&t).iter().all(|part| part.flags().intersects(flag))
 }
 
-fn is_empty_string_literal(node: P<Node>) -> bool {
+fn is_empty_string_literal<'db>(node: P<'db, Node<'db>>) -> bool {
     let node = ast::skip_parentheses(node);
     node.kind() == Kind::StringLiteral && node.text().is_empty()
 }
@@ -211,7 +225,7 @@ fn is_empty_string_literal(node: P<Node>) -> bool {
     clippy::float_cmp,
     reason = "Go tests integer literals by comparing the parsed value with math.Trunc(value)."
 )]
-fn is_all_number_literal_integers(t: P<Type>) -> bool {
+fn is_all_number_literal_integers<'db>(t: P<'db, Type<'db>>) -> bool {
     let parts = union_type_parts(&t);
     !parts.is_empty()
         && parts.iter().all(|part| {
@@ -226,14 +240,14 @@ fn is_all_number_literal_integers(t: P<Type>) -> bool {
         })
 }
 
-fn is_node_parenthesized(node: P<Node>) -> bool {
+fn is_node_parenthesized<'db>(node: P<'db, Node<'db>>) -> bool {
     node.parent().is_some_and(|parent| {
         parent.kind() == Kind::ParenthesizedExpression
             && parent.as_parenthesized_expression().expression() == node
     })
 }
 
-fn is_weak_precedence_parent(node: P<Node>) -> bool {
+fn is_weak_precedence_parent<'db>(node: P<'db, Node<'db>>) -> bool {
     let Some(parent) = node.parent() else {
         return false;
     };
@@ -256,15 +270,15 @@ fn is_weak_precedence_parent(node: P<Node>) -> bool {
     }
 }
 
-fn get_node_text(context: &RuleContext<'_>, node: P<Node>) -> String {
+fn get_node_text<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> String {
     let range = trim_node_range(context.source_file, node);
     context.source_file.text()[range.pos as usize..range.end as usize].into()
 }
 
-fn build_wrapping_fix(
-    context: &RuleContext<'_>,
-    node: P<Node>,
-    inner: &[P<Node>],
+fn build_wrapping_fix<'db>(
+    context: &RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    inner: &[P<'db, Node<'db>>],
     primitive: Option<&str>,
 ) -> Fix {
     let inner_codes: Vec<_> = inner
@@ -320,11 +334,11 @@ fn build_wrapping_fix(
     Fix { text: code, range: node_range }
 }
 
-fn build_suggestions(
-    context: &RuleContext<'_>,
-    node: P<Node>,
+fn build_suggestions<'db>(
+    context: &RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
     primitive: &str,
-    inner: &[P<Node>],
+    inner: &[P<'db, Node<'db>>],
 ) -> Vec<Suggestion> {
     vec![
         Suggestion {
@@ -338,11 +352,11 @@ fn build_suggestions(
     ]
 }
 
-fn report_conversion(
-    context: &mut RuleContext<'_>,
+fn report_conversion<'db>(
+    context: &mut RuleContext<'db, '_>,
     conversion: Range,
     expression: Range,
-    t: P<Type>,
+    t: P<'db, Type<'db>>,
     suggestions: Vec<Suggestion>,
 ) {
     let text = context.checker.type_to_string_exported(t);
@@ -363,11 +377,11 @@ fn report_conversion(
     });
 }
 
-fn report_with_suggestions(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    inner: P<Node>,
-    t: P<Type>,
+fn report_with_suggestions<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    inner: P<'db, Node<'db>>,
+    t: P<'db, Type<'db>>,
     conversion: Range,
     primitive: &str,
 ) {
@@ -385,7 +399,7 @@ fn report_with_suggestions(
     );
 }
 
-fn report_binary_plus(context: &mut RuleContext<'_>, node: P<Node>) {
+fn report_binary_plus<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
     let binary = node.as_binary_expression();
     let left = ast::skip_parentheses(binary.left);
     let right = ast::skip_parentheses(binary.right());
@@ -424,7 +438,7 @@ fn report_binary_plus(context: &mut RuleContext<'_>, node: P<Node>) {
     }
 }
 
-fn report_plus_equals(context: &mut RuleContext<'_>, node: P<Node>) {
+fn report_plus_equals<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
     let binary = node.as_binary_expression();
     if !is_empty_string_literal(binary.right()) || binary.left.kind() != Kind::Identifier {
         return;
@@ -470,7 +484,10 @@ fn report_plus_equals(context: &mut RuleContext<'_>, node: P<Node>) {
     );
 }
 
-fn report_builtin_conversion_call(context: &mut RuleContext<'_>, node: P<Node>) {
+fn report_builtin_conversion_call<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) {
     let call = node.as_call_expression();
     let callee = ast::skip_parentheses(call.expression);
     let arguments = call.arguments().nodes();
@@ -513,7 +530,7 @@ fn report_builtin_conversion_call(context: &mut RuleContext<'_>, node: P<Node>) 
     );
 }
 
-fn report_string_to_string_call(context: &mut RuleContext<'_>, node: P<Node>) {
+fn report_string_to_string_call<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
     let call = node.as_call_expression();
     if call.expression.kind() != Kind::PropertyAccessExpression
         || !call.arguments().nodes().is_empty()
@@ -547,7 +564,7 @@ fn report_string_to_string_call(context: &mut RuleContext<'_>, node: P<Node>) {
     );
 }
 
-fn report_unary_plus(context: &mut RuleContext<'_>, node: P<Node>) {
+fn report_unary_plus<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
     let unary = node.as_prefix_unary_expression();
     if unary.operator != Kind::PlusToken {
         return;
@@ -569,9 +586,9 @@ fn report_unary_plus(context: &mut RuleContext<'_>, node: P<Node>) {
     );
 }
 
-fn report_double_unary(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
+fn report_double_unary<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
     operator: Kind,
     primitive: &str,
 ) {
@@ -609,7 +626,7 @@ fn report_double_unary(
     );
 }
 
-impl Rule for NoUnnecessaryTypeConversion {
+impl<'db> Rule<'db> for NoUnnecessaryTypeConversion {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -619,7 +636,7 @@ impl Rule for NoUnnecessaryTypeConversion {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         match node.kind() {
             Kind::BinaryExpression => match node.as_binary_expression().operator_token.kind() {
                 Kind::PlusToken => report_binary_plus(context, node),

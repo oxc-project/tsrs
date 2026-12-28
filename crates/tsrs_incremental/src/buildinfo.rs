@@ -1059,7 +1059,7 @@ impl BuildInfo {
     // buildInfo.go:557
     pub fn is_emit_pending(
         &self,
-        resolved: &ParsedCommandLine,
+        resolved: &ParsedCommandLine<'_>,
         build_info_directory: &str,
     ) -> bool {
         let resolved_options = resolved.compiler_options().unwrap();

@@ -11,6 +11,7 @@ autobenches = false
 workspace = true
 
 [dependencies]
+tsrs_compiler.workspace = true
 tsrs_core.workspace = true
 tsrs_execute.workspace = true
 tsrs_vfs.workspace = true

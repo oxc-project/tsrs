@@ -21,7 +21,7 @@ impl PackedKey for CacheHashKey {
     }
 }
 
-impl PackedKey for CachedSignatureKey {
+impl PackedKey for CachedSignatureKey<'_> {
     #[inline]
     fn packed_hash(&self) -> u64 {
         self.key.lo ^ (self.sig.key() as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
@@ -102,46 +102,55 @@ impl<K: PackedKey, V: Copy> PackedMap<K, V> {
     }
 }
 
+#[repr(C, packed(4))]
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct CacheKey(CacheHashKey);
+impl std::hash::Hash for CacheKey {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        h.write_u64(self.0.lo);
+    }
+}
+pub(crate) type CacheTable<'db> = rustc_hash::FxHashMap<CacheKey, P<'db, Type<'db>>>;
 /// `GoMap` (a nil-able shared map in the arena) over a `PackedMap`, for the `CacheHashKey`-keyed instantiation maps
 /// of arena objects (conditional roots, type aliases). Same `make` / `get` / `set` behavior as `GoMap`.
-pub struct GoPackedMap<K: 'static, V: 'static>(
-    tsrs_core::sharedgraph::OvExact<Option<P<tsrs_core::FrozenCell<PackedMap<K, V>>>>>,
+pub struct GoPackedMap<'db>(
+    tsrs_core::sharedgraph::OvExact<Option<P<'db, tsrs_core::FrozenCell<CacheTable<'db>>>>>,
 );
-
-// A fork reads the frozen seed table until the first write.
-impl<K, V> Clone for GoPackedMap<K, V> {
+impl Clone for GoPackedMap<'_> {
     fn clone(&self) -> Self {
         Self(tsrs_core::sharedgraph::OvExact::new(self.0.get()))
     }
 }
-
-impl<K: 'static, V: 'static> Default for GoPackedMap<K, V> {
+impl Default for GoPackedMap<'_> {
     fn default() -> Self {
         GoPackedMap(tsrs_core::sharedgraph::OvExact::new(None))
     }
 }
-
-impl<K: PackedKey + Send + Sync + 'static, V: Copy + Send + Sync + 'static> GoPackedMap<K, V> {
+impl<'db> GoPackedMap<'db> {
     /// Go `m = make(map[K]V)`.
-    pub(crate) fn make(&self) {
-        // As `GoMap::make`: the table lives where the map field does (emit scratch regions).
-        let scratch = tsrs_core::arena::scratch_contains(std::ptr::from_ref::<Self>(self) as usize);
-        self.0.set(Some(P::new_in(scratch, tsrs_core::FrozenCell::new(PackedMap::default()))));
+    pub(crate) fn make(&self, db: crate::CheckerDb<'db>) {
+        self.0.set(Some(db.record(tsrs_core::FrozenCell::new(CacheTable::default()))));
     }
 
     /// Go `v, ok := m[k]` (reading a nil map is allowed).
     #[inline]
-    pub(crate) fn get(&self, key: &K) -> Option<V> {
+    pub(crate) fn get(&self, key: &CacheHashKey) -> Option<P<'db, Type<'db>>> {
         let m = self.0.get()?;
-        tsrs_core::sharedgraph::with_ref(&m, |m| m.get(key))
+        tsrs_core::sharedgraph::with_ref(&m, |m| m.get(&CacheKey(*key)).copied())
     }
 
     /// Go `m[k] = v`. Creates the map if it is nil, as `GoMap::set` does.
-    pub(crate) fn set(&self, key: K, value: V) {
+    pub(crate) fn set(
+        &self,
+        db: crate::CheckerDb<'db>,
+        key: CacheHashKey,
+        value: P<'db, Type<'db>>,
+    ) {
         let m = match self.0.get() {
             Some(m) if tsrs_core::sharedgraph::frozen(m.get()) => {
                 // Shared graph: this checker's copy of a frozen table.
-                let copy = P::new(tsrs_core::FrozenCell::new(tsrs_core::sharedgraph::with_ref(
+                let copy = db.record(tsrs_core::FrozenCell::new(tsrs_core::sharedgraph::with_ref(
                     &m,
                     Clone::clone,
                 )));
@@ -150,11 +159,11 @@ impl<K: PackedKey + Send + Sync + 'static, V: Copy + Send + Sync + 'static> GoPa
             }
             Some(m) => m,
             None => {
-                self.make();
+                self.make(db);
                 self.0.get().unwrap()
             }
         };
-        m.borrow_mut().insert(key, value);
+        m.borrow_mut().insert(CacheKey(key), value);
     }
 }
 
@@ -164,13 +173,13 @@ impl<K: PackedKey + Send + Sync + 'static, V: Copy + Send + Sync + 'static> GoPa
 /// stores only the type and compares its value (one 4-byte slot instead of a 32-byte `(String, P<Type>)` slot
 /// plus the copied text).
 #[derive(Default, Clone)]
-pub struct StringLiteralTypes {
-    table: hashbrown::HashTable<P<Type>>,
+pub struct StringLiteralTypes<'db> {
+    table: hashbrown::HashTable<P<'db, Type<'db>>>,
     /// Shared graph: the frozen seed's table, read through.
-    base: Option<std::sync::Arc<hashbrown::HashTable<P<Type>>>>,
+    base: Option<std::sync::Arc<hashbrown::HashTable<P<'db, Type<'db>>>>>,
 }
 
-impl StringLiteralTypes {
+impl<'db> StringLiteralTypes<'db> {
     #[inline]
     fn hash(value: &str) -> u64 {
         use std::hash::BuildHasher;
@@ -178,7 +187,7 @@ impl StringLiteralTypes {
     }
 
     #[inline]
-    fn value_of(t: P<Type>) -> &'static str {
+    fn value_of(t: P<'db, Type<'db>>) -> &'db str {
         match t.as_literal_type().value() {
             Some(LiteralValue::String(s)) => s,
             _ => unreachable!("string literal cache entry without a string value"),
@@ -186,7 +195,7 @@ impl StringLiteralTypes {
     }
 
     #[inline]
-    pub(crate) fn get(&self, value: &str) -> Option<P<Type>> {
+    pub(crate) fn get(&self, value: &str) -> Option<P<'db, Type<'db>>> {
         let h = Self::hash(value);
         match self.table.find(h, |&t| Self::value_of(t) == value) {
             Some(&t) => Some(t),
@@ -208,7 +217,7 @@ impl StringLiteralTypes {
     }
 
     /// Adds a string literal type whose value is not in the table yet.
-    pub(crate) fn insert_new(&mut self, t: P<Type>) {
+    pub(crate) fn insert_new(&mut self, t: P<'db, Type<'db>>) {
         let value = Self::value_of(t);
         debug_assert!(self.get(value).is_none());
         self.table.insert_unique(Self::hash(value), t, |&t| Self::hash(Self::value_of(t)));

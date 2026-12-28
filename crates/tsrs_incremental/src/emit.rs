@@ -9,10 +9,10 @@ pub use tsrs_compiler::{
 };
 
 // Go `(*compiler.Program).Emit` (program.go:2059).
-pub(crate) fn compiler_program_emit(
-    program: &CompilerProgram,
+pub(crate) fn compiler_program_emit<'db>(
+    program: &CompilerProgram<'db>,
     ctx: &Context,
-    options: &EmitOptions,
-) -> Option<EmitResult> {
+    options: &EmitOptions<'db, '_>,
+) -> Option<EmitResult<'db>> {
     program.emit(ctx, options)
 }

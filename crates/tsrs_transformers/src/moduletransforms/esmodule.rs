@@ -1,20 +1,20 @@
 use super::*;
 
-struct ESModuleTransformer {
-    base: Transformer,
-    compiler_options: P<CompilerOptions>,
-    get_emit_module_format_of_file: Rc<dyn Fn(P<SourceFile>) -> ModuleKind>,
-    current_source_file: Cell<Option<P<SourceFile>>>,
-    import_require_statements: RefCell<Option<ImportRequireStatements>>,
+struct ESModuleTransformer<'db> {
+    base: Transformer<'db>,
+    compiler_options: P<'db, CompilerOptions>,
+    get_emit_module_format_of_file: Rc<dyn Fn(P<'db, SourceFile<'db>>) -> ModuleKind + 'db>,
+    current_source_file: Cell<Option<P<'db, SourceFile<'db>>>>,
+    import_require_statements: RefCell<Option<ImportRequireStatements<'db>>>,
     content_mapper_extension_rewrites: Vec<tspath::ExtensionRewrite>,
-    content_mapper_extension_for_file_name: Option<Rc<dyn Fn(&str) -> String>>,
+    content_mapper_extension_for_file_name: Option<Rc<dyn Fn(&str) -> String + 'db>>,
     use_case_sensitive_file_names: bool,
 }
 
 #[derive(Clone)]
-struct ImportRequireStatements {
-    statements: Vec<P<Node>>,
-    require_helper_name: P<Node>,
+struct ImportRequireStatements<'db> {
+    statements: Vec<P<'db, Node<'db>>>,
+    require_helper_name: P<'db, Node<'db>>,
 }
 
 // esmodule.go:28
@@ -22,7 +22,9 @@ struct ImportRequireStatements {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_es_module_transformer(opts: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_es_module_transformer<'db>(
+    opts: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let compiler_options = opts.compiler_options;
     let tx = Rc::new(ESModuleTransformer {
         base: Transformer::default(),
@@ -37,22 +39,22 @@ pub fn new_es_module_transformer(opts: &TransformOptions) -> Option<TransformerH
     Some(tx.base.new_transformer(&tx, ESModuleTransformer::visit, Rc::clone(&opts.context)))
 }
 
-impl ESModuleTransformer {
-    fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> ESModuleTransformer<'db> {
+    fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor {
+    fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
     // Visits source elements that are not top-level or top-level nested statements.
     // esmodule.go:35
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         match node.kind() {
             Kind::SourceFile => Some(self.visit_source_file(node.as_source_file_p())),
             Kind::ImportDeclaration => Some(self.visit_import_declaration(node)),
@@ -65,7 +67,7 @@ impl ESModuleTransformer {
     }
 
     // esmodule.go:55
-    fn visit_source_file(&self, node: P<SourceFile>) -> P<Node> {
+    fn visit_source_file(&self, node: P<'db, SourceFile<'db>>) -> P<'db, Node<'db>> {
         if node.is_declaration_file.get()
             || !(ast::is_external_module(node) || self.compiler_options.get_isolated_modules())
         {
@@ -95,7 +97,7 @@ impl ESModuleTransformer {
         if external_helpers_import_declaration.is_some() || import_require_statements.is_some() {
             let (prologue, rest) = f.split_standard_prologue(result.statements.nodes());
             let (custom, rest) = f.split_custom_prologue(rest);
-            let mut statements: Vec<P<Node>> = prologue.to_vec();
+            let mut statements: Vec<P<'db, Node<'db>>> = prologue.to_vec();
             statements.extend_from_slice(custom);
             if let Some(external_helpers_import_declaration) = external_helpers_import_declaration {
                 // The helpers import must be visited so that `import x = require("tslib")`
@@ -121,7 +123,7 @@ impl ESModuleTransformer {
             && self.compiler_options.get_emit_module_kind() != ModuleKind::PRESERVE
             && !result.statements.nodes().iter().any(|&s| ast::is_external_module_indicator(s))
         {
-            let mut statements: Vec<P<Node>> = result.statements.nodes().to_vec();
+            let mut statements: Vec<P<'db, Node<'db>>> = result.statements.nodes().to_vec();
             statements.push(create_empty_imports(f));
             let statement_list = f.new_node_list(statements);
             statement_list.loc.set(result.statements.loc.get());
@@ -136,12 +138,13 @@ impl ESModuleTransformer {
     }
 
     // esmodule.go:105
-    fn visit_import_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_import_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if !self.compiler_options.rewrite_relative_import_extensions.is_true() {
             return node;
         }
         let n = node.as_import_declaration();
         let updated_module_specifier = rewrite_module_specifier(
+            self.base.factory().db,
             &self.emit_context(),
             Some(n.module_specifier),
             &self.compiler_options,
@@ -161,7 +164,10 @@ impl ESModuleTransformer {
     }
 
     // esmodule.go:119
-    fn visit_import_equals_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_import_equals_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         // Though an error in es2020 modules, in node-flavor es2020 modules, we can helpfully transform this to a synthetic `require` call
         // To give easy access to a synchronous `require` in node-flavor esm. We do the transform even in scenarios where we error, but `import.meta.url`
         // is available, just because the output is reasonable for a node-like runtime.
@@ -190,7 +196,7 @@ impl ESModuleTransformer {
         self.emit_context().set_original(var_statement, node);
         self.emit_context().assign_comment_and_source_map_ranges(var_statement, node);
 
-        let mut statements: Vec<P<Node>> = Vec::new();
+        let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
         statements.push(var_statement);
         self.append_exports_of_import_equals_declaration(&mut statements, node);
         single_or_many(Some(statements), f)
@@ -199,8 +205,8 @@ impl ESModuleTransformer {
     // esmodule.go:154
     fn append_exports_of_import_equals_declaration(
         &self,
-        statements: &mut Vec<P<Node>>,
-        node: P<Node>,
+        statements: &mut Vec<P<'db, Node<'db>>>,
+        node: P<'db, Node<'db>>,
     ) {
         if ast::has_syntactic_modifier(node, ModifierFlags::Export) {
             let f = self.factory();
@@ -219,7 +225,7 @@ impl ESModuleTransformer {
     }
 
     // esmodule.go:176
-    fn visit_export_assignment(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_export_assignment(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let n = node.as_export_assignment();
         if !n.is_export_equals {
             return self.visitor().visit_each_child(Some(node));
@@ -243,7 +249,7 @@ impl ESModuleTransformer {
     }
 
     // esmodule.go:200
-    fn visit_export_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_export_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let n = node.as_export_declaration();
         let Some(module_specifier) = n.module_specifier else {
             return Some(node);
@@ -252,6 +258,7 @@ impl ESModuleTransformer {
         let f = self.factory();
         let mut v = self.visitor();
         let updated_module_specifier = rewrite_module_specifier(
+            self.base.factory().db,
             &self.emit_context(),
             Some(module_specifier),
             &self.compiler_options,
@@ -314,7 +321,7 @@ impl ESModuleTransformer {
     }
 
     // esmodule.go:253
-    fn visit_call_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_call_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if self.compiler_options.rewrite_relative_import_extensions.is_true()
             && (!self.compiler_options.disable_dynamic_import_extension_rewriting.is_true()
                 || node.arguments().first().is_some_and(|&a| ast::is_string_literal_like(a)))
@@ -328,7 +335,7 @@ impl ESModuleTransformer {
     }
 
     // esmodule.go:263
-    fn visit_import_or_require_call(&self, node: P<Node>) -> P<Node> {
+    fn visit_import_or_require_call(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let n = node.as_call_expression();
         if n.arguments.nodes().is_empty() {
             return self.visitor().visit_each_child(Some(node)).unwrap();
@@ -341,6 +348,7 @@ impl ESModuleTransformer {
         let first = n.arguments.nodes()[0];
         let argument = if ast::is_string_literal_like(first) {
             rewrite_module_specifier(
+                self.base.factory().db,
                 &self.emit_context(),
                 Some(first),
                 &self.compiler_options,
@@ -359,7 +367,7 @@ impl ESModuleTransformer {
             )
         };
 
-        let mut arguments: Vec<P<Node>> = Vec::new();
+        let mut arguments: Vec<P<'db, Node<'db>>> = Vec::new();
         arguments.push(argument);
 
         let rest = v.visit_slice(&n.arguments.nodes()[1..]).0;
@@ -380,8 +388,8 @@ impl ESModuleTransformer {
     // esmodule.go:297
     fn create_require_call(
         &self,
-        node: P<Node>, /*ImportDeclaration | ImportEqualsDeclaration | ExportDeclaration*/
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>, /*ImportDeclaration | ImportEqualsDeclaration | ExportDeclaration*/
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let emit_context = self.emit_context();
         let module_name = get_external_module_name_literal(
@@ -393,10 +401,11 @@ impl ESModuleTransformer {
             &self.compiler_options,
         );
 
-        let mut args: Vec<P<Node>> = Vec::new();
+        let mut args: Vec<P<'db, Node<'db>>> = Vec::new();
         if let Some(module_name) = module_name {
             args.push(
                 rewrite_module_specifier(
+                    self.base.factory().db,
                     &emit_context,
                     Some(module_name),
                     &self.compiler_options,

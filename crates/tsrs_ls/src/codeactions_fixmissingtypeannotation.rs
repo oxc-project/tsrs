@@ -111,8 +111,9 @@ enum TypePrintMode {
 )]
 fn get_isolated_declarations_code_actions(
     ctx: &Context,
-    fix_context: &CodeFixContext,
+    fix_context: &CodeFixContext<'_, '_>,
 ) -> Result<Vec<CodeAction>, lsproto::Error> {
+    let db = fix_context.program.db;
     let mut ch = fix_context.program.get_type_checker_for_file(ctx, fix_context.source_file);
 
     let mut fixes: Vec<CodeAction> = Vec::new();
@@ -130,14 +131,14 @@ fn get_isolated_declarations_code_actions(
     for mode in modes {
         add_fix(try_code_action(ctx, fix_context, &mut ch, &mut |f| {
             f.type_print_mode = mode;
-            f.add_type_annotation(fix_context.span)
+            f.add_type_annotation(db, fix_context.span)
         }));
     }
 
     for mode in modes {
         add_fix(try_code_action(ctx, fix_context, &mut ch, &mut |f| {
             f.type_print_mode = mode;
-            f.add_inline_assertion(fix_context.span)
+            f.add_inline_assertion(db, fix_context.span)
         }));
     }
 
@@ -157,13 +158,15 @@ fn get_isolated_declarations_code_actions(
 )]
 fn get_all_isolated_declarations_code_actions(
     ctx: &Context,
-    fix_context: &CodeFixContext,
+    fix_context: &CodeFixContext<'_, '_>,
 ) -> Result<Option<CombinedCodeActions>, lsproto::Error> {
+    let db = fix_context.program.db;
     let all_diags = get_all_diagnostics(ctx, fix_context.program, fix_context.source_file);
 
     let mut ch = fix_context.program.get_type_checker_for_file(ctx, fix_context.source_file);
 
     let mut change_tracker = change::new_tracker(
+        db,
         ctx,
         &fix_context.program.options(),
         fix_context.ls.format_options(),
@@ -184,7 +187,7 @@ fn get_all_isolated_declarations_code_actions(
         if is_fixable_diagnostic(diag, isolated_declarations_fix_error_codes())
             && let Some(span) = diag.loc()
         {
-            fixer.add_type_annotation(span);
+            fixer.add_type_annotation(db, span);
         }
     }
 
@@ -208,13 +211,14 @@ fn get_all_isolated_declarations_code_actions(
 }
 
 // codeactions_fixmissingtypeannotation.go:170
-fn try_code_action(
+fn try_code_action<'db>(
     ctx: &Context,
-    fix_context: &CodeFixContext,
-    ch: &mut Checker,
-    f: &mut dyn FnMut(&mut IsolatedDeclarationsFixer) -> String,
+    fix_context: &CodeFixContext<'db, '_>,
+    ch: &mut Checker<'db>,
+    f: &mut dyn FnMut(&mut IsolatedDeclarationsFixer<'db, '_>) -> String,
 ) -> Option<CodeAction> {
     let mut change_tracker = change::new_tracker(
+        ch.db,
         ctx,
         &fix_context.program.options(),
         fix_context.ls.format_options(),
@@ -265,23 +269,23 @@ fn try_code_action(
 // codeactions_fixmissingtypeannotation.go:220
 // isolatedDeclarationsFixer encapsulates the state for fixing isolated declarations errors.
 // (Go's `importAdder` field is never set, its `program` field is never read and its `locale` is English here.)
-struct IsolatedDeclarationsFixer<'a> {
-    source_file: P<SourceFile>,
-    checker: &'a mut Checker,
-    change_tracker: &'a mut change::Tracker,
-    fixed_nodes: FxHashMap<P<Node>, bool>,
+struct IsolatedDeclarationsFixer<'db, 'a> {
+    source_file: P<'db, SourceFile<'db>>,
+    checker: &'a mut Checker<'db>,
+    change_tracker: &'a mut change::Tracker<'db>,
+    fixed_nodes: FxHashMap<P<'db, Node<'db>>, bool>,
     type_print_mode: TypePrintMode,
-    symbols_to_import: Vec<P<Symbol>>,
+    symbols_to_import: Vec<P<'db, Symbol<'db>>>,
     mutated_target: bool, // set by inferType/relativeType when the target was mutated (e.g., spread decomposition)
 }
 
-impl IsolatedDeclarationsFixer<'_> {
-    fn factory(&self) -> NodeFactory {
+impl<'db> IsolatedDeclarationsFixer<'db, '_> {
+    fn factory(&self) -> NodeFactory<'db> {
         self.change_tracker.node_factory.clone()
     }
 
     // codeactions_fixmissingtypeannotation.go:233
-    fn add_type_annotation(&mut self, span: TextRange) -> String {
+    fn add_type_annotation(&mut self, db: tsrs_ast::Db<'db>, span: TextRange) -> String {
         let node_with_diag = astnav::get_token_at_position(
             self.source_file,
             span.pos().expect_source("code-fix spans have source positions"),
@@ -289,19 +293,23 @@ impl IsolatedDeclarationsFixer<'_> {
 
         if let Some(expando_function) = find_expando_function(self.checker, node_with_diag) {
             if ast::is_function_declaration(expando_function) {
-                return self.create_namespace_for_expando_properties(expando_function);
+                return self.create_namespace_for_expando_properties(db, expando_function);
             }
-            return self.fix_isolated_declaration_error(expando_function);
+            return self.fix_isolated_declaration_error(db, expando_function);
         }
 
         if let Some(node_missing_type) = find_ancestor_with_missing_type(node_with_diag) {
-            return self.fix_isolated_declaration_error(node_missing_type);
+            return self.fix_isolated_declaration_error(db, node_missing_type);
         }
         String::new()
     }
 
     // codeactions_fixmissingtypeannotation.go:250
-    fn create_namespace_for_expando_properties(&mut self, expando_func: P<Node>) -> String {
+    fn create_namespace_for_expando_properties(
+        &mut self,
+        db: tsrs_ast::Db<'db>,
+        expando_func: P<'db, Node<'db>>,
+    ) -> String {
         let Some(func_name) = expando_func.name() else {
             return String::new();
         };
@@ -314,7 +322,7 @@ impl IsolatedDeclarationsFixer<'_> {
 
         let factory = self.factory();
 
-        let mut new_properties: Vec<P<Node>> = Vec::new();
+        let mut new_properties: Vec<P<'db, Node<'db>>> = Vec::new();
         new_properties.extend(elements.iter().filter_map(|&symbol| {
             if !scanner::is_identifier_text(symbol.name(), LanguageVariant::Standard) {
                 return None;
@@ -326,6 +334,7 @@ impl IsolatedDeclarationsFixer<'_> {
 
             let sym_type = self.checker.get_type_of_symbol_exported(symbol);
             let type_node = self.type_to_minimized_reference_type(
+                db,
                 sym_type,
                 expando_func,
                 declaration_emit_node_builder_flags(),
@@ -353,7 +362,7 @@ impl IsolatedDeclarationsFixer<'_> {
             return String::new();
         }
 
-        let mut modifiers: Vec<P<Node>> = Vec::new();
+        let mut modifiers: Vec<P<'db, Node<'db>>> = Vec::new();
         if ast::has_syntactic_modifier(expando_func, ModifierFlags::Export) {
             modifiers.push(factory.new_token(Kind::ExportKeyword));
         }
@@ -375,7 +384,7 @@ impl IsolatedDeclarationsFixer<'_> {
     }
 
     // codeactions_fixmissingtypeannotation.go:321
-    fn add_inline_assertion(&mut self, span: TextRange) -> String {
+    fn add_inline_assertion(&mut self, db: tsrs_ast::Db<'db>, span: TextRange) -> String {
         let node_with_diag = astnav::get_token_at_position(
             self.source_file,
             span.pos().expect_source("code-fix spans have source positions"),
@@ -435,7 +444,7 @@ impl IsolatedDeclarationsFixer<'_> {
             return String::new();
         }
 
-        let type_node = self.infer_type(target_node, variable_type);
+        let type_node = self.infer_type(db, target_node, variable_type);
         let Some(type_node) = type_node.filter(|_| !self.mutated_target) else {
             return String::new();
         };
@@ -583,7 +592,11 @@ impl IsolatedDeclarationsFixer<'_> {
     }
 
     // codeactions_fixmissingtypeannotation.go:568
-    fn fix_isolated_declaration_error(&mut self, node: P<Node>) -> String {
+    fn fix_isolated_declaration_error(
+        &mut self,
+        db: tsrs_ast::Db<'db>,
+        node: P<'db, Node<'db>>,
+    ) -> String {
         // Avoid creating duplicate fixes for the same node
         let fixed = self.fixed_nodes.entry(node).or_default();
         if *fixed {
@@ -593,28 +606,32 @@ impl IsolatedDeclarationsFixer<'_> {
 
         match node.kind() {
             Kind::Parameter | Kind::PropertyDeclaration | Kind::VariableDeclaration => {
-                self.add_type_to_variable_like(node)
+                self.add_type_to_variable_like(db, node)
             }
             Kind::ArrowFunction
             | Kind::FunctionExpression
             | Kind::FunctionDeclaration
             | Kind::MethodDeclaration
-            | Kind::GetAccessor => self.add_type_to_signature_declaration(node),
-            Kind::ExportAssignment => self.transform_export_assignment(node),
-            Kind::ClassDeclaration => self.transform_extends_clause_with_expression(node),
+            | Kind::GetAccessor => self.add_type_to_signature_declaration(db, node),
+            Kind::ExportAssignment => self.transform_export_assignment(db, node),
+            Kind::ClassDeclaration => self.transform_extends_clause_with_expression(db, node),
             Kind::ObjectBindingPattern | Kind::ArrayBindingPattern => {
-                self.transform_destructuring_patterns(node)
+                self.transform_destructuring_patterns(db, node)
             }
             _ => String::new(),
         }
     }
 
     // codeactions_fixmissingtypeannotation.go:592
-    fn add_type_to_signature_declaration(&mut self, func_node: P<Node>) -> String {
+    fn add_type_to_signature_declaration(
+        &mut self,
+        db: tsrs_ast::Db<'db>,
+        func_node: P<'db, Node<'db>>,
+    ) -> String {
         if func_node.type_node().is_some() {
             return String::new();
         }
-        let Some(type_node) = self.infer_type(func_node, None) else {
+        let Some(type_node) = self.infer_type(db, func_node, None) else {
             return String::new();
         };
         self.change_tracker.try_insert_type_annotation(self.source_file, func_node, type_node);
@@ -626,14 +643,18 @@ impl IsolatedDeclarationsFixer<'_> {
     }
 
     // codeactions_fixmissingtypeannotation.go:604
-    fn transform_export_assignment(&mut self, default_export: P<Node>) -> String {
+    fn transform_export_assignment(
+        &mut self,
+        db: tsrs_ast::Db<'db>,
+        default_export: P<'db, Node<'db>>,
+    ) -> String {
         let export_assignment = default_export.as_export_assignment();
         if export_assignment.is_export_equals {
             return String::new();
         }
 
         let expression = export_assignment.expression();
-        let Some(type_node) = self.infer_type(expression, None) else {
+        let Some(type_node) = self.infer_type(db, expression, None) else {
             return String::new();
         };
 
@@ -673,8 +694,12 @@ impl IsolatedDeclarationsFixer<'_> {
     }
 
     // codeactions_fixmissingtypeannotation.go:633
-    fn transform_extends_clause_with_expression(&mut self, class_decl: P<Node>) -> String {
-        let mut extends_clause: Option<P<Node>> = None;
+    fn transform_extends_clause_with_expression(
+        &mut self,
+        db: tsrs_ast::Db<'db>,
+        class_decl: P<'db, Node<'db>>,
+    ) -> String {
+        let mut extends_clause: Option<P<'db, Node<'db>>> = None;
         if let Some(clause) = class_decl
             .as_class_declaration()
             .heritage_clauses()
@@ -701,7 +726,7 @@ impl IsolatedDeclarationsFixer<'_> {
         let heritage_expression = heritage_types.nodes()[0];
         let expression = heritage_expression.as_expression_with_type_arguments().expression;
 
-        let Some(heritage_type_node) = self.infer_type(expression, None) else {
+        let Some(heritage_type_node) = self.infer_type(db, expression, None) else {
             return String::new();
         };
 
@@ -747,7 +772,11 @@ impl IsolatedDeclarationsFixer<'_> {
     }
 
     // codeactions_fixmissingtypeannotation.go:676
-    fn transform_destructuring_patterns(&mut self, binding_pattern: P<Node>) -> String {
+    fn transform_destructuring_patterns(
+        &mut self,
+        db: tsrs_ast::Db<'db>,
+        binding_pattern: P<'db, Node<'db>>,
+    ) -> String {
         let enclosing_variable_declaration = binding_pattern.parent().unwrap();
         if !ast::is_variable_declaration(enclosing_variable_declaration) {
             return String::new();
@@ -762,7 +791,7 @@ impl IsolatedDeclarationsFixer<'_> {
         };
 
         let factory = self.factory();
-        let mut new_nodes: Vec<P<Node>> = Vec::new();
+        let mut new_nodes: Vec<P<'db, Node<'db>>> = Vec::new();
 
         let base_expr_node = if ast::is_identifier(initializer) {
             // Use a new identifier to avoid referencing original source positions
@@ -790,6 +819,7 @@ impl IsolatedDeclarationsFixer<'_> {
 
         // Extract each binding element as a separate variable with type annotation
         self.extract_binding_elements(
+            db,
             binding_pattern,
             base_expr_node,
             &mut new_nodes,
@@ -804,7 +834,7 @@ impl IsolatedDeclarationsFixer<'_> {
         let decl_list_node = enclosing_var_stmt.as_variable_statement().declaration_list;
         let decl_list = decl_list_node.as_variable_declaration_list();
         if decl_list.declarations.nodes().len() > 1 {
-            let remaining_decls: Vec<P<Node>> = decl_list
+            let remaining_decls: Vec<P<'db, Node<'db>>> = decl_list
                 .declarations
                 .nodes()
                 .iter()
@@ -836,10 +866,11 @@ impl IsolatedDeclarationsFixer<'_> {
     // codeactions_fixmissingtypeannotation.go:729
     fn extract_binding_elements(
         &mut self,
-        binding_pattern: P<Node>,
-        base_expr: P<Node>,
-        new_nodes: &mut Vec<P<Node>>,
-        enclosing_var_stmt: P<Node>,
+        db: tsrs_ast::Db<'db>,
+        binding_pattern: P<'db, Node<'db>>,
+        base_expr: P<'db, Node<'db>>,
+        new_nodes: &mut Vec<P<'db, Node<'db>>>,
+        enclosing_var_stmt: P<'db, Node<'db>>,
     ) {
         let factory = self.factory();
 
@@ -854,7 +885,7 @@ impl IsolatedDeclarationsFixer<'_> {
                 };
 
                 // Build property access expression
-                let access_expr: P<Node>;
+                let access_expr: P<'db, Node<'db>>;
                 if let Some(property_name) =
                     be.property_name().filter(|p| ast::is_computed_property_name(*p))
                 {
@@ -917,7 +948,13 @@ impl IsolatedDeclarationsFixer<'_> {
                 }
 
                 if ast::is_binding_pattern(name) {
-                    self.extract_binding_elements(name, access_expr, new_nodes, enclosing_var_stmt);
+                    self.extract_binding_elements(
+                        db,
+                        name,
+                        access_expr,
+                        new_nodes,
+                        enclosing_var_stmt,
+                    );
                 } else {
                     self.emit_binding_element_variable(
                         &factory,
@@ -944,12 +981,18 @@ impl IsolatedDeclarationsFixer<'_> {
                 let access_expr = factory.new_element_access_expression(
                     base_expr,
                     None,
-                    factory.new_numeric_literal(alloc_str(&i.to_string()), TokenFlags::None),
+                    factory.new_numeric_literal(alloc_str(db, &i.to_string()), TokenFlags::None),
                     NodeFlags::None,
                 );
 
                 if ast::is_binding_pattern(name) {
-                    self.extract_binding_elements(name, access_expr, new_nodes, enclosing_var_stmt);
+                    self.extract_binding_elements(
+                        db,
+                        name,
+                        access_expr,
+                        new_nodes,
+                        enclosing_var_stmt,
+                    );
                 } else {
                     self.emit_binding_element_variable(
                         &factory,
@@ -969,15 +1012,15 @@ impl IsolatedDeclarationsFixer<'_> {
     // handling default initializers by creating a ternary `temp === undefined ? default : temp`.
     fn emit_binding_element_variable(
         &mut self,
-        factory: &NodeFactory,
-        name: P<Node>,
-        be_node: P<Node>,
-        access_expr: P<Node>,
-        new_nodes: &mut Vec<P<Node>>,
-        enclosing_var_stmt: P<Node>,
+        factory: &NodeFactory<'db>,
+        name: P<'db, Node<'db>>,
+        be_node: P<'db, Node<'db>>,
+        access_expr: P<'db, Node<'db>>,
+        new_nodes: &mut Vec<P<'db, Node<'db>>>,
+        enclosing_var_stmt: P<'db, Node<'db>>,
     ) {
         let be = be_node.as_binding_element();
-        let type_node = self.infer_type(name, None);
+        let type_node = self.infer_type(factory.db, name, None);
         let mut variable_initializer = access_expr;
 
         if let Some(be_initializer) = be.initializer() {
@@ -1033,7 +1076,10 @@ impl IsolatedDeclarationsFixer<'_> {
     }
 
     // codeactions_fixmissingtypeannotation.go:851
-    fn get_export_modifier(&self, enclosing_var_stmt: P<Node>) -> Option<P<ModifierList>> {
+    fn get_export_modifier(
+        &self,
+        enclosing_var_stmt: P<'db, Node<'db>>,
+    ) -> Option<P<'db, ModifierList<'db>>> {
         if ast::has_syntactic_modifier(enclosing_var_stmt, ModifierFlags::Export) {
             let export_token = self.change_tracker.node_factory.new_token(Kind::ExportKeyword);
             return Some(self.change_tracker.node_factory.new_modifier_list(vec![export_token]));
@@ -1042,7 +1088,12 @@ impl IsolatedDeclarationsFixer<'_> {
     }
 
     // codeactions_fixmissingtypeannotation.go:859
-    fn infer_type(&mut self, node: P<Node>, variable_type: Option<P<Type>>) -> Option<P<Node>> {
+    fn infer_type(
+        &mut self,
+        db: tsrs_ast::Db<'db>,
+        node: P<'db, Node<'db>>,
+        variable_type: Option<P<'db, Type<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.mutated_target = false;
 
         // Handle Relative mode first: return typeof X for identifiers
@@ -1050,7 +1101,7 @@ impl IsolatedDeclarationsFixer<'_> {
             return self.relative_type(node);
         }
 
-        let t: Option<P<Type>> = if is_value_signature_declaration(Some(node)) {
+        let t: Option<P<'db, Type<'db>>> = if is_value_signature_declaration(Some(node)) {
             let signature = self.checker.get_signature_from_declaration_exported(node);
             if let Some(type_predicate) =
                 self.checker.get_type_predicate_of_signature_exported(signature)
@@ -1101,11 +1152,11 @@ impl IsolatedDeclarationsFixer<'_> {
             t = self.checker.get_union_type_ex_exported(&[undefined_type, t], UnionReduction::None);
         }
 
-        self.type_to_minimized_reference_type(t, enclosing_decl, flags)
+        self.type_to_minimized_reference_type(db, t, enclosing_decl, flags)
     }
 
     // codeactions_fixmissingtypeannotation.go:922
-    fn get_extra_flags(node: P<Node>, t: P<Type>) -> Flags {
+    fn get_extra_flags(node: P<'db, Node<'db>>, t: P<'db, Type<'db>>) -> Flags {
         if (ast::is_variable_declaration(node)
             || (ast::is_property_declaration(node)
                 && ast::has_syntactic_modifier(
@@ -1121,7 +1172,10 @@ impl IsolatedDeclarationsFixer<'_> {
 
     // codeactions_fixmissingtypeannotation.go:932
     // createTypeOfFromEntityNameExpression creates a `typeof X` type query node.
-    fn create_type_of_from_entity_name_expression(&self, node: P<Node>) -> P<Node> {
+    fn create_type_of_from_entity_name_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let factory = &self.change_tracker.node_factory;
         factory
             .new_type_query_node(printer::create_entity_name_from_expression(factory, node), None)
@@ -1130,7 +1184,11 @@ impl IsolatedDeclarationsFixer<'_> {
     // codeactions_fixmissingtypeannotation.go:940
     // typeFromArraySpreadElements decomposes an array literal with spread elements into
     // separate variables, returning a tuple type of typeof references.
-    fn type_from_array_spread_elements(&mut self, node: P<Node>, name: &str) -> Option<P<Node>> {
+    fn type_from_array_spread_elements(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        name: &str,
+    ) -> Option<P<'db, Node<'db>>> {
         let is_in_const_context =
             ast::find_ancestor(node, |n| is_const_assertion(Some(n))).is_some();
         if !is_in_const_context {
@@ -1150,7 +1208,7 @@ impl IsolatedDeclarationsFixer<'_> {
             &move |expr| f1.new_spread_element(expr),
             &move |elements| f2.new_array_literal_expression(f2.new_node_list(elements), true),
             &move |types| {
-                let rest_types: Vec<P<Node>> =
+                let rest_types: Vec<P<'db, Node<'db>>> =
                     types.into_iter().map(|t| f3.new_rest_type_node(t)).collect();
                 f3.new_tuple_type_node(f3.new_node_list(rest_types))
             },
@@ -1160,7 +1218,11 @@ impl IsolatedDeclarationsFixer<'_> {
     // codeactions_fixmissingtypeannotation.go:974
     // typeFromObjectSpreadAssignment decomposes an object literal with spread assignments into
     // separate variables, returning an intersection type of typeof references.
-    fn type_from_object_spread_assignment(&mut self, node: P<Node>, name: &str) -> Option<P<Node>> {
+    fn type_from_object_spread_assignment(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        name: &str,
+    ) -> Option<P<'db, Node<'db>>> {
         let is_in_const_context =
             ast::find_ancestor(node, |n| is_const_assertion(Some(n))).is_some();
         let name = if name.is_empty() { "temp" } else { name };
@@ -1185,19 +1247,19 @@ impl IsolatedDeclarationsFixer<'_> {
     // It splits a literal with spread elements into separate const variables and returns a composed type.
     fn type_from_spreads(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         name: &str,
         is_in_const_context: bool,
-        get_children: &dyn Fn(P<Node>) -> Vec<P<Node>>,
-        is_spread: &dyn Fn(P<Node>) -> bool,
-        create_spread: &dyn Fn(P<Node>) -> P<Node>,
-        make_node_of_kind: &dyn Fn(Vec<P<Node>>) -> P<Node>,
-        final_type: &dyn Fn(Vec<P<Node>>) -> P<Node>,
-    ) -> Option<P<Node>> {
+        get_children: &dyn Fn(P<'db, Node<'db>>) -> Vec<P<'db, Node<'db>>>,
+        is_spread: &dyn Fn(P<'db, Node<'db>>) -> bool,
+        create_spread: &dyn Fn(P<'db, Node<'db>>) -> P<'db, Node<'db>>,
+        make_node_of_kind: &dyn Fn(Vec<P<'db, Node<'db>>>) -> P<'db, Node<'db>>,
+        final_type: &dyn Fn(Vec<P<'db, Node<'db>>>) -> P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let factory = self.factory();
-        let mut intersection_types: Vec<P<Node>> = Vec::new();
-        let mut new_spreads: Vec<P<Node>> = Vec::new();
-        let mut current_variable_properties: Vec<P<Node>> = Vec::new();
+        let mut intersection_types: Vec<P<'db, Node<'db>>> = Vec::new();
+        let mut new_spreads: Vec<P<'db, Node<'db>>> = Vec::new();
+        let mut current_variable_properties: Vec<P<'db, Node<'db>>> = Vec::new();
 
         let statement = ast::find_ancestor(node, ast::is_statement);
 
@@ -1264,14 +1326,14 @@ impl IsolatedDeclarationsFixer<'_> {
     // makeSpreadVariable creates a const variable for a spread expression and adds it to the decomposition.
     fn make_spread_variable(
         &mut self,
-        factory: &NodeFactory,
+        factory: &NodeFactory<'db>,
         name: &str,
         is_in_const_context: bool,
-        statement: Option<P<Node>>,
-        create_spread: &dyn Fn(P<Node>) -> P<Node>,
-        expression: P<Node>,
-        intersection_types: &mut Vec<P<Node>>,
-        new_spreads: &mut Vec<P<Node>>,
+        statement: Option<P<'db, Node<'db>>>,
+        create_spread: &dyn Fn(P<'db, Node<'db>>) -> P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        intersection_types: &mut Vec<P<'db, Node<'db>>>,
+        new_spreads: &mut Vec<P<'db, Node<'db>>>,
     ) {
         let temp_name = self.change_tracker.emit_context.factory.new_unique_name_ex(
             &format!("{}_Part{}", name, new_spreads.len() + 1),
@@ -1311,15 +1373,15 @@ impl IsolatedDeclarationsFixer<'_> {
     // finalizesVariablePart finalizes accumulated non-spread properties into a variable.
     fn finalizes_variable_part(
         &mut self,
-        factory: &NodeFactory,
+        factory: &NodeFactory<'db>,
         name: &str,
         is_in_const_context: bool,
-        statement: Option<P<Node>>,
-        make_node_of_kind: &dyn Fn(Vec<P<Node>>) -> P<Node>,
-        create_spread: &dyn Fn(P<Node>) -> P<Node>,
-        current_variable_properties: &mut Vec<P<Node>>,
-        intersection_types: &mut Vec<P<Node>>,
-        new_spreads: &mut Vec<P<Node>>,
+        statement: Option<P<'db, Node<'db>>>,
+        make_node_of_kind: &dyn Fn(Vec<P<'db, Node<'db>>>) -> P<'db, Node<'db>>,
+        create_spread: &dyn Fn(P<'db, Node<'db>>) -> P<'db, Node<'db>>,
+        current_variable_properties: &mut Vec<P<'db, Node<'db>>>,
+        intersection_types: &mut Vec<P<'db, Node<'db>>>,
+        new_spreads: &mut Vec<P<'db, Node<'db>>>,
     ) {
         if !current_variable_properties.is_empty() {
             let node = make_node_of_kind(std::mem::take(current_variable_properties));
@@ -1340,7 +1402,7 @@ impl IsolatedDeclarationsFixer<'_> {
     // relativeType creates a typeof expression for a node, used in TypePrintMode.Relative.
     // Instead of spelling out the full type, returns `typeof X` for identifiers.
     // For object/array literals with spreads, decomposes into separate variables.
-    fn relative_type(&mut self, node: P<Node>) -> Option<P<Node>> {
+    fn relative_type(&mut self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if ast::is_parameter_declaration(node) {
             return None;
         }
@@ -1398,10 +1460,11 @@ impl IsolatedDeclarationsFixer<'_> {
     // services/codefixes/helpers.ts typeToMinimizedReferenceType.
     fn type_to_minimized_reference_type(
         &mut self,
-        t: P<Type>,
-        enclosing_decl: P<Node>,
+        db: tsrs_ast::Db<'db>,
+        t: P<'db, Type<'db>>,
+        enclosing_decl: P<'db, Node<'db>>,
         flags: Flags,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let id_to_symbol = IdToSymbol::default();
         // !!! When truncation tracking is supported, check if the type was truncated
         // and return factory.NewKeywordTypeNode(ast.KindAnyKeyword) instead of the truncated node.
@@ -1437,6 +1500,7 @@ impl IsolatedDeclarationsFixer<'_> {
         // and collect symbols that need to be imported
         let (reference_type_node, importable_symbols) =
             autoimport::try_get_auto_importable_reference_from_type_node(
+                db,
                 Some(type_node),
                 &id_to_symbol,
             );
@@ -1448,8 +1512,12 @@ impl IsolatedDeclarationsFixer<'_> {
     }
 
     // codeactions_fixmissingtypeannotation.go:1262
-    fn add_type_to_variable_like(&mut self, decl: P<Node>) -> String {
-        let Some(type_node) = self.infer_type(decl, None) else {
+    fn add_type_to_variable_like(
+        &mut self,
+        db: tsrs_ast::Db<'db>,
+        decl: P<'db, Node<'db>>,
+    ) -> String {
+        let Some(type_node) = self.infer_type(db, decl, None) else {
             return String::new();
         };
         if let Some(decl_type) = decl.type_node() {
@@ -1475,7 +1543,7 @@ impl IsolatedDeclarationsFixer<'_> {
     // codeactions_fixmissingtypeannotation.go:1370
     // addSymbolToExistingImport finds the existing import declaration for the symbol's module
     // and adds the symbol name to the named imports.
-    fn add_symbol_to_existing_import(&mut self, sym: Option<P<Symbol>>) {
+    fn add_symbol_to_existing_import(&mut self, sym: Option<P<'db, Symbol<'db>>>) {
         let Some(sym) = sym else {
             return;
         };
@@ -1544,7 +1612,7 @@ impl IsolatedDeclarationsFixer<'_> {
 
 // codeactions_fixmissingtypeannotation.go:307
 // needsParenthesizedExpressionForAssertion checks if an expression needs parentheses for an assertion.
-fn needs_parenthesized_expression_for_assertion(node: P<Node>) -> bool {
+fn needs_parenthesized_expression_for_assertion<'db>(node: P<'db, Node<'db>>) -> bool {
     !ast::is_entity_name_expression(node)
         && !ast::is_call_expression(node)
         && !ast::is_object_literal_expression(node)
@@ -1553,7 +1621,11 @@ fn needs_parenthesized_expression_for_assertion(node: P<Node>) -> bool {
 
 // codeactions_fixmissingtypeannotation.go:312
 // createAsExpression creates an `expr as Type` expression, parenthesizing if needed.
-fn create_as_expression(factory: &NodeFactory, node: P<Node>, type_node: P<Node>) -> P<Node> {
+fn create_as_expression<'db>(
+    factory: &NodeFactory<'db>,
+    node: P<'db, Node<'db>>,
+    type_node: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     let mut node = node;
     if needs_parenthesized_expression_for_assertion(node) {
         node = factory.new_parenthesized_expression(node);
@@ -1566,7 +1638,7 @@ fn create_as_expression(factory: &NodeFactory, node: P<Node>, type_node: P<Node>
 // isExpandoPropertyDeclarationForFix matches TS's isExpandoPropertyDeclaration which includes
 // PropertyAccessExpression, ElementAccessExpression, and BinaryExpression. The shared
 // ast.IsExpandoPropertyDeclaration was narrowed to BinaryExpression only for checker purposes.
-fn is_expando_property_declaration_for_fix(node: Option<P<Node>>) -> bool {
+fn is_expando_property_declaration_for_fix<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
     node.is_some_and(|n| {
         ast::is_property_access_expression(n)
             || ast::is_element_access_expression(n)
@@ -1575,7 +1647,10 @@ fn is_expando_property_declaration_for_fix(node: Option<P<Node>>) -> bool {
 }
 
 // codeactions_fixmissingtypeannotation.go:490
-fn find_expando_function(ch: &mut Checker, node: P<Node>) -> Option<P<Node>> {
+fn find_expando_function<'db>(
+    ch: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let expando_declaration = ast::find_ancestor_or_quit(node, |n| {
         if ast::is_statement(n) {
             return ast::FindAncestorResult::Quit;
@@ -1634,7 +1709,7 @@ fn find_expando_function(ch: &mut Checker, node: P<Node>) -> Option<P<Node>> {
 
 // codeactions_fixmissingtypeannotation.go:1108
 // isConstAssertion checks if a node is an `as const` or `<const>` assertion.
-fn is_const_assertion(node: Option<P<Node>>) -> bool {
+fn is_const_assertion<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
     let Some(node) = node else {
         return false;
     };
@@ -1649,7 +1724,7 @@ fn is_const_assertion(node: Option<P<Node>>) -> bool {
 // endOfRequiredTypeParameters finds the number of type arguments that are
 // actually required (i.e., differ from their defaults). Ported from TS's
 // services/codefixes/helpers.ts endOfRequiredTypeParameters.
-fn end_of_required_type_parameters(ch: &mut Checker, t: P<Type>) -> usize {
+fn end_of_required_type_parameters<'db>(ch: &mut Checker<'db>, t: P<'db, Type<'db>>) -> usize {
     let type_args = ch.get_type_arguments_exported(t);
     if type_args.is_empty() {
         return 0;
@@ -1691,7 +1766,7 @@ fn end_of_required_type_parameters(ch: &mut Checker, t: P<Type>) -> usize {
 
 // codeactions_fixmissingtypeannotation.go:1250
 // typeParamHasDefault checks if a type parameter has a default type declaration.
-fn type_param_has_default(tp: P<Type>) -> bool {
+fn type_param_has_default<'db>(tp: P<'db, Type<'db>>) -> bool {
     let Some(sym) = tp.symbol() else {
         return false;
     };
@@ -1706,14 +1781,15 @@ fn type_param_has_default(tp: P<Type>) -> bool {
 // It reuses the change tracker's EmitContext so that generated identifier names are resolved
 // consistently with the actual code edits, and passes the source file so that the printer's
 // name generator can check for conflicts with existing file-level identifiers.
-fn type_to_string_for_diag(
-    type_node: P<Node>,
-    source_file: P<SourceFile>,
-    ct: &change::Tracker,
+fn type_to_string_for_diag<'db>(
+    type_node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    ct: &change::Tracker<'db>,
 ) -> String {
     let saved_flags = ct.emit_context.emit_flags(type_node);
     ct.emit_context.set_emit_flags(type_node, saved_flags | EmitFlags::SingleLine);
     let mut p = printer::new_printer(
+        source_file.db,
         printer::PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
         printer::PrintHandlers::default(),
         Some(std::rc::Rc::clone(&ct.emit_context)),
@@ -1743,7 +1819,7 @@ fn go_lossy_utf8(bytes: &[u8]) -> String {
 // codeactions_fixmissingtypeannotation.go:1307
 // findAncestorWithMissingType walks up the ancestor chain to find a node that
 // can have a type annotation and is missing one.
-fn find_ancestor_with_missing_type(node: P<Node>) -> Option<P<Node>> {
+fn find_ancestor_with_missing_type<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     ast::find_ancestor(node, |n| {
         if !can_have_type_annotation_kind(n.kind()) {
             return false;
@@ -1757,7 +1833,10 @@ fn find_ancestor_with_missing_type(node: P<Node>) -> Option<P<Node>> {
 
 // codeactions_fixmissingtypeannotation.go:1321
 // findBestFittingNode walks up from the token to find the node that best fits the diagnostic span.
-fn find_best_fitting_node(node: Option<P<Node>>, span: TextRange) -> Option<P<Node>> {
+fn find_best_fitting_node<'db>(
+    node: Option<P<'db, Node<'db>>>,
+    span: TextRange,
+) -> Option<P<'db, Node<'db>>> {
     let mut node = node?;
     while node.end() < span.end() {
         // Go walks to a nil parent and then dereferences it in the next loop.
@@ -1786,7 +1865,7 @@ fn find_best_fitting_node(node: Option<P<Node>>, span: TextRange) -> Option<P<No
 // isNamedDeclarationKind matches TS's isDeclarationKind, which is narrower than Go's IsDeclaration.
 // Go's IsDeclaration returns true for any node with DeclarationData (including CallExpression),
 // while TS's isDeclaration only returns true for specific named declaration kinds.
-fn is_named_declaration_kind(node: P<Node>) -> bool {
+fn is_named_declaration_kind<'db>(node: P<'db, Node<'db>>) -> bool {
     matches!(
         node.kind(),
         Kind::ArrowFunction
@@ -1830,7 +1909,7 @@ fn is_named_declaration_kind(node: P<Node>) -> bool {
 
 // codeactions_fixmissingtypeannotation.go:1362
 // isValueSignatureDeclaration checks if a node is a function-like declaration that produces a value.
-fn is_value_signature_declaration(node: Option<P<Node>>) -> bool {
+fn is_value_signature_declaration<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
     let Some(node) = node else {
         return false;
     };
@@ -1846,7 +1925,7 @@ fn is_value_signature_declaration(node: Option<P<Node>>) -> bool {
 // getIdentifierNameForNode derives a meaningful variable name from a node expression.
 // For property access expressions like `obj.foo`, returns "foo". Otherwise returns "newLocal".
 // Ported from TS's getIdentifierForNode in services/refactors/helpers.ts.
-fn get_identifier_name_for_node(node: P<Node>) -> String {
+fn get_identifier_name_for_node<'db>(node: P<'db, Node<'db>>) -> String {
     if ast::is_property_access_expression(node) {
         let name = node.as_property_access_expression().name();
         if ast::is_identifier(name)

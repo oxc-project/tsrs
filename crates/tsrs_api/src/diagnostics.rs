@@ -60,11 +60,11 @@ fn source_lines(
 
 /// Go `NewDiagnosticResponse` / `newDiagnosticResponse`. Go reads the diagnostic through diagnosticwriter's
 /// `ASTDiagnostic`, so one on a content-mapped file reports the original file, text and positions.
-pub(crate) fn diagnostic_response(d: P<Diagnostic>) -> Value {
+pub(crate) fn diagnostic_response<'db>(d: P<'db, Diagnostic<'db>>) -> Value {
     diagnostic_view_response(DiagnosticView::new(&d))
 }
 
-pub(crate) fn diagnostic_view_response(d: DiagnosticView<'_>) -> Value {
+pub(crate) fn diagnostic_view_response(d: DiagnosticView<'_, '_>) -> Value {
     let file = d.file();
     let mut file_name = None;
     let mut positions = None;
@@ -126,12 +126,15 @@ pub(crate) fn diagnostic_view_response(d: DiagnosticView<'_>) -> Value {
 }
 
 /// Go `NewDiagnosticResponses` (nil for an empty list; callers decide between `[]` and omission).
-pub fn diagnostic_responses(diags: &[P<Diagnostic>]) -> Value {
+pub fn diagnostic_responses<'db>(diags: &[P<'db, Diagnostic<'db>>]) -> Value {
     Value::Array(diags.iter().map(|&d| diagnostic_response(d)).collect())
 }
 
 /// Go `DiagnosticResponse.ToDiagnostic` (file-less, positions taken as given).
-pub(crate) fn diagnostic_from_response(v: &Value) -> ApiResult<P<Diagnostic>> {
+pub(crate) fn diagnostic_from_response<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    v: &Value,
+) -> ApiResult<P<'db, Diagnostic<'db>>> {
     let p = Params(v);
     p.object()?;
     let num = |key: &str| -> ApiResult<i64> {
@@ -146,12 +149,12 @@ pub(crate) fn diagnostic_from_response(v: &Value) -> ApiResult<P<Diagnostic>> {
     let chain = p
         .array("messageChain")?
         .iter()
-        .map(diagnostic_from_response)
+        .map(|v| diagnostic_from_response(db, v))
         .collect::<ApiResult<Vec<_>>>()?;
     let related = p
         .array("relatedInformation")?
         .iter()
-        .map(diagnostic_from_response)
+        .map(|v| diagnostic_from_response(db, v))
         .collect::<ApiResult<Vec<_>>>()?;
     let pos = num("pos")?;
     let end = num("end")?;
@@ -160,6 +163,7 @@ pub(crate) fn diagnostic_from_response(v: &Value) -> ApiResult<P<Diagnostic>> {
         _ => TextRange::synthetic(),
     };
     Ok(tsrs_ast::new_diagnostic_from_text(
+        db,
         None,
         loc,
         num("code")? as i32,

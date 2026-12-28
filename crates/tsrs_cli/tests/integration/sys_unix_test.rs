@@ -66,12 +66,14 @@ fn signals_helper() {
 // TSGO_ACTIVE_COMPILATION: the command line, as `tsrs` runs it, on a file system whose read of `index.ts` waits for
 // the cancellation.
 fn active_compilation(ctx: &Context, args: Vec<String>) -> i32 {
-    let os: OsSys = new_system();
-    let fs: Arc<dyn FS> = Arc::new(CancellableFs { inner: os.fs(), ctx: ctx.clone() });
-    let sys = Arc::new(HelperSys { os, fs });
-    let result = execute::command_line_shared(ctx, Arc::<HelperSys>::clone(&sys), args);
-    sys.flush();
-    result.status as i32
+    tsrs_compiler::with_session(|db| {
+        let os: OsSys = new_system();
+        let fs: Arc<dyn FS> = Arc::new(CancellableFs { inner: os.fs(), ctx: ctx.clone() });
+        let sys = Arc::new(HelperSys { os, fs });
+        let result = execute::command_line_shared(db, ctx, Arc::<HelperSys>::clone(&sys), args);
+        sys.flush();
+        result.status as i32
+    })
 }
 
 // TSGO_TERMINATION_HELPER: a command that waits for the cancellation, then for one byte of input before it returns.

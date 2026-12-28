@@ -21,24 +21,24 @@ fn is_node_inside_return_type(mut node: P<Node>) -> bool {
 }
 
 #[derive(Clone, Copy)]
-enum PartSource {
-    Node(P<Node>),
-    Type(P<Type>),
+enum PartSource<'db> {
+    Node(P<'db, Node<'db>>),
+    Type(P<'db, Type<'db>>),
 }
 
 #[derive(Clone, Copy)]
-struct TypeFlagsWithNodeOrType {
+struct TypeFlagsWithNodeOrType<'db> {
     flags: TypeFlags,
-    source: PartSource,
+    source: PartSource<'db>,
 }
 
-struct SeenUnionPart {
-    flags: Vec<TypeFlagsWithNodeOrType>,
-    type_node: P<Node>,
+struct SeenUnionPart<'db> {
+    flags: Vec<TypeFlagsWithNodeOrType<'db>>,
+    type_node: P<'db, Node<'db>>,
 }
 
-impl TypeFlagsWithNodeOrType {
-    fn to_string(self, context: &mut RuleContext<'_>) -> String {
+impl<'db> TypeFlagsWithNodeOrType<'db> {
+    fn to_string(self, context: &mut RuleContext<'db, '_>) -> String {
         match self.source {
             PartSource::Node(node) => {
                 let text = match node.kind() {
@@ -125,11 +125,11 @@ impl MessageId {
     }
 }
 
-fn get_type_node_type_part_flags(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-) -> Vec<TypeFlagsWithNodeOrType> {
-    let node = ast::skip_type_parentheses(node);
+fn get_type_node_type_part_flags<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> Vec<TypeFlagsWithNodeOrType<'db>> {
+    let node = ast::skip_parentheses(node);
     let mut flags = match node.kind() {
         Kind::AnyKeyword => TypeFlags::Any,
         Kind::BigIntKeyword => TypeFlags::BigInt,
@@ -183,11 +183,11 @@ fn get_type_node_type_part_flags(
         .collect()
 }
 
-fn check_bottom_and_top_types(
-    context: &mut RuleContext<'_>,
-    type_part: TypeFlagsWithNodeOrType,
-    type_node: P<Node>,
-    container: P<Node>,
+fn check_bottom_and_top_types<'db>(
+    context: &mut RuleContext<'db, '_>,
+    type_part: TypeFlagsWithNodeOrType<'db>,
+    type_node: P<'db, Node<'db>>,
+    container: P<'db, Node<'db>>,
 ) -> bool {
     let intersection = container.kind() == Kind::IntersectionType;
     let id = match type_part.flags {
@@ -244,14 +244,17 @@ fn literal_index(flags: TypeFlags) -> Option<usize> {
     }
 }
 
-fn literals_string(context: &mut RuleContext<'_>, literals: &[TypeFlagsWithNodeOrType]) -> String {
+fn literals_string<'db>(
+    context: &mut RuleContext<'db, '_>,
+    literals: &[TypeFlagsWithNodeOrType<'db>],
+) -> String {
     literals.iter().map(|&t| t.to_string(context)).collect::<Vec<_>>().join(" | ")
 }
 
-fn check_intersection(context: &mut RuleContext<'_>, node: P<Node>) {
-    let mut seen_literal_types: [Vec<TypeFlagsWithNodeOrType>; 4] =
+fn check_intersection<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
+    let mut seen_literal_types: [Vec<TypeFlagsWithNodeOrType<'db>>; 4] =
         std::array::from_fn(|_| Vec::new());
-    let mut seen_primitive_types: [Vec<P<Node>>; 4] = std::array::from_fn(|_| Vec::new());
+    let mut seen_primitive_types: [Vec<P<'db, Node<'db>>>; 4] = std::array::from_fn(|_| Vec::new());
     let mut seen_union_types = Vec::new();
     for &type_node in node.as_intersection_type_node().types().nodes() {
         let type_node = ast::skip_type_parentheses(type_node);
@@ -311,19 +314,9 @@ fn check_intersection(context: &mut RuleContext<'_>, node: P<Node>) {
     }
 }
 
-/// Literals grouped by their index in `PRIMITIVES`, in the order the groups were first seen.
-type LiteralTypesByPrimitive<T> = Vec<(usize, Vec<T>)>;
-
-fn append_literal_type<T>(groups: &mut LiteralTypesByPrimitive<T>, primitive: usize, literal: T) {
-    match groups.iter_mut().find(|(index, _)| *index == primitive) {
-        Some((_, literals)) => literals.push(literal),
-        None => groups.push((primitive, vec![literal])),
-    }
-}
-
-fn check_union(context: &mut RuleContext<'_>, node: P<Node>) {
-    let mut seen_literal_types: LiteralTypesByPrimitive<(TypeFlagsWithNodeOrType, P<Node>)> =
-        Vec::new();
+fn check_union<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
+    let mut overridden_nodes: [OrderedMap<P<'db, Node<'db>>, Vec<TypeFlagsWithNodeOrType<'db>>>;
+        4] = std::array::from_fn(|_| OrderedMap::default());
     let mut seen_primitive_type_flags = TypeFlags::None;
     for &type_node in node.as_union_type_node().types().nodes() {
         let type_node = ast::skip_type_parentheses(type_node);
@@ -367,12 +360,12 @@ fn check_union(context: &mut RuleContext<'_>, node: P<Node>) {
 
 pub struct NoRedundantTypeConstituents;
 
-impl Rule for NoRedundantTypeConstituents {
+impl<'db> Rule<'db> for NoRedundantTypeConstituents {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::IntersectionType | Kind::UnionType))
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         if node.kind() == Kind::IntersectionType {
             check_intersection(context, node);
         } else {

@@ -2,11 +2,13 @@ use tsrs_ast::NodeHandle as _;
 use tsrs_ast::{
     FlowFlags, FlowList, FlowNode, IdentifierSource, Kind, NodeData, NodeDataTag, NodeFactory,
 };
-use tsrs_core::{OwnedCell, P, TextRange, alloc_str};
+use tsrs_core::{OwnedCell, TextRange, alloc_str};
 
 #[test]
 fn changing_parents_preserves_both_tags_and_the_comma_marker() {
-    let factory = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let factory = NodeFactory::fresh(db);
     let first = factory.new_identifier("first");
     let second = factory.new_identifier("second");
     // Both the ninth kind bit and the eighth data tag bit are set.
@@ -27,11 +29,13 @@ fn changing_parents_preserves_both_tags_and_the_comma_marker() {
 
 #[test]
 fn source_names_keep_the_original_slice_across_flow_changes() {
-    let factory = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let factory = NodeFactory::fresh(db);
     for len in [0, 1, 2, 62, 63, 64, 4095, 4096, 131_071, 131_072] {
-        let source = alloc_str(&format!(" {}{}", "ü".repeat(len / 2), "x".repeat(len % 2)));
+        let source = alloc_str(db, &format!(" {}{}", "ü".repeat(len / 2), "x".repeat(len % 2)));
         let name = &source[1..];
-        let descriptor = IdentifierSource::new(source);
+        let descriptor = IdentifierSource::new(db, source);
         let node =
             factory.new_source_identifier(name, descriptor, TextRange::new(1, source.len() as u32));
         let NodeData::Identifier(view) = node.data() else {
@@ -40,7 +44,7 @@ fn source_names_keep_the_original_slice_across_flow_changes() {
         let cloned = node.clone_node(&factory);
         assert!(std::ptr::eq(cloned.text(), name));
         node.mark_trailing_comma();
-        let flow = || P::new(FlowNode::new(FlowFlags::Start, None, None));
+        let flow = || tsrs_ast::store(db, FlowNode::new(FlowFlags::Start, None, None));
         let first = flow();
         let second = flow();
         for link in [None, Some(first), Some(second), None, Some(second), Some(first), None] {
@@ -57,8 +61,11 @@ fn source_names_keep_the_original_slice_across_flow_changes() {
             assert!(std::ptr::eq(node.as_identifier().text(), name));
         }
     }
-    let escaped =
-        factory.new_source_identifier("x", IdentifierSource::new("abcdef"), TextRange::new(0, 6));
+    let escaped = factory.new_source_identifier(
+        "x",
+        IdentifierSource::new(db, "abcdef"),
+        TextRange::new(0, 6),
+    );
     escaped.set_loc(TextRange::new(1, 2));
     assert_eq!(escaped.as_identifier().text(), "x");
     assert_eq!(factory.new_token(Kind::Identifier).as_identifier().text(), "");
@@ -67,11 +74,13 @@ fn source_names_keep_the_original_slice_across_flow_changes() {
 #[test]
 #[should_panic(expected = "cannot change")]
 fn long_source_name_keeps_a_fixed_end() {
-    let source = alloc_str(&"x".repeat(4096));
-    let factory = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let source = alloc_str(db, &"x".repeat(4096));
+    let factory = NodeFactory::fresh(db);
     let node = factory.new_source_identifier(
         source,
-        IdentifierSource::new(source),
+        IdentifierSource::new(db, source),
         TextRange::new(0, 4096),
     );
     node.set_loc(TextRange::new(0, 1));
@@ -79,10 +88,12 @@ fn long_source_name_keeps_a_fixed_end() {
 
 #[test]
 fn flow_links_keep_their_types_when_marked_shared() {
-    let start = P::new(FlowNode::new(FlowFlags::Start, None, None));
-    let condition = P::new(FlowNode::new(FlowFlags::TrueCondition, None, Some(start)));
-    let label = P::new(FlowNode::new(FlowFlags::BranchLabel, None, None));
-    let list = P::new(FlowList { flow: condition, next: OwnedCell::new(None) });
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let start = tsrs_ast::store(db, FlowNode::new(FlowFlags::Start, None, None));
+    let condition = tsrs_ast::store(db, FlowNode::new(FlowFlags::TrueCondition, None, Some(start)));
+    let label = tsrs_ast::store(db, FlowNode::new(FlowFlags::BranchLabel, None, None));
+    let list = tsrs_ast::store(db, FlowList { flow: condition, next: OwnedCell::new(None) });
     label.set_antecedents(Some(list));
     label.flags.set(label.flags() | FlowFlags::Shared);
     condition.flags.set(condition.flags() | FlowFlags::Shared);

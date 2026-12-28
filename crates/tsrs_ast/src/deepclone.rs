@@ -5,26 +5,31 @@ use tsrs_core::{P, undefined_text_range};
 use crate::*;
 
 // Ideally, this would get cached on the node factory so there's only ever one set of closures made per factory
-fn get_deep_clone_visitor(f: NodeFactory, synthetic_location: bool) -> NodeVisitor {
-    let visit: VisitFn = Rc::new(move |visitor: &mut NodeVisitor, node: P<Node>| {
-        let visited = visitor.visit_each_child(Some(node)).unwrap();
-        if visited != node {
-            if synthetic_location {
-                visited.set_loc(undefined_text_range());
+fn get_deep_clone_visitor<'db>(
+    db: crate::Db<'db>,
+    f: NodeFactory<'db>,
+    synthetic_location: bool,
+) -> NodeVisitor<'db> {
+    let visit: VisitFn<'db> =
+        Rc::new(move |visitor: &mut NodeVisitor<'db>, node: P<'db, Node<'db>>| {
+            let visited = visitor.visit_each_child(Some(node)).unwrap();
+            if visited != node {
+                if synthetic_location {
+                    visited.set_loc(undefined_text_range());
+                }
+                return Some(visited);
             }
-            return Some(visited);
-        }
-        let c = node.clone_node(&visitor.factory); // forcibly clone leaf nodes, which will then cascade new nodes/arrays upwards via `update` calls
-        // In strada, `factory.cloneNode` was dynamic and did _not_ clone positions for any "special cases", meanwhile
-        // Node.Clone in corsa reliably uses `Update` calls for all nodes and so copies locations by default.
-        // Deep clones are done to copy a node across files, so here, we explicitly make the location range synthetic on all cloned nodes
-        if synthetic_location {
-            c.set_loc(undefined_text_range());
-        }
-        Some(c)
-    });
-    let visit_nodes: VisitNodesHook =
-        Rc::new(move |nodes: Option<P<NodeList>>, v: &mut NodeVisitor| {
+            let c = node.clone_node(&visitor.factory); // forcibly clone leaf nodes, which will then cascade new nodes/arrays upwards via `update` calls
+            // In strada, `factory.cloneNode` was dynamic and did _not_ clone positions for any "special cases", meanwhile
+            // Node.Clone in corsa reliably uses `Update` calls for all nodes and so copies locations by default.
+            // Deep clones are done to copy a node across files, so here, we explicitly make the location range synthetic on all cloned nodes
+            if synthetic_location {
+                c.set_loc(undefined_text_range());
+            }
+            Some(c)
+        });
+    let visit_nodes: VisitNodesHook<'db> =
+        Rc::new(move |nodes: Option<P<'db, NodeList<'db>>>, v: &mut NodeVisitor<'db>| {
             let nodes = nodes?;
             let visited = v.visit_nodes(Some(nodes)).unwrap();
             let new_list = if visited == nodes { nodes.clone_list(&v.factory) } else { visited };
@@ -36,8 +41,8 @@ fn get_deep_clone_visitor(f: NodeFactory, synthetic_location: bool) -> NodeVisit
             }
             Some(new_list)
         });
-    let visit_modifiers: VisitModifiersHook =
-        Rc::new(move |nodes: Option<P<ModifierList>>, v: &mut NodeVisitor| {
+    let visit_modifiers: VisitModifiersHook<'db> =
+        Rc::new(move |nodes: Option<P<'db, ModifierList<'db>>>, v: &mut NodeVisitor<'db>| {
             let nodes = nodes?;
             let visited = v.visit_modifiers(Some(nodes)).unwrap();
             let new_list = if visited == nodes { nodes.clone_list(&v.factory) } else { visited };
@@ -51,6 +56,7 @@ fn get_deep_clone_visitor(f: NodeFactory, synthetic_location: bool) -> NodeVisit
             Some(new_list)
         });
     new_node_visitor(
+        db,
         Some(visit),
         Some(f),
         NodeVisitorHooks {
@@ -62,17 +68,17 @@ fn get_deep_clone_visitor(f: NodeFactory, synthetic_location: bool) -> NodeVisit
 }
 
 // The visitor owns a handle to this factory (`NodeFactory::clone` shares hooks and counters).
-impl NodeFactory {
+impl<'db> NodeFactory<'db> {
     fn with_deep_clone_visitor<R>(
         &self,
         synthetic_location: bool,
-        f: impl FnOnce(&mut NodeVisitor) -> R,
+        f: impl FnOnce(&mut NodeVisitor<'db>) -> R,
     ) -> R {
-        let mut visitor = get_deep_clone_visitor(self.clone(), synthetic_location);
+        let mut visitor = get_deep_clone_visitor(self.db, self.clone(), synthetic_location);
         f(&mut visitor)
     }
 
-    pub fn deep_clone_node(&self, node: Option<P<Node>>) -> Option<P<Node>> {
+    pub fn deep_clone_node(&self, node: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
         self.with_deep_clone_visitor(true /*syntheticLocation*/, |v| v.visit_node(node))
     }
 
@@ -80,21 +86,25 @@ impl NodeFactory {
     ///
     /// The four heap allocations of `get_deep_clone_visitor` (three hook closures and the visitor data) are paid
     /// per cloner, not per clone. The parser keeps one per file (notes/perf-reparse-cloner.md).
-    pub fn reparse_cloner(&self) -> ReparseCloner {
-        ReparseCloner(get_deep_clone_visitor(self.clone(), false /*syntheticLocation*/))
+    pub fn reparse_cloner(&self) -> ReparseCloner<'db> {
+        ReparseCloner(get_deep_clone_visitor(
+            self.db,
+            self.clone(),
+            false, /*syntheticLocation*/
+        ))
     }
 
-    pub fn deep_clone_reparse(&self, node: Option<P<Node>>) -> Option<P<Node>> {
+    pub fn deep_clone_reparse(&self, node: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
         self.reparse_cloner().clone_node(node)
     }
 }
 
 /// `NodeFactory::reparse_cloner`: one deep-clone visitor, reused for every reparse clone of a file.
-pub struct ReparseCloner(NodeVisitor);
+pub struct ReparseCloner<'db>(NodeVisitor<'db>);
 
-impl ReparseCloner {
+impl<'db> ReparseCloner<'db> {
     /// `deep_clone_reparse`: a copy of `node` with its source locations, parents set, flagged `Reparsed`.
-    pub fn clone_node(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    pub fn clone_node(&mut self, node: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
         let node = self.0.visit_node(Some(node?)).unwrap();
         set_parent_in_children(node);
         node.set_flags(node.flags() | NodeFlags::Reparsed);
@@ -104,8 +114,8 @@ impl ReparseCloner {
     /// `deep_clone_reparse_modifiers`.
     pub fn clone_modifiers(
         &mut self,
-        modifiers: Option<P<ModifierList>>,
-    ) -> Option<P<ModifierList>> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> Option<P<'db, ModifierList<'db>>> {
         self.0.visit_modifiers(modifiers)
     }
 }

@@ -37,16 +37,16 @@ pub struct NewImportBinding {
 
 // fix.go:37
 #[derive(Clone, Debug, Default)]
-pub struct Fix {
+pub struct Fix<'db> {
     pub(crate) auto_import_fix: lsproto::AutoImportFix,
 
     pub(crate) module_specifier_kind: ResultKind,
     pub(crate) is_re_export: bool,
     pub(crate) module_file_name: String,
-    pub(crate) type_only_alias_declaration: Option<P<Node>>,
+    pub(crate) type_only_alias_declaration: Option<P<'db, Node<'db>>>,
 }
 
-impl std::ops::Deref for Fix {
+impl std::ops::Deref for Fix<'_> {
     type Target = lsproto::AutoImportFix;
     fn deref(&self) -> &lsproto::AutoImportFix {
         &self.auto_import_fix
@@ -54,8 +54,8 @@ impl std::ops::Deref for Fix {
 }
 
 // fix.go:45
-pub struct AddToExistingImportFix {
-    pub(crate) import_clause_or_binding_pattern: P<Node>,
+pub struct AddToExistingImportFix<'db> {
+    pub(crate) import_clause_or_binding_pattern: P<'db, Node<'db>>,
     // One of `defaultImport` or `namedImports` will be present
     default_import: Option<NewImportBinding>,
     pub(crate) named_import: Option<NewImportBinding>,
@@ -69,7 +69,7 @@ fn import_index_to_protocol(import_index: usize) -> i32 {
     i32::try_from(import_index).expect("auto-import index exceeds the protocol integer range")
 }
 
-impl Fix {
+impl<'db> Fix<'db> {
     // fix.go:55
     // Edits produces the text edits and a human-readable description for the fix. The returned bool is false
     // when the fix targets a content-mapped file and any edit could not be placed within a single verbatim
@@ -77,15 +77,20 @@ impl Fix {
     pub(crate) fn edits(
         &self,
         ctx: &Context,
-        file: P<SourceFile>,
-        compiler_options: P<CompilerOptions>,
+        file: P<'db, SourceFile<'db>>,
+        compiler_options: P<'db, CompilerOptions>,
         format_options: FormatCodeSettings,
         converters: &Arc<Converters>,
         preferences: &UserPreferences,
         include_symbol_name_in_description: bool,
     ) -> (Vec<lsproto::TextEdit>, String, bool) {
-        let mut tracker =
-            change::new_tracker(ctx, &compiler_options, format_options, Arc::clone(converters));
+        let mut tracker = change::new_tracker(
+            file.db,
+            ctx,
+            &compiler_options,
+            format_options,
+            Arc::clone(converters),
+        );
         match self.kind {
             lsproto::AutoImportFixKind::USE_NAMESPACE => {
                 let description = add_namespace_qualifier(self, &mut tracker, file);
@@ -152,6 +157,7 @@ impl Fix {
                 let quote_preference = lsutil::get_quote_preference(file, preferences);
                 let declarations = if self.use_require {
                     get_new_requires(
+                        file.db,
                         &tracker,
                         &self.module_specifier,
                         quote_preference,
@@ -162,6 +168,7 @@ impl Fix {
                     )
                 } else {
                     get_new_imports(
+                        file.db,
                         &tracker,
                         &self.module_specifier,
                         quote_preference,
@@ -237,9 +244,9 @@ impl Fix {
 // fileEdits returns the edits recorded for file, along with whether they are safe to apply. GetChanges
 // drops the edits of any content-mapped file that cannot be faithfully mapped back to the original text,
 // so an empty result with safe == false means the fix could not be represented and must be discarded.
-fn file_edits(
-    tracker: &mut change::Tracker,
-    file: P<SourceFile>,
+fn file_edits<'db>(
+    tracker: &mut change::Tracker<'db>,
+    file: P<'db, SourceFile<'db>>,
 ) -> (Vec<lsproto::TextEdit>, bool) {
     let (mut changes, unmappable) = tracker.get_changes();
     (
@@ -249,11 +256,11 @@ fn file_edits(
 }
 
 // fix.go:137
-pub fn add_import_type(
-    f: &Fix,
-    file: P<SourceFile>,
+pub fn add_import_type<'db>(
+    f: &Fix<'db>,
+    file: P<'db, SourceFile<'db>>,
     preferences: &UserPreferences,
-    tracker: &mut change::Tracker,
+    tracker: &mut change::Tracker<'db>,
 ) -> String {
     let Some(usage_position) = f.usage_position else {
         panic!("UsagePosition must be set for JSDoc type import fix");
@@ -268,10 +275,10 @@ pub fn add_import_type(
 }
 
 // fix.go:151
-pub fn add_namespace_qualifier(
-    f: &Fix,
-    tracker: &mut change::Tracker,
-    file: P<SourceFile>,
+pub fn add_namespace_qualifier<'db>(
+    f: &Fix<'db>,
+    tracker: &mut change::Tracker<'db>,
+    file: P<'db, SourceFile<'db>>,
 ) -> String {
     let Some(usage_position) = f.usage_position.filter(|_| !f.namespace_prefix.is_empty()) else {
         panic!("namespace fix requires usage position and prefix");
@@ -282,7 +289,10 @@ pub fn add_namespace_qualifier(
 }
 
 // fix.go:160
-pub fn get_add_to_existing_import_fix(file: P<SourceFile>, fix: &Fix) -> AddToExistingImportFix {
+pub fn get_add_to_existing_import_fix<'db>(
+    file: P<'db, SourceFile<'db>>,
+    fix: &Fix<'db>,
+) -> AddToExistingImportFix<'db> {
     assert!(
         fix.kind == lsproto::AutoImportFixKind::ADD_TO_EXISTING,
         "expected add to existing import fix"
@@ -337,10 +347,10 @@ pub fn get_add_to_existing_import_fix(file: P<SourceFile>, fix: &Fix) -> AddToEx
 }
 
 // fix.go:200
-pub fn add_to_existing_import(
-    ct: &mut change::Tracker,
-    file: P<SourceFile>,
-    import_clause_or_binding_pattern: P<Node>,
+pub fn add_to_existing_import<'db>(
+    ct: &mut change::Tracker<'db>,
+    file: P<'db, SourceFile<'db>>,
+    import_clause_or_binding_pattern: P<'db, Node<'db>>,
     default_import: Option<&NewImportBinding>,
     named_imports: &[NewImportBinding],
     preferences: &UserPreferences,
@@ -379,7 +389,7 @@ pub fn add_to_existing_import(
                         i.add_as_type_only == lsproto::AddAsTypeOnly::NOT_ALLOWED
                     }));
 
-            let mut existing_specifiers: Vec<P<Node>> = Vec::new();
+            let mut existing_specifiers: Vec<P<'db, Node<'db>>> = Vec::new();
             if let Some(nb) = import_clause.named_bindings
                 && nb.kind() == Kind::NamedImports
             {
@@ -391,7 +401,7 @@ pub fn add_to_existing_import(
                     import_clause.name().is_none(),
                     "Cannot add a default import to an import clause that already has one"
                 );
-                let id = ct.node_factory.new_identifier(alloc_str(&default_import.name));
+                let id = ct.node_factory.new_identifier(alloc_str(file.db, &default_import.name));
                 ct.insert_node_at(
                     file,
                     astnav::get_start_of_node(import_clause_or_binding_pattern, file, false),
@@ -407,21 +417,22 @@ pub fn add_to_existing_import(
                         Some(file),
                         preferences,
                     );
-                let mut new_specifiers: Vec<P<Node>> = named_imports
+                let mut new_specifiers: Vec<P<'db, Node<'db>>> = named_imports
                     .iter()
                     .map(|named_import| {
-                        let mut identifier: Option<P<Node>> = None;
+                        let mut identifier: Option<P<'db, Node<'db>>> = None;
                         if !named_import.property_name.is_empty() {
-                            identifier = Some(
-                                ct.node_factory
-                                    .new_identifier(alloc_str(&named_import.property_name)),
-                            );
+                            identifier =
+                                Some(ct.node_factory.new_identifier(alloc_str(
+                                    file.db,
+                                    &named_import.property_name,
+                                )));
                         }
                         ct.node_factory.new_import_specifier(
                             (!clause_is_type_only || promote_from_type_only)
                                 && should_use_type_only(named_import.add_as_type_only, preferences),
                             identifier,
-                            ct.node_factory.new_identifier(alloc_str(&named_import.name)),
+                            ct.node_factory.new_identifier(alloc_str(file.db, &named_import.name)),
                         )
                     })
                     .collect();
@@ -516,10 +527,10 @@ pub fn add_to_existing_import(
 }
 
 // fix.go:328
-fn get_type_keyword_of_type_only_import(
-    import_clause: P<Node>,
-    source_file: P<SourceFile>,
-) -> P<Node> {
+fn get_type_keyword_of_type_only_import<'db>(
+    import_clause: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> P<'db, Node<'db>> {
     assert!(import_clause.is_type_only(), "import clause must be type-only");
     // The first child of a type-only import clause is the 'type' keyword
     // import type { foo } from './bar'
@@ -530,22 +541,22 @@ fn get_type_keyword_of_type_only_import(
 }
 
 // fix.go:338
-fn add_element_to_binding_pattern(
-    ct: &mut change::Tracker,
-    file: P<SourceFile>,
-    binding_pattern: P<Node>,
+fn add_element_to_binding_pattern<'db>(
+    ct: &mut change::Tracker<'db>,
+    file: P<'db, SourceFile<'db>>,
+    binding_pattern: P<'db, Node<'db>>,
     name: &str,
     property_name: &str,
 ) {
     let property = if property_name.is_empty() {
         None
     } else {
-        Some(ct.node_factory.new_identifier(alloc_str(property_name)))
+        Some(ct.node_factory.new_identifier(alloc_str(file.db, property_name)))
     };
     let element = ct.node_factory.new_binding_element(
         None,
         None,
-        Some(ct.node_factory.new_identifier(alloc_str(name))),
+        Some(ct.node_factory.new_identifier(alloc_str(file.db, name))),
         property,
     );
     let elements = binding_pattern.as_binding_pattern().elements;
@@ -566,8 +577,9 @@ fn add_element_to_binding_pattern(
 }
 
 // fix.go:353
-pub fn get_new_imports(
-    ct: &change::Tracker,
+pub fn get_new_imports<'db>(
+    db: tsrs_ast::Db<'db>,
+    ct: &change::Tracker<'db>,
     module_specifier: &str,
     quote_preference: QuotePreference,
     default_import: Option<&NewImportBinding>,
@@ -575,15 +587,15 @@ pub fn get_new_imports(
     namespace_like_import: Option<&NewImportBinding>, // { lsproto.importKind: lsproto.ImportKind.CommonJS | lsproto.ImportKind.Namespace; }
     compiler_options: &CompilerOptions,
     preferences: &UserPreferences,
-) -> Vec<P<Node>> {
+) -> Vec<P<'db, Node<'db>>> {
     let token_flags = if quote_preference == QuotePreference::Single {
         TokenFlags::SingleQuote
     } else {
         TokenFlags::None
     };
     let module_specifier_string_literal =
-        ct.node_factory.new_string_literal(alloc_str(module_specifier), token_flags);
-    let mut statements: Vec<P<Node>> = Vec::new();
+        ct.node_factory.new_string_literal(alloc_str(db, module_specifier), token_flags);
+    let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
     if default_import.is_some() || !named_imports.is_empty() {
         // `verbatimModuleSyntax` should prefer top-level `import type` -
         // even though it's not an error, it would add unnecessary runtime emit.
@@ -599,21 +611,21 @@ pub fn get_new_imports(
                     .any(|i| i.add_as_type_only == lsproto::AddAsTypeOnly::NOT_ALLOWED);
 
         let default_import_node =
-            default_import.map(|d| ct.node_factory.new_identifier(alloc_str(&d.name)));
+            default_import.map(|d| ct.node_factory.new_identifier(alloc_str(db, &d.name)));
 
-        let specifiers: Vec<P<Node>> = named_imports
+        let specifiers: Vec<P<'db, Node<'db>>> = named_imports
             .iter()
             .map(|named_import| {
                 let named_import_property_name = if named_import.property_name.is_empty() {
                     None
                 } else {
-                    Some(ct.node_factory.new_identifier(alloc_str(&named_import.property_name)))
+                    Some(ct.node_factory.new_identifier(alloc_str(db, &named_import.property_name)))
                 };
                 ct.node_factory.new_import_specifier(
                     !top_level_type_only
                         && should_use_type_only(named_import.add_as_type_only, preferences),
                     named_import_property_name,
-                    ct.node_factory.new_identifier(alloc_str(&named_import.name)),
+                    ct.node_factory.new_identifier(alloc_str(db, &named_import.name)),
                 )
             })
             .collect();
@@ -631,7 +643,7 @@ pub fn get_new_imports(
             ct.node_factory.new_import_equals_declaration(
                 None, /*modifiers*/
                 should_use_type_only(namespace_like_import.add_as_type_only, preferences),
-                ct.node_factory.new_identifier(alloc_str(&namespace_like_import.name)),
+                ct.node_factory.new_identifier(alloc_str(db, &namespace_like_import.name)),
                 ct.node_factory.new_external_module_reference(module_specifier_string_literal),
             )
         } else {
@@ -646,7 +658,7 @@ pub fn get_new_imports(
                     },
                     None, /*name*/
                     Some(ct.node_factory.new_namespace_import(
-                        ct.node_factory.new_identifier(alloc_str(&namespace_like_import.name)),
+                        ct.node_factory.new_identifier(alloc_str(db, &namespace_like_import.name)),
                     )),
                 )),
                 module_specifier_string_literal,
@@ -660,39 +672,40 @@ pub fn get_new_imports(
 }
 
 // fix.go:414
-pub fn get_new_requires(
-    change_tracker: &change::Tracker,
+pub fn get_new_requires<'db>(
+    db: tsrs_ast::Db<'db>,
+    change_tracker: &change::Tracker<'db>,
     module_specifier: &str,
     quote_preference: QuotePreference,
     default_import: Option<&NewImportBinding>,
     named_imports: &[NewImportBinding],
     namespace_like_import: Option<&NewImportBinding>,
     _compiler_options: &CompilerOptions,
-) -> Vec<P<Node>> {
+) -> Vec<P<'db, Node<'db>>> {
     let f = &change_tracker.node_factory;
     let quoted_module_specifier = f.new_string_literal(
-        alloc_str(module_specifier),
+        alloc_str(db, module_specifier),
         if quote_preference == QuotePreference::Single {
             TokenFlags::SingleQuote
         } else {
             TokenFlags::None
         },
     );
-    let mut statements: Vec<P<Node>> = Vec::new();
+    let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
 
     // const { default: foo, bar, etc } = require('./mod');
     if default_import.is_some() || !named_imports.is_empty() {
-        let mut binding_elements: Vec<P<Node>> = Vec::new();
+        let mut binding_elements: Vec<P<'db, Node<'db>>> = Vec::new();
         binding_elements.extend(named_imports.iter().map(|named_import| {
             let property_name = if named_import.property_name.is_empty() {
                 None
             } else {
-                Some(f.new_identifier(alloc_str(&named_import.property_name)))
+                Some(f.new_identifier(alloc_str(db, &named_import.property_name)))
             };
             f.new_binding_element(
                 None, /*dotDotDotToken*/
                 property_name,
-                Some(f.new_identifier(alloc_str(&named_import.name))),
+                Some(f.new_identifier(alloc_str(db, &named_import.name))),
                 None, /*initializer*/
             )
         }));
@@ -702,7 +715,7 @@ pub fn get_new_requires(
                 f.new_binding_element(
                     None, /*dotDotDotToken*/
                     Some(f.new_identifier("default")),
-                    Some(f.new_identifier(alloc_str(&default_import.name))),
+                    Some(f.new_identifier(alloc_str(db, &default_import.name))),
                     None, /*initializer*/
                 ),
             );
@@ -719,7 +732,7 @@ pub fn get_new_requires(
     if let Some(namespace_like_import) = namespace_like_import {
         let declaration = create_const_equals_require_declaration(
             change_tracker,
-            f.new_identifier(alloc_str(&namespace_like_import.name)),
+            f.new_identifier(alloc_str(db, &namespace_like_import.name)),
             quoted_module_specifier,
         );
         statements.push(declaration);
@@ -730,11 +743,11 @@ pub fn get_new_requires(
 }
 
 // fix.go:480
-fn create_const_equals_require_declaration(
-    change_tracker: &change::Tracker,
-    name: P<Node>,
-    quoted_module_specifier: P<Node>,
-) -> P<Node> {
+fn create_const_equals_require_declaration<'db>(
+    change_tracker: &change::Tracker<'db>,
+    name: P<'db, Node<'db>>,
+    quoted_module_specifier: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     let f = &change_tracker.node_factory;
     f.new_variable_statement(
         None, /*modifiers*/
@@ -757,30 +770,31 @@ fn create_const_equals_require_declaration(
 }
 
 // fix.go:503
-pub fn insert_imports(
-    ct: &mut change::Tracker,
-    source_file: P<SourceFile>,
-    imports: &[P<Node>],
+pub fn insert_imports<'db>(
+    ct: &mut change::Tracker<'db>,
+    source_file: P<'db, SourceFile<'db>>,
+    imports: &[P<'db, Node<'db>>],
     blank_line_between: bool,
     preferences: &UserPreferences,
 ) {
-    let existing_import_statements: Vec<P<Node>> = if imports[0].kind() == Kind::VariableStatement {
-        source_file
-            .statements
-            .nodes()
-            .iter()
-            .copied()
-            .filter(|&s| ast::is_require_variable_statement(s))
-            .collect()
-    } else {
-        source_file
-            .statements
-            .nodes()
-            .iter()
-            .copied()
-            .filter(|&s| ast::is_any_import_syntax(s))
-            .collect()
-    };
+    let existing_import_statements: Vec<P<'db, Node<'db>>> =
+        if imports[0].kind() == Kind::VariableStatement {
+            source_file
+                .statements
+                .nodes()
+                .iter()
+                .copied()
+                .filter(|&s| ast::is_require_variable_statement(s))
+                .collect()
+        } else {
+            source_file
+                .statements
+                .nodes()
+                .iter()
+                .copied()
+                .filter(|&s| ast::is_any_import_syntax(s))
+                .collect()
+        };
     let (comparer, is_sorted) = lsutil::get_organize_imports_string_comparer_with_detection(
         &existing_import_statements,
         preferences,
@@ -829,19 +843,19 @@ pub fn insert_imports(
 }
 
 // fix.go:541
-fn make_import(
-    ct: &change::Tracker,
-    default_import: Option<P<Node>>,
-    named_imports: Vec<P<Node>>,
-    module_specifier: P<Node>,
+fn make_import<'db>(
+    ct: &change::Tracker<'db>,
+    default_import: Option<P<'db, Node<'db>>>,
+    named_imports: Vec<P<'db, Node<'db>>>,
+    module_specifier: P<'db, Node<'db>>,
     is_type_only: bool,
-) -> P<Node> {
+) -> P<'db, Node<'db>> {
     let f = &ct.node_factory;
-    let mut new_named_imports: Option<P<Node>> = None;
+    let mut new_named_imports: Option<P<'db, Node<'db>>> = None;
     if !named_imports.is_empty() {
         new_named_imports = Some(f.new_named_imports(f.new_node_list(named_imports)));
     }
-    let mut import_clause: Option<P<Node>> = None;
+    let mut import_clause: Option<P<'db, Node<'db>>> = None;
     if default_import.is_some() || new_named_imports.is_some() {
         import_clause = Some(f.new_import_clause(
             if is_type_only { Kind::TypeKeyword } else { Kind::Unknown },
@@ -857,17 +871,17 @@ fn make_import(
     )
 }
 
-impl View {
+impl<'db> View<'db> {
     // fix.go:554
     pub(crate) fn get_fixes(
         &self,
-        checker: &mut Checker,
+        checker: &mut Checker<'db>,
         export: &Export,
         for_jsx: bool,
         is_valid_type_only_use_site: bool,
         usage_position: Option<lsproto::Position>,
-    ) -> Vec<Arc<Fix>> {
-        let mut fixes: Vec<Arc<Fix>> = Vec::new();
+    ) -> Vec<Arc<Fix<'db>>> {
+        let mut fixes: Vec<Arc<Fix<'db>>> = Vec::new();
         if let Some(namespace_fix) =
             self.try_use_existing_namespace_import(checker, export, usage_position)
         {
@@ -971,14 +985,14 @@ fn get_add_as_type_only(
     lsproto::AddAsTypeOnly::ALLOWED
 }
 
-impl View {
+impl<'db> View<'db> {
     // fix.go:635
     fn try_use_existing_namespace_import(
         &self,
-        checker: &mut Checker,
+        checker: &mut Checker<'db>,
         export: &Export,
         usage_position: Option<lsproto::Position>,
-    ) -> Option<Fix> {
+    ) -> Option<Fix<'db>> {
         let usage_position = usage_position?;
 
         if get_import_kind(
@@ -994,7 +1008,7 @@ impl View {
         let existing_imports = self.get_existing_imports(checker);
         let matching_declarations = existing_imports
             .get(&export.module_id)
-            .map_or(&[] as &[ExistingImport], std::vec::Vec::as_slice);
+            .map_or(&[] as &[ExistingImport<'db>], std::vec::Vec::as_slice);
         if let Some(result) = matching_declarations.iter().find_map(|existing_import| {
             let namespace_prefix = get_namespace_like_import_text(existing_import.node);
             if namespace_prefix.is_empty() || existing_import.module_specifier.is_empty() {
@@ -1023,7 +1037,7 @@ impl View {
 }
 
 // fix.go:668
-fn get_namespace_like_import_text(declaration: P<Node>) -> String {
+fn get_namespace_like_import_text<'db>(declaration: P<'db, Node<'db>>) -> String {
     match declaration.kind() {
         Kind::VariableDeclaration => {
             if let Some(name) = declaration.name()
@@ -1047,18 +1061,18 @@ fn get_namespace_like_import_text(declaration: P<Node>) -> String {
     }
 }
 
-impl View {
+impl<'db> View<'db> {
     // fix.go:690
     fn try_add_to_existing_import(
         &self,
-        checker: &mut Checker,
+        checker: &mut Checker<'db>,
         export: &Export,
         is_valid_type_only_use_site: bool,
-    ) -> Option<Fix> {
+    ) -> Option<Fix<'db>> {
         let existing_imports = self.get_existing_imports(checker);
         let matching_declarations = existing_imports
             .get(&export.module_id)
-            .map_or(&[] as &[ExistingImport], std::vec::Vec::as_slice);
+            .map_or(&[] as &[ExistingImport<'db>], std::vec::Vec::as_slice);
         if matching_declarations.is_empty() {
             return None;
         }
@@ -1086,7 +1100,7 @@ impl View {
         let add_as_type_only =
             get_add_as_type_only(is_valid_type_only_use_site, export, &self.program.options());
 
-        let mut best: Option<Fix> = None;
+        let mut best: Option<Fix<'db>> = None;
         for existing_import in matching_declarations {
             if existing_import.node.kind() == Kind::ImportEqualsDeclaration {
                 continue;
@@ -1190,19 +1204,19 @@ impl View {
 }
 
 // fix.go:796
-pub fn get_import_kind_for_import_statement(
-    importing_file: P<SourceFile>,
+pub fn get_import_kind_for_import_statement<'db>(
+    importing_file: P<'db, SourceFile<'db>>,
     export: &Export,
-    program: &Program,
+    program: &Program<'db>,
 ) -> lsproto::ImportKind {
     get_import_kind(importing_file, export, program, true /*forceImportKeyword*/)
 }
 
 // fix.go:800
-fn get_import_kind(
-    importing_file: P<SourceFile>,
+fn get_import_kind<'db>(
+    importing_file: P<'db, SourceFile<'db>>,
     export: &Export,
-    program: &Program,
+    program: &Program<'db>,
     force_import_keyword: bool,
 ) -> lsproto::ImportKind {
     if program.options().verbatim_module_syntax.is_true()
@@ -1264,20 +1278,20 @@ fn get_import_kind(
 
 // fix.go:838
 #[derive(Clone)]
-pub struct ExistingImport {
-    node: P<Node>,
+pub struct ExistingImport<'db> {
+    node: P<'db, Node<'db>>,
     module_specifier: String,
     index: usize,
 }
 
-impl View {
+impl<'db> View<'db> {
     // fix.go:844
     fn get_existing_imports(
         &self,
-        checker: &mut Checker,
-    ) -> &FxHashMap<ModuleID, Vec<ExistingImport>> {
+        checker: &mut Checker<'db>,
+    ) -> &FxHashMap<ModuleID, Vec<ExistingImport<'db>>> {
         self.existing_imports_cell().get_or_init(|| {
-            let mut result: FxHashMap<ModuleID, Vec<ExistingImport>> = FxHashMap::default();
+            let mut result: FxHashMap<ModuleID, Vec<ExistingImport<'db>>> = FxHashMap::default();
 
             for (i, &module_specifier) in self.importing_file.imports().iter().enumerate() {
                 let Some(node) = ast::try_get_import_from_module_specifier(module_specifier) else {
@@ -1343,7 +1357,7 @@ enum FileSyntaxKind {
 // When moduleDetection is "force", ExternalModuleIndicator may be set to the
 // source file node itself rather than a genuine syntax indicator, so we fall back
 // to inspecting the file's Imports() to find actual import/export declarations.
-fn detect_syntax(file: P<SourceFile>, options: &CompilerOptions) -> FileSyntaxKind {
+fn detect_syntax<'db>(file: P<'db, SourceFile<'db>>, options: &CompilerOptions) -> FileSyntaxKind {
     let (has_esm, has_cjs) = detect_syntax_indicators(file, options);
     if has_cjs && !has_esm {
         FileSyntaxKind::CJS
@@ -1359,7 +1373,10 @@ fn detect_syntax(file: P<SourceFile>, options: &CompilerOptions) -> FileSyntaxKi
 // and/or CJS syntax. Under moduleDetection "force", the cached
 // ExternalModuleIndicator may be the source file itself rather than a real
 // statement, so we look at Imports() for actual import/export declarations.
-fn detect_syntax_indicators(file: P<SourceFile>, options: &CompilerOptions) -> (bool, bool) {
+fn detect_syntax_indicators<'db>(
+    file: P<'db, SourceFile<'db>>,
+    options: &CompilerOptions,
+) -> (bool, bool) {
     let has_cjs = file.common_js_module_indicator().is_some();
     if options.get_emit_module_detection_kind() != ModuleDetectionKind::Force {
         // ExternalModuleIndicator is reliable when moduleDetection is not "force"
@@ -1399,7 +1416,7 @@ fn detect_syntax_indicators(file: P<SourceFile>, options: &CompilerOptions) -> (
     (false, has_cjs)
 }
 
-impl View {
+impl View<'_> {
     // fix.go:949
     fn compute_should_use_require(&self) -> bool {
         // 1. TypeScript files don't use require variable declarations
@@ -1466,13 +1483,13 @@ fn should_use_type_only(
             && preferences.prefer_type_only_auto_imports.is_true()
 }
 
-impl View {
+impl<'db> View<'db> {
     // fix.go:1008
     // CompareFixesForSorting returns negative if `a` is better than `b`.
     // Sorting with this comparator will place the best fix first.
     // After rank sorting, fixes will be sorted by arbitrary but stable criteria
     // to ensure a deterministic order.
-    pub(crate) fn compare_fixes_for_sorting(&self, a: &Fix, b: &Fix) -> Ordering {
+    pub(crate) fn compare_fixes_for_sorting(&self, a: &Fix<'db>, b: &Fix<'db>) -> Ordering {
         let res = self.compare_fixes_for_ranking(a, b);
         if !res.is_eq() {
             return res;
@@ -1484,7 +1501,7 @@ impl View {
     // CompareFixesForRanking returns `Ordering::Less` if `a` is better than `b`.
     // Sorting with this comparator will place the best fix first.
     // Fixes of equal desirability will be considered equal.
-    pub(crate) fn compare_fixes_for_ranking(&self, a: &Fix, b: &Fix) -> Ordering {
+    pub(crate) fn compare_fixes_for_ranking(&self, a: &Fix<'db>, b: &Fix<'db>) -> Ordering {
         let res = compare_fix_kinds(a.kind, b.kind);
         if !res.is_eq() {
             return res;
@@ -1498,9 +1515,9 @@ fn compare_fix_kinds(a: lsproto::AutoImportFixKind, b: lsproto::AutoImportFixKin
     a.0.cmp(&b.0)
 }
 
-impl View {
+impl<'db> View<'db> {
     // fix.go:1029
-    fn compare_module_specifiers_for_ranking(&self, a: &Fix, b: &Fix) -> Ordering {
+    fn compare_module_specifiers_for_ranking(&self, a: &Fix<'db>, b: &Fix<'db>) -> Ordering {
         let comparison = compare_module_specifier_relativity(a, b, &self.preferences);
         if !comparison.is_eq() {
             return comparison;
@@ -1537,7 +1554,7 @@ impl View {
     }
 
     // fix.go:1054
-    fn compare_module_specifiers_for_sorting(&self, a: &Fix, b: &Fix) -> Ordering {
+    fn compare_module_specifiers_for_sorting(&self, a: &Fix<'db>, b: &Fix<'db>) -> Ordering {
         let res = self.compare_module_specifiers_for_ranking(a, b);
         if !res.is_eq() {
             return res;
@@ -1591,7 +1608,7 @@ impl View {
 // (e.g. `export * from "../whatever"`) or are not named "index". Technically this should do
 // a tspath.PathKey comparison, but it's not worth it to run a heuristic in such a hot path.
 fn is_fix_possibly_re_exporting_importing_file(
-    fix: &Fix,
+    fix: &Fix<'_>,
     importing_file_name: &str,
     use_case_sensitive_file_names: bool,
 ) -> bool {
@@ -1620,13 +1637,13 @@ fn is_index_file_name(file_name: &str) -> bool {
 }
 
 // fix.go:1123
-fn promote_from_type_only(
-    changes: &mut change::Tracker,
-    alias_declaration: P<Node>,
+fn promote_from_type_only<'db>(
+    changes: &mut change::Tracker<'db>,
+    alias_declaration: P<'db, Node<'db>>,
     compiler_options: &CompilerOptions,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     preferences: &UserPreferences,
-) -> P<Node> {
+) -> P<'db, Node<'db>> {
     // See comment in `doAddExistingFix` on constant with the same name.
     let convert_existing_to_type_only = compiler_options.verbatim_module_syntax;
 
@@ -1757,14 +1774,14 @@ fn promote_from_type_only(
 
 // fix.go:1214
 // promoteImportClause removes the type keyword from an import clause
-fn promote_import_clause(
-    changes: &mut change::Tracker,
-    import_clause_node: P<Node>,
+fn promote_import_clause<'db>(
+    changes: &mut change::Tracker<'db>,
+    import_clause_node: P<'db, Node<'db>>,
     compiler_options: &CompilerOptions,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     preferences: &UserPreferences,
     convert_existing_to_type_only: Tristate,
-    alias_declaration: Option<P<Node>>,
+    alias_declaration: Option<P<'db, Node<'db>>>,
 ) {
     let import_clause = import_clause_node.as_import_clause();
     // Delete the 'type' keyword
@@ -1851,7 +1868,11 @@ fn promote_import_clause(
 // fix.go:1293
 // deleteTypeKeyword deletes the 'type' keyword token starting at the given position,
 // including any trailing whitespace.
-fn delete_type_keyword(changes: &mut change::Tracker, source_file: P<SourceFile>, start_pos: u32) {
+fn delete_type_keyword<'db>(
+    changes: &mut change::Tracker<'db>,
+    source_file: P<'db, SourceFile<'db>>,
+    start_pos: u32,
+) {
     let storage = scanner::TokenStorage::default();
     let scan = storage.scanner_for_source_file(&source_file, start_pos);
     if scan.token() != Kind::TypeKeyword {
@@ -1870,7 +1891,7 @@ fn delete_type_keyword(changes: &mut change::Tracker, source_file: P<SourceFile>
 }
 
 // fix.go:1309
-fn get_module_specifier_text(promoted_declaration: P<Node>) -> String {
+fn get_module_specifier_text<'db>(promoted_declaration: P<'db, Node<'db>>) -> String {
     if promoted_declaration.kind() == Kind::ImportEqualsDeclaration {
         let import_equals_declaration = promoted_declaration.as_import_equals_declaration();
         if ast::is_external_module_reference(import_equals_declaration.module_reference)
@@ -1892,9 +1913,9 @@ fn get_module_specifier_text(promoted_declaration: P<Node>) -> String {
 
 // fix.go:1325
 // Returns `Ordering::Less` if `a` is better than `b`.
-fn compare_module_specifier_relativity(
-    a: &Fix,
-    b: &Fix,
+fn compare_module_specifier_relativity<'db>(
+    a: &Fix<'db>,
+    b: &Fix<'db>,
     preferences: &modulespecifiers::UserPreferences,
 ) -> Ordering {
     match preferences.import_module_specifier_preference {

@@ -75,29 +75,29 @@ bitflags! {
 }
 
 /// Go `type ErrorReporter func(message *diagnostics.Message, args ...any)`, with the checker passed back.
-pub(crate) type ErrorReporter<'a> =
-    &'a mut dyn FnMut(&mut Checker, &'static Message, &[&dyn Display]);
+pub(crate) type ErrorReporter<'db, 'a> =
+    &'a mut dyn FnMut(&mut Checker<'db>, &'static Message, &[&dyn Display]);
 
 /// Go `RecursionId{value any}` restricted to `*ast.Node | *ast.Symbol | *Type` (see `asRecursionId`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum RecursionId {
-    Node(P<Node>),
-    Symbol(P<Symbol>),
-    Type(P<Type>),
+pub enum RecursionId<'db> {
+    Node(P<'db, Node<'db>>),
+    Symbol(P<'db, Symbol<'db>>),
+    Type(P<'db, Type<'db>>),
 }
 
-impl From<P<Node>> for RecursionId {
-    fn from(v: P<Node>) -> Self {
+impl<'db> From<P<'db, Node<'db>>> for RecursionId<'db> {
+    fn from(v: P<'db, Node<'db>>) -> Self {
         RecursionId::Node(v)
     }
 }
-impl From<P<Symbol>> for RecursionId {
-    fn from(v: P<Symbol>) -> Self {
+impl<'db> From<P<'db, Symbol<'db>>> for RecursionId<'db> {
+    fn from(v: P<'db, Symbol<'db>>) -> Self {
         RecursionId::Symbol(v)
     }
 }
-impl From<P<Type>> for RecursionId {
-    fn from(v: P<Type>) -> Self {
+impl<'db> From<P<'db, Type<'db>>> for RecursionId<'db> {
+    fn from(v: P<'db, Type<'db>>) -> Self {
         RecursionId::Type(v)
     }
 }
@@ -233,26 +233,27 @@ impl From<CacheHashKey> for PackedHashKey {
 const _: () = assert!(std::mem::size_of::<(PackedHashKey, u8)>() == 17);
 
 /// Go `TypeDiscriminator`; the `c` field is dropped (methods take `c: &mut Checker`).
-pub struct TypeDiscriminator<'a> {
-    pub(crate) props: Vec<P<Symbol>>,
-    pub(crate) is_related_to: &'a mut dyn FnMut(&mut Checker, P<Type>, P<Type>) -> Ternary,
+pub struct TypeDiscriminator<'db, 'a> {
+    pub(crate) props: Vec<P<'db, Symbol<'db>>>,
+    pub(crate) is_related_to:
+        &'a mut dyn FnMut(&mut Checker<'db>, P<'db, Type<'db>>, P<'db, Type<'db>>) -> Ternary,
 }
 
 /// Go `Discriminator` interface. Implementations delegate to the inherent (generated) methods.
-pub trait Discriminator {
-    fn len(&mut self, c: &mut Checker) -> usize; // Number of discriminant properties
-    fn name(&mut self, c: &mut Checker, index: usize) -> &'static str; // Property name of index-th discriminator
-    fn matches(&mut self, c: &mut Checker, index: usize, t: P<Type>) -> bool; // True if index-th discriminator matches the given type
+pub trait Discriminator<'db> {
+    fn len(&mut self, c: &mut Checker<'db>) -> usize; // Number of discriminant properties
+    fn name(&mut self, c: &mut Checker<'db>, index: usize) -> &'db str; // Property name of index-th discriminator
+    fn matches(&mut self, c: &mut Checker<'db>, index: usize, t: P<'db, Type<'db>>) -> bool; // True if index-th discriminator matches the given type
 }
 
 #[derive(Default, Clone, Copy)]
-pub struct ErrorState {
-    pub(crate) error_chain: Option<P<ErrorChain>>,
+pub struct ErrorState<'db> {
+    pub(crate) error_chain: Option<P<'db, ErrorChain<'db>>>,
     pub(crate) related_head: Option<NonZeroU32>,
 }
 
-pub struct ErrorChain {
-    pub(crate) next: Option<P<ErrorChain>>,
+pub struct ErrorChain<'db> {
+    pub(crate) next: Option<P<'db, ErrorChain<'db>>>,
     pub(crate) message: &'static Message,
     pub(crate) args: Vec<String>,
 }
@@ -260,17 +261,17 @@ pub struct ErrorChain {
 /// An intersection matches an identity of any constituent. Keep its target until
 /// a walk actually asks about it, so computing identity preserves Go's order.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum RecursionTarget {
+pub(crate) enum RecursionTarget<'db> {
     Empty,
-    Node(P<Node>),
-    Symbol(P<Symbol>),
-    Type(P<Type>),
-    Intersection(P<Type>),
+    Node(P<'db, Node<'db>>),
+    Symbol(P<'db, Symbol<'db>>),
+    Type(P<'db, Type<'db>>),
+    Intersection(P<'db, Type<'db>>),
 }
 
-impl From<RecursionId> for RecursionTarget {
+impl<'db> From<RecursionId<'db>> for RecursionTarget<'db> {
     #[inline]
-    fn from(id: RecursionId) -> Self {
+    fn from(id: RecursionId<'db>) -> Self {
         match id {
             RecursionId::Node(p) => Self::Node(p),
             RecursionId::Symbol(p) => Self::Symbol(p),
@@ -281,13 +282,13 @@ impl From<RecursionId> for RecursionTarget {
 
 const _: () = assert!(!tsrs_core::COMPRESSED_PTRS || std::mem::size_of::<RecursionTarget>() == 8);
 
-pub struct RelaterStackEntry {
-    pub(crate) t: P<Type>,
-    pub(crate) identity: RecursionTarget,
+pub struct RelaterStackEntry<'db> {
+    pub(crate) t: P<'db, Type<'db>>,
+    pub(crate) identity: RecursionTarget<'db>,
 }
 
-impl RelaterStackEntry {
-    pub(crate) fn new(t: P<Type>) -> RelaterStackEntry {
+impl<'db> RelaterStackEntry<'db> {
+    pub(crate) fn new(t: P<'db, Type<'db>>) -> RelaterStackEntry<'db> {
         RelaterStackEntry { t, identity: RecursionTarget::Empty }
     }
 }
@@ -295,14 +296,14 @@ impl RelaterStackEntry {
 /// The pending keys and both recursion paths change together. Release their
 /// guard before entering a recursive comparison or inference action.
 #[derive(Default)]
-pub(crate) struct RecursionStacks<T> {
+pub(crate) struct RecursionStacks<'db, T> {
     pub(crate) pending: T,
-    pub(crate) source: Vec<RelaterStackEntry>,
-    pub(crate) target: Vec<RelaterStackEntry>,
+    pub(crate) source: Vec<RelaterStackEntry<'db>>,
+    pub(crate) target: Vec<RelaterStackEntry<'db>>,
     pub(crate) expanding: ExpandingFlags,
 }
 
-impl<T> RecursionStacks<T> {
+impl<T> RecursionStacks<'_, T> {
     pub(crate) fn clear_paths(&mut self) {
         self.source.clear();
         self.target.clear();
@@ -321,32 +322,32 @@ pub(crate) struct MaybeStack {
 /// Go `Relater`. An arena handle (`P<Relater>`, pooled through `Checker::free_relater` like Go); the `c` field is
 /// dropped and every method takes `c: &mut Checker`.
 #[derive(Default)]
-pub struct Relater {
-    this: std::sync::OnceLock<P<Self>>,
+pub struct Relater<'db> {
+    this: std::sync::OnceLock<P<'db, Self>>,
     pub(crate) relation: Relation,
-    pub(crate) error_node: tsrs_core::SharedCell<Option<P<Node>>>,
-    pub(crate) error_chain: tsrs_core::SharedCell<Option<P<ErrorChain>>>,
+    pub(crate) error_node: tsrs_core::SharedCell<Option<P<'db, Node<'db>>>>,
+    pub(crate) error_chain: tsrs_core::SharedCell<Option<P<'db, ErrorChain<'db>>>>,
     // A branch can restore an earlier head and append more diagnostics. Keep
     // every branch intact until all snapshots of this comparison are gone.
     pub(crate) related_head: tsrs_core::SharedCell<Option<NonZeroU32>>,
-    related_info: tsrs_core::FrozenCell<Vec<(Option<NonZeroU32>, P<Diagnostic>)>>,
+    related_info: tsrs_core::FrozenCell<Vec<(Option<NonZeroU32>, P<'db, Diagnostic<'db>>)>>,
     related_info_used: tsrs_core::SharedCell<bool>,
-    pub(crate) stacks: tsrs_core::FrozenCell<RecursionStacks<MaybeStack>>,
+    pub(crate) stacks: tsrs_core::FrozenCell<RecursionStacks<'db, MaybeStack>>,
     pub(crate) overflow: tsrs_core::SharedCell<bool>,
     // A remaining budget, not a collection length: Go keeps decrementing it
     // below zero while unwinding a relation and treats every value <= 0 as exhausted.
     pub(crate) relation_count: tsrs_core::SharedCell<isize>,
-    pub(crate) next: tsrs_core::SharedCell<Option<P<Relater>>>,
+    pub(crate) next: tsrs_core::SharedCell<Option<P<'db, Relater<'db>>>>,
 }
 
-impl Relater {
-    pub(crate) fn alloc(relation: Relation) -> P<Self> {
-        let relater = P::new(Self { relation, ..Self::default() });
+impl<'db> Relater<'db> {
+    pub(crate) fn alloc(db: crate::CheckerDb<'db>, relation: Relation) -> P<'db, Self> {
+        let relater = db.record(Self { relation, ..Self::default() });
         relater.this.set(relater).unwrap();
         relater
     }
 
-    pub(crate) fn push_related_info(&self, diagnostic: P<Diagnostic>) {
+    pub(crate) fn push_related_info(&self, diagnostic: P<'db, Diagnostic<'db>>) {
         let mut entries = self.related_info.borrow_mut();
         // Heads are one-based. None denotes an empty branch.
         let index = u32::try_from(entries.len()).expect("too many related diagnostics");
@@ -356,7 +357,7 @@ impl Relater {
         self.related_head.set(Some(head));
     }
 
-    pub(crate) fn collect_related_info(&self) -> Vec<P<Diagnostic>> {
+    pub(crate) fn collect_related_info(&self) -> Vec<P<'db, Diagnostic<'db>>> {
         let mut head = self.related_head.get();
         let mut result = Vec::new();
         if head.is_some() {
@@ -384,7 +385,7 @@ impl Relater {
     /// Both Go comparer methods call isRelatedToEx with the same flags.
     /// Only a signature comparison can carry an outer intersection state.
     #[inline]
-    pub(crate) fn comparer(&self, state: IntersectionState) -> TypeComparison {
+    pub(crate) fn comparer(&self, state: IntersectionState) -> TypeComparison<'db> {
         // Keep the public flags and hashed key at their original width.
         const _: () = assert!(IntersectionState::all().bits() <= u8::MAX as u32);
         let bits = u8::try_from(state.bits()).expect("intersection state fits in one byte");
@@ -395,19 +396,19 @@ impl Relater {
 /// The hot inference and signature paths carry the operation directly.
 /// Only an external callback needs storage for a trait object.
 #[derive(Clone, Copy)]
-pub(crate) enum TypeComparison {
+pub(crate) enum TypeComparison<'db> {
     Assignable,
-    Related(P<Relater>, u8),
-    External(P<TypeComparer>),
+    Related(P<'db, Relater<'db>>, u8),
+    External(P<'db, TypeComparer<'db>>),
 }
 
-impl TypeComparison {
+impl<'db> TypeComparison<'db> {
     #[inline]
     pub(crate) fn compare(
         self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         report_errors: bool,
     ) -> Ternary {
         match self {
@@ -428,26 +429,26 @@ impl TypeComparison {
 
 // The Go `Discriminator` implementations; the method bodies are the inherent methods in relater_1.rs / checker_15.rs.
 
-impl Discriminator for TypeDiscriminator<'_> {
-    fn len(&mut self, c: &mut Checker) -> usize {
+impl<'db> Discriminator<'db> for TypeDiscriminator<'db, '_> {
+    fn len(&mut self, c: &mut Checker<'db>) -> usize {
         TypeDiscriminator::len(self, c)
     }
-    fn name(&mut self, c: &mut Checker, index: usize) -> &'static str {
+    fn name(&mut self, c: &mut Checker<'db>, index: usize) -> &'db str {
         TypeDiscriminator::name(self, c, index)
     }
-    fn matches(&mut self, c: &mut Checker, index: usize, t: P<Type>) -> bool {
+    fn matches(&mut self, c: &mut Checker<'db>, index: usize, t: P<'db, Type<'db>>) -> bool {
         TypeDiscriminator::matches(self, c, index, t)
     }
 }
 
-impl Discriminator for ObjectLiteralDiscriminator {
-    fn len(&mut self, c: &mut Checker) -> usize {
+impl<'db> Discriminator<'db> for ObjectLiteralDiscriminator<'db> {
+    fn len(&mut self, c: &mut Checker<'db>) -> usize {
         ObjectLiteralDiscriminator::len(self, c)
     }
-    fn name(&mut self, c: &mut Checker, index: usize) -> &'static str {
+    fn name(&mut self, c: &mut Checker<'db>, index: usize) -> &'db str {
         ObjectLiteralDiscriminator::name(self, c, index)
     }
-    fn matches(&mut self, c: &mut Checker, index: usize, t: P<Type>) -> bool {
+    fn matches(&mut self, c: &mut Checker<'db>, index: usize, t: P<'db, Type<'db>>) -> bool {
         ObjectLiteralDiscriminator::matches(self, c, index, t)
     }
 }

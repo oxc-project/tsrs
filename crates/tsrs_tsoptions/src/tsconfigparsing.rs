@@ -43,14 +43,14 @@ use crate::parsinghelpers::{
     parse_project_reference, parse_type_acquisition,
 };
 
-struct ExtendsResult {
+struct ExtendsResult<'db> {
     options: CompilerOptions,
     include: Option<Vec<CompilerOptionsValue>>,
     exclude: Option<Vec<CompilerOptionsValue>>,
     files: Option<Vec<CompilerOptionsValue>>,
     content_mappers: Option<Vec<CompilerOptionsValue>>,
     content_mappers_config_file: String,
-    content_mapper_source_file: Option<P<SourceFile>>,
+    content_mapper_source_file: Option<P<'db, SourceFile<'db>>>,
     compile_on_save: bool,
     extended_source_files: FxHashSet<String>,
 }
@@ -218,23 +218,23 @@ impl ConfigFileSpecs {
     }
 }
 
-pub trait ExtendedConfigCache: Sync {
+pub trait ExtendedConfigCache<'db>: Sync {
     fn get_extended_config(
         &self,
         file_name: &str,
         path: &Path,
         resolution_stack: &[Path],
         host: &dyn ParseConfigHost,
-    ) -> P<ExtendedConfigCacheEntry>;
+    ) -> P<'db, ExtendedConfigCacheEntry<'db>>;
 }
 
-pub struct ExtendedConfigCacheEntry {
-    extended_result: Option<P<TsConfigSourceFile>>,
-    extended_config: Option<ParsedTsconfig>,
-    errors: Vec<P<Diagnostic>>,
+pub struct ExtendedConfigCacheEntry<'db> {
+    extended_result: Option<P<'db, TsConfigSourceFile<'db>>>,
+    extended_config: Option<ParsedTsconfig<'db>>,
+    errors: Vec<P<'db, Diagnostic<'db>>>,
 }
 
-impl ExtendedConfigCacheEntry {
+impl ExtendedConfigCacheEntry<'_> {
     pub fn extended_file_names(&self) -> Vec<String> {
         if let Some(extended_result) = self.extended_result {
             return extended_result.extended_source_files.lock().unwrap().clone();
@@ -244,7 +244,7 @@ impl ExtendedConfigCacheEntry {
 }
 
 #[derive(Clone, Debug)]
-pub struct ParsedTsconfig {
+pub struct ParsedTsconfig<'db> {
     pub raw: CompilerOptionsValue,
     options: Option<CompilerOptions>,
     type_acquisition: Option<TypeAcquisition>,
@@ -252,33 +252,35 @@ pub struct ParsedTsconfig {
     extended_config_path: Option<Vec<String>>,
     // The config file that declares `contentMappers`: this one, or the extended config the list is inherited from.
     content_mappers_config_file: String,
-    content_mapper_source_file: Option<P<SourceFile>>,
+    content_mapper_source_file: Option<P<'db, SourceFile<'db>>>,
 }
 
-fn parse_own_config_of_json_source_file(
-    source_file: P<SourceFile>,
+fn parse_own_config_of_json_source_file<'db>(
+    db: crate::ConfigDb<'db>,
+    source_file: P<'db, SourceFile<'db>>,
     host: &dyn ParseConfigHost,
     base_path: &str,
     config_file_name: &str,
-) -> (ParsedTsconfig, Vec<P<Diagnostic>>) {
+) -> (ParsedTsconfig<'db>, Vec<P<'db, Diagnostic<'db>>>) {
     let mut compiler_options = get_default_compiler_options(config_file_name);
     let mut type_acquisition = get_default_type_acquisition(config_file_name);
     let mut extended_config_path: Option<Vec<String>> = None;
-    let mut root_compiler_options: Vec<P<Node>> = Vec::new();
-    let mut errors: Vec<P<Diagnostic>> = Vec::new();
+    let mut root_compiler_options: Vec<P<'db, Node<'db>>> = Vec::new();
+    let mut errors: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
     let mut on_property_set = |key_text: &str,
                                value: CompilerOptionsValue,
-                               property_assignment: P<Node>,
+                               property_assignment: P<'db, Node<'db>>,
                                parent_option: Option<&'static CommandLineOption>, // TsConfigOnlyOption,
                                option: Option<&'static CommandLineOption>|
-     -> (CompilerOptionsValue, Vec<P<Diagnostic>>) {
+     -> (CompilerOptionsValue, Vec<P<'db, Diagnostic<'db>>>) {
         // Ensure value is verified except for extends which is handled in its own way for error reporting
         let mut value = value;
-        let mut property_set_errors: Vec<P<Diagnostic>> = Vec::new();
+        let mut property_set_errors: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
         if let Some(option) = option
             && !std::ptr::eq(option, &raw const *EXTENDS_OPTION_DECLARATION)
         {
             let (v, e) = convert_json_option(
+                db,
                 option,
                 value,
                 base_path,
@@ -315,6 +317,7 @@ fn parse_own_config_of_json_source_file(
                     if let Some(possible_option) = possible_option.filter(|o| o.name != key_text) {
                         property_set_errors.push(
                             create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+                                db,
                                 Some(source_file),
                                 property_assignment.name(),
                                 extra_key_did_you_mean_diagnostics(parent_option.name).unwrap(),
@@ -323,6 +326,7 @@ fn parse_own_config_of_json_source_file(
                         );
                     } else {
                         property_set_errors.push(create_unknown_option_error(
+                            db,
                             key_text,
                             unknown_name_diag,
                             "", /*unknownOptionErrorText*/
@@ -342,6 +346,7 @@ fn parse_own_config_of_json_source_file(
         {
             if option.is_some_and(|o| std::ptr::eq(o, &raw const *EXTENDS_OPTION_DECLARATION)) {
                 let (config_path, err) = get_extends_config_path_or_array(
+                    db,
                     &value,
                     host,
                     base_path,
@@ -412,21 +417,24 @@ fn declaring_config_file(config_file_name: &str, base_path: &str) -> String {
     tspath::get_normalized_absolute_path(config_file_name, base_path)
 }
 
-fn initializer_of(property_assignment: P<Node>) -> P<Node> {
+fn initializer_of<'db>(property_assignment: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     property_assignment.initializer().unwrap()
 }
 
 // Filled while the config is parsed (and again when it is parsed again); read-only (and read by checker threads)
 // afterwards. The two filled-in fields are `Mutex`es: config parsing is a cold path.
-pub struct TsConfigSourceFile {
+pub struct TsConfigSourceFile<'db> {
     pub extended_source_files: std::sync::Mutex<Vec<String>>,
     pub(crate) config_file_specs: std::sync::Mutex<Option<ConfigFileSpecs>>,
-    pub source_file: P<SourceFile>,
+    pub source_file: P<'db, SourceFile<'db>>,
 }
 
-impl TsConfigSourceFile {
-    pub fn new(source_file: P<SourceFile>) -> P<TsConfigSourceFile> {
-        P::new(TsConfigSourceFile {
+impl<'db> TsConfigSourceFile<'db> {
+    pub fn new(
+        db: crate::ConfigDb<'db>,
+        source_file: P<'db, SourceFile<'db>>,
+    ) -> P<'db, TsConfigSourceFile<'db>> {
+        db.data.writer().split().0.split().0.alloc(TsConfigSourceFile {
             extended_source_files: std::sync::Mutex::new(Vec::new()),
             config_file_specs: std::sync::Mutex::new(None),
             source_file,
@@ -438,18 +446,20 @@ impl TsConfigSourceFile {
     clippy::single_option_map,
     reason = "named Go conversion helper used at the tsconfig/source-file boundary"
 )]
-fn tsconfig_to_source_file(
-    tsconfig_source_file: Option<P<TsConfigSourceFile>>,
-) -> Option<P<SourceFile>> {
+fn tsconfig_to_source_file<'db>(
+    tsconfig_source_file: Option<P<'db, TsConfigSourceFile<'db>>>,
+) -> Option<P<'db, SourceFile<'db>>> {
     tsconfig_source_file.map(|f| f.source_file)
 }
 
-pub fn new_tsconfig_source_file_from_file_path(
+pub fn new_tsconfig_source_file_from_file_path<'db>(
+    db: crate::ConfigDb<'db>,
     config_file_name: &str,
     config_path: Path,
     config_source_text: &str,
-) -> P<TsConfigSourceFile> {
+) -> P<'db, TsConfigSourceFile<'db>> {
     let source_file = tsrs_parser::parse_source_file(
+        db,
         SourceFileParseOptions {
             file_name: config_file_name.to_string(),
             path: config_path,
@@ -458,24 +468,24 @@ pub fn new_tsconfig_source_file_from_file_path(
         config_source_text,
         ScriptKind::JSON,
     );
-    TsConfigSourceFile::new(source_file)
+    TsConfigSourceFile::new(db, source_file)
 }
 
-struct JsonConversionNotifier<'a> {
+struct JsonConversionNotifier<'db, 'a> {
     root_options: &'static CommandLineOption,
     on_property_set: &'a mut dyn FnMut(
         &str,
         CompilerOptionsValue,
-        P<Node>,
+        P<'db, Node<'db>>,
         Option<&'static CommandLineOption>,
         Option<&'static CommandLineOption>,
-    ) -> (CompilerOptionsValue, Vec<P<Diagnostic>>),
+    ) -> (CompilerOptionsValue, Vec<P<'db, Diagnostic<'db>>>),
 }
 
-fn convert_config_file_to_object(
-    source_file: P<SourceFile>,
-    json_conversion_notifier: Option<&mut JsonConversionNotifier>,
-) -> (CompilerOptionsValue, Vec<P<Diagnostic>>) {
+fn convert_config_file_to_object<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    json_conversion_notifier: Option<&mut JsonConversionNotifier<'db, '_>>,
+) -> (CompilerOptionsValue, Vec<P<'db, Diagnostic<'db>>>) {
     let statements = source_file.as_node().statements();
     let root_expression = if statements.is_empty() { None } else { statements[0].expression() };
     if let Some(root_expression) = root_expression
@@ -550,22 +560,24 @@ fn is_compiler_options_value(
     false
 }
 
-pub(crate) fn validate_json_option_value(
+pub(crate) fn validate_json_option_value<'db>(
+    db: crate::ConfigDb<'db>,
     opt: &CommandLineOption,
     val: CompilerOptionsValue,
-    value_expression: Option<P<Node>>,
-    source_file: Option<P<SourceFile>>,
-) -> (CompilerOptionsValue, Vec<P<Diagnostic>>) {
+    value_expression: Option<P<'db, Node<'db>>>,
+    source_file: Option<P<'db, SourceFile<'db>>>,
+) -> (CompilerOptionsValue, Vec<P<'db, Diagnostic<'db>>>) {
     if val.is_null() {
         return (CompilerOptionsValue::Null, Vec::new());
     }
 
-    let mut errors: Vec<P<Diagnostic>> = Vec::new();
+    let mut errors: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
 
     match opt.extra_validation {
         ExtraValidation::Locale => {
             if !locale_parse(val.as_str().unwrap()) {
                 errors.push(create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+                    db,
                     source_file,
                     value_expression,
                     &diagnostics::LOCALE_MUST_BE_AN_IETF_BCP_47_LANGUAGE_TAG_EXAMPLES_COLON_0_1,
@@ -582,16 +594,17 @@ pub(crate) fn validate_json_option_value(
     (val, Vec::new())
 }
 
-fn convert_json_option_of_list_type(
+fn convert_json_option_of_list_type<'db>(
+    db: crate::ConfigDb<'db>,
     option: &'static CommandLineOption,
     values: CompilerOptionsValue,
     base_path: &str,
-    property_assignment: Option<P<Node>>,
-    value_expression: Option<P<Node>>,
-    source_file: Option<P<SourceFile>>,
-) -> (CompilerOptionsValue, Vec<P<Diagnostic>>) {
-    let mut expression: Option<P<Node>> = None;
-    let mut errors: Vec<P<Diagnostic>> = Vec::new();
+    property_assignment: Option<P<'db, Node<'db>>>,
+    value_expression: Option<P<'db, Node<'db>>>,
+    source_file: Option<P<'db, SourceFile<'db>>>,
+) -> (CompilerOptionsValue, Vec<P<'db, Diagnostic<'db>>>) {
+    let mut expression: Option<P<'db, Node<'db>>> = None;
+    let mut errors: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
     match values {
         CompilerOptionsValue::Array(values) => {
             let mut mapped_values = Vec::with_capacity(values.len());
@@ -600,6 +613,7 @@ fn convert_json_option_of_list_type(
                     expression = Some(value_expression.elements()[index]);
                 }
                 let (result, err) = convert_json_option(
+                    db,
                     option.elements().unwrap(),
                     v,
                     base_path,
@@ -656,20 +670,22 @@ pub(crate) fn is_network_path_value(value: &str, base_path: &str) -> bool {
     tspath::is_network_path(&tspath::get_normalized_absolute_path(value, base_path))
 }
 
-fn convert_json_option(
+fn convert_json_option<'db>(
+    db: crate::ConfigDb<'db>,
     opt: &'static CommandLineOption,
     value: CompilerOptionsValue,
     base_path: &str,
-    property_assignment: Option<P<Node>>,
-    value_expression: Option<P<Node>>,
-    source_file: Option<P<SourceFile>>,
-) -> (CompilerOptionsValue, Vec<P<Diagnostic>>) {
+    property_assignment: Option<P<'db, Node<'db>>>,
+    value_expression: Option<P<'db, Node<'db>>>,
+    source_file: Option<P<'db, SourceFile<'db>>>,
+) -> (CompilerOptionsValue, Vec<P<'db, Diagnostic<'db>>>) {
     if opt.is_command_line_only {
         let node_value = property_assignment.and_then(|p| p.name());
         if source_file.is_none() && node_value.is_none() {
             return (
                 CompilerOptionsValue::Null,
                 vec![new_compiler_diagnostic(
+                    db,
                     &diagnostics::OPTION_0_CAN_ONLY_BE_SPECIFIED_ON_COMMAND_LINE,
                     &[&opt.name],
                 )],
@@ -678,6 +694,7 @@ fn convert_json_option(
         return (
             CompilerOptionsValue::Null,
             vec![create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+                db,
                 source_file,
                 node_value,
                 &diagnostics::OPTION_0_CAN_ONLY_BE_SPECIFIED_ON_COMMAND_LINE,
@@ -689,6 +706,7 @@ fn convert_json_option(
         match opt.kind {
             CommandLineOptionKind::List => {
                 return convert_json_option_of_list_type(
+                    db,
                     opt,
                     value,
                     base_path,
@@ -701,6 +719,7 @@ fn convert_json_option(
             CommandLineOptionKind::ListOrElement => {
                 if value.is_slice() {
                     return convert_json_option_of_list_type(
+                        db,
                         opt,
                         value,
                         base_path,
@@ -710,6 +729,7 @@ fn convert_json_option(
                     );
                 }
                 return convert_json_option(
+                    db,
                     opt.elements().unwrap(),
                     value,
                     base_path,
@@ -723,6 +743,7 @@ fn convert_json_option(
                     return (CompilerOptionsValue::Null, Vec::new());
                 }
                 return convert_json_option_of_enum_type(
+                    db,
                     opt,
                     value.as_str().unwrap(),
                     value_expression,
@@ -733,7 +754,7 @@ fn convert_json_option(
         }
 
         let (validated_value, errors) =
-            validate_json_option_value(opt, value, value_expression, source_file);
+            validate_json_option_value(db, opt, value, value_expression, source_file);
         if !errors.is_empty() || validated_value.is_null() {
             (validated_value, errors)
         } else if let CompilerOptionsValue::String(path) = &validated_value
@@ -743,6 +764,7 @@ fn convert_json_option(
             (
                 CompilerOptionsValue::Null,
                 vec![create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+                    db,
                     source_file,
                     value_expression,
                     &diagnostics::NETWORK_PATH_0_IS_NOT_SUPPORTED,
@@ -756,6 +778,7 @@ fn convert_json_option(
         (
             CompilerOptionsValue::Null,
             vec![create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+                db,
                 source_file,
                 value_expression,
                 &diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1,
@@ -765,15 +788,16 @@ fn convert_json_option(
     }
 }
 
-fn get_extends_config_path_or_array(
+fn get_extends_config_path_or_array<'db>(
+    db: crate::ConfigDb<'db>,
     value: &CompilerOptionsValue,
     host: &dyn ParseConfigHost,
     base_path: &str,
     config_file_name: &str,
-    property_assignment: Option<P<Node>>,
-    value_expression: Option<P<Node>>,
-    source_file: Option<P<SourceFile>>,
-) -> (Vec<String>, Vec<P<Diagnostic>>) {
+    property_assignment: Option<P<'db, Node<'db>>>,
+    value_expression: Option<P<'db, Node<'db>>>,
+    source_file: Option<P<'db, SourceFile<'db>>>,
+) -> (Vec<String>, Vec<P<'db, Diagnostic<'db>>>) {
     let mut extended_config_path_array: Vec<String> = Vec::new();
     let mut new_base = base_path.to_string();
     if !config_file_name.is_empty() {
@@ -781,6 +805,7 @@ fn get_extends_config_path_or_array(
     }
     if value.is_null() {
         let (_, errors) = convert_json_option(
+            db,
             &EXTENDS_OPTION_DECLARATION,
             value.clone(),
             base_path,
@@ -792,13 +817,13 @@ fn get_extends_config_path_or_array(
     }
     if let CompilerOptionsValue::String(value) = value {
         let (val, err) =
-            get_extends_config_path(value, host, &new_base, value_expression, source_file);
+            get_extends_config_path(db, value, host, &new_base, value_expression, source_file);
         if !val.is_empty() {
             extended_config_path_array.push(val);
         }
         return (extended_config_path_array, err);
     }
-    let mut errors: Vec<P<Diagnostic>> = Vec::new();
+    let mut errors: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
     if value.is_slice() {
         let items: Vec<CompilerOptionsValue> = match value {
             CompilerOptionsValue::Array(a) => a.clone(),
@@ -808,19 +833,26 @@ fn get_extends_config_path_or_array(
             _ => Vec::new(),
         };
         for (index, file_name) in items.iter().enumerate() {
-            let mut expression: Option<P<Node>> = None;
+            let mut expression: Option<P<'db, Node<'db>>> = None;
             if let Some(value_expression) = value_expression {
                 expression = Some(value_expression.elements()[index]);
             }
             if let CompilerOptionsValue::String(file_name) = file_name {
-                let (val, err) =
-                    get_extends_config_path(file_name, host, &new_base, expression, source_file);
+                let (val, err) = get_extends_config_path(
+                    db,
+                    file_name,
+                    host,
+                    &new_base,
+                    expression,
+                    source_file,
+                );
                 if !val.is_empty() {
                     extended_config_path_array.push(val);
                 }
                 errors.extend(err);
             } else {
                 let (_, err) = convert_json_option(
+                    db,
                     EXTENDS_OPTION_DECLARATION.elements().unwrap(),
                     file_name.clone(),
                     base_path,
@@ -833,6 +865,7 @@ fn get_extends_config_path_or_array(
         }
     } else {
         let (_, err) = convert_json_option(
+            db,
             &EXTENDS_OPTION_DECLARATION,
             value.clone(),
             base_path,
@@ -845,18 +878,20 @@ fn get_extends_config_path_or_array(
     (extended_config_path_array, errors)
 }
 
-fn get_extends_config_path(
+fn get_extends_config_path<'db>(
+    db: crate::ConfigDb<'db>,
     extended_config: &str,
     host: &dyn ParseConfigHost,
     base_path: &str,
-    value_expression: Option<P<Node>>,
-    source_file: Option<P<SourceFile>>,
-) -> (String, Vec<P<Diagnostic>>) {
+    value_expression: Option<P<'db, Node<'db>>>,
+    source_file: Option<P<'db, SourceFile<'db>>>,
+) -> (String, Vec<P<'db, Diagnostic<'db>>>) {
     let extended_config = tspath::normalize_slashes(extended_config);
-    let mut errors: Vec<P<Diagnostic>> = Vec::new();
+    let mut errors: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
     let error_file = source_file;
     if is_network_path_value(&extended_config, base_path) {
         errors.push(create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+            db,
             error_file,
             value_expression,
             &diagnostics::NETWORK_PATH_0_IS_NOT_SUPPORTED,
@@ -876,6 +911,7 @@ fn get_extends_config_path(
             extended_config_path += tspath::EXTENSION_JSON;
             if !host.fs().file_exists(&extended_config_path) {
                 errors.push(create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+                    db,
                     error_file,
                     value_expression,
                     &diagnostics::FILE_0_NOT_FOUND,
@@ -889,6 +925,7 @@ fn get_extends_config_path(
     // If the path isn't a rooted or relative path, resolve like a module
     let resolver_host = ResolverHost { host };
     let resolved = tsrs_module::resolve_config(
+        db,
         &extended_config,
         &tspath::combine_paths(base_path, &["tsconfig.json"]),
         &resolver_host,
@@ -898,6 +935,7 @@ fn get_extends_config_path(
     }
     if extended_config.is_empty() {
         errors.push(create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+            db,
             error_file,
             value_expression,
             &diagnostics::COMPILER_OPTION_0_CANNOT_BE_GIVEN_AN_EMPTY_STRING,
@@ -905,6 +943,7 @@ fn get_extends_config_path(
         ));
     } else {
         errors.push(create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+            db,
             error_file,
             value_expression,
             &diagnostics::FILE_0_NOT_FOUND,
@@ -916,7 +955,9 @@ fn get_extends_config_path(
 
 // Go `map[string]*CommandLineOption`.
 #[derive(Clone, Debug, Default)]
-pub struct CommandLineOptionNameMap(pub(crate) FxHashMap<&'static str, &'static CommandLineOption>);
+pub struct CommandLineOptionNameMap(
+    pub(crate) FxHashMap<std::borrow::Cow<'static, str>, &'static CommandLineOption>,
+);
 
 impl CommandLineOptionNameMap {
     pub fn get(&self, name: &str) -> Option<&'static CommandLineOption> {
@@ -942,9 +983,9 @@ pub(crate) fn command_line_options_to_map(
     let mut result =
         FxHashMap::with_capacity_and_hasher(compiler_options.len() * 2, rustc_hash::FxBuildHasher);
     result.extend(compiler_options.iter().flat_map(|option| {
-        let lower: &'static str =
-            tsrs_core::alloc_str(&tsrs_core::stringutil::go_strings_to_lower(option.name));
-        [(option.name, *option), (lower, *option)]
+        use std::borrow::Cow;
+        let lower = tsrs_core::stringutil::go_strings_to_lower(option.name);
+        [(Cow::Borrowed(option.name), *option), (Cow::Owned(lower), *option)]
     }));
     CommandLineOptionNameMap(result)
 }
@@ -952,7 +993,7 @@ pub(crate) fn command_line_options_to_map(
 pub static COMMAND_LINE_COMPILER_OPTIONS_MAP: LazyLock<CommandLineOptionNameMap> =
     LazyLock::new(|| command_line_options_to_map(&OPTIONS_DECLARATIONS));
 
-pub(crate) fn convert_map_to_options<O: OptionParser>(
+pub(crate) fn convert_map_to_options<'db, O: OptionParser<'db>>(
     compiler_options: &OrderedMap<String, CompilerOptionsValue>,
     mut result: O,
 ) -> O {
@@ -963,12 +1004,13 @@ pub(crate) fn convert_map_to_options<O: OptionParser>(
     result
 }
 
-fn convert_options_from_json<O: OptionParser>(
+fn convert_options_from_json<'db, O: OptionParser<'db>>(
+    db: crate::ConfigDb<'db>,
     options_name_map: &CommandLineOptionNameMap,
     json_options: &CompilerOptionsValue,
     base_path: &str,
     mut result: O,
-) -> (O, Vec<P<Diagnostic>>) {
+) -> (O, Vec<P<'db, Diagnostic<'db>>>) {
     if json_options.is_null() {
         return (result, Vec::new());
     }
@@ -976,7 +1018,7 @@ fn convert_options_from_json<O: OptionParser>(
         // !!! probably should be an error
         return (result, Vec::new());
     };
-    let mut errors: Vec<P<Diagnostic>> = Vec::new();
+    let mut errors: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
     for (key, value) in json_map {
         let opt = options_name_map.get(key);
         if let Some(opt) = opt
@@ -984,6 +1026,7 @@ fn convert_options_from_json<O: OptionParser>(
         {
             // Case-insensitive match found but exact case doesn't match - provide "did you mean" suggestion
             errors.push(create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+                db,
                 None,
                 None,
                 result.unknown_did_you_mean_diagnostic(),
@@ -993,6 +1036,7 @@ fn convert_options_from_json<O: OptionParser>(
         }
         let Some(opt) = opt else {
             errors.push(create_unknown_option_error(
+                db,
                 key,
                 result.unknown_option_diagnostic(),
                 "",
@@ -1006,7 +1050,7 @@ fn convert_options_from_json<O: OptionParser>(
         };
 
         let (convert_json, err) =
-            convert_json_option(opt, value.clone(), base_path, None, None, None);
+            convert_json_option(db, opt, value.clone(), base_path, None, None, None);
         errors.extend(err);
         let compiler_options_err = result.parse_option(key, &convert_json);
         errors.extend(compiler_options_err);
@@ -1014,12 +1058,12 @@ fn convert_options_from_json<O: OptionParser>(
     (result, errors)
 }
 
-fn convert_array_literal_expression_to_json(
-    source_file: P<SourceFile>,
-    elements: &[P<Node>],
+fn convert_array_literal_expression_to_json<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    elements: &[P<'db, Node<'db>>],
     element_option: Option<&'static CommandLineOption>,
     return_value: bool,
-) -> (CompilerOptionsValue, Vec<P<Diagnostic>>) {
+) -> (CompilerOptionsValue, Vec<P<'db, Diagnostic<'db>>>) {
     if !return_value {
         for element in elements {
             convert_property_value_to_json(
@@ -1038,7 +1082,7 @@ fn convert_array_literal_expression_to_json(
         // The parser will produce nil slices instead of allocating empty ones.
         return (CompilerOptionsValue::Array(Vec::new()), Vec::new());
     }
-    let mut errors: Vec<P<Diagnostic>> = Vec::new();
+    let mut errors: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
     let mut value: Option<Vec<CompilerOptionsValue>> = None;
     for element in elements {
         let (converted_value, err) = convert_property_value_to_json(
@@ -1068,12 +1112,14 @@ fn directory_of_combined_path(file_name: &str, base_path: &str) -> String {
 // ParseConfigFileTextToJson parses the text of the tsconfig.json file
 // fileName is the path to the config file
 // jsonText is the text of the config file
-pub fn parse_config_file_text_to_json(
+pub fn parse_config_file_text_to_json<'db>(
+    db: crate::ConfigDb<'db>,
     file_name: &str,
     path: Path,
     json_text: &str,
-) -> (CompilerOptionsValue, Vec<P<Diagnostic>>) {
+) -> (CompilerOptionsValue, Vec<P<'db, Diagnostic<'db>>>) {
     let json_source_file = tsrs_parser::parse_source_file(
+        db,
         SourceFileParseOptions { file_name: file_name.to_string(), path, ..Default::default() },
         json_text,
         ScriptKind::JSON,
@@ -1110,7 +1156,7 @@ pub struct ResolverHost<'h> {
     pub(crate) host: &'h dyn ParseConfigHost,
 }
 
-impl tsrs_module::ResolutionHost for ResolverHost<'_> {
+impl tsrs_module::ResolutionHost<'_> for ResolverHost<'_> {
     fn fs(&self) -> &dyn FS {
         self.host.fs()
     }
@@ -1120,19 +1166,21 @@ impl tsrs_module::ResolutionHost for ResolverHost<'_> {
     }
 }
 
-pub fn parse_json_source_file_config_file_content(
-    source_file: P<TsConfigSourceFile>,
+pub fn parse_json_source_file_config_file_content<'db>(
+    db: crate::ConfigDb<'db>,
+    source_file: P<'db, TsConfigSourceFile<'db>>,
     host: &dyn ParseConfigHost,
     base_path: &str,
     existing_options: Option<&CompilerOptions>,
     existing_options_raw: Option<&CompilerOptionsValue>,
     config_file_name: &str,
     resolution_stack: &[Path],
-    extended_config_cache: Option<&dyn ExtendedConfigCache>,
-) -> ParsedCommandLine {
+    extended_config_cache: Option<&dyn ExtendedConfigCache<'db>>,
+) -> ParsedCommandLine<'db> {
     // tracing?.push(tracing.Phase.Parse, "parseJsonSourceFileConfigFileContent", { path: sourceFile.fileName });
     // tracing?.pop();
     parse_json_config_file_content_worker(
+        db,
         None, /*json*/
         Some(source_file),
         host,
@@ -1145,19 +1193,20 @@ pub fn parse_json_source_file_config_file_content(
     )
 }
 
-fn convert_object_literal_expression_to_json(
-    source_file: P<SourceFile>,
+fn convert_object_literal_expression_to_json<'db>(
+    source_file: P<'db, SourceFile<'db>>,
     return_value: bool,
-    node: P<Node>,
+    node: P<'db, Node<'db>>,
     object_option: Option<&'static CommandLineOption>,
-    mut json_conversion_notifier: Option<&mut JsonConversionNotifier>,
-) -> (CompilerOptionsValue, Vec<P<Diagnostic>>) {
+    mut json_conversion_notifier: Option<&mut JsonConversionNotifier<'db, '_>>,
+) -> (CompilerOptionsValue, Vec<P<'db, Diagnostic<'db>>>) {
     let mut result: Option<OrderedMap<String, CompilerOptionsValue>> =
         if return_value { Some(OrderedMap::default()) } else { None };
-    let mut errors: Vec<P<Diagnostic>> = Vec::new();
+    let mut errors: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
     for element in node.as_object_literal_expression().properties.nodes().iter().copied() {
         if element.kind() != Kind::PropertyAssignment {
             errors.push(new_diagnostic(
+                source_file.db,
                 Some(source_file),
                 element.loc(),
                 &diagnostics::PROPERTY_ASSIGNMENT_EXPECTED,
@@ -1168,6 +1217,7 @@ fn convert_object_literal_expression_to_json(
 
         if let Some(token) = element.question_token() {
             errors.push(new_diagnostic(
+                source_file.db,
                 Some(source_file),
                 token.loc(),
                 &diagnostics::THE_0_MODIFIER_CAN_ONLY_BE_USED_IN_TYPE_SCRIPT_FILES,
@@ -1226,12 +1276,12 @@ fn convert_object_literal_expression_to_json(
 // convertToJson converts the json syntax tree into the json value and report errors
 // This returns the json value (apart from checking errors) only if returnValue provided is true.
 // Otherwise it just checks the errors and returns undefined
-fn convert_to_json(
-    source_file: P<SourceFile>,
-    root_expression: Option<P<Node>>,
+fn convert_to_json<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    root_expression: Option<P<'db, Node<'db>>>,
     return_value: bool,
-    json_conversion_notifier: Option<&mut JsonConversionNotifier>,
-) -> (CompilerOptionsValue, Vec<P<Diagnostic>>) {
+    json_conversion_notifier: Option<&mut JsonConversionNotifier<'db, '_>>,
+) -> (CompilerOptionsValue, Vec<P<'db, Diagnostic<'db>>>) {
     let Some(root_expression) = root_expression else {
         if return_value {
             return (CompilerOptionsValue::EmptyStruct, Vec::new());
@@ -1248,17 +1298,17 @@ fn convert_to_json(
     )
 }
 
-fn is_double_quoted_string(node: P<Node>) -> bool {
+fn is_double_quoted_string<'db>(node: P<'db, Node<'db>>) -> bool {
     tsrs_ast::is_string_literal(node)
 }
 
-fn convert_property_value_to_json(
-    source_file: P<SourceFile>,
-    value_expression: P<Node>,
+fn convert_property_value_to_json<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    value_expression: P<'db, Node<'db>>,
     option: Option<&'static CommandLineOption>,
     return_value: bool,
-    json_conversion_notifier: Option<&mut JsonConversionNotifier>,
-) -> (CompilerOptionsValue, Vec<P<Diagnostic>>) {
+    json_conversion_notifier: Option<&mut JsonConversionNotifier<'db, '_>>,
+) -> (CompilerOptionsValue, Vec<P<'db, Diagnostic<'db>>>) {
     match value_expression.kind() {
         Kind::TrueKeyword => return (CompilerOptionsValue::Bool(true), Vec::new()),
         Kind::FalseKeyword => return (CompilerOptionsValue::Bool(false), Vec::new()),
@@ -1269,6 +1319,7 @@ fn convert_property_value_to_json(
                 return (
                     CompilerOptionsValue::String(value_expression.text().to_string()),
                     vec![new_diagnostic(
+                        source_file.db,
                         Some(source_file),
                         value_expression.loc(),
                         &diagnostics::STRING_LITERAL_WITH_DOUBLE_QUOTES_EXPECTED,
@@ -1324,13 +1375,14 @@ fn convert_property_value_to_json(
     // Not in expected format
     let errors = if let Some(option) = option {
         vec![new_diagnostic(
+            source_file.db,
             Some(source_file),
             value_expression.loc(),
             &diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1,
             &[&option.name, &get_compiler_option_value_type_string(option)],
         )]
     } else {
-        vec![new_diagnostic(
+        vec![new_diagnostic(source_file.db,
             Some(source_file),
             value_expression.loc(),
             &diagnostics::PROPERTY_VALUE_CAN_ONLY_BE_STRING_LITERAL_NUMERIC_LITERAL_TRUE_FALSE_NULL_OBJECT_LITERAL_OR_ARRAY_LITERAL,
@@ -1344,21 +1396,23 @@ fn convert_property_value_to_json(
 // jsonNode: The contents of the config file to parse
 // host: Instance of ParseConfigHost used to enumerate files in folder.
 // basePath: A root directory to resolve relative path entries in the config file to. e.g. outDir
-pub fn parse_json_config_file_content(
+pub fn parse_json_config_file_content<'db>(
+    db: crate::ConfigDb<'db>,
     json: CompilerOptionsValue,
     host: &dyn ParseConfigHost,
     base_path: &str,
     existing_options: Option<&CompilerOptions>,
     config_file_name: &str,
     resolution_stack: &[Path],
-    extended_config_cache: Option<&dyn ExtendedConfigCache>,
-) -> ParsedCommandLine {
+    extended_config_cache: Option<&dyn ExtendedConfigCache<'db>>,
+) -> ParsedCommandLine<'db> {
     let normalized = normalize_json_value(json);
     let json_object = match normalized {
         CompilerOptionsValue::Object(m) => m,
         _ => OrderedMap::default(),
     };
     parse_json_config_file_content_worker(
+        db,
         Some(json_object),
         None, /*sourceFile*/
         host,
@@ -1393,7 +1447,9 @@ fn normalize_json_value(value: CompilerOptionsValue) -> CompilerOptionsValue {
 }
 
 // convertToObject converts the json syntax tree into the json value
-fn convert_to_object(source_file: P<SourceFile>) -> (CompilerOptionsValue, Vec<P<Diagnostic>>) {
+fn convert_to_object<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+) -> (CompilerOptionsValue, Vec<P<'db, Diagnostic<'db>>>) {
     let statements = source_file.as_node().statements();
     let root_expression = if statements.is_empty() { None } else { statements[0].expression() };
     convert_to_json(
@@ -1431,13 +1487,15 @@ fn get_default_type_acquisition(config_file_name: &str) -> TypeAcquisition {
     options
 }
 
-fn convert_compiler_options_from_json_worker(
+fn convert_compiler_options_from_json_worker<'db>(
+    db: crate::ConfigDb<'db>,
     json_options: &CompilerOptionsValue,
     base_path: &str,
     config_file_name: &str,
-) -> (CompilerOptions, Vec<P<Diagnostic>>) {
+) -> (CompilerOptions, Vec<P<'db, Diagnostic<'db>>>) {
     let options = get_default_compiler_options(config_file_name);
     let (parser, errors) = convert_options_from_json(
+        db,
         &COMMAND_LINE_COMPILER_OPTIONS_MAP,
         json_options,
         base_path,
@@ -1450,13 +1508,15 @@ fn convert_compiler_options_from_json_worker(
     (options, errors)
 }
 
-fn convert_type_acquisition_from_json_worker(
+fn convert_type_acquisition_from_json_worker<'db>(
+    db: crate::ConfigDb<'db>,
     json_options: &CompilerOptionsValue,
     base_path: &str,
     config_file_name: &str,
-) -> (TypeAcquisition, Vec<P<Diagnostic>>) {
+) -> (TypeAcquisition, Vec<P<'db, Diagnostic<'db>>>) {
     let options = get_default_type_acquisition(config_file_name);
     let (parser, errors) = convert_options_from_json(
+        db,
         TYPE_ACQUISITION_DECLARATION.element_options.as_ref().unwrap(),
         json_options,
         base_path,
@@ -1465,26 +1525,30 @@ fn convert_type_acquisition_from_json_worker(
     (parser.0, errors)
 }
 
-fn parse_own_config_of_json(
+fn parse_own_config_of_json<'db>(
+    db: crate::ConfigDb<'db>,
     mut json: OrderedMap<String, CompilerOptionsValue>,
     host: &dyn ParseConfigHost,
     base_path: &str,
     config_file_name: &str,
-) -> (ParsedTsconfig, Vec<P<Diagnostic>>) {
-    let mut errors: Vec<P<Diagnostic>> = Vec::new();
+) -> (ParsedTsconfig<'db>, Vec<P<'db, Diagnostic<'db>>>) {
+    let mut errors: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
     if json.contains_key(&"excludes".to_string()) {
         errors.push(new_compiler_diagnostic(
+            db,
             &diagnostics::UNKNOWN_OPTION_EXCLUDES_DID_YOU_MEAN_EXCLUDE,
             &[],
         ));
     }
     let null = CompilerOptionsValue::Null;
     let (options, err) = convert_compiler_options_from_json_worker(
+        db,
         json.get("compilerOptions").unwrap_or(&null),
         base_path,
         config_file_name,
     );
     let (type_acquisition, err2) = convert_type_acquisition_from_json_worker(
+        db,
         json.get("typeAcquisition").unwrap_or(&null),
         base_path,
         config_file_name,
@@ -1493,6 +1557,7 @@ fn parse_own_config_of_json(
     errors.extend(err2);
     if let Some(compile_on_save) = json.get("compileOnSave") {
         let (converted, compile_on_save_errors) = convert_json_option(
+            db,
             &COMPILE_ON_SAVE_COMMAND_LINE_OPTION,
             compile_on_save.clone(),
             base_path,
@@ -1510,6 +1575,7 @@ fn parse_own_config_of_json(
         && *extends != CompilerOptionsValue::String(String::new())
     {
         let (path, err) = get_extends_config_path_or_array(
+            db,
             extends,
             host,
             base_path,
@@ -1532,17 +1598,19 @@ fn parse_own_config_of_json(
     (parsed_config, errors)
 }
 
-fn read_json_config_file(
+fn read_json_config_file<'db>(
+    db: crate::ConfigDb<'db>,
     file_name: &str,
     path: Path,
     read_file: impl FnOnce(&str) -> Option<String>,
-) -> (P<TsConfigSourceFile>, Vec<P<Diagnostic>>) {
-    let (text, diagnostic) = try_read_file(file_name, read_file, Vec::new());
+) -> (P<'db, TsConfigSourceFile<'db>>, Vec<P<'db, Diagnostic<'db>>>) {
+    let (text, diagnostic) = try_read_file(db, file_name, read_file, Vec::new());
     if text.is_empty() {
-        let factory = NodeFactory::default();
+        let factory = NodeFactory::fresh(db);
         let statements = factory.new_node_list(Vec::new());
         let end_of_file = factory.new_token(Kind::EndOfFile);
         let file = TsConfigSourceFile::new(
+            db,
             factory
                 .new_source_file(
                     SourceFileParseOptions {
@@ -1560,29 +1628,34 @@ fn read_json_config_file(
         (file, diagnostic)
     } else {
         (
-            TsConfigSourceFile::new(tsrs_parser::parse_source_file(
-                SourceFileParseOptions {
-                    file_name: file_name.to_string(),
-                    path,
-                    ..Default::default()
-                },
-                &text,
-                ScriptKind::JSON,
-            )),
+            TsConfigSourceFile::new(
+                db,
+                tsrs_parser::parse_source_file(
+                    db,
+                    SourceFileParseOptions {
+                        file_name: file_name.to_string(),
+                        path,
+                        ..Default::default()
+                    },
+                    &text,
+                    ScriptKind::JSON,
+                ),
+            ),
             diagnostic,
         )
     }
 }
 
-fn get_extended_config(
-    source_file: Option<P<TsConfigSourceFile>>,
+fn get_extended_config<'db>(
+    db: crate::ConfigDb<'db>,
+    source_file: Option<P<'db, TsConfigSourceFile<'db>>>,
     extended_config_file_name: &str,
     host: &dyn ParseConfigHost,
     resolution_stack: &[Path],
-    extended_config_cache: Option<&dyn ExtendedConfigCache>,
-    result: &mut ExtendsResult,
-) -> (P<ExtendedConfigCacheEntry>, Vec<P<Diagnostic>>) {
-    let mut errors: Vec<P<Diagnostic>> = Vec::new();
+    extended_config_cache: Option<&dyn ExtendedConfigCache<'db>>,
+    result: &mut ExtendsResult<'db>,
+) -> (P<'db, ExtendedConfigCacheEntry<'db>>, Vec<P<'db, Diagnostic<'db>>>) {
+    let mut errors: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
     let extended_config_path = tspath::to_path(
         extended_config_file_name,
         host.get_current_directory(),
@@ -1602,6 +1675,7 @@ fn get_extended_config(
                 host,
             ),
         _ => parse_extended_config(
+            db,
             extended_config_file_name,
             extended_config_path,
             resolution_stack,
@@ -1630,15 +1704,16 @@ fn get_extended_config(
     (cache_entry, errors)
 }
 
-pub fn parse_extended_config(
+pub fn parse_extended_config<'db>(
+    db: crate::ConfigDb<'db>,
     file_name: &str,
     path: Path,
     resolution_stack: &[Path],
     host: &dyn ParseConfigHost,
-    extended_config_cache: Option<&dyn ExtendedConfigCache>,
-) -> P<ExtendedConfigCacheEntry> {
+    extended_config_cache: Option<&dyn ExtendedConfigCache<'db>>,
+) -> P<'db, ExtendedConfigCacheEntry<'db>> {
     let (extended_result, read_errors) =
-        read_json_config_file(file_name, path, |f| host.fs().read_file(f));
+        read_json_config_file(db, file_name, path, |f| host.fs().read_file(f));
     let mut entry = ExtendedConfigCacheEntry {
         extended_result: Some(extended_result),
         extended_config: None,
@@ -1647,16 +1722,17 @@ pub fn parse_extended_config(
 
     if !read_errors.is_empty() {
         entry.errors = read_errors;
-        return P::new(entry);
+        return db.data.writer().split().0.split().1.alloc(entry);
     }
 
     let parse_diagnostics = extended_result.source_file.diagnostics();
     if !parse_diagnostics.is_empty() {
         entry.errors = parse_diagnostics.to_vec();
-        return P::new(entry);
+        return db.data.writer().split().0.split().1.alloc(entry);
     }
 
     let (extended_config, parse_errors) = parse_config(
+        db,
         None,
         Some(extended_result),
         host,
@@ -1667,24 +1743,25 @@ pub fn parse_extended_config(
     );
     entry.extended_config = Some(extended_config);
     entry.errors = parse_errors;
-    P::new(entry)
+    db.data.writer().split().0.split().1.alloc(entry)
 }
 
 // parseConfig just extracts options/include/exclude/files out of a config file.
 // It does not resolve the included files.
-pub fn parse_config(
+pub fn parse_config<'db>(
+    db: crate::ConfigDb<'db>,
     json: Option<OrderedMap<String, CompilerOptionsValue>>,
-    source_file: Option<P<TsConfigSourceFile>>,
+    source_file: Option<P<'db, TsConfigSourceFile<'db>>>,
     host: &dyn ParseConfigHost,
     base_path: &str,
     config_file_name: &str,
     resolution_stack: &[Path],
-    extended_config_cache: Option<&dyn ExtendedConfigCache>,
-) -> (ParsedTsconfig, Vec<P<Diagnostic>>) {
+    extended_config_cache: Option<&dyn ExtendedConfigCache<'db>>,
+) -> (ParsedTsconfig<'db>, Vec<P<'db, Diagnostic<'db>>>) {
     let base_path = tspath::normalize_slashes(base_path);
     let resolved_path =
         tspath::to_path(config_file_name, &base_path, host.fs().use_case_sensitive_file_names());
-    let mut errors: Vec<P<Diagnostic>> = Vec::new();
+    let mut errors: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
     if let Some(cycle_start) = resolution_stack.iter().position(|path| *path == resolved_path) {
         let cycle = resolution_stack[cycle_start..]
             .iter()
@@ -1693,6 +1770,7 @@ pub fn parse_config(
             .collect::<Vec<_>>()
             .join(" -> ");
         errors.push(new_compiler_diagnostic(
+            db,
             &diagnostics::CIRCULARITY_DETECTED_WHILE_RESOLVING_CONFIGURATION_COLON_0,
             &[&cycle],
         ));
@@ -1721,8 +1799,9 @@ pub fn parse_config(
     }
 
     let (mut own_config, err) = match json {
-        Some(json) => parse_own_config_of_json(json, host, &base_path, config_file_name),
+        Some(json) => parse_own_config_of_json(db, json, host, &base_path, config_file_name),
         None => parse_own_config_of_json_source_file(
+            db,
             tsconfig_to_source_file(source_file).unwrap(),
             host,
             &base_path,
@@ -1758,6 +1837,7 @@ pub fn parse_config(
         };
         for extended_config_path in &extended_config_paths {
             apply_extended_config(
+                db,
                 &mut result,
                 extended_config_path,
                 &own_config,
@@ -1823,18 +1903,20 @@ pub fn parse_config(
     (own_config, errors)
 }
 
-fn apply_extended_config(
-    result: &mut ExtendsResult,
+fn apply_extended_config<'db>(
+    db: crate::ConfigDb<'db>,
+    result: &mut ExtendsResult<'db>,
     extended_config_path: &str,
-    own_config: &ParsedTsconfig,
-    source_file: Option<P<TsConfigSourceFile>>,
+    own_config: &ParsedTsconfig<'db>,
+    source_file: Option<P<'db, TsConfigSourceFile<'db>>>,
     host: &dyn ParseConfigHost,
     base_path: &str,
     resolution_stack: &[Path],
-    extended_config_cache: Option<&dyn ExtendedConfigCache>,
-    errors: &mut Vec<P<Diagnostic>>,
+    extended_config_cache: Option<&dyn ExtendedConfigCache<'db>>,
+    errors: &mut Vec<P<'db, Diagnostic<'db>>>,
 ) {
     let (cache_entry, extended_errors) = get_extended_config(
+        db,
         source_file,
         extended_config_path,
         host,
@@ -1875,7 +1957,7 @@ fn apply_extended_config(
             })
             .collect()
     };
-    let mut set_property_value = |property_name: &str, result: &mut ExtendsResult| {
+    let mut set_property_value = |property_name: &str, result: &mut ExtendsResult<'db>| {
         if let CompilerOptionsValue::Object(raw_map) = &own_config.raw
             && raw_map.contains_key(property_name)
         {
@@ -1966,17 +2048,18 @@ struct ExtensionOutput {
 // host: Instance of ParseConfigHost used to enumerate files in folder.
 // basePath: A root directory to resolve relative path entries in the config file to. e.g. outDir
 // resolutionStack: Only present for backwards-compatibility. Should be empty.
-fn parse_json_config_file_content_worker(
+fn parse_json_config_file_content_worker<'db>(
+    db: crate::ConfigDb<'db>,
     json: Option<OrderedMap<String, CompilerOptionsValue>>,
-    source_file: Option<P<TsConfigSourceFile>>,
+    source_file: Option<P<'db, TsConfigSourceFile<'db>>>,
     host: &dyn ParseConfigHost,
     base_path: &str,
     existing_options: Option<&CompilerOptions>,
     existing_options_raw: Option<&CompilerOptionsValue>,
     config_file_name: &str,
     resolution_stack: &[Path],
-    extended_config_cache: Option<&dyn ExtendedConfigCache>,
-) -> ParsedCommandLine {
+    extended_config_cache: Option<&dyn ExtendedConfigCache<'db>>,
+) -> ParsedCommandLine<'db> {
     assert!((json.is_none() && source_file.is_some()) || (json.is_some() && source_file.is_none()));
 
     let base_path_for_file_names = if config_file_name.is_empty() {
@@ -1986,6 +2069,7 @@ fn parse_json_config_file_content_worker(
     };
 
     let (mut parsed_config, mut errors) = parse_config(
+        db,
         json,
         source_file,
         host,
@@ -2010,7 +2094,7 @@ fn parse_json_config_file_content_worker(
     let get_prop_from_raw = |prop: &str,
                              validate_element: &dyn Fn(&CompilerOptionsValue) -> bool,
                              element_type_name: &str,
-                             errors: &mut Vec<P<Diagnostic>>|
+                             errors: &mut Vec<P<'db, Diagnostic<'db>>>|
      -> PropOfRaw {
         if let Some(value) = raw_config.get(prop)
             && !value.is_null()
@@ -2028,6 +2112,7 @@ fn parse_json_config_file_content_worker(
                     && !a.iter().all(validate_element)
                 {
                     errors.push(new_compiler_diagnostic(
+                        db,
                         &diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1,
                         &[&prop, &element_type_name],
                     ));
@@ -2035,6 +2120,7 @@ fn parse_json_config_file_content_worker(
                 return PropOfRaw { slice_value: result, wrong_value: "" };
             } else if source_file.is_none() {
                 errors.push(new_compiler_diagnostic(
+                    db,
                     &diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1,
                     &[&prop, &"Array"],
                 ));
@@ -2078,6 +2164,7 @@ fn parse_json_config_file_content_worker(
                 ));
             } else {
                 errors.push(new_compiler_diagnostic(
+                    db,
                     &diagnostics::THE_FILES_LIST_IN_CONFIG_FILE_0_IS_EMPTY,
                     &[&config_file_name],
                 ));
@@ -2121,6 +2208,7 @@ fn parse_json_config_file_content_worker(
     if let Some(include_specs) = &include_specs.slice_value {
         let err;
         (validated_include_specs_before_substitution, err) = validate_specs(
+            db,
             include_specs,
             true, /*disallowTrailingRecursion*/
             &base_path_for_file_names,
@@ -2139,6 +2227,7 @@ fn parse_json_config_file_content_worker(
     if let Some(exclude_specs) = &exclude_specs.slice_value {
         let err;
         (validated_exclude_specs, err) = validate_specs(
+            db,
             exclude_specs,
             false, /*disallowTrailingRecursion*/
             &base_path_for_file_names,
@@ -2162,6 +2251,7 @@ fn parse_json_config_file_content_worker(
             };
             if is_network_path_value(spec, &base_path_for_file_names) {
                 errors.push(create_diagnostic_for_spec(
+                    db,
                     tsconfig_to_source_file(source_file),
                     "files",
                     &diagnostics::NETWORK_PATH_0_IS_NOT_SUPPORTED,
@@ -2209,7 +2299,7 @@ fn parse_json_config_file_content_worker(
     let content_mappers_of_raw =
         get_prop_from_raw("contentMappers", &is_object, "object", &mut errors);
     for (i, element) in content_mappers_of_raw.slice_value.iter().flatten().enumerate() {
-        let (mapper, mapper_errors) = parse_content_mapper(element);
+        let (mapper, mapper_errors) = parse_content_mapper(db, element);
         errors.extend(mapper_errors.into_iter().map(|mapper_error| {
             set_content_mapper_diagnostic_location(
                 mapper_error,
@@ -2222,8 +2312,12 @@ fn parse_json_config_file_content_worker(
         };
         let raw_mapper = element.as_object().unwrap();
         {
-            let (manifest, package_directory, diagnostic) =
-                resolve_content_mapper_manifest(host, &containing_file, &mapper.definition.package);
+            let (manifest, package_directory, diagnostic) = resolve_content_mapper_manifest(
+                db,
+                host,
+                &containing_file,
+                &mapper.definition.package,
+            );
             mapper.package_directory = package_directory;
             if let Some(diagnostic) = diagnostic {
                 errors.push(set_content_mapper_diagnostic_location(
@@ -2238,7 +2332,7 @@ fn parse_json_config_file_content_worker(
                     let Some(default_extensions) = mapper.manifest.default_extensions.clone()
                     else {
                         errors.push(set_content_mapper_diagnostic_location(
-                            new_compiler_diagnostic(
+                            new_compiler_diagnostic(db,
                                 &diagnostics::CONTENT_MAPPER_0_MUST_SPECIFY_EXTENSIONS_IN_TSCONFIG_OR_ITS_PACKAGE_MANIFEST,
                                 &[&mapper.definition.package],
                             ),
@@ -2262,7 +2356,7 @@ fn parse_json_config_file_content_worker(
         for spec in mapper.definition.include.iter().flatten() {
             if let Some(diagnostic) = spec_to_diagnostic(spec, true, &base_path_for_file_names) {
                 errors.push(set_content_mapper_diagnostic_location(
-                    new_compiler_diagnostic(diagnostic, &[spec]),
+                    new_compiler_diagnostic(db, diagnostic, &[spec]),
                     content_mapper_source_file,
                     get_content_mapper_syntax(content_mapper_source_file, Some(i), "include"),
                 ));
@@ -2312,6 +2406,7 @@ fn parse_json_config_file_content_worker(
             if !ext.starts_with('.') {
                 errors.push(set_content_mapper_diagnostic_location(
                     new_compiler_diagnostic(
+                        db,
                         &diagnostics::CONTENT_MAPPER_FILE_EXTENSION_0_MUST_BEGIN_WITH_A,
                         &[ext],
                     ),
@@ -2321,6 +2416,7 @@ fn parse_json_config_file_content_worker(
             } else if ext.contains('/') || ext.contains('\\') {
                 errors.push(set_content_mapper_diagnostic_location(
                     new_compiler_diagnostic(
+                        db,
                         &diagnostics::CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS,
                         &[ext],
                     ),
@@ -2329,7 +2425,7 @@ fn parse_json_config_file_content_worker(
                 ));
             } else if has_reserved_source_extension(ext) {
                 errors.push(set_content_mapper_diagnostic_location(
-                    new_compiler_diagnostic(
+                    new_compiler_diagnostic(db,
                         &diagnostics::CONTENT_MAPPER_FILE_EXTENSION_0_CANNOT_BE_REGISTERED_BECAUSE_IT_ENDS_IN_A_BUILT_IN_EXTENSION,
                         &[ext],
                     ),
@@ -2341,7 +2437,7 @@ fn parse_json_config_file_content_worker(
                 let seen_by_fallback = seen_content_mapper_extensions.contains(&canonical_ext);
                 if seen_by_mapper || seen_by_fallback && mapper.definition.include.is_none() {
                     errors.push(set_content_mapper_diagnostic_location(
-                        new_compiler_diagnostic(
+                        new_compiler_diagnostic(db,
                             &diagnostics::CONTENT_MAPPER_FILE_EXTENSION_0_IS_REGISTERED_BY_MORE_THAN_ONE_CONTENT_MAPPER,
                             &[ext],
                         ),
@@ -2370,11 +2466,12 @@ fn parse_json_config_file_content_worker(
             for extension in [source_extension, output_extension] {
                 let diagnostic = if extension.contains('/') || extension.contains('\\') {
                     Some(new_compiler_diagnostic(
+                        db,
                         &diagnostics::CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS,
                         &[extension],
                     ))
                 } else if !is_valid_extension(extension) {
-                    Some(new_compiler_diagnostic(
+                    Some(new_compiler_diagnostic(db,
                         &diagnostics::CONTENT_MAPPER_OUTPUT_EXTENSION_0_MUST_BE_NON_EMPTY_AND_BEGIN_WITH_A,
                         &[extension],
                     ))
@@ -2395,7 +2492,7 @@ fn parse_json_config_file_content_worker(
                 })
             {
                 errors.push(set_content_mapper_diagnostic_location(
-                    new_compiler_diagnostic(
+                    new_compiler_diagnostic(db,
                         &diagnostics::CONTENT_MAPPER_OUTPUT_EXTENSION_MAPPING_SOURCE_0_IS_NOT_REGISTERED_BY_THIS_CONTENT_MAPPER,
                         &[source_extension],
                     ),
@@ -2432,7 +2529,7 @@ fn parse_json_config_file_content_worker(
                         .is_some_and(|options| options.rewrite_relative_import_extensions.is_true())
                 {
                     errors.push(set_content_mapper_diagnostic_location(
-                        new_compiler_diagnostic(
+                        new_compiler_diagnostic(db,
                             &diagnostics::CONTENT_MAPPER_OUTPUT_EXTENSION_MAPPING_FROM_0_TO_1_REQUIRES_REWRITE_RELATIVE_IMPORT_EXTENSIONS_TO_BE_ENABLED,
                             &[source_extension, output_extension],
                         ),
@@ -2501,6 +2598,7 @@ fn parse_json_config_file_content_worker(
                 };
                 let diagnostic = set_content_mapper_diagnostic_location(
                     new_compiler_diagnostic(
+                        db,
                         message,
                         &[
                             &content_mappers[extension.mapper].definition.package,
@@ -2516,7 +2614,7 @@ fn parse_json_config_file_content_worker(
                 );
                 let diagnostic =
                     diagnostic.add_related_info(set_content_mapper_diagnostic_location(
-                        new_compiler_diagnostic(related_message, &[]),
+                        new_compiler_diagnostic(db, related_message, &[]),
                         content_mapper_source_file,
                         get_content_mapper_syntax(content_mapper_source_file, Some(index), ""),
                     ));
@@ -2534,7 +2632,7 @@ fn parse_json_config_file_content_worker(
     );
 
     let get_file_names = |base_path: &str,
-                          errors: &mut Vec<P<Diagnostic>>|
+                          errors: &mut Vec<P<'db, Diagnostic<'db>>>|
      -> (Vec<String>, usize, Vec<String>) {
         let parsed_config_options = parsed_config.options.as_ref();
         let (file_names, literal_file_names_len, extension_shadowed_file_names) =
@@ -2558,7 +2656,7 @@ fn parse_json_config_file_content_worker(
             let exclude_specs = CompilerOptionsValue::Array(
                 config_file_specs.exclude_specs.clone().unwrap_or_default(),
             );
-            errors.push(new_compiler_diagnostic(
+            errors.push(new_compiler_diagnostic(db,
                 &diagnostics::NO_INPUTS_WERE_FOUND_IN_CONFIG_FILE_0_SPECIFIED_INCLUDE_PATHS_WERE_1_AND_EXCLUDE_PATHS_WERE_2,
                 &[&config_file_name, &stringify_json(&include_specs), &stringify_json(&exclude_specs)],
             ));
@@ -2567,7 +2665,7 @@ fn parse_json_config_file_content_worker(
     };
 
     let get_project_references = |base_path: &str,
-                                  errors: &mut Vec<P<Diagnostic>>|
+                                  errors: &mut Vec<P<'db, Diagnostic<'db>>>|
      -> Option<Vec<ProjectReference>> {
         let mut project_references: Option<Vec<ProjectReference>> = None;
         let new_references_of_raw = get_prop_from_raw("references", &is_object, "object", errors);
@@ -2579,6 +2677,7 @@ fn parse_json_config_file_content_worker(
                 };
                 if !ref_.has_path || !ref_.path_valid {
                     errors.push(create_diagnostic_at_project_reference_property(
+                        db,
                         source_file,
                         index,
                         "path",
@@ -2589,6 +2688,7 @@ fn parse_json_config_file_content_worker(
                 }
                 if ref_.reference.path.is_empty() {
                     errors.push(create_diagnostic_at_project_reference_property(
+                        db,
                         source_file,
                         index,
                         "path",
@@ -2599,6 +2699,7 @@ fn parse_json_config_file_content_worker(
                 }
                 if is_network_path_value(&ref_.reference.path, base_path) {
                     errors.push(create_diagnostic_at_project_reference_property(
+                        db,
                         source_file,
                         index,
                         "path",
@@ -2609,6 +2710,7 @@ fn parse_json_config_file_content_worker(
                 }
                 if ref_.has_circular && !ref_.circular_valid {
                     errors.push(create_diagnostic_at_project_reference_property(
+                        db,
                         source_file,
                         index,
                         "circular",
@@ -2637,7 +2739,7 @@ fn parse_json_config_file_content_worker(
     let project_references = get_project_references(&base_path_for_file_names, &mut errors);
     ParsedCommandLine {
         parsed_config: ParsedOptions {
-            compiler_options: parsed_config.options.map(P::new),
+            compiler_options: parsed_config.options.map(|value| P::new_owned(db, value)),
             type_acquisition: parsed_config.type_acquisition,
             file_names,
             project_references_is_nil: project_references.is_none(),
@@ -2673,14 +2775,15 @@ fn should_report_no_input_files(
     file_names.is_empty() && can_json_report_no_input_files && resolution_stack.is_empty()
 }
 
-fn validate_specs(
+fn validate_specs<'db>(
+    db: crate::ConfigDb<'db>,
     specs: &[CompilerOptionsValue],
     disallow_trailing_recursion: bool,
     base_path: &str,
-    json_source_file: Option<P<SourceFile>>,
+    json_source_file: Option<P<'db, SourceFile<'db>>>,
     spec_key: &str,
-) -> (Vec<String>, Vec<P<Diagnostic>>) {
-    let mut errors: Vec<P<Diagnostic>> = Vec::new();
+) -> (Vec<String>, Vec<P<'db, Diagnostic<'db>>>) {
+    let mut errors: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
     let mut final_specs: Vec<String> = Vec::new();
     for value in specs {
         let CompilerOptionsValue::String(spec) = value else {
@@ -2688,7 +2791,7 @@ fn validate_specs(
         };
         let diag = spec_to_diagnostic(spec, disallow_trailing_recursion, base_path);
         if let Some(diag) = diag {
-            errors.push(create_diagnostic_for_spec(json_source_file, spec_key, diag, spec));
+            errors.push(create_diagnostic_for_spec(db, json_source_file, spec_key, diag, spec));
         } else {
             final_specs.push(spec.clone());
         }
@@ -2696,14 +2799,16 @@ fn validate_specs(
     (final_specs, errors)
 }
 
-fn create_diagnostic_for_spec(
-    json_source_file: Option<P<SourceFile>>,
+fn create_diagnostic_for_spec<'db>(
+    db: crate::ConfigDb<'db>,
+    json_source_file: Option<P<'db, SourceFile<'db>>>,
     spec_key: &str,
     message: &'static Message,
     spec: &str,
-) -> P<Diagnostic> {
+) -> P<'db, Diagnostic<'db>> {
     let element = get_ts_config_prop_array_element_value(json_source_file, spec_key, spec);
     create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+        db,
         json_source_file,
         element,
         message,
@@ -2753,19 +2858,19 @@ fn invalid_dot_dot_after_recursive_wildcard(s: &str) -> bool {
     last_dot_index.is_some_and(|last_dot_index| last_dot_index > wildcard_index)
 }
 
-pub fn get_ts_config_prop_array_element_value(
-    ts_config_source_file: Option<P<SourceFile>>,
+pub fn get_ts_config_prop_array_element_value<'db>(
+    ts_config_source_file: Option<P<'db, SourceFile<'db>>>,
     prop_key: &str,
     element_value: &str,
-) -> Option<P<Node>> {
+) -> Option<P<'db, Node<'db>>> {
     let callback = get_callback_for_finding_property_assignment_by_value(element_value);
     for_each_ts_config_prop_array(ts_config_source_file, prop_key, callback)
 }
 
-pub fn for_each_ts_config_prop_array<T>(
-    ts_config_source_file: Option<P<SourceFile>>,
+pub fn for_each_ts_config_prop_array<'db, T>(
+    ts_config_source_file: Option<P<'db, SourceFile<'db>>>,
     prop_key: &str,
-    callback: impl FnMut(P<Node>) -> Option<T>,
+    callback: impl FnMut(P<'db, Node<'db>>) -> Option<T>,
 ) -> Option<T> {
     if let Some(ts_config_source_file) = ts_config_source_file {
         return for_each_property_assignment(
@@ -2778,12 +2883,12 @@ pub fn for_each_ts_config_prop_array<T>(
     None
 }
 
-pub fn create_diagnostic_at_reference_syntax(
-    config: &ParsedCommandLine,
+pub fn create_diagnostic_at_reference_syntax<'db>(
+    config: &ParsedCommandLine<'db>,
     index: usize,
     message: &'static Message,
     args: &[&dyn Display],
-) -> Option<P<Diagnostic>> {
+) -> Option<P<'db, Diagnostic<'db>>> {
     // API-created programs can have references without a config file. Return no located diagnostic so the
     // caller reports a compiler diagnostic without a location, as in Go.
     let source_file = config.config_file?.source_file;
@@ -2804,14 +2909,15 @@ pub fn create_diagnostic_at_reference_syntax(
     })
 }
 
-fn create_diagnostic_at_project_reference_property(
-    source_file: Option<P<TsConfigSourceFile>>,
+fn create_diagnostic_at_project_reference_property<'db>(
+    db: crate::ConfigDb<'db>,
+    source_file: Option<P<'db, TsConfigSourceFile<'db>>>,
     index: usize,
     property_name: &str,
     message: &'static Message,
     args: &[&dyn Display],
-) -> P<Diagnostic> {
-    let mut node: Option<P<Node>> = None;
+) -> P<'db, Diagnostic<'db>> {
+    let mut node: Option<P<'db, Node<'db>>> = None;
     if let Some(source_file) = source_file {
         node = for_each_ts_config_prop_array(
             Some(source_file.source_file),
@@ -2839,6 +2945,7 @@ fn create_diagnostic_at_project_reference_property(
         );
     }
     create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+        db,
         tsconfig_to_source_file(source_file),
         node,
         message,
@@ -2846,10 +2953,10 @@ fn create_diagnostic_at_project_reference_property(
     )
 }
 
-pub fn get_callback_for_finding_property_assignment_by_value(
+pub fn get_callback_for_finding_property_assignment_by_value<'db>(
     value: &str,
-) -> impl Fn(P<Node>) -> Option<P<Node>> + '_ {
-    move |property: P<Node>| {
+) -> impl Fn(P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> + '_ {
+    move |property: P<'db, Node<'db>>| {
         let initializer = property.initializer().unwrap();
         if tsrs_ast::is_array_literal_expression(initializer) {
             return initializer
@@ -2862,11 +2969,11 @@ pub fn get_callback_for_finding_property_assignment_by_value(
     }
 }
 
-pub fn get_options_syntax_by_array_element_value(
-    object_literal: Option<P<Node>>,
+pub fn get_options_syntax_by_array_element_value<'db>(
+    object_literal: Option<P<'db, Node<'db>>>,
     prop_key: &str,
     element_value: &str,
-) -> Option<P<Node>> {
+) -> Option<P<'db, Node<'db>>> {
     for_each_property_assignment(
         object_literal,
         prop_key,
@@ -2879,11 +2986,11 @@ pub fn get_options_syntax_by_array_element_value(
 // mapper at index to: the value of subKey within that mapper's object (when subKey is non-empty),
 // falling back to the mapper element, then to the "contentMappers" array. An index outside the array
 // yields the array itself. Returns nil when there is no source file (JSON API).
-fn get_content_mapper_syntax(
-    source_file: Option<P<SourceFile>>,
+fn get_content_mapper_syntax<'db>(
+    source_file: Option<P<'db, SourceFile<'db>>>,
     index: Option<usize>,
     sub_key: &str,
-) -> Option<P<Node>> {
+) -> Option<P<'db, Node<'db>>> {
     source_file?;
     for_each_ts_config_prop_array(source_file, "contentMappers", |property| {
         let initializer = property.initializer().unwrap();
@@ -2910,10 +3017,10 @@ fn get_content_mapper_syntax(
     })
 }
 
-pub fn get_content_mapper_diagnostic_location(
-    config: &ParsedCommandLine,
+pub fn get_content_mapper_diagnostic_location<'db>(
+    config: &ParsedCommandLine<'db>,
     mapper: &Mapper,
-) -> (Option<P<SourceFile>>, TextRange) {
+) -> (Option<P<'db, SourceFile<'db>>>, TextRange) {
     if config.content_mappers().iter().any(|item| std::ptr::eq(item, mapper))
         && let Some(file) = config.config_file.map(|config| config.source_file)
         && let Some(node) = get_content_mappers_key_syntax(Some(file))
@@ -2930,11 +3037,11 @@ pub fn get_content_mapper_diagnostic_location(
 }
 
 // tsconfigparsing.go:1706
-pub fn get_content_mapper_option_diagnostic_location(
-    config: Option<&ParsedCommandLine>,
+pub fn get_content_mapper_option_diagnostic_location<'db>(
+    config: Option<&ParsedCommandLine<'db>>,
     mapper: &Mapper,
     path: &[OptionPathSegment],
-) -> (Option<P<SourceFile>>, TextRange) {
+) -> (Option<P<'db, SourceFile<'db>>>, TextRange) {
     let Some(config) = config else {
         return (None, tsrs_core::undefined_text_range());
     };
@@ -2985,18 +3092,20 @@ pub fn get_content_mapper_option_diagnostic_location(
 
 // getContentMappersKeySyntax returns the "contentMappers" property key node, used to attribute a
 // diagnostic about the setting as a whole rather than a specific mapper.
-fn get_content_mappers_key_syntax(source_file: Option<P<SourceFile>>) -> Option<P<Node>> {
+fn get_content_mappers_key_syntax<'db>(
+    source_file: Option<P<'db, SourceFile<'db>>>,
+) -> Option<P<'db, Node<'db>>> {
     source_file?;
     for_each_ts_config_prop_array(source_file, "contentMappers", |property| property.name())
 }
 
 // getContentMapperExtensionSyntax returns the node for a specific extension string within the content
 // mapper at index, falling back to the "extensions" array or the mapper element.
-fn get_content_mapper_extension_syntax(
-    source_file: Option<P<SourceFile>>,
+fn get_content_mapper_extension_syntax<'db>(
+    source_file: Option<P<'db, SourceFile<'db>>>,
     index: usize,
     ext: &str,
-) -> Option<P<Node>> {
+) -> Option<P<'db, Node<'db>>> {
     let node = get_content_mapper_syntax(source_file, Some(index), "extensions");
     if let Some(node) = node
         && tsrs_ast::is_array_literal_expression(node)
@@ -3014,11 +3123,11 @@ fn get_content_mapper_extension_syntax(
 // setContentMapperDiagnosticLocation attaches a source location to a content mapper diagnostic when a
 // tsconfig source file and node are available (the jsonSourceFile API), leaving it as a location-less
 // compiler diagnostic otherwise (the JSON API).
-fn set_content_mapper_diagnostic_location(
-    diagnostic: P<Diagnostic>,
-    source_file: Option<P<SourceFile>>,
-    node: Option<P<Node>>,
-) -> P<Diagnostic> {
+fn set_content_mapper_diagnostic_location<'db>(
+    diagnostic: P<'db, Diagnostic<'db>>,
+    source_file: Option<P<'db, SourceFile<'db>>>,
+    node: Option<P<'db, Node<'db>>>,
+) -> P<'db, Diagnostic<'db>> {
     if let (Some(source_file), Some(node)) = (source_file, node) {
         diagnostic.set_file(Some(source_file));
         diagnostic.set_location(TextRange::new(
@@ -3032,10 +3141,10 @@ fn set_content_mapper_diagnostic_location(
     diagnostic
 }
 
-pub fn for_each_property_assignment<T>(
-    object_literal: Option<P<Node>>,
+pub fn for_each_property_assignment<'db, T>(
+    object_literal: Option<P<'db, Node<'db>>>,
     key: &str,
-    mut callback: impl FnMut(P<Node>) -> Option<T>,
+    mut callback: impl FnMut(P<'db, Node<'db>>) -> Option<T>,
     key2: Option<&str>,
 ) -> Option<T> {
     if let Some(object_literal) = object_literal
@@ -3065,9 +3174,9 @@ pub fn for_each_property_assignment<T>(
     None
 }
 
-fn get_ts_config_object_literal_expression(
-    ts_config_source_file: Option<P<SourceFile>>,
-) -> Option<P<Node>> {
+fn get_ts_config_object_literal_expression<'db>(
+    ts_config_source_file: Option<P<'db, SourceFile<'db>>>,
+) -> Option<P<'db, Node<'db>>> {
     if let Some(ts_config_source_file) = ts_config_source_file {
         let statements = ts_config_source_file.as_node().statements();
         if !statements.is_empty() {
@@ -3502,13 +3611,14 @@ pub fn get_supported_extensions_with_json_if_resolve_json_module(
 }
 
 // Reads the config file and reports errors.
-pub fn get_parsed_command_line_of_config_file(
+pub fn get_parsed_command_line_of_config_file<'db>(
+    db: crate::ConfigDb<'db>,
     config_file_name: &str,
     options: Option<&CompilerOptions>,
     options_raw: Option<&CompilerOptionsValue>,
     sys: &dyn ParseConfigHost,
-    extended_config_cache: Option<&dyn ExtendedConfigCache>,
-) -> (Option<ParsedCommandLine>, Vec<P<Diagnostic>>) {
+    extended_config_cache: Option<&dyn ExtendedConfigCache<'db>>,
+) -> (Option<ParsedCommandLine<'db>>, Vec<P<'db, Diagnostic<'db>>>) {
     let config_file_name =
         tspath::get_normalized_absolute_path(config_file_name, sys.get_current_directory());
     let path = tspath::to_path(
@@ -3517,6 +3627,7 @@ pub fn get_parsed_command_line_of_config_file(
         sys.fs().use_case_sensitive_file_names(),
     );
     get_parsed_command_line_of_config_file_path(
+        db,
         &config_file_name,
         path,
         options,
@@ -3526,27 +3637,29 @@ pub fn get_parsed_command_line_of_config_file(
     )
 }
 
-pub fn get_parsed_command_line_of_config_file_path(
+pub fn get_parsed_command_line_of_config_file_path<'db>(
+    db: crate::ConfigDb<'db>,
     config_file_name: &str,
     path: Path,
     options: Option<&CompilerOptions>,
     options_raw: Option<&CompilerOptionsValue>,
     sys: &dyn ParseConfigHost,
-    extended_config_cache: Option<&dyn ExtendedConfigCache>,
-) -> (Option<ParsedCommandLine>, Vec<P<Diagnostic>>) {
+    extended_config_cache: Option<&dyn ExtendedConfigCache<'db>>,
+) -> (Option<ParsedCommandLine<'db>>, Vec<P<'db, Diagnostic<'db>>>) {
     let (config_file_text, errors) =
-        try_read_file(config_file_name, |f| sys.fs().read_file(f), Vec::new());
+        try_read_file(db, config_file_name, |f| sys.fs().read_file(f), Vec::new());
     if !errors.is_empty() {
         // these are unrecoverable errors--exit to report them as diagnostics
         return (None, errors);
     }
 
     let ts_config_source_file =
-        new_tsconfig_source_file_from_file_path(config_file_name, path, &config_file_text);
+        new_tsconfig_source_file_from_file_path(db, config_file_name, path, &config_file_text);
     // tsConfigSourceFile.resolvedPath = tsConfigSourceFile.FileName()
     // tsConfigSourceFile.originalFileName = tsConfigSourceFile.FileName()
     (
         Some(parse_json_source_file_config_file_content(
+            db,
             ts_config_source_file,
             sys,
             &tspath::get_directory_path(config_file_name),

@@ -71,7 +71,10 @@ fn build_use_unknown_object_destructuring_pattern_message(method: &str) -> RuleM
     }
 }
 
-fn is_flaggable_handler_type(context: &mut RuleContext<'_>, t: P<Type>) -> bool {
+fn is_flaggable_handler_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    t: P<'db, Type<'db>>,
+) -> bool {
     for &part in union_type_parts(&t) {
         for &signature in context.checker.get_signatures_of_type(part, SignatureKind::Call) {
             let Some(&first_param) = signature.parameters().first() else {
@@ -95,7 +98,10 @@ fn is_flaggable_handler_type(context: &mut RuleContext<'_>, t: P<Type>) -> bool 
     false
 }
 
-fn collect_flagged_nodes(context: &mut RuleContext<'_>, node: P<Node>) -> Vec<P<Node>> {
+fn collect_flagged_nodes<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
     let node = ast::skip_parentheses(node);
     match node.kind() {
         Kind::BinaryExpression => {
@@ -126,19 +132,19 @@ fn collect_flagged_nodes(context: &mut RuleContext<'_>, node: P<Node>) -> Vec<P<
     Vec::new()
 }
 
-fn insert_after(node: P<Node>, text: &str) -> Fix {
+fn insert_after<'db>(node: P<'db, Node<'db>>, text: &str) -> Fix {
     let end = node.end().expect_source("parsed callback parameter");
     Fix { range: Range { pos: end, end }, text: text.into() }
 }
 
 pub struct UseUnknownInCatchCallbackVariable;
 
-impl Rule for UseUnknownInCatchCallbackVariable {
+impl<'db> Rule<'db> for UseUnknownInCatchCallbackVariable {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::CallExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let expression = node.as_call_expression();
         let callee = expression.expression;
         if !ast::is_access_expression(callee) {

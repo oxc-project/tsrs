@@ -14,24 +14,26 @@ use crate::processing_diagnostic::{IncludeExplainingDiagnostic, ProcessingDiagno
 use crate::program::Program;
 
 #[derive(Default)]
-pub struct FileIncludeData {
-    pub(crate) file_include_reasons: FxHashMap<Path, Vec<P<FileIncludeReason>>>,
-    pub(crate) processing_diagnostics: Vec<ProcessingDiagnostic>,
+pub struct FileIncludeData<'db> {
+    pub(crate) file_include_reasons: FxHashMap<Path, Vec<P<'db, FileIncludeReason<'db>>>>,
+    pub(crate) processing_diagnostics: Vec<ProcessingDiagnostic<'db>>,
 }
 
 #[derive(Default)]
-pub struct IncludeProcessor {
-    pub(crate) reason_diagnostics: Mutex<FxHashMap<(P<FileIncludeReason>, bool), P<Diagnostic>>>,
+pub struct IncludeProcessor<'db> {
+    pub(crate) reason_diagnostics:
+        Mutex<FxHashMap<(P<'db, FileIncludeReason<'db>>, bool), P<'db, Diagnostic<'db>>>>,
     reason_to_reference_location:
-        Mutex<FxHashMap<P<FileIncludeReason>, Arc<ReferenceFileLocation>>>,
-    include_reason_to_related_info: Mutex<FxHashMap<P<FileIncludeReason>, Option<P<Diagnostic>>>>,
-    redirect_and_file_format: Mutex<FxHashMap<Path, Option<Vec<P<Diagnostic>>>>>,
-    computed_diagnostics: OnceLock<Mutex<DiagnosticsCollection>>,
-    compiler_options_syntax: OnceLock<Option<P<Node>>>,
+        Mutex<FxHashMap<P<'db, FileIncludeReason<'db>>, Arc<ReferenceFileLocation<'db>>>>,
+    include_reason_to_related_info:
+        Mutex<FxHashMap<P<'db, FileIncludeReason<'db>>, Option<P<'db, Diagnostic<'db>>>>>,
+    redirect_and_file_format: Mutex<FxHashMap<Path, Option<Vec<P<'db, Diagnostic<'db>>>>>>,
+    computed_diagnostics: OnceLock<Mutex<DiagnosticsCollection<'db>>>,
+    compiler_options_syntax: OnceLock<Option<P<'db, Node<'db>>>>,
 }
 
-impl IncludeProcessor {
-    pub(crate) fn get_diagnostics(&self, p: &Program) -> &Mutex<DiagnosticsCollection> {
+impl<'db> IncludeProcessor<'db> {
+    pub(crate) fn get_diagnostics(&self, p: &Program<'db>) -> &Mutex<DiagnosticsCollection<'db>> {
         self.computed_diagnostics.get_or_init(|| {
             let mut computed = DiagnosticsCollection::default();
             let processing_diagnostics = p.processing_diagnostics();
@@ -72,9 +74,9 @@ impl IncludeProcessor {
 
     pub(crate) fn get_reference_location(
         &self,
-        r: P<FileIncludeReason>,
-        program: &Program,
-    ) -> Arc<ReferenceFileLocation> {
+        r: P<'db, FileIncludeReason<'db>>,
+        program: &Program<'db>,
+    ) -> Arc<ReferenceFileLocation<'db>> {
         if let Some(existing) = self.reason_to_reference_location.lock().unwrap().get(&r) {
             return Arc::clone(existing);
         }
@@ -84,8 +86,8 @@ impl IncludeProcessor {
 
     pub(crate) fn get_compiler_options_object_literal_syntax(
         &self,
-        program: &Program,
-    ) -> Option<P<Node>> {
+        program: &Program<'db>,
+    ) -> Option<P<'db, Node<'db>>> {
         *self.compiler_options_syntax.get_or_init(|| {
             let config_file = program.opts.config.config_file.as_ref()?;
             let compiler_options_property = tsoptions::for_each_ts_config_prop_array(
@@ -100,9 +102,9 @@ impl IncludeProcessor {
 
     pub(crate) fn get_related_info(
         &self,
-        r: P<FileIncludeReason>,
-        program: &Program,
-    ) -> Option<P<Diagnostic>> {
+        r: P<'db, FileIncludeReason<'db>>,
+        program: &Program<'db>,
+    ) -> Option<P<'db, Diagnostic<'db>>> {
         if let Some(existing) = self.include_reason_to_related_info.lock().unwrap().get(&r) {
             return *existing;
         }
@@ -112,10 +114,10 @@ impl IncludeProcessor {
 
     pub(crate) fn explain_redirect_and_implied_format(
         &self,
-        program: &Program,
+        program: &Program<'db>,
         file_path: &Path,
         to_file_name: &dyn Fn(&str) -> String,
-    ) -> Option<Vec<P<Diagnostic>>> {
+    ) -> Option<Vec<P<'db, Diagnostic<'db>>>> {
         if let Some(existing) = self.redirect_and_file_format.lock().unwrap().get(file_path) {
             return existing.clone();
         }
@@ -128,10 +130,11 @@ impl IncludeProcessor {
             source_file = Some(sf);
             (sf.file_name().to_string(), sf.path().clone())
         };
-        let mut result: Option<Vec<P<Diagnostic>>> = None;
+        let mut result: Option<Vec<P<'db, Diagnostic<'db>>>> = None;
         let source = program.get_source_of_project_reference_if_output_included(&file_name, &path);
         if source != file_name {
             result.get_or_insert_with(Vec::new).push(new_compiler_diagnostic(
+                program.db,
                 &diagnostics::FILE_IS_OUTPUT_OF_PROJECT_REFERENCE_SOURCE_0,
                 &[&to_file_name(&source)],
             ));
@@ -140,6 +143,7 @@ impl IncludeProcessor {
         if let Some(redirects_file) = redirects_file {
             let target_file = program.get_source_file_by_path(&redirects_file.target).unwrap();
             result.get_or_insert_with(Vec::new).push(new_compiler_diagnostic(
+                program.db,
                 &diagnostics::FILE_REDIRECTS_TO_FILE_0,
                 &[&to_file_name(target_file.file_name())],
             ));
@@ -155,7 +159,7 @@ impl IncludeProcessor {
             match program.get_implied_node_format_for_emit(source_file) {
                 ModuleKind::ES_NEXT => {
                     if meta_data.package_json_type == "module" {
-                        result.get_or_insert_with(Vec::new).push(new_compiler_diagnostic(
+                        result.get_or_insert_with(Vec::new).push(new_compiler_diagnostic(program.db,
                                 &diagnostics::FILE_IS_ECMA_SCRIPT_MODULE_BECAUSE_0_HAS_FIELD_TYPE_WITH_VALUE_MODULE,
                                 &[&to_file_name(&package_json)],
                             ));
@@ -163,17 +167,17 @@ impl IncludeProcessor {
                 }
                 ModuleKind::COMMON_JS => {
                     if !meta_data.package_json_type.is_empty() {
-                        result.get_or_insert_with(Vec::new).push(new_compiler_diagnostic(
+                        result.get_or_insert_with(Vec::new).push(new_compiler_diagnostic(program.db,
                                 &diagnostics::FILE_IS_COMMON_JS_MODULE_BECAUSE_0_HAS_FIELD_TYPE_WHOSE_VALUE_IS_NOT_MODULE,
                                 &[&to_file_name(&package_json)],
                             ));
                     } else if !meta_data.package_json_directory.is_empty() {
-                        result.get_or_insert_with(Vec::new).push(new_compiler_diagnostic(
+                        result.get_or_insert_with(Vec::new).push(new_compiler_diagnostic(program.db,
                                 &diagnostics::FILE_IS_COMMON_JS_MODULE_BECAUSE_0_DOES_NOT_HAVE_FIELD_TYPE,
                                 &[&to_file_name(&package_json)],
                             ));
                     } else {
-                        result.get_or_insert_with(Vec::new).push(new_compiler_diagnostic(
+                        result.get_or_insert_with(Vec::new).push(new_compiler_diagnostic(program.db,
                                 &diagnostics::FILE_IS_COMMON_JS_MODULE_BECAUSE_PACKAGE_JSON_WAS_NOT_FOUND,
                                 &[],
                             ));
@@ -192,8 +196,8 @@ impl IncludeProcessor {
     }
 }
 
-impl FileIncludeData {
-    fn add_processing_diagnostic(&mut self, d: ProcessingDiagnostic) {
+impl<'db> FileIncludeData<'db> {
+    fn add_processing_diagnostic(&mut self, d: ProcessingDiagnostic<'db>) {
         self.processing_diagnostics.push(d);
     }
 
@@ -203,10 +207,10 @@ impl FileIncludeData {
     pub(crate) fn add_processing_diagnostics_for_file_casing(
         &mut self,
         file: Path,
-        file_include_reasons: &[P<FileIncludeReason>],
+        file_include_reasons: &[P<'db, FileIncludeReason<'db>>],
         existing_casing: &str,
         current_casing: &str,
-        reason: Option<P<FileIncludeReason>>,
+        reason: Option<P<'db, FileIncludeReason<'db>>>,
     ) {
         let already_referenced = file_include_reasons.iter().any(|r| r.is_referenced_file());
         if !is_referenced_file(reason) && already_referenced {

@@ -1,15 +1,17 @@
 use tsrs_core::SharedCell as Cell;
 use tsrs_core::ptr::*;
 
-struct Thing {
+struct Thing<'db> {
     n: Cell<i32>,
-    next: Cell<Option<P<Thing>>>,
+    next: Cell<Option<P<'db, Thing<'db>>>>,
 }
 
 #[test]
 fn identity_and_mutation() {
-    let a = P::new(Thing { n: Cell::new(1), next: Cell::new(None) });
-    let b = P::new(Thing { n: Cell::new(1), next: Cell::new(None) });
+    let db = &tsrs_core::arena::GraphArena::<()>::new(4096);
+
+    let a = P::new(db, Thing { n: Cell::new(1), next: Cell::new(None) });
+    let b = P::new(db, Thing { n: Cell::new(1), next: Cell::new(None) });
     assert_ne!(a, b);
     assert_eq!(a, a);
     a.next.set(Some(b));
@@ -25,8 +27,10 @@ fn identity_and_mutation() {
 #[test]
 fn pointer_pair_keeps_both_referents_through_publication() {
     type Pair<'a> = PointerPair<'a, u16, u64>;
-    let direct = P::new(71u16);
-    let indirect = P::new(89u64);
+    let db = &tsrs_core::arena::GraphArena::<()>::new(4096);
+
+    let direct = P::new(db, 71u16);
+    let indirect = P::new(db, 89u64);
     let cell = Cell::<Pair>::default();
     if !tsrs_core::COMPRESSED_PTRS {
         assert_eq!(std::mem::size_of_val(&cell), std::mem::size_of::<usize>());
@@ -48,55 +52,64 @@ fn pointer_pair_keeps_both_referents_through_publication() {
 
 #[test]
 fn slices_and_strings() {
-    let s = alloc_slice(&[1, 2, 3]);
+    let db = &tsrs_core::arena::GraphArena::<()>::new(4096);
+
+    let s = alloc_slice(db, &[1, 2, 3]);
     assert_eq!(s, &[1, 2, 3]);
-    let v = alloc_vec(vec![String::from("a"), String::from("b")]);
+    let strings = tsrs_core::arena::RecordArena::new(4096);
+    let v = strings.alloc_vec(vec![String::from("a"), String::from("b")]);
     assert_eq!(v.len(), 2);
-    assert_eq!(alloc_str("hello"), "hello");
+    assert_eq!(alloc_str(db, "hello"), "hello");
 }
 
 #[test]
 fn option_slice_cell() {
+    let db = &tsrs_core::arena::GraphArena::<()>::new(4096);
+
     let c: OptionSliceCell<i32> = OptionSliceCell::default();
     assert_eq!(c.get(), None);
     c.set(Some(&[]));
     assert_eq!(c.get(), Some(&[][..]));
-    c.set(Some(alloc_slice(&[1, 2])));
+    c.set(Some(alloc_slice(db, &[1, 2])));
     assert_eq!(c.get(), Some(&[1, 2][..]));
 }
 
 #[test]
 fn thin_slices_keep_identity() {
+    let db = &tsrs_core::arena::GraphArena::<()>::new(4096);
+
     for len in
         [0usize, 1, 3, u16::MAX as usize - 1, u16::MAX as usize, u16::MAX as usize + 1, 200_000]
     {
         let s: &'static [u32] = Box::leak((0..len as u32).collect::<Vec<_>>().into_boxed_slice());
-        let c = ThinSliceCell::new(s);
+        let c = ThinSliceCell::new(db, s);
         assert!(std::ptr::eq(c.get(), s), "len {len}");
         let o: OptionThinSliceCell<u32> = OptionThinSliceCell::default();
-        o.set(Some(s));
+        o.set(db, Some(s));
         assert!(std::ptr::eq(o.get().unwrap(), s), "len {len}");
-        o.set(None);
+        o.set(db, None);
         assert_eq!(o.get(), None);
     }
     let empty: &'static [u64] = &[];
-    assert!(std::ptr::eq(ThinSliceCell::new(empty).get(), empty));
+    assert!(std::ptr::eq(ThinSliceCell::new(db, empty).get(), empty));
 }
 
 #[test]
 fn packed_str() {
-    let short: &'static str = "identifier";
-    assert!(std::ptr::eq(PackedStr::new(short).as_str(), short));
-    assert_eq!(PackedStr::new("").as_str(), "");
-    let long: &'static str = Box::leak("x".repeat(u16::MAX as usize + 3).into_boxed_str());
-    assert!(std::ptr::eq(PackedStr::new(long).as_str(), long));
-    let exact: &'static str = Box::leak(("é".repeat(u16::MAX as usize / 2) + "x").into_boxed_str());
-    assert!(std::ptr::eq(PackedStr::new(exact).as_str(), exact));
+    let db = &tsrs_core::arena::GraphArena::<()>::new(4096);
 
-    let cell = Cell::new(PackedStr::new(short));
-    assert!(std::ptr::eq(cell.replace(PackedStr::new(long)).as_str(), short));
+    let short: &'static str = "identifier";
+    assert!(std::ptr::eq(PackedStr::new(db, short).as_str(), short));
+    assert_eq!(PackedStr::new(db, "").as_str(), "");
+    let long: &'static str = Box::leak("x".repeat(u16::MAX as usize + 3).into_boxed_str());
+    assert!(std::ptr::eq(PackedStr::new(db, long).as_str(), long));
+    let exact: &'static str = Box::leak(("é".repeat(u16::MAX as usize / 2) + "x").into_boxed_str());
+    assert!(std::ptr::eq(PackedStr::new(db, exact).as_str(), exact));
+
+    let cell = Cell::new(PackedStr::new(db, short));
+    assert!(std::ptr::eq(cell.replace(PackedStr::new(db, long)).as_str(), short));
     assert!(std::ptr::eq(cell.get().as_str(), long));
-    cell.set(PackedStr::new(exact));
+    cell.set(PackedStr::new(db, exact));
     assert!(std::ptr::eq(cell.get().as_str(), exact));
 }
 
@@ -132,11 +145,13 @@ fn borrowed_descriptors_preserve_input_and_share_the_owner() {
 #[test]
 fn overflow_descriptors_outlive_the_allocating_region() {
     static ITEMS: [u16; 1 << 16] = [17; 1 << 16];
+    let db = &tsrs_core::arena::GraphArena::<()>::new(4096);
+
     let long: &'static str = Box::leak("x".repeat(1 << 16).into_boxed_str());
     let (text, slice) = {
         let region = tsrs_core::arena::Region::new_scratch(4096);
         let _entered = region.enter();
-        (PackedStr::new(long), ThinSlice::new(&ITEMS))
+        (PackedStr::new(db, long), ThinSlice::new(db, &ITEMS))
     };
     assert!(std::ptr::eq(text.as_str(), long));
     let items: &[u16] = &ITEMS;
@@ -146,8 +161,10 @@ fn overflow_descriptors_outlive_the_allocating_region() {
 #[test]
 fn tagged_link_replaces_flags_and_target_together() {
     type Link<'a> = TaggedLink<'a, u16, u64, { 1 << 29 }>;
-    let parent = P::new(71u16);
-    let record = P::new(89u64);
+    let db = &tsrs_core::arena::GraphArena::<()>::new(4096);
+
+    let parent = P::new(db, 71u16);
+    let record = P::new(db, 89u64);
     let empty = Link::new(0, PointerPair::Direct(None));
     let cell = Cell::new(empty);
     if tsrs_core::COMPRESSED_PTRS {
@@ -171,7 +188,9 @@ fn tagged_link_replaces_flags_and_target_together() {
 #[test]
 fn link_flags_cannot_forge_a_different_pointer_type() {
     type Link<'a> = TaggedLink<'a, u16, u64, 1>;
-    let direct = P::new(17u16);
+    let db = &tsrs_core::arena::GraphArena::<()>::new(4096);
+
+    let direct = P::new(db, 17u16);
     let target = PointerPair::Direct(Some(direct));
     assert!(std::panic::catch_unwind(|| Link::new(1, target)).is_err());
     let mut link = Link::new(0, target);

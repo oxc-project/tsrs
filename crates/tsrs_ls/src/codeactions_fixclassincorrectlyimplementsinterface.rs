@@ -47,8 +47,9 @@ pub static FIX_CLASS_INCORRECTLY_IMPLEMENTS_INTERFACE_PROVIDER: std::sync::LazyL
 // codeactions_fixclassincorrectlyimplementsinterface.go:33
 fn get_code_actions_to_fix_class_incorrectly_implements_interface(
     context: &Context,
-    fix_context: &CodeFixContext,
+    fix_context: &CodeFixContext<'_, '_>,
 ) -> Result<Vec<CodeAction>, lsproto::Error> {
+    let db = fix_context.program.db;
     let Some(class_declaration) = get_class(fix_context.source_file, fix_context.span) else {
         return Ok(Vec::new());
     };
@@ -61,6 +62,7 @@ fn get_code_actions_to_fix_class_incorrectly_implements_interface(
     let mut actions = Vec::new();
     for &implemented_type_node in implements_types {
         let mut change_tracker = change::new_tracker(
+            db,
             context,
             &fix_context.program.options(),
             fix_context.ls.format_options(),
@@ -94,16 +96,18 @@ fn get_code_actions_to_fix_class_incorrectly_implements_interface(
 }
 
 // codeactions_fixclassincorrectlyimplementsinterface.go:69
-fn get_all_code_actions_to_fix_class_incorrectly_implements_interface(
+fn get_all_code_actions_to_fix_class_incorrectly_implements_interface<'db>(
     context: &Context,
-    fix_context: &CodeFixContext,
+    fix_context: &CodeFixContext<'db, '_>,
 ) -> Result<Option<CombinedCodeActions>, lsproto::Error> {
+    let db = fix_context.program.db;
     let all_diags = get_all_diagnostics(context, fix_context.program, fix_context.source_file);
 
     let mut type_checker =
         fix_context.program.get_type_checker_for_file(context, fix_context.source_file);
 
     let mut change_tracker = change::new_tracker(
+        db,
         context,
         &fix_context.program.options(),
         fix_context.ls.format_options(),
@@ -111,7 +115,7 @@ fn get_all_code_actions_to_fix_class_incorrectly_implements_interface(
     );
     let mut import_adder = create_import_adder(context, fix_context)?;
 
-    let mut seen_class_declarations: Set<P<Node>> = Set::new();
+    let mut seen_class_declarations: Set<P<'db, Node<'db>>> = Set::new();
 
     for diag in all_diags {
         if is_fixable_diagnostic(diag, fix_class_incorrectly_implements_interface_error_codes()) {
@@ -155,14 +159,14 @@ fn get_all_code_actions_to_fix_class_incorrectly_implements_interface(
 // Go builds one missing member fixer that keeps the change tracker; here a fixer only lives while it creates a
 // member (it holds the tracker shared), and the insertions in between borrow the tracker mutably. The fixer has
 // no state of its own, so the sequence of creations and insertions is Go's.
-fn add_changes(
+fn add_changes<'db>(
     context: &Context,
-    fix_context: &CodeFixContext,
-    change_tracker: &mut change::Tracker,
-    mut import_adder: Option<&mut (dyn ImportAdder + 'static)>,
-    type_checker: &mut Checker,
-    class_declaration: P<Node>,
-    implemented_type_node: P<Node>,
+    fix_context: &CodeFixContext<'db, '_>,
+    change_tracker: &mut change::Tracker<'db>,
+    mut import_adder: Option<&mut (dyn ImportAdder<'db> + 'db)>,
+    type_checker: &mut Checker<'db>,
+    class_declaration: P<'db, Node<'db>>,
+    implemented_type_node: P<'db, Node<'db>>,
 ) {
     let locale = locale_from_context(context);
     let constructor = get_constructor(Some(class_declaration));
@@ -258,10 +262,10 @@ fn add_changes(
 }
 
 // codeactions_fixclassincorrectlyimplementsinterface.go:145
-fn get_changes(
-    change_tracker: &mut change::Tracker,
-    import_adder: Option<&mut (dyn ImportAdder + 'static)>,
-    source_file: P<SourceFile>,
+fn get_changes<'db>(
+    change_tracker: &mut change::Tracker<'db>,
+    import_adder: Option<&mut (dyn ImportAdder<'db> + 'db)>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> Vec<lsproto::TextEdit> {
     let (mut changes, unmappable) = change_tracker.get_changes();
     if !unmappable.is_empty() {
@@ -279,12 +283,12 @@ fn get_changes(
 }
 
 // codeactions_fixclassincorrectlyimplementsinterface.go:157
-fn insert_interface_member_node(
-    change_tracker: &mut change::Tracker,
-    source_file: P<SourceFile>,
-    class_declaration: P<Node>,
-    constructor: Option<P<Node>>,
-    member: P<Node>,
+fn insert_interface_member_node<'db>(
+    change_tracker: &mut change::Tracker<'db>,
+    source_file: P<'db, SourceFile<'db>>,
+    class_declaration: P<'db, Node<'db>>,
+    constructor: Option<P<'db, Node<'db>>>,
+    member: P<'db, Node<'db>>,
 ) {
     match constructor {
         None => change_tracker.insert_member_at_start(source_file, class_declaration, member),
@@ -293,7 +297,10 @@ fn insert_interface_member_node(
 }
 
 // codeactions_fixclassincorrectlyimplementsinterface.go:165
-fn get_class(source_file: P<SourceFile>, span: TextRange) -> Option<P<Node>> {
+fn get_class<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    span: TextRange,
+) -> Option<P<'db, Node<'db>>> {
     let token = astnav::get_token_at_position(
         source_file,
         span.pos().expect_source("diagnostics in source files have source positions"),
@@ -302,19 +309,19 @@ fn get_class(source_file: P<SourceFile>, span: TextRange) -> Option<P<Node>> {
 }
 
 // codeactions_fixclassincorrectlyimplementsinterface.go:173
-fn get_constructor(class_declaration: Option<P<Node>>) -> Option<P<Node>> {
+fn get_constructor<'db>(class_declaration: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
     let member_list = class_declaration?.member_list()?;
     member_list.nodes().iter().copied().find(|&member| ast::is_constructor_declaration(member))
 }
 
 // codeactions_fixclassincorrectlyimplementsinterface.go:185
-fn get_missing_members(
-    type_checker: &mut Checker,
-    class_declaration: P<Node>,
-    implemented_types: &[P<Type>],
-) -> Vec<P<Symbol>> {
+fn get_missing_members<'db>(
+    type_checker: &mut Checker<'db>,
+    class_declaration: P<'db, Node<'db>>,
+    implemented_types: &[P<'db, Type<'db>>],
+) -> Vec<P<'db, Symbol<'db>>> {
     let inherited_members = get_inherited_members(type_checker, class_declaration);
-    let mut seen_members: FxHashMap<&'static str, P<Symbol>> = FxHashMap::default();
+    let mut seen_members: FxHashMap<&'db str, P<'db, Symbol<'db>>> = FxHashMap::default();
 
     let class_members = class_declaration.symbol().and_then(|s| s.members());
 
@@ -345,10 +352,10 @@ fn get_missing_members(
 }
 
 // codeactions_fixclassincorrectlyimplementsinterface.go:216
-fn get_inherited_members(
-    type_checker: &mut Checker,
-    class_declaration: P<Node>,
-) -> FxHashMap<&'static str, P<Symbol>> {
+fn get_inherited_members<'db>(
+    type_checker: &mut Checker<'db>,
+    class_declaration: P<'db, Node<'db>>,
+) -> FxHashMap<&'db str, P<'db, Symbol<'db>>> {
     let Some(type_node) = ast::get_class_extends_heritage_element(class_declaration) else {
         return FxHashMap::default();
     };
@@ -370,10 +377,10 @@ fn get_inherited_members(
 }
 
 // codeactions_fixclassincorrectlyimplementsinterface.go:236
-fn create_import_adder(
+fn create_import_adder<'db>(
     context: &Context,
-    fix_context: &CodeFixContext,
-) -> Result<Option<Box<dyn ImportAdder>>, lsproto::Error> {
+    fix_context: &CodeFixContext<'db, '_>,
+) -> Result<Option<Box<dyn ImportAdder<'db> + 'db>>, lsproto::Error> {
     let view = fix_context.ls.get_prepared_auto_import_view(fix_context.source_file)?;
     // Go returns a nil adder for a nil view; a prepared view is never nil.
     Ok(Some(autoimport::new_import_adder(

@@ -19,14 +19,16 @@ pub enum ProcessingDiagnosticKind {
 }
 
 #[derive(Clone)]
-pub struct ProcessingDiagnostic {
+pub struct ProcessingDiagnostic<'db> {
     kind: ProcessingDiagnosticKind,
-    reason: Option<P<FileIncludeReason>>,
-    explanation: Option<IncludeExplainingDiagnostic>,
+    reason: Option<P<'db, FileIncludeReason<'db>>>,
+    explanation: Option<IncludeExplainingDiagnostic<'db>>,
 }
 
-impl ProcessingDiagnostic {
-    pub(crate) fn unknown_reference(reason: P<FileIncludeReason>) -> ProcessingDiagnostic {
+impl<'db> ProcessingDiagnostic<'db> {
+    pub(crate) fn unknown_reference(
+        reason: P<'db, FileIncludeReason<'db>>,
+    ) -> ProcessingDiagnostic<'db> {
         ProcessingDiagnostic {
             kind: ProcessingDiagnosticKind::UnknownReference,
             reason: Some(reason),
@@ -34,7 +36,9 @@ impl ProcessingDiagnostic {
         }
     }
 
-    pub(crate) fn explaining(explanation: IncludeExplainingDiagnostic) -> ProcessingDiagnostic {
+    pub(crate) fn explaining(
+        explanation: IncludeExplainingDiagnostic<'db>,
+    ) -> ProcessingDiagnostic<'db> {
         ProcessingDiagnostic {
             kind: ProcessingDiagnosticKind::ExplainingFileInclude,
             reason: None,
@@ -42,25 +46,25 @@ impl ProcessingDiagnostic {
         }
     }
 
-    fn as_file_include_reason(&self) -> P<FileIncludeReason> {
+    fn as_file_include_reason(&self) -> P<'db, FileIncludeReason<'db>> {
         self.reason.unwrap()
     }
 
-    fn as_include_explaining_diagnostic(&self) -> &IncludeExplainingDiagnostic {
+    fn as_include_explaining_diagnostic(&self) -> &IncludeExplainingDiagnostic<'db> {
         self.explanation.as_ref().unwrap()
     }
 }
 
 #[derive(Clone)]
-pub struct IncludeExplainingDiagnostic {
+pub struct IncludeExplainingDiagnostic<'db> {
     pub(crate) file: Option<Path>,
-    pub(crate) diagnostic_reason: Option<P<FileIncludeReason>>,
+    pub(crate) diagnostic_reason: Option<P<'db, FileIncludeReason<'db>>>,
     pub(crate) message: &'static Message,
     pub(crate) args: Vec<String>,
 }
 
-impl ProcessingDiagnostic {
-    pub(crate) fn to_diagnostic(&self, program: &Program) -> P<Diagnostic> {
+impl<'db> ProcessingDiagnostic<'db> {
+    pub(crate) fn to_diagnostic(&self, program: &Program<'db>) -> P<'db, Diagnostic<'db>> {
         match self.kind {
             ProcessingDiagnosticKind::UnknownReference => {
                 let ref_ = self.as_file_include_reason();
@@ -68,6 +72,7 @@ impl ProcessingDiagnostic {
                 let file_ref = loc.ref_.unwrap();
                 match ref_.as_referenced_file_data().kind {
                     ReferenceKind::TypeReferenceDirective => loc.diagnostic_at(
+                        program.db,
                         &diagnostics::CANNOT_FIND_TYPE_DEFINITION_FILE_FOR_0,
                         &[&file_ref.file_name],
                     ),
@@ -88,7 +93,7 @@ impl ProcessingDiagnostic {
                         } else {
                             &diagnostics::CANNOT_FIND_LIB_DEFINITION_FOR_0_DID_YOU_MEAN_1
                         };
-                        loc.diagnostic_at(message, &[&lib_name, &suggestion])
+                        loc.diagnostic_at(program.db, message, &[&lib_name, &suggestion])
                     }
                     _ => panic!("unknown include kind"),
                 }
@@ -99,13 +104,13 @@ impl ProcessingDiagnostic {
         }
     }
 
-    fn create_diagnostic_explaining_file(&self, program: &Program) -> P<Diagnostic> {
+    fn create_diagnostic_explaining_file(&self, program: &Program<'db>) -> P<'db, Diagnostic<'db>> {
         let diag = self.as_include_explaining_diagnostic();
-        let mut include_details: Option<Vec<P<Diagnostic>>> = None;
-        let mut related_info: Option<Vec<P<Diagnostic>>> = None;
-        let mut redirect_info: Option<Vec<P<Diagnostic>>> = None;
-        let mut preferred_location: Option<P<FileIncludeReason>> = None;
-        let mut seen_reasons: FxHashSet<P<FileIncludeReason>> = FxHashSet::default();
+        let mut include_details: Option<Vec<P<'db, Diagnostic<'db>>>> = None;
+        let mut related_info: Option<Vec<P<'db, Diagnostic<'db>>>> = None;
+        let mut redirect_info: Option<Vec<P<'db, Diagnostic<'db>>>> = None;
+        let mut preferred_location: Option<P<'db, FileIncludeReason<'db>>> = None;
+        let mut seen_reasons: FxHashSet<P<'db, FileIncludeReason<'db>>> = FxHashSet::default();
         if is_referenced_file(diag.diagnostic_reason)
             && !program
                 .include_processor
@@ -116,10 +121,10 @@ impl ProcessingDiagnostic {
         }
 
         let mut process_include =
-            |include_reason: P<FileIncludeReason>,
-             include_details: &mut Option<Vec<P<Diagnostic>>>,
-             related_info: &mut Option<Vec<P<Diagnostic>>>,
-             preferred_location: &mut Option<P<FileIncludeReason>>| {
+            |include_reason: P<'db, FileIncludeReason<'db>>,
+             include_details: &mut Option<Vec<P<'db, Diagnostic<'db>>>>,
+             related_info: &mut Option<Vec<P<'db, Diagnostic<'db>>>>,
+             preferred_location: &mut Option<P<'db, FileIncludeReason<'db>>>| {
                 if !seen_reasons.insert(include_reason) {
                     return;
                 }
@@ -176,11 +181,12 @@ impl ProcessingDiagnostic {
             );
         }
         let seen_len = seen_reasons.len();
-        let mut chain: Option<Vec<P<Diagnostic>>> = None;
+        let mut chain: Option<Vec<P<'db, Diagnostic<'db>>>> = None;
         if let Some(include_details) = &include_details
             && (preferred_location.is_none() || seen_len != 1)
         {
             let file_reason = new_compiler_diagnostic(
+                program.db,
                 &diagnostics::THE_FILE_IS_IN_THE_PROGRAM_BECAUSE_COLON,
                 &[],
             );
@@ -198,10 +204,11 @@ impl ProcessingDiagnostic {
                 program
                     .include_processor
                     .get_reference_location(preferred_location, program)
-                    .diagnostic_at(diag.message, &args),
+                    .diagnostic_at(program.db, diag.message, &args),
             );
         }
-        let result = result.unwrap_or_else(|| new_compiler_diagnostic(diag.message, &args));
+        let result =
+            result.unwrap_or_else(|| new_compiler_diagnostic(program.db, diag.message, &args));
         if let Some(chain) = chain {
             result.set_message_chain(&chain);
         }

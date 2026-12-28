@@ -186,6 +186,9 @@ Edit [",
 #[test]
 fn content_mapper_watch_lifecycle() {
     const PROJECT: &str = "/home/src/workspaces/project";
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let config_file_name = format!("{PROJECT}/tsconfig.json");
     let config = |mapper: Option<&str>| match mapper {
         Some(mapper) => format!(
@@ -231,8 +234,8 @@ fn content_mapper_watch_lifecycle() {
         let sys = new_test_sys(&test);
         let mut baseline = String::new();
         let (ctx, cancel) = tsrs_compiler::Context::default().with_cancel();
-        let mut watcher =
-            execute_command_with_context(&ctx, sys, &mut baseline, &test.args).expect("a watcher");
+        let mut watcher = execute_command_with_context(db, &ctx, sys, &mut baseline, &test.args)
+            .expect("a watcher");
         let counts = || {
             (
                 sys.content_mapper_spawns.load(Ordering::SeqCst),
@@ -279,6 +282,9 @@ fn content_mapper_watch_lifecycle() {
 #[test]
 fn content_mapper_watch_new_uppercase_extension() {
     const ROOT: &str = "/home/src/workspaces/project/";
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for ignore_case in [false, true] {
         let args: Vec<String> =
             ["--watch", "--runExternalCode"].iter().map(std::string::ToString::to_string).collect();
@@ -311,7 +317,7 @@ fn content_mapper_watch_new_uppercase_extension() {
         };
         let sys = new_test_sys(&test);
         let mut baseline = String::new();
-        let mut watcher = execute_command(sys, &mut baseline, &args).expect("a watcher");
+        let mut watcher = execute_command(db, sys, &mut baseline, &args).expect("a watcher");
         assert!(!sys.get_output(false).contains("error TS"), "{}", sys.get_output(false));
 
         let path = format!("{ROOT}new.BOX");
@@ -326,8 +332,7 @@ fn content_mapper_watch_new_uppercase_extension() {
         );
         sys.clear_output();
         let full_builds = |watcher: &dyn tsrs_execute::tsc::Watcher| {
-            let watcher: &dyn std::any::Any = watcher;
-            watcher.downcast_ref::<tsrs_execute::watcher::Watcher>().unwrap().full_builds()
+            watcher.as_single_project().unwrap().full_builds()
         };
         let builds = full_builds(&*watcher);
         sys.mock_watch_backend.get().unwrap().send_events(&[Event::new(EventKind::UPDATE, &path)]);
@@ -559,6 +564,9 @@ fn kept_diagnostics_of_a_content_mapped_file_outlive_a_full_build() {
 // scenario runner sends one for each parent of a changed file, so this test sends the events itself.
 #[test]
 fn the_watch_ignores_its_own_outputs() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let config = r#"{ "compilerOptions": { "composite": true, "target": "esnext" } }"#;
     let main = |rest: &str| format!("import {{ v }} from \"./v\";\n{rest}");
     let args: Vec<String> =
@@ -583,7 +591,7 @@ fn the_watch_ignores_its_own_outputs() {
     };
     let sys = new_test_sys(&test);
     let mut baseline = String::new();
-    let mut watcher = execute_command(sys, &mut baseline, &args).expect("a watcher");
+    let mut watcher = execute_command(db, sys, &mut baseline, &args).expect("a watcher");
     let mut cycle = |ops: &[ScenarioOp]| {
         apply_ops(sys, ops);
         sys.clear_output();
@@ -859,6 +867,9 @@ fn clone_op(op: &ScenarioOp) -> ScenarioOp {
 #[test]
 fn watch_cycle_stops_with_cancelled_context() {
     const PROJECT: &str = "/home/src/workspaces/project";
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for build in [false, true] {
         let args: Vec<String> = if build { &["--build", "--watch"][..] } else { &["--watch"][..] }
             .iter()
@@ -886,7 +897,7 @@ fn watch_cycle_stops_with_cancelled_context() {
         };
         let sys = new_test_sys(&test);
         let mut baseline = String::new();
-        let mut watcher = execute_command(sys, &mut baseline, &args).expect("a watcher");
+        let mut watcher = execute_command(db, sys, &mut baseline, &args).expect("a watcher");
         let out = format!("{PROJECT}/out/a.js");
         let output = tsrs_vfs::FS::read_file(&*tsrs_execute::tsc::System::fs(sys), &out)
             .expect("the first build emits");
@@ -923,6 +934,9 @@ fn watch_cycle_stops_with_cancelled_context() {
 // whatever the file times.
 #[test]
 fn a_declaration_output_rewritten_at_the_same_time_is_read_again() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let core = |x: &str| format!("export const x: {x};\nmissing;\n");
     let test = Scenario {
         baseline: String::new(),
@@ -950,7 +964,7 @@ fn a_declaration_output_rewritten_at_the_same_time_is_read_again() {
     sys.clock.freeze();
     let args: Vec<String> = ["--b", "app", "-w"].iter().map(ToString::to_string).collect();
     let mut baseline = String::new();
-    let mut watcher = execute_command(sys, &mut baseline, &args).expect("a watcher");
+    let mut watcher = execute_command(db, sys, &mut baseline, &args).expect("a watcher");
     let output = sys.get_output(false);
     assert!(output.contains("TS2304") && output.contains("TS2322"), "{output}");
     let dts = format!("{ROOT}/core/a.d.ts");

@@ -14,21 +14,28 @@ use tsrs_tsoptions::tsoptionstest::new_vfs_parse_config_host;
 #[test]
 fn test_parse_config_circularity_preserves_raw() {
     const FILE_NAME: &str = "/project/tsconfig.json";
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let path = Path::new(FILE_NAME);
     let host = new_vfs_parse_config_host(&[], "/project", true /*useCaseSensitiveFileNames*/);
     for text in ["{}", r#"{"customSetting":true,"files":["index.ts"]}"#] {
         for from_source in [false, true] {
-            let (value, errors) = parse_config_file_text_to_json(FILE_NAME, path.clone(), text);
+            let (value, errors) = parse_config_file_text_to_json(db, FILE_NAME, path.clone(), text);
             assert_eq!(errors.len(), 0);
             let CompilerOptionsValue::Object(raw) = &value else { panic!("not an object") };
             let mut input = Some(raw.clone());
             let mut source = None;
             if from_source {
                 input = None;
-                source =
-                    Some(new_tsconfig_source_file_from_file_path(FILE_NAME, path.clone(), text));
+                source = Some(new_tsconfig_source_file_from_file_path(
+                    db,
+                    FILE_NAME,
+                    path.clone(),
+                    text,
+                ));
             }
             let (got, errors) = parse_config(
+                db,
                 input,
                 source,
                 &host,

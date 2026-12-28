@@ -17,7 +17,7 @@ struct FakeCloneHost {
     fs: Arc<dyn FS>,
 }
 
-impl ResolutionHost for FakeCloneHost {
+impl ResolutionHost<'_> for FakeCloneHost {
     fn fs(&self) -> &dyn FS {
         &*self.fs
     }
@@ -26,21 +26,21 @@ impl ResolutionHost for FakeCloneHost {
     }
 }
 
-impl RegistryCloneHost for FakeCloneHost {
+impl<'db> RegistryCloneHost<'db> for FakeCloneHost {
     fn shared_fs(&self) -> Arc<dyn FS> {
         Arc::clone(&self.fs)
     }
-    fn get_default_project(&self, _path: &Path) -> (Option<ProjectID>, Option<Arc<Program>>) {
+    fn get_default_project(&self, _path: &Path) -> (Option<ProjectID>, Option<Arc<Program<'db>>>) {
         (None, None)
     }
-    fn get_program_for_project(&self, _project_id: &ProjectID) -> Option<Arc<Program>> {
+    fn get_program_for_project(&self, _project_id: &ProjectID) -> Option<Arc<Program<'db>>> {
         None
     }
     fn get_package_json(&self, _file_name: &str) -> Arc<InfoCacheEntry> {
         // Go returns nil; nothing in this test asks for a package.json.
         panic!("unexpected GetPackageJson")
     }
-    fn get_source_file(&self, _file_name: &str, _path: &Path) -> Option<P<SourceFile>> {
+    fn get_source_file(&self, _file_name: &str, _path: &Path) -> Option<P<'db, SourceFile<'db>>> {
         None
     }
     fn dispose(&self) {}
@@ -54,6 +54,9 @@ impl RegistryCloneHost for FakeCloneHost {
 // extracting exports should still complete without crashing.
 #[test]
 fn test_alias_resolver_get_diagnostics_does_not_panic() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let file_name = "/pkg/index.ts";
     let text =
         "declare function f(arg: { a: string }): () => void;\nexport const x = f({ a: 1 });\n";
@@ -62,6 +65,7 @@ fn test_alias_resolver_get_diagnostics_does_not_panic() {
     let host = Arc::new(FakeCloneHost { fs: Arc::new(fs) });
 
     let source_file = tsrs_parser::parse_source_file(
+        db,
         SourceFileParseOptions {
             file_name: file_name.to_string(),
             path: Path::new(file_name.to_string()),
@@ -73,11 +77,15 @@ fn test_alias_resolver_get_diagnostics_does_not_panic() {
     tsrs_binder::bind_source_file(source_file);
 
     let host_lifetime = Arc::downgrade(&host);
-    let resolver = Arc::new(tsrs_module::new_resolver(ResolverOptions::with_host(
-        tsrs_module::ResolverHost::Shared(Arc::<FakeCloneHost>::clone(&host)),
-        tsrs_core::empty_compiler_options(),
-    )));
+    let resolver = Arc::new(tsrs_module::new_resolver(
+        db,
+        ResolverOptions::with_host(
+            tsrs_module::ResolverHost::Shared(Arc::<FakeCloneHost>::clone(&host)),
+            tsrs_core::empty_compiler_options(),
+        ),
+    ));
     let r = new_alias_resolver(
+        db,
         vec![source_file],
         rustc_hash::FxHashMap::default(),
         host,
@@ -87,7 +95,7 @@ fn test_alias_resolver_get_diagnostics_does_not_panic() {
     );
     let r = Arc::new(r);
 
-    let mut ch = tsrs_checker::new_checker(r);
+    let mut ch = tsrs_checker::new_checker(db, r);
 
     // Type-checking this file's diagnostics must not panic.
     ch.get_diagnostics_exported(&Context::background(), source_file);

@@ -77,22 +77,23 @@ impl Drop for SharedRegions {
 
 /// What the programs of one request share, as the projects of a `tsc -b` do. Each value is made once, in a registered
 /// region of its own kept until the request ends, so what it fills lazily goes there too (`arena::enter_owner`).
-#[derive(Default)]
-struct Shared {
+struct Shared<'db> {
+    db: tsrs_compiler::ProgramDb<'db>,
     // By the name asked for, which is absolute: a command line keeps the spelling it was parsed from.
-    references: tsrs_core::collections::SyncMap<String, Option<P<ParsedCommandLine>>>,
-    files: tsrs_core::collections::SyncMap<SourceFileParseOptions, Option<P<SourceFile>>>,
+    references: tsrs_core::collections::SyncMap<String, Option<P<'db, ParsedCommandLine<'db>>>>,
+    files: tsrs_core::collections::SyncMap<SourceFileParseOptions, Option<P<'db, SourceFile<'db>>>>,
     files_in_flight: Mutex<FxHashMap<SourceFileParseOptions, Arc<Mutex<()>>>>,
-    extended_configs: tsrs_core::collections::SyncMap<tspath::Path, P<ExtendedConfigCacheEntry>>,
+    extended_configs:
+        tsrs_core::collections::SyncMap<tspath::Path, P<'db, ExtendedConfigCacheEntry<'db>>>,
     package_json_cache: OnceLock<Arc<tsrs_module::packagejson::InfoCache>>,
     // Module resolutions, one cache per set of resolution inputs (`Shared::module_resolution_cache`).
     module_resolutions:
-        tsrs_core::collections::SyncMap<String, Arc<tsrs_module::SharedModuleResolutionCache>>,
-    type_directives: Mutex<FxHashMap<String, TypeDirectives>>,
-    regions: SharedRegions,
+        tsrs_core::collections::SyncMap<String, Arc<tsrs_module::SharedModuleResolutionCache<'db>>>,
+    type_directives: Mutex<FxHashMap<String, TypeDirectives<'db>>>,
+    regions: Mutex<Vec<tsrs_core::arena::Region>>,
 }
 
-impl Shared {
+impl Shared<'_> {
     fn keep<T>(&self, first_chunk: usize, make: impl FnOnce() -> T) -> T {
         // Large slabs keep request-scoped data out of the standard slabs short-lived program regions share.
         let region = tsrs_core::arena::Region::new_in_large_slabs(first_chunk);
@@ -128,16 +129,16 @@ impl Shared {
     }
 }
 
-impl Shared {
+impl<'db> Shared<'db> {
     /// The module resolutions of the programs whose resolution inputs match these: the same
     /// `tsrs_module::module_resolution_inputs_key` and the same project references, whose redirects change what a
     /// resolution finds. Their entries live in the cache's own region, so they outlive the program that resolved
     /// them.
     fn module_resolution_cache(
         &self,
-        options: &tsrs_module::ResolverOptions<'_>,
+        options: &tsrs_module::ResolverOptions<'db, '_>,
         references: &str,
-    ) -> Arc<tsrs_module::SharedModuleResolutionCache> {
+    ) -> Arc<tsrs_module::SharedModuleResolutionCache<'db>> {
         let key = format!("{references}\n{}", tsrs_module::module_resolution_inputs_key(options));
         if let Some(cache) = self.module_resolutions.load(&key) {
             return cache;
@@ -155,19 +156,20 @@ fn share_module_resolution() -> bool {
     })
 }
 
-impl ExtendedConfigCache for Shared {
+impl<'db> ExtendedConfigCache<'db> for Shared<'db> {
     fn get_extended_config(
         &self,
         file_name: &str,
         path: &tspath::Path,
         resolution_stack: &[tspath::Path],
         host: &dyn ParseConfigHost,
-    ) -> P<ExtendedConfigCacheEntry> {
+    ) -> P<'db, ExtendedConfigCacheEntry<'db>> {
         if let Some(entry) = self.extended_configs.load(path) {
             return entry;
         }
         let entry = self.keep(0, || {
             tsrs_tsoptions::parse_extended_config(
+                self.db,
                 file_name,
                 path.clone(),
                 resolution_stack,
@@ -179,17 +181,17 @@ impl ExtendedConfigCache for Shared {
     }
 }
 
-struct Host {
-    host: Arc<dyn CompilerHost>,
-    shared: Arc<Shared>,
-    config: P<ParsedCommandLine>,
+struct Host<'db> {
+    host: Arc<dyn CompilerHost<'db> + 'db>,
+    shared: Arc<Shared<'db>>,
+    config: P<'db, ParsedCommandLine<'db>>,
     content_mapper_project: Option<Arc<dyn contentmapper::Project>>,
     /// Keep imported non-declaration files in this program's loader regions so a pre-run inferred program does not
     /// pin another program's TypeScript sources in `Shared::files` across programs.
     keep_non_root_ts_local: bool,
 }
 
-impl CompilerHost for Host {
+impl<'db> CompilerHost<'db> for Host<'db> {
     fn fs(&self) -> &dyn FS {
         self.host.fs()
     }
@@ -202,7 +204,7 @@ impl CompilerHost for Host {
     fn trace(&self, msg: &'static tsrs_diagnostics::Message, args: &[&dyn std::fmt::Display]) {
         self.host.trace(msg, args);
     }
-    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<SourceFile>> {
+    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<'db, SourceFile<'db>>> {
         // A program's own source files go to its loader regions and are freed with it, so a request over many
         // disjoint projects never holds all of their trees at once. Only what a program reaches outside its roots
         // (declarations, other projects' sources) is kept for the request.
@@ -252,8 +254,9 @@ impl CompilerHost for Host {
         &self,
         parse_options: SourceFileParseOptions,
         mapper: &contentmapper::Mapper,
-    ) -> Result<contentmapper::SourceFiles, contentmapper::Error> {
+    ) -> Result<contentmapper::SourceFiles<'db>, contentmapper::Error> {
         tsrs_compiler::get_content_mapped_source_files_with(
+            self.shared.db,
             self.fs(),
             self.content_mapper_project.as_deref(),
             parse_options,
@@ -267,7 +270,7 @@ impl CompilerHost for Host {
         &self,
         file_name: &str,
         path: tspath::Path,
-    ) -> Option<P<ParsedCommandLine>> {
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
         // A reference cycle back to the root config must return the root's own command line so project-reference
         // bookkeeping and address-keyed content mappers agree on its identity, as the language server's registry does.
         if self
@@ -288,34 +291,36 @@ impl CompilerHost for Host {
     }
 }
 
-// What `Host` parses the configs of referenced projects with.
-struct ReferenceConfigHost<'a>(&'a dyn CompilerHost);
-
-impl ParseConfigHost for ReferenceConfigHost<'_> {
-    fn fs(&self) -> &dyn FS {
-        self.0.fs()
-    }
-    fn get_current_directory(&self) -> &str {
-        self.0.get_current_directory()
-    }
-}
-
-pub struct ConfigHost {
+pub struct ConfigHost<'db> {
     fs: Arc<dyn FS>,
     cwd: String,
     // The command-line options every tsconfig is parsed with.
     existing_options: Option<CompilerOptions>,
-    shared: Arc<Shared>,
-    incremental: Option<incremental::Settings>,
+    shared: Arc<Shared<'db>>,
 }
 
-impl ConfigHost {
-    pub fn new(fs: Arc<dyn FS>, cwd: String) -> Self {
-        Self { fs, cwd, existing_options: None, shared: Arc::default(), incremental: None }
+impl<'db> ConfigHost<'db> {
+    pub fn new(db: tsrs_compiler::ProgramDb<'db>, fs: Arc<dyn FS>, cwd: String) -> Self {
+        Self {
+            fs,
+            cwd,
+            existing_options: None,
+            shared: Arc::new(Shared {
+                db,
+                references: tsrs_core::collections::SyncMap::default(),
+                files: tsrs_core::collections::SyncMap::default(),
+                files_in_flight: Mutex::default(),
+                extended_configs: tsrs_core::collections::SyncMap::default(),
+                package_json_cache: OnceLock::default(),
+                module_resolutions: tsrs_core::collections::SyncMap::default(),
+                type_directives: Mutex::default(),
+                regions: Mutex::default(),
+            }),
+        }
     }
 }
 
-impl ParseConfigHost for ConfigHost {
+impl ParseConfigHost for ConfigHost<'_> {
     fn fs(&self) -> &dyn FS {
         &*self.fs
     }
@@ -387,44 +392,9 @@ pub fn run(
     cwd: &str,
     writer: &mut dyn Write,
 ) -> Result<(), String> {
-    run_incremental(payload, options, cwd, None, writer)
-}
-
-/// `run`, reusing the results of the last run (`incremental`) when there are settings for it.
-pub fn run_incremental(
-    payload: &Payload,
-    options: Options,
-    cwd: &str,
-    incremental: Option<incremental::Settings>,
-    writer: &mut dyn Write,
-) -> Result<(), String> {
-    run_with_mode(payload, options, cwd, incremental, writer, false)
-}
-
-/// Runs one headless CLI request whose process exits immediately afterwards, so the final program can skip
-/// checker-region bookkeeping and program teardown as `tsrs` does.
-pub(crate) fn run_one_shot(
-    payload: &Payload,
-    options: Options,
-    cwd: &str,
-    incremental: Option<incremental::Settings>,
-    writer: &mut dyn Write,
-) -> Result<(), String> {
-    run_with_mode(payload, options, cwd, incremental, writer, true)
-}
-
-fn run_with_mode(
-    payload: &Payload,
-    options: Options,
-    cwd: &str,
-    incremental: Option<incremental::Settings>,
-    writer: &mut dyn Write,
-    one_shot: bool,
-) -> Result<(), String> {
-    let overrides = Arc::new(SourceOverrides::new(
-        &payload.source_overrides,
-        osvfs::fs().use_case_sensitive_file_names(),
-    ));
+    let config = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config);
+    let overrides = Arc::new(payload.source_overrides.clone());
     let read_overrides = Arc::clone(&overrides);
     let directory_overrides = Arc::clone(&overrides);
     let entries_overrides = Arc::clone(&overrides);
@@ -504,15 +474,16 @@ fn run_with_mode(
         existing_options: options
             .run_external_code
             .then(|| CompilerOptions { run_external_code: Tristate::True, ..Default::default() }),
-        incremental,
-        ..ConfigHost::new(Arc::clone(&fs), cwd.into())
+        ..ConfigHost::new(db, Arc::clone(&fs), cwd.into())
     };
     let region = tsrs_core::arena::Region::new_scratch(1 << 20);
-    run_in_region(payload, options, cwd, writer, &fs, &host, &region, one_shot)
+    // The inferred program's loader regions: each tsconfig program has its own.
+    let regions = RequestRegions::default();
+    run_in_region(db, payload, options, cwd, writer, fs, &host, &regions, &region)
 }
 
-struct ProgramOwner {
-    program: Arc<Program>,
+struct ProgramOwner<'db> {
+    program: Arc<Program<'db>>,
     // Dropped after the program is freed.
     _content_mappers: Option<ContentMappers>,
 }
@@ -528,9 +499,10 @@ impl ContentMappers {
     // The CLI's `new_content_mapper_host`, and the language server's project for a program that loads referenced
     // projects' sources: one for the root and every config it references that declares content mappers, as a
     // referenced project's files are mapped by its own mappers. No host is kept when none of them declares one.
-    fn open(
-        config: P<ParsedCommandLine>,
-        get_reference: impl Fn(&str) -> Option<P<ParsedCommandLine>>,
+    fn open<'db>(
+        db: tsrs_compiler::ProgramDb<'db>,
+        config: P<'db, ParsedCommandLine<'db>>,
+        get_reference: impl Fn(&str) -> Option<P<'db, ParsedCommandLine<'db>>>,
     ) -> Option<Self> {
         let options = config.compiler_options()?;
         if !options.run_external_code.is_true() {
@@ -543,7 +515,7 @@ impl ContentMappers {
             contentmapper::HostOptions::default(),
         );
         let Some(project) =
-            tsrs_compiler::new_content_mapper_projects(&*host, config, get_reference)
+            tsrs_compiler::new_content_mapper_projects(db, &*host, config, get_reference)
         else {
             let _ = host.close();
             return None;
@@ -559,13 +531,16 @@ impl Drop for ContentMappers {
     }
 }
 
-fn run_in_region(
+#[expect(clippy::too_many_arguments, reason = "request context passed from run")]
+fn run_in_region<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     payload: &Payload,
     options: Options,
     cwd: &str,
     writer: &mut dyn Write,
-    fs: &Arc<dyn FS>,
-    host: &ConfigHost,
+    fs: Arc<dyn FS>,
+    host: &ConfigHost<'db>,
+    regions: &RequestRegions,
     request_region: &tsrs_core::arena::Region,
     one_shot: bool,
 ) -> Result<(), String> {
@@ -578,9 +553,22 @@ fn run_in_region(
     }
     let mut checked_rule_sets: FxHashSet<(*const ConfiguredRule, usize)> = FxHashSet::default();
     for rules in file_configs.values() {
-        if checked_rule_sets.insert((rules.as_ptr(), rules.len())) {
-            for rule in *rules {
-                crate::registry::require_implemented(&rule.name)?;
+        for rule in *rules {
+            crate::registry::require_implemented(&rule.name)?;
+        }
+    }
+    let mut config_cache = FxHashMap::default();
+    // Run discovery inside `worker_pool` so `tsrs_vfs::vfsmatch`'s `rayon::scope` reuses it instead of spawning
+    // rayon's global thread pool alongside it.
+    tsrs_compiler::worker_pool().install(|| {
+        let _scope = request_region.enter();
+        for path in file_configs.keys() {
+            let resolved = tspath::get_normalized_absolute_path(path, cwd);
+            match find_tsconfig_match(db, &resolved, host, &mut config_cache) {
+                Some((config_path, candidate)) => {
+                    programs.entry(config_path).or_default().push((path.clone(), candidate));
+                }
+                None => unmatched.push(path.clone()),
             }
         }
     }
@@ -588,8 +576,7 @@ fn run_in_region(
         discover_programs(&file_configs, cwd, host, request_region);
     let shared = Arc::clone(&host.shared);
     let programs: Vec<(String, Vec<(String, bool)>)> = programs.into_iter().collect();
-    let mut program_root_counts: Vec<usize> = Vec::with_capacity(programs.len());
-    let configs: Vec<Mutex<Option<ParsedCommandLine>>> = programs
+    let configs: Vec<Mutex<Option<ParsedCommandLine<'db>>>> = programs
         .iter()
         .map(|(config_path, files)| {
             let key =
@@ -659,6 +646,7 @@ fn run_in_region(
                         let mut program_timings = BTreeMap::new();
                         let mut dropped = Vec::new();
                         let result = lint_program(
+                            db,
                             config_path,
                             configs[index].lock().unwrap().take(),
                             files,
@@ -702,21 +690,24 @@ fn run_in_region(
     if !unmatched.is_empty() {
         let _scope = request_region.enter();
         let config = tsrs_tsoptions::new_parsed_command_line(
-            P::new(CompilerOptions {
-                allow_js: Tristate::True,
-                module: ModuleKind::ES_NEXT,
-                module_resolution: ModuleResolutionKind::BUNDLER,
-                target: ScriptTarget::ES2022,
-                jsx: JsxEmit::REACT_JSX,
-                allow_importing_ts_extensions: Tristate::True,
-                strict_null_checks: Tristate::True,
-                strict_function_types: Tristate::True,
-                source_map: Tristate::True,
-                es_module_interop: Tristate::True,
-                allow_non_ts_extensions: Tristate::True,
-                resolve_json_module: Tristate::True,
-                ..Default::default()
-            }),
+            P::new_owned(
+                db,
+                CompilerOptions {
+                    allow_js: Tristate::True,
+                    module: ModuleKind::ES_NEXT,
+                    module_resolution: ModuleResolutionKind::BUNDLER,
+                    target: ScriptTarget::ES2022,
+                    jsx: JsxEmit::REACT_JSX,
+                    allow_importing_ts_extensions: Tristate::True,
+                    strict_null_checks: Tristate::True,
+                    strict_function_types: Tristate::True,
+                    source_map: Tristate::True,
+                    es_module_interop: Tristate::True,
+                    allow_non_ts_extensions: Tristate::True,
+                    resolve_json_module: Tristate::True,
+                    ..Default::default()
+                },
+            ),
             unmatched.clone(),
             Vec::new(),
             tspath::ComparePathsOptions {
@@ -730,6 +721,7 @@ fn run_in_region(
             min_parallel_round_files: 2,
         };
         let program = create_program(
+            db,
             config,
             fs,
             cwd,
@@ -934,9 +926,11 @@ fn parse_config(
 }
 
 /// Lints one tsconfig program into `writer`: its config errors, or its files.
-fn lint_program(
+#[expect(clippy::too_many_arguments, reason = "the request state each program reads")]
+fn lint_program<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     config_path: &str,
-    discovered: Option<ParsedCommandLine>,
+    discovered: Option<ParsedCommandLine<'db>>,
     files: &[(String, bool)],
     payload: &Payload,
     options: Options,
@@ -945,8 +939,8 @@ fn lint_program(
     free_program: bool,
     writer: &mut dyn Write,
     fs: &Arc<dyn FS>,
-    host: &ConfigHost,
-    shared: &Arc<Shared>,
+    host: &ConfigHost<'db>,
+    shared: &Arc<Shared<'db>>,
     file_configs: &BTreeMap<String, &[ConfiguredRule]>,
     timings: &mut BTreeMap<String, (u64, u64)>,
     unmatched: &mut Vec<String>,
@@ -954,7 +948,16 @@ fn lint_program(
     // Dropped after the program: nothing that outlives a program points into its loader regions.
     let regions = free_program.then(RequestRegions::default);
     let (config, diagnostics) = discovered.map_or_else(
-        || parse_config(config_path, host.existing_options.as_ref(), host, &host.shared),
+        || {
+            tsrs_tsoptions::get_parsed_command_line_of_config_file(
+                db,
+                config_path,
+                host.existing_options.as_ref(),
+                None,
+                host,
+                Some(&*host.shared),
+            )
+        },
         |config| (Some(config), Vec::new()),
     );
     let has_direct_files = files.iter().any(|(_, candidate)| !candidate);
@@ -989,6 +992,7 @@ fn lint_program(
     });
     let root_file_count = config.file_names().len();
     let program = create_program(
+        db,
         config,
         Arc::clone(fs),
         &tspath::get_directory_path(config_path),
@@ -1136,34 +1140,38 @@ fn lint_unmatched(
     run_program(program.program, unmatched, payload, options, writer, file_configs, timings)
 }
 
-fn create_program(
-    mut config: ParsedCommandLine,
+#[expect(clippy::too_many_arguments, reason = "program construction parameters")]
+fn create_program<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    mut config: ParsedCommandLine<'db>,
     fs: Arc<dyn FS>,
     cwd: &str,
     request_cwd: &str,
     references: bool,
     concurrency: ProgramConcurrency,
-    leaf_files: tsrs_compiler::LeafMode,
-    loader_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
-    shared: &Arc<Shared>,
-    keep_non_root_ts_local: bool,
-) -> ProgramOwner {
+    loader_regions: Arc<tsrs_compiler::ProgramRegions>,
+    shared: &Arc<Shared<'db>>,
+) -> ProgramOwner<'db> {
     let (checkers, single_threaded) =
         concurrency.resolve(config.compiler_options().unwrap().checkers);
     if let Some(checkers) = checkers {
-        config.parsed_config.compiler_options = Some(P::new(CompilerOptions {
-            checkers: Some(checkers),
-            ..(*config.compiler_options().unwrap()).clone()
-        }));
+        config.parsed_config.compiler_options = Some(P::new_owned(
+            db,
+            CompilerOptions {
+                checkers: Some(checkers),
+                ..(*config.compiler_options().unwrap()).clone()
+            },
+        ));
     }
-    let config = P::new(config);
+    let config = db.store_config(config);
     let package_json_cache = shared.package_json_cache(request_cwd, &*fs);
     // As in the CLI, `TSRS_LIB_PATH` overrides where the default libraries are read from.
     let host = tsrs_compiler::new_compiler_host(
+        db,
         cwd,
         fs,
         &bundled::default_lib_path(),
-        Some(Arc::clone(shared) as Arc<dyn ExtendedConfigCache + Send>),
+        Some(Arc::clone(shared) as Arc<dyn ExtendedConfigCache<'db> + Send + 'db>),
         None,
         None,
     );
@@ -1177,7 +1185,7 @@ fn create_program(
         keep_non_root_ts_local,
     };
     // Through the program's own host: its referenced command lines are the ones whose mappers the program looks up.
-    let content_mappers = ContentMappers::open(config, |name| {
+    let content_mappers = ContentMappers::open(db, config, |name| {
         let path = tspath::to_path(
             name,
             host.get_current_directory(),
@@ -1222,7 +1230,7 @@ fn create_program(
             resolver_options.shared_module_resolution_cache =
                 Some(shared.module_resolution_cache(&resolver_options, references));
         }
-        let mut resolver = tsrs_module::new_resolver(resolver_options);
+        let mut resolver = tsrs_module::new_resolver(db, resolver_options);
         if reuse_types
             && let Some(directives) =
                 shared.type_directives.lock().unwrap().remove(config.config_name())
@@ -1231,7 +1239,7 @@ fn create_program(
         }
         Box::new(resolver)
     }));
-    let program = tsrs_compiler::new_program(&Context::default(), options)
+    let program = tsrs_compiler::new_program(db, &Context::default(), options)
         .expect("a program without cancellation is always created");
     ProgramOwner { program, free_on_drop, _content_mappers: content_mappers }
 }
@@ -1246,11 +1254,11 @@ fn rayon_num_threads() -> Option<usize> {
     std::env::var("RAYON_NUM_THREADS").ok().and_then(|value| value.parse().ok()).filter(|&n| n > 0)
 }
 
-// Lints the files on the program's checker pool: one thread per checker, starting from its locality-assigned files
-// and stealing remaining work under the fast preset so every checker stays busy while keeping stolen files on the
-// checker that already built their types. Output keeps the order of `files`.
-fn run_program(
-    program: &Program,
+// Lints the files on the program's checker pool: one thread per checker, each over the files the pool assigned to
+// it (by import-graph locality under the fast preset), so a checker resolves the types of its own corner of the
+// program instead of nearly all of it. Output keeps the order of `files`.
+fn run_program<'db>(
+    program: &Program<'db>,
     files: &[String],
     payload: &Payload,
     options: Options,
@@ -1281,10 +1289,30 @@ fn run_program(
     if work.is_empty() {
         return Ok(());
     }
-    let lint_files: Vec<P<SourceFile>> = work.iter().map(|&(file, _)| file).collect();
-    let has_rules = work.iter().any(|&(_, configured)| !configured.is_empty());
-    let has_checked_files = payload.report_semantic
-        && lint_files.iter().any(|&file| !program.skip_type_checking(file, false));
+    let lint_files: Vec<P<'db, SourceFile<'db>>> = work.iter().map(|&(file, _)| file).collect();
+    let outputs: Vec<Mutex<Vec<u8>>> = work.iter().map(|_| Mutex::new(Vec::new())).collect();
+    let semantic: Vec<Mutex<Vec<P<'db, TsDiagnostic<'db>>>>> =
+        work.iter().map(|_| Mutex::new(Vec::new())).collect();
+    let errors: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let pool_timings: Mutex<BTreeMap<String, (u64, u64)>> = Mutex::new(BTreeMap::new());
+    let for_each_file = |visit: &FileVisitor<'db, '_>| -> Result<(), String> {
+        let pooled = program.for_each_checker_group(
+            &Context::default(),
+            &lint_files,
+            |checker, index, file| {
+                let mut output = Vec::new();
+                let mut file_timings = BTreeMap::new();
+                if let Err(error) = visit(checker, index, file, &mut output, &mut file_timings) {
+                    errors.lock().unwrap().push(error);
+                }
+                outputs[index].lock().unwrap().extend(output);
+                if options.debug_timings {
+                    merge_timings(&mut pool_timings.lock().unwrap(), file_timings);
+                }
+            },
+        );
+        if pooled { Ok(()) } else { Err("the program has no checker pool".into()) }
+    };
     let declarations = payload.report_semantic && program.options().get_emit_declarations();
     // Prepare the checker pool ahead of `classify` so `fileregions::prepare` overlaps with checker creation and
     // file assignment, as `tsrs --noEmit` does.
@@ -1297,7 +1325,7 @@ fn run_program(
     // declaration pass reads every tree, so a request that runs it keeps them all.
     let free_leaves = !declarations && tsrs_compiler::fileregions::classify(program);
     // A file listed under two names is visited twice, so it is kept.
-    let mut visits: FxHashMap<P<SourceFile>, u32> = FxHashMap::default();
+    let mut visits: FxHashMap<P<'db, SourceFile<'db>>, u32> = FxHashMap::default();
     if free_leaves {
         for &file in &lint_files {
             *visits.entry(file).or_default() += 1;
@@ -1646,10 +1674,10 @@ fn run_program(
     Ok(())
 }
 
-type FileVisitor<'a> = dyn Fn(
-        &mut tsrs_checker::PooledChecker,
+type FileVisitor<'db, 'a> = dyn Fn(
+        &mut tsrs_checker::PooledChecker<'db>,
         usize,
-        P<SourceFile>,
+        P<'db, SourceFile<'db>>,
         &mut Vec<u8>,
         &mut BTreeMap<String, (u64, u64)>,
     ) -> Result<(), String>
@@ -1664,44 +1692,12 @@ fn merge_timings(into: &mut BTreeMap<String, (u64, u64)>, from: BTreeMap<String,
     }
 }
 
-/// Whether the rules of a file share the types they ask for (`Checker::remember_types_at_locations`);
-/// `TSRS_LINT_TYPE_MEMO=0` turns it off.
-fn share_types_between_rules() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("TSRS_LINT_TYPE_MEMO").is_none_or(|value| value != "0"))
-}
-
-struct ListenerCache {
-    generation: u32,
-    entries: Vec<(u32, u64)>,
-}
-
-impl ListenerCache {
-    fn new() -> Self {
-        Self { generation: 0, entries: vec![(0, 0); crate::rule::Listener::SLOT_COUNT] }
-    }
-
-    fn next_generation(&mut self) -> u32 {
-        self.generation = self.generation.wrapping_add(1);
-        if self.generation == 0 {
-            self.entries.fill((0, 0));
-            self.generation = 1;
-        }
-        self.generation
-    }
-}
-
-thread_local! {
-    static LISTENER_CACHE: std::cell::RefCell<ListenerCache> =
-        std::cell::RefCell::new(ListenerCache::new());
-}
-
-fn lint_file(
-    program: &Program,
-    file: P<SourceFile>,
+fn lint_file<'db>(
+    program: &Program<'db>,
+    file: P<'db, SourceFile<'db>>,
     configured: &[ConfiguredRule],
     options: Options,
-    checker: &mut tsrs_checker::Checker,
+    checker: &mut tsrs_checker::Checker<'db>,
     timings: &mut BTreeMap<String, (u64, u64)>,
 ) -> Result<Vec<Diagnostic>, String> {
     checker.remember_types_at_locations(share_types_between_rules());
@@ -1810,14 +1806,13 @@ fn run_rules(
 
 // Oxlint shows every type-check diagnostic as an error, so suggestions (which compiler plugins such as Effect's
 // language service add, and which do not fail their `tsc`) stay out. Messages stay in.
-fn is_suggestion(diagnostic: P<TsDiagnostic>) -> bool {
+fn is_suggestion<'db>(diagnostic: P<'db, TsDiagnostic<'db>>) -> bool {
     diagnostic.category() == tsrs_diagnostics::Category::Suggestion
 }
 
-// `unmapped` collects the type errors of a content-mapped file that have no location in the original file.
-fn report_type_errors(
-    diagnostics: &[P<TsDiagnostic>],
-    file: P<SourceFile>,
+fn report_type_errors<'db>(
+    diagnostics: &[P<'db, TsDiagnostic<'db>>],
+    file: P<'db, SourceFile<'db>>,
     writer: &mut dyn Write,
     unmapped: &mut Vec<P<TsDiagnostic>>,
 ) -> Result<(), String> {
@@ -1827,9 +1822,9 @@ fn report_type_errors(
     Ok(())
 }
 
-fn report_type_error(
-    diagnostic: P<TsDiagnostic>,
-    file: P<SourceFile>,
+fn report_type_error<'db>(
+    diagnostic: P<'db, TsDiagnostic<'db>>,
+    file: P<'db, SourceFile<'db>>,
     writer: &mut dyn Write,
     unmapped: &mut Vec<P<TsDiagnostic>>,
 ) -> Result<(), String> {
@@ -1939,8 +1934,8 @@ fn generated_line(text: &str, pos: u32) -> String {
 }
 
 // Global diagnostics have no file, so tsgolint reports them against the program's tsconfig, without a range.
-fn report_global_error(
-    diagnostic: P<TsDiagnostic>,
+fn report_global_error<'db>(
+    diagnostic: P<'db, TsDiagnostic<'db>>,
     config_file_path: &str,
     writer: &mut dyn Write,
 ) -> Result<(), String> {
@@ -1964,14 +1959,14 @@ fn report_global_error(
 
 // The code of a diagnostic with its prefix, as `tsc` prints it (`diagnosticwriter.go` `diagnosticPrefix`): `"TS"` for
 // a compiler diagnostic, or `diagnostic.source()` when it is not empty.
-fn diagnostic_id(diagnostic: P<TsDiagnostic>) -> String {
+fn diagnostic_id<'db>(diagnostic: P<'db, TsDiagnostic<'db>>) -> String {
     let source = diagnostic.source();
     let prefix = if source.is_empty() { "TS" } else { source };
     format!("{prefix}{}", diagnostic.code())
 }
 
 // The message of a diagnostic with its message chain, one line for each message, as `tsc` prints it.
-fn message_text(diagnostic: P<TsDiagnostic>) -> Result<String, String> {
+fn message_text<'db>(diagnostic: P<'db, TsDiagnostic<'db>>) -> Result<String, String> {
     let mut message = Vec::new();
     tsrs_compiler::diagnosticwriter::write_flattened_diagnostic_message(
         &mut message,
@@ -1981,8 +1976,8 @@ fn message_text(diagnostic: P<TsDiagnostic>) -> Result<String, String> {
     tsrs_core::utf8::into_string(message).map_err(|err| err.to_string())
 }
 
-fn report_config_error(
-    diagnostic: P<TsDiagnostic>,
+fn report_config_error<'db>(
+    diagnostic: P<'db, TsDiagnostic<'db>>,
     config_path: &str,
     program_diagnostic: bool,
     writer: &mut dyn Write,
@@ -2014,15 +2009,17 @@ fn report_config_error(
     )
 }
 
-fn diagnostic_range(diagnostic: P<TsDiagnostic>) -> Option<Range> {
+fn diagnostic_range<'db>(diagnostic: P<'db, TsDiagnostic<'db>>) -> Option<Range> {
     Some(Range { pos: diagnostic.pos()?, end: diagnostic.end()? })
 }
 
 // A compiler diagnostic on a content-mapped file has a range in the mapper's virtual text: as the CLI's diagnostic
-// writer does, it is reported at the original range. It has no range when it lies in synthesized code, and
-// `report_unmapped_type_errors` reports it. A mapper's own diagnostics (they have a source) already carry original
-// ranges.
-fn original_range(diagnostic: P<TsDiagnostic>, file: P<SourceFile>) -> Option<Range> {
+// writer does, it is reported at the original range, or on the whole file when it lies in synthesized code. A
+// mapper's own diagnostics (they have a source) already carry original ranges.
+fn original_range<'db>(
+    diagnostic: P<'db, TsDiagnostic<'db>>,
+    file: P<'db, SourceFile<'db>>,
+) -> Option<Range> {
     let Some(span_map) = file.span_map().filter(|_| diagnostic.source().is_empty()) else {
         return diagnostic_range(diagnostic);
     };
@@ -2038,17 +2035,18 @@ pub(crate) fn emit(diagnostic: &Diagnostic, writer: &mut dyn Write) -> Result<()
 }
 
 #[expect(clippy::implicit_hasher, reason = "Public for the integration tests.")]
-pub fn find_tsconfig(
+pub fn find_tsconfig<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     file: &str,
-    host: &ConfigHost,
-    configs: &mut FxHashMap<tspath::Path, Option<ParsedCommandLine>>,
+    host: &ConfigHost<'db>,
+    configs: &mut FxHashMap<tspath::Path, Option<ParsedCommandLine<'db>>>,
 ) -> Option<String> {
-    find_tsconfig_match(file, host, configs).map(|(path, _)| path)
+    find_tsconfig_match(db, file, host, configs).map(|(path, _)| path)
 }
 
-struct TypeDirectives {
+struct TypeDirectives<'db> {
     files: FxHashSet<tspath::Path>,
-    resolutions: tsrs_module::TypeRefDirectiveResolutionCache,
+    resolutions: tsrs_module::TypeRefDirectiveResolutionCache<'db>,
 }
 
 struct TypeDirectiveHost<'a> {
@@ -2056,7 +2054,7 @@ struct TypeDirectiveHost<'a> {
     directory: &'a str,
 }
 
-impl tsrs_module::ResolutionHost for TypeDirectiveHost<'_> {
+impl tsrs_module::ResolutionHost<'_> for TypeDirectiveHost<'_> {
     fn fs(&self) -> &dyn FS {
         self.fs
     }
@@ -2068,7 +2066,11 @@ impl tsrs_module::ResolutionHost for TypeDirectiveHost<'_> {
 
 // Mirror the file loader's automatic type directives: a name may resolve through typeRoots,
 // a package, or an extensionless path. Only the configured program can confirm membership.
-fn resolve_type_directives(host: &ConfigHost, options: P<CompilerOptions>) -> TypeDirectives {
+fn resolve_type_directives<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    host: &ConfigHost<'db>,
+    options: P<'db, CompilerOptions>,
+) -> TypeDirectives<'db> {
     let directory = tspath::get_directory_path(&options.config_file_path);
     let containing_file =
         tspath::combine_paths(&directory, &[tsrs_module::INFERRED_TYPES_CONTAINING_FILE]);
@@ -2076,7 +2078,7 @@ fn resolve_type_directives(host: &ConfigHost, options: P<CompilerOptions>) -> Ty
     let mut resolver_options = tsrs_module::ResolverOptions::new(&resolution_host, options);
     resolver_options.package_json_cache =
         Some(host.shared.package_json_cache(&host.cwd, &*host.fs));
-    let resolver = tsrs_module::new_resolver(resolver_options);
+    let resolver = tsrs_module::new_resolver(db, resolver_options);
     let files = tsrs_module::get_automatic_type_directive_names(&options, &directory, &*host.fs)
         .into_iter()
         .filter_map(|name| {
@@ -2333,10 +2335,11 @@ enum FastMatch {
 /// Prefer a root, then an extension-shadowed file, then a declaration resolved through
 /// `compilerOptions.types`. A true second field means `lint_program` must confirm that
 /// the program actually contains the file before using its options.
-fn find_tsconfig_match(
+fn find_tsconfig_match<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     file: &str,
-    host: &ConfigHost,
-    configs: &mut FxHashMap<tspath::Path, Option<ParsedCommandLine>>,
+    host: &ConfigHost<'db>,
+    configs: &mut FxHashMap<tspath::Path, Option<ParsedCommandLine<'db>>>,
 ) -> Option<(String, bool)> {
     find_tsconfig_match_with_cache(file, host, configs, None)
 }
@@ -2363,9 +2366,20 @@ fn find_tsconfig_match_with_cache(
             let config_path_key =
                 tspath::to_path(&path, &host.cwd, host.fs.use_case_sensitive_file_names());
             let config = configs.entry(config_path_key).or_insert_with(|| {
-                let (config, diagnostics) =
-                    parse_config(&path, host.existing_options.as_ref(), host, &host.shared);
-                config.filter(|_| diagnostics.is_empty())
+                let (config, diagnostics) = tsrs_tsoptions::get_parsed_command_line_of_config_file(
+                    db,
+                    &path,
+                    host.existing_options.as_ref(),
+                    None,
+                    host,
+                    Some(&*host.shared),
+                );
+                if !diagnostics.is_empty() {
+                    return None;
+                }
+                config.filter(|config| {
+                    config.config_file.is_none_or(|file| file.source_file.diagnostics().is_empty())
+                })
             });
             if let Some(config) = config {
                 if path == config_path {
@@ -2411,7 +2425,7 @@ fn find_tsconfig_match_with_cache(
         let path = &options.config_file_path;
         let mut cache = host.shared.type_directives.lock().unwrap();
         let directives =
-            cache.entry(path.clone()).or_insert_with(|| resolve_type_directives(host, options));
+            cache.entry(path.clone()).or_insert_with(|| resolve_type_directives(db, host, options));
         if directives.files.contains(&file_path) {
             return Some((path.clone(), true));
         }
@@ -2419,39 +2433,11 @@ fn find_tsconfig_match_with_cache(
     None
 }
 
-fn compute_config_file_name_cached(
+fn compute_config_file_name(
     file: &str,
     skip_directory: bool,
-    host: &ConfigHost,
-    dir_nearest: Option<&FxHashMap<String, Option<String>>>,
+    host: &ConfigHost<'_>,
 ) -> Option<String> {
-    if let Some(dir_nearest) = dir_nearest {
-        let directory = tspath::get_directory_path(file);
-        if skip_directory {
-            if file.ends_with("/tsconfig.json") {
-                let jsconfig = tspath::combine_paths(&directory, &["jsconfig.json"]);
-                if host.fs.file_exists(&jsconfig) {
-                    return Some(jsconfig);
-                }
-            }
-            if directory.ends_with("/node_modules") {
-                return None;
-            }
-            let parent = tspath::get_directory_path(&directory);
-            if parent == directory {
-                return None;
-            }
-            if let Some(cached) = dir_nearest.get(parent.as_str()) {
-                return cached.clone();
-            }
-        } else if let Some(cached) = dir_nearest.get(directory.as_str()) {
-            return cached.clone();
-        }
-    }
-    compute_config_file_name(file, skip_directory, host)
-}
-
-fn compute_config_file_name(file: &str, skip_directory: bool, host: &ConfigHost) -> Option<String> {
     let mut directory = tspath::get_directory_path(file);
     let mut skip_tsconfig = skip_directory;
     let mut skip_jsconfig = skip_directory && !file.ends_with("/tsconfig.json");

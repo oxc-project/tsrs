@@ -16,21 +16,21 @@ use crate::findallreferences::{
 use crate::languageservice::LanguageService;
 
 // crossproject.go:17
-pub trait Project: Send + Sync {
+pub trait Project<'db>: Send + Sync {
     fn id(&self) -> String;
-    fn get_program(&self) -> Option<std::sync::Arc<Program>>;
+    fn get_program(&self) -> Option<std::sync::Arc<Program<'db>>>;
     fn has_file(&self, file_name: &str) -> bool;
 }
 
 // The default project's item carries the default language service (`ls`); other items fetch theirs from the
 // orchestrator.
 // crossproject.go:23
-struct ProjectAndTextDocumentPosition<'a> {
-    project: Arc<dyn Project>,
-    ls: Option<&'a LanguageService>,
+struct ProjectAndTextDocumentPosition<'db, 'a> {
+    project: Arc<dyn Project<'db> + 'db>,
+    ls: Option<&'a LanguageService<'db>>,
     uri: lsproto::DocumentUri,
     position: lsproto::Position,
-    symbol_data: Option<SymbolAndEntriesData>,
+    symbol_data: Option<SymbolAndEntriesData<'db>>,
     for_original_location: bool,
 }
 
@@ -43,25 +43,25 @@ struct Response<Resp> {
 }
 
 // crossproject.go:38
-pub trait CrossProjectOrchestrator: Send + Sync {
-    fn get_default_project(&self) -> Arc<dyn Project>;
-    fn get_all_projects_for_initial_request(&self) -> Vec<Arc<dyn Project>>;
+pub trait CrossProjectOrchestrator<'db>: Send + Sync {
+    fn get_default_project(&self) -> Arc<dyn Project<'db> + 'db>;
+    fn get_all_projects_for_initial_request(&self) -> Vec<Arc<dyn Project<'db> + 'db>>;
     fn get_language_service_for_project_with_file(
         &self,
         ctx: &Context,
-        project: &Arc<dyn Project>,
+        project: &Arc<dyn Project<'db> + 'db>,
         uri: &lsproto::DocumentUri,
-    ) -> Option<Arc<LanguageService>>;
+    ) -> Option<Arc<LanguageService<'db>>>;
     fn get_projects_for_file(
         &self,
         ctx: &Context,
         uri: &lsproto::DocumentUri,
-    ) -> Result<Vec<Arc<dyn Project>>, lsproto::Error>;
+    ) -> Result<Vec<Arc<dyn Project<'db> + 'db>>, lsproto::Error>;
     fn get_projects_loading_project_tree(
         &self,
         ctx: &Context,
         requested_project_trees: &Set<Path>,
-    ) -> Box<dyn Iterator<Item = Arc<dyn Project>> + '_>;
+    ) -> Box<dyn Iterator<Item = Arc<dyn Project<'db> + 'db>> + '_>;
     // tsrs-only: called on each thread that searches a project for the request, which keeps the returned value until
     // its search is done (the server makes the request's checker data lease that thread's too).
     fn enter_search_thread(&self, _ctx: &Context) -> Box<dyn std::any::Any> {
@@ -69,7 +69,7 @@ pub trait CrossProjectOrchestrator: Send + Sync {
     }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // Go runs the per-project searches as goroutines of a `core.WorkGroup`; here each round searches its queued
     // projects at once, while the session calls (a project's language service, the projects of a definition) stay on
     // this thread in queue order, so which projects a search sees does not depend on which search finishes first.
@@ -80,32 +80,33 @@ impl LanguageService {
         Resp: Default + Send,
     >(
         &self,
+        db: tsrs_ast::Db<'db>,
         ctx: &Context,
         params: &Req,
-        orchestrator: Option<&dyn CrossProjectOrchestrator>,
+        orchestrator: Option<&dyn CrossProjectOrchestrator<'db>>,
         symbol_and_entries_to_resp: fn(
-            &LanguageService,
+            &LanguageService<'db>,
             &Context,
             &Req,
-            &SymbolAndEntriesData,
+            &SymbolAndEntriesData<'db>,
             SymbolEntryTransformOptions,
         ) -> Result<Resp, lsproto::Error>,
         combine_results: fn(Vec<Resp>) -> Resp,
         is_rename: bool,
         implementations: bool,
         options: SymbolEntryTransformOptions,
-        default_project_data: Option<&SymbolAndEntriesData>,
+        default_project_data: Option<&SymbolAndEntriesData<'db>>,
     ) -> Result<Resp, lsproto::Error> {
-        fn can_search_project<Resp>(
+        fn can_search_project<'db, Resp>(
             results: &OrderedMap<String, Response<Resp>>,
-            project: &Arc<dyn Project>,
+            project: &Arc<dyn Project<'db> + 'db>,
         ) -> bool {
             !results.contains_key(&project.id())
         }
-        fn enqueue_item<'a, Resp: Default>(
+        fn enqueue_item<'db, 'a, Resp: Default>(
             results: &mut OrderedMap<String, Response<Resp>>,
-            queue: &mut Vec<ProjectAndTextDocumentPosition<'a>>,
-            item: ProjectAndTextDocumentPosition<'a>,
+            queue: &mut Vec<ProjectAndTextDocumentPosition<'db, 'a>>,
+            item: ProjectAndTextDocumentPosition<'db, 'a>,
         ) {
             let id = item.project.id();
             if let Entry::Vacant(entry) = results.entry(id) {
@@ -140,7 +141,7 @@ impl LanguageService {
         let all_projects = orchestrator.get_all_projects_for_initial_request();
         let mut results: OrderedMap<String, Response<Resp>> = OrderedMap::default();
         let mut default_definition: Option<NonLocalDefinition> = None;
-        let mut queue: Vec<ProjectAndTextDocumentPosition> = Vec::new();
+        let mut queue: Vec<ProjectAndTextDocumentPosition<'db, '_>> = Vec::new();
         let mut err: Option<lsproto::Error> = None;
         let mut panics_occurred: Vec<String> = Vec::new();
 
@@ -179,8 +180,8 @@ impl LanguageService {
             while !queue.is_empty() {
                 let mut round = std::mem::take(&mut queue);
                 round.reverse();
-                let mut local: Vec<(usize, ProjectAndTextDocumentPosition)> = Vec::new();
-                let mut remote: Vec<(usize, RemoteItem)> = Vec::new();
+                let mut local: Vec<(usize, ProjectAndTextDocumentPosition<'db, '_>)> = Vec::new();
+                let mut remote: Vec<(usize, RemoteItem<'db>)> = Vec::new();
                 for (index, item) in round.into_iter().enumerate() {
                     if ctx.err().is_some() {
                         continue;
@@ -211,9 +212,10 @@ impl LanguageService {
                         Err(payload) => panics_occurred.push(panic_message(&*payload)),
                     }
                 }
-                let search_remote = |(index, item): (usize, RemoteItem)| {
+                let search_remote = |(index, item): (usize, RemoteItem<'db>)| {
                     let found = catch_unwind(AssertUnwindSafe(|| {
                         search_project(
+                            db,
                             ctx,
                             params,
                             &item.ls,
@@ -244,6 +246,7 @@ impl LanguageService {
                 for (index, item) in local {
                     let found = catch_unwind(AssertUnwindSafe(|| {
                         search_project(
+                            db,
                             ctx,
                             params,
                             item.ls.unwrap_or(default_ls),
@@ -458,9 +461,9 @@ impl LanguageService {
 }
 
 // A queued project searched on another thread, with the language service fetched for it on the request thread.
-struct RemoteItem {
-    project: Arc<dyn Project>,
-    ls: Arc<LanguageService>,
+struct RemoteItem<'db> {
+    project: Arc<dyn Project<'db> + 'db>,
+    ls: Arc<LanguageService<'db>>,
     uri: lsproto::DocumentUri,
     position: lsproto::Position,
     for_original_location: bool,
@@ -475,19 +478,21 @@ struct ProjectSearch<Resp> {
 }
 
 // The body of Go's per-project work group function (crossproject.go:89).
-fn search_project<Req, Resp>(
+#[expect(clippy::too_many_arguments, reason = "the captured variables of Go's closure")]
+fn search_project<'db, Req, Resp>(
+    db: tsrs_ast::Db<'db>,
     ctx: &Context,
     params: &Req,
-    ls: &LanguageService,
+    ls: &LanguageService<'db>,
     uri: &lsproto::DocumentUri,
     position: lsproto::Position,
-    symbol_data: Option<SymbolAndEntriesData>,
+    symbol_data: Option<SymbolAndEntriesData<'db>>,
     is_default_project: bool,
     symbol_and_entries_to_resp: fn(
-        &LanguageService,
+        &LanguageService<'db>,
         &Context,
         &Req,
-        &SymbolAndEntriesData,
+        &SymbolAndEntriesData<'db>,
         SymbolEntryTransformOptions,
     ) -> Result<Resp, lsproto::Error>,
     is_rename: bool,
@@ -515,7 +520,7 @@ fn search_project<Req, Resp>(
             // Find the default definition that can be in another project
             // Later we will use this load ancestor tree that references this location and expand search
             if is_default_project && searched.default_definition.is_none() {
-                searched.default_definition = ls.get_non_local_definition(ctx, entry);
+                searched.default_definition = ls.get_non_local_definition(db, ctx, entry);
             }
             ls.for_each_original_definition_location(ctx, entry, &mut |uri, position| {
                 searched.found.push((uri, position));

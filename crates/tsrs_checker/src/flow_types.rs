@@ -5,15 +5,15 @@ use std::sync::LazyLock;
 use crate::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub struct FlowType {
-    pub(crate) t: Option<P<Type>>,
+pub struct FlowType<'db> {
+    pub(crate) t: Option<P<'db, Type<'db>>>,
     pub(crate) incomplete: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct SharedFlow {
-    pub(crate) flow: P<FlowNode>,
-    pub(crate) flow_type: FlowType,
+pub struct SharedFlow<'db> {
+    pub(crate) flow: P<'db, FlowNode<'db>>,
+    pub(crate) flow_type: FlowType<'db>,
     /// Flow memo (flowmemo.rs): the taint sources and flags of the frame that computed the value, and the height of
     /// the sub-walk it stands for.
     pub(crate) transient: u32,
@@ -25,16 +25,16 @@ pub struct SharedFlow {
 /// A walk owns one boxed state. Nested walks borrow it or take their own
 /// state from the checker pool. Only idle states have a next link.
 #[derive(Default)]
-pub struct FlowState {
-    pub(crate) reference: std::cell::Cell<Option<P<Node>>>,
-    pub(crate) declared_type: std::cell::Cell<Option<P<Type>>>,
-    pub(crate) initial_type: std::cell::Cell<Option<P<Type>>>,
-    pub(crate) flow_container: std::cell::Cell<Option<P<Node>>>,
+pub struct FlowState<'db> {
+    pub(crate) reference: std::cell::Cell<Option<P<'db, Node<'db>>>>,
+    pub(crate) declared_type: std::cell::Cell<Option<P<'db, Type<'db>>>>,
+    pub(crate) initial_type: std::cell::Cell<Option<P<'db, Type<'db>>>>,
+    pub(crate) flow_container: std::cell::Cell<Option<P<'db, Node<'db>>>>,
     pub(crate) ref_key: std::cell::Cell<CacheHashKey>,
     pub(crate) depth: std::cell::Cell<u32>,
     pub(crate) shared_flow_start: std::cell::Cell<usize>,
-    pub(crate) reduce_labels: std::cell::RefCell<Vec<P<ast::Node>>>,
-    pub(crate) next: Option<Box<FlowState>>,
+    pub(crate) reduce_labels: std::cell::RefCell<Vec<P<'db, ast::Node<'db>>>>,
+    pub(crate) next: Option<Box<FlowState<'db>>>,
     // Flow memo (flowmemo.rs), per walk.
     /// The memo key; `memo_key_state` is 0 before it is computed, 1 if the reference has none, 2 if `memo_key` is it.
     pub(crate) memo_key: std::cell::Cell<u128>,
@@ -42,7 +42,7 @@ pub struct FlowState {
     /// Taint source of everything read from the reference node beyond its key.
     pub(crate) walk_floor: std::cell::Cell<u32>,
     /// Flow nodes and depths where the walk used a memo hit instead of walking a sub-graph.
-    pub(crate) memo_used: std::cell::RefCell<Vec<(P<FlowNode>, u32)>>,
+    pub(crate) memo_used: std::cell::RefCell<Vec<(P<'db, FlowNode<'db>>, u32)>>,
     /// The walk reached the depth limit after using the memo and unwinds to walk again without it.
     pub(crate) memo_aborted: std::cell::Cell<bool>,
     /// The walk is that second walk: it fills the memo but does not consult it.

@@ -6,20 +6,27 @@ use tsrs_tsoptions::new_parsed_command_line;
 use tsrs_vfs::vfstest;
 
 #[test]
-fn deferred_binding_uses_program_regions() {
+fn deferred_binding_uses_the_file_graph() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for single_threaded in [Tristate::True, Tristate::False] {
         let regions = Arc::new(ProgramRegions::default());
         let config = new_parsed_command_line(
-            P::new(CompilerOptions {
-                no_lib: Tristate::True,
-                types: Some(Vec::new()),
-                ..Default::default()
-            }),
+            P::new_owned(
+                db,
+                CompilerOptions {
+                    no_lib: Tristate::True,
+                    types: Some(Vec::new()),
+                    ..Default::default()
+                },
+            ),
             vec!["/index.ts".into()],
             Vec::new(),
             tspath::ComparePathsOptions::default(),
         );
         let host = new_compiler_host(
+            db,
             "/",
             Arc::new(vfstest::from_map([("/index.ts", "export const value = 1;")], true)),
             "",
@@ -27,21 +34,26 @@ fn deferred_binding_uses_program_regions() {
             None,
             None,
         );
-        let mut options = ProgramOptions::new(P::new(config), host);
+        let mut options = ProgramOptions::new(db.store_config(config), host);
         options.single_threaded = single_threaded;
         options.regions = Some(Arc::clone(&regions));
-        let program = new_program(&tsrs_compiler::Context::default(), options).unwrap();
+        let program = new_program(db, &tsrs_compiler::Context::default(), options).unwrap();
         let file = program.get_source_file("/index.ts").unwrap();
         assert!(!file.is_bound());
         program.bind_source_files();
-        let locals = file.locals().unwrap().addr();
-        assert!(regions.contains_address(locals));
+        assert!(std::ptr::eq(file.db, &raw const db.config.files));
+        assert!(file.locals().unwrap().lookup("value").is_some());
+        if single_threaded.is_true() {
+            assert!(db.local().contains(file.locals().unwrap().addr()));
+        }
     }
 }
 
 #[test]
 fn in_progress_resolution_keeps_loader_regions_until_last_request() {
     use tsrs_module::{Resolver, ResolverOptions};
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
 
     for (unwind, explicit_loader) in [(false, true), (true, true), (false, false), (true, false)] {
         let config_region = tsrs_core::arena::Region::new_scratch(64 << 10);
@@ -50,16 +62,20 @@ fn in_progress_resolution_keeps_loader_regions_until_last_request() {
         let regions = Arc::new(ProgramRegions::default());
         let owner = Arc::downgrade(&regions);
         let config = new_parsed_command_line(
-            P::new(CompilerOptions {
-                no_lib: Tristate::True,
-                types: Some(Vec::new()),
-                ..Default::default()
-            }),
+            P::new_owned(
+                db,
+                CompilerOptions {
+                    no_lib: Tristate::True,
+                    types: Some(Vec::new()),
+                    ..Default::default()
+                },
+            ),
             vec!["/index.ts".into()],
             Vec::new(),
             tspath::ComparePathsOptions::default(),
         );
         let host = new_compiler_host(
+            db,
             "/",
             Arc::new(vfstest::from_map([("/index.ts", "export const value = 1;")], true)),
             "",
@@ -67,7 +83,9 @@ fn in_progress_resolution_keeps_loader_regions_until_last_request() {
             None,
             None,
         );
-        let mut options = ProgramOptions::new(P::new(config), host);
+        let mut options = ProgramOptions::new(db.store_config(config), host);
+        // Explicit host resources are held until all resolver requests finish.
+        options.retain_region(config_region.clone());
         drop(config_scope);
         drop(config_region);
         // A parallel loader hands its own resolver to a background drop thread. Drop it
@@ -78,19 +96,19 @@ fn in_progress_resolution_keeps_loader_regions_until_last_request() {
         let capture = Arc::clone(&pending);
         options.create_module_resolver = Some(Arc::new(move |options| {
             // A callback can start a second request with the same loader host before the build ends.
-            let resolver = tsrs_module::new_resolver(ResolverOptions::with_host(
-                options.host.clone(),
-                options.compiler_options,
-            ));
+            let resolver = tsrs_module::new_resolver(
+                db,
+                ResolverOptions::with_host(options.host.clone(), options.compiler_options),
+            );
             *capture.lock().unwrap() = Some(resolver);
             assert!(!unwind, "unwind after handing the request its resolver");
-            Box::new(tsrs_module::new_resolver(options))
+            Box::new(tsrs_module::new_resolver(db, options))
         }));
         let build_region = tsrs_core::arena::Region::new_scratch(64 << 10);
         let build_owner = build_region.weak();
         let build_scope = build_region.enter();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            drop(new_program(&tsrs_compiler::Context::default(), options).unwrap());
+            drop(new_program(db, &tsrs_compiler::Context::default(), options).unwrap());
         }));
         drop(build_scope);
         drop(build_region);

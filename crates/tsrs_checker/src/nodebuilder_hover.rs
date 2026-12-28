@@ -8,11 +8,11 @@ use tsrs_core::*;
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) fn is_expanding(ctx: &NodeBuilderContext) -> bool {
+pub(crate) fn is_expanding(ctx: &NodeBuilderContext<'_>) -> bool {
     ctx.max_expansion_depth.get().is_some()
 }
 
-impl NodeBuilderImpl {
+impl<'db> NodeBuilderImpl<'db> {
     // nodebuilder_hover.go:25
     // expandSymbolForHover produces declaration nodes (class, interface, enum, module) for a symbol
     // for expandable hover. This is a focused alternative to the full symbolTableToDeclarationStatements
@@ -21,10 +21,10 @@ impl NodeBuilderImpl {
     // modifier computation, alias resolution, visited symbols tracking).
     pub(crate) fn expand_symbol_for_hover(
         &self,
-        c: &mut Checker,
-        symbol: P<Symbol>,
-    ) -> Vec<P<Node>> {
-        let mut results: Vec<P<Node>> = Vec::new();
+        c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> Vec<P<'db, Node<'db>>> {
+        let mut results: Vec<P<'db, Node<'db>>> = Vec::new();
         if symbol.flags().intersects(SymbolFlags::Enum) {
             let node = self.expand_enum_decl(c, symbol);
             results.push(node);
@@ -49,24 +49,31 @@ impl NodeBuilderImpl {
 
     // nodebuilder_hover.go:52
     // expandEnumDecl produces an EnumDeclaration node with all members.
-    fn expand_enum_decl(&self, c: &mut Checker, symbol: P<Symbol>) -> P<Node> {
+    fn expand_enum_decl(
+        &self,
+        c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> P<'db, Node<'db>> {
         let name = symbol_name(symbol);
         let ctx = self.ctx();
         ctx.approximate_length.set(ctx.approximate_length.get() + 9 + name.len());
         let type_of_symbol = c.get_type_of_symbol(symbol);
-        let member_props: Vec<P<Symbol>> = c
+        let member_props: Vec<P<'db, Symbol<'db>>> = c
             .get_properties_of_type(type_of_symbol)
             .iter()
             .copied()
             .filter(|p| p.flags().intersects(SymbolFlags::EnumMember))
             .collect();
-        let mut members: Vec<P<Node>> = Vec::new();
+        let mut members: Vec<P<'db, Node<'db>>> = Vec::new();
         for (i, &p) in member_props.iter().enumerate() {
             if self.check_truncation_length_if_expanding(c) && i + 3 < member_props.len() - 1 {
                 self.ctx().expansion_truncated.set(true);
                 members.push(self.f.new_enum_member(
                     self.f.new_string_literal(
-                        alloc_str(&format!(" ... {} more ... ", member_props.len() - i - 1)),
+                        alloc_str(
+                            self.f.db,
+                            &format!(" ... {} more ... ", member_props.len() - i - 1),
+                        ),
                         TokenFlags::None,
                     ),
                     None,
@@ -78,7 +85,7 @@ impl NodeBuilderImpl {
                 break;
             }
             let member_decl = p.declarations().iter().copied().find(|d| is_enum_member(*d));
-            let initializer: Option<P<Node>>;
+            let initializer: Option<P<'db, Node<'db>>>;
             if let Some(init) = member_decl.and_then(|d| d.as_enum_member().initializer) {
                 initializer = self.f.deep_clone_node(Some(init));
             } else {
@@ -96,7 +103,7 @@ impl NodeBuilderImpl {
         if is_const_enum_symbol(symbol) {
             const_modifier = ModifierFlags::Const;
         }
-        let mut mods: Option<P<ModifierList>> = None;
+        let mut mods: Option<P<'db, ModifierList<'db>>> = None;
         if !const_modifier.is_empty() {
             mods =
                 Some(self.f.new_modifier_list(create_modifiers_from_modifier_flags(
@@ -112,28 +119,36 @@ impl NodeBuilderImpl {
     }
 
     // nodebuilder_hover.go:92
-    fn enum_member_initializer(&self, c: &mut Checker, p: P<Symbol>) -> Option<P<Node>> {
+    fn enum_member_initializer(
+        &self,
+        c: &mut Checker<'db>,
+        p: P<'db, Symbol<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let member_decl = p.declarations().iter().copied().find(|d| is_enum_member(*d));
         let member_decl = member_decl?;
         let val = c.get_constant_value(member_decl);
         let val = val?;
         match val {
             LiteralValue::String(v) => Some(self.f.new_string_literal(v, TokenFlags::None)),
-            LiteralValue::Number(v) => {
-                Some(self.f.new_numeric_literal(alloc_str(&v.string()), TokenFlags::None))
-            }
+            LiteralValue::Number(v) => Some(
+                self.f.new_numeric_literal(alloc_str(self.f.db, &v.string()), TokenFlags::None),
+            ),
             _ => None,
         }
     }
 
     // nodebuilder_hover.go:111
     // expandClassDecl produces a ClassDeclaration node with heritage clauses and members.
-    fn expand_class_decl(&self, c: &mut Checker, symbol: P<Symbol>) -> P<Node> {
+    fn expand_class_decl(
+        &self,
+        c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> P<'db, Node<'db>> {
         let name = symbol_name(symbol);
         let ctx = self.ctx();
         ctx.approximate_length.set(ctx.approximate_length.get() + 9 + name.len());
 
-        let class_like_declarations: Vec<P<Node>> =
+        let class_like_declarations: Vec<P<'db, Node<'db>>> =
             symbol.declarations().iter().copied().filter(|d| is_class_like(*d)).collect();
         let original_decl = class_like_declarations.first().copied();
         let old_enclosing = ctx.enclosing_declaration.get();
@@ -142,7 +157,7 @@ impl NodeBuilderImpl {
         }
 
         let local_params = c.get_local_type_parameters_of_class_or_interface_or_type_alias(symbol);
-        let type_param_decls: Vec<P<Node>> =
+        let type_param_decls: Vec<P<'db, Node<'db>>> =
             local_params.iter().map(|&p| self.type_parameter_to_declaration(c, p)).collect();
 
         let declared_type = c.get_declared_type_of_class_or_interface(symbol);
@@ -162,7 +177,7 @@ impl NodeBuilderImpl {
         // then convert TypeElements to ClassElements and add class-specific modifiers
         let all_props = c.get_properties_of_type(class_type);
         let symbol_props = Self::filter_inherited_properties(c, class_type, base_types, all_props);
-        let public_props: Vec<P<Symbol>> =
+        let public_props: Vec<P<'db, Symbol<'db>>> =
             symbol_props.iter().copied().filter(|&s| !is_hash_private(s)).collect();
         let has_private = symbol_props.iter().any(|&s| is_hash_private(s));
 
@@ -171,7 +186,7 @@ impl NodeBuilderImpl {
         let instance_members = self.add_class_modifiers(c, &mut instance_members, false);
 
         // Static members
-        let mut static_props: Vec<P<Symbol>> = Vec::new();
+        let mut static_props: Vec<P<'db, Symbol<'db>>> = Vec::new();
         static_props.extend(c.get_properties_of_type(static_type).iter().copied().filter(|&p| {
             !p.flags().intersects(SymbolFlags::Prototype)
                 && p.name() != "prototype"
@@ -182,9 +197,9 @@ impl NodeBuilderImpl {
         let static_members = self.add_class_modifiers(c, &mut static_members, true);
 
         // Hash-private members
-        let mut private_members: Vec<P<Node>> = Vec::new();
+        let mut private_members: Vec<P<'db, Node<'db>>> = Vec::new();
         if has_private {
-            let private_props: Vec<P<Symbol>> =
+            let private_props: Vec<P<'db, Symbol<'db>>> =
                 symbol_props.iter().copied().filter(|&s| is_hash_private(s)).collect();
             private_members =
                 self.serialize_properties_with_truncation(c, &private_props, &private_members);
@@ -199,7 +214,7 @@ impl NodeBuilderImpl {
         let index_sigs =
             self.serialize_index_signatures_of_type(c, class_type, base_types.first().copied());
 
-        let mut all_members: Vec<P<Node>> = Vec::with_capacity(
+        let mut all_members: Vec<P<'db, Node<'db>>> = Vec::with_capacity(
             index_sigs.len()
                 + static_members.len()
                 + constructors.len()
@@ -228,14 +243,14 @@ impl NodeBuilderImpl {
     // (private, protected, public, abstract, static) based on the original symbol declarations.
     fn add_class_modifiers(
         &self,
-        _c: &mut Checker,
-        members: &mut [P<Node>],
+        _c: &mut Checker<'db>,
+        members: &mut [P<'db, Node<'db>>],
         is_static: bool,
-    ) -> Vec<P<Node>> {
+    ) -> Vec<P<'db, Node<'db>>> {
         for element in members.iter_mut() {
             let m = *element;
             // Find the symbol for this member by matching the property name
-            let mut member_symbol: Option<P<Symbol>> = None;
+            let mut member_symbol: Option<P<'db, Symbol<'db>>> = None;
             let member_name = m.name();
             if let Some(member_name) = member_name
                 && let Some(id_to_symbol) = &self.id_to_symbol
@@ -273,7 +288,10 @@ impl NodeBuilderImpl {
 // typeElementsToClassElements converts TypeElement nodes (PropertySignature, MethodSignature)
 // to their ClassElement equivalents (PropertyDeclaration, MethodDeclaration) so they can be
 // used as members of a ClassDeclaration. Nodes that are already ClassElements pass through unchanged.
-fn type_elements_to_class_elements(f: &NodeFactory, members: &mut [P<Node>]) -> Vec<P<Node>> {
+fn type_elements_to_class_elements<'db>(
+    f: &NodeFactory<'db>,
+    members: &mut [P<'db, Node<'db>>],
+) -> Vec<P<'db, Node<'db>>> {
     for element in members.iter_mut() {
         let m = *element;
         match m.kind() {
@@ -305,35 +323,39 @@ fn type_elements_to_class_elements(f: &NodeFactory, members: &mut [P<Node>]) -> 
     members.to_vec()
 }
 
-impl NodeBuilderImpl {
+impl<'db> NodeBuilderImpl<'db> {
     // nodebuilder_hover.go:234
     // expandInterfaceDecl produces an InterfaceDeclaration with members.
     // Reuses addPropertyToElementList for property serialization and
     // signatureToSignatureDeclarationHelper for signatures.
-    fn expand_interface_decl(&self, c: &mut Checker, symbol: P<Symbol>) -> P<Node> {
+    fn expand_interface_decl(
+        &self,
+        c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> P<'db, Node<'db>> {
         let name = symbol_name(symbol);
         let ctx = self.ctx();
         ctx.approximate_length.set(ctx.approximate_length.get() + 14 + name.len());
 
         let interface_type = c.get_declared_type_of_class_or_interface(symbol);
-        let interface_declarations: Vec<P<Node>> = symbol
+        let interface_declarations: Vec<P<'db, Node<'db>>> = symbol
             .declarations()
             .iter()
             .copied()
             .filter(|d| is_interface_declaration(*d))
             .collect();
         let local_params = c.get_local_type_parameters_of_class_or_interface_or_type_alias(symbol);
-        let type_param_decls: Vec<P<Node>> =
+        let type_param_decls: Vec<P<'db, Node<'db>>> =
             local_params.iter().map(|&p| self.type_parameter_to_declaration(c, p)).collect();
         let base_types = c.get_base_types(interface_type);
-        let mut base_type: Option<P<Type>> = None;
+        let mut base_type: Option<P<'db, Type<'db>>> = None;
         if !base_types.is_empty() {
             base_type = Some(c.get_intersection_type(base_types));
         }
 
         // Members: reuse existing serialization functions
         let resolved = c.resolve_structured_type_members(&interface_type);
-        let mut members: Vec<P<Node>> = Vec::new();
+        let mut members: Vec<P<'db, Node<'db>>> = Vec::new();
 
         // Index signatures, filtering those identical to base
         members.extend(self.serialize_index_signatures_of_type(c, interface_type, base_type));
@@ -372,9 +394,13 @@ impl NodeBuilderImpl {
     }
 
     // nodebuilder_hover.go:275
-    fn hover_heritage_clauses(&self, _c: &mut Checker, declarations: &[P<Node>]) -> Vec<P<Node>> {
-        let mut extends_types: Vec<P<Node>> = Vec::new();
-        let mut implements_types: Vec<P<Node>> = Vec::new();
+    fn hover_heritage_clauses(
+        &self,
+        _c: &mut Checker<'db>,
+        declarations: &[P<'db, Node<'db>>],
+    ) -> Vec<P<'db, Node<'db>>> {
+        let mut extends_types: Vec<P<'db, Node<'db>>> = Vec::new();
+        let mut implements_types: Vec<P<'db, Node<'db>>> = Vec::new();
         for &declaration in declarations {
             extends_types.extend(
                 get_extends_heritage_clause_elements(declaration).iter().map(|&heritage_element| {
@@ -388,7 +414,7 @@ impl NodeBuilderImpl {
             );
         }
 
-        let mut heritage_clauses: Vec<P<Node>> = Vec::new();
+        let mut heritage_clauses: Vec<P<'db, Node<'db>>> = Vec::new();
         if !extends_types.is_empty() {
             heritage_clauses.push(
                 self.f
@@ -409,23 +435,23 @@ impl NodeBuilderImpl {
     // with truncation checks matching Strada's createTypeNodesFromResolvedType behavior.
     fn serialize_properties_with_truncation(
         &self,
-        c: &mut Checker,
-        properties: &[P<Symbol>],
-        elements: &[P<Node>],
-    ) -> Vec<P<Node>> {
-        let properties: Vec<P<Symbol>> = properties
+        c: &mut Checker<'db>,
+        properties: &[P<'db, Symbol<'db>>],
+        elements: &[P<'db, Node<'db>>],
+    ) -> Vec<P<'db, Node<'db>>> {
+        let properties: Vec<P<'db, Symbol<'db>>> = properties
             .iter()
             .copied()
             .filter(|p| !p.flags().intersects(SymbolFlags::Prototype))
             .collect();
-        let mut elements: Vec<P<Node>> = elements.to_vec();
+        let mut elements: Vec<P<'db, Node<'db>>> = elements.to_vec();
         for (i, &p) in properties.iter().enumerate() {
             if self.check_truncation_length_if_expanding(c) && i + 3 < properties.len() - 1 {
                 self.ctx().expansion_truncated.set(true);
                 let text = format!("... {} more ...", properties.len() - i - 1);
                 elements.push(self.f.new_property_signature_declaration(
                     None,
-                    self.f.new_identifier(alloc_str(&text)),
+                    self.f.new_identifier(alloc_str(self.f.db, &text)),
                     None,
                     None,
                     None,
@@ -446,12 +472,12 @@ impl NodeBuilderImpl {
     // serializeConstructors builds constructor signature(s) for a class, with base type filtering.
     fn serialize_constructors(
         &self,
-        c: &mut Checker,
-        static_type: P<Type>,
-        static_base_type: Option<P<Type>>,
+        c: &mut Checker<'db>,
+        static_type: P<'db, Type<'db>>,
+        static_base_type: Option<P<'db, Type<'db>>>,
         is_class: bool,
-        symbol: P<Symbol>,
-    ) -> Vec<P<Node>> {
+        symbol: P<'db, Symbol<'db>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         let is_non_constructable = !is_class
             && symbol.value_declaration().is_some_and(is_in_js_file)
             && c.get_signatures_of_type(static_type, SignatureKind::Construct).is_empty();
@@ -523,7 +549,7 @@ impl NodeBuilderImpl {
         } else if signatures.iter().all(|sig| sig.parameters.get().is_empty()) {
             return Vec::new();
         }
-        let mut result: Vec<P<Node>> = Vec::new();
+        let mut result: Vec<P<'db, Node<'db>>> = Vec::new();
         result.extend(signatures.iter().map(|&sig| {
             let ctx = self.ctx();
             ctx.approximate_length.set(ctx.approximate_length.get() + 1);
@@ -536,11 +562,11 @@ impl NodeBuilderImpl {
     // serializeIndexSignaturesOfType builds index signature declarations, filtering those identical to baseType.
     fn serialize_index_signatures_of_type(
         &self,
-        c: &mut Checker,
-        input: P<Type>,
-        base_type: Option<P<Type>>,
-    ) -> Vec<P<Node>> {
-        let mut result: Vec<P<Node>> = Vec::new();
+        c: &mut Checker<'db>,
+        input: P<'db, Type<'db>>,
+        base_type: Option<P<'db, Type<'db>>>,
+    ) -> Vec<P<'db, Node<'db>>> {
+        let mut result: Vec<P<'db, Node<'db>>> = Vec::new();
         result.extend(c.get_index_infos_of_type(input).iter().copied().filter_map(|info| {
             if let Some(base_type) = base_type {
                 let base_info = c.get_index_info_of_type(base_type, info.key_type.unwrap());
@@ -563,10 +589,10 @@ impl NodeBuilderImpl {
     // based on its symbol flags (type alias, enum, class, interface, nested namespace, or variable).
     fn serialize_namespace_member(
         &self,
-        c: &mut Checker,
-        resolved: P<Symbol>,
+        c: &mut Checker<'db>,
+        resolved: P<'db, Symbol<'db>>,
         name: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let flags = resolved.flags();
         if flags.intersects(SymbolFlags::TypeAlias) {
             self.serialize_type_alias_for_namespace(c, resolved, name)
@@ -583,7 +609,7 @@ impl NodeBuilderImpl {
             let t = c.get_widened_type(type_of_symbol);
             let ctx = self.ctx();
             ctx.approximate_length.set(ctx.approximate_length.get() + name.len() + 5);
-            let ident = self.f.new_identifier(alloc_str(name));
+            let ident = self.f.new_identifier(alloc_str(self.f.db, name));
             let type_node =
                 self.serialize_type_for_declaration(c, None, Some(t), Some(resolved), true);
             self.f.new_variable_statement(
@@ -603,14 +629,18 @@ impl NodeBuilderImpl {
 
     // nodebuilder_hover.go:413
     // expandModuleDecl produces a ModuleDeclaration with exported members.
-    fn expand_module_decl(&self, c: &mut Checker, symbol: P<Symbol>) -> P<Node> {
-        struct HoverStatement {
-            node: P<Node>,
+    fn expand_module_decl(
+        &self,
+        c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> P<'db, Node<'db>> {
+        struct HoverStatement<'db> {
+            node: P<'db, Node<'db>>,
             is_local: bool, // local declarations (e.g. alias targets) should not get export modifier
         }
 
         let exports = c.get_exports_of_symbol(symbol);
-        let mut members: Vec<P<Symbol>> = Vec::new();
+        let mut members: Vec<P<'db, Symbol<'db>>> = Vec::new();
         if let Some(exports) = exports {
             members.extend(exports.values().into_iter().filter(|&sym| {
                 // Filter to namespace-relevant members
@@ -637,8 +667,8 @@ impl NodeBuilderImpl {
         let local_name = self.symbol_to_node(c, symbol, SymbolFlags::All);
         self.ctx().flags.set(old_flags);
 
-        let mut body_stmts: Vec<HoverStatement> = Vec::new();
-        let mut emitted_locals: Set<P<Symbol>> = Set::new();
+        let mut body_stmts: Vec<HoverStatement<'db>> = Vec::new();
+        let mut emitted_locals: Set<P<'db, Symbol<'db>>> = Set::new();
         let mut next = 0usize;
         while next < members.len() {
             let i = next;
@@ -648,7 +678,9 @@ impl NodeBuilderImpl {
                 self.ctx().expansion_truncated.set(true);
                 let text = format!("... ({} more) ...", members.len() - i - 1);
                 body_stmts.push(HoverStatement {
-                    node: self.f.new_expression_statement(self.f.new_identifier(alloc_str(&text))),
+                    node: self.f.new_expression_statement(
+                        self.f.new_identifier(alloc_str(self.f.db, &text)),
+                    ),
                     is_local: false,
                 });
                 next = members.len() - 1; // skip to last member
@@ -701,7 +733,7 @@ impl NodeBuilderImpl {
                     let target_name = target.name();
                     let ctx = self.ctx();
                     ctx.approximate_length.set(ctx.approximate_length.get() + 16 + m.name().len());
-                    let mut property_name: Option<P<Node>> = None;
+                    let mut property_name: Option<P<'db, Node<'db>>> = None;
                     if m.name() != target_name {
                         property_name = Some(self.f.new_identifier(target_name));
                     }
@@ -732,11 +764,14 @@ impl NodeBuilderImpl {
                 body_stmts.extend(sigs.iter().map(|&sig| {
                     let ctx = self.ctx();
                     ctx.approximate_length.set(ctx.approximate_length.get() + 1);
-                    let options = P::new(SignatureToSignatureDeclarationOptions {
-                        modifiers: &[],
-                        name: Some(self.f.new_identifier(m.name())),
-                        question_token: None,
-                    });
+                    let options = P::new(
+                        self.f.db,
+                        SignatureToSignatureDeclarationOptions {
+                            modifiers: &[],
+                            name: Some(self.f.new_identifier(m.name())),
+                            question_token: None,
+                        },
+                    );
                     let decl = self.signature_to_signature_declaration_helper(
                         c,
                         sig,
@@ -789,7 +824,8 @@ impl NodeBuilderImpl {
         }
 
         // Collect nodes, stripping export if all statements are exported.
-        let mut body_statements: Vec<P<Node>> = body_stmts.iter().map(|s| s.node).collect();
+        let mut body_statements: Vec<P<'db, Node<'db>>> =
+            body_stmts.iter().map(|s| s.node).collect();
         let all_exported = !body_statements.is_empty()
             && body_statements.iter().all(|&d| has_syntactic_modifier(d, ModifierFlags::Export));
         if all_exported {
@@ -814,7 +850,7 @@ impl NodeBuilderImpl {
         if !is_identifier(local_name) {
             keyword = Kind::ModuleKeyword;
         }
-        let mut attributes: Option<P<Node>> = None;
+        let mut attributes: Option<P<'db, Node<'db>>> = None;
         let declaration = symbol.declarations().iter().copied().find(|&declaration| {
             is_module_declaration(declaration)
                 && declaration.as_module_declaration().attributes.is_some()
@@ -838,13 +874,13 @@ impl NodeBuilderImpl {
     // serializeTypeAliasForNamespace produces a TypeAliasDeclaration for a type alias inside a namespace body.
     fn serialize_type_alias_for_namespace(
         &self,
-        c: &mut Checker,
-        symbol: P<Symbol>,
+        c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
         name: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let alias_type = c.get_declared_type_of_type_alias(symbol);
         let type_params = c.get_local_type_parameters_of_class_or_interface_or_type_alias(symbol);
-        let type_param_decls: Vec<P<Node>> =
+        let type_param_decls: Vec<P<'db, Node<'db>>> =
             type_params.iter().map(|&p| self.type_parameter_to_declaration(c, p)).collect();
         let mut restore_flags = self.save_restore_flags(c);
         self.ctx().flags.set(self.ctx().flags.get() | Flags::InTypeAlias);
@@ -854,7 +890,7 @@ impl NodeBuilderImpl {
         ctx.approximate_length.set(ctx.approximate_length.get() + 8 + name.len());
         self.f.new_type_alias_declaration(
             None,
-            self.f.new_identifier(alloc_str(name)),
+            self.f.new_identifier(alloc_str(self.f.db, name)),
             Some(self.f.new_node_list(type_param_decls)),
             type_node,
         )
@@ -863,19 +899,19 @@ impl NodeBuilderImpl {
     // nodebuilder_hover.go:571
     // filterInheritedProperties removes properties already present in base types.
     fn filter_inherited_properties(
-        c: &mut Checker,
-        t: P<Type>,
-        base_types: &[P<Type>],
-        properties: &[P<Symbol>],
-    ) -> Vec<P<Symbol>> {
+        c: &mut Checker<'db>,
+        t: P<'db, Type<'db>>,
+        base_types: &[P<'db, Type<'db>>],
+        properties: &[P<'db, Symbol<'db>>],
+    ) -> Vec<P<'db, Symbol<'db>>> {
         if base_types.is_empty() {
             return properties.to_vec();
         }
         // Build a lookup from property name to symbol for parent-identity comparison.
-        let mut props_by_name: FxHashMap<&'static str, P<Symbol>> = FxHashMap::default();
+        let mut props_by_name: FxHashMap<&'db str, P<'db, Symbol<'db>>> = FxHashMap::default();
         props_by_name.extend(properties.iter().map(|&p| (p.name(), p)));
         // Collect names of properties inherited unchanged from base types.
-        let mut inherited: Set<&'static str> = Set::new();
+        let mut inherited: Set<&'db str> = Set::new();
         for &base in base_types {
             let this_type =
                 checker::Checker::get_target_type(t).unwrap().as_interface_type().this_type.get();
@@ -897,7 +933,7 @@ impl NodeBuilderImpl {
     }
 
     // nodebuilder_hover.go:598
-    fn is_namespace_member(_c: &mut Checker, p: P<Symbol>) -> bool {
+    fn is_namespace_member(_c: &mut Checker<'db>, p: P<'db, Symbol<'db>>) -> bool {
         p.flags().intersects(SymbolFlags::Type | SymbolFlags::Namespace | SymbolFlags::Alias)
             || !(p.flags().intersects(SymbolFlags::Prototype)
                 || p.name() == "prototype"
@@ -907,6 +943,6 @@ impl NodeBuilderImpl {
 }
 
 // nodebuilder_hover.go:603
-fn is_hash_private(s: P<Symbol>) -> bool {
+fn is_hash_private<'db>(s: P<'db, Symbol<'db>>) -> bool {
     s.value_declaration().is_some_and(|d| d.name().is_some_and(is_private_identifier))
 }

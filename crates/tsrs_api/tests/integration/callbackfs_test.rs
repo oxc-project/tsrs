@@ -71,67 +71,72 @@ impl MemoryClient {
 
 #[test]
 fn program_reads_through_client_callbacks() {
-    let dir = TempDir::new("cbfs");
-    let root = format!("{}/virtual", dir.dir());
-    let a = format!("{root}/a.ts");
-    let b = format!("{root}/b.ts");
-    let client = Arc::new(MemoryClient {
-        root,
-        files: FxHashMap::from_iter([
-            (a.clone(), "import { b } from './b';\nexport const a: string = b;\n".to_string()),
-            (b.clone(), "export const b = 42;\n".to_string()),
-        ]),
-        calls: Mutex::new(Vec::new()),
+    tsrs_compiler::with_session(|db| {
+        let dir = TempDir::new("cbfs");
+        let root = format!("{}/virtual", dir.dir());
+        let a = format!("{root}/a.ts");
+        let b = format!("{root}/b.ts");
+        let client = Arc::new(MemoryClient {
+            root,
+            files: FxHashMap::from_iter([
+                (a.clone(), "import { b } from './b';\nexport const a: string = b;\n".to_string()),
+                (b.clone(), "export const b = 42;\n".to_string()),
+            ]),
+            calls: Mutex::new(Vec::new()),
+        });
+        let callbacks: Vec<String> =
+            ["readFile", "fileExists", "directoryExists", "getAccessibleEntries", "realpath"]
+                .iter()
+                .map(std::string::ToString::to_string)
+                .collect();
+        let cbfs = Arc::new(CallbackFs::new(
+            Arc::new(bundled::wrap_fs(osvfs::fs())),
+            &CallbackConfig::parse(&callbacks).unwrap(),
+            Some(true),
+        ));
+        cbfs.set_connection(Arc::<MemoryClient>::clone(&client));
+        let fs: Arc<dyn FS> = cbfs;
+        let s = Session::new(
+            db,
+            SessionOptions {
+                cwd: dir.dir(),
+                default_library_path: bundled::lib_path(),
+                fs,
+                binary_responses: false,
+                run_external_code: false,
+                content_mapper_spawner: None,
+            },
+        );
+        let r = call(
+            &s,
+            "createSnapshot",
+            &format!(
+                "{{\"createPrograms\":[{{\"rootFiles\":[{}],\"compilerOptions\":{{\"strict\":true}}}}]}}",
+                quote(&a)
+            ),
+        );
+        let snap = json::marshal(get(&r, "snapshot")).unwrap();
+        let project = project_handle(
+            &s,
+            num_of(get(&r, "snapshot")),
+            str_of(get(&r, "operation.createdPrograms.0")),
+        );
+        let names = json::marshal(&call(
+            &s,
+            "getSourceFileNames",
+            &format!("{{\"snapshot\":{snap},\"project\":{project}}}"),
+        ))
+        .unwrap();
+        assert!(names.contains(&b), "{names}");
+        let d = call(
+            &s,
+            "getSemanticDiagnostics",
+            &format!("{{\"snapshot\":{snap},\"project\":{},\"files\":[{}]}}", project, quote(&a)),
+        );
+        assert_eq!(get(&d, "0.code"), &Value::Number(2322.0));
+        assert!(client.calls.lock().unwrap().iter().any(|c| c == "readFile"));
+        assert!(!std::path::Path::new(&a).exists());
     });
-    let callbacks: Vec<String> =
-        ["readFile", "fileExists", "directoryExists", "getAccessibleEntries", "realpath"]
-            .iter()
-            .map(std::string::ToString::to_string)
-            .collect();
-    let cbfs = Arc::new(CallbackFs::new(
-        Arc::new(bundled::wrap_fs(osvfs::fs())),
-        &CallbackConfig::parse(&callbacks).unwrap(),
-        Some(true),
-    ));
-    cbfs.set_connection(Arc::<MemoryClient>::clone(&client));
-    let fs: Arc<dyn FS> = cbfs;
-    let s = Session::new(SessionOptions {
-        cwd: dir.dir(),
-        default_library_path: bundled::lib_path(),
-        fs,
-        binary_responses: false,
-        run_external_code: false,
-        content_mapper_spawner: None,
-    });
-    let r = call(
-        &s,
-        "createSnapshot",
-        &format!(
-            "{{\"createPrograms\":[{{\"rootFiles\":[{}],\"compilerOptions\":{{\"strict\":true}}}}]}}",
-            quote(&a)
-        ),
-    );
-    let snap = json::marshal(get(&r, "snapshot")).unwrap();
-    let project = project_handle(
-        &s,
-        num_of(get(&r, "snapshot")),
-        str_of(get(&r, "operation.createdPrograms.0")),
-    );
-    let names = json::marshal(&call(
-        &s,
-        "getSourceFileNames",
-        &format!("{{\"snapshot\":{snap},\"project\":{project}}}"),
-    ))
-    .unwrap();
-    assert!(names.contains(&b), "{names}");
-    let d = call(
-        &s,
-        "getSemanticDiagnostics",
-        &format!("{{\"snapshot\":{snap},\"project\":{},\"files\":[{}]}}", project, quote(&a)),
-    );
-    assert_eq!(get(&d, "0.code"), &Value::Number(2322.0));
-    assert!(client.calls.lock().unwrap().iter().any(|c| c == "readFile"));
-    assert!(!std::path::Path::new(&a).exists());
 }
 
 #[test]

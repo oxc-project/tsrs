@@ -14,7 +14,7 @@ use crate::languageservice::LanguageService;
 use crate::spanmap::{Feature, Fidelity};
 use crate::utilities::is_in_comment;
 
-impl LanguageService {
+impl LanguageService<'_> {
     // folding.go:22
     #[expect(
         clippy::unnecessary_wraps,
@@ -99,7 +99,7 @@ fn key_for_folding_range(folding_range: &lsproto::FoldingRange) -> FoldingRangeK
     key
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // adjustFoldingEnd adjusts the end line of folding ranges when the client signals lineFoldingOnly.
     // This mirrors the behavior of VS Code's built-in TypeScript extension (workaround for vscode#47240).
     // When lineFoldingOnly is true, we hide lines from startLine+1 to endLine. And to keep closing
@@ -108,7 +108,7 @@ impl LanguageService {
     fn adjust_folding_end(
         &self,
         ranges: Vec<lsproto::FoldingRange>,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
     ) -> Vec<lsproto::FoldingRange> {
         let source_text = source_file.text().as_bytes();
         let mut result = Vec::with_capacity(ranges.len());
@@ -207,7 +207,7 @@ impl LanguageService {
     fn add_node_outlining_spans(
         &self,
         ctx: &Context,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
     ) -> Vec<lsproto::FoldingRange> {
         let depth_remaining = 40;
         let mut current = 0;
@@ -283,7 +283,7 @@ impl LanguageService {
     fn add_region_outlining_spans(
         &self,
         ctx: &Context,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
     ) -> Vec<lsproto::FoldingRange> {
         struct RegionStart {
             position: u32,
@@ -345,12 +345,12 @@ impl LanguageService {
 }
 
 // folding.go:203
-fn visit_node(
+fn visit_node<'db>(
     ctx: &Context,
-    n: P<Node>,
+    n: P<'db, Node<'db>>,
     depth_remaining: usize,
-    source_file: P<SourceFile>,
-    l: &LanguageService,
+    source_file: P<'db, SourceFile<'db>>,
+    l: &LanguageService<'db>,
 ) -> Vec<lsproto::FoldingRange> {
     let mut depth_remaining = depth_remaining;
     if n.flags().intersects(NodeFlags::Reparsed) || depth_remaining == 0 || ctx.err().is_some() {
@@ -477,11 +477,11 @@ fn visit_node(
 }
 
 // folding.go:295
-fn add_outlining_for_leading_comments_for_node(
+fn add_outlining_for_leading_comments_for_node<'db>(
     ctx: &Context,
-    n: P<Node>,
-    source_file: P<SourceFile>,
-    l: &LanguageService,
+    n: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    l: &LanguageService<'db>,
 ) -> Vec<lsproto::FoldingRange> {
     if ast::is_jsx_text(n) {
         return Vec::new();
@@ -495,11 +495,11 @@ fn add_outlining_for_leading_comments_for_node(
 }
 
 // folding.go:302
-fn add_outlining_for_leading_comments_for_pos(
+fn add_outlining_for_leading_comments_for_pos<'db>(
     ctx: &Context,
     pos: u32,
-    source_file: P<SourceFile>,
-    l: &LanguageService,
+    source_file: P<'db, SourceFile<'db>>,
+    l: &LanguageService<'db>,
 ) -> Vec<lsproto::FoldingRange> {
     let mut folding_range = Vec::with_capacity(40);
     let mut first_single_line_comment_start = None;
@@ -616,11 +616,11 @@ fn parse_region_delimiter(line_text: &str) -> Option<RegionDelimiterResult> {
 }
 
 // folding.go:400
-fn get_outlining_span_for_node(
+fn get_outlining_span_for_node<'db>(
     ctx: &Context,
-    n: P<Node>,
-    source_file: P<SourceFile>,
-    l: &LanguageService,
+    n: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    l: &LanguageService<'db>,
 ) -> Option<lsproto::FoldingRange> {
     match n.kind() {
         Kind::Block => {
@@ -759,19 +759,19 @@ fn get_outlining_span_for_node(
 }
 
 // folding.go:464
-fn span_for_import_export_elements(
+fn span_for_import_export_elements<'db>(
     ctx: &Context,
-    node: P<Node>,
-    source_file: P<SourceFile>,
-    l: &LanguageService,
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    l: &LanguageService<'db>,
 ) -> Option<lsproto::FoldingRange> {
-    let elements: Option<&'static [P<Node>]> = match node.kind() {
+    let elements: Option<&'db [P<'db, Node<'db>>]> = match node.kind() {
         Kind::NamedImports => Some(node.as_named_imports().elements.nodes()),
         Kind::NamedExports => Some(node.as_named_exports().elements.nodes()),
         Kind::ImportAttributes => Some(node.as_import_attributes().attributes.nodes()),
         _ => None,
     };
-    if elements.is_none_or(<[tsrs_core::P<tsrs_ast::Node>]>::is_empty) {
+    if elements.is_none_or(<[tsrs_core::P<'db, tsrs_ast::Node<'db>>]>::is_empty) {
         return None;
     }
     let open_token = astnav::find_child_of_kind(node, Kind::OpenBraceToken, source_file);
@@ -786,11 +786,11 @@ fn span_for_import_export_elements(
 }
 
 // folding.go:485
-fn span_for_parenthesized_expression(
+fn span_for_parenthesized_expression<'db>(
     ctx: &Context,
-    node: P<Node>,
-    source_file: P<SourceFile>,
-    l: &LanguageService,
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    l: &LanguageService<'db>,
 ) -> Option<lsproto::FoldingRange> {
     let start = astnav::get_start_of_node(node, source_file, false /*includeJSDoc*/);
     if printer::positions_are_on_same_line(start.into(), node.end(), source_file) {
@@ -808,11 +808,11 @@ fn span_for_parenthesized_expression(
 }
 
 // folding.go:497
-fn span_for_call_expression(
+fn span_for_call_expression<'db>(
     ctx: &Context,
-    node: P<Node>,
-    source_file: P<SourceFile>,
-    l: &LanguageService,
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    l: &LanguageService<'db>,
 ) -> Option<lsproto::FoldingRange> {
     if node.arguments().is_empty() {
         return None;
@@ -830,11 +830,11 @@ fn span_for_call_expression(
 }
 
 // folding.go:510
-fn span_for_arrow_function(
+fn span_for_arrow_function<'db>(
     ctx: &Context,
-    node: P<Node>,
-    source_file: P<SourceFile>,
-    l: &LanguageService,
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    l: &LanguageService<'db>,
 ) -> Option<lsproto::FoldingRange> {
     let body = node.body().unwrap();
     if ast::is_block(body)
@@ -855,11 +855,11 @@ fn span_for_arrow_function(
 }
 
 // folding.go:522
-fn span_for_template_literal(
+fn span_for_template_literal<'db>(
     ctx: &Context,
-    node: P<Node>,
-    source_file: P<SourceFile>,
-    l: &LanguageService,
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    l: &LanguageService<'db>,
 ) -> Option<lsproto::FoldingRange> {
     if node.kind() == Kind::NoSubstitutionTemplateLiteral && node.text().is_empty() {
         return None;
@@ -875,11 +875,11 @@ fn span_for_template_literal(
 }
 
 // folding.go:529
-fn span_for_jsx_element(
+fn span_for_jsx_element<'db>(
     ctx: &Context,
-    node: P<Node>,
-    source_file: P<SourceFile>,
-    l: &LanguageService,
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    l: &LanguageService<'db>,
 ) -> Option<lsproto::FoldingRange> {
     if node.kind() == Kind::JsxElement {
         let jsx_element = node.as_jsx_element();
@@ -928,11 +928,11 @@ fn span_for_jsx_element(
 }
 
 // folding.go:549
-fn span_for_jsx_attributes(
+fn span_for_jsx_attributes<'db>(
     ctx: &Context,
-    node: P<Node>,
-    source_file: P<SourceFile>,
-    l: &LanguageService,
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    l: &LanguageService<'db>,
 ) -> Option<lsproto::FoldingRange> {
     let attributes = if node.kind() == Kind::JsxSelfClosingElement {
         node.as_jsx_self_closing_element().attributes
@@ -953,11 +953,11 @@ fn span_for_jsx_attributes(
 }
 
 // folding.go:562
-fn span_for_node_array(
+fn span_for_node_array<'db>(
     ctx: &Context,
-    statements: P<ast::NodeList>,
-    source_file: P<SourceFile>,
-    l: &LanguageService,
+    statements: P<'db, ast::NodeList<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    l: &LanguageService<'db>,
 ) -> Option<lsproto::FoldingRange> {
     if !statements.nodes().is_empty() {
         let (text_range, fidelity) = l.create_folding_range_from_bounds(
@@ -987,13 +987,13 @@ fn span_for_node_array(
 }
 
 // folding.go:573
-fn span_for_node(
+fn span_for_node<'db>(
     ctx: &Context,
-    node: P<Node>,
+    node: P<'db, Node<'db>>,
     open: Kind,
     use_full_start: bool,
-    source_file: P<SourceFile>,
-    l: &LanguageService,
+    source_file: P<'db, SourceFile<'db>>,
+    l: &LanguageService<'db>,
 ) -> Option<lsproto::FoldingRange> {
     let close_brace =
         if open == Kind::OpenBraceToken { Kind::CloseBraceToken } else { Kind::CloseBracketToken };
@@ -1006,13 +1006,13 @@ fn span_for_node(
 }
 
 // folding.go:586
-fn range_between_tokens(
+fn range_between_tokens<'db>(
     ctx: &Context,
-    open_token: P<Node>,
-    close_token: P<Node>,
-    source_file: P<SourceFile>,
+    open_token: P<'db, Node<'db>>,
+    close_token: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
     use_full_start: bool,
-    l: &LanguageService,
+    l: &LanguageService<'db>,
 ) -> Option<lsproto::FoldingRange> {
     let (text_range, fidelity) = if use_full_start {
         l.create_folding_range_from_bounds(
@@ -1061,13 +1061,13 @@ fn create_folding_range(
 }
 
 // folding.go:622
-fn create_folding_range_from_bounds(
+fn create_folding_range_from_bounds<'db>(
     ctx: &Context,
     pos: u32,
     end: u32,
     folding_range_kind: lsproto::FoldingRangeKind,
-    source_file: P<SourceFile>,
-    l: &LanguageService,
+    source_file: P<'db, SourceFile<'db>>,
+    l: &LanguageService<'db>,
 ) -> Option<lsproto::FoldingRange> {
     let (text_range, fidelity) = l.create_folding_range_from_bounds(pos, end, source_file);
     if fidelity.is_none() {
@@ -1076,13 +1076,13 @@ fn create_folding_range_from_bounds(
     Some(create_folding_range(ctx, text_range, folding_range_kind, ""))
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // folding.go:630
     fn create_folding_range_from_bounds(
         &self,
         start: u32,
         end: u32,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
     ) -> (lsproto::Range, Fidelity) {
         self.converters.to_lsp_range_for_feature(
             &source_file,
@@ -1093,12 +1093,12 @@ impl LanguageService {
 }
 
 // folding.go:634
-fn function_span(
+fn function_span<'db>(
     ctx: &Context,
-    node: P<Node>,
-    body: P<Node>,
-    source_file: P<SourceFile>,
-    l: &LanguageService,
+    node: P<'db, Node<'db>>,
+    body: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    l: &LanguageService<'db>,
 ) -> Option<lsproto::FoldingRange> {
     let open_token = try_get_function_open_token(node, body, source_file);
     let close_token = astnav::find_child_of_kind(body, Kind::CloseBraceToken, source_file);
@@ -1116,11 +1116,11 @@ fn function_span(
 }
 
 // folding.go:643
-fn try_get_function_open_token(
-    node: P<Node>,
-    body: P<Node>,
-    source_file: P<SourceFile>,
-) -> Option<P<Node>> {
+fn try_get_function_open_token<'db>(
+    node: P<'db, Node<'db>>,
+    body: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     if is_node_array_multi_line(node.parameters(), source_file)
         && let Some(open_paren_token) =
             astnav::find_child_of_kind(node, Kind::OpenParenToken, source_file)
@@ -1131,7 +1131,10 @@ fn try_get_function_open_token(
 }
 
 // folding.go:653
-fn is_node_array_multi_line(list: &[P<Node>], source_file: P<SourceFile>) -> bool {
+fn is_node_array_multi_line<'db>(
+    list: &[P<'db, Node<'db>>],
+    source_file: P<'db, SourceFile<'db>>,
+) -> bool {
     if list.is_empty() {
         return false;
     }

@@ -29,11 +29,12 @@ use crate::program::DiagnosticKind;
 use crate::wire::{Obj, Params};
 
 pub type SnapshotID = u64;
-type SnapshotRegistry = FxHashMap<SnapshotID, (Arc<SnapshotData>, usize)>;
+type SnapshotRegistry<'db> = FxHashMap<SnapshotID, (Arc<SnapshotData<'db>>, usize)>;
 
 static SESSION_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Go `StdioServerOptions` / `SessionOptions` subset that affects session behavior.
+#[derive(Clone)]
 pub struct SessionOptions {
     pub cwd: String,
     pub default_library_path: String,
@@ -73,31 +74,34 @@ pub struct OpenState {
 }
 
 /// Go `snapshotData`: one registered snapshot plus its per-snapshot registries.
-pub struct SnapshotData {
-    pub snapshot: Arc<Snapshot>,
+pub struct SnapshotData<'db> {
+    pub snapshot: Arc<Snapshot<'db>>,
     /// Request filesystem the snapshot was created with (inherited by updates), if any.
     pub(crate) file_system: Option<Arc<crate::requestfs::RequestFileSystem>>,
     pub(crate) open_state: OpenState,
     /// Registries owned by the checker lane (symbols, types, signatures).
-    pub checker_state: CheckerSnapshotState,
+    pub checker_state: CheckerSnapshotState<'db>,
 }
 
-impl Drop for SnapshotData {
+impl Drop for SnapshotData<'_> {
     fn drop(&mut self) {
         // Last reference (registry + in-flight requests) is gone: release the project snapshot.
         self.snapshot.deref();
     }
 }
 
-impl SnapshotData {
+impl<'db> SnapshotData<'db> {
     /// Go `snapshotData.getProgram`.
-    pub fn get_program(&self, project_handle: ProjectHandle) -> ApiResult<std::sync::Arc<Program>> {
+    pub fn get_program(
+        &self,
+        project_handle: ProjectHandle,
+    ) -> ApiResult<std::sync::Arc<Program<'db>>> {
         let proj = self.get_project(project_handle)?;
         proj.get_program().ok_or_else(|| ApiError::client("project has no program"))
     }
 
     /// Go `snapshotData.getProject`.
-    pub fn get_project(&self, project_handle: ProjectHandle) -> ApiResult<Shared<Project>> {
+    pub fn get_project(&self, project_handle: ProjectHandle) -> ApiResult<Shared<Project<'db>>> {
         self.snapshot
             .project_collection
             .get_project_by_handle(project_handle)
@@ -113,32 +117,54 @@ pub struct LanguageServerState {
     pub(crate) created_programs: tsrs_core::collections::Set<tsrs_project::SyntheticProjectID>,
 }
 
-pub struct Session {
+mod graphs;
+
+pub struct Session<'db> {
+    graphs: Option<Arc<graphs::Graphs>>,
+    siblings: Weak<graphs::Graphs>,
+    lease_id: Arc<AtomicU64>,
     id: String,
-    pub(crate) snapshot_host: Arc<SnapshotHost>,
+    pub(crate) snapshot_host: Arc<SnapshotHost<'db>>,
     /// Go `projectSession`: the language server's project session, for sessions created by `new_lsp_session`.
-    pub(crate) project_session: Option<Arc<tsrs_project::Session>>,
+    pub(crate) project_session: Option<Arc<tsrs_project::Session<'db>>>,
     pub language_server: Mutex<LanguageServerState>,
     pub(crate) parse_config_host: crate::config::ApiParseConfigHost,
     binary_responses: bool,
     /// Registered snapshots with their API reference count (Go `snapshotData.refCount`).
     /// `None` after close. Publication and closing share the same lock.
-    snapshots: RwLock<Option<SnapshotRegistry>>,
-    conn: Mutex<Option<Arc<dyn ClientConn>>>,
+    snapshots: RwLock<Option<SnapshotRegistry<'db>>>,
+    conn: Arc<Mutex<Option<Arc<dyn ClientConn>>>>,
     pub(crate) batch_pages: Mutex<FxHashMap<String, Vec<String>>>,
-    pub(crate) module_resolvers: crate::module_resolution::ModuleResolvers,
+    pub(crate) module_resolvers: crate::module_resolution::ModuleResolvers<'db>,
     /// The session's base filesystem (Go `Session.FS()`), shared with resolver hosts.
     base_fs: Arc<dyn FS>,
-    weak_self: std::sync::Weak<Session>,
-    pub(crate) build_state: crate::build::BuildState,
-    pub(crate) source_files: crate::sourcefiles::SourceFileState,
+    weak_self: std::sync::Weak<Session<'db>>,
+    pub(crate) build_state: crate::build::BuildState<'db>,
+    pub(crate) source_files: crate::sourcefiles::SourceFileState<'db>,
     build_backend: Mutex<Option<Arc<dyn crate::build::BuildBackend>>>,
     next_batch_page: AtomicU64,
 }
 
-impl Session {
+impl<'db> Session<'db> {
     /// Go `NewStandaloneSession`.
-    pub fn new(options: SessionOptions) -> Arc<Session> {
+    pub fn new(db: tsrs_compiler::ProgramDb<'db>, options: SessionOptions) -> Arc<Session<'db>> {
+        Self::standalone(db, options, None, None)
+    }
+
+    /// A wire session can own independent graphs, because its requests only
+    /// return encoded data. The embedded API keeps borrowing the caller's
+    /// storage so its `snapshot_data` method can return compiler objects.
+    pub fn new_server(db: tsrs_compiler::ProgramDb<'db>, options: SessionOptions) -> Arc<Self> {
+        let graphs = Arc::new(graphs::Graphs::new(options.clone()));
+        Self::standalone(db, options, Some(graphs), None)
+    }
+
+    fn standalone(
+        db: tsrs_compiler::ProgramDb<'db>,
+        options: SessionOptions,
+        graphs: Option<Arc<graphs::Graphs>>,
+        parent: Option<&Session<'_>>,
+    ) -> Arc<Self> {
         let init = tsrs_project::SessionInit {
             background_ctx: Context::background(),
             options: Arc::new(tsrs_project::SessionOptions {
@@ -162,12 +188,26 @@ impl Session {
             npm_executor: None,
             spawner: options.content_mapper_spawner,
             content_mapper_logger: None,
-            parse_cache: None,
+            parse_cache: parent.and_then(|s| s.graphs.as_ref()).map(|g| {
+                Arc::new(tsrs_project::new_versioned_parse_cache(
+                    db,
+                    tsrs_project::RefCountCacheOptions::default(),
+                    Some(Arc::clone(&g.versions)),
+                ))
+            }),
             content_mapped_parse_cache: None,
         };
         let base_fs = Arc::clone(&init.fs);
         Self::new_session(
-            tsrs_project::new_snapshot_host(&init),
+            tsrs_project::new_snapshot_host_with_ids(
+                db,
+                &init,
+                parent
+                    .and_then(|p| p.graphs.as_ref())
+                    .map_or_else(Arc::default, |g| Arc::clone(&g.ids)),
+            ),
+            graphs,
+            parent,
             None,
             base_fs,
             options.binary_responses,
@@ -178,22 +218,31 @@ impl Session {
     /// language server's (`getCurrentLanguageServerSnapshot`), and the projects, files and programs it opens
     /// there are released when it closes.
     pub fn new_lsp_session(
-        project_session: Arc<tsrs_project::Session>,
+        project_session: Arc<tsrs_project::Session<'db>>,
         binary_responses: bool,
-    ) -> Arc<Session> {
+    ) -> Arc<Session<'db>> {
         let snapshot_host = Arc::clone(project_session.snapshot_host());
         // Go `Session.FS()` is the project session's (overlay) file system.
         let base_fs = project_session.shared_fs();
-        Self::new_session(snapshot_host, Some(project_session), base_fs, binary_responses)
+        Self::new_session(
+            snapshot_host,
+            None,
+            None,
+            Some(project_session),
+            base_fs,
+            binary_responses,
+        )
     }
 
     /// Go `newSession`.
     fn new_session(
-        snapshot_host: Arc<SnapshotHost>,
-        project_session: Option<Arc<tsrs_project::Session>>,
+        snapshot_host: Arc<SnapshotHost<'db>>,
+        graphs: Option<Arc<graphs::Graphs>>,
+        parent: Option<&Session<'_>>,
+        project_session: Option<Arc<tsrs_project::Session<'db>>>,
         base_fs: Arc<dyn FS>,
         binary_responses: bool,
-    ) -> Arc<Session> {
+    ) -> Arc<Session<'db>> {
         // Go parses configs with the snapshot host as the `ParseConfigHost`.
         let parse_config_host = crate::config::ApiParseConfigHost {
             fs: snapshot_host.shared_fs(),
@@ -201,23 +250,36 @@ impl Session {
         };
         let id = SESSION_ID_COUNTER.fetch_add(1, Ordering::SeqCst) + 1;
         Arc::new_cyclic(|weak_self| Session {
-            id: format!("api-session-{id}"),
+            id: parent.map_or_else(|| format!("api-session-{id}"), |s| s.id.clone()),
+            graphs,
+            siblings: parent.and_then(|s| s.graphs.as_ref()).map_or_default(Arc::downgrade),
+            lease_id: parent.map_or_else(Arc::default, |s| Arc::clone(&s.lease_id)),
             snapshot_host,
             project_session,
             language_server: Mutex::new(LanguageServerState::default()),
             parse_config_host,
             binary_responses,
             snapshots: RwLock::new(Some(SnapshotRegistry::default())),
-            conn: Mutex::new(None),
+            conn: parent.map_or_else(Arc::default, |s| Arc::clone(&s.conn)),
             batch_pages: Mutex::new(FxHashMap::default()),
             next_batch_page: AtomicU64::new(0),
-            module_resolvers: crate::module_resolution::ModuleResolvers::default(),
+            module_resolvers: parent.map_or_else(Default::default, |s| s.module_resolvers.fork()),
             base_fs,
             weak_self: Weak::clone(weak_self),
             build_state: crate::build::BuildState::default(),
             source_files: crate::sourcefiles::SourceFileState::default(),
             build_backend: Mutex::new(Some(Arc::new(crate::build::ExecuteBuildBackend))),
         })
+    }
+
+    pub(crate) fn next_source_lease(&self) -> ApiResult<u64> {
+        // Relaxed: this only reserves unique wire ids. The lease table publishes the files.
+        self.lease_id
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+                (v < (1_u64 << 53) - 1).then_some(v + 1)
+            })
+            .map(|v| v + 1)
+            .map_err(|_| ApiError::internal("source file lease ids exhausted"))
     }
 
     pub fn id(&self) -> &str {
@@ -240,7 +302,7 @@ impl Session {
         self.snapshot_host.default_library_path()
     }
 
-    pub(crate) fn weak_self(&self) -> std::sync::Weak<Session> {
+    pub(crate) fn weak_self(&self) -> std::sync::Weak<Session<'db>> {
         Weak::clone(&self.weak_self)
     }
 
@@ -299,6 +361,9 @@ impl Session {
         let Some(all) = self.snapshots.write().unwrap().take() else {
             return;
         };
+        if let Some(graphs) = &self.graphs {
+            graphs.close();
+        }
         self.release_language_server_refs();
         self.source_files.release_all_leases();
         drop(all);
@@ -337,6 +402,7 @@ impl Session {
         }
         let ctx = project_session.with_current_locale(&Context::background());
         let Ok(snapshot) = project_session.api_update(
+            self.snapshot_host.db,
             &ctx,
             &tsrs_project::FileChangeSummary::default(),
             Some(Arc::new(api_request)),
@@ -356,8 +422,34 @@ impl Session {
         Ok(())
     }
 
+    pub(crate) fn with_source<R>(
+        &self,
+        descriptor: &Value,
+        f: impl for<'g, 'a> FnOnce(tsrs_api_codec::LeasedSource<'g, 'a>) -> R,
+    ) -> Option<R> {
+        if let Some(graphs) = &self.graphs {
+            return graphs.with_source(descriptor, f);
+        }
+        let lease = self.acquire_cached_source_file(descriptor).ok()?;
+        Some(f(lease.source_file()))
+    }
+
+    /// Read a snapshot without letting a borrow outlive its owning graph.
+    pub fn with_snapshot_data<R>(
+        &self,
+        handle: SnapshotID,
+        f: impl for<'g> FnOnce(&SnapshotData<'g>) -> R,
+    ) -> ApiResult<R> {
+        if let Some(graphs) = self.graphs.clone().or_else(|| self.siblings.upgrade())
+            && let Some(graph) = graphs.for_snapshot(handle)?
+        {
+            return graph.with_session(|s| s.snapshot_data(handle).map(|sd| f(&sd)));
+        }
+        self.snapshot_data(handle).map(|sd| f(&sd))
+    }
+
     /// Go `getSnapshotData`: resolves a client snapshot handle, pinning it for the caller.
-    pub fn snapshot_data(&self, handle: SnapshotID) -> ApiResult<Arc<SnapshotData>> {
+    pub fn snapshot_data(&self, handle: SnapshotID) -> ApiResult<Arc<SnapshotData<'db>>> {
         self.snapshots
             .read()
             .unwrap()
@@ -371,7 +463,7 @@ impl Session {
     /// each client-side snapshot can be disposed independently.
     pub(crate) fn register_snapshot(
         &self,
-        snapshot: Arc<Snapshot>,
+        snapshot: Arc<Snapshot<'db>>,
         open_state: OpenState,
         file_system: Option<Arc<crate::requestfs::RequestFileSystem>>,
     ) -> ApiResult<()> {
@@ -410,7 +502,12 @@ impl Session {
         Ok(())
     }
 
-    fn dispatch(&self, method: &str, params: &[u8]) -> ApiResult<Response> {
+    fn dispatch(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        method: &str,
+        params: &[u8],
+    ) -> ApiResult<Response> {
         match method {
             "echo" => {
                 return Ok(if self.binary_responses {
@@ -483,11 +580,12 @@ impl Session {
             }
             _ => e,
         };
-        self.dispatch_parsed(method, &params, info.owner, raw_params, lexemes).map_err(typed)
+        self.dispatch_parsed(db, method, &params, info.owner, raw_params, lexemes).map_err(typed)
     }
 
     fn dispatch_parsed(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         method: &str,
         params: &Value,
         owner: Owner,
@@ -497,8 +595,25 @@ impl Session {
         // Raw payload and exact number literals of this request, for the objects of this params tree (by address).
         let _request = crate::predecode::enter_request(raw, lexemes, params);
         self.ensure_open()?;
+        if let Some(graphs) = &self.graphs
+            && let Some(graph) = graphs.select(self, method, Params(params))?
+        {
+            return graph.with_session(|session| {
+                session.execute(session.snapshot_host.db, method, params, owner)
+            });
+        }
+        self.execute(db, method, params, owner)
+    }
+
+    fn execute(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        method: &str,
+        params: &Value,
+        owner: Owner,
+    ) -> ApiResult<Response> {
         if owner == Owner::Checker {
-            return checker::handle(self, method, params)
+            return checker::handle(db, self, method, params)
                 .unwrap_or_else(|| Err(ApiError::unsupported(method)));
         }
         let p = Params(params);
@@ -532,17 +647,21 @@ impl Session {
             }
             // Config requests allocate their parsed command lines in a scratch region freed once the response
             // value (owned JSON) is built.
-            "parseCommandLine" => scratch(|| self.handle_parse_command_line(p))?,
-            "readConfigFile" => scratch(|| self.handle_read_config_file(p))?,
-            "parseConfigFileTextToJson" => {
-                scratch(|| self.handle_parse_config_file_text_to_json(p))?
+            "parseCommandLine" => {
+                self.handle_parse_command_line(&tsrs_tsoptions::ConfigStorage::new(), p)?
             }
-            "parseJsonConfigFileContent" => {
-                scratch(|| self.handle_parse_json_config_file_content(p))?
+            "readConfigFile" => {
+                self.handle_read_config_file(&tsrs_tsoptions::ConfigStorage::new(), p)?
             }
-            "parseConfigFile" => scratch(|| self.handle_parse_config_file(p))?,
-            "createSnapshot" => self.handle_create_snapshot(p)?,
-            "updateSnapshot" => self.handle_update_snapshot(p)?,
+            "parseConfigFileTextToJson" => self
+                .handle_parse_config_file_text_to_json(&tsrs_tsoptions::ConfigStorage::new(), p)?,
+            "parseJsonConfigFileContent" => self
+                .handle_parse_json_config_file_content(&tsrs_tsoptions::ConfigStorage::new(), p)?,
+            "parseConfigFile" => {
+                self.handle_parse_config_file(&tsrs_tsoptions::ConfigStorage::new(), p)?
+            }
+            "createSnapshot" => self.handle_create_snapshot(db, p)?,
+            "updateSnapshot" => self.handle_update_snapshot(db, p)?,
             "release" => self.handle_release(p)?,
             "getDefaultProjectForFile" => self.handle_get_default_project_for_file(p)?,
             "getSourceFileNames" => self.handle_get_source_file_names(p)?,
@@ -560,7 +679,7 @@ impl Session {
             }
             "getConfigFileNames" => self.handle_get_config_file_names(p)?,
             "getSourceFileMetadata" => self.handle_get_source_file_metadata(p)?,
-            "formatNodeForInsertion" => self.handle_format_node_for_insertion(p)?,
+            "formatNodeForInsertion" => self.handle_format_node_for_insertion(db, p)?,
             "getSyntacticDiagnostics" => {
                 self.handle_get_diagnostics(p, DiagnosticKind::Syntactic)?
             }
@@ -579,26 +698,8 @@ impl Session {
             }
             "createModuleResolver" => self.handle_create_module_resolver(p)?,
             "releaseModuleResolver" => self.handle_release_module_resolver(p)?,
-            // Standalone resolveModuleName creates a fresh resolver and resolution caches on every call.
-            // Go reclaims them via GC; tsrs allocates them in the API server's leak arena unless each
-            // request is routed through a scratch region that is freed once the JSON response is built.
-            // The inProgressSnapshot path is excluded because resolvers cached in a ProgramResolutionContext
-            // outlive the request.
-            "resolveModuleName" => {
-                if p.u64("inProgressSnapshot")? == 0 {
-                    scratch(|| self.handle_resolve_module_name(p))?
-                } else {
-                    self.handle_resolve_module_name(p)?
-                }
-            }
-            // As resolveModuleName: a standalone resolver and its caches are request-scoped.
-            "resolveTypeReferenceDirective" => {
-                if p.u64("inProgressSnapshot")? == 0 {
-                    scratch(|| self.handle_resolve_type_reference_directive(p))?
-                } else {
-                    self.handle_resolve_type_reference_directive(p)?
-                }
-            }
+            "resolveModuleName" => self.handle_resolve_module_name(p)?,
+            "resolveTypeReferenceDirective" => self.handle_resolve_type_reference_directive(p)?,
             "getEffectiveTypeRoots" => self.handle_get_effective_type_roots(p)?,
             "getTsBuildInfoEmitOutputFilePath" => {
                 self.handle_get_ts_build_info_emit_output_file_path(p)?
@@ -610,7 +711,7 @@ impl Session {
             "cleanBuild" => self.handle_build(p, false, true)?,
             "cleanReferences" => self.handle_build(p, true, true)?,
             "getCurrentLanguageServerSnapshot" => {
-                self.handle_get_current_language_server_snapshot(p)?
+                self.handle_get_current_language_server_snapshot(db, p)?
             }
             "printNode" => self.handle_print_node(p)?,
             "transpileModule" => self.handle_transpile(p, false)?,
@@ -631,23 +732,10 @@ impl Session {
     }
 }
 
-impl Handler for Session {
-    fn handle_nested_request(
-        &self,
-        method: &str,
-        params: &[u8],
-        depth: u32,
-    ) -> ApiResult<Response> {
-        // tsrs-only: a sync-mode request sent from a client callback runs on the thread of the request that made the
-        // callback, inside its arena region (`scratch`, a project's build). What this request stores in the session
-        // outlives that region.
-        let _outer = (depth > 0).then(tsrs_core::arena::enter_thread_arena);
-        self.handle_request(method, params)
-    }
-
+impl Handler for Session<'_> {
     fn handle_request(&self, method: &str, params: &[u8]) -> ApiResult<Response> {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.dispatch(method, params)
+            self.dispatch(self.snapshot_host.db, method, params)
         })) {
             Ok(result) => result,
             Err(panic) => {
@@ -796,18 +884,6 @@ fn format_code_settings_response(settings: &tsrs_ls::lsutil::FormatCodeSettings)
         )
         .set_omitempty("semicolons", string(settings.semicolons.as_str()))
         .build()
-}
-
-/// Runs `f` with a fresh arena region as the allocation target and frees the region afterwards. Only for
-/// work whose result is owned data (JSON values) and that stores nothing arena-allocated in longer-lived state.
-fn scratch<T>(f: impl FnOnce() -> T) -> T {
-    let region = tsrs_core::arena::Region::new(64 << 10);
-    let result = {
-        let _scope = region.enter();
-        f()
-    };
-    drop(region);
-    result
 }
 
 /// Parses request params (raw JSON bytes; empty means absent, Go `UnmarshalParams` returns nil).

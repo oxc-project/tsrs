@@ -20,12 +20,12 @@ fn build_unary_minus_message(ty: &str) -> RuleMessage {
 
 pub struct NoUnsafeUnaryMinus;
 
-impl Rule for NoUnsafeUnaryMinus {
+impl<'db> Rule<'db> for NoUnsafeUnaryMinus {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::PrefixUnaryExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let expression = node.as_prefix_unary_expression();
         if expression.operator != Kind::MinusToken {
             return;

@@ -22,6 +22,8 @@ site-counts = []
 work-census = []
 
 [dependencies]
+ref-cast.workspace = true
+zerocopy.workspace = true
 tsrs_core.workspace = true
 tsrs_diagnostics.workspace = true
 tsrs_ast.workspace = true

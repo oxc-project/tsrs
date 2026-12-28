@@ -62,7 +62,7 @@ enum NullishCheckOperator {
     NotStrictEq,
 }
 
-fn is_logical_or_operator(node: P<Node>) -> bool {
+fn is_logical_or_operator<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::BinaryExpression
         && matches!(
             node.as_binary_expression().operator_token.kind(),
@@ -70,7 +70,7 @@ fn is_logical_or_operator(node: P<Node>) -> bool {
         )
 }
 
-fn is_member_access_like(node: P<Node>) -> bool {
+fn is_member_access_like<'db>(node: P<'db, Node<'db>>) -> bool {
     let node = ast::skip_parentheses(node);
     matches!(
         node.kind(),
@@ -78,7 +78,7 @@ fn is_member_access_like(node: P<Node>) -> bool {
     ) || ast::is_optional_chain(node)
 }
 
-fn is_node_equal(a: Option<P<Node>>, b: Option<P<Node>>) -> bool {
+fn is_node_equal<'db>(a: Option<P<'db, Node<'db>>>, b: Option<P<'db, Node<'db>>>) -> bool {
     let (Some(a), Some(b)) = (a, b) else {
         return a == b;
     };
@@ -108,7 +108,7 @@ fn is_node_equal(a: Option<P<Node>>, b: Option<P<Node>>) -> bool {
     }
 }
 
-fn get_property_name_from_access(node: P<Node>) -> &'static str {
+fn get_property_name_from_access<'db>(node: P<'db, Node<'db>>) -> &'db str {
     match node.kind() {
         Kind::PropertyAccessExpression => node.as_property_access_expression().name().text(),
         Kind::ElementAccessExpression => {
@@ -124,7 +124,7 @@ fn get_property_name_from_access(node: P<Node>) -> &'static str {
     }
 }
 
-fn get_object_expression_from_access(node: P<Node>) -> Option<P<Node>> {
+fn get_object_expression_from_access<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     match node.kind() {
         Kind::PropertyAccessExpression => Some(node.as_property_access_expression().expression),
         Kind::ElementAccessExpression => Some(node.as_element_access_expression().expression),
@@ -132,7 +132,7 @@ fn get_object_expression_from_access(node: P<Node>) -> Option<P<Node>> {
     }
 }
 
-fn are_nodes_similar_member_access(a: P<Node>, b: P<Node>) -> bool {
+fn are_nodes_similar_member_access<'db>(a: P<'db, Node<'db>>, b: P<'db, Node<'db>>) -> bool {
     let mut a = ast::skip_parentheses(a);
     let mut b = ast::skip_parentheses(b);
     if a.kind() == Kind::NonNullExpression {
@@ -141,7 +141,7 @@ fn are_nodes_similar_member_access(a: P<Node>, b: P<Node>) -> bool {
     if b.kind() == Kind::NonNullExpression {
         b = b.expression().unwrap();
     }
-    let is_access = |node: P<Node>| {
+    let is_access = |node: P<'db, Node<'db>>| {
         matches!(node.kind(), Kind::PropertyAccessExpression | Kind::ElementAccessExpression)
     };
     if is_access(a) && is_access(b) {
@@ -169,7 +169,7 @@ fn are_nodes_similar_member_access(a: P<Node>, b: P<Node>) -> bool {
     is_node_equal(Some(a), Some(b))
 }
 
-fn is_conditional_test(node: P<Node>) -> bool {
+fn is_conditional_test<'db>(node: P<'db, Node<'db>>) -> bool {
     let Some(parent) = node.parent() else {
         return false;
     };
@@ -203,7 +203,10 @@ fn is_conditional_test(node: P<Node>) -> bool {
     }
 }
 
-fn is_boolean_constructor_context(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn is_boolean_constructor_context<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let Some(parent) = node.parent() else {
         return false;
     };
@@ -298,7 +301,7 @@ impl PreferNullishCoalescing {
         })
     }
 
-    fn is_type_eligible_for_prefer_nullish(&self, t: P<Type>) -> bool {
+    fn is_type_eligible_for_prefer_nullish<'db>(&self, t: P<'db, Type<'db>>) -> bool {
         let is_any_or_unknown = t.flags().intersects(TypeFlags::Any | TypeFlags::Unknown);
         let nullable = is_any_or_unknown
             || union_type_parts(&t).iter().any(|part| part.flags().intersects(TypeFlags::Nullable));
@@ -318,11 +321,11 @@ impl PreferNullishCoalescing {
         })
     }
 
-    fn is_truthiness_check_eligible_for_prefer_nullish(
+    fn is_truthiness_check_eligible_for_prefer_nullish<'db>(
         &self,
-        context: &mut RuleContext<'_>,
-        node: P<Node>,
-        test_node: P<Node>,
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+        test_node: P<'db, Node<'db>>,
     ) -> bool {
         let test_type = context.checker.get_type_at_location(test_node);
         if !self.is_type_eligible_for_prefer_nullish(test_type) {
@@ -341,12 +344,12 @@ impl PreferNullishCoalescing {
         true
     }
 
-    fn should_skip_due_to_partial_nullish_check(
-        context: &mut RuleContext<'_>,
+    fn should_skip_due_to_partial_nullish_check<'db>(
+        context: &mut RuleContext<'db, '_>,
         has_null_check: bool,
         has_undefined_check: bool,
         operator: NullishCheckOperator,
-        target_node: P<Node>,
+        target_node: P<'db, Node<'db>>,
         allow_not_equal_operator: bool,
     ) -> bool {
         if has_null_check && has_undefined_check {
@@ -373,10 +376,10 @@ impl PreferNullishCoalescing {
         has_undefined_check && has_null_type || has_null_check && has_undefined_type
     }
 
-    fn check_and_fix_with_prefer_nullish_over_or(
+    fn check_and_fix_with_prefer_nullish_over_or<'db>(
         &self,
-        context: &mut RuleContext<'_>,
-        node: P<Node>,
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
         description: &str,
         equals: &str,
     ) {
@@ -390,11 +393,11 @@ impl PreferNullishCoalescing {
         let suggestions = if context.options.fix_suggestions {
             let mut fixes = Vec::new();
             let mut left_operand_starts_inside_left_expression = false;
-            let before = |node: P<Node>, text: &str| {
+            let before = |node: P<'db, Node<'db>>, text: &str| {
                 let pos = trim_node_range(context.source_file, node).pos;
                 Fix { range: Range { pos, end: pos }, text: text.into() }
             };
-            let after = |node: P<Node>, text: &str| {
+            let after = |node: P<'db, Node<'db>>, text: &str| {
                 let end = node.end().expect_source("parsed lint node");
                 Fix { range: Range { pos: end, end }, text: text.into() }
             };
@@ -448,7 +451,11 @@ impl PreferNullishCoalescing {
         );
     }
 
-    fn check_conditional_expression(&self, context: &mut RuleContext<'_>, node: P<Node>) {
+    fn check_conditional_expression<'db>(
+        &self,
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+    ) {
         if self.ignore_ternary_tests {
             return;
         }
@@ -540,7 +547,7 @@ impl PreferNullishCoalescing {
         );
     }
 
-    fn check_if_statement(&self, context: &mut RuleContext<'_>, node: P<Node>) {
+    fn check_if_statement<'db>(&self, context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
         if self.ignore_if_statements {
             return;
         }
@@ -650,7 +657,7 @@ impl PreferNullishCoalescing {
     }
 }
 
-fn is_mixed_logical_expression(node: P<Node>) -> bool {
+fn is_mixed_logical_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     let binary = node.as_binary_expression();
     let mut seen = FxHashSet::default();
     let mut queue = VecDeque::from([node.parent(), Some(binary.left), Some(binary.right())]);
@@ -679,17 +686,17 @@ fn is_mixed_logical_expression(node: P<Node>) -> bool {
     false
 }
 
-fn is_undefined_identifier(node: P<Node>) -> bool {
+fn is_undefined_identifier<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::Identifier && node.text() == "undefined"
 }
 
-fn is_null_literal_or_undefined_identifier(node: P<Node>) -> bool {
+fn is_null_literal_or_undefined_identifier<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::NullKeyword || is_undefined_identifier(node)
 }
 
-fn get_operator_and_nodes_inside_test_expression(
-    node: P<Node>,
-) -> Option<(NullishCheckOperator, Vec<P<Node>>)> {
+fn get_operator_and_nodes_inside_test_expression<'db>(
+    node: P<'db, Node<'db>>,
+) -> Option<(NullishCheckOperator, Vec<P<'db, Node<'db>>>)> {
     let test = match node.kind() {
         Kind::ConditionalExpression => node.as_conditional_expression().condition,
         Kind::IfStatement => node.as_if_statement().expression,
@@ -776,7 +783,10 @@ fn get_operator_and_nodes_inside_test_expression(
     Some((operator, vec![left, right]))
 }
 
-fn get_branch_nodes(node: P<Node>, operator: NullishCheckOperator) -> (P<Node>, P<Node>) {
+fn get_branch_nodes<'db>(
+    node: P<'db, Node<'db>>,
+    operator: NullishCheckOperator,
+) -> (P<'db, Node<'db>>, P<'db, Node<'db>>) {
     let conditional = node.as_conditional_expression();
     if matches!(
         operator,
@@ -790,13 +800,13 @@ fn get_branch_nodes(node: P<Node>, operator: NullishCheckOperator) -> (P<Node>, 
     }
 }
 
-fn node_text(context: &RuleContext<'_>, node: P<Node>) -> &'static str {
+fn node_text<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> &'db str {
     &context.source_file.text()[node.pos().expect_source("parsed lint node") as usize
         ..node.end().expect_source("parsed lint node") as usize]
 }
 
-impl Rule for PreferNullishCoalescing {
-    fn initialize(&mut self, context: &mut RuleContext<'_>) {
+impl<'db> Rule<'db> for PreferNullishCoalescing {
+    fn initialize(&mut self, context: &mut RuleContext<'db, '_>) {
         let options = context.program.options();
         if !options.get_strict_option_value(options.strict_null_checks) {
             context.report_range(Range { pos: 0, end: 0 }, MessageId::NoStrictNullCheck.message());
@@ -812,7 +822,7 @@ impl Rule for PreferNullishCoalescing {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         match node.kind() {
             Kind::BinaryExpression => match node.as_binary_expression().operator_token.kind() {
                 Kind::BarBarToken => {

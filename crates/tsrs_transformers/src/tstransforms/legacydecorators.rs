@@ -1,16 +1,16 @@
 use crate::*;
 
-struct LegacyDecoratorsTransformer {
-    base: Transformer,
+struct LegacyDecoratorsTransformer<'db> {
+    base: Transformer<'db>,
     language_version: ScriptTarget,
-    reference_resolver: ReferenceResolverRef,
+    reference_resolver: ReferenceResolverRef<'db>,
 
     /*
      * A map that keeps track of aliases created for classes with decorators to avoid issues
      * with the double-binding behavior of classes.
      */
-    class_aliases: RefCell<Option<FxHashMap<P<Node>, P<Node>>>>,
-    enclosing_classes: RefCell<Vec<P<Node>>>,
+    class_aliases: RefCell<Option<FxHashMap<P<'db, Node<'db>>, P<'db, Node<'db>>>>>,
+    enclosing_classes: RefCell<Vec<P<'db, Node<'db>>>>,
 }
 
 // legacydecorators.go:25
@@ -18,7 +18,9 @@ struct LegacyDecoratorsTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_legacy_decorators_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_legacy_decorators_transformer<'db>(
+    opt: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let tx = Rc::new(LegacyDecoratorsTransformer {
         base: Transformer::default(),
         language_version: opt.compiler_options.get_emit_script_target(),
@@ -29,21 +31,21 @@ pub fn new_legacy_decorators_transformer(opt: &TransformOptions) -> Option<Trans
     Some(tx.base.new_transformer(&tx, LegacyDecoratorsTransformer::visit, Rc::clone(&opt.context)))
 }
 
-impl LegacyDecoratorsTransformer {
-    fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> LegacyDecoratorsTransformer<'db> {
+    fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor {
+    fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
     // legacydecorators.go:30
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         // we have to visit all identifiers in classes, just in case they require substitution
         if !node.subtree_facts().intersects(SubtreeFacts::ContainsDecorators)
             && self.enclosing_classes.borrow().is_empty()
@@ -80,17 +82,18 @@ impl LegacyDecoratorsTransformer {
         }
     }
 
-    fn class_alias_of(&self, node: P<Node>) -> Option<P<Node>> {
+    fn class_alias_of(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         self.class_aliases.borrow().as_ref().and_then(|m| m.get(&node).copied())
     }
 
     // legacydecorators.go:73
-    fn visit_identifier(&self, node: P<Node>) -> P<Node> {
+    fn visit_identifier(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         // takes the place of `substituteIdentifier` in the strada transform
-        let enclosing: Vec<P<Node>> = self.enclosing_classes.borrow().clone();
+        let enclosing: Vec<P<'db, Node<'db>>> = self.enclosing_classes.borrow().clone();
         if let Some(result) = enclosing.into_iter().find_map(|d| {
             if let Some(alias) = self.class_alias_of(d)
                 && self.reference_resolver.get_referenced_value_declaration(
+                    self.base.factory().db,
                     self.emit_context().most_original(Some(node)).unwrap(),
                 ) == self.emit_context().most_original(Some(d))
             {
@@ -105,7 +108,7 @@ impl LegacyDecoratorsTransformer {
     }
 
     // legacydecorators.go:83
-    fn visit_property_access_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_property_access_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         // Visit the expression but not the name, since property access names should not be substituted.
         // Strada's onSubstituteNode only fires for EmitHint.Expression, which excludes the
         // .name of PropertyAccessExpression.
@@ -125,10 +128,10 @@ impl LegacyDecoratorsTransformer {
 }
 
 // legacydecorators.go:106
-fn elide_modifiers(
-    f: &printer::NodeFactory,
-    nodes: Option<P<ModifierList>>,
-) -> Option<P<ModifierList>> {
+fn elide_modifiers<'db>(
+    f: &printer::NodeFactory<'db>,
+    nodes: Option<P<'db, ModifierList<'db>>>,
+) -> Option<P<'db, ModifierList<'db>>> {
     let nodes = nodes?;
     if nodes.nodes().is_empty() {
         return Some(nodes);
@@ -138,9 +141,13 @@ fn elide_modifiers(
     Some(replacement)
 }
 
-impl LegacyDecoratorsTransformer {
+impl<'db> LegacyDecoratorsTransformer<'db> {
     // legacydecorators.go:118
-    fn finish_class_element(&self, updated: P<Node>, original: P<Node>) -> P<Node> {
+    fn finish_class_element(
+        &self,
+        updated: P<'db, Node<'db>>,
+        original: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         if updated != original {
             // While we emit the source map for the node after skipping decorators and modifiers,
             // we need to emit the comments for the original range.
@@ -151,7 +158,7 @@ impl LegacyDecoratorsTransformer {
     }
 
     // legacydecorators.go:128
-    fn visit_paramer_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_paramer_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let p = node.as_parameter_declaration();
         let updated = self.factory().update_parameter_declaration(
             node,
@@ -179,7 +186,7 @@ impl LegacyDecoratorsTransformer {
     // visitPropertyNameOfClassElement visits the property name of a class element,
     // for use when emitting property initializers. For a computed property on a node
     // with decorators, a temporary value is stored for later use.
-    fn visit_property_name_of_class_element(&self, member: P<Node>) -> P<Node> {
+    fn visit_property_name_of_class_element(&self, member: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let name = member.name().unwrap();
         if ast::is_computed_property_name(name) && ast::has_decorators(member) {
             let expression = self
@@ -200,7 +207,7 @@ impl LegacyDecoratorsTransformer {
     }
 
     // legacydecorators.go:167
-    fn visit_property_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_property_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if node.flags().intersects(NodeFlags::Ambient) {
             return None;
         }
@@ -222,7 +229,7 @@ impl LegacyDecoratorsTransformer {
     }
 
     // legacydecorators.go:188
-    fn visit_get_accessor_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_get_accessor_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.finish_class_element(
             self.factory().update_get_accessor_declaration(
                 node,
@@ -239,7 +246,7 @@ impl LegacyDecoratorsTransformer {
     }
 
     // legacydecorators.go:204
-    fn visit_set_accessor_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_set_accessor_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.finish_class_element(
             self.factory().update_set_accessor_declaration(
                 node,
@@ -256,7 +263,7 @@ impl LegacyDecoratorsTransformer {
     }
 
     // legacydecorators.go:220
-    fn visit_method_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_method_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.finish_class_element(
             self.factory().update_method_declaration(
                 node,
@@ -275,7 +282,7 @@ impl LegacyDecoratorsTransformer {
     }
 
     // legacydecorators.go:238
-    fn visit_constructor_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_constructor_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.factory().update_constructor_declaration(
             node,
             self.visitor().visit_modifiers(node.modifiers()),
@@ -288,7 +295,7 @@ impl LegacyDecoratorsTransformer {
     }
 
     // legacydecorators.go:250
-    fn visit_class_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_class_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         // Legacy decorators were not supported on class expressions
         let c = node.as_class_expression();
         self.factory().update_class_expression(
@@ -302,7 +309,7 @@ impl LegacyDecoratorsTransformer {
     }
 
     // legacydecorators.go:262
-    fn visit_class_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_class_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let decorated = ast::class_or_constructor_parameter_is_decorated(true, node);
         if !(decorated || ast::child_is_decorated(true, node, None)) {
             return self.visitor().visit_each_child(Some(node)).unwrap();
@@ -323,9 +330,9 @@ impl LegacyDecoratorsTransformer {
      */
     fn transform_class_declaration_without_class_decorators(
         &self,
-        node: P<Node>,
-        name: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        name: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         //  ${modifiers} class ${name} ${heritageClauses} {
         //      ${members}
         //  }
@@ -355,7 +362,7 @@ impl LegacyDecoratorsTransformer {
         }
         let mut list = vec![updated];
         list.extend(decoration_statements);
-        self.factory().new_syntax_list(alloc_vec(list))
+        self.factory().new_syntax_list(alloc_vec(self.base.factory().db, list))
     }
 
     // legacydecorators.go:308
@@ -364,7 +371,7 @@ impl LegacyDecoratorsTransformer {
     }
 
     // legacydecorators.go:312
-    fn push_enclosing_class(&self, cls: P<Node>) {
+    fn push_enclosing_class(&self, cls: P<'db, Node<'db>>) {
         self.enclosing_classes.borrow_mut().push(cls);
     }
 
@@ -375,9 +382,9 @@ impl LegacyDecoratorsTransformer {
      */
     fn transform_class_declaration_with_class_decorators(
         &self,
-        node: P<Node>,
-        name: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        name: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         // When we emit an ES6 class that has a class decorator, we must tailor the
         // emit to certain specific cases.
         //
@@ -468,11 +475,11 @@ impl LegacyDecoratorsTransformer {
         let c = node.as_class_declaration();
         let is_export = ast::has_syntactic_modifier(node, ModifierFlags::Export);
         let is_default = ast::has_syntactic_modifier(node, ModifierFlags::Default);
-        let mut modifiers: Option<P<ModifierList>> = None;
+        let mut modifiers: Option<P<'db, ModifierList<'db>>> = None;
         if let Some(node_modifiers) = node.modifiers()
             && !node_modifiers.nodes().is_empty()
         {
-            let modifier_nodes: Vec<P<Node>> = node_modifiers
+            let modifier_nodes: Vec<P<'db, Node<'db>>> = node_modifiers
                 .nodes()
                 .iter()
                 .copied()
@@ -525,7 +532,7 @@ impl LegacyDecoratorsTransformer {
                         .any(|n| is_class_static_block_declaration_or_static_property(*n))
             });
         if assign_class_alias_in_static_block {
-            let mut member_list: Vec<P<Node>> = Vec::new();
+            let mut member_list: Vec<P<'db, Node<'db>>> = Vec::new();
             member_list.push(f.new_class_static_block_declaration(
                 None,
                 f.new_block(
@@ -572,7 +579,7 @@ impl LegacyDecoratorsTransformer {
         var_statement.set_loc(location);
         self.emit_context().set_comment_range(var_statement, node.loc());
 
-        let mut statements: Vec<P<Node>> = vec![var_statement];
+        let mut statements: Vec<P<'db, Node<'db>>> = vec![var_statement];
         statements.extend(decoration_statements);
         // Go appends the result even when it is nil; it is never nil here because the class is decorated.
         statements.extend(self.get_constructor_decoration_statement(node));
@@ -594,18 +601,20 @@ impl LegacyDecoratorsTransformer {
         if statements.len() == 1 {
             return statements[0];
         }
-        f.new_syntax_list(alloc_vec(statements))
+        f.new_syntax_list(alloc_vec(self.base.factory().db, statements))
     }
 
     // legacydecorators.go:512
-    fn has_internal_static_reference(&self, node: P<Node>) -> bool {
-        fn is_or_contains_static_self_reference(
-            tx: &LegacyDecoratorsTransformer,
-            class_node: Option<P<Node>>,
-            n: P<Node>,
+    fn has_internal_static_reference(&self, node: P<'db, Node<'db>>) -> bool {
+        fn is_or_contains_static_self_reference<'db>(
+            db: tsrs_ast::Db<'db>,
+            tx: &LegacyDecoratorsTransformer<'db>,
+            class_node: Option<P<'db, Node<'db>>>,
+            n: P<'db, Node<'db>>,
         ) -> bool {
             if ast::is_identifier(n)
                 && tx.reference_resolver.get_referenced_value_declaration(
+                    db,
                     tx.emit_context().most_original(Some(n)).unwrap(),
                 ) == class_node
             {
@@ -615,18 +624,20 @@ impl LegacyDecoratorsTransformer {
             // The .Name() is a property access name, not a value reference to the class.
             if ast::is_property_access_expression(n) {
                 return is_or_contains_static_self_reference(
+                    db,
                     tx,
                     class_node,
                     n.expression().unwrap(),
                 );
             }
-            n.for_each_child(&mut |c| is_or_contains_static_self_reference(tx, class_node, c))
+            n.for_each_child(&mut |c| is_or_contains_static_self_reference(db, tx, class_node, c))
         }
 
         let class_node = self.emit_context().most_original(Some(node));
         node.members().iter().any(|member| {
-            member
-                .for_each_child(&mut |c| is_or_contains_static_self_reference(self, class_node, c))
+            member.for_each_child(&mut |c| {
+                is_or_contains_static_self_reference(self.base.factory().db, self, class_node, c)
+            })
         })
     }
 
@@ -636,7 +647,7 @@ impl LegacyDecoratorsTransformer {
      * reference to the static side of the class. This is necessary to avoid issues with
      * double-binding semantics for the class name.
      */
-    fn get_class_alias_if_needed(&self, node: P<Node>) -> Option<P<Node>> {
+    fn get_class_alias_if_needed(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if !self.has_internal_static_reference(node) {
             return None;
         }
@@ -660,7 +671,10 @@ impl LegacyDecoratorsTransformer {
      *
      * @param node The class node.
      */
-    fn get_constructor_decoration_statement(&self, node: P<Node>) -> Option<P<Node>> {
+    fn get_constructor_decoration_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let expression = self.generate_constructor_decoration_expression(node)?;
         let result = self.factory().new_expression_statement(expression);
         self.emit_context().set_original(result, node);
@@ -673,7 +687,10 @@ impl LegacyDecoratorsTransformer {
      *
      * @param node The class node.
      */
-    fn generate_constructor_decoration_expression(&self, node: P<Node>) -> Option<P<Node>> {
+    fn generate_constructor_decoration_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let all_decorators = get_all_decorators_of_class(node, true);
         // Decorator expressions are evaluated outside the class body, so references to the
         // class name should use the original binding, not the class alias. In Strada, this is
@@ -716,33 +733,33 @@ impl LegacyDecoratorsTransformer {
 }
 
 // legacydecorators.go:614
-fn is_class_static_block_declaration_or_static_property(node: P<Node>) -> bool {
+fn is_class_static_block_declaration_or_static_property<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_class_static_block_declaration(node)
         || (ast::is_property_declaration(node) && ast::has_static_modifier(node))
 }
 
 // legacydecorators.go:618
-fn is_not_export_or_default_or_decorator(node: P<Node>) -> bool {
+fn is_not_export_or_default_or_decorator<'db>(node: P<'db, Node<'db>>) -> bool {
     !(ast::is_decorator(node)
         || node.kind() == Kind::ExportKeyword
         || node.kind() == Kind::DefaultKeyword)
 }
 
 // legacydecorators.go:622
-fn decorator_contains_private_identifier_in_expression(decorator: P<Node>) -> bool {
+fn decorator_contains_private_identifier_in_expression<'db>(decorator: P<'db, Node<'db>>) -> bool {
     decorator.subtree_facts().intersects(SubtreeFacts::ContainsPrivateIdentifierInExpression)
 }
 
 // legacydecorators.go:626
-fn parameter_decorators_contain_private_identifier_in_expression(
-    parameter_decorators: &[P<Node>],
+fn parameter_decorators_contain_private_identifier_in_expression<'db>(
+    parameter_decorators: &[P<'db, Node<'db>>],
 ) -> bool {
     parameter_decorators.iter().any(|d| decorator_contains_private_identifier_in_expression(*d))
 }
 
 // legacydecorators.go:630
-fn has_class_element_with_decorator_containing_private_identifier_in_expression(
-    node: P<Node>,
+fn has_class_element_with_decorator_containing_private_identifier_in_expression<'db>(
+    node: P<'db, Node<'db>>,
 ) -> bool {
     let members = node.members();
     if members.is_empty() {
@@ -774,9 +791,9 @@ fn has_class_element_with_decorator_containing_private_identifier_in_expression(
 }
 
 // legacydecorators.go:652
-struct AllDecorators {
-    decorators: Vec<P<Node>>,
-    parameters: Vec<Vec<P<Node>>>,
+struct AllDecorators<'db> {
+    decorators: Vec<P<'db, Node<'db>>>,
+    parameters: Vec<Vec<P<'db, Node<'db>>>>,
 }
 
 // legacydecorators.go:665
@@ -788,12 +805,12 @@ struct AllDecorators {
  *
  * @internal
  */
-fn get_all_decorators_of_class(
-    node: P<Node>,
+fn get_all_decorators_of_class<'db>(
+    node: P<'db, Node<'db>>,
     use_legacy_decorators: bool,
-) -> Option<AllDecorators> {
+) -> Option<AllDecorators<'db>> {
     let decorators = node.decorators();
-    let mut parameters: Vec<Vec<P<Node>>> = Vec::new();
+    let mut parameters: Vec<Vec<P<'db, Node<'db>>>> = Vec::new();
     if use_legacy_decorators {
         parameters = get_decorators_of_parameters(ast::get_first_constructor_with_body(node));
     }
@@ -812,11 +829,11 @@ fn get_all_decorators_of_class(
  *
  * @internal
  */
-fn get_all_decorators_of_class_element(
-    member: P<Node>,
-    parent: P<Node>,
+fn get_all_decorators_of_class_element<'db>(
+    member: P<'db, Node<'db>>,
+    parent: P<'db, Node<'db>>,
     use_legacy_decorators: bool,
-) -> Option<AllDecorators> {
+) -> Option<AllDecorators<'db>> {
     match member.kind() {
         Kind::GetAccessor | Kind::SetAccessor => {
             if !use_legacy_decorators {
@@ -837,14 +854,14 @@ fn get_all_decorators_of_class_element(
  * @param parent The class node that contains the accessor.
  * @param accessor The class accessor member.
  */
-fn get_all_decorators_of_accessors(
-    accessor: P<Node>,
-    parent: P<Node>,
+fn get_all_decorators_of_accessors<'db>(
+    accessor: P<'db, Node<'db>>,
+    parent: P<'db, Node<'db>>,
     use_legacy_decorators: bool,
-) -> Option<AllDecorators> {
+) -> Option<AllDecorators<'db>> {
     accessor.body()?;
     let decls = ast::get_all_accessor_declarations(parent.members(), accessor);
-    let mut first_accessor_with_decorators: Option<P<Node>> = None;
+    let mut first_accessor_with_decorators: Option<P<'db, Node<'db>>> = None;
     if ast::has_decorators(decls.first_accessor) {
         first_accessor_with_decorators = Some(decls.first_accessor);
     } else if let Some(second_accessor) = decls.second_accessor
@@ -859,7 +876,7 @@ fn get_all_decorators_of_accessors(
     }
 
     let decorators = first_accessor_with_decorators.decorators();
-    let mut parameters: Vec<Vec<P<Node>>> = Vec::new();
+    let mut parameters: Vec<Vec<P<'db, Node<'db>>>> = Vec::new();
     if use_legacy_decorators && let Some(set_accessor) = decls.set_accessor {
         parameters = get_decorators_of_parameters(Some(set_accessor));
     }
@@ -872,7 +889,7 @@ fn get_all_decorators_of_accessors(
 }
 
 // legacydecorators.go:739
-fn get_all_decorators_of_property(property: P<Node>) -> Option<AllDecorators> {
+fn get_all_decorators_of_property<'db>(property: P<'db, Node<'db>>) -> Option<AllDecorators<'db>> {
     let decorators = property.decorators();
     if decorators.is_empty() {
         return None;
@@ -881,13 +898,13 @@ fn get_all_decorators_of_property(property: P<Node>) -> Option<AllDecorators> {
 }
 
 // legacydecorators.go:747
-fn get_all_decorators_of_method(
-    method: P<Node>,
+fn get_all_decorators_of_method<'db>(
+    method: P<'db, Node<'db>>,
     use_legacy_decorators: bool,
-) -> Option<AllDecorators> {
+) -> Option<AllDecorators<'db>> {
     method.body()?;
     let decorators = method.decorators();
-    let mut parameters: Vec<Vec<P<Node>>> = Vec::new();
+    let mut parameters: Vec<Vec<P<'db, Node<'db>>>> = Vec::new();
     if use_legacy_decorators {
         parameters = get_decorators_of_parameters(Some(method));
     }
@@ -908,8 +925,10 @@ fn get_all_decorators_of_method(
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) fn get_decorators_of_parameters(node: Option<P<Node>>) -> Vec<Vec<P<Node>>> {
-    let mut decorators: Vec<Vec<P<Node>>> = Vec::new();
+pub(crate) fn get_decorators_of_parameters<'db>(
+    node: Option<P<'db, Node<'db>>>,
+) -> Vec<Vec<P<'db, Node<'db>>>> {
+    let mut decorators: Vec<Vec<P<'db, Node<'db>>>> = Vec::new();
     if let Some(node) = node {
         let parameters = node.parameters();
         let first_parameter_is_this =
@@ -933,26 +952,26 @@ pub(crate) fn get_decorators_of_parameters(node: Option<P<Node>>) -> Vec<Vec<P<N
     decorators
 }
 
-impl LegacyDecoratorsTransformer {
+impl<'db> LegacyDecoratorsTransformer<'db> {
     // legacydecorators.go:793
     fn transform_decorators_of_class_elements(
         &self,
-        node: P<Node>,
-        members: Option<P<NodeList>>,
-    ) -> (Option<P<NodeList>>, Vec<P<Node>>) {
+        node: P<'db, Node<'db>>,
+        members: Option<P<'db, NodeList<'db>>>,
+    ) -> (Option<P<'db, NodeList<'db>>>, Vec<P<'db, Node<'db>>>) {
         let mut members = members;
-        let mut decoration_statements: Vec<P<Node>> = Vec::new();
+        let mut decoration_statements: Vec<P<'db, Node<'db>>> = Vec::new();
         decoration_statements.extend(self.get_class_element_decoration_statements(node, false));
         decoration_statements.extend(self.get_class_element_decoration_statements(node, true));
         if has_class_element_with_decorator_containing_private_identifier_in_expression(node) {
-            let mut member_nodes: &[P<Node>] = &[];
+            let mut member_nodes: &[P<'db, Node<'db>>] = &[];
             if let Some(m) = members
                 && !m.nodes().is_empty()
             {
                 member_nodes = m.nodes();
             }
             let f = self.factory();
-            let mut list: Vec<P<Node>> = member_nodes.to_vec();
+            let mut list: Vec<P<'db, Node<'db>>> = member_nodes.to_vec();
             list.push(f.new_class_static_block_declaration(
                 None,
                 f.new_block(f.new_node_list(std::mem::take(&mut decoration_statements)), true),
@@ -974,11 +993,11 @@ impl LegacyDecoratorsTransformer {
      */
     fn get_class_element_decoration_statements(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         is_static: bool,
-    ) -> Vec<P<Node>> {
+    ) -> Vec<P<'db, Node<'db>>> {
         let exprs = self.generate_class_element_decoration_expressions(node, is_static);
-        let mut statements: Vec<P<Node>> = Vec::new();
+        let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
         statements.extend(exprs.into_iter().map(|e| self.factory().new_expression_statement(e)));
         statements
     }
@@ -991,7 +1010,11 @@ impl LegacyDecoratorsTransformer {
  *
  * @param member The class member.
  */
-fn is_decorated_class_element(member: P<Node>, is_static_element: bool, parent: P<Node>) -> bool {
+fn is_decorated_class_element<'db>(
+    member: P<'db, Node<'db>>,
+    is_static_element: bool,
+    parent: P<'db, Node<'db>>,
+) -> bool {
     is_static_element == ast::is_static(member)
         && ast::node_or_child_is_decorated(true, member, Some(parent), None)
 }
@@ -1005,15 +1028,18 @@ fn is_decorated_class_element(member: P<Node>, is_static_element: bool, parent: 
  * @param isStatic A value indicating whether to retrieve static or instance members of
  *                 the class.
  */
-fn get_decorated_class_elements(node: P<Node>, is_static: bool) -> Vec<P<Node>> {
-    let mut members: Vec<P<Node>> = Vec::new();
+fn get_decorated_class_elements<'db>(
+    node: P<'db, Node<'db>>,
+    is_static: bool,
+) -> Vec<P<'db, Node<'db>>> {
+    let mut members: Vec<P<'db, Node<'db>>> = Vec::new();
     members.extend(node.members().iter().filter_map(|member| {
         if is_decorated_class_element(*member, is_static, node) { Some(*member) } else { None }
     }));
     members
 }
 
-impl LegacyDecoratorsTransformer {
+impl<'db> LegacyDecoratorsTransformer<'db> {
     // legacydecorators.go:870
     /*
      * Generates expressions used to apply decorators to either the static or instance members
@@ -1025,11 +1051,11 @@ impl LegacyDecoratorsTransformer {
      */
     fn generate_class_element_decoration_expressions(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         is_static: bool,
-    ) -> Vec<P<Node>> {
+    ) -> Vec<P<'db, Node<'db>>> {
         let members = get_decorated_class_elements(node, is_static);
-        let mut expressions: Vec<P<Node>> = Vec::new();
+        let mut expressions: Vec<P<'db, Node<'db>>> = Vec::new();
         expressions.extend(
             members.into_iter().filter_map(|member| {
                 self.generate_class_element_decoration_expression(node, member)
@@ -1047,9 +1073,9 @@ impl LegacyDecoratorsTransformer {
      */
     fn generate_class_element_decoration_expression(
         &self,
-        node: P<Node>,
-        member: P<Node>,
-    ) -> Option<P<Node>> {
+        node: P<'db, Node<'db>>,
+        member: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let all_decorators = get_all_decorators_of_class_element(member, node, true);
         let decorator_expressions =
             self.transform_all_decorators_of_declaration(all_decorators.as_ref());
@@ -1118,7 +1144,7 @@ impl LegacyDecoratorsTransformer {
     }
 
     // legacydecorators.go:951
-    fn is_synthetic_metadata_decorator(&self, node: P<Node>) -> bool {
+    fn is_synthetic_metadata_decorator(&self, node: P<'db, Node<'db>>) -> bool {
         self.emit_context().is_call_to_helper(node.expression().unwrap(), "__metadata")
     }
 
@@ -1130,20 +1156,21 @@ impl LegacyDecoratorsTransformer {
      */
     fn transform_all_decorators_of_declaration(
         &self,
-        all_decorators: Option<&AllDecorators>,
-    ) -> Vec<P<Node>> {
+        all_decorators: Option<&AllDecorators<'db>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         let Some(all_decorators) = all_decorators else {
             return Vec::new();
         };
 
         // ensure that metadata decorators are last
-        let (metadata, decorators): (Vec<P<Node>>, Vec<P<Node>>) = all_decorators
-            .decorators
-            .iter()
-            .copied()
-            .partition(|d| self.is_synthetic_metadata_decorator(*d));
+        let (metadata, decorators): (Vec<P<'db, Node<'db>>>, Vec<P<'db, Node<'db>>>) =
+            all_decorators
+                .decorators
+                .iter()
+                .copied()
+                .partition(|d| self.is_synthetic_metadata_decorator(*d));
 
-        let mut decorator_expressions: Vec<P<Node>> = Vec::new();
+        let mut decorator_expressions: Vec<P<'db, Node<'db>>> = Vec::new();
         decorator_expressions.extend(self.transform_decorators(&decorators));
         decorator_expressions
             .extend(self.transform_decorators_of_parameters(&all_decorators.parameters));
@@ -1152,8 +1179,11 @@ impl LegacyDecoratorsTransformer {
     }
 
     // legacydecorators.go:977
-    fn transform_decorators_of_parameters(&self, parameters: &[Vec<P<Node>>]) -> Vec<P<Node>> {
-        let mut results: Vec<P<Node>> = Vec::new();
+    fn transform_decorators_of_parameters(
+        &self,
+        parameters: &[Vec<P<'db, Node<'db>>>],
+    ) -> Vec<P<'db, Node<'db>>> {
+        let mut results: Vec<P<'db, Node<'db>>> = Vec::new();
         for (i, decorators) in parameters.iter().enumerate() {
             if !decorators.is_empty() {
                 results.extend(decorators.iter().map(|decorator| {
@@ -1176,8 +1206,8 @@ impl LegacyDecoratorsTransformer {
      *
      * @param decorator The decorator node.
      */
-    fn transform_decorators(&self, decorators: &[P<Node>]) -> Vec<P<Node>> {
-        let mut results: Vec<P<Node>> = Vec::new();
+    fn transform_decorators(&self, decorators: &[P<'db, Node<'db>>]) -> Vec<P<'db, Node<'db>>> {
+        let mut results: Vec<P<'db, Node<'db>>> = Vec::new();
         results.extend(decorators.iter().filter_map(|d| {
             // Go appends the visited expression even when it is nil.
             self.visitor().visit_node(d.expression())
@@ -1186,7 +1216,11 @@ impl LegacyDecoratorsTransformer {
     }
 
     // legacydecorators.go:1008
-    fn get_class_member_prefix(&self, node: P<Node>, member: P<Node>) -> P<Node> {
+    fn get_class_member_prefix(
+        &self,
+        node: P<'db, Node<'db>>,
+        member: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         if ast::is_static(member) {
             return self.factory().get_declaration_name(node);
         }
@@ -1194,7 +1228,7 @@ impl LegacyDecoratorsTransformer {
     }
 
     // legacydecorators.go:1015
-    fn get_class_prototype(&self, node: P<Node>) -> P<Node> {
+    fn get_class_prototype(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.factory();
         f.new_property_access_expression(
             f.get_declaration_name(node),
@@ -1207,9 +1241,9 @@ impl LegacyDecoratorsTransformer {
     // legacydecorators.go:1024
     fn get_expression_for_property_name(
         &self,
-        member: P<Node>,
+        member: P<'db, Node<'db>>,
         generate_name_for_computed_property_name: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let name = member.name().unwrap();
         if ast::is_private_identifier(name) {

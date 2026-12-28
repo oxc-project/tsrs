@@ -67,7 +67,7 @@ pub trait System: Sync {
     /// tsrs-only: where diagnostics go instead of the text reporters (the WebAssembly build's JSON diagnostics).
     /// When it is set, the reporters pass each diagnostic to it, the error summary prints nothing, and `tsc -b` is
     /// refused. The CLI and the tsctests harness have none.
-    fn diagnostic_sink(&self) -> Option<&(dyn Fn(P<Diagnostic>) + Sync)> {
+    fn diagnostic_sink<'db>(&self) -> Option<&(dyn Fn(P<'db, Diagnostic<'db>>) + Sync)> {
         None
     }
 }
@@ -210,11 +210,11 @@ pub trait CommandLineTesting: Sync {
     }
     fn on_emitted_files(
         &self,
-        _result: Option<&tsrs_compiler::EmitResult>,
+        _result: Option<&tsrs_compiler::EmitResult<'_>>,
         _m_times_cache: Option<&MTimesCache>,
     ) {
     }
-    fn on_program(&self, _program: &tsrs_incremental::Program) {}
+    fn on_program(&self, _program: &tsrs_incremental::Program<'_>) {}
     // tsrs-only: the watch computes placeholder signatures after each cycle (watcher.rs `start_signature_job`), on the
     // cycle's thread, before the next edit. Off by default, as Go has no such step.
     fn run_signature_job(&self) -> bool {
@@ -248,14 +248,17 @@ pub(crate) fn get_trace_with_writer_from_sys(
 }
 
 // compile.go:62. `Any` stands in for Go's type assertion to the concrete watcher (`result.Watcher.(*execute.Watcher)`).
-pub trait Watcher: std::any::Any {
+pub trait Watcher<'db> {
+    fn as_single_project(&self) -> Option<&crate::watcher::Watcher<'db>> {
+        None
+    }
     fn do_cycle(&mut self, ctx: &tsrs_compiler::Context);
 }
 
-pub struct CommandLineResult {
+pub struct CommandLineResult<'db> {
     pub status: ExitStatus,
     // Go `Watcher`: set by watch mode under the test harness, which drives the cycles itself.
-    pub watcher: Option<Box<dyn Watcher>>,
+    pub watcher: Option<Box<dyn Watcher<'db> + 'db>>,
 }
 
 #[derive(Default, Clone)]
@@ -271,8 +274,8 @@ pub struct CompileTimes {
     pub(crate) changes_compute_time: Duration,
 }
 
-pub(crate) struct CompileAndEmitResult {
-    pub(crate) diagnostics: Vec<P<Diagnostic>>,
+pub(crate) struct CompileAndEmitResult<'db> {
+    pub(crate) diagnostics: Vec<P<'db, Diagnostic<'db>>>,
     pub(crate) emit_skipped: bool,
     // Go `EmitResult.EmittedFiles`.
     pub(crate) emitted_files: Vec<String>,

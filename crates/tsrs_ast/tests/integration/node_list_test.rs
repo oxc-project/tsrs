@@ -1,9 +1,11 @@
 use tsrs_ast::{NodeFactory, NodeFlags, lazylist::LazyNodeList};
-use tsrs_core::{P, TextRange, alloc_vec};
+use tsrs_core::{TextRange, alloc_vec};
 
 #[test]
 fn missing_and_present_empty_lists_stay_distinct_when_cloned() {
-    let factory = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let factory = NodeFactory::fresh(db);
     let loc = TextRange::new(12, 12);
     let empty = factory.new_node_list_at(loc, &[]);
     let missing = factory.new_missing_node_list(loc);
@@ -22,9 +24,11 @@ fn missing_and_present_empty_lists_stay_distinct_when_cloned() {
 
 #[test]
 fn long_and_empty_slices_keep_their_identity_without_a_lazy_record() {
-    let factory = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let factory = NodeFactory::fresh(db);
     let item = factory.new_identifier("item");
-    let storage = alloc_vec(vec![item; 65_536]);
+    let storage = alloc_vec(db, vec![item; 65_536]);
     for nodes in [storage, &storage[1..1]] {
         let list = factory.new_node_list_from_static(nodes);
         assert!(list.lazy_record().is_none());
@@ -35,8 +39,10 @@ fn long_and_empty_slices_keep_their_identity_without_a_lazy_record() {
 
 #[test]
 fn pending_lists_share_the_record_but_keep_independent_locations() {
-    let factory = NodeFactory::default();
-    let record = P::new(LazyNodeList::new(2, 42, 0, NodeFlags::None, 0));
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let factory = NodeFactory::fresh(db);
+    let record = tsrs_ast::store(db, LazyNodeList::new(2, 42, 0, NodeFlags::None, 0));
     let loc = TextRange::new(2, 42);
     let first = factory.new_lazy_node_list(loc, record);
     let second = factory.new_lazy_node_list(loc, record);

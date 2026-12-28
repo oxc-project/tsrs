@@ -28,36 +28,36 @@ bitflags::bitflags! {
 // classfields.go:31
 // privateIdentifierKind represents the kind of private identifier declaration.
 // privateIdentifierInfo stores information about a private identifier during transformation.
-pub struct PrivateIdentifierInfo {
+pub struct PrivateIdentifierInfo<'db> {
     pub(crate) kind: PrivateIdentifierKind,
     // brandCheckIdentifier can contain:
     //  - For instance field: The WeakMap that will be the storage for the field.
     //  - For instance methods or accessors: The WeakSet that will be used for brand checking.
     //  - For static members: The constructor that will be used for brand checking.
-    pub(crate) brand_check_identifier: Option<P<Node>>,
+    pub(crate) brand_check_identifier: Option<P<'db, Node<'db>>>,
     // isStatic stores if the identifier is static or not.
     pub(crate) is_static: bool,
     // isValid stores if the identifier declaration is valid or not. Reserved names (e.g. #constructor)
     // or duplicate identifiers are considered invalid.
     pub(crate) is_valid: bool,
     // variableName contains the variable that will serve as the storage for a static field.
-    pub(crate) variable_name: Option<P<Node>>,
+    pub(crate) variable_name: Option<P<'db, Node<'db>>>,
     // methodName is the identifier for a variable that will contain the private method implementation.
-    pub(crate) method_name: Option<P<Node>>,
+    pub(crate) method_name: Option<P<'db, Node<'db>>>,
     // getterName is the identifier for a variable that will contain the private get accessor implementation, if any.
-    pub(crate) getter_name: tsrs_core::SharedCell<Option<P<Node>>>,
+    pub(crate) getter_name: tsrs_core::SharedCell<Option<P<'db, Node<'db>>>>,
     // setterName is the identifier for a variable that will contain the private set accessor implementation, if any.
-    pub(crate) setter_name: tsrs_core::SharedCell<Option<P<Node>>>,
+    pub(crate) setter_name: tsrs_core::SharedCell<Option<P<'db, Node<'db>>>>,
 }
 
 // classfields.go:54
 // privateEnvironmentData stores class-scoped environment data for private identifiers.
 #[derive(Default)]
-pub struct PrivateEnvironmentData {
+pub struct PrivateEnvironmentData<'db> {
     // className is used for prefixing generated variable names.
-    pub(crate) class_name: Cell<Option<P<Node>>>,
+    pub(crate) class_name: Cell<Option<P<'db, Node<'db>>>>,
     // weakSetName is used for brand check on private methods.
-    pub(crate) weak_set_name: Cell<Option<P<Node>>>,
+    pub(crate) weak_set_name: Cell<Option<P<'db, Node<'db>>>>,
 }
 
 // classfields.go:65
@@ -66,36 +66,37 @@ pub struct PrivateEnvironmentData {
 // and one for generated identifiers (keyed by original AST node). This prevents collisions
 // when different auto-accessors produce generated backing field names with the same text.
 #[derive(Default)]
-pub struct PrivateEnvironment {
-    pub(crate) data: PrivateEnvironmentData,
-    pub(crate) members: RefCell<FxHashMap<String, P<PrivateIdentifierInfo>>>,
-    pub(crate) generated_identifiers: RefCell<FxHashMap<P<Node>, P<PrivateIdentifierInfo>>>,
+pub struct PrivateEnvironment<'db> {
+    pub(crate) data: PrivateEnvironmentData<'db>,
+    pub(crate) members: RefCell<FxHashMap<String, P<'db, PrivateIdentifierInfo<'db>>>>,
+    pub(crate) generated_identifiers:
+        RefCell<FxHashMap<P<'db, Node<'db>>, P<'db, PrivateIdentifierInfo<'db>>>>,
 }
 
 // classfields.go:72
 // classLexicalEnvironment stores information about the lexical environment of a class.
 #[derive(Default)]
-pub struct ClassLexicalEnvironment {
+pub struct ClassLexicalEnvironment<'db> {
     pub(crate) facts: Cell<classFacts>,
     // classConstructor is used for brand checks on static members, and `this` references in static initializers.
-    pub(crate) class_constructor: Cell<Option<P<Node>>>,
-    pub(crate) class_this: Cell<Option<P<Node>>>,
+    pub(crate) class_constructor: Cell<Option<P<'db, Node<'db>>>>,
+    pub(crate) class_this: Cell<Option<P<'db, Node<'db>>>>,
     // superClassReference is used for `super` references in static initializers.
-    super_class_reference: Cell<Option<P<Node>>>,
+    super_class_reference: Cell<Option<P<'db, Node<'db>>>>,
 }
 
 // classfields.go:82
 #[derive(Default)]
-pub(crate) struct ClassLexicalEnv {
-    pub(crate) data: Option<Rc<ClassLexicalEnvironment>>,
-    pub(crate) private_env: Option<Rc<PrivateEnvironment>>,
+pub(crate) struct ClassLexicalEnv<'db> {
+    pub(crate) data: Option<Rc<ClassLexicalEnvironment<'db>>>,
+    pub(crate) private_env: Option<Rc<PrivateEnvironment<'db>>>,
 }
 
 // classfields.go:88
-pub(crate) struct ClassFieldsTransformer {
-    base: Transformer,
-    pub(crate) compiler_options: P<CompilerOptions>,
-    resolver: ReferenceResolverRef,
+pub(crate) struct ClassFieldsTransformer<'db> {
+    base: Transformer<'db>,
+    pub(crate) compiler_options: P<'db, CompilerOptions>,
+    resolver: ReferenceResolverRef<'db>,
 
     // Computed configuration flags
     pub(crate) should_transform_initializers_using_set: Cell<bool>,
@@ -110,40 +111,42 @@ pub(crate) struct ClassFieldsTransformer {
 
     // pendingExpressions tracks what computed name expressions originating from elided names
     // must be inlined at the next execution site, in document order.
-    pub(crate) pending_expressions: RefCell<Vec<P<Node>>>,
+    pub(crate) pending_expressions: RefCell<Vec<P<'db, Node<'db>>>>,
     // pendingStatements tracks what computed name expression statements and static property
     // initializers must be emitted at the next execution site, in document order (for decorated classes).
-    pub(crate) pending_statements: RefCell<Vec<P<Node>>>,
-    pub(crate) class_scopes: RefCell<Vec<ClassLexicalEnv>>,
-    current_class_container: Cell<Option<P<Node>>>,
-    pub(crate) current_class_element: Cell<Option<P<Node>>>,
+    pub(crate) pending_statements: RefCell<Vec<P<'db, Node<'db>>>>,
+    pub(crate) class_scopes: RefCell<Vec<ClassLexicalEnv<'db>>>,
+    current_class_container: Cell<Option<P<'db, Node<'db>>>>,
+    pub(crate) current_class_element: Cell<Option<P<'db, Node<'db>>>>,
     // classAliases maps class declarations to alias identifiers for substituting class name
     // references in static initializers. Replaces Strada's onSubstituteNode/trySubstituteClassAlias.
-    pub(crate) class_aliases: RefCell<FxHashMap<P<Node>, P<Node>>>,
-    enclosing_class_declarations: RefCell<FxHashSet<P<Node>>>,
+    pub(crate) class_aliases: RefCell<FxHashMap<P<'db, Node<'db>>, P<'db, Node<'db>>>>,
+    enclosing_class_declarations: RefCell<FxHashSet<P<'db, Node<'db>>>>,
     in_iteration_statement: Cell<bool>,
     // insideComputedPropertyName replaces Strada's onEmitNode for ComputedPropertyName, which
     // switches to the outer lexical environment. Used by visitThisExpression() to apply
     // the outer environment's substitution without requiring currentClassElement to be static.
     pub(crate) inside_computed_property_name: Cell<bool>,
-    parent_node: Cell<Option<P<Node>>>,
-    current_node: Cell<Option<P<Node>>>,
+    parent_node: Cell<Option<P<'db, Node<'db>>>>,
+    current_node: Cell<Option<P<'db, Node<'db>>>>,
 
     // Visitors
-    modifier_visitor: OnceCell<NodeVisitor>,
-    discarded_value_visitor: OnceCell<NodeVisitor>,
-    heritage_clause_visitor: OnceCell<NodeVisitor>,
-    assignment_target_visitor: OnceCell<NodeVisitor>,
-    class_element_visitor: OnceCell<NodeVisitor>,
-    accessor_field_result_visitor: OnceCell<NodeVisitor>,
-    array_assignment_element_visitor: OnceCell<NodeVisitor>,
-    object_assignment_element_visitor: OnceCell<NodeVisitor>,
-    substitution_visitor: OnceCell<NodeVisitor>,
+    modifier_visitor: OnceCell<NodeVisitor<'db>>,
+    discarded_value_visitor: OnceCell<NodeVisitor<'db>>,
+    heritage_clause_visitor: OnceCell<NodeVisitor<'db>>,
+    assignment_target_visitor: OnceCell<NodeVisitor<'db>>,
+    class_element_visitor: OnceCell<NodeVisitor<'db>>,
+    accessor_field_result_visitor: OnceCell<NodeVisitor<'db>>,
+    array_assignment_element_visitor: OnceCell<NodeVisitor<'db>>,
+    object_assignment_element_visitor: OnceCell<NodeVisitor<'db>>,
+    substitution_visitor: OnceCell<NodeVisitor<'db>>,
     // Go `isAnonymousClassNeedingAssignedName` (a pre-bound method value) is a closure built at each call site.
 }
 
 // classfields.go:140
-pub(crate) fn new_class_fields_transformer(opts: &TransformOptions) -> Option<TransformerHandle> {
+pub(crate) fn new_class_fields_transformer<'db>(
+    opts: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let language_version = opts.compiler_options.get_emit_script_target();
     let use_define_for_class_fields = opts.compiler_options.get_use_define_for_class_fields();
 
@@ -255,57 +258,57 @@ pub(crate) fn new_class_fields_transformer(opts: &TransformOptions) -> Option<Tr
     Some(result)
 }
 
-impl ClassFieldsTransformer {
-    pub(crate) fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> ClassFieldsTransformer<'db> {
+    pub(crate) fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    pub(crate) fn factory(&self) -> &printer::NodeFactory {
+    pub(crate) fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    pub(crate) fn visitor(&self) -> NodeVisitor {
+    pub(crate) fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
-    pub(crate) fn modifier_visitor(&self) -> NodeVisitor {
+    pub(crate) fn modifier_visitor(&self) -> NodeVisitor<'db> {
         self.modifier_visitor.get().unwrap().clone()
     }
 
-    fn discarded_value_visitor(&self) -> NodeVisitor {
+    fn discarded_value_visitor(&self) -> NodeVisitor<'db> {
         self.discarded_value_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn heritage_clause_visitor(&self) -> NodeVisitor {
+    pub(crate) fn heritage_clause_visitor(&self) -> NodeVisitor<'db> {
         self.heritage_clause_visitor.get().unwrap().clone()
     }
 
-    fn assignment_target_visitor(&self) -> NodeVisitor {
+    fn assignment_target_visitor(&self) -> NodeVisitor<'db> {
         self.assignment_target_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn class_element_visitor(&self) -> NodeVisitor {
+    pub(crate) fn class_element_visitor(&self) -> NodeVisitor<'db> {
         self.class_element_visitor.get().unwrap().clone()
     }
 
-    fn accessor_field_result_visitor(&self) -> NodeVisitor {
+    fn accessor_field_result_visitor(&self) -> NodeVisitor<'db> {
         self.accessor_field_result_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn array_assignment_element_visitor(&self) -> NodeVisitor {
+    pub(crate) fn array_assignment_element_visitor(&self) -> NodeVisitor<'db> {
         self.array_assignment_element_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn object_assignment_element_visitor(&self) -> NodeVisitor {
+    pub(crate) fn object_assignment_element_visitor(&self) -> NodeVisitor<'db> {
         self.object_assignment_element_visitor.get().unwrap().clone()
     }
 
-    fn substitution_visitor(&self) -> NodeVisitor {
+    fn substitution_visitor(&self) -> NodeVisitor<'db> {
         self.substitution_visitor.get().unwrap().clone()
     }
 
     // Go `tx.isAnonymousClassNeedingAssignedName`.
-    pub(crate) fn is_anonymous_class_needing_assigned_name(&self, node: P<Node>) -> bool {
+    pub(crate) fn is_anonymous_class_needing_assigned_name(&self, node: P<'db, Node<'db>>) -> bool {
         self.is_anonymous_class_needing_assigned_name_worker(node)
     }
 
@@ -336,7 +339,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:220
-    fn visit_source_file(&self, node: P<Node>) -> P<Node> {
+    fn visit_source_file(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if node.as_source_file().is_declaration_file.get() {
             return node;
         }
@@ -356,7 +359,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:235
-    fn visit_modifier(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_modifier(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if node.kind() == Kind::AccessorKeyword {
             if self.should_transform_auto_accessors_in_current_class() {
                 return None;
@@ -370,7 +373,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:248
-    fn push_node(&self, node: P<Node>) -> Option<P<Node>> {
+    fn push_node(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let grandparent_node = self.parent_node.get();
         self.parent_node.set(self.current_node.get());
         self.current_node.set(Some(node));
@@ -378,7 +381,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:255
-    fn pop_node(&self, grandparent_node: Option<P<Node>>) {
+    fn pop_node(&self, grandparent_node: Option<P<'db, Node<'db>>>) {
         self.current_node.set(self.parent_node.get());
         self.parent_node.set(grandparent_node);
     }
@@ -389,7 +392,7 @@ impl ClassFieldsTransformer {
     // identifiers that reference class declarations with their aliases, while skipping
     // the .Name() of PropertyAccessExpressions since Strada's onSubstituteNode only
     // fires for EmitHint.Expression, which excludes property access names.
-    fn visit_for_substitution(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_for_substitution(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if node.kind() == Kind::Identifier {
             return Some(self.visit_identifier(node));
         }
@@ -406,7 +409,7 @@ impl ClassFieldsTransformer {
 
     // classfields.go:276
     // visit is the main visitor.
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let grandparent_node = self.push_node(node);
         let result = self.visit_worker(node);
         self.pop_node(grandparent_node);
@@ -414,7 +417,7 @@ impl ClassFieldsTransformer {
     }
 
     // Body of Go `visit` after the deferred `popNode`.
-    fn visit_worker(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_worker(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if !node.subtree_facts().intersects(
             SubtreeFacts::ContainsClassFields | SubtreeFacts::ContainsLexicalThisOrSuper,
         ) {
@@ -480,7 +483,7 @@ impl ClassFieldsTransformer {
 
     // classfields.go:343
     // visitDiscardedValue visits a node in an expression whose result is discarded.
-    fn visit_discarded_value(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_discarded_value(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         match node.kind() {
             Kind::PrefixUnaryExpression | Kind::PostfixUnaryExpression => {
                 self.visit_pre_or_postfix_unary_expression(node, true /*discarded*/)
@@ -495,7 +498,7 @@ impl ClassFieldsTransformer {
 
     // classfields.go:357
     // visitHeritageClause visits a node in a HeritageClause.
-    fn visit_heritage_clause(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_heritage_clause(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         match node.kind() {
             Kind::HeritageClause => self.heritage_clause_visitor().visit_each_child(Some(node)),
             Kind::ExpressionWithTypeArguments => {
@@ -507,7 +510,7 @@ impl ClassFieldsTransformer {
 
     // classfields.go:369
     // visitAssignmentTarget visits the assignment target of a destructuring assignment.
-    fn visit_assignment_target(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_assignment_target(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         match node.kind() {
             Kind::ObjectLiteralExpression | Kind::ArrayLiteralExpression => {
                 self.visit_assignment_pattern(node)
@@ -517,7 +520,10 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:378
-    pub(crate) fn visit_destructuring_assignment_target(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_destructuring_assignment_target(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if ast::is_object_literal_expression(node) || ast::is_array_literal_expression(node) {
             return self.visit_assignment_pattern(node);
         }
@@ -540,7 +546,7 @@ impl ClassFieldsTransformer {
             if let (Some(class_constructor), Some(super_class_reference)) =
                 (data.class_constructor.get(), data.super_class_reference.get())
             {
-                let mut name: Option<P<Node>> = None;
+                let mut name: Option<P<'db, Node<'db>>> = None;
                 if ast::is_element_access_expression(node) {
                     name = self
                         .visitor()
@@ -570,7 +576,7 @@ impl ClassFieldsTransformer {
 
     // classfields.go:416
     // visitClassElement visits a member of a class.
-    fn visit_class_element(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_class_element(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         match node.kind() {
             Kind::Constructor => self.set_current_class_element_and(
                 Some(node),
@@ -606,7 +612,7 @@ impl ClassFieldsTransformer {
 
     // classfields.go:439
     // visitPropertyName visits a property name of a class member.
-    fn visit_property_name(&self, name: P<Node>) -> Option<P<Node>> {
+    fn visit_property_name(&self, name: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if ast::is_computed_property_name(name) {
             return self.visit_computed_property_name(name);
         }
@@ -615,7 +621,7 @@ impl ClassFieldsTransformer {
 
     // classfields.go:447
     // visitAccessorFieldResult visits the results of an auto-accessor field transformation in a second pass.
-    fn visit_accessor_field_result(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_accessor_field_result(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         match node.kind() {
             Kind::PropertyDeclaration => self.transform_field_initializer(node),
             Kind::GetAccessor | Kind::SetAccessor => self.visit_class_element(node),
@@ -632,8 +638,9 @@ impl ClassFieldsTransformer {
     // visitIdentifier replaces Strada's onSubstituteNode/trySubstituteClassAlias. Instead of
     // substituting at emit time using NodeCheckFlags.ConstructorReference, we resolve the
     // identifier to its declaration and check if that declaration has a registered alias.
-    fn visit_identifier(&self, node: P<Node>) -> P<Node> {
+    fn visit_identifier(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let declaration = self.resolver.get_referenced_value_declaration(
+            self.base.factory().db,
             self.emit_context().most_original(Some(node)).unwrap(),
         );
         if let Some(declaration) = declaration {
@@ -659,7 +666,7 @@ impl ClassFieldsTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_private_identifier(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_private_identifier(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if !self.should_transform_private_elements_or_class_static_blocks.get() {
             return Some(node);
         }
@@ -673,7 +680,10 @@ impl ClassFieldsTransformer {
 
     // classfields.go:492
     // transformPrivateIdentifierInInExpression visits `#id in expr`.
-    fn transform_private_identifier_in_in_expression(&self, node: P<Node>) -> Option<P<Node>> {
+    fn transform_private_identifier_in_in_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let b = node.as_binary_expression();
         let info = self.access_private_identifier(b.left);
         if let Some(info) = info {
@@ -689,7 +699,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:504
-    fn visit_property_assignment(&self, mut node: P<Node>) -> Option<P<Node>> {
+    fn visit_property_assignment(&self, mut node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         // 13.2.5.5 RS: PropertyDefinitionEvaluation
         //   PropertyAssignment : PropertyName `:` AssignmentExpression
         //     ...
@@ -703,6 +713,7 @@ impl ClassFieldsTransformer {
             Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
         ) {
             node = transform_named_evaluation(
+                self.base.factory().db,
                 &self.emit_context(),
                 node,
                 false, /*ignoreEmptyStringLiteral*/
@@ -713,7 +724,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:518
-    fn visit_variable_statement(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_variable_statement(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let saved_pending_statements = std::mem::take(&mut *self.pending_statements.borrow_mut());
 
         let visited_node = self.visitor().visit_each_child(Some(node));
@@ -723,10 +734,10 @@ impl ClassFieldsTransformer {
                 &mut *self.pending_statements.borrow_mut(),
                 saved_pending_statements,
             );
-            let mut result: Vec<P<Node>> = Vec::with_capacity(1 + pending.len());
+            let mut result: Vec<P<'db, Node<'db>>> = Vec::with_capacity(1 + pending.len());
             result.push(visited_node.unwrap());
             result.extend(pending);
-            return Some(self.factory().new_syntax_list(alloc_vec(result)));
+            return Some(self.factory().new_syntax_list(alloc_vec(self.base.factory().db, result)));
         }
 
         *self.pending_statements.borrow_mut() = saved_pending_statements;
@@ -734,7 +745,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:536
-    fn visit_variable_declaration(&self, mut node: P<Node>) -> Option<P<Node>> {
+    fn visit_variable_declaration(&self, mut node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         // 14.3.1.2 RS: Evaluation
         //   LexicalBinding : BindingIdentifier Initializer
         //     ...
@@ -754,13 +765,22 @@ impl ClassFieldsTransformer {
             node,
             Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
         ) {
-            node = transform_named_evaluation(&self.emit_context(), node, false, "");
+            node = transform_named_evaluation(
+                self.base.factory().db,
+                &self.emit_context(),
+                node,
+                false,
+                "",
+            );
         }
         self.visitor().visit_each_child(Some(node))
     }
 
     // classfields.go:557
-    fn visit_parameter_declaration(&self, mut node: P<Node>) -> Option<P<Node>> {
+    fn visit_parameter_declaration(
+        &self,
+        mut node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         // 8.6.3 RS: IteratorBindingInitialization
         //   SingleNameBinding : BindingIdentifier Initializer?
         //     ...
@@ -782,13 +802,19 @@ impl ClassFieldsTransformer {
             node,
             Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
         ) {
-            node = transform_named_evaluation(&self.emit_context(), node, false, "");
+            node = transform_named_evaluation(
+                self.base.factory().db,
+                &self.emit_context(),
+                node,
+                false,
+                "",
+            );
         }
         self.visitor().visit_each_child(Some(node))
     }
 
     // classfields.go:580
-    fn visit_binding_element(&self, mut node: P<Node>) -> Option<P<Node>> {
+    fn visit_binding_element(&self, mut node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         // 8.6.3 RS: IteratorBindingInitialization
         //   SingleNameBinding : BindingIdentifier Initializer?
         //     ...
@@ -810,13 +836,19 @@ impl ClassFieldsTransformer {
             node,
             Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
         ) {
-            node = transform_named_evaluation(&self.emit_context(), node, false, "");
+            node = transform_named_evaluation(
+                self.base.factory().db,
+                &self.emit_context(),
+                node,
+                false,
+                "",
+            );
         }
         self.visitor().visit_each_child(Some(node))
     }
 
     // classfields.go:603
-    fn visit_export_assignment(&self, mut node: P<Node>) -> Option<P<Node>> {
+    fn visit_export_assignment(&self, mut node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         // 16.2.3.7 RS: Evaluation
         //   ExportDeclaration : `export` `default` AssignmentExpression `;`
         //     1. If IsAnonymousFunctionDefinition(|AssignmentExpression|) is *true*, then
@@ -836,6 +868,7 @@ impl ClassFieldsTransformer {
                 assigned_name = "default";
             }
             node = transform_named_evaluation(
+                self.base.factory().db,
                 &self.emit_context(),
                 node,
                 true, /*ignoreEmptyStringLiteral*/
@@ -846,7 +879,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:623
-    fn inject_pending_expressions(&self, mut expression: P<Node>) -> P<Node> {
+    fn inject_pending_expressions(&self, mut expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if !self.pending_expressions.borrow().is_empty() {
             if ast::is_parenthesized_expression(expression) {
                 self.pending_expressions.borrow_mut().push(expression.expression().unwrap());
@@ -868,7 +901,7 @@ impl ClassFieldsTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_computed_property_name(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_computed_property_name(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let expression = self.visit_in_enclosing_class(node.as_computed_property_name().expression);
         Some(
             self.factory()
@@ -877,7 +910,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:656
-    fn visit_constructor_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_constructor_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if let Some(container) = self.current_class_container.get() {
             return self.transform_constructor(Some(node), container);
         }
@@ -885,7 +918,10 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:663
-    pub(crate) fn should_transform_class_element_to_weak_map(&self, node: P<Node>) -> bool {
+    pub(crate) fn should_transform_class_element_to_weak_map(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         if self.should_transform_private_elements_or_class_static_blocks.get() {
             return true;
         }
@@ -893,7 +929,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:670
-    fn should_always_transform_private_static_elements(&self, node: P<Node>) -> bool {
+    fn should_always_transform_private_static_elements(&self, node: P<'db, Node<'db>>) -> bool {
         ast::has_static_modifier(node)
             && self
                 .emit_context()
@@ -905,12 +941,18 @@ impl ClassFieldsTransformer {
     // nodeHasTransformPrivateStaticElementsFlag checks the emit flag on a class node (not a member).
     // Unlike shouldAlwaysTransformPrivateStaticElements, this does not check HasStaticModifier,
     // since class nodes themselves don't have a static modifier.
-    pub(crate) fn node_has_transform_private_static_elements_flag(&self, node: P<Node>) -> bool {
+    pub(crate) fn node_has_transform_private_static_elements_flag(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         self.emit_context().emit_flags(node).intersects(EmitFlags::TransformPrivateStaticElements)
     }
 
     // classfields.go:681
-    fn visit_method_or_accessor_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_method_or_accessor_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         assert!(!ast::has_decorators(node));
 
         if !ast::is_private_identifier_class_element_declaration(node)
@@ -959,7 +1001,10 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:714
-    fn extract_non_static_non_accessor_modifiers(&self, node: P<Node>) -> Option<P<ModifierList>> {
+    fn extract_non_static_non_accessor_modifiers(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, ModifierList<'db>>> {
         extract_modifiers(
             &self.emit_context(),
             node.modifiers(),
@@ -970,10 +1015,10 @@ impl ClassFieldsTransformer {
     // classfields.go:718
     pub(crate) fn set_current_class_element_and(
         &self,
-        class_element: Option<P<Node>>,
-        visitor: fn(&Self, P<Node>) -> Option<P<Node>>,
-        node: P<Node>,
-    ) -> Option<P<Node>> {
+        class_element: Option<P<'db, Node<'db>>>,
+        visitor: fn(&Self, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>>,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if class_element != self.current_class_element.get() {
             let saved = self.current_class_element.get();
             self.current_class_element.set(class_element);
@@ -986,7 +1031,7 @@ impl ClassFieldsTransformer {
 
     // classfields.go:730
     // visitEachChildOfNode just calls Visitor.VisitEachChild, but is necessary to avoid repeated closure allocations when passing as a callback.
-    fn visit_each_child_of_node(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_each_child_of_node(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         self.visitor().visit_each_child(Some(node))
     }
 
@@ -994,9 +1039,9 @@ impl ClassFieldsTransformer {
     fn set_in_iteration_statement_and(
         &self,
         in_iteration: bool,
-        visitor: fn(&Self, P<Node>) -> Option<P<Node>>,
-        node: P<Node>,
-    ) -> Option<P<Node>> {
+        visitor: fn(&Self, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>>,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if self.in_iteration_statement.get() != in_iteration {
             let saved = self.in_iteration_statement.get();
             self.in_iteration_statement.set(in_iteration);
@@ -1020,7 +1065,10 @@ impl ClassFieldsTransformer {
     // member of the current class. This allows visitThisExpression to correctly substitute
     // `this` -> `_classThis` inside synthesized functions (e.g., ES decorator descriptor
     // methods for static private auto-accessors).
-    fn visit_function_expression_or_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_function_expression_or_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if self.current_class_element.get().is_some() {
             let original = self.emit_context().most_original(Some(node));
             if original != Some(node)
@@ -1051,12 +1099,15 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:781
-    fn set_class_element_and_visit_each_child(&self, node: P<Node>) -> Option<P<Node>> {
+    fn set_class_element_and_visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.set_current_class_element_and(Some(node), Self::visit_each_child_of_node, node)
     }
 
     // classfields.go:785
-    fn get_hoisted_function_name(&self, node: P<Node>) -> Option<P<Node>> {
+    fn get_hoisted_function_name(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         assert!(node.name().is_some_and(ast::is_private_identifier));
         let info = self.access_private_identifier(node.name().unwrap());
         assert!(info.is_some(), "Undeclared private name for property declaration.");
@@ -1076,7 +1127,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:803
-    fn try_get_class_this(&self) -> Option<P<Node>> {
+    fn try_get_class_this(&self) -> Option<P<'db, Node<'db>>> {
         if let Some(class_this) = self.try_get_class_this_no_container() {
             return Some(class_this);
         }
@@ -1087,7 +1138,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:813
-    pub(crate) fn try_get_class_this_no_container(&self) -> Option<P<Node>> {
+    pub(crate) fn try_get_class_this_no_container(&self) -> Option<P<'db, Node<'db>>> {
         let lex = self.get_class_lexical_environment();
         if let Some(class_this) = lex.class_this.get() {
             return Some(class_this);
@@ -1112,7 +1163,7 @@ impl ClassFieldsTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn transform_auto_accessor(&self, node: P<Node>) -> Option<P<Node>> {
+    fn transform_auto_accessor(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let comment_range = self.emit_context().comment_range(node);
         let source_map_range = self.emit_context().source_map_range(node);
 
@@ -1172,7 +1223,7 @@ impl ClassFieldsTransformer {
         self.emit_context().set_source_map_range(getter, source_map_range);
 
         // create a fresh copy of the modifiers so that we don't duplicate comments
-        let mut setter_modifiers: Option<P<ModifierList>> = None;
+        let mut setter_modifiers: Option<P<'db, ModifierList<'db>>> = None;
         if let Some(modifiers) = modifiers {
             setter_modifiers = Some(self.factory().new_modifier_list(
                 ast::create_modifiers_from_modifier_flags(modifiers.modifier_flags, |k| {
@@ -1191,16 +1242,17 @@ impl ClassFieldsTransformer {
         self.emit_context().set_source_map_range(setter, source_map_range);
 
         // Visit the results in a second pass
-        let (visited, _) = self.accessor_field_result_visitor().visit_slice(alloc_vec(vec![
-            backing_field,
-            getter,
-            setter,
-        ]));
+        let (visited, _) = self
+            .accessor_field_result_visitor()
+            .visit_slice(alloc_vec(self.base.factory().db, vec![backing_field, getter, setter]));
         Some(self.factory().new_syntax_list(visited))
     }
 
     // classfields.go:895
-    fn transform_private_field_initializer(&self, mut node: P<Node>) -> Option<P<Node>> {
+    fn transform_private_field_initializer(
+        &self,
+        mut node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if self.should_transform_class_element_to_weak_map(node) {
             // If we are transforming private elements into WeakMap/WeakSet, we should elide the node.
             let info = self.get_private_identifier(
@@ -1260,7 +1312,13 @@ impl ClassFieldsTransformer {
             node,
             Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
         ) {
-            node = transform_named_evaluation(&self.emit_context(), node, false, "");
+            node = transform_named_evaluation(
+                self.base.factory().db,
+                &self.emit_context(),
+                node,
+                false,
+                "",
+            );
         }
 
         Some(self.factory().update_property_declaration(
@@ -1274,7 +1332,10 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:949
-    fn transform_public_field_initializer(&self, node: P<Node>) -> Option<P<Node>> {
+    fn transform_public_field_initializer(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if self.should_transform_initializers.get()
             && !ast::is_auto_accessor_property_declaration(node)
         {
@@ -1334,7 +1395,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:993
-    fn transform_field_initializer(&self, node: P<Node>) -> Option<P<Node>> {
+    fn transform_field_initializer(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         assert!(
             !ast::has_decorators(node),
             "Decorators should already have been transformed and elided."
@@ -1358,7 +1419,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:1011
-    fn visit_property_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_property_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         // If this is an auto-accessor, we defer to `transformAutoAccessor`. That function
         // will in turn call `transformFieldInitializer` as needed.
         if ast::is_auto_accessor_property_declaration(node)
@@ -1374,9 +1435,9 @@ impl ClassFieldsTransformer {
     // classfields.go:1022
     fn create_private_identifier_access(
         &self,
-        info: P<PrivateIdentifierInfo>,
-        receiver: P<Node>,
-    ) -> P<Node> {
+        info: P<'db, PrivateIdentifierInfo<'db>>,
+        receiver: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let receiver = self.visitor().visit_node(Some(receiver)).unwrap();
         self.create_private_identifier_access_helper(info, receiver)
     }
@@ -1384,9 +1445,9 @@ impl ClassFieldsTransformer {
     // classfields.go:1027
     fn create_private_identifier_access_helper(
         &self,
-        info: P<PrivateIdentifierInfo>,
-        receiver: P<Node>,
-    ) -> P<Node> {
+        info: P<'db, PrivateIdentifierInfo<'db>>,
+        receiver: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.emit_context().set_comment_range(
             receiver,
             tsrs_core::TextRange::from_text_pos(TextPos::Synthetic, receiver.end()),
@@ -1406,7 +1467,7 @@ impl ClassFieldsTransformer {
                 info.method_name,
             ),
             PrivateIdentifierKind::Field => {
-                let mut f: Option<P<Node>> = None;
+                let mut f: Option<P<'db, Node<'db>>> = None;
                 if info.is_static {
                     f = info.variable_name;
                 }
@@ -1424,7 +1485,10 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:1064
-    fn visit_property_access_expression(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_property_access_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let pa = node.as_property_access_expression();
         if ast::is_private_identifier(pa.name()) {
             let info = self.access_private_identifier(pa.name());
@@ -1480,9 +1544,9 @@ impl ClassFieldsTransformer {
     // reference and incorrectly substituted with a class alias.
     fn visit_property_access_expression_for_substitution(
         &self,
-        node: P<Node>,
-        mut visitor: NodeVisitor,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        mut visitor: NodeVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let pa = node.as_property_access_expression();
         let expression = visitor.visit_node(Some(pa.expression)).unwrap();
         if expression != pa.expression {
@@ -1498,7 +1562,10 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:1116
-    fn visit_element_access_expression(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_element_access_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let ea = node.as_element_access_expression();
         if self.should_transform_super_in_static_initializers.get()
             && self.current_class_element.get().is_some()
@@ -1531,11 +1598,11 @@ impl ClassFieldsTransformer {
     // classfields.go:1140
     fn visit_pre_or_postfix_unary_expression(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         discarded: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let operator: Kind;
-        let operand: P<Node>;
+        let operand: P<'db, Node<'db>>;
         if ast::is_prefix_unary_expression(node) {
             operator = node.as_prefix_unary_expression().operator;
             operand = node.as_prefix_unary_expression().operand;
@@ -1559,7 +1626,7 @@ impl ClassFieldsTransformer {
 
                     let mut expression =
                         self.create_private_identifier_access_helper(info, read_expression);
-                    let mut temp: Option<P<Node>> = None;
+                    let mut temp: Option<P<'db, Node<'db>>> = None;
                     if !ast::is_prefix_unary_expression(node) && !discarded {
                         temp = Some(self.factory().new_temp_variable());
                         self.emit_context().add_variable_declaration(temp.unwrap());
@@ -1624,8 +1691,8 @@ impl ClassFieldsTransformer {
                 if let (Some(class_constructor), Some(super_class_reference)) =
                     (data.class_constructor.get(), data.super_class_reference.get())
                 {
-                    let mut setter_name: Option<P<Node>> = None;
-                    let mut getter_name: Option<P<Node>> = None;
+                    let mut setter_name: Option<P<'db, Node<'db>>> = None;
+                    let mut getter_name: Option<P<'db, Node<'db>>> = None;
                     if ast::is_property_access_expression(operand_skipped) {
                         if ast::is_identifier(operand_skipped.name().unwrap()) {
                             getter_name = Some(
@@ -1657,7 +1724,7 @@ impl ClassFieldsTransformer {
                         );
                         expression.set_loc(operand_skipped.loc());
 
-                        let mut temp: Option<P<Node>> = None;
+                        let mut temp: Option<P<'db, Node<'db>>> = None;
                         if !discarded {
                             temp = Some(self.factory().new_temp_variable());
                             self.emit_context().add_variable_declaration(temp.unwrap());
@@ -1694,7 +1761,7 @@ impl ClassFieldsTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_for_statement(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_for_statement(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let n = node.as_for_statement();
         let initializer = self.discarded_value_visitor().visit_node(n.initializer);
         let condition = self.visitor().visit_node(n.condition);
@@ -1718,7 +1785,7 @@ impl ClassFieldsTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_expression_statement(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_expression_statement(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let expression = node.as_expression_statement().expression;
         // Preserve private identifiers that appear directly as the expression of an
         // ExpressionStatement (e.g., `#;`). This is error-recovery output from the parser
@@ -1737,7 +1804,10 @@ impl ClassFieldsTransformer {
 
     // classfields.go:1269
     // Returns (readExpression, initializeExpression).
-    fn create_copiable_receiver_expr(&self, receiver: P<Node>) -> (P<Node>, Option<P<Node>>) {
+    fn create_copiable_receiver_expr(
+        &self,
+        receiver: P<'db, Node<'db>>,
+    ) -> (P<'db, Node<'db>>, Option<P<'db, Node<'db>>>) {
         let mut clone = receiver;
         if !ast::node_is_synthesized(receiver) {
             clone = receiver.clone_node(self.factory());
@@ -1753,7 +1823,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:1283
-    fn visit_call_expression(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_call_expression(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let call = node.as_call_expression();
         let expression = ast::skip_outer_expressions(call.expression, OuterExpressionKinds::All);
         if ast::is_property_access_expression(expression)
@@ -1773,7 +1843,8 @@ impl ClassFieldsTransformer {
             );
             let visited_this_arg = self.visitor().visit_node(Some(this_arg)).unwrap();
             let visited_args = self.visitor().visit_nodes(Some(call.arguments)).unwrap();
-            let mut all_args: Vec<P<Node>> = Vec::with_capacity(1 + visited_args.nodes().len());
+            let mut all_args: Vec<P<'db, Node<'db>>> =
+                Vec::with_capacity(1 + visited_args.nodes().len());
             all_args.push(visited_this_arg);
             all_args.extend_from_slice(visited_args.nodes());
             if node.flags().intersects(NodeFlags::OptionalChain) {
@@ -1833,7 +1904,10 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:1338
-    fn visit_tagged_template_expression(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_tagged_template_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let tt = node.as_tagged_template_expression();
         let tag = ast::skip_outer_expressions(tt.tag, OuterExpressionKinds::All);
         if ast::is_property_access_expression(tag)
@@ -1882,7 +1956,7 @@ impl ClassFieldsTransformer {
             // converts `` super.f`x` `` into `` Reflect.get(_baseTemp, "f", _classTemp).bind(_classTemp)`x` ``
             let invocation = self.factory().new_function_bind_call(
                 self.visitor().visit_node(Some(tt.tag)).unwrap(),
-                data.class_constructor.get().unwrap(),
+                self.current_class_data().unwrap().class_constructor.get().unwrap(),
                 &[],
             );
             self.emit_context().set_original(invocation, node);
@@ -1903,8 +1977,8 @@ impl ClassFieldsTransformer {
     // classfields.go:1386
     pub(crate) fn transform_class_static_block_declaration(
         &self,
-        node: P<Node>,
-    ) -> Option<P<Node>> {
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if self.should_transform_private_elements_or_class_static_blocks.get() {
             let body_statements =
                 node.as_class_static_block_declaration().body.as_block().statements;
@@ -1957,9 +2031,9 @@ impl ClassFieldsTransformer {
     // classfields.go:1424
     fn set_current_class_element_and_visit_statements(
         &self,
-        class_element: P<Node>,
-        statements: &'static [P<Node>],
-    ) -> Vec<P<Node>> {
+        class_element: P<'db, Node<'db>>,
+        statements: &'db [P<'db, Node<'db>>],
+    ) -> Vec<P<'db, Node<'db>>> {
         let saved_current_class_element = self.current_class_element.get();
         self.current_class_element.set(Some(class_element));
         let (result, _) = self.visitor().visit_slice(statements);
@@ -1970,7 +2044,7 @@ impl ClassFieldsTransformer {
     // classfields.go:1432
     fn is_anonymous_class_needing_assigned_name_worker(
         &self,
-        node: P<Node>, /*anonymousFunctionDefinition*/
+        node: P<'db, Node<'db>>, /*anonymousFunctionDefinition*/
     ) -> bool {
         if ast::is_class_expression(node) && node.name().is_none() {
             let static_properties_or_class_static_blocks =
@@ -1996,7 +2070,11 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:1452
-    fn visit_binary_expression(&self, mut node: P<Node>, discarded: bool) -> Option<P<Node>> {
+    fn visit_binary_expression(
+        &self,
+        mut node: P<'db, Node<'db>>,
+        discarded: bool,
+    ) -> Option<P<'db, Node<'db>>> {
         if ast::is_destructuring_assignment(node) {
             // ({ x: obj.#x } = ...)
             // ({ x: super.x } = ...)
@@ -2013,7 +2091,7 @@ impl ClassFieldsTransformer {
                 self.visitor().visit_node(Some(b.right())).unwrap(),
             );
 
-            let result: P<Node> = if self.pending_expressions.borrow().is_empty() {
+            let result: P<'db, Node<'db>> = if self.pending_expressions.borrow().is_empty() {
                 updated
             } else {
                 let mut exprs = self.pending_expressions.borrow().clone();
@@ -2056,7 +2134,13 @@ impl ClassFieldsTransformer {
                 node,
                 Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
             ) {
-                node = transform_named_evaluation(&self.emit_context(), node, false, "");
+                node = transform_named_evaluation(
+                    self.base.factory().db,
+                    &self.emit_context(),
+                    node,
+                    false,
+                    "",
+                );
                 assert!(ast::is_assignment_expression(node, false));
             }
             let b = node.as_binary_expression();
@@ -2108,7 +2192,7 @@ impl ClassFieldsTransformer {
                 if let (Some(class_constructor), Some(super_class_reference)) =
                     (data.class_constructor.get(), data.super_class_reference.get())
                 {
-                    let mut setter_name: Option<P<Node>> = None;
+                    let mut setter_name: Option<P<'db, Node<'db>>> = None;
                     if ast::is_element_access_expression(b.left) {
                         setter_name = self.visitor().visit_node(Some(
                             b.left.as_element_access_expression().argument_expression,
@@ -2157,7 +2241,7 @@ impl ClassFieldsTransformer {
                             expression.set_loc(node.loc());
                         }
 
-                        let mut temp: Option<P<Node>> = None;
+                        let mut temp: Option<P<'db, Node<'db>>> = None;
                         if !discarded {
                             temp = Some(self.factory().new_temp_variable());
                             self.emit_context().add_variable_declaration(temp.unwrap());
@@ -2200,7 +2284,11 @@ impl ClassFieldsTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_parenthesized_expression(&self, node: P<Node>, discarded: bool) -> Option<P<Node>> {
+    fn visit_parenthesized_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+        discarded: bool,
+    ) -> Option<P<'db, Node<'db>>> {
         // 8.4.5 RS: NamedEvaluation
         //   ParenthesizedExpression : `(` Expression `)`
         //     ...
@@ -2217,12 +2305,12 @@ impl ClassFieldsTransformer {
     // classfields.go:1627
     pub(crate) fn create_private_identifier_assignment(
         &self,
-        info: P<PrivateIdentifierInfo>,
-        receiver: P<Node>,
-        right: P<Node>,
+        info: P<'db, PrivateIdentifierInfo<'db>>,
+        receiver: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
         operator: Kind,
         suppress_receiver_comments: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let mut receiver = self.visitor().visit_node(Some(receiver)).unwrap();
         if ast::is_logical_or_coalescing_assignment_operator(operator) {
             let (read_expression, initialize_expression) =
@@ -2288,7 +2376,7 @@ impl ClassFieldsTransformer {
                 None,
             ),
             PrivateIdentifierKind::Field => {
-                let mut f: Option<P<Node>> = None;
+                let mut f: Option<P<'db, Node<'db>>> = None;
                 if info.is_static {
                     f = info.variable_name;
                 }
@@ -2307,7 +2395,9 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:1686
-    pub(crate) fn get_private_instance_methods_and_accessors(node: P<Node>) -> Vec<P<Node>> {
+    pub(crate) fn get_private_instance_methods_and_accessors(
+        node: P<'db, Node<'db>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         node.members()
             .iter()
             .copied()
@@ -2321,15 +2411,20 @@ impl ClassFieldsTransformer {
     // NodeCheckFlags.ContainsConstructorReference) by walking the AST with the EmitResolver.
     // Only checks member bodies (not computed property names), since computed property names
     // are evaluated during class definition when the binding is still correct.
-    fn member_contains_constructor_reference(&self, member: P<Node>, class_decl: P<Node>) -> bool {
-        fn check(
-            tx: &ClassFieldsTransformer,
-            class_original: Option<P<Node>>,
-            class_name: Option<P<Node>>,
-            n: P<Node>,
+    fn member_contains_constructor_reference(
+        &self,
+        member: P<'db, Node<'db>>,
+        class_decl: P<'db, Node<'db>>,
+    ) -> bool {
+        fn check<'db>(
+            db: tsrs_ast::Db<'db>,
+            tx: &ClassFieldsTransformer<'db>,
+            class_original: Option<P<'db, Node<'db>>>,
+            class_name: Option<P<'db, Node<'db>>>,
+            n: P<'db, Node<'db>>,
         ) -> bool {
             if ast::is_identifier(n) && Some(n) != class_name {
-                let decl = tx.resolver.get_referenced_value_declaration(n);
+                let decl = tx.resolver.get_referenced_value_declaration(db, n);
                 if decl == class_original {
                     return true;
                 }
@@ -2337,9 +2432,9 @@ impl ClassFieldsTransformer {
             // For PropertyAccessExpression, only check the expression, not the name.
             // The .Name() is a property access name, not a value reference to the class.
             if ast::is_property_access_expression(n) {
-                return check(tx, class_original, class_name, n.expression().unwrap());
+                return check(db, tx, class_original, class_name, n.expression().unwrap());
             }
-            n.for_each_child(&mut |c| check(tx, class_original, class_name, c))
+            n.for_each_child(&mut |c| check(db, tx, class_original, class_name, c))
         }
 
         let class_original = self.emit_context().most_original(Some(class_decl));
@@ -2348,13 +2443,13 @@ impl ClassFieldsTransformer {
         // a computed property name that shouldn't trigger alias substitution).
         if ast::is_class_static_block_declaration(member) {
             let body = member.as_class_static_block_declaration().body;
-            if check(self, class_original, class_name, body) {
+            if check(self.base.factory().db, self, class_original, class_name, body) {
                 return true;
             }
         } else {
             let body = member.body();
             if let Some(body) = body
-                && check(self, class_original, class_name, body)
+                && check(self.base.factory().db, self, class_original, class_name, body)
             {
                 return true;
             }
@@ -2362,7 +2457,7 @@ impl ClassFieldsTransformer {
         if ast::is_property_declaration(member) {
             let init = member.initializer();
             if let Some(init) = init
-                && check(self, class_original, class_name, init)
+                && check(self.base.factory().db, self, class_original, class_name, init)
             {
                 return true;
             }
@@ -2374,14 +2469,14 @@ impl ClassFieldsTransformer {
     // classContainsConstructorReference checks if any member of a class contains
     // references to the class's own constructor. Replaces Strada's
     // resolver.hasNodeCheckFlag(node, NodeCheckFlags.ContainsConstructorReference).
-    pub(crate) fn class_contains_constructor_reference(&self, node: P<Node>) -> bool {
+    pub(crate) fn class_contains_constructor_reference(&self, node: P<'db, Node<'db>>) -> bool {
         node.members()
             .iter()
             .any(|member| self.member_contains_constructor_reference(*member, node))
     }
 
     // classfields.go:1747
-    fn get_class_facts(&self, node: P<Node>) -> classFacts {
+    fn get_class_facts(&self, node: P<'db, Node<'db>>) -> classFacts {
         let mut facts = classFacts::None;
 
         let original = self.emit_context().most_original(Some(node)).unwrap();
@@ -2481,8 +2576,8 @@ impl ClassFieldsTransformer {
     // classfields.go:1815
     fn visit_expression_with_type_arguments_in_heritage_clause(
         &self,
-        node: P<Node>,
-    ) -> Option<P<Node>> {
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let mut facts = classFacts::None;
         if let Some(data) = self.current_class_data() {
             facts = data.facts.get();
@@ -2513,9 +2608,9 @@ impl ClassFieldsTransformer {
     // classfields.go:1835
     pub(crate) fn visit_in_new_class_lexical_environment(
         &self,
-        node: P<Node>,
-        visitor: fn(&Self, P<Node>, classFacts) -> Option<P<Node>>,
-    ) -> Option<P<Node>> {
+        node: P<'db, Node<'db>>,
+        visitor: fn(&Self, P<'db, Node<'db>>, classFacts) -> Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let saved_current_class_container = self.current_class_container.get();
         let saved_pending_expressions = std::mem::take(&mut *self.pending_expressions.borrow_mut());
         let depth = self.class_scopes.borrow().len();

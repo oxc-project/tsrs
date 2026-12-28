@@ -48,24 +48,25 @@ use crate::wire::Obj;
     clippy::too_long_first_doc_paragraph,
     reason = "Public for the integration tests; the comment keeps its upstream wording."
 )]
-pub struct CheckerSnapshotState {
-    pub registry: Arc<CheckerRegistry>,
+pub struct CheckerSnapshotState<'db> {
+    pub registry: Arc<CheckerRegistry<'db>>,
 }
 
-impl Drop for CheckerSnapshotState {
+impl Drop for CheckerSnapshotState<'_> {
     fn drop(&mut self) {
         self.registry.release();
     }
 }
 
 /// Core entry point. `None` only for methods this lane does not recognize.
-pub(crate) fn handle(
-    session: &Session,
+pub(crate) fn handle<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    session: &Session<'db>,
     method: &str,
     params: &Value,
 ) -> Option<ApiResult<Response>> {
     let host = SessionHost { session };
-    let result = dispatch::handle(&host, method, params)?;
+    let result = dispatch::handle(db, &host, method, params)?;
     Some(result.map_err(to_api_error).and_then(|response| match response {
         CheckerResponse::Json(value) => json_response(&value),
         CheckerResponse::EncodedNode(None) => {
@@ -108,16 +109,16 @@ fn from_api_error(e: ApiError) -> CheckerError {
 }
 
 /// Adapts core's `Session` to `CheckerHost`.
-struct SessionHost<'a> {
-    session: &'a Session,
+struct SessionHost<'db, 'a> {
+    session: &'a Session<'db>,
 }
 
-impl CheckerHost for SessionHost<'_> {
+impl<'db> CheckerHost<'db> for SessionHost<'db, '_> {
     fn context(&self) -> Context {
         Context::background()
     }
 
-    fn snapshot(&self, handle: u64) -> CheckerResult<SnapshotScope> {
+    fn snapshot(&self, handle: u64) -> CheckerResult<SnapshotScope<'db>> {
         let sd = self.session.snapshot_data(handle).map_err(from_api_error)?;
         let snapshot = Arc::clone(&sd.snapshot);
         let registry = Arc::clone(&sd.checker_state.registry);
@@ -125,54 +126,58 @@ impl CheckerHost for SessionHost<'_> {
         Ok(SnapshotScope { handle, snapshot, registry, release: Some(Box::new(move || drop(sd))) })
     }
 
-    fn acquire_cached_source_file(&self, descriptor: &Value) -> CheckerResult<CachedFileScope> {
+    fn acquire_cached_source_file(
+        &self,
+        descriptor: &Value,
+    ) -> CheckerResult<CachedFileScope<'db>> {
         let lease = self.session.acquire_cached_source_file(descriptor).map_err(from_api_error)?;
         Ok(CachedFileScope(host::CachedFileOwner::Leased(lease)))
     }
 
-    fn source_file_descriptor(&self, file: P<SourceFile>) -> CheckerResult<Value> {
+    fn source_file_descriptor(&self, file: P<'db, SourceFile<'db>>) -> CheckerResult<Value> {
         Ok(crate::sourcefiles::source_file_descriptor(file))
     }
 
     fn source_file_descriptor_matches(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         descriptor: &Value,
     ) -> CheckerResult<bool> {
         Ok(crate::sourcefiles::source_file_descriptor_matches(file, descriptor))
     }
 
-    fn source_file_node_id(&self, file: P<SourceFile>) -> CheckerResult<u64> {
+    fn source_file_node_id(&self, file: P<'db, SourceFile<'db>>) -> CheckerResult<u64> {
         Ok(crate::sourcefiles::source_file_node_id(&file))
     }
 
-    fn node_handle(&self, node: P<Node>) -> CheckerResult<String> {
+    fn node_handle(&self, node: P<'db, Node<'db>>) -> CheckerResult<String> {
         self.session.node_handle_from(node).map_err(from_api_error)
     }
 
     fn resolve_node_handle<'program>(
         &self,
-        program: &'program Program,
+        program: &'program Program<'db>,
         handle: &str,
-    ) -> CheckerResult<crate::sourcefiles::ResolvedNode<'program>> {
+    ) -> CheckerResult<crate::sourcefiles::ResolvedNode<'db, 'program>> {
         self.session.resolve_node_handle(program, handle).map_err(from_api_error)
     }
 
-    fn encode_node(&self, node: P<Node>) -> CheckerResult<Vec<u8>> {
-        Session::encode_node(node).map_err(from_api_error)
+    fn encode_node(&self, node: P<'db, Node<'db>>) -> CheckerResult<Vec<u8>> {
+        Session::encode_node(self.session.snapshot_host.db, node).map_err(from_api_error)
     }
 
     fn clone_snapshot_with_auto_imports(
         &self,
-        base: &Snapshot,
+        base: &Snapshot<'db>,
         file_name: &str,
-    ) -> CheckerResult<Arc<Snapshot>> {
+    ) -> CheckerResult<Arc<Snapshot<'db>>> {
         let file_name = tsrs_core::tspath::get_normalized_absolute_path(
             file_name,
             self.session.current_directory(),
         );
         let uri = tsrs_ls::lsconv::file_name_to_document_uri(&file_name);
         Ok(self.session.snapshot_host.clone_snapshot_with_auto_imports(
+            self.session.snapshot_host.db,
             &self.context(),
             base,
             &uri,
@@ -180,7 +185,11 @@ impl CheckerHost for SessionHost<'_> {
         ))
     }
 
-    fn try_adopt_snapshot_in_background(&self, base: &Arc<Snapshot>, prepared: &Arc<Snapshot>) {
+    fn try_adopt_snapshot_in_background(
+        &self,
+        base: &Arc<Snapshot<'db>>,
+        prepared: &Arc<Snapshot<'db>>,
+    ) {
         if let Some(project_session) = &self.session.project_session {
             project_session
                 .try_adopt_snapshot_in_background(Arc::clone(base), Arc::clone(prepared));

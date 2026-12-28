@@ -19,7 +19,7 @@ pub(crate) mod stringtable;
 mod symbol_index;
 
 pub use leased::{LeasedSource, LeasedSymbol, OriginalNode};
-pub use symbol_index::{compare_file_symbols, source_file_symbol};
+pub use symbol_index::{compare_file_symbols, file_symbol_id, source_file_symbol};
 
 pub use decoder::{
     DecodeError, DecodedNode, DecodedPrint, DecodedView, decode_nodes, decode_source_file,

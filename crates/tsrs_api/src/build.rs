@@ -52,17 +52,21 @@ pub trait BuildOrchestrator: Send {
 }
 
 pub trait BuildBackend: Send + Sync {
-    fn create(&self, request: BuildRequest) -> Box<dyn BuildOrchestrator>;
+    fn create<'db>(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        request: BuildRequest,
+    ) -> Box<dyn BuildOrchestrator + 'db>;
 }
 
 #[derive(Default)]
-pub(crate) struct BuildState {
+pub(crate) struct BuildState<'db> {
     next_id: AtomicU64,
-    orchestrators: Mutex<FxHashMap<u64, Orchestrator>>,
+    orchestrators: Mutex<FxHashMap<u64, Orchestrator<'db>>>,
 }
 
-struct Orchestrator {
-    backend: Box<dyn BuildOrchestrator>,
+struct Orchestrator<'db> {
+    backend: Box<dyn BuildOrchestrator + 'db>,
 }
 
 fn outcome_response(o: BuildOutcome, clean: bool) -> Value {
@@ -84,7 +88,7 @@ fn outcome_response(o: BuildOutcome, clean: bool) -> Value {
     r.build()
 }
 
-impl Session {
+impl Session<'_> {
     pub(crate) fn handle_create_build_orchestrator(&self, p: Params) -> ApiResult<Value> {
         let backend = self.build_backend().ok_or_else(|| {
             ApiError::unsupported("createBuildOrchestrator (no build backend in this session)")
@@ -116,14 +120,17 @@ impl Session {
         if let Some(options) = &mut compiler_options {
             crate::predecode::exact_compiler_options_ints(p.get("compilerOptions"), options);
         }
-        let orchestrator = backend.create(BuildRequest {
-            fs: self.snapshot_host_fs(),
-            default_library_path: self.default_library_path().to_string(),
-            current_directory: cwd,
-            root_names,
-            build_options,
-            compiler_options,
-        });
+        let orchestrator = backend.create(
+            self.snapshot_host.db,
+            BuildRequest {
+                fs: self.snapshot_host_fs(),
+                default_library_path: self.default_library_path().to_string(),
+                current_directory: cwd,
+                root_names,
+                build_options,
+                compiler_options,
+            },
+        );
         let id = self.build_state.next_id.fetch_add(1, Ordering::SeqCst) + 1;
         // A build that failed by unwinding (the moduleResolution boundary above) leaves the map intact; its lock
         // is only poisoned.
@@ -249,27 +256,32 @@ pub(crate) struct ExecuteBuildBackend;
 /// build ("cleans the last built configuration"). Here each build gets a fresh CLI orchestrator (the state Go's
 /// recheck leaves) whose allocations live in collectable regions; it is kept for later cleans and freed when the
 /// next build replaces it or the handle is disposed, so memory stays bounded by one build.
-struct ExecuteOrchestrator {
+struct ExecuteOrchestrator<'db> {
+    db: tsrs_compiler::ProgramDb<'db>,
     sys: Arc<ApiBuildSystem>,
-    command: Arc<tsrs_tsoptions::ParsedBuildCommandLine>,
-    orchestrator: Option<ApiOrchestrator>,
+    command: Arc<tsrs_tsoptions::ParsedBuildCommandLine<'db>>,
+    orchestrator: Option<ApiOrchestrator<'db>>,
 }
 
-impl ExecuteOrchestrator {
-    fn fresh(&self) -> ApiOrchestrator {
-        ApiOrchestrator::new(Arc::<ApiBuildSystem>::clone(&self.sys), Arc::clone(&self.command))
+impl<'db> ExecuteOrchestrator<'db> {
+    fn fresh(&self, db: tsrs_compiler::ProgramDb<'db>) -> ApiOrchestrator<'db> {
+        ApiOrchestrator::new(db, Arc::<ApiBuildSystem>::clone(&self.sys), Arc::clone(&self.command))
     }
 }
 
 impl BuildBackend for ExecuteBuildBackend {
-    fn create(&self, request: BuildRequest) -> Box<dyn BuildOrchestrator> {
+    fn create<'db>(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        request: BuildRequest,
+    ) -> Box<dyn BuildOrchestrator + 'db> {
         let sys = Arc::new(ApiBuildSystem {
             fs: request.fs,
             default_library_path: request.default_library_path,
             current_directory: request.current_directory,
             start: Instant::now(),
         });
-        let mut command = tsrs_tsoptions::parse_build_command_line(&request.root_names, &*sys);
+        let mut command = tsrs_tsoptions::parse_build_command_line(db, &request.root_names, &*sys);
         if let Some(options) = request.compiler_options {
             command.compiler_options = options;
         }
@@ -279,7 +291,7 @@ impl BuildBackend for ExecuteBuildBackend {
         // API builds allocate in per-task regions (ExecuteOrchestrator); program construction and checking must stay on
         // the task's thread so their allocations land there, not in the compiler worker pool's thread arenas.
         command.compiler_options.single_threaded = tsrs_core::Tristate::True;
-        Box::new(ExecuteOrchestrator { sys, command: Arc::new(command), orchestrator: None })
+        Box::new(ExecuteOrchestrator { db, sys, command: Arc::new(command), orchestrator: None })
     }
 }
 
@@ -294,18 +306,19 @@ fn outcome(result: ApiBuildResult<Value>) -> BuildOutcome {
     }
 }
 
-impl BuildOrchestrator for ExecuteOrchestrator {
+impl BuildOrchestrator for ExecuteOrchestrator<'_> {
     fn build(&mut self, ctx: &Context, project: &str, only_references: bool) -> BuildOutcome {
-        let mut o = self.fresh();
-        let result = outcome(o.build(ctx, project, only_references, diagnostic_view_response));
+        let mut o = self.fresh(self.db);
+        let result =
+            outcome(o.build(self.db, ctx, project, only_references, diagnostic_view_response));
         self.orchestrator = Some(o);
         result
     }
     fn clean(&mut self, ctx: &Context, project: &str, only_references: bool) -> BuildOutcome {
         if self.orchestrator.is_none() {
-            self.orchestrator = Some(self.fresh());
+            self.orchestrator = Some(self.fresh(self.db));
         }
         let o = self.orchestrator.as_mut().unwrap();
-        outcome(o.clean(ctx, project, only_references, diagnostic_view_response))
+        outcome(o.clean(self.db, ctx, project, only_references, diagnostic_view_response))
     }
 }

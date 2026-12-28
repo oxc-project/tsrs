@@ -13,16 +13,16 @@ use tsrs_tsoptions::outputpaths;
 //   type specPair (specifiers.go:1089)
 
 // specifiers.go:19
-pub fn get_module_specifiers(
-    module_symbol: P<Symbol>,
-    checker: &mut dyn CheckerShape,
+pub fn get_module_specifiers<'db>(
+    module_symbol: P<'db, Symbol<'db>>,
+    checker: &mut dyn CheckerShape<'db>,
     compiler_options: &CompilerOptions,
-    importing_source_file: P<SourceFile>,
-    host: &dyn ModuleSpecifierGenerationHost,
+    importing_source_file: P<'db, SourceFile<'db>>,
+    host: &dyn ModuleSpecifierGenerationHost<'db>,
     user_preferences: &UserPreferences,
     options: ModuleSpecifierOptions,
     for_auto_imports: bool,
-) -> ModuleSpecifiersResult {
+) -> ModuleSpecifiersResult<'db> {
     get_module_specifiers_with_info(
         module_symbol,
         checker,
@@ -36,16 +36,16 @@ pub fn get_module_specifiers(
 }
 
 // specifiers.go:41
-fn get_module_specifiers_with_info(
-    module_symbol: P<Symbol>,
-    checker: &mut dyn CheckerShape,
+fn get_module_specifiers_with_info<'db>(
+    module_symbol: P<'db, Symbol<'db>>,
+    checker: &mut dyn CheckerShape<'db>,
     compiler_options: &CompilerOptions,
-    importing_source_file: P<SourceFile>,
-    host: &dyn ModuleSpecifierGenerationHost,
+    importing_source_file: P<'db, SourceFile<'db>>,
+    host: &dyn ModuleSpecifierGenerationHost<'db>,
     user_preferences: &UserPreferences,
     options: ModuleSpecifierOptions,
     for_auto_imports: bool,
-) -> ModuleSpecifiersResult {
+) -> ModuleSpecifiersResult<'db> {
     let ambient = try_get_module_name_from_ambient_module(module_symbol, checker);
     if !ambient.name.is_empty() {
         if for_auto_imports
@@ -86,11 +86,11 @@ fn get_module_specifiers_with_info(
 }
 
 // specifiers.go:79
-pub fn get_module_specifiers_for_file_with_info(
-    importing_source_file: P<SourceFile>,
+pub fn get_module_specifiers_for_file_with_info<'db>(
+    importing_source_file: P<'db, SourceFile<'db>>,
     module_file_name: &str,
     compiler_options: &CompilerOptions,
-    host: &dyn ModuleSpecifierGenerationHost,
+    host: &dyn ModuleSpecifierGenerationHost<'db>,
     user_preferences: &UserPreferences,
     options: ModuleSpecifierOptions,
     for_auto_imports: bool,
@@ -118,10 +118,10 @@ pub fn get_module_specifiers_for_file_with_info(
 }
 
 // specifiers.go:112
-fn try_get_module_name_from_ambient_module(
-    module_symbol: P<Symbol>,
-    checker: &mut dyn CheckerShape,
-) -> AmbientModuleInfo {
+fn try_get_module_name_from_ambient_module<'db>(
+    module_symbol: P<'db, Symbol<'db>>,
+    checker: &mut dyn CheckerShape<'db>,
+) -> AmbientModuleInfo<'db> {
     let declarations = module_symbol.declarations();
     if let Some(result) = declarations.iter().find_map(|&decl| {
         if ast::is_module_with_string_literal_name(decl)
@@ -196,7 +196,10 @@ fn try_get_module_name_from_ambient_module(
 }
 
 // specifiers.go:168
-fn get_info(importing_source_file_name: &str, host: &dyn ModuleSpecifierGenerationHost) -> Info {
+fn get_info(
+    importing_source_file_name: &str,
+    host: &dyn ModuleSpecifierGenerationHost<'_>,
+) -> Info {
     let source_directory = tspath::get_directory_path(importing_source_file_name);
     Info {
         importing_source_file_name: importing_source_file_name.to_string(),
@@ -209,7 +212,7 @@ fn get_info(importing_source_file_name: &str, host: &dyn ModuleSpecifierGenerati
 fn get_all_module_paths(
     info: &Info,
     imported_file_name: &str,
-    host: &dyn ModuleSpecifierGenerationHost,
+    host: &dyn ModuleSpecifierGenerationHost<'_>,
     compiler_options: &CompilerOptions,
     _preferences: &UserPreferences,
     options: ModuleSpecifierOptions,
@@ -232,7 +235,7 @@ fn get_all_module_paths(
 fn get_all_module_paths_worker(
     info: &Info,
     imported_file_name: &str,
-    host: &dyn ModuleSpecifierGenerationHost,
+    host: &dyn ModuleSpecifierGenerationHost<'_>,
     _compiler_options: &CompilerOptions,
     _options: ModuleSpecifierOptions,
 ) -> Vec<ModulePath> {
@@ -302,7 +305,7 @@ pub fn contains_node_modules(s: &str) -> bool {
 pub fn get_each_file_name_of_module(
     importing_file_name: &str,
     imported_file_name: &str,
-    host: &dyn ModuleSpecifierGenerationHost,
+    host: &dyn ModuleSpecifierGenerationHost<'_>,
     prefer_symlinks: bool,
 ) -> Vec<ModulePath> {
     let cwd = host.get_current_directory().to_string();
@@ -413,11 +416,11 @@ pub fn get_each_file_name_of_module(
 }
 
 // specifiers.go:364
-fn compute_module_specifiers(
+fn compute_module_specifiers<'db>(
     module_paths: &[ModulePath],
     compiler_options: &CompilerOptions,
-    importing_source_file: P<SourceFile>,
-    host: &dyn ModuleSpecifierGenerationHost,
+    importing_source_file: P<'db, SourceFile<'db>>,
+    host: &dyn ModuleSpecifierGenerationHost<'db>,
     user_preferences: &UserPreferences,
     options: ModuleSpecifierOptions,
     for_auto_import: bool,
@@ -438,7 +441,7 @@ fn compute_module_specifiers(
             host.get_current_directory(),
             info.use_case_sensitive_file_names,
         );
-        let mut existing_import: Option<P<Node>> = None;
+        let mut existing_import: Option<P<'db, Node<'db>>> = None;
         for &import_specifier in importing_source_file.imports() {
             let resolved_module = host
                 .get_resolved_module_from_module_specifier(importing_source_file, import_specifier);
@@ -579,13 +582,13 @@ fn compute_module_specifiers(
 }
 
 // specifiers.go:490
-fn get_local_module_specifier(
+fn get_local_module_specifier<'db>(
     module_file_name: &str,
     info: &Info,
     compiler_options: &CompilerOptions,
-    host: &dyn ModuleSpecifierGenerationHost,
+    host: &dyn ModuleSpecifierGenerationHost<'db>,
     import_mode: ModuleKind,
-    preferences: &ModuleSpecifierPreferences,
+    preferences: &ModuleSpecifierPreferences<'db>,
     paths_only: bool,
 ) -> String {
     let paths = compiler_options.paths.as_ref();
@@ -793,7 +796,7 @@ fn process_ending(
     source_file_name: &str,
     allowed_endings: &[ModuleSpecifierEnding],
     options: &CompilerOptions,
-    host: Option<&dyn ModuleSpecifierGenerationHost>,
+    host: Option<&dyn ModuleSpecifierGenerationHost<'_>>,
 ) -> String {
     if tspath::file_extension_is_one_of(
         file_name,
@@ -883,7 +886,7 @@ fn try_get_module_name_from_root_dirs(
     source_directory: &str,
     allowed_endings: &[ModuleSpecifierEnding],
     compiler_options: &CompilerOptions,
-    host: &dyn ModuleSpecifierGenerationHost,
+    host: &dyn ModuleSpecifierGenerationHost<'_>,
 ) -> String {
     let normalized_target_paths = get_paths_relative_to_root_dirs(
         module_file_name,
@@ -927,11 +930,11 @@ fn try_get_module_name_from_root_dirs(
 }
 
 // specifiers.go:748
-fn try_get_module_name_as_node_module(
+fn try_get_module_name_as_node_module<'db>(
     path_obj: &ModulePath,
     info: &Info,
-    importing_source_file: P<SourceFile>,
-    host: &dyn ModuleSpecifierGenerationHost,
+    importing_source_file: P<'db, SourceFile<'db>>,
+    host: &dyn ModuleSpecifierGenerationHost<'db>,
     options: &CompilerOptions,
     user_preferences: &UserPreferences,
     package_name_only: bool,
@@ -1041,12 +1044,12 @@ fn try_get_module_name_as_node_module(
 }
 
 // specifiers.go:837
-fn try_directory_with_package_json(
+fn try_directory_with_package_json<'db>(
     parts: NodeModulePathParts,
     package_base_root_index: Option<usize>,
     path_obj: &ModulePath,
-    importing_source_file: P<SourceFile>,
-    host: &dyn ModuleSpecifierGenerationHost,
+    importing_source_file: P<'db, SourceFile<'db>>,
+    host: &dyn ModuleSpecifierGenerationHost<'db>,
     override_mode: ModuleKind,
     options: &CompilerOptions,
     allowed_endings: &[ModuleSpecifierEnding],
@@ -1259,7 +1262,7 @@ fn try_directory_with_package_json(
 // specifiers.go:981
 fn try_get_module_name_from_exports(
     options: &CompilerOptions,
-    host: &dyn ModuleSpecifierGenerationHost,
+    host: &dyn ModuleSpecifierGenerationHost<'_>,
     target_file_path: &str,
     package_directory: &str,
     package_name: &str,
@@ -1319,7 +1322,7 @@ fn try_get_module_name_from_package_json_imports(
     module_file_name: &str,
     source_directory: &str,
     options: &CompilerOptions,
-    host: &dyn ModuleSpecifierGenerationHost,
+    host: &dyn ModuleSpecifierGenerationHost<'_>,
     import_mode: ModuleKind,
     prefer_ts_extension: bool,
 ) -> String {
@@ -1402,7 +1405,7 @@ fn try_get_module_name_from_paths(
     paths: &OrderedMap<String, impl PathSubstitutions>,
     allowed_endings: &[ModuleSpecifierEnding],
     base_directory: &str,
-    host: &dyn ModuleSpecifierGenerationHost,
+    host: &dyn ModuleSpecifierGenerationHost<'_>,
     compiler_options: &CompilerOptions,
 ) -> String {
     let case_sensitive = host.use_case_sensitive_file_names();
@@ -1517,7 +1520,7 @@ fn validate_ending(
     relative_to_base_url: &str,
     file_name: &str,
     compiler_options: &CompilerOptions,
-    host: &dyn ModuleSpecifierGenerationHost,
+    host: &dyn ModuleSpecifierGenerationHost<'_>,
 ) -> bool {
     // Optimization: `removeExtensionAndIndexPostFix` can query the file system (a good bit) if `ending` is `Minimal`, the basename
     // is 'index', and a `host` is provided. To avoid that until it's unavoidable, we ran the function with no `host` above. Only
@@ -1540,7 +1543,7 @@ fn validate_ending(
 // specifiers.go:1204
 pub fn try_get_module_name_from_exports_or_imports(
     options: &CompilerOptions,
-    host: &dyn ModuleSpecifierGenerationHost,
+    host: &dyn ModuleSpecifierGenerationHost<'_>,
     target_file_path: &str,
     package_directory: &str,
     package_name: &str,
@@ -1825,10 +1828,10 @@ pub fn try_get_module_name_from_exports_or_imports(
 // `importing_source_file`: !!! | FutureSourceFile. `old_import_specifier`: used only in updatingModuleSpecifier.
 
 // specifiers.go:1354
-pub fn update_module_specifier(
+pub fn update_module_specifier<'db>(
     compiler_options: &CompilerOptions,
-    host: &dyn ModuleSpecifierGenerationHost,
-    importing_source_file: P<SourceFile>,
+    host: &dyn ModuleSpecifierGenerationHost<'db>,
+    importing_source_file: P<'db, SourceFile<'db>>,
     importing_source_file_name: &str,
     old_import_specifier: &str,
     to_file_name: &str,
@@ -1849,10 +1852,10 @@ pub fn update_module_specifier(
 
 // `importing_source_file`: !!! | FutureSourceFile. `old_import_specifier`: used only in updatingModuleSpecifier.
 // specifiers.go:1376
-fn get_module_specifier_with_preferences(
+fn get_module_specifier_with_preferences<'db>(
     compiler_options: &CompilerOptions,
-    host: &dyn ModuleSpecifierGenerationHost,
-    importing_source_file: P<SourceFile>,
+    host: &dyn ModuleSpecifierGenerationHost<'db>,
+    importing_source_file: P<'db, SourceFile<'db>>,
     importing_source_file_name: &str,
     old_import_specifier: &str,
     to_file_name: &str,

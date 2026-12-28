@@ -105,14 +105,14 @@ fn truncate_type_name(bytes: Vec<u8>) -> Option<String> {
     }
 }
 
-fn type_name(context: &mut RuleContext<'_>, ty: P<Type>) -> Option<String> {
+fn type_name<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db>>) -> Option<String> {
     truncate_type_name(context.checker.type_to_string_bytes_exported(ty))
 }
 
-fn typed_message(
-    context: &mut RuleContext<'_>,
-    ty: P<Type>,
-    node: P<Node>,
+fn typed_message<'db>(
+    context: &mut RuleContext<'db, '_>,
+    ty: P<'db, Type<'db>>,
+    node: P<'db, Node<'db>>,
     id: MessageId,
     returning: bool,
 ) -> Option<RuleMessage> {
@@ -138,10 +138,10 @@ fn typed_message(
     Some(result)
 }
 
-fn comparison_message(
-    context: &mut RuleContext<'_>,
-    left: P<Type>,
-    right: P<Type>,
+fn comparison_message<'db>(
+    context: &mut RuleContext<'db, '_>,
+    left: P<'db, Type<'db>>,
+    right: P<'db, Type<'db>>,
     mut message: RuleMessage,
 ) -> Option<RuleMessage> {
     let left = type_name(context, left)?;
@@ -151,10 +151,10 @@ fn comparison_message(
     Some(message)
 }
 
-fn guard_message(
-    context: &mut RuleContext<'_>,
-    value: P<Type>,
-    predicate: P<Type>,
+fn guard_message<'db>(
+    context: &mut RuleContext<'db, '_>,
+    value: P<'db, Type<'db>>,
+    predicate: P<'db, Type<'db>>,
 ) -> Option<RuleMessage> {
     let value = type_name(context, value)?;
     let predicate = type_name(context, predicate)?;
@@ -165,7 +165,7 @@ fn guard_message(
     Some(result)
 }
 
-fn is_true_literal_type_value(t: P<Type>) -> Option<bool> {
+fn is_true_literal_type_value<'db>(t: P<'db, Type<'db>>) -> Option<bool> {
     if !t.flags().intersects(TypeFlags::BooleanLiteral) {
         return None;
     }
@@ -183,7 +183,7 @@ fn is_true_literal_type_value(t: P<Type>) -> Option<bool> {
     }
 }
 
-fn is_static_value(t: P<Type>) -> bool {
+fn is_static_value<'db>(t: P<'db, Type<'db>>) -> bool {
     let flags = t.flags();
     if flags.intersects(TypeFlags::BooleanLiteral) {
         return is_true_literal_type_value(t).is_some();
@@ -194,7 +194,7 @@ fn is_static_value(t: P<Type>) -> bool {
         ) && matches!(t.data(), TypeData::Literal(_))
 }
 
-fn literal_string(t: P<Type>) -> Option<String> {
+fn literal_string<'db>(t: P<'db, Type<'db>>) -> Option<String> {
     match t.data() {
         TypeData::Literal(literal) => match literal.value() {
             Some(LiteralValue::String(value)) => Some(value.into()),
@@ -207,7 +207,7 @@ fn literal_string(t: P<Type>) -> Option<String> {
     }
 }
 
-fn check_type_condition(t: P<Type>) -> (bool, bool) {
+fn check_type_condition<'db>(t: P<'db, Type<'db>>) -> (bool, bool) {
     let flags = t.flags();
     if flags.intersects(TypeFlags::Never) {
         return (false, true);
@@ -272,26 +272,17 @@ fn check_type_condition(t: P<Type>) -> (bool, bool) {
     (false, false)
 }
 
-fn is_nullish_type(t: P<Type>) -> bool {
+fn is_nullish_type<'db>(t: P<'db, Type<'db>>) -> bool {
     if t.flags().intersects(TypeFlags::Union) {
         return t.types().iter().any(|&part| is_nullish_type(part));
     }
     t.flags().intersects(TypeFlags::Null | TypeFlags::Undefined | TypeFlags::Void)
 }
 
-fn is_nullable_type(t: P<Type>) -> bool {
-    union_type_parts(&t).iter().any(|part| {
-        part.flags().intersects(
-            TypeFlags::Any
-                | TypeFlags::Unknown
-                | TypeFlags::Null
-                | TypeFlags::Undefined
-                | TypeFlags::Void,
-        )
-    })
-}
-
-fn resolve_indexed_access_type(context: &mut RuleContext<'_>, t: P<Type>) -> P<Type> {
+fn resolve_indexed_access_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    t: P<'db, Type<'db>>,
+) -> P<'db, Type<'db>> {
     if !t.flags().intersects(TypeFlags::IndexedAccess) {
         return t;
     }
@@ -326,32 +317,41 @@ fn resolve_indexed_access_type(context: &mut RuleContext<'_>, t: P<Type>) -> P<T
     t
 }
 
-fn string_index_type(context: &mut RuleContext<'_>, t: P<Type>) -> Option<P<Type>> {
+fn string_index_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    t: P<'db, Type<'db>>,
+) -> Option<P<'db, Type<'db>>> {
     context.checker.get_index_type_of_type(t, context.checker.string_type)
 }
 
-fn get_resolved_type(context: &mut RuleContext<'_>, node: P<Node>) -> Option<P<Type>> {
-    let t = context.checker.get_type_at_location(node);
-    let constraint = context.checker.get_base_constraint_of_type(t);
-    if constraint.is_none() && t.flags().intersects(TypeFlags::TypeParameter) {
-        return None;
+fn get_resolved_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Type<'db>>> {
+    let mut t = context.checker.get_type_at_location(node);
+    if t.flags().intersects(TypeFlags::TypeParameter) {
+        let constraint = context.checker.get_base_constraint_of_type(t)?;
+        return Some(resolve_indexed_access_type(context, constraint));
     }
     Some(resolve_indexed_access_type(context, constraint.unwrap_or(t)))
 }
 
-fn node_is_array_type(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn node_is_array_type<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> bool {
     get_resolved_type(context, node).is_some_and(|t| {
         union_type_parts(&t).iter().any(|&part| context.checker.is_array_type(part))
     })
 }
 
-fn node_is_tuple_type(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn node_is_tuple_type<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> bool {
     get_resolved_type(context, node).is_some_and(|t| {
         union_type_parts(&t).iter().any(|&part| checker::is_tuple_type_exported(part))
     })
 }
 
-fn is_array_index_expression(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn is_array_index_expression<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let node = ast::skip_parentheses(node);
     if node.kind() != Kind::ElementAccessExpression {
         return false;
@@ -363,7 +363,7 @@ fn is_array_index_expression(context: &mut RuleContext<'_>, node: P<Node>) -> bo
             && ast::skip_parentheses(argument).kind() != Kind::NumericLiteral
 }
 
-fn is_conditional_always_necessary(t: P<Type>) -> bool {
+fn is_conditional_always_necessary<'db>(t: P<'db, Type<'db>>) -> bool {
     union_type_parts(&t).iter().any(|part| {
         part.flags().intersects(
             TypeFlags::Any | TypeFlags::Unknown | TypeFlags::TypeVariable | TypeFlags::Conditional,
@@ -371,7 +371,7 @@ fn is_conditional_always_necessary(t: P<Type>) -> bool {
     })
 }
 
-fn chain_expression(node: P<Node>) -> Option<P<Node>> {
+fn chain_expression<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     match node.kind() {
         Kind::PropertyAccessExpression => Some(node.as_property_access_expression().expression),
         Kind::ElementAccessExpression => Some(node.as_element_access_expression().expression),
@@ -380,7 +380,7 @@ fn chain_expression(node: P<Node>) -> Option<P<Node>> {
     }
 }
 
-fn has_question_dot(node: P<Node>) -> bool {
+fn has_question_dot<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::PropertyAccessExpression => {
             node.as_property_access_expression().question_dot_token().is_some()
@@ -393,12 +393,12 @@ fn has_question_dot(node: P<Node>) -> bool {
     }
 }
 
-fn has_optional_chain(node: P<Node>) -> bool {
+fn has_optional_chain<'db>(node: P<'db, Node<'db>>) -> bool {
     let node = ast::skip_parentheses(node);
     has_question_dot(node) || chain_expression(node).is_some_and(has_optional_chain)
 }
 
-fn get_property_name_from_literal_type(t: P<Type>) -> Option<String> {
+fn get_property_name_from_literal_type<'db>(t: P<'db, Type<'db>>) -> Option<String> {
     if t.flags().intersects(TypeFlags::StringLiteral | TypeFlags::NumberLiteral) {
         literal_string(t)
     } else {
@@ -406,10 +406,10 @@ fn get_property_name_from_literal_type(t: P<Type>) -> Option<String> {
     }
 }
 
-fn is_nullable_property_type(
-    context: &mut RuleContext<'_>,
-    object: P<Type>,
-    property: P<Type>,
+fn is_nullable_property_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    object: P<'db, Type<'db>>,
+    property: P<'db, Type<'db>>,
 ) -> bool {
     if property.flags().intersects(TypeFlags::Union) {
         return property
@@ -430,7 +430,10 @@ fn is_nullable_property_type(
         .any(|info| utils::get_type_name(context.checker, info.key_type()) == name)
 }
 
-fn is_nullable_element_access_expression(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn is_nullable_element_access_expression<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let access = node.as_element_access_expression();
     let argument = access.argument_expression();
     let object = context.checker.get_type_at_location(access.expression);
@@ -438,9 +441,9 @@ fn is_nullable_element_access_expression(context: &mut RuleContext<'_>, node: P<
     is_nullable_property_type(context, object, property)
 }
 
-fn is_call_expression_nullable_origin_from_callee(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
+fn is_call_expression_nullable_origin_from_callee<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
 ) -> bool {
     let Some(t) = get_resolved_type(context, node.as_call_expression().expression) else {
         return false;
@@ -456,9 +459,9 @@ fn is_call_expression_nullable_origin_from_callee(
     !own_nullable && is_nullish_type(t)
 }
 
-fn is_member_expression_nullable_origin_from_object(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
+fn is_member_expression_nullable_origin_from_object<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
 ) -> bool {
     let node = ast::skip_parentheses(node);
     let (object, property_type, property_name) = match node.kind() {
@@ -532,7 +535,10 @@ fn is_member_expression_nullable_origin_from_object(
     !own_nullable && is_nullish_type(t)
 }
 
-fn is_optionable_expression(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn is_optionable_expression<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let node = ast::skip_parentheses(node);
     let Some(t) = get_resolved_type(context, node) else {
         return false;
@@ -550,7 +556,7 @@ fn is_optionable_expression(context: &mut RuleContext<'_>, node: P<Node>) -> boo
     own_nullable && is_nullish_type(t)
 }
 
-fn check_optional_chain(context: &mut RuleContext<'_>, node: P<Node>) {
+fn check_optional_chain<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
     if !has_question_dot(node) {
         return;
     }
@@ -606,7 +612,10 @@ fn check_optional_chain(context: &mut RuleContext<'_>, node: P<Node>) {
     });
 }
 
-fn is_nullable_member_expression(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn is_nullable_member_expression<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let node = ast::skip_parentheses(node);
     match node.kind() {
         Kind::PropertyAccessExpression => {
@@ -639,7 +648,10 @@ fn is_nullable_member_expression(context: &mut RuleContext<'_>, node: P<Node>) -
     }
 }
 
-fn option_chain_contains_option_array_index(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn option_chain_contains_option_array_index<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let node = ast::skip_parentheses(node);
     let Some(lhs) = chain_expression(node) else {
         return false;
@@ -650,7 +662,11 @@ fn option_chain_contains_option_array_index(context: &mut RuleContext<'_>, node:
     chain_expression(lhs).is_some() && option_chain_contains_option_array_index(context, lhs)
 }
 
-fn is_assertion_argument(context: &mut RuleContext<'_>, argument: P<Node>, enabled: bool) -> bool {
+fn is_assertion_argument<'db>(
+    context: &mut RuleContext<'db, '_>,
+    argument: P<'db, Node<'db>>,
+    enabled: bool,
+) -> bool {
     if !enabled {
         return false;
     }
@@ -674,9 +690,9 @@ fn is_assertion_argument(context: &mut RuleContext<'_>, argument: P<Node>, enabl
     })
 }
 
-fn is_only_used_for_truthiness(
-    context: &mut RuleContext<'_>,
-    mut node: P<Node>,
+fn is_only_used_for_truthiness<'db>(
+    context: &mut RuleContext<'db, '_>,
+    mut node: P<'db, Node<'db>>,
     check_type_predicates: bool,
 ) -> bool {
     let mut parent = node.parent();
@@ -708,10 +724,10 @@ fn is_only_used_for_truthiness(
     false
 }
 
-fn nullish_coalescing_type(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-) -> (Option<P<Type>>, bool) {
+fn nullish_coalescing_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> (Option<P<'db, Type<'db>>>, bool) {
     let mut ty = get_resolved_type(context, node);
     let node = ast::skip_parentheses(node);
     if !ast::is_assignment_target(node) {
@@ -765,7 +781,10 @@ fn nullish_coalescing_type(
     }
 }
 
-fn has_possibly_non_nullish_indexed_read(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn has_possibly_non_nullish_indexed_read<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let node = ast::skip_parentheses(node);
     if node.kind() != Kind::ElementAccessExpression || !ast::is_assignment_target(node) {
         return false;
@@ -793,18 +812,18 @@ fn has_possibly_non_nullish_indexed_read(context: &mut RuleContext<'_>, node: P<
     union_type_parts(&flow_type).iter().any(|&part| !is_always_nullish_type(part))
 }
 
-fn is_always_nullish_type(t: P<Type>) -> bool {
+fn is_always_nullish_type<'db>(t: P<'db, Type<'db>>) -> bool {
     union_type_parts(&t)
         .iter()
         .all(|part| part.flags().intersects(TypeFlags::Null | TypeFlags::Undefined))
 }
 
-fn check_node(
-    context: &mut RuleContext<'_>,
-    expression: P<Node>,
+fn check_node<'db>(
+    context: &mut RuleContext<'db, '_>,
+    expression: P<'db, Node<'db>>,
     check_type_predicates: bool,
     unary_not: bool,
-    report_node: Option<P<Node>>,
+    report_node: Option<P<'db, Node<'db>>>,
 ) {
     let expression = ast::skip_parentheses(expression);
     let report_node = report_node.unwrap_or(expression);
@@ -885,7 +904,7 @@ fn check_node(
     }
 }
 
-fn check_node_for_nullish(context: &mut RuleContext<'_>, node: P<Node>) {
+fn check_node_for_nullish<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
     let (ty, recovered_read_type) = nullish_coalescing_type(context, node);
     let Some(mut t) = ty else {
         return;
@@ -930,7 +949,7 @@ fn check_node_for_nullish(context: &mut RuleContext<'_>, node: P<Node>) {
     }
 }
 
-fn is_comparable(t: P<Type>, mut flags: TypeFlags, operator: Kind) -> bool {
+fn is_comparable<'db>(t: P<'db, Type<'db>>, mut flags: TypeFlags, operator: Kind) -> bool {
     flags |=
         TypeFlags::Any | TypeFlags::Unknown | TypeFlags::TypeParameter | TypeFlags::TypeVariable;
     if matches!(operator, Kind::EqualsEqualsToken | Kind::ExclamationEqualsToken) {
@@ -956,11 +975,11 @@ fn is_comparable(t: P<Type>, mut flags: TypeFlags, operator: Kind) -> bool {
     false
 }
 
-fn check_if_bool_expression_is_necessary_conditional(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    left: P<Node>,
-    right: P<Node>,
+fn check_if_bool_expression_is_necessary_conditional<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    left: P<'db, Node<'db>>,
+    right: P<'db, Node<'db>>,
     operator: Kind,
 ) {
     let Some(left_type) = get_resolved_type(context, left) else {
@@ -999,7 +1018,7 @@ fn check_if_bool_expression_is_necessary_conditional(
     }
 }
 
-fn check_predicate_function(context: &mut RuleContext<'_>, node: P<Node>) {
+fn check_predicate_function<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
     let function_type = context.checker.get_type_at_location(node);
     let mut report_type = None;
     let mut has_truthy_return = false;
@@ -1031,7 +1050,7 @@ fn check_predicate_function(context: &mut RuleContext<'_>, node: P<Node>) {
     context.report_node(node, message);
 }
 
-fn inline_predicate_return_expression(node: P<Node>) -> Option<P<Node>> {
+fn inline_predicate_return_expression<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     if !matches!(node.kind(), Kind::ArrowFunction | Kind::FunctionExpression) {
         return None;
     }
@@ -1071,7 +1090,7 @@ impl NoUnnecessaryCondition {
         Ok(Self { loop_condition_mode, check_type_predicates })
     }
 
-    fn check_loop(&self, context: &mut RuleContext<'_>, test: P<Node>) {
+    fn check_loop<'db>(&self, context: &mut RuleContext<'db, '_>, test: P<'db, Node<'db>>) {
         let skipped = ast::skip_parentheses(test);
         if self.loop_condition_mode == "only-allowed-literals"
             && (matches!(skipped.kind(), Kind::TrueKeyword | Kind::FalseKeyword)
@@ -1089,7 +1108,11 @@ impl NoUnnecessaryCondition {
         check_node(context, test, self.check_type_predicates, false, None);
     }
 
-    fn check_type_predicate_call_expression(&self, context: &mut RuleContext<'_>, node: P<Node>) {
+    fn check_type_predicate_call_expression<'db>(
+        &self,
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+    ) {
         if !self.check_type_predicates {
             return;
         }
@@ -1136,8 +1159,8 @@ impl NoUnnecessaryCondition {
     }
 }
 
-impl Rule for NoUnnecessaryCondition {
-    fn initialize(&mut self, context: &mut RuleContext<'_>) {
+impl<'db> Rule<'db> for NoUnnecessaryCondition {
+    fn initialize(&mut self, context: &mut RuleContext<'db, '_>) {
         let options = context.program.options();
         if !options.get_strict_option_value(options.strict_null_checks) {
             context.report_range(Range { pos: 0, end: 0 }, MessageId::NoStrictNullCheck.message());
@@ -1162,7 +1185,7 @@ impl Rule for NoUnnecessaryCondition {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         match node.kind() {
             Kind::IfStatement => {
                 check_node(

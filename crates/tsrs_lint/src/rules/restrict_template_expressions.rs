@@ -66,11 +66,11 @@ impl RestrictTemplateExpressions {
         })
     }
 
-    fn is_type_allowed(
+    fn is_type_allowed<'db>(
         &self,
-        context: &mut RuleContext<'_>,
-        inner_type: P<Type>,
-        active_arrays: &mut FxHashSet<P<Type>>,
+        context: &mut RuleContext<'db, '_>,
+        inner_type: P<'db, Type<'db>>,
+        active_arrays: &mut FxHashSet<P<'db, Type<'db>>>,
     ) -> bool {
         utils::union_type_parts(&inner_type).iter().all(|t| {
             utils::intersection_type_parts(t).iter().any(|&t| {
@@ -101,12 +101,12 @@ impl RestrictTemplateExpressions {
     }
 }
 
-impl Rule for RestrictTemplateExpressions {
+impl<'db> Rule<'db> for RestrictTemplateExpressions {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::TemplateExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         if node.parent().is_some_and(|parent| parent.kind() == Kind::TaggedTemplateExpression) {
             return;
         }

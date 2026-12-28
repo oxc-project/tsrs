@@ -6,11 +6,11 @@ use tsrs_core::{BuildOptions, CompilerOptions, P, resolve_config_file_name_of_pr
 
 use crate::commandlineoption::CompilerOptionsValue;
 
-pub struct ParsedBuildCommandLine {
+pub struct ParsedBuildCommandLine<'db> {
     pub build_options: BuildOptions,
     pub compiler_options: CompilerOptions,
     pub projects: Vec<String>,
-    pub errors: Vec<P<Diagnostic>>,
+    pub errors: Vec<P<'db, Diagnostic<'db>>>,
     pub raw: CompilerOptionsValue,
 
     pub(crate) compare_paths_options: ComparePathsOptions,
@@ -18,7 +18,7 @@ pub struct ParsedBuildCommandLine {
     pub(crate) resolved_project_paths: OnceLock<Vec<String>>,
 }
 
-impl ParsedBuildCommandLine {
+impl ParsedBuildCommandLine<'_> {
     pub fn resolved_project_paths(&self) -> &[String] {
         self.resolved_project_paths.get_or_init(|| {
             self.projects

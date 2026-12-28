@@ -30,7 +30,11 @@ impl NoMeaninglessVoidOperator {
     }
 }
 
-fn remove_void_keyword(context: &RuleContext<'_>, node: P<Node>, argument: P<Node>) -> Vec<Fix> {
+fn remove_void_keyword<'db>(
+    context: &RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    argument: P<'db, Node<'db>>,
+) -> Vec<Fix> {
     let argument_pos = argument.pos().expect_source("parsed lint node");
     let mut keyword = trim_node_range(context.source_file, node);
     keyword.end = argument_pos;
@@ -88,7 +92,10 @@ fn remove_void_keyword(context: &RuleContext<'_>, node: P<Node>, argument: P<Nod
     }
 }
 
-fn previous_statement_lacks_semicolon(context: &RuleContext<'_>, statement: P<Node>) -> bool {
+fn previous_statement_lacks_semicolon<'db>(
+    context: &RuleContext<'db, '_>,
+    statement: P<'db, Node<'db>>,
+) -> bool {
     let Some(parent) = statement.parent().filter(|parent| parent.can_have_statements()) else {
         return false;
     };
@@ -102,26 +109,12 @@ fn previous_statement_lacks_semicolon(context: &RuleContext<'_>, statement: P<No
     }
 }
 
-fn skip_parentheses_and_jsdoc_casts(mut node: P<Node>) -> P<Node> {
-    loop {
-        node = match node.kind() {
-            Kind::ParenthesizedExpression => node.expression().unwrap(),
-            Kind::AsExpression | Kind::SatisfiesExpression
-                if node.type_node().unwrap().flags().intersects(NodeFlags::Reparsed) =>
-            {
-                node.expression().unwrap()
-            }
-            _ => return node,
-        };
-    }
-}
-
-impl Rule for NoMeaninglessVoidOperator {
+impl<'db> Rule<'db> for NoMeaninglessVoidOperator {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::VoidExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let argument = node.as_void_expression().expression();
         let inner = ast::skip_outer_expressions(
             argument,

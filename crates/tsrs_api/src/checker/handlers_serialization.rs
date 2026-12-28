@@ -13,14 +13,14 @@ use super::json::obj;
 use super::params::Params;
 use super::setup::Setup;
 
-fn setup<'h>(host: &'h dyn CheckerHost, p: &Params) -> CheckerResult<Setup<'h>> {
+fn setup<'db, 'h>(host: &'h dyn CheckerHost<'db>, p: &Params) -> CheckerResult<Setup<'db, 'h>> {
     Setup::new(host, p.u64("snapshot")?, p.project()?)
 }
 
 // checker_serialization.go:14
-fn encode_checker_node(
-    host: &dyn CheckerHost,
-    node: Option<P<Node>>,
+fn encode_checker_node<'db>(
+    host: &dyn CheckerHost<'db>,
+    node: Option<P<'db, Node<'db>>>,
 ) -> CheckerResult<CheckerResponse> {
     match node {
         Some(node) => Ok(CheckerResponse::EncodedNode(Some(host.encode_node(node)?))),
@@ -29,7 +29,11 @@ fn encode_checker_node(
 }
 
 // checker_serialization.go:31
-pub fn type_predicate_to_string(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn type_predicate_to_string<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    host: &dyn CheckerHost<'db>,
+    p: &Params,
+) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let kind = match p.i32("kind")? {
         0 => TypePredicateKind::This,
@@ -58,13 +62,14 @@ pub fn type_predicate_to_string(host: &dyn CheckerHost, p: &Params) -> CheckerRe
     };
     // Go keeps the raw int32; tsrs's predicate stores Go's -1 (no parameter) as `None`. Printing never reads it.
     let parameter_index = usize::try_from(p.i32("parameterIndex")?).ok();
-    let predicate = new_type_predicate(kind, parameter_name, parameter_index, t);
+    let predicate = new_type_predicate(db, kind, parameter_name, parameter_index, t);
     Ok(Value::String(s.c().type_predicate_to_string_ex_exported(predicate, location, flags)))
 }
 
 // checker_serialization.go:67
-pub fn index_info_to_index_signature_declaration(
-    host: &dyn CheckerHost,
+pub fn index_info_to_index_signature_declaration<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    host: &dyn CheckerHost<'db>,
     p: &Params,
 ) -> CheckerResult<CheckerResponse> {
     let mut s = setup(host, p)?;
@@ -79,7 +84,7 @@ pub fn index_info_to_index_signature_declaration(
         ));
     }
     let location = s.resolve_location(p.string("location")?, None, None)?;
-    let info = new_index_info(key_type, value_type, p.bool("isReadonly")?, declaration);
+    let info = new_index_info(db, key_type, value_type, p.bool("isReadonly")?, declaration);
     let flags = NodeBuilderFlags::from_bits_retain(p.u32("flags")?);
     let node = s.c().index_info_to_index_signature_declaration(info, location, flags);
     encode_checker_node(host, node)
@@ -87,7 +92,7 @@ pub fn index_info_to_index_signature_declaration(
 
 // checker_serialization.go:98
 pub fn type_parameter_to_declaration(
-    host: &dyn CheckerHost,
+    host: &dyn CheckerHost<'_>,
     p: &Params,
 ) -> CheckerResult<CheckerResponse> {
     let mut s = setup(host, p)?;
@@ -102,7 +107,10 @@ pub fn type_parameter_to_declaration(
 }
 
 // checker_serialization.go:120
-pub fn symbol_to_entity_name(host: &dyn CheckerHost, p: &Params) -> CheckerResult<CheckerResponse> {
+pub fn symbol_to_entity_name(
+    host: &dyn CheckerHost<'_>,
+    p: &Params,
+) -> CheckerResult<CheckerResponse> {
     let mut s = setup(host, p)?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     let location = s.resolve_location(p.string("location")?, None, None)?;
@@ -113,7 +121,10 @@ pub fn symbol_to_entity_name(host: &dyn CheckerHost, p: &Params) -> CheckerResul
 }
 
 // checker_serialization.go:140
-pub fn symbol_to_expression(host: &dyn CheckerHost, p: &Params) -> CheckerResult<CheckerResponse> {
+pub fn symbol_to_expression(
+    host: &dyn CheckerHost<'_>,
+    p: &Params,
+) -> CheckerResult<CheckerResponse> {
     let mut s = setup(host, p)?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     let location = s.resolve_location(p.string("location")?, None, None)?;
@@ -125,7 +136,7 @@ pub fn symbol_to_expression(host: &dyn CheckerHost, p: &Params) -> CheckerResult
 
 // checker_serialization.go:159
 pub fn symbol_to_parameter_declaration(
-    host: &dyn CheckerHost,
+    host: &dyn CheckerHost<'_>,
     p: &Params,
 ) -> CheckerResult<CheckerResponse> {
     let mut s = setup(host, p)?;
@@ -138,7 +149,7 @@ pub fn symbol_to_parameter_declaration(
 
 // checker_serialization.go:177
 pub fn symbol_to_type_parameter_declarations(
-    host: &dyn CheckerHost,
+    host: &dyn CheckerHost<'_>,
     p: &Params,
 ) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;

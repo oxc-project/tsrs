@@ -10,19 +10,19 @@ pub(crate) fn token_is_identifier_or_keyword(token: Kind) -> bool {
     token >= Kind::Identifier
 }
 
-pub fn identifier_to_keyword_kind(node: P<Node>) -> Kind {
+pub fn identifier_to_keyword_kind<'db>(node: P<'db, Node<'db>>) -> Kind {
     lookup_keyword(node.as_identifier().text())
 }
 
-pub fn get_source_text_of_node_from_source_file(
-    source_file: P<SourceFile>,
-    node: P<Node>,
+pub fn get_source_text_of_node_from_source_file<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
     include_trivia: bool,
 ) -> String {
     get_text_of_node_from_source_text(source_file.text(), node, include_trivia)
 }
 
-pub fn is_jsdoc_type_expression_or_child(node: P<Node>) -> bool {
+pub fn is_jsdoc_type_expression_or_child<'db>(node: P<'db, Node<'db>>) -> bool {
     if ast::is_jsdoc_type_expression(node) {
         return true;
     }
@@ -79,9 +79,9 @@ fn strip_leading_jsdoc_comment(line: &str) -> &str {
     trim_left_white_space_like(line)
 }
 
-pub fn get_text_of_node_from_source_text(
+pub fn get_text_of_node_from_source_text<'db>(
     source_text: &str,
-    node: P<Node>,
+    node: P<'db, Node<'db>>,
     include_trivia: bool,
 ) -> String {
     if ast::node_is_missing(Some(node)) {
@@ -114,7 +114,7 @@ pub fn get_text_of_node_from_source_text(
     text
 }
 
-pub fn get_text_of_node(node: P<Node>) -> String {
+pub fn get_text_of_node<'db>(node: P<'db, Node<'db>>) -> String {
     get_source_text_of_node_from_source_file(
         ast::get_source_file_of_node(node).unwrap(),
         node,
@@ -122,7 +122,7 @@ pub fn get_text_of_node(node: P<Node>) -> String {
     )
 }
 
-pub fn get_text_of_jsdoc_comment(comment: Option<P<NodeList>>) -> String {
+pub fn get_text_of_jsdoc_comment<'db>(comment: Option<P<'db, NodeList<'db>>>) -> String {
     let Some(comment) = comment else {
         return String::new();
     };
@@ -143,7 +143,7 @@ pub fn get_text_of_jsdoc_comment(comment: Option<P<NodeList>>) -> String {
     b
 }
 
-pub fn declaration_name_to_string(name: Option<P<Node>>) -> String {
+pub fn declaration_name_to_string<'db>(name: Option<P<'db, Node<'db>>>) -> String {
     match name {
         Some(name) if name.pos() != name.end() => get_text_of_node(name),
         _ => "(Missing)".to_string(),

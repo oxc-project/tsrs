@@ -12,12 +12,9 @@
 
 #![forbid(unsafe_code)]
 
-use std::any::{Any, TypeId};
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-
-use rustc_hash::FxHashMap;
 
 /// Whether the shared graph is compiled in (`--features tsrs_core/shared-graph`). Without it every frozen-object test below is a
 /// constant false, so the switch-off build runs main's code paths.
@@ -119,6 +116,9 @@ impl FrozenSeed {
     reason = "on every read of a lazy field; without the feature it must fold to `false`"
 )]
 pub fn dirty(addr: usize) -> bool {
+    if ranges::contains(addr) {
+        return true;
+    }
     COMPILED_IN
         && SEED.get().and_then(|seed| seed.dirty_word(addr)).is_some_and(|(word, mask)| {
             // Relaxed: moving a checker between threads synchronizes the handoff.
@@ -129,6 +129,9 @@ pub fn dirty(addr: usize) -> bool {
 
 #[inline]
 fn mark_dirty(addr: usize) {
+    if ranges::contains(addr) {
+        return;
+    }
     let (word, mask) =
         SEED.get().and_then(|seed| seed.dirty_word(addr)).expect("missing seed page");
     // Relaxed: these bits only skip lookups and never publish an overlay value.
@@ -139,12 +142,13 @@ fn mark_dirty(addr: usize) {
 
 #[inline]
 pub fn any_frozen() -> bool {
-    COMPILED_IN && SEED.get().is_some()
+    COMPILED_IN && (SEED.get().is_some() || ranges::active())
 }
 
 #[inline]
-fn is_frozen_addr_slow(addr: usize) -> bool {
-    COMPILED_IN && SEED.get().and_then(|seed| seed.chunk(addr)).is_some()
+pub fn is_frozen_addr(addr: usize) -> bool {
+    COMPILED_IN
+        && (ranges::contains(addr) || SEED.get().and_then(|seed| seed.chunk(addr)).is_some())
 }
 
 /// Consume the exclusive scratch region and publish the compiler's only seed.
@@ -164,45 +168,8 @@ pub fn freeze(mut region: crate::arena::Region) {
 pub struct Overlay(OnceLock<Arc<Mutex<OverlayData>>>);
 
 #[derive(Default)]
-struct OverlayData {
-    // Each table stores one concrete T. Values keep their native representation,
-    // including pointer provenance. No code reads their padding as data.
-    cells: FxHashMap<TypeId, Box<dyn Any + Send>>,
-    // Per-checker dirty lines skip both hash lookups when another checker
-    // wrote to this part of the frozen graph.
-    lines: Vec<u64>,
+pub(crate) struct OverlayData {
     id_words: Vec<Option<Box<[u64; ID_PAGE]>>>,
-}
-
-impl OverlayData {
-    #[inline]
-    fn line(addr: usize) -> usize {
-        SEED.get().and_then(|seed| seed.line(addr)).expect("missing seed line")
-    }
-
-    fn get_cell<T: Copy + 'static>(&self, addr: usize) -> Option<T> {
-        let line = Self::line(addr);
-        if self.lines.get(line >> 6)? & (1 << (line & 63)) == 0 {
-            return None;
-        }
-        let values = self.cells.get(&TypeId::of::<T>())?.downcast_ref::<FxHashMap<usize, T>>()?;
-        values.get(&addr).copied()
-    }
-
-    fn set_cell<T: Copy + Send + 'static>(&mut self, addr: usize, v: T) {
-        let line = Self::line(addr);
-        if self.lines.is_empty() {
-            self.lines.resize(SEED.get().expect("missing seed").dirty.len(), 0);
-        }
-        self.cells
-            .entry(TypeId::of::<T>())
-            .or_insert_with(|| Box::<FxHashMap<usize, T>>::default())
-            .downcast_mut::<FxHashMap<usize, T>>()
-            .expect("shared graph: wrong overlay type")
-            .insert(addr, v);
-        self.lines[line >> 6] |= 1 << (line & 63);
-        mark_dirty(addr);
-    }
 }
 
 struct ActiveOverlays {
@@ -272,11 +239,11 @@ fn current_overlay() -> Arc<Mutex<OverlayData>> {
 
 /// A `Cell` for a lazily filled field of an arena object that may be frozen (see the module docs).
 #[repr(transparent)]
-pub struct OvCell<T: crate::frozen::SharedValue>(crate::SharedCell<T>);
+pub struct OvCell<T: crate::frozen::SharedValue>(OvExact<T>);
 
 impl<T: crate::frozen::SharedValue + Default + PartialEq> Default for OvCell<T> {
     fn default() -> Self {
-        OvCell(crate::SharedCell::new(T::default()))
+        OvCell(OvExact::new(T::default()))
     }
 }
 
@@ -286,20 +253,21 @@ impl<T: crate::frozen::SharedValue + std::fmt::Debug> std::fmt::Debug for OvCell
     }
 }
 
-impl<T: crate::frozen::SharedValue + Default + PartialEq + 'static> OvCell<T> {
+impl<T: crate::frozen::SharedValue + Default + PartialEq> OvCell<T> {
     #[inline]
     fn new(v: T) -> Self {
-        OvCell(crate::SharedCell::new(v))
+        OvCell(OvExact::new(v))
     }
 
     /// A set value is returned as is (the seed's value wins over a fork's later write of another one); an unset one is looked up in the overlay only if its line is dirty.
     #[inline]
     pub fn get(&self) -> T {
-        let v = self.0.get();
-        if v != T::default() || !dirty(std::ptr::from_ref(self).addr()) {
-            return v;
+        let value = self.0.0.get();
+        #[cfg(feature = "shared-graph")]
+        if value == T::default() {
+            return self.0.view(value);
         }
-        overlay_get_frozen(std::ptr::from_ref(self).addr(), v)
+        value
     }
 
     #[inline]
@@ -307,16 +275,13 @@ impl<T: crate::frozen::SharedValue + Default + PartialEq + 'static> OvCell<T> {
     where
         T: Send,
     {
-        if any_frozen() && set_if_frozen(self, v) {
-            return;
-        }
         self.0.set(v);
     }
 }
 
-impl<T: crate::frozen::SharedValue + Default + PartialEq + 'static> Clone for OvCell<T> {
+impl<T: crate::frozen::SharedValue + Default + PartialEq> Clone for OvCell<T> {
     fn clone(&self) -> Self {
-        OvCell(crate::SharedCell::new(self.get()))
+        OvCell(OvExact::new(self.get()))
     }
 }
 
@@ -329,33 +294,33 @@ pub fn with_ref<T, R>(c: &crate::FrozenCell<T>, f: impl FnOnce(&T) -> R) -> R {
 /// Whether the object at `addr` is frozen (one load while nothing is).
 #[inline]
 pub fn frozen<T: ?Sized>(r: &T) -> bool {
-    any_frozen() && is_frozen_addr_slow(std::ptr::from_ref(r).cast::<u8>().addr())
+    any_frozen() && is_frozen_addr(std::ptr::from_ref(r).cast::<u8>().addr())
 }
 
 /// `OptionThinSliceCell` whose writes to a frozen address go to the overlay.
-pub struct OvOptionThinSliceCell<T: 'static>(OvCell<Option<crate::ThinSlice<T>>>);
+pub struct OvOptionThinSliceCell<'db, T: 'db>(OvCell<Option<crate::ThinSlice<'db, T>>>);
 
-impl<T> OvOptionThinSliceCell<T> {
+impl<'db, T> OvOptionThinSliceCell<'db, T> {
     #[inline]
-    pub fn new(s: Option<&'static [T]>) -> Self {
-        OvOptionThinSliceCell(OvCell::new(s.map(crate::ThinSlice::new)))
+    pub fn new(db: &'db crate::arena::GraphArena<impl Sized>, s: Option<&'db [T]>) -> Self {
+        OvOptionThinSliceCell(OvCell::new(s.map(|s| crate::ThinSlice::new(db, s))))
     }
     #[inline]
-    pub fn get(&self) -> Option<&'static [T]> {
+    pub fn get(&self) -> Option<&'db [T]> {
         self.0.get().map(crate::ThinSlice::get)
     }
     #[inline]
-    pub fn set(&self, s: Option<&'static [T]>)
+    pub fn set(&self, db: &'db crate::arena::GraphArena<impl Sized>, s: Option<&'db [T]>)
     where
         T: Sync,
     {
-        self.0.set(s.map(crate::ThinSlice::new));
+        self.0.set(s.map(|s| crate::ThinSlice::new(db, s)));
     }
 }
 
-impl<T> Default for OvOptionThinSliceCell<T> {
+impl<T> Default for OvOptionThinSliceCell<'_, T> {
     fn default() -> Self {
-        OvOptionThinSliceCell::new(None)
+        OvOptionThinSliceCell(OvCell::new(None))
     }
 }
 
@@ -393,63 +358,180 @@ pub fn current_id_word(id: u32) -> Option<u64> {
 
 /// Store a frozen type's object flags by type id in this fork's overlay.
 pub fn set_id_word_frozen(cell_addr: usize, id: u32, value: u64) {
-    assert!(is_frozen_addr_slow(cell_addr), "shared graph: object flags outside the frozen seed");
+    assert!(is_frozen_addr(cell_addr), "shared graph: object flags outside the frozen seed");
     current_overlay().lock().unwrap().set_id_word(id, value);
     mark_dirty(cell_addr);
 }
 
 impl<T: crate::frozen::SharedValue + Default> Default for OvExact<T> {
     fn default() -> Self {
-        OvExact(crate::SharedCell::new(T::default()))
+        Self::new(T::default())
     }
 }
 
 /// `OvCell` for a word whose unwritten value is not its default (a tag bit set at creation): a frozen cell always
 /// checks the overlay when its line is dirty.
-#[repr(transparent)]
-pub struct OvExact<T: crate::frozen::SharedValue>(crate::SharedCell<T>);
-
-impl<T: crate::frozen::SharedValue + 'static> OvExact<T> {
+#[cfg_attr(not(feature = "shared-graph"), repr(transparent))]
+pub struct OvExact<T: crate::frozen::SharedValue>(
+    crate::SharedCell<T>,
+    #[cfg(feature = "shared-graph")] OnceLock<Box<Mutex<Vec<Change<T>>>>>,
+);
+#[cfg(feature = "shared-graph")]
+struct Change<T> {
+    overlay: Weak<Mutex<OverlayData>>,
+    value: T,
+}
+impl<T: crate::frozen::SharedValue> OvExact<T> {
     #[inline]
     pub fn new(v: T) -> Self {
-        OvExact(crate::SharedCell::new(v))
+        Self(
+            crate::SharedCell::new(v),
+            #[cfg(feature = "shared-graph")]
+            OnceLock::new(),
+        )
     }
     #[inline]
     pub fn get(&self) -> T {
         let v = self.0.get();
-        if !dirty(std::ptr::from_ref(self).addr()) {
-            return v;
+        #[cfg(feature = "shared-graph")]
+        let v = self.view(v);
+        v
+    }
+    #[cfg(feature = "shared-graph")]
+    #[inline]
+    fn view(&self, v: T) -> T {
+        if let Some(changes) = self.1.get()
+            && let Some(owner) = try_current_overlay()
+        {
+            let key = Arc::downgrade(&owner);
+            if let Some(entry) =
+                changes.lock().unwrap().iter().find(|entry| entry.overlay.ptr_eq(&key))
+            {
+                return entry.value;
+            }
         }
-        overlay_get_frozen(std::ptr::from_ref(self).addr(), v)
+        v
     }
     #[inline]
-    pub fn set(&self, v: T)
-    where
-        T: Send,
-    {
-        if any_frozen() && set_if_frozen(self, v) {
+    pub fn set(&self, v: T) {
+        #[cfg(feature = "shared-graph")]
+        if frozen(self) {
+            self.write_overlay(v);
             return;
         }
         self.0.set(v);
     }
-}
-
-#[cold]
-#[inline(never)]
-pub(crate) fn overlay_get_frozen<T: Copy + 'static>(addr: usize, v: T) -> T {
-    try_current_overlay().and_then(|o| o.lock().unwrap().get_cell(addr)).unwrap_or(v)
-}
-
-/// Redirect a frozen write to the current checker.
-#[cold]
-#[inline(never)]
-pub(crate) fn set_if_frozen<C, T: Copy + Send + 'static>(cell: &C, v: T) -> bool {
-    let addr = std::ptr::from_ref(cell).addr();
-    if !is_frozen_addr_slow(addr) {
-        return false;
+    #[cfg(feature = "shared-graph")]
+    #[cold]
+    fn write_overlay(&self, v: T) {
+        let overlay = Arc::downgrade(&current_overlay());
+        let mut changes = self.1.get_or_init(Default::default).lock().unwrap();
+        if let Some(change) = changes.iter_mut().find(|c| c.overlay.ptr_eq(&overlay)) {
+            change.value = v;
+        } else {
+            changes.retain(|c| c.overlay.strong_count() != 0);
+            changes.push(Change { overlay, value: v });
+        }
     }
-    current_overlay().lock().unwrap().set_cell(addr, v);
-    true
+}
+
+// Only the seed thread records these ranges. A worker may have already allocated
+// other records in the same chunk, and may reuse its tail after publication.
+#[cfg(feature = "shared-graph")]
+pub(crate) mod ranges {
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, RwLock, Weak};
+
+    struct Span {
+        start: usize,
+        end: usize,
+        owner: Weak<Owner>,
+    }
+
+    #[derive(Default)]
+    pub struct Owner;
+    static FROZEN: RwLock<BTreeMap<usize, Span>> = RwLock::new(BTreeMap::new());
+    static PRESENT: AtomicBool = AtomicBool::new(false);
+    thread_local! {
+        static PENDING:RefCell<Vec<Span>>=const {RefCell::new(Vec::new())};
+    }
+    pub fn reset() {
+        PENDING.with_borrow_mut(Vec::clear);
+    }
+    pub fn observe(owner: &Arc<Owner>, start: usize, end: usize) {
+        if start == end {
+            return;
+        }
+        PENDING.with_borrow_mut(|pending| {
+            if let Some(previous) = pending.last_mut()
+                && previous.end == start
+                && previous.owner.as_ptr() == Arc::as_ptr(owner)
+            {
+                previous.end = end;
+            } else {
+                pending.push(Span { start, end, owner: Arc::downgrade(owner) });
+            }
+        });
+    }
+    pub fn publish() {
+        let mut ranges = PENDING.take();
+        ranges.sort_unstable_by_key(|span| span.start);
+        let mut frozen = FROZEN.write().unwrap();
+        for span in ranges {
+            if span.owner.strong_count() == 0 {
+                continue;
+            }
+            if let Some((_, prior)) = frozen.range_mut(..span.start).next_back()
+                && prior.end == span.start
+                && prior.owner.ptr_eq(&span.owner)
+            {
+                prior.end = span.end;
+            } else {
+                frozen.insert(span.start, span);
+            }
+        }
+        // Release: publish the updated range map before the fast check in active().
+        PRESENT.store(!frozen.is_empty(), Ordering::Release);
+    }
+    impl Drop for Owner {
+        fn drop(&mut self) {
+            let mut ranges = FROZEN.write().unwrap();
+            ranges.retain(|_, span| !std::ptr::eq(span.owner.as_ptr(), self));
+            // Release: publish the updated range map before the fast check in active().
+            PRESENT.store(!ranges.is_empty(), Ordering::Release);
+        }
+    }
+    #[inline]
+    pub fn active() -> bool {
+        // Acquire: observe publication of the first frozen range before reading the map.
+        PRESENT.load(Ordering::Acquire)
+    }
+    #[inline]
+    pub fn contains(addr: usize) -> bool {
+        if !active() {
+            return false;
+        }
+        FROZEN.read().unwrap().range(..=addr).next_back().is_some_and(|(_, span)| addr < span.end)
+    }
+}
+#[cfg(not(feature = "shared-graph"))]
+mod ranges {
+    pub fn contains(_addr: usize) -> bool {
+        false
+    }
+    pub fn active() -> bool {
+        false
+    }
+}
+
+/// The record owners stay with the program. Publishing retains no address
+/// after its individual owner has been dropped.
+pub fn publish_seed() {
+    set_seed_thread(false);
+    #[cfg(feature = "shared-graph")]
+    ranges::publish();
 }
 
 thread_local! {
@@ -459,6 +541,10 @@ thread_local! {
 /// Marks the calling thread as the seed checker's: objects it creates get their ids at once (a fork must never
 /// write an id into a frozen object).
 pub fn set_seed_thread(on: bool) {
+    #[cfg(feature = "shared-graph")]
+    if on && !on_seed_thread() {
+        ranges::reset();
+    }
     SEED_THREAD.with(|s| s.set(on));
 }
 

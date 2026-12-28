@@ -108,8 +108,9 @@ impl MessageData {
     }
 }
 
-pub struct Diagnostic {
-    file: OwnedCell<Option<P<SourceFile>>>,
+pub struct Diagnostic<'db> {
+    pub db: crate::Db<'db>,
+    file: OwnedCell<Option<P<'db, SourceFile<'db>>>>,
     loc: OwnedCell<Option<TextRange>>,
     code: i32,
     category: OwnedCell<DiagnosticCategory>,
@@ -117,16 +118,16 @@ pub struct Diagnostic {
     message_args: Vec<String>,
     // The catalog uses argument slots 0 through 4. Only cooked JS values need marking.
     js_arg_mask: OwnedCell<u8>,
-    message_chain: OwnedCell<&'static [P<Diagnostic>]>,
-    related_information: OwnedCell<&'static [P<Diagnostic>]>,
+    message_chain: OwnedCell<&'db [P<'db, Diagnostic<'db>>]>,
+    related_information: OwnedCell<&'db [P<'db, Diagnostic<'db>>]>,
     reports_unnecessary: bool,
     reports_deprecated: bool,
     skipped_on_no_emit: OwnedCell<bool>,
-    repopulate_info: OwnedCell<Option<P<RepopulateDiagnosticInfo>>>,
+    repopulate_info: OwnedCell<Option<P<'db, RepopulateDiagnosticInfo>>>,
 }
 
-impl Diagnostic {
-    pub fn file(&self) -> Option<P<SourceFile>> {
+impl<'db> Diagnostic<'db> {
+    pub fn file(&self) -> Option<P<'db, SourceFile<'db>>> {
         self.file.get()
     }
     pub fn pos(&self) -> Option<u32> {
@@ -179,10 +180,10 @@ impl Diagnostic {
     pub fn message_args(&self) -> &[String] {
         &self.message_args
     }
-    pub fn message_chain(&self) -> &[P<Diagnostic>] {
+    pub fn message_chain(&self) -> &[P<'db, Diagnostic<'db>>] {
         self.message_chain.get()
     }
-    pub fn related_information(&self) -> &[P<Diagnostic>] {
+    pub fn related_information(&self) -> &[P<'db, Diagnostic<'db>>] {
         self.related_information.get()
     }
     pub fn reports_unnecessary(&self) -> bool {
@@ -194,11 +195,11 @@ impl Diagnostic {
     pub fn skipped_on_no_emit(&self) -> bool {
         self.skipped_on_no_emit.get()
     }
-    pub fn repopulate_info(&self) -> Option<P<RepopulateDiagnosticInfo>> {
+    pub fn repopulate_info(&self) -> Option<P<'db, RepopulateDiagnosticInfo>> {
         self.repopulate_info.get()
     }
 
-    pub fn set_file(&self, file: Option<P<SourceFile>>) {
+    pub fn set_file(&self, file: Option<P<'db, SourceFile<'db>>>) {
         self.file.set(file);
     }
     pub fn set_location(&self, loc: TextRange) {
@@ -213,27 +214,36 @@ impl Diagnostic {
     pub fn set_repopulate_info(&self, info: RepopulateDiagnosticInfo) {
         // A later incremental build can read this record after the checker's scratch region is gone.
         let _outer = tsrs_core::arena::escape_for_diagnostic();
-        self.repopulate_info.set(Some(P::new(info)));
+        self.repopulate_info.set(Some(P::new_owned(self.db, info)));
     }
 }
 
 // Go's chaining setters return the *Diagnostic; `P` is a foreign type, so they live on an extension trait.
-pub trait DiagnosticExt {
+pub trait DiagnosticExt<'db> {
     /// Mark cooked JS arguments before localization or build info serialization.
-    fn set_js_message_args(self, indices: &[usize]) -> P<Diagnostic>;
-    fn set_message_chain(self, message_chain: &[P<Diagnostic>]) -> P<Diagnostic>;
-    fn add_message_chain(self, message_chain: impl Into<Option<P<Diagnostic>>>) -> P<Diagnostic>;
-    fn set_related_info(self, related_information: &[P<Diagnostic>]) -> P<Diagnostic>;
+    fn set_js_message_args(self, indices: &[usize]) -> P<'db, Diagnostic<'db>>;
+    fn set_message_chain(
+        self,
+        message_chain: &[P<'db, Diagnostic<'db>>],
+    ) -> P<'db, Diagnostic<'db>>;
+    fn add_message_chain(
+        self,
+        message_chain: impl Into<Option<P<'db, Diagnostic<'db>>>>,
+    ) -> P<'db, Diagnostic<'db>>;
+    fn set_related_info(
+        self,
+        related_information: &[P<'db, Diagnostic<'db>>],
+    ) -> P<'db, Diagnostic<'db>>;
     fn add_related_info(
         self,
-        related_information: impl Into<Option<P<Diagnostic>>>,
-    ) -> P<Diagnostic>;
-    fn clone_diagnostic(self) -> P<Diagnostic>;
-    fn copy_deep(self) -> P<Diagnostic>;
+        related_information: impl Into<Option<P<'db, Diagnostic<'db>>>>,
+    ) -> P<'db, Diagnostic<'db>>;
+    fn clone_diagnostic(self) -> P<'db, Diagnostic<'db>>;
+    fn copy_deep(self) -> P<'db, Diagnostic<'db>>;
 }
 
-impl DiagnosticExt for P<Diagnostic> {
-    fn set_js_message_args(self, indices: &[usize]) -> P<Diagnostic> {
+impl<'db> DiagnosticExt<'db> for P<'db, Diagnostic<'db>> {
+    fn set_js_message_args(self, indices: &[usize]) -> P<'db, Diagnostic<'db>> {
         let mut mask = 0;
         for &index in indices {
             assert!(index < self.message_args.len() && index < u8::BITS as usize);
@@ -243,93 +253,110 @@ impl DiagnosticExt for P<Diagnostic> {
         self
     }
 
-    fn set_message_chain(self, message_chain: &[P<Diagnostic>]) -> P<Diagnostic> {
+    fn set_message_chain(
+        self,
+        message_chain: &[P<'db, Diagnostic<'db>>],
+    ) -> P<'db, Diagnostic<'db>> {
         // Diagnostics outlive a scratch region (one file's emit) they are reported in.
         let _outer = tsrs_core::arena::escape_for_diagnostic();
-        self.message_chain.set(alloc_slice(message_chain));
+        self.message_chain.set(alloc_slice(self.db, message_chain));
         self
     }
 
-    fn add_message_chain(self, message_chain: impl Into<Option<P<Diagnostic>>>) -> P<Diagnostic> {
+    fn add_message_chain(
+        self,
+        message_chain: impl Into<Option<P<'db, Diagnostic<'db>>>>,
+    ) -> P<'db, Diagnostic<'db>> {
         // Diagnostics outlive a scratch region (one file's emit) they are reported in.
         let _outer = tsrs_core::arena::escape_for_diagnostic();
         if let Some(message_chain) = message_chain.into() {
             let mut chain = self.message_chain.get().to_vec();
             chain.push(message_chain);
-            self.message_chain.set(alloc_slice(&chain));
+            self.message_chain.set(alloc_slice(self.db, &chain));
         }
         self
     }
 
-    fn set_related_info(self, related_information: &[P<Diagnostic>]) -> P<Diagnostic> {
+    fn set_related_info(
+        self,
+        related_information: &[P<'db, Diagnostic<'db>>],
+    ) -> P<'db, Diagnostic<'db>> {
         // Diagnostics outlive a scratch region (one file's emit) they are reported in.
         let _outer = tsrs_core::arena::escape_for_diagnostic();
-        self.related_information.set(alloc_slice(related_information));
+        self.related_information.set(alloc_slice(self.db, related_information));
         self
     }
 
     fn add_related_info(
         self,
-        related_information: impl Into<Option<P<Diagnostic>>>,
-    ) -> P<Diagnostic> {
+        related_information: impl Into<Option<P<'db, Diagnostic<'db>>>>,
+    ) -> P<'db, Diagnostic<'db>> {
         // Diagnostics outlive a scratch region (one file's emit) they are reported in.
         let _outer = tsrs_core::arena::escape_for_diagnostic();
         if let Some(related_information) = related_information.into() {
             let mut related = self.related_information.get().to_vec();
             related.push(related_information);
-            self.related_information.set(alloc_slice(&related));
+            self.related_information.set(alloc_slice(self.db, &related));
         }
         self
     }
 
-    fn clone_diagnostic(self) -> P<Diagnostic> {
+    fn clone_diagnostic(self) -> P<'db, Diagnostic<'db>> {
         // Diagnostics outlive a scratch region (one file's emit) they are reported in.
         let _outer = tsrs_core::arena::escape_for_diagnostic();
-        P::new(Diagnostic {
-            file: OwnedCell::new(self.file.get()),
-            loc: OwnedCell::new(self.loc.get()),
-            code: self.code,
-            category: OwnedCell::new(self.category.get()),
-            message: self.message.clone(),
-            message_args: self.message_args.clone(),
-            js_arg_mask: OwnedCell::new(self.js_arg_mask.get()),
-            message_chain: OwnedCell::new(self.message_chain.get()),
-            related_information: OwnedCell::new(self.related_information.get()),
-            reports_unnecessary: self.reports_unnecessary,
-            reports_deprecated: self.reports_deprecated,
-            skipped_on_no_emit: OwnedCell::new(self.skipped_on_no_emit.get()),
-            repopulate_info: OwnedCell::new(self.repopulate_info.get()),
-        })
+        crate::store(
+            self.db,
+            Diagnostic {
+                db: self.db,
+                file: OwnedCell::new(self.file.get()),
+                loc: OwnedCell::new(self.loc.get()),
+                code: self.code,
+                category: OwnedCell::new(self.category.get()),
+                message: self.message.clone(),
+                message_args: self.message_args.clone(),
+                js_arg_mask: OwnedCell::new(self.js_arg_mask.get()),
+                message_chain: OwnedCell::new(self.message_chain.get()),
+                related_information: OwnedCell::new(self.related_information.get()),
+                reports_unnecessary: self.reports_unnecessary,
+                reports_deprecated: self.reports_deprecated,
+                skipped_on_no_emit: OwnedCell::new(self.skipped_on_no_emit.get()),
+                repopulate_info: OwnedCell::new(self.repopulate_info.get()),
+            },
+        )
     }
 
     /// Watch sessions copy the diagnostic, its chain and related information out of a retiring
     /// region. Only the file still needs its original region. Immutable text is shared by its owners.
-    fn copy_deep(self) -> P<Diagnostic> {
-        let message_chain: Vec<P<Diagnostic>> =
+    fn copy_deep(self) -> P<'db, Diagnostic<'db>> {
+        let message_chain: Vec<P<'db, Diagnostic<'db>>> =
             self.message_chain.get().iter().map(|d| d.copy_deep()).collect();
-        let related_information: Vec<P<Diagnostic>> =
+        let related_information: Vec<P<'db, Diagnostic<'db>>> =
             self.related_information.get().iter().map(|d| d.copy_deep()).collect();
-        P::new(Diagnostic {
-            file: OwnedCell::new(self.file.get()),
-            loc: OwnedCell::new(self.loc.get()),
-            code: self.code,
-            category: OwnedCell::new(self.category.get()),
-            message: self.message.clone(),
-            message_args: self.message_args.clone(),
-            js_arg_mask: OwnedCell::new(self.js_arg_mask.get()),
-            message_chain: OwnedCell::new(alloc_slice(&message_chain)),
-            related_information: OwnedCell::new(alloc_slice(&related_information)),
-            reports_unnecessary: self.reports_unnecessary,
-            reports_deprecated: self.reports_deprecated,
-            skipped_on_no_emit: OwnedCell::new(self.skipped_on_no_emit.get()),
-            repopulate_info: OwnedCell::new(
-                self.repopulate_info.get().map(|info| P::new((*info).clone())),
-            ),
-        })
+        crate::store(
+            self.db,
+            Diagnostic {
+                db: self.db,
+                file: OwnedCell::new(self.file.get()),
+                loc: OwnedCell::new(self.loc.get()),
+                code: self.code,
+                category: OwnedCell::new(self.category.get()),
+                message: self.message.clone(),
+                message_args: self.message_args.clone(),
+                js_arg_mask: OwnedCell::new(self.js_arg_mask.get()),
+                message_chain: OwnedCell::new(alloc_slice(self.db, &message_chain)),
+                related_information: OwnedCell::new(alloc_slice(self.db, &related_information)),
+                reports_unnecessary: self.reports_unnecessary,
+                reports_deprecated: self.reports_deprecated,
+                skipped_on_no_emit: OwnedCell::new(self.skipped_on_no_emit.get()),
+                repopulate_info: OwnedCell::new(
+                    self.repopulate_info.get().map(|info| P::new_owned(self.db, (*info).clone())),
+                ),
+            },
+        )
     }
 }
 
-impl Diagnostic {
+impl Diagnostic<'_> {
     // Go `Localize(locale)`; only English messages are ported.
     pub fn localize(&self) -> String {
         let text = self.message_text();
@@ -402,96 +429,108 @@ impl Diagnostic {
 }
 
 // For debugging only.
-impl fmt::Display for Diagnostic {
+impl fmt::Display for Diagnostic<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.localize())
     }
 }
 
-impl fmt::Debug for Diagnostic {
+impl fmt::Debug for Diagnostic<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Diagnostic({}, {:?}, {})", self.code, self.loc.get(), self.localize())
     }
 }
 
-pub fn new_diagnostic(
-    file: Option<P<SourceFile>>,
+pub fn new_diagnostic<'db>(
+    db: crate::Db<'db>,
+    file: Option<P<'db, SourceFile<'db>>>,
     loc: impl Into<Option<TextRange>>,
     message: &MessageView<'_>,
     args: &[&dyn fmt::Display],
-) -> P<Diagnostic> {
-    diagnostic_with_message(file, loc.into(), message.into(), args)
+) -> P<'db, Diagnostic<'db>> {
+    diagnostic_with_message(db, file, loc.into(), message.into(), args)
 }
 
-fn diagnostic_with_message(
-    file: Option<P<SourceFile>>,
+fn diagnostic_with_message<'db>(
+    db: crate::Db<'db>,
+    file: Option<P<'db, SourceFile<'db>>>,
     loc: Option<TextRange>,
     message: DiagnosticMessage,
     args: &[&dyn fmt::Display],
-) -> P<Diagnostic> {
+) -> P<'db, Diagnostic<'db>> {
     let _outer = tsrs_core::arena::escape_for_diagnostic();
     let view = message.view();
-    P::new(Diagnostic {
-        file: OwnedCell::new(file),
-        loc: OwnedCell::new(loc.filter(|loc| loc.is_valid())),
-        code: view.code(),
-        category: OwnedCell::new(DiagnosticCategory(view.category())),
-        message_args: diagnostics::stringify_args(args),
-        js_arg_mask: OwnedCell::new(0),
-        message_chain: OwnedCell::new(&[]),
-        related_information: OwnedCell::new(&[]),
-        reports_unnecessary: view.reports_unnecessary(),
-        reports_deprecated: view.reports_deprecated(),
-        message: MessageData::Direct(message),
-        skipped_on_no_emit: OwnedCell::new(false),
-        repopulate_info: OwnedCell::new(None),
-    })
+    crate::store(
+        db,
+        Diagnostic {
+            db,
+            file: OwnedCell::new(file),
+            loc: OwnedCell::new(loc.filter(|loc| loc.is_valid())),
+            code: view.code(),
+            category: OwnedCell::new(DiagnosticCategory(view.category())),
+            message_args: diagnostics::stringify_args(args),
+            js_arg_mask: OwnedCell::new(0),
+            message_chain: OwnedCell::new(&[]),
+            related_information: OwnedCell::new(&[]),
+            reports_unnecessary: view.reports_unnecessary(),
+            reports_deprecated: view.reports_deprecated(),
+            message: MessageData::Direct(message),
+            skipped_on_no_emit: OwnedCell::new(false),
+            repopulate_info: OwnedCell::new(None),
+        },
+    )
 }
 
 // diagnostic.go:166
-pub fn new_diagnostic_from_serialized<'a>(
-    file: Option<P<SourceFile>>,
+pub fn new_diagnostic_from_serialized<'db, 'a>(
+    db: crate::Db<'db>,
+    file: Option<P<'db, SourceFile<'db>>>,
     loc: TextRange,
     code: i32,
     category: Category,
     message: impl Into<SerializedMessage<'a>>,
     message_args: Vec<String>,
-    message_chain: &[P<Diagnostic>],
-    related_information: &[P<Diagnostic>],
+    message_chain: &[P<'db, Diagnostic<'db>>],
+    related_information: &[P<'db, Diagnostic<'db>>],
     reports_unnecessary: bool,
     reports_deprecated: bool,
     skipped_on_no_emit: bool,
-) -> P<Diagnostic> {
+) -> P<'db, Diagnostic<'db>> {
     // Diagnostics outlive a scratch region (one file's emit) they are reported in.
     let _outer = tsrs_core::arena::escape_for_diagnostic();
-    P::new(Diagnostic {
-        file: OwnedCell::new(file),
-        loc: OwnedCell::new(loc.is_valid().then_some(loc)),
-        code,
-        category: OwnedCell::new(DiagnosticCategory(category)),
-        message: MessageData::serialized(message.into()),
-        message_args,
-        js_arg_mask: OwnedCell::new(0),
-        message_chain: OwnedCell::new(alloc_slice(message_chain)),
-        related_information: OwnedCell::new(alloc_slice(related_information)),
-        reports_unnecessary,
-        reports_deprecated,
-        skipped_on_no_emit: OwnedCell::new(skipped_on_no_emit),
-        repopulate_info: OwnedCell::new(None),
-    })
+    crate::store(
+        db,
+        Diagnostic {
+            db,
+            file: OwnedCell::new(file),
+            loc: OwnedCell::new(loc.is_valid().then_some(loc)),
+            code,
+            category: OwnedCell::new(DiagnosticCategory(category)),
+            message: MessageData::serialized(message.into()),
+            message_args,
+            js_arg_mask: OwnedCell::new(0),
+            message_chain: OwnedCell::new(alloc_slice(db, message_chain)),
+            related_information: OwnedCell::new(alloc_slice(db, related_information)),
+            reports_unnecessary,
+            reports_deprecated,
+            skipped_on_no_emit: OwnedCell::new(skipped_on_no_emit),
+            repopulate_info: OwnedCell::new(None),
+        },
+    )
 }
 
-pub fn new_diagnostic_chain(
-    chain: impl Into<Option<P<Diagnostic>>>,
+pub fn new_diagnostic_chain<'db>(
+    db: crate::Db<'db>,
+    chain: impl Into<Option<P<'db, Diagnostic<'db>>>>,
     message: &'static Message,
     args: &[&dyn fmt::Display],
-) -> P<Diagnostic> {
+) -> P<'db, Diagnostic<'db>> {
     if let Some(chain) = chain.into() {
-        return new_diagnostic(chain.file.get(), chain.loc.get(), message, args)
+        return new_diagnostic(db, chain.file.get(), chain.loc.get(), message, args)
             .add_message_chain(chain)
             .set_related_info(chain.related_information.get());
     }
-    new_diagnostic(None, None, message, args)
+    new_diagnostic(db, None, None, message, args)
 }
 
 /// A message outside the catalog owns its run-time text independently of the current region.
@@ -499,62 +538,68 @@ pub fn new_ad_hoc_message(message: &str) -> DiagnosticMessage {
     DiagnosticMessage(DirectMessage::Runtime(Arc::from(message)))
 }
 
-pub fn new_compiler_diagnostic(
+pub fn new_compiler_diagnostic<'db>(
+    db: crate::Db<'db>,
     message: impl Into<DiagnosticMessage>,
     args: &[&dyn fmt::Display],
-) -> P<Diagnostic> {
-    diagnostic_with_message(None, None, message.into(), args)
+) -> P<'db, Diagnostic<'db>> {
+    diagnostic_with_message(db, None, None, message.into(), args)
 }
 
 // NewExternalDiagnostic creates a diagnostic reported by an external source such as a content mapper.
 // The message text is already localized (the external source owns localization) and the code is shown
 // with the given source prefix (e.g. "vue") instead of "TS". The location refers to the file's original,
 // untransformed content.
-pub fn new_external_diagnostic(
-    file: Option<P<SourceFile>>,
+pub fn new_external_diagnostic<'db>(
+    db: crate::Db<'db>,
+    file: Option<P<'db, SourceFile<'db>>>,
     loc: TextRange,
     source: &str,
     category: Category,
     code: i32,
     message_text: &str,
-) -> P<Diagnostic> {
+) -> P<'db, Diagnostic<'db>> {
     // Diagnostics outlive a scratch region (one file's emit) they are reported in.
     let _outer = tsrs_core::arena::escape_for_diagnostic();
-    P::new(Diagnostic {
-        file: OwnedCell::new(file),
-        loc: OwnedCell::new(loc.is_valid().then_some(loc)),
-        code,
-        category: OwnedCell::new(DiagnosticCategory(category)),
-        message: MessageData::serialized(SerializedMessage {
-            source,
-            message_text,
-            ..Default::default()
-        }),
-        message_args: Vec::new(),
-        js_arg_mask: OwnedCell::new(0),
-        message_chain: OwnedCell::new(&[]),
-        related_information: OwnedCell::new(&[]),
-        reports_unnecessary: false,
-        reports_deprecated: false,
-        skipped_on_no_emit: OwnedCell::new(false),
-        repopulate_info: OwnedCell::new(None),
-    })
+    crate::store(
+        db,
+        Diagnostic {
+            db,
+            file: OwnedCell::new(file),
+            loc: OwnedCell::new(loc.is_valid().then_some(loc)),
+            code,
+            category: OwnedCell::new(DiagnosticCategory(category)),
+            message: MessageData::serialized(SerializedMessage {
+                source,
+                message_text,
+                ..Default::default()
+            }),
+            message_args: Vec::new(),
+            js_arg_mask: OwnedCell::new(0),
+            message_chain: OwnedCell::new(&[]),
+            related_information: OwnedCell::new(&[]),
+            reports_unnecessary: false,
+            reports_deprecated: false,
+            skipped_on_no_emit: OwnedCell::new(false),
+            repopulate_info: OwnedCell::new(None),
+        },
+    )
 }
 
 // Go guards this with a mutex; in the port each owner holds the collection mutably.
 #[derive(Default, Clone)]
-pub struct DiagnosticsCollection {
+pub struct DiagnosticsCollection<'db> {
     count: usize,
-    file_diagnostics: FxHashMap<Path, Vec<P<Diagnostic>>>,
+    file_diagnostics: FxHashMap<Path, Vec<P<'db, Diagnostic<'db>>>>,
     file_diagnostics_sorted: FxHashSet<Path>,
-    non_file_diagnostics: Vec<P<Diagnostic>>,
+    non_file_diagnostics: Vec<P<'db, Diagnostic<'db>>>,
     non_file_diagnostics_sorted: bool,
-    unreported_outside_piece: FxHashSet<P<Diagnostic>>,
-    diagnostic_index: FxHashMap<DiagnosticLocationKey, P<Diagnostic>>,
-    diagnostic_collisions: FxHashMap<DiagnosticLocationKey, Vec<P<Diagnostic>>>,
+    unreported_outside_piece: FxHashSet<P<'db, Diagnostic<'db>>>,
+    diagnostic_index: FxHashMap<DiagnosticLocationKey<'db>, P<'db, Diagnostic<'db>>>,
+    diagnostic_collisions: FxHashMap<DiagnosticLocationKey<'db>, Vec<P<'db, Diagnostic<'db>>>>,
 }
 
-impl DiagnosticsCollection {
+impl<'db> DiagnosticsCollection<'db> {
     /// The number of distinct diagnostics added so far.
     pub fn count(&self) -> usize {
         self.count
@@ -562,7 +607,7 @@ impl DiagnosticsCollection {
 
     /// Cached reports inside these statements belong to the piece even if the checker skips their checks.
     /// Keep earlier reports elsewhere in the file only if checking the piece reports them again.
-    pub fn begin_file_piece(&mut self, file: P<SourceFile>, span: Option<TextRange>) {
+    pub fn begin_file_piece(&mut self, file: P<'db, SourceFile<'db>>, span: Option<TextRange>) {
         self.unreported_outside_piece = self
             .file_diagnostics
             .get(file.path())
@@ -573,7 +618,10 @@ impl DiagnosticsCollection {
             .collect();
     }
 
-    pub fn finish_file_piece(&mut self, file: P<SourceFile>) -> Vec<P<Diagnostic>> {
+    pub fn finish_file_piece(
+        &mut self,
+        file: P<'db, SourceFile<'db>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         let excluded = std::mem::take(&mut self.unreported_outside_piece);
         let mut diagnostics = self.get_diagnostics_for_file(file);
         if !excluded.is_empty() {
@@ -582,7 +630,7 @@ impl DiagnosticsCollection {
         diagnostics
     }
 
-    pub fn add(&mut self, diagnostic: P<Diagnostic>) -> P<Diagnostic> {
+    pub fn add(&mut self, diagnostic: P<'db, Diagnostic<'db>>) -> P<'db, Diagnostic<'db>> {
         let key = get_diagnostic_location_key(diagnostic);
         match self.diagnostic_index.entry(key) {
             Entry::Vacant(e) => {
@@ -625,11 +673,11 @@ impl DiagnosticsCollection {
         diagnostic
     }
 
-    pub fn get_global_diagnostics(&mut self) -> Vec<P<Diagnostic>> {
+    pub fn get_global_diagnostics(&mut self) -> Vec<P<'db, Diagnostic<'db>>> {
         self.get_global_diagnostics_locked()
     }
 
-    fn get_global_diagnostics_locked(&mut self) -> Vec<P<Diagnostic>> {
+    fn get_global_diagnostics_locked(&mut self) -> Vec<P<'db, Diagnostic<'db>>> {
         if !self.non_file_diagnostics_sorted {
             self.non_file_diagnostics.sort_by(|a, b| compare_diagnostics(*a, *b));
             self.non_file_diagnostics_sorted = true;
@@ -637,11 +685,17 @@ impl DiagnosticsCollection {
         self.non_file_diagnostics.clone()
     }
 
-    pub fn get_diagnostics_for_file(&mut self, file: P<SourceFile>) -> Vec<P<Diagnostic>> {
+    pub fn get_diagnostics_for_file(
+        &mut self,
+        file: P<'db, SourceFile<'db>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         self.get_diagnostics_for_file_locked(file)
     }
 
-    fn get_diagnostics_for_file_locked(&mut self, file: P<SourceFile>) -> Vec<P<Diagnostic>> {
+    fn get_diagnostics_for_file_locked(
+        &mut self,
+        file: P<'db, SourceFile<'db>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         let path = file.path().clone();
         if !self.file_diagnostics_sorted.contains(&path) {
             if let Some(diagnostics) = self.file_diagnostics.get_mut(&path) {
@@ -652,7 +706,7 @@ impl DiagnosticsCollection {
         self.file_diagnostics.get(&path).cloned().unwrap_or_default()
     }
 
-    pub fn get_diagnostics(&self) -> Vec<P<Diagnostic>> {
+    pub fn get_diagnostics(&self) -> Vec<P<'db, Diagnostic<'db>>> {
         let mut diagnostics = Vec::with_capacity(self.count);
         diagnostics.extend_from_slice(&self.non_file_diagnostics);
         // sorted by compare_diagnostics below, which orders by file first; the stable sort keeps each file's own order
@@ -666,13 +720,13 @@ impl DiagnosticsCollection {
 /// building a key does not clone the path's `Arc` (a contended atomic when many checkers report diagnostics of one
 /// file: drizzle-orm's 10,846 errors at 32 checkers).
 #[derive(Clone)]
-struct DiagnosticLocationKey {
-    file: Option<P<SourceFile>>,
+struct DiagnosticLocationKey<'db> {
+    file: Option<P<'db, SourceFile<'db>>>,
     loc: Option<TextRange>,
     code: i32,
 }
 
-impl PartialEq for DiagnosticLocationKey {
+impl PartialEq for DiagnosticLocationKey<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.loc == other.loc
             && self.code == other.code
@@ -680,9 +734,9 @@ impl PartialEq for DiagnosticLocationKey {
     }
 }
 
-impl Eq for DiagnosticLocationKey {}
+impl Eq for DiagnosticLocationKey<'_> {}
 
-impl std::hash::Hash for DiagnosticLocationKey {
+impl std::hash::Hash for DiagnosticLocationKey<'_> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.file.as_ref().map(|f| f.path()).hash(state);
         self.loc.hash(state);
@@ -690,7 +744,9 @@ impl std::hash::Hash for DiagnosticLocationKey {
     }
 }
 
-fn get_diagnostic_location_key(diagnostic: P<Diagnostic>) -> DiagnosticLocationKey {
+fn get_diagnostic_location_key<'db>(
+    diagnostic: P<'db, Diagnostic<'db>>,
+) -> DiagnosticLocationKey<'db> {
     DiagnosticLocationKey {
         file: diagnostic.file(),
         loc: diagnostic.loc(),
@@ -698,7 +754,7 @@ fn get_diagnostic_location_key(diagnostic: P<Diagnostic>) -> DiagnosticLocationK
     }
 }
 
-fn get_diagnostic_path(d: Option<&SourceFile>) -> &str {
+fn get_diagnostic_path<'s>(d: Option<&'s SourceFile<'_>>) -> &'s str {
     match d {
         Some(file) => file.file_name(),
         None => "",
@@ -711,7 +767,7 @@ fn get_diagnostic_path(d: Option<&SourceFile>) -> &str {
 /// A diagnostic can share those with one made elsewhere: `clone_diagnostic` copies the references, so a
 /// merged copy in another region (or the thread arena) still points into the region of the diagnostic it was
 /// cloned from.
-pub fn note_diagnostic_escape(d: P<Diagnostic>) {
+pub fn note_diagnostic_escape<'db>(d: P<'db, Diagnostic<'db>>) {
     use tsrs_core::arena::note_escape;
     note_escape(d.addr());
     if let Some(info) = d.repopulate_info() {
@@ -727,7 +783,7 @@ pub fn note_diagnostic_escape(d: P<Diagnostic>) {
     }
 }
 
-pub fn equal_diagnostics(d1: P<Diagnostic>, d2: P<Diagnostic>) -> bool {
+pub fn equal_diagnostics<'db>(d1: P<'db, Diagnostic<'db>>, d2: P<'db, Diagnostic<'db>>) -> bool {
     if d1 == d2 {
         return true;
     }
@@ -735,7 +791,10 @@ pub fn equal_diagnostics(d1: P<Diagnostic>, d2: P<Diagnostic>) -> bool {
         && slices_equal_func(d1.related_information(), d2.related_information(), equal_diagnostics)
 }
 
-pub fn equal_diagnostics_no_related_info(d1: P<Diagnostic>, d2: P<Diagnostic>) -> bool {
+pub fn equal_diagnostics_no_related_info<'db>(
+    d1: P<'db, Diagnostic<'db>>,
+    d2: P<'db, Diagnostic<'db>>,
+) -> bool {
     if d1 == d2 {
         return true;
     }
@@ -749,15 +808,15 @@ pub fn equal_diagnostics_no_related_info(d1: P<Diagnostic>, d2: P<Diagnostic>) -
         && slices_equal_func(d1.message_chain(), d2.message_chain(), equal_message_chain)
 }
 
-fn slices_equal_func(
-    a: &[P<Diagnostic>],
-    b: &[P<Diagnostic>],
-    eq: fn(P<Diagnostic>, P<Diagnostic>) -> bool,
+fn slices_equal_func<'db>(
+    a: &[P<'db, Diagnostic<'db>>],
+    b: &[P<'db, Diagnostic<'db>>],
+    eq: fn(P<'db, Diagnostic<'db>>, P<'db, Diagnostic<'db>>) -> bool,
 ) -> bool {
     a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| eq(*x, *y))
 }
 
-fn get_diagnostic_message_identity(diagnostic: &Diagnostic) -> &str {
+fn get_diagnostic_message_identity<'s>(diagnostic: &'s Diagnostic<'_>) -> &'s str {
     if !diagnostic.message_text().is_empty() {
         return diagnostic.message_text();
     }
@@ -769,7 +828,7 @@ fn get_diagnostic_message_identity(diagnostic: &Diagnostic) -> &str {
     diagnostic.message_key().as_str()
 }
 
-fn equal_message_chain(c1: P<Diagnostic>, c2: P<Diagnostic>) -> bool {
+fn equal_message_chain<'db>(c1: P<'db, Diagnostic<'db>>, c2: P<'db, Diagnostic<'db>>) -> bool {
     if c1 == c2 {
         return true;
     }
@@ -787,7 +846,10 @@ fn compare_string_slices(a: &[String], b: &[String]) -> Ordering {
     a.cmp(b)
 }
 
-fn compare_message_chain_size(c1: &[P<Diagnostic>], c2: &[P<Diagnostic>]) -> Ordering {
+fn compare_message_chain_size<'db>(
+    c1: &[P<'db, Diagnostic<'db>>],
+    c2: &[P<'db, Diagnostic<'db>>],
+) -> Ordering {
     let c = c2.len().cmp(&c1.len());
     if c != Ordering::Equal {
         return c;
@@ -801,7 +863,10 @@ fn compare_message_chain_size(c1: &[P<Diagnostic>], c2: &[P<Diagnostic>]) -> Ord
     Ordering::Equal
 }
 
-fn compare_message_chain_content(c1: &[P<Diagnostic>], c2: &[P<Diagnostic>]) -> Ordering {
+fn compare_message_chain_content<'db>(
+    c1: &[P<'db, Diagnostic<'db>>],
+    c2: &[P<'db, Diagnostic<'db>>],
+) -> Ordering {
     for (i, element) in c1.iter().enumerate() {
         let c = compare_string_slices((*element).message_args(), c2[i].message_args());
         if c != Ordering::Equal {
@@ -818,7 +883,10 @@ fn compare_message_chain_content(c1: &[P<Diagnostic>], c2: &[P<Diagnostic>]) -> 
     Ordering::Equal
 }
 
-fn compare_related_info(r1: &[P<Diagnostic>], r2: &[P<Diagnostic>]) -> Ordering {
+fn compare_related_info<'db>(
+    r1: &[P<'db, Diagnostic<'db>>],
+    r2: &[P<'db, Diagnostic<'db>>],
+) -> Ordering {
     let c = r2.len().cmp(&r1.len());
     if c != Ordering::Equal {
         return c;
@@ -832,7 +900,10 @@ fn compare_related_info(r1: &[P<Diagnostic>], r2: &[P<Diagnostic>]) -> Ordering 
     Ordering::Equal
 }
 
-pub fn compare_diagnostics(d1: P<Diagnostic>, d2: P<Diagnostic>) -> Ordering {
+pub fn compare_diagnostics<'db>(
+    d1: P<'db, Diagnostic<'db>>,
+    d2: P<'db, Diagnostic<'db>>,
+) -> Ordering {
     if d1 == d2 {
         return Ordering::Equal;
     }
@@ -880,30 +951,38 @@ pub fn compare_diagnostics(d1: P<Diagnostic>, d2: P<Diagnostic>) -> Ordering {
 
 // diagnostic.go NewDiagnosticFromText: a diagnostic whose message is already-localized text (the native API
 // receives these from clients, e.g. `configFileParsingDiagnostics`).
-pub fn new_diagnostic_from_text(
-    file: Option<P<SourceFile>>,
+pub fn new_diagnostic_from_text<'db>(
+    db: crate::Db<'db>,
+    file: Option<P<'db, SourceFile<'db>>>,
     loc: TextRange,
     code: i32,
     category: Category,
     message_text: &str,
-    message_chain: &[P<Diagnostic>],
-    related_information: &[P<Diagnostic>],
+    message_chain: &[P<'db, Diagnostic<'db>>],
+    related_information: &[P<'db, Diagnostic<'db>>],
     reports_unnecessary: bool,
     reports_deprecated: bool,
-) -> P<Diagnostic> {
-    P::new(Diagnostic {
-        file: OwnedCell::new(file),
-        loc: OwnedCell::new(loc.is_valid().then_some(loc)),
-        code,
-        category: OwnedCell::new(DiagnosticCategory(category)),
-        message: MessageData::serialized(SerializedMessage { message_text, ..Default::default() }),
-        message_args: Vec::new(),
-        js_arg_mask: OwnedCell::new(0),
-        message_chain: OwnedCell::new(alloc_slice(message_chain)),
-        related_information: OwnedCell::new(alloc_slice(related_information)),
-        reports_unnecessary,
-        reports_deprecated,
-        skipped_on_no_emit: OwnedCell::new(false),
-        repopulate_info: OwnedCell::new(None),
-    })
+) -> P<'db, Diagnostic<'db>> {
+    crate::store(
+        db,
+        Diagnostic {
+            db,
+            file: OwnedCell::new(file),
+            loc: OwnedCell::new(loc.is_valid().then_some(loc)),
+            code,
+            category: OwnedCell::new(DiagnosticCategory(category)),
+            message: MessageData::serialized(SerializedMessage {
+                message_text,
+                ..Default::default()
+            }),
+            message_args: Vec::new(),
+            js_arg_mask: OwnedCell::new(0),
+            message_chain: OwnedCell::new(alloc_slice(db, message_chain)),
+            related_information: OwnedCell::new(alloc_slice(db, related_information)),
+            reports_unnecessary,
+            reports_deprecated,
+            skipped_on_no_emit: OwnedCell::new(false),
+            repopulate_info: OwnedCell::new(None),
+        },
+    )
 }

@@ -38,9 +38,9 @@ impl MessageId {
     }
 }
 
-struct FunctionState {
-    node: P<Node>,
-    upper: Option<Box<FunctionState>>,
+struct FunctionState<'db> {
+    node: P<'db, Node<'db>>,
+    upper: Option<Box<FunctionState<'db>>>,
     has_return: bool,
     has_return_value: bool,
     allows_void_return: bool,
@@ -48,7 +48,10 @@ struct FunctionState {
     message_id: Option<MessageId>,
 }
 
-fn get_function_name_with_kind(source_file: P<SourceFile>, node: P<Node>) -> String {
+fn get_function_name_with_kind<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+) -> String {
     let prefix = if ast::get_function_flags(Some(node)).intersects(FunctionFlags::Async) {
         "Async function"
     } else {
@@ -68,7 +71,7 @@ fn get_function_name_with_kind(source_file: P<SourceFile>, node: P<Node>) -> Str
 
 /// Reports whether the core consistent-return rule skips the implicit return check for `node`: class
 /// constructors and functions whose name starts with an uppercase letter.
-fn is_constructor(node: P<Node>) -> bool {
+fn is_constructor<'db>(node: P<'db, Node<'db>>) -> bool {
     if node.kind() == Kind::Constructor {
         return true;
     }
@@ -81,14 +84,17 @@ fn is_constructor(node: P<Node>) -> bool {
     name.text().chars().next().is_some_and(|first| first.to_lowercase().next() != Some(first))
 }
 
-fn token_range(source_file: P<SourceFile>, pos: u32) -> Range {
+fn token_range<'db>(source_file: P<'db, SourceFile<'db>>, pos: u32) -> Range {
     let range = tsrs_scanner::get_range_of_token_at_position(source_file, pos);
     Range { pos: range.source_pos().unwrap(), end: range.source_end().unwrap() }
 }
 
 /// Returns where the core consistent-return rule reports a missing return at the end of `node`: the
 /// `=>` of an arrow function, the key of a method, or else the function's name or first token.
-fn get_implicit_return_range(source_file: P<SourceFile>, node: P<Node>) -> Range {
+fn get_implicit_return_range<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+) -> Range {
     match node.kind() {
         Kind::ArrowFunction => {
             return trim_node_range(
@@ -129,11 +135,11 @@ fn get_implicit_return_range(source_file: P<SourceFile>, node: P<Node>) -> Range
     token_range(source_file, pos)
 }
 
-fn is_promise_void(
-    checker: &mut Checker,
-    node: P<Node>,
-    t: P<Type>,
-    visited: &mut FxHashSet<P<Type>>,
+fn is_promise_void<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+    t: P<'db, Type<'db>>,
+    visited: &mut FxHashSet<P<'db, Type<'db>>>,
 ) -> bool {
     if !visited.insert(t) {
         return false;
@@ -153,7 +159,10 @@ fn is_promise_void(
     is_promise_void(checker, node, awaited, visited)
 }
 
-fn is_return_void_or_thenable_void(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn is_return_void_or_thenable_void<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let t = context.checker.get_type_at_location(node);
     let signatures = context.checker.get_signatures_of_type(t, SignatureKind::Call);
     let is_async = ast::get_function_flags(Some(node)).intersects(FunctionFlags::Async);
@@ -169,9 +178,9 @@ fn is_return_void_or_thenable_void(context: &mut RuleContext<'_>, node: P<Node>)
     })
 }
 
-fn get_has_return_value(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
+fn get_has_return_value<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
     treat_undefined_as_unspecified: bool,
 ) -> bool {
     let Some(expression) = node.as_return_statement().expression() else {
@@ -189,22 +198,22 @@ fn get_has_return_value(
         || expression.kind() == Kind::Identifier && expression.text() == "undefined")
 }
 
-fn report_mismatched_return_statement(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    state: &FunctionState,
+fn report_mismatched_return_statement<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    state: &FunctionState<'db>,
 ) {
     if let Some(id) = state.message_id {
         context.report_node(node, id.message(&state.function_name_with_kind));
     }
 }
 
-pub struct ConsistentReturn {
+pub struct ConsistentReturn<'db> {
     treat_undefined_as_unspecified: bool,
-    current_function: Option<Box<FunctionState>>,
+    current_function: Option<Box<FunctionState<'db>>>,
 }
 
-impl ConsistentReturn {
+impl<'db> ConsistentReturn<'db> {
     pub fn new(options: &Value) -> Result<Self, String> {
         let treat_undefined_as_unspecified = match options {
             Value::Null => false,
@@ -222,7 +231,7 @@ impl ConsistentReturn {
         Ok(Self { treat_undefined_as_unspecified, current_function: None })
     }
 
-    fn enter_function(&mut self, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn enter_function(&mut self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         self.current_function = Some(Box::new(FunctionState {
             node,
             upper: self.current_function.take(),
@@ -234,7 +243,7 @@ impl ConsistentReturn {
         }));
     }
 
-    fn exit_function(&mut self, context: &mut RuleContext<'_>) {
+    fn exit_function(&mut self, context: &mut RuleContext<'db, '_>) {
         if let Some(state) = self.current_function.take() {
             if state.has_return_value
                 && state.node.flags().intersects(NodeFlags::HasImplicitReturn)
@@ -251,7 +260,7 @@ impl ConsistentReturn {
         }
     }
 
-    fn on_return_statement(&mut self, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn on_return_statement(&mut self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let Some(current) = &mut self.current_function else {
             return;
         };
@@ -276,7 +285,7 @@ impl ConsistentReturn {
     }
 }
 
-impl Rule for ConsistentReturn {
+impl<'db> Rule<'db> for ConsistentReturn<'db> {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -301,7 +310,12 @@ impl Rule for ConsistentReturn {
         )
     }
 
-    fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(
+        &mut self,
+        listener: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         match listener {
             Listener::Enter(Kind::ReturnStatement) => self.on_return_statement(node, context),
             Listener::Enter(_) => self.enter_function(node, context),

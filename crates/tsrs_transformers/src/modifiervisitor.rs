@@ -9,7 +9,7 @@ struct ModifierVisitor {
 
 impl ModifierVisitor {
     // modifiervisitor.go:13
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit<'db>(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let flags = ast::modifier_to_flag(node.kind());
         if flags != ModifierFlags::None && !flags.intersects(self.allowed_modifiers) {
             return None;
@@ -23,11 +23,11 @@ impl ModifierVisitor {
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) fn extract_modifiers(
-    emit_context: &EmitContext,
-    modifiers: Option<P<ModifierList>>,
+pub(crate) fn extract_modifiers<'db>(
+    emit_context: &EmitContext<'db>,
+    modifiers: Option<P<'db, ModifierList<'db>>>,
     allowed: ModifierFlags,
-) -> Option<P<ModifierList>> {
+) -> Option<P<'db, ModifierList<'db>>> {
     let modifiers = modifiers?;
     let filter = ModifierVisitor { allowed_modifiers: allowed };
     emit_context

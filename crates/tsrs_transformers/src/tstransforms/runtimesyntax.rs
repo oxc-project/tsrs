@@ -6,21 +6,21 @@ use tsrs_core::TextPos;
 
 /// Go `map[string]*ast.Node`: a reference type that `pushScope` saves and `popScope` restores by pointer, so a saved
 /// map and the current one may alias (mutations through one are visible through the other).
-type DeclarationsOfName = Option<Rc<RefCell<FxHashMap<&'static str, P<Node>>>>>;
+type DeclarationsOfName<'db> = Option<Rc<RefCell<FxHashMap<&'db str, P<'db, Node<'db>>>>>>;
 
 // Transforms TypeScript-specific runtime syntax into JavaScript-compatible syntax.
-struct RuntimeSyntaxTransformer {
-    base: Transformer,
-    compiler_options: P<CompilerOptions>,
-    parent_node: Cell<Option<P<Node>>>,
-    current_node: Cell<Option<P<Node>>>,
-    current_source_file: Cell<Option<P<Node>>>,
-    current_scope: Cell<Option<P<Node>>>, // SourceFile | Block | ModuleBlock | CaseBlock
-    current_scope_first_declarations_of_name: RefCell<DeclarationsOfName>,
-    current_enum: Cell<Option<P<Node>>>,
-    current_namespace: Cell<Option<P<Node>>>,
-    resolver: ReferenceResolverRef,
-    emit_resolver: Option<Resolver>,
+struct RuntimeSyntaxTransformer<'db> {
+    base: Transformer<'db>,
+    compiler_options: P<'db, CompilerOptions>,
+    parent_node: Cell<Option<P<'db, Node<'db>>>>,
+    current_node: Cell<Option<P<'db, Node<'db>>>>,
+    current_source_file: Cell<Option<P<'db, Node<'db>>>>,
+    current_scope: Cell<Option<P<'db, Node<'db>>>>, // SourceFile | Block | ModuleBlock | CaseBlock
+    current_scope_first_declarations_of_name: RefCell<DeclarationsOfName<'db>>,
+    current_enum: Cell<Option<P<'db, Node<'db>>>>,
+    current_namespace: Cell<Option<P<'db, Node<'db>>>>,
+    resolver: ReferenceResolverRef<'db>,
+    emit_resolver: Option<Resolver<'db>>,
 }
 
 // runtimesyntax.go:31
@@ -28,7 +28,9 @@ struct RuntimeSyntaxTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_runtime_syntax_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_runtime_syntax_transformer<'db>(
+    opt: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let compiler_options = opt.compiler_options;
     let emit_context = Rc::clone(&opt.context);
     let tx = Rc::new(RuntimeSyntaxTransformer {
@@ -47,22 +49,22 @@ pub fn new_runtime_syntax_transformer(opt: &TransformOptions) -> Option<Transfor
     Some(tx.base.new_transformer(&tx, RuntimeSyntaxTransformer::visit, emit_context))
 }
 
-impl RuntimeSyntaxTransformer {
-    fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> RuntimeSyntaxTransformer<'db> {
+    fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor {
+    fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
     // Pushes a new child node onto the ancestor tracking stack, returning the grandparent node to be restored later via `popNode`.
     // runtimesyntax.go:39
-    fn push_node(&self, node: P<Node>) -> Option<P<Node>> {
+    fn push_node(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let grandparent_node = self.parent_node.get();
         self.parent_node.set(self.current_node.get());
         self.current_node.set(Some(node));
@@ -71,13 +73,16 @@ impl RuntimeSyntaxTransformer {
 
     // Pops the last child node off the ancestor tracking stack, restoring the grandparent node.
     // runtimesyntax.go:47
-    fn pop_node(&self, grandparent_node: Option<P<Node>>) {
+    fn pop_node(&self, grandparent_node: Option<P<'db, Node<'db>>>) {
         self.current_node.set(self.parent_node.get());
         self.parent_node.set(grandparent_node);
     }
 
     // runtimesyntax.go:52
-    fn push_scope(&self, node: P<Node>) -> (Option<P<Node>>, DeclarationsOfName) {
+    fn push_scope(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> (Option<P<'db, Node<'db>>>, DeclarationsOfName<'db>) {
         let saved_current_scope = self.current_scope.get();
         let saved_current_scope_first_declarations_of_name =
             self.current_scope_first_declarations_of_name.borrow().clone();
@@ -102,8 +107,8 @@ impl RuntimeSyntaxTransformer {
     // runtimesyntax.go:69
     fn pop_scope(
         &self,
-        saved_current_scope: Option<P<Node>>,
-        saved_current_scope_first_declarations_of_name: DeclarationsOfName,
+        saved_current_scope: Option<P<'db, Node<'db>>>,
+        saved_current_scope_first_declarations_of_name: DeclarationsOfName<'db>,
     ) {
         if self.current_scope.get() != saved_current_scope {
             // only reset the first declaration for a name if we are exiting the scope in which it was declared
@@ -116,7 +121,7 @@ impl RuntimeSyntaxTransformer {
 
     // Visits each node in the AST
     // runtimesyntax.go:79
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let grandparent_node = self.push_node(node);
         let (saved_current_scope, saved_current_scope_first_declarations_of_name) =
             self.push_scope(node);
@@ -126,7 +131,7 @@ impl RuntimeSyntaxTransformer {
         result
     }
 
-    fn visit_worker(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_worker(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if !node.subtree_facts().intersects(SubtreeFacts::ContainsTypeScript)
             && (self.current_namespace.get().is_none() && self.current_enum.get().is_none()
                 || !node.subtree_facts().intersects(SubtreeFacts::ContainsIdentifier))
@@ -187,7 +192,7 @@ impl RuntimeSyntaxTransformer {
 
     // Records that a declaration was emitted in the current scope, if it was the first declaration for the provided symbol.
     // runtimesyntax.go:139
-    fn record_declaration_in_scope(&self, node: P<Node>) {
+    fn record_declaration_in_scope(&self, node: P<'db, Node<'db>>) {
         match node.kind() {
             Kind::VariableStatement => {
                 self.record_declaration_in_scope(node.as_variable_statement().declaration_list);
@@ -225,7 +230,7 @@ impl RuntimeSyntaxTransformer {
 
     // Determines whether a declaration is the first declaration with the same name emitted in the current scope.
     // runtimesyntax.go:174
-    fn is_first_declaration_in_scope(&self, node: P<Node>) -> bool {
+    fn is_first_declaration_in_scope(&self, node: P<'db, Node<'db>>) -> bool {
         if let Some(name) = node.name()
             && ast::is_identifier(name)
         {
@@ -240,7 +245,7 @@ impl RuntimeSyntaxTransformer {
     }
 
     // runtimesyntax.go:186
-    fn is_export_of_namespace(&self, node: P<Node>) -> bool {
+    fn is_export_of_namespace(&self, node: P<'db, Node<'db>>) -> bool {
         self.current_namespace.get().is_some()
             && self.current_scope.get().is_none_or(|scope| scope.kind() != Kind::Block)
             && node.modifier_flags().intersects(ModifierFlags::Export)
@@ -248,7 +253,7 @@ impl RuntimeSyntaxTransformer {
 
     // Gets an expression that represents a property name, such as `"foo"` for the identifier `foo`.
     // runtimesyntax.go:191
-    fn get_expression_for_property_name(&self, member: P<Node>) -> P<Node> {
+    fn get_expression_for_property_name(&self, member: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.factory();
         let name = member.name().unwrap();
         match name.kind() {
@@ -269,7 +274,11 @@ impl RuntimeSyntaxTransformer {
 
     // Gets an expression like `E["A"]` that references an enum member.
     // runtimesyntax.go:212
-    fn get_enum_qualified_element(&self, enum_: P<Node>, member: P<Node>) -> P<Node> {
+    fn get_enum_qualified_element(
+        &self,
+        enum_: P<'db, Node<'db>>,
+        member: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let prop = self.get_namespace_qualified_element(
             self.get_namespace_container_name(enum_),
             self.get_expression_for_property_name(member),
@@ -286,13 +295,17 @@ impl RuntimeSyntaxTransformer {
 
     // Gets an expression used to refer to a namespace or enum from within the body of its declaration.
     // runtimesyntax.go:219
-    fn get_namespace_container_name(&self, node: P<Node>) -> P<Node> {
+    fn get_namespace_container_name(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.factory().new_generated_name_for_node(node)
     }
 
     // Gets an expression used to refer to an export of a namespace or a member of an enum by property name.
     // runtimesyntax.go:224
-    fn get_namespace_qualified_property(&self, ns: P<Node>, name: P<Node>) -> P<Node> {
+    fn get_namespace_qualified_property(
+        &self,
+        ns: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.factory().get_namespace_member_name(
             ns,
             name,
@@ -302,7 +315,11 @@ impl RuntimeSyntaxTransformer {
 
     // Gets an expression used to refer to an export of a namespace or a member of an enum by indexed access.
     // runtimesyntax.go:229
-    fn get_namespace_qualified_element(&self, ns: P<Node>, expression: P<Node>) -> P<Node> {
+    fn get_namespace_qualified_element(
+        &self,
+        ns: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let qualified_name = self.emit_context().factory.new_element_access_expression(
             ns,
             None, /*questionDotToken*/
@@ -315,7 +332,10 @@ impl RuntimeSyntaxTransformer {
 
     // Gets an expression used within the provided node's container for any exported references.
     // runtimesyntax.go:236
-    fn get_export_qualified_reference_to_declaration(&self, node: P<Node>) -> P<Node> {
+    fn get_export_qualified_reference_to_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         if self.is_export_of_namespace(node) {
             return self.factory().get_external_module_or_namespace_export_name(
                 Some(self.get_namespace_container_name(self.current_namespace.get().unwrap())),
@@ -331,7 +351,11 @@ impl RuntimeSyntaxTransformer {
     }
 
     // runtimesyntax.go:243
-    fn add_var_for_declaration(&self, statements: &mut Vec<P<Node>>, node: P<Node>) -> bool {
+    fn add_var_for_declaration(
+        &self,
+        statements: &mut Vec<P<'db, Node<'db>>>,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         self.record_declaration_in_scope(node);
         if !self.is_first_declaration_in_scope(node) {
             return false;
@@ -394,14 +418,14 @@ impl RuntimeSyntaxTransformer {
     }
 
     // runtimesyntax.go:300
-    fn visit_enum_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_enum_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if !self.should_emit_enum_declaration(node) {
             return self.emit_context().new_not_emitted_statement(node);
         }
 
         let f = self.factory();
         let emit_context = self.emit_context();
-        let mut statements: Vec<P<Node>> = Vec::new();
+        let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
 
         // If needed, we should emit a variable declaration for the enum:
         //  var name;
@@ -466,12 +490,12 @@ impl RuntimeSyntaxTransformer {
         emit_context.assign_comment_and_source_map_ranges(enum_statement, node);
         emit_context.add_emit_flags(enum_statement, emit_flags);
         statements.push(enum_statement);
-        f.new_syntax_list(alloc_vec(statements))
+        f.new_syntax_list(alloc_vec(self.base.factory().db, statements))
     }
 
     // Transforms the body of an enum declaration.
     // runtimesyntax.go:358
-    fn transform_enum_body(&self, node: P<Node>) -> P<Node> {
+    fn transform_enum_body(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let saved_current_enum = self.current_enum.get();
         self.current_enum.set(Some(node));
 
@@ -479,7 +503,7 @@ impl RuntimeSyntaxTransformer {
         let node = self.visitor().visit_each_child(Some(node)).unwrap();
 
         let members = node.as_enum_declaration().members;
-        let mut statements: Vec<P<Node>> = Vec::new();
+        let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
         for i in 0..members.nodes().len() {
             //  E[E["A"] = 0] = "A";
             self.transform_enum_member(&mut statements, node, i);
@@ -495,7 +519,12 @@ impl RuntimeSyntaxTransformer {
 
     // Transforms an enum member into a statement. It is expected that `enum` has already been visited.
     // runtimesyntax.go:384
-    fn transform_enum_member(&self, statements: &mut Vec<P<Node>>, enum_: P<Node>, index: usize) {
+    fn transform_enum_member(
+        &self,
+        statements: &mut Vec<P<'db, Node<'db>>>,
+        enum_: P<'db, Node<'db>>,
+        index: usize,
+    ) {
         let member_node = enum_.as_enum_declaration().members.nodes()[index];
         let member = member_node.as_enum_member();
         let f = self.factory();
@@ -563,14 +592,14 @@ impl RuntimeSyntaxTransformer {
     }
 
     // runtimesyntax.go:451
-    fn visit_module_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_module_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if !self.should_emit_module_declaration(node) {
             return self.emit_context().new_not_emitted_statement(node);
         }
 
         let f = self.factory();
         let emit_context = self.emit_context();
-        let mut statements: Vec<P<Node>> = Vec::new();
+        let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
 
         // If needed, we should emit a variable declaration for the module:
         //  var name;
@@ -636,11 +665,15 @@ impl RuntimeSyntaxTransformer {
         emit_context.assign_comment_and_source_map_ranges(module_statement, node);
         emit_context.add_emit_flags(module_statement, emit_flags);
         statements.push(module_statement);
-        f.new_syntax_list(alloc_vec(statements))
+        f.new_syntax_list(alloc_vec(self.base.factory().db, statements))
     }
 
     // runtimesyntax.go:509
-    fn transform_module_body(&self, node: P<Node>, _namespace_local_name: P<Node>) -> P<Node> {
+    fn transform_module_body(
+        &self,
+        node: P<'db, Node<'db>>,
+        _namespace_local_name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let saved_current_namespace = self.current_namespace.get();
         let saved_current_scope = self.current_scope.get();
         let saved_current_scope_first_declarations_of_name =
@@ -652,7 +685,7 @@ impl RuntimeSyntaxTransformer {
         let emit_context = self.emit_context();
         let f = self.factory();
         let mut node = node;
-        let mut statements: Vec<P<Node>> = Vec::new();
+        let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
         emit_context.start_variable_environment();
 
         let mut statements_location = TextRange::default();
@@ -670,7 +703,8 @@ impl RuntimeSyntaxTransformer {
                 // node.Body.Kind == ast.KindModuleDeclaration
                 // !!! Strada didn't do this; why?
                 // tx.currentScope = node.AsNode()
-                let (visited, _) = self.visitor().visit_slice(alloc_vec(vec![body]));
+                let (visited, _) =
+                    self.visitor().visit_slice(alloc_vec(self.base.factory().db, vec![body]));
                 statements = visited.to_vec();
                 let module_block =
                     get_innermost_module_declaration_from_dotted_module(node).body().unwrap();
@@ -722,7 +756,7 @@ impl RuntimeSyntaxTransformer {
     }
 
     // runtimesyntax.go:585
-    fn visit_import_equals_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_import_equals_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let n = node.as_import_equals_declaration();
         if n.module_reference.kind() == Kind::ExternalModuleReference {
             return self.visitor().visit_each_child(Some(node)).unwrap();
@@ -771,9 +805,9 @@ impl RuntimeSyntaxTransformer {
     }
 
     // runtimesyntax.go:613
-    fn visit_variable_statement(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_variable_statement(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if self.is_export_of_namespace(node) {
-            let mut expressions: Vec<P<Node>> = Vec::new();
+            let mut expressions: Vec<P<'db, Node<'db>>> = Vec::new();
             expressions.extend(
                 node.as_variable_statement()
                     .declaration_list
@@ -787,8 +821,8 @@ impl RuntimeSyntaxTransformer {
                         if ast::is_binding_pattern(declaration.name().unwrap()) {
                             let visited = self.visitor().visit_node(Some(declaration)).unwrap();
                             let callback =
-                                |export_name: P<Node>,
-                                 export_value: P<Node>,
+                                |export_name: P<'db, Node<'db>>,
+                                 export_value: P<'db, Node<'db>>,
                                  location: Option<&TextRange>| {
                                     self.create_namespace_export_expression(
                                         export_name,
@@ -797,6 +831,7 @@ impl RuntimeSyntaxTransformer {
                                     )
                                 };
                             let expression = flatten_destructuring_assignment(
+                                self.base.factory().db,
                                 &self.base,
                                 visited,
                                 false, /*needsValue*/
@@ -836,10 +871,10 @@ impl RuntimeSyntaxTransformer {
     // runtimesyntax.go:660
     fn create_namespace_export_expression(
         &self,
-        export_name: P<Node>,
-        export_value: P<Node>,
+        export_name: P<'db, Node<'db>>,
+        export_value: P<'db, Node<'db>>,
         location: Option<&TextRange>,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let member_name = self.get_namespace_qualified_property(
             self.get_namespace_container_name(self.current_namespace.get().unwrap()),
             export_name,
@@ -852,7 +887,7 @@ impl RuntimeSyntaxTransformer {
     }
 
     // runtimesyntax.go:669
-    fn visit_function_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_function_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if self.is_export_of_namespace(node) {
             let f = self.factory();
             let mut v = self.visitor();
@@ -872,14 +907,14 @@ impl RuntimeSyntaxTransformer {
                 v.visit_node(node.body()),
             );
             let export = self.create_export_statement_for_declaration(node);
-            return f.new_syntax_list(alloc_vec(vec![updated, export]));
+            return f.new_syntax_list(alloc_vec(self.base.factory().db, vec![updated, export]));
         }
         self.visitor().visit_each_child(Some(node)).unwrap()
     }
 
     // runtimesyntax.go:690
-    fn get_parameter_properties(constructor: Option<P<Node>>) -> Vec<P<Node>> {
-        let mut parameter_properties: Vec<P<Node>> = Vec::new();
+    fn get_parameter_properties(constructor: Option<P<'db, Node<'db>>>) -> Vec<P<'db, Node<'db>>> {
+        let mut parameter_properties: Vec<P<'db, Node<'db>>> = Vec::new();
         if let Some(constructor) = constructor {
             parameter_properties.extend(constructor.parameters().iter().filter_map(|&parameter| {
                 if ast::is_parameter_property_declaration(parameter, constructor) {
@@ -893,7 +928,7 @@ impl RuntimeSyntaxTransformer {
     }
 
     // runtimesyntax.go:702
-    fn visit_class_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_class_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.factory();
         let emit_context = self.emit_context();
         let mut v = self.visitor();
@@ -934,7 +969,7 @@ impl RuntimeSyntaxTransformer {
         );
 
         if !parameter_properties.is_empty() {
-            let mut new_members: Vec<P<Node>> = Vec::new();
+            let mut new_members: Vec<P<'db, Node<'db>>> = Vec::new();
             new_members.extend(parameter_properties.into_iter().filter_map(|parameter| {
                 if ast::is_identifier(parameter.name().unwrap()) {
                     let parameter_property = f.new_property_declaration(
@@ -967,13 +1002,13 @@ impl RuntimeSyntaxTransformer {
         );
         if exported {
             let export = self.create_export_statement_for_declaration(node);
-            return f.new_syntax_list(alloc_vec(vec![updated, export]));
+            return f.new_syntax_list(alloc_vec(self.base.factory().db, vec![updated, export]));
         }
         updated
     }
 
     // runtimesyntax.go:752
-    fn visit_class_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_class_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.factory();
         let emit_context = self.emit_context();
         let mut v = self.visitor();
@@ -991,7 +1026,7 @@ impl RuntimeSyntaxTransformer {
         );
 
         if !parameter_properties.is_empty() {
-            let mut new_members: Vec<P<Node>> = Vec::new();
+            let mut new_members: Vec<P<'db, Node<'db>>> = Vec::new();
             new_members.extend(parameter_properties.into_iter().filter_map(|parameter| {
                 if ast::is_identifier(parameter.name().unwrap()) {
                     let parameter_property = f.new_property_declaration(
@@ -1025,7 +1060,7 @@ impl RuntimeSyntaxTransformer {
     }
 
     // runtimesyntax.go:787
-    fn visit_constructor_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_constructor_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let mut v = self.visitor();
         let modifiers = v.visit_modifiers(node.modifiers());
         let parameters = self.emit_context().visit_parameters(node.parameter_list(), &mut v);
@@ -1039,7 +1074,11 @@ impl RuntimeSyntaxTransformer {
     }
 
     // runtimesyntax.go:794
-    fn visit_constructor_body(&self, body: P<Node>, constructor: P<Node>) -> Option<P<Node>> {
+    fn visit_constructor_body(
+        &self,
+        body: P<'db, Node<'db>>,
+        constructor: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let emit_context = self.emit_context();
         let parameter_properties = Self::get_parameter_properties(Some(constructor));
         if parameter_properties.is_empty() {
@@ -1054,7 +1093,7 @@ impl RuntimeSyntaxTransformer {
         emit_context.start_variable_environment();
         let block = body.as_block();
         let (prologue, rest) = f.split_standard_prologue(block.statements.nodes());
-        let mut statements: Vec<P<Node>> = prologue.to_vec();
+        let mut statements: Vec<P<'db, Node<'db>>> = prologue.to_vec();
 
         // Transform parameters into property assignments. Transforms this:
         //
@@ -1069,7 +1108,7 @@ impl RuntimeSyntaxTransformer {
         //  }
         //
 
-        let mut parameter_property_assignments: Vec<P<Node>> = Vec::new();
+        let mut parameter_property_assignments: Vec<P<'db, Node<'db>>> = Vec::new();
         parameter_property_assignments.extend(parameter_properties.into_iter().filter_map(
             |parameter| {
                 let parameter_name = parameter.name().unwrap();
@@ -1132,12 +1171,12 @@ impl RuntimeSyntaxTransformer {
     // runtimesyntax.go:871
     fn transform_constructor_body_worker(
         &self,
-        statements_in: &'static [P<Node>],
+        statements_in: &'db [P<'db, Node<'db>>],
         super_path: &[usize],
-        initializer_statements: &[P<Node>],
-    ) -> Vec<P<Node>> {
+        initializer_statements: &[P<'db, Node<'db>>],
+    ) -> Vec<P<'db, Node<'db>>> {
         let f = self.factory();
-        let mut statements_out: Vec<P<Node>> = Vec::new();
+        let mut statements_out: Vec<P<'db, Node<'db>>> = Vec::new();
         let super_statement_index = super_path[0];
         let super_statement = statements_in[super_statement_index];
 
@@ -1201,7 +1240,7 @@ impl RuntimeSyntaxTransformer {
     }
 
     // runtimesyntax.go:924
-    fn visit_shorthand_property_assignment(&self, node: P<Node>) -> P<Node> {
+    fn visit_shorthand_property_assignment(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.factory();
         let n = node.as_shorthand_property_assignment();
         let name = node.name().unwrap();
@@ -1243,7 +1282,7 @@ impl RuntimeSyntaxTransformer {
     }
 
     // runtimesyntax.go:959
-    fn visit_identifier(&self, node: P<Node>) -> P<Node> {
+    fn visit_identifier(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if is_identifier_reference(node, self.parent_node.get().unwrap()) {
             return self.visit_expression_identifier(node);
         }
@@ -1251,16 +1290,18 @@ impl RuntimeSyntaxTransformer {
     }
 
     // runtimesyntax.go:966
-    fn visit_expression_identifier(&self, node: P<Node>) -> P<Node> {
+    fn visit_expression_identifier(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let emit_context = self.emit_context();
         if (self.current_enum.get().is_some() || self.current_namespace.get().is_some())
             && !is_generated_identifier(&emit_context, node)
             && !is_local_name(&emit_context, node)
         {
             let location = emit_context.most_original(Some(node)).unwrap();
-            let container = self
-                .resolver
-                .get_referenced_export_container(location, false /*prefixLocals*/);
+            let container = self.resolver.get_referenced_export_container(
+                self.base.factory().db,
+                location,
+                false, /*prefixLocals*/
+            );
             if let Some(container) = container
                 && (ast::is_enum_declaration(container) || ast::is_module_declaration(container))
             {
@@ -1284,7 +1325,10 @@ impl RuntimeSyntaxTransformer {
     }
 
     // runtimesyntax.go:985
-    fn create_export_statement_for_declaration(&self, node: P<Node>) -> P<Node> {
+    fn create_export_statement_for_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let emit_context = self.emit_context();
         let export_name = f.get_external_module_or_namespace_export_name(
@@ -1311,11 +1355,11 @@ impl RuntimeSyntaxTransformer {
     // runtimesyntax.go:1002
     fn create_export_assignment(
         &self,
-        name: P<Node>,
-        expression: P<Node>,
+        name: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
         export_assignment_source_map_range: TextRange,
-        original: P<Node>,
-    ) -> P<Node> {
+        original: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let export_name = self.get_namespace_qualified_property(
             self.get_namespace_container_name(self.current_namespace.get().unwrap()),
             name,
@@ -1330,12 +1374,12 @@ impl RuntimeSyntaxTransformer {
     // runtimesyntax.go:1010
     fn create_export_statement(
         &self,
-        name: P<Node>,
-        expression: P<Node>,
+        name: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
         export_assignment_source_map_range: TextRange,
         export_statement_source_map_range: TextRange,
-        original: P<Node>,
-    ) -> P<Node> {
+        original: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let export_statement =
             self.factory().new_expression_statement(self.create_export_assignment(
                 name,
@@ -1350,12 +1394,12 @@ impl RuntimeSyntaxTransformer {
     }
 
     // runtimesyntax.go:1017
-    fn should_emit_enum_declaration(&self, node: P<Node>) -> bool {
+    fn should_emit_enum_declaration(&self, node: P<'db, Node<'db>>) -> bool {
         !ast::is_enum_const(node) || self.compiler_options.should_preserve_const_enums()
     }
 
     // runtimesyntax.go:1021
-    fn should_emit_module_declaration(&self, node: P<Node>) -> bool {
+    fn should_emit_module_declaration(&self, node: P<'db, Node<'db>>) -> bool {
         let Some(pn) = self.emit_context().parse_node(Some(node)) else {
             // If we can't find a parse tree node, assume the node is instantiated.
             return true;
@@ -1369,9 +1413,9 @@ impl RuntimeSyntaxTransformer {
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) fn get_innermost_module_declaration_from_dotted_module(
-    module_declaration: P<Node>,
-) -> P<Node> {
+pub(crate) fn get_innermost_module_declaration_from_dotted_module<'db>(
+    module_declaration: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     let mut module_declaration = module_declaration;
     while let Some(body) = module_declaration.body() {
         if body.kind() != Kind::ModuleDeclaration {

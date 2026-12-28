@@ -63,7 +63,7 @@ pub fn dead_return_budget() -> Option<u32> {
 }
 
 /// Whether the type node `node` may refer to a type parameter named in `names`.
-fn names_any(node: P<Node>, names: &[&'static str]) -> bool {
+fn names_any<'db>(node: P<'db, Node<'db>>, names: &[&'db str]) -> bool {
     match node.kind() {
         Kind::Identifier => return names.contains(&node.text()),
         Kind::TypeQuery | Kind::ThisType | Kind::JSDocTypeExpression => return true,
@@ -72,10 +72,10 @@ fn names_any(node: P<Node>, names: &[&'static str]) -> bool {
     node.for_each_child(&mut |child| names_any(child, names))
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     /// True if inferring from a contextual type to `signature`'s return type cannot add a candidate, because its
     /// declared return type names none of its type parameters (see the module docs). Cached per signature.
-    pub(crate) fn return_type_names_no_type_parameter(signature: P<Signature>) -> bool {
+    pub(crate) fn return_type_names_no_type_parameter(signature: P<'db, Signature<'db>>) -> bool {
         if signature.target().is_some() || signature.type_parameters().is_empty() {
             return false;
         }
@@ -95,7 +95,7 @@ impl Checker {
         result
     }
 
-    fn declared_return_type_names_no_type_parameter(signature: P<Signature>) -> bool {
+    fn declared_return_type_names_no_type_parameter(signature: P<'db, Signature<'db>>) -> bool {
         if signature.composite().is_some() {
             return false;
         }
@@ -120,7 +120,7 @@ impl Checker {
         let Some(return_type) = declaration.type_node() else {
             return false;
         };
-        let mut names: Vec<&'static str> = Vec::with_capacity(signature.type_parameters().len());
+        let mut names: Vec<&'db str> = Vec::with_capacity(signature.type_parameters().len());
         for &type_parameter in signature.type_parameters() {
             let Some(symbol) = type_parameter.symbol() else {
                 return false;

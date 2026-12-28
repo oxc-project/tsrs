@@ -179,13 +179,18 @@ fn parse_options(file_name: &str, path: &str) -> SourceFileParseOptions {
 // converters_test.go:241
 #[test]
 fn test_converters_source_file_projection_expansion() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let original = "x";
     let canonical = tsrs_parser::parse_source_file(
+        db,
         parse_options("/component.vue", "/component.vue"),
         " x",
         ScriptKind::TS,
     );
     let supplemental = tsrs_parser::parse_source_file(
+        db,
         parse_options("/component.vue", "/component.vue::supplemental"),
         "  x",
         ScriptKind::TS,
@@ -241,8 +246,12 @@ fn test_converters_source_file_projection_expansion() {
 // converters_test.go:278
 #[test]
 fn test_converters_failed_content_mapper_position() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let original = "\u{e9}\nhover here\n";
     let file = tsrs_parser::parse_source_file(
+        db,
         parse_options("/component.box", "/component.box"),
         "",
         ScriptKind::TS,

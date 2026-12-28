@@ -54,17 +54,17 @@ pub enum ProjectLoadKind {
 
 // A configured, synthetic or the inferred project entry (Go passes them all as `dirty.Value[*Project]`).
 #[derive(Clone)]
-pub enum ProjectEntry {
-    Configured(Arc<SyncMapEntry<ConfiguredProjectID, Project>>),
-    Synthetic(Arc<SyncMapEntry<SyntheticProjectID, Project>>),
+pub enum ProjectEntry<'db> {
+    Configured(Arc<SyncMapEntry<ConfiguredProjectID, Project<'db>>>),
+    Synthetic(Arc<SyncMapEntry<SyntheticProjectID, Project<'db>>>),
     Inferred,
 }
 
 // projectcollectionbuilder.go:35 (Go's extendedConfigCache field is never read; the config file registry builder gets it)
-pub struct ProjectCollectionBuilder {
+pub struct ProjectCollectionBuilder<'db> {
     pub(crate) session_options: Arc<SessionOptions>,
-    pub(crate) parse_cache: Arc<ParseCache>,
-    pub(crate) content_mapped_parse_cache: Arc<ContentMappedParseCache>,
+    pub(crate) parse_cache: Arc<ParseCache<'db>>,
+    pub(crate) content_mapped_parse_cache: Arc<ContentMappedParseCache<'db>>,
     /// The parse-cache references this clone's programs take (rolled back if the clone unwinds).
     pub(crate) parse_cache_journal: Arc<ParseCacheJournal>,
     pub(crate) content_mapper_host: Option<Arc<dyn contentmapper::Host>>,
@@ -73,13 +73,13 @@ pub struct ProjectCollectionBuilder {
     pub(crate) ctx: Context,
     pub(crate) fs: Arc<SnapshotFSBuilder>,
     overlays: OverlayMap,
-    base: Arc<ProjectCollection>,
-    compiler_options_for_inferred_projects: Option<P<CompilerOptions>>,
+    base: Arc<ProjectCollection<'db>>,
+    compiler_options_for_inferred_projects: Option<P<'db, CompilerOptions>>,
     inferred_content_mappers: Vec<Mapper>,
     inferred_content_mapper_extensions: Vec<String>,
-    pub(crate) config_file_registry_builder: Arc<ConfigFileRegistryBuilder>,
+    pub(crate) config_file_registry_builder: Arc<ConfigFileRegistryBuilder<'db>>,
 
-    client: Option<Arc<dyn Client>>, // optional; used for project loading notifications
+    client: Option<Arc<dyn Client + 'db>>, // optional; used for project loading notifications
 
     new_snapshot_id: u64,
     program_structure_changed: Cell<bool>,
@@ -87,34 +87,34 @@ pub struct ProjectCollectionBuilder {
     open_files_changed: Cell<bool>,
 
     file_default_projects: RefCell<Option<FxHashMap<Path, ID>>>,
-    configured_projects: dirty::SyncMap<ConfiguredProjectID, Project>,
-    synthetic_projects: dirty::SyncMap<SyntheticProjectID, Project>,
-    inferred_project: dirty::Box<Project>,
-    created_programs: RefCell<Vec<Option<Shared<Project>>>>,
+    configured_projects: dirty::SyncMap<ConfiguredProjectID, Project<'db>>,
+    synthetic_projects: dirty::SyncMap<SyntheticProjectID, Project<'db>>,
+    inferred_project: dirty::Box<Project<'db>>,
+    created_programs: RefCell<Vec<Option<Shared<Project<'db>>>>>,
 
     api_state: RefCell<APIState>,
 }
 
 // projectcollectionbuilder.go:68
-pub fn new_project_collection_builder(
+pub fn new_project_collection_builder<'db>(
     ctx: &Context,
     new_snapshot_id: u64,
     fs: Arc<SnapshotFSBuilder>,
     overlays: OverlayMap,
-    old_project_collection: Arc<ProjectCollection>,
-    old_config_file_registry: Arc<ConfigFileRegistry>,
+    old_project_collection: Arc<ProjectCollection<'db>>,
+    old_config_file_registry: Arc<ConfigFileRegistry<'db>>,
     old_api_state: &APIState,
-    compiler_options_for_inferred_projects: Option<P<CompilerOptions>>,
+    compiler_options_for_inferred_projects: Option<P<'db, CompilerOptions>>,
     inferred_content_mappers: Vec<Mapper>,
     inferred_content_mapper_extensions: Vec<String>,
     session_options: Arc<SessionOptions>,
     custom_config_file_name: &str,
-    parse_cache: Arc<ParseCache>,
-    content_mapped_parse_cache: Arc<ContentMappedParseCache>,
-    extended_config_cache: Arc<ExtendedConfigCache>,
+    parse_cache: Arc<ParseCache<'db>>,
+    content_mapped_parse_cache: Arc<ContentMappedParseCache<'db>>,
+    extended_config_cache: Arc<ExtendedConfigCache<'db>>,
     content_mapper_host: Option<Arc<dyn contentmapper::Host>>,
-    client: Option<Arc<dyn Client>>,
-) -> ProjectCollectionBuilder {
+    client: Option<Arc<dyn Client + 'db>>,
+) -> ProjectCollectionBuilder<'db> {
     let open_files = open_file_paths(&overlays);
     let is_open_overlays = Arc::clone(&overlays);
     ProjectCollectionBuilder {
@@ -164,9 +164,9 @@ pub fn new_project_collection_builder(
 }
 
 // Go's generated CompilerOptions.Equals compares every stored field and ordered paths.
-fn compiler_options_deep_equal(
-    a: Option<P<CompilerOptions>>,
-    b: Option<P<CompilerOptions>>,
+fn compiler_options_deep_equal<'db>(
+    a: Option<P<'db, CompilerOptions>>,
+    b: Option<P<'db, CompilerOptions>>,
 ) -> bool {
     match (a, b) {
         (None, None) => true,
@@ -177,12 +177,12 @@ fn compiler_options_deep_equal(
 
 // Go `reflect.DeepEqual` on diagnostic slices: diagnostics are compared by identity, which is what the callers
 // pass (the errors of the same command line).
-fn diagnostics_equal(a: &[P<Diagnostic>], b: &[P<Diagnostic>]) -> bool {
+fn diagnostics_equal<'db>(a: &[P<'db, Diagnostic<'db>>], b: &[P<'db, Diagnostic<'db>>]) -> bool {
     a == b
 }
 
-impl ProjectCollectionBuilder {
-    fn value_of<'a>(&'a self, entry: &'a ProjectEntry) -> &'a dyn Value<Project> {
+impl<'db> ProjectCollectionBuilder<'db> {
+    fn value_of<'a>(&'a self, entry: &'a ProjectEntry<'db>) -> &'a dyn Value<Project<'db>> {
         match entry {
             ProjectEntry::Configured(e) => e,
             ProjectEntry::Synthetic(e) => e,
@@ -190,11 +190,11 @@ impl ProjectCollectionBuilder {
         }
     }
 
-    pub(crate) fn inferred_project_value(&self) -> Option<Shared<Project>> {
+    pub(crate) fn inferred_project_value(&self) -> Option<Shared<Project<'db>>> {
         self.inferred_project.value()
     }
 
-    pub(crate) fn take_created_programs(&self) -> Vec<Option<Shared<Project>>> {
+    pub(crate) fn take_created_programs(&self) -> Vec<Option<Shared<Project<'db>>>> {
         std::mem::take(&mut self.created_programs.borrow_mut())
     }
 
@@ -218,8 +218,8 @@ impl ProjectCollectionBuilder {
     pub(crate) fn finalize(
         &self,
         _logger: &LogTree,
-    ) -> (ProjectCollection, Arc<ConfigFileRegistry>) {
-        let mut new_project_collection: Option<ProjectCollection> = None;
+    ) -> (ProjectCollection<'db>, Arc<ConfigFileRegistry<'db>>) {
+        let mut new_project_collection: Option<ProjectCollection<'db>> = None;
         let base = &self.base;
         macro_rules! ensure_cloned {
             () => {
@@ -267,7 +267,7 @@ impl ProjectCollectionBuilder {
     }
 
     // projectcollectionbuilder.go:166
-    fn for_each_project(&self, mut f: impl FnMut(&ProjectEntry) -> bool) {
+    fn for_each_project(&self, mut f: impl FnMut(&ProjectEntry<'db>) -> bool) {
         let mut keep_going = true;
         self.configured_projects.range(|entry| {
             keep_going = f(&ProjectEntry::Configured(Arc::clone(entry)));
@@ -290,7 +290,8 @@ impl ProjectCollectionBuilder {
     // projectcollectionbuilder.go:186
     pub(crate) fn handle_api_request(
         &self,
-        api_request: &APISnapshotRequest,
+        db: tsrs_compiler::ProgramDb<'db>,
+        api_request: &APISnapshotRequest<'db>,
         logger: &LogTree,
     ) -> Result<(), lsproto::Error> {
         let mut projects_to_close: Option<FxHashSet<Path>> = None;
@@ -338,7 +339,7 @@ impl ProjectCollectionBuilder {
                         if let Some(p) = &mut projects_to_close {
                             p.remove(&config_path);
                         }
-                        self.update_program(&ProjectEntry::Configured(entry), logger);
+                        self.update_program(db, &ProjectEntry::Configured(entry), logger);
                     }
                     _ => {
                         return Err(lsproto::Error::new(format!(
@@ -385,6 +386,7 @@ impl ProjectCollectionBuilder {
         )]
         for overlay in self.overlays.values() {
             if let Some(entry) = self.find_default_configured_project(
+                db,
                 overlay.base.file_name.as_str(),
                 &(self.to_path)(&overlay.base.file_name),
             ) && let Some(p) = &mut projects_to_close
@@ -402,7 +404,7 @@ impl ProjectCollectionBuilder {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         for (path, file) in &api_open_files {
-            if let Some(entry) = self.find_default_configured_project(&file.file_name, path)
+            if let Some(entry) = self.find_default_configured_project(db, &file.file_name, path)
                 && let Some(p) = &mut projects_to_close
             {
                 p.remove(&entry.value().unwrap().config_file_path);
@@ -435,7 +437,7 @@ impl ProjectCollectionBuilder {
             )]
             for (path, file_name) in open_files {
                 if self.is_open_file(path) {
-                    if self.find_default_configured_project(file_name, path).is_none()
+                    if self.find_default_configured_project(db, file_name, path).is_none()
                         && !self.is_supported_in_inferred_project(file_name)
                     {
                         return Err(lsproto::Error::new(format!(
@@ -444,8 +446,8 @@ impl ProjectCollectionBuilder {
                     }
                     continue;
                 }
-                let result =
-                    self.ensure_configured_project_and_ancestors_for_file(file_name, path, logger);
+                let result = self
+                    .ensure_configured_project_and_ancestors_for_file(db, file_name, path, logger);
                 retain.union(&result.retain);
                 if result.project.is_none() {
                     if !self.is_supported_in_inferred_project(file_name) {
@@ -456,12 +458,12 @@ impl ProjectCollectionBuilder {
                     ensure_inferred_project = true;
                 }
             }
-            self.cleanup_configured_projects(Some(&retain), logger);
+            self.cleanup_configured_projects(db, Some(&retain), logger);
             if ensure_inferred_project && self.inferred_project.value().is_some() {
-                self.update_program(&ProjectEntry::Inferred, logger);
+                self.update_program(db, &ProjectEntry::Inferred, logger);
             }
         } else if api_request.close_files.is_some() {
-            self.cleanup_configured_projects(None, logger);
+            self.cleanup_configured_projects(db, None, logger);
         }
         let mut seen_reconfigured_programs: Set<SyntheticProjectID> = Set::default();
         for request in &api_request.reconfigure_programs {
@@ -503,6 +505,7 @@ impl ProjectCollectionBuilder {
         let mut created_entries = Vec::with_capacity(api_request.create_programs.len());
         created_entries.extend(api_request.create_programs.iter().map(|request| {
             self.update_or_create_synthetic_project(
+                db,
                 self.next_synthetic_project_id(),
                 request.root_file_names.clone(),
                 request.compiler_options,
@@ -517,6 +520,7 @@ impl ProjectCollectionBuilder {
         let mut reconfigured_entries = Vec::with_capacity(api_request.reconfigure_programs.len());
         reconfigured_entries.extend(api_request.reconfigure_programs.iter().map(|request| {
             self.update_or_create_synthetic_project(
+                db,
                 request.program_id.clone(),
                 request.request.root_file_names.clone(),
                 request.request.compiler_options,
@@ -533,14 +537,14 @@ impl ProjectCollectionBuilder {
         created_programs.extend(created_entries.iter().map(|entry| {
             let entry = ProjectEntry::Synthetic(Arc::clone(entry));
             if self.value_of(&entry).value().unwrap().dirty {
-                self.update_program(&entry, logger);
+                self.update_program(db, &entry, logger);
             }
             self.value_of(&entry).value()
         }));
         for entry in &reconfigured_entries {
             let entry = ProjectEntry::Synthetic(Arc::clone(entry));
             if self.value_of(&entry).value().unwrap().dirty {
-                self.update_program(&entry, logger);
+                self.update_program(db, &entry, logger);
             }
         }
         *self.created_programs.borrow_mut() = created_programs;
@@ -550,10 +554,10 @@ impl ProjectCollectionBuilder {
         )]
         for (path, file_name) in &api_request.ensure_files {
             self.did_request_file_path(
-                file_name, path, false, /*configuredProjectsOnly*/
+                db, file_name, path, false, /*configuredProjectsOnly*/
                 logger,
             );
-            if self.find_default_project(file_name, path).is_none() {
+            if self.find_default_project(db, file_name, path).is_none() {
                 return Err(lsproto::Error::new(format!(
                     "no project found for opened file: {file_name}"
                 )));
@@ -565,12 +569,12 @@ impl ProjectCollectionBuilder {
                 reason = "order-independent: loads each requested project by its own ID; Go ranges the set too"
             )]
             for project_id in ensure_programs.keys() {
-                self.did_request_project(project_id, logger);
+                self.did_request_project(db, project_id, logger);
             }
         }
         if api_request.ensure_all_programs {
             self.for_each_project(|entry| {
-                self.update_program(entry, logger);
+                self.update_program(db, entry, logger);
                 true
             });
         }
@@ -602,7 +606,12 @@ impl ProjectCollectionBuilder {
     }
 
     // projectcollectionbuilder.go:388
-    pub(crate) fn did_change_files(&self, summary: &FileChangeSummary, logger: &LogTree) {
+    pub(crate) fn did_change_files(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        summary: &FileChangeSummary,
+        logger: &LogTree,
+    ) {
         self.open_files_changed.set(
             self.open_files_changed.get()
                 || !summary.opened.0.is_empty()
@@ -648,14 +657,17 @@ impl ProjectCollectionBuilder {
             self.config_file_registry_builder.did_change_files(summary, &config_change_logger);
         log_change_file_result(&config_change_result, &config_change_logger);
 
-        self.program_structure_changed
-            .set(self.mark_projects_affected_by_config_changes(&config_change_result, logger));
+        self.program_structure_changed.set(self.mark_projects_affected_by_config_changes(
+            db,
+            &config_change_result,
+            logger,
+        ));
 
         self.for_each_project(|entry| {
             let value = self.value_of(entry);
             // Only consider change/delete; creates are handled by the config file registry
             if summary.has_excessive_non_create_watch_events() {
-                value.change(&mut |p: &mut Project| {
+                value.change(&mut |p: &mut Project<'db>| {
                     p.dirty = true;
                     p.dirty_file_path = Path::default();
                     logger.logf(format_args!("Marking project as dirty due to excessive watch changes: {}", p.id()));
@@ -685,7 +697,7 @@ impl ProjectCollectionBuilder {
                         }
                     }
                 }
-                self.update_inferred_project_roots(new_root_files, logger);
+                self.update_inferred_project_roots(db, new_root_files, logger);
             }
 
             // Handle deleted files
@@ -707,16 +719,16 @@ impl ProjectCollectionBuilder {
                 if summary.opened.0.is_empty() { &summary.reopened } else { &summary.opened };
             let file_name = opened.file_name();
             let path = (self.to_path)(&file_name);
-            let open_file_result =
-                self.ensure_configured_project_and_ancestors_for_file(&file_name, &path, logger);
-            self.cleanup_configured_projects(Some(&open_file_result.retain), logger);
+            let open_file_result = self
+                .ensure_configured_project_and_ancestors_for_file(db, &file_name, &path, logger);
+            self.cleanup_configured_projects(db, Some(&open_file_result.retain), logger);
         }
     }
 
     // projectcollectionbuilder.go:474
     fn refresh_content_mapper_project_for_changes(
         &self,
-        entry: &ProjectEntry,
+        entry: &ProjectEntry<'db>,
         paths: &[Path],
         refresh_all: bool,
         logger: &LogTree,
@@ -741,7 +753,7 @@ impl ProjectCollectionBuilder {
         if let Some(content_mapper_project) = program.content_mapper_project() {
             let _ = content_mapper_project.refresh();
         }
-        value.change(&mut |project: &mut Project| {
+        value.change(&mut |project: &mut Project<'db>| {
             project.dirty = true;
             project.dirty_file_path = Path::default();
             logger.logf(format_args!(
@@ -761,14 +773,19 @@ impl ProjectCollectionBuilder {
     // project is deleted, the inferred project roots are recomputed, and the config file
     // registry is cleaned up. This is the shared mechanism that keeps the set of loaded
     // projects minimal for LSP file opens, idle cleanup, and API file opens/closes.
-    pub(crate) fn cleanup_configured_projects(&self, retain: Option<&Set<Path>>, logger: &LogTree) {
+    pub(crate) fn cleanup_configured_projects(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        retain: Option<&Set<Path>>,
+        logger: &LogTree,
+    ) {
         let to_remove_projects: RefCell<Set<Path>> = RefCell::new(Set::default());
         self.configured_projects.range(|entry| {
             to_remove_projects.borrow_mut().add(entry.key().0);
             true
         });
 
-        let retain_configured_project_and_references = |project: &Project| {
+        let retain_configured_project_and_references = |project: &Project<'db>| {
             // Retain project
             to_remove_projects.borrow_mut().delete(project.config_file_path());
             if let Some(program) = project.get_program() {
@@ -785,7 +802,7 @@ impl ProjectCollectionBuilder {
             }
         };
 
-        let retain_default_configured_project = |open_file_path: &Path, project: &Project| {
+        let retain_default_configured_project = |open_file_path: &Path, project: &Project<'db>| {
             // Retain project and its references
             retain_configured_project_and_references(project);
 
@@ -813,7 +830,7 @@ impl ProjectCollectionBuilder {
         for overlay in self.overlays.values() {
             let open_file = overlay.base.file_name.clone();
             let open_file_path = (self.to_path)(&open_file);
-            match self.find_default_configured_project(&open_file, &open_file_path) {
+            match self.find_default_configured_project(db, &open_file, &open_file_path) {
                 Some(p) => {
                     retain_default_configured_project(&open_file_path, &p.value().unwrap());
                 }
@@ -835,7 +852,7 @@ impl ProjectCollectionBuilder {
             if self.is_open_file(path) {
                 continue;
             }
-            match self.find_default_configured_project(&file.file_name, path) {
+            match self.find_default_configured_project(db, &file.file_name, path) {
                 Some(p) => {
                     retain_default_configured_project(path, &p.value().unwrap());
                 }
@@ -857,22 +874,22 @@ impl ProjectCollectionBuilder {
                 self.delete_project(&ProjectEntry::Configured(p), logger);
             }
         }
-        self.update_inferred_project_roots(inferred_project_files, logger);
+        self.update_inferred_project_roots(db, inferred_project_files, logger);
         self.config_file_registry_builder.cleanup();
     }
 
     // projectcollectionbuilder.go:590
-    fn collect_inferred_project_roots(&self) -> Vec<String> {
+    fn collect_inferred_project_roots(&self, db: tsrs_compiler::ProgramDb<'db>) -> Vec<String> {
         let mut inferred_project_files: Vec<String> = Vec::new();
         // order-independent: collects inferred roots, which update_inferred_project sorts (as Go does); Go ranges the map too
         inferred_project_files.extend(self.overlays.iter().filter_map(|(path, overlay)| {
-            if self.find_default_configured_project(&overlay.base.file_name, path).is_none() {
+            if self.find_default_configured_project(db, &overlay.base.file_name, path).is_none() {
                 Some(overlay.base.file_name.clone())
             } else {
                 None
             }
         }));
-        self.append_api_opened_inferred_roots(inferred_project_files)
+        self.append_api_opened_inferred_roots(db, inferred_project_files)
     }
 
     // projectcollectionbuilder.go:603
@@ -881,6 +898,7 @@ impl ProjectCollectionBuilder {
     // roots and persist across snapshots.
     fn append_api_opened_inferred_roots(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         mut inferred_project_files: Vec<String>,
     ) -> Vec<String> {
         let api_open_files: Vec<(Path, ApiOpenedFile)> = self
@@ -894,7 +912,7 @@ impl ProjectCollectionBuilder {
             if self.is_open_file(path) {
                 return None;
             }
-            if self.find_default_configured_project(&file.file_name, path).is_none() {
+            if self.find_default_configured_project(db, &file.file_name, path).is_none() {
                 Some(file.file_name.clone())
             } else {
                 None
@@ -904,27 +922,36 @@ impl ProjectCollectionBuilder {
     }
 
     // projectcollectionbuilder.go:615
-    fn cleanup_inferred_project(&self, logger: &LogTree) {
-        self.update_inferred_project_roots(self.collect_inferred_project_roots(), logger);
+    fn cleanup_inferred_project(&self, db: tsrs_compiler::ProgramDb<'db>, logger: &LogTree) {
+        self.update_inferred_project_roots(db, self.collect_inferred_project_roots(db), logger);
     }
 
     // projectcollectionbuilder.go:619
-    pub(crate) fn did_change_content_mapper_contributions(&self, logger: &LogTree) {
-        self.cleanup_inferred_project(logger);
+    pub(crate) fn did_change_content_mapper_contributions(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        logger: &LogTree,
+    ) {
+        self.cleanup_inferred_project(db, logger);
         if self.inferred_project.value().is_some() {
-            self.update_program(&ProjectEntry::Inferred, logger);
+            self.update_program(db, &ProjectEntry::Inferred, logger);
         }
     }
 
     // projectcollectionbuilder.go:626
-    fn ensure_inferred_project_includes_closed_file(&self, file_name: &str, logger: &LogTree) {
+    fn ensure_inferred_project_includes_closed_file(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        file_name: &str,
+        logger: &LogTree,
+    ) {
         // Collect existing inferred project roots (open files not in configured projects)
         // plus this closed file.
-        let mut inferred_project_files = self.collect_inferred_project_roots();
+        let mut inferred_project_files = self.collect_inferred_project_roots(db);
         inferred_project_files.push(file_name.to_string());
-        self.update_inferred_project_roots(inferred_project_files, logger);
+        self.update_inferred_project_roots(db, inferred_project_files, logger);
         if self.inferred_project.value().is_some() {
-            self.update_program(&ProjectEntry::Inferred, logger);
+            self.update_program(db, &ProjectEntry::Inferred, logger);
         }
     }
 
@@ -934,18 +961,20 @@ impl ProjectCollectionBuilder {
     // and it is not guaranteed that there will be any project containing the file in the resulting snapshot.
     pub(crate) fn did_request_file(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         uri: &lsproto::DocumentUri,
         configured_projects_only: bool,
         logger: &LogTree,
     ) {
         let file_name = uri.file_name();
         let path = (self.to_path)(&file_name);
-        self.did_request_file_path(&file_name, &path, configured_projects_only, logger);
+        self.did_request_file_path(db, &file_name, &path, configured_projects_only, logger);
     }
 
     // projectcollectionbuilder.go:645 (Go `didRequestFile`)
     fn did_request_file_path(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         file_name: &str,
         path: &Path,
         configured_projects_only: bool,
@@ -953,7 +982,7 @@ impl ProjectCollectionBuilder {
     ) {
         let start_time = Instant::now();
         if self.default_projects_invalidated.get() {
-            self.ensure_configured_project_and_ancestors_for_file(file_name, path, logger);
+            self.ensure_configured_project_and_ancestors_for_file(db, file_name, path, logger);
             if !self.is_open_file(path) {
                 return;
             }
@@ -962,13 +991,13 @@ impl ProjectCollectionBuilder {
             let mut has_changes = self.program_structure_changed.get();
 
             // See if we can find a default project without updating a bunch of stuff.
-            if let Some(result) = self.find_default_project(file_name, path) {
-                has_changes = self.update_program(&result, logger) || has_changes;
+            if let Some(result) = self.find_default_project(db, file_name, path) {
+                has_changes = self.update_program(db, &result, logger) || has_changes;
                 if self.value_of(&result).value().is_some_and(|p| p.contains_file(path)) {
                     if has_changes {
-                        self.cleanup_inferred_project(logger);
+                        self.cleanup_inferred_project(db, logger);
                         if self.inferred_project.value().is_some() {
-                            self.update_program(&ProjectEntry::Inferred, logger);
+                            self.update_program(db, &ProjectEntry::Inferred, logger);
                         }
                     }
                     return;
@@ -977,19 +1006,19 @@ impl ProjectCollectionBuilder {
 
             // Make sure all projects we know about are up to date...
             self.configured_projects.range(|entry| {
-                has_changes = self
-                    .update_program(&ProjectEntry::Configured(Arc::clone(entry)), logger)
-                    || has_changes;
+                has_changes =
+                    self.update_program(db, &ProjectEntry::Configured(Arc::clone(entry)), logger)
+                        || has_changes;
                 true
             });
             if has_changes {
                 // If the structure of other projects changed, we might need to move files
                 // in/out of the inferred project.
-                self.cleanup_inferred_project(logger);
+                self.cleanup_inferred_project(db, logger);
             }
 
             if self.inferred_project.value().is_some() {
-                self.update_program(&ProjectEntry::Inferred, logger);
+                self.update_program(db, &ProjectEntry::Inferred, logger);
             }
 
             // At this point we should be able to find the default project for the file without
@@ -1001,11 +1030,11 @@ impl ProjectCollectionBuilder {
             // a non-TS-handleable file.
         } else {
             let result =
-                self.ensure_configured_project_and_ancestors_for_file(file_name, path, logger);
+                self.ensure_configured_project_and_ancestors_for_file(db, file_name, path, logger);
             if result.project.is_none() && !configured_projects_only {
                 // No configured project found for this closed file.
                 // Add it to the inferred project so language service requests can be served.
-                self.ensure_inferred_project_includes_closed_file(file_name, logger);
+                self.ensure_inferred_project_includes_closed_file(db, file_name, logger);
             }
         }
 
@@ -1019,21 +1048,26 @@ impl ProjectCollectionBuilder {
     }
 
     // projectcollectionbuilder.go:707
-    pub(crate) fn did_request_project(&self, project_id: &ID, logger: &LogTree) {
+    pub(crate) fn did_request_project(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        project_id: &ID,
+        logger: &LogTree,
+    ) {
         let start_time = Instant::now();
         if project_id.inferred().is_some() {
             // Update inferred project
             if self.inferred_project.value().is_some() {
-                self.update_program(&ProjectEntry::Inferred, logger);
+                self.update_program(db, &ProjectEntry::Inferred, logger);
             }
         } else if let Some(synthetic_id) = project_id.synthetic() {
             if let Some(entry) = self.synthetic_projects.load(&synthetic_id) {
-                self.update_program(&ProjectEntry::Synthetic(entry), logger);
+                self.update_program(db, &ProjectEntry::Synthetic(entry), logger);
             }
         } else if let Some(configured_id) = project_id.configured()
             && let Some(entry) = self.configured_projects.load(&configured_id)
         {
-            self.update_program(&ProjectEntry::Configured(entry), logger);
+            self.update_program(db, &ProjectEntry::Configured(entry), logger);
         }
 
         if !logger.is_nil() {
@@ -1048,6 +1082,7 @@ impl ProjectCollectionBuilder {
     // projectcollectionbuilder.go:730
     pub(crate) fn did_request_project_trees(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         project_tree_request: &ProjectTreeRequest,
         logger: &LogTree,
     ) {
@@ -1063,7 +1098,7 @@ impl ProjectCollectionBuilder {
         // Go queues these on a work group; tsrs's work group runs queued functions on the calling thread, last
         // queued first, which `projectTreeWork` reproduces with an explicit stack (the queued functions queue
         // more work on the same group).
-        let wg: RefCell<Vec<ProjectTreeWork>> = RefCell::new(Vec::new());
+        let wg: RefCell<Vec<ProjectTreeWork<'db>>> = RefCell::new(Vec::new());
         wg.borrow_mut().extend(current_projects.into_iter().map(ProjectTreeWork::Project));
         loop {
             let work = wg.borrow_mut().pop();
@@ -1078,6 +1113,7 @@ impl ProjectCollectionBuilder {
                                 || project.has_potential_project_reference(project_tree_request))
                         {
                             self.update_program(
+                                db,
                                 &ProjectEntry::Configured(Arc::clone(&entry)),
                                 logger,
                             );
@@ -1113,6 +1149,7 @@ impl ProjectCollectionBuilder {
                         )
                         .unwrap();
                     self.update_program(
+                        db,
                         &ProjectEntry::Configured(Arc::clone(&child_project_entry)),
                         logger,
                     );
@@ -1131,9 +1168,9 @@ impl ProjectCollectionBuilder {
 
         // Updated configured projects may have moved open files in or out of the inferred project.
         // Callers iterate over all language service projects, so the inferred one needs a program too.
-        self.cleanup_inferred_project(logger);
+        self.cleanup_inferred_project(db, logger);
         if self.inferred_project.value().is_some() {
-            self.update_program(&ProjectEntry::Inferred, logger);
+            self.update_program(db, &ProjectEntry::Inferred, logger);
         }
 
         if !logger.is_nil() {
@@ -1147,8 +1184,8 @@ impl ProjectCollectionBuilder {
 
     // projectcollectionbuilder.go:761
     fn ensure_project_tree(
-        wg: &RefCell<Vec<ProjectTreeWork>>,
-        entry: &Arc<SyncMapEntry<ConfiguredProjectID, Project>>,
+        wg: &RefCell<Vec<ProjectTreeWork<'db>>>,
+        entry: &Arc<SyncMapEntry<ConfiguredProjectID, Project<'db>>>,
         _project_tree_request: &ProjectTreeRequest,
         seen_projects: &SyncSet<ConfiguredProjectID>,
         _logger: &LogTree,
@@ -1188,18 +1225,19 @@ impl ProjectCollectionBuilder {
     // projectcollectionbuilder.go:815
     pub(crate) fn did_update_ata_state(
         &self,
-        ata_changes: &FxHashMap<ID, Arc<ATAStateChange>>,
+        ata_changes: &FxHashMap<ID, Arc<ATAStateChange<'db>>>,
         logger: &LogTree,
     ) {
-        let update_project = |project: &dyn Value<Project>, ata_change: &ATAStateChange| {
+        let update_project = |project: &dyn Value<Project<'db>>,
+                              ata_change: &ATAStateChange<'db>| {
             project.change_if(
-                &mut |p: &Project| {
+                &mut |p: &Project<'db>| {
                     // Consistency check: the ATA demands (project options, unresolved imports) of this project
                     // has not changed since the time the ATA request was dispatched; the change can still be
                     // applied to this project in its current state.
                     ata_change.typings_info.as_ref().unwrap().equals(&p.compute_typings_info())
                 },
-                &mut |p: &mut Project| {
+                &mut |p: &mut Project<'db>| {
                     // We checked before triggering this change (in Session.triggerATAForUpdatedProjects) that
                     // the set of typings files is actually different.
                     p.installed_typings_info.clone_from(&ata_change.typings_info);
@@ -1266,7 +1304,7 @@ impl ProjectCollectionBuilder {
             return;
         }
         self.for_each_project(|entry| {
-            self.value_of(entry).change(&mut |project: &mut Project| {
+            self.value_of(entry).change(&mut |project: &mut Project<'db>| {
                 project.dirty = true;
                 project.dirty_file_path = Path::default();
                 logger.logf(format_args!(
@@ -1281,11 +1319,12 @@ impl ProjectCollectionBuilder {
     // projectcollectionbuilder.go:893
     fn mark_projects_affected_by_config_changes(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         config_change_result: &ChangeFileResult,
         logger: &LogTree,
     ) -> bool {
         for project_id in config_change_result.affected_projects.iter().flatten() {
-            let mut project: Option<ProjectEntry> = None;
+            let mut project: Option<ProjectEntry<'db>> = None;
             if project_id.inferred().is_some() {
                 project = Some(ProjectEntry::Inferred);
             } else {
@@ -1307,8 +1346,8 @@ impl ProjectCollectionBuilder {
                 _ => panic!("project {project_id} affected by config change not found"),
             };
             self.value_of(project).change_if(
-                &mut |p: &Project| !p.dirty || !p.dirty_file_path.0.is_empty(),
-                &mut |p: &mut Project| {
+                &mut |p: &Project<'db>| !p.dirty || !p.dirty_file_path.0.is_empty(),
+                &mut |p: &mut Project<'db>| {
                     p.dirty = true;
                     p.dirty_file_path = Path::default();
                     logger.logf(format_args!(
@@ -1325,7 +1364,8 @@ impl ProjectCollectionBuilder {
                 continue;
             };
             let file_name = overlay.base.file_name.clone();
-            let _ = self.ensure_configured_project_and_ancestors_for_file(&file_name, path, logger);
+            let _ =
+                self.ensure_configured_project_and_ancestors_for_file(db, &file_name, path, logger);
             has_changes = true;
         }
 
@@ -1333,8 +1373,14 @@ impl ProjectCollectionBuilder {
     }
 
     // projectcollectionbuilder.go:944
-    fn find_default_project(&self, file_name: &str, path: &Path) -> Option<ProjectEntry> {
-        if let Some(configured_project) = self.find_default_configured_project(file_name, path) {
+    fn find_default_project(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        file_name: &str,
+        path: &Path,
+    ) -> Option<ProjectEntry<'db>> {
+        if let Some(configured_project) = self.find_default_configured_project(db, file_name, path)
+        {
             return Some(ProjectEntry::Configured(configured_project));
         }
         if let Some(key) = self.file_default_project(path)
@@ -1354,9 +1400,10 @@ impl ProjectCollectionBuilder {
     // projectcollectionbuilder.go:963
     fn find_default_configured_project(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         file_name: &str,
         path: &Path,
-    ) -> Option<Arc<SyncMapEntry<ConfiguredProjectID, Project>>> {
+    ) -> Option<Arc<SyncMapEntry<ConfiguredProjectID, Project<'db>>>> {
         if let Some(key) = self.file_default_project(path)
             && let Some(configured_id) = key.configured()
             && let Some(entry) = self.configured_projects.load(&configured_id)
@@ -1367,7 +1414,7 @@ impl ProjectCollectionBuilder {
         let mut configured_project_paths: Vec<Path> = Vec::new();
         let mut configured_projects: FxHashMap<
             Path,
-            Arc<SyncMapEntry<ConfiguredProjectID, Project>>,
+            Arc<SyncMapEntry<ConfiguredProjectID, Project<'db>>>,
         > = FxHashMap::default();
         self.configured_projects.range(|entry| {
             let configured_path = entry.key().0;
@@ -1387,6 +1434,7 @@ impl ProjectCollectionBuilder {
         if multiple_candidates
             && let Some(p) = self
                 .find_or_create_default_configured_project_for_file(
+                    db,
                     file_name,
                     path,
                     ProjectLoadKind::Find,
@@ -1403,11 +1451,13 @@ impl ProjectCollectionBuilder {
     // projectcollectionbuilder.go:995
     fn ensure_configured_project_and_ancestors_for_file(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         file_name: &str,
         path: &Path,
         logger: &LogTree,
-    ) -> SearchResult {
+    ) -> SearchResult<'db> {
         let mut result = self.find_or_create_default_configured_project_for_file(
+            db,
             file_name,
             path,
             ProjectLoadKind::Create,
@@ -1424,7 +1474,7 @@ impl ProjectCollectionBuilder {
         &self,
         file_name: &str,
         path: &Path,
-        open_result: &mut SearchResult,
+        open_result: &mut SearchResult<'db>,
         logger: &LogTree,
     ) {
         let mut project = open_result.project.as_ref().unwrap().value().unwrap();
@@ -1479,36 +1529,38 @@ impl ProjectCollectionBuilder {
     // projectcollectionbuilder.go:1131
     fn find_or_create_default_configured_project_worker(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         file_name: &str,
         path: &Path,
         config_file_name: &str,
         load_kind: ProjectLoadKind,
         visited: Option<Arc<SyncSet<SearchNodeKey>>>,
-        mut fallback: Option<SearchResult>,
+        mut fallback: Option<SearchResult<'db>>,
         logger: &LogTree,
-    ) -> SearchResult {
-        let configs: SyncMap<Path, P<ParsedCommandLine>> = SyncMap::default();
+    ) -> SearchResult<'db> {
+        let configs: SyncMap<Path, P<'db, ParsedCommandLine<'db>>> = SyncMap::default();
         let visited = visited.unwrap_or_default();
 
         // A nil LogTree suppresses logging during cached-match checks.
-        let config_may_contain_file = |config: P<ParsedCommandLine>, logger: &LogTree| -> bool {
-            if config.file_names().is_empty() {
-                // A solution config can still lead to a match through its references.
-                logger.log("Project does not contain file (no root files)");
-                return false;
-            }
-            // !!! what about declaration files in node_modules? wouldn't it be better to
-            //     check project inclusion if the project is already loaded?
-            if config.compiler_options().unwrap().composite.is_true()
-                && !config.file_names_by_path().contains_key(path)
-            {
-                logger.log("Project does not contain file (by composite config inclusion)");
-                return false;
-            }
-            true
-        };
+        let config_may_contain_file =
+            |config: P<'db, ParsedCommandLine<'db>>, logger: &LogTree| -> bool {
+                if config.file_names().is_empty() {
+                    // A solution config can still lead to a match through its references.
+                    logger.log("Project does not contain file (no root files)");
+                    return false;
+                }
+                // !!! what about declaration files in node_modules? wouldn't it be better to
+                //     check project inclusion if the project is already loaded?
+                if config.compiler_options().unwrap().composite.is_true()
+                    && !config.file_names_by_path().contains_key(path)
+                {
+                    logger.log("Project does not contain file (by composite config inclusion)");
+                    return false;
+                }
+                true
+            };
 
-        let file_inclusion = |project: &Project, logger: &LogTree| -> (bool, bool) {
+        let file_inclusion = |project: &Project<'db>, logger: &LogTree| -> (bool, bool) {
             if !project.contains_file(path) {
                 logger.log("Project does not contain file");
                 return (false, false);
@@ -1526,6 +1578,7 @@ impl ProjectCollectionBuilder {
         let visit = |node: &SearchNode| -> (bool, bool) {
             let config_file_path = (self.to_path)(&node.config_file_name);
             let Some(config) = self.config_file_registry_builder.find_or_acquire_config_for_file(
+                db,
                 &node.config_file_name,
                 &config_file_path,
                 path,
@@ -1552,7 +1605,11 @@ impl ProjectCollectionBuilder {
 
             if node.load_kind == ProjectLoadKind::Create {
                 // Ensure project is up to date before checking for file inclusion
-                self.update_program(&ProjectEntry::Configured(Arc::clone(&project)), &node.logger);
+                self.update_program(
+                    db,
+                    &ProjectEntry::Configured(Arc::clone(&project)),
+                    &node.logger,
+                );
             }
 
             file_inclusion(&project.value().unwrap(), &node.logger)
@@ -1684,7 +1741,7 @@ impl ProjectCollectionBuilder {
         );
 
         let mut retain: Set<Path> = Set::default();
-        let mut project: Option<Arc<SyncMapEntry<ConfiguredProjectID, Project>>> = None;
+        let mut project: Option<Arc<SyncMapEntry<ConfiguredProjectID, Project<'db>>>> = None;
         if !search.path.is_empty() {
             project = self
                 .configured_projects
@@ -1723,6 +1780,7 @@ impl ProjectCollectionBuilder {
         );
         if !ancestor_config_name.is_empty() {
             return self.find_or_create_default_configured_project_worker(
+                db,
                 file_name,
                 path,
                 &ancestor_config_name,
@@ -1748,11 +1806,12 @@ impl ProjectCollectionBuilder {
     // projectcollectionbuilder.go:1216
     fn find_or_create_default_configured_project_for_file(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         file_name: &str,
         path: &Path,
         load_kind: ProjectLoadKind,
         logger: &LogTree,
-    ) -> SearchResult {
+    ) -> SearchResult<'db> {
         if let Some(key) = self.file_default_project(path) {
             if key.inferred().is_some() {
                 // The file belongs to the inferred project
@@ -1768,6 +1827,7 @@ impl ProjectCollectionBuilder {
         if !config_file_name.is_empty() {
             let start_time = Instant::now();
             let result = self.find_or_create_default_configured_project_worker(
+                db,
                 file_name,
                 path,
                 &config_file_name,
@@ -1803,7 +1863,7 @@ impl ProjectCollectionBuilder {
         config_file_path: &Path,
         load_kind: ProjectLoadKind,
         logger: &LogTree,
-    ) -> Option<Arc<SyncMapEntry<ConfiguredProjectID, Project>>> {
+    ) -> Option<Arc<SyncMapEntry<ConfiguredProjectID, Project<'db>>>> {
         if load_kind == ProjectLoadKind::Find {
             return self.configured_projects.load(&ConfiguredProjectID(config_file_path.clone()));
         }
@@ -1817,6 +1877,7 @@ impl ProjectCollectionBuilder {
     // projectcollectionbuilder.go:1275
     fn update_inferred_project_roots(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         root_file_names: Vec<String>,
         logger: &LogTree,
     ) -> bool {
@@ -1825,7 +1886,7 @@ impl ProjectCollectionBuilder {
             .filter(|f| self.is_supported_in_inferred_project(f))
             .collect();
         let mut project_references: Option<Vec<ProjectReference>> = None;
-        let mut config_file_parsing_diagnostics: Vec<P<Diagnostic>> = Vec::new();
+        let mut config_file_parsing_diagnostics: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
         if let Some(project) = self.inferred_project.value() {
             let command_line = project.command_line.unwrap();
             project_references = (!command_line.project_references_is_nil())
@@ -1833,6 +1894,7 @@ impl ProjectCollectionBuilder {
             config_file_parsing_diagnostics.clone_from(&command_line.errors);
         }
         self.update_inferred_project(
+            db,
             root_file_names,
             self.compiler_options_for_inferred_projects,
             project_references,
@@ -1845,18 +1907,20 @@ impl ProjectCollectionBuilder {
     // projectcollectionbuilder.go:1286
     fn update_or_create_synthetic_project(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         project_id: SyntheticProjectID,
         root_file_names: Vec<String>,
-        compiler_options: Option<P<CompilerOptions>>,
+        compiler_options: Option<P<'db, CompilerOptions>>,
         project_references: Option<Vec<ProjectReference>>,
-        config_file_parsing_diagnostics: Vec<P<Diagnostic>>,
-        module_resolver_factory: ModuleResolverFactoryRef,
+        config_file_parsing_diagnostics: Vec<P<'db, Diagnostic<'db>>>,
+        module_resolver_factory: ModuleResolverFactoryRef<'db>,
         module_resolver_id: u64,
         content_mappers: Vec<Mapper>,
         logger: &LogTree,
-    ) -> Arc<SyncMapEntry<SyntheticProjectID, Project>> {
+    ) -> Arc<SyncMapEntry<SyntheticProjectID, Project<'db>>> {
         let Some(project) = self.synthetic_projects.load(&project_id) else {
             let mut synthetic_project = new_synthetic_project(
+                db,
                 &project_id,
                 &self.session_options.current_directory,
                 compiler_options.unwrap(),
@@ -1878,6 +1942,7 @@ impl ProjectCollectionBuilder {
         let compiler_options = compiler_options
             .unwrap_or_else(|| current_project.command_line.unwrap().compiler_options().unwrap());
         let new_command_line = new_inferred_project_command_line(
+            db,
             compiler_options,
             root_file_names.clone(),
             project_references.clone(),
@@ -1923,10 +1988,11 @@ impl ProjectCollectionBuilder {
     // updateInferredProject preserves the current command line when roots/options are unchanged.
     pub(crate) fn update_inferred_project(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         root_file_names: Vec<String>,
-        compiler_options: Option<P<CompilerOptions>>,
+        compiler_options: Option<P<'db, CompilerOptions>>,
         project_references: Option<Vec<ProjectReference>>,
-        config_file_parsing_diagnostics: Vec<P<Diagnostic>>,
+        config_file_parsing_diagnostics: Vec<P<'db, Diagnostic<'db>>>,
         content_mappers: Vec<Mapper>,
         logger: &LogTree,
     ) -> bool {
@@ -1936,6 +2002,7 @@ impl ProjectCollectionBuilder {
         let mut root_file_names = root_file_names;
         root_file_names.sort();
         self.update_or_create_inferred_project(
+            db,
             root_file_names,
             compiler_options,
             project_references,
@@ -1969,15 +2036,17 @@ impl ProjectCollectionBuilder {
     // The caller transfers ownership of rootFileNames.
     fn update_or_create_inferred_project(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         root_file_names: Vec<String>,
-        compiler_options: Option<P<CompilerOptions>>,
+        compiler_options: Option<P<'db, CompilerOptions>>,
         project_references: Option<Vec<ProjectReference>>,
-        config_file_parsing_diagnostics: Vec<P<Diagnostic>>,
+        config_file_parsing_diagnostics: Vec<P<'db, Diagnostic<'db>>>,
         content_mappers: Vec<Mapper>,
         logger: &LogTree,
     ) -> bool {
         let Some(project) = self.inferred_project.value() else {
             let project = new_inferred_project(
+                db,
                 &self.session_options.current_directory,
                 compiler_options,
                 root_file_names,
@@ -1994,6 +2063,7 @@ impl ProjectCollectionBuilder {
         let compiler_options = compiler_options
             .unwrap_or_else(|| project.command_line.unwrap().compiler_options().unwrap());
         let new_command_line = new_inferred_project_command_line(
+            db,
             compiler_options,
             root_file_names.clone(),
             project_references.clone(),
@@ -2006,7 +2076,7 @@ impl ProjectCollectionBuilder {
         );
 
         self.inferred_project.change_if(
-            &mut |p: &Project| {
+            &mut |p: &Project<'db>| {
                 let command_line = p.command_line.unwrap();
                 command_line.file_names() != new_command_line.file_names()
                     || !compiler_options_deep_equal(
@@ -2020,7 +2090,7 @@ impl ProjectCollectionBuilder {
                     || !diagnostics_equal(&command_line.errors, &config_file_parsing_diagnostics)
                     || command_line.content_mappers() != new_command_line.content_mappers()
             },
-            &mut |p: &mut Project| {
+            &mut |p: &mut Project<'db>| {
                 if !logger.is_nil() {
                     logger.log(&format!(
                         "Updating inferred project config with {} root files",
@@ -2056,7 +2126,12 @@ impl ProjectCollectionBuilder {
     // projectcollectionbuilder.go:1440
     // updateProgram updates the program for the given project entry if necessary. It returns
     // a boolean indicating whether the update could have caused any structure-affecting changes.
-    fn update_program(&self, entry: &ProjectEntry, logger: &LogTree) -> bool {
+    fn update_program(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        entry: &ProjectEntry<'db>,
+        logger: &LogTree,
+    ) -> bool {
         let value = self.value_of(entry);
         let mut update_program = false;
         let mut delete_project = false;
@@ -2065,10 +2140,11 @@ impl ProjectCollectionBuilder {
         let start_time = Instant::now();
         let mut notified_loading = false;
         let mut display_name = String::new();
-        value.locked(&mut |entry: &dyn Value<Project>| {
+        value.locked(&mut |entry: &dyn Value<Project<'db>>| {
             let current = entry.value().unwrap();
             if current.kind == Kind::Configured {
                 let command_line = self.config_file_registry_builder.acquire_config_for_project(
+                    db,
                     current.config_file_name(),
                     &current.config_file_path,
                     &current.id(),
@@ -2081,7 +2157,7 @@ impl ProjectCollectionBuilder {
                 };
                 if current.command_line != Some(command_line) {
                     update_program = true;
-                    entry.change(&mut |p: &mut Project| {
+                    entry.change(&mut |p: &mut Project<'db>| {
                         p.set_command_line(Some(command_line));
                     });
                 }
@@ -2102,18 +2178,19 @@ impl ProjectCollectionBuilder {
             self.delete_project(entry, logger);
         }
         if update_program {
-            value.locked(&mut |entry: &dyn Value<Project>| {
-                entry.change(&mut |project: &mut Project| {
+            value.locked(&mut |entry: &dyn Value<Project<'db>>| {
+                entry.change(&mut |project: &mut Project<'db>| {
                     let old_host = project.host.clone();
                     let old_program = project.program.clone();
                     let old_checker_pool = project.checker_pool.clone();
                     project.host = Some(new_compiler_host(
+                        db,
                         &project.current_directory.clone(),
                         project,
                         self,
                         logger.fork("CompilerHost"),
                     ));
-                    let result = project.create_program(&self.ctx);
+                    let result = project.create_program(db, &self.ctx);
                     let mut watched_files: Vec<String> = Vec::new();
                     watched_files.extend(
                         project.command_line.unwrap().content_mappers().iter().filter_map(
@@ -2200,14 +2277,14 @@ impl ProjectCollectionBuilder {
     // projectcollectionbuilder.go:1543
     fn mark_files_changed(
         &self,
-        entry: &ProjectEntry,
+        entry: &ProjectEntry<'db>,
         paths: &[Path],
         change_type: lsproto::FileChangeType,
         logger: &LogTree,
     ) {
         let dirty_file_path: RefCell<Path> = RefCell::new(Path::default());
         self.value_of(entry).change_if(
-            &mut |p: &Project| {
+            &mut |p: &Project<'db>| {
                 let mut dirty = false;
                 if p.program.is_none() || p.dirty && p.dirty_file_path.0.is_empty() {
                     return false;
@@ -2248,7 +2325,7 @@ impl ProjectCollectionBuilder {
                 }
                 dirty || p.dirty_file_path != *dirty_file_path
             },
-            &mut |p: &mut Project| {
+            &mut |p: &mut Project<'db>| {
                 let dirty_file_path = dirty_file_path.borrow();
                 p.dirty = true;
                 p.dirty_file_path = dirty_file_path.clone();
@@ -2268,7 +2345,7 @@ impl ProjectCollectionBuilder {
     }
 
     // projectcollectionbuilder.go:1597
-    fn delete_project(&self, project: &ProjectEntry, logger: &LogTree) {
+    fn delete_project(&self, project: &ProjectEntry<'db>, logger: &LogTree) {
         let entry = self.value_of(project);
         let value = entry.value().unwrap();
         let project_id = value.id();
@@ -2296,8 +2373,8 @@ impl ProjectCollectionBuilder {
     // only the dropped references need to be released here.
     fn release_dropped_project_references(
         &self,
-        old_program: Option<&Program>,
-        new_program: Option<&Program>,
+        old_program: Option<&Program<'db>>,
+        new_program: Option<&Program<'db>>,
         project_id: &ID,
     ) {
         let Some(old_program) = old_program else {
@@ -2344,9 +2421,9 @@ fn log_change_file_result(result: &ChangeFileResult, logger: &LogTree) {
 }
 
 // A function queued on `DidRequestProjectTrees`' work group.
-enum ProjectTreeWork {
+enum ProjectTreeWork<'db> {
     Project(ConfiguredProjectID),
-    Child(Arc<Program>, P<ParsedCommandLine>),
+    Child(Arc<Program<'db>>, P<'db, ParsedCommandLine<'db>>),
 }
 
 #[derive(Clone)]
@@ -2363,8 +2440,8 @@ pub struct SearchNodeKey {
 }
 
 #[derive(Clone, Default)]
-pub struct SearchResult {
-    project: Option<Arc<SyncMapEntry<ConfiguredProjectID, Project>>>,
+pub struct SearchResult<'db> {
+    project: Option<Arc<SyncMapEntry<ConfiguredProjectID, Project<'db>>>>,
     retain: Set<Path>,
 }
 

@@ -66,22 +66,30 @@ fn with(changes: &[(&'static str, Option<&'static str>)]) -> Vec<(&'static str, 
     files
 }
 
-fn compiler_host(files: &[(&'static str, &'static str)]) -> Arc<dyn CompilerHost> {
-    let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files.iter().copied(), true));
-    new_compiler_host("/", fs, "", None, None, None)
-}
-
-fn compiler_program(files: &[(&'static str, &'static str)]) -> Arc<CompilerProgram> {
-    compiler_program_with(files, compiler_host(files))
-}
-
-fn compiler_program_with(
+fn compiler_host<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     files: &[(&'static str, &'static str)],
-    host: Arc<dyn CompilerHost>,
-) -> Arc<CompilerProgram> {
+) -> Arc<dyn CompilerHost<'db> + 'db> {
+    let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files.iter().copied(), true));
+    new_compiler_host(db, "/", fs, "", None, None, None)
+}
+
+fn compiler_program<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    files: &[(&'static str, &'static str)],
+) -> Arc<CompilerProgram<'db>> {
+    compiler_program_with(db, files, compiler_host(db, files))
+}
+
+fn compiler_program_with<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    files: &[(&'static str, &'static str)],
+    host: Arc<dyn CompilerHost<'db> + 'db>,
+) -> Arc<CompilerProgram<'db>> {
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files.iter().copied(), true));
     let config_host: &'static ConfigHost = Box::leak(Box::new(ConfigHost { fs }));
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
+        db,
         "/src/tsconfig.json",
         None,
         None,
@@ -90,19 +98,20 @@ fn compiler_program_with(
     );
     assert_eq!(diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
     new_program(
+        db,
         &tsrs_compiler::Context::default(),
-        ProgramOptions::new(P::new(config.unwrap()), host),
+        ProgramOptions::new(db.store_config(config.unwrap()), host),
     )
     .unwrap()
 }
 
 // A host that hands out the file it parsed first for each path, like the watch's source file cache.
-struct CachingHost {
-    inner: Arc<dyn CompilerHost>,
-    cache: Arc<Mutex<rustc_hash::FxHashMap<Path, P<tsrs_ast::SourceFile>>>>,
+struct CachingHost<'db> {
+    inner: Arc<dyn CompilerHost<'db> + 'db>,
+    cache: Arc<Mutex<rustc_hash::FxHashMap<Path, P<'db, tsrs_ast::SourceFile<'db>>>>>,
 }
 
-impl CompilerHost for CachingHost {
+impl<'db> CompilerHost<'db> for CachingHost<'db> {
     fn fs(&self) -> &dyn FS {
         self.inner.fs()
     }
@@ -118,7 +127,7 @@ impl CompilerHost for CachingHost {
     fn get_source_file(
         &self,
         opts: tsrs_ast::SourceFileParseOptions,
-    ) -> Option<P<tsrs_ast::SourceFile>> {
+    ) -> Option<P<'db, tsrs_ast::SourceFile<'db>>> {
         if let Some(&file) = self.cache.lock().unwrap().get(&opts.path) {
             return Some(file);
         }
@@ -131,7 +140,7 @@ impl CompilerHost for CachingHost {
         &self,
         parse_options: tsrs_ast::SourceFileParseOptions,
         mapper: &tsrs_tsoptions::Mapper,
-    ) -> Result<tsrs_contentmapper::SourceFiles, tsrs_contentmapper::Error> {
+    ) -> Result<tsrs_contentmapper::SourceFiles<'db>, tsrs_contentmapper::Error> {
         self.inner.get_content_mapped_source_files(parse_options, mapper)
     }
     fn content_mapper_project(&self) -> Option<Arc<dyn tsrs_contentmapper::Project>> {
@@ -141,23 +150,27 @@ impl CompilerHost for CachingHost {
         &self,
         file_name: &str,
         path: Path,
-    ) -> Option<P<tsoptions::ParsedCommandLine>> {
+    ) -> Option<P<'db, tsoptions::ParsedCommandLine<'db>>> {
         self.inner.get_resolved_project_reference(file_name, path)
     }
 }
 
-fn incremental(program: Arc<CompilerProgram>, old: Option<Arc<Program>>) -> Arc<Program> {
+fn incremental<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    program: Arc<CompilerProgram<'db>>,
+    old: Option<Arc<Program<'db>>>,
+) -> Arc<Program<'db>> {
     tsrs_incremental::new_program(
         program,
         old,
-        tsrs_incremental::create_host(compiler_host(&FILES)),
+        tsrs_incremental::create_host(compiler_host(db, &FILES)),
         None,
         false,
     )
 }
 
 // Per file: the version, whether it affects the global scope, and its references, sorted.
-fn file_states(program: &Program) -> Vec<(Path, String, bool, Vec<String>)> {
+fn file_states(program: &Program<'_>) -> Vec<(Path, String, bool, Vec<String>)> {
     let snapshot = &program.snapshot;
     let mut paths = snapshot.file_infos.keys();
     paths.sort();
@@ -175,7 +188,7 @@ fn file_states(program: &Program) -> Vec<(Path, String, bool, Vec<String>)> {
         .collect()
 }
 
-fn changed_files(program: &Program) -> Vec<String> {
+fn changed_files(program: &Program<'_>) -> Vec<String> {
     let mut changed: Vec<String> = program
         .snapshot
         .changed_files_set
@@ -189,18 +202,21 @@ fn changed_files(program: &Program) -> Vec<String> {
 
 #[test]
 fn a_reused_program_has_the_snapshot_of_a_fresh_one() {
-    let old_program = compiler_program(&FILES);
-    let old = incremental(Arc::clone(&old_program), None);
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let old_program = compiler_program(db, &FILES);
+    let old = incremental(db, Arc::clone(&old_program), None);
     let edited = with(&[("/src/a.ts", Some("export const a = 1;\nconst local = 2;\n"))]);
     let (reused, _, ok) =
-        old_program.reuse_program(&Path::from("/src/a.ts"), compiler_host(&edited), None, None);
+        old_program.reuse_program(&Path::from("/src/a.ts"), compiler_host(db, &edited), None, None);
     assert!(ok);
-    let reused = incremental(reused.unwrap(), Some(Arc::clone(&old)));
+    let reused = incremental(db, reused.unwrap(), Some(Arc::clone(&old)));
 
     // The same files, parsed again: nothing is shared with the old state's program.
-    let fresh_program = compiler_program(&edited);
-    let fresh = incremental(Arc::clone(&fresh_program), Some(Arc::clone(&old)));
-    let from_scratch = incremental(Arc::clone(&fresh_program), None);
+    let fresh_program = compiler_program(db, &edited);
+    let fresh = incremental(db, Arc::clone(&fresh_program), Some(Arc::clone(&old)));
+    let from_scratch = incremental(db, Arc::clone(&fresh_program), None);
 
     assert_eq!(file_states(&reused), file_states(&from_scratch));
     assert_eq!(file_states(&fresh), file_states(&from_scratch));
@@ -214,6 +230,9 @@ fn a_reused_program_has_the_snapshot_of_a_fresh_one() {
 // they are the ones a fresh snapshot computes when the reparsed file declares module augmentations or ambient modules.
 #[test]
 fn a_reused_program_keeps_the_references_of_the_other_files() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for (name, text) in [
         (
             "/src/aug.ts",
@@ -225,16 +244,16 @@ fn a_reused_program_keeps_the_references_of_the_other_files() {
         ),
         ("/src/g.ts", "declare var g: string;\n"),
     ] {
-        let old_program = compiler_program(&FILES);
-        let old = incremental(Arc::clone(&old_program), None);
+        let old_program = compiler_program(db, &FILES);
+        let old = incremental(db, Arc::clone(&old_program), None);
         let edited = with(&[(name, Some(text))]);
         let (reused, _, ok) =
-            old_program.reuse_program(&Path::from(name), compiler_host(&edited), None, None);
+            old_program.reuse_program(&Path::from(name), compiler_host(db, &edited), None, None);
         assert!(ok, "{name}");
-        let reused = incremental(reused.unwrap(), Some(Arc::clone(&old)));
+        let reused = incremental(db, reused.unwrap(), Some(Arc::clone(&old)));
         assert_eq!(
             file_states(&reused),
-            file_states(&incremental(compiler_program(&edited), None)),
+            file_states(&incremental(db, compiler_program(db, &edited), None)),
             "{name}"
         );
         assert_eq!(changed_files(&reused), [name]);
@@ -243,8 +262,15 @@ fn a_reused_program_keeps_the_references_of_the_other_files() {
 
 #[test]
 fn deleting_a_global_file_changes_every_file() {
-    let old = incremental(compiler_program(&FILES), None);
-    let new = incremental(compiler_program(&with(&[("/src/g.ts", None)])), Some(Arc::clone(&old)));
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let old = incremental(db, compiler_program(db, &FILES), None);
+    let new = incremental(
+        db,
+        compiler_program(db, &with(&[("/src/g.ts", None)])),
+        Some(Arc::clone(&old)),
+    );
     assert_eq!(
         changed_files(&new),
         ["/src/a.ts", "/src/aug.ts", "/src/b.ts", "/src/c.ts", "/src/d.ts", "/src/m.d.ts"]
@@ -253,17 +279,28 @@ fn deleting_a_global_file_changes_every_file() {
 
 #[test]
 fn deleting_a_module_changes_its_importers_only() {
-    let old = incremental(compiler_program(&FILES), None);
-    let new = incremental(compiler_program(&with(&[("/src/d.ts", None)])), Some(Arc::clone(&old)));
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let old = incremental(db, compiler_program(db, &FILES), None);
+    let new = incremental(
+        db,
+        compiler_program(db, &with(&[("/src/d.ts", None)])),
+        Some(Arc::clone(&old)),
+    );
     assert_eq!(changed_files(&new), [] as [std::string::String; 0]);
     assert!(new.snapshot.build_info_emit_pending.get());
 }
 
 #[test]
 fn a_file_that_stops_affecting_the_global_scope_changes_every_file() {
-    let old = incremental(compiler_program(&FILES), None);
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let old = incremental(db, compiler_program(db, &FILES), None);
     let new = incremental(
-        compiler_program(&with(&[("/src/g.ts", Some("export {};\ndeclare var g: number;\n"))])),
+        db,
+        compiler_program(db, &with(&[("/src/g.ts", Some("export {};\ndeclare var g: number;\n"))])),
         Some(Arc::clone(&old)),
     );
     assert_eq!(
@@ -282,14 +319,17 @@ fn a_file_that_stops_affecting_the_global_scope_changes_every_file() {
 
 #[test]
 fn a_new_ambient_module_changes_the_shared_references() {
-    let old_program = compiler_program(&FILES);
-    let old = incremental(Arc::clone(&old_program), None);
-    let new_program = compiler_program(&with(&[(
-        "/src/n.d.ts",
-        Some("declare module \"n\" { export const y: number; }\n"),
-    )]));
-    let new = incremental(Arc::clone(&new_program), Some(Arc::clone(&old)));
-    assert_eq!(file_states(&new), file_states(&incremental(Arc::clone(&new_program), None)));
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let old_program = compiler_program(db, &FILES);
+    let old = incremental(db, Arc::clone(&old_program), None);
+    let new_program = compiler_program(
+        db,
+        &with(&[("/src/n.d.ts", Some("declare module \"n\" { export const y: number; }\n"))]),
+    );
+    let new = incremental(db, Arc::clone(&new_program), Some(Arc::clone(&old)));
+    assert_eq!(file_states(&new), file_states(&incremental(db, Arc::clone(&new_program), None)));
     let a = file_states(&new).into_iter().find(|(p, ..)| p.as_str() == "/src/a.ts").unwrap();
     assert_eq!(a.3, ["/src/m.d.ts", "/src/n.d.ts"]);
 }
@@ -298,6 +338,9 @@ fn a_new_ambient_module_changes_the_shared_references() {
 // module resolution may differ (here a file that was missing appears).
 #[test]
 fn a_full_rebuild_that_shares_files_looks_up_their_references_again() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let cache = Arc::new(Mutex::new(rustc_hash::FxHashMap::default()));
     let before = with(&[("/src/e.ts", Some("import { x } from './x';\nexport const e = x;\n"))]);
     let after = with(&[
@@ -305,13 +348,15 @@ fn a_full_rebuild_that_shares_files_looks_up_their_references_again() {
         ("/src/x.ts", Some("export const x = 1;\n")),
     ]);
     let old_program = compiler_program_with(
+        db,
         &before,
-        Arc::new(CachingHost { inner: compiler_host(&before), cache: Arc::clone(&cache) }),
+        Arc::new(CachingHost { inner: compiler_host(db, &before), cache: Arc::clone(&cache) }),
     );
-    let old = incremental(Arc::clone(&old_program), None);
+    let old = incremental(db, Arc::clone(&old_program), None);
     let new_program = compiler_program_with(
+        db,
         &after,
-        Arc::new(CachingHost { inner: compiler_host(&after), cache }),
+        Arc::new(CachingHost { inner: compiler_host(db, &after), cache }),
     );
     let e = Path::from("/src/e.ts");
     assert_eq!(
@@ -319,15 +364,18 @@ fn a_full_rebuild_that_shares_files_looks_up_their_references_again() {
         new_program.get_source_file_by_path(&e),
         "e.ts is shared"
     );
-    let new = incremental(Arc::clone(&new_program), Some(Arc::clone(&old)));
-    assert_eq!(file_states(&new), file_states(&incremental(Arc::clone(&new_program), None)));
+    let new = incremental(db, Arc::clone(&new_program), Some(Arc::clone(&old)));
+    assert_eq!(file_states(&new), file_states(&incremental(db, Arc::clone(&new_program), None)));
     let e = file_states(&new).into_iter().find(|(p, ..)| p.as_str() == "/src/e.ts").unwrap();
     assert_eq!(e.3, ["/src/m.d.ts", "/src/x.ts"]);
 }
 
 #[test]
 fn mixed_deletions_visit_a_global_file_after_a_non_global_file() {
-    let old = incremental(compiler_program(&FILES), None);
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let old = incremental(db, compiler_program(db, &FILES), None);
     let deleted = [Path::from("/src/d.ts"), Path::from("/src/g.ts")];
     let ordered: Vec<Path> =
         old.snapshot.file_infos.keys().into_iter().filter(|path| deleted.contains(path)).collect();
@@ -343,7 +391,7 @@ fn mixed_deletions_visit_a_global_file_after_a_non_global_file() {
     old.snapshot.build_info_emit_pending.set(false);
 
     let remaining = with(&[("/src/d.ts", None), ("/src/g.ts", None)]);
-    let current = incremental(compiler_program(&remaining), Some(Arc::clone(&old)));
+    let current = incremental(db, compiler_program(db, &remaining), Some(Arc::clone(&old)));
     assert_eq!(
         changed_files(&current),
         ["/src/a.ts", "/src/aug.ts", "/src/b.ts", "/src/c.ts", "/src/m.d.ts"]
@@ -360,14 +408,17 @@ fn mixed_deletions_visit_a_global_file_after_a_non_global_file() {
 
 #[test]
 fn deleted_pending_paths_without_file_info_are_not_reused() {
-    let old = incremental(compiler_program(&FILES), None);
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let old = incremental(db, compiler_program(db, &FILES), None);
     let missing = Path::from("/src/missing.ts");
     assert!(old.snapshot.file_infos.load(&missing).is_none());
     old.snapshot.changed_files_set.add(missing.clone());
     old.snapshot.affected_files_pending_emit.store(missing.clone(), FileEmitKind::Js);
     old.snapshot.build_info_emit_pending.set(false);
 
-    let current = incremental(compiler_program(&FILES), Some(Arc::clone(&old)));
+    let current = incremental(db, compiler_program(db, &FILES), Some(Arc::clone(&old)));
     assert!(!current.snapshot.changed_files_set.has(&missing));
     assert!(current.snapshot.affected_files_pending_emit.load(&missing).is_none());
     assert!(current.snapshot.build_info_emit_pending.get());
@@ -391,18 +442,22 @@ fn deletion_test_files(config: &'static str, global: bool) -> Vec<(&'static str,
     files
 }
 
-fn deletion_test_program(files: &[(&'static str, &'static str)]) -> Arc<CompilerProgram> {
+fn deletion_test_program<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    files: &[(&'static str, &'static str)],
+) -> Arc<CompilerProgram<'db>> {
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files.iter().copied(), true));
-    compiler_program_with(files, new_compiler_host("/", fs, "/lib", None, None, None))
+    compiler_program_with(db, files, new_compiler_host(db, "/", fs, "/lib", None, None, None))
 }
 
 // Go newDeletionTestProgram: the program of the given roots under /project with the given options instead of a
 // tsconfig, the library also served under the default library name of those options.
-fn deletion_test_program_with_options(
+fn deletion_test_program_with_options<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     files: &[(&'static str, &'static str)],
     roots: &[&str],
-    options: P<CompilerOptions>,
-) -> Arc<CompilerProgram> {
+    options: P<'db, CompilerOptions>,
+) -> Arc<CompilerProgram<'db>> {
     let mut files: Vec<(String, &str)> =
         files.iter().map(|&(name, text)| (name.to_string(), text)).collect();
     let library = files.iter().find(|(name, _)| name == "/lib/lib.d.ts").unwrap().1;
@@ -410,7 +465,7 @@ fn deletion_test_program_with_options(
     files.retain(|(name, _)| *name != default_library);
     files.push((default_library, library));
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files, true));
-    let host = new_compiler_host("/project", fs, "/lib", None, None, None);
+    let host = new_compiler_host(db, "/project", fs, "/lib", None, None, None);
     let config = tsoptions::new_parsed_command_line(
         options,
         roots.iter().map(|name| tspath::get_normalized_absolute_path(name, "/project")).collect(),
@@ -420,14 +475,21 @@ fn deletion_test_program_with_options(
             use_case_sensitive_file_names: true,
         },
     );
-    new_program(&tsrs_compiler::Context::default(), ProgramOptions::new(P::new(config), host))
-        .unwrap()
+    new_program(
+        db,
+        &tsrs_compiler::Context::default(),
+        ProgramOptions::new(db.store_config(config), host),
+    )
+    .unwrap()
 }
 
 #[test]
 fn global_deletion_invalidates_live_default_library_diagnostics() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let before = deletion_test_files(DELETION_TEST_CONFIG, true);
-    let old = incremental(deletion_test_program(&before), None);
+    let old = incremental(db, deletion_test_program(db, &before), None);
     let ctx = Context::default();
     assert_eq!(old.get_semantic_diagnostics(&ctx, None).len(), 0);
     let library = Path::from("/lib/lib.d.ts");
@@ -439,7 +501,7 @@ fn global_deletion_invalidates_live_default_library_diagnostics() {
     );
 
     let after = deletion_test_files(DELETION_TEST_CONFIG, false);
-    let current = incremental(deletion_test_program(&after), Some(Arc::clone(&old)));
+    let current = incremental(db, deletion_test_program(db, &after), Some(Arc::clone(&old)));
     assert!(current.snapshot.semantic_diagnostics_per_file.load(&library).is_none());
     assert!(!current.snapshot.changed_files_set.has(&library));
     let diagnostics = current.get_semantic_diagnostics(&ctx, None);
@@ -449,16 +511,19 @@ fn global_deletion_invalidates_live_default_library_diagnostics() {
 
 #[test]
 fn global_deletion_preserves_skipped_default_library_diagnostics() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for config in [DELETION_TEST_SKIP_LIB_CONFIG, DELETION_TEST_SKIP_DEFAULT_LIB_CONFIG] {
         let before = deletion_test_files(config, true);
-        let old = incremental(deletion_test_program(&before), None);
+        let old = incremental(db, deletion_test_program(db, &before), None);
         let ctx = Context::default();
         assert_eq!(old.get_semantic_diagnostics(&ctx, None).len(), 0);
         let library = Path::from("/lib/lib.d.ts");
         let old_cache = old.snapshot.semantic_diagnostics_per_file.load(&library).unwrap();
 
         let after = deletion_test_files(config, false);
-        let current = incremental(deletion_test_program(&after), Some(Arc::clone(&old)));
+        let current = incremental(db, deletion_test_program(db, &after), Some(Arc::clone(&old)));
         let new_cache = current.snapshot.semantic_diagnostics_per_file.load(&library).unwrap();
         assert!(Arc::ptr_eq(&old_cache, &new_cache), "{config}");
         assert!(!current.snapshot.changed_files_set.has(&library), "{config}");
@@ -470,9 +535,12 @@ fn global_deletion_preserves_skipped_default_library_diagnostics() {
 // removing the one that affected the global scope invalidates every file.
 #[test]
 fn global_file_deletion_after_non_global_file() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for global_first in [false, true] {
         let files = deletion_test_files(DELETION_TEST_CONFIG, false);
-        let old = incremental(deletion_test_program(&files), None);
+        let old = incremental(db, deletion_test_program(db, &files), None);
         let deleted = [Path::from("/empty.d.ts"), Path::from("/globals.d.ts")];
         for path in &deleted {
             old.snapshot.file_infos.store(path.clone(), FileInfo::default());
@@ -490,7 +558,7 @@ fn global_file_deletion_after_non_global_file() {
         old.snapshot.file_infos.store(global.clone(), info);
         old.snapshot.build_info_emit_pending.set(false);
 
-        let current = incremental(deletion_test_program(&files), Some(Arc::clone(&old)));
+        let current = incremental(db, deletion_test_program(db, &files), Some(Arc::clone(&old)));
         assert!(
             current.snapshot.changed_files_set.has(&Path::from("/src/consumer.ts")),
             "global first: {global_first}"
@@ -539,8 +607,8 @@ fn restored_external_diagnostics_retain_source_text_and_keys() {
     };
 
     struct Reader;
-    impl BuildInfoReader for Reader {
-        fn read_build_info(&self, _: &tsoptions::ParsedCommandLine) -> Option<BuildInfo> {
+    impl<'db> BuildInfoReader<'db> for Reader {
+        fn read_build_info(&self, _: &tsoptions::ParsedCommandLine<'db>) -> Option<BuildInfo> {
             let external = BuildInfoDiagnostic {
                 code: 123,
                 source: "mapper".into(),
@@ -564,11 +632,14 @@ fn restored_external_diagnostics_retain_source_text_and_keys() {
             })
         }
     }
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
 
-    let program = incremental(compiler_program(&FILES), None);
+    let program = incremental(db, compiler_program(db, &FILES), None);
     let compiler = program.get_program();
     let file = compiler.get_source_file("/src/a.ts").unwrap();
     let Some(previous) = tsrs_incremental::read_build_info_program(
+        db,
         compiler.command_line(),
         &Reader,
         compiler.host().as_ref(),
@@ -593,6 +664,9 @@ fn restored_external_diagnostics_retain_source_text_and_keys() {
 // and empty ones.
 #[test]
 fn build_info_compiler_options_cached_round_trip() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let strings = |values: &[&str]| Some(values.iter().map(|&v| v.to_string()).collect::<Vec<_>>());
     for empty in [false, true] {
         let mut paths = OrderedMap::default();
@@ -619,9 +693,11 @@ fn build_info_compiler_options_cached_round_trip() {
             options.module_suffixes = strings(&[]);
             options.lib = strings(&[]);
         }
-        let options = P::new(options);
+        let options = P::new_owned(db, options);
         let program = incremental(
+            db,
             deletion_test_program_with_options(
+                db,
                 &[("/lib/lib.d.ts", DELETION_TEST_LIB), ("/project/consumer.ts", "export {};")],
                 &["consumer.ts"],
                 options,

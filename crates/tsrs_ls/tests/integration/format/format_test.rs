@@ -9,6 +9,9 @@ use tsrs_ls::lsutil;
 // format_test.go:15
 #[test]
 fn test_format_no_trailing_space() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let test_cases = [
         ("simple statement without trailing newline", "1;"),
         ("function call without trailing newline", "console.log('hello');"),
@@ -29,7 +32,7 @@ fn test_format_no_trailing_space() {
             settings(4, 4, 0, Tristate::True, |_| {}),
             "\n",
         );
-        let source_file = parse_for_test("/test.ts", text, ScriptKind::TS);
+        let source_file = parse_for_test(db, "/test.ts", text, ScriptKind::TS);
         let edits = format_document(&ctx, source_file);
         let new_text = apply_bulk_edits(text, &edits);
         // Formatting should not add trailing whitespace at end of file
@@ -49,6 +52,9 @@ fn test_format_no_trailing_space() {
 // same line as the previous token. The spacing rule compares token starts.
 #[test]
 fn test_format_template_tokens_on_same_line() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for (space, input, expected) in [
         (Tristate::False, "const a = `\n    ${ 1 }${ 1 }\n`;", "const a = `\n    ${1}${1}\n`;"),
         (Tristate::True, "const a = `\n    ${1}${1}\n`;", "const a = `\n    ${ 1 }${ 1 }\n`;"),
@@ -56,7 +62,7 @@ fn test_format_template_tokens_on_same_line() {
         let mut options = lsutil::get_default_format_code_settings();
         options.insert_space_after_opening_and_before_closing_template_string_braces = space;
         let ctx = with_format_code_settings(&FormatContext::default(), options, "\n");
-        let source_file = parse_for_test("/test.ts", input, ScriptKind::TS);
+        let source_file = parse_for_test(db, "/test.ts", input, ScriptKind::TS);
         let actual = apply_bulk_edits(input, &format_document(&ctx, source_file));
         assert_eq!(actual, expected);
     }
@@ -66,13 +72,16 @@ fn test_format_template_tokens_on_same_line() {
 // unterminated string; keep that exact formatting result in the Rust suite.
 #[test]
 fn test_format_jsx_attribute_with_unterminated_string() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let input = "const x = <HangupButton customClass = 'ha\n";
     let ctx = with_format_code_settings(
         &FormatContext::default(),
         lsutil::get_default_format_code_settings(),
         "\n",
     );
-    let source_file = parse_for_test("/a.tsx", input, ScriptKind::TSX);
+    let source_file = parse_for_test(db, "/a.tsx", input, ScriptKind::TSX);
     let actual = apply_bulk_edits(input, &format_document(&ctx, source_file));
     assert_eq!(actual, "const x = <HangupButton customClass='ha\n");
 }

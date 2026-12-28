@@ -8,7 +8,7 @@ use crate::utils::{intersection_type_parts, union_type_parts};
 
 pub struct NoGeneratedEmptyObjectType;
 
-fn is_empty_object_part(t: P<Type>, checker: &mut Checker) -> bool {
+fn is_empty_object_part<'db>(t: P<'db, Type<'db>>, checker: &mut Checker<'db>) -> bool {
     if !t.flags().intersects(TypeFlags::Object) {
         return false;
     }
@@ -31,11 +31,11 @@ fn is_empty_object_part(t: P<Type>, checker: &mut Checker) -> bool {
         && checker.is_type_assignable_to(checker.string_type, t)
 }
 
-fn is_empty_object_type(t: P<Type>, checker: &mut Checker) -> bool {
+fn is_empty_object_type<'db>(t: P<'db, Type<'db>>, checker: &mut Checker<'db>) -> bool {
     intersection_type_parts(&t).iter().all(|&part| is_empty_object_part(part, checker))
 }
 
-fn is_inside_intersection(node: P<Node>) -> bool {
+fn is_inside_intersection<'db>(node: P<'db, Node<'db>>) -> bool {
     let mut parent = node.parent();
     while let Some(p) = parent {
         if !matches!(p.kind(), Kind::ParenthesizedType | Kind::UnionType) {
@@ -46,7 +46,7 @@ fn is_inside_intersection(node: P<Node>) -> bool {
     false
 }
 
-fn check_node(node: P<Node>, context: &mut RuleContext<'_>) {
+fn check_node<'db>(node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
     let ty = context.checker.get_type_at_location(node);
     for &part in union_type_parts(&ty) {
         if is_empty_object_type(part, context.checker) {
@@ -60,12 +60,12 @@ fn check_node(node: P<Node>, context: &mut RuleContext<'_>) {
     }
 }
 
-impl Rule for NoGeneratedEmptyObjectType {
+impl<'db> Rule<'db> for NoGeneratedEmptyObjectType {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::IntersectionType | Kind::TypeReference))
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         if node.kind() == Kind::TypeReference
             && (node.as_type_reference_node().type_arguments().is_none()
                 // Newer typescript-go parses type heritage clauses (`interface ... extends` and

@@ -376,7 +376,7 @@ impl TokenStorage {
     /// Start at the requested byte offset and scan the first token.
     pub fn scanner_for_source_file<'text>(
         &'text self,
-        file: &'text SourceFile,
+        file: &'text SourceFile<'_>,
         pos: u32,
     ) -> Scanner<'text> {
         let mut s = self.scanner(file.text());
@@ -387,6 +387,11 @@ impl TokenStorage {
     }
 }
 
+impl<T: Send> TokenAllocator for tsrs_core::arena::GraphArena<T> {
+    fn copy(&self, value: &str) -> &str {
+        self.local().alloc_str(value)
+    }
+}
 impl TokenAllocator for TokenStorage {
     fn copy(&self, value: &str) -> &str {
         if value.is_empty() {
@@ -3676,21 +3681,24 @@ pub fn get_string_literal_source_offset(
     Some(s.state.pos as usize)
 }
 
-pub fn scan_token_at_position(source_file: P<SourceFile>, pos: u32) -> Kind {
+pub fn scan_token_at_position<'db>(source_file: P<'db, SourceFile<'db>>, pos: u32) -> Kind {
     let storage = TokenStorage::default();
     let s = storage.scanner_for_source_file(&source_file, pos);
     s.state.token
 }
 
-pub fn get_range_of_token_at_position(source_file: P<SourceFile>, pos: u32) -> TextRange {
+pub fn get_range_of_token_at_position<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    pos: u32,
+) -> TextRange {
     let storage = TokenStorage::default();
     let s = storage.scanner_for_source_file(&source_file, pos);
     TextRange::new(s.state.token_start, s.state.pos)
 }
 
-pub fn get_token_pos_of_node(
-    node: P<Node>,
-    source_file: P<SourceFile>,
+pub fn get_token_pos_of_node<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
     include_jsdoc: bool,
 ) -> u32 {
     // With nodes that have no width (i.e. 'Missing' nodes), we actually *don't*
@@ -3722,7 +3730,10 @@ pub fn get_token_pos_of_node(
     )
 }
 
-fn get_error_range_for_arrow_function(source_file: P<SourceFile>, node: P<Node>) -> TextRange {
+fn get_error_range_for_arrow_function<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+) -> TextRange {
     let pos = skip_trivia(
         source_file.text(),
         node.pos().expect_source("parsed nodes have source positions"),
@@ -3749,10 +3760,10 @@ fn get_error_range_for_arrow_function(source_file: P<SourceFile>, node: P<Node>)
     TextRange::new(pos, node.end().expect_source("parsed nodes have source positions"))
 }
 
-fn find_originating_jsdoc_satisfies_tag(
-    source_file: P<SourceFile>,
-    node: P<Node>,
-) -> Option<P<Node>> {
+fn find_originating_jsdoc_satisfies_tag<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let target_type = node.as_satisfies_expression().type_;
     if !target_type.flags().intersects(NodeFlags::Reparsed) {
         return None;
@@ -3763,7 +3774,7 @@ fn find_originating_jsdoc_satisfies_tag(
         if !cur.flags().intersects(NodeFlags::HasJSDoc) {
             continue;
         }
-        let mut first_satisfies_tag: Option<P<Node>> = None;
+        let mut first_satisfies_tag: Option<P<'db, Node<'db>>> = None;
         for &js_doc in cur.eager_jsdoc(Some(source_file.get())) {
             if let Some(tags) = js_doc.as_jsdoc().tags {
                 for &tag in tags.nodes() {
@@ -3787,7 +3798,10 @@ fn find_originating_jsdoc_satisfies_tag(
     None
 }
 
-pub fn get_error_range_for_node(source_file: P<SourceFile>, node: P<Node>) -> TextRange {
+pub fn get_error_range_for_node<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+) -> TextRange {
     let mut error_node = Some(node);
     match node.kind() {
         Kind::SourceFile => {
@@ -3970,7 +3984,10 @@ pub fn get_ecma_line_and_byte_offset_of_position(
     (line, byte_offset)
 }
 
-pub fn get_ecma_end_line_position(source_file: P<SourceFile>, line: usize) -> Option<u32> {
+pub fn get_ecma_end_line_position<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    line: usize,
+) -> Option<u32> {
     let text = source_file.text().as_bytes();
     let mut pos = get_ecma_line_starts(&*source_file)[line];
     loop {

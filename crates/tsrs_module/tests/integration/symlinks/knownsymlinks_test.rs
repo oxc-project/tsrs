@@ -1,8 +1,7 @@
-use tsrs_core::tspath::{self, Path};
-use tsrs_core::{RESOLUTION_MODE_NONE, ResolutionMode};
+use tsrs_core::RESOLUTION_MODE_NONE;
+use tsrs_core::tspath;
 
 use tsrs_module::symlinks::knownsymlinks::*;
-use tsrs_module::types::{ResolvedModule, ResolvedTypeReferenceDirective};
 
 #[test]
 fn test_new_known_symlink() {
@@ -155,6 +154,8 @@ fn test_is_node_modules_or_scoped_package_directory() {
 
 #[test]
 fn test_set_symlinks_from_resolutions() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let cache = new_known_symlink("/test/dir", true);
     let resolved_modules = [
         (
@@ -174,24 +175,18 @@ fn test_set_symlinks_from_resolutions() {
     ];
 
     cache.set_symlinks_from_resolutions(
-        |callback: &mut dyn FnMut(&ResolvedModule, &str, ResolutionMode, &Path), _file| {
+        |callback, _file| {
             for (original_path, resolved_path, module_name, mode, file_path) in &resolved_modules {
                 let resolution = tsrs_module::ResolvedModuleBuilder {
                     original_path,
                     resolved_file_name: resolved_path,
                     ..Default::default()
                 }
-                .finish();
+                .finish(db);
                 callback(&resolution, module_name, *mode, file_path);
             }
         },
-        |_callback: &mut dyn FnMut(
-            &ResolvedTypeReferenceDirective,
-            &str,
-            ResolutionMode,
-            &Path,
-        ),
-         _file| {
+        |_callback, _file| {
             // No type reference directives for this test
         },
     );

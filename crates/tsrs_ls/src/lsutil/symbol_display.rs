@@ -116,10 +116,10 @@ impl ScriptElementKindModifier {
 }
 
 // symbol_display.go:159
-pub(crate) fn get_symbol_kind(
-    type_checker: Option<&mut Checker>,
-    symbol: P<Symbol>,
-    location: P<Node>,
+pub(crate) fn get_symbol_kind<'db>(
+    type_checker: Option<&mut Checker<'db>>,
+    symbol: P<'db, Symbol<'db>>,
+    location: P<'db, Node<'db>>,
 ) -> ScriptElementKind {
     let result = get_symbol_kind_of_constructor_property_method_accessor_function_or_var(
         type_checker,
@@ -163,12 +163,12 @@ pub(crate) fn get_symbol_kind(
 }
 
 // symbol_display.go:198
-fn get_symbol_kind_of_constructor_property_method_accessor_function_or_var(
-    mut type_checker: Option<&mut Checker>,
-    symbol: P<Symbol>,
-    location: P<Node>,
+fn get_symbol_kind_of_constructor_property_method_accessor_function_or_var<'db>(
+    mut type_checker: Option<&mut Checker<'db>>,
+    symbol: P<'db, Symbol<'db>>,
+    location: P<'db, Node<'db>>,
 ) -> ScriptElementKind {
-    let roots: Vec<P<Symbol>> = match type_checker.as_deref_mut() {
+    let roots: Vec<P<'db, Symbol<'db>>> = match type_checker.as_deref_mut() {
         Some(c) => c.get_root_symbols(symbol),
         None => vec![symbol],
     };
@@ -279,7 +279,7 @@ fn get_symbol_kind_of_constructor_property_method_accessor_function_or_var(
 }
 
 // symbol_display.go:300
-fn is_first_declaration_of_symbol_parameter(symbol: P<Symbol>) -> bool {
+fn is_first_declaration_of_symbol_parameter<'db>(symbol: P<'db, Symbol<'db>>) -> bool {
     let declaration = symbol.declarations().first().copied();
     let result = ast::find_ancestor_or_quit(declaration, |n| {
         if ast::is_parameter_declaration(n) {
@@ -298,7 +298,7 @@ fn is_first_declaration_of_symbol_parameter(symbol: P<Symbol>) -> bool {
 }
 
 // symbol_display.go:318
-fn is_local_variable_or_function(symbol: P<Symbol>) -> bool {
+fn is_local_variable_or_function<'db>(symbol: P<'db, Symbol<'db>>) -> bool {
     if symbol.parent().is_some() {
         return false; // This is exported symbol
     }
@@ -332,9 +332,9 @@ fn is_local_variable_or_function(symbol: P<Symbol>) -> bool {
 }
 
 // symbol_display.go:350
-pub(crate) fn get_symbol_modifiers(
-    mut type_checker: Option<&mut Checker>,
-    symbol: Option<P<Symbol>>,
+pub(crate) fn get_symbol_modifiers<'db>(
+    mut type_checker: Option<&mut Checker<'db>>,
+    symbol: Option<P<'db, Symbol<'db>>>,
 ) -> ScriptElementKindModifier {
     let Some(symbol) = symbol else {
         return ScriptElementKindModifier::None;
@@ -357,9 +357,9 @@ pub(crate) fn get_symbol_modifiers(
 }
 
 // symbol_display.go:369
-fn get_normalized_symbol_modifiers(
-    mut type_checker: Option<&mut Checker>,
-    symbol: P<Symbol>,
+fn get_normalized_symbol_modifiers<'db>(
+    mut type_checker: Option<&mut Checker<'db>>,
+    symbol: P<'db, Symbol<'db>>,
 ) -> ScriptElementKindModifier {
     let mut modifier_set = ScriptElementKindModifier::None;
     if !symbol.declarations().is_empty() {
@@ -381,7 +381,10 @@ fn get_normalized_symbol_modifiers(
 }
 
 // symbol_display.go:390
-fn is_deprecated_declaration(type_checker: Option<&mut Checker>, declaration: P<Node>) -> bool {
+fn is_deprecated_declaration<'db>(
+    type_checker: Option<&mut Checker<'db>>,
+    declaration: P<'db, Node<'db>>,
+) -> bool {
     if let Some(c) = type_checker {
         return c.is_deprecated_declaration(declaration);
     }
@@ -389,9 +392,9 @@ fn is_deprecated_declaration(type_checker: Option<&mut Checker>, declaration: P<
 }
 
 // symbol_display.go:397
-fn get_node_modifiers(
-    type_checker: Option<&mut Checker>,
-    node: P<Node>,
+fn get_node_modifiers<'db>(
+    type_checker: Option<&mut Checker<'db>>,
+    node: P<'db, Node<'db>>,
     exclude_flags: ModifierFlags,
 ) -> ScriptElementKindModifier {
     let mut result = ScriptElementKindModifier::None;

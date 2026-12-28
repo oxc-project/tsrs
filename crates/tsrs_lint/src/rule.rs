@@ -18,39 +18,21 @@ pub enum Listener {
     ExpressionExit(Kind),
 }
 
-impl Listener {
-    const KIND_STRIDE: usize = Kind::Count as usize + 1;
-    pub(crate) const SLOT_COUNT: usize = 6 * Self::KIND_STRIDE;
-
-    #[inline]
-    pub(crate) const fn slot(self) -> usize {
-        let (phase, kind) = match self {
-            Self::Enter(kind) => (0, kind),
-            Self::Exit(kind) => (1, kind),
-            Self::PatternEnter(kind) => (2, kind),
-            Self::PatternExit(kind) => (3, kind),
-            Self::ExpressionEnter(kind) => (4, kind),
-            Self::ExpressionExit(kind) => (5, kind),
-        };
-        phase * Self::KIND_STRIDE + kind as usize
-    }
-}
-
-pub struct RuleContext<'a> {
-    pub source_file: P<SourceFile>,
-    pub program: &'a Program,
-    pub checker: &'a mut Checker,
+pub struct RuleContext<'db, 'a> {
+    pub source_file: P<'db, SourceFile<'db>>,
+    pub program: &'a Program<'db>,
+    pub checker: &'a mut Checker<'db>,
     pub rule_name: &'a str,
     pub options: Options,
     pub diagnostics: &'a mut Vec<Diagnostic>,
 }
 
-impl RuleContext<'_> {
+impl<'db> RuleContext<'db, '_> {
     pub fn report_range(&mut self, range: Range, message: RuleMessage) {
         self.report_diagnostic(Diagnostic { range: Some(range), message, ..Default::default() });
     }
 
-    pub fn report_node(&mut self, node: P<Node>, message: RuleMessage) {
+    pub fn report_node(&mut self, node: P<'db, Node<'db>>, message: RuleMessage) {
         self.report_range(trim_node_range(self.source_file, node), message);
     }
 
@@ -62,7 +44,7 @@ impl RuleContext<'_> {
 
     pub fn report_node_with_fixes(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         message: RuleMessage,
         fixes: impl FnOnce() -> Vec<Fix>,
     ) {
@@ -77,7 +59,7 @@ impl RuleContext<'_> {
 
     pub fn report_node_with_suggestions(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         message: RuleMessage,
         suggestions: impl FnOnce() -> Vec<Suggestion>,
     ) {
@@ -91,39 +73,57 @@ impl RuleContext<'_> {
     }
 }
 
-pub trait Rule {
-    fn initialize(&mut self, _context: &mut RuleContext<'_>) {}
+pub trait Rule<'db> {
+    fn initialize(&mut self, _context: &mut RuleContext<'db, '_>) {}
 
     /// Listener membership must remain stable after initialization for this file.
     fn listens_to(&self, listener: Listener) -> bool;
-    fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>);
+    fn visit(
+        &mut self,
+        listener: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    );
 }
 
-pub fn trim_node_range(file: P<SourceFile>, node: P<Node>) -> Range {
-    let end = node.end().expect_source("lint nodes are parsed source nodes");
-    // A missing node before trivia has zero width, while scanning from `pos` skips the trivia to the next token.
-    let pos = tsrs_scanner::get_range_of_token_at_position(
-        file,
-        node.pos().expect_source("lint nodes are parsed source nodes"),
-    )
-    .source_pos()
-    .unwrap()
-    .min(end);
-    Range { pos, end }
+pub fn trim_node_range<'db>(file: P<'db, SourceFile<'db>>, node: P<'db, Node<'db>>) -> Range {
+    Range {
+        pos: tsrs_scanner::get_range_of_token_at_position(
+            file,
+            node.pos().expect_source("lint nodes are parsed source nodes"),
+        )
+        .source_pos()
+        .unwrap(),
+        end: node.end().expect_source("lint nodes are parsed source nodes"),
+    }
 }
 
-pub fn replace_node(file: P<SourceFile>, node: P<Node>, text: String) -> Fix {
+pub fn replace_node<'db>(
+    file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+    text: String,
+) -> Fix {
     Fix { text, range: trim_node_range(file, node) }
 }
 
-pub fn visit_lint_nodes(file: P<SourceFile>, visitor: &mut impl FnMut(Listener, P<Node>)) {
-    fn visit_assignment(node: P<Node>, visitor: &mut impl FnMut(Listener, P<Node>)) {
+pub fn visit_lint_nodes<'db>(
+    file: P<'db, SourceFile<'db>>,
+    visitor: &mut impl FnMut(Listener, P<'db, Node<'db>>),
+) {
+    fn visit_assignment<'db>(
+        node: P<'db, Node<'db>>,
+        visitor: &mut impl FnMut(Listener, P<'db, Node<'db>>),
+    ) {
         let expression = node.as_binary_expression();
         visit(expression.left, true, visitor);
         visit(expression.operator_token, false, visitor);
         visit(expression.right(), false, visitor);
     }
-    fn visit(node: P<Node>, pattern: bool, visitor: &mut impl FnMut(Listener, P<Node>)) {
+    fn visit<'db>(
+        node: P<'db, Node<'db>>,
+        pattern: bool,
+        visitor: &mut impl FnMut(Listener, P<'db, Node<'db>>),
+    ) {
         let kind = node.kind();
         visitor(Listener::Enter(kind), node);
         if pattern {

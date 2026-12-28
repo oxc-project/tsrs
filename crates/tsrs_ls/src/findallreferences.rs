@@ -69,26 +69,26 @@ pub struct RefOptions {
 // === types for results ===
 
 // findallreferences.go:48 (Go's unverified field is never read)
-pub struct RefInfo {
-    pub(crate) file: Option<P<SourceFile>>,
+pub struct RefInfo<'db> {
+    pub(crate) file: Option<P<'db, SourceFile<'db>>>,
     pub(crate) file_name: String,
-    pub(crate) reference: Option<P<FileReference>>,
+    pub(crate) reference: Option<P<'db, FileReference>>,
 }
 
 // findallreferences.go:55
 #[derive(Clone)]
-pub struct SymbolAndEntries {
-    definition: Option<Definition>,
-    pub references: Vec<Rc<ReferenceEntry>>,
+pub struct SymbolAndEntries<'db> {
+    definition: Option<Definition<'db>>,
+    pub references: Vec<Rc<ReferenceEntry<'db>>>,
 }
 
 // findallreferences.go:60
-pub fn new_symbol_and_entries(
+pub fn new_symbol_and_entries<'db>(
     kind: DefinitionKind,
-    node: Option<P<Node>>,
-    symbol: Option<P<Symbol>>,
-    references: Vec<Rc<ReferenceEntry>>,
-) -> SymbolAndEntries {
+    node: Option<P<'db, Node<'db>>>,
+    symbol: Option<P<'db, Symbol<'db>>>,
+    references: Vec<Rc<ReferenceEntry<'db>>>,
+) -> SymbolAndEntries<'db> {
     SymbolAndEntries {
         definition: Some(Definition { kind, node, symbol, triple_slash_file_ref: None }),
         references,
@@ -108,18 +108,18 @@ pub enum DefinitionKind {
 
 // findallreferences.go:82
 #[derive(Clone, Copy)]
-pub struct Definition {
+pub struct Definition<'db> {
     kind: DefinitionKind,
-    symbol: Option<P<Symbol>>,
-    node: Option<P<Node>>,
-    triple_slash_file_ref: Option<TripleSlashDefinition>,
+    symbol: Option<P<'db, Symbol<'db>>>,
+    node: Option<P<'db, Node<'db>>>,
+    triple_slash_file_ref: Option<TripleSlashDefinition<'db>>,
 }
 
 // findallreferences.go:88
 #[derive(Clone, Copy)]
-pub struct TripleSlashDefinition {
-    reference: Option<P<FileReference>>,
-    file: Option<P<SourceFile>>,
+pub struct TripleSlashDefinition<'db> {
+    reference: Option<P<'db, FileReference>>,
+    file: Option<P<'db, SourceFile<'db>>>,
 }
 
 // findallreferences.go:93
@@ -136,24 +136,28 @@ pub enum EntryKind {
 // Go shares `*ReferenceEntry` between result groups and fills the source file, text range and LSP location in
 // lazily (resolveEntry); the lazily filled fields are cells and entries are shared through `Rc`.
 // findallreferences.go:104
-pub struct ReferenceEntry {
+pub struct ReferenceEntry<'db> {
     pub(crate) kind: EntryKind,
-    pub(crate) node: Option<P<Node>>,
-    context: Option<P<Node>>, // !!! ContextWithStartAndEndNode, optional
-    pub(crate) source_file: Cell<Option<P<SourceFile>>>,
+    pub(crate) node: Option<P<'db, Node<'db>>>,
+    context: Option<P<'db, Node<'db>>>, // !!! ContextWithStartAndEndNode, optional
+    pub(crate) source_file: Cell<Option<P<'db, SourceFile<'db>>>>,
     pub(crate) text_range: Cell<Option<TextRange>>,
     lsp_range: RefCell<Option<lsproto::Location>>,
     unmappable: Cell<bool>,
 }
 
-impl ReferenceEntry {
-    pub(crate) fn set_range(&self, file: P<SourceFile>, range: TextRange) {
+impl<'db> ReferenceEntry<'db> {
+    pub(crate) fn set_range(&self, file: P<'db, SourceFile<'db>>, range: TextRange) {
         self.source_file.set(Some(file));
         self.text_range.set(Some(range));
         self.lsp_range.take();
     }
 
-    fn new(kind: EntryKind, node: Option<P<Node>>, context: Option<P<Node>>) -> ReferenceEntry {
+    fn new(
+        kind: EntryKind,
+        node: Option<P<'db, Node<'db>>>,
+        context: Option<P<'db, Node<'db>>>,
+    ) -> ReferenceEntry<'db> {
         ReferenceEntry {
             kind,
             node,
@@ -167,7 +171,7 @@ impl ReferenceEntry {
 
     // Node returns the AST node for this reference entry.
     // findallreferences.go:115
-    pub fn node(&self) -> Option<P<Node>> {
+    pub fn node(&self) -> Option<P<'db, Node<'db>>> {
         self.node
     }
 
@@ -182,16 +186,16 @@ impl ReferenceEntry {
     }
 }
 
-impl SymbolAndEntries {
+impl<'db> SymbolAndEntries<'db> {
     // References returns the reference entries for this symbol.
     // findallreferences.go:125
-    pub fn references(&self) -> &[Rc<ReferenceEntry>] {
+    pub fn references(&self) -> &[Rc<ReferenceEntry<'db>>] {
         &self.references
     }
 
     // DefinitionNode returns the defining AST node for this symbol, if any.
     // findallreferences.go:130
-    pub fn definition_node(&self) -> Option<P<Node>> {
+    pub fn definition_node(&self) -> Option<P<'db, Node<'db>>> {
         let definition = self.definition.as_ref()?;
         if definition.node.is_some() {
             return definition.node;
@@ -205,7 +209,7 @@ impl SymbolAndEntries {
     }
 
     // findallreferences.go:143
-    pub fn definition_symbol(&self) -> Option<P<Symbol>> {
+    pub fn definition_symbol(&self) -> Option<P<'db, Symbol<'db>>> {
         self.definition.as_ref()?.symbol
     }
 
@@ -225,16 +229,16 @@ impl SymbolAndEntries {
     }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // findallreferences.go:168
-    pub(crate) fn get_range_of_entry(&self, entry: &ReferenceEntry) -> lsproto::Range {
+    pub(crate) fn get_range_of_entry(&self, entry: &ReferenceEntry<'db>) -> lsproto::Range {
         self.resolve_entry(entry).resolved_location().range
     }
 
     // findallreferences.go:172
     pub(crate) fn get_range_of_entry_for_feature(
         &self,
-        entry: &ReferenceEntry,
+        entry: &ReferenceEntry<'db>,
         feature: Feature,
     ) -> Option<lsproto::Range> {
         let location = self.get_location_of_entry_for_feature(entry, feature)?;
@@ -242,14 +246,17 @@ impl LanguageService {
     }
 
     // findallreferences.go:177
-    pub(crate) fn get_file_name_of_entry(&self, entry: &ReferenceEntry) -> lsproto::DocumentUri {
+    pub(crate) fn get_file_name_of_entry(
+        &self,
+        entry: &ReferenceEntry<'db>,
+    ) -> lsproto::DocumentUri {
         self.resolve_entry(entry).resolved_location().uri
     }
 
     // findallreferences.go:181
     fn get_location_of_entry_for_feature(
         &self,
-        entry: &ReferenceEntry,
+        entry: &ReferenceEntry<'db>,
         feature: Feature,
     ) -> Option<lsproto::Location> {
         Self::resolve_entry_source(entry);
@@ -262,7 +269,7 @@ impl LanguageService {
     }
 
     // findallreferences.go:187
-    fn resolve_entry_source(entry: &ReferenceEntry) {
+    fn resolve_entry_source(entry: &ReferenceEntry<'db>) {
         if entry.source_file.get().is_none() {
             assert!(entry.node.is_some(), "reference entry must have a node or source file");
             entry.source_file.set(ast::get_source_file_of_node(entry.node.unwrap()));
@@ -278,7 +285,10 @@ impl LanguageService {
     }
 
     // findallreferences.go:198
-    pub(crate) fn resolve_entry<'e>(&self, entry: &'e ReferenceEntry) -> &'e ReferenceEntry {
+    pub(crate) fn resolve_entry<'e>(
+        &self,
+        entry: &'e ReferenceEntry<'db>,
+    ) -> &'e ReferenceEntry<'db> {
         Self::resolve_entry_source(entry);
         if entry.lsp_range.borrow().is_none() {
             let (location, fidelity) = self.source_file_range_to_lsp_location(
@@ -293,17 +303,20 @@ impl LanguageService {
 }
 
 // findallreferences.go:208
-pub fn new_node_entry_with_kind(node: P<Node>, kind: EntryKind) -> Rc<ReferenceEntry> {
+pub fn new_node_entry_with_kind<'db>(
+    node: P<'db, Node<'db>>,
+    kind: EntryKind,
+) -> Rc<ReferenceEntry<'db>> {
     let e = new_node_entry_value(node);
     Rc::new(ReferenceEntry { kind, ..e })
 }
 
 // findallreferences.go:214
-pub fn new_node_entry(node: P<Node>) -> Rc<ReferenceEntry> {
+pub fn new_node_entry<'db>(node: P<'db, Node<'db>>) -> Rc<ReferenceEntry<'db>> {
     Rc::new(new_node_entry_value(node))
 }
 
-fn new_node_entry_value(node: P<Node>) -> ReferenceEntry {
+fn new_node_entry_value<'db>(node: P<'db, Node<'db>>) -> ReferenceEntry<'db> {
     // creates nodeEntry with `kind == entryKindNode`
     ReferenceEntry::new(
         EntryKind::Node,
@@ -313,7 +326,7 @@ fn new_node_entry_value(node: P<Node>) -> ReferenceEntry {
 }
 
 // findallreferences.go:223
-pub fn get_context_node_for_node_entry(node: P<Node>) -> Option<P<Node>> {
+pub fn get_context_node_for_node_entry<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     if ast::is_declaration(node) {
         return get_context_node(Some(node));
     }
@@ -324,7 +337,7 @@ pub fn get_context_node_for_node_entry(node: P<Node>) -> Option<P<Node>> {
         // Special property assignment in javascript
         if ast::is_in_js_file(Some(node)) {
             // !!! jsdoc: check if branch still needed
-            let mut binary_expression: Option<P<Node>> = None;
+            let mut binary_expression: Option<P<'db, Node<'db>>> = None;
             if ast::is_binary_expression(parent) {
                 binary_expression = Some(parent);
             } else if ast::is_access_expression(parent)
@@ -388,7 +401,7 @@ pub fn get_context_node_for_node_entry(node: P<Node>) -> Option<P<Node>> {
 }
 
 // findallreferences.go:286
-pub fn get_context_node(node: Option<P<Node>>) -> Option<P<Node>> {
+pub fn get_context_node<'db>(node: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
     let node = node?;
     match node.kind() {
         Kind::VariableDeclaration => {
@@ -440,10 +453,10 @@ pub fn get_context_node(node: Option<P<Node>>) -> Option<P<Node>> {
 }
 
 // findallreferences.go:335
-pub fn get_range_of_node(
-    node: P<Node>,
-    source_file: Option<P<SourceFile>>,
-    end_node: Option<P<Node>>,
+pub fn get_range_of_node<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: Option<P<'db, SourceFile<'db>>>,
+    end_node: Option<P<'db, Node<'db>>>,
 ) -> TextRange {
     let source_file = match source_file {
         Some(f) => f,
@@ -466,7 +479,7 @@ pub fn get_range_of_node(
 }
 
 // findallreferences.go:354
-pub fn is_valid_reference_position(node: P<Node>, search_symbol_name: &str) -> bool {
+pub fn is_valid_reference_position<'db>(node: P<'db, Node<'db>>, search_symbol_name: &str) -> bool {
     match node.kind() {
         Kind::PrivateIdentifier => {
             // !!!
@@ -502,12 +515,12 @@ pub fn is_for_rename_with_prefix_and_suffix_text(options: RefOptions) -> bool {
 }
 
 // findallreferences.go:382
-pub fn skip_past_export_or_import_specifier_or_union(
-    symbol: P<Symbol>,
-    node: Option<P<Node>>,
-    checker: &mut Checker,
+pub fn skip_past_export_or_import_specifier_or_union<'db>(
+    symbol: P<'db, Symbol<'db>>,
+    node: Option<P<'db, Node<'db>>>,
+    checker: &mut Checker<'db>,
     use_local_symbol_for_export_specifier: bool,
-) -> Option<P<Symbol>> {
+) -> Option<P<'db, Symbol<'db>>> {
     let node = node?;
     let parent = node.parent().unwrap();
     if parent.kind() == Kind::ExportSpecifier && use_local_symbol_for_export_specifier {
@@ -534,7 +547,7 @@ pub fn skip_past_export_or_import_specifier_or_union(
 }
 
 // findallreferences.go:407
-pub fn get_symbol_scope(symbol: P<Symbol>) -> Option<P<Node>> {
+pub fn get_symbol_scope<'db>(symbol: P<'db, Symbol<'db>>) -> Option<P<'db, Node<'db>>> {
     // If this is the symbol of a named function expression or named class expression,
     // then named references are limited to its own scope.
     let value_declaration = symbol.value_declaration();
@@ -587,7 +600,7 @@ pub fn get_symbol_scope(symbol: P<Symbol>) -> Option<P<Node>> {
         }
     }
 
-    let mut scope: Option<P<Node>> = None;
+    let mut scope: Option<P<'db, Node<'db>>> = None;
     for &declaration in declarations {
         let container = get_container_node(declaration);
         if scope.is_some() && scope != container {
@@ -660,7 +673,7 @@ pub struct NonLocalDefinition {
 
 impl NonLocalDefinition {
     // findallreferences.go:524
-    pub(crate) fn get_source_position(&self, l: &LanguageService) -> Option<&Position> {
+    pub(crate) fn get_source_position(&self, l: &LanguageService<'_>) -> Option<&Position> {
         self.source_position
             .get_or_init(|| {
                 let mapped = l.try_get_source_position(&self.file_name, self.start_pos);
@@ -682,7 +695,7 @@ impl NonLocalDefinition {
     }
 
     // findallreferences.go:538
-    pub(crate) fn get_generated_position(&self, l: &LanguageService) -> Option<&Position> {
+    pub(crate) fn get_generated_position(&self, l: &LanguageService<'_>) -> Option<&Position> {
         self.generated_position
             .get_or_init(|| {
                 let mapped = l.try_get_generated_position(&self.file_name, self.start_pos);
@@ -705,7 +718,9 @@ impl NonLocalDefinition {
 }
 
 // findallreferences.go:496
-pub fn get_file_and_start_pos_from_declaration(declaration: P<Node>) -> (P<SourceFile>, TextPos) {
+pub fn get_file_and_start_pos_from_declaration<'db>(
+    declaration: P<'db, Node<'db>>,
+) -> (P<'db, SourceFile<'db>>, TextPos) {
     let file = ast::get_source_file_of_node(declaration).unwrap();
     // A name without a position (the `this` parameter of a JSDoc `@this` tag) starts at -1 in Go; use the
     // declaration's position instead (definition.rs create_definition_locations).
@@ -717,12 +732,13 @@ pub fn get_file_and_start_pos_from_declaration(declaration: P<Node>) -> (P<Sourc
     (file, text_range.pos())
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // findallreferences.go:504
     pub(crate) fn get_non_local_definition(
         &self,
+        db: tsrs_ast::Db<'db>,
         ctx: &Context,
-        entry: &SymbolAndEntries,
+        entry: &SymbolAndEntries<'db>,
     ) -> Option<NonLocalDefinition> {
         if !entry.can_use_definition_symbol() {
             return None;
@@ -730,8 +746,8 @@ impl LanguageService {
 
         let program = self.get_program();
         let mut checker = program.get_type_checker(ctx);
-        let checker: &mut Checker = &mut checker;
-        let emit_resolver = checker.new_emit_resolver(printer::new_emit_context());
+        let checker: &mut Checker<'db> = &mut checker;
+        let emit_resolver = checker.new_emit_resolver(printer::new_emit_context(db));
         if let Some(result) =
             entry.definition.as_ref().unwrap().symbol.unwrap().declarations().iter().find_map(
                 |&d| {
@@ -769,10 +785,10 @@ impl LanguageService {
 // By default arrows (and such other ast kinds) are not visible as declaration emitter doesnt need them
 // But we want to handle them specially so that they are visible if their parent is visible
 // findallreferences.go:561
-pub fn is_definition_visible(
-    emit_resolver: &EmitResolver,
-    c: &mut Checker,
-    declaration: P<Node>,
+pub fn is_definition_visible<'db>(
+    emit_resolver: &EmitResolver<'db>,
+    c: &mut Checker<'db>,
+    declaration: P<'db, Node<'db>>,
 ) -> bool {
     if emit_resolver.is_declaration_visible_exported(c, declaration) {
         return true;
@@ -813,12 +829,12 @@ pub fn is_definition_visible(
     }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // findallreferences.go:600
     pub(crate) fn for_each_original_definition_location(
         &self,
         _ctx: &Context,
-        entry: &SymbolAndEntries,
+        entry: &SymbolAndEntries<'db>,
         cb: &mut dyn FnMut(lsproto::DocumentUri, lsproto::Position),
     ) {
         if !entry.can_use_definition_symbol() {
@@ -861,13 +877,13 @@ pub struct SymbolEntryTransformOptions {
 
 // findallreferences.go:638
 #[derive(Clone, Default)]
-pub struct SymbolAndEntriesData {
-    pub(crate) original_node: Option<P<Node>>,
-    pub symbols_and_entries: Vec<SymbolAndEntries>,
+pub struct SymbolAndEntriesData<'db> {
+    pub(crate) original_node: Option<P<'db, Node<'db>>>,
+    pub symbols_and_entries: Vec<SymbolAndEntries<'db>>,
     position: u32,
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // Go returns `(data, found)`; callers ignore `data` when not found, so the port returns `Option`.
     // findallreferences.go:644
     pub fn provide_symbols_and_entries(
@@ -877,7 +893,7 @@ impl LanguageService {
         document_position: lsproto::Position,
         is_rename: bool,
         implementations: bool,
-    ) -> Option<SymbolAndEntriesData> {
+    ) -> Option<SymbolAndEntriesData<'db>> {
         // `findReferencedSymbols` except only computes the information needed to return reference locations
         let (program, source_file) = self.get_program_and_file(uri);
         let mut feature = Feature::References;
@@ -924,12 +940,12 @@ impl LanguageService {
     pub(crate) fn provide_symbols_and_entries_at_position(
         &self,
         ctx: &Context,
-        program: &Program,
-        source_file: P<SourceFile>,
+        program: &Program<'db>,
+        source_file: P<'db, SourceFile<'db>>,
         position: u32,
         is_rename: bool,
         implementations: bool,
-    ) -> Option<SymbolAndEntriesData> {
+    ) -> Option<SymbolAndEntriesData<'db>> {
         let mut node = astnav::get_touching_property_name(source_file, position);
         if is_rename {
             // Adjust modifier/keyword nodes to the declaration name, matching Strada's findRenameLocations.
@@ -961,15 +977,15 @@ impl LanguageService {
             });
         }
 
-        let mut implementation_entries: Vec<SymbolAndEntries> = Vec::new();
-        let mut queue: VecDeque<Rc<ReferenceEntry>> = VecDeque::new();
-        let mut seen_nodes: FxHashSet<Option<P<Node>>> = FxHashSet::default();
-        let mut seen_definitions: FxHashSet<Option<P<Symbol>>> = FxHashSet::default();
+        let mut implementation_entries: Vec<SymbolAndEntries<'db>> = Vec::new();
+        let mut queue: VecDeque<Rc<ReferenceEntry<'db>>> = VecDeque::new();
+        let mut seen_nodes: FxHashSet<Option<P<'db, Node<'db>>>> = FxHashSet::default();
+        let mut seen_definitions: FxHashSet<Option<P<'db, Symbol<'db>>>> = FxHashSet::default();
         let mut add_to_queue =
-            |symbol_and_entries: Vec<SymbolAndEntries>,
-             queue: &mut VecDeque<Rc<ReferenceEntry>>| {
+            |symbol_and_entries: Vec<SymbolAndEntries<'db>>,
+             queue: &mut VecDeque<Rc<ReferenceEntry<'db>>>| {
                 for s in symbol_and_entries {
-                    let mut new_references: Vec<Rc<ReferenceEntry>> = Vec::new();
+                    let mut new_references: Vec<Rc<ReferenceEntry<'db>>> = Vec::new();
                     for r in &s.references {
                         if seen_nodes.insert(r.node) {
                             queue.push_back(Rc::clone(r));
@@ -1019,12 +1035,11 @@ impl LanguageService {
         &self,
         ctx: &Context,
         position: u32,
-        node: P<Node>,
-        program: &Program,
+        node: P<'db, Node<'db>>,
+        program: &Program<'db>,
         is_rename: bool,
         implementations: bool,
-        search_cache: &SearchCache,
-    ) -> Vec<SymbolAndEntries> {
+    ) -> Vec<SymbolAndEntries<'db>> {
         let mut options = RefOptions::default();
         if is_rename {
             options.use_ = ReferenceUse::Rename;
@@ -1050,11 +1065,13 @@ impl LanguageService {
     // findallreferences.go:747
     pub fn provide_references(
         &self,
+        db: tsrs_ast::Db<'db>,
         ctx: &Context,
         params: &lsproto::ReferenceParams,
-        orchestrator: Option<&dyn CrossProjectOrchestrator>,
+        orchestrator: Option<&dyn CrossProjectOrchestrator<'db>>,
     ) -> Result<lsproto::ReferencesResponse, lsproto::Error> {
         self.handle_cross_project(
+            db,
             ctx,
             params,
             orchestrator,
@@ -1070,12 +1087,14 @@ impl LanguageService {
     // findallreferences.go:761
     pub(crate) fn provide_references_from_data(
         &self,
+        db: tsrs_ast::Db<'db>,
         ctx: &Context,
         params: &lsproto::ReferenceParams,
-        orchestrator: Option<&dyn CrossProjectOrchestrator>,
-        data: &SymbolAndEntriesData,
+        orchestrator: Option<&dyn CrossProjectOrchestrator<'db>>,
+        data: &SymbolAndEntriesData<'db>,
     ) -> Result<lsproto::ReferencesResponse, lsproto::Error> {
         self.handle_cross_project(
+            db,
             ctx,
             params,
             orchestrator,
@@ -1091,11 +1110,13 @@ impl LanguageService {
     // findallreferences.go:775
     pub fn provide_vs_references(
         &self,
+        db: tsrs_ast::Db<'db>,
         ctx: &Context,
         params: &lsproto::ReferenceParams,
-        orchestrator: Option<&dyn CrossProjectOrchestrator>,
+        orchestrator: Option<&dyn CrossProjectOrchestrator<'db>>,
     ) -> Result<lsproto::VSReferencesResponse, lsproto::Error> {
         self.handle_cross_project(
+            db,
             ctx,
             params,
             orchestrator,
@@ -1117,7 +1138,7 @@ impl LanguageService {
         &self,
         _ctx: &Context,
         params: &lsproto::ReferenceParams,
-        data: &SymbolAndEntriesData,
+        data: &SymbolAndEntriesData<'db>,
         _options: SymbolEntryTransformOptions,
     ) -> Result<lsproto::ReferencesResponse, lsproto::Error> {
         // `findReferencedSymbols` except only computes the information needed to return reference locations
@@ -1143,7 +1164,7 @@ impl LanguageService {
         &self,
         ctx: &Context,
         _params: &lsproto::ReferenceParams,
-        data: &SymbolAndEntriesData,
+        data: &SymbolAndEntriesData<'db>,
         _options: SymbolEntryTransformOptions,
     ) -> Result<lsproto::VSReferencesResponse, lsproto::Error> {
         let caps = lsproto::get_client_capabilities(ctx);
@@ -1245,14 +1266,14 @@ fn single_run(
     }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // definitionToReferencedSymbolDefinitionInfo converts a Definition to display info
     // findallreferences.go:873
     fn definition_to_referenced_symbol_definition_info(
         &self,
         ctx: &Context,
-        def: &Definition,
-        original_node: Option<P<Node>>,
+        def: &Definition<'db>,
+        original_node: Option<P<'db, Node<'db>>>,
         vs_capability: bool,
         feature: Feature,
     ) -> Option<ReferencedSymbolDefinitionInfo> {
@@ -1358,13 +1379,13 @@ impl LanguageService {
     fn get_definition_kind_and_display_parts(
         &self,
         ctx: &Context,
-        symbol: P<Symbol>,
-        original_node: P<Node>,
+        symbol: P<'db, Symbol<'db>>,
+        original_node: P<'db, Node<'db>>,
         vs_capability: bool,
     ) -> lsproto::VSClassifiedTextElement {
         let program = self.get_program();
         let mut c = program.get_type_checker(ctx);
-        let c: &mut Checker = &mut c;
+        let c: &mut Checker<'db> = &mut c;
 
         let meaning = get_intersecting_meaning_from_declarations(
             Some(original_node),
@@ -1395,11 +1416,13 @@ impl LanguageService {
     // findallreferences.go:1016
     pub fn provide_implementations(
         &self,
+        db: tsrs_ast::Db<'db>,
         ctx: &Context,
         params: &lsproto::ImplementationParams,
-        orchestrator: Option<&dyn CrossProjectOrchestrator>,
+        orchestrator: Option<&dyn CrossProjectOrchestrator<'db>>,
     ) -> Result<lsproto::ImplementationResponse, lsproto::Error> {
         self.provide_implementations_ex(
+            db,
             ctx,
             params,
             SymbolEntryTransformOptions::default(),
@@ -1410,12 +1433,14 @@ impl LanguageService {
     // findallreferences.go:1020
     fn provide_implementations_ex(
         &self,
+        db: tsrs_ast::Db<'db>,
         ctx: &Context,
         params: &lsproto::ImplementationParams,
         options: SymbolEntryTransformOptions,
-        orchestrator: Option<&dyn CrossProjectOrchestrator>,
+        orchestrator: Option<&dyn CrossProjectOrchestrator<'db>>,
     ) -> Result<lsproto::ImplementationResponse, lsproto::Error> {
         self.handle_cross_project(
+            db,
             ctx,
             params,
             orchestrator,
@@ -1431,13 +1456,15 @@ impl LanguageService {
     // findallreferences.go:1034
     pub(crate) fn provide_implementations_from_data(
         &self,
+        db: tsrs_ast::Db<'db>,
         ctx: &Context,
         params: &lsproto::ImplementationParams,
         options: SymbolEntryTransformOptions,
-        orchestrator: Option<&dyn CrossProjectOrchestrator>,
-        data: &SymbolAndEntriesData,
+        orchestrator: Option<&dyn CrossProjectOrchestrator<'db>>,
+        data: &SymbolAndEntriesData<'db>,
     ) -> Result<lsproto::ImplementationResponse, lsproto::Error> {
         self.handle_cross_project(
+            db,
             ctx,
             params,
             orchestrator,
@@ -1459,11 +1486,11 @@ impl LanguageService {
         &self,
         ctx: &Context,
         _params: &lsproto::ImplementationParams,
-        data: &SymbolAndEntriesData,
+        data: &SymbolAndEntriesData<'db>,
         options: SymbolEntryTransformOptions,
     ) -> Result<lsproto::ImplementationResponse, lsproto::Error> {
-        let mut seen_nodes: FxHashSet<Option<P<Node>>> = FxHashSet::default();
-        let mut entries: Vec<Rc<ReferenceEntry>> = Vec::new();
+        let mut seen_nodes: FxHashSet<Option<P<'db, Node<'db>>>> = FxHashSet::default();
+        let mut entries: Vec<Rc<ReferenceEntry<'db>>> = Vec::new();
         entries.extend(
             data.symbols_and_entries
                 .iter()
@@ -1496,12 +1523,12 @@ impl LanguageService {
     // findallreferences.go:1068
     fn convert_symbol_and_entries_to_locations(
         &self,
-        s: &SymbolAndEntries,
+        s: &SymbolAndEntries<'db>,
         include_declarations: bool,
         feature: Feature,
     ) -> Vec<lsproto::Location> {
-        let filtered: Vec<Rc<ReferenceEntry>>;
-        let mut references: &[Rc<ReferenceEntry>] = &s.references;
+        let filtered: Vec<Rc<ReferenceEntry<'db>>>;
+        let mut references: &[Rc<ReferenceEntry<'db>>] = &s.references;
 
         // !!! includeDeclarations
         if !include_declarations && let Some(definition) = &s.definition {
@@ -1519,12 +1546,15 @@ impl LanguageService {
 }
 
 // findallreferences.go:1081
-pub fn is_declaration_of_symbol(node: Option<P<Node>>, target: Option<P<Symbol>>) -> bool {
+pub fn is_declaration_of_symbol<'db>(
+    node: Option<P<'db, Node<'db>>>,
+    target: Option<P<'db, Symbol<'db>>>,
+) -> bool {
     let (Some(node), Some(target)) = (node, target) else {
         return false;
     };
 
-    let mut source: Option<P<Node>> = None;
+    let mut source: Option<P<'db, Node<'db>>> = None;
     if let Some(decl) = ast::get_declaration_from_name(Some(node)) {
         source = Some(decl);
     } else if node.kind() == Kind::DefaultKeyword {
@@ -1542,11 +1572,11 @@ pub fn is_declaration_of_symbol(node: Option<P<Node>>, target: Option<P<Symbol>>
     source.is_some() && target.declarations().iter().any(|&decl| Some(decl) == source)
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // findallreferences.go:1105
     fn convert_entries_to_locations(
         &self,
-        entries: &[Rc<ReferenceEntry>],
+        entries: &[Rc<ReferenceEntry<'db>>],
         feature: Feature,
     ) -> Vec<lsproto::Location> {
         let mut locations: Vec<lsproto::Location> = Vec::with_capacity(entries.len());
@@ -1561,7 +1591,7 @@ impl LanguageService {
     // findallreferences.go:1116
     fn convert_entries_to_location_links(
         &self,
-        entries: &[Rc<ReferenceEntry>],
+        entries: &[Rc<ReferenceEntry<'db>>],
         feature: Feature,
     ) -> Vec<lsproto::LocationLink> {
         let mut links: Vec<lsproto::LocationLink> = Vec::with_capacity(entries.len());
@@ -1608,11 +1638,11 @@ impl LanguageService {
     // findallreferences.go:1149
     fn merge_references(
         &self,
-        program: &Program,
-        references_to_merge: Vec<Vec<SymbolAndEntries>>,
-    ) -> Vec<SymbolAndEntries> {
-        let mut result: Vec<SymbolAndEntries> = Vec::new();
-        let get_source_file_index_of_entry = |entry: &ReferenceEntry| -> Option<usize> {
+        program: &Program<'db>,
+        references_to_merge: Vec<Vec<SymbolAndEntries<'db>>>,
+    ) -> Vec<SymbolAndEntries<'db>> {
+        let mut result: Vec<SymbolAndEntries<'db>> = Vec::new();
+        let get_source_file_index_of_entry = |entry: &ReferenceEntry<'db>| -> Option<usize> {
             Self::resolve_entry_source(entry);
             program.source_files().iter().position(|&f| Some(f) == entry.source_file.get())
         };
@@ -1644,7 +1674,7 @@ impl LanguageService {
                 };
 
                 let reference = &result[ref_index];
-                let mut sorted_refs: Vec<Rc<ReferenceEntry>> = reference.references.clone();
+                let mut sorted_refs: Vec<Rc<ReferenceEntry<'db>>> = reference.references.clone();
                 sorted_refs.extend(entry.references.iter().cloned());
                 sorted_refs.sort_by(|entry1, entry2| {
                     let entry1_file = get_source_file_index_of_entry(entry1);
@@ -1673,9 +1703,9 @@ impl LanguageService {
         &self,
         ctx: &Context,
         position: u32,
-        node: P<Node>,
-        source_files: &[P<SourceFile>],
-    ) -> Vec<SymbolAndEntries> {
+        node: P<'db, Node<'db>>,
+        source_files: &[P<'db, SourceFile<'db>>],
+    ) -> Vec<SymbolAndEntries<'db>> {
         self.get_referenced_symbols_for_node(
             ctx,
             position,
@@ -1692,12 +1722,12 @@ impl LanguageService {
 // pairing the reference name node with its containing call expression (if any).
 // findallreferences.go:1210
 #[derive(Clone, Copy)]
-pub struct SignatureUsage {
-    pub name: P<Node>,         // The identifier reference node
-    pub call: Option<P<Node>>, // The containing call expression, or nil if not a call usage
+pub struct SignatureUsage<'db> {
+    pub name: P<'db, Node<'db>>,         // The identifier reference node
+    pub call: Option<P<'db, Node<'db>>>, // The containing call expression, or nil if not a call usage
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // GetSignatureUsages returns all usages of a signature declaration as name-call pairs.
     // For each reference to the signature's name, it returns the reference node and
     // the call expression it appears in (nil if the reference is not in a call position).
@@ -1705,8 +1735,8 @@ impl LanguageService {
     pub fn get_signature_usages(
         &self,
         ctx: &Context,
-        signature_decl: P<Node>,
-    ) -> Vec<SignatureUsage> {
+        signature_decl: P<'db, Node<'db>>,
+    ) -> Vec<SignatureUsage<'db>> {
         let Some(name) = signature_decl.name() else {
             return Vec::new();
         };
@@ -1724,7 +1754,7 @@ impl LanguageService {
 
         // Collect all declaration name nodes for the target symbol so we can
         // filter them out — the caller wants usages, not declarations.
-        let mut decl_names: FxHashSet<P<Node>> = FxHashSet::default();
+        let mut decl_names: FxHashSet<P<'db, Node<'db>>> = FxHashSet::default();
         decl_names.extend(
             entries
                 .iter()
@@ -1732,7 +1762,7 @@ impl LanguageService {
                 .flat_map(|symbol| symbol.declarations().iter().filter_map(|decl| decl.name())),
         );
 
-        let mut result: Vec<SignatureUsage> = Vec::new();
+        let mut result: Vec<SignatureUsage<'db>> = Vec::new();
         for entry in &entries {
             result.extend(entry.references().iter().filter_map(|r| {
                 if !r.is_node_entry() {
@@ -1745,7 +1775,7 @@ impl LanguageService {
 
                 let called = ast::climb_past_property_access(node);
 
-                let mut call_expr: Option<P<Node>> = None;
+                let mut call_expr: Option<P<'db, Node<'db>>> = None;
                 if let Some(called_parent) = called.parent()
                     && ast::is_call_expression(called_parent)
                     && called_parent.expression() == Some(called)
@@ -1766,12 +1796,11 @@ impl LanguageService {
         &self,
         ctx: &Context,
         position: u32,
-        node: P<Node>,
-        program: &Program,
-        source_files: &[P<SourceFile>],
+        node: P<'db, Node<'db>>,
+        program: &Program<'db>,
+        source_files: &[P<'db, SourceFile<'db>>],
         options: RefOptions,
-        search_cache: &SearchCache,
-    ) -> Vec<SymbolAndEntries> {
+    ) -> Vec<SymbolAndEntries<'db>> {
         let mut node = node;
         // !!! cancellationToken
         let source_files_set = search_cache.source_files_set(source_files);
@@ -1786,7 +1815,7 @@ impl LanguageService {
         }
 
         let mut checker = program.get_type_checker(ctx);
-        let checker: &mut Checker = &mut checker;
+        let checker: &mut Checker<'db> = &mut checker;
 
         if node.kind() == Kind::SourceFile {
             let resolved_ref =
@@ -1938,12 +1967,12 @@ impl LanguageService {
     // findallreferences.go:1354
     fn get_references_for_string_literal(
         ctx: &Context,
-        node: P<Node>, /*StringLiteralLike*/
-        source_files: &[P<SourceFile>],
-        checker: &mut Checker,
-    ) -> Vec<SymbolAndEntries> {
+        node: P<'db, Node<'db>>, /*StringLiteralLike*/
+        source_files: &[P<'db, SourceFile<'db>>],
+        checker: &mut Checker<'db>,
+    ) -> Vec<SymbolAndEntries<'db>> {
         let t = get_contextual_type_from_parent_or_ancestor_type_node(node, checker);
-        let mut references: Vec<Rc<ReferenceEntry>> = Vec::new();
+        let mut references: Vec<Rc<ReferenceEntry<'db>>> = Vec::new();
         for &source_file in source_files {
             if ctx.err().is_some() {
                 continue;
@@ -1993,9 +2022,9 @@ impl LanguageService {
 }
 
 // findallreferences.go:1394
-pub fn is_string_literal_property_reference(
-    node: P<Node>, /*StringLiteralLike*/
-    checker: &mut Checker,
+pub fn is_string_literal_property_reference<'db>(
+    node: P<'db, Node<'db>>, /*StringLiteralLike*/
+    checker: &mut Checker<'db>,
 ) -> bool {
     let parent = node.parent().unwrap();
     if ast::is_property_signature_declaration(parent) {
@@ -2005,20 +2034,19 @@ pub fn is_string_literal_property_reference(
     false
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // Go returns nil (no module references) or a slice; `None` is Go's nil.
     // findallreferences.go:1401
     fn get_referenced_symbols_for_module_if_declared_by_source_file(
         &self,
         ctx: &Context,
-        symbol: Option<P<Symbol>>,
-        program: &Program,
-        source_files: &[P<SourceFile>],
-        checker: &mut Checker,
+        symbol: Option<P<'db, Symbol<'db>>>,
+        program: &Program<'db>,
+        source_files: &[P<'db, SourceFile<'db>>],
+        checker: &mut Checker<'db>,
         options: RefOptions,
         source_files_set: &Set<String>,
-        search_cache: &SearchCache,
-    ) -> Option<Vec<SymbolAndEntries>> {
+    ) -> Option<Vec<SymbolAndEntries<'db>>> {
         let symbol = symbol?;
         if !symbol.flags().intersects(SymbolFlags::Module) || symbol.declarations().is_empty() {
             return None;
@@ -2069,10 +2097,10 @@ impl LanguageService {
 
 // Go returns nil for "not special"; `None` is Go's nil.
 // findallreferences.go:1421
-pub fn get_referenced_symbols_special(
-    node: P<Node>,
-    source_files: &[P<SourceFile>],
-) -> Option<Vec<SymbolAndEntries>> {
+pub fn get_referenced_symbols_special<'db>(
+    node: P<'db, Node<'db>>,
+    source_files: &[P<'db, SourceFile<'db>>],
+) -> Option<Vec<SymbolAndEntries<'db>>> {
     if is_type_keyword(node.kind()) {
         // A void expression (i.e., `void foo()`) is not special, but the `void` type is.
         if node.kind() == Kind::VoidKeyword && node.parent().unwrap().kind() == Kind::VoidExpression
@@ -2142,13 +2170,13 @@ pub fn get_referenced_symbols_special(
 }
 
 // findallreferences.go:1477
-pub fn get_label_references_in_node(
-    container: P<Node>,
-    target_label: P<Node>,
-) -> Vec<SymbolAndEntries> {
+pub fn get_label_references_in_node<'db>(
+    container: P<'db, Node<'db>>,
+    target_label: P<'db, Node<'db>>,
+) -> Vec<SymbolAndEntries<'db>> {
     let source_file = ast::get_source_file_of_node(container).unwrap();
     let label_name = target_label.text();
-    let references: Vec<Rc<ReferenceEntry>> =
+    let references: Vec<Rc<ReferenceEntry<'db>>> =
         astnav::get_possible_symbol_reference_nodes(source_file, label_name, Some(container))
             .into_iter()
             .filter_map(|node| {
@@ -2166,10 +2194,10 @@ pub fn get_label_references_in_node(
 }
 
 // findallreferences.go:1490
-pub fn get_references_for_this_keyword(
-    this_or_super_keyword: P<Node>,
-    source_files: &[P<SourceFile>],
-) -> Option<Vec<SymbolAndEntries>> {
+pub fn get_references_for_this_keyword<'db>(
+    this_or_super_keyword: P<'db, Node<'db>>,
+    source_files: &[P<'db, SourceFile<'db>>],
+) -> Option<Vec<SymbolAndEntries<'db>>> {
     let mut search_space_node = ast::get_this_container(
         this_or_super_keyword,
         false, /*includeArrowFunctions*/
@@ -2178,7 +2206,7 @@ pub fn get_references_for_this_keyword(
 
     // Whether 'this' occurs in a static context within a class.
     let mut static_flag = ModifierFlags::Static;
-    let is_parameter_name = |node: P<Node>| -> bool {
+    let is_parameter_name = |node: P<'db, Node<'db>>| -> bool {
         node.kind() == Kind::Identifier
             && node.parent().unwrap().kind() == Kind::Parameter
             && node.parent().unwrap().name() == Some(node)
@@ -2217,12 +2245,13 @@ pub fn get_references_for_this_keyword(
         _ => return None,
     }
 
-    let files_to_search: Vec<P<SourceFile>> = if search_space_node.kind() == Kind::SourceFile {
-        source_files.to_vec()
-    } else {
-        vec![ast::get_source_file_of_node(search_space_node).unwrap()]
-    };
-    let mut references: Vec<Rc<ReferenceEntry>> = Vec::new();
+    let files_to_search: Vec<P<'db, SourceFile<'db>>> =
+        if search_space_node.kind() == Kind::SourceFile {
+            source_files.to_vec()
+        } else {
+            vec![ast::get_source_file_of_node(search_space_node).unwrap()]
+        };
+    let mut references: Vec<Rc<ReferenceEntry<'db>>> = Vec::new();
     for source_file in files_to_search {
         // cancellationToken.throwIfCancellationRequested();
         let container = if search_space_node.kind() == Kind::SourceFile {
@@ -2296,7 +2325,9 @@ pub fn get_references_for_this_keyword(
 }
 
 // findallreferences.go:1568
-pub fn get_references_for_super_keyword(super_keyword: P<Node>) -> Option<Vec<SymbolAndEntries>> {
+pub fn get_references_for_super_keyword<'db>(
+    super_keyword: P<'db, Node<'db>>,
+) -> Option<Vec<SymbolAndEntries<'db>>> {
     let mut search_space_node =
         ast::get_super_container(super_keyword, false /*stopOnFunctions*/)?;
     // Whether 'super' occurs in a static context within a class.
@@ -2317,7 +2348,7 @@ pub fn get_references_for_super_keyword(super_keyword: P<Node>) -> Option<Vec<Sy
     }
 
     let source_file = ast::get_source_file_of_node(search_space_node).unwrap();
-    let references: Vec<Rc<ReferenceEntry>> =
+    let references: Vec<Rc<ReferenceEntry<'db>>> =
         astnav::get_possible_symbol_reference_nodes(source_file, "super", Some(search_space_node))
             .into_iter()
             .filter_map(|node| {
@@ -2349,10 +2380,10 @@ pub fn get_references_for_super_keyword(super_keyword: P<Node>) -> Option<Vec<Sy
 }
 
 // findallreferences.go:1604
-pub fn get_all_references_for_import_meta(
-    source_files: &[P<SourceFile>],
-) -> Option<Vec<SymbolAndEntries>> {
-    let mut references: Vec<Rc<ReferenceEntry>> = Vec::new();
+pub fn get_all_references_for_import_meta<'db>(
+    source_files: &[P<'db, SourceFile<'db>>],
+) -> Option<Vec<SymbolAndEntries<'db>>> {
+    let mut references: Vec<Rc<ReferenceEntry<'db>>> = Vec::new();
     references.extend(
         source_files
             .iter()
@@ -2384,13 +2415,13 @@ pub fn get_all_references_for_import_meta(
 }
 
 // findallreferences.go:1620
-pub fn get_all_references_for_keyword(
-    source_files: &[P<SourceFile>],
+pub fn get_all_references_for_keyword<'db>(
+    source_files: &[P<'db, SourceFile<'db>>],
     keyword_kind: Kind,
     filter_read_only_type_operator: bool,
-) -> Option<Vec<SymbolAndEntries>> {
+) -> Option<Vec<SymbolAndEntries<'db>>> {
     // references is a list of NodeEntry
-    let mut references: Vec<Rc<ReferenceEntry>> = Vec::new();
+    let mut references: Vec<Rc<ReferenceEntry<'db>>> = Vec::new();
     references.extend(
         source_files
             .iter()
@@ -2418,8 +2449,8 @@ pub fn get_all_references_for_keyword(
 
 // findFirstJsxNode recursively searches for the first JSX element, self-closing element, or fragment
 // findallreferences.go:1692
-pub fn find_first_jsx_node(root: P<Node>) -> Option<P<Node>> {
-    fn visit(node: P<Node>) -> Option<P<Node>> {
+pub fn find_first_jsx_node<'db>(root: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
+    fn visit<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         // Check if this is a JSX node we're looking for
         match node.kind() {
             Kind::JsxElement | Kind::JsxSelfClosingElement | Kind::JsxFragment => {
@@ -2434,7 +2465,7 @@ pub fn find_first_jsx_node(root: P<Node>) -> Option<P<Node>> {
         }
 
         // Traverse children to find JSX node
-        let mut result: Option<P<Node>> = None;
+        let mut result: Option<P<'db, Node<'db>>> = None;
         node.for_each_child(&mut |child| {
             result = visit(child);
             result.is_some() // Stop if found
@@ -2446,20 +2477,20 @@ pub fn find_first_jsx_node(root: P<Node>) -> Option<P<Node>> {
 }
 
 // findallreferences.go:1718
-pub fn get_references_for_non_module(
-    _referenced_file: P<SourceFile>,
-    _program: &Program,
-) -> Vec<Rc<ReferenceEntry>> {
+pub fn get_references_for_non_module<'db>(
+    _referenced_file: P<'db, SourceFile<'db>>,
+    _program: &Program<'db>,
+) -> Vec<Rc<ReferenceEntry<'db>>> {
     // !!! not implemented
     Vec::new()
 }
 
 // findallreferences.go:1723
-pub fn get_merged_aliased_symbol_of_namespace_export_declaration(
-    node: P<Node>,
-    symbol: P<Symbol>,
-    checker: &mut Checker,
-) -> Option<P<Symbol>> {
+pub fn get_merged_aliased_symbol_of_namespace_export_declaration<'db>(
+    node: P<'db, Node<'db>>,
+    symbol: P<'db, Symbol<'db>>,
+    checker: &mut Checker<'db>,
+) -> Option<P<'db, Symbol<'db>>> {
     if node.parent().is_some_and(|parent| parent.kind() == Kind::NamespaceExportDeclaration)
         && let (Some(aliased_symbol), true) = checker.resolve_alias_exported(Some(symbol))
     {
@@ -2471,22 +2502,22 @@ pub fn get_merged_aliased_symbol_of_namespace_export_declaration(
     None
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // findallreferences.go:1735
     fn get_referenced_symbols_for_module(
-        checker: &mut Checker,
-        program: &Program,
-        symbol: P<Symbol>,
+        checker: &mut Checker<'db>,
+        program: &Program<'db>,
+        symbol: P<'db, Symbol<'db>>,
         exclude_import_type_of_export_equals: bool,
-        source_files: &[P<SourceFile>],
+        source_files: &[P<'db, SourceFile<'db>>],
         source_files_set: &Set<String>,
-    ) -> Vec<SymbolAndEntries> {
+    ) -> Vec<SymbolAndEntries<'db>> {
         assert!(symbol.value_declaration().is_some());
 
         let module_refs = find_module_references(program, source_files, symbol, checker);
-        let mut references: Vec<Rc<ReferenceEntry>> = module_refs
+        let mut references: Vec<Rc<ReferenceEntry<'db>>> = module_refs
             .into_iter()
-            .filter_map(|reference: ModuleReference| -> Option<Rc<ReferenceEntry>> {
+            .filter_map(|reference: ModuleReference<'db>| -> Option<Rc<ReferenceEntry<'db>>> {
                 match reference.kind {
                     ModuleReferenceKind::Import => {
                         let literal = reference.literal.unwrap();
@@ -2508,7 +2539,7 @@ impl LanguageService {
                     ModuleReferenceKind::Implicit => {
                         // For implicit references (e.g., JSX runtime imports), return the first JSX node,
                         // the first statement, or the whole file
-                        let mut range_node: Option<P<Node>> = None;
+                        let mut range_node: Option<P<'db, Node<'db>>> = None;
                         let referencing_file = reference.referencing_file.unwrap();
 
                         // Skip the JSX search for tslib imports
@@ -2572,7 +2603,7 @@ impl LanguageService {
                 let source_file = ast::get_source_file_of_node(decl).unwrap();
                 if source_files_set.has(&source_file.file_name().to_string()) {
                     // At `module.exports = ...`, reference node is `module`
-                    let node: P<Node> = if ast::is_binary_expression(decl)
+                    let node: P<'db, Node<'db>> = if ast::is_binary_expression(decl)
                         && ast::is_property_access_expression(decl.as_binary_expression().left)
                     {
                         decl.as_binary_expression().left.expression().unwrap()
@@ -2608,7 +2639,7 @@ impl LanguageService {
 
 // -- Core algorithm for find all references --
 // findallreferences.go:1835
-pub fn get_special_search_kind(node: Option<P<Node>>) -> &'static str {
+pub fn get_special_search_kind<'db>(node: Option<P<'db, Node<'db>>>) -> &'db str {
     let Some(node) = node else {
         return "none";
     };
@@ -2626,17 +2657,16 @@ pub fn get_special_search_kind(node: Option<P<Node>>) -> &'static str {
 }
 
 // findallreferences.go:1853
-pub fn get_referenced_symbols_for_symbol(
+pub fn get_referenced_symbols_for_symbol<'db>(
     ctx: &Context,
-    program: &Program,
-    original_symbol: P<Symbol>,
-    node: Option<P<Node>>,
-    source_files: &[P<SourceFile>],
+    program: &Program<'db>,
+    original_symbol: P<'db, Symbol<'db>>,
+    node: Option<P<'db, Node<'db>>>,
+    source_files: &[P<'db, SourceFile<'db>>],
     source_files_set: &Set<String>,
-    checker: &mut Checker,
+    checker: &mut Checker<'db>,
     options: RefOptions,
-    search_cache: &SearchCache,
-) -> Vec<SymbolAndEntries> {
+) -> Vec<SymbolAndEntries<'db>> {
     // Core find-all-references algorithm for a normal symbol.
 
     let symbol = skip_past_export_or_import_specifier_or_union(
@@ -2665,7 +2695,7 @@ pub fn get_referenced_symbols_for_symbol(
         search_cache,
     );
 
-    let mut export_specifier: Option<P<Node>> = None;
+    let mut export_specifier: Option<P<'db, Node<'db>>> = None;
     if is_for_rename_with_prefix_and_suffix_text(options) && !symbol.declarations().is_empty() {
         export_specifier =
             symbol.declarations().iter().copied().find(|&d| ast::is_export_specifier(d));
@@ -2724,25 +2754,25 @@ pub fn get_referenced_symbols_for_symbol(
 // Symbol that is currently being searched for.
 // This will be replaced if we find an alias for the symbol.
 // findallreferences.go:1885
-pub struct RefSearch {
+pub struct RefSearch<'db> {
     // If coming from an export, we will not recursively search for the imported symbol (since that's where we came from).
     coming_from: ImpExpKind, // import, export
 
-    symbol: P<Symbol>,
+    symbol: P<'db, Symbol<'db>>,
     text: String,
     escaped_text: String,
 
     // Only set if `options.implementations` is true. These are the symbols checked to get the implementations of a property access.
-    parents: Vec<P<Symbol>>,
+    parents: Vec<P<'db, Symbol<'db>>>,
 
-    all_search_symbols: Vec<P<Symbol>>,
+    all_search_symbols: Vec<P<'db, Symbol<'db>>>,
 }
 
-impl RefSearch {
+impl<'db> RefSearch<'db> {
     // Whether a symbol is in the search set.
     // Do not compare directly to `symbol` because there may be related symbols to search for. See `populateSearchSymbolSet`.
     // (Go: the `includes` closure built by createSearch.)
-    fn includes(&self, sym: Option<P<Symbol>>) -> bool {
+    fn includes(&self, sym: Option<P<'db, Symbol<'db>>>) -> bool {
         sym.is_some_and(|sym| self.all_search_symbols.contains(&sym))
     }
 }
@@ -2830,44 +2860,42 @@ impl SearchCache {
 
 // findallreferences.go:1903
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct InheritKey {
-    symbol: P<Symbol>,
-    parent: P<Symbol>,
+pub struct InheritKey<'db> {
+    symbol: P<'db, Symbol<'db>>,
+    parent: P<'db, Symbol<'db>>,
 }
 
 // findallreferences.go:1908
-pub struct RefState<'a> {
-    source_files: &'a [P<SourceFile>],
+pub struct RefState<'db, 'a> {
+    source_files: &'a [P<'db, SourceFile<'db>>],
     source_files_set: &'a Set<String>,
-    special_search_kind: &'static str, // "none", "constructor", or "class"
-    checker: &'a mut Checker,
+    special_search_kind: &'db str, // "none", "constructor", or "class"
+    checker: &'a mut Checker<'db>,
     ctx: &'a Context,
-    program: &'a Program,
+    program: &'a Program<'db>,
     search_meaning: SemanticMeaning,
     options: RefOptions,
-    result: Vec<SymbolAndEntries>,
-    inherits_from_cache: FxHashMap<InheritKey, bool>,
-    seen_containing_type_references: FxHashSet<P<Node>>, // node seen tracker
-    seen_re_export_rhs: FxHashSet<P<Node>>,              // node seen tracker
-    import_tracker: Option<ImportTracker<'a>>,
-    search_cache: &'a SearchCache,
+    result: Vec<SymbolAndEntries<'db>>,
+    inherits_from_cache: FxHashMap<InheritKey<'db>, bool>,
+    seen_containing_type_references: FxHashSet<P<'db, Node<'db>>>, // node seen tracker
+    seen_re_export_rhs: FxHashSet<P<'db, Node<'db>>>,              // node seen tracker
+    import_tracker: Option<ImportTracker<'db, 'a>>,
     // Go maps a symbol to its `*SymbolAndEntries` in `result`; the port keeps the index into `result`.
-    symbol_to_references: FxHashMap<P<Symbol>, usize>,
-    source_file_to_seen_symbols: FxHashMap<P<SourceFile>, FxHashSet<P<Symbol>>>,
+    symbol_to_references: FxHashMap<P<'db, Symbol<'db>>, usize>,
+    source_file_to_seen_symbols: FxHashMap<P<'db, SourceFile<'db>>, FxHashSet<P<'db, Symbol<'db>>>>,
 }
 
 // findallreferences.go:1926
-pub fn new_state<'a>(
+pub fn new_state<'db, 'a>(
     ctx: &'a Context,
-    program: &'a Program,
-    source_files: &'a [P<SourceFile>],
+    program: &'a Program<'db>,
+    source_files: &'a [P<'db, SourceFile<'db>>],
     source_files_set: &'a Set<String>,
-    node: Option<P<Node>>,
-    checker: &'a mut Checker,
+    node: Option<P<'db, Node<'db>>>,
+    checker: &'a mut Checker<'db>,
     search_meaning: SemanticMeaning,
     options: RefOptions,
-    search_cache: &'a SearchCache,
-) -> RefState<'a> {
+) -> RefState<'db, 'a> {
     RefState {
         search_cache,
         source_files,
@@ -2888,18 +2916,18 @@ pub fn new_state<'a>(
     }
 }
 
-impl RefState<'_> {
+impl<'db> RefState<'db, '_> {
     // findallreferences.go:1942
-    fn includes_source_file(&self, source_file: P<SourceFile>) -> bool {
+    fn includes_source_file(&self, source_file: P<'db, SourceFile<'db>>) -> bool {
         self.source_files_set.has(&source_file.file_name().to_string())
     }
 
     // findallreferences.go:1946
     fn get_import_searches(
         &mut self,
-        export_symbol: P<Symbol>,
-        export_info: ExportInfo,
-    ) -> ImportsResult {
+        export_symbol: P<'db, Symbol<'db>>,
+        export_info: ExportInfo<'db>,
+    ) -> ImportsResult<'db> {
         if self.import_tracker.is_none() {
             self.import_tracker = Some(create_import_tracker(
                 self.ctx,
@@ -2923,12 +2951,12 @@ impl RefState<'_> {
     // findallreferences.go:1954
     fn create_search(
         &mut self,
-        location: Option<P<Node>>,
-        symbol: P<Symbol>,
+        location: Option<P<'db, Node<'db>>>,
+        symbol: P<'db, Symbol<'db>>,
         coming_from: ImpExpKind,
         text: &str,
-        all_search_symbols: Vec<P<Symbol>>,
-    ) -> RefSearch {
+        all_search_symbols: Vec<P<'db, Symbol<'db>>>,
+    ) -> RefSearch<'db> {
         // Note: if this is an external module symbol, the name doesn't include quotes.
         // Note: getLocalSymbolForExportDefault handles `export default class C {}`, but not `export default C` or `export { C as default }`.
         // The other two forms seem to be handled downstream (e.g. in `skipPastExportOrImportSpecifier`), so special-casing the first form
@@ -2970,7 +2998,7 @@ impl RefState<'_> {
     // Go returns a closure that appends to the group; the port returns the group's index in `result`
     // (see `add_to_group`).
     // findallreferences.go:1991
-    fn reference_adder(&mut self, search_symbol: P<Symbol>) -> usize {
+    fn reference_adder(&mut self, search_symbol: P<'db, Symbol<'db>>) -> usize {
         *self.symbol_to_references.entry(search_symbol).or_insert_with(|| {
             let symbol_and_entries = new_symbol_and_entries(
                 DefinitionKind::Symbol,
@@ -2983,12 +3011,17 @@ impl RefState<'_> {
         })
     }
 
-    fn add_to_group(&mut self, index: usize, node: P<Node>, kind: EntryKind) {
+    fn add_to_group(&mut self, index: usize, node: P<'db, Node<'db>>, kind: EntryKind) {
         self.result[index].references.push(new_node_entry_with_kind(node, kind));
     }
 
     // findallreferences.go:2003
-    fn add_reference(&mut self, reference_location: P<Node>, symbol: P<Symbol>, kind: EntryKind) {
+    fn add_reference(
+        &mut self,
+        reference_location: P<'db, Node<'db>>,
+        symbol: P<'db, Symbol<'db>>,
+        kind: EntryKind,
+    ) {
         // if rename symbol from default export anonymous function, for example `export default function() {}`, we do not need to add reference
         if self.options.use_ == ReferenceUse::Rename
             && reference_location.kind() == Kind::DefaultKeyword
@@ -2998,7 +3031,7 @@ impl RefState<'_> {
 
         let add_ref = self.reference_adder(symbol);
         if self.options.implementations {
-            let mut nodes: Vec<P<Node>> = Vec::new();
+            let mut nodes: Vec<P<'db, Node<'db>>> = Vec::new();
             self.add_implementation_references(reference_location, &mut |n| nodes.push(n));
             for n in nodes {
                 self.add_to_group(add_ref, n, kind);
@@ -3010,10 +3043,10 @@ impl RefState<'_> {
 }
 
 // findallreferences.go:2017
-pub fn get_reference_entries_for_shorthand_property_assignment(
-    node: P<Node>,
-    checker: &mut Checker,
-    add_reference: &mut dyn FnMut(P<Node>),
+pub fn get_reference_entries_for_shorthand_property_assignment<'db>(
+    node: P<'db, Node<'db>>,
+    checker: &mut Checker<'db>,
+    add_reference: &mut dyn FnMut(P<'db, Node<'db>>),
 ) {
     let Some(ref_symbol) = checker.get_symbol_at_location_exported(node) else {
         return;
@@ -3032,37 +3065,41 @@ pub fn get_reference_entries_for_shorthand_property_assignment(
 }
 
 // findallreferences.go:2032
-pub fn is_method_or_accessor(node: P<Node>) -> bool {
+pub fn is_method_or_accessor<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::MethodDeclaration
         || node.kind() == Kind::GetAccessor
         || node.kind() == Kind::SetAccessor
 }
 
 // findallreferences.go:2036
-pub fn try_get_class_by_extending_identifier(
-    node: P<Node>,
-) -> Option<P<Node> /*ClassLikeDeclaration*/> {
+pub fn try_get_class_by_extending_identifier<'db>(
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>> /*ClassLikeDeclaration*/> {
     ast::try_get_class_extending_expression_with_type_arguments(
         ast::climb_past_property_access(node).parent().unwrap(),
     )
 }
 
 // findallreferences.go:2040
-pub fn get_class_constructor_symbol(class_symbol: P<Symbol>) -> Option<P<Symbol>> {
+pub fn get_class_constructor_symbol<'db>(
+    class_symbol: P<'db, Symbol<'db>>,
+) -> Option<P<'db, Symbol<'db>>> {
     let members = class_symbol.members()?;
     members.lookup(ast::INTERNAL_SYMBOL_NAME_CONSTRUCTOR)
 }
 
 // findallreferences.go:2047
-pub fn has_own_constructor(class_declaration: P<Node> /*ClassLikeDeclaration*/) -> bool {
+pub fn has_own_constructor<'db>(
+    class_declaration: P<'db, Node<'db>>, /*ClassLikeDeclaration*/
+) -> bool {
     get_class_constructor_symbol(class_declaration.symbol().unwrap()).is_some()
 }
 
 // findallreferences.go:2051
-pub fn find_own_constructor_references(
-    class_symbol: P<Symbol>,
-    source_file: P<SourceFile>,
-    add_node: &mut dyn FnMut(P<Node>),
+pub fn find_own_constructor_references<'db>(
+    class_symbol: P<'db, Symbol<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    add_node: &mut dyn FnMut(P<'db, Node<'db>>),
 ) {
     let constructor_symbol = get_class_constructor_symbol(class_symbol);
     if let Some(constructor_symbol) = constructor_symbol {
@@ -3096,9 +3133,9 @@ pub fn find_own_constructor_references(
 }
 
 // findallreferences.go:2080
-pub fn find_super_constructor_accesses(
-    class_declaration: P<Node>, /*ClassLikeDeclaration*/
-    add_node: &mut dyn FnMut(P<Node>),
+pub fn find_super_constructor_accesses<'db>(
+    class_declaration: P<'db, Node<'db>>, /*ClassLikeDeclaration*/
+    add_node: &mut dyn FnMut(P<'db, Node<'db>>),
 ) {
     let Some(constructor_symbol) =
         get_class_constructor_symbol(class_declaration.symbol().unwrap())
@@ -3124,7 +3161,11 @@ pub fn find_super_constructor_accesses(
 }
 
 // findallreferences.go:2100
-pub fn for_each_descendant_of_kind(node: P<Node>, kind: Kind, action: &mut dyn FnMut(P<Node>)) {
+pub fn for_each_descendant_of_kind<'db>(
+    node: P<'db, Node<'db>>,
+    kind: Kind,
+    action: &mut dyn FnMut(P<'db, Node<'db>>),
+) {
     node.for_each_child(&mut |child| {
         if child.kind() == kind {
             action(child);
@@ -3134,12 +3175,12 @@ pub fn for_each_descendant_of_kind(node: P<Node>, kind: Kind, action: &mut dyn F
     });
 }
 
-impl RefState<'_> {
+impl<'db> RefState<'db, '_> {
     // findallreferences.go:2110
     fn add_implementation_references(
         &mut self,
-        ref_node: P<Node>,
-        add_ref: &mut dyn FnMut(P<Node>),
+        ref_node: P<'db, Node<'db>>,
+        add_ref: &mut dyn FnMut(P<'db, Node<'db>>),
     ) {
         // Check if we found a function/propertyAssignment/method with an implementation or initializer
         if ast::is_declaration_name(ref_node) && is_implementation(ref_node.parent().unwrap()) {
@@ -3187,7 +3228,7 @@ impl RefState<'_> {
         if type_having_node.type_node() == Some(type_node)
             && self.seen_containing_type_references.insert(type_having_node)
         {
-            let mut add_if_implementation = |e: P<Node>| {
+            let mut add_if_implementation = |e: P<'db, Node<'db>>| {
                 if is_implementation_expression(e) {
                     add_ref(e);
                 }
@@ -3199,7 +3240,7 @@ impl RefState<'_> {
             {
                 let body = type_having_node.body().unwrap();
                 if body.kind() == Kind::Block {
-                    ast::for_each_return_statement(body, |return_statement: P<Node>| {
+                    ast::for_each_return_statement(body, |return_statement: P<'db, Node<'db>>| {
                         if let Some(expr) = return_statement.expression() {
                             add_if_implementation(expr);
                         }
@@ -3217,7 +3258,11 @@ impl RefState<'_> {
     }
 
     // findallreferences.go:2170
-    fn get_references_in_container_or_files(&mut self, symbol: P<Symbol>, search: &RefSearch) {
+    fn get_references_in_container_or_files(
+        &mut self,
+        symbol: P<'db, Symbol<'db>>,
+        search: &RefSearch<'db>,
+    ) {
         // Try to get the smallest valid scope that we can limit our search to;
         // otherwise we'll need to search globally (i.e. include each file).
         if let Some(scope) = get_symbol_scope(symbol) {
@@ -3241,8 +3286,8 @@ impl RefState<'_> {
     // findallreferences.go:2185
     fn get_references_in_source_file(
         &mut self,
-        source_file: P<SourceFile>,
-        search: &RefSearch,
+        source_file: P<'db, SourceFile<'db>>,
+        search: &RefSearch<'db>,
         add_references_here: bool,
     ) {
         // state.cancellationToken.throwIfCancellationRequested();
@@ -3257,9 +3302,9 @@ impl RefState<'_> {
     // findallreferences.go:2190
     fn get_references_in_container(
         &mut self,
-        container: P<Node>,
-        source_file: P<SourceFile>,
-        search: &RefSearch,
+        container: P<'db, Node<'db>>,
+        source_file: P<'db, SourceFile<'db>>,
+        search: &RefSearch<'db>,
         add_references_here: bool,
     ) {
         // Search within node "container" for references for a search value, where the search value is defined as a
@@ -3277,7 +3322,11 @@ impl RefState<'_> {
     }
 
     // findallreferences.go:2203
-    fn mark_searched_symbols(&mut self, source_file: P<SourceFile>, symbols: &[P<Symbol>]) -> bool {
+    fn mark_searched_symbols(
+        &mut self,
+        source_file: P<'db, SourceFile<'db>>,
+        symbols: &[P<'db, Symbol<'db>>],
+    ) -> bool {
         let seen_symbols = self.source_file_to_seen_symbols.entry(source_file).or_default();
         let mut any_new_symbols = false;
         any_new_symbols = symbols.iter().fold(any_new_symbols, |mut any_new_symbols, &sym| {
@@ -3295,8 +3344,9 @@ impl RefState<'_> {
     // which the caller gets from the request's SearchCache.
     fn get_references_at_location(
         &mut self,
-        reference_location: P<Node>,
-        search: &RefSearch,
+        source_file: P<'db, SourceFile<'db>>,
+        position: u32,
+        search: &RefSearch<'db>,
         add_references_here: bool,
     ) {
         if !is_valid_reference_position(reference_location, &search.text) {
@@ -3395,9 +3445,9 @@ impl RefState<'_> {
     // findallreferences.go:2289
     fn add_constructor_references(
         &mut self,
-        reference_location: P<Node>,
-        symbol: P<Symbol>,
-        search: &RefSearch,
+        reference_location: P<'db, Node<'db>>,
+        symbol: P<'db, Symbol<'db>>,
+        search: &RefSearch<'db>,
         add_references_here: bool,
     ) {
         if ast::is_new_expression_target(reference_location, false, false) && add_references_here {
@@ -3407,7 +3457,7 @@ impl RefState<'_> {
         if ast::is_class_like(reference_location.parent().unwrap()) {
             // This is the class declaration containing the constructor.
             let source_file = ast::get_source_file_of_node(reference_location).unwrap();
-            let mut nodes: Vec<P<Node>> = Vec::new();
+            let mut nodes: Vec<P<'db, Node<'db>>> = Vec::new();
             find_own_constructor_references(search.symbol, source_file, &mut |n| nodes.push(n));
             for n in nodes {
                 let pusher = self.reference_adder(search.symbol);
@@ -3417,7 +3467,7 @@ impl RefState<'_> {
             // If this class appears in `extends C`, then the extending class' "super" calls are references.
             if let Some(class_extending) = try_get_class_by_extending_identifier(reference_location)
             {
-                let mut nodes: Vec<P<Node>> = Vec::new();
+                let mut nodes: Vec<P<'db, Node<'db>>> = Vec::new();
                 find_super_constructor_accesses(class_extending, &mut |n| nodes.push(n));
                 for n in nodes {
                     let pusher = self.reference_adder(search.symbol);
@@ -3431,9 +3481,9 @@ impl RefState<'_> {
     // findallreferences.go:2315
     fn add_class_static_this_references(
         &mut self,
-        reference_location: P<Node>,
-        symbol: P<Symbol>,
-        search: &RefSearch,
+        reference_location: P<'db, Node<'db>>,
+        symbol: P<'db, Symbol<'db>>,
+        search: &RefSearch<'db>,
         add_references_here: bool,
     ) {
         if add_references_here {
@@ -3453,7 +3503,7 @@ impl RefState<'_> {
             }
             let body = member.body();
             if let Some(body) = body {
-                fn cb(node: P<Node>, found: &mut Vec<P<Node>>) {
+                fn cb<'db>(node: P<'db, Node<'db>>, found: &mut Vec<P<'db, Node<'db>>>) {
                     if node.kind() == Kind::ThisKeyword {
                         found.push(node);
                     } else if !ast::is_function_like(Some(node)) && !ast::is_class_like(node) {
@@ -3463,7 +3513,7 @@ impl RefState<'_> {
                         });
                     }
                 }
-                let mut found: Vec<P<Node>> = Vec::new();
+                let mut found: Vec<P<'db, Node<'db>>> = Vec::new();
                 cb(body, &mut found);
                 for node in found {
                     self.add_to_group(add_ref, node, EntryKind::Node);
@@ -3475,7 +3525,7 @@ impl RefState<'_> {
     // findallreferences.go:2352
     fn find_inherited_constructor_references(
         &mut self,
-        class_declaration: P<Node>, /*ClassLikeDeclaration*/
+        class_declaration: P<'db, Node<'db>>, /*ClassLikeDeclaration*/
     ) {
         if has_own_constructor(class_declaration) {
             return;
@@ -3488,9 +3538,9 @@ impl RefState<'_> {
     // findallreferences.go:2361
     fn get_import_or_export_references(
         &mut self,
-        reference_location: P<Node>,
-        reference_symbol: P<Symbol>,
-        search: &RefSearch,
+        reference_location: P<'db, Node<'db>>,
+        reference_symbol: P<'db, Symbol<'db>>,
+        search: &RefSearch<'db>,
     ) {
         let import_or_export = get_import_or_export_symbol(
             reference_location,
@@ -3515,17 +3565,17 @@ impl RefState<'_> {
     }
 
     // findallreferences.go:2375
-    fn mark_seen_re_export_rhs(&mut self, node: P<Node>) -> bool {
+    fn mark_seen_re_export_rhs(&mut self, node: P<'db, Node<'db>>) -> bool {
         self.seen_re_export_rhs.insert(node)
     }
 
     // findallreferences.go:2379
     fn get_references_at_export_specifier(
         &mut self,
-        reference_location: P<Node>,
-        reference_symbol: Option<P<Symbol>>,
-        export_specifier: P<Node>, /*ExportSpecifier*/
-        search: &RefSearch,
+        reference_location: P<'db, Node<'db>>,
+        reference_symbol: Option<P<'db, Symbol<'db>>>,
+        export_specifier: P<'db, Node<'db>>, /*ExportSpecifier*/
+        search: &RefSearch<'db>,
         add_references_here: bool,
         always_get_references: bool,
     ) {
@@ -3550,7 +3600,7 @@ impl RefState<'_> {
             return;
         }
 
-        let add_ref = |state: &mut RefState| {
+        let add_ref = |state: &mut RefState<'db, '_>| {
             if add_references_here {
                 state.add_reference(reference_location, local_symbol.unwrap(), EntryKind::Node);
             }
@@ -3620,7 +3670,7 @@ impl RefState<'_> {
 
     // Go to the symbol we imported from and find references for it.
     // findallreferences.go:2452
-    fn search_for_imported_symbol(&mut self, symbol: P<Symbol>) {
+    fn search_for_imported_symbol(&mut self, symbol: P<'db, Symbol<'db>>) {
         for &declaration in symbol.declarations() {
             let exporting_file = ast::get_source_file_of_node(declaration).unwrap();
             // Need to search in the file even if it's not in the search-file set, because it might export the symbol.
@@ -3635,9 +3685,9 @@ impl RefState<'_> {
     // findallreferences.go:2461
     fn search_for_imports_of_export(
         &mut self,
-        export_location: P<Node>,
-        export_symbol: P<Symbol>,
-        export_info: ExportInfo,
+        export_location: P<'db, Node<'db>>,
+        export_symbol: P<'db, Symbol<'db>>,
+        export_info: ExportInfo<'db>,
     ) {
         let r = self.get_import_searches(export_symbol, export_info);
 
@@ -3668,7 +3718,7 @@ impl RefState<'_> {
         }
 
         if !r.indirect_users.is_empty() {
-            let mut indirect_search: Option<RefSearch> = None;
+            let mut indirect_search: Option<RefSearch<'db>> = None;
             match export_info.export_kind {
                 ExportKind::Named => {
                     indirect_search = Some(self.create_search(
@@ -3702,7 +3752,7 @@ impl RefState<'_> {
     }
 
     // findallreferences.go:2498
-    fn should_add_single_reference(&self, single_ref: P<Node>) -> bool {
+    fn should_add_single_reference(&self, single_ref: P<'db, Node<'db>>) -> bool {
         if !self.has_matching_meaning(single_ref) {
             return false;
         }
@@ -3721,15 +3771,15 @@ impl RefState<'_> {
     }
 
     // findallreferences.go:2513
-    fn has_matching_meaning(&self, reference_location: P<Node>) -> bool {
+    fn has_matching_meaning(&self, reference_location: P<'db, Node<'db>>) -> bool {
         get_meaning_from_location(reference_location).intersects(self.search_meaning)
     }
 
     // findallreferences.go:2517
     fn get_reference_for_shorthand_property(
         &mut self,
-        reference_symbol: P<Symbol>,
-        search: &RefSearch,
+        reference_symbol: P<'db, Symbol<'db>>,
+        search: &RefSearch<'db>,
     ) {
         if reference_symbol.flags().intersects(SymbolFlags::Transient) {
             return;
@@ -3757,16 +3807,16 @@ impl RefState<'_> {
     // findallreferences.go:2535
     fn populate_search_symbol_set(
         &mut self,
-        symbol: P<Symbol>,
-        location: Option<P<Node>>,
+        symbol: P<'db, Symbol<'db>>,
+        location: Option<P<'db, Node<'db>>>,
         is_for_rename: bool,
         provide_prefix_and_suffix_text: bool,
         implementations: bool,
-    ) -> Vec<P<Symbol>> {
+    ) -> Vec<P<'db, Symbol<'db>>> {
         let Some(location) = location else {
             return vec![symbol];
         };
-        let mut result: Vec<P<Symbol>> = Vec::new();
+        let mut result: Vec<P<'db, Symbol<'db>>> = Vec::new();
         self.for_each_related_symbol(
             symbol,
             location,
@@ -3791,10 +3841,10 @@ impl RefState<'_> {
     // findallreferences.go:2560
     fn get_related_symbol(
         &mut self,
-        search: &RefSearch,
-        reference_symbol: P<Symbol>,
-        reference_location: P<Node>,
-    ) -> (Option<P<Symbol>>, EntryKind) {
+        search: &RefSearch<'db>,
+        reference_symbol: P<'db, Symbol<'db>>,
+        reference_location: P<'db, Node<'db>>,
+    ) -> (Option<P<'db, Symbol<'db>>>, EntryKind) {
         let only_include_binding_element_at_reference_location =
             self.options.use_ != ReferenceUse::Rename || self.options.use_aliases_for_rename;
         self.for_each_related_symbol(
@@ -3840,13 +3890,13 @@ impl RefState<'_> {
     fn from_root(
         &mut self,
         cb_symbol: &mut dyn FnMut(
-            P<Symbol>,
-            Option<P<Symbol>>,
-            Option<P<Symbol>>,
-        ) -> Option<P<Symbol>>,
-        allow_base_types: &mut dyn FnMut(&mut RefState, P<Symbol>) -> bool,
-        sym: P<Symbol>,
-    ) -> Option<P<Symbol>> {
+            P<'db, Symbol<'db>>,
+            Option<P<'db, Symbol<'db>>>,
+            Option<P<'db, Symbol<'db>>>,
+        ) -> Option<P<'db, Symbol<'db>>>,
+        allow_base_types: &mut dyn FnMut(&mut RefState<'db, '_>, P<'db, Symbol<'db>>) -> bool,
+        sym: P<'db, Symbol<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         // If this is a union property:
         //   - In populateSearchSymbolsSet we will add all the symbols from all its source symbols in all unioned types.
         //   - In findRelatedSymbol, we will just use the union symbol if any source symbol is included in the search.
@@ -3885,17 +3935,17 @@ impl RefState<'_> {
     // findallreferences.go:2592
     fn for_each_related_symbol(
         &mut self,
-        symbol: P<Symbol>,
-        location: P<Node>,
+        symbol: P<'db, Symbol<'db>>,
+        location: P<'db, Node<'db>>,
         is_for_rename_populate_search_symbol_set: bool,
         only_include_binding_element_at_reference_location: bool,
         cb_symbol: &mut dyn FnMut(
-            P<Symbol>,
-            Option<P<Symbol>>,
-            Option<P<Symbol>>,
-        ) -> Option<P<Symbol>>,
-        allow_base_types: &mut dyn FnMut(&mut RefState, P<Symbol>) -> bool,
-    ) -> (Option<P<Symbol>>, EntryKind) {
+            P<'db, Symbol<'db>>,
+            Option<P<'db, Symbol<'db>>>,
+            Option<P<'db, Symbol<'db>>>,
+        ) -> Option<P<'db, Symbol<'db>>>,
+        allow_base_types: &mut dyn FnMut(&mut RefState<'db, '_>, P<'db, Symbol<'db>>) -> bool,
+    ) -> (Option<P<'db, Symbol<'db>>>, EntryKind) {
         if let Some(containing_object_literal_element) =
             get_containing_object_literal_element(location)
         {
@@ -4024,7 +4074,7 @@ impl RefState<'_> {
         // symbolAtLocation for a binding element is the local symbol. See if the search symbol is the property.
         // Don't do this when populating search set for a rename when prefix and suffix text will be provided -- just rename the local.
         if !is_for_rename_populate_search_symbol_set {
-            let binding_element_property_symbol: Option<P<Symbol>> =
+            let binding_element_property_symbol: Option<P<'db, Symbol<'db>>> =
                 if only_include_binding_element_at_reference_location {
                     if !is_object_binding_element_without_property_name(location.parent().unwrap())
                     {
@@ -4073,7 +4123,7 @@ impl RefState<'_> {
 
     // Search for all occurrences of an identifier in a source file (and filter out the ones that match).
     // findallreferences.go:2729
-    fn search_for_name(&mut self, source_file: P<SourceFile>, search: &RefSearch) {
+    fn search_for_name(&mut self, source_file: P<'db, SourceFile<'db>>, search: &RefSearch<'db>) {
         if source_file.get_name_table().contains_key(search.escaped_text.as_str()) {
             self.get_references_in_source_file(
                 source_file,
@@ -4084,7 +4134,11 @@ impl RefState<'_> {
     }
 
     // findallreferences.go:2735
-    fn explicitly_inherits_from(&mut self, symbol: P<Symbol>, parent: P<Symbol>) -> bool {
+    fn explicitly_inherits_from(
+        &mut self,
+        symbol: P<'db, Symbol<'db>>,
+        parent: P<'db, Symbol<'db>>,
+    ) -> bool {
         if symbol == parent {
             return true;
         }

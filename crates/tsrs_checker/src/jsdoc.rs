@@ -4,10 +4,10 @@ use tsrs_ast::NodeHandle as _;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
 
-impl Checker {
+impl<'db> Checker<'db> {
     // jsdoc.go:9
-    pub(crate) fn check_unmatched_jsdoc_parameters(&mut self, node: P<Node>) {
-        let mut jsdoc_parameters: Vec<P<Node>> = Vec::new();
+    pub(crate) fn check_unmatched_jsdoc_parameters(&mut self, node: P<'db, Node<'db>>) {
+        let mut jsdoc_parameters: Vec<P<'db, Node<'db>>> = Vec::new();
         jsdoc_parameters.extend(get_all_jsdoc_tags(node).into_iter().filter(|tag| {
             if tag.kind() == Kind::JSDocParameterTag {
                 let name = tag.as_jsdoc_parameter_or_property_tag().name();
@@ -92,7 +92,7 @@ impl Checker {
 }
 
 // jsdoc.go:86
-pub fn get_all_jsdoc_tags(node: P<Node>) -> Vec<P<Node>> {
+pub fn get_all_jsdoc_tags<'db>(node: P<'db, Node<'db>>) -> Vec<P<'db, Node<'db>>> {
     if !node.flags().intersects(NodeFlags::JSDoc) {
         let mut current = Some(node);
         while let Some(cur) = current {
@@ -109,13 +109,13 @@ pub fn get_all_jsdoc_tags(node: P<Node>) -> Vec<P<Node>> {
     Vec::new()
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // jsdoc.go:102
     pub(crate) fn check_jsdoc_augments_tag_matches_extends(
         &mut self,
-        node: P<Node>,
-        base_type_node: P<Node>,
-        base_type: P<Type>,
+        node: P<'db, Node<'db>>,
+        base_type_node: P<'db, Node<'db>>,
+        base_type: P<'db, Type<'db>>,
     ) {
         if !ast::is_in_js_file(node) {
             return;

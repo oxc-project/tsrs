@@ -11,9 +11,11 @@ use tsrs_printer::PrinterOptions;
 
 /// Rust side of Go `handlePrintNode`: `Ok(text)`, or the error / panic message.
 fn print_node(bytes: &[u8]) -> Result<String, String> {
-    let decoded = decode_nodes(bytes).map_err(|e| format!("decode: {e}"))?;
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let decoded = decode_nodes(db, bytes).map_err(|e| format!("decode: {e}"))?;
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        decoded.print(PrinterOptions::default())
+        decoded.print(db, PrinterOptions::default())
     }));
     r.map_err(|p| {
         format!(

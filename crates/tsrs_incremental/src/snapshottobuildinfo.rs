@@ -18,9 +18,9 @@ use crate::snapshot::{
 };
 
 // snapshottobuildinfo.go:18
-pub fn snapshot_to_build_info(
-    snapshot: &Snapshot,
-    program: &CompilerProgram,
+pub fn snapshot_to_build_info<'db>(
+    snapshot: &Snapshot<'db>,
+    program: &CompilerProgram<'db>,
     build_info_file_name: &str,
 ) -> Result<BuildInfo, tsrs_contentmapper::Error> {
     let content_mapper_identities =
@@ -88,18 +88,18 @@ fn relative_to_build_info(
     ))
 }
 
-struct ToBuildInfo<'a> {
-    snapshot: &'a Snapshot,
-    program: &'a CompilerProgram,
+struct ToBuildInfo<'db, 'a> {
+    snapshot: &'a Snapshot<'db>,
+    program: &'a CompilerProgram<'db>,
     build_info: &'a mut BuildInfo,
     build_info_directory: String,
     compare_paths_options: ComparePathsOptions,
     file_name_to_file_id: FxHashMap<String, BuildInfoFileId>,
     file_names_to_file_id_list_id: FxHashMap<Vec<BuildInfoFileId>, BuildInfoFileIdListId>,
-    roots: FxHashMap<P<SourceFile>, Path>,
+    roots: FxHashMap<P<'db, SourceFile<'db>>, Path>,
 }
 
-impl ToBuildInfo<'_> {
+impl<'db> ToBuildInfo<'db, '_> {
     // snapshottobuildinfo.go:73
     fn relative_to_build_info(&self, path: &str) -> String {
         relative_to_build_info(&self.build_info_directory, &self.compare_paths_options, path)
@@ -241,7 +241,7 @@ impl ToBuildInfo<'_> {
     fn to_build_info_diagnostics_from_diagnostics(
         &mut self,
         file_path: &Path,
-        diagnostics: &[P<Diagnostic>],
+        diagnostics: &[P<'db, Diagnostic<'db>>],
     ) -> Vec<BuildInfoDiagnostic> {
         diagnostics
             .iter()
@@ -287,7 +287,7 @@ impl ToBuildInfo<'_> {
     fn to_build_info_diagnostics_of_file(
         &mut self,
         file_path: &Path,
-        diags: &DiagnosticsOrBuildInfoDiagnosticsWithFileName,
+        diags: &DiagnosticsOrBuildInfoDiagnosticsWithFileName<'db>,
     ) -> Option<BuildInfoDiagnosticsOfFile> {
         let diagnostics = diags.diagnostics().unwrap_or_default();
         if !diagnostics.is_empty() {
@@ -342,14 +342,15 @@ impl ToBuildInfo<'_> {
         // its id below.
         let (build_info_directory, compare_paths_options) =
             (&self.build_info_directory, &self.compare_paths_options);
-        let relative_name = |file: &P<SourceFile>| match program.get_default_lib_file(file.path()) {
-            Some(_) => None,
-            None => Some(relative_to_build_info(
-                build_info_directory,
-                compare_paths_options,
-                file.path(),
-            )),
-        };
+        let relative_name =
+            |file: &P<'db, SourceFile<'db>>| match program.get_default_lib_file(file.path()) {
+                Some(_) => None,
+                None => Some(relative_to_build_info(
+                    build_info_directory,
+                    compare_paths_options,
+                    file.path(),
+                )),
+            };
         let mut relative_names: Vec<Option<String>> = if program.single_threaded() {
             program.get_source_files().iter().map(relative_name).collect()
         } else {
@@ -442,8 +443,8 @@ impl ToBuildInfo<'_> {
 
     // snapshottobuildinfo.go:256
     fn set_root_of_incremental_program(&mut self) {
-        let mut keys: Vec<P<SourceFile>> = self.roots.keys().copied().collect();
-        let mut ids: FxHashMap<P<SourceFile>, BuildInfoFileId> = FxHashMap::default();
+        let mut keys: Vec<P<'db, SourceFile<'db>>> = self.roots.keys().copied().collect();
+        let mut ids: FxHashMap<P<'db, SourceFile<'db>>, BuildInfoFileId> = FxHashMap::default();
         ids.extend(keys.iter().map(|&k| {
             let id = self.to_file_id(k.path());
             (k, id)

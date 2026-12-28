@@ -79,23 +79,23 @@ fn configured_mode() -> SharedResultsMode {
 ///
 /// The program holds a weak reference so the last checker releases the descriptions
 /// and their graph handles. A single-checker pool disables sharing at startup.
-pub struct SharedResults {
-    store: Mutex<Option<Weak<Store>>>,
+pub struct SharedResults<'db> {
+    store: Mutex<Option<Weak<Store<'db>>>>,
 }
 
-impl Default for SharedResults {
+impl Default for SharedResults<'_> {
     fn default() -> Self {
         Self { store: Mutex::new(Some(Weak::new())) }
     }
 }
 
-impl SharedResults {
+impl<'db> SharedResults<'db> {
     /// Number of checkers currently sharing results for this version.
     pub fn active_checkers(&self) -> usize {
         self.store.lock().unwrap().as_ref().map_or(0, Weak::strong_count)
     }
 
-    fn join(&self) -> Option<Arc<Store>> {
+    fn join(&self) -> Option<Arc<Store<'db>>> {
         let mut slot = self.store.lock().unwrap();
         let weak = slot.as_mut()?;
         Some(weak.upgrade().unwrap_or_else(|| {
@@ -108,25 +108,25 @@ impl SharedResults {
 
 /// A checker's bookkeeping for the store, behind one pointer so that the checker grows by little while the prototype is
 /// off. `events`, `reentry_min` and `loop_serial` are written at the flow memo's taint sites in every mode.
-pub struct Track {
+pub struct Track<'db> {
     /// Which flow memo taint sources fired (bits below).
     pub(crate) events: u8,
     /// The call nodes whose signatures are being resolved, innermost last (sharing on or in shadow mode).
-    pub(crate) resolving_calls: Vec<P<Node>>,
+    pub(crate) resolving_calls: Vec<P<'db, Node<'db>>>,
     /// The lowest `resolving_calls` index re-entered (`usize::MAX`: none).
     pub(crate) reentry_min: usize,
     /// The oldest flow loop stack serial whose in-process types were read (`u32::MAX`: none).
     pub(crate) loop_serial: u32,
     /// The diagnostics this checker added to a later file than the one it was checking (sharing on;
     /// `Checker::add_diagnostic_while_sharing`).
-    cross_file: Vec<P<Diagnostic>>,
+    cross_file: Vec<P<'db, Diagnostic<'db>>>,
     /// Files with a report we cannot forward. Publication resumes once all are collected.
-    earlier_files: Vec<P<SourceFile>>,
-    store: Option<Arc<Store>>,
+    earlier_files: Vec<P<'db, SourceFile<'db>>>,
+    store: Option<Arc<Store<'db>>>,
 }
 
-impl Track {
-    fn boxed(store: Option<Arc<Store>>) -> Box<Self> {
+impl<'db> Track<'db> {
+    fn boxed(store: Option<Arc<Store<'db>>>) -> Box<Self> {
         Box::new(Self {
             events: 0,
             resolving_calls: Vec::new(),
@@ -140,7 +140,7 @@ impl Track {
 }
 
 /// Only checkers for the same live program version can exchange descriptions.
-pub fn join(program: &dyn Program) -> (SharedResultsMode, Box<Track>) {
+pub fn join<'db>(program: &dyn Program<'db>) -> (SharedResultsMode, Box<Track<'db>>) {
     let mode = configured_mode();
     if mode != SharedResultsMode::Off
         && !tsrs_core::compat::go_compatible_history()
@@ -166,7 +166,7 @@ fn stats_on() -> bool {
 }
 
 /// One node of a description, in post order: arguments and members index earlier nodes.
-enum Desc {
+enum Desc<'db> {
     Intrinsic(u8),
     String {
         value: Box<str>,
@@ -183,25 +183,25 @@ enum Desc {
     },
     /// The declared type of the class or interface declared at `declaration` (no type parameters).
     Declared {
-        declaration: P<Node>,
+        declaration: P<'db, Node<'db>>,
     },
     /// The type of the symbol declared at `declaration` (`typeof` a class, enum, enum member, namespace, function or
     /// variable), not the root declaration itself.
     SymbolType {
-        declaration: P<Node>,
+        declaration: P<'db, Node<'db>>,
     },
     Reference {
-        declaration: P<Node>,
+        declaration: P<'db, Node<'db>>,
         args: Box<[u32]>,
     },
     /// The type alias declared at `declaration`, instantiated with `args` when it has type parameters.
     Alias {
-        declaration: P<Node>,
+        declaration: P<'db, Node<'db>>,
         args: Box<[u32]>,
     },
     /// A reference to the tuple target with these element infos (their labels are declarations) and readonly flag.
     Tuple {
-        infos: Box<[TupleElementInfo]>,
+        infos: Box<[TupleElementInfo<'db>]>,
         readonly: bool,
         args: Box<[u32]>,
     },
@@ -214,28 +214,28 @@ enum Desc {
 }
 
 #[derive(Clone)]
-enum Entry {
-    Desc(Arc<[Desc]>),
+enum Entry<'db> {
+    Desc(Arc<[Desc<'db>]>),
     /// Computed, but not describable or not clean: nobody needs to try again.
     No,
 }
 
 const SHARDS: usize = 64;
 
-type Shard = Mutex<FxHashMap<usize, Entry>>;
+type Shard<'db> = Mutex<FxHashMap<usize, Entry<'db>>>;
 
-struct Store {
-    shards: [Shard; SHARDS],
+struct Store<'db> {
+    shards: [Shard<'db>; SHARDS],
 }
 
-impl Store {
-    fn shard(&self, key: usize) -> &Shard {
+impl<'db> Store<'db> {
+    fn shard(&self, key: usize) -> &Shard<'db> {
         &self.shards[(key >> 3).wrapping_mul(0x9E37_79B9) % SHARDS]
     }
-    fn get(&self, key: usize) -> Option<Entry> {
+    fn get(&self, key: usize) -> Option<Entry<'db>> {
         self.shard(key).lock().unwrap().get(&key).cloned()
     }
-    fn put(&self, key: usize, entry: Entry) {
+    fn put(&self, key: usize, entry: Entry<'db>) {
         self.shard(key).lock().unwrap().entry(key).or_insert(entry);
     }
 }
@@ -264,25 +264,25 @@ fn count(c: &AtomicU64) {
 
 /// Whether `n` is in a leaf file, whose nodes the pool may free while other checkers run (fileregions.rs): a description
 /// must not point into one.
-fn node_in_leaf_file(n: P<Node>) -> bool {
+fn node_in_leaf_file<'db>(n: P<'db, Node<'db>>) -> bool {
     ast::get_source_file_of_node(n).is_some_and(|f| f.is_check_leaf())
 }
 
 /// What `shared_results_enter` decided.
-pub enum SharedEnter {
+pub enum SharedEnter<'db> {
     /// Not an eligible declaration: the worker computes it, nothing to do after.
     Plain,
     /// From the store.
-    Imported(P<Type>),
+    Imported(P<'db, Type<'db>>),
     /// The worker computes it, then `shared_results_exit` gets this.
-    Compute(Box<Pending>),
+    Compute(Box<Pending<'db>>),
 }
 
-pub struct Pending {
-    declaration: P<Node>,
-    decl_file: P<SourceFile>,
+pub struct Pending<'db> {
+    declaration: P<'db, Node<'db>>,
+    decl_file: P<'db, SourceFile<'db>>,
     key: usize,
-    found: Option<Entry>,
+    found: Option<Entry<'db>>,
     before: Effects,
     events_before: u8,
     reentry_before: usize,
@@ -301,7 +301,7 @@ struct Effects {
     too_complex: u32,
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     fn shared_results_effects(&self) -> Effects {
         Effects {
             diagnostics: self.diagnostic_adds,
@@ -310,7 +310,7 @@ impl Checker {
         }
     }
 
-    fn shared_results_intrinsics(&self) -> [P<Type>; 20] {
+    fn shared_results_intrinsics(&self) -> [P<'db, Type<'db>>; 20] {
         [
             self.any_type,
             self.unknown_type,
@@ -336,7 +336,7 @@ impl Checker {
     }
 
     /// The file of `declaration` when the type of the variable it declares is shared (module docs).
-    fn shared_results_eligible(declaration: P<Node>) -> Option<P<SourceFile>> {
+    fn shared_results_eligible(declaration: P<'db, Node<'db>>) -> Option<P<'db, SourceFile<'db>>> {
         if !ast::is_variable_declaration(declaration)
             || declaration.type_node().is_some()
             || declaration.initializer().is_none()
@@ -359,7 +359,10 @@ impl Checker {
 
     /// The file of `declaration` when the return type its body gives is shared (module docs). Callers pass only
     /// declarations of signatures that are not instantiations.
-    fn shared_results_fn_eligible(&mut self, declaration: P<Node>) -> Option<P<SourceFile>> {
+    fn shared_results_fn_eligible(
+        &mut self,
+        declaration: P<'db, Node<'db>>,
+    ) -> Option<P<'db, SourceFile<'db>>> {
         if declaration.type_node().is_some()
             || !declaration.type_parameters().is_empty()
             || ast::is_in_js_file(declaration)
@@ -392,22 +395,22 @@ impl Checker {
     }
 
     /// `tag` 0 is the type of a variable, 1 the return type of a function (declarations are at least 2-byte aligned).
-    fn shared_results_key(declaration: P<Node>, tag: usize) -> usize {
+    fn shared_results_key(declaration: P<'db, Node<'db>>, tag: usize) -> usize {
         declaration.addr() | tag
     }
 
-    fn shared_results_store(&self) -> &Store {
+    fn shared_results_store(&self) -> &Store<'db> {
         self.shared_track.store.as_deref().expect("sharing enabled without a store")
     }
 
     /// What `shared_results_exit` needs after the worker computes the result of an eligible declaration.
     fn shared_results_begin_compute(
         &mut self,
-        declaration: P<Node>,
-        decl_file: P<SourceFile>,
+        declaration: P<'db, Node<'db>>,
+        decl_file: P<'db, SourceFile<'db>>,
         key: usize,
-        found: Option<Entry>,
-    ) -> SharedEnter {
+        found: Option<Entry<'db>>,
+    ) -> SharedEnter<'db> {
         let before = self.shared_results_effects();
         let events_before = std::mem::take(&mut self.shared_track.events);
         let reentry_before = std::mem::replace(&mut self.shared_track.reentry_min, usize::MAX);
@@ -436,7 +439,7 @@ impl Checker {
     /// when it has one (on mode), otherwise what `shared_results_exit` needs after the worker (eligible declarations).
     /// The worker keeps its single call site, as without the prototype.
     #[inline(never)]
-    pub(crate) fn shared_results_enter(&mut self, symbol: P<Symbol>) -> SharedEnter {
+    pub(crate) fn shared_results_enter(&mut self, symbol: P<'db, Symbol<'db>>) -> SharedEnter<'db> {
         let (declaration, decl_file) = match symbol.value_declaration() {
             Some(d) => match Self::shared_results_eligible(d) {
                 Some(sf) => (d, sf),
@@ -463,7 +466,10 @@ impl Checker {
     /// that infer the return type of a function or getter declaration that is not an instantiation call it:
     /// `getReturnTypeOfSignature` and `getTypeOfAccessors` (a getter read as a property), which infer the same type
     /// from the same body, so they share one entry.
-    pub(crate) fn return_type_from_body_shared(&mut self, declaration: P<Node>) -> P<Type> {
+    pub(crate) fn return_type_from_body_shared(
+        &mut self,
+        declaration: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         if self.shared_results == SharedResultsMode::Off {
             return self.get_return_type_from_body(declaration, CheckMode::Normal);
         }
@@ -481,7 +487,10 @@ impl Checker {
 
     /// `shared_results_enter` for the return type that the body of `declaration` gives.
     #[inline(never)]
-    fn shared_results_enter_fn_return(&mut self, declaration: P<Node>) -> SharedEnter {
+    fn shared_results_enter_fn_return(
+        &mut self,
+        declaration: P<'db, Node<'db>>,
+    ) -> SharedEnter<'db> {
         let Some(decl_file) = self.shared_results_fn_eligible(declaration) else {
             return SharedEnter::Plain;
         };
@@ -502,7 +511,12 @@ impl Checker {
     /// After the worker computed `t` for an eligible declaration: decide whether the computation was clean, compare
     /// with the store in shadow mode, publish.
     #[inline(never)]
-    pub(crate) fn shared_results_exit(&mut self, symbol: P<Symbol>, pending: Pending, t: P<Type>) {
+    pub(crate) fn shared_results_exit(
+        &mut self,
+        symbol: P<'db, Symbol<'db>>,
+        pending: Pending<'db>,
+        t: P<'db, Type<'db>>,
+    ) {
         self.shared_results_finish_compute(symbol.name(), pending, t, false);
     }
 
@@ -510,9 +524,9 @@ impl Checker {
     #[inline(never)]
     fn shared_results_exit_fn_return(
         &mut self,
-        declaration: P<Node>,
-        pending: Pending,
-        t: P<Type>,
+        declaration: P<'db, Node<'db>>,
+        pending: Pending<'db>,
+        t: P<'db, Type<'db>>,
     ) {
         let name = declaration.symbol().map_or("<fn>", |s| s.name());
         self.shared_results_finish_compute(name, pending, t, true);
@@ -522,8 +536,8 @@ impl Checker {
     fn shared_results_finish_compute(
         &mut self,
         name: &str,
-        pending: Pending,
-        t: P<Type>,
+        pending: Pending<'db>,
+        t: P<'db, Type<'db>>,
         is_fn: bool,
     ) {
         let Pending {
@@ -635,8 +649,8 @@ impl Checker {
     #[inline(never)]
     pub(crate) fn add_diagnostic_while_sharing(
         &mut self,
-        diagnostic: P<Diagnostic>,
-    ) -> P<Diagnostic> {
+        diagnostic: P<'db, Diagnostic<'db>>,
+    ) -> P<'db, Diagnostic<'db>> {
         let count = self.diagnostics.count();
         let added = self.diagnostics.add(diagnostic);
         if self.diagnostics.count() != count
@@ -681,13 +695,13 @@ impl Checker {
     }
 
     /// Take the reports saved by `add_diagnostic_while_sharing` for later files in program order.
-    pub fn take_cross_file_diagnostics(&mut self) -> Vec<P<Diagnostic>> {
+    pub fn take_cross_file_diagnostics(&mut self) -> Vec<P<'db, Diagnostic<'db>>> {
         std::mem::take(&mut self.shared_track.cross_file)
     }
 
     /// `getResolvedSignature` starts resolving `node` (sharing on or in shadow mode).
     #[inline(never)]
-    pub(crate) fn shared_results_call_enter(&mut self, node: P<Node>) {
+    pub(crate) fn shared_results_call_enter(&mut self, node: P<'db, Node<'db>>) {
         self.shared_track.resolving_calls.push(node);
     }
 
@@ -700,7 +714,7 @@ impl Checker {
     /// `getContextualTypeForArgumentAtIndex`): remember how far out it is.
     #[cold]
     #[inline(never)]
-    pub(crate) fn note_call_reentry(&mut self, node: P<Node>) {
+    pub(crate) fn note_call_reentry(&mut self, node: P<'db, Node<'db>>) {
         if self.shared_results != SharedResultsMode::Off {
             let track = &mut *self.shared_track;
             let at = track.resolving_calls.iter().rposition(|&n| n == node).unwrap_or(0);
@@ -709,7 +723,7 @@ impl Checker {
     }
 
     /// Whether the type of `symbol` is being resolved on this checker's stack (then the normal path reports the cycle).
-    fn shared_results_resolving(&self, symbol: P<Symbol>) -> bool {
+    fn shared_results_resolving(&self, symbol: P<'db, Symbol<'db>>) -> bool {
         self.type_resolutions.iter().any(|r| {
             r.target == TypeSystemEntity::Symbol(symbol)
                 && r.property_name == TypeSystemPropertyName::Type
@@ -719,12 +733,12 @@ impl Checker {
     /// The post-order description of `t`, or what part of it is outside the category.
     fn shared_results_describe(
         &mut self,
-        t: P<Type>,
-        root_decl: P<Node>,
-    ) -> Result<Vec<Desc>, &'static str> {
+        t: P<'db, Type<'db>>,
+        root_decl: P<'db, Node<'db>>,
+    ) -> Result<Vec<Desc<'db>>, &'db str> {
         let mut out = Vec::new();
-        let mut index: FxHashMap<P<Type>, u32> = FxHashMap::default();
-        let mut visiting: FxHashSet<P<Type>> = FxHashSet::default();
+        let mut index: FxHashMap<P<'db, Type<'db>>, u32> = FxHashMap::default();
+        let mut visiting: FxHashSet<P<'db, Type<'db>>> = FxHashSet::default();
         let intrinsics = self.shared_results_intrinsics();
         self.shared_results_describe_into(
             t,
@@ -738,7 +752,7 @@ impl Checker {
     }
 
     /// The declaration that anchors a class or interface target, if it leads back to `target` in this checker.
-    fn shared_results_anchor(&mut self, target: P<Type>) -> Option<P<Node>> {
+    fn shared_results_anchor(&mut self, target: P<'db, Type<'db>>) -> Option<P<'db, Node<'db>>> {
         let found = self.shared_results_anchor_worker(target);
         if let Err(why) = found
             && log_on()
@@ -752,7 +766,10 @@ impl Checker {
         found.ok()
     }
 
-    fn shared_results_anchor_worker(&mut self, target: P<Type>) -> Result<P<Node>, &'static str> {
+    fn shared_results_anchor_worker(
+        &mut self,
+        target: P<'db, Type<'db>>,
+    ) -> Result<P<'db, Node<'db>>, &'db str> {
         if !target.object_flags().intersects(ObjectFlags::ClassOrInterface) {
             return Err("not a class or interface");
         }
@@ -779,9 +796,9 @@ impl Checker {
     /// not `root_decl`, the declaration being described.
     fn shared_results_symbol_type_anchor(
         &mut self,
-        t: P<Type>,
-        root_decl: P<Node>,
-    ) -> Option<P<Node>> {
+        t: P<'db, Type<'db>>,
+        root_decl: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let symbol = t.symbol()?;
         if symbol.flags().intersects(SymbolFlags::Transient) {
             return None;
@@ -807,9 +824,9 @@ impl Checker {
     /// The declaration and type arguments of `t`'s alias (`Desc::Alias`), if they lead back to `t` in this checker.
     fn shared_results_alias_anchor(
         &mut self,
-        t: P<Type>,
-        alias: P<TypeAlias>,
-    ) -> Option<(P<Node>, &'static [P<Type>])> {
+        t: P<'db, Type<'db>>,
+        alias: P<'db, TypeAlias<'db>>,
+    ) -> Option<(P<'db, Node<'db>>, &'db [P<'db, Type<'db>>])> {
         let symbol = alias.symbol()?;
         let declaration = *symbol.declarations().first()?;
         if node_in_leaf_file(declaration) {
@@ -831,13 +848,13 @@ impl Checker {
     /// Describes `t` once, after its arguments and members, and returns its index in `out`.
     fn shared_results_describe_into(
         &mut self,
-        t: P<Type>,
-        root_decl: P<Node>,
-        intrinsics: &[P<Type>; 20],
-        out: &mut Vec<Desc>,
-        index: &mut FxHashMap<P<Type>, u32>,
-        visiting: &mut FxHashSet<P<Type>>,
-    ) -> Result<u32, &'static str> {
+        t: P<'db, Type<'db>>,
+        root_decl: P<'db, Node<'db>>,
+        intrinsics: &[P<'db, Type<'db>>; 20],
+        out: &mut Vec<Desc<'db>>,
+        index: &mut FxHashMap<P<'db, Type<'db>>, u32>,
+        visiting: &mut FxHashSet<P<'db, Type<'db>>>,
+    ) -> Result<u32, &'db str> {
         if let Some(&i) = index.get(&t) {
             return Ok(i);
         }
@@ -859,13 +876,13 @@ impl Checker {
     /// The description node of `t`, whose arguments and members `shared_results_describe_into` adds first.
     fn shared_results_describe_node(
         &mut self,
-        t: P<Type>,
-        root_decl: P<Node>,
-        intrinsics: &[P<Type>; 20],
-        out: &mut Vec<Desc>,
-        index: &mut FxHashMap<P<Type>, u32>,
-        visiting: &mut FxHashSet<P<Type>>,
-    ) -> Result<Desc, &'static str> {
+        t: P<'db, Type<'db>>,
+        root_decl: P<'db, Node<'db>>,
+        intrinsics: &[P<'db, Type<'db>>; 20],
+        out: &mut Vec<Desc<'db>>,
+        index: &mut FxHashMap<P<'db, Type<'db>>, u32>,
+        visiting: &mut FxHashSet<P<'db, Type<'db>>>,
+    ) -> Result<Desc<'db>, &'db str> {
         if let Some(i) = intrinsics.iter().position(|&x| x == t) {
             return Ok(Desc::Intrinsic(i as u8));
         }
@@ -946,7 +963,7 @@ impl Checker {
                 }
                 let target = t.target().unwrap();
                 let tuple = target.as_tuple_type();
-                let infos: Box<[TupleElementInfo]> = tuple.element_infos.get().into();
+                let infos: Box<[TupleElementInfo<'db>]> = tuple.element_infos.get().into();
                 if infos.iter().any(|i| i.labeled_declaration.is_some_and(node_in_leaf_file)) {
                     return Err("tuple leaf label");
                 }
@@ -991,15 +1008,18 @@ impl Checker {
         Err("other type")
     }
 
-    fn shared_results_declared(&mut self, declaration: P<Node>) -> Option<P<Type>> {
+    fn shared_results_declared(
+        &mut self,
+        declaration: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         let s = self.get_symbol_of_declaration(declaration)?;
         let t = self.get_declared_type_of_symbol(s);
         t.object_flags().intersects(ObjectFlags::ClassOrInterface).then_some(t)
     }
 
-    fn shared_results_build(&mut self, desc: &[Desc]) -> Option<P<Type>> {
+    fn shared_results_build(&mut self, desc: &[Desc<'db>]) -> Option<P<'db, Type<'db>>> {
         let intrinsics = self.shared_results_intrinsics();
-        let mut built: Vec<P<Type>> = Vec::with_capacity(desc.len());
+        let mut built: Vec<P<'db, Type<'db>>> = Vec::with_capacity(desc.len());
         for d in desc {
             let t = match d {
                 Desc::Intrinsic(i) => intrinsics[*i as usize],
@@ -1012,8 +1032,9 @@ impl Checker {
                     if *fresh { self.get_fresh_type_of_literal_type(r) } else { r }
                 }
                 Desc::BigInt { negative, value, fresh } => {
-                    let r =
-                        self.get_big_int_literal_type(jsnum::new_pseudo_big_int(value, *negative));
+                    let r = self.get_big_int_literal_type(jsnum::new_pseudo_big_int(
+                        self.db, value, *negative,
+                    ));
                     if *fresh { self.get_fresh_type_of_literal_type(r) } else { r }
                 }
                 Desc::Declared { declaration } => self.shared_results_declared(*declaration)?,
@@ -1023,7 +1044,8 @@ impl Checker {
                 }
                 Desc::Reference { declaration, args } => {
                     let target = self.shared_results_declared(*declaration)?;
-                    let args: Vec<P<Type>> = args.iter().map(|&i| built[i as usize]).collect();
+                    let args: Vec<P<'db, Type<'db>>> =
+                        args.iter().map(|&i| built[i as usize]).collect();
                     self.create_type_reference(target, &args)
                 }
                 Desc::Alias { declaration, args } => {
@@ -1031,7 +1053,8 @@ impl Checker {
                     if args.is_empty() {
                         self.get_declared_type_of_symbol(s)
                     } else {
-                        let args: Vec<P<Type>> = args.iter().map(|&i| built[i as usize]).collect();
+                        let args: Vec<P<'db, Type<'db>>> =
+                            args.iter().map(|&i| built[i as usize]).collect();
                         self.get_type_alias_instantiation(s, &args, None)
                     }
                 }
@@ -1040,16 +1063,17 @@ impl Checker {
                     if !target.object_flags().intersects(ObjectFlags::Tuple) {
                         return None;
                     }
-                    let args: Vec<P<Type>> = args.iter().map(|&i| built[i as usize]).collect();
+                    let args: Vec<P<'db, Type<'db>>> =
+                        args.iter().map(|&i| built[i as usize]).collect();
                     self.create_type_reference(target, &args)
                 }
                 Desc::Union { members } => {
-                    let members: Vec<P<Type>> =
+                    let members: Vec<P<'db, Type<'db>>> =
                         members.iter().map(|&i| built[i as usize]).collect();
                     self.get_union_type(&members)
                 }
                 Desc::Intersection { members } => {
-                    let members: Vec<P<Type>> =
+                    let members: Vec<P<'db, Type<'db>>> =
                         members.iter().map(|&i| built[i as usize]).collect();
                     self.get_intersection_type(&members)
                 }
@@ -1069,7 +1093,7 @@ impl Checker {
 
     /// Records how many checkers `program`'s pool creates. A program with one checker stays out of the store, whatever
     /// the mode: no other checker could import what it publishes. The pool calls it before creating the checkers.
-    pub fn note_shared_results_checker_count(program: &dyn Program, count: usize) {
+    pub fn note_shared_results_checker_count(program: &dyn Program<'db>, count: usize) {
         if let Some(results) = program.shared_results() {
             let mut slot = results.store.lock().unwrap();
             if count == 1 {

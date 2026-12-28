@@ -172,11 +172,12 @@ pub struct CompilerOptions {
 }
 
 /// One default options object in the first caller's permanent thread arena.
-pub fn empty_compiler_options() -> crate::P<CompilerOptions> {
-    static EMPTY: std::sync::OnceLock<crate::P<CompilerOptions>> = std::sync::OnceLock::new();
+pub fn empty_compiler_options() -> crate::P<'static, CompilerOptions> {
+    static EMPTY: std::sync::OnceLock<crate::P<'static, CompilerOptions>> =
+        std::sync::OnceLock::new();
     *EMPTY.get_or_init(|| {
         let _scope = crate::arena::enter_thread_arena();
-        crate::P::new(crate::CompilerOptions::default())
+        crate::P::new_permanent(crate::CompilerOptions::default())
     })
 }
 

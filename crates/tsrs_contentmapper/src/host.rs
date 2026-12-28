@@ -234,14 +234,14 @@ impl InitializeError {
 // Result is the outcome of transforming a content-mapped source file into virtual TypeScript.
 // host.go:166 (Go's `Result`, renamed so that it does not shadow std's Result where the crate is glob-imported.)
 #[derive(Clone, Debug, Default)]
-pub struct TransformResultFiles {
+pub struct TransformResultFiles<'db> {
     // Text is the virtual TypeScript source text that is parsed into the program.
     pub text: String,
     // VirtualExtension determines how Text is parsed. Its module format must match the declaration
     // output determined by OutputExtensions and the declaration's package.json scope.
     pub virtual_extension: String,
     // Diagnostics are syntax errors in the original content.
-    pub diagnostics: Vec<P<ast::Diagnostic>>,
+    pub diagnostics: Vec<P<'db, ast::Diagnostic<'db>>>,
     // Mappings maps positions in Text back to the original content, so that diagnostics the compiler
     // produces against the virtual text can be reported at their original locations. A successful
     // transform must return a non-nil map; an empty map describes fully synthesized output.
@@ -274,8 +274,7 @@ pub struct Request<'a> {
 
 // ProjectSpec describes the project configuration visible to its content mappers.
 // host.go:200 (Go keys project leases by the `*Mapper` and `*core.CompilerOptions` pointers: the mappers are
-// held by the same shared allocation as the parsed command line and the options
-// are the command line's `P<CompilerOptions>`, so their addresses are the same stable identities.)
+// held by the parsed command line and each active project shares the same owned copy of its options.)
 #[derive(Clone, Debug, Default)]
 pub struct ProjectSpec {
     // ConfigFileName is the absolute project configuration file name, or empty for a project without one.
@@ -283,7 +282,7 @@ pub struct ProjectSpec {
     // Mappers are the resolved content mapper entries configured for the project.
     pub mappers: Arc<[Mapper]>,
     // CompilerOptions are the project's effective compiler options.
-    pub compiler_options: Option<P<CompilerOptions>>,
+    pub compiler_options: Option<Arc<CompilerOptions>>,
 }
 
 // host.go:215
@@ -400,11 +399,12 @@ pub trait Project: Send + Sync {
     fn diagnostics(&self) -> Vec<OptionDiagnostic>;
     // Transform transforms one content-mapped source file using mapper in this project's configuration.
     // host.go:288
-    fn transform(
+    fn transform<'db>(
         &self,
+        db: tsrs_ast::Db<'db>,
         mapper: &Mapper,
         request: Request<'_>,
-    ) -> Result<TransformResultFiles, Error>;
+    ) -> Result<TransformResultFiles<'db>, Error>;
     // Close releases this project reference and closes mapper project handles when no references remain.
     // host.go:290
     fn close(&self) -> Result<(), Error>;
@@ -436,11 +436,12 @@ pub trait Host: Send + Sync {
     // A non-nil error indicates the mapper itself failed to produce a result — for example the
     // host hit a broken pipe, a process crash, or could not deserialize the mapper's response.
     // host.go:312
-    fn transform(
+    fn transform<'db>(
         &self,
+        db: tsrs_ast::Db<'db>,
         mapper: &Mapper,
         request: Request<'_>,
-    ) -> Result<TransformResultFiles, Error>;
+    ) -> Result<TransformResultFiles<'db>, Error>;
     // Close shuts down every mapper process the host spawned.
     // host.go:314
     fn close(&self) -> Result<(), Error>;

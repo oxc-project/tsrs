@@ -53,6 +53,9 @@ pub fn settings(
 // api_test.go:37
 #[test]
 fn test_format_checker_ts() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let ctx = with_format_code_settings(
         &FormatContext::default(),
         settings(4, 4, 4, Tristate::True, |s| {
@@ -62,14 +65,18 @@ fn test_format_checker_ts() {
     );
     let file_path = repo_root().join("ts-ref/tsc/testdata/fixtures/compiler/checker.ts");
     let text = std::fs::read_to_string(file_path).unwrap();
-    let source_file = parse_for_test("/checker.ts", &text, ScriptKind::TS);
+    let source_file = parse_for_test(db, "/checker.ts", &text, ScriptKind::TS);
     let edits = format_document(&ctx, source_file);
     let new_text = apply_bulk_edits(&text, &edits);
     assert_ne!(new_text, "");
     assert_ne!(text, new_text);
 }
 
-fn visit_for_kind(node: P<Node>, kind: Kind, fragment: &mut Option<P<Node>>) -> bool {
+fn visit_for_kind<'db>(
+    node: P<'db, Node<'db>>,
+    kind: Kind,
+    fragment: &mut Option<P<'db, Node<'db>>>,
+) -> bool {
     if node.kind() == kind {
         *fragment = Some(node);
         return true;
@@ -87,6 +94,9 @@ fn test_format_printed_fragment() {
         want: &'static str,
         semicolons: SemicolonPreference,
     }
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     #[expect(
         clippy::literal_string_with_formatting_args,
         reason = "The TypeScript source texts contain object type literals such as `{x:number}`."
@@ -150,12 +160,12 @@ fn test_format_printed_fragment() {
         },
     ];
     for tt in cases {
-        let source = parse_for_test("/main.ts", tt.text, ScriptKind::TS);
+        let source = parse_for_test(db, "/main.ts", tt.text, ScriptKind::TS);
         assert!(source.diagnostics().is_empty(), "{}: unexpected parse diagnostics", tt.name);
         let mut fragment = None;
         source.as_node().for_each_child(&mut |child| visit_for_kind(child, tt.kind, &mut fragment));
         let fragment = fragment.unwrap_or_else(|| panic!("{}: no {:?} node", tt.name, tt.kind));
-        let factory = new_node_factory(NodeFactoryHooks::default());
+        let factory = new_node_factory(db, NodeFactoryHooks::default());
         let (text, positioned) =
             tsrs_printer::print_and_position_node(&factory, fragment, Some(source), "\n", 4, None);
         let file = tsrs_printer::create_synthetic_source_file(
@@ -186,13 +196,16 @@ fn test_format_printed_fragment() {
 // building gigabyte indentation strings.
 #[test]
 fn huge_indent_sizes_are_clamped() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let ctx = with_format_code_settings(
         &FormatContext::default(),
         settings(1_000_000_000, 1_000_000_000, 0, Tristate::True, |_| {}),
         "\n",
     );
     let text = "function f() {\nif(a) {\nb();\n}\n}\n";
-    let source_file = parse_for_test("/a.ts", text, ScriptKind::TS);
+    let source_file = parse_for_test(db, "/a.ts", text, ScriptKind::TS);
     let new_text = apply_bulk_edits(text, &format_document(&ctx, source_file));
     let pad = |level: usize| " ".repeat(level * MAX_INDENT_SIZE as usize);
     assert_eq!(
@@ -205,13 +218,16 @@ fn huge_indent_sizes_are_clamped() {
 // TypeScript) trimmed the lines after the first comment twice, sending the same delete edits twice.
 #[test]
 fn selection_trims_trailing_whitespace_once() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let ctx = with_format_code_settings(
         &FormatContext::default(),
         settings(4, 4, 0, Tristate::True, |_| {}),
         "\n",
     );
     let text = "/* a\n*/  \n\n \t\n// b\ndeclare module \"x\" { }\n";
-    let source_file = parse_for_test("/a.d.ts", text, ScriptKind::TS);
+    let source_file = parse_for_test(db, "/a.d.ts", text, ScriptKind::TS);
     let start = text.find("*/").unwrap() as u32;
     let end = text.find("declare").unwrap() as u32 + 4;
     let edits = format_selection(&ctx, source_file, start, end);

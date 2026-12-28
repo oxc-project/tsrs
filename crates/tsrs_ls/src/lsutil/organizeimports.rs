@@ -14,7 +14,8 @@ use tsrs_core::{
 use super::*;
 
 pub type StringComparer = Rc<dyn Fn(&str, &str) -> Ordering>;
-pub(crate) type NodeComparer = Rc<dyn Fn(P<Node>, P<Node>) -> Ordering>;
+pub(crate) type NodeComparer<'db> =
+    Rc<dyn Fn(P<'db, Node<'db>>, P<'db, Node<'db>>) -> Ordering + 'db>;
 
 // Go `cmp.Compare` / `strings.Compare`.
 fn go_cmp<T: Ord + Copy>(a: T, b: T) -> Ordering {
@@ -23,7 +24,9 @@ fn go_cmp<T: Ord + Copy>(a: T, b: T) -> Ordering {
 
 // organizeimports.go:18
 // FilterImportDeclarations filters out non-import declarations from a list of statements.
-pub(crate) fn filter_import_declarations(statements: &[P<Node>]) -> Vec<P<Node>> {
+pub(crate) fn filter_import_declarations<'db>(
+    statements: &[P<'db, Node<'db>>],
+) -> Vec<P<'db, Node<'db>>> {
     statements.iter().copied().filter(|stmt| stmt.kind() == Kind::ImportDeclaration).collect()
 }
 
@@ -322,7 +325,9 @@ fn get_organize_imports_string_comparer(
 }
 
 // organizeimports.go:271
-fn get_module_specifier_expression(declaration: P<Node>) -> Option<P<Node>> {
+fn get_module_specifier_expression<'db>(
+    declaration: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     match declaration.kind() {
         Kind::ImportEqualsDeclaration => {
             let import_equals = declaration.as_import_equals_declaration();
@@ -358,7 +363,7 @@ fn get_module_specifier_expression(declaration: P<Node>) -> Option<P<Node>> {
 
 // organizeimports.go:299
 // GetExternalModuleName returns the module name from a module specifier expression.
-pub(crate) fn get_external_module_name(specifier: Option<P<Node>>) -> &'static str {
+pub(crate) fn get_external_module_name<'db>(specifier: Option<P<'db, Node<'db>>>) -> &'db str {
     if let Some(specifier) = specifier
         && ast::is_string_literal_like(specifier)
     {
@@ -369,9 +374,9 @@ pub(crate) fn get_external_module_name(specifier: Option<P<Node>>) -> &'static s
 
 // organizeimports.go:307
 // CompareModuleSpecifiers compares two module specifiers using the given comparer.
-pub(crate) fn compare_module_specifiers(
-    m1: Option<P<Node>>,
-    m2: Option<P<Node>>,
+pub(crate) fn compare_module_specifiers<'db>(
+    m1: Option<P<'db, Node<'db>>>,
+    m2: Option<P<'db, Node<'db>>>,
     comparer: &dyn Fn(&str, &str) -> Ordering,
 ) -> Ordering {
     let name1 = get_external_module_name(m1);
@@ -391,7 +396,7 @@ pub(crate) fn compare_module_specifiers(
 }
 
 // organizeimports.go:319
-fn compare_import_kind(s1: P<Node>, s2: P<Node>) -> Ordering {
+fn compare_import_kind<'db>(s1: P<'db, Node<'db>>, s2: P<'db, Node<'db>>) -> Ordering {
     go_cmp(get_import_kind_order(s1), get_import_kind_order(s2))
 }
 
@@ -414,7 +419,7 @@ const IMPORT_KIND_ORDER_REQUIRE: u8 = 6;
 const IMPORT_KIND_ORDER_UNKNOWN: u8 = 7;
 
 // organizeimports.go:342
-fn get_import_kind_order(s1: P<Node>) -> u8 {
+fn get_import_kind_order<'db>(s1: P<'db, Node<'db>>) -> u8 {
     match s1.kind() {
         Kind::ImportDeclaration => {
             let import_decl = s1.as_import_declaration();
@@ -441,9 +446,9 @@ fn get_import_kind_order(s1: P<Node>) -> u8 {
 
 // organizeimports.go:370
 // CompareImportsOrRequireStatements compares two import or require statements.
-pub(crate) fn compare_imports_or_require_statements(
-    s1: P<Node>,
-    s2: P<Node>,
+pub(crate) fn compare_imports_or_require_statements<'db>(
+    s1: P<'db, Node<'db>>,
+    s2: P<'db, Node<'db>>,
     comparer: &dyn Fn(&str, &str) -> Ordering,
 ) -> Ordering {
     let cmp = compare_module_specifiers(
@@ -458,9 +463,9 @@ pub(crate) fn compare_imports_or_require_statements(
 }
 
 // organizeimports.go:377
-fn compare_import_or_export_specifiers(
-    s1: P<Node>,
-    s2: P<Node>,
+fn compare_import_or_export_specifiers<'db>(
+    s1: P<'db, Node<'db>>,
+    s2: P<'db, Node<'db>>,
     comparer: &dyn Fn(&str, &str) -> Ordering,
     preferences: &UserPreferences,
 ) -> Ordering {
@@ -491,10 +496,10 @@ fn compare_import_or_export_specifiers(
 
 // organizeimports.go:400
 // GetNamedImportSpecifierComparer returns a comparer function for sorting import specifiers.
-pub(crate) fn get_named_import_specifier_comparer(
+pub(crate) fn get_named_import_specifier_comparer<'db>(
     preferences: &UserPreferences,
     comparer: Option<StringComparer>,
-) -> NodeComparer {
+) -> NodeComparer<'db> {
     let comparer = if let Some(comparer) = comparer {
         comparer
     } else {
@@ -505,35 +510,35 @@ pub(crate) fn get_named_import_specifier_comparer(
         get_organize_imports_string_comparer(preferences, ignore_case)
     };
     let preferences = preferences.clone();
-    Rc::new(move |s1: P<Node>, s2: P<Node>| {
+    Rc::new(move |s1: P<'db, Node<'db>>, s2: P<'db, Node<'db>>| {
         compare_import_or_export_specifiers(s1, s2, &*comparer, &preferences)
     })
 }
 
 // organizeimports.go:414
 // GetImportSpecifierInsertionIndex returns the index at which to insert a new import specifier.
-pub(crate) fn get_import_specifier_insertion_index(
-    sorted_imports: &[P<Node>],
-    new_import: P<Node>,
-    comparer: &dyn Fn(P<Node>, P<Node>) -> Ordering,
+pub(crate) fn get_import_specifier_insertion_index<'db>(
+    sorted_imports: &[P<'db, Node<'db>>],
+    new_import: P<'db, Node<'db>>,
+    comparer: &dyn Fn(P<'db, Node<'db>>, P<'db, Node<'db>>) -> Ordering,
 ) -> usize {
     binary_search_unique_func(sorted_imports, |_, &value| comparer(value, new_import)).0
 }
 
 // organizeimports.go:421
 // GetImportDeclarationInsertIndex returns the index at which to insert a new import declaration.
-pub(crate) fn get_import_declaration_insert_index(
-    sorted_imports: &[P<Node>],
-    new_import: P<Node>,
-    comparer: &dyn Fn(P<Node>, P<Node>) -> Ordering,
+pub(crate) fn get_import_declaration_insert_index<'db>(
+    sorted_imports: &[P<'db, Node<'db>>],
+    new_import: P<'db, Node<'db>>,
+    comparer: &dyn Fn(P<'db, Node<'db>>, P<'db, Node<'db>>) -> Ordering,
 ) -> usize {
     binary_search_unique_func(sorted_imports, |_, &value| comparer(value, new_import)).0
 }
 
 // organizeimports.go:428
 // GetOrganizeImportsStringComparerWithDetection returns a string comparer based on detecting the order of import statements by the module specifier
-pub(crate) fn get_organize_imports_string_comparer_with_detection(
-    original_import_decls: &[P<Node>],
+pub(crate) fn get_organize_imports_string_comparer_with_detection<'db>(
+    original_import_decls: &[P<'db, Node<'db>>],
     preferences: &UserPreferences,
 ) -> (Option<StringComparer>, bool) {
     let (result, sorted) = detect_module_specifier_case_by_sort(
@@ -569,8 +574,8 @@ struct NamedImportSortResult {
 
 // organizeimports.go:454
 // DetectNamedImportOrganizationBySort detects the order of named imports throughout the file by considering the named imports in each statement as a group
-pub(crate) fn detect_named_import_organization_by_sort(
-    original_groups: &[P<Node>],
+pub(crate) fn detect_named_import_organization_by_sort<'db>(
+    original_groups: &[P<'db, Node<'db>>],
     comparers_to_test: &[StringComparer],
     types_to_test: &[OrganizeImportsTypeOrder],
 ) -> (Option<StringComparer>, OrganizeImportsTypeOrder, bool) {
@@ -586,13 +591,13 @@ pub(crate) fn detect_named_import_organization_by_sort(
 }
 
 // organizeimports.go:466
-fn detect_named_import_organization_by_sort_worker(
-    original_groups: &[P<Node>],
+fn detect_named_import_organization_by_sort_worker<'db>(
+    original_groups: &[P<'db, Node<'db>>],
     comparers_to_test: &[StringComparer],
     types_to_test: &[OrganizeImportsTypeOrder],
 ) -> Option<NamedImportSortResult> {
     let mut both_named_imports = false;
-    let mut import_decls_with_named: Vec<P<Node>> = Vec::new();
+    let mut import_decls_with_named: Vec<P<'db, Node<'db>>> = Vec::new();
 
     for &imp in original_groups {
         let Some(import_clause) = imp.as_import_declaration().import_clause else {
@@ -631,7 +636,7 @@ fn detect_named_import_organization_by_sort_worker(
         return None;
     }
 
-    let mut named_imports_by_decl: Vec<&'static [P<Node>]> =
+    let mut named_imports_by_decl: Vec<&'db [P<'db, Node<'db>>]> =
         Vec::with_capacity(import_decls_with_named.len());
     named_imports_by_decl.extend(import_decls_with_named.iter().map(|&imp| {
         let clause_node = imp.as_import_declaration().import_clause.unwrap();
@@ -731,8 +736,8 @@ struct CaseSensitivityDetectionResult {
 
 // organizeimports.go:603
 // DetectModuleSpecifierCaseBySort detects the order of module specifiers based on import statements throughout the module/file
-pub(crate) fn detect_module_specifier_case_by_sort(
-    import_decls_by_group: &[Vec<P<Node>>],
+pub(crate) fn detect_module_specifier_case_by_sort<'db>(
+    import_decls_by_group: &[Vec<P<'db, Node<'db>>>],
     comparers_to_test: &[StringComparer],
 ) -> (Option<StringComparer>, bool) {
     let mut module_specifiers_by_group: Vec<Vec<String>> =
@@ -793,14 +798,14 @@ fn measure_sortedness<T>(arr: &[T], comparer: impl Fn(&T, &T) -> Ordering) -> us
 
 // organizeimports.go:662
 // GetNamedImportSpecifierComparerWithDetection returns a specifier comparer based on detecting the existing sort order within a single import statement
-pub(crate) fn get_named_import_specifier_comparer_with_detection(
-    import_decl: P<Node>,
-    source_file: Option<P<SourceFile>>,
+pub(crate) fn get_named_import_specifier_comparer_with_detection<'db>(
+    import_decl: P<'db, Node<'db>>,
+    source_file: Option<P<'db, SourceFile<'db>>>,
     preferences: &UserPreferences,
-) -> (NodeComparer, Tristate) {
+) -> (NodeComparer<'db>, Tristate) {
     let (comparers_to_test, type_orders_to_test) = get_detection_lists(preferences);
 
-    let mut import_stmt: Option<P<Node>> = None;
+    let mut import_stmt: Option<P<'db, Node<'db>>> = None;
     if import_decl.kind() == Kind::ImportDeclaration {
         import_stmt = Some(import_decl);
     }

@@ -23,30 +23,30 @@ use tsrs_project::Handle;
 use super::host::{CheckerError, CheckerResult};
 
 #[derive(Default)]
-struct ProjectRegistry {
+struct ProjectRegistry<'db> {
     checker_id: u32,
-    types: FxHashMap<u32, P<Type>>,
-    signatures: FxHashMap<u64, P<Signature>>,
+    types: FxHashMap<u32, P<'db, Type<'db>>>,
+    signatures: FxHashMap<u64, P<'db, Signature<'db>>>,
 }
 
 #[derive(Default)]
-struct RegistryState {
+struct RegistryState<'db> {
     released: bool,
-    symbols: FxHashMap<u64, P<Symbol>>,
+    symbols: FxHashMap<u64, P<'db, Symbol<'db>>>,
     // Go `symbolCanonicalProjects`: first writer wins.
     symbol_projects: FxHashMap<u64, Handle>,
-    projects: FxHashMap<Handle, ProjectRegistry>,
+    projects: FxHashMap<Handle, ProjectRegistry<'db>>,
     // Snapshots derived during a request (auto-import preparation) whose symbols were handed out;
     // dereferenced on release so those pointers stay valid exactly as long as the registry.
-    retained: Vec<std::sync::Arc<tsrs_project::Snapshot>>,
+    retained: Vec<std::sync::Arc<tsrs_project::Snapshot<'db>>>,
 }
 
 #[derive(Default)]
-pub struct CheckerRegistry {
-    state: Mutex<RegistryState>,
+pub struct CheckerRegistry<'db> {
+    state: Mutex<RegistryState<'db>>,
 }
 
-impl CheckerRegistry {
+impl<'db> CheckerRegistry<'db> {
     /// Drops every registered pointer. Runs when the snapshot's `SnapshotData` is dropped.
     pub fn release(&self) {
         let mut st = self.lock();
@@ -64,7 +64,7 @@ impl CheckerRegistry {
     /// Takes over one reference of `snapshot` until `release` (see `retained`).
     pub(crate) fn retain_snapshot(
         &self,
-        snapshot: std::sync::Arc<tsrs_project::Snapshot>,
+        snapshot: std::sync::Arc<tsrs_project::Snapshot<'db>>,
     ) -> CheckerResult<()> {
         let mut st = self.lock();
         if st.released {
@@ -80,13 +80,13 @@ impl CheckerRegistry {
         self.lock().released
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, RegistryState> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, RegistryState<'db>> {
         // A panic while holding this short-lived lock cannot leave the maps half-updated in a way that
         // matters (every operation is a single insert/lookup), so recover from poisoning.
         self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn check_live(st: &RegistryState) -> CheckerResult<()> {
+    fn check_live(st: &RegistryState<'db>) -> CheckerResult<()> {
         if st.released {
             return Err(CheckerError::client("snapshot has been released"));
         }
@@ -96,7 +96,7 @@ impl CheckerRegistry {
     /// Go `registerSymbol`. Returns the symbol id and its canonical project.
     pub(crate) fn register_symbol(
         &self,
-        symbol: P<Symbol>,
+        symbol: P<'db, Symbol<'db>>,
         canonical_project: Handle,
     ) -> CheckerResult<(u64, Handle)> {
         assert!(canonical_project.0 != 0, "registerSymbol requires a non-empty canonical project");
@@ -114,7 +114,7 @@ impl CheckerRegistry {
     }
 
     /// Go `resolveSymbolHandle`.
-    pub(crate) fn resolve_symbol(&self, id: u64) -> CheckerResult<P<Symbol>> {
+    pub(crate) fn resolve_symbol(&self, id: u64) -> CheckerResult<P<'db, Symbol<'db>>> {
         if id == 0 {
             return Err(CheckerError::client("empty symbol handle"));
         }
@@ -125,11 +125,11 @@ impl CheckerRegistry {
         })
     }
 
-    fn project_for_checker(
-        st: &mut RegistryState,
+    fn project_for_checker<'a>(
+        st: &'a mut RegistryState<'db>,
         project: Handle,
         checker_id: u32,
-    ) -> &mut ProjectRegistry {
+    ) -> &'a mut ProjectRegistry<'db> {
         let reg = st.projects.entry(project).or_default();
         if reg.checker_id != checker_id {
             // The project's API checker changed: handles from the previous checker are stale.
@@ -143,7 +143,7 @@ impl CheckerRegistry {
         &self,
         project: Handle,
         checker_id: u32,
-        t: P<Type>,
+        t: P<'db, Type<'db>>,
     ) -> CheckerResult<u32> {
         assert!(project.0 != 0, "registerType: empty project ID");
         let id = t.id().0;
@@ -170,7 +170,7 @@ impl CheckerRegistry {
         project: Handle,
         id: u32,
         checker_id: Option<u32>,
-    ) -> CheckerResult<P<Type>> {
+    ) -> CheckerResult<P<'db, Type<'db>>> {
         if id == 0 {
             return Err(CheckerError::client("empty type handle"));
         }
@@ -200,7 +200,7 @@ impl CheckerRegistry {
         &self,
         project: Handle,
         checker_id: u32,
-        sig: P<Signature>,
+        sig: P<'db, Signature<'db>>,
     ) -> CheckerResult<u64> {
         assert!(project.0 != 0, "registerSignature: empty project ID");
         let id = sig.id().0 as u64;
@@ -222,7 +222,7 @@ impl CheckerRegistry {
         project: Handle,
         id: u64,
         checker_id: Option<u32>,
-    ) -> CheckerResult<P<Signature>> {
+    ) -> CheckerResult<P<'db, Signature<'db>>> {
         if id == 0 {
             return Err(CheckerError::client("empty signature handle"));
         }

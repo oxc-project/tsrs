@@ -7,8 +7,8 @@
 use std::sync::{Arc, Mutex};
 
 use tsrs_compiler::{
-    CheckerHandle, CheckerPool, CompilerHost, PooledChecker, Program, ProgramOptions,
-    new_compiler_host, new_program,
+    CheckerHandle, CheckerPool, CompilerHost, PooledChecker, ProgramOptions, new_compiler_host,
+    new_program,
 };
 use tsrs_core::P;
 use tsrs_core::context::Context;
@@ -129,25 +129,26 @@ impl ParseConfigHost for ParseConfigHostImpl {
 // A minimal stand-in for the project system's query-checker pool: like Go's project pool (and unlike the
 // compiler pool, whose checkers are locked per acquisition here), a nested acquisition while a checker is held
 // gets another checker. Call hierarchy acquires checkers while holding one, as Go does.
-struct TestPool {
-    program: Arc<dyn tsrs_checker::Program>,
-    idle: Mutex<Vec<PooledChecker>>,
+struct TestPool<'db> {
+    db: tsrs_compiler::ProgramDb<'db>,
+    program: Arc<dyn tsrs_checker::Program<'db> + 'db>,
+    idle: Mutex<Vec<PooledChecker<'db>>>,
 }
 
-impl CheckerPool for TestPool {
+impl<'db> CheckerPool<'db> for TestPool<'db> {
     fn get_checker(
         &self,
         _ctx: &Context,
-        _file: Option<P<tsrs_ast::SourceFile>>,
-    ) -> CheckerHandle<'_> {
+        _file: Option<P<'db, tsrs_ast::SourceFile<'db>>>,
+    ) -> CheckerHandle<'db, '_> {
         let checker = self.idle.lock().unwrap().pop().unwrap_or_else(|| {
-            PooledChecker::new(tsrs_checker::new_checker(Arc::clone(&self.program)))
+            PooledChecker::new(tsrs_checker::new_checker(self.db, Arc::clone(&self.program)))
         });
         CheckerHandle::external(checker, |checker| self.idle.lock().unwrap().push(checker))
     }
 }
 
-fn setup(d: &Dataset) -> (LanguageService, Arc<Converters>, Context) {
+fn setup<'db>(db: tsrs_compiler::ProgramDb<'db>, d: &Dataset) -> (LanguageService<'db>, Context) {
     let a_path = format!("/{}", d.a_name);
     let files = [("/tsconfig.json", d.tsconfig), (a_path.as_str(), d.a), ("/b.ts", d.b)];
     let fs: Arc<dyn FS> =
@@ -155,6 +156,7 @@ fn setup(d: &Dataset) -> (LanguageService, Arc<Converters>, Context) {
     let config_host: &'static ParseConfigHostImpl =
         Box::leak(Box::new(ParseConfigHostImpl { fs: std::sync::Arc::clone(&fs) }));
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
+        db,
         "/tsconfig.json",
         None,
         None,
@@ -162,14 +164,24 @@ fn setup(d: &Dataset) -> (LanguageService, Arc<Converters>, Context) {
         None,
     );
     assert_eq!(diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
-    let host: Arc<dyn CompilerHost> =
-        new_compiler_host("/", std::sync::Arc::clone(&fs), &bundled::lib_path(), None, None, None);
-    let mut options = ProgramOptions::new(P::new(config.unwrap()), host);
-    options.create_checker_pool = Some(Arc::new(|program: &Program| {
-        Box::new(TestPool { program: program.checker_host(), idle: Mutex::new(Vec::new()) })
-            as Box<dyn CheckerPool>
+    let host: Arc<dyn CompilerHost> = new_compiler_host(
+        db,
+        "/",
+        std::sync::Arc::clone(&fs),
+        &bundled::lib_path(),
+        None,
+        None,
+        None,
+    );
+    let mut options = ProgramOptions::new(db.store_config(config.unwrap()), host);
+    options.create_checker_pool = Some(Arc::new(|program| {
+        Box::new(TestPool {
+            db: program.db,
+            program: program.checker_host(),
+            idle: Mutex::new(Vec::new()),
+        })
     }));
-    let program = new_program(&tsrs_compiler::Context::default(), options).unwrap();
+    let program = new_program(db, &tsrs_compiler::Context::default(), options).unwrap();
     program.bind_source_files();
     let fs_for_lines = std::sync::Arc::clone(&fs);
     // Cached like the project system's snapshot line maps (keyword references land thousands of times in the libs).
@@ -263,7 +275,10 @@ fn lone_surrogate_names() {
 }
 
 fn run(d: &Dataset) {
-    let (ls, converters, ctx) = setup(d);
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let (ls, ctx) = setup(db, d);
     let reqs = json::unmarshal(d.reqs).unwrap();
     let Value::Array(reqs) = reqs else { panic!() };
     let expected: Vec<&str> = d.expected.lines().collect();
@@ -288,13 +303,13 @@ fn run(d: &Dataset) {
         let started = std::time::Instant::now();
         let got = match method {
             "textDocument/references" => {
-                to_line(&ls.provide_references(&ctx, &decode(&params), None).unwrap())
+                to_line(&ls.provide_references(db, &ctx, &decode(&params), None).unwrap())
             }
             "textDocument/_vs_references" => {
-                to_line(&ls.provide_vs_references(&ctx, &decode(&params), None).unwrap())
+                to_line(&ls.provide_vs_references(db, &ctx, &decode(&params), None).unwrap())
             }
             "textDocument/rename" => {
-                to_line(&ls.provide_rename(&ctx, &decode(&params), None).unwrap())
+                to_line(&ls.provide_rename(db, &ctx, &decode(&params), None).unwrap())
             }
             "textDocument/prepareRename" => {
                 let p: lsproto::PrepareRenameParams = decode(&params);
@@ -331,7 +346,7 @@ fn run(d: &Dataset) {
                 )
             }
             "textDocument/implementation" => {
-                to_line(&ls.provide_implementations(&ctx, &decode(&params), None).unwrap())
+                to_line(&ls.provide_implementations(db, &ctx, &decode(&params), None).unwrap())
             }
             "textDocument/prepareCallHierarchy" => {
                 let p: lsproto::CallHierarchyPrepareParams = decode(&params);

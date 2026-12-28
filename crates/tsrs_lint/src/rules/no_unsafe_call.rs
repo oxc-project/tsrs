@@ -44,10 +44,10 @@ impl MessageId {
     }
 }
 
-fn check_call(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    reporting_node: P<Node>,
+fn check_call<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    reporting_node: P<'db, Node<'db>>,
     mut id: MessageId,
     new_call: bool,
 ) {
@@ -88,7 +88,7 @@ fn check_call(
     }
 }
 
-impl Rule for NoUnsafeCall {
+impl<'db> Rule<'db> for NoUnsafeCall {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -97,7 +97,12 @@ impl Rule for NoUnsafeCall {
             )
         )
     }
-    fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(
+        &mut self,
+        listener: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         match listener {
             Listener::Enter(Kind::CallExpression) => {
                 if !ast::is_import_call(node) {

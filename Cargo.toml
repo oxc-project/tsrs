@@ -31,6 +31,9 @@ ignored = ["tsrs_cli"]
 
 [workspace.dependencies]
 crossbeam-utils = "0.8.23"
+zerocopy = { version = "0.8.63", features = ["derive"] }
+ouroboros = "0.18.5"
+ref-cast = "1.0.25"
 thread_local = "1.1.10"
 atomic_refcell = "0.1.13"
 criterion2 = { version = "3.2.0", default-features = false } # Benchmarking

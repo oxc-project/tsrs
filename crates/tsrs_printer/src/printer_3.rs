@@ -9,12 +9,12 @@ use crate::*;
 // Lists
 //
 
-impl PrintSession<'_> {
+impl<'db> PrintSession<'db, '_> {
     pub(crate) fn emit_list(
         &mut self,
-        emit: fn(&mut Self, P<Node>),
-        parent_node: P<Node>,
-        children: Option<P<NodeList>>,
+        emit: fn(&mut Self, P<'db, Node<'db>>),
+        parent_node: P<'db, Node<'db>>,
+        children: Option<P<'db, NodeList<'db>>>,
         format: ListFormat,
     ) {
         let mut format = format;
@@ -27,9 +27,9 @@ impl PrintSession<'_> {
 
     pub(crate) fn emit_list_range(
         &mut self,
-        emit: fn(&mut Self, P<Node>),
-        parent_node: Option<P<Node>>,
-        children: Option<P<NodeList>>,
+        emit: fn(&mut Self, P<'db, Node<'db>>),
+        parent_node: Option<P<'db, Node<'db>>>,
+        children: Option<P<'db, NodeList<'db>>>,
         format: ListFormat,
         start: usize,
         count: Option<usize>,
@@ -115,7 +115,11 @@ impl PrintSession<'_> {
         }
     }
 
-    fn has_trailing_comma(&self, parent_node: P<Node>, children: P<NodeList>) -> bool {
+    fn has_trailing_comma(
+        &self,
+        parent_node: P<'db, Node<'db>>,
+        children: P<'db, NodeList<'db>>,
+    ) -> bool {
         // NodeList.HasTrailingComma() is unreliable on transformed nodes as some nodes may have been removed. In the event
         // we believe we may need to emit a trailing comma, we must first look to the respective node list on the original
         // node first.
@@ -218,9 +222,9 @@ impl PrintSession<'_> {
     // NOTE: You probably don't want to call this directly and should be using `emitList` instead.
     pub(crate) fn emit_list_items(
         &mut self,
-        emit: fn(&mut Self, P<Node>),
-        parent_node: Option<P<Node>>,
-        children: &[P<Node>],
+        emit: fn(&mut Self, P<'db, Node<'db>>),
+        parent_node: Option<P<'db, Node<'db>>>,
+        children: &[P<'db, Node<'db>>],
         format: ListFormat,
         has_trailing_comma: bool,
         children_text_range: TextRange,
@@ -251,7 +255,7 @@ impl PrintSession<'_> {
         let parent_end = greatest_end(TextPos::Synthetic, &[&parent_node]);
 
         // Emit each child.
-        let mut previous_sibling: Option<P<Node>> = None;
+        let mut previous_sibling: Option<P<'db, Node<'db>>> = None;
         let mut should_decrease_indent_after_emit = false;
         for &child in children {
             // Write the delimiter if this is not the first node.
@@ -397,7 +401,7 @@ impl PrintSession<'_> {
     }
 }
 
-fn is_array_hole(node: P<Node>) -> bool {
+fn is_array_hole<'db>(node: P<'db, Node<'db>>) -> bool {
     is_omitted_expression(node)
         || is_binding_element(node) && node.as_binding_element().name().is_none()
 }
@@ -406,8 +410,12 @@ fn is_array_hole(node: P<Node>) -> bool {
 // General
 //
 
-impl Printer {
-    pub fn emit(&mut self, node: P<Node>, source_file: Option<P<SourceFile>>) -> String {
+impl<'db> Printer<'db> {
+    pub fn emit(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        source_file: Option<P<'db, SourceFile<'db>>>,
+    ) -> String {
         // ensure a reusable writer
         if self.own_writer.is_none() {
             self.own_writer =
@@ -421,19 +429,19 @@ impl Printer {
         text
     }
 
-    pub fn emit_source_file(&mut self, source_file: P<SourceFile>) -> String {
+    pub fn emit_source_file(&mut self, source_file: P<'db, SourceFile<'db>>) -> String {
         self.emit(source_file.as_node(), Some(source_file))
     }
 
     pub fn write(
         &mut self,
-        node: P<Node>,
-        source_file: Option<P<SourceFile>>,
-        writer: &mut dyn EmitTextWriter,
+        node: P<'db, Node<'db>>,
+        source_file: Option<P<'db, SourceFile<'db>>>,
+        writer: &mut dyn EmitTextWriter<'db>,
         source_map_generator: Option<&mut SourceMapGenerator>,
     ) {
         let mut deferred;
-        let writer: &mut dyn EmitTextWriter = if self.options.omit_trailing_semicolon {
+        let writer: &mut dyn EmitTextWriter<'db> = if self.options.omit_trailing_semicolon {
             deferred = get_trailing_semicolon_deferring_writer(writer);
             &mut deferred
         } else {
@@ -444,8 +452,8 @@ impl Printer {
     }
 }
 
-impl<'a> PrintSession<'a> {
-    fn set_source_file(&mut self, source_file: Option<&'a P<SourceFile>>) {
+impl<'db, 'a> PrintSession<'db, 'a> {
+    fn set_source_file(&mut self, source_file: Option<&'a P<'db, SourceFile<'db>>>) {
         self.set_current_source_file(source_file.copied());
         self.unique_helper_names = None;
         self.external_helpers_module_name = None;
@@ -465,7 +473,11 @@ impl<'a> PrintSession<'a> {
         // !!!
     }
 
-    fn write_node(&mut self, node: P<Node>, source_file: Option<&'a P<SourceFile>>) {
+    fn write_node(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        source_file: Option<&'a P<'db, SourceFile<'db>>>,
+    ) {
         self.set_source_file(source_file);
         let source_file = source_file.copied();
         self.writer().clear();
@@ -594,8 +606,8 @@ impl<'a> PrintSession<'a> {
 // Comments
 //
 
-impl PrintSession<'_> {
-    fn emit_comments_before_node(&mut self, node: P<Node>) -> Option<CommentState> {
+impl<'db> PrintSession<'db, '_> {
+    fn emit_comments_before_node(&mut self, node: P<'db, Node<'db>>) -> Option<CommentState> {
         if !self.should_emit_comments(node) {
             return None;
         }
@@ -622,7 +634,7 @@ impl PrintSession<'_> {
         })
     }
 
-    fn emit_comments_after_node(&mut self, node: P<Node>, state: Option<CommentState>) {
+    fn emit_comments_after_node(&mut self, node: P<'db, Node<'db>>, state: Option<CommentState>) {
         let Some(state) = state else {
             return;
         };
@@ -665,7 +677,7 @@ impl PrintSession<'_> {
         &mut self,
         _token: Kind,
         pos: TextPos,
-        context_node: P<Node>,
+        context_node: P<'db, Node<'db>>,
         flags: tokenEmitFlags,
     ) -> (Option<CommentState>, TextPos) {
         let mut pos = pos;
@@ -718,7 +730,7 @@ impl PrintSession<'_> {
         &mut self,
         _token: Kind,
         pos: TextPos,
-        context_node: P<Node>,
+        context_node: P<'db, Node<'db>>,
         state: Option<CommentState>,
     ) {
         if state.is_none() {
@@ -736,7 +748,7 @@ impl PrintSession<'_> {
 
     pub(crate) fn emit_detached_comments_before_statement_list(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         detached_range: TextRange,
     ) -> Option<CommentState> {
         if !Self::should_emit_detached_comments(node) {
@@ -769,7 +781,7 @@ impl PrintSession<'_> {
 
     pub(crate) fn emit_detached_comments_after_statement_list(
         &mut self,
-        _node: P<Node>,
+        _node: P<'db, Node<'db>>,
         detached_range: TextRange,
         state: Option<CommentState>,
     ) {
@@ -793,7 +805,7 @@ impl PrintSession<'_> {
 
     fn emit_leading_comments_of_node(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         emit_flags: EmitFlags,
         comment_range: TextRange,
     ) {
@@ -844,7 +856,7 @@ impl PrintSession<'_> {
 
     fn emit_trailing_comments_of_node(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         emit_flags: EmitFlags,
         comment_range: TextRange,
         container_pos: TextPos,
@@ -870,7 +882,11 @@ impl PrintSession<'_> {
         }
     }
 
-    fn emit_leading_synthetic_comments_of_node(&mut self, node: P<Node>, _emit_flags: EmitFlags) {
+    fn emit_leading_synthetic_comments_of_node(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        _emit_flags: EmitFlags,
+    ) {
         let synth = self.emit_context.get_synthetic_leading_comments(node);
         for c in &synth {
             self.emit_leading_synthesized_comment(c);
@@ -889,7 +905,11 @@ impl PrintSession<'_> {
         }
     }
 
-    fn emit_trailing_synthetic_comments_of_node(&mut self, node: P<Node>, _emit_flags: EmitFlags) {
+    fn emit_trailing_synthetic_comments_of_node(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        _emit_flags: EmitFlags,
+    ) {
         let synth = self.emit_context.get_synthetic_trailing_comments(node);
         for c in &synth {
             self.emit_trailing_synthesized_comment(c);
@@ -917,7 +937,7 @@ fn format_synthesized_comment(comment: &SynthesizedComment) -> String {
     format!("//{}", comment.text)
 }
 
-impl PrintSession<'_> {
+impl PrintSession<'_, '_> {
     fn write_synthesized_comment(&mut self, comment: &SynthesizedComment) {
         let text = format_synthesized_comment(comment);
         let mut line_map: Vec<u32> = Vec::new();
@@ -1237,7 +1257,7 @@ pub enum CommentSeparator {
     After,
 }
 
-impl PrintSession<'_> {
+impl PrintSession<'_, '_> {
     fn emit_comments(
         &mut self,
         comments: &[CommentRange],
@@ -1292,7 +1312,7 @@ impl PrintSession<'_> {
 // Source Maps
 //
 
-impl<'a> PrintSession<'a> {
+impl<'db, 'a> PrintSession<'db, 'a> {
     fn source_map_generator(&mut self) -> &mut SourceMapGenerator {
         self.source_map_generator.as_deref_mut().unwrap()
     }
@@ -1404,7 +1424,7 @@ impl<'a> PrintSession<'a> {
 
     // TODO: Support emitting nameIndex for source maps (Go emitSourcePosName is commented out)
 
-    fn emit_source_maps_before_node(&mut self, node: P<Node>) -> Option<SourceMapState> {
+    fn emit_source_maps_before_node(&mut self, node: P<'db, Node<'db>>) -> Option<SourceMapState> {
         if !self.should_emit_source_maps(node) {
             return None;
         }
@@ -1437,7 +1457,7 @@ impl<'a> PrintSession<'a> {
 
     fn emit_source_maps_after_node(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         previous_state: Option<SourceMapState>,
     ) {
         let Some(previous_state) = previous_state else {
@@ -1463,7 +1483,7 @@ impl<'a> PrintSession<'a> {
         &mut self,
         token: Kind,
         pos: TextPos,
-        context_node: P<Node>,
+        context_node: P<'db, Node<'db>>,
         flags: tokenEmitFlags,
     ) -> Option<SourceMapState> {
         if !self.should_emit_token_source_maps(token, pos, context_node, flags) {
@@ -1502,7 +1522,7 @@ impl<'a> PrintSession<'a> {
         &mut self,
         _token: Kind,
         pos: TextPos,
-        _context_node: P<Node>,
+        _context_node: P<'db, Node<'db>>,
         previous_state: Option<SourceMapState>,
     ) {
         let Some(previous_state) = previous_state else {
@@ -1528,24 +1548,24 @@ impl<'a> PrintSession<'a> {
 // Name Generation
 //
 
-impl PrintSession<'_> {
-    fn should_reuse_temp_variable_scope(&self, node: Option<P<Node>>) -> bool {
+impl<'db> PrintSession<'db, '_> {
+    fn should_reuse_temp_variable_scope(&self, node: Option<P<'db, Node<'db>>>) -> bool {
         node.is_some_and(|node| {
             self.emit_context.emit_flags(node).intersects(EmitFlags::ReuseTempVariableScope)
         })
     }
 
-    pub(crate) fn push_name_generation_scope(&mut self, node: Option<P<Node>>) {
+    pub(crate) fn push_name_generation_scope(&mut self, node: Option<P<'db, Node<'db>>>) {
         let reuse = self.should_reuse_temp_variable_scope(node);
         self.name_generator.push_scope(reuse);
     }
 
-    pub(crate) fn pop_name_generation_scope(&mut self, node: Option<P<Node>>) {
+    pub(crate) fn pop_name_generation_scope(&mut self, node: Option<P<'db, Node<'db>>>) {
         let reuse = self.should_reuse_temp_variable_scope(node);
         self.name_generator.pop_scope(reuse);
     }
 
-    pub(crate) fn generate_all_names(&mut self, nodes: Option<P<NodeList>>) {
+    pub(crate) fn generate_all_names(&mut self, nodes: Option<P<'db, NodeList<'db>>>) {
         let Some(nodes) = nodes else {
             return;
         };
@@ -1554,7 +1574,7 @@ impl PrintSession<'_> {
         }
     }
 
-    pub(crate) fn generate_names(&mut self, node: Option<P<Node>>) {
+    pub(crate) fn generate_names(&mut self, node: Option<P<'db, Node<'db>>>) {
         let Some(node) = node else {
             return;
         };
@@ -1631,7 +1651,7 @@ impl PrintSession<'_> {
         }
     }
 
-    pub(crate) fn generate_all_member_names(&mut self, nodes: Option<P<NodeList>>) {
+    pub(crate) fn generate_all_member_names(&mut self, nodes: Option<P<'db, NodeList<'db>>>) {
         let Some(nodes) = nodes else {
             return;
         };
@@ -1640,7 +1660,7 @@ impl PrintSession<'_> {
         }
     }
 
-    fn generate_member_names(&mut self, node: Option<P<Node>>) {
+    fn generate_member_names(&mut self, node: Option<P<'db, Node<'db>>>) {
         let Some(node) = node else {
             return;
         };
@@ -1657,7 +1677,7 @@ impl PrintSession<'_> {
         }
     }
 
-    pub(crate) fn generate_name_if_needed(&mut self, name: Option<P<Node>>) {
+    pub(crate) fn generate_name_if_needed(&mut self, name: Option<P<'db, Node<'db>>>) {
         if let Some(name) = name {
             if is_member_name(name) {
                 self.generate_name(name);
@@ -1668,7 +1688,7 @@ impl PrintSession<'_> {
     }
 
     // Generate the text for a generated identifier or private identifier
-    pub(crate) fn generate_name(&mut self, name: P<Node>) {
+    pub(crate) fn generate_name(&mut self, name: P<'db, Node<'db>>) {
         let _ = self.name_generator.generate_name(name);
     }
 }
@@ -1677,8 +1697,8 @@ impl PrintSession<'_> {
 // Scoped operations
 //
 
-impl PrintSession<'_> {
-    pub(crate) fn enter_node(&mut self, node: P<Node>) -> PrinterState {
+impl<'db> PrintSession<'db, '_> {
+    pub(crate) fn enter_node(&mut self, node: P<'db, Node<'db>>) -> PrinterState {
         let mut state = PrinterState::default();
 
         if let Some(on_before_emit_node) = &mut self.print_handlers.on_before_emit_node {
@@ -1690,7 +1710,7 @@ impl PrintSession<'_> {
         state
     }
 
-    pub(crate) fn exit_node(&mut self, node: P<Node>, previous_state: PrinterState) {
+    pub(crate) fn exit_node(&mut self, node: P<'db, Node<'db>>, previous_state: PrinterState) {
         self.emit_source_maps_after_node(node, previous_state.source_map_state);
         self.emit_comments_after_node(node, previous_state.comment_state);
 
@@ -1701,7 +1721,7 @@ impl PrintSession<'_> {
 
     pub(crate) fn enter_token_node(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         flags: tokenEmitFlags,
     ) -> PrinterState {
         let mut state = PrinterState::default();
@@ -1719,7 +1739,11 @@ impl PrintSession<'_> {
         state
     }
 
-    pub(crate) fn exit_token_node(&mut self, node: P<Node>, previous_state: PrinterState) {
+    pub(crate) fn exit_token_node(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        previous_state: PrinterState,
+    ) {
         self.emit_source_maps_after_node(node, previous_state.source_map_state);
         self.emit_comments_after_node(node, previous_state.comment_state);
 
@@ -1741,12 +1765,12 @@ bitflags::bitflags! {
     }
 }
 
-impl PrintSession<'_> {
+impl<'db> PrintSession<'db, '_> {
     pub(crate) fn enter_token(
         &mut self,
         token: Kind,
         pos: TextPos,
-        context_node: P<Node>,
+        context_node: P<'db, Node<'db>>,
         flags: tokenEmitFlags,
     ) -> (PrinterState, TextPos) {
         let mut state = PrinterState::default();
@@ -1761,7 +1785,7 @@ impl PrintSession<'_> {
         &mut self,
         token: Kind,
         pos: TextPos,
-        context_node: P<Node>,
+        context_node: P<'db, Node<'db>>,
         previous_state: PrinterState,
     ) {
         self.emit_source_maps_after_token(

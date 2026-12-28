@@ -12,9 +12,9 @@ use crate::overlayfs::{OverlayMap, ToPath};
 use crate::project::{ConfiguredProjectID, Handle, ID, Project, SyntheticProjectID};
 
 #[derive(Clone)]
-pub struct ProjectCollection {
+pub struct ProjectCollection<'db> {
     to_path: ToPath,
-    pub(crate) config_file_registry: Arc<ConfigFileRegistry>,
+    pub(crate) config_file_registry: Arc<ConfigFileRegistry<'db>>,
     // fileDefaultProjects is a map of file paths to the ID of the default project
     // for that file. This map
     // contains quick lookups for only the associations discovered during the latest
@@ -22,15 +22,15 @@ pub struct ProjectCollection {
     pub(crate) file_default_projects: Option<Arc<FxHashMap<Path, ID>>>,
     // configuredProjects is the set of loaded projects associated with a tsconfig
     // file, keyed by the config file path.
-    pub(crate) configured_projects: SharedMap<ConfiguredProjectID, Project>,
+    pub(crate) configured_projects: SharedMap<ConfiguredProjectID, Project<'db>>,
     // syntheticProjects contains synthetic projects created explicitly through the API.
-    pub(crate) synthetic_projects: SharedMap<SyntheticProjectID, Project>,
+    pub(crate) synthetic_projects: SharedMap<SyntheticProjectID, Project<'db>>,
     // openFiles is the set of open file paths associated with the snapshot that owns
     // this project collection.
     pub(crate) open_files: Arc<Set<Path>>,
     // inferredProject is a fallback project that is used when no configured
     // project can be found for an open file.
-    pub(crate) inferred_project: Option<Shared<Project>>,
+    pub(crate) inferred_project: Option<Shared<Project<'db>>>,
     // apiState tracks the projects and files that API clients have explicitly
     // opened so they are kept loaded across snapshots.
     pub(crate) api_state: APIState,
@@ -39,7 +39,7 @@ pub struct ProjectCollection {
     open_configured_projects: Arc<OnceLock<Arc<Set<ConfiguredProjectID>>>>,
 
     // Go: projectsByHandleOnce + projectsByHandle (not copied by clone()).
-    projects_by_handle: Arc<OnceLock<FxHashMap<Handle, Shared<Project>>>>,
+    projects_by_handle: Arc<OnceLock<FxHashMap<Handle, Shared<Project<'db>>>>>,
 }
 
 // APIState tracks the projects and files that API clients have explicitly opened.
@@ -75,7 +75,10 @@ pub struct ApiOpenedFile {
     pub(crate) ref_count: usize,
 }
 
-pub(crate) fn new_project_collection(to_path: ToPath, open_files: Set<Path>) -> ProjectCollection {
+pub(crate) fn new_project_collection<'db>(
+    to_path: ToPath,
+    open_files: Set<Path>,
+) -> ProjectCollection<'db> {
     ProjectCollection {
         to_path,
         config_file_registry: Arc::default(),
@@ -90,19 +93,19 @@ pub(crate) fn new_project_collection(to_path: ToPath, open_files: Set<Path>) -> 
     }
 }
 
-impl ProjectCollection {
+impl<'db> ProjectCollection<'db> {
     // projectcollection.go:72
-    pub fn config_file_registry(&self) -> &Arc<ConfigFileRegistry> {
+    pub fn config_file_registry(&self) -> &Arc<ConfigFileRegistry<'db>> {
         &self.config_file_registry
     }
 
     // projectcollection.go:74
-    pub fn configured_project(&self, path: &Path) -> Option<Shared<Project>> {
+    pub fn configured_project(&self, path: &Path) -> Option<Shared<Project<'db>>> {
         self.configured_projects.get(&ConfiguredProjectID(path.clone())).cloned()
     }
 
     // projectcollection.go:78
-    pub fn get_project(&self, id: &ID) -> Option<Shared<Project>> {
+    pub fn get_project(&self, id: &ID) -> Option<Shared<Project<'db>>> {
         if id.inferred().is_some() {
             return self.inferred_project.clone();
         }
@@ -117,7 +120,7 @@ impl ProjectCollection {
 
     // projectcollection.go:96
     // GetProjectByHandle resolves a project identity only within this snapshot's collection.
-    pub fn get_project_by_handle(&self, handle: Handle) -> Option<Shared<Project>> {
+    pub fn get_project_by_handle(&self, handle: Handle) -> Option<Shared<Project<'db>>> {
         if handle.0 == 0 {
             return None;
         }
@@ -140,14 +143,14 @@ impl ProjectCollection {
 
     // projectcollection.go:92
     // ConfiguredProjects returns all configured projects in a stable order.
-    fn configured_projects(&self) -> Vec<Shared<Project>> {
+    fn configured_projects(&self) -> Vec<Shared<Project<'db>>> {
         let mut projects = Vec::with_capacity(self.configured_projects.len());
         self.fill_configured_projects(&mut projects);
         projects
     }
 
     // projectcollection.go:98
-    fn fill_configured_projects(&self, projects: &mut Vec<Shared<Project>>) {
+    fn fill_configured_projects(&self, projects: &mut Vec<Shared<Project<'db>>>) {
         let start = projects.len();
         // collected, then sorted by unique project id as in Go
         projects.extend(self.configured_projects.values().map(std::clone::Clone::clone));
@@ -156,8 +159,8 @@ impl ProjectCollection {
 
     // projectcollection.go:108
     // SyntheticProjects returns all synthetic projects in a stable order.
-    pub fn synthetic_projects(&self) -> Vec<Shared<Project>> {
-        let mut projects: Vec<Shared<Project>> =
+    pub fn synthetic_projects(&self) -> Vec<Shared<Project<'db>>> {
+        let mut projects: Vec<Shared<Project<'db>>> =
             self.synthetic_projects.values().cloned().collect();
         projects.sort_by(|a, b| a.id_ref().cmp(b.id_ref()));
         projects
@@ -165,8 +168,8 @@ impl ProjectCollection {
 
     // projectcollection.go:120
     // ProjectsByID returns all projects keyed by project ID in stable order.
-    pub fn projects_by_id(&self) -> OrderedMap<ID, Shared<Project>> {
-        let mut projects: OrderedMap<ID, Shared<Project>> = OrderedMap::default();
+    pub fn projects_by_id(&self) -> OrderedMap<ID, Shared<Project<'db>>> {
+        let mut projects: OrderedMap<ID, Shared<Project<'db>>> = OrderedMap::default();
         projects
             .extend(self.configured_projects().into_iter().map(|project| (project.id(), project)));
         projects
@@ -179,7 +182,7 @@ impl ProjectCollection {
 
     // projectcollection.go:137
     // Projects returns all configured, synthetic, and inferred projects in a stable order.
-    pub fn projects(&self) -> Vec<Shared<Project>> {
+    pub fn projects(&self) -> Vec<Shared<Project<'db>>> {
         let mut projects =
             Vec::with_capacity(self.configured_projects.len() + self.synthetic_projects.len() + 1);
         self.fill_configured_projects(&mut projects);
@@ -194,7 +197,7 @@ impl ProjectCollection {
     // LanguageServiceProjects returns configured and inferred projects in stable order.
     // Synthetic projects are accessed explicitly through the API and do not participate
     // in cross-project language service operations.
-    pub fn language_service_projects(&self) -> Vec<Shared<Project>> {
+    pub fn language_service_projects(&self) -> Vec<Shared<Project<'db>>> {
         let mut projects = Vec::with_capacity(self.configured_projects.len() + 1);
         self.fill_configured_projects(&mut projects);
         if let Some(inferred_project) = &self.inferred_project {
@@ -204,7 +207,7 @@ impl ProjectCollection {
     }
 
     // projectcollection.go:159
-    pub fn inferred_project(&self) -> Option<Shared<Project>> {
+    pub fn inferred_project(&self) -> Option<Shared<Project<'db>>> {
         self.inferred_project.clone()
     }
 
@@ -214,12 +217,12 @@ impl ProjectCollection {
     pub(crate) fn get_language_service_projects_containing_file(
         &self,
         path: &Path,
-    ) -> Vec<Arc<dyn ls::Project>> {
-        let mut projects: Vec<Arc<dyn ls::Project>> = Vec::new();
+    ) -> Vec<Arc<dyn ls::Project<'db> + 'db>> {
+        let mut projects: Vec<Arc<dyn ls::Project<'db> + 'db>> = Vec::new();
         projects.extend(self.configured_projects().into_iter().filter_map(
-            |project| -> Option<Arc<dyn ls::Project>> {
+            |project| -> Option<Arc<dyn ls::Project<'db> + 'db>> {
                 if project.contains_file(path) {
-                    Some(Arc::<Project>::clone(project.arc()))
+                    Some(Arc::<Project<'db>>::clone(project.arc()))
                 } else {
                     None
                 }
@@ -228,7 +231,7 @@ impl ProjectCollection {
         if let Some(inferred_project) = &self.inferred_project
             && inferred_project.contains_file(path)
         {
-            projects.push(Arc::<Project>::clone(inferred_project.arc()));
+            projects.push(Arc::<Project<'db>>::clone(inferred_project.arc()));
         }
         projects
     }
@@ -268,7 +271,7 @@ impl ProjectCollection {
 
     // projectcollection.go:211
     // !!! result could be cached
-    pub fn get_default_project(&self, path: &Path) -> Option<Shared<Project>> {
+    pub fn get_default_project(&self, path: &Path) -> Option<Shared<Project<'db>>> {
         if let Some(result) = self.file_default_projects.as_ref().and_then(|m| m.get(path)) {
             if result.inferred().is_some() {
                 return self.inferred_project.clone();
@@ -277,9 +280,9 @@ impl ProjectCollection {
             return self.configured_projects.get(&configured_id).cloned();
         }
 
-        let mut containing_projects: Vec<Shared<Project>> = Vec::new();
-        let mut first_configured_project: Option<Shared<Project>> = None;
-        let mut first_non_source_of_project_reference_redirect: Option<Shared<Project>> = None;
+        let mut containing_projects: Vec<Shared<Project<'db>>> = Vec::new();
+        let mut first_configured_project: Option<Shared<Project<'db>>> = None;
+        let mut first_non_source_of_project_reference_redirect: Option<Shared<Project<'db>>> = None;
         let mut multiple_direct_inclusions = false;
         for p in self.configured_projects() {
             if p.contains_file(path) {
@@ -323,7 +326,7 @@ impl ProjectCollection {
     }
 
     // projectcollection.go:265
-    fn find_default_configured_project(&self, path: &Path) -> Option<Shared<Project>> {
+    fn find_default_configured_project(&self, path: &Path) -> Option<Shared<Project<'db>>> {
         let config_file_name = self.config_file_registry.get_config_file_name(path);
         if !config_file_name.is_empty() {
             return self.find_default_configured_project_worker(
@@ -341,9 +344,9 @@ impl ProjectCollection {
         &self,
         path: &Path,
         config_file_name: &str,
-        visited: Option<Arc<SyncSet<Shared<Project>>>>,
-        mut fallback: Option<Shared<Project>>,
-    ) -> Option<Shared<Project>> {
+        visited: Option<Arc<SyncSet<Shared<Project<'db>>>>>,
+        mut fallback: Option<Shared<Project<'db>>>,
+    ) -> Option<Shared<Project<'db>>> {
         let config_file_path = (self.to_path)(config_file_name);
         let project = self.configured_projects.get(&ConfiguredProjectID(config_file_path))?.clone();
         let visited = visited.unwrap_or_default();
@@ -351,7 +354,7 @@ impl ProjectCollection {
         // Look in the config's project and its references recursively.
         let search = breadth_first_search_parallel_ex(
             project,
-            |project: &Shared<Project>| {
+            |project: &Shared<Project<'db>>| {
                 let Some(command_line) = project.command_line else {
                     return Vec::new();
                 };
@@ -366,14 +369,14 @@ impl ProjectCollection {
                     })
                     .collect()
             },
-            |project: &Shared<Project>| {
+            |project: &Shared<Project<'db>>| {
                 if project.contains_file(path) {
                     return (true, !project.is_source_from_project_reference(path));
                 }
                 (false, false)
             },
             BreadthFirstSearchOptions { visited: Some(&visited), preprocess_level: None },
-            |p: &Shared<Project>| p.clone(),
+            |p: &Shared<Project<'db>>| p.clone(),
         );
 
         if search.stopped {
@@ -409,7 +412,7 @@ impl ProjectCollection {
 
     // projectcollection.go:329
     // clone creates a shallow copy of the project collection.
-    pub(crate) fn clone_collection(&self) -> ProjectCollection {
+    pub(crate) fn clone_collection(&self) -> ProjectCollection<'db> {
         ProjectCollection {
             to_path: Arc::clone(&self.to_path),
             config_file_registry: Arc::clone(&self.config_file_registry),
@@ -440,11 +443,11 @@ pub(crate) fn open_file_paths(overlays: &OverlayMap) -> Set<Path> {
 // Along with the resulting project path, a boolean is returned indicating whether there were multiple
 // direct inclusions of the file in different projects, indicating that the caller may want to perform
 // additional logic to determine the best project.
-pub(crate) fn find_default_configured_project_from_program_inclusion(
+pub(crate) fn find_default_configured_project_from_program_inclusion<'db>(
     _file_name: &str,
     path: &Path,
     project_paths: &[Path],
-    get_project: impl Fn(&Path) -> Shared<Project>,
+    get_project: impl Fn(&Path) -> Shared<Project<'db>>,
 ) -> (Path, bool) {
     let mut containing_projects: Vec<Path> = Vec::new();
     let mut first_configured_project = Path::default();

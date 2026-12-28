@@ -31,20 +31,20 @@ impl<T: Copy + Eq + std::hash::Hash> Default for CheckerOrderedSet<T> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct FeatureMapEntry {
-    pub(crate) lib: &'static str,
-    pub(crate) props: &'static [&'static str],
+pub struct FeatureMapEntry<'db> {
+    pub(crate) lib: &'db str,
+    pub(crate) props: &'db [&'db str],
 }
 
 /// Go `var getFeatureMap = sync.OnceValue(...)`; call as `get_feature_map()`.
-pub(crate) fn get_feature_map() -> &'static FxHashMap<&'static str, Vec<FeatureMapEntry>> {
-    static MAP: LazyLock<FxHashMap<&'static str, Vec<FeatureMapEntry>>> =
+pub(crate) fn get_feature_map<'db>() -> &'db FxHashMap<&'db str, Vec<FeatureMapEntry<'db>>> {
+    static MAP: LazyLock<FxHashMap<&'static str, Vec<FeatureMapEntry<'static>>>> =
         LazyLock::new(build_feature_map);
     &MAP
 }
 
-fn build_feature_map() -> FxHashMap<&'static str, Vec<FeatureMapEntry>> {
-    let e = |lib: &'static str, props: &'static [&'static str]| FeatureMapEntry { lib, props };
+fn build_feature_map<'db>() -> FxHashMap<&'db str, Vec<FeatureMapEntry<'db>>> {
+    let e = |lib: &'db str, props: &'db [&'db str]| FeatureMapEntry { lib, props };
     FxHashMap::from_iter(
         FEATURE_MAP.iter().map(|(name, entries)| {
             (*name, entries.iter().map(|(lib, props)| e(lib, props)).collect())
@@ -52,9 +52,9 @@ fn build_feature_map() -> FxHashMap<&'static str, Vec<FeatureMapEntry>> {
     )
 }
 
-type FeatureList = &'static [(&'static str, &'static [&'static str])];
+type FeatureList<'db> = &'db [(&'db str, &'db [&'db str])];
 
-static FEATURE_MAP: &[(&str, FeatureList)] = &[
+static FEATURE_MAP: &[(&str, FeatureList<'static>)] = &[
     (
         "Array",
         &[

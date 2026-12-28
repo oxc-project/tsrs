@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use tsrs_core::{P, TextRange};
 
-fn set_parents(node: P<Node>) {
+fn set_parents<'db>(node: P<'db, Node<'db>>) {
     node.for_each_child(&mut |child| {
         child.set_parent(Some(node));
         set_parents(child);
@@ -12,7 +12,7 @@ fn set_parents(node: P<Node>) {
     });
 }
 
-fn children(node: P<Node>) -> Vec<P<Node>> {
+fn children<'db>(node: P<'db, Node<'db>>) -> Vec<P<'db, Node<'db>>> {
     node.iter_children()
 }
 
@@ -22,9 +22,10 @@ fn source_metadata_survives_the_region_that_populated_it() {
     use tsrs_core::arena::Region;
 
     let mapping = {
+        let db = &tsrs_ast::FileStorage::new(8192);
         let owner = Region::new(4096);
         let _scope = owner.enter();
-        let factory = NodeFactory::default();
+        let factory = NodeFactory::fresh(db);
         let root = factory.new_source_file(
             SourceFileParseOptions { file_name: "/input.ts".into(), ..Default::default() },
             "𝑥\na",
@@ -94,10 +95,12 @@ fn source_metadata_survives_the_region_that_populated_it() {
 }
 
 #[test]
-fn optional_fields_stay_with_their_scratch_nodes() {
+fn optional_fields_follow_the_graph_across_scratch_release() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let scratch = tsrs_core::arena::Region::new_scratch(4096);
-    let _scope = scratch.enter_scratch();
-    let f = new_node_factory_ex(NodeFactoryHooks::default(), true);
+    let scope = scratch.enter_scratch();
+    let f = NodeFactory::fresh(db);
     let name = f.new_identifier("x");
     let token = f.new_token(Kind::QuestionDotToken);
     let dots = f.new_token(Kind::DotDotDotToken);
@@ -113,6 +116,8 @@ fn optional_fields_stay_with_their_scratch_nodes() {
         assert_eq!(tsrs_core::ptr::arena_used_bytes(), before);
         (call, parameter, binding)
     };
+    drop(scope);
+    drop(scratch);
     assert_eq!(f.node_count(), count + 3);
     assert_eq!(call.as_call_expression().question_dot_token(), Some(token));
     assert_eq!(call.as_call_expression().type_arguments(), Some(types));
@@ -129,7 +134,9 @@ fn optional_fields_stay_with_their_scratch_nodes() {
 
 #[test]
 fn build_walk_and_cast() {
-    let f = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
     let a = f.new_identifier("a");
     let plus = f.new_token(Kind::PlusToken);
     let b = f.new_identifier("b");
@@ -170,7 +177,9 @@ fn build_walk_and_cast() {
 
 #[test]
 fn token_factory_uses_canonical_payloads() {
-    let f = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
 
     let identifier = f.new_token(Kind::Identifier);
     assert_eq!(identifier.as_identifier().text(), "");
@@ -196,7 +205,9 @@ fn token_factory_uses_canonical_payloads() {
 
 #[test]
 fn arrow_function_token() {
-    let f = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
     let parameters = f.new_node_list(vec![]);
     let body = f.new_block(f.new_node_list(vec![]), false);
     let arrow = f.new_arrow_function(None, None, Some(parameters), None, None, None, Some(body));
@@ -231,7 +242,9 @@ fn arrow_function_token() {
 
 #[test]
 fn clause_node_accessors() {
-    let f = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
     let expression = f.new_identifier("value");
     let statements = f.new_node_list(vec![f.new_break_statement(None)]);
     let case_clause = f.new_case_clause(expression, statements);
@@ -262,7 +275,9 @@ fn clause_node_accessors() {
 
 #[test]
 fn factory_kind_parameters_reject_noncanonical_kinds() {
-    let f = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
     let leaf = f.new_identifier("name");
     let list = f.new_node_list(vec![]);
 
@@ -347,35 +362,42 @@ fn factory_kind_parameters_reject_noncanonical_kinds() {
         f.new_identifier("other").as_string_literal();
     });
 
-    assert_eq!(std::mem::offset_of!(tsrs_ast::ast::NodeAlloc<Identifier>, node), 0);
-    assert_eq!(std::mem::offset_of!(tsrs_ast::ast::NodeAlloc<SourceFile>, node), 0);
-    assert_eq!(std::mem::offset_of!(tsrs_ast::ast::NodeAlloc<FlowSwitchClauseData>, node), 0);
-    assert_eq!(std::mem::offset_of!(tsrs_ast::ast::NodeAlloc<FlowReduceLabelData>, node), 0);
+    assert_eq!(tsrs_ast::ast::NodeAlloc::<Identifier>::HEADER_OFFSET, 0);
+    assert_eq!(tsrs_ast::ast::NodeAlloc::<SourceFile>::HEADER_OFFSET, 0);
+    assert_eq!(tsrs_ast::ast::NodeAlloc::<FlowSwitchClauseData>::HEADER_OFFSET, 0);
+    assert_eq!(tsrs_ast::ast::NodeAlloc::<FlowReduceLabelData>::HEADER_OFFSET, 0);
 }
 
 #[test]
 #[should_panic(expected = "as_binary_expression called on")]
 fn cast_mismatch_panics() {
-    let f = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
     let a = f.new_identifier("a");
     a.as_binary_expression();
 }
 
 #[test]
 fn source_file_back_pointer() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let seen = Rc::new(std::cell::Cell::new(None));
     let created = Rc::clone(&seen);
-    let f = NodeFactory::new(NodeFactoryHooks {
-        on_create: Some(Rc::new(move |node| {
-            if node.kind() == Kind::SourceFile {
-                let file = node.as_source_file_p();
-                assert_eq!(file.as_node(), node);
-                assert!(std::ptr::eq(file.get(), node.as_source_file()));
-                created.set(Some(file));
-            }
-        })),
-        ..Default::default()
-    });
+    let f = NodeFactory::new(
+        db,
+        NodeFactoryHooks {
+            on_create: Some(Rc::new(move |node| {
+                if node.kind() == Kind::SourceFile {
+                    let file = node.as_source_file_p();
+                    assert_eq!(file.as_node(), node);
+                    assert!(std::ptr::eq(file.get(), node.as_source_file()));
+                    created.set(Some(file));
+                }
+            })),
+            ..Default::default()
+        },
+    );
     let stmt = f.new_empty_statement();
     let statements = f.new_node_list(vec![stmt]);
     let eof = f.new_token(Kind::EndOfFile);
@@ -398,7 +420,9 @@ fn source_file_back_pointer() {
 
 #[test]
 fn reparser_mutations() {
-    let f = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
     let name = f.new_identifier("x");
     let decl = f.new_variable_declaration(name, None, None, None);
     assert_eq!(decl.type_node(), None);
@@ -422,7 +446,9 @@ fn reparser_mutations() {
 
 #[test]
 fn clone_and_visit_each_child() {
-    let mut f = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
     let a = f.new_identifier("a");
     let plus = f.new_token(Kind::PlusToken);
     let b = f.new_identifier("b");
@@ -436,6 +462,7 @@ fn clone_and_visit_each_child() {
 
     // Identity visitor: nothing changes.
     let mut v = new_node_visitor(
+        db,
         Some(Rc::new(|_: &mut NodeVisitor, n: P<Node>| Some(n))),
         None,
         NodeVisitorHooks::default(),
@@ -445,10 +472,11 @@ fn clone_and_visit_each_child() {
     // Replacing a child produces an updated node with the original's location.
     let c: P<Node> = v.factory.new_identifier("c");
     let mut v = new_node_visitor(
+        db,
         Some(Rc::new(
             move |_: &mut NodeVisitor, n: P<Node>| if n == a { Some(c) } else { Some(n) },
         )),
-        Some(std::mem::take(&mut f)),
+        Some(f),
         NodeVisitorHooks::default(),
     );
     let updated = v.visit_each_child(Some(bin)).unwrap();
@@ -460,11 +488,13 @@ fn clone_and_visit_each_child() {
 
 #[test]
 fn symbol_table_order_and_snapshot() {
-    let table = SymbolTable::new();
-    let s1 = Symbol::new(SymbolFlags::Variable, "b");
-    let s2 = Symbol::new(SymbolFlags::Function, "a");
-    table.set("b", s1);
-    table.set("a", s2);
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let table = SymbolTable::new(db);
+    let s1 = Symbol::new(db, SymbolFlags::Variable, "b");
+    let s2 = Symbol::new(db, SymbolFlags::Function, "a");
+    table.set(db, "b", s1);
+    table.set(db, "a", s2);
     assert_eq!(table.keys(), vec!["b", "a"]);
     table.for_each(|name, _| {
         if name == "b" {
@@ -483,15 +513,17 @@ fn symbol_table_order_and_snapshot() {
 // binder/checker miss or duplicate members).
 #[test]
 fn symbol_table_indexed_order_and_delete() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let names: Vec<&'static str> =
         (0..20).map(|i| &*Box::leak(format!("n{i}").into_boxed_str())).collect();
     let syms: Vec<P<Symbol>> =
-        names.iter().map(|n| Symbol::new(SymbolFlags::Property, n)).collect();
-    let table = SymbolTable::with_capacity(2);
+        names.iter().map(|n| Symbol::new(db, SymbolFlags::Property, n)).collect();
+    let table = SymbolTable::with_capacity(db, 2);
     for (n, s) in names.iter().zip(&syms) {
-        table.set(n, *s);
+        table.set(db, n, *s);
     }
-    table.set(names[3], syms[0]);
+    table.set(db, names[3], syms[0]);
     table.delete(names[5]);
     table.delete("missing");
     let mut expected: Vec<&str> = names.clone();
@@ -505,8 +537,8 @@ fn symbol_table_indexed_order_and_delete() {
             _ => assert_eq!(table.lookup(n), Some(syms[i])),
         }
     }
-    let copy = table.clone_table();
-    copy.set("new", syms[1]);
+    let copy = table.clone_table(db);
+    copy.set(db, "new", syms[1]);
     assert_eq!(copy.len(), 20);
     assert_eq!(table.len(), 19);
     assert_eq!(copy.lookup(names[19]), Some(syms[19]));
@@ -517,15 +549,17 @@ fn symbol_table_indexed_order_and_delete() {
     assert_eq!(copy.lookup_entry(names[3]), Some((names[3], syms[0])));
     assert_eq!(copy.keys().last(), Some(&"new"));
     assert_eq!(copy.lookup("new"), Some(syms[1]));
-    let small = SymbolTable::new();
-    small.set("alias", syms[2]);
-    small.set(names[4], syms[4]);
+    let small = SymbolTable::new(db);
+    small.set(db, "alias", syms[2]);
+    small.set(db, names[4], syms[4]);
     small.delete("alias");
     assert_eq!(small.entries(), vec![(names[4], syms[4])]);
 }
 
 #[test]
 fn symbol_table_long_names_share_the_capped_length() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     // Entries store the key length capped at 63: keys longer than that are told apart by hash and text.
     let long = |c: char, n: usize| -> &'static str {
         Box::leak(format!("{}{c}", "x".repeat(n)).into_boxed_str())
@@ -533,11 +567,11 @@ fn symbol_table_long_names_share_the_capped_length() {
     let names: Vec<&'static str> =
         (0..40).map(|i| long(char::from(b'a' + (i % 26) as u8), 63 + i / 26)).collect();
     let syms: Vec<P<Symbol>> =
-        names.iter().map(|n| Symbol::new(SymbolFlags::Property, n)).collect();
+        names.iter().map(|n| Symbol::new(db, SymbolFlags::Property, n)).collect();
     for count in [5, 40] {
-        let table = SymbolTable::new();
+        let table = SymbolTable::new(db);
         for i in 0..count {
-            table.set(names[i], syms[i]);
+            table.set(db, names[i], syms[i]);
         }
         for i in 0..count {
             assert_eq!(table.lookup(names[i]), Some(syms[i]));
@@ -562,12 +596,21 @@ fn kinds_and_flags() {
         !SymbolFlags::FunctionScopedVariableExcludes
             .intersects(SymbolFlags::FunctionScopedVariable)
     );
-    assert_eq!(std::mem::size_of::<Node>(), 24);
+    if tsrs_core::sharedgraph::COMPILED_IN {
+        // Each mutable field can own a fork's overlay changes.
+        assert!(std::mem::needs_drop::<Node>());
+        assert!(std::mem::size_of::<Node>() > 24);
+    } else {
+        assert!(!std::mem::needs_drop::<Node>());
+        assert_eq!(std::mem::size_of::<Node>(), 24);
+    }
 }
 
 #[test]
 fn node_header_word_keeps_kind_tag_and_parent() {
-    let f = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
     let parent = f.new_keyword_expression(Kind::ThisKeyword);
     let child = f.new_token(Kind::Unknown);
     assert_eq!(

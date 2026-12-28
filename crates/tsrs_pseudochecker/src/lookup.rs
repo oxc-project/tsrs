@@ -5,10 +5,10 @@ use tsrs_core::*;
 
 impl PseudoChecker {
     // lookup.go:11
-    pub fn get_return_type_of_signature(
+    pub fn get_return_type_of_signature<'db>(
         &self,
-        signature_node: P<Node>,
-    ) -> Option<PseudoTypeRef<'_>> {
+        signature_node: P<'db, Node<'db>>,
+    ) -> Option<PseudoTypeRef<'db, '_>> {
         match signature_node.kind() {
             Kind::GetAccessor => Some(self.get_type_of_accessor(signature_node)),
             Kind::MethodDeclaration
@@ -32,12 +32,18 @@ impl PseudoChecker {
     }
 
     // lookup.go:26
-    pub fn get_type_of_accessor(&self, accessor: P<Node>) -> Option<PseudoTypeRef<'_>> {
+    pub fn get_type_of_accessor<'db>(
+        &self,
+        accessor: P<'db, Node<'db>>,
+    ) -> Option<PseudoTypeRef<'db, '_>> {
         self.type_from_accessor(accessor)
     }
 
     // lookup.go:34
-    pub fn get_type_of_declaration(&self, node: P<Node>) -> Option<PseudoTypeRef<'_>> {
+    pub fn get_type_of_declaration<'db>(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<PseudoTypeRef<'db, '_>> {
         match node.kind() {
             Kind::Parameter => self.type_from_parameter(node),
             Kind::VariableDeclaration => Some(self.type_from_variable(node)),
@@ -68,7 +74,10 @@ impl PseudoChecker {
     }
 
     // lookup.go:69
-    fn type_from_property_assignment(&self, node: P<Node>) -> PseudoTypeRef<'_> {
+    fn type_from_property_assignment<'db>(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> PseudoTypeRef<'db, '_> {
         let annotation = node.type_node();
         if let Some(annotation) = annotation {
             return self.new_pseudo_type_direct(annotation);
@@ -91,7 +100,7 @@ impl PseudoChecker {
 
     // lookup.go:88
     // This is _not_ redundant with the reparser; see how expandoFunctionSymbolProperty.ts and similar behaves
-    fn type_from_expando_property(&self, node: P<Node>) -> PseudoTypeRef<'_> {
+    fn type_from_expando_property<'db>(&self, node: P<'db, Node<'db>>) -> PseudoTypeRef<'db, '_> {
         let declared_type = node.type_node();
         if let Some(declared_type) = declared_type {
             return self.new_pseudo_type_direct(declared_type);
@@ -102,7 +111,7 @@ impl PseudoChecker {
     }
 
     // lookup.go:98
-    fn type_from_property(&self, node: P<Node>) -> PseudoTypeRef<'_> {
+    fn type_from_property<'db>(&self, node: P<'db, Node<'db>>) -> PseudoTypeRef<'db, '_> {
         let t = node.type_node();
         if let Some(t) = t {
             return self.new_pseudo_type_direct(t);
@@ -137,7 +146,7 @@ impl PseudoChecker {
     }
 
     // lookup.go:124
-    fn type_from_variable(&self, declaration: P<Node>) -> PseudoTypeRef<'_> {
+    fn type_from_variable<'db>(&self, declaration: P<'db, Node<'db>>) -> PseudoTypeRef<'db, '_> {
         let t = declaration.type_node();
         if let Some(t) = t {
             return self.new_pseudo_type_direct(t);
@@ -172,7 +181,10 @@ impl PseudoChecker {
         clippy::unnecessary_wraps,
         reason = "The pseudo-checker accessor hook returns None to let the caller fall back to full checker inference."
     )]
-    fn type_from_accessor(&self, accessor: P<Node>) -> Option<PseudoTypeRef<'_>> {
+    fn type_from_accessor<'db>(
+        &self,
+        accessor: P<'db, Node<'db>>,
+    ) -> Option<PseudoTypeRef<'db, '_>> {
         let accessor_declarations = {
             let decls = accessor.declaration_data().unwrap().symbol().unwrap().declarations();
             get_all_accessor_declarations_for_declaration(accessor, decls)
@@ -207,10 +219,10 @@ impl PseudoChecker {
     }
 
     // lookup.go:166
-    fn get_type_annotation_from_all_accessor_declarations(
-        node: P<Node>,
-        accessors: AllAccessorDeclarations,
-    ) -> Option<P<Node>> {
+    fn get_type_annotation_from_all_accessor_declarations<'db>(
+        node: P<'db, Node<'db>>,
+        accessors: AllAccessorDeclarations<'db>,
+    ) -> Option<P<'db, Node<'db>>> {
         let mut accessor_type = Self::get_type_annotation_from_accessor(node);
         if accessor_type.is_none() && node != accessors.first_accessor {
             accessor_type = Self::get_type_annotation_from_accessor(accessors.first_accessor);
@@ -225,7 +237,9 @@ impl PseudoChecker {
     }
 
     // lookup.go:177
-    fn get_type_annotation_from_accessor(node: P<Node>) -> Option<P<Node>> {
+    fn get_type_annotation_from_accessor<'db>(
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         // !!! TODO: support ripping return type off of .FullSignature
         if node.kind() == Kind::GetAccessor {
             return node.as_get_accessor_declaration().type_();
@@ -247,7 +261,7 @@ impl PseudoChecker {
 }
 
 // lookup.go:196
-fn is_value_signature_declaration(node: P<Node>) -> bool {
+fn is_value_signature_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     is_function_expression(node)
         || is_arrow_function(node)
         || is_method_declaration(node)
@@ -259,7 +273,10 @@ fn is_value_signature_declaration(node: P<Node>) -> bool {
 impl PseudoChecker {
     // lookup.go:201
     // does not return `nil`, returns a `NoResult` pseudotype instead
-    fn create_return_from_signature(&self, fn_: P<Node>) -> Option<PseudoTypeRef<'_>> {
+    fn create_return_from_signature<'db>(
+        &self,
+        fn_: P<'db, Node<'db>>,
+    ) -> Option<PseudoTypeRef<'db, '_>> {
         if is_function_like(fn_) {
             let d = fn_.function_like_data().unwrap();
             // !!! TODO: support ripping return type off of .FullSignature
@@ -275,11 +292,11 @@ impl PseudoChecker {
     }
 
     // lookup.go:216
-    fn type_from_single_return_expression(
+    fn type_from_single_return_expression<'db>(
         &self,
-        fn_: Option<P<Node>>,
-    ) -> Option<PseudoTypeRef<'_>> {
-        let mut candidate_expr: Option<P<Node>> = None;
+        fn_: Option<P<'db, Node<'db>>>,
+    ) -> Option<PseudoTypeRef<'db, '_>> {
+        let mut candidate_expr: Option<P<'db, Node<'db>>> = None;
         if let Some(f) = fn_
             && !node_is_missing(f.body())
         {
@@ -310,7 +327,7 @@ impl PseudoChecker {
         }
         if let Some(candidate_expr) = candidate_expr {
             if is_contextually_typed(candidate_expr) {
-                let mut t: Option<P<Node>> = None;
+                let mut t: Option<P<'db, Node<'db>>> = None;
                 if candidate_expr.kind() == Kind::TypeAssertionExpression {
                     t = Some(candidate_expr.as_type_assertion().type_);
                 } else if candidate_expr.kind() == Kind::AsExpression {
@@ -330,9 +347,9 @@ impl PseudoChecker {
 
     // lookup.go:262
     // This is basically `checkExpression` for pseudotypes
-    fn type_from_expression(&self, node: P<Node>) -> Option<PseudoTypeRef<'_>> {
+    fn type_from_expression<'db>(&self, node: P<'db, Node<'db>>) -> Option<PseudoTypeRef<'db, '_>> {
         match node.kind() {
-            Kind::OmittedExpression => return Some(*PSEUDO_TYPE_UNDEFINED),
+            Kind::OmittedExpression => return Some(pseudo_type_undefined()),
             Kind::ParenthesizedExpression => {
                 // assertions transformed on reparse, just unwrap
                 return self.type_from_expression(node.as_parenthesized_expression().expression());
@@ -341,10 +358,10 @@ impl PseudoChecker {
                 // !!! TODO: in strada, this uses symbol information to ensure `node` refers to the global `undefined` symbol instead
                 // we should probably import `resolveName` and use it here to check for the same; but we have to setup some barebones pseudoglobals for that to work!
                 if node.as_identifier().text() == "undefined" {
-                    return Some(*PSEUDO_TYPE_UNDEFINED);
+                    return Some(pseudo_type_undefined());
                 }
             }
-            Kind::NullKeyword => return Some(*PSEUDO_TYPE_NULL),
+            Kind::NullKeyword => return Some(pseudo_type_null()),
             Kind::ArrowFunction | Kind::FunctionExpression => {
                 return Some(self.type_from_function_like_expression(node));
             }
@@ -378,42 +395,42 @@ impl PseudoChecker {
                 return Some(self.new_pseudo_type_maybe_const_location(
                     node,
                     self.new_pseudo_type_inferred(node, false),
-                    *PSEUDO_TYPE_STRING,
+                    pseudo_type_string(),
                 ));
             }
             Kind::NumericLiteral => {
                 return Some(self.new_pseudo_type_maybe_const_location(
                     node,
                     self.new_pseudo_type_numeric_literal(node),
-                    *PSEUDO_TYPE_NUMBER,
+                    pseudo_type_number(),
                 ));
             }
             Kind::NoSubstitutionTemplateLiteral | Kind::StringLiteral => {
                 return Some(self.new_pseudo_type_maybe_const_location(
                     node,
                     self.new_pseudo_type_string_literal(node),
-                    *PSEUDO_TYPE_STRING,
+                    pseudo_type_string(),
                 ));
             }
             Kind::BigIntLiteral => {
                 return Some(self.new_pseudo_type_maybe_const_location(
                     node,
                     self.new_pseudo_type_big_int_literal(node),
-                    *PSEUDO_TYPE_BIG_INT,
+                    pseudo_type_big_int(),
                 ));
             }
             Kind::TrueKeyword => {
                 return Some(self.new_pseudo_type_maybe_const_location(
                     node,
-                    *PSEUDO_TYPE_TRUE,
-                    *PSEUDO_TYPE_BOOLEAN,
+                    pseudo_type_true(),
+                    pseudo_type_boolean(),
                 ));
             }
             Kind::FalseKeyword => {
                 return Some(self.new_pseudo_type_maybe_const_location(
                     node,
-                    *PSEUDO_TYPE_FALSE,
-                    *PSEUDO_TYPE_BOOLEAN,
+                    pseudo_type_false(),
+                    pseudo_type_boolean(),
                 ));
             }
             _ => {}
@@ -422,7 +439,7 @@ impl PseudoChecker {
     }
 
     // lookup.go:315
-    fn type_from_object_literal(&self, node: P<Node>) -> PseudoTypeRef<'_> {
+    fn type_from_object_literal<'db>(&self, node: P<'db, Node<'db>>) -> PseudoTypeRef<'db, '_> {
         let error_nodes = Self::can_get_type_from_object_literal(node);
         if !error_nodes.is_empty() {
             return self.new_pseudo_type_inferred_with_errors(node, false, &error_nodes);
@@ -432,7 +449,8 @@ impl PseudoChecker {
         if properties.is_empty() {
             return self.new_pseudo_type_object_literal(&[]);
         }
-        let mut results: Vec<PseudoObjectElementRef<'_>> = Vec::with_capacity(properties.len());
+        let mut results: Vec<PseudoObjectElementRef<'db, '_>> =
+            Vec::with_capacity(properties.len());
         results.extend(properties.iter().filter_map(|&e| {
             match e.kind() {
                 Kind::MethodDeclaration => {
@@ -481,11 +499,11 @@ impl PseudoChecker {
 
     // lookup.go:363
     // roughly analogous to typeFromObjectLiteralAccessor in strada
-    fn get_accessor_member(
+    fn get_accessor_member<'db>(
         &self,
-        accessor: P<Node>,
-        name: P<Node>,
-    ) -> Option<PseudoObjectElementRef<'_>> {
+        accessor: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
+    ) -> Option<PseudoObjectElementRef<'db, '_>> {
         let all_accessors = {
             let decls = accessor.symbol().unwrap().declarations();
             get_all_accessor_declarations_for_declaration(accessor, decls) // TODO: node preservation for late-bound accessor pairs?
@@ -538,12 +556,12 @@ impl PseudoChecker {
     // canGetTypeFromObjectLiteral checks whether an object literal can be typed by the pseudochecker.
     // Returns nil if the object can be typed, or a slice of error nodes (shorthand/spread properties,
     // non-literal computed names) that prevent typing.
-    fn can_get_type_from_object_literal(node: P<Node>) -> Vec<P<Node>> {
+    fn can_get_type_from_object_literal<'db>(node: P<'db, Node<'db>>) -> Vec<P<'db, Node<'db>>> {
         let properties = node.properties();
         if properties.is_empty() {
             return Vec::new(); // empty object, ok
         }
-        let mut error_nodes: Vec<P<Node>> = Vec::new();
+        let mut error_nodes: Vec<P<'db, Node<'db>>> = Vec::new();
         error_nodes.extend(properties.iter().filter_map(|&e| {
             if e.flags().intersects(NodeFlags::ThisNodeHasError) {
                 return Some(e);
@@ -569,7 +587,7 @@ impl PseudoChecker {
     }
 
     // lookup.go:438
-    fn type_from_array_literal(&self, node: P<Node>) -> PseudoTypeRef<'_> {
+    fn type_from_array_literal<'db>(&self, node: P<'db, Node<'db>>) -> PseudoTypeRef<'db, '_> {
         let error_nodes = Self::can_get_type_from_array_literal(node);
         if !error_nodes.is_empty() {
             return self.new_pseudo_type_inferred_with_errors(node, false, &error_nodes);
@@ -579,7 +597,7 @@ impl PseudoChecker {
         }
         // we are in a const context producing a tuple type, there are no spread elements
         let elements = node.elements();
-        let mut results: Vec<PseudoTypeRef<'_>> = Vec::with_capacity(elements.len());
+        let mut results: Vec<PseudoTypeRef<'db, '_>> = Vec::with_capacity(elements.len());
         results.extend(elements.iter().map(|&e| self.type_from_expression(e).unwrap()));
         self.new_pseudo_type_tuple(&results)
     }
@@ -589,7 +607,7 @@ impl PseudoChecker {
     // Returns nil if the array can be typed, or a slice of error nodes that prevent typing.
     // For non-const arrays, the error node is the array expression itself.
     // For const arrays with spreads, the error node is the spread element.
-    fn can_get_type_from_array_literal(node: P<Node>) -> Vec<P<Node>> {
+    fn can_get_type_from_array_literal<'db>(node: P<'db, Node<'db>>) -> Vec<P<'db, Node<'db>>> {
         if !is_in_const_context(node) {
             return vec![node];
         }
@@ -623,7 +641,7 @@ fn is_const_context_propagating_kind(kind: Kind) -> bool {
 // lookup.go:482
 // IsInConstContext traverses up the parent chain to determine if the node is within a const context without needing any
 // persistent traversal scope tracking (which could be unreliable in the presence of `typeof` queries anyway!)
-pub fn is_in_const_context(node: P<Node>) -> bool {
+pub fn is_in_const_context<'db>(node: P<'db, Node<'db>>) -> bool {
     // An expression is in a const context if an ancestor is a const type maybeAssertion expression
     let maybe_assertion = find_ancestor(node.parent(), |n| {
         // stop traversing at assertions or anything not an array/object literal, since only those create or transfer const-ness
@@ -634,7 +652,10 @@ pub fn is_in_const_context(node: P<Node>) -> bool {
 
 impl PseudoChecker {
     // lookup.go:494
-    fn type_from_primitive_literal_prefix(&self, node: P<Node>) -> Option<PseudoTypeRef<'_>> {
+    fn type_from_primitive_literal_prefix<'db>(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<PseudoTypeRef<'db, '_>> {
         let p = node.as_prefix_unary_expression();
         let mut expr = node;
         if p.operator == Kind::PlusToken {
@@ -645,25 +666,25 @@ impl PseudoChecker {
             return Some(self.new_pseudo_type_maybe_const_location(
                 node,
                 self.new_pseudo_type_big_int_literal(expr),
-                *PSEUDO_TYPE_BIG_INT,
+                pseudo_type_big_int(),
             ));
         }
         if inner.kind() == Kind::NumericLiteral {
             return Some(self.new_pseudo_type_maybe_const_location(
                 node,
                 self.new_pseudo_type_numeric_literal(expr),
-                *PSEUDO_TYPE_NUMBER,
+                pseudo_type_number(),
             ));
         }
         debug::fail_bad_syntax_kind(&inner.kind_string(), &[])
     }
 
     // lookup.go:510
-    fn type_from_type_assertion(
+    fn type_from_type_assertion<'db>(
         &self,
-        expression: P<Node>,
-        type_node: P<Node>,
-    ) -> Option<PseudoTypeRef<'_>> {
+        expression: P<'db, Node<'db>>,
+        type_node: P<'db, Node<'db>>,
+    ) -> Option<PseudoTypeRef<'db, '_>> {
         if is_const_type_reference(type_node) {
             return self.type_from_expression(expression);
         }
@@ -671,7 +692,10 @@ impl PseudoChecker {
     }
 
     // lookup.go:517
-    fn type_from_function_like_expression(&self, node: P<Node>) -> PseudoTypeRef<'_> {
+    fn type_from_function_like_expression<'db>(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> PseudoTypeRef<'db, '_> {
         let d = node.function_like_data().unwrap();
         if let Some(full_signature) = d.full_signature() {
             return self.new_pseudo_type_direct(full_signature);
@@ -683,7 +707,7 @@ impl PseudoChecker {
     }
 
     // lookup.go:532
-    fn clone_type_parameters(nodes: Option<P<NodeList>>) -> Vec<P<Node>> {
+    fn clone_type_parameters<'db>(nodes: Option<P<'db, NodeList<'db>>>) -> Vec<P<'db, Node<'db>>> {
         let Some(nodes) = nodes else {
             return Vec::new();
         };
@@ -700,14 +724,14 @@ impl PseudoChecker {
 }
 
 // lookup.go:546
-fn is_undefined_pseudo_type(t: PseudoTypeRef<'_>) -> bool {
+fn is_undefined_pseudo_type(t: PseudoTypeRef<'_, '_>) -> bool {
     t.kind == PseudoTypeKind::Undefined
         || (t.kind == PseudoTypeKind::MaybeConstLocation
             && is_undefined_pseudo_type(t.as_pseudo_type_maybe_const_location().const_type))
 }
 
 // lookup.go:550
-fn type_node_could_refer_to_undefined(node: P<Node>) -> bool {
+fn type_node_could_refer_to_undefined<'db>(node: P<'db, Node<'db>>) -> bool {
     let mut node = node;
     while node.kind() == Kind::ParenthesizedType {
         node = node.as_parenthesized_type_node().type_;
@@ -745,7 +769,7 @@ fn type_node_could_refer_to_undefined(node: P<Node>) -> bool {
 
 // lookup.go:578
 // see this as the inverse of `canAddUndefined` in `expressionToTypeNode` in strada
-pub fn could_already_refer_to_undefined_type(t: PseudoTypeRef<'_>) -> bool {
+pub fn could_already_refer_to_undefined_type(t: PseudoTypeRef<'_, '_>) -> bool {
     if t.kind == PseudoTypeKind::NoResult
         || t.kind == PseudoTypeKind::Inferred
         || is_undefined_pseudo_type(t)
@@ -772,7 +796,7 @@ pub fn could_already_refer_to_undefined_type(t: PseudoTypeRef<'_>) -> bool {
 }
 
 // lookup.go:597
-fn is_optional_initialized_or_rest_parameter(node: P<Node>) -> bool {
+fn is_optional_initialized_or_rest_parameter<'db>(node: P<'db, Node<'db>>) -> bool {
     let p = node.as_parameter_declaration();
     p.dot_dot_dot_token().is_some() || p.initializer().is_some() || p.question_token().is_some()
 }
@@ -783,7 +807,7 @@ fn is_optional_initialized_or_rest_parameter(node: P<Node>) -> bool {
 // and no rest token. This is computed in a single reverse pass so callers can
 // determine "has required parameter after index i" with `i+1 < lastRequired`
 // (equivalently, `i < lastRequired-1`) in O(1).
-fn last_required_param_index(params: &[P<Node>]) -> usize {
+fn last_required_param_index<'db>(params: &[P<'db, Node<'db>>]) -> usize {
     if let Some(result) = params.iter().enumerate().rev().into_iter().find_map(|(i, param)| {
         if is_optional_initialized_or_rest_parameter(*param) { None } else { Some(i + 1) }
     }) {
@@ -794,10 +818,10 @@ fn last_required_param_index(params: &[P<Node>]) -> usize {
 
 impl PseudoChecker {
     // lookup.go:619
-    fn add_undefined_if_definitely_required<'a>(
+    fn add_undefined_if_definitely_required<'db, 'a>(
         &'a self,
-        expr: PseudoTypeRef<'a>,
-    ) -> PseudoTypeRef<'a> {
+        expr: PseudoTypeRef<'db, 'a>,
+    ) -> PseudoTypeRef<'db, 'a> {
         // If `expr` doesn't already contain `| undefined` or a direct/inferred type that may contain `undefined`, add `| undefined`
         // in Strada, this reached into the checker to see if `undefined` was necessary, using `isRequiredOptionalParameter` from the emit resolver,
         // but that's not required on top of the syntactic checks to get the same behavior. (If we get the type wrong, it'll mismatch later and be discarded
@@ -806,11 +830,11 @@ impl PseudoChecker {
             return expr; // will just error later, more like than not, unless the `undefined` is explicit in the pseudo
         }
         // Explicitly add an `| undefined`
-        self.new_pseudo_type_union(&[expr, *PSEUDO_TYPE_UNDEFINED])
+        self.new_pseudo_type_union(&[expr, pseudo_type_undefined()])
     }
 
     // lookup.go:631
-    fn type_from_parameter(&self, node: P<Node>) -> Option<PseudoTypeRef<'_>> {
+    fn type_from_parameter<'db>(&self, node: P<'db, Node<'db>>) -> Option<PseudoTypeRef<'db, '_>> {
         let parent = node.parent().unwrap();
         if parent.kind() == Kind::SetAccessor {
             return Some(self.get_type_of_accessor(parent));
@@ -833,12 +857,12 @@ impl PseudoChecker {
     }
 
     // lookup.go:649
-    fn type_from_parameter_worker(
+    fn type_from_parameter_worker<'db>(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         self_idx: usize,
         last_required: usize,
-    ) -> Option<PseudoTypeRef<'_>> {
+    ) -> Option<PseudoTypeRef<'db, '_>> {
         let parent = node.parent().unwrap();
         if parent.kind() == Kind::SetAccessor {
             return Some(self.get_type_of_accessor(parent));
@@ -888,7 +912,10 @@ impl PseudoChecker {
     }
 
     // lookup.go:687
-    fn clone_parameters(&self, nodes: Option<P<NodeList>>) -> Vec<PseudoParameterRef<'_>> {
+    fn clone_parameters<'db>(
+        &self,
+        nodes: Option<P<'db, NodeList<'db>>>,
+    ) -> Vec<PseudoParameterRef<'db, '_>> {
         let Some(nodes) = nodes else {
             return Vec::new();
         };
@@ -918,7 +945,7 @@ impl PseudoChecker {
 }
 
 // lookup.go:715
-fn is_contextually_typed(node: P<Node>) -> bool {
+fn is_contextually_typed<'db>(node: P<'db, Node<'db>>) -> bool {
     find_ancestor(node.parent(), |n| {
         // Functions calls or parent type annotations (but not the return type of a function expression) may impact the inferred type and local inference is unreliable
         if is_call_expression(n) {

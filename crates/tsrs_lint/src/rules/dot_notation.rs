@@ -98,7 +98,7 @@ fn is_dot_notation_identifier(name: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$')
 }
 
-fn get_computed_property_value(node: P<Node>) -> Option<(&'static str, Cow<'static, str>)> {
+fn get_computed_property_value<'db>(node: P<'db, Node<'db>>) -> Option<(&'db str, Cow<'db, str>)> {
     match node.kind() {
         Kind::StringLiteral => Some((node.text(), format!("\"{}\"", node.text()).into())),
         Kind::TrueKeyword => Some(("true", "true".into())),
@@ -111,12 +111,12 @@ fn get_computed_property_value(node: P<Node>) -> Option<(&'static str, Cow<'stat
     }
 }
 
-fn get_static_property_name(node: P<Node>) -> Option<&'static str> {
+fn get_static_property_name<'db>(node: P<'db, Node<'db>>) -> Option<&'db str> {
     matches!(node.kind(), Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral)
         .then(|| node.text())
 }
 
-fn is_decimal_integer(node: P<Node>) -> bool {
+fn is_decimal_integer<'db>(node: P<'db, Node<'db>>) -> bool {
     if node.kind() != Kind::NumericLiteral {
         return false;
     }
@@ -136,7 +136,7 @@ fn needs_space_after_identifier(text: &str, end: u32) -> bool {
             .is_some_and(|rune| tsrs_scanner::is_identifier_part(u32::from(rune)))
 }
 
-fn token_range(context: &RuleContext<'_>, pos: u32) -> Range {
+fn token_range(context: &RuleContext<'_, '_>, pos: u32) -> Range {
     let range = tsrs_scanner::get_range_of_token_at_position(context.source_file, pos);
     Range { pos: range.source_pos().unwrap(), end: range.source_end().unwrap() }
 }
@@ -360,7 +360,11 @@ impl DotNotation {
         })
     }
 
-    fn report_computed_property(&self, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn report_computed_property<'db>(
+        &self,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         let element = node.as_element_access_expression();
         let property = ast::skip_parentheses(element.argument_expression);
         let Some((value, formatted)) = get_computed_property_value(property) else {
@@ -407,7 +411,11 @@ impl DotNotation {
         });
     }
 
-    fn report_dot_keyword_access(&self, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn report_dot_keyword_access<'db>(
+        &self,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         if self.allow_keywords {
             return;
         }
@@ -440,10 +448,10 @@ impl DotNotation {
         });
     }
 
-    fn should_skip_for_type_aware_allowances(
+    fn should_skip_for_type_aware_allowances<'db>(
         &self,
-        node: P<Node>,
-        context: &mut RuleContext<'_>,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
     ) -> bool {
         let index_access = self.allow_index_signature_property_access
             || context.program.options().no_property_access_from_index_signature.is_true();
@@ -517,7 +525,7 @@ impl DotNotation {
     }
 }
 
-impl Rule for DotNotation {
+impl<'db> Rule<'db> for DotNotation {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -525,7 +533,12 @@ impl Rule for DotNotation {
                 | Listener::Enter(Kind::PropertyAccessExpression)
         )
     }
-    fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(
+        &mut self,
+        listener: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         match listener {
             Listener::Exit(_) => {
                 if !self.should_skip_for_type_aware_allowances(node, context) {

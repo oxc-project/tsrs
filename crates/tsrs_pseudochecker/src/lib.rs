@@ -6,10 +6,6 @@
 
 mod checker;
 mod lookup;
-#[expect(
-    clippy::redundant_pub_crate,
-    reason = "The lookup module uses the keyword singletons, but only undefined is public."
-)]
 mod type_;
 
 pub use checker::*;

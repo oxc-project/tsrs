@@ -7,26 +7,26 @@
 use crate::{CacheHashKey, P, PackedMap, Type, TypeId};
 
 #[derive(Clone, Copy, Default)]
-struct Entry {
+struct Entry<'db> {
     id: u32,
     generation: u32,
-    value: Option<P<Type>>,
+    value: Option<P<'db, Type<'db>>>,
 }
 
 const _: () = assert!(size_of::<Entry>() == 8 + size_of::<P<Type>>());
 
 #[derive(Default)]
-pub struct ActiveMapperCache {
-    entries: Vec<Entry>,
+pub struct ActiveMapperCache<'db> {
+    entries: Vec<Entry<'db>>,
     // Preserve the whole key for aliased instantiations. Ordinary type IDs use
     // the compact table. Both reads and writes classify the actual key bits.
-    wide: Option<Box<PackedMap<CacheHashKey, P<Type>>>>,
+    wide: Option<Box<PackedMap<CacheHashKey, P<'db, Type<'db>>>>>,
     generation: u32,
     count: usize,
     shift: u32,
 }
 
-impl ActiveMapperCache {
+impl<'db> ActiveMapperCache<'db> {
     #[inline]
     fn slot(&self, id: u32) -> usize {
         (u64::from(id).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> self.shift) as usize
@@ -37,7 +37,7 @@ impl ActiveMapperCache {
     }
 
     #[inline]
-    pub fn get(&self, key: CacheHashKey) -> Option<P<Type>> {
+    pub fn get(&self, key: CacheHashKey) -> Option<P<'db, Type<'db>>> {
         if key.hi | (key.lo >> 32) != 0 {
             return self.wide.as_ref()?.get(&key);
         }
@@ -60,7 +60,7 @@ impl ActiveMapperCache {
     }
 
     #[inline]
-    pub fn insert(&mut self, key: CacheHashKey, value: P<Type>) {
+    pub fn insert(&mut self, key: CacheHashKey, value: P<'db, Type<'db>>) {
         if key.hi | (key.lo >> 32) != 0 {
             self.insert_wide(key, value);
             return;
@@ -71,17 +71,25 @@ impl ActiveMapperCache {
     /// For a nonrecursive mapping the caller already knows the value on a miss.
     /// Preserve a hit and return it so only misses count as instantiations.
     #[inline]
-    pub fn insert_id_if_absent(&mut self, id: TypeId, value: P<Type>) -> Option<P<Type>> {
+    pub fn insert_id_if_absent(
+        &mut self,
+        id: TypeId,
+        value: P<'db, Type<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         self.insert_id::<false>(id.0, value)
     }
 
     #[inline(never)]
-    fn insert_wide(&mut self, key: CacheHashKey, value: P<Type>) {
+    fn insert_wide(&mut self, key: CacheHashKey, value: P<'db, Type<'db>>) {
         self.wide.get_or_insert_with(Box::default).insert(key, value);
     }
 
     #[inline]
-    fn insert_id<const REPLACE: bool>(&mut self, id: u32, value: P<Type>) -> Option<P<Type>> {
+    fn insert_id<const REPLACE: bool>(
+        &mut self,
+        id: u32,
+        value: P<'db, Type<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         if self.count * 4 >= self.entries.len() * 3 {
             // Preserve the table's growth schedule even on hits at the load limit.
             if !REPLACE && let Some(cached) = self.get(CacheHashKey { hi: 0, lo: u64::from(id) }) {

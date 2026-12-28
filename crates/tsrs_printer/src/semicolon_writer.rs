@@ -3,18 +3,18 @@ use tsrs_core::*;
 
 use crate::EmitTextWriter;
 
-pub struct TrailingSemicolonDeferringWriter<'a> {
-    inner: &'a mut dyn EmitTextWriter,
+pub struct TrailingSemicolonDeferringWriter<'db, 'a> {
+    inner: &'a mut dyn EmitTextWriter<'db>,
     has_pending_semicolon: bool,
 }
 
-pub(crate) fn get_trailing_semicolon_deferring_writer(
-    writer: &mut dyn EmitTextWriter,
-) -> TrailingSemicolonDeferringWriter<'_> {
+pub(crate) fn get_trailing_semicolon_deferring_writer<'db, 's>(
+    writer: &'s mut dyn EmitTextWriter<'db>,
+) -> TrailingSemicolonDeferringWriter<'db, 's> {
     TrailingSemicolonDeferringWriter { inner: writer, has_pending_semicolon: false }
 }
 
-impl TrailingSemicolonDeferringWriter<'_> {
+impl TrailingSemicolonDeferringWriter<'_, '_> {
     fn commit_semicolon(&mut self) {
         if self.has_pending_semicolon {
             self.inner.write_trailing_semicolon(";");
@@ -23,7 +23,7 @@ impl TrailingSemicolonDeferringWriter<'_> {
     }
 }
 
-impl EmitTextWriter for TrailingSemicolonDeferringWriter<'_> {
+impl<'db> EmitTextWriter<'db> for TrailingSemicolonDeferringWriter<'db, '_> {
     fn write(&mut self, s: &str) {
         self.commit_semicolon();
         self.inner.write(s);
@@ -73,7 +73,7 @@ impl EmitTextWriter for TrailingSemicolonDeferringWriter<'_> {
         self.inner.write_property(text);
     }
 
-    fn write_symbol(&mut self, text: &str, symbol: P<Symbol>) {
+    fn write_symbol(&mut self, text: &str, symbol: P<'db, Symbol<'db>>) {
         self.commit_semicolon();
         self.inner.write_symbol(text, symbol);
     }

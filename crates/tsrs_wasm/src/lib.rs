@@ -64,7 +64,10 @@ fn run_with_output(request: &[u8], out: Box<dyn Write + Send>) -> (i32, Vec<u8>)
         out,
     ));
     // The WebAssembly build has no signals (Go's platform_wasip1 notifySignals is a no-op).
+    let config = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config);
     let result = tsrs_execute::execute::command_line_shared(
+        db,
         &tsrs_compiler::Context::default(),
         Arc::<sys::WasmSys>::clone(&sys),
         request.args,

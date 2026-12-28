@@ -43,42 +43,53 @@ fn generate_file_events(
 }
 
 fn large_all_created_batch_reloads_cached_file(event_count: usize, event_uri: &str) {
-    let ctx = Context::background();
-    let (session, utils) = setup(BASE_FILES);
-    let index_uri = lsproto::DocumentUri("file:///project/src/index.ts".to_string());
+    tsrs_compiler::with_session(|db| {
+        let ctx = Context::background();
+        let (session, utils) = setup(db, BASE_FILES);
+        let index_uri = lsproto::DocumentUri("file:///project/src/index.ts".to_string());
 
-    session.did_open_file(
-        &ctx,
-        index_uri.clone(),
-        1,
-        BASE_FILES.iter().find(|(name, _)| *name == "/project/src/index.ts").unwrap().1.to_string(),
-        lsproto::LanguageKind::TYPE_SCRIPT,
-    );
-    let ls = session.get_language_service(&ctx, &index_uri).unwrap();
-    assert_eq!(
-        ls.get_program().get_source_file("/project/src/helper.ts").unwrap().text(),
-        r#"export const helper = "test";"#
-    );
+        session.did_open_file(
+            db,
+            &ctx,
+            index_uri.clone(),
+            1,
+            BASE_FILES
+                .iter()
+                .find(|(name, _)| *name == "/project/src/index.ts")
+                .unwrap()
+                .1
+                .to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        let ls = session.get_language_service(db, &ctx, &index_uri).unwrap();
+        assert_eq!(
+            ls.get_program().get_source_file("/project/src/helper.ts").unwrap().text(),
+            r#"export const helper = "test";"#
+        );
 
-    utils.fs().write_file("/project/src/helper.ts", r#"export const helper = "updated";"#).unwrap();
+        utils
+            .fs()
+            .write_file("/project/src/helper.ts", r#"export const helper = "updated";"#)
+            .unwrap();
 
-    let mut file_events = generate_file_events(
-        event_count,
-        "file:///project/generated/file",
-        ".ts",
-        lsproto::FileChangeType::CREATED,
-    );
-    file_events.push(lsproto::FileEvent {
-        uri: lsproto::DocumentUri(event_uri.to_string()),
-        type_: lsproto::FileChangeType::CREATED,
+        let mut file_events = generate_file_events(
+            event_count,
+            "file:///project/generated/file",
+            ".ts",
+            lsproto::FileChangeType::CREATED,
+        );
+        file_events.push(lsproto::FileEvent {
+            uri: lsproto::DocumentUri(event_uri.to_string()),
+            type_: lsproto::FileChangeType::CREATED,
+        });
+        session.did_change_watched_files(db, &ctx, &file_events);
+
+        let ls = session.get_language_service(db, &ctx, &index_uri).unwrap();
+        assert_eq!(
+            ls.get_program().get_source_file("/project/src/helper.ts").unwrap().text(),
+            r#"export const helper = "updated";"#
+        );
     });
-    session.did_change_watched_files(&ctx, &file_events);
-
-    let ls = session.get_language_service(&ctx, &index_uri).unwrap();
-    assert_eq!(
-        ls.get_program().get_source_file("/project/src/helper.ts").unwrap().text(),
-        r#"export const helper = "updated";"#
-    );
 }
 
 // bulkcache_test.go:119 TestBulkCacheInvalidation/large all-created batch reloads cached file/single parent directory

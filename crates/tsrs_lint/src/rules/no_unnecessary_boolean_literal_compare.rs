@@ -13,8 +13,8 @@ pub struct NoUnnecessaryBooleanLiteralCompare {
     allow_nullable_true: bool,
 }
 
-struct BooleanComparison {
-    expression: P<Node>,
+struct BooleanComparison<'db> {
+    expression: P<'db, Node<'db>>,
     literal_boolean: bool,
     negated: bool,
     nullable: bool,
@@ -72,7 +72,7 @@ enum BooleanTypeKind {
 /// Reports whether `t` (expanding unions and resolving constrained type
 /// parameters) contains only boolean types, only boolean and nullish types, or
 /// other types.
-fn classify_boolean_type(checker: &mut Checker, t: P<Type>) -> BooleanTypeKind {
+fn classify_boolean_type<'db>(checker: &mut Checker<'db>, t: P<'db, Type<'db>>) -> BooleanTypeKind {
     let mut has_boolean = false;
     let mut has_nullish = false;
 
@@ -107,7 +107,10 @@ fn classify_boolean_type(checker: &mut Checker, t: P<Type>) -> BooleanTypeKind {
     }
 }
 
-fn is_at_start_of_expression_statement(source_file: P<SourceFile>, node: P<Node>) -> bool {
+fn is_at_start_of_expression_statement<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let start = trim_node_range(source_file, node).pos;
     let mut ancestor = node.parent();
     while let Some(parent) = ancestor {
@@ -122,10 +125,10 @@ fn is_at_start_of_expression_statement(source_file: P<SourceFile>, node: P<Node>
     false
 }
 
-fn needs_parentheses_at_start_of_expression(
-    source_file: P<SourceFile>,
-    mutated_node: P<Node>,
-    expr: P<Node>,
+fn needs_parentheses_at_start_of_expression<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    mutated_node: P<'db, Node<'db>>,
+    expr: P<'db, Node<'db>>,
 ) -> bool {
     let storage = tsrs_scanner::TokenStorage::default();
     let mut scanner =
@@ -155,7 +158,7 @@ fn needs_parentheses_at_start_of_expression(
     }
 }
 
-fn contains_unparenthesized_in_operator(node: P<Node>) -> bool {
+fn contains_unparenthesized_in_operator<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::BinaryExpression => {
             let binary = node.as_binary_expression();
@@ -170,10 +173,10 @@ fn contains_unparenthesized_in_operator(node: P<Node>) -> bool {
     }
 }
 
-fn needs_parentheses_for_parent(
-    source_file: P<SourceFile>,
-    mutated_node: P<Node>,
-    expr: P<Node>,
+fn needs_parentheses_for_parent<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    mutated_node: P<'db, Node<'db>>,
+    expr: P<'db, Node<'db>>,
 ) -> bool {
     if mutated_node.flags().intersects(NodeFlags::DisallowInContext)
         && contains_unparenthesized_in_operator(expr)
@@ -211,7 +214,10 @@ fn starts_with_asi_hazard(text: &str) -> bool {
 // continue the previous statement across a newline. Only insert a separator
 // between sibling statements; inserting one inside an unbraced if/loop body
 // would turn that body into an empty statement.
-fn needs_preceding_semicolon(source_file: P<SourceFile>, node: P<Node>) -> bool {
+fn needs_preceding_semicolon<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let start = trim_node_range(source_file, node).pos;
     let mut current = Some(node);
     while let Some(statement) = current {
@@ -243,9 +249,9 @@ fn needs_preceding_semicolon(source_file: P<SourceFile>, node: P<Node>) -> bool 
     false
 }
 
-fn ensure_leading_token_separation(
-    source_file: P<SourceFile>,
-    mutated_node: P<Node>,
+fn ensure_leading_token_separation<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    mutated_node: P<'db, Node<'db>>,
     replacement: String,
 ) -> String {
     let source_text = source_file.text();
@@ -262,9 +268,9 @@ fn ensure_leading_token_separation(
     replacement
 }
 
-fn ensure_trailing_token_separation(
-    source_file: P<SourceFile>,
-    mutated_node: P<Node>,
+fn ensure_trailing_token_separation<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    mutated_node: P<'db, Node<'db>>,
     replacement: String,
 ) -> String {
     let source_text = source_file.text();
@@ -279,21 +285,22 @@ fn ensure_trailing_token_separation(
     replacement
 }
 
-fn get_boolean_comparison(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-) -> Option<BooleanComparison> {
+fn get_boolean_comparison<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> Option<BooleanComparison<'db>> {
     let binary = node.as_binary_expression();
     let negated = match binary.operator_token.kind() {
         Kind::ExclamationEqualsToken | Kind::ExclamationEqualsEqualsToken => true,
         Kind::EqualsEqualsToken | Kind::EqualsEqualsEqualsToken => false,
         _ => return None,
     };
-    let deconstruct = |against: P<Node>, expression| match ast::skip_parentheses(against).kind() {
-        Kind::TrueKeyword => Some((expression, true)),
-        Kind::FalseKeyword => Some((expression, false)),
-        _ => None,
-    };
+    let deconstruct =
+        |against: P<'db, Node<'db>>, expression| match ast::skip_parentheses(against).kind() {
+            Kind::TrueKeyword => Some((expression, true)),
+            Kind::FalseKeyword => Some((expression, false)),
+            _ => None,
+        };
     let (expression, literal_boolean) = deconstruct(binary.right(), binary.left)
         .or_else(|| deconstruct(binary.left, binary.right()))?;
     let t = context.checker.get_type_at_location(expression);
@@ -305,7 +312,7 @@ fn get_boolean_comparison(
     Some(BooleanComparison { expression, literal_boolean, negated, nullable })
 }
 
-fn is_conditional_test(mut node: P<Node>) -> bool {
+fn is_conditional_test<'db>(mut node: P<'db, Node<'db>>) -> bool {
     while let Some(parent) = node.parent() {
         match parent.kind() {
             Kind::ParenthesizedExpression => {}
@@ -334,10 +341,10 @@ fn is_conditional_test(mut node: P<Node>) -> bool {
     false
 }
 
-fn comparison_fixes(
-    context: &RuleContext<'_>,
-    node: P<Node>,
-    comparison: &BooleanComparison,
+fn comparison_fixes<'db>(
+    context: &RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    comparison: &BooleanComparison<'db>,
 ) -> Vec<Fix> {
     let mut parent = node.parent();
     while parent.is_some_and(|parent| parent.kind() == Kind::ParenthesizedExpression) {
@@ -470,8 +477,8 @@ impl NoUnnecessaryBooleanLiteralCompare {
     }
 }
 
-impl Rule for NoUnnecessaryBooleanLiteralCompare {
-    fn initialize(&mut self, context: &mut RuleContext<'_>) {
+impl<'db> Rule<'db> for NoUnnecessaryBooleanLiteralCompare {
+    fn initialize(&mut self, context: &mut RuleContext<'db, '_>) {
         let options = context.program.options();
         if !options.get_strict_option_value(options.strict_null_checks) {
             context.report_range(Range { pos: 0, end: 0 }, MessageId::NoStrictNullCheck.message());
@@ -482,7 +489,7 @@ impl Rule for NoUnnecessaryBooleanLiteralCompare {
         listener == Listener::Enter(Kind::BinaryExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let Some(comparison) = get_boolean_comparison(context, node) else {
             return;
         };

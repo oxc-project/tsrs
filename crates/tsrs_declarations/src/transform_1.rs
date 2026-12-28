@@ -15,11 +15,11 @@ use crate::*;
 //   const declarationEmitInternalNodeBuilderFlags (transform.go:223)
 
 // transform.go:53
-pub(crate) fn get_this_property_assignment_key(
-    name: Option<P<Node>>,
-    node: P<Node>,
+pub(crate) fn get_this_property_assignment_key<'db>(
+    name: Option<P<'db, Node<'db>>>,
+    node: P<'db, Node<'db>>,
     is_static: bool,
-) -> ThisPropertyAssignmentKey {
+) -> ThisPropertyAssignmentKey<'db> {
     // Go dereferences `name` here (IsPrivateIdentifier(nil) panics).
     let is_private = ast::is_private_identifier(name.unwrap());
     if let Some(name) = name
@@ -33,12 +33,13 @@ pub(crate) fn get_this_property_assignment_key(
 
 // transform.go:103
 // TODO: Convert to transformers.TransformerFactory signature to allow more automatic composition with other transforms
-pub fn new_declaration_transformer(
-    host: Rc<dyn DeclarationEmitHost>,
-    resolver: Resolver,
-    compiler_options: P<CompilerOptions>,
+pub fn new_declaration_transformer<'db>(
+    db: tsrs_ast::Db<'db>,
+    host: Rc<dyn DeclarationEmitHost<'db> + 'db>,
+    resolver: Resolver<'db>,
+    compiler_options: P<'db, CompilerOptions>,
     declaration_file_path: &str,
-) -> Rc<DeclarationTransformer> {
+) -> Rc<DeclarationTransformer<'db>> {
     let context = resolver.r.emit_context();
     let state = Rc::new(SymbolTrackerSharedState {
         late_marked_statements: RefCell::new(Vec::new()),
@@ -51,7 +52,7 @@ pub fn new_declaration_transformer(
         current_source_file: Cell::new(None),
         resolver: resolver.clone(),
     });
-    let tracker = new_symbol_tracker(resolver.clone(), Rc::clone(&state));
+    let tracker = new_symbol_tracker(db, resolver.clone(), Rc::clone(&state));
     // TODO: Use new host GetOutputPathsFor method instead of passing in entrypoint paths (which will also better support bundled emit)
     let tx = Rc::new(DeclarationTransformer {
         base: Transformer::default(),
@@ -91,7 +92,10 @@ pub fn new_declaration_transformer(
     });
     // Visitors are retained by the transformer. Keep only a weak reference
     // in each callback so the tree and its emit host are released together.
-    let visitor = |visit: fn(&DeclarationTransformer, P<Node>) -> Option<P<Node>>| {
+    let visitor = |visit: fn(
+        &DeclarationTransformer<'db>,
+        P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>>| {
         context.new_node_visitor(transformers::weak_visit(&tx, visit))
     };
     tx.base.init(transformers::weak_visit(&tx, DeclarationTransformer::visit), Rc::clone(&context));
@@ -108,9 +112,9 @@ pub fn new_declaration_transformer(
     tx
 }
 
-impl DeclarationTransformer {
+impl<'db> DeclarationTransformer<'db> {
     // transform.go:142
-    pub fn get_diagnostics(&self) -> Vec<P<Diagnostic>> {
+    pub fn get_diagnostics(&self) -> Vec<P<'db, Diagnostic<'db>>> {
         self.state.diagnostics.borrow().clone()
     }
 
@@ -146,14 +150,18 @@ impl DeclarationTransformer {
     }
 
     // transform.go:146
-    pub(crate) fn should_strip_internal(&self, node: Option<P<Node>>) -> bool {
+    pub(crate) fn should_strip_internal(&self, node: Option<P<'db, Node<'db>>>) -> bool {
         self.state.strip_internal
             && node.is_some()
             && self.is_internal_declaration(node, self.state.current_source_file.get().unwrap())
     }
 
     // transform.go:150
-    fn is_internal_declaration(&self, node: Option<P<Node>>, source_file: P<SourceFile>) -> bool {
+    fn is_internal_declaration(
+        &self,
+        node: Option<P<'db, Node<'db>>>,
+        source_file: P<'db, SourceFile<'db>>,
+    ) -> bool {
         let Some(node) = node else {
             return false;
         };
@@ -164,7 +172,7 @@ impl DeclarationTransformer {
         if parse_tree_node.kind() == Kind::Parameter {
             let params = parse_tree_node.parent().unwrap().parameters();
             let param_idx = params.iter().position(|p| *p == parse_tree_node);
-            let mut previous_sibling: Option<P<Node>> = None;
+            let mut previous_sibling: Option<P<'db, Node<'db>>> = None;
             if let Some(param_idx) = param_idx
                 && param_idx > 0
             {
@@ -223,8 +231,8 @@ impl DeclarationTransformer {
 
     // transform.go:203
     fn get_leading_comment_ranges_of_node(
-        node: P<Node>,
-        source_file: P<SourceFile>,
+        node: P<'db, Node<'db>>,
+        source_file: P<'db, SourceFile<'db>>,
     ) -> Vec<CommentRange> {
         if node.kind() == Kind::JsxText {
             return Vec::new();
@@ -238,15 +246,18 @@ impl DeclarationTransformer {
 }
 
 // transform.go:210
-fn has_internal_annotation(comment_range: CommentRange, source_file: P<SourceFile>) -> bool {
+fn has_internal_annotation<'db>(
+    comment_range: CommentRange,
+    source_file: P<'db, SourceFile<'db>>,
+) -> bool {
     let comment = &source_file.text()[comment_range.pos() as usize..comment_range.end() as usize];
     comment.contains("@internal")
 }
 
-impl DeclarationTransformer {
+impl<'db> DeclarationTransformer<'db> {
     // transform.go:226
     // functions as both `visitDeclarationStatements` and `transformRoot`, utilitzing SyntaxList nodes
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         match node.kind() {
             Kind::SourceFile => Some(self.visit_source_file(node.as_source_file_p())),
             // statements we keep but do something to
@@ -291,16 +302,16 @@ impl DeclarationTransformer {
 }
 
 // transform.go:276
-pub(crate) fn throw_diagnostic(
-    result: &SymbolAccessibilityResult,
-) -> P<SymbolAccessibilityDiagnostic> {
+pub(crate) fn throw_diagnostic<'db>(
+    result: &SymbolAccessibilityResult<'db>,
+) -> P<'db, SymbolAccessibilityDiagnostic<'db>> {
     let _ = result;
     panic!("Diagnostic emitted without context")
 }
 
-impl DeclarationTransformer {
+impl<'db> DeclarationTransformer<'db> {
     // transform.go:280
-    fn visit_source_file(&self, node: P<SourceFile>) -> P<Node> {
+    fn visit_source_file(&self, node: P<'db, SourceFile<'db>>) -> P<'db, Node<'db>> {
         self.cjs_export_assignment_name.set(None);
         if node.is_declaration_file() {
             return node.as_node();
@@ -334,7 +345,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:310
-    fn collect_file_references(&self, source_file: P<SourceFile>) {
+    fn collect_file_references(&self, source_file: P<'db, SourceFile<'db>>) {
         self.raw_referenced_files.borrow_mut().extend(
             source_file
                 .referenced_files()
@@ -351,7 +362,7 @@ impl DeclarationTransformer {
 }
 
 // transform.go:316
-fn node_or_syntax_list_children(node: P<Node>) -> Vec<P<Node>> {
+fn node_or_syntax_list_children<'db>(node: P<'db, Node<'db>>) -> Vec<P<'db, Node<'db>>> {
     if ast::is_syntax_list(node) {
         return node.as_syntax_list().children.to_vec();
     }
@@ -359,15 +370,18 @@ fn node_or_syntax_list_children(node: P<Node>) -> Vec<P<Node>> {
 }
 
 // transform.go:323
-fn flatten_syntax_lists(nodes: &[P<Node>]) -> Vec<P<Node>> {
+fn flatten_syntax_lists<'db>(nodes: &[P<'db, Node<'db>>]) -> Vec<P<'db, Node<'db>>> {
     nodes.iter().flat_map(|n| node_or_syntax_list_children(*n)).collect()
 }
 
-impl DeclarationTransformer {
+impl<'db> DeclarationTransformer<'db> {
     // transform.go:327
-    fn append_cjs_exports(&self, combined_statements: P<NodeList>) -> P<NodeList> {
+    fn append_cjs_exports(
+        &self,
+        combined_statements: P<'db, NodeList<'db>>,
+    ) -> P<'db, NodeList<'db>> {
         let mut combined_statements = combined_statements;
-        let mut result: Vec<P<Node>> = Vec::new();
+        let mut result: Vec<P<'db, Node<'db>>> = Vec::new();
         if let Some(cjs_export_assignment) = self.cjs_export_assignment.get() {
             result.push(cjs_export_assignment);
         }
@@ -381,7 +395,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:341
-    fn transform_source_file(&self, node: P<SourceFile>) -> P<Node> {
+    fn transform_source_file(&self, node: P<'db, SourceFile<'db>>) -> P<'db, Node<'db>> {
         self.cjs_export_assignment.set(None);
         self.cjs_export_assignment_name.set(None);
         *self.cjs_export_members.borrow_mut() = Vec::new();
@@ -411,7 +425,7 @@ impl DeclarationTransformer {
                     let declarations = export_equals.declarations().to_vec();
                     if declarations.len() > 1 {
                         for &node in &declarations {
-                            self.state.add_diagnostic(create_diagnostic_for_node(node, &diagnostics::MULTIPLE_MODULE_EXPORTS_ASSIGNMENTS_CANNOT_BE_SERIALIZED_FOR_DECLARATION_EMIT, &[]));
+                            self.state.add_diagnostic(create_diagnostic_for_node(self.base.factory().db, node, &diagnostics::MULTIPLE_MODULE_EXPORTS_ASSIGNMENTS_CANNOT_BE_SERIALIZED_FOR_DECLARATION_EMIT, &[]));
                         }
                     }
                 }
@@ -435,10 +449,12 @@ impl DeclarationTransformer {
             node.end_of_file_token,
         );
         let source_file = result.as_source_file();
-        source_file.set_lib_reference_directives(self.get_lib_references());
-        source_file.set_type_reference_directives(self.get_type_references());
+        source_file.set_lib_reference_directives(self.get_lib_references(self.base.factory().db));
+        source_file.set_type_reference_directives(self.get_type_references(self.base.factory().db));
         source_file.is_declaration_file.set(true);
-        source_file.set_referenced_files(self.get_referenced_files(&output_file_path));
+        source_file.set_referenced_files(
+            self.get_referenced_files(self.base.factory().db, &output_file_path),
+        );
         // Go's deferred reset.
         self.cjs_export_assignment.set(None);
         self.cjs_export_assignment_name.set(None);
@@ -448,7 +464,7 @@ impl DeclarationTransformer {
 }
 
 // transform.go:382
-pub(crate) fn create_empty_exports(factory: &NodeFactory) -> P<Node> {
+pub(crate) fn create_empty_exports<'db>(factory: &NodeFactory<'db>) -> P<'db, Node<'db>> {
     factory.new_export_declaration(
         None, /*isTypeOnly*/
         false,
@@ -458,12 +474,12 @@ pub(crate) fn create_empty_exports(factory: &NodeFactory) -> P<Node> {
     )
 }
 
-impl DeclarationTransformer {
+impl<'db> DeclarationTransformer<'db> {
     // transform.go:386
     pub(crate) fn transform_and_replace_late_painted_statements(
         &self,
-        statements: P<NodeList>,
-    ) -> P<NodeList> {
+        statements: P<'db, NodeList<'db>>,
+    ) -> P<'db, NodeList<'db>> {
         // This is a `while` loop because `handleSymbolAccessibilityError` can see additional import aliases marked as visible during
         // error handling which must now be included in the output and themselves checked for errors.
         // For example:
@@ -500,7 +516,7 @@ impl DeclarationTransformer {
 
         // And lastly, we need to get the final form of all those indetermine import declarations from before and add them to the output list
         // (and remove them from the set to examine for outter declarations)
-        let mut results: Vec<P<Node>> = Vec::with_capacity(statements.nodes().len());
+        let mut results: Vec<P<'db, Node<'db>>> = Vec::with_capacity(statements.nodes().len());
         for &statement in statements.nodes() {
             if !ast::is_late_visibility_painted_statement(statement) {
                 results.push(statement);
@@ -549,8 +565,12 @@ impl DeclarationTransformer {
     }
 
     // transform.go:464
-    fn get_referenced_files(&self, output_file_path: &str) -> Vec<P<FileReference>> {
-        let mut results: Vec<P<FileReference>> = Vec::new();
+    fn get_referenced_files(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        output_file_path: &str,
+    ) -> Vec<P<'db, FileReference>> {
+        let mut results: Vec<P<'db, FileReference>> = Vec::new();
         // Handle path rewrites for triple slash ref comments
         let raw_referenced_files = self.raw_referenced_files.borrow().clone();
         results.extend(raw_referenced_files.into_iter().filter_map(|pair| {
@@ -593,48 +613,57 @@ impl DeclarationTransformer {
                 },
             );
 
-            Some(P::new(FileReference {
-                text_range: tsrs_core::TextRange::synthetic(),
-                file_name,
-                resolution_mode: ref_.resolution_mode,
-                preserve: ref_.preserve,
-            }))
+            Some(P::new_owned(
+                db,
+                FileReference {
+                    text_range: tsrs_core::TextRange::synthetic(),
+                    file_name,
+                    resolution_mode: ref_.resolution_mode,
+                    preserve: ref_.preserve,
+                },
+            ))
         }));
         results
     }
 
     // transform.go:519
-    fn get_lib_references(&self) -> Vec<P<FileReference>> {
-        let mut result: Vec<P<FileReference>> = Vec::new();
+    fn get_lib_references(&self, db: tsrs_ast::Db<'db>) -> Vec<P<'db, FileReference>> {
+        let mut result: Vec<P<'db, FileReference>> = Vec::new();
         // clone retained references
         result.extend(self.raw_lib_reference_directives.borrow().iter().filter_map(|ref_| {
             if !ref_.preserve {
                 return None;
             }
-            Some(P::new(FileReference {
-                text_range: tsrs_core::TextRange::synthetic(),
-                file_name: ref_.file_name.clone(),
-                resolution_mode: ref_.resolution_mode,
-                preserve: ref_.preserve,
-            }))
+            Some(P::new_owned(
+                db,
+                FileReference {
+                    text_range: tsrs_core::TextRange::synthetic(),
+                    file_name: ref_.file_name.clone(),
+                    resolution_mode: ref_.resolution_mode,
+                    preserve: ref_.preserve,
+                },
+            ))
         }));
         result
     }
 
     // transform.go:535
-    fn get_type_references(&self) -> Vec<P<FileReference>> {
-        let mut result: Vec<P<FileReference>> = Vec::new();
+    fn get_type_references(&self, db: tsrs_ast::Db<'db>) -> Vec<P<'db, FileReference>> {
+        let mut result: Vec<P<'db, FileReference>> = Vec::new();
         // clone retained references
         result.extend(self.raw_type_reference_directives.borrow().iter().filter_map(|ref_| {
             if !ref_.preserve {
                 return None;
             }
-            Some(P::new(FileReference {
-                text_range: tsrs_core::TextRange::synthetic(),
-                file_name: ref_.file_name.clone(),
-                resolution_mode: ref_.resolution_mode,
-                preserve: ref_.preserve,
-            }))
+            Some(P::new_owned(
+                db,
+                FileReference {
+                    text_range: tsrs_core::TextRange::synthetic(),
+                    file_name: ref_.file_name.clone(),
+                    resolution_mode: ref_.resolution_mode,
+                    preserve: ref_.preserve,
+                },
+            ))
         }));
         result
     }
@@ -642,8 +671,8 @@ impl DeclarationTransformer {
     // transform.go:553
     pub(crate) fn setup_diagnostic_context(
         &self,
-        input: P<Node>,
-    ) -> (bool, SavedDiagnosticContext) {
+        input: P<'db, Node<'db>>,
+    ) -> (bool, SavedDiagnosticContext<'db>) {
         let can_produce_diagnostic = can_produce_diagnostics(input);
         let saved = SavedDiagnosticContext {
             diagnostic_context: self.state.diagnostic_context.borrow().clone(),
@@ -667,14 +696,14 @@ impl DeclarationTransformer {
     }
 
     // transform.go:573
-    pub(crate) fn restore_diagnostic_context(&self, saved: SavedDiagnosticContext) {
+    pub(crate) fn restore_diagnostic_context(&self, saved: SavedDiagnosticContext<'db>) {
         *self.state.diagnostic_context.borrow_mut() = saved.diagnostic_context;
         self.state.error_name_node.set(saved.error_name_node);
         self.suppress_new_diagnostic_contexts.set(saved.suppress_new_diagnostic_contexts);
     }
 
     // transform.go:573
-    fn visit_declaration_subtree(&self, input: P<Node>) -> Option<P<Node>> {
+    fn visit_declaration_subtree(&self, input: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if self.should_strip_internal(Some(input)) {
             return None;
         }
@@ -692,7 +721,7 @@ impl DeclarationTransformer {
                         if ast::is_class_declaration(input.parent().unwrap())
                             || ast::is_object_literal_expression(input.parent().unwrap())
                         {
-                            self.state.add_diagnostic(create_diagnostic_for_node(input, &diagnostics::COMPUTED_PROPERTY_NAMES_ON_CLASS_OR_OBJECT_LITERALS_CANNOT_BE_INFERRED_WITH_ISOLATED_DECLARATIONS, &[]));
+                            self.state.add_diagnostic(create_diagnostic_for_node(self.base.factory().db, input, &diagnostics::COMPUTED_PROPERTY_NAMES_ON_CLASS_OR_OBJECT_LITERALS_CANNOT_BE_INFERRED_WITH_ISOLATED_DECLARATIONS, &[]));
                             return None;
                         } else if (ast::is_interface_declaration(input.parent().unwrap())
                             || ast::is_type_literal_node(input.parent().unwrap()))
@@ -701,7 +730,7 @@ impl DeclarationTransformer {
                             )
                         {
                             // Type declarations just need to double-check that the input computed name is an entity name expression
-                            self.state.add_diagnostic(create_diagnostic_for_node(input, &diagnostics::COMPUTED_PROPERTIES_MUST_BE_NUMBER_OR_STRING_LITERALS_VARIABLES_OR_DOTTED_EXPRESSIONS_WITH_ISOLATED_DECLARATIONS, &[]));
+                            self.state.add_diagnostic(create_diagnostic_for_node(self.base.factory().db, input, &diagnostics::COMPUTED_PROPERTIES_MUST_BE_NUMBER_OR_STRING_LITERALS_VARIABLES_OR_DOTTED_EXPRESSIONS_WITH_ISOLATED_DECLARATIONS, &[]));
                             return None;
                         }
                     }
@@ -736,7 +765,7 @@ impl DeclarationTransformer {
 
         let (can_produce_diagnostic, saved_diag) = self.setup_diagnostic_context(input);
 
-        let result: Option<P<Node>> = match input.kind() {
+        let result: Option<P<'db, Node<'db>>> = match input.kind() {
             Kind::MappedType => Some(self.transform_mapped_type_node(input)),
             Kind::HeritageClause => self.transform_heritage_clause(input),
             Kind::MethodSignature => self.transform_method_signature_declaration(input),
@@ -769,7 +798,7 @@ impl DeclarationTransformer {
             Kind::QualifiedName => {
                 let right = input.as_qualified_name().right;
                 if right.kind() == Kind::PrivateIdentifier {
-                    self.state.add_diagnostic(create_diagnostic_for_node(input, &diagnostics::DECLARATION_EMIT_ELIDES_PRIVATE_MEMBERS_BUT_0_REFERS_TO_A_PRIVATE_MEMBER_WRITE_AN_EXPLICIT_TYPE_HERE, &[&right.text()]));
+                    self.state.add_diagnostic(create_diagnostic_for_node(self.base.factory().db, input, &diagnostics::DECLARATION_EMIT_ELIDES_PRIVATE_MEMBERS_BUT_0_REFERS_TO_A_PRIVATE_MEMBER_WRITE_AN_EXPLICIT_TYPE_HERE, &[&right.text()]));
                 }
                 self.visitor().visit_each_child(Some(input))
             }
@@ -804,7 +833,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:708
-    pub(crate) fn check_name(&self, node: P<Node>) {
+    pub(crate) fn check_name(&self, node: P<'db, Node<'db>>) {
         let old_diag = self.state.diagnostic_context.borrow().clone();
         if !self.suppress_new_diagnostic_contexts.get() {
             *self.state.diagnostic_context.borrow_mut() = diagnostic_context_for_node_name(node);
@@ -820,7 +849,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:723
-    fn transform_mapped_type_node(&self, input: P<Node>) -> P<Node> {
+    fn transform_mapped_type_node(&self, input: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let mapped = input.as_mapped_type_node();
         // handle missing template type nodes, since the printer does not
         let type_node = match mapped.type_ {
@@ -840,10 +869,10 @@ impl DeclarationTransformer {
     }
 
     // transform.go:742
-    fn transform_heritage_clause(&self, clause: P<Node>) -> Option<P<Node>> {
+    fn transform_heritage_clause(&self, clause: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let heritage_clause = clause.as_heritage_clause();
         let types = heritage_clause.types();
-        let retained_clauses: Vec<P<Node>> = types
+        let retained_clauses: Vec<P<'db, Node<'db>>> = types
             .nodes()
             .iter()
             .copied()
@@ -874,7 +903,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:761
-    fn transform_import_type_node(&self, input: P<Node>) -> P<Node> {
+    fn transform_import_type_node(&self, input: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if !ast::is_literal_import_type_node(input) {
             return input;
         }
@@ -897,7 +926,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:778
-    fn transform_constructor_type_node(&self, input: P<Node>) -> P<Node> {
+    fn transform_constructor_type_node(&self, input: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.factory().update_constructor_type_node(
             input,
             self.ensure_modifiers(input),
@@ -908,7 +937,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:788
-    fn transform_function_type_node(&self, input: P<Node>) -> P<Node> {
+    fn transform_function_type_node(&self, input: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.factory().update_function_type_node(
             input,
             self.visitor().visit_nodes(input.type_parameter_list()),
@@ -918,7 +947,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:797
-    fn transform_conditional_type_node(&self, input: P<Node>) -> P<Node> {
+    fn transform_conditional_type_node(&self, input: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let conditional = input.as_conditional_type_node();
         let check_type = self.visit_fn(Some(conditional.check_type));
         let extends_type = self.visit_fn(Some(conditional.extends_type));
@@ -939,7 +968,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:815
-    fn transform_type_reference(&self, input: P<Node>) -> Option<P<Node>> {
+    fn transform_type_reference(&self, input: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         self.check_entity_name_visibility(
             input.as_type_reference_node().type_name,
             self.enclosing_declaration.get(),
@@ -948,7 +977,10 @@ impl DeclarationTransformer {
     }
 
     // transform.go:820
-    fn transform_expression_with_type_arguments(&self, input: P<Node>) -> Option<P<Node>> {
+    fn transform_expression_with_type_arguments(
+        &self,
+        input: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let expression = input.as_expression_with_type_arguments().expression;
         if ast::is_entity_name(expression) || ast::is_entity_name_expression(expression) {
             self.check_entity_name_visibility(expression, self.enclosing_declaration.get());
@@ -957,7 +989,10 @@ impl DeclarationTransformer {
     }
 
     // transform.go:827
-    fn transform_type_parameter_declaration(&self, input: P<Node>) -> Option<P<Node>> {
+    fn transform_type_parameter_declaration(
+        &self,
+        input: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let type_parameter = input.as_type_parameter_declaration();
         if is_private_method_type_parameter(&self.resolver, input)
             && (type_parameter.default_type.is_some() || type_parameter.constraint.is_some())
@@ -975,7 +1010,10 @@ impl DeclarationTransformer {
     }
 
     // transform.go:841
-    fn transform_variable_declaration(&self, input: P<Node>) -> Option<P<Node>> {
+    fn transform_variable_declaration(
+        &self,
+        input: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if self.state.current_source_file.get().unwrap().common_js_module_indicator().is_some()
             && ast::is_variable_declaration_initialized_to_require(input)
         {
@@ -985,6 +1023,7 @@ impl DeclarationTransformer {
             // Declare dynamic, nested and rest bindings with their types; the remaining bindings are
             // imported by transformVariableStatement.
             return self.recreate_binding_elements(
+                self.base.factory().db,
                 &input
                     .name()
                     .unwrap()
@@ -1015,7 +1054,7 @@ impl DeclarationTransformer {
 }
 
 // transform.go:859
-fn has_any_binding_initializers(binding_pattern: P<Node>) -> bool {
+fn has_any_binding_initializers<'db>(binding_pattern: P<'db, Node<'db>>) -> bool {
     binding_pattern.as_binding_pattern().elements.nodes().iter().any(|&elem| {
         if !ast::is_binding_element(elem) {
             return false;
@@ -1036,7 +1075,7 @@ fn has_any_binding_initializers(binding_pattern: P<Node>) -> bool {
 }
 
 // transform.go:888
-pub(crate) fn can_transform_cjs_require_to_import(decl: P<Node>) -> bool {
+pub(crate) fn can_transform_cjs_require_to_import<'db>(decl: P<'db, Node<'db>>) -> bool {
     let name = decl.name().unwrap();
     if !ast::is_object_binding_pattern(name) {
         return true;
@@ -1050,19 +1089,19 @@ pub(crate) fn can_transform_cjs_require_to_import(decl: P<Node>) -> bool {
 }
 
 // transform.go:901
-fn is_cjs_require_importable_binding(elem: P<Node>) -> bool {
+fn is_cjs_require_importable_binding<'db>(elem: P<'db, Node<'db>>) -> bool {
     let property_name = elem.property_name();
     ast::is_identifier(elem.name().unwrap())
         && elem.as_binding_element().dot_dot_dot_token().is_none()
         && property_name.is_none_or(|property_name| !ast::is_dynamic_name(property_name))
 }
 
-impl DeclarationTransformer {
+impl<'db> DeclarationTransformer<'db> {
     // transform.go:875
     pub(crate) fn transform_cjs_require_variable_declaration(
         &self,
-        input: P<Node>,
-    ) -> Option<P<Node>> {
+        input: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let specifier = self
             .rewrite_module_specifier(input, Some(input.initializer().unwrap().arguments()[0]))
             .unwrap();
@@ -1084,7 +1123,7 @@ impl DeclarationTransformer {
             // `const {x, y: z} = require("something")` -> `import {x, y as z} from "something"`
             let b = name.as_binding_pattern();
             let imports_all_bindings = can_transform_cjs_require_to_import(input);
-            let mut import_specifiers: Vec<P<Node>> = Vec::new();
+            let mut import_specifiers: Vec<P<'db, Node<'db>>> = Vec::new();
             for &elem in b.elements.nodes() {
                 if !ast::is_identifier(elem.name().unwrap()) {
                     continue; // nested destructuring, bail
@@ -1107,11 +1146,14 @@ impl DeclarationTransformer {
                         text = tsrs_core::jsnum::from_string(&text).string().into();
                     }
                     if scanner::is_identifier_text(&text, tsrs_core::LanguageVariant::Standard) {
-                        property_name = Some(self.factory().new_identifier(alloc_str(&text)));
-                    } else {
                         property_name = Some(
-                            self.factory().new_string_literal(alloc_str(&text), TokenFlags::None),
+                            self.factory().new_identifier(alloc_str(self.base.factory().db, &text)),
                         );
+                    } else {
+                        property_name = Some(self.factory().new_string_literal(
+                            alloc_str(self.base.factory().db, &text),
+                            TokenFlags::None,
+                        ));
                     }
                 }
                 import_specifiers.push(self.factory().new_import_specifier(
@@ -1143,13 +1185,20 @@ impl DeclarationTransformer {
     }
 
     // transform.go:907
-    fn recreate_binding_pattern(&self, input: P<Node>) -> Option<P<Node>> {
-        self.recreate_binding_elements(input.as_binding_pattern().elements.nodes())
+    fn recreate_binding_pattern(&self, input: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
+        self.recreate_binding_elements(
+            self.base.factory().db,
+            input.as_binding_pattern().elements.nodes(),
+        )
     }
 
     // transform.go:963
-    fn recreate_binding_elements(&self, elements: &[P<Node>]) -> Option<P<Node>> {
-        let mut results: Vec<P<Node>> = Vec::new();
+    fn recreate_binding_elements(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        elements: &[P<'db, Node<'db>>],
+    ) -> Option<P<'db, Node<'db>>> {
+        let mut results: Vec<P<'db, Node<'db>>> = Vec::new();
         for &elem in elements {
             let Some(result) = self.recreate_binding_element(elem) else {
                 continue;
@@ -1166,11 +1215,11 @@ impl DeclarationTransformer {
         if results.len() == 1 {
             return Some(results[0]);
         }
-        Some(self.factory().new_syntax_list(alloc_vec(results)))
+        Some(self.factory().new_syntax_list(alloc_vec(db, results)))
     }
 
     // transform.go:929
-    fn recreate_binding_element(&self, e: P<Node>) -> Option<P<Node>> {
+    fn recreate_binding_element(&self, e: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let name = e.name()?;
         if !get_binding_name_visible(&self.resolver, e) {
             return None;
@@ -1187,7 +1236,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:947
-    fn transform_index_signature_declaration(&self, input: P<Node>) -> P<Node> {
+    fn transform_index_signature_declaration(&self, input: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let t = match self.visit_fn(input.type_node()) {
             Some(t) => t,
             None => self.factory().new_keyword_type_node(Kind::AnyKeyword),
@@ -1201,17 +1250,20 @@ impl DeclarationTransformer {
     }
 
     // transform.go:960
-    fn transform_call_signature_declaration(&self, input: P<Node>) -> P<Node> {
+    fn transform_call_signature_declaration(&self, input: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.factory().update_call_signature_declaration(
             input,
-            self.ensure_type_params(input, input.type_parameter_list()),
+            self.ensure_type_params(self.base.factory().db, input, input.type_parameter_list()),
             Some(self.update_param_list(input, input.parameter_list().unwrap())),
             self.ensure_type(input, false),
         )
     }
 
     // transform.go:969
-    fn transform_property_signature_declaration(&self, input: P<Node>) -> Option<P<Node>> {
+    fn transform_property_signature_declaration(
+        &self,
+        input: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if ast::is_private_identifier(input.name().unwrap()) {
             return None;
         }
@@ -1228,7 +1280,10 @@ impl DeclarationTransformer {
     }
 
     // transform.go:985
-    fn transform_property_declaration(&self, input: P<Node>) -> Option<P<Node>> {
+    fn transform_property_declaration(
+        &self,
+        input: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if ast::is_private_identifier(input.name().unwrap()) {
             return None;
         }
@@ -1248,7 +1303,10 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1004
-    fn transform_set_accessor_declaration(&self, input: P<Node>) -> Option<P<Node>> {
+    fn transform_set_accessor_declaration(
+        &self,
+        input: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if ast::is_private_identifier(input.name().unwrap()) {
             return None;
         }
@@ -1266,7 +1324,10 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1021
-    fn transform_get_accesor_declaration(&self, input: P<Node>) -> Option<P<Node>> {
+    fn transform_get_accesor_declaration(
+        &self,
+        input: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if ast::is_private_identifier(input.name().unwrap()) {
             return None;
         }
@@ -1283,13 +1344,17 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1037
-    fn update_accessor_param_list(&self, input: P<Node>, is_private: bool) -> P<NodeList> {
-        let mut new_params: Vec<P<Node>> = Vec::new();
+    fn update_accessor_param_list(
+        &self,
+        input: P<'db, Node<'db>>,
+        is_private: bool,
+    ) -> P<'db, NodeList<'db>> {
+        let mut new_params: Vec<P<'db, Node<'db>>> = Vec::new();
         if !is_private && let Some(this_param) = ast::get_this_parameter(input) {
             new_params.push(self.ensure_parameter(this_param));
         }
         if ast::is_set_accessor_declaration(input) {
-            let mut value_param: Option<P<Node>> = None;
+            let mut value_param: Option<P<'db, Node<'db>>> = None;
             if !is_private {
                 let parameters = input.parameters();
                 if new_params.len() == 1 && parameters.len() >= 2 {
@@ -1302,7 +1367,7 @@ impl DeclarationTransformer {
                 value_param
             } else {
                 // When synthesizing a missing value parameter, emit `value: any` for non-private accessors to match TypeScript's declaration emit behavior.
-                let mut t: Option<P<Node>> = None;
+                let mut t: Option<P<'db, Node<'db>>> = None;
                 if !is_private {
                     t = Some(self.factory().new_keyword_type_node(Kind::AnyKeyword));
                 }
@@ -1321,7 +1386,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1074
-    fn transform_constructor_declaration(&self, input: P<Node>) -> P<Node> {
+    fn transform_constructor_declaration(&self, input: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         // A constructor declaration may not have a type annotation
         self.factory().update_constructor_declaration(
             input,
@@ -1335,17 +1400,20 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1087
-    fn transform_construct_signature_declaration(&self, input: P<Node>) -> P<Node> {
+    fn transform_construct_signature_declaration(
+        &self,
+        input: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.factory().update_construct_signature_declaration(
             input,
-            self.ensure_type_params(input, input.type_parameter_list()),
+            self.ensure_type_params(self.base.factory().db, input, input.type_parameter_list()),
             Some(self.update_param_list(input, input.parameter_list().unwrap())),
             self.ensure_type(input, false),
         )
     }
 
     // transform.go:1096
-    fn omit_private_method_type(&self, input: P<Node>) -> Option<P<Node>> {
+    fn omit_private_method_type(&self, input: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if let Some(symbol) = input.symbol() {
             let first_declaration = symbol.declarations().first().copied();
             if first_declaration.is_some_and(|d| d != input) {
@@ -1374,8 +1442,15 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1122
-    fn transform_method_signature_declaration(&self, input: P<Node>) -> Option<P<Node>> {
-        if self.omits_types_of(input) {
+    fn transform_method_signature_declaration(
+        &self,
+        input: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
+        if self.resolver.get_effective_declaration_flags(
+            self.emit_context().parse_node(Some(input)).unwrap(),
+            ModifierFlags::Private,
+        ) != ModifierFlags::None
+        {
             self.omit_private_method_type(input)
         } else if ast::is_private_identifier(input.name().unwrap()) {
             None
@@ -1385,7 +1460,7 @@ impl DeclarationTransformer {
                 self.ensure_modifiers(input),
                 input.name().unwrap(),
                 input.postfix_token(),
-                self.ensure_type_params(input, input.type_parameter_list()),
+                self.ensure_type_params(self.base.factory().db, input, input.type_parameter_list()),
                 Some(self.update_param_list(input, input.parameter_list().unwrap())),
                 self.ensure_type(input, false),
             ))
@@ -1393,8 +1468,12 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1140
-    fn transform_method_declaration(&self, input: P<Node>) -> Option<P<Node>> {
-        if self.omits_types_of(input) {
+    fn transform_method_declaration(&self, input: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
+        if self.resolver.get_effective_declaration_flags(
+            self.emit_context().parse_node(Some(input)).unwrap(),
+            ModifierFlags::Private,
+        ) != ModifierFlags::None
+        {
             self.omit_private_method_type(input)
         } else if ast::is_private_identifier(input.name().unwrap()) {
             None
@@ -1405,7 +1484,7 @@ impl DeclarationTransformer {
                 None,
                 input.name().unwrap(),
                 input.postfix_token(),
-                self.ensure_type_params(input, input.type_parameter_list()),
+                self.ensure_type_params(self.base.factory().db, input, input.type_parameter_list()),
                 Some(self.update_param_list(input, input.parameter_list().unwrap())),
                 self.ensure_type(input, false),
                 None,
@@ -1415,7 +1494,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1161
-    fn visit_declaration_statements(&self, input: P<Node>) -> Option<P<Node>> {
+    fn visit_declaration_statements(&self, input: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if self.should_strip_internal(Some(input)) {
             return None;
         }
@@ -1439,6 +1518,7 @@ impl DeclarationTransformer {
                 ))
             }
             Kind::ExportAssignment => Some(self.transform_export_assignment(
+                self.base.factory().db,
                 input,
                 input,
                 input.expression().unwrap(),
@@ -1466,10 +1546,10 @@ impl DeclarationTransformer {
     // transform.go:1192
     pub(crate) fn try_get_name_of_assigned_expression(
         &self,
-        unwrapped: P<Node>,
-    ) -> Option<P<Node>> {
-        let mut name_node: Option<P<Node>> = None;
-        let mut name_text: &'static str = "";
+        unwrapped: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
+        let mut name_node: Option<P<'db, Node<'db>>> = None;
+        let mut name_text: &'db str = "";
         if !ast::is_property_access_expression(unwrapped) && unwrapped.name().is_some() {
             name_text = unwrapped.name().unwrap().text();
         } else if ast::is_identifier(unwrapped) {
@@ -1496,9 +1576,9 @@ impl DeclarationTransformer {
     // transform.go:1212
     fn get_name_of_exported_assigned_expression(
         &self,
-        unwrapped: P<Node>,
+        unwrapped: P<'db, Node<'db>>,
         is_export_equals: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let name_node = match self.try_get_name_of_assigned_expression(unwrapped) {
             Some(name_node) => name_node,
             None => {
@@ -1532,11 +1612,12 @@ impl DeclarationTransformer {
     // transform.go:1227
     pub(crate) fn transform_export_assignment(
         &self,
-        input: P<Node>,
-        assignment: P<Node>,
-        expression: P<Node>,
+        db: tsrs_ast::Db<'db>,
+        input: P<'db, Node<'db>>,
+        assignment: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
         is_export_equals: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         if ast::is_source_file(input.parent().unwrap()) {
             self.result_has_external_module_indicator.set(true);
         }
@@ -1553,8 +1634,8 @@ impl DeclarationTransformer {
         }
 
         *self.state.diagnostic_context.borrow_mut() =
-            custom_diagnostic_context(Rc::new(move |_: &SymbolAccessibilityResult| {
-                Some(P::new(SymbolAccessibilityDiagnostic {
+            custom_diagnostic_context(Rc::new(move |_: &SymbolAccessibilityResult<'db>| {
+                Some(P::new(db, SymbolAccessibilityDiagnostic {
                     diagnostic_message:
                         &diagnostics::DEFAULT_EXPORT_OF_THE_MODULE_HAS_OR_IS_USING_PRIVATE_NAME_0,
                     error_node: Some(input),
@@ -1570,7 +1651,7 @@ impl DeclarationTransformer {
         );
         let new_id = self.get_name_of_exported_assigned_expression(unwrapped, is_export_equals);
         if ast::is_class_expression(unwrapped) {
-            let mut mods: Vec<P<Node>> = Vec::new();
+            let mut mods: Vec<P<'db, Node<'db>>> = Vec::new();
             if self.needs_declare.get() {
                 mods.push(self.factory().new_modifier(Kind::DeclareKeyword));
             }
@@ -1586,10 +1667,12 @@ impl DeclarationTransformer {
                 self.factory().new_export_assignment(None, is_export_equals, None, new_id);
             self.emit_context().assign_source_map_range(export_assignment, input);
             self.remove_all_comments(export_assignment);
-            return self.factory().new_syntax_list(alloc_vec(vec![export_assignment, class_decl]));
+            return self
+                .factory()
+                .new_syntax_list(alloc_vec(db, vec![export_assignment, class_decl]));
         } else if ast::is_function_like(unwrapped) {
             // Promote function or arrow function expressions to a function declaration
-            let mut mods: Vec<P<Node>> = Vec::new();
+            let mut mods: Vec<P<'db, Node<'db>>> = Vec::new();
             if self.needs_declare.get() {
                 mods.push(self.factory().new_modifier(Kind::DeclareKeyword));
             }
@@ -1607,17 +1690,19 @@ impl DeclarationTransformer {
                 self.factory().new_export_assignment(None, is_export_equals, None, new_id);
             self.emit_context().assign_source_map_range(export_assignment, input);
             self.remove_all_comments(export_assignment);
-            return self.factory().new_syntax_list(alloc_vec(vec![export_assignment, func_decl]));
+            return self
+                .factory()
+                .new_syntax_list(alloc_vec(db, vec![export_assignment, func_decl]));
         }
 
         // expression is non-identifier, create _default typed variable to reference
         self.cjs_export_assignment_name.set(Some(new_id));
-        let mut type_: Option<P<Node>> = None;
-        let mut initializer: Option<P<Node>> = None;
+        let mut type_: Option<P<'db, Node<'db>>> = None;
+        let mut initializer: Option<P<'db, Node<'db>>> = None;
         if ast::is_primitive_literal_value(unwrap_parenthesized_expression(expression), true) {
             initializer = self.resolver.create_literal_const_value(
                 self.emit_context().parse_node(Some(assignment)).unwrap(),
-                Rc::<SymbolTrackerImpl>::clone(&self.tracker),
+                Rc::<SymbolTrackerImpl<'db>>::clone(&self.tracker),
             );
         }
         if initializer.is_none() {
@@ -1643,17 +1728,17 @@ impl DeclarationTransformer {
         self.emit_context().assign_source_map_range(export_assignment, input);
         // Remove comments from the export declaration and copy them onto the synthetic _default declaration
         self.preserve_js_doc(statement, input);
-        self.factory().new_syntax_list(alloc_vec(vec![statement, export_assignment]))
+        self.factory().new_syntax_list(alloc_vec(db, vec![statement, export_assignment]))
     }
 
     // transform.go:1305
     fn transform_function_like_to_declaration(
         &self,
-        unwrapped: P<Node>,
-        func_name: P<Node>,
-        mods: P<ModifierList>,
-        full_signature_type: Option<P<Node>>,
-    ) -> P<Node> {
+        unwrapped: P<'db, Node<'db>>,
+        func_name: P<'db, Node<'db>>,
+        mods: P<'db, ModifierList<'db>>,
+        full_signature_type: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let d = unwrapped.function_like_data().unwrap();
         let mut sig = d.full_signature();
         if sig.is_none() {
@@ -1664,7 +1749,7 @@ impl DeclarationTransformer {
                 Some(mods),
                 None,
                 Some(func_name),
-                self.ensure_type_params(unwrapped, d.type_parameters()),
+                self.ensure_type_params(self.base.factory().db, unwrapped, d.type_parameters()),
                 Some(self.update_param_list(unwrapped, d.parameters().unwrap())),
                 self.ensure_type(unwrapped, false),
                 self.visitor().visit_node(sig),
@@ -1690,13 +1775,14 @@ impl DeclarationTransformer {
     // transform.go:1331
     pub(crate) fn transform_binary_expression_to_export_declaration(
         &self,
-        input: P<Node>,
-        name: P<Node>,
-    ) -> P<Node> {
+        input: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let mut property_name = Some(input.as_binary_expression().right());
 
         // track alias target so referenced declarations are included in the output
         self.tracker.handle_symbol_accessibility_error(
+            self.base.factory().db,
             &self
                 .resolver
                 .is_entity_name_visible(property_name.unwrap(), self.enclosing_declaration.get()),

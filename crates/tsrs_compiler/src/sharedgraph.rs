@@ -49,9 +49,9 @@ fn seed_ppm(recycle: bool) -> u64 {
 /// to `ppm` (parts per million) of the checked weight. Never a declaration file, and never a file that may be freed
 /// once it is checked (one with a region of its own, `fileregions`), since a frozen object must not point into a freed
 /// tree.
-pub fn seed_positions(
-    program: &Program,
-    files: &[P<SourceFile>],
+pub fn seed_positions<'db>(
+    program: &Program<'db>,
+    files: &[P<'db, SourceFile<'db>>],
     weight: &dyn Fn(u32) -> u64,
     ppm: u64,
 ) -> Vec<u32> {
@@ -89,117 +89,97 @@ pub fn seed_positions(
 /// Makes the checker's overlay the current thread's (`tsrs_core::sharedgraph::enter_overlay`), with the shared graph on.
 #[inline]
 pub fn enter_checker(
-    c: &crate::checkerpool::Checker,
+    c: &crate::checkerpool::Checker<'_>,
 ) -> Option<tsrs_core::sharedgraph::OverlayScope> {
     enabled().then(|| tsrs_core::sharedgraph::enter_overlay(&c.overlay))
 }
 
-/// The checker is accessed only to construct a fork. Once built, each fork
-/// owns its private state and shares the immutable interning tables.
-pub struct Base(Mutex<PooledChecker>);
-
-/// The seed thread transfers the checker together with its allocation owner.
-struct SeedOut(Box<crate::checkerpool::Checker>, tsrs_core::phases::Timer);
-
-static SEED_THREAD: std::sync::Mutex<Option<std::thread::JoinHandle<SeedOut>>> =
-    std::sync::Mutex::new(None);
-static BASE: OnceLock<Base> = OnceLock::new();
-/// `type_count` of a fresh checker: a pool checker with more was used before the pass and is not replaced.
-static FRESH_TYPES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
-
-pub fn note_fresh_checker(c: &crate::checkerpool::Checker) {
-    // Relaxed: written before the pass's threads are spawned.
-    FRESH_TYPES.store(c.type_count, std::sync::atomic::Ordering::Relaxed);
+/// A seed belongs to one program and never crosses a pool boundary.
+pub struct Seed<'db> {
+    initial_type_count: u32,
+    base: OnceLock<Mutex<PooledChecker<'db>>>,
 }
+impl<'db> Seed<'db> {
+    pub(crate) fn new(initial_type_count: u32) -> Self {
+        Self { initial_type_count, base: OnceLock::new() }
+    }
+    pub(crate) fn run(
+        &self,
+        program: &Program<'db>,
+        weights: &[i64],
+        recycle: bool,
+        check: impl FnOnce(),
+    ) {
+        if self.base.get().is_some() {
+            return check();
+        }
+        std::thread::scope(|scope| {
+            let handle = std::thread::Builder::new()
+                .name("checker-seed".into())
+                .stack_size(crate::checkerpool::CHECKER_STACK_SIZE)
+                .spawn_scoped(scope, || {
+                    self.base.get_or_init(|| {
+                        let start =
+                            tsrs_core::phases::Timer::new(program.options().diagnostics_enabled());
+                        let files = &program.files;
+                        let positions = seed_positions(
+                            program,
+                            files,
+                            &|i: u32| weights.get(i as usize).copied().unwrap_or(0).max(0) as u64,
+                            seed_ppm(recycle),
+                        );
+                        tsrs_ast::use_id_blocks();
+                        tsrs_core::sharedgraph::set_seed_thread(true);
+                        // Everything the seed checker allocates goes to this region, which is frozen afterwards. Not a scratch scope:
+                        // what would escape one (lazily filled data of shared objects) must be frozen too, or the forks would share
+                        // it unprotected.
+                        let region = tsrs_core::arena::Region::new_scratch(32 << 20);
+                        let scope = region.enter();
+                        let mut c = tsrs_checker::new_checker(program.db, program.checker_host());
+                        c.seed_mode = true;
+                        let _overlay = tsrs_core::sharedgraph::enter_overlay(&c.overlay);
+                        let ctx = tsrs_checker::Context::background();
+                        for &i in &positions {
+                            let _ = c.get_diagnostics_exported(&ctx, files[i as usize]);
+                        }
+                        c.seed_mode = false;
+                        drop(scope);
+                        if debug_regions() {
+                            let chunks: Vec<String> = region
+                                .chunks()
+                                .iter()
+                                .map(|&(s, n)| format!("{s:x}+{n:x}"))
+                                .collect();
+                            eprintln!("dbg-seed chunks={}", chunks.join(","));
+                        }
 
-/// Starts checking the seed files on a thread of its own (at the start of the type-check pass, once the leaves are
-/// classified, so that the leaf guard also keeps the seed from reading another leaf).
-pub fn start_seed(program: &Program, weights: Vec<i64>, recycle: bool) {
-    let program = program.to_arc();
-    let start = tsrs_core::phases::Timer::new(program.options().diagnostics_enabled());
-    let handle = std::thread::Builder::new()
-        .name("checker-seed".into())
-        .stack_size(crate::checkerpool::CHECKER_STACK_SIZE)
-        .spawn(move || {
-            let files = &program.files;
-            let positions = seed_positions(
-                &program,
-                files,
-                &|i: u32| weights.get(i as usize).copied().unwrap_or(0).max(0) as u64,
-                seed_ppm(recycle),
-            );
-            tsrs_ast::use_id_blocks();
-            tsrs_core::sharedgraph::set_seed_thread(true);
-            // Everything the seed checker allocates goes to this region, which is frozen afterwards. Not a scratch scope:
-            // what would escape one (lazily filled data of shared objects) must be frozen too, or the forks would share
-            // it unprotected.
-            let region = tsrs_core::arena::Region::new_scratch(32 << 20);
-            let scope = region.enter();
-            let mut c = tsrs_checker::new_checker(program.checker_host());
-            c.seed_mode = true;
-            let _overlay = tsrs_core::sharedgraph::enter_overlay(&c.overlay);
-            let ctx = tsrs_checker::Context::background();
-            for &i in &positions {
-                let _ = c.get_diagnostics_exported(&ctx, files[i as usize]);
+                        let seed = c.freeze_seed();
+                        start.record("Checkers: seed");
+                        Mutex::new(PooledChecker::new(seed))
+                    });
+                })
+                .expect("failed to spawn the seed checker thread");
+            if recycle {
+                check();
+                handle.join().unwrap_or_else(|err| std::panic::resume_unwind(err));
+            } else {
+                handle.join().unwrap_or_else(|err| std::panic::resume_unwind(err));
+                check();
             }
-            c.seed_mode = false;
-            drop(scope);
-            if debug_regions() {
-                let chunks: Vec<String> =
-                    region.chunks().iter().map(|&(s, n)| format!("{s:x}+{n:x}")).collect();
-                eprintln!("dbg-seed chunks={}", chunks.join(","));
-            }
-            SeedOut(c, start)
-        })
-        .expect("failed to spawn the seed checker thread");
-    *SEED_THREAD.lock().unwrap() = Some(handle);
-}
-
-/// The frozen seed: the first caller joins the seed thread and freezes its region; the others wait for it.
-fn wait_base() -> &'static Base {
-    BASE.get_or_init(|| {
-        let handle =
-            SEED_THREAD.lock().unwrap().take().expect("shared graph: the seed was not started");
-        let out = handle.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
-        let seed = out.0.freeze_seed();
-        out.1.record("Checkers: seed");
-        Base(Mutex::new(PooledChecker::new(seed)))
-    })
-}
-
-/// The frozen seed if it is ready, without waiting (freezes it if the seed thread has finished).
-pub fn try_base() -> Option<&'static Base> {
-    if !enabled() {
-        return None;
+        });
     }
-    if let Some(b) = BASE.get() {
-        return Some(b);
+    pub(crate) fn ready(&self) -> bool {
+        self.base.get().is_some()
     }
-    let finished =
-        SEED_THREAD.lock().unwrap().as_ref().is_some_and(std::thread::JoinHandle::is_finished);
-    finished.then(wait_base)
-}
-
-/// At the start of the type-check pass without `--maxMemory`: replaces an unused plain pool checker by a fork of the
-/// frozen seed, waiting for it.
-pub fn fork_into(slot: &mut PooledChecker) {
-    // Relaxed: written by create_checkers before the pass's threads were spawned.
-    if slot.is_fork || slot.type_count != FRESH_TYPES.load(std::sync::atomic::Ordering::Relaxed) {
-        return;
+    pub(crate) fn fork_into(&self, slot: &mut PooledChecker<'db>) {
+        if !slot.is_fork && slot.type_count == self.initial_type_count {
+            *slot = PooledChecker::new(self.fork().expect("the checker seed is ready"));
+        }
     }
-    *slot = PooledChecker::new(fork_of(wait_base()));
+    pub(crate) fn fork(&self) -> Option<Box<crate::checkerpool::Checker<'db>>> {
+        self.base.get().map(|base| tsrs_checker::Checker::fork(&mut base.lock().unwrap()))
+    }
 }
-
-/// A fork of the frozen seed if it is ready: the replacement for a checker `--maxMemory` retires.
-pub fn fresh_fork() -> Option<Box<crate::checkerpool::Checker>> {
-    try_base().map(fork_of)
-}
-
-/// The pool activates a fork's overlay while it holds that checker.
-fn fork_of(base: &Base) -> Box<crate::checkerpool::Checker> {
-    tsrs_checker::Checker::fork(&mut base.0.lock().unwrap())
-}
-
 /// Debugging: `TSRS_DEBUG_REGIONS=1` logs the seed's chunks and every retired checker region's chunks, and retires
 /// those regions for good (pages given back, addresses never reused), so that a stale pointer into a retired checker
 /// faults at an address that names its region (notes/spike-shared-graph.md section 10.1).

@@ -13,7 +13,10 @@ fn build_use_this_type_message() -> RuleMessage {
     }
 }
 
-fn try_get_name_in_type_node(name: &str, node: P<Node>) -> Option<P<Node>> {
+fn try_get_name_in_type_node<'db>(
+    name: &str,
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let node = ast::skip_parentheses(node);
     if node.kind() == Kind::TypeReference {
         let type_name = node.as_type_reference_node().type_name;
@@ -30,7 +33,11 @@ fn try_get_name_in_type_node(name: &str, node: P<Node>) -> Option<P<Node>> {
     None
 }
 
-fn check_function(context: &mut RuleContext<'_>, function: P<Node>, original_class: P<Node>) {
+fn check_function<'db>(
+    context: &mut RuleContext<'db, '_>,
+    function: P<'db, Node<'db>>,
+    original_class: P<'db, Node<'db>>,
+) {
     let (Some(return_type), Some(body)) = (function.type_node(), function.body()) else {
         return;
     };
@@ -93,12 +100,12 @@ fn check_function(context: &mut RuleContext<'_>, function: P<Node>, original_cla
 
 pub struct PreferReturnThisType;
 
-impl Rule for PreferReturnThisType {
+impl<'db> Rule<'db> for PreferReturnThisType {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::PropertyDeclaration | Kind::MethodDeclaration))
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let Some(parent) = node.parent().filter(|&parent| ast::is_class_like(parent)) else {
             return;
         };

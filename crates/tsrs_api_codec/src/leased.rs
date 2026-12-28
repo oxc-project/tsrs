@@ -10,26 +10,26 @@ use tsrs_core::{P, ScriptKind, binary_search_unique_func};
 
 use crate::encoder::{self, EncodeError, NodeIndexError, SourceVisitor};
 
-struct FileNodes(Vec<Option<P<Node>>>);
+struct FileNodes<'db>(Vec<Option<P<'db, Node<'db>>>>);
 
-impl SourceVisitor for FileNodes {
-    fn record(&mut self, node: Option<P<Node>>) {
+impl<'db> SourceVisitor<'db> for FileNodes<'db> {
+    fn record(&mut self, node: Option<P<'db, Node<'db>>>) {
         self.0.push(node);
     }
 }
 
 /// A view of one file, borrowed from a lease or a live program.
 #[derive(Clone, Copy)]
-pub struct LeasedSource<'file> {
-    file: &'file SourceFile,
+pub struct LeasedSource<'db, 'file> {
+    file: &'file SourceFile<'db>,
 }
 
-impl<'file> LeasedSource<'file> {
-    pub fn new(file: &'file SourceFile) -> Self {
+impl<'db, 'file> LeasedSource<'db, 'file> {
+    pub fn new(file: &'file SourceFile<'db>) -> Self {
         Self { file }
     }
 
-    pub fn same_file(self, other: LeasedSource<'_>) -> bool {
+    pub fn same_file(self, other: LeasedSource<'db, '_>) -> bool {
         std::ptr::eq(self.file, other.file)
     }
 
@@ -50,18 +50,18 @@ impl<'file> LeasedSource<'file> {
     }
 
     pub fn node_id(self) -> u64 {
-        tsrs_ast::get_node_id(self.file.as_node()).0
+        self.file.api_node_id().0
     }
 
     pub fn diagnostic_codes(self) -> impl ExactSizeIterator<Item = i32> + 'file {
         self.file.diagnostics().iter().map(|d| d.code())
     }
 
-    fn records(self) -> FileNodes {
+    fn records(self) -> FileNodes<'db> {
         FileNodes(Vec::with_capacity(self.file.node_count.get() + 2))
     }
 
-    fn index(self) -> &'file ApiNodeIndex {
+    fn index(self) -> &'file ApiNodeIndex<'db> {
         self.file
             .get_or_compute_api_node_index(|| encoder::visit_source(self.file, self.records()).0)
     }
@@ -75,7 +75,7 @@ impl<'file> LeasedSource<'file> {
     }
 
     /// Resolve an exact wire index without exporting the graph handle.
-    pub fn node(self, index: u32) -> Result<OriginalNode<'file>, NodeIndexError> {
+    pub fn node(self, index: u32) -> Result<OriginalNode<'db, 'file>, NodeIndexError> {
         let index = NonZeroU32::new(index).ok_or(NodeIndexError::OutOfRange)?;
         let node = self
             .index()
@@ -86,12 +86,12 @@ impl<'file> LeasedSource<'file> {
         Ok(OriginalNode { file: self, node })
     }
 
-    pub fn symbol(self, id: u64) -> Option<LeasedSymbol<'file>> {
+    pub fn symbol(self, id: u64) -> Option<LeasedSymbol<'db, 'file>> {
         let symbol = crate::source_file_symbol(self.file.as_p(), id)?;
         Some(LeasedSymbol { file: self, symbol })
     }
 
-    fn handle(self, node: P<Node>) -> String {
+    fn handle(self, node: P<'db, Node<'db>>) -> String {
         let index = self.index();
         let nodes = &index.nodes;
         let sorted = index.sorted.get_or_init(|| encoder::sorted_node_indices(nodes));
@@ -106,13 +106,13 @@ impl<'file> LeasedSource<'file> {
 
 /// A checked printer original or declaration belonging to a live file.
 #[derive(Clone, Copy)]
-pub struct OriginalNode<'file> {
-    file: LeasedSource<'file>,
-    node: P<Node>,
+pub struct OriginalNode<'db, 'file> {
+    file: LeasedSource<'db, 'file>,
+    node: P<'db, Node<'db>>,
 }
 
-impl<'file> OriginalNode<'file> {
-    pub(crate) fn raw(self) -> P<Node> {
+impl<'db, 'file> OriginalNode<'db, 'file> {
+    pub(crate) fn raw(self) -> P<'db, Node<'db>> {
         self.node
     }
 
@@ -120,7 +120,7 @@ impl<'file> OriginalNode<'file> {
         self.node.kind()
     }
 
-    pub fn symbol(self) -> Option<LeasedSymbol<'file>> {
+    pub fn symbol(self) -> Option<LeasedSymbol<'db, 'file>> {
         Some(LeasedSymbol { file: self.file, symbol: self.node.symbol()? })
     }
 }
@@ -128,13 +128,13 @@ impl<'file> OriginalNode<'file> {
 /// File-owned binder symbol. Declaration references leave the lease as
 /// protocol strings, and related symbols carry the same lifetime.
 #[derive(Clone, Copy)]
-pub struct LeasedSymbol<'file> {
-    file: LeasedSource<'file>,
-    symbol: P<Symbol>,
+pub struct LeasedSymbol<'db, 'file> {
+    file: LeasedSource<'db, 'file>,
+    symbol: P<'db, Symbol<'db>>,
 }
 
-impl<'file> LeasedSymbol<'file> {
-    pub fn owner(self) -> Option<LeasedSource<'file>> {
+impl<'db, 'file> LeasedSymbol<'db, 'file> {
+    pub fn owner(self) -> Option<LeasedSource<'db, 'file>> {
         if self.flags().intersects(SymbolFlags::Transient) || self.file.file.is_content_mapped() {
             return None;
         }
@@ -143,7 +143,7 @@ impl<'file> LeasedSymbol<'file> {
     }
 
     pub fn id(self) -> u64 {
-        tsrs_ast::get_symbol_id(self.symbol).0
+        crate::file_symbol_id(self.file.file.as_p(), self.symbol)
     }
 
     pub fn name(self) -> &'file str {
@@ -174,7 +174,7 @@ impl<'file> LeasedSymbol<'file> {
         self.symbol.exports().map_or_else(Vec::new, |table| self.ordered(table.values()))
     }
 
-    fn ordered(self, mut symbols: Vec<P<Symbol>>) -> Vec<Self> {
+    fn ordered(self, mut symbols: Vec<P<'db, Symbol<'db>>>) -> Vec<Self> {
         symbols.sort_by(crate::compare_file_symbols);
         symbols.into_iter().map(|symbol| Self { symbol, ..self }).collect()
     }

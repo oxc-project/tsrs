@@ -18,7 +18,7 @@ use tsrs_tsoptions::Mapper;
 use tsrs_vfs::FS;
 
 use crate::ata;
-use crate::background::{Queue, Timer, after_func, new_queue};
+use crate::background::{Queue, Timer, after_scoped};
 use crate::checkerpool::CheckerPoolOptions;
 use crate::client::{Client, ContentMapperSelector, content_mapper_extension_pattern};
 use crate::configfileregistry::ConfigFileEntry;
@@ -101,18 +101,18 @@ pub struct SessionOptions {
 }
 
 // (ATA is not ported: an `NpmExecutor` never starts a typings installer.)
-pub struct SessionInit {
+pub struct SessionInit<'db> {
     pub background_ctx: Context,
     pub options: Arc<SessionOptions>,
     pub fs: Arc<dyn FS>,
-    pub client: Option<Arc<dyn Client>>,
+    pub client: Option<Arc<dyn Client + 'db>>,
     pub logger: Option<Arc<dyn Logger>>,
-    pub npm_executor: Option<Arc<dyn ata::NpmExecutor>>,
+    pub npm_executor: Option<Arc<dyn ata::NpmExecutor + 'db>>,
     // Spawner launches content mapper processes. It is nil when the host cannot spawn processes.
     pub spawner: Option<Arc<dyn contentmapper::Spawner>>,
     pub content_mapper_logger: Option<contentmapper::Logger>,
-    pub parse_cache: Option<Arc<ParseCache>>,
-    pub content_mapped_parse_cache: Option<Arc<ContentMappedParseCache>>,
+    pub parse_cache: Option<Arc<ParseCache<'db>>>,
+    pub content_mapped_parse_cache: Option<Arc<ContentMappedParseCache<'db>>>,
 }
 
 struct UserConfigState {
@@ -135,9 +135,9 @@ struct IdleCacheCleanState {
     closed: bool,
 }
 
-struct IdleCacheCleanDone(Arc<Session>);
+struct IdleCacheCleanDone<'db>(Arc<Session<'db>>);
 
-impl Drop for IdleCacheCleanDone {
+impl Drop for IdleCacheCleanDone<'_> {
     fn drop(&mut self) {
         let mut state = self.0.idle_cache_clean.lock().unwrap();
         state.pending -= 1;
@@ -155,21 +155,21 @@ impl Drop for IdleCacheCleanDone {
 // Acquisition (ATA) state accordingly.
 //
 // Shared as `Arc<Session>` (`new_session`); background tasks reach it through `self_ref`.
-pub struct Session {
+pub struct Session<'db> {
     // Go embeds *SnapshotHost.
-    snapshot_host: Arc<SnapshotHost>,
+    snapshot_host: Arc<SnapshotHost<'db>>,
     options: Arc<SessionOptions>,
     logger: Arc<dyn Logger>,
     background_ctx: Context,
     background_cancel: CancelFunc,
     to_path: ToPath,
-    client: Option<Arc<dyn Client>>,
+    client: Option<Arc<dyn Client + 'db>>,
     #[expect(
         dead_code,
         reason = "Go's reader sendPerformanceTelemetry (session.go:737) is not ported yet"
     )]
     start_time: Instant,
-    npm_executor: Option<Arc<dyn ata::NpmExecutor>>,
+    npm_executor: Option<Arc<dyn ata::NpmExecutor + 'db>>,
     fs: Arc<OverlayFS>,
     // contentMapperTimings is the cumulative host snapshot at the most recent session snapshot adoption.
     // Go: contentMapperTimings + contentMapperTimingsMu.
@@ -186,11 +186,12 @@ pub struct Session {
     initial_user_preferences: Mutex<UserPreferences>,
     // Go: userConfigRWMu + workspaceUserPreferences + pendingUserConfigChanges.
     user_config: Mutex<UserConfigState>,
-    compiler_options_for_inferred_projects: Mutex<Option<P<CompilerOptions>>>,
-    background_queue: Queue,
+    compiler_options_for_inferred_projects: Mutex<Option<P<'db, CompilerOptions>>>,
+    workers: tsrs_core::scoped::Workers<'db>,
+    background_queue: Queue<'db>,
 
     // snapshot is the current immutable state of all projects.
-    snapshot: RwLock<Option<Arc<Snapshot>>>,
+    snapshot: RwLock<Option<Arc<Snapshot<'db>>>>,
     pub snapshot_update_mu: Mutex<()>,
 
     // scheduledSnapshotUpdateCancel is the cancelation function for a scheduled
@@ -206,7 +207,7 @@ pub struct Session {
 
     // pendingATAChanges are produced by Automatic Type Acquisition (ATA)
     // installations and applied to the next snapshot update.
-    pending_ata_changes: Mutex<FxHashMap<ID, Arc<ATAStateChange>>>,
+    pending_ata_changes: Mutex<FxHashMap<ID, Arc<ATAStateChange<'db>>>>,
 
     // diagnosticsRefreshCancel is the cancelation function for a scheduled
     // diagnostics refresh. Diagnostics refreshes are scheduled and debounced
@@ -244,14 +245,16 @@ pub struct Session {
     // requests into a single background task.
     global_diag_publish_pending: AtomicBool,
 
-    self_ref: Weak<Session>,
+    self_ref: Weak<Session<'db>>,
 }
 
 // session.go:199
 // newContentMapperHost creates the session's shared content mapper host when the workspace is trusted and
 // a spawner is available; otherwise it returns nil, and configured content mappers are rejected by the
 // config-file gate.
-pub(crate) fn new_content_mapper_host(init: &SessionInit) -> Option<Arc<dyn contentmapper::Host>> {
+pub(crate) fn new_content_mapper_host(
+    init: &SessionInit<'_>,
+) -> Option<Arc<dyn contentmapper::Host>> {
     if !init.options.run_external_code {
         return None;
     }
@@ -269,8 +272,11 @@ pub(crate) fn new_content_mapper_host(init: &SessionInit) -> Option<Arc<dyn cont
 }
 
 // session.go:210
-pub fn new_session(init: &SessionInit) -> Arc<Session> {
-    let snapshot_host = new_snapshot_host(init);
+pub fn new_session<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    init: &SessionInit<'db>,
+) -> Arc<Session<'db>> {
+    let snapshot_host = new_snapshot_host(db, init);
     let session_logger = init.logger.clone().unwrap_or_else(new_nop_logger);
     let relative_pattern_support = lsproto::get_client_capabilities(&init.background_ctx)
         .workspace
@@ -298,7 +304,8 @@ pub fn new_session(init: &SessionInit) -> Arc<Session> {
             init.options.position_encoding.clone(),
             Arc::clone(&snapshot_host.to_path),
         )),
-        background_queue: new_queue(),
+        workers: db.workers.clone(),
+        background_queue: Queue::scoped(db.workers.clone()),
         start_time: Instant::now(),
         snapshot: RwLock::new(Some(snapshot)),
         initial_user_preferences: Mutex::new(lsutil::new_default_user_preferences()),
@@ -326,12 +333,12 @@ pub fn new_session(init: &SessionInit) -> Arc<Session> {
     })
 }
 
-impl Session {
-    fn arc(&self) -> Arc<Session> {
+impl<'db> Session<'db> {
+    fn arc(&self) -> Arc<Session<'db>> {
         self.self_ref.upgrade().expect("session used after it was dropped")
     }
 
-    pub fn snapshot_host(&self) -> &Arc<SnapshotHost> {
+    pub fn snapshot_host(&self) -> &Arc<SnapshotHost<'db>> {
         &self.snapshot_host
     }
 
@@ -409,6 +416,7 @@ impl Session {
     // session.go:319
     pub fn did_open_file(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         uri: lsproto::DocumentUri,
         version: i32,
@@ -416,7 +424,7 @@ impl Session {
         language_kind: lsproto::LanguageKind,
     ) {
         self.cancel_warm_auto_import_cache();
-        self.schedule_idle_cache_clean();
+        self.schedule_idle_cache_clean(db);
         self.cancel_scheduled_snapshot_update();
         let _update = tsrs_core::runslots::blocking(|| self.snapshot_update_mu.lock().unwrap());
         let mut pending = self.pending_file_changes.lock().unwrap();
@@ -431,6 +439,7 @@ impl Session {
         let (changes, overlays) = self.flush_changes_locked(ctx, &mut pending);
         drop(pending);
         self.update_snapshot(
+            db,
             ctx,
             overlays,
             SnapshotChange {
@@ -447,6 +456,7 @@ impl Session {
     // discovers configured projects for matching open documents. Configured projects never consume these mappers.
     pub fn set_content_mapper_contributions(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         contributions: ContentMapperContributions,
         document_uris: Vec<lsproto::DocumentUri>,
@@ -460,6 +470,7 @@ impl Session {
         let (changes, overlays) = self.flush_changes_locked(ctx, &mut pending);
         drop(pending);
         self.update_snapshot(
+            db,
             ctx,
             overlays,
             SnapshotChange {
@@ -477,27 +488,33 @@ impl Session {
     }
 
     // session.go:363
-    pub fn did_close_file(&self, _ctx: &Context, uri: lsproto::DocumentUri) {
+    pub fn did_close_file(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        _ctx: &Context,
+        uri: lsproto::DocumentUri,
+    ) {
         self.cancel_warm_auto_import_cache();
-        self.schedule_idle_cache_clean();
+        self.schedule_idle_cache_clean(db);
         self.pending_file_changes.lock().unwrap().push(FileChange {
             kind: FileChangeKind::Close,
             uri,
             ..Default::default()
         });
-        self.schedule_snapshot_update(UpdateReason::DidCloseFile);
+        self.schedule_snapshot_update(db, UpdateReason::DidCloseFile);
     }
 
     // session.go:375
     pub fn did_change_file(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         _ctx: &Context,
         uri: lsproto::DocumentUri,
         version: i32,
         changes: Vec<lsproto::TextDocumentContentChangePartialOrWholeDocument>,
     ) {
         self.cancel_warm_auto_import_cache();
-        self.schedule_idle_cache_clean();
+        self.schedule_idle_cache_clean(db);
         let is_content_mapper_file = self.is_content_mapper_file(&uri);
         self.pending_file_changes.lock().unwrap().push(FileChange {
             kind: FileChangeKind::Change,
@@ -534,8 +551,13 @@ impl Session {
     }
 
     // session.go:410
-    pub fn did_save_file(&self, _ctx: &Context, uri: lsproto::DocumentUri) {
-        self.schedule_idle_cache_clean();
+    pub fn did_save_file(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        _ctx: &Context,
+        uri: lsproto::DocumentUri,
+    ) {
+        self.schedule_idle_cache_clean(db);
         self.pending_file_changes.lock().unwrap().push(FileChange {
             kind: FileChangeKind::Save,
             uri,
@@ -544,7 +566,12 @@ impl Session {
     }
 
     // session.go:420
-    pub fn did_change_watched_files(&self, _ctx: &Context, changes: &[lsproto::FileEvent]) {
+    pub fn did_change_watched_files(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        _ctx: &Context,
+        changes: &[lsproto::FileEvent],
+    ) {
         let mut file_changes: Vec<FileChange> = Vec::with_capacity(changes.len());
         let mut has_relevant_change = false;
         let mut has_config_change = false;
@@ -619,20 +646,22 @@ impl Session {
             // Config file diagnostics are pushed on snapshot updates rather than pulled,
             // so they must not depend on the client re-pulling diagnostics in response to
             // the refresh request above.
-            self.schedule_snapshot_update(UpdateReason::DidChangeConfigFile);
+            self.schedule_snapshot_update(db, UpdateReason::DidChangeConfigFile);
         }
         self.cancel_warm_auto_import_cache();
-        self.schedule_idle_cache_clean();
+        self.schedule_idle_cache_clean(db);
     }
 
     // session.go:499
     pub fn did_change_compiler_options_for_inferred_projects(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
-        options: Option<P<CompilerOptions>>,
+        options: Option<P<'db, CompilerOptions>>,
     ) {
         *self.compiler_options_for_inferred_projects.lock().unwrap() = options;
         self.update_snapshot(
+            db,
             ctx,
             tsrs_overlays(&self.fs),
             SnapshotChange {
@@ -716,7 +745,7 @@ impl Session {
     }
 
     // session.go:577
-    fn schedule_snapshot_update(&self, reason: UpdateReason) {
+    fn schedule_snapshot_update(&self, db: tsrs_compiler::ProgramDb<'db>, reason: UpdateReason) {
         let mut st = self.scheduled_snapshot_update.lock().unwrap();
 
         // Cancel any existing scheduled snapshot update
@@ -766,6 +795,7 @@ impl Session {
             }
 
             s.update_snapshot(
+                db,
                 ctx,
                 overlays,
                 SnapshotChange {
@@ -803,7 +833,7 @@ impl Session {
     }
 
     // session.go:663
-    fn schedule_idle_cache_clean(&self) {
+    fn schedule_idle_cache_clean(&self, db: tsrs_compiler::ProgramDb<'db>) {
         let mut state = self.idle_cache_clean.lock().unwrap();
         if state.closed {
             return;
@@ -819,7 +849,7 @@ impl Session {
         let generation = state.generation;
 
         let s = Weak::clone(&self.self_ref);
-        state.timer = Some(after_func(IDLE_CACHE_CLEAN_DELAY, move || {
+        state.timer = Some(after_scoped(&self.workers, IDLE_CACHE_CLEAN_DELAY, move || {
             let Some(s) = s.upgrade() else {
                 return;
             };
@@ -840,6 +870,7 @@ impl Session {
             let ctx = s.background_context();
             let (file_changes, overlays, ata_changes, new_config) = s.flush_changes(&ctx);
             s.update_snapshot(
+                db,
                 &ctx,
                 overlays,
                 SnapshotChange {
@@ -902,14 +933,14 @@ impl Session {
     // (Telemetry is not ported: the hook is kept and nothing is sent.)
     fn send_project_info_telemetry_for_new_projects(
         &self,
-        _old_snapshot: &Snapshot,
-        _new_snapshot: &Snapshot,
+        _old_snapshot: &Snapshot<'db>,
+        _new_snapshot: &Snapshot<'db>,
     ) {
         if !self.options.telemetry_enabled {}
     }
 
     // session.go:1018
-    pub fn snapshot(&self) -> Arc<Snapshot> {
+    pub fn snapshot(&self) -> Arc<Snapshot<'db>> {
         Arc::clone(self.snapshot.read().unwrap().as_ref().expect("session is closed"))
     }
 
@@ -920,20 +951,22 @@ impl Session {
     // snapshotMu), guaranteeing it stays alive until the caller calls Deref.
     fn get_snapshot(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         request: ResourceRequest,
         caller_ref: bool,
-    ) -> Arc<Snapshot> {
-        self.get_snapshot_with_cached_project_lookup(ctx, request, caller_ref, None)
+    ) -> Arc<Snapshot<'db>> {
+        self.get_snapshot_with_cached_project_lookup(db, ctx, request, caller_ref, None)
     }
 
     fn get_snapshot_with_cached_project_lookup(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         request: ResourceRequest,
         caller_ref: bool,
         cached_snapshot_id: Option<u64>,
-    ) -> Arc<Snapshot> {
+    ) -> Arc<Snapshot<'db>> {
         let _update = tsrs_core::runslots::blocking(|| self.snapshot_update_mu.lock().unwrap());
         self.cancel_scheduled_snapshot_update();
 
@@ -945,6 +978,7 @@ impl Session {
             // Sending the requested URI ensures that the project for this URI is loaded.
             return self
                 .update_snapshot_with(
+                    db,
                     ctx,
                     overlays,
                     SnapshotChange {
@@ -1016,6 +1050,7 @@ impl Session {
 
         drop(guard);
         self.update_snapshot_with(
+            db,
             ctx,
             overlays,
             SnapshotChange {
@@ -1031,11 +1066,14 @@ impl Session {
     // session.go:1099
     fn get_snapshot_and_default_project(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         uri: &lsproto::DocumentUri,
         caller_ref: bool,
-    ) -> Result<(Arc<Snapshot>, Shared<Project>, Arc<LanguageService>), lsproto::Error> {
+    ) -> Result<(Arc<Snapshot<'db>>, Shared<Project<'db>>, Arc<LanguageService<'db>>), lsproto::Error>
+    {
         let snapshot = self.get_snapshot(
+            db,
             ctx,
             ResourceRequest { documents: vec![uri.clone()], ..Default::default() },
             caller_ref,
@@ -1056,7 +1094,7 @@ impl Session {
         let language_service = Arc::new(new_language_service(
             ProjectID(project.id().0),
             &project.get_program().unwrap(),
-            Arc::<Snapshot>::clone(&snapshot),
+            Arc::<Snapshot<'db>>::clone(&snapshot),
             &uri.file_name(),
         ));
         Ok((snapshot, project, language_service))
@@ -1065,25 +1103,31 @@ impl Session {
     // session.go:1118
     pub fn get_language_service(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         uri: &lsproto::DocumentUri,
-    ) -> Result<Arc<LanguageService>, lsproto::Error> {
+    ) -> Result<Arc<LanguageService<'db>>, lsproto::Error> {
         let (_, _, language_service) =
-            self.get_snapshot_and_default_project(ctx, uri, false /*callerRef*/)?;
+            self.get_snapshot_and_default_project(db, ctx, uri, false /*callerRef*/)?;
         Ok(language_service)
     }
 
     // session.go:1126
     pub fn get_language_service_and_projects_for_file(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         uri: &lsproto::DocumentUri,
     ) -> Result<
-        (Shared<Project>, Arc<LanguageService>, Vec<Arc<dyn tsrs_ls::Project>>),
+        (
+            Shared<Project<'db>>,
+            Arc<LanguageService<'db>>,
+            Vec<Arc<dyn tsrs_ls::Project<'db> + 'db>>,
+        ),
         lsproto::Error,
     > {
         let (snapshot, project, default_ls) =
-            self.get_snapshot_and_default_project(ctx, uri, false /*callerRef*/)?;
+            self.get_snapshot_and_default_project(db, ctx, uri, false /*callerRef*/)?;
         // !!! TODO: sheetal:  Get other projects that contain the file with symlink
         let all_projects = snapshot.get_language_service_projects_containing_file(uri);
         Ok((project, default_ls, all_projects))
@@ -1093,13 +1137,15 @@ impl Session {
     // can add projects containing another declaration of a merged symbol during the same request.
     pub fn get_projects_for_file_cached(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         uri: &lsproto::DocumentUri,
-        cache: &mut ProjectLookupCache,
-    ) -> Vec<Arc<dyn tsrs_ls::Project>> {
+        cache: &mut ProjectLookupCache<'db>,
+    ) -> Vec<Arc<dyn tsrs_ls::Project<'db> + 'db>> {
         let cached_snapshot_id =
             if cache.projects.contains_key(uri) { cache.snapshot_id } else { None };
         let snapshot = self.get_snapshot_with_cached_project_lookup(
+            db,
             ctx,
             ResourceRequest {
                 configured_project_documents: vec![uri.clone()],
@@ -1125,10 +1171,12 @@ impl Session {
     // session.go:1136
     pub fn get_projects_for_file(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         uri: &lsproto::DocumentUri,
-    ) -> Vec<Arc<dyn tsrs_ls::Project>> {
+    ) -> Vec<Arc<dyn tsrs_ls::Project<'db> + 'db>> {
         let snapshot = self.get_snapshot(
+            db,
             ctx,
             ResourceRequest {
                 configured_project_documents: vec![uri.clone()],
@@ -1150,10 +1198,12 @@ impl Session {
     // every project in a solution, like file rename.
     pub fn get_language_services_for_documents_loading_project_tree(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         uris: &[lsproto::DocumentUri],
-    ) -> Vec<Arc<LanguageService>> {
+    ) -> Vec<Arc<LanguageService<'db>>> {
         let snapshot = self.get_snapshot(
+            db,
             ctx,
             ResourceRequest {
                 documents: uris.to_vec(),
@@ -1176,7 +1226,7 @@ impl Session {
             Some(Arc::new(new_language_service(
                 ProjectID(project.id().0),
                 &program,
-                Arc::<Snapshot>::clone(&snapshot),
+                Arc::<Snapshot<'db>>::clone(&snapshot),
                 &active_file,
             )))
         }));
@@ -1186,11 +1236,13 @@ impl Session {
     // session.go:1181
     pub fn get_language_service_for_project_with_file(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
-        project: &Project,
+        project: &Project<'db>,
         uri: &lsproto::DocumentUri,
-    ) -> Option<Arc<LanguageService>> {
+    ) -> Option<Arc<LanguageService<'db>>> {
         let snapshot = self.get_snapshot(
+            db,
             ctx,
             ResourceRequest { projects: vec![project.id()], ..Default::default() },
             false, /*callerRef*/
@@ -1215,11 +1267,13 @@ impl Session {
     // for the duration of fn.
     pub fn with_snapshot_loading_project_tree(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         requested_project_trees: Option<Set<Path>>,
-        f: impl FnOnce(&Arc<Snapshot>),
+        f: impl FnOnce(&Arc<Snapshot<'db>>),
     ) {
         let snapshot = self.get_snapshot(
+            db,
             ctx,
             ResourceRequest {
                 project_tree: Some(ProjectTreeRequest::new(requested_project_trees)),
@@ -1234,11 +1288,13 @@ impl Session {
     // session.go:1216
     pub fn with_snapshot_for_document(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         uri: &lsproto::DocumentUri,
-        f: impl FnOnce(&Arc<Snapshot>),
+        f: impl FnOnce(&Arc<Snapshot<'db>>),
     ) {
         let snapshot = self.get_snapshot(
+            db,
             ctx,
             ResourceRequest { documents: vec![uri.clone()], ..Default::default() },
             true, /*callerRef*/
@@ -1255,10 +1311,12 @@ impl Session {
     // with the request-level snapshot instead.
     pub fn get_current_language_service_with_auto_imports(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         uri: &lsproto::DocumentUri,
-    ) -> Result<Arc<LanguageService>, lsproto::Error> {
+    ) -> Result<Arc<LanguageService<'db>>, lsproto::Error> {
         let snapshot = self.get_snapshot(
+            db,
             ctx,
             ResourceRequest {
                 documents: vec![uri.clone()],
@@ -1291,12 +1349,16 @@ impl Session {
     // snapshot has been disposed.
     pub fn with_language_service_and_snapshot(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         uri: &lsproto::DocumentUri,
-        f: impl FnOnce(Arc<LanguageService>, Arc<Snapshot>) -> Result<Option<AsyncWork>, lsproto::Error>,
-    ) -> Result<Option<AsyncWork>, lsproto::Error> {
+        f: impl FnOnce(
+            Arc<LanguageService<'db>>,
+            Arc<Snapshot<'db>>,
+        ) -> Result<Option<AsyncWork<'db>>, lsproto::Error>,
+    ) -> Result<Option<AsyncWork<'db>>, lsproto::Error> {
         let (snapshot, _, language_service) =
-            self.get_snapshot_and_default_project(ctx, uri, true /*callerRef*/)?;
+            self.get_snapshot_and_default_project(db, ctx, uri, true /*callerRef*/)?;
         let async_work = f(language_service, Arc::clone(&snapshot));
         match async_work {
             Err(err) => {
@@ -1321,11 +1383,13 @@ impl Session {
     // if other changes haven't been adopted in the meantime.
     pub fn get_language_service_with_auto_imports(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
-        base_snapshot: &Arc<Snapshot>,
+        base_snapshot: &Arc<Snapshot<'db>>,
         uri: &lsproto::DocumentUri,
-    ) -> Result<Arc<LanguageService>, lsproto::Error> {
+    ) -> Result<Arc<LanguageService<'db>>, lsproto::Error> {
         let new_snapshot = self.snapshot_host.clone_snapshot_with_auto_imports(
+            db,
             ctx,
             base_snapshot,
             uri,
@@ -1353,8 +1417,8 @@ impl Session {
     // session.go:1295
     fn try_adopt_snapshot_change_in_background(
         &self,
-        base_snapshot: Arc<Snapshot>,
-        new_snapshot: Arc<Snapshot>,
+        base_snapshot: Arc<Snapshot<'db>>,
+        new_snapshot: Arc<Snapshot<'db>>,
     ) {
         // The clone's initial ref (1) is transferred to adoptSnapshotChange,
         // which will either promote it as the session's current snapshot or
@@ -1377,10 +1441,11 @@ impl Session {
     // host changes flushed alongside it are adopted separately.
     pub fn api_update(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         api_file_changes: &FileChangeSummary,
-        api_request: Option<Arc<APISnapshotRequest>>,
-    ) -> Result<Arc<Snapshot>, lsproto::Error> {
+        api_request: Option<Arc<APISnapshotRequest<'db>>>,
+    ) -> Result<Arc<Snapshot<'db>>, lsproto::Error> {
         let _update = tsrs_core::runslots::blocking(|| self.snapshot_update_mu.lock().unwrap());
         self.cancel_scheduled_snapshot_update();
 
@@ -1401,6 +1466,7 @@ impl Session {
 
         let file_system_override = fs.is_some();
         let new_snapshot = self.update_snapshot_ref(
+            db,
             ctx,
             Arc::clone(&overlays),
             SnapshotChange {
@@ -1419,6 +1485,7 @@ impl Session {
                 // The API request is rejected as a unit, but host changes were already
                 // flushed and must still advance the canonical session snapshot.
                 self.update_snapshot(
+                    db,
                     ctx,
                     overlays,
                     SnapshotChange {
@@ -1438,8 +1505,8 @@ impl Session {
     // as the session's current snapshot without blocking the caller.
     pub fn try_adopt_snapshot_in_background(
         &self,
-        base_snapshot: Arc<Snapshot>,
-        new_snapshot: Arc<Snapshot>,
+        base_snapshot: Arc<Snapshot<'db>>,
+        new_snapshot: Arc<Snapshot<'db>>,
     ) {
         self.snapshot_host.retain_snapshot(&new_snapshot);
         self.try_adopt_snapshot_change_in_background(base_snapshot, new_snapshot);
@@ -1450,7 +1517,11 @@ impl Session {
     // snapshot so future requests benefit from the work already done. If the
     // session has moved on, the snapshot is discarded; the next request needing
     // auto-imports will redo the work on the latest snapshot.
-    fn adopt_snapshot_change(&self, base_snapshot: &Arc<Snapshot>, new_snapshot: &Arc<Snapshot>) {
+    fn adopt_snapshot_change(
+        &self,
+        base_snapshot: &Arc<Snapshot<'db>>,
+        new_snapshot: &Arc<Snapshot<'db>>,
+    ) {
         let mut guard = self.snapshot.write().unwrap();
         let old_snapshot = Arc::clone(guard.as_ref().expect("session is closed"));
         if Arc::ptr_eq(&old_snapshot, base_snapshot) {
@@ -1500,8 +1571,14 @@ impl Session {
     }
 
     // session.go:1344
-    pub fn update_snapshot(&self, ctx: &Context, overlays: OverlayMap, change: SnapshotChange) {
-        self.update_snapshot_with(ctx, overlays, change, false);
+    pub fn update_snapshot(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        ctx: &Context,
+        overlays: OverlayMap,
+        change: SnapshotChange<'db>,
+    ) {
+        self.update_snapshot_with(db, ctx, overlays, change, false);
     }
 
     // session.go:1352
@@ -1511,27 +1588,30 @@ impl Session {
     // to be alive when returned. The caller must call snapshot.Deref() when done.
     fn update_snapshot_ref(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         overlays: OverlayMap,
-        change: SnapshotChange,
-    ) -> Arc<Snapshot> {
-        self.update_snapshot_with(ctx, overlays, change, true).unwrap()
+        change: SnapshotChange<'db>,
+    ) -> Arc<Snapshot<'db>> {
+        self.update_snapshot_with(db, ctx, overlays, change, true).unwrap()
     }
 
     // session.go:1356 (Go `updateSnapshot`; returns nil when an API error rejects the snapshot and no caller ref
     // was requested)
     fn update_snapshot_with(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         overlays: OverlayMap,
-        change: SnapshotChange,
+        change: SnapshotChange<'db>,
         caller_ref: bool,
-    ) -> Option<Arc<Snapshot>> {
+    ) -> Option<Arc<Snapshot<'db>>> {
         let mut guard = self.snapshot.write().unwrap();
         let old_snapshot = Arc::clone(guard.as_ref().expect("session is closed"));
         let ctx = if has_locale(ctx) { ctx.clone() } else { self.with_current_locale(ctx) };
         let warm_change = WarmChange::of(&change);
         let new_snapshot = old_snapshot.clone_snapshot(
+            db,
             &ctx,
             change,
             overlays,
@@ -1594,7 +1674,7 @@ impl Session {
             let _ = s.update_content_mapper_registrations(ctx, &new_snapshot);
             s.publish_program_diagnostics(&old_snapshot, &new_snapshot);
             s.send_project_info_telemetry_for_new_projects(&old_snapshot, &new_snapshot);
-            s.warm_auto_import_cache(ctx, &warm_change, &old_snapshot, &new_snapshot);
+            s.warm_auto_import_cache(db, ctx, &warm_change, &old_snapshot, &new_snapshot);
         });
 
         Some(new_snapshot)
@@ -1774,7 +1854,7 @@ impl Session {
     fn update_content_mapper_registrations(
         &self,
         ctx: &Context,
-        snapshot: &Snapshot,
+        snapshot: &Snapshot<'db>,
     ) -> Result<(), lsproto::Error> {
         let Some(client) = &self.client else {
             return Ok(());
@@ -1823,31 +1903,34 @@ impl Session {
     // session.go:1600
     fn update_watches(
         &self,
-        old_snapshot: &Snapshot,
-        new_snapshot: &Snapshot,
+        old_snapshot: &Snapshot<'db>,
+        new_snapshot: &Snapshot<'db>,
     ) -> Result<(), String> {
         let mut errors: Vec<lsproto::Error> = Vec::new();
         let start = Instant::now();
         let ctx = self.background_context();
         let old_configs = &old_snapshot.config_file_registry.configs;
         let new_configs = &new_snapshot.config_file_registry.configs;
-        let mut added: Vec<Shared<ConfigFileEntry>> = Vec::new();
-        let mut removed: Vec<Shared<ConfigFileEntry>> = Vec::new();
-        let mut changed: Vec<(Shared<ConfigFileEntry>, Shared<ConfigFileEntry>)> = Vec::new();
+        let mut added: Vec<Shared<ConfigFileEntry<'db>>> = Vec::new();
+        let mut removed: Vec<Shared<ConfigFileEntry<'db>>> = Vec::new();
+        let mut changed: Vec<(Shared<ConfigFileEntry<'db>>, Shared<ConfigFileEntry<'db>>)> =
+            Vec::new();
         diff_maps_func(
             old_configs,
             new_configs,
-            |a: &Shared<ConfigFileEntry>, b: &Shared<ConfigFileEntry>| {
+            |a: &Shared<ConfigFileEntry<'db>>, b: &Shared<ConfigFileEntry<'db>>| {
                 a.root_files_watch.id() == b.root_files_watch.id()
             },
-            Some(|_: &Path, added_entry: &Shared<ConfigFileEntry>| added.push(added_entry.clone())),
-            Some(|_: &Path, removed_entry: &Shared<ConfigFileEntry>| {
+            Some(|_: &Path, added_entry: &Shared<ConfigFileEntry<'db>>| {
+                added.push(added_entry.clone());
+            }),
+            Some(|_: &Path, removed_entry: &Shared<ConfigFileEntry<'db>>| {
                 removed.push(removed_entry.clone());
             }),
             Some(
                 |_: &Path,
-                 old_entry: &Shared<ConfigFileEntry>,
-                 new_entry: &Shared<ConfigFileEntry>| {
+                 old_entry: &Shared<ConfigFileEntry<'db>>,
+                 new_entry: &Shared<ConfigFileEntry<'db>>| {
                     changed.push((old_entry.clone(), new_entry.clone()));
                 },
             ),
@@ -1888,9 +1971,9 @@ impl Session {
 
         let old_projects = old_snapshot.project_collection.projects_by_id();
         let new_projects = new_snapshot.project_collection.projects_by_id();
-        let mut added_projects: Vec<Shared<Project>> = Vec::new();
-        let mut removed_projects: Vec<Shared<Project>> = Vec::new();
-        let mut modified_projects: Vec<(Shared<Project>, Shared<Project>)> = Vec::new();
+        let mut added_projects: Vec<Shared<Project<'db>>> = Vec::new();
+        let mut removed_projects: Vec<Shared<Project<'db>>> = Vec::new();
+        let mut modified_projects: Vec<(Shared<Project<'db>>, Shared<Project<'db>>)> = Vec::new();
         // (Go updates watches from inside the diff callbacks; they are collected first and applied in order.)
         diff_ordered_maps(
             &old_projects,
@@ -2013,8 +2096,12 @@ impl Session {
     pub fn flush_changes(
         &self,
         ctx: &Context,
-    ) -> (FileChangeSummary, OverlayMap, FxHashMap<ID, Arc<ATAStateChange>>, Option<UserPreferences>)
-    {
+    ) -> (
+        FileChangeSummary,
+        OverlayMap,
+        FxHashMap<ID, Arc<ATAStateChange<'db>>>,
+        Option<UserPreferences>,
+    ) {
         let mut pending = self.pending_file_changes.lock().unwrap();
         let mut pending_ata = self.pending_ata_changes.lock().unwrap();
         let pending_ata_changes = std::mem::take(&mut *pending_ata);
@@ -2054,10 +2141,10 @@ impl Session {
 
     // session.go:1733
     // logProjectChanges logs information about projects that have changed between snapshots
-    fn log_project_changes(&self, old_snapshot: &Snapshot, new_snapshot: &Snapshot) {
+    fn log_project_changes(&self, old_snapshot: &Snapshot<'db>, new_snapshot: &Snapshot<'db>) {
         let mut logged_project_changes = false;
         let verbose = self.logger.is_verbose();
-        let mut log_project = |project: &Project| {
+        let mut log_project = |project: &Project<'db>| {
             let mut builder = String::new();
             project.print(
                 verbose, /*writeFileNames*/
@@ -2069,7 +2156,7 @@ impl Session {
         };
         let old_projects = old_snapshot.project_collection.projects_by_id();
         let new_projects = new_snapshot.project_collection.projects_by_id();
-        let events: std::cell::RefCell<Vec<(u8, Shared<Project>)>> =
+        let events: std::cell::RefCell<Vec<(u8, Shared<Project<'db>>)>> =
             std::cell::RefCell::new(Vec::new());
         diff_ordered_maps(
             &old_projects,
@@ -2099,7 +2186,7 @@ impl Session {
     }
 
     // session.go:1765
-    fn log_cache_stats(&self, snapshot: &Snapshot) {
+    fn log_cache_stats(&self, snapshot: &Snapshot<'db>) {
         let mut parse_cache_size = 0;
         let mut extended_config_count = 0;
         if self.logger.is_verbose() {
@@ -2259,7 +2346,11 @@ impl Session {
     }
 
     // session.go:1863
-    fn publish_program_diagnostics(&self, old_snapshot: &Snapshot, new_snapshot: &Snapshot) {
+    fn publish_program_diagnostics(
+        &self,
+        old_snapshot: &Snapshot<'db>,
+        new_snapshot: &Snapshot<'db>,
+    ) {
         if !self.options.push_diagnostics_enabled {
             return;
         }
@@ -2291,7 +2382,7 @@ impl Session {
         let new_projects = new_snapshot.project_collection.projects_by_id();
         let old_open_projects = old_snapshot.project_collection.get_open_configured_projects();
         let new_open_projects = new_snapshot.project_collection.get_open_configured_projects();
-        let events: std::cell::RefCell<Vec<(u8, Shared<Project>)>> =
+        let events: std::cell::RefCell<Vec<(u8, Shared<Project<'db>>)>> =
             std::cell::RefCell::new(Vec::new());
         diff_ordered_maps(
             &old_projects,
@@ -2374,7 +2465,7 @@ impl Session {
         &self,
         ctx: &Context,
         config_file_path: &str,
-        diagnostics: &[P<Diagnostic>],
+        diagnostics: &[P<'db, Diagnostic<'db>>],
         converters: &Converters,
     ) {
         let diagnostics =
@@ -2459,10 +2550,11 @@ impl Session {
     // session.go:2046
     fn warm_auto_import_cache(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         change: &WarmChange,
-        _old_snapshot: &Snapshot,
-        new_snapshot: &Arc<Snapshot>,
+        _old_snapshot: &Snapshot<'db>,
+        new_snapshot: &Arc<Snapshot<'db>>,
     ) {
         if change.changed.len() == 1 {
             let changed_file = change.changed[0].clone();
@@ -2534,6 +2626,7 @@ impl Session {
                 ..Default::default()
             };
             let cloned_snapshot = new_snapshot.clone_snapshot(
+                db,
                 &warm_ctx,
                 warm_change,
                 new_snapshot.overlays(),
@@ -2561,7 +2654,7 @@ struct WarmChange {
 }
 
 impl WarmChange {
-    fn of(change: &SnapshotChange) -> WarmChange {
+    fn of(change: &SnapshotChange<'_>) -> WarmChange {
         WarmChange { changed: change.file_changes.changed.keys().iter().cloned().collect() }
     }
 }
@@ -2582,7 +2675,7 @@ fn has_content_mapper_operation_timing(timing: &contentmapper::MapperTimings) ->
 }
 
 // session.go:1937
-fn should_publish_program_diagnostics(p: &Project, snapshot_id: u64) -> bool {
+fn should_publish_program_diagnostics(p: &Project<'_>, snapshot_id: u64) -> bool {
     if p.kind != Kind::Configured || p.program.is_none() || p.program_last_update != snapshot_id {
         return false;
     }
@@ -2592,7 +2685,7 @@ fn should_publish_program_diagnostics(p: &Project, snapshot_id: u64) -> bool {
 const IDLE_CACHE_CLEAN_DELAY: Duration = Duration::from_secs(30);
 
 // The deferred work a `WithLanguageServiceAndSnapshot` callback hands back (Go `func() error`).
-pub type AsyncWork = Box<dyn FnOnce() -> Result<(), lsproto::Error> + Send>;
+pub type AsyncWork<'db> = Box<dyn FnOnce() -> Result<(), lsproto::Error> + Send + 'db>;
 
 // Go `defer cancel()`.
 struct CancelOnDrop(CancelFunc);
@@ -2604,9 +2697,9 @@ impl Drop for CancelOnDrop {
 }
 
 // Go `defer snapshot.Deref()`.
-struct DerefOnDrop<'a>(&'a Arc<Snapshot>);
+struct DerefOnDrop<'db, 'a>(&'a Arc<Snapshot<'db>>);
 
-impl Drop for DerefOnDrop<'_> {
+impl Drop for DerefOnDrop<'_, '_> {
     fn drop(&mut self) {
         self.0.deref();
     }
@@ -2618,7 +2711,7 @@ fn tsrs_overlays(fs: &OverlayFS) -> OverlayMap {
 
 /// Membership from one snapshot, owned by one request in one session. Snapshot IDs are session-local.
 #[derive(Default)]
-pub struct ProjectLookupCache {
+pub struct ProjectLookupCache<'db> {
     snapshot_id: Option<u64>,
-    projects: FxHashMap<lsproto::DocumentUri, Vec<Arc<dyn tsrs_ls::Project>>>,
+    projects: FxHashMap<lsproto::DocumentUri, Vec<Arc<dyn tsrs_ls::Project<'db> + 'db>>>,
 }

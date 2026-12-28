@@ -16,7 +16,7 @@ use super::json::{
 use super::params::Params;
 use super::setup::{Setup, SnapshotCtx, touching_property_name_at_utf16};
 
-fn setup<'h>(host: &'h dyn CheckerHost, p: &Params) -> CheckerResult<Setup<'h>> {
+fn setup<'db, 'h>(host: &'h dyn CheckerHost<'db>, p: &Params) -> CheckerResult<Setup<'db, 'h>> {
     Setup::new(host, p.u64("snapshot")?, p.project()?)
 }
 
@@ -58,7 +58,7 @@ fn go_type_data_name(tag: TypeDataTag) -> &'static str {
 }
 
 /// Go `t.AsXxx()` (a `t.data.(*Xxx)` type assertion).
-fn tagged(t: P<Type>, tag: TypeDataTag) -> CheckerResult<P<Type>> {
+fn tagged<'db>(t: P<'db, Type<'db>>, tag: TypeDataTag) -> CheckerResult<P<'db, Type<'db>>> {
     if t.data_tag() == tag {
         Ok(t)
     } else {
@@ -71,20 +71,20 @@ fn tagged(t: P<Type>, tag: TypeDataTag) -> CheckerResult<P<Type>> {
 }
 
 /// Go `t.AsInterfaceType()` (nil for non-interfaces) followed by a field read.
-fn interface_of(t: &Type) -> CheckerResult<&tsrs_checker::InterfaceType> {
+fn interface_of<'db, 'a>(t: &'a Type<'db>) -> CheckerResult<&'a tsrs_checker::InterfaceType<'db>> {
     t.try_as_interface_type().ok_or_else(|| go_panic(GO_NIL_DEREF))
 }
 
 // --- Location / position types ---
 
-pub fn get_type_at_location(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_type_at_location(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let node = s.resolve_node(p.string("location")?)?;
     let t = s.c().get_type_at_location(node);
     s.type_response(t)
 }
 
-pub fn get_type_at_locations(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_type_at_locations(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let locations = p.string_array("locations")?;
     let mut out = Vec::with_capacity(locations.len());
@@ -96,7 +96,7 @@ pub fn get_type_at_locations(host: &dyn CheckerHost, p: &Params) -> CheckerResul
     Ok(Value::Array(out))
 }
 
-pub fn get_type_at_position(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_type_at_position(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let file = s.source_file(&p.document("file")?)?;
     let node = touching_property_name_at_utf16(file, p.u32("position")?);
@@ -104,7 +104,7 @@ pub fn get_type_at_position(host: &dyn CheckerHost, p: &Params) -> CheckerResult
     s.type_response(t)
 }
 
-pub fn get_types_at_positions(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_types_at_positions(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let file = s.source_file(&p.document("file")?)?;
     let positions = p.u32_array("positions")?;
@@ -138,7 +138,10 @@ pub enum TypeProperty {
     MappedTemplateType,
 }
 
-fn type_property(t: P<Type>, property: TypeProperty) -> CheckerResult<Option<P<Type>>> {
+fn type_property<'db>(
+    t: P<'db, Type<'db>>,
+    property: TypeProperty,
+) -> CheckerResult<Option<P<'db, Type<'db>>>> {
     Ok(match property {
         TypeProperty::Target => {
             if !t.flags().intersects(
@@ -197,7 +200,10 @@ fn type_property(t: P<Type>, property: TypeProperty) -> CheckerResult<Option<P<T
 }
 
 /// Go `handleGetRootOfConditionalType`.
-pub fn get_root_of_conditional_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_root_of_conditional_type(
+    host: &dyn CheckerHost<'_>,
+    p: &Params,
+) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let id = p.u32("objectId")?;
     let t = s.resolve_type(id)?;
@@ -229,7 +235,7 @@ pub fn get_root_of_conditional_type(host: &dyn CheckerHost, p: &Params) -> Check
 
 /// Go `resolveTypePropertyOfType`.
 pub fn resolve_type_property(
-    host: &dyn CheckerHost,
+    host: &dyn CheckerHost<'_>,
     p: &Params,
     property: TypeProperty,
 ) -> CheckerResult<Value> {
@@ -249,14 +255,14 @@ pub enum TypeArrayProperty {
 }
 
 /// Go `resolveTypeArrayPropertyOfType` (nil/empty → `[]`, json/v2's encoding of a nil slice).
-pub fn resolve_type_array_property(
-    host: &dyn CheckerHost,
+pub fn resolve_type_array_property<'db>(
+    host: &dyn CheckerHost<'db>,
     p: &Params,
     property: TypeArrayProperty,
 ) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let t = s.resolve_type(p.u32("objectId")?)?;
-    let types: &[P<Type>] = match property {
+    let types: &[P<'db, Type<'db>>] = match property {
         TypeArrayProperty::Types => {
             if !t.flags().intersects(TypeFlags::UnionOrIntersection | TypeFlags::TemplateLiteral) {
                 return Err(go_panic("Unhandled case in Type.Types"));
@@ -282,7 +288,7 @@ pub enum TypeSymbolProperty {
 
 /// Go `resolveSymbolPropertyOfType` (no checker).
 pub fn resolve_type_symbol_property(
-    host: &dyn CheckerHost,
+    host: &dyn CheckerHost<'_>,
     p: &Params,
     property: TypeSymbolProperty,
 ) -> CheckerResult<Value> {
@@ -317,7 +323,7 @@ pub enum TypeOp {
 
 /// `field` is the param name holding the type id ("type" or "objectId", per the pinned params struct).
 pub fn type_op(
-    host: &dyn CheckerHost,
+    host: &dyn CheckerHost<'_>,
     p: &Params,
     field: &str,
     op: TypeOp,
@@ -347,7 +353,7 @@ pub fn type_op(
 }
 
 /// Go `handleGetNullableType`.
-pub fn get_nullable_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_nullable_type(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let t = s.resolve_type(p.u32("type")?)?;
     let flags = TypeFlags::from_bits_retain(p.i32("flags")? as u32);
@@ -356,7 +362,7 @@ pub fn get_nullable_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Va
 }
 
 /// Go `handleGetStringLiteralType`.
-pub fn get_string_literal_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_string_literal_type(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let t = s.c().get_string_literal_type_exported(&tsrs_core::stringutil::encode_js_string(
         p.string("value")?,
@@ -365,7 +371,7 @@ pub fn get_string_literal_type(host: &dyn CheckerHost, p: &Params) -> CheckerRes
 }
 
 /// Go `handleGetNumberLiteralType`.
-pub fn get_number_literal_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_number_literal_type(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let value = super::json::number_literal_value_from_json(p.raw("value"))?;
     let t = s.c().get_number_literal_type_exported(value);
@@ -373,14 +379,17 @@ pub fn get_number_literal_type(host: &dyn CheckerHost, p: &Params) -> CheckerRes
 }
 
 /// Go `handleGetBigIntLiteralType`.
-pub fn get_big_int_literal_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_big_int_literal_type(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let t = s.c().get_big_int_literal_type_exported(p.bool("negative")?, p.string("base10Value")?);
     s.type_response(t)
 }
 
 /// Go `handleGetJsxIntrinsicTagNamesAt` (nil/empty → `[]`, json/v2's encoding of a nil slice).
-pub fn get_jsx_intrinsic_tag_names_at(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_jsx_intrinsic_tag_names_at(
+    host: &dyn CheckerHost<'_>,
+    p: &Params,
+) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let node = s.resolve_node(p.string("location")?)?;
     let props = s.c().get_jsx_intrinsic_tag_names_at(node);
@@ -392,7 +401,7 @@ pub fn get_jsx_intrinsic_tag_names_at(host: &dyn CheckerHost, p: &Params) -> Che
 
 /// Go `handleGetPrivateIdentifierPropertyOfType`.
 pub fn get_private_identifier_property_of_type(
-    host: &dyn CheckerHost,
+    host: &dyn CheckerHost<'_>,
     p: &Params,
 ) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
@@ -408,7 +417,11 @@ pub enum TypeListOp {
     TypeArguments,
 }
 
-pub fn type_list_op(host: &dyn CheckerHost, p: &Params, op: TypeListOp) -> CheckerResult<Value> {
+pub fn type_list_op(
+    host: &dyn CheckerHost<'_>,
+    p: &Params,
+    op: TypeListOp,
+) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let t = s.resolve_type(p.u32("type")?)?;
     let types = match op {
@@ -435,7 +448,7 @@ pub enum TypePredicateOp {
 }
 
 pub fn type_predicate_op(
-    host: &dyn CheckerHost,
+    host: &dyn CheckerHost<'_>,
     p: &Params,
     op: TypePredicateOp,
 ) -> CheckerResult<Value> {
@@ -447,14 +460,14 @@ pub fn type_predicate_op(
     }))
 }
 
-pub fn is_type_assignable_to(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn is_type_assignable_to(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let source = s.resolve_type(p.u32("source")?)?;
     let target = s.resolve_type(p.u32("target")?)?;
     Ok(Value::Bool(s.c().is_type_assignable_to_exported(source, target)))
 }
 
-pub fn get_properties_of_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_properties_of_type(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let t = s.resolve_type(p.u32("type")?)?;
     let props = s.c().get_properties_of_type_exported(t);
@@ -464,14 +477,17 @@ pub fn get_properties_of_type(host: &dyn CheckerHost, p: &Params) -> CheckerResu
     s.symbols_response(props)
 }
 
-pub fn get_apparent_properties_of_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_apparent_properties_of_type(
+    host: &dyn CheckerHost<'_>,
+    p: &Params,
+) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let t = s.resolve_type(p.u32("objectId")?)?;
     let props = s.c().get_apparent_properties(t);
     s.symbols_response(&props)
 }
 
-pub fn get_property_of_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_property_of_type(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let t = s.resolve_type(p.u32("type")?)?;
     let prop = s.c().get_property_of_type_exported(
@@ -481,7 +497,10 @@ pub fn get_property_of_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult
     s.opt_symbol_response(prop)
 }
 
-pub fn get_type_of_property_of_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_type_of_property_of_type(
+    host: &dyn CheckerHost<'_>,
+    p: &Params,
+) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let t = s.resolve_type(p.u32("type")?)?;
     let prop_type = s.c().get_type_of_property_of_type_exported(
@@ -491,7 +510,7 @@ pub fn get_type_of_property_of_type(host: &dyn CheckerHost, p: &Params) -> Check
     s.opt_type_response(prop_type)
 }
 
-pub fn get_index_infos_of_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_index_infos_of_type(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let t = s.resolve_type(p.u32("type")?)?;
     let infos = s.c().get_index_infos_of_type_exported(t);
@@ -505,7 +524,7 @@ pub fn get_index_infos_of_type(host: &dyn CheckerHost, p: &Params) -> CheckerRes
     Ok(Value::Array(out))
 }
 
-pub fn get_index_info_of_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_index_info_of_type(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let t = s.resolve_type(p.u32("type")?)?;
     let kind = p.i32("kind")?;
@@ -522,7 +541,7 @@ pub fn get_index_info_of_type(host: &dyn CheckerHost, p: &Params) -> CheckerResu
     }
 }
 
-pub fn get_signatures_of_type(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_signatures_of_type(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let t = s.resolve_type(p.u32("type")?)?;
     let kind = match p.i32("kind")? {
@@ -545,7 +564,11 @@ pub enum NodeTypeOp {
     FromTypeNode,
 }
 
-pub fn node_type_op(host: &dyn CheckerHost, p: &Params, op: NodeTypeOp) -> CheckerResult<Value> {
+pub fn node_type_op(
+    host: &dyn CheckerHost<'_>,
+    p: &Params,
+    op: NodeTypeOp,
+) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let node = s.resolve_node(p.string("location")?)?;
     let t = match op {
@@ -556,7 +579,7 @@ pub fn node_type_op(host: &dyn CheckerHost, p: &Params, op: NodeTypeOp) -> Check
 }
 
 pub fn get_contextual_type_for_argument(
-    host: &dyn CheckerHost,
+    host: &dyn CheckerHost<'_>,
     p: &Params,
 ) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
@@ -567,13 +590,16 @@ pub fn get_contextual_type_for_argument(
     s.opt_type_response(Some(t))
 }
 
-pub fn is_context_sensitive(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn is_context_sensitive(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let node = s.resolve_node(p.string("location")?)?;
     Ok(Value::Bool(s.c().is_context_sensitive_exported(node)))
 }
 
-pub fn get_type_of_symbol_at_location(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_type_of_symbol_at_location(
+    host: &dyn CheckerHost<'_>,
+    p: &Params,
+) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     let node = s.resolve_node(p.string("location")?)?;
@@ -582,7 +608,7 @@ pub fn get_type_of_symbol_at_location(host: &dyn CheckerHost, p: &Params) -> Che
 }
 
 /// Go `handleGetConstantValue` → `ConstantValueResponse { isNumber, value }`.
-pub fn get_constant_value(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_constant_value(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let node = s.resolve_node(p.string("location")?)?;
     let value = s.c().get_constant_value(node);
@@ -592,14 +618,17 @@ pub fn get_constant_value(host: &dyn CheckerHost, p: &Params) -> CheckerResult<V
     Ok(o.build())
 }
 
-pub fn get_resolved_signature(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_resolved_signature(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let node = s.resolve_node(p.string("location")?)?;
     let sig = s.c().get_resolved_signature_exported(node);
     s.signature_response(sig)
 }
 
-pub fn get_signature_from_declaration(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_signature_from_declaration(
+    host: &dyn CheckerHost<'_>,
+    p: &Params,
+) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let node = s.resolve_node(p.string("location")?)?;
     let sig = s.c().get_signature_from_declaration_exported(node);
@@ -610,7 +639,7 @@ pub fn get_signature_from_declaration(host: &dyn CheckerHost, p: &Params) -> Che
 
 /// Go `resolveTypeArrayPropertyOfSignature` (typeParameters; nil/empty → `[]`).
 pub fn get_type_parameters_of_signature(
-    host: &dyn CheckerHost,
+    host: &dyn CheckerHost<'_>,
     p: &Params,
 ) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
@@ -632,7 +661,7 @@ pub enum SignatureProperty {
 }
 
 pub fn signature_property(
-    host: &dyn CheckerHost,
+    host: &dyn CheckerHost<'_>,
     p: &Params,
     property: SignatureProperty,
 ) -> CheckerResult<Value> {
@@ -671,7 +700,7 @@ pub enum SignatureTypeOp {
 /// `field`: "objectId" for getReturnTypeOfSignature (`GetSignaturePropertyParams`), "signature" for
 /// getRestTypeOfSignature (`CheckerSignatureParams`).
 pub fn signature_type_op(
-    host: &dyn CheckerHost,
+    host: &dyn CheckerHost<'_>,
     p: &Params,
     field: &str,
     op: SignatureTypeOp,
@@ -692,7 +721,7 @@ pub enum ParameterAt {
 }
 
 pub fn signature_parameter_at(
-    host: &dyn CheckerHost,
+    host: &dyn CheckerHost<'_>,
     p: &Params,
     op: ParameterAt,
 ) -> CheckerResult<Value> {
@@ -708,7 +737,7 @@ pub fn signature_parameter_at(
 }
 
 /// Go `handleIsOptionalParameter`.
-pub fn is_optional_parameter(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn is_optional_parameter(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let node = s.resolve_node(p.string("location")?)?;
     if !tsrs_ast::is_parameter_declaration(node) {
@@ -718,7 +747,7 @@ pub fn is_optional_parameter(host: &dyn CheckerHost, p: &Params) -> CheckerResul
 }
 
 /// Go `handleGetRootSymbols`.
-pub fn get_root_symbols(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_root_symbols(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     let roots = s.c().get_root_symbols(symbol);
@@ -727,7 +756,7 @@ pub fn get_root_symbols(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Val
 
 /// Go `handleGetTypeArgumentsForResolvedSignature`.
 pub fn get_type_arguments_for_resolved_signature(
-    host: &dyn CheckerHost,
+    host: &dyn CheckerHost<'_>,
     p: &Params,
 ) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
@@ -737,7 +766,10 @@ pub fn get_type_arguments_for_resolved_signature(
 }
 
 /// Go `handleGetTypeOfAssignmentPattern`.
-pub fn get_type_of_assignment_pattern(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_type_of_assignment_pattern(
+    host: &dyn CheckerHost<'_>,
+    p: &Params,
+) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let node = s.resolve_node(p.string("location")?)?;
     if !is_supported_assignment_pattern(node) {
@@ -748,7 +780,7 @@ pub fn get_type_of_assignment_pattern(host: &dyn CheckerHost, p: &Params) -> Che
 }
 
 /// Go `isSupportedAssignmentPattern` (session.go).
-fn is_supported_assignment_pattern(node: P<tsrs_ast::Node>) -> bool {
+fn is_supported_assignment_pattern<'db>(node: P<'db, tsrs_ast::Node<'db>>) -> bool {
     if !tsrs_ast::is_assignment_pattern(node) {
         return false;
     }
@@ -770,7 +802,7 @@ fn is_supported_assignment_pattern(node: P<tsrs_ast::Node>) -> bool {
 
 /// Go `handleGetSymbolsOfParameterPropertyDeclaration`.
 pub fn get_symbols_of_parameter_property_declaration(
-    host: &dyn CheckerHost,
+    host: &dyn CheckerHost<'_>,
     p: &Params,
 ) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
@@ -792,7 +824,7 @@ pub fn get_symbols_of_parameter_property_declaration(
 }
 
 /// Go `handleIsValidPropertyAccess`.
-pub fn is_valid_property_access(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn is_valid_property_access(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let node = s.resolve_node(p.string("location")?)?;
     match node.kind() {
@@ -803,7 +835,10 @@ pub fn is_valid_property_access(host: &dyn CheckerHost, p: &Params) -> CheckerRe
     }
 }
 
-pub fn get_type_predicate_of_signature(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_type_predicate_of_signature(
+    host: &dyn CheckerHost<'_>,
+    p: &Params,
+) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let sig = s.resolve_signature(p.u64("signature")?)?;
     let Some(pred) = s.c().get_type_predicate_of_signature_exported(sig) else {
@@ -840,7 +875,7 @@ pub enum Intrinsic {
 }
 
 pub fn get_intrinsic_type(
-    host: &dyn CheckerHost,
+    host: &dyn CheckerHost<'_>,
     p: &Params,
     which: Intrinsic,
 ) -> CheckerResult<Value> {
@@ -865,7 +900,7 @@ pub fn get_intrinsic_type(
     s.type_response(t)
 }
 
-pub fn get_well_known_symbols(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_well_known_symbols(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let unknown = s.c().get_unknown_symbol();
     let undefined = s.c().get_undefined_symbol();
@@ -880,7 +915,7 @@ pub fn get_well_known_symbols(host: &dyn CheckerHost, p: &Params) -> CheckerResu
     Ok(o.build())
 }
 
-pub fn get_well_known_signatures(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_well_known_signatures(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let unknown = s.c().get_unknown_signature();
     let id = s.sd.scope.registry.register_signature(s.sd.project, s.checker_id, unknown)?;
@@ -890,7 +925,7 @@ pub fn get_well_known_signatures(host: &dyn CheckerHost, p: &Params) -> CheckerR
 }
 
 /// Go `handleGetProgramStatistics`: the API checker's counts plus the program's per-file counts.
-pub fn get_program_statistics(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_program_statistics(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let c = s.c();
     let mut symbol_count = c.symbol_count as usize;
@@ -921,7 +956,10 @@ pub fn get_program_statistics(host: &dyn CheckerHost, p: &Params) -> CheckerResu
 
 // --- Display ---
 
-fn enclosing(s: &Setup, p: &Params) -> CheckerResult<Option<P<tsrs_ast::Node>>> {
+fn enclosing<'db>(
+    s: &Setup<'db, '_>,
+    p: &Params,
+) -> CheckerResult<Option<P<'db, tsrs_ast::Node<'db>>>> {
     let location = p.string("location")?;
     if location.is_empty() {
         return Ok(None);
@@ -929,7 +967,7 @@ fn enclosing(s: &Setup, p: &Params) -> CheckerResult<Option<P<tsrs_ast::Node>>> 
     s.resolve_node(location).map(Some)
 }
 
-pub fn type_to_string(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn type_to_string(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let t = s.resolve_type(p.u32("type")?)?;
     let enclosing = enclosing(&s, p)?;
@@ -944,7 +982,7 @@ pub fn type_to_string(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value
 }
 
 /// Go `handleSignatureToString`.
-pub fn signature_to_string(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn signature_to_string(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let signature = s.resolve_signature(p.u64("signature")?)?;
     let location = enclosing(&s, p)?;
@@ -953,7 +991,7 @@ pub fn signature_to_string(host: &dyn CheckerHost, p: &Params) -> CheckerResult<
 }
 
 /// Go `handleSymbolToString`.
-pub fn symbol_to_string(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn symbol_to_string(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let mut s = setup(host, p)?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     let location = enclosing(&s, p)?;
@@ -964,7 +1002,7 @@ pub fn symbol_to_string(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Val
     Ok(Value::String(s.c().symbol_to_string_ex_exported(symbol, location, meaning, flags)))
 }
 
-pub fn type_to_type_node(host: &dyn CheckerHost, p: &Params) -> CheckerResult<CheckerResponse> {
+pub fn type_to_type_node(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<CheckerResponse> {
     let mut s = setup(host, p)?;
     let t = s.resolve_type(p.u32("type")?)?;
     let enclosing = enclosing(&s, p)?;
@@ -976,7 +1014,7 @@ pub fn type_to_type_node(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Ch
 }
 
 pub fn signature_to_signature_declaration(
-    host: &dyn CheckerHost,
+    host: &dyn CheckerHost<'_>,
     p: &Params,
 ) -> CheckerResult<CheckerResponse> {
     let mut s = setup(host, p)?;

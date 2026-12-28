@@ -26,7 +26,7 @@ fn suggest_remove_message() -> RuleMessage {
     }
 }
 
-fn is_underlying_type_string(t: P<Type>) -> bool {
+fn is_underlying_type_string<'db>(t: P<'db, Type<'db>>) -> bool {
     union_type_parts(&t).iter().all(|&part| {
         let parts = if part.flags().intersects(TypeFlags::Intersection) {
             part.types()
@@ -37,13 +37,13 @@ fn is_underlying_type_string(t: P<Type>) -> bool {
     })
 }
 
-fn is_any_literal(node: P<Node>) -> bool {
+fn is_any_literal<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_literal_expression(node)
         || ast::is_boolean_literal(node)
         || node.kind() == Kind::NullKeyword
 }
 
-fn is_fixable_identifier(node: P<Node>) -> bool {
+fn is_fixable_identifier<'db>(node: P<'db, Node<'db>>) -> bool {
     if node.kind() == Kind::Identifier {
         matches!(node.text(), "undefined" | "Infinity" | "NaN")
     } else {
@@ -74,16 +74,16 @@ fn escape_template_raw_text(text: &str) -> String {
     String::from_utf8(result).expect("inserting ASCII escapes preserves UTF-8")
 }
 
-fn node_text<'a>(context: &'a RuleContext<'_>, node: P<Node>) -> &'a str {
+fn node_text<'db, 'a>(context: &'a RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> &'a str {
     let range = trim_node_range(context.source_file, node);
     &context.source_file.text()[range.pos as usize..range.end as usize]
 }
 
-fn raw_text(node: P<Node>) -> &'static str {
+fn raw_text<'db>(node: P<'db, Node<'db>>) -> &'db str {
     node.template_literal_like_data().expect("template literal segment").raw_text
 }
 
-fn interpolation(span: P<Node>) -> (P<Node>, P<Node>) {
+fn interpolation<'db>(span: P<'db, Node<'db>>) -> (P<'db, Node<'db>>, P<'db, Node<'db>>) {
     if span.kind() == Kind::TemplateSpan {
         let span = span.as_template_span();
         (span.expression, span.literal)
@@ -93,7 +93,7 @@ fn interpolation(span: P<Node>) -> (P<Node>, P<Node>) {
     }
 }
 
-fn unwrap_literal_type(node: P<Node>) -> P<Node> {
+fn unwrap_literal_type<'db>(node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     if node.kind() == Kind::LiteralType { node.as_literal_type_node().literal } else { node }
 }
 
@@ -101,7 +101,7 @@ fn remove(range: Range) -> Fix {
     Fix { range, text: String::new() }
 }
 
-fn report_with_fixes(context: &mut RuleContext<'_>, range: Range, fixes: Option<Vec<Fix>>) {
+fn report_with_fixes(context: &mut RuleContext<'_, '_>, range: Range, fixes: Option<Vec<Fix>>) {
     let fixes = if context.options.fix {
         let Some(fixes) = fixes else {
             // Pinned headless output drops diagnostics whose fix text cannot be encoded as UTF-8.
@@ -119,22 +119,18 @@ fn report_with_fixes(context: &mut RuleContext<'_>, range: Range, fixes: Option<
     });
 }
 
-fn report_single_interpolation(
-    context: &mut RuleContext<'_>,
-    template: P<Node>,
-    expression: P<Node>,
-    literal: P<Node>,
+fn report_single_interpolation<'db>(
+    context: &mut RuleContext<'db, '_>,
+    template: P<'db, Node<'db>>,
+    expression: P<'db, Node<'db>>,
+    literal: P<'db, Node<'db>>,
     fix: bool,
 ) {
-    let interpolation_start = trim_node_range(context.source_file, expression).pos as usize;
-    let start = context.source_file.text()[..interpolation_start]
-        .char_indices()
-        .rev()
-        .nth(1)
-        .map_or(0, |(index, _)| index);
-    let range =
-        Range { pos: start as u32, end: literal.pos().expect_source("parsed lint node") + 1 };
-    let build_fixes = |context: &RuleContext<'_>| {
+    let range = Range {
+        pos: expression.pos().expect_source("parsed lint node") - 2,
+        end: literal.pos().expect_source("parsed lint node") + 1,
+    };
+    let build_fixes = |context: &RuleContext<'db, '_>| {
         let mut text = node_text(context, expression).to_string();
         let needs_parentheses = template.parent().is_some_and(|parent| {
             let parent_is_nullish_coalescing = parent.kind() == Kind::BinaryExpression
@@ -180,69 +176,11 @@ fn report_single_interpolation(
     });
 }
 
-fn has_comments_between_tokens(file: P<SourceFile>, mut pos: u32, end: u32) -> bool {
-    if pos >= end {
-        return false;
-    }
-    let mut scanner = tsrs_scanner::get_scanner_for_source_file(file, pos);
-    loop {
-        if utils::has_comments_in_range(file, Range { pos, end }) {
-            return true;
-        }
-        if scanner.token_start() >= end || scanner.token() == Kind::EndOfFile {
-            return false;
-        }
-        pos = scanner.token_end();
-        scanner.scan();
-    }
-}
-
-fn has_comments_in_node(file: P<SourceFile>, node: P<Node>) -> bool {
-    let mut pos = node.pos().expect_source("parsed lint node");
-    let end = node.end().expect_source("parsed lint node");
-    let mut has_children = false;
-    if node.for_each_child(&mut |child| {
-        has_children = true;
-        if has_comments_between_tokens(file, pos, child.pos().expect_source("parsed lint node"))
-            || has_comments_in_node(file, child)
-        {
-            return true;
-        }
-        pos = child.end().expect_source("parsed lint node");
-        false
-    }) {
-        return true;
-    }
-    if !has_children && ast::is_token_kind(node.kind()) {
-        return node.kind() != Kind::JsxText
-            && utils::has_comments_in_range(file, Range { pos, end });
-    }
-    has_comments_between_tokens(file, pos, end)
-}
-
-fn has_comments_in_interpolation(
-    context: &RuleContext<'_>,
-    expression: P<Node>,
-    literal: P<Node>,
-) -> bool {
-    let file = context.source_file;
-    let literal_start = trim_node_range(file, literal).pos;
-    let expression_pos = expression.pos().expect_source("parsed lint node");
-    let text = &file.text()[expression_pos as usize..literal_start as usize];
-    if !text.contains("//") && !text.contains("/*") {
-        return false;
-    }
-    has_comments_in_node(file, expression)
-        || utils::has_comments_in_range(
-            file,
-            Range { pos: literal.pos().expect_source("parsed lint node"), end: literal_start },
-        )
-}
-
-fn is_unnecessary_value_interpolation(
-    context: &RuleContext<'_>,
-    expression: P<Node>,
-    literal: P<Node>,
+fn is_unnecessary_value_interpolation<'db>(
+    context: &RuleContext<'db, '_>,
+    expression: P<'db, Node<'db>>,
+    prev_quasi_end: u32,
+    literal: P<'db, Node<'db>>,
 ) -> bool {
     if has_comments_in_interpolation(context, expression, literal) {
         return false;
@@ -268,9 +206,9 @@ fn is_unnecessary_value_interpolation(
     is_any_literal(expression) || expression.kind() == Kind::TemplateExpression
 }
 
-fn build_literal_replacement_text(
-    context: &RuleContext<'_>,
-    literal: P<Node>,
+fn build_literal_replacement_text<'db>(
+    context: &RuleContext<'db, '_>,
+    literal: P<'db, Node<'db>>,
     next_is_curly: bool,
 ) -> (Option<String>, bool, bool) {
     let range = trim_node_range(context.source_file, literal);
@@ -297,12 +235,11 @@ fn build_literal_replacement_text(
     (Some(text), starts_with_curly, update_next)
 }
 
-fn is_trivial_interpolation(
-    context: &RuleContext<'_>,
-    spans: &[P<Node>],
-    head: P<Node>,
-    expression: P<Node>,
-    literal: P<Node>,
+fn is_trivial_interpolation<'db>(
+    context: &RuleContext<'db, '_>,
+    spans: &[P<'db, Node<'db>>],
+    head: P<'db, Node<'db>>,
+    literal: P<'db, Node<'db>>,
 ) -> bool {
     spans.len() == 1
         && raw_text(head).is_empty()
@@ -310,7 +247,7 @@ fn is_trivial_interpolation(
         && !has_comments_in_interpolation(context, expression, literal)
 }
 
-fn is_enum_member_type(t: P<Type>) -> bool {
+fn is_enum_member_type<'db>(t: P<'db, Type<'db>>) -> bool {
     utils::type_recurser(t, &mut |part| {
         part.symbol()
             .and_then(|symbol| symbol.value_declaration())
@@ -318,7 +255,11 @@ fn is_enum_member_type(t: P<Type>) -> bool {
     })
 }
 
-fn check_template_spans(context: &mut RuleContext<'_>, spans: &[P<Node>], head: P<Node>) {
+fn check_template_spans<'db>(
+    context: &mut RuleContext<'db, '_>,
+    spans: &[P<'db, Node<'db>>],
+    head: P<'db, Node<'db>>,
+) {
     let mut next_is_curly = false;
     for index in (0..spans.len()).rev() {
         let prev_quasi_end = if index == 0 { head.end() } else { spans[index - 1].end() }
@@ -387,12 +328,12 @@ fn check_template_spans(context: &mut RuleContext<'_>, spans: &[P<Node>], head: 
     }
 }
 
-impl Rule for NoUnnecessaryTemplateExpression {
+impl<'db> Rule<'db> for NoUnnecessaryTemplateExpression {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::TemplateExpression | Kind::TemplateLiteralType))
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let (spans, head) = if node.kind() == Kind::TemplateExpression {
             if node.parent().is_some_and(|parent| parent.kind() == Kind::TaggedTemplateExpression) {
                 return;

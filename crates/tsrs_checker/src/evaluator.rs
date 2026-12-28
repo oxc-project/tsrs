@@ -3,34 +3,35 @@
 use crate::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-pub struct Result {
-    pub value: Option<LiteralValue>,
+pub struct Result<'db> {
+    pub value: Option<LiteralValue<'db>>,
     pub is_syntactically_string: bool,
     pub(crate) resolved_other_files: bool,
     pub has_external_references: bool,
 }
 
 pub(crate) fn new_result(
-    value: Option<LiteralValue>,
+    value: Option<LiteralValue<'_>>,
     is_syntactically_string: bool,
     resolved_other_files: bool,
     has_external_references: bool,
-) -> Result {
+) -> Result<'_> {
     Result { value, is_syntactically_string, resolved_other_files, has_external_references }
 }
 
 /// Go `type Evaluator func(expr *ast.Node, location *ast.Node) Result`, with the host passed back.
-pub(crate) type Evaluator<H> = fn(&mut H, P<Node>, P<Node>) -> Result;
+pub(crate) type Evaluator<'db, H> = fn(&mut H, P<'db, Node<'db>>, P<'db, Node<'db>>) -> Result<'db>;
 
 /// Go `NewEvaluator(evaluateEntity, outerExpressionsToSkip)(expr, location)`: the evaluator closure body, with its
 /// captured values passed explicitly.
-pub(crate) fn evaluate<H>(
+pub(crate) fn evaluate<'db, H>(
+    db: tsrs_ast::Db<'db>,
     host: &mut H,
-    evaluate_entity: Evaluator<H>,
+    evaluate_entity: Evaluator<'db, H>,
     outer_expressions_to_skip: ast::OuterExpressionKinds,
-    expr: P<Node>,
-    location: P<Node>,
-) -> Result {
+    expr: P<'db, Node<'db>>,
+    location: P<'db, Node<'db>>,
+) -> Result<'db> {
     let mut is_syntactically_string = false;
     let mut resolved_other_files = false;
     let mut has_external_references = false;
@@ -53,6 +54,7 @@ pub(crate) fn evaluate<H>(
     match expr.kind() {
         Kind::PrefixUnaryExpression => {
             let result = evaluate(
+                db,
                 host,
                 evaluate_entity,
                 outer_expressions_to_skip,
@@ -93,10 +95,22 @@ pub(crate) fn evaluate<H>(
         }
         Kind::BinaryExpression => {
             let bin = expr.as_binary_expression();
-            let left =
-                evaluate(host, evaluate_entity, outer_expressions_to_skip, bin.left(), location);
-            let right =
-                evaluate(host, evaluate_entity, outer_expressions_to_skip, bin.right(), location);
+            let left = evaluate(
+                db,
+                host,
+                evaluate_entity,
+                outer_expressions_to_skip,
+                bin.left(),
+                location,
+            );
+            let right = evaluate(
+                db,
+                host,
+                evaluate_entity,
+                outer_expressions_to_skip,
+                bin.right(),
+                location,
+            );
             let operator = bin.operator_token().kind();
             is_syntactically_string = (left.is_syntactically_string
                 || right.is_syntactically_string)
@@ -153,7 +167,7 @@ pub(crate) fn evaluate<H>(
                     None => s.push_str(right_str.unwrap()),
                 }
                 return Result {
-                    value: Some(LiteralValue::String(alloc_str(&s))),
+                    value: Some(LiteralValue::String(alloc_str(db, &s))),
                     is_syntactically_string,
                     resolved_other_files,
                     has_external_references,
@@ -170,6 +184,7 @@ pub(crate) fn evaluate<H>(
         }
         Kind::TemplateExpression => {
             return evaluate_template_expression(
+                db,
                 host,
                 evaluate_entity,
                 outer_expressions_to_skip,
@@ -198,13 +213,14 @@ pub(crate) fn evaluate<H>(
     Result { value: None, is_syntactically_string, resolved_other_files, has_external_references }
 }
 
-fn evaluate_template_expression<H>(
+fn evaluate_template_expression<'db, H>(
+    db: tsrs_ast::Db<'db>,
     host: &mut H,
-    evaluate_entity: Evaluator<H>,
+    evaluate_entity: Evaluator<'db, H>,
     outer_expressions_to_skip: ast::OuterExpressionKinds,
-    expr: P<Node>,
-    location: P<Node>,
-) -> Result {
+    expr: P<'db, Node<'db>>,
+    location: P<'db, Node<'db>>,
+) -> Result<'db> {
     let mut sb = String::new();
     let template = expr.as_template_expression();
     sb.push_str(template.head().text());
@@ -212,6 +228,7 @@ fn evaluate_template_expression<H>(
     let mut has_external_references = false;
     for span in template.template_spans().nodes() {
         let span_result = evaluate(
+            db,
             host,
             evaluate_entity,
             outer_expressions_to_skip,
@@ -232,14 +249,14 @@ fn evaluate_template_expression<H>(
         has_external_references = has_external_references || span_result.has_external_references;
     }
     Result {
-        value: Some(LiteralValue::String(alloc_str(&sb))),
+        value: Some(LiteralValue::String(alloc_str(db, &sb))),
         is_syntactically_string: true,
         resolved_other_files,
         has_external_references,
     }
 }
 
-pub fn any_to_string(v: LiteralValue) -> String {
+pub fn any_to_string(v: LiteralValue<'_>) -> String {
     match v {
         LiteralValue::String(s) => s.to_string(),
         LiteralValue::Number(n) => n.string(),
@@ -248,7 +265,7 @@ pub fn any_to_string(v: LiteralValue) -> String {
     }
 }
 
-pub(crate) fn is_truthy(v: LiteralValue) -> bool {
+pub(crate) fn is_truthy(v: LiteralValue<'_>) -> bool {
     match v {
         LiteralValue::String(s) => !s.is_empty(),
         LiteralValue::Number(n) => n.0 != 0.0 && !n.is_nan(),

@@ -16,16 +16,16 @@ enum State {
     Chained,
 }
 
-pub struct NoUnsafeMemberAccess {
+pub struct NoUnsafeMemberAccess<'db> {
     allow_optional_chaining: bool,
-    state_cache: FxHashMap<P<Node>, State>,
+    state_cache: FxHashMap<P<'db, Node<'db>>, State>,
 }
 
-fn data_type(ty: P<Type>) -> &'static str {
+fn data_type<'db>(ty: P<'db, Type<'db>>) -> &'static str {
     if utils::is_intrinsic_error_type(ty) { "`error` typed" } else { "`any`" }
 }
 
-impl NoUnsafeMemberAccess {
+impl<'db> NoUnsafeMemberAccess<'db> {
     pub fn new(options: &Value) -> Result<Self, String> {
         let object = match options {
             Value::Null => None,
@@ -45,7 +45,11 @@ impl NoUnsafeMemberAccess {
         Ok(Self { allow_optional_chaining, state_cache: FxHashMap::default() })
     }
 
-    fn check_member_expression(&mut self, node: P<Node>, context: &mut RuleContext<'_>) -> State {
+    fn check_member_expression(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) -> State {
         if self.allow_optional_chaining && node.question_dot_token().is_some() {
             self.state_cache.insert(node, State::Chained);
             return State::Chained;
@@ -120,14 +124,19 @@ impl NoUnsafeMemberAccess {
     }
 }
 
-impl Rule for NoUnsafeMemberAccess {
+impl<'db> Rule<'db> for NoUnsafeMemberAccess<'db> {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
             Listener::Enter(Kind::PropertyAccessExpression | Kind::ElementAccessExpression)
         )
     }
-    fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(
+        &mut self,
+        listener: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         self.check_member_expression(node, context);
         match listener {
             Listener::Enter(Kind::PropertyAccessExpression) => {}

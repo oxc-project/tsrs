@@ -17,9 +17,9 @@ use crate::type_matches_specifier::{
 };
 use crate::utils::{intersection_type_parts, union_type_parts};
 
-pub struct NoDeprecated {
+pub struct NoDeprecated<'db> {
     allow: Vec<TypeOrValueSpecifier>,
-    deprecations: Deprecations,
+    deprecations: Deprecations<'db>,
 }
 
 #[derive(Clone, Default)]
@@ -30,13 +30,17 @@ struct Deprecation {
 }
 
 #[derive(Default)]
-struct Deprecations {
-    symbols: FxHashMap<P<Symbol>, Deprecation>,
-    accessors: FxHashMap<(P<Symbol>, Kind), Deprecation>,
+struct Deprecations<'db> {
+    symbols: FxHashMap<P<'db, Symbol<'db>>, Deprecation>,
+    accessors: FxHashMap<(P<'db, Symbol<'db>>, Kind), Deprecation>,
 }
 
-impl Deprecations {
-    fn symbol(&mut self, context: &mut RuleContext<'_>, symbol: P<Symbol>) -> Deprecation {
+impl<'db> Deprecations<'db> {
+    fn symbol(
+        &mut self,
+        context: &mut RuleContext<'db, '_>,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> Deprecation {
         if let Some(info) = self.symbols.get(&symbol) {
             return info.clone();
         }
@@ -48,8 +52,8 @@ impl Deprecations {
 
     fn accessor(
         &mut self,
-        context: &mut RuleContext<'_>,
-        symbol: P<Symbol>,
+        context: &mut RuleContext<'db, '_>,
+        symbol: P<'db, Symbol<'db>>,
         kind: Kind,
     ) -> Deprecation {
         if let Some(info) = self.accessors.get(&(symbol, kind)) {
@@ -71,9 +75,9 @@ impl Deprecations {
     /// type has a member that `declaration` can inherit tags from.
     fn base(
         &mut self,
-        context: &mut RuleContext<'_>,
-        declaration: P<Node>,
-        seen: &mut Vec<P<Symbol>>,
+        context: &mut RuleContext<'db, '_>,
+        declaration: P<'db, Node<'db>>,
+        seen: &mut Vec<P<'db, Symbol<'db>>>,
     ) -> Option<Deprecation> {
         let mut container = declaration.parent()?;
         if container.kind() == Kind::Constructor {
@@ -81,7 +85,7 @@ impl Deprecations {
         }
         let symbol = declaration.symbol()?;
         let class_extends;
-        let (extends, implements): (&[P<Node>], &[P<Node>]) =
+        let (extends, implements): (&[P<'db, Node<'db>>], &[P<'db, Node<'db>>]) =
             if container.kind() == Kind::InterfaceDeclaration {
                 (ast::get_heritage_elements(container, Kind::ExtendsKeyword), &[])
             } else if ast::is_class_like(container) {
@@ -130,8 +134,8 @@ impl Deprecations {
     /// accessors fall back to the tags of the whole property.
     fn declarations(
         &mut self,
-        context: &mut RuleContext<'_>,
-        declarations: &[P<Node>],
+        context: &mut RuleContext<'db, '_>,
+        declarations: &[P<'db, Node<'db>>],
     ) -> Deprecation {
         let mut own = Deprecation::default();
         let mut inherit_doc = false;
@@ -176,7 +180,7 @@ impl Deprecations {
     }
 }
 
-fn jsdoc_deprecation_from_node(mut node: P<Node>) -> String {
+fn jsdoc_deprecation_from_node<'db>(mut node: P<'db, Node<'db>>) -> String {
     while !node.flags().intersects(NodeFlags::PossiblyContainsDeprecatedTag) {
         let Some(parent) = node.parent() else {
             return String::new();
@@ -202,19 +206,19 @@ fn jsdoc_deprecation_from_node(mut node: P<Node>) -> String {
     String::new()
 }
 
-fn jsdoc_deprecation(
-    context: &mut RuleContext<'_>,
-    deprecations: &mut Deprecations,
-    symbol: Option<P<Symbol>>,
+fn jsdoc_deprecation<'db>(
+    context: &mut RuleContext<'db, '_>,
+    deprecations: &mut Deprecations<'db>,
+    symbol: Option<P<'db, Symbol<'db>>>,
 ) -> Option<String> {
     let info = deprecations.symbol(context, symbol?);
     info.deprecated.then_some(info.reason)
 }
 
-fn search_aliases(
-    context: &mut RuleContext<'_>,
-    deprecations: &mut Deprecations,
-    symbol: Option<P<Symbol>>,
+fn search_aliases<'db>(
+    context: &mut RuleContext<'db, '_>,
+    deprecations: &mut Deprecations<'db>,
+    symbol: Option<P<'db, Symbol<'db>>>,
     check_target: bool,
 ) -> Option<String> {
     let mut symbol = symbol?;
@@ -247,7 +251,7 @@ fn search_aliases(
     None
 }
 
-fn is_node_callee_of_parent(node: P<Node>) -> bool {
+fn is_node_callee_of_parent<'db>(node: P<'db, Node<'db>>) -> bool {
     let Some(parent) = ast::walk_up_parenthesized_expressions(node.parent()) else {
         return false;
     };
@@ -264,7 +268,7 @@ fn is_node_callee_of_parent(node: P<Node>) -> bool {
     }
 }
 
-fn get_call_like_node(mut node: P<Node>) -> Option<P<Node>> {
+fn get_call_like_node<'db>(mut node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     while let Some(parent) = node.parent() {
         if parent.kind() != Kind::PropertyAccessExpression
             || parent.as_property_access_expression().name() != node
@@ -276,11 +280,11 @@ fn get_call_like_node(mut node: P<Node>) -> Option<P<Node>> {
     is_node_callee_of_parent(node).then_some(node)
 }
 
-fn call_like_deprecation_for_symbol(
-    context: &mut RuleContext<'_>,
-    deprecations: &mut Deprecations,
-    node: P<Node>,
-    symbol: Option<P<Symbol>>,
+fn call_like_deprecation_for_symbol<'db>(
+    context: &mut RuleContext<'db, '_>,
+    deprecations: &mut Deprecations<'db>,
+    node: P<'db, Node<'db>>,
+    symbol: Option<P<'db, Symbol<'db>>>,
 ) -> Option<String> {
     let parent = ast::walk_up_parenthesized_expressions(node.parent())?;
     let signature = context.checker.get_resolved_signature(parent, None, CheckMode::Normal);
@@ -313,12 +317,12 @@ fn call_like_deprecation_for_symbol(
     }
 }
 
-fn constituent_deprecation(
-    context: &mut RuleContext<'_>,
-    deprecations: &mut Deprecations,
-    constituents: &[P<Type>],
+fn constituent_deprecation<'db>(
+    context: &mut RuleContext<'db, '_>,
+    deprecations: &mut Deprecations<'db>,
+    constituents: &[P<'db, Type<'db>>],
     name: &str,
-) -> Option<(P<Type>, P<Symbol>, String)> {
+) -> Option<(P<'db, Type<'db>>, P<'db, Symbol<'db>>, String)> {
     constituents.iter().find_map(|&constituent| {
         let property = context.checker.get_property_of_type(constituent, name)?;
         search_aliases(context, deprecations, Some(property), true)
@@ -326,10 +330,10 @@ fn constituent_deprecation(
     })
 }
 
-fn jsx_attribute_deprecation(
-    context: &mut RuleContext<'_>,
-    deprecations: &mut Deprecations,
-    element: P<Node>,
+fn jsx_attribute_deprecation<'db>(
+    context: &mut RuleContext<'db, '_>,
+    deprecations: &mut Deprecations<'db>,
+    element: P<'db, Node<'db>>,
     name: &str,
 ) -> Option<String> {
     let tag = match element.kind() {
@@ -342,7 +346,7 @@ fn jsx_attribute_deprecation(
         .map(|(_, _, reason)| reason)
 }
 
-fn literal_name(t: P<Type>) -> Option<Cow<'static, str>> {
+fn literal_name<'db>(t: P<'db, Type<'db>>) -> Option<Cow<'db, str>> {
     match t.as_literal_type().value()? {
         LiteralValue::String(text) => Some(Cow::Borrowed(text)),
         LiteralValue::Number(value) => Some(Cow::Owned(value.to_string())),
@@ -351,10 +355,10 @@ fn literal_name(t: P<Type>) -> Option<Cow<'static, str>> {
     }
 }
 
-fn object_literal_property_name(
-    context: &mut RuleContext<'_>,
-    mut name: P<Node>,
-) -> Option<Cow<'static, str>> {
+fn object_literal_property_name<'db>(
+    context: &mut RuleContext<'db, '_>,
+    mut name: P<'db, Node<'db>>,
+) -> Option<Cow<'db, str>> {
     if name.kind() == Kind::ComputedPropertyName {
         name = name.as_computed_property_name().expression;
         if matches!(name.kind(), Kind::StringLiteral | Kind::NumericLiteral | Kind::BigIntLiteral) {
@@ -380,10 +384,10 @@ fn object_literal_property_name(
     .then(|| Cow::Borrowed(name.text()))
 }
 
-fn binding_pattern_source_type(
-    context: &mut RuleContext<'_>,
-    mut current: Option<P<Node>>,
-) -> Option<P<Type>> {
+fn binding_pattern_source_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    mut current: Option<P<'db, Node<'db>>>,
+) -> Option<P<'db, Type<'db>>> {
     while let Some(node) = current {
         match node.kind() {
             Kind::VariableDeclaration => {
@@ -427,11 +431,11 @@ fn binding_pattern_source_type(
     None
 }
 
-fn shorthand_property_deprecation(
-    context: &mut RuleContext<'_>,
-    deprecations: &mut Deprecations,
-    node: P<Node>,
-    source: P<Type>,
+fn shorthand_property_deprecation<'db>(
+    context: &mut RuleContext<'db, '_>,
+    deprecations: &mut Deprecations<'db>,
+    node: P<'db, Node<'db>>,
+    source: P<'db, Type<'db>>,
     name: &str,
 ) -> Option<String> {
     let property = context.checker.get_property_of_type(source, name);
@@ -447,10 +451,10 @@ fn shorthand_property_deprecation(
         })
 }
 
-fn deprecation_reason(
-    context: &mut RuleContext<'_>,
-    deprecations: &mut Deprecations,
-    node: P<Node>,
+fn deprecation_reason<'db>(
+    context: &mut RuleContext<'db, '_>,
+    deprecations: &mut Deprecations<'db>,
+    node: P<'db, Node<'db>>,
 ) -> Option<String> {
     if let Some(callee) = get_call_like_node(node) {
         let symbol = context.checker.get_symbol_at_location_exported(callee);
@@ -497,7 +501,7 @@ fn deprecation_reason(
     search_aliases(context, deprecations, symbol, true)
 }
 
-fn is_declaration(node: P<Node>) -> bool {
+fn is_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     let Some(parent) = node.parent() else {
         return false;
     };
@@ -543,7 +547,7 @@ fn is_declaration(node: P<Node>) -> bool {
     }
 }
 
-fn is_inside_import(mut current: Option<P<Node>>) -> bool {
+fn is_inside_import<'db>(mut current: Option<P<'db, Node<'db>>>) -> bool {
     while let Some(node) = current {
         match node.kind() {
             Kind::ImportDeclaration => return true,
@@ -556,7 +560,12 @@ fn is_inside_import(mut current: Option<P<Node>>) -> bool {
     false
 }
 
-fn report(context: &mut RuleContext<'_>, node: P<Node>, name: &str, reason: &str) {
+fn report<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    name: &str,
+    reason: &str,
+) {
     let (id, description) = if reason.is_empty() {
         ("deprecated", format!("`{name}` is deprecated."))
     } else {
@@ -565,7 +574,7 @@ fn report(context: &mut RuleContext<'_>, node: P<Node>, name: &str, reason: &str
     context.report_node(node, RuleMessage { id: id.into(), description, ..Default::default() });
 }
 
-impl NoDeprecated {
+impl<'db> NoDeprecated<'db> {
     pub fn new(options: &Value) -> Result<Self, String> {
         let object = match options {
             Value::Null => None,
@@ -582,7 +591,7 @@ impl NoDeprecated {
         Ok(Self { allow, deprecations: Deprecations::default() })
     }
 
-    fn check_identifier(&mut self, context: &mut RuleContext<'_>, node: P<Node>) {
+    fn check_identifier(&mut self, context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
         if is_declaration(node) || is_inside_import(Some(node)) {
             return;
         }
@@ -601,7 +610,11 @@ impl NoDeprecated {
         report(context, node, name, &reason);
     }
 
-    fn check_object_literal_property(&mut self, context: &mut RuleContext<'_>, node: P<Node>) {
+    fn check_object_literal_property(
+        &mut self,
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+    ) {
         let Some(parent) =
             node.parent().filter(|parent| parent.kind() == Kind::ObjectLiteralExpression)
         else {
@@ -653,7 +666,11 @@ impl NoDeprecated {
         report(context, name_node, if name.is_empty() { "\"\"" } else { &name }, &reason);
     }
 
-    fn check_element_access(&mut self, context: &mut RuleContext<'_>, node: P<Node>) {
+    fn check_element_access(
+        &mut self,
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+    ) {
         let element = node.as_element_access_expression();
         let t = context.checker.get_type_at_location(element.argument_expression);
         if !t.flags().intersects(
@@ -737,7 +754,7 @@ impl NoDeprecated {
     }
 }
 
-impl Rule for NoDeprecated {
+impl<'db> Rule<'db> for NoDeprecated<'db> {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -755,7 +772,7 @@ impl Rule for NoDeprecated {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         match node.kind() {
             Kind::Identifier => {
                 let Some(parent) = node.parent() else {

@@ -1,14 +1,14 @@
 use super::*;
 
-impl CommonJSModuleTransformer {
+impl<'db> CommonJSModuleTransformer<'db> {
     // Appends the down-level representation of an export to a statement list, returning the statement list.
     // commonjsmodule.go:560
     pub(crate) fn append_export_statement(
         &self,
-        statements: &mut Vec<P<Node>>,
-        seen: &mut Set<&'static str>,
-        export_name: P<Node>,
-        expression: P<Node>,
+        statements: &mut Vec<P<'db, Node<'db>>>,
+        seen: &mut Set<&'db str>,
+        export_name: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
         location: Option<TextRange>,
         allow_comments: bool,
         live_binding: bool,
@@ -32,12 +32,12 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:577
     fn create_export_statement(
         &self,
-        name: P<Node>,
-        value: P<Node>,
+        name: P<'db, Node<'db>>,
+        value: P<'db, Node<'db>>,
         location: Option<TextRange>,
         allow_comments: bool,
         live_binding: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let emit_context = self.emit_context();
         let statement = self.factory().new_expression_statement(self.create_export_expression(
             name,
@@ -59,11 +59,11 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:595
     pub(crate) fn create_export_expression(
         &self,
-        name: P<Node>,
-        value: P<Node>,
+        name: P<'db, Node<'db>>,
+        value: P<'db, Node<'db>>,
         location: Option<TextRange>,
         live_binding: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let expression = if live_binding {
             // For a live binding we emit a getter on `exports` that returns the value:
@@ -147,10 +147,10 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:680
     fn create_require_call(
         &self,
-        node: P<Node>, /*ImportDeclaration | ImportEqualsDeclaration | ExportDeclaration*/
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>, /*ImportDeclaration | ImportEqualsDeclaration | ExportDeclaration*/
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
-        let mut args: Vec<P<Node>> = Vec::new();
+        let mut args: Vec<P<'db, Node<'db>>> = Vec::new();
         let module_name = get_external_module_name_literal(
             f,
             node,
@@ -162,6 +162,7 @@ impl CommonJSModuleTransformer {
         if let Some(module_name) = module_name {
             args.push(
                 rewrite_module_specifier(
+                    self.base.factory().db,
                     &self.emit_context(),
                     Some(module_name),
                     &self.compiler_options,
@@ -183,7 +184,11 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:695
-    fn get_helper_expression_for_export(&self, node: P<Node>, inner_expr: P<Node>) -> P<Node> {
+    fn get_helper_expression_for_export(
+        &self,
+        node: P<'db, Node<'db>>,
+        inner_expr: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         if get_export_needs_import_star_helper(node) {
             return self
                 .visitor()
@@ -194,7 +199,11 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:702
-    fn get_helper_expression_for_import(&self, node: P<Node>, inner_expr: P<Node>) -> P<Node> {
+    fn get_helper_expression_for_import(
+        &self,
+        node: P<'db, Node<'db>>,
+        inner_expr: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         if get_import_needs_import_star_helper(node) {
             return self
                 .visitor()
@@ -211,7 +220,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:712
-    pub(crate) fn visit_top_level_import_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_top_level_import_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let f = self.factory();
         let emit_context = self.emit_context();
         if node.as_import_declaration().import_clause.is_none() {
@@ -222,8 +234,8 @@ impl CommonJSModuleTransformer {
             return Some(statement);
         }
 
-        let mut statements: Vec<P<Node>> = Vec::new();
-        let mut variables: Vec<P<Node>> = Vec::new();
+        let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
+        let mut variables: Vec<P<'db, Node<'db>>> = Vec::new();
         let namespace_declaration = ast::get_namespace_declaration_node(node);
         if let Some(namespace_declaration) = namespace_declaration
             && !ast::is_default_import(node)
@@ -274,8 +286,8 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:782
     pub(crate) fn visit_top_level_import_equals_declaration(
         &self,
-        node: P<Node>,
-    ) -> Option<P<Node>> {
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         // import m = n;
         assert!(
             ast::is_external_module_import_equals_declaration(node),
@@ -284,7 +296,7 @@ impl CommonJSModuleTransformer {
 
         let f = self.factory();
         let emit_context = self.emit_context();
-        let mut statements: Vec<P<Node>> = Vec::new();
+        let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
         if ast::has_syntactic_modifier(node, ModifierFlags::Export) {
             // export import m = require("mod");
             let statement = f.new_expression_statement(self.create_export_expression(
@@ -326,7 +338,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:829
-    pub(crate) fn visit_top_level_export_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_top_level_export_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let n = node.as_export_declaration();
         n.module_specifier?;
 
@@ -336,7 +351,7 @@ impl CommonJSModuleTransformer {
         if let Some(export_clause) = n.export_clause {
             if ast::is_named_exports(export_clause) {
                 // export { x, y } from "mod";
-                let mut statements: Vec<P<Node>> = Vec::new();
+                let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
                 let var_statement = f.new_variable_statement(
                     None, /*modifiers*/
                     f.new_variable_declaration_list(
@@ -433,7 +448,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:935
-    pub(crate) fn visit_top_level_export_assignment(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_top_level_export_assignment(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if node.as_export_assignment().is_export_equals {
             return None;
         }
@@ -448,7 +466,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:949
-    pub(crate) fn visit_top_level_function_declaration(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_top_level_function_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         if ast::has_syntactic_modifier(node, ModifierFlags::Export) {
             let f = self.factory();
             let mut v = self.visitor();
@@ -473,10 +494,13 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:968
-    pub(crate) fn visit_top_level_class_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_top_level_class_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let f = self.factory();
         let mut v = self.visitor();
-        let mut statements: Vec<P<Node>> = Vec::new();
+        let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
         if ast::has_syntactic_modifier(node, ModifierFlags::Export) {
             statements.push(f.update_class_declaration(
                 node,

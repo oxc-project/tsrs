@@ -40,3 +40,66 @@ pub use parsedoptions::*;
 pub use parsinghelpers::*;
 pub use showconfig::*;
 pub use tsconfigparsing::*;
+
+pub type ConfigDb<'db> = &'db ConfigStorage<'db>;
+pub struct ConfigStorage<'db> {
+    mapper_options: std::sync::Mutex<
+        rustc_hash::FxHashMap<
+            tsrs_core::P<'db, tsrs_core::CompilerOptions>,
+            std::sync::Weak<tsrs_core::CompilerOptions>,
+        >,
+    >,
+    pub files: tsrs_ast::FileStorage<'db>,
+    data: tsrs_core::arena::GraphArena<(
+        (TsConfigSourceFile<'db>, ExtendedConfigCacheEntry<'db>),
+        (SourceOutputAndProjectReference<'db>, ParsedCommandLine<'db>),
+    )>,
+}
+impl<'db> std::ops::Deref for ConfigStorage<'db> {
+    type Target = tsrs_ast::FileStorage<'db>;
+    fn deref(&self) -> &Self::Target {
+        &self.files
+    }
+}
+impl<'db> ConfigStorage<'db> {
+    pub fn store_config(
+        &'db self,
+        v: ParsedCommandLine<'db>,
+    ) -> tsrs_core::P<'db, ParsedCommandLine<'db>> {
+        self.data.writer().split().1.split().1.alloc(v)
+    }
+    pub fn new() -> Self {
+        Self {
+            mapper_options: std::sync::Mutex::default(),
+            files: tsrs_ast::FileStorage::new(65536),
+            data: tsrs_core::arena::GraphArena::new(4096),
+        }
+    }
+}
+
+impl Default for ConfigStorage<'_> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<'db> ConfigStorage<'db> {
+    /// Hosts can outlive the graph. Preserve the original options' identity
+    /// across overlapping mapper leases without pinning a closed project.
+    pub fn mapper_options(
+        &self,
+        options: tsrs_core::P<'db, tsrs_core::CompilerOptions>,
+    ) -> std::sync::Arc<tsrs_core::CompilerOptions> {
+        use std::sync::{Arc, Weak};
+        let mut live = self.mapper_options.lock().unwrap();
+        if let Some(entry) = live.get(&options).and_then(Weak::upgrade) {
+            return entry;
+        }
+        if live.len() == live.capacity() {
+            live.retain(|_, entry| entry.strong_count() != 0);
+        }
+        let copy = Arc::new(options.get().clone());
+        live.insert(options, Arc::downgrade(&copy));
+        copy
+    }
+}

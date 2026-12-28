@@ -93,7 +93,7 @@ impl TextWriter {
     }
 }
 
-impl EmitTextWriter for TextWriter {
+impl<'db> EmitTextWriter<'db> for TextWriter {
     fn clear(&mut self) {
         *self = TextWriter {
             new_line: std::mem::take(&mut self.new_line),
@@ -232,7 +232,7 @@ impl EmitTextWriter for TextWriter {
         self.write(text);
     }
 
-    fn write_symbol(&mut self, text: &str, _symbol: P<Symbol>) {
+    fn write_symbol(&mut self, text: &str, _symbol: P<'db, Symbol<'db>>) {
         self.write(text);
     }
 
@@ -256,7 +256,10 @@ pub(crate) fn get_indent_string(indent: u32, indent_size: usize) -> String {
     " ".repeat(indent as usize * indent_size)
 }
 
-pub fn new_text_writer(new_line: &str, indent_size: usize) -> Box<dyn EmitTextWriter> {
+pub fn new_text_writer<'db>(
+    new_line: &str,
+    indent_size: usize,
+) -> Box<dyn EmitTextWriter<'db> + 'db> {
     let mut indent_size = indent_size;
     if indent_size == 0 {
         indent_size = 4;

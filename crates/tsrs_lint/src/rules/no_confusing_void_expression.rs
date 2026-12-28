@@ -74,21 +74,24 @@ impl MessageId {
     }
 }
 
-fn insert_before(context: &RuleContext<'_>, node: P<Node>, text: &str) -> Fix {
+fn insert_before<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>, text: &str) -> Fix {
     let pos = trim_node_range(context.source_file, node).pos;
     Fix { range: Range { pos, end: pos }, text: text.into() }
 }
 
-fn insert_after(node: P<Node>, text: &str) -> Fix {
+fn insert_after<'db>(node: P<'db, Node<'db>>, text: &str) -> Fix {
     let end = node.end().expect_source("parsed lint node");
     Fix { range: Range { pos: end, end }, text: text.into() }
 }
 
-fn can_fix(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn can_fix<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> bool {
     get_constrained_type_at_location(context.checker, node).flags().intersects(TypeFlags::VoidLike)
 }
 
-fn is_void_returning_function(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn is_void_returning_function<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     if let Some(annotation) = node.type_node() {
         let t = context.checker.get_type_from_type_node(annotation);
         return union_type_parts(&t).iter().any(|t| t.flags().intersects(TypeFlags::Void));
@@ -107,7 +110,7 @@ fn is_void_returning_function(context: &mut RuleContext<'_>, node: P<Node>) -> b
     })
 }
 
-fn is_final_return(node: P<Node>) -> bool {
+fn is_final_return<'db>(node: P<'db, Node<'db>>) -> bool {
     let Some(block) = node.parent() else {
         return false;
     };
@@ -116,7 +119,7 @@ fn is_final_return(node: P<Node>) -> bool {
         && block.as_block().statements.nodes().last() == Some(&node)
 }
 
-fn return_fix(context: &RuleContext<'_>, statement: P<Node>) -> Fix {
+fn return_fix<'db>(context: &RuleContext<'db, '_>, statement: P<'db, Node<'db>>) -> Fix {
     let expression = statement.as_return_statement().expression().unwrap();
     let token = tsrs_scanner::scan_token_at_position(
         context.source_file,
@@ -157,7 +160,7 @@ impl NoConfusingVoidExpression {
         })
     }
 
-    fn find_invalid_ancestor(&self, mut node: P<Node>) -> Option<P<Node>> {
+    fn find_invalid_ancestor<'db>(&self, mut node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         loop {
             let parent = node.parent().expect("void expression parent");
             match parent.kind() {
@@ -190,7 +193,7 @@ impl NoConfusingVoidExpression {
         }
     }
 
-    fn check_expression(&self, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn check_expression<'db>(&self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let Some(ancestor) = self.find_invalid_ancestor(node) else {
             return;
         };
@@ -289,7 +292,7 @@ impl NoConfusingVoidExpression {
     }
 }
 
-impl Rule for NoConfusingVoidExpression {
+impl<'db> Rule<'db> for NoConfusingVoidExpression {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -299,7 +302,7 @@ impl Rule for NoConfusingVoidExpression {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         self.check_expression(node, context);
     }
 }

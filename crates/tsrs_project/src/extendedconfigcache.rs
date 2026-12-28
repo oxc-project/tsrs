@@ -8,50 +8,53 @@ use crate::overlayfs::Hash128;
 use crate::ownercache::{LoadArgs, OwnerCache, new_owner_cache};
 use crate::snapshotfs::FileSource;
 
-pub struct ExtendedConfigParseArgs<'a> {
+pub struct ExtendedConfigParseArgs<'db, 'a> {
     pub(crate) file_name: String,
     pub(crate) content: String,
     pub(crate) fs: Arc<dyn FileSource>,
     pub(crate) resolution_stack: Vec<Path>,
     // Borrowed by the one load that uses them; the parse retains neither (issue #646).
     pub(crate) host: &'a dyn ParseConfigHost,
-    pub(crate) cache: &'a dyn tsoptions::ExtendedConfigCache,
+    pub(crate) cache: crate::configfileregistrybuilder::ExtendedConfigLookup<'db>,
 }
 
 // The loader argument family of `ExtendedConfigCache` (`ownercache::LoadArgs`): each load borrows its own hosts.
-pub struct ExtendedConfigLoadArgs;
+pub struct ExtendedConfigLoadArgs<'db>(std::marker::PhantomData<&'db ()>);
 
-impl LoadArgs for ExtendedConfigLoadArgs {
-    type Args<'a> = ExtendedConfigParseArgs<'a>;
+impl<'db> LoadArgs for ExtendedConfigLoadArgs<'db> {
+    type Args<'a> = ExtendedConfigParseArgs<'db, 'a>;
 }
 
-pub struct ExtendedConfigCacheEntry {
+pub struct ExtendedConfigCacheEntry<'db> {
     // Go embeds *tsoptions.ExtendedConfigCacheEntry.
-    pub(crate) extended_config_cache_entry: P<tsoptions::ExtendedConfigCacheEntry>,
+    pub(crate) extended_config_cache_entry: P<'db, tsoptions::ExtendedConfigCacheEntry<'db>>,
     hash: Hash128,
 }
 
-pub type ExtendedConfigCache =
-    OwnerCache<Path, Arc<ExtendedConfigCacheEntry>, ExtendedConfigLoadArgs>;
+pub type ExtendedConfigCache<'db> =
+    OwnerCache<'db, Path, Arc<ExtendedConfigCacheEntry<'db>>, ExtendedConfigLoadArgs<'db>>;
 
 // extendedconfigcache.go:25
-pub(crate) fn new_extended_config_cache() -> ExtendedConfigCache {
+pub(crate) fn new_extended_config_cache<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+) -> ExtendedConfigCache<'db> {
     new_owner_cache(
-        |path: &Path, args: &ExtendedConfigParseArgs<'_>| {
+        move |path: &Path, args: &ExtendedConfigParseArgs<'db, '_>| {
             let extended_config_cache_entry = tsoptions::parse_extended_config(
+                db,
                 &args.file_name,
                 path.clone(),
                 &args.resolution_stack,
                 args.host,
-                Some(args.cache),
+                Some(&args.cache),
             );
             let hash = hash(&extended_config_cache_entry, args);
             Arc::new(ExtendedConfigCacheEntry { extended_config_cache_entry, hash })
         },
         Some(Box::new(
             |_path: &Path,
-             entry: &Arc<ExtendedConfigCacheEntry>,
-             args: &ExtendedConfigParseArgs<'_>| {
+             entry: &Arc<ExtendedConfigCacheEntry<'db>>,
+             args: &ExtendedConfigParseArgs<'db, '_>| {
                 entry.hash == 0 || entry.hash != hash(&entry.extended_config_cache_entry, args)
             },
         )),
@@ -61,7 +64,8 @@ pub(crate) fn new_extended_config_cache() -> ExtendedConfigCache {
         // would leave this snapshot owning a config it never releases, or listing one it never acquired that the
         // owner pass of `clone_snapshot` then finds released.
         Some(Box::new(
-            |stored: &Arc<ExtendedConfigCacheEntry>, parsed: &Arc<ExtendedConfigCacheEntry>| {
+            |stored: &Arc<ExtendedConfigCacheEntry<'db>>,
+             parsed: &Arc<ExtendedConfigCacheEntry<'db>>| {
                 stored.extended_config_cache_entry.extended_file_names()
                     == parsed.extended_config_cache_entry.extended_file_names()
             },
@@ -70,9 +74,9 @@ pub(crate) fn new_extended_config_cache() -> ExtendedConfigCache {
 }
 
 // extendedconfigcache.go:40
-fn hash(
-    entry: &tsoptions::ExtendedConfigCacheEntry,
-    args: &ExtendedConfigParseArgs<'_>,
+fn hash<'db>(
+    entry: &tsoptions::ExtendedConfigCacheEntry<'db>,
+    args: &ExtendedConfigParseArgs<'db, '_>,
 ) -> Hash128 {
     let mut hasher = xxhash_rust::xxh3::Xxh3::new();
     hasher.update(args.content.as_bytes());

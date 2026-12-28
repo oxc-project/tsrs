@@ -51,8 +51,8 @@ impl std::error::Error for EncodeError {}
 /// Called synchronously
 /// during encoding, once for each record including the nil sentinel and lists.
 /// Any retained AST handles still require their original owners.
-pub trait SourceVisitor: 'static {
-    fn record(&mut self, node: Option<P<Node>>);
+pub trait SourceVisitor<'db>: 'db {
+    fn record(&mut self, node: Option<P<'db, Node<'db>>>);
 
     /// The next record begins an attached `JSDoc` tree, outside the ordinary children.
     fn attachment(&mut self) {}
@@ -66,7 +66,7 @@ pub trait SourceVisitor: 'static {
 ///
 /// A shared `JSDoc` node can occur at several indices.
 /// Both this sort and the binary search decide which occurrence Go returns.
-pub fn sorted_node_indices(nodes: &[Option<P<Node>>]) -> Vec<NonZeroU32> {
+pub fn sorted_node_indices<'db>(nodes: &[Option<P<'db, Node<'db>>>]) -> Vec<NonZeroU32> {
     let mut indices: Vec<_> = nodes
         .iter()
         .enumerate()
@@ -84,14 +84,14 @@ pub fn sorted_node_indices(nodes: &[Option<P<Node>>]) -> Vec<NonZeroU32> {
 }
 
 /// Mutable state threaded through the generated `record_extended_data` dispatch.
-pub(crate) struct EncodeContext {
-    strs: StringTable<'static>,
+pub(crate) struct EncodeContext<'db> {
+    strs: StringTable<'db>,
     position_map: PositionMap,
     pub(crate) extended_data: Vec<u8>,
     structured_data: Vec<u8>,
 }
 
-impl EncodeContext {
+impl EncodeContext<'_> {
     fn utf16(&self, pos: TextPos) -> u32 {
         match pos {
             TextPos::Synthetic => u32::MAX,
@@ -105,7 +105,7 @@ fn append_u32s(buf: &mut Vec<u8>, values: &[u32]) {
 }
 
 /// Go `hasModifiers`.
-pub(crate) fn has_modifiers(modifiers: Option<P<ModifierList>>) -> bool {
+pub(crate) fn has_modifiers<'db>(modifiers: Option<P<'db, ModifierList<'db>>>) -> bool {
     modifiers.is_some_and(|m| !m.list.nodes().is_empty())
 }
 
@@ -113,12 +113,12 @@ pub(crate) fn has_modifiers(modifiers: Option<P<ModifierList>>) -> bool {
 pub(crate) trait Present {
     fn present(&self) -> bool;
 }
-impl Present for P<Node> {
+impl<'db> Present for P<'db, Node<'db>> {
     fn present(&self) -> bool {
         true
     }
 }
-impl Present for P<NodeList> {
+impl<'db> Present for P<'db, NodeList<'db>> {
     fn present(&self) -> bool {
         true
     }
@@ -133,13 +133,13 @@ pub(crate) fn present<T: Present + Copy>(v: T) -> bool {
 }
 
 /// Go `SourceFileHash`: the 128-bit content hash as 32 hex digits (hi then lo).
-pub fn source_file_hash(file: &SourceFile) -> String {
+pub fn source_file_hash(file: &SourceFile<'_>) -> String {
     let h = file.hash.get();
     format!("{:016x}{:016x}", (h >> 64) as u64, h as u64)
 }
 
 /// `source_file_hash` written into `out` without allocating.
-pub fn source_file_hash_into<'a>(file: &SourceFile, out: &'a mut [u8; 32]) -> &'a str {
+pub fn source_file_hash_into<'a>(file: &SourceFile<'_>, out: &'a mut [u8; 32]) -> &'a str {
     let h = file.hash.get();
     for (i, digit) in out.iter_mut().enumerate() {
         *digit = b"0123456789abcdef"[((h >> (124 - 4 * i)) & 0xf) as usize];
@@ -166,61 +166,71 @@ fn encode_parse_options(opts: ExternalModuleIndicatorOptions) -> u32 {
 /// Go `EncodeSourceFile`.
 ///
 /// The returned index owns the node properties and child links it exposes.
-pub fn encode_source_file(file: &SourceFile) -> Result<(Vec<u8>, NodeIndexTable), EncodeError> {
-    encode_node(file.as_node(), Some(file))
+pub fn encode_source_file(file: &SourceFile<'_>) -> Result<(Vec<u8>, NodeIndexTable), EncodeError> {
+    encode_node(file.db, file.as_node(), Some(file))
 }
 
 /// Go `EncodeNode`. The optional file supplies `JSDoc` and the position map.
 ///
 /// Synthesized nodes can refer to more than one arena. Only the walk needs
 /// those arenas, even when the caller keeps the resulting table.
-pub fn encode_node(
-    node: P<Node>,
-    source_file: Option<&SourceFile>,
+pub fn encode_node<'db>(
+    db: tsrs_ast::Db<'db>,
+    node: P<'db, Node<'db>>,
+    source_file: Option<&SourceFile<'db>>,
 ) -> Result<(Vec<u8>, NodeIndexTable), EncodeError> {
     let records = Records::new(source_file.map_or(0, |f| f.node_count.get()) + 2);
-    let (bytes, records) = encode_tree(node, source_file, records)?;
+    let (bytes, records) = encode_tree(db, node, source_file, records)?;
     Ok((bytes, NodeIndexTable::new(records, source_file)))
 }
 
-/// Encode a synthesized node without retaining an index.
-pub fn encode_node_bytes(node: P<Node>) -> Result<Vec<u8>, EncodeError> {
-    encode_bytes(node, None)
+/// Encode a one-shot source file with its `JSDoc` and position map, without retaining an index.
+pub fn encode_source_bytes(file: &SourceFile<'_>) -> Result<Vec<u8>, EncodeError> {
+    encode_bytes(file.db, file.as_node(), Some(file))
 }
 
-pub(crate) fn encode_bytes(
-    node: P<Node>,
-    file: Option<&SourceFile>,
+/// Encode a synthesized node without retaining an index.
+pub fn encode_node_bytes<'db>(
+    db: tsrs_ast::Db<'db>,
+    node: P<'db, Node<'db>>,
+) -> Result<Vec<u8>, EncodeError> {
+    encode_bytes(db, node, None)
+}
+
+pub(crate) fn encode_bytes<'db>(
+    db: tsrs_ast::Db<'db>,
+    node: P<'db, Node<'db>>,
+    file: Option<&SourceFile<'db>>,
 ) -> Result<Vec<u8>, EncodeError> {
     struct Ignore;
-    impl SourceVisitor for Ignore {
-        fn record(&mut self, _: Option<P<Node>>) {}
+    impl<'db> SourceVisitor<'db> for Ignore {
+        fn record(&mut self, _: Option<P<'db, Node<'db>>>) {}
     }
-    encode_tree(node, file, Ignore).map(|(bytes, _)| bytes)
+    encode_tree(db, node, file, Ignore).map(|(bytes, _)| bytes)
 }
 
 /// Encode a source file and visit its records in the same walk.
-pub fn encode_source_with<V: SourceVisitor>(
-    file: &SourceFile,
+pub fn encode_source_with<'db, V: SourceVisitor<'db>>(
+    file: &SourceFile<'db>,
     visitor: V,
 ) -> Result<(Vec<u8>, V), EncodeError> {
-    encode_tree(file.as_node(), Some(file), visitor)
+    encode_tree(file.db, file.as_node(), Some(file), visitor)
 }
 
 /// Walks `root` in exactly the order of the pinned encoder: Go `visitChildrenInEncodingOrder` (`VisitEachChild`
 /// except for `JSDocParameterTag` and `JSDocPropertyTag`) with the `VisitNodes` and `VisitModifiers` hooks
 /// overridden, then the node's `JSDoc`. `enter_node` gets each node, `enter_list` each `NodeList` (modifier lists
 /// only when non-empty); each returns the state that `leave` restores after the children.
-trait Walker {
-    fn enter_node(&mut self, node: P<Node>) -> (u32, u32);
-    fn enter_list(&mut self, list: &NodeList) -> (u32, u32);
+trait Walker<'db> {
+    fn enter_node(&mut self, node: P<'db, Node<'db>>) -> (u32, u32);
+    fn enter_list(&mut self, list: &NodeList<'db>) -> (u32, u32);
     fn attachment(&mut self);
     fn leave(&mut self, saved: (u32, u32));
 }
 
 /// Go `visitChildrenInEncodingOrder`: visits the children of node in the order of its child property mask bits,
 /// which is not always the order `VisitEachChild` uses.
-fn visit_children_in_encoding_order(v: &mut NodeVisitor, node: P<Node>) {
+fn visit_children_in_encoding_order<'db>(v: &mut NodeVisitor<'db>, node: P<'db, Node<'db>>) {
     match node.kind() {
         Kind::JSDocParameterTag | Kind::JSDocPropertyTag => {
             let tag = node.as_jsdoc_parameter_or_property_tag();
@@ -236,33 +246,36 @@ fn visit_children_in_encoding_order(v: &mut NodeVisitor, node: P<Node>) {
     }
 }
 
-fn walk_children<W: Walker + 'static>(
-    root: P<Node>,
-    file: Option<&SourceFile>,
+fn walk_children<'db, W: Walker<'db> + 'db>(
+    db: tsrs_ast::Db<'db>,
+    root: P<'db, Node<'db>>,
+    file: Option<&SourceFile<'db>>,
     state: &Rc<RefCell<W>>,
 ) {
     // Visitor hooks own their captures. Copy the existing arena handle for the
     // synchronous walk so the caller need only lend its file for this call.
     let file = file.map(SourceFile::as_p);
-    let visit: VisitFn = {
+    let visit: VisitFn<'db> = {
         let state = Rc::clone(state);
-        Rc::new(move |v: &mut NodeVisitor, node: P<Node>| -> Option<P<Node>> {
-            let saved = state.borrow_mut().enter_node(node);
-            visit_children_in_encoding_order(v, node);
-            if let Some(file) = file {
-                let visit = v.visit.clone().unwrap();
-                for &jsdoc in node.jsdoc(Some(file.get())) {
-                    state.borrow_mut().attachment();
-                    visit(v, jsdoc);
+        Rc::new(
+            move |v: &mut NodeVisitor<'db>, node: P<'db, Node<'db>>| -> Option<P<'db, Node<'db>>> {
+                let saved = state.borrow_mut().enter_node(node);
+                visit_children_in_encoding_order(v, node);
+                if let Some(file) = file {
+                    let visit = v.visit.clone().unwrap();
+                    for &jsdoc in node.jsdoc(Some(file.get())) {
+                        state.borrow_mut().attachment();
+                        visit(v, jsdoc);
+                    }
                 }
-            }
-            state.borrow_mut().leave(saved);
-            Some(node)
-        })
+                state.borrow_mut().leave(saved);
+                Some(node)
+            },
+        )
     };
     let visit_list = {
         let state = Rc::clone(state);
-        move |list: &NodeList, v: &mut NodeVisitor| {
+        move |list: &NodeList<'db>, v: &mut NodeVisitor<'db>| {
             let saved = state.borrow_mut().enter_list(list);
             v.visit_slice(list.nodes());
             state.borrow_mut().leave(saved);
@@ -272,7 +285,7 @@ fn walk_children<W: Walker + 'static>(
     let hooks = NodeVisitorHooks {
         visit_nodes: Some({
             let visit_list = Rc::clone(&visit_list);
-            Rc::new(move |list: Option<P<NodeList>>, v: &mut NodeVisitor| {
+            Rc::new(move |list: Option<P<'db, NodeList<'db>>>, v: &mut NodeVisitor<'db>| {
                 if let Some(list) = list {
                     visit_list(&list, v);
                 }
@@ -281,7 +294,7 @@ fn walk_children<W: Walker + 'static>(
         }),
         visit_modifiers: Some({
             let visit_list = Rc::clone(&visit_list);
-            Rc::new(move |mods: Option<P<ModifierList>>, v: &mut NodeVisitor| {
+            Rc::new(move |mods: Option<P<'db, ModifierList<'db>>>, v: &mut NodeVisitor<'db>| {
                 if let Some(m) = mods
                     && !m.list.nodes().is_empty()
                 {
@@ -292,7 +305,7 @@ fn walk_children<W: Walker + 'static>(
         }),
         ..Default::default()
     };
-    let mut visitor = new_node_visitor(Some(visit), None, hooks);
+    let mut visitor = new_node_visitor(db, Some(visit), None, hooks);
     visit_children_in_encoding_order(&mut visitor, root);
     if let Some(file) = file {
         let visit = visitor.visit.clone().unwrap();
@@ -303,18 +316,18 @@ fn walk_children<W: Walker + 'static>(
     }
 }
 
-struct EncodeState<R> {
-    cx: EncodeContext,
+struct EncodeState<'db, R> {
+    cx: EncodeContext<'db>,
     nodes: Vec<u8>,
     table: R,
-    node_index_map: Option<FxHashMap<P<Node>, u32>>,
+    node_index_map: Option<FxHashMap<P<'db, Node<'db>>, u32>>,
     parent_index: u32,
     node_count: u32,
     prev_index: u32,
     error: Option<EncodeError>,
 }
 
-impl<R> EncodeState<R> {
+impl<R> EncodeState<'_, R> {
     /// Go: `saveParentIndex := parentIndex; currentIndex := nodeCount; prevIndex = 0; parentIndex = currentIndex`.
     fn descend(&mut self) -> (u32, u32) {
         let saved = (self.parent_index, self.node_count);
@@ -331,8 +344,8 @@ impl<R> EncodeState<R> {
     }
 }
 
-impl<R: SourceVisitor> Walker for EncodeState<R> {
-    fn enter_list(&mut self, list: &NodeList) -> (u32, u32) {
+impl<'db, R: SourceVisitor<'db>> Walker<'db> for EncodeState<'db, R> {
+    fn enter_list(&mut self, list: &NodeList<'db>) -> (u32, u32) {
         self.node_count += 1;
         self.table.record(None);
         self.link_prev();
@@ -355,7 +368,7 @@ impl<R: SourceVisitor> Walker for EncodeState<R> {
         self.descend()
     }
 
-    fn enter_node(&mut self, node: P<Node>) -> (u32, u32) {
+    fn enter_node(&mut self, node: P<'db, Node<'db>>) -> (u32, u32) {
         self.node_count += 1;
         self.table.record(Some(node));
         self.link_prev();
@@ -395,7 +408,10 @@ impl<R: SourceVisitor> Walker for EncodeState<R> {
     }
 }
 
-fn get_node_data(node: P<Node>, cx: &mut EncodeContext) -> Result<u32, EncodeError> {
+fn get_node_data<'db>(
+    node: P<'db, Node<'db>>,
+    cx: &mut EncodeContext<'_>,
+) -> Result<u32, EncodeError> {
     let t = node_data_type(node);
     Ok(match t {
         NODE_DATA_TYPE_CHILDREN => {
@@ -418,9 +434,10 @@ fn get_node_data(node: P<Node>, cx: &mut EncodeContext) -> Result<u32, EncodeErr
     })
 }
 
-fn encode_tree<R: SourceVisitor>(
-    root: P<Node>,
-    source_file: Option<&SourceFile>,
+fn encode_tree<'db, R: SourceVisitor<'db>>(
+    db: tsrs_ast::Db<'db>,
+    root: P<'db, Node<'db>>,
+    source_file: Option<&SourceFile<'db>>,
     table: R,
 ) -> Result<(Vec<u8>, R), EncodeError> {
     let is_source_file = root.kind() == Kind::SourceFile;
@@ -498,7 +515,7 @@ fn encode_tree<R: SourceVisitor>(
     append_u32s(&mut state.nodes, &values);
 
     let state = Rc::new(RefCell::new(state));
-    walk_children(root, source_file, &state);
+    walk_children(db, root, source_file, &state);
     let mut state = Rc::try_unwrap(state).ok().expect("visitor released").into_inner();
     if let Some(e) = state.error.take() {
         return Err(e);
@@ -581,21 +598,21 @@ fn encode_tree<R: SourceVisitor>(
 
 /// Go `BuildNodeIndexTable`: the index table of `encode_source_file` without encoding. Indices are guaranteed to
 /// match because both use the same walk.
-pub fn build_node_index_table(file: &SourceFile) -> NodeIndexTable {
+pub fn build_node_index_table(file: &SourceFile<'_>) -> NodeIndexTable {
     let records = Records::new(file.node_count.get() + 2);
     NodeIndexTable::new(visit_source(file, records), Some(file))
 }
 
 /// Visit exactly the same records as `encode_source_with`, without encoding.
-pub fn visit_source<V: SourceVisitor>(file: &SourceFile, mut visitor: V) -> V {
+pub fn visit_source<'db, V: SourceVisitor<'db>>(file: &SourceFile<'db>, mut visitor: V) -> V {
     struct Indexer<V>(V, u32);
-    impl<V: SourceVisitor> Walker for Indexer<V> {
-        fn enter_node(&mut self, node: P<Node>) -> (u32, u32) {
+    impl<'db, V: SourceVisitor<'db>> Walker<'db> for Indexer<V> {
+        fn enter_node(&mut self, node: P<'db, Node<'db>>) -> (u32, u32) {
             self.0.record(Some(node));
             self.1 += 1;
             (0, self.1)
         }
-        fn enter_list(&mut self, _: &NodeList) -> (u32, u32) {
+        fn enter_list(&mut self, _: &NodeList<'db>) -> (u32, u32) {
             self.0.record(None);
             self.1 += 1;
             (0, self.1)
@@ -611,7 +628,7 @@ pub fn visit_source<V: SourceVisitor>(file: &SourceFile, mut visitor: V) -> V {
     visitor.record(None);
     visitor.record(Some(root));
     let state = Rc::new(RefCell::new(Indexer(visitor, 1)));
-    walk_children(root, Some(file), &state);
+    walk_children(file.db, root, Some(file), &state);
     let mut visitor = Rc::try_unwrap(state).ok().expect("visitor released").into_inner().0;
     visitor.finish(1);
     visitor
@@ -623,9 +640,9 @@ pub fn visit_source<V: SourceVisitor>(file: &SourceFile, mut visitor: V) -> V {
     clippy::unnecessary_wraps,
     reason = "Extended-data encoder callbacks share a fallible signature with encoders that can reject node data."
 )]
-pub(crate) fn record_extended_data_source_file(
-    node: P<Node>,
-    cx: &mut EncodeContext,
+pub(crate) fn record_extended_data_source_file<'db>(
+    node: P<'db, Node<'db>>,
+    cx: &mut EncodeContext<'_>,
 ) -> Result<(), EncodeError> {
     let sf = node.as_source_file();
     let text_index = cx.strs.add(sf.text(), Kind::SourceFile, node.pos(), node.end());
@@ -700,12 +717,12 @@ pub(crate) fn record_extended_data_source_file(
     Ok(())
 }
 
-fn record_template_like(
-    node: P<Node>,
+fn record_template_like<'db>(
+    node: P<'db, Node<'db>>,
     text: &str,
     raw_text: &str,
     flags: TokenFlags,
-    cx: &mut EncodeContext,
+    cx: &mut EncodeContext<'_>,
 ) {
     let text_index = cx.strs.add_js_string(text, node.kind(), node.pos(), node.end());
     let raw_index = cx.strs.add(raw_text, node.kind(), node.pos(), node.end());
@@ -716,9 +733,9 @@ fn record_template_like(
     clippy::unnecessary_wraps,
     reason = "Extended-data encoder callbacks share a fallible signature with encoders that can reject node data."
 )]
-pub(crate) fn record_extended_data_template_head(
-    node: P<Node>,
-    cx: &mut EncodeContext,
+pub(crate) fn record_extended_data_template_head<'db>(
+    node: P<'db, Node<'db>>,
+    cx: &mut EncodeContext<'_>,
 ) -> Result<(), EncodeError> {
     let n = node.as_template_head();
     record_template_like(node, n.text(), n.raw_text(), n.template_flags(), cx);
@@ -729,9 +746,9 @@ pub(crate) fn record_extended_data_template_head(
     clippy::unnecessary_wraps,
     reason = "Extended-data encoder callbacks share a fallible signature with encoders that can reject node data."
 )]
-pub(crate) fn record_extended_data_template_middle(
-    node: P<Node>,
-    cx: &mut EncodeContext,
+pub(crate) fn record_extended_data_template_middle<'db>(
+    node: P<'db, Node<'db>>,
+    cx: &mut EncodeContext<'_>,
 ) -> Result<(), EncodeError> {
     let n = node.as_template_middle();
     record_template_like(node, n.text(), n.raw_text(), n.template_flags(), cx);
@@ -742,16 +759,21 @@ pub(crate) fn record_extended_data_template_middle(
     clippy::unnecessary_wraps,
     reason = "Extended-data encoder callbacks share a fallible signature with encoders that can reject node data."
 )]
-pub(crate) fn record_extended_data_template_tail(
-    node: P<Node>,
-    cx: &mut EncodeContext,
+pub(crate) fn record_extended_data_template_tail<'db>(
+    node: P<'db, Node<'db>>,
+    cx: &mut EncodeContext<'_>,
 ) -> Result<(), EncodeError> {
     let n = node.as_template_tail();
     record_template_like(node, n.text(), n.raw_text(), n.template_flags(), cx);
     Ok(())
 }
 
-fn record_literal(node: P<Node>, text: &str, flags: TokenFlags, cx: &mut EncodeContext) {
+fn record_literal<'db>(
+    node: P<'db, Node<'db>>,
+    text: &str,
+    flags: TokenFlags,
+    cx: &mut EncodeContext<'_>,
+) {
     let text_index =
         if matches!(node.kind(), Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral) {
             cx.strs.add_js_string(text, node.kind(), node.pos(), node.end())
@@ -765,9 +787,9 @@ fn record_literal(node: P<Node>, text: &str, flags: TokenFlags, cx: &mut EncodeC
     clippy::unnecessary_wraps,
     reason = "Extended-data encoder callbacks share a fallible signature with encoders that can reject node data."
 )]
-pub(crate) fn record_extended_data_string_literal(
-    node: P<Node>,
-    cx: &mut EncodeContext,
+pub(crate) fn record_extended_data_string_literal<'db>(
+    node: P<'db, Node<'db>>,
+    cx: &mut EncodeContext<'_>,
 ) -> Result<(), EncodeError> {
     let n = node.as_string_literal();
     record_literal(node, n.text(), n.token_flags(), cx);
@@ -778,9 +800,9 @@ pub(crate) fn record_extended_data_string_literal(
     clippy::unnecessary_wraps,
     reason = "Extended-data encoder callbacks share a fallible signature with encoders that can reject node data."
 )]
-pub(crate) fn record_extended_data_numeric_literal(
-    node: P<Node>,
-    cx: &mut EncodeContext,
+pub(crate) fn record_extended_data_numeric_literal<'db>(
+    node: P<'db, Node<'db>>,
+    cx: &mut EncodeContext<'_>,
 ) -> Result<(), EncodeError> {
     let n = node.as_numeric_literal();
     record_literal(node, n.text(), n.token_flags(), cx);
@@ -791,9 +813,9 @@ pub(crate) fn record_extended_data_numeric_literal(
     clippy::unnecessary_wraps,
     reason = "Extended-data encoder callbacks share a fallible signature with encoders that can reject node data."
 )]
-pub(crate) fn record_extended_data_big_int_literal(
-    node: P<Node>,
-    cx: &mut EncodeContext,
+pub(crate) fn record_extended_data_big_int_literal<'db>(
+    node: P<'db, Node<'db>>,
+    cx: &mut EncodeContext<'_>,
 ) -> Result<(), EncodeError> {
     let n = node.as_big_int_literal();
     record_literal(node, n.text(), n.token_flags(), cx);
@@ -804,9 +826,9 @@ pub(crate) fn record_extended_data_big_int_literal(
     clippy::unnecessary_wraps,
     reason = "Extended-data encoder callbacks share a fallible signature with encoders that can reject node data."
 )]
-pub(crate) fn record_extended_data_regular_expression_literal(
-    node: P<Node>,
-    cx: &mut EncodeContext,
+pub(crate) fn record_extended_data_regular_expression_literal<'db>(
+    node: P<'db, Node<'db>>,
+    cx: &mut EncodeContext<'_>,
 ) -> Result<(), EncodeError> {
     let n = node.as_regular_expression_literal();
     record_literal(node, n.text(), n.token_flags(), cx);
@@ -817,9 +839,9 @@ pub(crate) fn record_extended_data_regular_expression_literal(
     clippy::unnecessary_wraps,
     reason = "Extended-data encoder callbacks share a fallible signature with encoders that can reject node data."
 )]
-pub(crate) fn record_extended_data_no_substitution_template_literal(
-    node: P<Node>,
-    cx: &mut EncodeContext,
+pub(crate) fn record_extended_data_no_substitution_template_literal<'db>(
+    node: P<'db, Node<'db>>,
+    cx: &mut EncodeContext<'_>,
 ) -> Result<(), EncodeError> {
     let n = node.as_no_substitution_template_literal();
     record_literal(node, n.text(), n.template_flags(), cx);
@@ -827,13 +849,19 @@ pub(crate) fn record_extended_data_no_substitution_template_literal(
 }
 
 /// Go `getNodeCommonData_SyntheticExpression` panics: the node is checker-internal and never encoded.
-pub(crate) fn node_common_data_synthetic_expression(node: P<Node>) -> Result<u32, EncodeError> {
+pub(crate) fn node_common_data_synthetic_expression<'db>(
+    node: P<'db, Node<'db>>,
+) -> Result<u32, EncodeError> {
     Err(EncodeError::Unencodable(node.kind()))
 }
 
 // ── structured data (msgpack) ─────────────────────────────────────────────────
 
-fn encode_file_references(refs: &[P<FileReference>], pm: &PositionMap, buf: &mut Vec<u8>) -> u32 {
+fn encode_file_references(
+    refs: &[P<'_, FileReference>],
+    pm: &PositionMap,
+    buf: &mut Vec<u8>,
+) -> u32 {
     if refs.is_empty() {
         return NO_STRUCTURED_DATA;
     }
@@ -860,9 +888,9 @@ fn encode_file_references(refs: &[P<FileReference>], pm: &PositionMap, buf: &mut
     offset
 }
 
-fn encode_node_index_array(
-    nodes: &[P<Node>],
-    map: &FxHashMap<P<Node>, u32>,
+fn encode_node_index_array<'db>(
+    nodes: &[P<'db, Node<'db>>],
+    map: &FxHashMap<P<'db, Node<'db>>, u32>,
     buf: &mut Vec<u8>,
 ) -> u32 {
     if nodes.is_empty() {

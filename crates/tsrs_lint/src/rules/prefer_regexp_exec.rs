@@ -23,22 +23,22 @@ const ARGUMENT_TYPE_STRING: u8 = 2;
 const ARGUMENT_TYPE_REG_EXP: u8 = 4;
 
 #[derive(Default)]
-enum StaticArgumentValue {
+enum StaticArgumentValue<'db> {
     #[default]
     Unknown,
     String,
-    RegExp(&'static str),
+    RegExp(&'db str),
     Other,
 }
 
-fn is_node_parenthesized(node: P<Node>) -> bool {
+fn is_node_parenthesized<'db>(node: P<'db, Node<'db>>) -> bool {
     node.parent().is_some_and(|parent| {
         parent.kind() == Kind::ParenthesizedExpression
             && parent.as_parenthesized_expression().expression() == node
     })
 }
 
-fn is_weak_precedence_parent(node: P<Node>) -> bool {
+fn is_weak_precedence_parent<'db>(node: P<'db, Node<'db>>) -> bool {
     let Some(parent) = node.parent() else {
         return false;
     };
@@ -57,10 +57,10 @@ fn is_weak_precedence_parent(node: P<Node>) -> bool {
     }
 }
 
-fn build_wrapping_fix(
-    context: &RuleContext<'_>,
-    node: P<Node>,
-    inner_nodes: [P<Node>; 2],
+fn build_wrapping_fix<'db>(
+    context: &RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    inner_nodes: [P<'db, Node<'db>>; 2],
     wrap: impl FnOnce(&str, &str) -> String,
 ) -> Fix {
     let codes = inner_nodes.map(|inner| {
@@ -75,7 +75,7 @@ fn build_wrapping_fix(
     replace_node(context.source_file, node, code)
 }
 
-fn extract_regex_literal_flags(node: P<Node>) -> Option<&'static str> {
+fn extract_regex_literal_flags<'db>(node: P<'db, Node<'db>>) -> Option<&'db str> {
     if node.kind() != Kind::RegularExpressionLiteral {
         return None;
     }
@@ -91,23 +91,23 @@ fn extract_regex_literal_flags(node: P<Node>) -> Option<&'static str> {
     Some(&text[closing_slash + 1..])
 }
 
-fn is_string_literal(node: P<Node>) -> bool {
+fn is_string_literal<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::StringLiteral
 }
 
-fn is_reg_exp_constructor_call(node: P<Node>) -> bool {
+fn is_reg_exp_constructor_call<'db>(node: P<'db, Node<'db>>) -> bool {
     matches!(node.kind(), Kind::CallExpression | Kind::NewExpression)
         && node
             .expression()
             .is_some_and(|callee| callee.kind() == Kind::Identifier && callee.text() == "RegExp")
 }
 
-fn is_undefined_literal(node: P<Node>) -> bool {
+fn is_undefined_literal<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::VoidExpression
         || node.kind() == Kind::Identifier && node.text() == "undefined"
 }
 
-fn definitely_does_not_contain_global_flag(node: P<Node>) -> bool {
+fn definitely_does_not_contain_global_flag<'db>(node: P<'db, Node<'db>>) -> bool {
     let node = ast::skip_parentheses(node);
     if !is_reg_exp_constructor_call(node) {
         return false;
@@ -122,11 +122,11 @@ fn definitely_does_not_contain_global_flag(node: P<Node>) -> bool {
     is_string_literal(flags) && !flags.text().contains('g')
 }
 
-fn get_static_argument_value(
-    checker: &mut Checker,
-    node: P<Node>,
-    visited: &mut FxHashSet<P<Symbol>>,
-) -> StaticArgumentValue {
+fn get_static_argument_value<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+    visited: &mut FxHashSet<P<'db, Symbol<'db>>>,
+) -> StaticArgumentValue<'db> {
     let node = ast::skip_parentheses(node);
     match node.kind() {
         Kind::StringLiteral => return StaticArgumentValue::String,
@@ -188,7 +188,7 @@ fn get_static_argument_value(
     StaticArgumentValue::Unknown
 }
 
-fn collect_argument_types(checker: &mut Checker, types: &[P<Type>]) -> u8 {
+fn collect_argument_types<'db>(checker: &mut Checker<'db>, types: &[P<'db, Type<'db>>]) -> u8 {
     let mut result = 0;
     for &ty in types {
         match get_type_name(checker, ty).as_ref() {
@@ -200,12 +200,12 @@ fn collect_argument_types(checker: &mut Checker, types: &[P<Type>]) -> u8 {
     result
 }
 
-fn report_with_fix(
-    context: &mut RuleContext<'_>,
-    report_node: P<Node>,
-    call_node: P<Node>,
-    object_node: P<Node>,
-    argument_node: P<Node>,
+fn report_with_fix<'db>(
+    context: &mut RuleContext<'db, '_>,
+    report_node: P<'db, Node<'db>>,
+    call_node: P<'db, Node<'db>>,
+    object_node: P<'db, Node<'db>>,
+    argument_node: P<'db, Node<'db>>,
     build_expression: impl FnOnce(&str, &str) -> String,
 ) {
     let fixes = if context.options.fix {
@@ -221,12 +221,12 @@ fn report_with_fix(
     });
 }
 
-impl Rule for PreferRegexpExec {
+impl<'db> Rule<'db> for PreferRegexpExec {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::CallExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         if node.arguments().len() != 1 {
             return;
         }

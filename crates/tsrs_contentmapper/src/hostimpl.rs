@@ -14,7 +14,7 @@ use tsrs_core::collections::OrderedMap;
 use tsrs_core::context::{AfterFuncStop, CancelFunc, Context};
 use tsrs_core::json::{self, Decoded, JsonMap, Value};
 use tsrs_core::stringutil::equal_fold;
-use tsrs_core::{CompilerOptions, Locale, P, TextRange, goslices, tspath};
+use tsrs_core::{CompilerOptions, Locale, TextRange, goslices, tspath};
 use tsrs_diagnostics::Category;
 use tsrs_ipc::jsonrpc::{self, ID, ResponseError};
 use tsrs_ipc::{self as ipc, Closer, Conn, Handler, Message, Protocol, ReadWriteCloser};
@@ -804,21 +804,22 @@ impl Host for HostImpl {
     // Transform sends the file's content to the mapper's process and decodes the transformed result.
     // hostimpl.go:579 (Go allocates a fresh CompilerOptions, whose address keys the short-lived project; this one is
     // an arena object, so it stays allocated.)
-    fn transform(
+    fn transform<'db>(
         &self,
+        db: tsrs_ast::Db<'db>,
         mapper: &Mapper,
         request: Request<'_>,
-    ) -> Result<TransformResultFiles, Error> {
+    ) -> Result<TransformResultFiles<'db>, Error> {
         let mappers: Arc<[Mapper]> = Arc::from([mapper.clone()]);
         let project = self
             .project(ProjectSpec {
                 mappers: Arc::clone(&mappers),
-                compiler_options: Some(P::new(tsrs_core::CompilerOptions::default())),
+                compiler_options: Some(Arc::new(tsrs_core::CompilerOptions::default())),
                 ..Default::default()
             })
             // Go calls Transform and Close on the nil Project, which panics, once the host is closed.
             .expect("content mapper host is closed");
-        let result = project.transform(&mappers[0], request);
+        let result = project.transform(db, &mappers[0], request);
         let _ = project.close();
         result
     }
@@ -868,9 +869,9 @@ impl Drop for HostImpl {
 fn project_spec_key(spec: &ProjectSpec) -> String {
     use std::fmt::Write as _;
     let mut key = String::new();
-    match spec.compiler_options {
+    match &spec.compiler_options {
         Some(options) => {
-            let _ = write!(key, "{}\x00{:p}", spec.config_file_name, options.get());
+            let _ = write!(key, "{}\x00{:p}", spec.config_file_name, options.as_ref());
         }
         None => {
             let _ = write!(key, "{}\x000x0", spec.config_file_name);
@@ -886,9 +887,9 @@ fn project_spec_key(spec: &ProjectSpec) -> String {
 fn combined_identity(
     mapper: &Mapper,
     config_identity: &str,
-    compiler_options: Option<P<CompilerOptions>>,
+    compiler_options: Option<&CompilerOptions>,
 ) -> String {
-    let transform_identity = mapper.transform_identity(compiler_options.as_deref()).to_be_bytes();
+    let transform_identity = mapper.transform_identity(compiler_options).to_be_bytes();
     let identity = mapper.identity();
     let options = mapper.definition.options.as_bytes();
     let mut buf = Vec::with_capacity(
@@ -925,8 +926,8 @@ impl HostImpl {
         }
         let (conn, _, diagnostic_source) =
             self.conn_for_locked(conns, diagnostic_locale, entry.mapper())?;
-        let compiler_options = match entry.spec.compiler_options {
-            Some(options) => compiler_options_to_go_json(&options),
+        let compiler_options = match &entry.spec.compiler_options {
+            Some(options) => compiler_options_to_go_json(options),
             None => Value::Null,
         };
         // Go passes the raw options through; the connection would fail to marshal text that is not JSON.
@@ -1041,13 +1042,14 @@ impl HostImpl {
     }
 
     // hostimpl.go:588 (Called with the lifecycle lock held for reading; its locale goes to connFor's dial.)
-    fn transform_locked(
+    fn transform_locked<'db>(
         &self,
+        db: tsrs_ast::Db<'db>,
         diagnostic_locale: &Locale,
         mapper: &Mapper,
         request: Request<'_>,
         project_handle: &str,
-    ) -> Result<TransformResultFiles, Error> {
+    ) -> Result<TransformResultFiles<'db>, Error> {
         if project_handle.is_empty() {
             return Err(Error::Other("content mapper project handle is required".to_string()));
         }
@@ -1078,8 +1080,13 @@ impl HostImpl {
                 .into());
             }
         };
-        match decode_transform_result(raw, request.content, &position_encoding, &diagnostic_source)
-        {
+        match decode_transform_result(
+            db,
+            raw,
+            request.content,
+            &position_encoding,
+            &diagnostic_source,
+        ) {
             Ok(decoded) => Ok(decoded),
             Err(err) => Err(new_transform_error(TransformErrorKind::Response, Some(err)).into()),
         }
@@ -1291,7 +1298,7 @@ impl ProjectLease {
                 identities.push(combined_identity(
                     mapper,
                     &entry.config_identity,
-                    entry.spec.compiler_options,
+                    entry.spec.compiler_options.as_deref(),
                 ));
             } else {
                 let hash = mapper.transform_identity(entry.spec.compiler_options.as_deref());
@@ -1320,7 +1327,7 @@ impl ProjectLease {
             return Ok(combined_identity(
                 mapper,
                 &entry.config_identity,
-                entry.spec.compiler_options,
+                entry.spec.compiler_options.as_deref(),
             ));
         }
         let hash = mapper.transform_identity(entry.spec.compiler_options.as_deref());
@@ -1374,11 +1381,12 @@ impl ProjectLease {
     }
 
     // hostimpl.go:818
-    fn transform(
+    fn transform<'db>(
         &self,
+        db: tsrs_ast::Db<'db>,
         mapper: &Mapper,
         request: Request<'_>,
-    ) -> Result<TransformResultFiles, Error> {
+    ) -> Result<TransformResultFiles<'db>, Error> {
         let diagnostic_locale = read(&self.host.lifecycle_mu);
         let handle = {
             let mut state = lock(&self.host.mu);
@@ -1400,7 +1408,7 @@ impl ProjectLease {
             }
             entry.project_handle.clone()
         };
-        self.host.transform_locked(&diagnostic_locale, mapper, request, &handle)
+        self.host.transform_locked(db, &diagnostic_locale, mapper, request, &handle)
     }
 }
 
@@ -1431,12 +1439,13 @@ impl Project for RetainedProject {
         self.lease.diagnostics()
     }
 
-    fn transform(
+    fn transform<'db>(
         &self,
+        db: tsrs_ast::Db<'db>,
         mapper: &Mapper,
         request: Request<'_>,
-    ) -> Result<TransformResultFiles, Error> {
-        self.lease.transform(mapper, request)
+    ) -> Result<TransformResultFiles<'db>, Error> {
+        self.lease.transform(db, mapper, request)
     }
 
     // hostimpl.go:690
@@ -1519,12 +1528,13 @@ fn handshake(
 }
 
 // hostimpl.go:939
-fn decode_transform_result(
+fn decode_transform_result<'db>(
+    db: tsrs_ast::Db<'db>,
     raw: Option<Decoded>,
     original_text: &str,
     position_encoding: &PositionEncoding,
     diagnostic_source: &str,
-) -> Result<TransformResultFiles, Error> {
+) -> Result<TransformResultFiles<'db>, Error> {
     let res: TransformResult = unmarshal_decoded(raw).map_err(Error::Other)?;
     let TransformResult { mapped_output, diagnostics, supplemental } = res;
     let (mapped, original_positions) =
@@ -1571,6 +1581,7 @@ fn decode_transform_result(
             .normalize(d.start + d.length)
             .map_err(|err| Error::Other(format!("invalid content mapper diagnostic end: {err}")))?;
         result.diagnostics.push(ast::new_external_diagnostic(
+            db,
             None,
             TextRange::new(start, end),
             diagnostic_source,
@@ -1887,7 +1898,7 @@ pub(crate) fn member_pointer(pointer: &str, name: &str) -> String {
     format!("{pointer}/{name}")
 }
 
-pub(crate) fn json_kind(value: &Value) -> &'static str {
+pub(crate) fn json_kind<'db>(value: &Value) -> &'db str {
     match value {
         Value::Null => "null",
         Value::Bool(_) => "boolean",

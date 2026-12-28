@@ -159,7 +159,10 @@ impl super::index::Named for Arc<Export> {
 }
 
 // export.go:96
-pub(crate) fn symbol_to_export(symbol: P<Symbol>, ch: &mut Checker) -> Option<Arc<Export>> {
+pub(crate) fn symbol_to_export<'db>(
+    symbol: P<'db, Symbol<'db>>,
+    ch: &mut Checker<'db>,
+) -> Option<Arc<Export>> {
     if let Some(parent) = symbol.parent()
         && checker::is_external_module_symbol(parent)
     {
@@ -222,14 +225,14 @@ pub(crate) fn symbol_to_export(symbol: P<Symbol>, ch: &mut Checker) -> Option<Ar
 }
 
 // export.go:125
-fn try_get_module_export(
+fn try_get_module_export<'db>(
     export_name: &str,
-    target: P<Symbol>,
-    module_symbol: P<Symbol>,
-    ch: &mut Checker,
+    target: P<'db, Symbol<'db>>,
+    module_symbol: P<'db, Symbol<'db>>,
+    ch: &mut Checker<'db>,
     module_id: &ModuleID,
     module_file_name: &str,
-    file: P<SourceFile>,
+    file: P<'db, SourceFile<'db>>,
 ) -> Option<Arc<Export>> {
     let exported = ch.try_get_member_in_module_exports_and_properties(export_name, module_symbol);
     if let Some(exported) = exported {
@@ -242,12 +245,12 @@ fn try_get_module_export(
 }
 
 // export.go:133
-fn extract_first_export(
-    symbol: P<Symbol>,
-    ch: &mut Checker,
+fn extract_first_export<'db>(
+    symbol: P<'db, Symbol<'db>>,
+    ch: &mut Checker<'db>,
     module_id: &ModuleID,
     module_file_name: &str,
-    file: P<SourceFile>,
+    file: P<'db, SourceFile<'db>>,
 ) -> Option<Arc<Export>> {
     let mut exports: Vec<Arc<Export>> = Vec::new();
     let mut extractor = new_symbol_extractor("", ch, None, None);

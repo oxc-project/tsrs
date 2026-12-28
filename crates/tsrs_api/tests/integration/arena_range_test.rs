@@ -15,7 +15,7 @@ fn arr(v: &Value) -> &[Value] {
     }
 }
 
-fn open_projects(s: &tsrs_api::Session, configs: &[String]) -> Result<Value, String> {
+fn open_projects(s: &tsrs_api::Session<'_>, configs: &[String]) -> Result<Value, String> {
     let list: Vec<String> = configs.iter().map(|c| quote(c)).collect();
     let params = format!("{{\"openProjects\":[{}]}}", list.join(","));
     match s.handle_request("createSnapshot", params.as_bytes()) {
@@ -62,27 +62,29 @@ fn write_projects(dir: &TempDir, projects: usize, files: usize, lines: usize) ->
 /// (#1357). Small projects must take well under 1 MiB each.
 #[test]
 fn many_small_projects_in_one_snapshot_take_little_of_the_range() {
-    // A fixed worker pool: what each thread takes once (its slabs, its arena) must be paid before the count.
-    if !crate::isolated::in_child_with_env(
-        "arena_range_test::many_small_projects_in_one_snapshot_take_little_of_the_range",
-        &[("RAYON_NUM_THREADS", "4")],
-    ) || reserve_stats().is_none()
-    {
-        return;
-    }
-    let dir = TempDir::new("range-small");
-    let configs = write_projects(&dir, 200, 3, 5);
-    let s = session(&dir.dir(), false);
-    // The first 100 parse the default libraries, which the others share, and give every loader thread its slabs.
-    open_projects(&s, &configs[..100]).unwrap();
-    let (before, _) = reserve_stats().unwrap();
-    let r = open_projects(&s, &configs[100..]).unwrap();
-    assert_eq!(arr(get(&r, "projects")).len(), 100);
-    let (after, _) = reserve_stats().unwrap();
-    let per_project = (after - before) / 100;
-    assert!(
-        per_project < 1 << 20,
-        "each small project took {} KiB of the range",
-        per_project >> 10
-    );
+    tsrs_compiler::with_session(|db| {
+        // A fixed worker pool: what each thread takes once (its slabs, its arena) must be paid before the count.
+        if !crate::isolated::in_child_with_env(
+            "arena_range_test::many_small_projects_in_one_snapshot_take_little_of_the_range",
+            &[("RAYON_NUM_THREADS", "4")],
+        ) || reserve_stats().is_none()
+        {
+            return;
+        }
+        let dir = TempDir::new("range-small");
+        let configs = write_projects(&dir, 200, 3, 5);
+        let s = server(db, &dir.dir(), false);
+        // The first 100 parse the default libraries, which the others share, and give every loader thread its slabs.
+        open_projects(&s, &configs[..100]).unwrap();
+        let (before, _) = reserve_stats().unwrap();
+        let r = open_projects(&s, &configs[100..]).unwrap();
+        assert_eq!(arr(get(&r, "projects")).len(), 100);
+        let (after, _) = reserve_stats().unwrap();
+        let per_project = (after - before) / 100;
+        assert!(
+            per_project < 1 << 20,
+            "each small project took {} KiB of the range",
+            per_project >> 10
+        );
+    });
 }

@@ -33,16 +33,16 @@ bitflags! {
 // FlowNode
 
 // Predecessor storage is independent of the identifier text and of changes to flow flags.
-pub struct FlowNode {
-    pub node: OwnedCell<Option<P<Node>>>,
-    links: Links,
+pub struct FlowNode<'db> {
+    pub node: OwnedCell<Option<P<'db, Node<'db>>>>,
+    links: Links<'db>,
 }
 
 pub struct FlowNodeFlags {
     pub flags: OwnedCell<FlowFlags>,
 }
 
-impl std::ops::Deref for FlowNode {
+impl std::ops::Deref for FlowNode<'_> {
     type Target = FlowNodeFlags;
 
     #[inline]
@@ -51,37 +51,37 @@ impl std::ops::Deref for FlowNode {
     }
 }
 
-trait FlowLayout {
-    type Links: FlowLinks;
+trait FlowLayout<'db> {
+    type Links: FlowLinks<'db>;
 }
 
-impl FlowLayout for u32 {
-    type Links = DirectLinks;
+impl<'db> FlowLayout<'db> for u32 {
+    type Links = DirectLinks<'db>;
 }
 
-impl FlowLayout for usize {
-    type Links = PlainLinks;
+impl<'db> FlowLayout<'db> for usize {
+    type Links = PlainLinks<'db>;
 }
 
-type Links = <PKey as FlowLayout>::Links;
+type Links<'db> = <PKey as FlowLayout<'db>>::Links;
 
-trait FlowLinks: Sized {
-    fn new(flags: FlowFlags, antecedent: Option<P<FlowNode>>) -> Self;
+trait FlowLinks<'db>: Sized {
+    fn new(flags: FlowFlags, antecedent: Option<P<'db, FlowNode<'db>>>) -> Self;
     fn header(&self) -> &FlowNodeFlags;
-    fn antecedent(&self) -> Option<P<FlowNode>>;
-    fn antecedents(&self) -> Option<P<FlowList>>;
-    fn set_antecedents(&self, list: Option<P<FlowList>>);
+    fn antecedent(&self) -> Option<P<'db, FlowNode<'db>>>;
+    fn antecedents(&self) -> Option<P<'db, FlowList<'db>>>;
+    fn set_antecedents(&self, list: Option<P<'db, FlowList<'db>>>);
 }
 
-struct DirectLinks {
+struct DirectLinks<'db> {
     header: FlowNodeFlags,
-    antecedent: Option<P<FlowNode>>,
-    antecedents: OwnedCell<Option<P<FlowList>>>,
+    antecedent: Option<P<'db, FlowNode<'db>>>,
+    antecedents: OwnedCell<Option<P<'db, FlowList<'db>>>>,
 }
 
-impl FlowLinks for DirectLinks {
+impl<'db> FlowLinks<'db> for DirectLinks<'db> {
     #[inline]
-    fn new(flags: FlowFlags, antecedent: Option<P<FlowNode>>) -> Self {
+    fn new(flags: FlowFlags, antecedent: Option<P<'db, FlowNode<'db>>>) -> Self {
         let header = FlowNodeFlags { flags: OwnedCell::new(flags) };
         Self { header, antecedent, antecedents: OwnedCell::new(None) }
     }
@@ -92,31 +92,31 @@ impl FlowLinks for DirectLinks {
     }
 
     #[inline]
-    fn antecedent(&self) -> Option<P<FlowNode>> {
+    fn antecedent(&self) -> Option<P<'db, FlowNode<'db>>> {
         self.antecedent
     }
 
     #[inline]
-    fn antecedents(&self) -> Option<P<FlowList>> {
+    fn antecedents(&self) -> Option<P<'db, FlowList<'db>>> {
         self.antecedents.get()
     }
 
     #[inline]
-    fn set_antecedents(&self, list: Option<P<FlowList>>) {
+    fn set_antecedents(&self, list: Option<P<'db, FlowList<'db>>>) {
         self.antecedents.set(list);
     }
 }
 
 // In the plain layout a label and a single predecessor share one word.
 #[repr(u8)]
-enum PlainLinks {
-    Single(FlowNodeFlags, Option<P<FlowNode>>),
-    Label(FlowNodeFlags, OwnedCell<Option<P<FlowList>>>),
+enum PlainLinks<'db> {
+    Single(FlowNodeFlags, Option<P<'db, FlowNode<'db>>>),
+    Label(FlowNodeFlags, OwnedCell<Option<P<'db, FlowList<'db>>>>),
 }
 
-impl FlowLinks for PlainLinks {
+impl<'db> FlowLinks<'db> for PlainLinks<'db> {
     #[inline]
-    fn new(flags: FlowFlags, antecedent: Option<P<FlowNode>>) -> Self {
+    fn new(flags: FlowFlags, antecedent: Option<P<'db, FlowNode<'db>>>) -> Self {
         let header = FlowNodeFlags { flags: OwnedCell::new(flags) };
         if flags.intersects(FlowFlags::Label) {
             Self::Label(header, OwnedCell::new(None))
@@ -133,7 +133,7 @@ impl FlowLinks for PlainLinks {
     }
 
     #[inline]
-    fn antecedent(&self) -> Option<P<FlowNode>> {
+    fn antecedent(&self) -> Option<P<'db, FlowNode<'db>>> {
         match self {
             Self::Single(_, link) => *link,
             Self::Label(..) => None,
@@ -141,7 +141,7 @@ impl FlowLinks for PlainLinks {
     }
 
     #[inline]
-    fn antecedents(&self) -> Option<P<FlowList>> {
+    fn antecedents(&self) -> Option<P<'db, FlowList<'db>>> {
         match self {
             Self::Single(..) => None,
             Self::Label(_, links) => links.get(),
@@ -149,7 +149,7 @@ impl FlowLinks for PlainLinks {
     }
 
     #[inline]
-    fn set_antecedents(&self, list: Option<P<FlowList>>) {
+    fn set_antecedents(&self, list: Option<P<'db, FlowList<'db>>>) {
         let Self::Label(_, links) = self else {
             panic!("antecedents on a flow node that is not a label");
         };
@@ -158,17 +158,20 @@ impl FlowLinks for PlainLinks {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () =
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     assert!(std::mem::size_of::<FlowNode>() == if tsrs_core::COMPRESSED_PTRS { 16 } else { 24 });
+};
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<FlowNode>() == 16);
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(std::mem::size_of::<FlowNode>() == 16);
+};
 
-impl FlowNode {
+impl<'db> FlowNode<'db> {
     pub fn new(
         flags: FlowFlags,
-        node: Option<P<Node>>,
-        antecedent: Option<P<FlowNode>>,
-    ) -> FlowNode {
+        node: Option<P<'db, Node<'db>>>,
+        antecedent: Option<P<'db, FlowNode<'db>>>,
+    ) -> FlowNode<'db> {
         assert!(
             antecedent.is_none() || !flags.intersects(FlowFlags::Label),
             "flow label created with an antecedent"
@@ -179,22 +182,22 @@ impl FlowNode {
     pub fn flags(&self) -> FlowFlags {
         self.flags.get()
     }
-    pub fn node(&self) -> Option<P<Node>> {
+    pub fn node(&self) -> Option<P<'db, Node<'db>>> {
         self.node.get()
     }
 
     #[inline]
-    pub fn antecedent(&self) -> Option<P<FlowNode>> {
+    pub fn antecedent(&self) -> Option<P<'db, FlowNode<'db>>> {
         self.links.antecedent()
     }
 
     #[inline]
-    pub fn antecedents(&self) -> Option<P<FlowList>> {
+    pub fn antecedents(&self) -> Option<P<'db, FlowList<'db>>> {
         self.links.antecedents()
     }
 
     /// Go `Antecedents = list`. Panics on a flow node that is not a label (Go gives antecedents only to labels).
-    pub fn set_antecedents(&self, list: Option<P<FlowList>>) {
+    pub fn set_antecedents(&self, list: Option<P<'db, FlowList<'db>>>) {
         assert!(
             self.flags.get().intersects(FlowFlags::Label),
             "antecedents on a flow node that is not a label"
@@ -203,30 +206,31 @@ impl FlowNode {
     }
 }
 
-pub struct FlowList {
-    pub flow: P<FlowNode>,
-    pub next: OwnedCell<Option<P<FlowList>>>,
+pub struct FlowList<'db> {
+    pub flow: P<'db, FlowNode<'db>>,
+    pub next: OwnedCell<Option<P<'db, FlowList<'db>>>>,
 }
 
-pub type FlowLabel = FlowNode;
+pub type FlowLabel<'db> = FlowNode<'db>;
 
 // FlowSwitchClauseData (synthetic AST node for FlowFlagsSwitchClause)
 
-pub struct FlowSwitchClauseData {
-    pub switch_statement: P<Node>,
+pub struct FlowSwitchClauseData<'db> {
+    pub switch_statement: P<'db, Node<'db>>,
     pub clause_start: usize, // Start index of case/default clause range
     pub clause_end: usize,   // End index of case/default clause range
 }
 
-pub fn new_flow_switch_clause_data(
-    switch_statement: P<Node>,
+pub fn new_flow_switch_clause_data<'db>(
+    db: crate::Db<'db>,
+    switch_statement: P<'db, Node<'db>>,
     clause_start: usize,
     clause_end: usize,
-) -> P<Node> {
-    new_node(Kind::Unknown, FlowSwitchClauseData { switch_statement, clause_start, clause_end })
+) -> P<'db, Node<'db>> {
+    new_node(db, Kind::Unknown, FlowSwitchClauseData { switch_statement, clause_start, clause_end })
 }
 
-impl FlowSwitchClauseData {
+impl FlowSwitchClauseData<'_> {
     pub fn is_empty(&self) -> bool {
         self.clause_start == self.clause_end
     }
@@ -234,14 +238,15 @@ impl FlowSwitchClauseData {
 
 // FlowReduceLabelData (synthetic AST node for FlowFlagsReduceLabel)
 
-pub struct FlowReduceLabelData {
-    pub target: P<FlowLabel>,             // Target label
-    pub antecedents: Option<P<FlowList>>, // Temporary antecedent list
+pub struct FlowReduceLabelData<'db> {
+    pub target: P<'db, FlowLabel<'db>>,             // Target label
+    pub antecedents: Option<P<'db, FlowList<'db>>>, // Temporary antecedent list
 }
 
-pub fn new_flow_reduce_label_data(
-    target: P<FlowLabel>,
-    antecedents: Option<P<FlowList>>,
-) -> P<Node> {
-    new_node(Kind::Unknown, FlowReduceLabelData { target, antecedents })
+pub fn new_flow_reduce_label_data<'db>(
+    db: crate::Db<'db>,
+    target: P<'db, FlowLabel<'db>>,
+    antecedents: Option<P<'db, FlowList<'db>>>,
+) -> P<'db, Node<'db>> {
+    new_node(db, Kind::Unknown, FlowReduceLabelData { target, antecedents })
 }

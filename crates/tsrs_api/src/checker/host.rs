@@ -78,16 +78,16 @@ pub enum CheckerResponse {
 
 /// A retained snapshot for the duration of one request. Core must keep the snapshot referenced (and its
 /// programs, checkers and source files alive) until this scope is dropped; `release` runs on drop.
-pub struct SnapshotScope {
+pub struct SnapshotScope<'db> {
     pub handle: u64,
-    pub snapshot: Arc<Snapshot>,
+    pub snapshot: Arc<Snapshot<'db>>,
     /// The snapshot's checker registries (Go `symbolRegistry` + `projectRegistries`). Core stores one
     /// per API snapshot handle and calls `CheckerRegistry::release` before dropping its last reference.
-    pub registry: Arc<CheckerRegistry>,
-    pub release: Option<Box<dyn FnOnce()>>,
+    pub registry: Arc<CheckerRegistry<'db>>,
+    pub release: Option<Box<dyn FnOnce() + 'db>>,
 }
 
-impl Drop for SnapshotScope {
+impl Drop for SnapshotScope<'_> {
     fn drop(&mut self) {
         if let Some(release) = self.release.take() {
             release();
@@ -96,22 +96,22 @@ impl Drop for SnapshotScope {
 }
 
 /// A leased cached source file (Go `acquireCachedSourceFile` + `lease.Release`).
-pub struct CachedFileScope(pub(super) CachedFileOwner);
+pub struct CachedFileScope<'db>(pub(super) CachedFileOwner<'db>);
 
-pub(super) enum CachedFileOwner {
-    Leased(SourceFileLease),
-    Custom { file: P<SourceFile>, release: Option<Box<dyn FnOnce()>> },
+pub(super) enum CachedFileOwner<'db> {
+    Leased(SourceFileLease<'db>),
+    Custom { file: P<'db, SourceFile<'db>>, release: Option<Box<dyn FnOnce()>> },
 }
 
-impl CachedFileScope {
+impl<'db> CachedFileScope<'db> {
     /// For custom hosts that provide their own file, node handles and descriptor callbacks.
     /// The host keeps the file alive until the scope invokes `release` on drop.
-    pub fn custom(file: P<SourceFile>, release: Option<Box<dyn FnOnce()>>) -> Self {
+    pub fn custom(file: P<'db, SourceFile<'db>>, release: Option<Box<dyn FnOnce()>>) -> Self {
         Self(CachedFileOwner::Custom { file, release })
     }
 }
 
-impl Drop for CachedFileScope {
+impl Drop for CachedFileScope<'_> {
     fn drop(&mut self) {
         if let CachedFileOwner::Custom { release, .. } = &mut self.0
             && let Some(release) = release.take()
@@ -122,65 +122,70 @@ impl Drop for CachedFileScope {
 }
 
 /// Implemented by the core session.
-pub trait CheckerHost {
+pub trait CheckerHost<'db> {
     /// Request context (cancellation, locale). The checker module adds `CheckerLifetime::API`.
     fn context(&self) -> Context;
 
     /// Go `getSnapshotData`: an unknown or released handle is a client error.
-    fn snapshot(&self, handle: u64) -> CheckerResult<SnapshotScope>;
+    fn snapshot(&self, handle: u64) -> CheckerResult<SnapshotScope<'db>>;
 
     /// Go `acquireCachedSourceFile(descriptor)` for file-owned symbol references that carry no snapshot.
-    fn acquire_cached_source_file(&self, descriptor: &Value) -> CheckerResult<CachedFileScope>;
+    fn acquire_cached_source_file(&self, descriptor: &Value)
+    -> CheckerResult<CachedFileScope<'db>>;
 
     /// Go `newSourceFileDescriptor(file)` as its wire object
     /// `{ fileName, path, contentHash, parseOptionsKey, scriptKind, nodeId }`.
-    fn source_file_descriptor(&self, file: P<SourceFile>) -> CheckerResult<Value>;
+    fn source_file_descriptor(&self, file: P<'db, SourceFile<'db>>) -> CheckerResult<Value>;
 
     /// `source_file_descriptor(file) == descriptor`, which a host may answer without building the descriptor.
     fn source_file_descriptor_matches(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         descriptor: &Value,
     ) -> CheckerResult<bool> {
         Ok(self.source_file_descriptor(file)? == *descriptor)
     }
 
     /// Go `sourceFileNodeID(file)` (used for `CompactSymbolReference.file`).
-    fn source_file_node_id(&self, file: P<SourceFile>) -> CheckerResult<u64>;
+    fn source_file_node_id(&self, file: P<'db, SourceFile<'db>>) -> CheckerResult<u64>;
 
     /// Go `nodeHandleFrom(node)`: `"<index>.<kind>.#<sourceFileID>.<path>"` using the encoder's node index table.
-    fn node_handle(&self, node: P<Node>) -> CheckerResult<String>;
+    fn node_handle(&self, node: P<'db, Node<'db>>) -> CheckerResult<String>;
 
     /// Go `snapshotData.resolveNodeHandle(program, handle)`: a request handle, `"<index>.#<sourceFileID>"`.
     fn resolve_node_handle<'program>(
         &self,
-        program: &'program Program,
+        program: &'program Program<'db>,
         handle: &str,
-    ) -> CheckerResult<ResolvedNode<'program>>;
+    ) -> CheckerResult<ResolvedNode<'db, 'program>>;
 
     /// Go `encoder.EncodeNode(node, nil)` for a synthesized node.
-    fn encode_node(&self, node: P<Node>) -> CheckerResult<Vec<u8>>;
+    fn encode_node(&self, node: P<'db, Node<'db>>) -> CheckerResult<Vec<u8>>;
 
     /// Go `snapshotHost.CloneSnapshotWithAutoImports(ctx, base, file.ToURI(cwd), nil)`. The returned
     /// snapshot carries one reference owned by the caller (Go `defer preparedSnapshot.Deref()`).
     fn clone_snapshot_with_auto_imports(
         &self,
-        base: &Snapshot,
+        base: &Snapshot<'db>,
         file_name: &str,
-    ) -> CheckerResult<Arc<Snapshot>>;
+    ) -> CheckerResult<Arc<Snapshot<'db>>>;
 
     /// Go `if s.projectSession != nil { s.projectSession.TryAdoptSnapshotInBackground(base, prepared) }`: an
     /// LSP-attached session offers the snapshot it prepared for auto-imports to the language server.
-    fn try_adopt_snapshot_in_background(&self, base: &Arc<Snapshot>, prepared: &Arc<Snapshot>);
+    fn try_adopt_snapshot_in_background(
+        &self,
+        base: &Arc<Snapshot<'db>>,
+        prepared: &Arc<Snapshot<'db>>,
+    );
 }
 
 /// A host might also hold another program with the same lifetime. Check
 /// identity before passing a node to the native checker or language service.
-pub(super) fn resolve_program_node(
-    host: &dyn CheckerHost,
-    program: &Program,
+pub(super) fn resolve_program_node<'db>(
+    host: &dyn CheckerHost<'db>,
+    program: &Program<'db>,
     handle: &str,
-) -> CheckerResult<P<Node>> {
+) -> CheckerResult<P<'db, Node<'db>>> {
     let resolved = host.resolve_node_handle(program, handle)?;
     if !resolved.belongs_to(program) {
         return Err(CheckerError::client("node handle belongs to another program"));

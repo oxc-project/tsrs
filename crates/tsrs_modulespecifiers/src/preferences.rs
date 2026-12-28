@@ -17,7 +17,7 @@ fn should_allow_importing_ts_extension(
 }
 
 // preferences.go:18
-fn uses_extensions_on_imports(file: P<SourceFile>) -> bool {
+fn uses_extensions_on_imports<'db>(file: P<'db, SourceFile<'db>>) -> bool {
     if let Some(result) = file.imports().iter().find_map(|ref_| {
         let text = ref_.text();
         if tspath::path_is_relative(text)
@@ -39,13 +39,13 @@ fn uses_extensions_on_imports(file: P<SourceFile>) -> bool {
 }
 
 // preferences.go:28
-fn infer_preference(
+fn infer_preference<'db>(
     resolution_mode: ModuleKind,
-    source_file: Option<P<SourceFile>>,
+    source_file: Option<P<'db, SourceFile<'db>>>,
     module_resolution_is_node_next: bool,
 ) -> ModuleSpecifierEnding {
     let mut uses_js_extensions = false;
-    let mut specifiers: &[P<Node>] = &[];
+    let mut specifiers: &[P<'db, Node<'db>>] = &[];
     if let Some(source_file) = source_file.as_ref().filter(|f| !f.imports().is_empty()) {
         specifiers = source_file.imports();
     } else if source_file.is_some_and(|f| f.is_js()) {
@@ -92,11 +92,11 @@ fn module_resolution_is_node_next(compiler_options: &CompilerOptions) -> bool {
 }
 
 // preferences.go:69
-fn get_module_specifier_ending_preference(
+fn get_module_specifier_ending_preference<'db>(
     pref: ImportModuleSpecifierEndingPreference,
     resolution_mode: ModuleKind,
     compiler_options: &CompilerOptions,
-    source_file: Option<P<SourceFile>>,
+    source_file: Option<P<'db, SourceFile<'db>>>,
 ) -> ModuleSpecifierEnding {
     let module_resolution_is_node_next = module_resolution_is_node_next(compiler_options);
 
@@ -141,11 +141,11 @@ fn get_module_specifier_ending_preference(
 }
 
 // preferences.go:114
-fn get_preferred_ending(
+fn get_preferred_ending<'db>(
     prefs: &UserPreferences,
-    host: &dyn ModuleSpecifierGenerationHost,
+    host: &dyn ModuleSpecifierGenerationHost<'db>,
     compiler_options: &CompilerOptions,
-    importing_source_file: P<SourceFile>,
+    importing_source_file: P<'db, SourceFile<'db>>,
     old_import_specifier: &str,
     resolution_mode: ModuleKind,
 ) -> ModuleSpecifierEnding {
@@ -170,11 +170,11 @@ fn get_preferred_ending(
 }
 
 // preferences.go:147
-pub fn get_allowed_endings_in_preferred_order(
+pub fn get_allowed_endings_in_preferred_order<'db>(
     prefs: &UserPreferences,
-    host: &dyn ModuleSpecifierGenerationHost,
+    host: &dyn ModuleSpecifierGenerationHost<'db>,
     compiler_options: &CompilerOptions,
-    importing_source_file: P<SourceFile>,
+    importing_source_file: P<'db, SourceFile<'db>>,
     old_import_specifier: &str,
     syntax_implied_node_format: ModuleKind,
 ) -> Vec<ModuleSpecifierEnding> {
@@ -272,13 +272,13 @@ pub fn get_allowed_endings_in_preferred_order(
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) fn get_module_specifier_preferences(
+pub(crate) fn get_module_specifier_preferences<'db>(
     prefs: &UserPreferences,
-    _host: &dyn ModuleSpecifierGenerationHost,
+    _host: &dyn ModuleSpecifierGenerationHost<'db>,
     _compiler_options: &CompilerOptions,
-    importing_source_file: P<SourceFile>,
+    importing_source_file: P<'db, SourceFile<'db>>,
     old_import_specifier: &str,
-) -> ModuleSpecifierPreferences {
+) -> ModuleSpecifierPreferences<'db> {
     let excludes = prefs.auto_import_specifier_exclude_regexes.clone();
     let mut relative_preference = RelativePreferenceKind::Shortest;
     if old_import_specifier.is_empty() {
@@ -311,12 +311,12 @@ pub(crate) fn get_module_specifier_preferences(
     }
 }
 
-impl ModuleSpecifierPreferences {
+impl<'db> ModuleSpecifierPreferences<'db> {
     /// Go `preferences.getAllowedEndingsInPreferredOrder(syntaxImpliedNodeFormat)`; `host` and `compiler_options` are
     /// the ones `get_module_specifier_preferences` was called with.
     pub(crate) fn get_allowed_endings_in_preferred_order(
         &self,
-        host: &dyn ModuleSpecifierGenerationHost,
+        host: &dyn ModuleSpecifierGenerationHost<'db>,
         compiler_options: &CompilerOptions,
         syntax_implied_node_format: ModuleKind,
     ) -> Vec<ModuleSpecifierEnding> {

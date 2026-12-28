@@ -17,12 +17,12 @@ fn build_prefer_type_parameter_message() -> RuleMessage {
     }
 }
 
-impl Rule for PreferReduceTypeParameter {
+impl<'db> Rule<'db> for PreferReduceTypeParameter {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::CallExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let expr = node.as_call_expression();
         let Some(&second_arg) = expr.arguments().nodes().get(1) else {
             return;

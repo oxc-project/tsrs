@@ -57,42 +57,45 @@ impl OptionalCountCell {
 
 // GoMap: a Go `map[K]V` field (a nil-able reference to a shared hash table), pointer-sized.
 
-pub struct GoMap<K: 'static, V: 'static>(
-    OvExact<Option<P<tsrs_core::FrozenCell<FxHashMap<K, V>>>>>,
+pub struct GoMap<'db, K: 'db, V: 'db>(
+    OvExact<Option<P<'db, tsrs_core::FrozenCell<FxHashMap<K, V>>>>>,
 );
 
 // A fork reads the frozen seed table until the first write.
-impl<K, V> Clone for GoMap<K, V> {
+impl<K, V> Clone for GoMap<'_, K, V> {
     fn clone(&self) -> Self {
         Self(OvExact::new(self.0.get()))
     }
 }
 
-impl<K: 'static, V: 'static> Default for GoMap<K, V> {
+impl<'db, K: 'db, V: 'db> Default for GoMap<'db, K, V> {
     #[inline]
     fn default() -> Self {
         GoMap(OvExact::new(None))
     }
 }
 
-impl<K: Eq + Hash + Clone + Send + Sync + 'static, V: Clone + Send + Sync + 'static> GoMap<K, V> {
+impl<'db, K: Eq + Hash + Clone + Send + Sync + 'db, V: Clone + Send + Sync + 'db> GoMap<'db, K, V>
+where
+    tsrs_core::FrozenCell<FxHashMap<K, V>>: crate::storage::CheckerRecord<'db>,
+{
     /// Go `m = make(map[K]V)`.
     #[inline]
-    pub(crate) fn make(&self) {
-        // The table lives where the map field does: a field in an emit scratch region (a node builder request's
-        // links, notes/mem-emit-regions.md) must not leave a table outside it that refers into it.
-        let scratch = tsrs_core::arena::scratch_contains(std::ptr::from_ref::<Self>(self) as usize);
-        self.0.set(Some(P::new_in(scratch, tsrs_core::FrozenCell::new(FxHashMap::default()))));
+    pub(crate) fn make(&self, db: crate::CheckerDb<'db>) {
+        self.0.set(Some(db.record(tsrs_core::FrozenCell::new(FxHashMap::default()))));
     }
     /// Shared graph: the table, copied into this checker's arena first if it is frozen.
     #[inline]
-    fn for_write(&self) -> Option<P<tsrs_core::FrozenCell<FxHashMap<K, V>>>> {
+    fn for_write(
+        &self,
+        db: crate::CheckerDb<'db>,
+    ) -> Option<P<'db, tsrs_core::FrozenCell<FxHashMap<K, V>>>> {
         let m = self.0.get()?;
         if !tsrs_core::sharedgraph::frozen(m.get()) {
             return Some(m);
         }
-        let copy =
-            P::new(tsrs_core::FrozenCell::new(tsrs_core::sharedgraph::with_ref(&m, Clone::clone)));
+        let copy = db
+            .record(tsrs_core::FrozenCell::new(tsrs_core::sharedgraph::with_ref(&m, Clone::clone)));
         self.0.set(Some(copy));
         Some(copy)
     }
@@ -112,25 +115,24 @@ impl<K: Eq + Hash + Clone + Send + Sync + 'static, V: Clone + Send + Sync + 'sta
 
     /// Go `m[k] = v`. Creates the map if it is nil (Go would panic; faithful code always `make`s first).
     #[inline]
-    pub(crate) fn set(&self, key: K, value: V) {
-        let m = if let Some(m) = self.for_write() {
+    pub(crate) fn set(&self, db: crate::CheckerDb<'db>, key: K, value: V) {
+        let m = if let Some(m) = self.for_write(db) {
             m
         } else {
-            self.make();
+            self.make(db);
             self.0.get().unwrap()
         };
         m.borrow_mut().insert(key, value);
     }
 
     #[inline]
-    pub(crate) fn set_ref(&self, m: Option<P<tsrs_core::FrozenCell<FxHashMap<K, V>>>>) {
+    pub(crate) fn set_ref(&self, m: Option<P<'db, tsrs_core::FrozenCell<FxHashMap<K, V>>>>) {
         self.0.set(m);
     }
     /// Go `a.m = someFreshlyBuiltMap`.
     #[inline]
-    pub(crate) fn assign(&self, m: FxHashMap<K, V>) {
-        let scratch = tsrs_core::arena::scratch_contains(std::ptr::from_ref::<Self>(self) as usize);
-        self.0.set(Some(P::new_in(scratch, tsrs_core::FrozenCell::new(m))));
+    pub(crate) fn assign(&self, db: crate::CheckerDb<'db>, m: FxHashMap<K, V>) {
+        self.0.set(Some(db.record(tsrs_core::FrozenCell::new(m))));
     }
 }
 
@@ -300,32 +302,33 @@ pub struct SignatureId(pub u32);
 // Keep the common pair inline. A symbol requiring both pairs, or a write type, gets
 // a private tail. The discriminant records the layout without erasing pointer types.
 #[derive(Default)]
-pub struct ValueSymbolLinks {
-    pub(crate) resolved_type: Cell<Option<P<Type>>>,
-    fields: Cell<ValueSymbolFields>,
+pub struct ValueSymbolLinks<'db> {
+    pub(crate) resolved_type: Cell<Option<P<'db, Type<'db>>>>,
+    fields: Cell<ValueSymbolFields<'db>>,
 }
 
 #[derive(Clone, Copy)]
 #[repr(u8)]
-enum ValueSymbolFields {
-    Plain { mapper: Option<P<TypeMapper>>, target: Option<P<Symbol>> },
-    Synthetic { containing_type: Option<P<Type>>, name_type: Option<P<Type>> },
-    Tail(P<ValueSymbolLinksTail>),
+enum ValueSymbolFields<'db> {
+    Plain { mapper: Option<P<'db, TypeMapper<'db>>>, target: Option<P<'db, Symbol<'db>>> },
+    Synthetic { containing_type: Option<P<'db, Type<'db>>>, name_type: Option<P<'db, Type<'db>>> },
+    Tail(P<'db, ValueSymbolLinksTail<'db>>),
 }
 
-impl Default for ValueSymbolFields {
+impl Default for ValueSymbolFields<'_> {
     fn default() -> Self {
         Self::Plain { target: None, mapper: None }
     }
 }
 
 #[derive(Default)]
-struct ValueSymbolLinksTail {
-    target: tsrs_core::SharedCell<Option<P<Symbol>>>,
-    mapper: MapperCell,
-    write_type: tsrs_core::SharedCell<Option<P<Type>>>,
-    name_type: tsrs_core::SharedCell<Option<P<Type>>>,
-    containing_type: tsrs_core::SharedCell<Option<P<Type>>>, // Mapped type for mapped type property, containing union or intersection type for synthetic property
+struct ValueSymbolLinksTail<'db> {
+    db: Option<crate::CheckerDb<'db>>,
+    target: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>,
+    mapper: MapperCell<'db>,
+    write_type: tsrs_core::SharedCell<Option<P<'db, Type<'db>>>>,
+    name_type: tsrs_core::SharedCell<Option<P<'db, Type<'db>>>>,
+    containing_type: tsrs_core::SharedCell<Option<P<'db, Type<'db>>>>, // Mapped type for mapped type property, containing union or intersection type for synthetic property
 }
 
 const _: () = {
@@ -341,50 +344,19 @@ const _: () = assert!(
 );
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(
-    std::mem::size_of::<ValueSymbolLinksTail>() == if tsrs_core::COMPRESSED_PTRS { 20 } else { 40 }
+    std::mem::size_of::<ValueSymbolLinksTail>() == if tsrs_core::COMPRESSED_PTRS { 32 } else { 48 }
 );
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<ValueSymbolLinks>() == 16);
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<ValueSymbolLinksTail>() == 20);
+const _: () = assert!(std::mem::size_of::<ValueSymbolLinksTail>() == 24);
 
-impl ValueSymbolLinks {
-    /// The state that the links of a new symbol begin with, if the checker with this number makes it.
+impl<'db> ValueSymbolLinks<'db> {
     #[inline]
-    pub(crate) fn state_of_new(owner: u32) -> u32 {
-        owner << OWNER_SHIFT
-    }
-
-    #[inline]
-    fn state(&self) -> u32 {
-        // Relaxed: another checker looks only at the owner, which never changes.
-        self.state.load(Ordering::Relaxed)
-    }
-
-    /// Only the checker that uses these links writes them.
-    #[inline]
-    fn set_state(&self, state: u32) {
-        // Relaxed: as in `state`.
-        self.state.store(state, Ordering::Relaxed);
-    }
-
-    #[inline]
-    pub(crate) fn owner(&self) -> u32 {
-        self.state() >> OWNER_SHIFT
-    }
-
-    #[inline]
-    pub(crate) fn made(&self) -> bool {
-        self.state() & MADE != 0
-    }
-
-    #[inline]
-    pub(crate) fn set_made(&self) {
-        self.set_state(self.state() | MADE);
-    }
-
-    #[inline]
-    pub(crate) fn synthetic(containing_type: P<Type>, name_type: P<Type>) -> Self {
+    pub(crate) fn synthetic(
+        containing_type: P<'db, Type<'db>>,
+        name_type: P<'db, Type<'db>>,
+    ) -> Self {
         Self {
             resolved_type: Cell::new(None),
             fields: Cell::new(ValueSymbolFields::Synthetic {
@@ -395,23 +367,28 @@ impl ValueSymbolLinks {
     }
 
     #[inline]
-    pub(crate) fn resolved(t: P<Type>) -> Self {
+    pub(crate) fn resolved(t: P<'db, Type<'db>>) -> Self {
         Self { resolved_type: Cell::new(Some(t)), ..Self::default() }
     }
 
     #[inline]
     pub(crate) fn instantiated(
-        target: P<Symbol>,
-        mapper: P<TypeMapper>,
-        name_type: Option<P<Type>>,
+        db: crate::CheckerDb<'db>,
+        target: P<'db, Symbol<'db>>,
+        mapper: P<'db, TypeMapper<'db>>,
+        name_type: Option<P<'db, Type<'db>>>,
     ) -> Self {
         let fields = if let Some(name_type) = name_type {
-            ValueSymbolFields::Tail(P::new(ValueSymbolLinksTail {
-                target: tsrs_core::SharedCell::new(Some(target)),
-                mapper: MapperCell::new(Some(mapper)),
-                name_type: tsrs_core::SharedCell::new(Some(name_type)),
-                ..Default::default()
-            }))
+            ValueSymbolFields::Tail(P::new(
+                db,
+                ValueSymbolLinksTail {
+                    db: Some(db),
+                    target: tsrs_core::SharedCell::new(Some(target)),
+                    mapper: MapperCell::new(Some(mapper)),
+                    name_type: tsrs_core::SharedCell::new(Some(name_type)),
+                    ..Default::default()
+                },
+            ))
         } else {
             escape_mapper(mapper);
             ValueSymbolFields::Plain { target: Some(target), mapper: Some(mapper) }
@@ -420,11 +397,11 @@ impl ValueSymbolLinks {
     }
 
     #[inline]
-    fn tail_for_write(&self) -> P<ValueSymbolLinksTail> {
+    fn tail_for_write(&self, db: crate::CheckerDb<'db>) -> P<'db, ValueSymbolLinksTail<'db>> {
         if let ValueSymbolFields::Tail(tail) = self.fields.get() {
             return tail;
         }
-        let tail = P::new(ValueSymbolLinksTail::default());
+        let tail = P::new(db, ValueSymbolLinksTail { db: Some(db), ..Default::default() });
         tail.target.set(self.target());
         tail.mapper.set(self.mapper());
         tail.containing_type.set(self.containing_type());
@@ -434,7 +411,7 @@ impl ValueSymbolLinks {
     }
 
     #[inline]
-    pub fn target(&self) -> Option<P<Symbol>> {
+    pub fn target(&self) -> Option<P<'db, Symbol<'db>>> {
         match self.fields.get() {
             ValueSymbolFields::Plain { target, .. } => target,
             ValueSymbolFields::Synthetic { .. } => None,
@@ -443,18 +420,18 @@ impl ValueSymbolLinks {
     }
 
     #[inline]
-    pub fn set_target(&self, target: Option<P<Symbol>>) {
+    pub fn set_target(&self, db: crate::CheckerDb<'db>, target: Option<P<'db, Symbol<'db>>>) {
         match self.fields.get() {
             ValueSymbolFields::Plain { mapper, .. } => {
                 self.fields.set(ValueSymbolFields::Plain { target, mapper });
             }
             ValueSymbolFields::Synthetic { .. } if target.is_none() => {}
-            _ => self.tail_for_write().target.set(target),
+            _ => self.tail_for_write(db).target.set(target),
         }
     }
 
     #[inline]
-    pub fn mapper(&self) -> Option<P<TypeMapper>> {
+    pub fn mapper(&self) -> Option<P<'db, TypeMapper<'db>>> {
         match self.fields.get() {
             ValueSymbolFields::Plain { mapper, .. } => mapper,
             ValueSymbolFields::Synthetic { .. } => None,
@@ -463,7 +440,7 @@ impl ValueSymbolLinks {
     }
 
     #[inline]
-    pub fn set_mapper(&self, mapper: Option<P<TypeMapper>>) {
+    pub fn set_mapper(&self, db: crate::CheckerDb<'db>, mapper: Option<P<'db, TypeMapper<'db>>>) {
         match self.fields.get() {
             ValueSymbolFields::Plain { target, .. } => {
                 if let Some(m) = mapper {
@@ -472,12 +449,12 @@ impl ValueSymbolLinks {
                 self.fields.set(ValueSymbolFields::Plain { target, mapper });
             }
             ValueSymbolFields::Synthetic { .. } if mapper.is_none() => {}
-            _ => self.tail_for_write().mapper.set(mapper),
+            _ => self.tail_for_write(db).mapper.set(mapper),
         }
     }
 
     #[inline]
-    pub fn containing_type(&self) -> Option<P<Type>> {
+    pub fn containing_type(&self) -> Option<P<'db, Type<'db>>> {
         match self.fields.get() {
             ValueSymbolFields::Plain { .. } => None,
             ValueSymbolFields::Synthetic { containing_type, .. } => containing_type,
@@ -486,18 +463,22 @@ impl ValueSymbolLinks {
     }
 
     #[inline]
-    pub fn set_containing_type(&self, containing_type: Option<P<Type>>) {
+    pub fn set_containing_type(
+        &self,
+        db: crate::CheckerDb<'db>,
+        containing_type: Option<P<'db, Type<'db>>>,
+    ) {
         let name_type = match self.fields.get() {
             ValueSymbolFields::Plain { .. } if containing_type.is_none() => return,
             ValueSymbolFields::Plain { target: None, mapper: None } => None,
             ValueSymbolFields::Synthetic { name_type, .. } => name_type,
-            _ => return self.tail_for_write().containing_type.set(containing_type),
+            _ => return self.tail_for_write(db).containing_type.set(containing_type),
         };
         self.fields.set(ValueSymbolFields::Synthetic { containing_type, name_type });
     }
 
     #[inline]
-    pub fn name_type(&self) -> Option<P<Type>> {
+    pub fn name_type(&self) -> Option<P<'db, Type<'db>>> {
         match self.fields.get() {
             ValueSymbolFields::Plain { .. } => None,
             ValueSymbolFields::Synthetic { name_type, .. } => name_type,
@@ -506,18 +487,18 @@ impl ValueSymbolLinks {
     }
 
     #[inline]
-    pub fn set_name_type(&self, name_type: Option<P<Type>>) {
+    pub fn set_name_type(&self, db: crate::CheckerDb<'db>, name_type: Option<P<'db, Type<'db>>>) {
         let containing_type = match self.fields.get() {
             ValueSymbolFields::Plain { .. } if name_type.is_none() => return,
             ValueSymbolFields::Plain { target: None, mapper: None } => None,
             ValueSymbolFields::Synthetic { containing_type, .. } => containing_type,
-            _ => return self.tail_for_write().name_type.set(name_type),
+            _ => return self.tail_for_write(db).name_type.set(name_type),
         };
         self.fields.set(ValueSymbolFields::Synthetic { containing_type, name_type });
     }
 
     #[inline]
-    pub fn write_type(&self) -> Option<P<Type>> {
+    pub fn write_type(&self) -> Option<P<'db, Type<'db>>> {
         match self.fields.get() {
             ValueSymbolFields::Tail(tail) => tail.write_type.get(),
             _ => None,
@@ -525,9 +506,9 @@ impl ValueSymbolLinks {
     }
 
     #[inline]
-    pub fn set_write_type(&self, t: Option<P<Type>>) {
+    pub fn set_write_type(&self, db: crate::CheckerDb<'db>, t: Option<P<'db, Type<'db>>>) {
         if t.is_some() || matches!(self.fields.get(), ValueSymbolFields::Tail(_)) {
-            self.tail_for_write().write_type.set(t);
+            self.tail_for_write(db).write_type.set(t);
         }
     }
 }
@@ -536,9 +517,9 @@ impl ValueSymbolLinks {
 // `ValueSymbolLinks`.
 
 #[derive(Clone, Default)]
-pub struct MappedSymbolLinks {
-    pub(crate) key_type: tsrs_core::SharedCell<Option<P<Type>>>, // Key type for mapped type member
-    pub(crate) synthetic_origin: tsrs_core::SharedCell<Option<P<Symbol>>>, // For a property on a mapped or spread type, points back to the original property
+pub struct MappedSymbolLinks<'db> {
+    pub(crate) key_type: tsrs_core::SharedCell<Option<P<'db, Type<'db>>>>, // Key type for mapped type member
+    pub(crate) synthetic_origin: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>, // For a property on a mapped or spread type, points back to the original property
 }
 
 const _: () = {
@@ -550,67 +531,67 @@ const _: () = {
 // Additional links for deferred type symbols
 
 #[derive(Clone, Default)]
-pub struct DeferredSymbolLinks {
-    pub(crate) parent: Cell<Option<P<Type>>>, // Source union/intersection of a deferred type
-    pub(crate) constituents: Cell<&'static [P<Type>]>, // Calculated list of constituents for a deferred type
-    pub(crate) write_constituents: Cell<&'static [P<Type>]>, // Constituents of a deferred `writeType`
+pub struct DeferredSymbolLinks<'db> {
+    pub(crate) parent: Cell<Option<P<'db, Type<'db>>>>, // Source union/intersection of a deferred type
+    pub(crate) constituents: Cell<&'db [P<'db, Type<'db>>]>, // Calculated list of constituents for a deferred type
+    pub(crate) write_constituents: Cell<&'db [P<'db, Type<'db>>]>, // Constituents of a deferred `writeType`
 }
 
 // Links for alias symbols
 
 #[derive(Clone, Default)]
-pub struct AliasSymbolLinks {
-    pub(crate) immediate_target: tsrs_core::SharedCell<Option<P<Symbol>>>, // Immediate target of an alias. May be another alias. Do not access directly, use `checker.getImmediateAliasedSymbol` instead.
-    pub(crate) alias_target: tsrs_core::SharedCell<Option<P<Symbol>>>, // Resolved (non-alias) target of an alias
+pub struct AliasSymbolLinks<'db> {
+    pub(crate) immediate_target: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>, // Immediate target of an alias. May be another alias. Do not access directly, use `checker.getImmediateAliasedSymbol` instead.
+    pub(crate) alias_target: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>, // Resolved (non-alias) target of an alias
     pub(crate) referenced: Cell<bool>, // True if alias symbol has been referenced as a value that can be emitted
-    pub(crate) type_only_declaration: Cell<Option<P<Node>>>, // First resolved alias declaration that makes the symbol only usable in type constructs
+    pub(crate) type_only_declaration: Cell<Option<P<'db, Node<'db>>>>, // First resolved alias declaration that makes the symbol only usable in type constructs
 }
 
 // Links for module symbols
 
 #[derive(Clone, Default)]
-pub struct ModuleSymbolLinks {
-    pub(crate) resolved_exports: Cell<Option<P<SymbolTable>>>, // Resolved exports of module or combined early- and late-bound static members of a class.
-    pub(crate) type_only_export_star_map: GoMap<&'static str, P<Node>>, // Set on a module symbol when some of its exports were resolved through a 'export type * from "mod"' declaration
+pub struct ModuleSymbolLinks<'db> {
+    pub(crate) resolved_exports: Cell<Option<P<'db, SymbolTable<'db>>>>, // Resolved exports of module or combined early- and late-bound static members of a class.
+    pub(crate) type_only_export_star_map: GoMap<'db, &'db str, P<'db, Node<'db>>>, // Set on a module symbol when some of its exports were resolved through a 'export type * from "mod"' declaration
     pub(crate) exports_checked: Cell<bool>,
 }
 
 #[derive(Clone, Default)]
-pub struct ReverseMappedSymbolLinks {
-    pub(crate) property_type: Cell<Option<P<Type>>>,
-    pub(crate) mapped_type: tsrs_core::SharedCell<Option<P<Type>>>, // References a mapped type
-    pub(crate) constraint_type: tsrs_core::SharedCell<Option<P<Type>>>, // References an index type
+pub struct ReverseMappedSymbolLinks<'db> {
+    pub(crate) property_type: Cell<Option<P<'db, Type<'db>>>>,
+    pub(crate) mapped_type: tsrs_core::SharedCell<Option<P<'db, Type<'db>>>>, // References a mapped type
+    pub(crate) constraint_type: tsrs_core::SharedCell<Option<P<'db, Type<'db>>>>, // References an index type
 }
 
 // Links for late-bound symbols
 
 #[derive(Clone, Default)]
-pub struct LateBoundLinks {
-    pub(crate) late_symbol: tsrs_core::SharedCell<Option<P<Symbol>>>,
+pub struct LateBoundLinks<'db> {
+    pub(crate) late_symbol: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>,
 }
 
 // Links for export type symbols
 
 #[derive(Clone, Default)]
-pub struct ExportTypeLinks {
-    pub(crate) target: tsrs_core::SharedCell<Option<P<Symbol>>>, // Target symbol
-    pub(crate) originating_import: Cell<Option<P<Node>>>, // Import declaration which produced the symbol, present if the symbol is marked as uncallable but had call signatures in `resolveESModuleSymbol`
+pub struct ExportTypeLinks<'db> {
+    pub(crate) target: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>, // Target symbol
+    pub(crate) originating_import: Cell<Option<P<'db, Node<'db>>>>, // Import declaration which produced the symbol, present if the symbol is marked as uncallable but had call signatures in `resolveESModuleSymbol`
 }
 
 // Links for type aliases
 
 #[derive(Clone, Default)]
-pub struct TypeAliasLinks {
-    pub(crate) declared_type: Cell<Option<P<Type>>>,
-    pub(crate) type_parameters: Cell<&'static [P<Type>]>, // Type parameters of type alias (undefined if non-generic)
-    pub(crate) instantiations: GoPackedMap<CacheHashKey, P<Type>>, // Instantiations of generic type alias (undefined if non-generic)
+pub struct TypeAliasLinks<'db> {
+    pub(crate) declared_type: Cell<Option<P<'db, Type<'db>>>>,
+    pub(crate) type_parameters: Cell<&'db [P<'db, Type<'db>>]>, // Type parameters of type alias (undefined if non-generic)
+    pub(crate) instantiations: GoPackedMap<'db>, // Instantiations of generic type alias (undefined if non-generic)
 }
 
 // Links for declared types (type parameters, class types, interface types, enums)
 
 #[derive(Clone, Default)]
-pub struct DeclaredTypeLinks {
-    pub(crate) declared_type: Cell<Option<P<Type>>>,
+pub struct DeclaredTypeLinks<'db> {
+    pub(crate) declared_type: Cell<Option<P<'db, Type<'db>>>>,
     pub(crate) interface_checked: Cell<bool>,
     pub(crate) index_signatures_checked: Cell<bool>,
     pub(crate) type_parameters_checked: Cell<bool>,
@@ -630,12 +611,12 @@ pub enum ExhaustiveState {
 }
 
 #[derive(Clone, Default)]
-pub struct SwitchStatementLinks {
+pub struct SwitchStatementLinks<'db> {
     pub(crate) exhaustive_state: Cell<ExhaustiveState>, // Switch statement exhaustiveness
     pub(crate) switch_types_computed: Cell<bool>,
     pub(crate) witnesses_computed: Cell<bool>,
-    pub(crate) switch_types: Cell<&'static [P<Type>]>,
-    pub(crate) witnesses: Cell<Option<&'static [&'static str]>>, // Go nil (non-literal case) vs empty
+    pub(crate) switch_types: Cell<&'db [P<'db, Type<'db>>]>,
+    pub(crate) witnesses: Cell<Option<&'db [&'db str]>>, // Go nil (non-literal case) vs empty
 }
 
 #[derive(Clone, Default)]
@@ -657,10 +638,10 @@ pub enum MembersOrExportsResolutionKind {
 
 /// Go `[2]ast.SymbolTable`, indexed by `MembersOrExportsResolutionKind as usize`.
 #[derive(Clone, Default)]
-pub struct MembersAndExportsLinks([Cell<Option<P<SymbolTable>>>; 2]);
+pub struct MembersAndExportsLinks<'db>([Cell<Option<P<'db, SymbolTable<'db>>>>; 2]);
 
-impl std::ops::Deref for MembersAndExportsLinks {
-    type Target = [Cell<Option<P<SymbolTable>>>; 2];
+impl<'db> std::ops::Deref for MembersAndExportsLinks<'db> {
+    type Target = [Cell<Option<P<'db, SymbolTable<'db>>>>; 2];
     #[inline]
     fn deref(&self) -> &Self::Target {
         &self.0
@@ -670,16 +651,16 @@ impl std::ops::Deref for MembersAndExportsLinks {
 // Links for synthetic spread properties
 
 #[derive(Clone, Default)]
-pub struct SpreadLinks {
-    pub(crate) left_spread: tsrs_core::SharedCell<Option<P<Symbol>>>, // Left source for synthetic spread property
-    pub(crate) right_spread: tsrs_core::SharedCell<Option<P<Symbol>>>, // Right source for synthetic spread property
+pub struct SpreadLinks<'db> {
+    pub(crate) left_spread: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>, // Left source for synthetic spread property
+    pub(crate) right_spread: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>, // Right source for synthetic spread property
 }
 
 // Links for variances of type aliases and interface types
 
 #[derive(Clone, Default)]
-pub struct VarianceLinks {
-    pub(crate) variances: Cell<Option<&'static [VarianceFlags]>>, // nil = not computed (Go distinguishes nil from empty)
+pub struct VarianceLinks<'db> {
+    pub(crate) variances: Cell<Option<&'db [VarianceFlags]>>, // nil = not computed (Go distinguishes nil from empty)
 }
 
 bitflags! {
@@ -712,17 +693,18 @@ pub struct MarkedAssignmentSymbolLinks {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct AccessibleChainCacheKey {
+pub struct AccessibleChainCacheKey<'db> {
     pub(crate) use_only_external_aliasing: bool,
-    pub(crate) location: Option<P<Node>>,
+    pub(crate) location: Option<P<'db, Node<'db>>>,
     pub(crate) meaning: SymbolFlags,
 }
 
 #[derive(Clone, Default)]
-pub struct ContainingSymbolLinks {
-    pub(crate) extended_containers_by_file: FxHashMap<NodeId, &'static [P<Symbol>]>, // Symbols of nodes which which logically contain this one, cached by file the request is made within
-    pub(crate) extended_containers: Cell<Option<&'static [P<Symbol>]>>, // Containers (other than the parent) which this symbol is aliased in
-    pub(crate) accessible_chain_cache: FxHashMap<AccessibleChainCacheKey, &'static [P<Symbol>]>,
+pub struct ContainingSymbolLinks<'db> {
+    pub(crate) extended_containers_by_file: FxHashMap<NodeId, &'db [P<'db, Symbol<'db>>]>, // Symbols of nodes which which logically contain this one, cached by file the request is made within
+    pub(crate) extended_containers: Cell<Option<&'db [P<'db, Symbol<'db>>]>>, // Containers (other than the parent) which this symbol is aliased in
+    pub(crate) accessible_chain_cache:
+        FxHashMap<AccessibleChainCacheKey<'db>, &'db [P<'db, Symbol<'db>>]>,
 }
 
 bitflags! {
@@ -768,30 +750,41 @@ pub struct NodeLinks {
 }
 
 #[derive(Clone, Default)]
-pub struct SymbolNodeLinks {
-    pub(crate) resolved_symbol: tsrs_core::SharedCell<Option<P<Symbol>>>, // Resolved symbol associated with node
+pub struct SymbolNodeLinks<'db> {
+    pub(crate) resolved_symbol: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>, // Resolved symbol associated with node
 }
 
+pub struct OuterTypeParameters<'db> {
+    db: crate::CheckerDb<'db>,
+    list: ThinSliceCell<'db, P<'db, Type<'db>>>,
+}
 #[derive(Default)]
-pub struct TypeNodeLinks {
-    pub resolved_type: Cell<Option<P<Type>>>, // Resolved type associated with node
-    pub outer_type_parameters: Cell<Option<P<ThinSliceCell<P<Type>>>>>, // Outer type parameters of anonymous object type; nil means not computed
+pub struct TypeNodeLinks<'db> {
+    pub resolved_type: Cell<Option<P<'db, Type<'db>>>>, // Resolved type associated with node
+    pub outer_type_parameters: Cell<Option<P<'db, OuterTypeParameters<'db>>>>, // Outer type parameters of anonymous object type; nil means not computed
 }
 
-impl TypeNodeLinks {
+impl<'db> TypeNodeLinks<'db> {
     #[inline]
-    pub fn outer_type_parameters(&self) -> Option<&'static [P<Type>]> {
-        self.outer_type_parameters.get().map(|types| types.get().get())
+    pub fn outer_type_parameters(&self) -> Option<&'db [P<'db, Type<'db>>]> {
+        self.outer_type_parameters.get().map(|types| types.list.get())
     }
 
     #[inline]
-    pub fn set_outer_type_parameters(&self, types: Option<&'static [P<Type>]>) {
+    pub fn set_outer_type_parameters(
+        &self,
+        db: crate::CheckerDb<'db>,
+        types: Option<&'db [P<'db, Type<'db>>]>,
+    ) {
         match types {
             Some(types) => {
                 if let Some(stored) = self.outer_type_parameters.get() {
-                    stored.set(types);
+                    stored.list.set(db, types);
                 } else {
-                    self.outer_type_parameters.set(Some(P::new(ThinSliceCell::new(types))));
+                    self.outer_type_parameters.set(Some(P::new(
+                        db,
+                        OuterTypeParameters { db, list: ThinSliceCell::new(db, types) },
+                    )));
                 }
             }
             None => self.outer_type_parameters.set(None),
@@ -808,61 +801,67 @@ const _: () = assert!(
 const _: () = assert!(std::mem::size_of::<TypeNodeLinks>() == 8);
 
 #[derive(Clone, Default)]
-pub struct ComputedNameNodeLinks {
+pub struct ComputedNameNodeLinks<'db> {
     pub(crate) has_name: Cell<Tristate>, // If the node has a computable name
-    pub(crate) name: Cell<&'static str>, // Resolved name associated with the type of the node
+    pub(crate) name: Cell<&'db str>,     // Resolved name associated with the type of the node
 }
 
 // Links for enum members
 
 #[derive(Clone, Default)]
-pub struct EnumMemberLinks {
-    pub(crate) value: Cell<evaluator::Result>, // Constant value of enum member
+pub struct EnumMemberLinks<'db> {
+    pub(crate) value: Cell<evaluator::Result<'db>>, // Constant value of enum member
 }
 
 // Links for assertion expressions
 
 #[derive(Clone, Default)]
-pub struct AssertionLinks {
-    pub(crate) expr_type: Cell<Option<P<Type>>>, // Assertion expression type
+pub struct AssertionLinks<'db> {
+    pub(crate) expr_type: Cell<Option<P<'db, Type<'db>>>>, // Assertion expression type
 }
 
 // SourceFile links
 
 #[derive(Clone, Default)]
-pub struct SourceFileLinks {
+pub struct SourceFileLinks<'db> {
     pub(crate) type_checked: Cell<bool>,
     pub(crate) unused_checked: Cell<bool>,
-    pub(crate) external_helpers_module: tsrs_core::SharedCell<Option<P<Symbol>>>,
+    pub(crate) external_helpers_module: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>,
     pub(crate) requested_external_emit_helpers: Cell<ExternalEmitHelpers>,
-    pub(crate) deferred_nodes: OrderedSet<P<Node>>,
-    pub(crate) identifier_check_nodes: Vec<P<Node>>,
-    pub(crate) local_jsx_namespace: Cell<&'static str>,
-    pub(crate) local_jsx_fragment_namespace: Cell<&'static str>,
-    pub(crate) local_jsx_factory: Cell<Option<P<Node>>>,
-    pub(crate) local_jsx_fragment_factory: Cell<Option<P<Node>>>,
-    pub(crate) jsx_fragment_type: Cell<Option<P<Type>>>,
+    pub(crate) deferred_nodes: OrderedSet<P<'db, Node<'db>>>,
+    pub(crate) identifier_check_nodes: Vec<P<'db, Node<'db>>>,
+    pub(crate) local_jsx_namespace: Cell<&'db str>,
+    pub(crate) local_jsx_fragment_namespace: Cell<&'db str>,
+    pub(crate) local_jsx_factory: Cell<Option<P<'db, Node<'db>>>>,
+    pub(crate) local_jsx_fragment_factory: Cell<Option<P<'db, Node<'db>>>>,
+    pub(crate) jsx_fragment_type: Cell<Option<P<'db, Type<'db>>>>,
 }
 
 // Signature specific links
 
 #[derive(Clone, Default)]
-pub struct SignatureLinks {
-    pub resolved_signature: Cell<Option<P<Signature>>>, // Cached signature of signature node or call expression
+pub struct SignatureLinks<'db> {
+    pub resolved_signature: Cell<Option<P<'db, Signature<'db>>>>, // Cached signature of signature node or call expression
     // Go keeps these in separate fields: effects belong to call/binary expressions, while decorator signatures
     // belong to the decorated declarations. Their node kinds never overlap, so they can share one handle.
-    effects_or_decorator_signature: Cell<Option<P<Signature>>>,
+    effects_or_decorator_signature: Cell<Option<P<'db, Signature<'db>>>>,
 }
 
-impl SignatureLinks {
+impl<'db> SignatureLinks<'db> {
     #[inline]
-    pub(crate) fn effects_signature(&self, node: P<Node>) -> &Cell<Option<P<Signature>>> {
+    pub(crate) fn effects_signature(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> &Cell<Option<P<'db, Signature<'db>>>> {
         debug_assert!(ast::is_call_expression(node) || ast::is_binary_expression(node));
         &self.effects_or_decorator_signature
     }
 
     #[inline]
-    pub(crate) fn decorator_signature(&self, node: P<Node>) -> &Cell<Option<P<Signature>>> {
+    pub(crate) fn decorator_signature(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> &Cell<Option<P<'db, Signature<'db>>>> {
         // Invalid decorator parents still cache the `any_signature` sentinel before returning no signature.
         debug_assert!(!ast::is_call_expression(node) && !ast::is_binary_expression(node));
         &self.effects_or_decorator_signature
@@ -871,11 +870,15 @@ impl SignatureLinks {
 
 // Two optional handles fit in one compressed arena slot, rather than rounding three handles up to 16 bytes.
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(
-    std::mem::size_of::<SignatureLinks>() == if tsrs_core::COMPRESSED_PTRS { 8 } else { 16 }
-);
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(
+        std::mem::size_of::<SignatureLinks>() == if tsrs_core::COMPRESSED_PTRS { 8 } else { 16 }
+    );
+};
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<SignatureLinks>() == 8);
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(std::mem::size_of::<SignatureLinks>() == 8);
+};
 
 // Note that for types of different kinds, the numeric values of TypeFlags determine the order
 // computed by the CompareTypes function and therefore the order of constituent types in union types.
@@ -1000,7 +1003,7 @@ static TYPE_FLAG_NAMES: [(TypeFlags, &str); 29] = [
 ];
 
 /// `FormatTypeFlags` returns the individual flag names as a slice of strings.
-fn format_type_flags(flags: TypeFlags) -> Vec<&'static str> {
+fn format_type_flags<'db>(flags: TypeFlags) -> Vec<&'db str> {
     let mut result = Vec::with_capacity(flags.bits().count_ones() as usize);
     result.extend(
         TYPE_FLAG_NAMES.iter().filter_map(
@@ -1127,18 +1130,18 @@ bitflags! {
 // TypeAlias
 
 #[derive(Default)]
-pub struct TypeAlias {
-    pub(crate) symbol: Option<P<Symbol>>,
-    pub(crate) type_arguments: ThinSliceCell<P<Type>>,
+pub struct TypeAlias<'db> {
+    pub(crate) symbol: Option<P<'db, Symbol<'db>>>,
+    pub(crate) type_arguments: ThinSliceCell<'db, P<'db, Type<'db>>>,
 }
 
-impl TypeAlias {
+impl<'db> TypeAlias<'db> {
     #[inline]
-    pub fn symbol(&self) -> Option<P<Symbol>> {
+    pub fn symbol(&self) -> Option<P<'db, Symbol<'db>>> {
         self.symbol
     }
     #[inline]
-    pub fn type_arguments(&self) -> &'static [P<Type>] {
+    pub fn type_arguments(&self) -> &'db [P<'db, Type<'db>>] {
         self.type_arguments.get()
     }
 }
@@ -1151,42 +1154,45 @@ impl TypeAlias {
 /// type (on the private monorepo 1.79M of the 2.34M instantiated aliases were dropped that way). A pending
 /// alias is allocated at most once, so every type created with it shares one `TypeAlias`, as before.
 #[derive(Clone, Copy, Default)]
-pub enum AliasArg<'a> {
+pub enum AliasArg<'db, 'a> {
     #[default]
     None,
-    Some(P<TypeAlias>),
+    Some(P<'db, TypeAlias<'db>>),
     /// Tag a declared enum union before it enters the union cache.
-    DeclaredEnum(P<TypeAlias>),
-    Pending(&'a PendingTypeAlias),
+    DeclaredEnum(P<'db, TypeAlias<'db>>),
+    Pending(&'a PendingTypeAlias<'db>),
 }
 
-pub struct PendingTypeAlias {
-    pub(crate) symbol: Option<P<Symbol>>,
-    pub(crate) type_arguments: Vec<P<Type>>,
-    alias: tsrs_core::SharedCell<Option<P<TypeAlias>>>,
+pub struct PendingTypeAlias<'db> {
+    pub(crate) symbol: Option<P<'db, Symbol<'db>>>,
+    pub(crate) type_arguments: Vec<P<'db, Type<'db>>>,
+    alias: tsrs_core::SharedCell<Option<P<'db, TypeAlias<'db>>>>,
 }
 
-impl PendingTypeAlias {
+impl<'db> PendingTypeAlias<'db> {
     #[inline]
-    pub(crate) fn new(symbol: Option<P<Symbol>>, type_arguments: Vec<P<Type>>) -> PendingTypeAlias {
+    pub(crate) fn new(
+        symbol: Option<P<'db, Symbol<'db>>>,
+        type_arguments: Vec<P<'db, Type<'db>>>,
+    ) -> PendingTypeAlias<'db> {
         PendingTypeAlias { symbol, type_arguments, alias: tsrs_core::SharedCell::new(None) }
     }
 }
 
-impl From<Option<P<TypeAlias>>> for AliasArg<'_> {
+impl<'db> From<Option<P<'db, TypeAlias<'db>>>> for AliasArg<'db, '_> {
     #[inline]
-    fn from(alias: Option<P<TypeAlias>>) -> Self {
+    fn from(alias: Option<P<'db, TypeAlias<'db>>>) -> Self {
         alias.map_or(AliasArg::None, AliasArg::Some)
     }
 }
 
-impl<'a> AliasArg<'a> {
+impl<'db, 'a> AliasArg<'db, 'a> {
     /// `alias` if given, else the pending one (Go: `if alias == nil { alias = c.instantiateTypeAlias(...) }`).
     #[inline]
     pub(crate) fn given_or_pending(
-        alias: Option<P<TypeAlias>>,
-        pending: Option<&'a PendingTypeAlias>,
-    ) -> AliasArg<'a> {
+        alias: Option<P<'db, TypeAlias<'db>>>,
+        pending: Option<&'a PendingTypeAlias<'db>>,
+    ) -> AliasArg<'db, 'a> {
         match (alias, pending) {
             (Some(alias), _) => AliasArg::Some(alias),
             (None, Some(pending)) => AliasArg::Pending(pending),
@@ -1201,15 +1207,18 @@ impl<'a> AliasArg<'a> {
 
     /// The alias to store in a created type: a pending alias is allocated on the first call.
     #[inline]
-    pub(crate) fn alias(self) -> Option<P<TypeAlias>> {
+    pub(crate) fn alias(self, db: crate::CheckerDb<'db>) -> Option<P<'db, TypeAlias<'db>>> {
         match self {
             AliasArg::None => None,
             AliasArg::Some(a) | AliasArg::DeclaredEnum(a) => Some(a),
             AliasArg::Pending(p) => Some(p.alias.get().unwrap_or_else(|| {
-                let a = P::new(TypeAlias {
-                    symbol: p.symbol,
-                    type_arguments: ThinSliceCell::new(alloc_slice(&p.type_arguments)),
-                });
+                let a = P::new(
+                    db,
+                    TypeAlias {
+                        symbol: p.symbol,
+                        type_arguments: ThinSliceCell::new(db, alloc_slice(db, &p.type_arguments)),
+                    },
+                );
                 p.alias.set(Some(a));
                 a
             })),
@@ -1218,189 +1227,213 @@ impl<'a> AliasArg<'a> {
 }
 
 /// Go's nil-receiver `(*TypeAlias).Symbol()` / `TypeArguments()`: `t.alias().symbol()` works on `Option<P<TypeAlias>>`.
-pub trait TypeAliasOptExt {
-    fn symbol(self) -> Option<P<Symbol>>;
-    fn type_arguments(self) -> &'static [P<Type>];
+pub trait TypeAliasOptExt<'db> {
+    fn symbol(self) -> Option<P<'db, Symbol<'db>>>;
+    fn type_arguments(self) -> &'db [P<'db, Type<'db>>];
 }
 
-impl TypeAliasOptExt for Option<P<TypeAlias>> {
+impl<'db> TypeAliasOptExt<'db> for Option<P<'db, TypeAlias<'db>>> {
     #[inline]
-    fn symbol(self) -> Option<P<Symbol>> {
+    fn symbol(self) -> Option<P<'db, Symbol<'db>>> {
         self?.symbol
     }
     #[inline]
-    fn type_arguments(self) -> &'static [P<Type>] {
+    fn type_arguments(self) -> &'db [P<'db, Type<'db>>] {
         self.map_or(&[], |a| a.type_arguments.get())
     }
 }
 
 // Type
 //
-// A tag and a typed handle identify each concrete record. The checker can
-// only reach a payload by matching its variant. The alias stays beside the
-// flags for the fast path in instantiate_type_with_alias.
-#[repr(align(8))]
-pub struct Type {
+// Attach the payload directly to the header. The type's symbol and alias
+// are shared by all variants and fit alongside the flags without a body link.
+#[derive(ref_cast::RefCast)]
+#[repr(transparent)]
+pub struct Type<'db>(payload::Header<'db>);
+
+pub struct TypeFields<'db> {
     flags: TypeFlags,
     object_flags: tsrs_core::SharedCell<ObjectFlags>,
     pub id: TypeId,
-    alias: tsrs_core::SharedCell<Option<P<TypeAlias>>>,
-    record: TypeRecord,
+    alias: tsrs_core::SharedCell<Option<P<'db, TypeAlias<'db>>>>,
+    symbol: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>,
 }
-
+impl<'db> std::ops::Deref for Type<'db> {
+    type Target = TypeFields<'db>;
+    #[inline]
+    fn deref(&self) -> &Self::Target {
+        self.0.fields()
+    }
+}
 const _: () = assert!(
     std::mem::size_of::<Type>() == if std::mem::size_of::<P<Type>>() == 4 { 24 } else { 40 }
 );
 
-mod payload {
-    use super::{ObjectFlags, P, Type, TypeFlags, TypeId};
+pub(crate) mod payload {
+    use super::*;
+    use tsrs_core::ptr::record;
+    pub struct Family<'db>(std::marker::PhantomData<&'db ()>);
+    impl<'db> record::Family for Family<'db> {
+        const BITS: u8 = 5;
+        type Tree = (
+            (
+                (
+                    (
+                        (record::Leaf<IntrinsicType<'db>>, record::Leaf<LiteralType<'db>>),
+                        (record::Leaf<UniqueESSymbolType<'db>>, record::Leaf<ObjectType<'db>>),
+                    ),
+                    (
+                        (record::Leaf<TypeReference<'db>>, record::Leaf<InterfaceType<'db>>),
+                        (
+                            record::Leaf<TupleType<'db>>,
+                            record::Leaf<InstantiationExpressionType<'db>>,
+                        ),
+                    ),
+                ),
+                (
+                    (
+                        (record::Leaf<MappedType<'db>>, record::Leaf<ReverseMappedType<'db>>),
+                        (record::Leaf<EvolvingArrayType<'db>>, record::Leaf<UnionType<'db>>),
+                    ),
+                    (
+                        (record::Leaf<IntersectionType<'db>>, record::Leaf<TypeParameter<'db>>),
+                        (record::Leaf<IndexType<'db>>, record::Leaf<IndexedAccessType<'db>>),
+                    ),
+                ),
+            ),
+            (
+                (
+                    (
+                        (
+                            record::Leaf<TemplateLiteralType<'db>>,
+                            record::Leaf<StringMappingType<'db>>,
+                        ),
+                        (record::Leaf<SubstitutionType<'db>>, record::Leaf<ConditionalType<'db>>),
+                    ),
+                    (),
+                ),
+                (),
+            ),
+        );
+    }
+    type Label = record::Choice<TypeDataTag>;
+    pub type Header<'db> = record::Record<Family<'db>, TypeFields<'db>, Label>;
+    pub type Block<'db, D> = record::Block<Family<'db>, TypeFields<'db>, Label, D>;
 
     pub struct Distribution(pub(super) bool);
-
-    // Keep the header and its payload in one allocation. Initialize the
-    // header only after the typed payload has its final address. The cell
-    // stays private to construction, even when the type is shared.
-    #[repr(C)]
-    struct Block<D> {
-        header: std::cell::OnceCell<Type>,
-        data: D,
-    }
-
-    #[inline]
-    pub(super) fn allocate<D: Send + Sync + 'static>(
-        data: D,
-        header: impl FnOnce(P<D>) -> Type,
-    ) -> P<Type> {
-        const {
-            assert!(std::mem::offset_of!(Block<D>, data) == std::mem::size_of::<Type>());
-            assert!(std::mem::align_of::<Block<D>>() >= 8);
-        }
-        let block = tsrs_core::alloc(Block { header: std::cell::OnceCell::new(), data });
-        // Every block is fresh. Keep initialization on the direct path.
-        let value = header(P::from_ref(&block.data));
-        assert!(block.header.set(value).is_ok());
-        P::from_ref(block.header.get().unwrap())
-    }
-
-    pub trait Sealed {
+    pub trait Sealed<'db> {
         fn into_type(
             self,
+            db: crate::CheckerDb<'db>,
             flags: TypeFlags,
             object_flags: ObjectFlags,
             id: TypeId,
             distributed: Distribution,
-        ) -> P<Type>;
+        ) -> P<'db, Type<'db>>;
     }
 }
 
 /// A concrete record in the semantic type graph.
-pub trait TypePayload: payload::Sealed + Send + Sync + Sized + 'static {
+pub trait TypePayload<'db>: payload::Sealed<'db> + Send + Sync + Sized + 'db {
     const TAG: TypeDataTag;
 }
 
 macro_rules! type_payloads {
-    ($($tag:ident => $record:ty,)+) => {
+    ($($tag:ident => $record:ident [$($branch:tt)+],)+) => {
         #[repr(u8)]
-        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-        pub enum TypeDataTag { $($tag,)+ }
-
-        // The distribution bit fits next to the discriminant.
-        #[repr(u8)]
-        enum TypeRecord { $($tag(bool, P<$record>),)+ }
-
-        /// Go's `TypeData` interface, borrowed from the enclosing type.
+        #[derive(Clone, Copy, PartialEq, Eq, Debug, zerocopy::IntoBytes, zerocopy::Immutable)]
+        pub enum TypeDataTag {
+            $($tag = $record::<'static>::PATH.index(),)+
+        }
         #[derive(Clone, Copy)]
-        pub enum TypeData<'a> { $($tag(&'a $record),)+ }
-
+        pub enum TypeData<'db,'a> { $($tag(&'a $record<'db>),)+ }
         $(
-            impl payload::Sealed for $record {
+            impl<'db> $record<'db> {
+                const PATH: tsrs_core::ptr::record::Variant<payload::Family<'db>,Self> =
+                    tsrs_core::ptr::record::Path::<payload::Family<'db>,_>::root()$(.split().$branch)+;
+            }
+            impl<'db> payload::Sealed<'db> for $record<'db> {
                 #[inline]
-                fn into_type(self, flags: TypeFlags, object_flags: ObjectFlags, id: TypeId, distributed: payload::Distribution) -> P<Type> {
-                    payload::allocate(self, |data| Type {
+                fn into_type(self,db:crate::CheckerDb<'db>,flags: TypeFlags,object_flags: ObjectFlags,id:TypeId,distributed:payload::Distribution)->P<'db,Type<'db>> {
+                    use crate::storage::CheckerRecord;
+                    use ref_cast::RefCast;
+                    let fields = TypeFields {
                         flags, id,
                         object_flags: tsrs_core::SharedCell::new(object_flags),
                         alias: Default::default(),
-                        record: TypeRecord::$tag(distributed.0, data),
-                    })
+                        symbol: Default::default(),
+                    };
+                    let label = tsrs_core::ptr::record::Choice { kind:Self::TAG, flag:distributed.0 };
+                    let block=Self::PATH.pack(fields,label,self);
+                    let header=block.allocate(&payload::Block::<Self>::writer(db));
+                    header.handle(Type::ref_cast(header))
                 }
             }
-            impl TypePayload for $record {
+            impl<'db> TypePayload<'db> for $record<'db> {
                 const TAG: TypeDataTag = TypeDataTag::$tag;
             }
         )+
-
-        impl Type {
+        impl<'db> Type<'db> {
             #[inline]
-            pub fn data(&self) -> TypeData<'_> {
-                match &self.record {
-                    $(TypeRecord::$tag(_, body) => TypeData::$tag(body.get()),)+
+            pub fn data(&self) -> TypeData<'db,'_> {
+                match self.data_tag() {
+                    $(TypeDataTag::$tag=>TypeData::$tag(self.0.payload($record::PATH)),)+
                 }
             }
-
             #[inline]
-            pub fn data_tag(&self) -> TypeDataTag {
-                match self.record {
-                    $(TypeRecord::$tag(..) => TypeDataTag::$tag,)+
-                }
-            }
-
+            pub fn data_tag(&self)->TypeDataTag { self.0.label().kind }
             #[inline]
-            pub(crate) fn is_distributed(&self) -> bool {
-                match self.record {
-                    $(TypeRecord::$tag(distributed, _) => distributed,)+
-                }
-            }
-
-            #[inline]
-            fn symbol_cell(&self) -> &tsrs_core::SharedCell<Option<P<Symbol>>> {
-                match &self.record {
-                    $(TypeRecord::$tag(_, body) => &body.owner_symbol,)+
-                }
-            }
+            pub(crate) fn is_distributed(&self)->bool {self.0.label().flag}
         }
     };
 }
 
 type_payloads! {
-    Intrinsic => IntrinsicType,
-    Literal => LiteralType,
-    UniqueESSymbol => UniqueESSymbolType,
-    Object => ObjectType,
-    TypeReference => TypeReference,
-    Interface => InterfaceType,
-    Tuple => TupleType,
-    InstantiationExpression => InstantiationExpressionType,
-    Mapped => MappedType,
-    ReverseMapped => ReverseMappedType,
-    EvolvingArray => EvolvingArrayType,
-    Union => UnionType,
-    Intersection => IntersectionType,
-    TypeParameter => TypeParameter,
-    Index => IndexType,
-    IndexedAccess => IndexedAccessType,
-    TemplateLiteral => TemplateLiteralType,
-    StringMapping => StringMappingType,
-    Substitution => SubstitutionType,
-    Conditional => ConditionalType,
+    Intrinsic => IntrinsicType [0 0 0 0 0],
+    Literal => LiteralType [0 0 0 0 1],
+    UniqueESSymbol => UniqueESSymbolType [0 0 0 1 0],
+    Object => ObjectType [0 0 0 1 1],
+    TypeReference => TypeReference [0 0 1 0 0],
+    Interface => InterfaceType [0 0 1 0 1],
+    Tuple => TupleType [0 0 1 1 0],
+    InstantiationExpression => InstantiationExpressionType [0 0 1 1 1],
+    Mapped => MappedType [0 1 0 0 0],
+    ReverseMapped => ReverseMappedType [0 1 0 0 1],
+    EvolvingArray => EvolvingArrayType [0 1 0 1 0],
+    Union => UnionType [0 1 0 1 1],
+    Intersection => IntersectionType [0 1 1 0 0],
+    TypeParameter => TypeParameter [0 1 1 0 1],
+    Index => IndexType [0 1 1 1 0],
+    IndexedAccess => IndexedAccessType [0 1 1 1 1],
+    TemplateLiteral => TemplateLiteralType [1 0 0 0 0],
+    StringMapping => StringMappingType [1 0 0 0 1],
+    Substitution => SubstitutionType [1 0 0 1 0],
+    Conditional => ConditionalType [1 0 0 1 1],
 }
 
-impl Type {
+impl<'db> Type<'db> {
     /// The concrete payload determines the variant independently of the semantic flags.
     #[inline]
-    pub fn alloc<T: TypePayload>(
+    pub fn alloc<T: TypePayload<'db>>(
+        db: crate::CheckerDb<'db>,
         flags: TypeFlags,
         object_flags: ObjectFlags,
         id: TypeId,
         data: T,
-    ) -> P<Type> {
-        data.into_type(flags, object_flags, id, payload::Distribution(false))
+    ) -> P<'db, Type<'db>> {
+        data.into_type(db, flags, object_flags, id, payload::Distribution(false))
     }
 
-    pub(crate) fn alloc_distributed_parameter(id: TypeId, source: P<Type>) -> P<Type> {
+    pub(crate) fn alloc_distributed_parameter(
+        db: crate::CheckerDb<'db>,
+        id: TypeId,
+        source: P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         let data = TypeParameter::default();
         data.constraint.set(Some(source));
         let t = payload::Sealed::into_type(
             data,
+            db,
             TypeFlags::TypeParameter,
             ObjectFlags::None,
             id,
@@ -1462,213 +1495,180 @@ impl Type {
     // Casts for concrete struct types
 
     #[inline]
-    pub fn as_intrinsic_type(&self) -> &IntrinsicType {
-        let TypeRecord::Intrinsic(_, body) = &self.record else {
-            panic!("as_intrinsic_type: wrong type data")
-        };
-        body.get()
+    pub fn as_intrinsic_type(&self) -> &IntrinsicType<'db> {
+        self.0.payload::<IntrinsicType>(IntrinsicType::PATH)
     }
     #[inline]
-    pub fn as_literal_type(&self) -> &LiteralType {
-        let TypeRecord::Literal(_, body) = &self.record else {
-            panic!("as_literal_type: wrong type data")
-        };
-        body.get()
+    pub fn as_literal_type(&self) -> &LiteralType<'db> {
+        self.0.payload::<LiteralType>(LiteralType::PATH)
     }
     #[inline]
-    pub fn as_unique_es_symbol_type(&self) -> &UniqueESSymbolType {
-        let TypeRecord::UniqueESSymbol(_, body) = &self.record else {
-            panic!("as_unique_es_symbol_type: wrong type data")
-        };
-        body.get()
+    pub fn as_unique_es_symbol_type(&self) -> &UniqueESSymbolType<'db> {
+        self.0.payload::<UniqueESSymbolType>(UniqueESSymbolType::PATH)
     }
     #[inline]
-    pub fn as_tuple_type(&self) -> &TupleType {
-        let TypeRecord::Tuple(_, body) = &self.record else {
-            panic!("as_tuple_type: wrong type data")
-        };
-        body.get()
+    pub fn as_tuple_type(&self) -> &TupleType<'db> {
+        self.0.payload::<TupleType>(TupleType::PATH)
     }
     #[inline]
-    pub fn as_instantiation_expression_type(&self) -> &InstantiationExpressionType {
-        let TypeRecord::InstantiationExpression(_, body) = &self.record else {
-            panic!("as_instantiation_expression_type: wrong type data")
-        };
-        body.get()
+    pub fn as_instantiation_expression_type(&self) -> &InstantiationExpressionType<'db> {
+        self.0.payload::<InstantiationExpressionType>(InstantiationExpressionType::PATH)
     }
     #[inline]
-    pub fn as_mapped_type(&self) -> &MappedType {
-        let TypeRecord::Mapped(_, body) = &self.record else {
-            panic!("as_mapped_type: wrong type data")
-        };
-        body.get()
+    pub fn as_mapped_type(&self) -> &MappedType<'db> {
+        self.0.payload::<MappedType>(MappedType::PATH)
     }
     #[inline]
-    pub fn as_reverse_mapped_type(&self) -> &ReverseMappedType {
-        let TypeRecord::ReverseMapped(_, body) = &self.record else {
-            panic!("as_reverse_mapped_type: wrong type data")
-        };
-        body.get()
+    pub fn as_reverse_mapped_type(&self) -> &ReverseMappedType<'db> {
+        self.0.payload::<ReverseMappedType>(ReverseMappedType::PATH)
     }
     #[inline]
-    pub fn as_evolving_array_type(&self) -> &EvolvingArrayType {
-        let TypeRecord::EvolvingArray(_, body) = &self.record else {
-            panic!("as_evolving_array_type: wrong type data")
-        };
-        body.get()
+    pub fn as_evolving_array_type(&self) -> &EvolvingArrayType<'db> {
+        self.0.payload::<EvolvingArrayType>(EvolvingArrayType::PATH)
     }
     #[inline]
-    pub fn as_type_parameter(&self) -> &TypeParameter {
-        let TypeRecord::TypeParameter(_, body) = &self.record else {
-            panic!("as_type_parameter: wrong type data")
-        };
-        body.get()
+    pub fn as_type_parameter(&self) -> &TypeParameter<'db> {
+        self.0.payload::<TypeParameter>(TypeParameter::PATH)
     }
     #[inline]
-    pub fn as_union_type(&self) -> &UnionType {
-        let TypeRecord::Union(_, body) = &self.record else {
-            panic!("as_union_type: wrong type data")
-        };
-        body.get()
+    pub fn as_union_type(&self) -> &UnionType<'db> {
+        self.0.payload::<UnionType>(UnionType::PATH)
     }
     #[inline]
-    pub fn as_intersection_type(&self) -> &IntersectionType {
-        let TypeRecord::Intersection(_, body) = &self.record else {
-            panic!("as_intersection_type: wrong type data")
-        };
-        body.get()
+    pub fn as_intersection_type(&self) -> &IntersectionType<'db> {
+        self.0.payload::<IntersectionType>(IntersectionType::PATH)
     }
     #[inline]
-    pub fn as_index_type(&self) -> &IndexType {
-        let TypeRecord::Index(_, body) = &self.record else {
-            panic!("as_index_type: wrong type data")
-        };
-        body.get()
+    pub fn as_index_type(&self) -> &IndexType<'db> {
+        self.0.payload::<IndexType>(IndexType::PATH)
     }
     #[inline]
-    pub fn as_indexed_access_type(&self) -> &IndexedAccessType {
-        let TypeRecord::IndexedAccess(_, body) = &self.record else {
-            panic!("as_indexed_access_type: wrong type data")
-        };
-        body.get()
+    pub fn as_indexed_access_type(&self) -> &IndexedAccessType<'db> {
+        self.0.payload::<IndexedAccessType>(IndexedAccessType::PATH)
     }
     #[inline]
-    pub fn as_template_literal_type(&self) -> &TemplateLiteralType {
-        let TypeRecord::TemplateLiteral(_, body) = &self.record else {
-            panic!("as_template_literal_type: wrong type data")
-        };
-        body.get()
+    pub fn as_template_literal_type(&self) -> &TemplateLiteralType<'db> {
+        self.0.payload::<TemplateLiteralType>(TemplateLiteralType::PATH)
     }
     #[inline]
-    pub fn as_string_mapping_type(&self) -> &StringMappingType {
-        let TypeRecord::StringMapping(_, body) = &self.record else {
-            panic!("as_string_mapping_type: wrong type data")
-        };
-        body.get()
+    pub fn as_string_mapping_type(&self) -> &StringMappingType<'db> {
+        self.0.payload::<StringMappingType>(StringMappingType::PATH)
     }
     #[inline]
-    pub fn as_substitution_type(&self) -> &SubstitutionType {
-        let TypeRecord::Substitution(_, body) = &self.record else {
-            panic!("as_substitution_type: wrong type data")
-        };
-        body.get()
+    pub fn as_substitution_type(&self) -> &SubstitutionType<'db> {
+        self.0.payload::<SubstitutionType>(SubstitutionType::PATH)
     }
     #[inline]
-    pub fn as_conditional_type(&self) -> &ConditionalType {
-        let TypeRecord::Conditional(_, body) = &self.record else {
-            panic!("as_conditional_type: wrong type data")
-        };
-        body.get()
+    pub fn as_conditional_type(&self) -> &ConditionalType<'db> {
+        self.0.payload::<ConditionalType>(ConditionalType::PATH)
     }
 
     // Casts for embedded struct types. `as_*` panics where Go would return nil; `try_as_*` mirrors Go's nil result.
 
     #[inline]
-    pub fn as_structured_type(&self) -> &StructuredType {
+    pub fn as_structured_type(&self) -> &StructuredType<'db> {
         self.try_as_structured_type().expect("as_structured_type: wrong type data")
     }
     #[inline]
-    pub fn as_object_type(&self) -> &ObjectType {
+    pub fn as_object_type(&self) -> &ObjectType<'db> {
         self.try_as_object_type().expect("as_object_type: wrong type data")
     }
     #[inline]
-    pub fn as_type_reference(&self) -> &TypeReference {
+    pub fn as_type_reference(&self) -> &TypeReference<'db> {
         self.try_as_type_reference().expect("as_type_reference: wrong type data")
     }
     #[inline]
-    pub fn as_interface_type(&self) -> &InterfaceType {
+    pub fn as_interface_type(&self) -> &InterfaceType<'db> {
         self.try_as_interface_type().expect("as_interface_type: wrong type data")
     }
     #[inline]
-    pub fn as_union_or_intersection_type(&self) -> &UnionOrIntersectionType {
+    pub fn as_union_or_intersection_type(&self) -> &UnionOrIntersectionType<'db> {
         self.try_as_union_or_intersection_type()
             .expect("as_union_or_intersection_type: wrong type data")
     }
     #[inline]
-    pub fn try_as_constrained_type(&self) -> Option<&ConstrainedType> {
-        Some(match &self.record {
-            TypeRecord::TypeParameter(_, body) => body.get(),
-            TypeRecord::Index(_, body) => body.get(),
-            TypeRecord::IndexedAccess(_, body) => body.get(),
-            TypeRecord::TemplateLiteral(_, body) => body.get(),
-            TypeRecord::StringMapping(_, body) => body.get(),
-            TypeRecord::Substitution(_, body) => body.get(),
-            TypeRecord::Conditional(_, body) => body.get(),
+    pub fn try_as_constrained_type(&self) -> Option<&ConstrainedType<'db>> {
+        Some(match self.data_tag() {
+            TypeDataTag::TypeParameter => self.0.payload::<TypeParameter>(TypeParameter::PATH),
+            TypeDataTag::Index => self.0.payload::<IndexType>(IndexType::PATH),
+            TypeDataTag::IndexedAccess => {
+                self.0.payload::<IndexedAccessType>(IndexedAccessType::PATH)
+            }
+            TypeDataTag::TemplateLiteral => {
+                self.0.payload::<TemplateLiteralType>(TemplateLiteralType::PATH)
+            }
+            TypeDataTag::StringMapping => {
+                self.0.payload::<StringMappingType>(StringMappingType::PATH)
+            }
+            TypeDataTag::Substitution => self.0.payload::<SubstitutionType>(SubstitutionType::PATH),
+            TypeDataTag::Conditional => self.0.payload::<ConditionalType>(ConditionalType::PATH),
             _ => return None,
         })
     }
     #[inline]
-    pub fn try_as_structured_type(&self) -> Option<&StructuredType> {
-        Some(match &self.record {
-            TypeRecord::Object(_, body) => body.get(),
-            TypeRecord::TypeReference(_, body) => body.get(),
-            TypeRecord::Interface(_, body) => body.get(),
-            TypeRecord::Tuple(_, body) => body.get(),
-            TypeRecord::InstantiationExpression(_, body) => body.get(),
-            TypeRecord::Mapped(_, body) => body.get(),
-            TypeRecord::ReverseMapped(_, body) => body.get(),
-            TypeRecord::EvolvingArray(_, body) => body.get(),
-            TypeRecord::Union(_, body) => body.get(),
-            TypeRecord::Intersection(_, body) => body.get(),
+    pub fn try_as_structured_type(&self) -> Option<&StructuredType<'db>> {
+        Some(match self.data_tag() {
+            TypeDataTag::Object => self.0.payload::<ObjectType>(ObjectType::PATH),
+            TypeDataTag::TypeReference => self.0.payload::<TypeReference>(TypeReference::PATH),
+            TypeDataTag::Interface => self.0.payload::<InterfaceType>(InterfaceType::PATH),
+            TypeDataTag::Tuple => self.0.payload::<TupleType>(TupleType::PATH),
+            TypeDataTag::InstantiationExpression => {
+                self.0.payload::<InstantiationExpressionType>(InstantiationExpressionType::PATH)
+            }
+            TypeDataTag::Mapped => self.0.payload::<MappedType>(MappedType::PATH),
+            TypeDataTag::ReverseMapped => {
+                self.0.payload::<ReverseMappedType>(ReverseMappedType::PATH)
+            }
+            TypeDataTag::EvolvingArray => {
+                self.0.payload::<EvolvingArrayType>(EvolvingArrayType::PATH)
+            }
+            TypeDataTag::Union => self.0.payload::<UnionType>(UnionType::PATH),
+            TypeDataTag::Intersection => self.0.payload::<IntersectionType>(IntersectionType::PATH),
             _ => return None,
         })
     }
     #[inline]
-    pub fn try_as_object_type(&self) -> Option<&ObjectType> {
-        Some(match &self.record {
-            TypeRecord::Object(_, body) => body.get(),
-            TypeRecord::TypeReference(_, body) => body.get(),
-            TypeRecord::Interface(_, body) => body.get(),
-            TypeRecord::Tuple(_, body) => body.get(),
-            TypeRecord::InstantiationExpression(_, body) => body.get(),
-            TypeRecord::Mapped(_, body) => body.get(),
-            TypeRecord::ReverseMapped(_, body) => body.get(),
-            TypeRecord::EvolvingArray(_, body) => body.get(),
+    pub fn try_as_object_type(&self) -> Option<&ObjectType<'db>> {
+        Some(match self.data_tag() {
+            TypeDataTag::Object => self.0.payload::<ObjectType>(ObjectType::PATH),
+            TypeDataTag::TypeReference => self.0.payload::<TypeReference>(TypeReference::PATH),
+            TypeDataTag::Interface => self.0.payload::<InterfaceType>(InterfaceType::PATH),
+            TypeDataTag::Tuple => self.0.payload::<TupleType>(TupleType::PATH),
+            TypeDataTag::InstantiationExpression => {
+                self.0.payload::<InstantiationExpressionType>(InstantiationExpressionType::PATH)
+            }
+            TypeDataTag::Mapped => self.0.payload::<MappedType>(MappedType::PATH),
+            TypeDataTag::ReverseMapped => {
+                self.0.payload::<ReverseMappedType>(ReverseMappedType::PATH)
+            }
+            TypeDataTag::EvolvingArray => {
+                self.0.payload::<EvolvingArrayType>(EvolvingArrayType::PATH)
+            }
             _ => return None,
         })
     }
     #[inline]
-    pub fn try_as_type_reference(&self) -> Option<&TypeReference> {
-        Some(match &self.record {
-            TypeRecord::TypeReference(_, body) => body.get(),
-            TypeRecord::Interface(_, body) => body.get(),
-            TypeRecord::Tuple(_, body) => body.get(),
+    pub fn try_as_type_reference(&self) -> Option<&TypeReference<'db>> {
+        Some(match self.data_tag() {
+            TypeDataTag::TypeReference => self.0.payload::<TypeReference>(TypeReference::PATH),
+            TypeDataTag::Interface => self.0.payload::<InterfaceType>(InterfaceType::PATH),
+            TypeDataTag::Tuple => self.0.payload::<TupleType>(TupleType::PATH),
             _ => return None,
         })
     }
     #[inline]
-    pub fn try_as_interface_type(&self) -> Option<&InterfaceType> {
-        Some(match &self.record {
-            TypeRecord::Interface(_, body) => body.get(),
-            TypeRecord::Tuple(_, body) => body.get(),
+    pub fn try_as_interface_type(&self) -> Option<&InterfaceType<'db>> {
+        Some(match self.data_tag() {
+            TypeDataTag::Interface => self.0.payload::<InterfaceType>(InterfaceType::PATH),
+            TypeDataTag::Tuple => self.0.payload::<TupleType>(TupleType::PATH),
             _ => return None,
         })
     }
     #[inline]
-    pub fn try_as_union_or_intersection_type(&self) -> Option<&UnionOrIntersectionType> {
-        Some(match &self.record {
-            TypeRecord::Union(_, body) => body.get(),
-            TypeRecord::Intersection(_, body) => body.get(),
+    pub fn try_as_union_or_intersection_type(&self) -> Option<&UnionOrIntersectionType<'db>> {
+        Some(match self.data_tag() {
+            TypeDataTag::Union => self.0.payload::<UnionType>(UnionType::PATH),
+            TypeDataTag::Intersection => self.0.payload::<IntersectionType>(IntersectionType::PATH),
             _ => return None,
         })
     }
@@ -1676,7 +1676,7 @@ impl Type {
     // Common accessors
 
     #[inline]
-    pub fn target(&self) -> Option<P<Type>> {
+    pub fn target(&self) -> Option<P<'db, Type<'db>>> {
         let flags = self.flags;
         if flags.intersects(TypeFlags::Object) {
             return self.as_object_type().target.get();
@@ -1695,12 +1695,12 @@ impl Type {
 
     /// `target()` of an object type, without the flag dispatch (`target()` is out of line at most call sites).
     #[inline]
-    pub(crate) fn object_target(&self) -> Option<P<Type>> {
+    pub(crate) fn object_target(&self) -> Option<P<'db, Type<'db>>> {
         self.as_object_type().target.get()
     }
 
     #[inline]
-    pub(crate) fn mapper(&self) -> Option<P<TypeMapper>> {
+    pub(crate) fn mapper(&self) -> Option<P<'db, TypeMapper<'db>>> {
         let flags = self.flags;
         if flags.intersects(TypeFlags::Object) {
             return self.as_object_type().mapper.get();
@@ -1715,37 +1715,41 @@ impl Type {
     }
 
     #[inline]
-    pub fn types(&self) -> &'static [P<Type>] {
-        match &self.record {
-            TypeRecord::Union(_, body) => body.types.get(),
-            TypeRecord::Intersection(_, body) => body.types.get(),
-            TypeRecord::TemplateLiteral(_, body) => body.types.get(),
+    pub fn types(&self) -> &'db [P<'db, Type<'db>>] {
+        match self.data_tag() {
+            TypeDataTag::Union => self.0.payload::<UnionType>(UnionType::PATH).types.get(),
+            TypeDataTag::Intersection => {
+                self.0.payload::<IntersectionType>(IntersectionType::PATH).types.get()
+            }
+            TypeDataTag::TemplateLiteral => {
+                self.0.payload::<TemplateLiteralType>(TemplateLiteralType::PATH).types.get()
+            }
             _ => panic!("Unhandled case in Type.Types"),
         }
     }
 
     #[inline]
-    pub(crate) fn target_tuple_type(&self) -> TupleTarget {
+    pub(crate) fn target_tuple_type(&self) -> TupleTarget<'db> {
         TupleTarget(self.as_type_reference().target.get().unwrap())
     }
 
     #[inline]
-    pub fn symbol(&self) -> Option<P<Symbol>> {
-        self.symbol_cell().get()
+    pub fn symbol(&self) -> Option<P<'db, Symbol<'db>>> {
+        self.symbol.get()
     }
 
     #[inline]
-    pub(crate) fn set_symbol(&self, symbol: Option<P<Symbol>>) {
-        self.symbol_cell().set(symbol);
+    pub(crate) fn set_symbol(&self, symbol: Option<P<'db, Symbol<'db>>>) {
+        self.symbol.set(symbol);
     }
 
     #[inline]
-    pub fn alias(&self) -> Option<P<TypeAlias>> {
+    pub fn alias(&self) -> Option<P<'db, TypeAlias<'db>>> {
         self.alias.get()
     }
 
     #[inline]
-    pub(crate) fn set_alias(&self, alias: Option<P<TypeAlias>>) {
+    pub(crate) fn set_alias(&self, alias: Option<P<'db, TypeAlias<'db>>>) {
         self.alias.set(alias);
     }
 
@@ -1822,23 +1826,23 @@ impl Type {
 }
 
 /// Methods Go defines on `*Type` that need the pointer itself.
-pub trait TypeExt {
+pub trait TypeExt<'db> {
     /// Go `t.Distributed()`.
-    fn distributed(self) -> Vec<P<Type>>;
+    fn distributed(self) -> Vec<P<'db, Type<'db>>>;
     /// `distributed()` without the vector, for iterating over it.
-    fn distributed_iter(self) -> DistributedIter;
+    fn distributed_iter(self) -> DistributedIter<'db>;
 }
 
 /// The types of `TypeExt::distributed_iter`: a union's constituents, nothing for `never`, or the type itself.
-pub struct DistributedIter {
-    one: Option<P<Type>>,
-    many: std::slice::Iter<'static, P<Type>>,
+pub struct DistributedIter<'db> {
+    one: Option<P<'db, Type<'db>>>,
+    many: std::slice::Iter<'db, P<'db, Type<'db>>>,
 }
 
-impl Iterator for DistributedIter {
-    type Item = P<Type>;
+impl<'db> Iterator for DistributedIter<'db> {
+    type Item = P<'db, Type<'db>>;
     #[inline]
-    fn next(&mut self) -> Option<P<Type>> {
+    fn next(&mut self) -> Option<P<'db, Type<'db>>> {
         if let Some(t) = self.one.take() {
             return Some(t);
         }
@@ -1846,9 +1850,9 @@ impl Iterator for DistributedIter {
     }
 }
 
-impl TypeExt for P<Type> {
+impl<'db> TypeExt<'db> for P<'db, Type<'db>> {
     #[inline]
-    fn distributed_iter(self) -> DistributedIter {
+    fn distributed_iter(self) -> DistributedIter<'db> {
         if self.flags.intersects(TypeFlags::Union) {
             return DistributedIter { one: None, many: self.as_union_type().types.get().iter() };
         }
@@ -1857,7 +1861,7 @@ impl TypeExt for P<Type> {
     }
 
     #[inline]
-    fn distributed(self) -> Vec<P<Type>> {
+    fn distributed(self) -> Vec<P<'db, Type<'db>>> {
         if self.flags.intersects(TypeFlags::Union) {
             return self.as_union_type().types.get().to_vec();
         }
@@ -1869,18 +1873,18 @@ impl TypeExt for P<Type> {
 }
 
 /// Keep the target handle while borrowing a tuple's payload.
-pub(crate) struct TupleTarget(P<Type>);
-impl std::ops::Deref for TupleTarget {
-    type Target = TupleType;
+pub(crate) struct TupleTarget<'db>(P<'db, Type<'db>>);
+impl<'db> std::ops::Deref for TupleTarget<'db> {
+    type Target = TupleType<'db>;
     #[inline]
-    fn deref(&self) -> &TupleType {
+    fn deref(&self) -> &TupleType<'db> {
         self.0.as_tuple_type()
     }
 }
 
-impl<'a> TypeData<'a> {
+impl<'db, 'a> TypeData<'db, 'a> {
     #[inline]
-    pub fn as_object_type(&self) -> Option<&'a ObjectType> {
+    pub fn as_object_type(&self) -> Option<&'a ObjectType<'db>> {
         Some(match *self {
             TypeData::Object(d) => d,
             TypeData::TypeReference(d) => d,
@@ -1896,11 +1900,11 @@ impl<'a> TypeData<'a> {
 }
 
 macro_rules! embeds {
-    ($t:ty, $field:ident, $parent:ty) => {
-        impl std::ops::Deref for $t {
-            type Target = $parent;
+    ($t:ident, $field:ident, $parent:ident) => {
+        impl<'db> std::ops::Deref for $t<'db> {
+            type Target = $parent<'db>;
             #[inline]
-            fn deref(&self) -> &$parent {
+            fn deref(&self) -> &$parent<'db> {
                 &self.$field
             }
         }
@@ -1911,14 +1915,13 @@ macro_rules! embeds {
 
 #[derive(Default)]
 #[repr(C)]
-pub struct IntrinsicType {
-    pub(crate) owner_symbol: tsrs_core::SharedCell<Option<P<Symbol>>>,
-    pub(crate) intrinsic_name: &'static str,
+pub struct IntrinsicType<'db> {
+    pub(crate) intrinsic_name: &'db str,
 }
 
-impl IntrinsicType {
+impl<'db> IntrinsicType<'db> {
     #[inline]
-    pub fn intrinsic_name(&self) -> &'static str {
+    pub fn intrinsic_name(&self) -> &'db str {
         self.intrinsic_name
     }
 }
@@ -1928,27 +1931,27 @@ impl IntrinsicType {
 /// Go `any` value of a literal type: `string | jsnum.Number | bool | PseudoBigInt`. Go's nil is `Option::None`
 /// (`Option<LiteralValue>`), matching how the generated signatures map a nil-able `any`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum LiteralValue {
-    String(&'static str),
+pub enum LiteralValue<'db> {
+    String(&'db str),
     Number(jsnum::Number),
     Boolean(bool),
-    BigInt(jsnum::PseudoBigInt),
+    BigInt(jsnum::PseudoBigInt<'db>),
 }
 
 // A four-byte regular link fits between the literal's tag and its
 // eight-byte value. The fresh link is written through the checker overlay.
-type RegularLink = tsrs_core::SharedCell<Option<P<Type>>>;
+type RegularLink<'db> = tsrs_core::SharedCell<Option<P<'db, Type<'db>>>>;
 
 #[repr(u8)]
-enum LiteralRecord {
-    Computed(RegularLink),
-    String(RegularLink, &'static str),
-    Number(RegularLink, jsnum::Number),
-    Boolean(RegularLink, bool),
-    BigInt(bool, RegularLink, &'static str),
+enum LiteralRecord<'db> {
+    Computed(RegularLink<'db>),
+    String(RegularLink<'db>, &'db str),
+    Number(RegularLink<'db>, jsnum::Number),
+    Boolean(RegularLink<'db>, bool),
+    BigInt(bool, RegularLink<'db>, &'db str),
 }
 
-impl Default for LiteralRecord {
+impl Default for LiteralRecord<'_> {
     fn default() -> Self {
         Self::Computed(RegularLink::default())
     }
@@ -1956,17 +1959,18 @@ impl Default for LiteralRecord {
 
 #[derive(Default)]
 #[repr(C)]
-pub struct LiteralType {
-    pub(crate) owner_symbol: tsrs_core::SharedCell<Option<P<Symbol>>>,
-    pub(crate) fresh_type: OvCell<Option<P<Type>>>,
-    record: LiteralRecord,
+pub struct LiteralType<'db> {
+    pub(crate) fresh_type: OvCell<Option<P<'db, Type<'db>>>>,
+    record: LiteralRecord<'db>,
 }
 
-const _: () = assert!(!tsrs_core::COMPRESSED_PTRS || std::mem::size_of::<LiteralType>() == 32);
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(!tsrs_core::COMPRESSED_PTRS || std::mem::size_of::<LiteralType>() == 32);
+};
 
-impl LiteralType {
+impl<'db> LiteralType<'db> {
     #[inline]
-    pub(crate) fn new(value: Option<LiteralValue>) -> Self {
+    pub(crate) fn new(value: Option<LiteralValue<'db>>) -> Self {
         let link = RegularLink::default();
         let record = match value {
             None => LiteralRecord::Computed(link),
@@ -1981,7 +1985,7 @@ impl LiteralType {
     }
 
     #[inline]
-    pub(crate) fn regular_link(&self) -> &RegularLink {
+    pub(crate) fn regular_link(&self) -> &RegularLink<'db> {
         match &self.record {
             LiteralRecord::Computed(link)
             | LiteralRecord::String(link, _)
@@ -1992,7 +1996,7 @@ impl LiteralType {
     }
 
     #[inline]
-    pub fn value(&self) -> Option<LiteralValue> {
+    pub fn value(&self) -> Option<LiteralValue<'db>> {
         Some(match self.record {
             LiteralRecord::Computed(_) => return None,
             LiteralRecord::String(_, value) => LiteralValue::String(value),
@@ -2006,7 +2010,7 @@ impl LiteralType {
 
     /// Compare stored values without materializing the whole literal enum for numeric pairs.
     #[inline]
-    pub(crate) fn value_equals(&self, other: &LiteralType) -> bool {
+    pub(crate) fn value_equals(&self, other: &LiteralType<'db>) -> bool {
         match self.value() {
             Some(LiteralValue::Number(left)) => {
                 matches!(other.value(), Some(LiteralValue::Number(right)) if left == right)
@@ -2015,11 +2019,11 @@ impl LiteralType {
         }
     }
     #[inline]
-    pub fn fresh_type(&self) -> Option<P<Type>> {
+    pub fn fresh_type(&self) -> Option<P<'db, Type<'db>>> {
         self.fresh_type.get()
     }
     #[inline]
-    pub fn regular_type(&self) -> Option<P<Type>> {
+    pub fn regular_type(&self) -> Option<P<'db, Type<'db>>> {
         self.regular_link().get()
     }
 }
@@ -2028,14 +2032,13 @@ impl LiteralType {
 
 #[derive(Default)]
 #[repr(C)]
-pub struct UniqueESSymbolType {
-    pub(crate) owner_symbol: tsrs_core::SharedCell<Option<P<Symbol>>>,
-    pub(crate) name: &'static str,
+pub struct UniqueESSymbolType<'db> {
+    pub(crate) name: &'db str,
 }
 
-impl UniqueESSymbolType {
+impl<'db> UniqueESSymbolType<'db> {
     // types.go:1119
-    pub fn name(&self) -> &'static str {
+    pub fn name(&self) -> &'db str {
         self.name
     }
 }
@@ -2044,9 +2047,8 @@ impl UniqueESSymbolType {
 
 #[derive(Default)]
 #[repr(C)]
-pub struct ConstrainedType {
-    pub(crate) owner_symbol: tsrs_core::SharedCell<Option<P<Symbol>>>,
-    pub(crate) resolved_base_constraint: OvCell<Option<P<Type>>>,
+pub struct ConstrainedType<'db> {
+    pub(crate) resolved_base_constraint: OvCell<Option<P<'db, Type<'db>>>>,
 }
 
 // StructuredType (base of all types with members)
@@ -2062,121 +2064,152 @@ pub struct ConstrainedType {
 // Reads of an absent record return the zero values (nil members, empty slices, count 0).
 #[derive(Default)]
 #[repr(C)]
-pub struct StructuredType {
-    pub(crate) owner_symbol: tsrs_core::SharedCell<Option<P<Symbol>>>,
-    resolved: OvCell<Option<P<StructuredMembers>>>,
+pub struct StructuredType<'db> {
+    resolved: OvCell<Option<P<'db, StructuredMembers<'db>>>>,
     // Go's objectTypeWithoutAbstractConstructSignatures is `Checker::object_types_without_abstract_construct_signatures`.
 }
 
 #[derive(Default)]
-struct StructuredMembers {
+pub(crate) struct StructuredMembers<'db> {
     // Overlay cells: a lazily laid out type writes these after it is resolved (`get_members`, `get_properties`).
-    members: OvCell<Option<P<SymbolTable>>>,
+    members: OvCell<Option<P<'db, SymbolTable<'db>>>>,
     // On 64-bit targets these packed slices are one word each. On 32-bit
     // targets each fat slice needs a checked borrow counter.
     // For a lazy layout the list is absent until all slots were visited.
     // Some(&[]) means resolution finished without a single value member.
-    properties: OvOptionThinSliceCell<P<Symbol>>,
-    signatures: ThinSliceCell<P<Signature>>, // Signatures (call + construct)
+    properties: OvOptionThinSliceCell<'db, P<'db, Symbol<'db>>>,
+    signatures: ThinSliceCell<'db, P<'db, Signature<'db>>>, // Signatures (call + construct)
     // Without an extra record all signatures are calls and there are no index infos.
-    extra: tsrs_core::SharedCell<Option<P<StructuredMembersExtra>>>,
+    extra: tsrs_core::SharedCell<Option<P<'db, StructuredMembersExtra<'db>>>>,
 }
 
-const _: () = assert!(std::mem::size_of::<StructuredType>() == 2 * std::mem::size_of::<P<Type>>());
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(std::mem::size_of::<StructuredType>() == std::mem::size_of::<P<Type>>());
+};
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(
-    std::mem::size_of::<StructuredMembers>() == if tsrs_core::COMPRESSED_PTRS { 24 } else { 32 }
-);
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(
+        std::mem::size_of::<StructuredMembers>()
+            == if tsrs_core::COMPRESSED_PTRS { 24 } else { 32 }
+    );
+};
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<StructuredMembers>() == 32);
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(std::mem::size_of::<StructuredMembers>() == 32);
+};
 
-struct StructuredMembersExtra {
-    index_infos: ThinSliceCell<P<IndexInfo>>,
+struct StructuredMembersExtra<'db> {
+    index_infos: ThinSliceCell<'db, P<'db, IndexInfo<'db>>>,
     call_signature_count: CountCell,
 }
 
-impl StructuredMembers {
+impl<'db> StructuredMembers<'db> {
     #[inline]
-    fn init_extra(&self, index_infos: &'static [P<IndexInfo>], call_count: usize) {
-        let extra = P::new(StructuredMembersExtra {
-            index_infos: ThinSliceCell::new(index_infos),
-            call_signature_count: CountCell::default(),
-        });
+    fn init_extra(
+        &self,
+        db: crate::CheckerDb<'db>,
+        index_infos: &'db [P<'db, IndexInfo<'db>>],
+        call_count: usize,
+    ) {
+        let extra = P::new(
+            db,
+            StructuredMembersExtra {
+                index_infos: ThinSliceCell::new(db, index_infos),
+                call_signature_count: CountCell::default(),
+            },
+        );
         extra.call_signature_count.set(call_count);
         self.extra.set(Some(extra));
     }
 }
 
-impl StructuredType {
+impl<'db> StructuredType<'db> {
     #[inline]
     pub(crate) fn has_member_storage(&self) -> bool {
         self.resolved.get().is_some()
     }
 
     #[inline]
-    fn resolved_for_write(&self) -> P<StructuredMembers> {
+    fn resolved_for_write(&self, db: crate::CheckerDb<'db>) -> P<'db, StructuredMembers<'db>> {
         if let Some(resolved) = self.resolved.get() {
             resolved
         } else {
-            let resolved = P::new(StructuredMembers::default());
+            let resolved = db.record(StructuredMembers::default());
             self.resolved.set(Some(resolved));
             resolved
         }
     }
 
     #[inline]
-    pub(crate) fn members(&self) -> Option<P<SymbolTable>> {
+    pub(crate) fn members(&self) -> Option<P<'db, SymbolTable<'db>>> {
         self.resolved.get()?.members.get()
     }
     #[inline]
-    pub(crate) fn set_members(&self, members: Option<P<SymbolTable>>) {
-        self.resolved_for_write().members.set(members);
+    pub(crate) fn set_members(
+        &self,
+        db: crate::CheckerDb<'db>,
+        members: Option<P<'db, SymbolTable<'db>>>,
+    ) {
+        self.resolved_for_write(db).members.set(members);
     }
     /// Go's `properties` field. For a class, interface or reference with a member layout it holds the properties
     /// only once `Checker::get_properties` has instantiated them all; read them through that.
     #[inline]
-    pub(crate) fn properties(&self) -> &'static [P<Symbol>] {
+    pub(crate) fn properties(&self) -> &'db [P<'db, Symbol<'db>>] {
         self.resolved_properties().unwrap_or_default()
     }
     #[inline]
-    fn resolved_properties(&self) -> Option<&'static [P<Symbol>]> {
+    fn resolved_properties(&self) -> Option<&'db [P<'db, Symbol<'db>>]> {
         self.resolved.get()?.properties.get()
     }
     #[inline]
-    pub(crate) fn set_properties(&self, properties: Option<&'static [P<Symbol>]>) {
-        self.resolved_for_write().properties.set(properties);
+    pub(crate) fn set_properties(
+        &self,
+        db: crate::CheckerDb<'db>,
+        properties: Option<&'db [P<'db, Symbol<'db>>]>,
+    ) {
+        self.resolved_for_write(db).properties.set(db, properties);
     }
     /// Call signatures followed by construct signatures.
     #[inline]
-    pub(crate) fn signatures(&self) -> &'static [P<Signature>] {
+    pub(crate) fn signatures(&self) -> &'db [P<'db, Signature<'db>>] {
         self.resolved.get().map_or(&[], |r| r.signatures.get())
     }
     #[inline]
-    pub(crate) fn set_signatures(&self, signatures: &'static [P<Signature>], call_count: usize) {
+    pub(crate) fn set_signatures(
+        &self,
+        db: crate::CheckerDb<'db>,
+        signatures: &'db [P<'db, Signature<'db>>],
+        call_count: usize,
+    ) {
         debug_assert!(call_count <= signatures.len());
-        let resolved = self.resolved_for_write();
-        resolved.signatures.set(signatures);
+        let resolved = self.resolved_for_write(db);
+        resolved.signatures.set(db, signatures);
         if let Some(extra) = resolved.extra.get() {
             extra.call_signature_count.set(call_count);
         } else if call_count != signatures.len() {
-            resolved.init_extra(&[], call_count);
+            resolved.init_extra(db, &[], call_count);
         }
     }
     #[inline]
-    pub(crate) fn index_infos(&self) -> &'static [P<IndexInfo>] {
+    pub(crate) fn index_infos(&self) -> &'db [P<'db, IndexInfo<'db>>] {
         self.resolved.get().and_then(|r| r.extra.get()).map_or(&[], |extra| extra.index_infos.get())
     }
     #[inline]
-    pub(crate) fn set_index_infos(&self, index_infos: &'static [P<IndexInfo>]) {
-        let resolved = self.resolved_for_write();
+    pub(crate) fn set_index_infos(
+        &self,
+        db: crate::CheckerDb<'db>,
+        index_infos: &'db [P<'db, IndexInfo<'db>>],
+    ) {
+        let resolved = self.resolved_for_write(db);
         if let Some(extra) = resolved.extra.get() {
-            extra.index_infos.set(index_infos);
+            extra.index_infos.set(db, index_infos);
         } else if !index_infos.is_empty() {
-            resolved.init_extra(index_infos, resolved.signatures.get().len());
+            resolved.init_extra(db, index_infos, resolved.signatures.get().len());
         }
     }
     #[inline]
-    fn signature_lists(&self) -> (&'static [P<Signature>], &'static [P<Signature>]) {
+    fn signature_lists(&self) -> (&'db [P<'db, Signature<'db>>], &'db [P<'db, Signature<'db>>]) {
         let Some(resolved) = self.resolved.get() else {
             return (&[], &[]);
         };
@@ -2185,11 +2218,11 @@ impl StructuredType {
         signatures.split_at(count)
     }
     #[inline]
-    pub(crate) fn call_signatures(&self) -> &'static [P<Signature>] {
+    pub(crate) fn call_signatures(&self) -> &'db [P<'db, Signature<'db>>] {
         self.signature_lists().0
     }
     #[inline]
-    pub(crate) fn construct_signatures(&self) -> &'static [P<Signature>] {
+    pub(crate) fn construct_signatures(&self) -> &'db [P<'db, Signature<'db>>] {
         self.signature_lists().1
     }
 }
@@ -2197,18 +2230,22 @@ impl StructuredType {
 // Go's `StructuredType` member accessors that read its member layout (`getMember`, `getMembers`, `getPropertyAt`,
 // `getProperties`, `hasProperties`, `getLazyState`). They take the type, whose object flags say whether it has a
 // layout, and the checker that instantiates members on demand (Go's `t.checker`).
-impl Checker {
+impl<'db> Checker<'db> {
     // types.go:1146
-    pub(crate) fn get_member(&mut self, t: P<Type>, name: &str) -> Option<P<Symbol>> {
+    pub(crate) fn get_member(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        name: &str,
+    ) -> Option<P<'db, Symbol<'db>>> {
         self.get_member_hashed(t, ast::HashedName::new(name))
     }
 
     /// `get_member` of a name hashed beforehand.
     pub(crate) fn get_member_hashed(
         &mut self,
-        t: P<Type>,
+        t: P<'db, Type<'db>>,
         key: ast::HashedName<'_>,
-    ) -> Option<P<Symbol>> {
+    ) -> Option<P<'db, Symbol<'db>>> {
         self.get_member_hashed_inlined(t, key)
     }
 
@@ -2222,9 +2259,9 @@ impl Checker {
     #[inline(always)]
     pub(crate) fn get_member_hashed_inlined(
         &mut self,
-        t: P<Type>,
+        t: P<'db, Type<'db>>,
         key: ast::HashedName<'_>,
-    ) -> Option<P<Symbol>> {
+    ) -> Option<P<'db, Symbol<'db>>> {
         if let Some(members) = t.as_structured_type().members() {
             return members.lookup_hashed(key);
         }
@@ -2236,25 +2273,27 @@ impl Checker {
     #[inline]
     pub(crate) fn get_lazy_member_hashed(
         &mut self,
-        t: P<Type>,
+        t: P<'db, Type<'db>>,
         key: ast::HashedName<'_>,
-    ) -> Option<P<Symbol>> {
+    ) -> Option<P<'db, Symbol<'db>>> {
         let lazy = get_lazy_state(t)?;
         let (index, symbol) = lazy.layout.members.find_hashed(key)?;
         self.get_lazy_property_at(lazy, index, symbol)
     }
 
     // types.go:1161
-    pub(crate) fn get_members(&mut self, t: P<Type>) -> Option<P<SymbolTable>> {
+    pub(crate) fn get_members(&mut self, t: P<'db, Type<'db>>) -> Option<P<'db, SymbolTable<'db>>> {
         let data = t.as_structured_type();
         if let Some(members) = data.members() {
             return Some(members);
         }
         let properties = self.get_properties(t);
         if !properties.is_empty() {
-            let members =
-                SymbolTable::from_entries(properties.iter().map(|&member| (member.name(), member)));
-            data.set_members(Some(members));
+            let members = SymbolTable::from_entries(
+                self.db,
+                properties.iter().map(|&member| (member.name(), member)),
+            );
+            data.set_members(self.db, Some(members));
         }
         data.members()
     }
@@ -2264,21 +2303,21 @@ impl Checker {
     /// replace it, so the next independent lookup still loads the current layout.
     pub(crate) fn get_lazy_property_at(
         &mut self,
-        lazy: P<LazyState>,
+        lazy: P<'db, LazyState<'db>>,
         index: usize,
-        symbol: P<Symbol>,
-    ) -> Option<P<Symbol>> {
-        let slot = &lazy.get_slots()[index];
+        symbol: P<'db, Symbol<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
+        let slot = &lazy.get_slots(self.db)[index];
         slot.get().or_else(|| self.fill_lazy_slot(lazy, index, symbol, slot))
     }
 
     fn fill_lazy_slot(
         &mut self,
-        lazy: P<LazyState>,
+        lazy: P<'db, LazyState<'db>>,
         index: usize,
-        symbol: P<Symbol>,
-        slot: &MemberSlot,
-    ) -> Option<P<Symbol>> {
+        symbol: P<'db, Symbol<'db>>,
+        slot: &MemberSlot<'db>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         let base_index = lazy.layout.base_indices.get()[index];
         let member = if base_index < 0 {
             let symbol_count = self.symbol_count;
@@ -2293,7 +2332,7 @@ impl Checker {
     }
 
     // types.go:1194
-    pub(crate) fn get_properties(&mut self, t: P<Type>) -> &'static [P<Symbol>] {
+    pub(crate) fn get_properties(&mut self, t: P<'db, Type<'db>>) -> &'db [P<'db, Symbol<'db>>] {
         let data = t.as_structured_type();
         'resolve: loop {
             if let Some(properties) = data.resolved_properties() {
@@ -2305,7 +2344,7 @@ impl Checker {
             if lazy.layout.members.is_empty() {
                 return &[];
             }
-            let slots = lazy.get_slots();
+            let slots = lazy.get_slots(self.db);
             for (index, slot) in slots.iter().enumerate() {
                 if slot.get().is_some() {
                     continue;
@@ -2317,8 +2356,8 @@ impl Checker {
                     continue 'resolve;
                 }
             }
-            let properties = alloc_vec(slots.iter().filter_map(OvCell::get).collect());
-            data.set_properties(Some(properties));
+            let properties = alloc_vec(self.db, slots.iter().filter_map(OvCell::get).collect());
+            data.set_properties(self.db, Some(properties));
             return properties;
         }
     }
@@ -2331,10 +2370,10 @@ impl Checker {
     clippy::option_option,
     reason = "The outer option records whether a result is available; the inner option records an absent value."
 )]
-pub(crate) fn peek_member_hashed(
-    t: P<Type>,
+pub(crate) fn peek_member_hashed<'db>(
+    t: P<'db, Type<'db>>,
     key: ast::HashedName<'_>,
-) -> Option<Option<P<Symbol>>> {
+) -> Option<Option<P<'db, Symbol<'db>>>> {
     if let Some(members) = t.as_structured_type().members() {
         return Some(members.lookup_hashed(key));
     }
@@ -2348,7 +2387,7 @@ pub(crate) fn peek_member_hashed(
 }
 
 // types.go:1204
-pub(crate) fn has_properties(t: P<Type>) -> bool {
+pub(crate) fn has_properties<'db>(t: P<'db, Type<'db>>) -> bool {
     if !t.as_structured_type().properties().is_empty() {
         return true;
     }
@@ -2360,7 +2399,7 @@ pub(crate) fn has_properties(t: P<Type>) -> bool {
 
 // types.go:1215
 #[inline]
-pub(crate) fn get_lazy_state(t: P<Type>) -> Option<P<LazyState>> {
+pub(crate) fn get_lazy_state<'db>(t: P<'db, Type<'db>>) -> Option<P<'db, LazyState<'db>>> {
     // Only TypeReference, Interface and Tuple carry this field. The immutable
     // payload tag selects those directly, including a non-generic interface.
     t.try_as_type_reference()?.lazy.get()
@@ -2403,14 +2442,14 @@ pub(crate) fn get_lazy_state(t: P<Type>) -> Option<P<LazyState>> {
 /// the symbol. The enum can project shared fields with one range check.
 #[derive(Default)]
 #[repr(C)]
-pub struct ObjectType {
-    structured_type: StructuredType,
-    pub(crate) target: tsrs_core::SharedCell<Option<P<Type>>>, // Target of instantiated type
-    pub(crate) mapper: MapperCell,                             // Type mapper for instantiated type
-                                                               // Go's `instantiations` map is used only by the targets of instantiations: generic interfaces and tuples keep
-                                                               // it in `InterfaceType`, other object types (declared anonymous and mapped types, deferred type references) in
-                                                               // `Checker::object_type_instantiations`, so the millions of instantiated object types and references do not
-                                                               // carry it.
+pub struct ObjectType<'db> {
+    structured_type: StructuredType<'db>,
+    pub(crate) target: tsrs_core::SharedCell<Option<P<'db, Type<'db>>>>, // Target of instantiated type
+    pub(crate) mapper: MapperCell<'db>, // Type mapper for instantiated type
+                                        // Go's `instantiations` map is used only by the targets of instantiations: generic interfaces and tuples keep
+                                        // it in `InterfaceType`, other object types (declared anonymous and mapped types, deferred type references) in
+                                        // `Checker::object_type_instantiations`, so the millions of instantiated object types and references do not
+                                        // carry it.
 }
 embeds!(ObjectType, structured_type, StructuredType);
 
@@ -2418,63 +2457,70 @@ embeds!(ObjectType, structured_type, StructuredType);
 
 #[derive(Default)]
 #[repr(C)]
-pub struct TypeReference {
-    object_type: ObjectType,
-    pub(crate) node: Option<P<Node>>, // TypeReferenceNode | ArrayTypeNode | TupleTypeNode when deferred, else nil
-    pub(crate) lazy: OvCell<Option<P<LazyState>>>, // Resolved member layout and instantiation state
-    pub(crate) resolved_type_arguments: OvOptionThinSliceCell<P<Type>>, // nil = not computed (Go tests against nil)
+pub struct TypeReference<'db> {
+    object_type: ObjectType<'db>,
+    pub(crate) node: Option<P<'db, Node<'db>>>, // TypeReferenceNode | ArrayTypeNode | TupleTypeNode when deferred, else nil
+    pub(crate) lazy: OvCell<Option<P<'db, LazyState<'db>>>>, // Resolved member layout and instantiation state
+    pub(crate) resolved_type_arguments: OvOptionThinSliceCell<'db, P<'db, Type<'db>>>, // nil = not computed (Go tests against nil)
 }
 embeds!(TypeReference, object_type, ObjectType);
 
-impl TypeReference {
+impl<'db> TypeReference<'db> {
     /// Non-deferred references are published with the complete cache key.
     #[inline]
-    pub(crate) fn instantiated(target: P<Type>, arguments: &[P<Type>]) -> Self {
+    pub(crate) fn instantiated(
+        db: crate::CheckerDb<'db>,
+        target: P<'db, Type<'db>>,
+        arguments: &[P<'db, Type<'db>>],
+    ) -> Self {
         Self {
             object_type: ObjectType {
-                structured_type: StructuredType {
-                    owner_symbol: tsrs_core::SharedCell::new(target.symbol()),
-                    ..Default::default()
-                },
                 target: tsrs_core::SharedCell::new(Some(target)),
                 ..Default::default()
             },
-            resolved_type_arguments: OvOptionThinSliceCell::new(Some(alloc_slice(arguments))),
+            resolved_type_arguments: OvOptionThinSliceCell::new(
+                db,
+                Some(alloc_slice(db, arguments)),
+            ),
             ..Default::default()
         }
     }
 
-    pub(crate) fn deferred(node: P<Node>) -> Self {
+    pub(crate) fn deferred(node: P<'db, Node<'db>>) -> Self {
         Self { node: Some(node), ..Self::default() }
     }
 }
 
-type MemberSlot = OvCell<Option<P<Symbol>>>;
+pub(crate) type MemberSlot<'db> = OvCell<Option<P<'db, Symbol<'db>>>>;
 
 /// Go `LazyState`.
-pub struct LazyState {
-    pub(crate) layout: P<MemberLayout>,
-    mapper: Option<P<TypeMapper>>,
-    pub(crate) base_types: ThinSlice<P<Type>>,
+pub struct LazyState<'db> {
+    pub(crate) layout: P<'db, MemberLayout<'db>>,
+    mapper: Option<P<'db, TypeMapper<'db>>>,
+    pub(crate) base_types: ThinSlice<'db, P<'db, Type<'db>>>,
     // Go fills `t.properties` slot by slot; here the slots live in the state, and `t.properties` is set from them
     // once all are filled (`Checker::get_properties`). Allocated on first use, like Go's list.
     // The overlay identifies frozen cells by their addresses. Keep the slots
     // themselves in the arena, including any left empty when a seed is frozen.
-    slots: OvOptionThinSliceCell<MemberSlot>,
+    slots: OvOptionThinSliceCell<'db, MemberSlot<'db>>,
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () =
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     assert!(std::mem::size_of::<LazyState>() == if tsrs_core::COMPRESSED_PTRS { 24 } else { 32 });
+};
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<LazyState>() == 28);
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(std::mem::size_of::<LazyState>() == 28);
+};
 
-impl LazyState {
+impl<'db> LazyState<'db> {
     #[inline]
     pub(crate) fn new(
-        layout: P<MemberLayout>,
-        mapper: Option<P<TypeMapper>>,
-        base_types: &'static [P<Type>],
+        db: tsrs_ast::Db<'db>,
+        layout: P<'db, MemberLayout<'db>>,
+        mapper: Option<P<'db, TypeMapper<'db>>>,
+        base_types: &'db [P<'db, Type<'db>>],
     ) -> Self {
         // The layout can outlive the operation that created its mapper.
         // A new layout replaces this whole state, so the mapper is immutable.
@@ -2484,43 +2530,66 @@ impl LazyState {
         Self {
             layout,
             mapper,
-            base_types: ThinSlice::new(base_types),
+            base_types: ThinSlice::new(db, base_types),
             slots: OvOptionThinSliceCell::default(),
         }
     }
 
     #[inline]
-    fn slots(&self) -> Option<&[MemberSlot]> {
+    fn slots(&self) -> Option<&[MemberSlot<'db>]> {
         self.slots.get()
     }
 
     /// Go allocates `t.properties` with a nil slot per member on first use; the slots are kept in the lazy state
     /// here, and `Checker::get_properties` stores the filled list in `t.properties`.
-    pub(crate) fn get_slots(&self) -> &[MemberSlot] {
+    pub(crate) fn get_slots(&self, db: crate::CheckerDb<'db>) -> &[MemberSlot<'db>] {
         self.slots().unwrap_or_else(|| {
-            let slots = alloc_vec(
-                std::iter::repeat_with(OvCell::default)
-                    .take(self.layout.members.len())
-                    .collect::<Vec<_>>(),
-            );
-            self.slots.set(Some(slots));
+            let slots = <MemberSlot<'db> as crate::storage::CheckerRecord<'db>>::writer(db)
+                .alloc_vec(
+                    std::iter::repeat_with(OvCell::default)
+                        .take(self.layout.members.len())
+                        .collect::<Vec<_>>(),
+                );
+            self.slots.set(db, Some(slots));
             slots
         })
     }
 }
 
 /// Go `MemberLayout`.
-pub struct MemberLayout {
-    pub(crate) id: u32,                      // Unique identifier for the member layout
-    pub(crate) members: ast::LayoutMembers, // Uninstantiated symbols keyed by property name; an entry's position is its slot
-    pub(crate) base_indices: ThinSlice<i32>, // Indices of base types for each member (-1 if locally declared)
+pub struct MemberLayout<'db> {
+    pub(crate) id: u32, // Unique identifier for the member layout
+    pub(crate) members: ast::LayoutMembers<'db>, // Uninstantiated symbols keyed by property name; an entry's position is its slot
+    pub(crate) base_indices: ThinSlice<'db, i32>, // Indices of base types for each member (-1 if locally declared)
     /// tsrs: for each member, its slot in the layout of the base type it is inherited from (`u16::MAX` for a declared
     /// member, one from a base without a layout, or a slot past `u16::MAX`); empty when no base has a layout. Two bytes
     /// a member: four cost large projects about 0.5% of their peak memory. See `Checker::get_inherited_layout_member`.
-    pub(crate) base_slots: ThinSlice<u16>,
-    pub(crate) layout_properties: OvOptionThinSliceCell<P<Symbol>>, // Lazily created list of layout properties (the symbols in members)
+    pub(crate) base_slots: ThinSlice<'db, u16>,
+    pub(crate) layout_properties: OvOptionThinSliceCell<'db, P<'db, Symbol<'db>>>, // Lazily created list of layout properties (the symbols in members)
 }
 
+#[derive(Copy, Clone)]
+pub(crate) struct ReferenceKey<'db>(P<'db, Type<'db>>);
+impl<'db> std::borrow::Borrow<[P<'db, Type<'db>>]> for ReferenceKey<'db> {
+    #[inline]
+    fn borrow(&self) -> &[P<'db, Type<'db>>] {
+        ReferenceInstantiations::arguments_of(self.0)
+    }
+}
+impl PartialEq for ReferenceKey<'_> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        ReferenceInstantiations::arguments_of(self.0)
+            == ReferenceInstantiations::arguments_of(other.0)
+    }
+}
+impl Eq for ReferenceKey<'_> {}
+impl std::hash::Hash for ReferenceKey<'_> {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        ReferenceInstantiations::arguments_of(self.0).hash(h);
+    }
+}
 // InterfaceType (when generic, serves as reference to instantiation of itself)
 
 /// Go's `instantiations` map of a generic class, interface or tuple target (`map[CacheHashKey]*Type`, keyed
@@ -2532,31 +2601,20 @@ pub struct MemberLayout {
 /// and a lookup hashes the type ids instead of xxh3 over the key bytes. Exact list equality maps lists to
 /// references like Go's collision-free 128-bit key does. Nil until `make()`, like the Go map.
 #[derive(Default)]
-pub struct ReferenceInstantiations(
-    OvExact<Option<P<tsrs_core::FrozenCell<hashbrown::HashTable<P<Type>>>>>>,
+pub struct ReferenceInstantiations<'db>(
+    OvExact<Option<P<'db, tsrs_core::FrozenCell<rustc_hash::FxHashSet<ReferenceKey<'db>>>>>>,
 );
 
-impl ReferenceInstantiations {
+impl<'db> ReferenceInstantiations<'db> {
     #[inline]
-    fn hash(type_arguments: &[P<Type>]) -> u64 {
-        use std::hash::Hasher;
-        let mut h = rustc_hash::FxHasher::default();
-        h.write_usize(type_arguments.len());
-        for t in type_arguments {
-            h.write_u32(t.id.0);
-        }
-        h.finish()
-    }
-
-    #[inline]
-    fn arguments_of(reference: P<Type>) -> &'static [P<Type>] {
+    fn arguments_of(reference: P<'db, Type<'db>>) -> &'db [P<'db, Type<'db>>] {
         reference.as_type_reference().resolved_type_arguments.get().unwrap()
     }
 
     /// Go `m = make(map[CacheHashKey]*Type)`.
     #[inline]
-    pub(crate) fn make(&self) {
-        self.0.set(Some(P::new(tsrs_core::FrozenCell::new(hashbrown::HashTable::new()))));
+    pub(crate) fn make(&self, db: crate::CheckerDb<'db>) {
+        self.0.set(Some(db.record(tsrs_core::FrozenCell::new(rustc_hash::FxHashSet::default()))));
     }
 
     /// The new reference holds exactly the arguments used for lookup. Keep
@@ -2564,94 +2622,87 @@ impl ReferenceInstantiations {
     #[inline]
     pub(crate) fn get_or_insert_with(
         &self,
-        arguments: &[P<Type>],
-        create: impl FnOnce() -> P<Type>,
-    ) -> P<Type> {
-        let hash = Self::hash(arguments);
+        db: crate::CheckerDb<'db>,
+        arguments: &[P<'db, Type<'db>>],
+        create: impl FnOnce() -> P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         if let Some(cell) = self.0.get()
-            && let Some(t) = tsrs_core::sharedgraph::with_ref(&cell, |table| {
-                table.find(hash, |&t| Self::arguments_of(t) == arguments).copied()
-            })
+            && let Some(t) =
+                tsrs_core::sharedgraph::with_ref(&cell, |table| table.get(arguments).map(|r| r.0))
         {
             return t;
         }
         let reference = create();
         debug_assert_eq!(Self::arguments_of(reference), arguments);
-        self.add_hashed(reference, hash);
+        self.add(db, reference);
         reference
     }
 
     /// Seed the table with its target's own type parameters.
-    pub(crate) fn add(&self, reference: P<Type>) {
-        self.add_hashed(reference, Self::hash(Self::arguments_of(reference)));
-    }
-
-    fn add_hashed(&self, reference: P<Type>, hash: u64) {
+    pub(crate) fn add(&self, db: crate::CheckerDb<'db>, reference: P<'db, Type<'db>>) {
         if self.0.get().is_none() {
-            self.make();
+            self.make(db);
         }
         let mut cell = self.0.get().unwrap();
         if tsrs_core::sharedgraph::frozen(cell.get()) {
             // Shared graph: this checker's copy of a frozen table.
-            cell = P::new(tsrs_core::FrozenCell::new(tsrs_core::sharedgraph::with_ref(
+            cell = db.record(tsrs_core::FrozenCell::new(tsrs_core::sharedgraph::with_ref(
                 &cell,
                 Clone::clone,
             )));
             self.0.set(Some(cell));
         }
         let mut table = cell.borrow_mut();
-        debug_assert!(
-            table.find(hash, |&t| Self::arguments_of(t) == Self::arguments_of(reference)).is_none()
-        );
-        table.insert_unique(hash, reference, |&t| Self::hash(Self::arguments_of(t)));
+        let inserted = table.insert(ReferenceKey(reference));
+        debug_assert!(inserted);
     }
 }
 
 /// These interface lists use empty for both unset and empty. The optional
 /// overlay already handles long slices and leaves the seed's empty value
 /// available to a checker that later resolves the list.
-pub(crate) struct InterfaceList<T: 'static>(OvOptionThinSliceCell<P<T>>);
+pub(crate) struct InterfaceList<'db, T: 'db>(OvOptionThinSliceCell<'db, P<'db, T>>);
 
-impl<T> Default for InterfaceList<T> {
+impl<T> Default for InterfaceList<'_, T> {
     fn default() -> Self {
         Self(OvOptionThinSliceCell::default())
     }
 }
 
-impl<T: Sync> InterfaceList<T> {
+impl<'db, T: Sync> InterfaceList<'db, T> {
     #[inline]
-    pub(crate) fn get(&self) -> &'static [P<T>] {
+    pub(crate) fn get(&self) -> &'db [P<'db, T>] {
         self.0.get().unwrap_or(&[])
     }
 
     #[inline]
-    pub(crate) fn set(&self, items: &'static [P<T>]) {
-        self.0.set((!items.is_empty()).then_some(items));
+    pub(crate) fn set(&self, db: tsrs_ast::Db<'db>, items: &'db [P<'db, T>]) {
+        self.0.set(db, (!items.is_empty()).then_some(items));
     }
 }
 
 #[derive(Default)]
 #[repr(C)]
-pub struct InterfaceType {
-    type_reference: TypeReference,
-    pub(crate) all_type_parameters: tsrs_core::ThinSliceCell<P<Type>>, // Type parameters (outer + local + thisType)
-    pub(crate) resolved_base_types: InterfaceList<Type>,
-    pub(crate) declared_call_signatures: InterfaceList<Signature>, // Declared call signatures
-    pub(crate) declared_construct_signatures: InterfaceList<Signature>, // Declared construct signatures
-    pub(crate) declared_index_infos: InterfaceList<IndexInfo>,          // Declared index signatures
+pub struct InterfaceType<'db> {
+    type_reference: TypeReference<'db>,
+    pub(crate) all_type_parameters: tsrs_core::ThinSliceCell<'db, P<'db, Type<'db>>>, // Type parameters (outer + local + thisType)
+    pub(crate) resolved_base_types: InterfaceList<'db, Type<'db>>,
+    pub(crate) declared_call_signatures: InterfaceList<'db, Signature<'db>>, // Declared call signatures
+    pub(crate) declared_construct_signatures: InterfaceList<'db, Signature<'db>>, // Declared construct signatures
+    pub(crate) declared_index_infos: InterfaceList<'db, IndexInfo<'db>>, // Declared index signatures
     pub(crate) outer_type_parameter_count: CountCell, // Count of outer type parameters
-    pub(crate) this_type: tsrs_core::SharedCell<Option<P<Type>>>, // The "this" type (nil if none)
-    pub(crate) resolved_base_constructor_type: OvCell<Option<P<Type>>>,
-    pub(crate) declared_members: OvCell<Option<P<SymbolTable>>>, // Declared members
-    pub(crate) instantiations: ReferenceInstantiations, // Map of type instantiations (Go: in ObjectType)
+    pub(crate) this_type: tsrs_core::SharedCell<Option<P<'db, Type<'db>>>>, // The "this" type (nil if none)
+    pub(crate) resolved_base_constructor_type: OvCell<Option<P<'db, Type<'db>>>>,
+    pub(crate) declared_members: OvCell<Option<P<'db, SymbolTable<'db>>>>, // Declared members
+    pub(crate) instantiations: ReferenceInstantiations<'db>, // Map of type instantiations (Go: in ObjectType)
     pub(crate) base_types_resolved: OvCell<bool>,
     pub(crate) declared_members_resolved: OvCell<bool>,
 }
 embeds!(InterfaceType, type_reference, TypeReference);
 
-impl InterfaceType {
+impl<'db> InterfaceType<'db> {
     #[inline]
-    pub fn outer_type_parameters(&self) -> &'static [P<Type>] {
+    pub fn outer_type_parameters(&self) -> &'db [P<'db, Type<'db>>] {
         let all = self.all_type_parameters.get();
         if all.is_empty() {
             return &[];
@@ -2660,7 +2711,7 @@ impl InterfaceType {
     }
 
     #[inline]
-    pub fn local_type_parameters(&self) -> &'static [P<Type>] {
+    pub fn local_type_parameters(&self) -> &'db [P<'db, Type<'db>>] {
         let all = self.all_type_parameters.get();
         if all.is_empty() {
             return &[];
@@ -2669,7 +2720,7 @@ impl InterfaceType {
     }
 
     #[inline]
-    pub fn type_parameters(&self) -> &'static [P<Type>] {
+    pub fn type_parameters(&self) -> &'db [P<'db, Type<'db>>] {
         let all = self.all_type_parameters.get();
         if all.is_empty() {
             return &[];
@@ -2678,7 +2729,7 @@ impl InterfaceType {
     }
 
     #[inline]
-    pub fn this_type(&self) -> Option<P<Type>> {
+    pub fn this_type(&self) -> Option<P<'db, Type<'db>>> {
         self.this_type.get()
     }
 }
@@ -2701,27 +2752,27 @@ bitflags! {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-pub struct TupleElementInfo {
+pub struct TupleElementInfo<'db> {
     pub(crate) flags: ElementFlags,
-    pub(crate) labeled_declaration: Option<P<Node>>, // NamedTupleMember | ParameterDeclaration | nil
+    pub(crate) labeled_declaration: Option<P<'db, Node<'db>>>, // NamedTupleMember | ParameterDeclaration | nil
 }
 
-impl TupleElementInfo {
+impl<'db> TupleElementInfo<'db> {
     #[inline]
     pub fn tuple_element_flags(self) -> ElementFlags {
         self.flags
     }
     #[inline]
-    pub fn labeled_declaration(self) -> Option<P<Node>> {
+    pub fn labeled_declaration(self) -> Option<P<'db, Node<'db>>> {
         self.labeled_declaration
     }
 }
 
 #[derive(Default)]
 #[repr(C)]
-pub struct TupleType {
-    interface_type: InterfaceType,
-    pub(crate) element_infos: ThinSlice<TupleElementInfo>,
+pub struct TupleType<'db> {
+    interface_type: InterfaceType<'db>,
+    pub(crate) element_infos: ThinSlice<'db, TupleElementInfo<'db>>,
     pub(crate) min_length: u32, // Number of required or variadic elements
     pub(crate) fixed_length: u32, // Number of initial required or optional elements
     pub(crate) combined_flags: ElementFlags,
@@ -2729,16 +2780,17 @@ pub struct TupleType {
 }
 embeds!(TupleType, interface_type, InterfaceType);
 
-impl TupleType {
+impl<'db> TupleType<'db> {
     pub(crate) fn new(
-        elements: &[TupleElementInfo],
+        db: crate::CheckerDb<'db>,
+        elements: &[TupleElementInfo<'db>],
         min_length: usize,
         fixed_length: usize,
         combined_flags: ElementFlags,
         readonly: bool,
     ) -> Self {
         Self {
-            element_infos: ThinSlice::new(alloc_slice(elements)),
+            element_infos: ThinSlice::new(db, alloc_slice(db, elements)),
             min_length: u32::try_from(min_length).expect("count exceeds u32 storage"),
             fixed_length: u32::try_from(fixed_length).expect("count exceeds u32 storage"),
             combined_flags,
@@ -2768,7 +2820,7 @@ impl TupleType {
         self.element_infos.get().iter().map(|info| info.flags).collect()
     }
     #[inline]
-    pub fn element_infos(&self) -> &'static [TupleElementInfo] {
+    pub fn element_infos(&self) -> &'db [TupleElementInfo<'db>] {
         self.element_infos.get()
     }
 }
@@ -2777,9 +2829,9 @@ impl TupleType {
 
 #[derive(Default)]
 #[repr(C)]
-pub struct InstantiationExpressionType {
-    object_type: ObjectType,
-    pub(crate) node: tsrs_core::SharedCell<Option<P<Node>>>,
+pub struct InstantiationExpressionType<'db> {
+    object_type: ObjectType<'db>,
+    pub(crate) node: tsrs_core::SharedCell<Option<P<'db, Node<'db>>>>,
 }
 embeds!(InstantiationExpressionType, object_type, ObjectType);
 
@@ -2787,38 +2839,38 @@ embeds!(InstantiationExpressionType, object_type, ObjectType);
 
 #[derive(Default)]
 #[repr(C)]
-pub struct MappedType {
-    object_type: ObjectType,
-    pub(crate) declaration: tsrs_core::SharedCell<Option<P<Node>>>, // MappedTypeNode
-    pub(crate) type_parameter: tsrs_core::SharedCell<Option<P<Type>>>,
-    pub(crate) constraint_type: OvCell<Option<P<Type>>>,
-    pub(crate) name_type: OvCell<Option<P<Type>>>,
-    pub(crate) template_type: OvCell<Option<P<Type>>>,
-    pub(crate) modifiers_type: OvCell<Option<P<Type>>>,
-    pub(crate) resolved_apparent_type: OvCell<Option<P<Type>>>,
+pub struct MappedType<'db> {
+    object_type: ObjectType<'db>,
+    pub(crate) declaration: tsrs_core::SharedCell<Option<P<'db, Node<'db>>>>, // MappedTypeNode
+    pub(crate) type_parameter: tsrs_core::SharedCell<Option<P<'db, Type<'db>>>>,
+    pub(crate) constraint_type: OvCell<Option<P<'db, Type<'db>>>>,
+    pub(crate) name_type: OvCell<Option<P<'db, Type<'db>>>>,
+    pub(crate) template_type: OvCell<Option<P<'db, Type<'db>>>>,
+    pub(crate) modifiers_type: OvCell<Option<P<'db, Type<'db>>>>,
+    pub(crate) resolved_apparent_type: OvCell<Option<P<'db, Type<'db>>>>,
     pub(crate) contains_error: tsrs_core::SharedCell<bool>,
 }
 embeds!(MappedType, object_type, ObjectType);
 
-impl MappedType {
+impl<'db> MappedType<'db> {
     #[inline]
-    pub fn type_parameter(&self) -> Option<P<Type>> {
+    pub fn type_parameter(&self) -> Option<P<'db, Type<'db>>> {
         self.type_parameter.get()
     }
     #[inline]
-    pub fn constraint_type(&self) -> Option<P<Type>> {
+    pub fn constraint_type(&self) -> Option<P<'db, Type<'db>>> {
         self.constraint_type.get()
     }
     #[inline]
-    pub fn name_type(&self) -> Option<P<Type>> {
+    pub fn name_type(&self) -> Option<P<'db, Type<'db>>> {
         self.name_type.get()
     }
     #[inline]
-    pub fn template_type(&self) -> Option<P<Type>> {
+    pub fn template_type(&self) -> Option<P<'db, Type<'db>>> {
         self.template_type.get()
     }
     #[inline]
-    pub fn resolve_components(c: &mut Checker, typ: P<Type>) {
+    pub fn resolve_components(c: &mut Checker<'db>, typ: P<'db, Type<'db>>) {
         c.get_type_parameter_from_mapped_type(typ);
         c.get_constraint_type_from_mapped_type(typ);
         c.get_name_type_from_mapped_type(typ);
@@ -2830,11 +2882,11 @@ impl MappedType {
 
 #[derive(Default)]
 #[repr(C)]
-pub struct ReverseMappedType {
-    object_type: ObjectType,
-    pub(crate) source: tsrs_core::SharedCell<Option<P<Type>>>,
-    pub(crate) mapped_type: tsrs_core::SharedCell<Option<P<Type>>>,
-    pub(crate) constraint_type: tsrs_core::SharedCell<Option<P<Type>>>,
+pub struct ReverseMappedType<'db> {
+    object_type: ObjectType<'db>,
+    pub(crate) source: tsrs_core::SharedCell<Option<P<'db, Type<'db>>>>,
+    pub(crate) mapped_type: tsrs_core::SharedCell<Option<P<'db, Type<'db>>>>,
+    pub(crate) constraint_type: tsrs_core::SharedCell<Option<P<'db, Type<'db>>>>,
 }
 embeds!(ReverseMappedType, object_type, ObjectType);
 
@@ -2842,10 +2894,10 @@ embeds!(ReverseMappedType, object_type, ObjectType);
 
 #[derive(Default)]
 #[repr(C)]
-pub struct EvolvingArrayType {
-    object_type: ObjectType,
-    pub(crate) element_type: tsrs_core::SharedCell<Option<P<Type>>>,
-    pub(crate) final_array_type: OvCell<Option<P<Type>>>,
+pub struct EvolvingArrayType<'db> {
+    object_type: ObjectType<'db>,
+    pub(crate) element_type: tsrs_core::SharedCell<Option<P<'db, Type<'db>>>>,
+    pub(crate) final_array_type: OvCell<Option<P<'db, Type<'db>>>>,
 }
 embeds!(EvolvingArrayType, object_type, ObjectType);
 
@@ -2857,59 +2909,59 @@ embeds!(EvolvingArrayType, object_type, ObjectType);
 /// the first write. A missing tail reads as the zero value for each Go field.
 #[derive(Default)]
 #[repr(C)]
-pub struct UnionOrIntersectionType {
-    structured_type: StructuredType,
-    pub(crate) types: ThinSlice<P<Type>>,
-    rare: OvExact<TypeTail>,
+pub struct UnionOrIntersectionType<'db> {
+    structured_type: StructuredType<'db>,
+    pub(crate) types: ThinSlice<'db, P<'db, Type<'db>>>,
+    rare: OvExact<TypeTail<'db>>,
 }
 embeds!(UnionOrIntersectionType, structured_type, StructuredType);
 
 #[derive(Default)]
 #[repr(C)]
-struct UnionOrIntersectionRare {
-    resolved_properties: OvOptionThinSliceCell<P<Symbol>>, // nil = not computed (Go tests against nil)
-    property_cache: OvExact<Option<P<SymbolTable>>>,
-    property_cache_without_function_property_augment: OvExact<Option<P<SymbolTable>>>,
+struct UnionOrIntersectionRare<'db> {
+    resolved_properties: OvOptionThinSliceCell<'db, P<'db, Symbol<'db>>>, // nil = not computed (Go tests against nil)
+    property_cache: OvExact<Option<P<'db, SymbolTable<'db>>>>,
+    property_cache_without_function_property_augment: OvExact<Option<P<'db, SymbolTable<'db>>>>,
 }
 
 #[derive(Default)]
 #[repr(C)]
-struct UnionRare {
-    shared: UnionOrIntersectionRare,
-    resolved_reduced_type: OvCell<Option<P<Type>>>,
-    regular_type: OvCell<Option<P<Type>>>,
-    origin: tsrs_core::SharedCell<Option<P<Type>>>, // Denormalized union, intersection, or index type in which union originates
-    key_property_name: OvCell<&'static str>, // Property with unique unit type that exists in every object/intersection in union type
-    constituent_map: GoMap<P<Type>, P<Type>>, // Constituents keyed by unit type discriminants
+pub(crate) struct UnionRare<'db> {
+    shared: UnionOrIntersectionRare<'db>,
+    resolved_reduced_type: OvCell<Option<P<'db, Type<'db>>>>,
+    regular_type: OvCell<Option<P<'db, Type<'db>>>>,
+    origin: tsrs_core::SharedCell<Option<P<'db, Type<'db>>>>, // Denormalized union, intersection, or index type in which union originates
+    key_property_name: OvCell<&'db str>, // Property with unique unit type that exists in every object/intersection in union type
+    constituent_map: GoMap<'db, P<'db, Type<'db>>, P<'db, Type<'db>>>, // Constituents keyed by unit type discriminants
 }
 
 #[derive(Default)]
 #[repr(C)]
-struct IntersectionRare {
-    shared: UnionOrIntersectionRare,
-    resolved_apparent_type: OvCell<Option<P<Type>>>,
-    unique_literal_filled_instantiation: OvCell<Option<P<Type>>>, // Instantiation with type parameters mapped to never type
+pub(crate) struct IntersectionRare<'db> {
+    shared: UnionOrIntersectionRare<'db>,
+    resolved_apparent_type: OvCell<Option<P<'db, Type<'db>>>>,
+    unique_literal_filled_instantiation: OvCell<Option<P<'db, Type<'db>>>>, // Instantiation with type parameters mapped to never type
     // Go `resolvedBaseConstraint`. Other structured types keep it in `Checker::structured_type_base_constraints`; an
     // intersection keeps it here because `getTypeFacts` reads it for every intersection it meets.
-    resolved_base_constraint: OvCell<Option<P<Type>>>,
+    resolved_base_constraint: OvCell<Option<P<'db, Type<'db>>>>,
 }
 
 // A tag and an optional compressed handle fit one atomic word. Natural alignment
 // of four would make AtomicCell take its global lock on every access.
 #[cfg_attr(target_pointer_width = "64", repr(u32, align(8)))]
 #[derive(Clone, Copy)]
-enum TypeTail {
-    Union(Option<P<UnionRare>>),
-    Intersection(Option<P<IntersectionRare>>),
+enum TypeTail<'db> {
+    Union(Option<P<'db, UnionRare<'db>>>),
+    Intersection(Option<P<'db, IntersectionRare<'db>>>),
 }
 
-enum PresentTail {
-    Union(P<UnionRare>),
-    Intersection(P<IntersectionRare>),
+enum PresentTail<'db> {
+    Union(P<'db, UnionRare<'db>>),
+    Intersection(P<'db, IntersectionRare<'db>>),
 }
 
-impl std::ops::Deref for PresentTail {
-    type Target = UnionOrIntersectionRare;
+impl<'db> std::ops::Deref for PresentTail<'db> {
+    type Target = UnionOrIntersectionRare<'db>;
     #[inline]
     fn deref(&self) -> &Self::Target {
         match self {
@@ -2919,60 +2971,64 @@ impl std::ops::Deref for PresentTail {
     }
 }
 
-impl Default for TypeTail {
+impl Default for TypeTail<'_> {
     fn default() -> Self {
         Self::Union(None)
     }
 }
 
-impl UnionOrIntersectionType {
-    fn new(types: &[P<Type>]) -> Self {
-        Self { types: ThinSlice::new(alloc_slice(types)), ..Self::default() }
+impl<'db> UnionOrIntersectionType<'db> {
+    fn new(db: crate::CheckerDb<'db>, types: &[P<'db, Type<'db>>]) -> Self {
+        Self { types: ThinSlice::new(db, alloc_slice(db, types)), ..Self::default() }
     }
 
     #[inline]
-    pub fn types(&self) -> &'static [P<Type>] {
+    pub fn types(&self) -> &'db [P<'db, Type<'db>>] {
         self.types.get()
     }
     #[inline]
-    fn rare(&self) -> Option<PresentTail> {
+    fn rare(&self) -> Option<PresentTail<'db>> {
         match self.rare.get() {
             TypeTail::Union(tail) => tail.map(PresentTail::Union),
             TypeTail::Intersection(tail) => tail.map(PresentTail::Intersection),
         }
     }
 
-    fn rare_for_write(&self) -> PresentTail {
+    fn rare_for_write(&self, db: crate::CheckerDb<'db>) -> PresentTail<'db> {
         match self.rare.get() {
             TypeTail::Union(tail) => {
-                PresentTail::Union(tail.unwrap_or_else(|| self.new_union_tail()))
+                PresentTail::Union(tail.unwrap_or_else(|| self.new_union_tail(db)))
             }
             TypeTail::Intersection(tail) => {
-                PresentTail::Intersection(tail.unwrap_or_else(|| self.new_intersection_tail()))
+                PresentTail::Intersection(tail.unwrap_or_else(|| self.new_intersection_tail(db)))
             }
         }
     }
 
-    fn new_union_tail(&self) -> P<UnionRare> {
-        let tail = P::new(UnionRare::default());
+    fn new_union_tail(&self, db: crate::CheckerDb<'db>) -> P<'db, UnionRare<'db>> {
+        let tail = db.record(UnionRare::default());
         self.rare.set(TypeTail::Union(Some(tail)));
         tail
     }
 
-    fn new_intersection_tail(&self) -> P<IntersectionRare> {
-        let tail = P::new(IntersectionRare::default());
+    fn new_intersection_tail(&self, db: crate::CheckerDb<'db>) -> P<'db, IntersectionRare<'db>> {
+        let tail = db.record(IntersectionRare::default());
         self.rare.set(TypeTail::Intersection(Some(tail)));
         tail
     }
 
     #[inline]
-    pub(crate) fn resolved_properties(&self) -> Option<&'static [P<Symbol>]> {
+    pub(crate) fn resolved_properties(&self) -> Option<&'db [P<'db, Symbol<'db>>]> {
         self.rare()?.resolved_properties.get()
     }
     #[inline]
-    pub(crate) fn set_resolved_properties(&self, properties: Option<&'static [P<Symbol>]>) {
+    pub(crate) fn set_resolved_properties(
+        &self,
+        db: crate::CheckerDb<'db>,
+        properties: Option<&'db [P<'db, Symbol<'db>>]>,
+    ) {
         if properties.is_some() || self.rare().is_some() {
-            self.rare_for_write().resolved_properties.set(properties);
+            self.rare_for_write(db).resolved_properties.set(db, properties);
         }
     }
     /// Go `t.propertyCacheWithoutObjectFunctionPropertyAugment` when `skip_object_function_property_augment`, else
@@ -2981,7 +3037,7 @@ impl UnionOrIntersectionType {
     pub fn property_cache(
         &self,
         skip_object_function_property_augment: bool,
-    ) -> Option<P<SymbolTable>> {
+    ) -> Option<P<'db, SymbolTable<'db>>> {
         let r = self.rare()?;
         if skip_object_function_property_augment {
             r.property_cache_without_function_property_augment.get()
@@ -2993,15 +3049,16 @@ impl UnionOrIntersectionType {
     #[inline]
     pub fn property_cache_for_write(
         &self,
+        db: crate::CheckerDb<'db>,
         skip_object_function_property_augment: bool,
-    ) -> P<SymbolTable> {
-        let r = self.rare_for_write();
+    ) -> P<'db, SymbolTable<'db>> {
+        let r = self.rare_for_write(db);
         let cell = if skip_object_function_property_augment {
             &r.property_cache_without_function_property_augment
         } else {
             &r.property_cache
         };
-        ov_symbol_table(cell)
+        ov_symbol_table(db, cell)
     }
 }
 
@@ -3009,79 +3066,89 @@ impl UnionOrIntersectionType {
 
 #[derive(Default)]
 #[repr(C)]
-pub struct UnionType {
-    union_or_intersection_type: UnionOrIntersectionType,
+pub struct UnionType<'db> {
+    union_or_intersection_type: UnionOrIntersectionType<'db>,
 }
 embeds!(UnionType, union_or_intersection_type, UnionOrIntersectionType);
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(
-    std::mem::size_of::<UnionType>()
-        == std::mem::size_of::<StructuredType>() + 8 + std::mem::size_of::<OvExact<TypeTail>>()
-);
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(
+        std::mem::size_of::<UnionType>()
+            == std::mem::size_of::<StructuredType>().next_multiple_of(8)
+                + 8
+                + std::mem::size_of::<OvExact<TypeTail>>()
+    );
+};
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<UnionType>() == 28);
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(std::mem::size_of::<UnionType>() == 24);
+};
 
-impl UnionType {
-    pub(crate) fn new(types: &[P<Type>]) -> Self {
-        Self { union_or_intersection_type: UnionOrIntersectionType::new(types) }
+impl<'db> UnionType<'db> {
+    pub(crate) fn new(db: crate::CheckerDb<'db>, types: &[P<'db, Type<'db>>]) -> Self {
+        Self { union_or_intersection_type: UnionOrIntersectionType::new(db, types) }
     }
 
     #[inline]
-    fn union_rare(&self) -> Option<P<UnionRare>> {
+    fn union_rare(&self) -> Option<P<'db, UnionRare<'db>>> {
         let TypeTail::Union(tail) = self.union_or_intersection_type.rare.get() else {
             unreachable!("incorrect union tail");
         };
         tail
     }
     #[inline]
-    fn union_rare_for_write(&self) -> P<UnionRare> {
-        self.union_rare().unwrap_or_else(|| self.union_or_intersection_type.new_union_tail())
+    fn union_rare_for_write(&self, db: crate::CheckerDb<'db>) -> P<'db, UnionRare<'db>> {
+        self.union_rare().unwrap_or_else(|| self.union_or_intersection_type.new_union_tail(db))
     }
     #[inline]
-    pub(crate) fn resolved_reduced_type(&self) -> Option<P<Type>> {
+    pub(crate) fn resolved_reduced_type(&self) -> Option<P<'db, Type<'db>>> {
         self.union_rare()?.resolved_reduced_type.get()
     }
     #[inline]
-    pub(crate) fn set_resolved_reduced_type(&self, t: Option<P<Type>>) {
+    pub(crate) fn set_resolved_reduced_type(
+        &self,
+        db: crate::CheckerDb<'db>,
+        t: Option<P<'db, Type<'db>>>,
+    ) {
         if t.is_some() || self.union_rare().is_some() {
-            self.union_rare_for_write().resolved_reduced_type.set(t);
+            self.union_rare_for_write(db).resolved_reduced_type.set(t);
         }
     }
     #[inline]
-    pub(crate) fn regular_type(&self) -> Option<P<Type>> {
+    pub(crate) fn regular_type(&self) -> Option<P<'db, Type<'db>>> {
         self.union_rare()?.regular_type.get()
     }
     #[inline]
-    pub(crate) fn set_regular_type(&self, t: Option<P<Type>>) {
+    pub(crate) fn set_regular_type(&self, db: crate::CheckerDb<'db>, t: Option<P<'db, Type<'db>>>) {
         if t.is_some() || self.union_rare().is_some() {
-            self.union_rare_for_write().regular_type.set(t);
+            self.union_rare_for_write(db).regular_type.set(t);
         }
     }
     // types.go:1496
     #[inline]
-    pub fn origin(&self) -> Option<P<Type>> {
+    pub fn origin(&self) -> Option<P<'db, Type<'db>>> {
         self.union_rare()?.origin.get()
     }
     #[inline]
-    pub(crate) fn set_origin(&self, t: Option<P<Type>>) {
+    pub(crate) fn set_origin(&self, db: crate::CheckerDb<'db>, t: Option<P<'db, Type<'db>>>) {
         if t.is_some() || self.union_rare().is_some() {
-            self.union_rare_for_write().origin.set(t);
+            self.union_rare_for_write(db).origin.set(t);
         }
     }
     #[inline]
-    pub(crate) fn key_property_name(&self) -> &'static str {
+    pub(crate) fn key_property_name(&self) -> &'db str {
         self.union_rare().map_or("", |r| r.key_property_name.get())
     }
     #[inline]
-    pub(crate) fn set_key_property_name(&self, name: &'static str) {
+    pub(crate) fn set_key_property_name(&self, db: crate::CheckerDb<'db>, name: &'db str) {
         if !name.is_empty() || self.union_rare().is_some() {
-            self.union_rare_for_write().key_property_name.set(name);
+            self.union_rare_for_write(db).key_property_name.set(name);
         }
     }
     /// Go `t.constituentMap` for reading (nil while there is no tail).
     #[inline]
-    pub(crate) fn constituent(&self, key: P<Type>) -> Option<P<Type>> {
+    pub(crate) fn constituent(&self, key: P<'db, Type<'db>>) -> Option<P<'db, Type<'db>>> {
         self.union_rare()?.constituent_map.get(&key)
     }
     pub(crate) fn clear_constituents(&self) {
@@ -3089,81 +3156,108 @@ impl UnionType {
             data.constituent_map.set_ref(None);
         }
     }
-    pub(crate) fn set_constituents(&self, map: FxHashMap<P<Type>, P<Type>>) {
-        self.union_rare_for_write().constituent_map.assign(map);
+    pub(crate) fn set_constituents(
+        &self,
+        db: crate::CheckerDb<'db>,
+        map: FxHashMap<P<'db, Type<'db>>, P<'db, Type<'db>>>,
+    ) {
+        self.union_rare_for_write(db).constituent_map.assign(db, map);
     }
 }
 
 // IntersectionType
 
 #[repr(C)]
-pub struct IntersectionType {
-    union_or_intersection_type: UnionOrIntersectionType,
+pub struct IntersectionType<'db> {
+    union_or_intersection_type: UnionOrIntersectionType<'db>,
 }
 embeds!(IntersectionType, union_or_intersection_type, UnionOrIntersectionType);
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(
-    std::mem::size_of::<IntersectionType>()
-        == std::mem::size_of::<StructuredType>() + 8 + std::mem::size_of::<OvExact<TypeTail>>()
-);
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(
+        std::mem::size_of::<IntersectionType>()
+            == std::mem::size_of::<StructuredType>().next_multiple_of(8)
+                + 8
+                + std::mem::size_of::<OvExact<TypeTail>>()
+    );
+};
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<IntersectionType>() == 28);
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(std::mem::size_of::<IntersectionType>() == 24);
+};
 
-impl Default for IntersectionType {
+impl Default for IntersectionType<'_> {
     #[inline]
     fn default() -> Self {
-        Self::new(&[])
+        let data = UnionOrIntersectionType::default();
+        data.rare.set(TypeTail::Intersection(None));
+        Self { union_or_intersection_type: data }
     }
 }
 
-impl IntersectionType {
-    pub(crate) fn new(types: &[P<Type>]) -> Self {
-        let data = UnionOrIntersectionType::new(types);
+impl<'db> IntersectionType<'db> {
+    pub(crate) fn new(db: crate::CheckerDb<'db>, types: &[P<'db, Type<'db>>]) -> Self {
+        let data = UnionOrIntersectionType::new(db, types);
         data.rare.set(TypeTail::Intersection(None));
         Self { union_or_intersection_type: data }
     }
 
     #[inline]
-    fn intersection_rare(&self) -> Option<P<IntersectionRare>> {
+    fn intersection_rare(&self) -> Option<P<'db, IntersectionRare<'db>>> {
         let TypeTail::Intersection(tail) = self.union_or_intersection_type.rare.get() else {
             unreachable!("incorrect intersection tail");
         };
         tail
     }
     #[inline]
-    fn intersection_rare_for_write(&self) -> P<IntersectionRare> {
+    fn intersection_rare_for_write(
+        &self,
+        db: crate::CheckerDb<'db>,
+    ) -> P<'db, IntersectionRare<'db>> {
         self.intersection_rare()
-            .unwrap_or_else(|| self.union_or_intersection_type.new_intersection_tail())
+            .unwrap_or_else(|| self.union_or_intersection_type.new_intersection_tail(db))
     }
     #[inline]
-    pub(crate) fn resolved_apparent_type(&self) -> Option<P<Type>> {
+    pub(crate) fn resolved_apparent_type(&self) -> Option<P<'db, Type<'db>>> {
         self.intersection_rare()?.resolved_apparent_type.get()
     }
     #[inline]
-    pub(crate) fn set_resolved_apparent_type(&self, t: Option<P<Type>>) {
+    pub(crate) fn set_resolved_apparent_type(
+        &self,
+        db: crate::CheckerDb<'db>,
+        t: Option<P<'db, Type<'db>>>,
+    ) {
         if t.is_some() || self.intersection_rare().is_some() {
-            self.intersection_rare_for_write().resolved_apparent_type.set(t);
+            self.intersection_rare_for_write(db).resolved_apparent_type.set(t);
         }
     }
     #[inline]
-    pub(crate) fn resolved_base_constraint(&self) -> Option<P<Type>> {
+    pub(crate) fn resolved_base_constraint(&self) -> Option<P<'db, Type<'db>>> {
         self.intersection_rare()?.resolved_base_constraint.get()
     }
     #[inline]
-    pub(crate) fn set_resolved_base_constraint(&self, t: Option<P<Type>>) {
+    pub(crate) fn set_resolved_base_constraint(
+        &self,
+        db: crate::CheckerDb<'db>,
+        t: Option<P<'db, Type<'db>>>,
+    ) {
         if t.is_some() || self.intersection_rare().is_some() {
-            self.intersection_rare_for_write().resolved_base_constraint.set(t);
+            self.intersection_rare_for_write(db).resolved_base_constraint.set(t);
         }
     }
     #[inline]
-    pub(crate) fn unique_literal_filled_instantiation(&self) -> Option<P<Type>> {
+    pub(crate) fn unique_literal_filled_instantiation(&self) -> Option<P<'db, Type<'db>>> {
         self.intersection_rare()?.unique_literal_filled_instantiation.get()
     }
     #[inline]
-    pub(crate) fn set_unique_literal_filled_instantiation(&self, t: Option<P<Type>>) {
+    pub(crate) fn set_unique_literal_filled_instantiation(
+        &self,
+        db: crate::CheckerDb<'db>,
+        t: Option<P<'db, Type<'db>>>,
+    ) {
         if t.is_some() || self.intersection_rare().is_some() {
-            self.intersection_rare_for_write().unique_literal_filled_instantiation.set(t);
+            self.intersection_rare_for_write(db).unique_literal_filled_instantiation.set(t);
         }
     }
 }
@@ -3172,18 +3266,18 @@ impl IntersectionType {
 
 #[derive(Default)]
 #[repr(C)]
-pub struct TypeParameter {
-    constrained_type: ConstrainedType,
-    pub(crate) constraint: OvCell<Option<P<Type>>>,
-    pub(crate) target: tsrs_core::SharedCell<Option<P<Type>>>,
-    pub(crate) mapper: MapperCell,
+pub struct TypeParameter<'db> {
+    constrained_type: ConstrainedType<'db>,
+    pub(crate) constraint: OvCell<Option<P<'db, Type<'db>>>>,
+    pub(crate) target: tsrs_core::SharedCell<Option<P<'db, Type<'db>>>>,
+    pub(crate) mapper: MapperCell<'db>,
     pub is_this_type: tsrs_core::SharedCell<bool>,
-    pub(crate) resolved_default_type: OvCell<Option<P<Type>>>,
-    pub(crate) distributed_type: OvCell<Option<P<Type>>>,
+    pub(crate) resolved_default_type: OvCell<Option<P<'db, Type<'db>>>>,
+    pub(crate) distributed_type: OvCell<Option<P<'db, Type<'db>>>>,
 }
 embeds!(TypeParameter, constrained_type, ConstrainedType);
 
-impl TypeParameter {
+impl TypeParameter<'_> {
     #[inline]
     pub fn is_this_type(&self) -> bool {
         self.is_this_type.get()
@@ -3206,20 +3300,20 @@ bitflags! {
 
 #[derive(Default)]
 #[repr(C)]
-pub struct IndexType {
-    constrained_type: ConstrainedType,
-    pub(crate) target: Option<P<Type>>,
+pub struct IndexType<'db> {
+    constrained_type: ConstrainedType<'db>,
+    pub(crate) target: Option<P<'db, Type<'db>>>,
     pub(crate) index_flags: IndexFlags,
 }
 embeds!(IndexType, constrained_type, ConstrainedType);
 
-impl IndexType {
-    pub(crate) fn new(target: P<Type>, index_flags: IndexFlags) -> Self {
+impl<'db> IndexType<'db> {
+    pub(crate) fn new(target: P<'db, Type<'db>>, index_flags: IndexFlags) -> Self {
         Self { target: Some(target), index_flags, ..Default::default() }
     }
 
     #[inline]
-    pub fn target(&self) -> Option<P<Type>> {
+    pub fn target(&self) -> Option<P<'db, Type<'db>>> {
         self.target
     }
 }
@@ -3228,17 +3322,21 @@ impl IndexType {
 
 #[derive(Default)]
 #[repr(C)]
-pub struct IndexedAccessType {
-    constrained_type: ConstrainedType,
-    pub(crate) object_type: Option<P<Type>>,
-    pub(crate) index_type: Option<P<Type>>,
+pub struct IndexedAccessType<'db> {
+    constrained_type: ConstrainedType<'db>,
+    pub(crate) object_type: Option<P<'db, Type<'db>>>,
+    pub(crate) index_type: Option<P<'db, Type<'db>>>,
     pub(crate) access_flags: AccessFlags, // Only includes AccessFlags.Persistent
-    pub(crate) resolved_constraint: OvCell<Option<P<Type>>>,
+    pub(crate) resolved_constraint: OvCell<Option<P<'db, Type<'db>>>>,
 }
 embeds!(IndexedAccessType, constrained_type, ConstrainedType);
 
-impl IndexedAccessType {
-    pub(crate) fn new(object: P<Type>, index: P<Type>, access_flags: AccessFlags) -> Self {
+impl<'db> IndexedAccessType<'db> {
+    pub(crate) fn new(
+        object: P<'db, Type<'db>>,
+        index: P<'db, Type<'db>>,
+        access_flags: AccessFlags,
+    ) -> Self {
         Self {
             object_type: Some(object),
             index_type: Some(index),
@@ -3248,106 +3346,114 @@ impl IndexedAccessType {
     }
 
     #[inline]
-    pub fn object_type(&self) -> Option<P<Type>> {
+    pub fn object_type(&self) -> Option<P<'db, Type<'db>>> {
         self.object_type
     }
     #[inline]
-    pub fn index_type(&self) -> Option<P<Type>> {
+    pub fn index_type(&self) -> Option<P<'db, Type<'db>>> {
         self.index_type
     }
 }
 
 #[derive(Default)]
 #[repr(C)]
-pub struct TemplateLiteralType {
-    constrained_type: ConstrainedType,
-    pub(crate) types: ThinSlice<P<Type>>, // Same offset as UnionOrIntersectionType.types
-    pub(crate) texts: ThinSlice<&'static str>, // Always one element longer than types
+pub struct TemplateLiteralType<'db> {
+    constrained_type: ConstrainedType<'db>,
+    pub(crate) types: ThinSlice<'db, P<'db, Type<'db>>>, // Same offset as UnionOrIntersectionType.types
+    pub(crate) texts: ThinSlice<'db, &'db str>,          // Always one element longer than types
 }
 embeds!(TemplateLiteralType, constrained_type, ConstrainedType);
 
-impl TemplateLiteralType {
-    pub(crate) fn new(texts: &'static [&'static str], types: &'static [P<Type>]) -> Self {
-        Self { texts: ThinSlice::new(texts), types: ThinSlice::new(types), ..Default::default() }
+impl<'db> TemplateLiteralType<'db> {
+    pub(crate) fn new(
+        db: tsrs_ast::Db<'db>,
+        texts: &'db [&'db str],
+        types: &'db [P<'db, Type<'db>>],
+    ) -> Self {
+        Self {
+            texts: ThinSlice::new(db, texts),
+            types: ThinSlice::new(db, types),
+            ..Default::default()
+        }
     }
 
     #[inline]
-    pub fn texts(&self) -> &'static [&'static str] {
+    pub fn texts(&self) -> &'db [&'db str] {
         self.texts.get()
     }
     #[inline]
-    pub(crate) fn types(&self) -> &'static [P<Type>] {
+    pub(crate) fn types(&self) -> &'db [P<'db, Type<'db>>] {
         self.types.get()
     }
 }
 
 #[derive(Default)]
 #[repr(C)]
-pub struct StringMappingType {
-    constrained_type: ConstrainedType,
-    pub(crate) target: Option<P<Type>>,
+pub struct StringMappingType<'db> {
+    constrained_type: ConstrainedType<'db>,
+    pub(crate) target: Option<P<'db, Type<'db>>>,
 }
 embeds!(StringMappingType, constrained_type, ConstrainedType);
 
-impl StringMappingType {
-    pub(crate) fn new(target: P<Type>) -> Self {
+impl<'db> StringMappingType<'db> {
+    pub(crate) fn new(target: P<'db, Type<'db>>) -> Self {
         Self { target: Some(target), ..Default::default() }
     }
 
     #[inline]
-    pub fn target(&self) -> Option<P<Type>> {
+    pub fn target(&self) -> Option<P<'db, Type<'db>>> {
         self.target
     }
 }
 
 #[derive(Default)]
 #[repr(C)]
-pub struct SubstitutionType {
-    constrained_type: ConstrainedType,
-    pub(crate) base_type: Option<P<Type>>,  // Target type
-    pub(crate) constraint: Option<P<Type>>, // Constraint that target type is known to satisfy
+pub struct SubstitutionType<'db> {
+    constrained_type: ConstrainedType<'db>,
+    pub(crate) base_type: Option<P<'db, Type<'db>>>, // Target type
+    pub(crate) constraint: Option<P<'db, Type<'db>>>, // Constraint that target type is known to satisfy
 }
 embeds!(SubstitutionType, constrained_type, ConstrainedType);
 
-impl SubstitutionType {
-    pub(crate) fn new(base_type: P<Type>, constraint: P<Type>) -> Self {
+impl<'db> SubstitutionType<'db> {
+    pub(crate) fn new(base_type: P<'db, Type<'db>>, constraint: P<'db, Type<'db>>) -> Self {
         Self { base_type: Some(base_type), constraint: Some(constraint), ..Default::default() }
     }
 
     #[inline]
-    pub fn base_type(&self) -> Option<P<Type>> {
+    pub fn base_type(&self) -> Option<P<'db, Type<'db>>> {
         self.base_type
     }
     #[inline]
-    pub fn subst_constraint(&self) -> Option<P<Type>> {
+    pub fn subst_constraint(&self) -> Option<P<'db, Type<'db>>> {
         self.constraint
     }
 }
 
 #[derive(Default)]
-pub struct ConditionalRoot {
-    pub(crate) node: Option<P<Node>>, // ConditionalTypeNode
-    pub(crate) check_type: Option<P<Type>>,
-    pub(crate) extends_type: Option<P<Type>>,
+pub struct ConditionalRoot<'db> {
+    pub(crate) node: Option<P<'db, Node<'db>>>, // ConditionalTypeNode
+    pub(crate) check_type: Option<P<'db, Type<'db>>>,
+    pub(crate) extends_type: Option<P<'db, Type<'db>>>,
     pub(crate) is_distributive: bool,
-    pub(crate) infer_type_parameters: ThinSlice<P<Type>>,
-    pub(crate) outer_type_parameters: ThinSlice<P<Type>>,
-    pub(crate) instantiations: GoPackedMap<CacheHashKey, P<Type>>,
-    pub(crate) alias: Option<P<TypeAlias>>,
+    pub(crate) infer_type_parameters: ThinSlice<'db, P<'db, Type<'db>>>,
+    pub(crate) outer_type_parameters: ThinSlice<'db, P<'db, Type<'db>>>,
+    pub(crate) instantiations: GoPackedMap<'db>,
+    pub(crate) alias: Option<P<'db, TypeAlias<'db>>>,
 }
 
 // types.go:1591
-impl ConditionalRoot {
+impl<'db> ConditionalRoot<'db> {
     #[inline]
-    pub fn node(&self) -> Option<P<Node>> {
+    pub fn node(&self) -> Option<P<'db, Node<'db>>> {
         self.node
     }
     #[inline]
-    pub fn check_type(&self) -> Option<P<Type>> {
+    pub fn check_type(&self) -> Option<P<'db, Type<'db>>> {
         self.check_type
     }
     #[inline]
-    pub fn extends_type(&self) -> Option<P<Type>> {
+    pub fn extends_type(&self) -> Option<P<'db, Type<'db>>> {
         self.extends_type
     }
     #[inline]
@@ -3355,41 +3461,41 @@ impl ConditionalRoot {
         self.is_distributive
     }
     #[inline]
-    pub fn infer_type_parameters(&self) -> &'static [P<Type>] {
+    pub fn infer_type_parameters(&self) -> &'db [P<'db, Type<'db>>] {
         self.infer_type_parameters.get()
     }
     #[inline]
-    pub fn outer_type_parameters(&self) -> &'static [P<Type>] {
+    pub fn outer_type_parameters(&self) -> &'db [P<'db, Type<'db>>] {
         self.outer_type_parameters.get()
     }
     #[inline]
-    pub fn alias(&self) -> Option<P<TypeAlias>> {
+    pub fn alias(&self) -> Option<P<'db, TypeAlias<'db>>> {
         self.alias
     }
 }
 
 #[derive(Default)]
 #[repr(C)]
-pub struct ConditionalType {
-    constrained_type: ConstrainedType,
-    pub(crate) root: Option<P<ConditionalRoot>>,
-    pub(crate) check_type: Option<P<Type>>,
-    pub(crate) extends_type: Option<P<Type>>,
-    pub(crate) resolved_true_type: OvCell<Option<P<Type>>>,
-    pub(crate) resolved_false_type: OvCell<Option<P<Type>>>,
-    pub(crate) resolved_inferred_true_type: OvCell<Option<P<Type>>>, // The `trueType` instantiated with the `combinedMapper`, if present
-    pub(crate) resolved_default_constraint: OvCell<Option<P<Type>>>,
-    pub(crate) resolved_constraint_of_distributive: OvCell<Option<P<Type>>>,
-    pub(crate) mapper: MapperCell,
-    pub(crate) combined_mapper: MapperCell,
+pub struct ConditionalType<'db> {
+    constrained_type: ConstrainedType<'db>,
+    pub(crate) root: Option<P<'db, ConditionalRoot<'db>>>,
+    pub(crate) check_type: Option<P<'db, Type<'db>>>,
+    pub(crate) extends_type: Option<P<'db, Type<'db>>>,
+    pub(crate) resolved_true_type: OvCell<Option<P<'db, Type<'db>>>>,
+    pub(crate) resolved_false_type: OvCell<Option<P<'db, Type<'db>>>>,
+    pub(crate) resolved_inferred_true_type: OvCell<Option<P<'db, Type<'db>>>>, // The `trueType` instantiated with the `combinedMapper`, if present
+    pub(crate) resolved_default_constraint: OvCell<Option<P<'db, Type<'db>>>>,
+    pub(crate) resolved_constraint_of_distributive: OvCell<Option<P<'db, Type<'db>>>>,
+    pub(crate) mapper: MapperCell<'db>,
+    pub(crate) combined_mapper: MapperCell<'db>,
 }
 embeds!(ConditionalType, constrained_type, ConstrainedType);
 
-impl ConditionalType {
+impl<'db> ConditionalType<'db> {
     pub(crate) fn new(
-        root: P<ConditionalRoot>,
-        check_type: P<Type>,
-        extends_type: P<Type>,
+        root: P<'db, ConditionalRoot<'db>>,
+        check_type: P<'db, Type<'db>>,
+        extends_type: P<'db, Type<'db>>,
     ) -> Self {
         Self {
             root: Some(root),
@@ -3400,15 +3506,15 @@ impl ConditionalType {
     }
 
     #[inline]
-    pub fn root(&self) -> Option<P<ConditionalRoot>> {
+    pub fn root(&self) -> Option<P<'db, ConditionalRoot<'db>>> {
         self.root
     }
     #[inline]
-    pub fn check_type(&self) -> Option<P<Type>> {
+    pub fn check_type(&self) -> Option<P<'db, Type<'db>>> {
         self.check_type
     }
     #[inline]
-    pub fn extends_type(&self) -> Option<P<Type>> {
+    pub fn extends_type(&self) -> Option<P<'db, Type<'db>>> {
         self.extends_type
     }
 }
@@ -3444,60 +3550,67 @@ bitflags! {
 // Signature
 
 #[derive(Default)]
-pub struct Signature {
+pub struct Signature<'db> {
     pub id: tsrs_core::SharedCell<SignatureId>,
     pub flags: tsrs_core::SharedCell<SignatureFlags>,
     pub(crate) min_argument_count: CountCell,
     pub(crate) resolved_min_argument_count: OptionalCountCell,
-    pub(crate) declaration: tsrs_core::SharedCell<Option<P<Node>>>,
-    pub(crate) parameters: ThinSliceCell<P<Symbol>>,
-    pub resolved_return_type: OvCell<Option<P<Type>>>,
-    pub(crate) target: tsrs_core::SharedCell<Option<P<Signature>>>,
-    pub(crate) mapper: MapperCell,
+    pub(crate) declaration: tsrs_core::SharedCell<Option<P<'db, Node<'db>>>>,
+    pub(crate) parameters: ThinSliceCell<'db, P<'db, Symbol<'db>>>,
+    pub resolved_return_type: OvCell<Option<P<'db, Type<'db>>>>,
+    pub(crate) target: tsrs_core::SharedCell<Option<P<'db, Signature<'db>>>>,
+    pub(crate) mapper: MapperCell<'db>,
     // Type parameters, `thisParameter`, `isolatedSignatureType`, `composite` and a resolved type predicate other
     // than the checker's `noTypePredicate` live in a tail allocated on the first non-nil write.
     // `this_parameter()` / `set_this_parameter()` & co. read nil when it is absent. `resolvedTypePredicate ==
     // c.noTypePredicate` does not need a tail.
-    pub rare: SignatureRareWord,
+    pub rare: SignatureRareWord<'db>,
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () =
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     assert!(std::mem::size_of::<Signature>() == if tsrs_core::COMPRESSED_PTRS { 48 } else { 72 });
+};
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<Signature>() == 52);
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(std::mem::size_of::<Signature>() == 52);
+};
 
 #[derive(Default)]
-pub struct SignatureRare {
-    type_parameters: OptionThinSliceCell<P<Type>>,
-    this_parameter: tsrs_core::SharedCell<Option<P<Symbol>>>,
-    isolated_signature_type: OvCell<Option<P<Type>>>,
-    composite: tsrs_core::SharedCell<Option<P<CompositeSignature>>>,
-    resolved_type_predicate: OvCell<Option<P<TypePredicate>>>, // never the checker's `noTypePredicate`
+pub struct SignatureRare<'db> {
+    type_parameters: OptionThinSliceCell<'db, P<'db, Type<'db>>>,
+    this_parameter: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>,
+    isolated_signature_type: OvCell<Option<P<'db, Type<'db>>>>,
+    composite: tsrs_core::SharedCell<Option<P<'db, CompositeSignature<'db>>>>,
+    resolved_type_predicate: OvCell<Option<P<'db, TypePredicate<'db>>>>, // never the checker's `noTypePredicate`
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(
-    std::mem::size_of::<SignatureRare>() == if tsrs_core::COMPRESSED_PTRS { 24 } else { 40 }
-);
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(
+        std::mem::size_of::<SignatureRare>() == if tsrs_core::COMPRESSED_PTRS { 24 } else { 40 }
+    );
+};
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<SignatureRare>() == 28);
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(std::mem::size_of::<SignatureRare>() == 28);
+};
 
 /// A signature can resolve to the checker's sentinel before any other tail fields are needed.
 #[derive(Default)]
-pub struct SignatureRareWord {
-    tail: OvExact<Option<P<SignatureRare>>>,
+pub struct SignatureRareWord<'db> {
+    tail: OvExact<Option<P<'db, SignatureRare<'db>>>>,
     no_type_predicate: OvExact<bool>,
 }
 
-impl SignatureRareWord {
+impl<'db> SignatureRareWord<'db> {
     #[inline]
-    pub fn tail(&self) -> Option<P<SignatureRare>> {
+    pub fn tail(&self) -> Option<P<'db, SignatureRare<'db>>> {
         self.tail.get()
     }
 }
 
-impl Signature {
+impl<'db> Signature<'db> {
     #[inline]
     pub fn id(&self) -> SignatureId {
         self.id.get()
@@ -3507,33 +3620,37 @@ impl Signature {
         self.flags.get()
     }
     #[inline]
-    pub fn type_parameters(&self) -> &'static [P<Type>] {
+    pub fn type_parameters(&self) -> &'db [P<'db, Type<'db>>] {
         self.type_parameters_option().unwrap_or(&[])
     }
     #[inline]
-    pub fn type_parameters_option(&self) -> Option<&'static [P<Type>]> {
+    pub fn type_parameters_option(&self) -> Option<&'db [P<'db, Type<'db>>]> {
         self.rare.tail()?.type_parameters.get()
     }
     #[inline]
-    pub fn set_type_parameters(&self, types: Option<&'static [P<Type>]>) {
+    pub fn set_type_parameters(
+        &self,
+        db: crate::CheckerDb<'db>,
+        types: Option<&'db [P<'db, Type<'db>>]>,
+    ) {
         if types.is_some() || self.rare.tail().is_some() {
-            self.rare_for_write().type_parameters.set(types);
+            self.rare_for_write(db).type_parameters.set(db, types);
         }
     }
     #[inline]
-    pub fn declaration(&self) -> Option<P<Node>> {
+    pub fn declaration(&self) -> Option<P<'db, Node<'db>>> {
         self.declaration.get()
     }
     #[inline]
-    pub fn target(&self) -> Option<P<Signature>> {
+    pub fn target(&self) -> Option<P<'db, Signature<'db>>> {
         self.target.get()
     }
     #[inline]
-    fn rare_for_write(&self) -> P<SignatureRare> {
+    fn rare_for_write(&self, db: crate::CheckerDb<'db>) -> P<'db, SignatureRare<'db>> {
         if let Some(rare) = self.rare.tail() {
             rare
         } else {
-            let rare = P::new(SignatureRare::default());
+            let rare = db.record(SignatureRare::default());
             self.rare.tail.set(Some(rare));
             rare
         }
@@ -3542,8 +3659,8 @@ impl Signature {
     #[inline]
     pub fn resolved_type_predicate(
         &self,
-        no_type_predicate: P<TypePredicate>,
-    ) -> Option<P<TypePredicate>> {
+        no_type_predicate: P<'db, TypePredicate<'db>>,
+    ) -> Option<P<'db, TypePredicate<'db>>> {
         if self.rare.no_type_predicate.get() {
             return Some(no_type_predicate);
         }
@@ -3553,48 +3670,61 @@ impl Signature {
     #[inline]
     pub fn set_resolved_type_predicate(
         &self,
-        predicate: Option<P<TypePredicate>>,
-        no_type_predicate: P<TypePredicate>,
+        db: crate::CheckerDb<'db>,
+        predicate: Option<P<'db, TypePredicate<'db>>>,
+        no_type_predicate: P<'db, TypePredicate<'db>>,
     ) {
         let none = predicate == Some(no_type_predicate);
         self.rare.no_type_predicate.set(none);
         let stored = if none { None } else { predicate };
         if stored.is_some() || self.rare.tail().is_some() {
-            self.rare_for_write().resolved_type_predicate.set(stored);
+            self.rare_for_write(db).resolved_type_predicate.set(stored);
         }
     }
     #[inline]
-    pub fn this_parameter(&self) -> Option<P<Symbol>> {
+    pub fn this_parameter(&self) -> Option<P<'db, Symbol<'db>>> {
         self.rare.tail()?.this_parameter.get()
     }
     #[inline]
-    pub fn set_this_parameter(&self, this_parameter: Option<P<Symbol>>) {
+    pub fn set_this_parameter(
+        &self,
+        db: crate::CheckerDb<'db>,
+        this_parameter: Option<P<'db, Symbol<'db>>>,
+    ) {
         if this_parameter.is_some() || self.rare.tail().is_some() {
-            self.rare_for_write().this_parameter.set(this_parameter);
+            self.rare_for_write(db).this_parameter.set(this_parameter);
         }
     }
     #[inline]
-    pub fn isolated_signature_type(&self) -> Option<P<Type>> {
+    pub fn isolated_signature_type(&self) -> Option<P<'db, Type<'db>>> {
         self.rare.tail()?.isolated_signature_type.get()
     }
     #[inline]
-    pub fn set_isolated_signature_type(&self, t: Option<P<Type>>) {
+    pub fn set_isolated_signature_type(
+        &self,
+        db: crate::CheckerDb<'db>,
+        t: Option<P<'db, Type<'db>>>,
+    ) {
         if t.is_some() || self.rare.tail().is_some() {
-            self.rare_for_write().isolated_signature_type.set(t);
+            self.rare_for_write(db).isolated_signature_type.set(t);
         }
     }
     #[inline]
-    pub fn composite(&self) -> Option<P<CompositeSignature>> {
+    pub fn composite(&self) -> Option<P<'db, CompositeSignature<'db>>> {
         self.rare.tail()?.composite.get()
     }
     #[inline]
-    pub fn set_composite(&self, composite: Option<P<CompositeSignature>>) {
+    pub fn set_composite(
+        &self,
+        db: crate::CheckerDb<'db>,
+        composite: Option<P<'db, CompositeSignature<'db>>>,
+    ) {
         if composite.is_some() || self.rare.tail().is_some() {
-            self.rare_for_write().composite.set(composite);
+            self.rare_for_write(db).composite.set(composite);
         }
     }
     #[inline]
-    pub fn parameters(&self) -> &'static [P<Symbol>] {
+    pub fn parameters(&self) -> &'db [P<'db, Symbol<'db>>] {
         self.parameters.get()
     }
     #[inline]
@@ -3608,9 +3738,9 @@ impl Signature {
 }
 
 #[derive(Default)]
-pub struct CompositeSignature {
+pub struct CompositeSignature<'db> {
     pub(crate) is_union: tsrs_core::SharedCell<bool>, // True for union, false for intersection
-    pub(crate) signatures: tsrs_core::ThinSliceCell<P<Signature>>, // Individual signatures
+    pub(crate) signatures: tsrs_core::ThinSliceCell<'db, P<'db, Signature<'db>>>, // Individual signatures
 }
 
 #[repr(u32)]
@@ -3624,26 +3754,30 @@ pub enum TypePredicateKind {
 }
 
 #[derive(Default)]
-pub struct TypePredicate {
+pub struct TypePredicate<'db> {
     pub(crate) kind: TypePredicateKind,
     pub(crate) parameter_index: Option<usize>,
-    pub(crate) parameter_name: &'static str,
-    pub(crate) t: Option<P<Type>>,
+    pub(crate) parameter_name: &'db str,
+    pub(crate) t: Option<P<'db, Type<'db>>>,
 }
 
 // types.go:1774
-pub fn new_type_predicate(
+pub fn new_type_predicate<'db>(
+    db: crate::CheckerDb<'db>,
     kind: TypePredicateKind,
     parameter_name: &str,
     parameter_index: Option<usize>,
-    t: Option<P<Type>>,
-) -> P<TypePredicate> {
-    P::new(TypePredicate { kind, parameter_index, parameter_name: alloc_str(parameter_name), t })
+    t: Option<P<'db, Type<'db>>>,
+) -> P<'db, TypePredicate<'db>> {
+    P::new(
+        db,
+        TypePredicate { kind, parameter_index, parameter_name: alloc_str(db, parameter_name), t },
+    )
 }
 
-impl TypePredicate {
+impl<'db> TypePredicate<'db> {
     #[inline]
-    pub fn type_(&self) -> Option<P<Type>> {
+    pub fn type_(&self) -> Option<P<'db, Type<'db>>> {
         self.t
     }
     #[inline]
@@ -3655,7 +3789,7 @@ impl TypePredicate {
         self.parameter_index
     }
     #[inline]
-    pub fn parameter_name(&self) -> &'static str {
+    pub fn parameter_name(&self) -> &'db str {
         self.parameter_name
     }
 }
@@ -3663,38 +3797,42 @@ impl TypePredicate {
 // IndexInfo
 
 #[derive(Default)]
-pub struct IndexInfo {
-    pub(crate) key_type: Option<P<Type>>,
-    pub value_type: Option<P<Type>>,
+pub struct IndexInfo<'db> {
+    pub(crate) key_type: Option<P<'db, Type<'db>>>,
+    pub value_type: Option<P<'db, Type<'db>>>,
     pub(crate) is_readonly: bool,
-    pub(crate) declaration: Option<P<Node>>, // IndexSignatureDeclaration
-    pub(crate) index_symbol: tsrs_core::SharedCell<Option<P<Symbol>>>, // Synthetic property symbol for this index signature
-    pub(crate) components: ThinSlice<P<Node>>, // ElementWithComputedPropertyName
+    pub(crate) declaration: Option<P<'db, Node<'db>>>, // IndexSignatureDeclaration
+    pub(crate) index_symbol: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>, // Synthetic property symbol for this index signature
+    pub(crate) components: ThinSlice<'db, P<'db, Node<'db>>>, // ElementWithComputedPropertyName
 }
 
 // types.go:1805
-pub fn new_index_info(
-    key_type: P<Type>,
-    value_type: P<Type>,
+pub fn new_index_info<'db>(
+    db: crate::CheckerDb<'db>,
+    key_type: P<'db, Type<'db>>,
+    value_type: P<'db, Type<'db>>,
     is_readonly: bool,
-    declaration: Option<P<Node>>,
-) -> P<IndexInfo> {
-    P::new(IndexInfo {
-        key_type: Some(key_type),
-        value_type: Some(value_type),
-        is_readonly,
-        declaration,
-        ..Default::default()
-    })
+    declaration: Option<P<'db, Node<'db>>>,
+) -> P<'db, IndexInfo<'db>> {
+    P::new(
+        db,
+        IndexInfo {
+            key_type: Some(key_type),
+            value_type: Some(value_type),
+            is_readonly,
+            declaration,
+            ..Default::default()
+        },
+    )
 }
 
-impl IndexInfo {
+impl<'db> IndexInfo<'db> {
     #[inline]
-    pub fn key_type(&self) -> P<Type> {
+    pub fn key_type(&self) -> P<'db, Type<'db>> {
         self.key_type.unwrap()
     }
     #[inline]
-    pub fn value_type(&self) -> P<Type> {
+    pub fn value_type(&self) -> P<'db, Type<'db>> {
         self.value_type.unwrap()
     }
     #[inline]
@@ -3702,7 +3840,7 @@ impl IndexInfo {
         self.is_readonly
     }
     #[inline]
-    pub fn declaration(&self) -> Option<P<Node>> {
+    pub fn declaration(&self) -> Option<P<'db, Node<'db>>> {
         self.declaration
     }
 }
@@ -3751,8 +3889,11 @@ impl std::ops::BitOrAssign for Ternary {
 }
 
 /// Caller-provided callback for `Checker::new_inference_context_worker`.
-pub type TypeComparer =
-    &'static (dyn Fn(&mut Checker, P<Type>, P<Type>, bool) -> Ternary + Sync + Send);
+pub type TypeComparer<'db> = &'db (
+         dyn Fn(&mut Checker<'db>, P<'db, Type<'db>>, P<'db, Type<'db>>, bool) -> Ternary
+             + Sync
+             + Send
+     );
 
 #[derive(Clone, Copy, Debug)]
 pub struct LanguageFeatureMinimumTargetMap {
@@ -3777,19 +3918,25 @@ pub(crate) static LANGUAGE_FEATURE_MINIMUM_TARGET: LanguageFeatureMinimumTargetM
     };
 
 // Each checker owns the mutable indirection as well as the link record.
-impl Clone for TypeNodeLinks {
+impl Clone for TypeNodeLinks<'_> {
     fn clone(&self) -> Self {
-        let copy = Self { resolved_type: self.resolved_type.clone(), ..Self::default() };
-        copy.set_outer_type_parameters(self.outer_type_parameters());
+        let copy = Self {
+            resolved_type: self.resolved_type.clone(),
+            outer_type_parameters: Cell::new(None),
+        };
+        if let Some(stored) = self.outer_type_parameters.get() {
+            copy.set_outer_type_parameters(stored.db, Some(stored.list.get()));
+        }
         copy
     }
 }
 
-impl Clone for ValueSymbolLinks {
+impl Clone for ValueSymbolLinks<'_> {
     fn clone(&self) -> Self {
         let fields = match self.fields.get() {
             ValueSymbolFields::Tail(src) => {
-                let tail = P::new(ValueSymbolLinksTail::default());
+                let db = src.db.unwrap();
+                let tail = P::new(db, ValueSymbolLinksTail { db: Some(db), ..Default::default() });
                 tail.target.set(src.target.get());
                 tail.mapper.set(src.mapper.get());
                 tail.write_type.set(src.write_type.get());
@@ -3805,20 +3952,25 @@ impl Clone for ValueSymbolLinks {
 
 /// Go `getSymbolTable(&cell)` for an overlay cell. Shared graph: a frozen table is copied to the checker's
 /// own arena before it is written (the copy replaces it in the overlay).
-fn ov_symbol_table(cell: &OvExact<Option<P<SymbolTable>>>) -> P<SymbolTable> {
+fn ov_symbol_table<'db>(
+    db: crate::CheckerDb<'db>,
+    cell: &OvExact<Option<P<'db, SymbolTable<'db>>>>,
+) -> P<'db, SymbolTable<'db>> {
     if let Some(table) = cell.get() {
         if !tsrs_core::sharedgraph::frozen(table.get()) {
             return table;
         }
-        let copy = table.clone_table();
+        let copy = table.clone_table(db);
         cell.set(Some(copy));
         return copy;
     }
-    let table = P::new(SymbolTable::default());
+    let table = tsrs_ast::store(db, SymbolTable::default());
     cell.set(Some(table));
     table
 }
 
 tsrs_core::shared_flags!(ObjectFlags, SignatureFlags);
 tsrs_core::shared_scalar!(SignatureId);
-tsrs_core::shared_record!(TypeTail);
+impl tsrs_core::frozen::SharedValue for TypeTail<'_> {
+    tsrs_core::shared_fallback!(@body);
+}

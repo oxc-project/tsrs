@@ -5,8 +5,8 @@ use crate::*;
 
 // The host stays on the checker worker that owns the file's emit context.
 // emithost.go:11
-pub trait EmitHost {
-    fn options(&self) -> P<CompilerOptions>;
+pub trait EmitHost<'db> {
+    fn options(&self) -> P<'db, CompilerOptions>;
     fn content_mapper_extension_rewrites(&self) -> Vec<tsrs_core::tspath::ExtensionRewrite>;
     fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String;
     fn use_case_sensitive_file_names(&self) -> bool;
@@ -14,7 +14,7 @@ pub trait EmitHost {
     fn common_source_directory(&self) -> String;
     fn is_emit_blocked(&self, file: &str) -> bool;
     fn write_file(&self, file_name: &str, text: &str) -> Result<(), String>;
-    fn get_emit_module_format_of_file(&self, file: P<SourceFile>) -> ModuleKind;
-    fn get_emit_resolver(&self) -> Resolver;
-    fn is_source_file_from_external_library(&self, file: P<SourceFile>) -> bool;
+    fn get_emit_module_format_of_file(&self, file: P<'db, SourceFile<'db>>) -> ModuleKind;
+    fn get_emit_resolver(&self) -> Resolver<'db>;
+    fn is_source_file_from_external_library(&self, file: P<'db, SourceFile<'db>>) -> bool;
 }

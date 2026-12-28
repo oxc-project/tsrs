@@ -12,11 +12,11 @@ use crate::format;
 // delete.go:17
 // deleteDeclaration deletes a node with smart handling for different node types.
 // This handles special cases like import specifiers in lists, parameters, etc.
-pub fn delete_declaration(
-    t: &mut Tracker,
-    deleted_nodes_in_lists: &mut OrderedMap<P<Node>, bool>,
-    source_file: P<SourceFile>,
-    node: P<Node>,
+pub fn delete_declaration<'db>(
+    t: &mut Tracker<'db>,
+    deleted_nodes_in_lists: &mut OrderedMap<P<'db, Node<'db>>, bool>,
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
 ) {
     match node.kind() {
         Kind::Parameter => {
@@ -170,7 +170,11 @@ pub fn delete_declaration(
 }
 
 // delete.go:105
-fn delete_default_import(t: &mut Tracker, source_file: P<SourceFile>, import_clause: P<Node>) {
+fn delete_default_import<'db>(
+    t: &mut Tracker<'db>,
+    source_file: P<'db, SourceFile<'db>>,
+    import_clause: P<'db, Node<'db>>,
+) {
     let clause = import_clause.as_import_clause();
     if clause.named_bindings.is_none() {
         // Delete the whole import
@@ -214,7 +218,11 @@ fn delete_default_import(t: &mut Tracker, source_file: P<SourceFile>, import_cla
 }
 
 // delete.go:126
-fn delete_import_binding(t: &mut Tracker, source_file: P<SourceFile>, node: P<Node>) {
+fn delete_import_binding<'db>(
+    t: &mut Tracker<'db>,
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+) {
     let parent = node.parent().unwrap();
     let import_clause = parent.as_import_clause();
     if import_clause.name().is_some() {
@@ -251,11 +259,11 @@ fn delete_import_binding(t: &mut Tracker, source_file: P<SourceFile>, node: P<No
 }
 
 // delete.go:146
-fn delete_variable_declaration(
-    t: &mut Tracker,
-    deleted_nodes_in_lists: &mut OrderedMap<P<Node>, bool>,
-    source_file: P<SourceFile>,
-    node: P<Node>,
+fn delete_variable_declaration<'db>(
+    t: &mut Tracker<'db>,
+    deleted_nodes_in_lists: &mut OrderedMap<P<'db, Node<'db>>, bool>,
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
 ) {
     let parent = node.parent().unwrap();
 
@@ -311,10 +319,10 @@ fn delete_variable_declaration(
 // delete.go:189
 // deleteNode deletes a node with the specified trivia options.
 // Warning: This deletes comments too.
-fn delete_node(
-    t: &mut Tracker,
-    source_file: P<SourceFile>,
-    node: P<Node>,
+fn delete_node<'db>(
+    t: &mut Tracker<'db>,
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
     leading_trivia: LeadingTriviaOption,
     trailing_trivia: TrailingTriviaOption,
 ) {
@@ -324,11 +332,11 @@ fn delete_node(
 }
 
 // delete.go:195
-fn delete_node_in_list(
-    t: &mut Tracker,
-    deleted_nodes_in_lists: &mut OrderedMap<P<Node>, bool>,
-    source_file: P<SourceFile>,
-    node: P<Node>,
+fn delete_node_in_list<'db>(
+    t: &mut Tracker<'db>,
+    deleted_nodes_in_lists: &mut OrderedMap<P<'db, Node<'db>>, bool>,
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
 ) {
     let containing_list = format::get_containing_list(node, source_file);
     assert!(containing_list.is_some(), "containingList should not be nil");
@@ -370,13 +378,13 @@ fn delete_node_in_list(
     t.replace_text_range_with_text(source_file, TextRange::new(start_pos, end_pos), "");
 }
 
-impl Tracker {
+impl<'db> Tracker<'db> {
     // delete.go:226
     // startPositionToDeleteNodeInList finds the first non-whitespace position in the leading trivia of the node
     pub(crate) fn start_position_to_delete_node_in_list(
         &self,
-        source_file: P<SourceFile>,
-        node: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
     ) -> u32 {
         let start = self.get_adjusted_start_position(
             source_file,
@@ -398,10 +406,10 @@ impl Tracker {
     // delete.go:231
     fn end_position_to_delete_node_in_list(
         &self,
-        source_file: P<SourceFile>,
-        node: P<Node>,
-        prev_node: Option<P<Node>>,
-        next_node: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
+        prev_node: Option<P<'db, Node<'db>>>,
+        next_node: P<'db, Node<'db>>,
     ) -> u32 {
         let end = self.start_position_to_delete_node_in_list(source_file, next_node);
         let Some(prev_node) = prev_node else {
@@ -458,14 +466,18 @@ impl Tracker {
 }
 
 // delete.go:254
-pub fn positions_are_on_same_line(pos1: u32, pos2: u32, source_file: P<SourceFile>) -> bool {
+pub fn positions_are_on_same_line<'db>(
+    pos1: u32,
+    pos2: u32,
+    source_file: P<'db, SourceFile<'db>>,
+) -> bool {
     format::get_line_start_position_for_position(pos1, source_file)
         == format::get_line_start_position_for_position(pos2, source_file)
 }
 
 // delete.go:258
 // hasJSDocNodes checks if a node has JSDoc comments
-fn has_jsdoc_nodes(node: Option<P<Node>>) -> bool {
+fn has_jsdoc_nodes<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
     let Some(node) = node else {
         return false;
     };

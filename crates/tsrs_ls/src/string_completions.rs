@@ -35,14 +35,14 @@ use crate::utilities::{
 };
 
 // string_completions.go:30
-pub struct CompletionsFromTypes {
-    types: Vec<P<Type>>,
+pub struct CompletionsFromTypes<'db> {
+    types: Vec<P<'db, Type<'db>>>,
     is_new_identifier: bool,
 }
 
 // string_completions.go:35
-pub struct CompletionsFromProperties {
-    symbols: Vec<P<Symbol>>,
+pub struct CompletionsFromProperties<'db> {
+    symbols: Vec<P<'db, Symbol<'db>>>,
     has_index_signature: bool,
 }
 
@@ -61,32 +61,32 @@ pub struct PathCompletions {
 
 // string_completions.go:51
 #[derive(Default)]
-pub struct StringLiteralCompletions {
-    from_types: Option<CompletionsFromTypes>,
-    from_properties: Option<CompletionsFromProperties>,
+pub struct StringLiteralCompletions<'db> {
+    from_types: Option<CompletionsFromTypes<'db>>,
+    from_properties: Option<CompletionsFromProperties<'db>>,
     from_paths: Option<PathCompletions>,
 }
 
 // The string value of a checker StringLiteralType (Go `t.AsLiteralType().Value().(string)`).
-fn string_literal_value(t: P<Type>) -> &'static str {
+fn string_literal_value<'db>(t: P<'db, Type<'db>>) -> &'db str {
     match t.as_literal_type().value() {
         Some(LiteralValue::String(s)) => s,
         _ => panic!("interface conversion: interface {{}} is not string"),
     }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // string_completions.go:57
     pub(crate) fn get_string_literal_completions(
         &self,
         ctx: &Context,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         position: u32,
-        context_token: Option<P<Node>>,
-        checker: &mut Checker,
-        compiler_options: P<CompilerOptions>,
+        context_token: Option<P<'db, Node<'db>>>,
+        checker: &mut Checker<'db>,
+        compiler_options: P<'db, CompilerOptions>,
         include_symbols: bool,
-    ) -> Option<CompletionList> {
+    ) -> Option<CompletionList<'db>> {
         if is_in_reference_comment(file, position) {
             let completion = self.get_triple_slash_reference_completions(
                 file,
@@ -126,14 +126,14 @@ impl LanguageService {
     fn convert_string_literal_completions(
         &self,
         ctx: &Context,
-        completion: Option<StringLiteralCompletions>,
-        context_token: P<Node>,
-        file: P<SourceFile>,
+        completion: Option<StringLiteralCompletions<'db>>,
+        context_token: P<'db, Node<'db>>,
+        file: P<'db, SourceFile<'db>>,
         position: u32,
-        type_checker: &mut Checker,
-        options: P<CompilerOptions>,
+        type_checker: &mut Checker<'db>,
+        options: P<'db, CompilerOptions>,
         include_symbols: bool,
-    ) -> Option<CompletionList> {
+    ) -> Option<CompletionList<'db>> {
         let completion = completion?;
 
         let optional_replacement_range =
@@ -184,7 +184,7 @@ impl LanguageService {
         } else if let Some(completion) = completion.from_types {
             let quote_char = lsutil::quote_char_of_literal(context_token);
             let is_jsx_attribute = ast::is_jsx_attribute(context_token.parent().unwrap());
-            let mut items: Vec<CompletionItem> = completion
+            let mut items: Vec<CompletionItem<'db>> = completion
                 .types
                 .iter()
                 .filter_map(|&t| {
@@ -288,8 +288,8 @@ pub(crate) fn jsx_attribute_string_can_contain(value: &str, quote_char: u8) -> b
 }
 
 // string_completions.go:242
-fn jsx_expression_container_text(
-    file: P<SourceFile>,
+fn jsx_expression_container_text<'db>(
+    file: P<'db, SourceFile<'db>>,
     preferences: &UserPreferences,
     value: &str,
 ) -> String {
@@ -300,8 +300,8 @@ fn jsx_expression_container_text(
 }
 
 // string_completions.go:250
-pub(crate) fn jsx_attribute_initializer_text(
-    file: P<SourceFile>,
+pub(crate) fn jsx_attribute_initializer_text<'db>(
+    file: P<'db, SourceFile<'db>>,
     preferences: &UserPreferences,
     value: &str,
 ) -> String {
@@ -318,20 +318,20 @@ pub(crate) fn jsx_attribute_initializer_text(
     jsx_expression_container_text(file, preferences, value)
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // string_completions.go:273
     fn convert_path_completions(
         &self,
         ctx: &Context,
         completion: Option<PathCompletions>,
-        context_token: Option<P<Node>>,
-        file: P<SourceFile>,
+        context_token: Option<P<'db, Node<'db>>>,
+        file: P<'db, SourceFile<'db>>,
         position: u32,
-    ) -> Option<CompletionList> {
+    ) -> Option<CompletionList<'db>> {
         let completion = completion?;
         let is_new_identifier_location = true; // The user may type in a path that doesn't yet exist, creating a "new identifier" with respect to the collection of identifiers the server is aware of.
         let default_commit_characters = get_default_commit_characters(is_new_identifier_location);
-        let mut items: Vec<CompletionItem> = completion
+        let mut items: Vec<CompletionItem<'db>> = completion
             .entries
             .iter()
             .map(|path_completion| {
@@ -389,11 +389,11 @@ impl LanguageService {
     fn get_string_literal_completion_entries(
         &self,
         _ctx: &Context,
-        file: P<SourceFile>,
-        node: P<Node>,
+        file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
         position: u32,
-        type_checker: &mut Checker,
-    ) -> Option<StringLiteralCompletions> {
+        type_checker: &mut Checker<'db>,
+    ) -> Option<StringLiteralCompletions<'db>> {
         let parent = walk_up_parentheses(node.parent().unwrap());
         let mut kind = parent.kind();
         // Go's `fallthrough` from the call case into the module-name case.
@@ -532,7 +532,7 @@ impl LanguageService {
                 );
                 let contextual_types =
                     from_contextual_type(ContextFlags::IgnoreNodeInferences, node, type_checker)?;
-                let literals: Vec<P<Type>> = contextual_types
+                let literals: Vec<P<'db, Type<'db>>> = contextual_types
                     .types
                     .into_iter()
                     .filter(|&t| {
@@ -567,12 +567,12 @@ impl LanguageService {
                     type_checker.get_symbol_at_location_exported(module_specifier)?;
                 let exports =
                     type_checker.get_exports_and_properties_of_module(module_specifier_symbol);
-                let existing: FxHashSet<&'static str> = named_imports_or_exports
+                let existing: FxHashSet<&'db str> = named_imports_or_exports
                     .elements()
                     .iter()
                     .map(|n| n.property_name_or_name().unwrap().text())
                     .collect();
-                let uniques: Vec<P<Symbol>> = exports
+                let uniques: Vec<P<'db, Symbol<'db>>> = exports
                     .into_iter()
                     .filter(|e| {
                         e.name() != ast::INTERNAL_SYMBOL_NAME_DEFAULT
@@ -632,11 +632,11 @@ impl LanguageService {
 }
 
 // string_completions.go:440
-fn from_contextual_type(
+fn from_contextual_type<'db>(
     context_flags: ContextFlags,
-    node: P<Node>,
-    type_checker: &mut Checker,
-) -> Option<CompletionsFromTypes> {
+    node: P<'db, Node<'db>>,
+    type_checker: &mut Checker<'db>,
+) -> Option<CompletionsFromTypes<'db>> {
     // Get completion for string literal from string literal type
     // i.e. var x: "hi" | "hello" = "/*completion position*/"
     let contextual = get_contextual_type_from_parent(node, type_checker, context_flags);
@@ -644,7 +644,9 @@ fn from_contextual_type(
 }
 
 // string_completions.go:446
-fn to_completions_from_types(types: Vec<P<Type>>) -> Option<CompletionsFromTypes> {
+fn to_completions_from_types<'db>(
+    types: Vec<P<'db, Type<'db>>>,
+) -> Option<CompletionsFromTypes<'db>> {
     if types.is_empty() {
         return None;
     }
@@ -652,20 +654,20 @@ fn to_completions_from_types(types: Vec<P<Type>>) -> Option<CompletionsFromTypes
 }
 
 // string_completions.go:456
-fn to_string_literal_completions_from_types(
-    types: Vec<P<Type>>,
-) -> Option<StringLiteralCompletions> {
+fn to_string_literal_completions_from_types<'db>(
+    types: Vec<P<'db, Type<'db>>>,
+) -> Option<StringLiteralCompletions<'db>> {
     let result = to_completions_from_types(types)?;
     Some(StringLiteralCompletions { from_types: Some(result), ..Default::default() })
 }
 
 // string_completions.go:466
-fn from_unionable_literal_type(
-    grandparent: P<Node>,
-    parent: P<Node>,
+fn from_unionable_literal_type<'db>(
+    grandparent: P<'db, Node<'db>>,
+    parent: P<'db, Node<'db>>,
     position: u32,
-    type_checker: &mut Checker,
-) -> Option<StringLiteralCompletions> {
+    type_checker: &mut Checker<'db>,
+) -> Option<StringLiteralCompletions<'db>> {
     match grandparent.kind() {
         Kind::CallExpression
         | Kind::ExpressionWithTypeArguments
@@ -759,10 +761,10 @@ fn from_unionable_literal_type(
 }
 
 // string_completions.go:555
-fn string_literal_completions_for_object_literal(
-    type_checker: &mut Checker,
-    object_literal_expression: P<Node>,
-) -> Option<CompletionsFromProperties> {
+fn string_literal_completions_for_object_literal<'db>(
+    type_checker: &mut Checker<'db>,
+    object_literal_expression: P<'db, Node<'db>>,
+) -> Option<CompletionsFromProperties<'db>> {
     let contextual_type =
         type_checker.get_contextual_type_exported(object_literal_expression, ContextFlags::None)?;
 
@@ -784,10 +786,10 @@ fn string_literal_completions_for_object_literal(
 }
 
 // string_completions.go:578
-fn string_literal_completions_from_properties(
-    t: P<Type>,
-    type_checker: &mut Checker,
-) -> CompletionsFromProperties {
+fn string_literal_completions_from_properties<'db>(
+    t: P<'db, Type<'db>>,
+    type_checker: &mut Checker<'db>,
+) -> CompletionsFromProperties<'db> {
     CompletionsFromProperties {
         symbols: type_checker
             .get_apparent_properties(t)
@@ -803,15 +805,15 @@ fn string_literal_completions_from_properties(
     }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // string_completions.go:587
     fn get_string_literal_completions_from_module_names(
         &self,
-        file: P<SourceFile>,
-        node: P<Node>,
-        program: &Program,
-        checker: &mut Checker,
-    ) -> Option<StringLiteralCompletions> {
+        file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
+        program: &Program<'db>,
+        checker: &mut Checker<'db>,
+    ) -> Option<StringLiteralCompletions<'db>> {
         let replacement_span = self.path_completion_replacement_span(
             file,
             get_directory_fragment_range_of_literal(file, node),
@@ -840,7 +842,7 @@ fn to_path_completions(names: Vec<ModuleCompletionNameAndKind>) -> Vec<PathCompl
         .collect()
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // string_completions.go:622 (Go `(*lsproto.Range, bool)`: None = not ok, Some(None) = no span)
     #[expect(
         clippy::option_option,
@@ -848,7 +850,7 @@ impl LanguageService {
     )]
     fn path_completion_replacement_span(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         text_range: Option<TextRange>,
     ) -> Option<Option<lsproto::Range>> {
         let Some(text_range) = text_range else {
@@ -900,9 +902,9 @@ fn get_directory_fragment_range(text: &str, text_start: u32) -> Option<TextRange
 // Like getDirectoryFragmentRange, but measures the fragment in the source text
 // of a string literal, whose escape sequences may differ in length from their values.
 // string_completions.go:739
-fn get_directory_fragment_range_of_literal(
-    file: P<SourceFile>,
-    node: P<Node>,
+fn get_directory_fragment_range_of_literal<'db>(
+    file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
 ) -> Option<TextRange> {
     let start = astnav::get_start_of_node(node, file, false /*includeJSDoc*/);
     let mut end = node.end().expect_source("parsed nodes have source positions");
@@ -936,14 +938,14 @@ fn get_directory_fragment_range_of_literal(
     Some(TextRange::new(start + 1 + offset, raw_end))
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // string_completions.go:663
     fn get_string_literal_completions_from_module_names_worker(
         &self,
-        file: P<SourceFile>,
-        node: P<Node>,
-        program: &Program,
-        checker: &mut Checker,
+        file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
+        program: &Program<'db>,
+        checker: &mut Checker<'db>,
     ) -> Vec<ModuleCompletionNameAndKind> {
         let literal_value = tspath::normalize_slashes(node.text());
         let mut mode = RESOLUTION_MODE_NONE;
@@ -998,9 +1000,9 @@ impl LanguageService {
         fragment: &str,
         script_path: &str,
         mode: ResolutionMode,
-        program: &Program,
-        type_checker: &mut Checker,
-        extension_options: &ExtensionOptions,
+        program: &Program<'db>,
+        type_checker: &mut Checker<'db>,
+        extension_options: &ExtensionOptions<'db>,
     ) -> Vec<ModuleCompletionNameAndKind> {
         let compiler_options = program.options();
         let paths = &compiler_options.paths;
@@ -1264,7 +1266,7 @@ fn get_pattern_from_first_matching_condition(
 fn get_ambient_module_completions(
     fragment: &str,
     fragment_directory: &str,
-    type_checker: &mut Checker,
+    type_checker: &mut Checker<'_>,
 ) -> Vec<String> {
     let ambient_modules = type_checker.get_ambient_modules();
     let mut non_relative_module_names: Vec<String> = Vec::new();
@@ -1290,7 +1292,7 @@ fn get_ambient_module_completions(
 }
 
 // string_completions.go:923
-fn get_ambient_module_name(symbol: P<Symbol>) -> String {
+fn get_ambient_module_name<'db>(symbol: P<'db, Symbol<'db>>) -> String {
     let declaration = ast::get_non_augmentation_declaration(symbol);
     if let Some(declaration) = declaration
         && ast::is_module_with_string_literal_name(declaration)
@@ -1300,14 +1302,14 @@ fn get_ambient_module_name(symbol: P<Symbol>) -> String {
     stringutil::strip_quotes(symbol.name()).to_string()
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // string_completions.go:931
     fn get_completion_entries_from_typings(
         &self,
-        program: &Program,
+        program: &Program<'db>,
         script_path: &str,
         fragment_directory: &str,
-        extension_options: &ExtensionOptions,
+        extension_options: &ExtensionOptions<'db>,
         result: &mut ModuleCompletionNameAndKindSet,
     ) {
         let options = program.options();
@@ -1353,8 +1355,8 @@ impl LanguageService {
         directory: &str,
         options: &CompilerOptions,
         fragment_directory: &str,
-        extension_options: &ExtensionOptions,
-        program: &Program,
+        extension_options: &ExtensionOptions<'db>,
+        program: &Program<'db>,
         seen: &mut FxHashMap<String, bool>,
         result: &mut ModuleCompletionNameAndKindSet,
     ) {
@@ -1420,7 +1422,7 @@ pub fn try_remove_directory_prefix(
     Some(without_prefix.to_string())
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // string_completions.go:1011
     fn enumerate_node_modules_visible_to_script(&self, script_path: &str) -> Vec<String> {
         let mut result: Vec<String> = Vec::new();
@@ -1456,10 +1458,10 @@ impl LanguageService {
         &self,
         options: &CompilerOptions,
         reference_kind: ReferenceKind,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         mode: ResolutionMode,
-        mut checker: Option<&mut Checker>,
-    ) -> ExtensionOptions {
+        mut checker: Option<&mut Checker<'db>>,
+    ) -> ExtensionOptions<'db> {
         let extensions_to_search = get_supported_extensions_for_module_resolution(
             options,
             &self.get_program().command_line().content_mapper_extensions(),
@@ -1477,7 +1479,7 @@ impl LanguageService {
 }
 
 // string_completions.go:1054
-fn get_ambient_module_extensions(checker: Option<&mut Checker>) -> Vec<String> {
+fn get_ambient_module_extensions(checker: Option<&mut Checker<'_>>) -> Vec<String> {
     let mut extensions: Vec<String> = Vec::new();
     if let Some(checker) = checker {
         let ambient_modules = checker.get_ambient_modules();
@@ -1496,7 +1498,7 @@ fn get_ambient_module_extensions(checker: Option<&mut Checker>) -> Vec<String> {
 fn get_supported_extensions_for_module_resolution(
     options: &CompilerOptions,
     extra_extensions: &[String],
-    checker: Option<&mut Checker>,
+    checker: Option<&mut Checker<'_>>,
 ) -> Vec<String> {
     let mut extensions = get_ambient_module_extensions(checker);
     let supported_extensions = tsoptions::get_supported_extensions(Some(options), extra_extensions);
@@ -1527,15 +1529,15 @@ fn is_path_relative_to_script(path: &str) -> bool {
     path.starts_with("./") || path.starts_with("../")
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // string_completions.go:1084
     fn get_completion_entries_for_relative_modules(
         &self,
         literal_value: &str,
         script_directory: &str,
-        program: &Program,
+        program: &Program<'db>,
         script_path: &Path,
-        extension_options: &ExtensionOptions,
+        extension_options: &ExtensionOptions<'db>,
     ) -> Vec<ModuleCompletionNameAndKind> {
         let options = program.options();
         if let Some(root_dirs) = options.root_dirs.as_ref().filter(|r| !r.is_empty()) {
@@ -1568,9 +1570,9 @@ impl LanguageService {
         root_dirs: &[String],
         fragment: &str,
         script_directory: &str,
-        program: &Program,
+        program: &Program<'db>,
         exclude: &str,
-        extension_options: &ExtensionOptions,
+        extension_options: &ExtensionOptions<'db>,
     ) -> Vec<ModuleCompletionNameAndKind> {
         let options = program.options();
         let base_path = if options.project.is_empty() {
@@ -1718,18 +1720,18 @@ impl ModuleCompletionNameAndKindSet {
 }
 
 // string_completions.go:1256
-struct ExtensionOptions {
+struct ExtensionOptions<'db> {
     extensions_to_search: Vec<String>,
     ambient_extensions: Vec<String>,
     reference_kind: ReferenceKind,
-    importing_source_file: P<SourceFile>,
+    importing_source_file: P<'db, SourceFile<'db>>,
     ending_preference: ImportModuleSpecifierEndingPreference,
     resolution_mode: ResolutionMode,
 }
 
-impl ExtensionOptions {
+impl<'db> ExtensionOptions<'db> {
     // string_completions.go:1252
-    fn should_include_file(&self, file_name: &str, program: &Program) -> bool {
+    fn should_include_file(&self, file_name: &str, program: &Program<'db>) -> bool {
         let ambient_extensions: Vec<&str> =
             self.ambient_extensions.iter().map(String::as_str).collect();
         !program.command_line().content_mapper_file_matcher().is_unclaimed(file_name)
@@ -1749,15 +1751,15 @@ pub enum ReferenceKind {
     ModuleSpecifier,
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // Given a path ending at a directory, gets the completions for the path.
     // string_completions.go:1272
     fn get_completion_entries_for_directory_fragment(
         &self,
         fragment: &str,
         script_directory: &str,
-        extension_options: &ExtensionOptions,
-        program: &Program,
+        extension_options: &ExtensionOptions<'db>,
+        program: &Program<'db>,
         module_specifier_is_relative: bool,
         exclude: &str,
         result: &mut ModuleCompletionNameAndKindSet,
@@ -1889,10 +1891,10 @@ impl LanguageService {
     fn add_completion_entries_from_paths(
         &self,
         result: &mut ModuleCompletionNameAndKindSet,
-        program: &Program,
+        program: &Program<'db>,
         fragment: &str,
         base_directory: &str,
-        extension_options: &ExtensionOptions,
+        extension_options: &ExtensionOptions<'db>,
         paths: &OrderedMap<String, impl PathSubstitutions>,
     ) -> bool {
         let get_patterns_for_keys = |key: &str| -> Vec<String> {
@@ -1924,12 +1926,12 @@ impl LanguageService {
     fn add_completion_entries_from_paths_or_exports_or_imports(
         &self,
         result: &mut ModuleCompletionNameAndKindSet,
-        program: &Program,
+        program: &Program<'db>,
         is_exports: bool,
         is_imports: bool,
         fragment: &str,
         base_directory: &str,
-        extension_options: &ExtensionOptions,
+        extension_options: &ExtensionOptions<'db>,
         keys: &[String],
         get_patterns_for_key: &dyn Fn(&str) -> Vec<String>,
         compare_paths: &dyn Fn(&str, &str) -> Comparison,
@@ -2020,8 +2022,8 @@ impl LanguageService {
         package_directory: &str,
         is_exports: bool,
         is_imports: bool,
-        extension_options: &ExtensionOptions,
-        program: &Program,
+        extension_options: &ExtensionOptions<'db>,
+        program: &Program<'db>,
     ) -> Vec<ModuleCompletionNameAndKind> {
         let mut fragment_directory = get_fragment_directory(fragment);
         if !fragment_directory.is_empty() {
@@ -2143,7 +2145,7 @@ fn get_file_extension(file_name: &str) -> String {
     extension
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // The input fragment is relative to the path pattern's prefix:
     // e.g. if path = "bar/_*/baz", and fragment = "bar/_dir", then fragment is "dir".
     // The names are relative to the path pattern's prefix and fragment directory :
@@ -2157,8 +2159,8 @@ impl LanguageService {
         pattern: &str,
         is_exports: bool,
         is_imports: bool,
-        extension_options: &ExtensionOptions,
-        program: &Program,
+        extension_options: &ExtensionOptions<'db>,
+        program: &Program<'db>,
     ) -> Vec<ModuleCompletionNameAndKind> {
         let parsed = try_parse_pattern(pattern);
         let PatternKind::Wildcard(star_index) = parsed.kind else {
@@ -2425,10 +2427,10 @@ fn get_possible_original_input_path_without_changing_ext(
 }
 
 // string_completions.go:1855
-fn get_filename_with_extension_option(
+fn get_filename_with_extension_option<'db>(
     name: &str,
-    program: &Program,
-    extension_options: &ExtensionOptions,
+    program: &Program<'db>,
+    extension_options: &ExtensionOptions<'db>,
     is_exports_or_imports_wildcard: bool,
 ) -> (String, String) {
     let non_js_result =
@@ -2503,7 +2505,7 @@ fn get_filename_with_extension_option(
 }
 
 // string_completions.go:1911
-fn walk_up_parentheses(node: P<Node>) -> P<Node> {
+fn walk_up_parentheses<'db>(node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     match node.kind() {
         Kind::ParenthesizedType => ast::walk_up_parenthesized_types(node).unwrap(),
         Kind::ParenthesizedExpression => ast::walk_up_parenthesized_expressions(node).unwrap(),
@@ -2512,11 +2514,11 @@ fn walk_up_parentheses(node: P<Node>) -> P<Node> {
 }
 
 // string_completions.go:1922
-fn get_string_literal_types(
-    t: Option<P<Type>>,
+fn get_string_literal_types<'db>(
+    t: Option<P<'db, Type<'db>>>,
     uniques: Option<&mut FxHashSet<String>>,
-    type_checker: &mut Checker,
-) -> Vec<P<Type>> {
+    type_checker: &mut Checker<'db>,
+) -> Vec<P<'db, Type<'db>>> {
     let Some(t) = t else {
         return Vec::new();
     };
@@ -2527,7 +2529,7 @@ fn get_string_literal_types(
     };
     let t = skip_constraint(t, type_checker);
     if t.is_union() {
-        let mut types: Vec<P<Type>> = Vec::new();
+        let mut types: Vec<P<'db, Type<'db>>> = Vec::new();
         types.extend(t.types().iter().flat_map(|&element_type| {
             get_string_literal_types(Some(element_type), Some(uniques), type_checker)
         }));
@@ -2543,7 +2545,10 @@ fn get_string_literal_types(
 }
 
 // string_completions.go:1943
-fn get_already_used_types_in_string_literal_union(union: P<Node>, current: P<Node>) -> Vec<String> {
+fn get_already_used_types_in_string_literal_union<'db>(
+    union: P<'db, Node<'db>>,
+    current: P<'db, Node<'db>>,
+) -> Vec<String> {
     // Go checks the type list for nil; the parser always creates it.
     let types_list = union.as_union_type_node().types();
     let mut values: Vec<String> = Vec::new();
@@ -2561,7 +2566,7 @@ fn get_already_used_types_in_string_literal_union(union: P<Node>, current: P<Nod
 }
 
 // string_completions.go:1958
-fn has_index_signature(t: P<Type>, type_checker: &mut Checker) -> bool {
+fn has_index_signature<'db>(t: P<'db, Type<'db>>, type_checker: &mut Checker<'db>) -> bool {
     type_checker.get_string_index_type(t).is_some()
         || type_checker.get_number_index_type(t).is_some()
 }
@@ -2571,7 +2576,7 @@ fn has_index_signature(t: P<Type>, type_checker: &mut Checker) -> bool {
 //	require(""
 //	require("")
 // string_completions.go:1966
-fn is_require_call_argument(node: P<Node>) -> bool {
+fn is_require_call_argument<'db>(node: P<'db, Node<'db>>) -> bool {
     let parent = node.parent().unwrap();
     ast::is_call_expression(parent)
         && !parent.arguments().is_empty()
@@ -2603,12 +2608,12 @@ fn kind_modifiers_from_extension(extension: &str) -> ScriptElementKindModifier {
 }
 
 // string_completions.go:2004
-fn get_string_literal_completions_from_signature(
-    call: P<Node>,
-    arg: P<Node>,
-    argument_info: &ArgumentInfoForCompletions,
-    type_checker: &mut Checker,
-) -> Option<CompletionsFromTypes> {
+fn get_string_literal_completions_from_signature<'db>(
+    call: P<'db, Node<'db>>,
+    arg: P<'db, Node<'db>>,
+    argument_info: &ArgumentInfoForCompletions<'db>,
+    type_checker: &mut Checker<'db>,
+) -> Option<CompletionsFromTypes<'db>> {
     let mut is_new_identifier = false;
     let mut uniques: FxHashSet<String> = FxHashSet::default();
     let editing_argument = if ast::is_jsx_opening_like_element(call) {
@@ -2621,7 +2626,7 @@ fn get_string_literal_completions_from_signature(
     };
     let candidates = type_checker
         .get_candidate_signatures_for_string_literal_completions(call, editing_argument);
-    let mut types: Vec<P<Type>> = Vec::new();
+    let mut types: Vec<P<'db, Type<'db>>> = Vec::new();
     for candidate in candidates {
         if !candidate.has_rest_parameter()
             && argument_info.argument_count > candidate.parameters().len()
@@ -2648,17 +2653,17 @@ fn get_string_literal_completions_from_signature(
     None
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // string_completions.go:2046
     pub(crate) fn get_string_literal_completion_details(
         &self,
         ctx: &Context,
-        checker: &mut Checker,
+        checker: &mut Checker<'db>,
         item: lsproto::CompletionItem,
         name: &str,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         position: u32,
-        context_token: Option<P<Node>>,
+        context_token: Option<P<'db, Node<'db>>>,
         doc_format: lsproto::MarkupKind,
     ) -> lsproto::CompletionItem {
         let Some(context_token) = context_token.filter(|&ct| ast::is_string_literal_like(ct))
@@ -2687,11 +2692,11 @@ impl LanguageService {
         &self,
         item: lsproto::CompletionItem,
         name: &str,
-        location: P<Node>,
+        location: P<'db, Node<'db>>,
         position: u32,
-        completion: &StringLiteralCompletions,
-        _file: P<SourceFile>,
-        checker: &mut Checker,
+        completion: &StringLiteralCompletions<'db>,
+        _file: P<'db, SourceFile<'db>>,
+        checker: &mut Checker<'db>,
         doc_format: lsproto::MarkupKind,
     ) -> lsproto::CompletionItem {
         if completion.from_paths.is_some() {
@@ -2714,7 +2719,7 @@ impl LanguageService {
 }
 
 // string_completions.go:2105
-fn is_in_reference_comment(file: P<SourceFile>, position: u32) -> bool {
+fn is_in_reference_comment<'db>(file: P<'db, SourceFile<'db>>, position: u32) -> bool {
     let Some(comment_range) =
         is_in_comment(file, position, astnav::get_token_at_position(file, position))
     else {
@@ -2802,14 +2807,14 @@ fn parse_triple_slash_directive_fragment(text: &str) -> Option<(String, String, 
     Some((prefix.to_string(), kind.to_string(), to_complete.to_string()))
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // string_completions.go:2188
     fn get_triple_slash_reference_completions(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         position: u32,
-        program: &Program,
-        _checker: &mut Checker,
+        program: &Program<'db>,
+        _checker: &mut Checker<'db>,
     ) -> Option<PathCompletions> {
         let compiler_options = program.options();
         let token = astnav::get_token_at_position(file, position);

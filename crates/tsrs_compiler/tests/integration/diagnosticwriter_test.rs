@@ -18,21 +18,24 @@ use tsrs_diagnostics as diagnostics;
 #[test]
 fn summary_outlives_project_files_and_resolves_mapped_lines() {
     fn capture(file_name: &str, mapped: bool) -> ErrorSummary {
+        let config_storage = tsrs_compiler::ConfigStorage::new();
+        let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
         let region = Region::new(4096);
         let _scope = region.enter();
-        let factory = NodeFactory::default();
+        let factory = NodeFactory::fresh(db);
         let opts = SourceFileParseOptions { file_name: file_name.to_owned(), ..Default::default() };
         let file = factory
             .new_source_file(
                 opts.clone(),
-                alloc_str("a\nb"),
+                alloc_str(db, "a\nb"),
                 factory.new_node_list(vec![]),
                 factory.new_token(Kind::EndOfFile),
             )
             .as_source_file_p();
         let loc = TextRange::new(2, 3);
         let mut errors =
-            vec![new_diagnostic(Some(file), loc, &diagnostics::CANNOT_FIND_NAME_0, &[&"b"])];
+            vec![new_diagnostic(db, Some(file), loc, &diagnostics::CANNOT_FIND_NAME_0, &[&"b"])];
         if mapped {
             file.set_content_mapper_info(ContentMapperSourceFileInfo {
                 content_mapper: "mapper".into(),
@@ -48,8 +51,9 @@ fn summary_outlives_project_files_and_resolves_mapped_lines() {
                 }])),
                 ..Default::default()
             });
-            errors.push(new_compiler_diagnostic(&diagnostics::FILE_0_NOT_FOUND, &[&"x"]));
+            errors.push(new_compiler_diagnostic(db, &diagnostics::FILE_0_NOT_FOUND, &[&"x"]));
             errors.push(new_external_diagnostic(
+                db,
                 Some(file),
                 loc,
                 "mapper",
@@ -59,6 +63,7 @@ fn summary_outlives_project_files_and_resolves_mapped_lines() {
             ));
         } else {
             errors.push(new_diagnostic(
+                db,
                 Some(file),
                 TextRange::new(0, 1),
                 &diagnostics::CANNOT_FIND_NAME_0,
@@ -89,9 +94,12 @@ fn summary_outlives_project_files_and_resolves_mapped_lines() {
 // started (the second) is never formatted. With the context cancelled before the call, nothing is formatted.
 #[test]
 fn formatting_stops_once_the_writer_cancels() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for (count, single_threaded) in [(5, true), (2048 + 5, false)] {
         let list: Vec<_> = (0..count)
-            .map(|i| new_compiler_diagnostic(&diagnostics::FILE_0_NOT_FOUND, &[&i]))
+            .map(|i| new_compiler_diagnostic(db, &diagnostics::FILE_0_NOT_FOUND, &[&i]))
             .collect();
         let (ctx, cancel) = Context::default().with_cancel();
         let formatted = AtomicUsize::new(0);

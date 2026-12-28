@@ -5,10 +5,10 @@ use crate::EmitTextWriter;
 use crate::textwriter::last_rune_is_white_space_like;
 
 // Go pools these writers; the release function is kept for call-site parity and does nothing.
-pub fn get_single_line_string_writer() -> (Box<dyn EmitTextWriter>, impl FnOnce()) {
+pub fn get_single_line_string_writer<'db>() -> (Box<dyn EmitTextWriter<'db> + 'db>, impl FnOnce()) {
     let mut w = SingleLineStringWriter::default();
     w.clear();
-    (Box::new(w) as Box<dyn EmitTextWriter>, || {})
+    (Box::new(w) as Box<dyn EmitTextWriter<'db> + 'db>, || {})
 }
 
 #[derive(Default)]
@@ -29,7 +29,7 @@ impl SingleLineStringWriter {
     }
 }
 
-impl EmitTextWriter for SingleLineStringWriter {
+impl<'db> EmitTextWriter<'db> for SingleLineStringWriter {
     fn clear(&mut self) {
         self.last_written_is_white_space_like = false;
         self.builder.clear();
@@ -130,7 +130,7 @@ impl EmitTextWriter for SingleLineStringWriter {
         self.push(text);
     }
 
-    fn write_symbol(&mut self, text: &str, _symbol: P<Symbol>) {
+    fn write_symbol(&mut self, text: &str, _symbol: P<'db, Symbol<'db>>) {
         self.push(text);
     }
 

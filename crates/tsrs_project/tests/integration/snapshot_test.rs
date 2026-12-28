@@ -17,135 +17,146 @@ use tsrs_project::session::{Session, SessionInit, SessionOptions, UpdateReason, 
 use tsrs_project::snapshot::{APISnapshotRequest, SnapshotChange};
 
 // snapshot_test.go:23
-fn setup(files: &[(&str, &str)]) -> Arc<Session> {
+fn setup<'db>(db: tsrs_compiler::ProgramDb<'db>, files: &[(&str, &str)]) -> Arc<Session<'db>> {
     let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(Arc::new(vfstest::from_map(
         files.iter().map(|(k, v)| (k.to_string(), vfstest::MapFile::from(v.to_string()))),
         false, /*useCaseSensitiveFileNames*/
     ))));
-    new_session(&SessionInit {
-        background_ctx: Context::background(),
-        options: Arc::new(SessionOptions {
-            current_directory: "/".to_string(),
-            default_library_path: bundled::lib_path(),
-            typings_location: "/home/src/Library/Caches/typescript".to_string(),
-            position_encoding: lsproto::PositionEncodingKind::UTF8,
-            watch_enabled: false,
-            logging_enabled: false,
-            ..Default::default()
-        }),
-        fs,
-        client: None,
-        logger: None,
-        npm_executor: None,
-        spawner: None,
-        content_mapper_logger: None,
-        parse_cache: None,
-        content_mapped_parse_cache: None,
-    })
+    new_session(
+        db,
+        &SessionInit {
+            background_ctx: Context::background(),
+            options: Arc::new(SessionOptions {
+                current_directory: "/".to_string(),
+                default_library_path: bundled::lib_path(),
+                typings_location: "/home/src/Library/Caches/typescript".to_string(),
+                position_encoding: lsproto::PositionEncodingKind::UTF8,
+                watch_enabled: false,
+                logging_enabled: false,
+                ..Default::default()
+            }),
+            fs,
+            client: None,
+            logger: None,
+            npm_executor: None,
+            spawner: None,
+            content_mapper_logger: None,
+            parse_cache: None,
+            content_mapped_parse_cache: None,
+        },
+    )
 }
 
 #[test]
 fn source_file_leases_release_the_last_cache_reference_on_unwind() {
-    let session = setup(&[]);
-    let host = session.snapshot_host();
-    let options = tsrs_ast::SourceFileParseOptions {
-        file_name: "/lease.ts".to_string(),
-        path: Path::from("/lease.ts"),
-        ..Default::default()
-    };
-    let text = "export const value = 1;";
-    let first = host.acquire_source_file(options, text, tsrs_core::ScriptKind::TS);
-    let key = first.key().clone();
-    let second = host.acquire_existing_source_file(key.clone()).expect("file is cached");
-    assert!(first.source_file().same_file(second.source_file()));
+    tsrs_compiler::with_session(|db| {
+        let session = setup(db, &[]);
+        let host = session.snapshot_host();
+        let options = tsrs_ast::SourceFileParseOptions {
+            file_name: "/lease.ts".to_string(),
+            path: Path::from("/lease.ts"),
+            ..Default::default()
+        };
+        let text = "export const value = 1;";
+        let first = host.acquire_source_file(options, text, tsrs_core::ScriptKind::TS);
+        let key = first.key().clone();
+        let second = host.acquire_existing_source_file(key.clone()).expect("file is cached");
+        assert!(first.source_file().same_file(second.source_file()));
 
-    drop(first);
-    assert!(host.parse_cache.has(&key));
-    assert_eq!(second.source_file().text(), text);
+        drop(first);
+        assert!(host.parse_cache.has(&key));
+        assert_eq!(second.source_file().text(), text);
 
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
-        let _lease = second;
-        panic!("request aborted");
-    }));
-    assert!(result.is_err());
-    assert!(!host.parse_cache.has(&key));
-    assert!(host.acquire_existing_source_file(key).is_none());
-    session.close();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _lease = second;
+            panic!("request aborted");
+        }));
+        assert!(result.is_err());
+        assert!(!host.parse_cache.has(&key));
+        assert!(host.acquire_existing_source_file(key).is_none());
+        session.close();
+    });
 }
 
 #[test]
 fn source_file_lease_owns_text_tree_and_diagnostics_across_scratch_scopes() {
-    use tsrs_core::arena::{Region, current_region};
-    let session = setup(&[]);
-    let host = session.snapshot_host();
-    let root = Region::new(4096);
-    let base = root.enter();
-    let caller = Region::new_scratch(4096);
-    let scope = caller.enter_scratch();
-    let options = tsrs_ast::SourceFileParseOptions {
-        file_name: "/nested.ts".to_string(),
-        path: Path::from("/nested.ts"),
-        ..Default::default()
-    };
-    let text = "export const value = ;";
-    let lease = host.acquire_source_file(options, text, tsrs_core::ScriptKind::TS);
-    assert!(current_region().unwrap().ptr_eq(&caller));
-    assert!(lease.has_consistent_storage());
-    let file = lease.source_file();
-    let owner = Region::containing(file.text().as_ptr().addr()).unwrap();
-    assert!(!owner.ptr_eq(&root));
-    assert!(!owner.ptr_eq(&caller));
-    let saved = owner.weak();
-    drop(owner);
-    drop(scope);
-    drop(caller);
-    drop(base);
-    drop(root);
-    assert!(saved.upgrade().is_some());
-    assert_eq!(file.text(), text);
-    assert_eq!(file.node(1).unwrap().kind(), tsrs_ast::Kind::SourceFile);
-    assert!(file.diagnostic_codes().eq([1109]));
-    drop(lease);
-    assert!(saved.upgrade().is_none());
-    session.close();
+    tsrs_compiler::with_session(|db| {
+        use tsrs_core::arena::{Region, current_region};
+        let session = setup(db, &[]);
+        let host = session.snapshot_host();
+        let root = Region::new(4096);
+        let base = root.enter();
+        let caller = Region::new_scratch(4096);
+        let scope = caller.enter_scratch();
+        let options = tsrs_ast::SourceFileParseOptions {
+            file_name: "/nested.ts".to_string(),
+            path: Path::from("/nested.ts"),
+            ..Default::default()
+        };
+        let text = "export const value = ;";
+        let lease = host.acquire_source_file(options, text, tsrs_core::ScriptKind::TS);
+        assert!(current_region().unwrap().ptr_eq(&caller));
+        let key = lease.key().clone();
+        let file = lease.source_file();
+        let saved = caller.weak();
+        assert!(db.local().contains(file.text().as_ptr().addr()));
+        drop(scope);
+        drop(caller);
+        drop(base);
+        drop(root);
+        assert!(saved.upgrade().is_none());
+        let again = host.acquire_existing_source_file(key.clone()).unwrap();
+        assert!(std::ptr::eq(file.text(), again.source_file().text()));
+        assert_eq!(file.text(), text);
+        assert_eq!(file.node(1).unwrap().kind(), tsrs_ast::Kind::SourceFile);
+        assert!(file.diagnostic_codes().eq([1109]));
+        drop(lease);
+        assert!(again.source_file().diagnostic_codes().eq([1109]));
+        drop(again);
+        assert!(host.acquire_existing_source_file(key).is_none());
+        session.close();
+    });
 }
 
 // snapshot_test.go:154
 #[test]
 fn failed_api_update_preserves_flushed_host_changes() {
-    let session = setup(&[("/a.ts", "export const a = 1;")]);
+    tsrs_compiler::with_session(|db| {
+        let session = setup(db, &[("/a.ts", "export const a = 1;")]);
 
-    let base_snapshot = session.snapshot();
-    session.pending_file_changes.lock().unwrap().push(FileChange {
-        kind: FileChangeKind::WatchChange,
-        uri: lsproto::DocumentUri("file:///a.ts".to_string()),
-        ..Default::default()
-    });
-    let failed_snapshot = session.api_update(
-        &Context::background(),
-        &FileChangeSummary::default(),
-        Some(Arc::new(APISnapshotRequest {
-            remove_programs: Some(new_set_from_items([new_synthetic_project_id(1)])),
+        let base_snapshot = session.snapshot();
+        session.pending_file_changes.lock().unwrap().push(FileChange {
+            kind: FileChangeKind::WatchChange,
+            uri: lsproto::DocumentUri("file:///a.ts".to_string()),
             ..Default::default()
-        })),
-    );
+        });
+        let failed_snapshot = session.api_update(
+            db,
+            &Context::background(),
+            &FileChangeSummary::default(),
+            Some(Arc::new(APISnapshotRequest {
+                remove_programs: Some(new_set_from_items([new_synthetic_project_id(1)])),
+                ..Default::default()
+            })),
+        );
 
-    let err = failed_snapshot.err().expect("APIUpdate should fail");
-    assert!(err.message.contains("synthetic program not found for removal"), "{}", err.message);
-    assert!(!Arc::ptr_eq(&session.snapshot(), &base_snapshot));
-    session.close();
+        let err = failed_snapshot.err().expect("APIUpdate should fail");
+        assert!(err.message.contains("synthetic program not found for removal"), "{}", err.message);
+        assert!(!Arc::ptr_eq(&session.snapshot(), &base_snapshot));
+        session.close();
+    });
 }
 
 fn uri(s: &str) -> lsproto::DocumentUri {
     lsproto::DocumentUri(s.to_string())
 }
 
-fn same_program(a: &Project, b: &Project) -> bool {
+fn same_program<'db>(a: &Project<'db>, b: &Project<'db>) -> bool {
     std::ptr::eq(a.program.as_deref().unwrap(), b.program.as_deref().unwrap())
 }
 
 // The body of the idle cache clean timer (session.go scheduleIdleCacheClean).
-fn clean_idle(session: &Session, ctx: &Context) {
+fn clean_idle<'db>(db: tsrs_compiler::ProgramDb<'db>, session: &Session<'db>, ctx: &Context) {
     let _update = session.snapshot_update_mu.lock().unwrap();
     session.cancel_scheduled_snapshot_update();
     let (file_changes, overlays, ata_changes, new_config) = session.flush_changes(ctx);
@@ -155,10 +166,10 @@ fn clean_idle(session: &Session, ctx: &Context) {
     change.ata_changes = ata_changes;
     change.new_config = new_config;
     change.clean_file_cache = true;
-    session.update_snapshot(ctx, overlays, change);
+    session.update_snapshot(db, ctx, overlays, change);
 }
 
-fn idle_clean_disk_cache_change() -> SnapshotChange {
+fn idle_clean_disk_cache_change<'db>() -> SnapshotChange<'db> {
     let mut change = SnapshotChange::default();
     change.reason = UpdateReason::IdleCleanDiskCache;
     change.clean_file_cache = true;
@@ -168,99 +179,114 @@ fn idle_clean_disk_cache_change() -> SnapshotChange {
 // snapshot_test.go:244
 #[test]
 fn idle_cleanup_releases_unused_configured_projects() {
-    const P1_INDEX: &str = "export const a = 1;";
-    const P2_INDEX: &str = "export const b = 2;";
-    let session = setup(&[
-        ("/p1/tsconfig.json", r#"{"extends":"./base.json","files":["index.ts"]}"#),
-        ("/p1/base.json", r#"{"compilerOptions":{"noLib":true}}"#),
-        ("/p1/index.ts", P1_INDEX),
-        ("/p2/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["index.ts"]}"#),
-        ("/p2/index.ts", P2_INDEX),
-    ]);
-    let ctx = Context::background();
-    let uri1 = uri("file:///p1/index.ts");
-    let uri2 = uri("file:///p2/index.ts");
-    let p1_config = Path::from("/p1/tsconfig.json");
-    let p2_config = Path::from("/p2/tsconfig.json");
-    session.did_open_file(
-        &ctx,
-        uri1.clone(),
-        1,
-        P1_INDEX.to_string(),
-        lsproto::LanguageKind::TYPE_SCRIPT,
-    );
-    session.did_open_file(
-        &ctx,
-        uri2.clone(),
-        1,
-        P2_INDEX.to_string(),
-        lsproto::LanguageKind::TYPE_SCRIPT,
-    );
-    session.wait_for_background_tasks();
-    let snapshot = session.snapshot();
-    let project1 = snapshot.project_collection.configured_project(&p1_config).unwrap();
-    let project2 = snapshot.project_collection.configured_project(&p2_config).unwrap();
-    let file1 = project1.program.as_deref().unwrap().get_source_file("/p1/index.ts").unwrap();
-    let key1 = parse_cache_key_for_file(file1);
-    assert!(session.snapshot_host().parse_cache.has(&key1));
+    tsrs_compiler::with_session(|db| {
+        const P1_INDEX: &str = "export const a = 1;";
+        const P2_INDEX: &str = "export const b = 2;";
+        let session = setup(
+            db,
+            &[
+                ("/p1/tsconfig.json", r#"{"extends":"./base.json","files":["index.ts"]}"#),
+                ("/p1/base.json", r#"{"compilerOptions":{"noLib":true}}"#),
+                ("/p1/index.ts", P1_INDEX),
+                ("/p2/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["index.ts"]}"#),
+                ("/p2/index.ts", P2_INDEX),
+            ],
+        );
+        let ctx = Context::background();
+        let uri1 = uri("file:///p1/index.ts");
+        let uri2 = uri("file:///p2/index.ts");
+        let p1_config = Path::from("/p1/tsconfig.json");
+        let p2_config = Path::from("/p2/tsconfig.json");
+        session.did_open_file(
+            db,
+            &ctx,
+            uri1.clone(),
+            1,
+            P1_INDEX.to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        session.did_open_file(
+            db,
+            &ctx,
+            uri2.clone(),
+            1,
+            P2_INDEX.to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        session.wait_for_background_tasks();
+        let snapshot = session.snapshot();
+        let project1 = snapshot.project_collection.configured_project(&p1_config).unwrap();
+        let project2 = snapshot.project_collection.configured_project(&p2_config).unwrap();
+        let file1 = project1.program.as_deref().unwrap().get_source_file("/p1/index.ts").unwrap();
+        let key1 = parse_cache_key_for_file(file1);
+        assert!(session.snapshot_host().parse_cache.has(&key1));
 
-    session.did_close_file(&ctx, uri1.clone());
-    session.wait_for_background_tasks();
-    let closed_project1 =
-        session.snapshot().project_collection.configured_project(&p1_config).unwrap();
-    assert!(same_program(&closed_project1, &project1));
+        session.did_close_file(db, &ctx, uri1.clone());
+        session.wait_for_background_tasks();
+        let closed_project1 =
+            session.snapshot().project_collection.configured_project(&p1_config).unwrap();
+        assert!(same_program(&closed_project1, &project1));
 
-    // Reopening during the grace period should reuse the program.
-    session.did_open_file(
-        &ctx,
-        uri1.clone(),
-        1,
-        P1_INDEX.to_string(),
-        lsproto::LanguageKind::TYPE_SCRIPT,
-    );
-    let reopened_project1 =
-        session.snapshot().project_collection.configured_project(&p1_config).unwrap();
-    assert!(same_program(&reopened_project1, &project1));
-    session.did_close_file(&ctx, uri1.clone());
-    session.wait_for_background_tasks();
+        // Reopening during the grace period should reuse the program.
+        session.did_open_file(
+            db,
+            &ctx,
+            uri1.clone(),
+            1,
+            P1_INDEX.to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        let reopened_project1 =
+            session.snapshot().project_collection.configured_project(&p1_config).unwrap();
+        assert!(same_program(&reopened_project1, &project1));
+        session.did_close_file(db, &ctx, uri1.clone());
+        session.wait_for_background_tasks();
 
-    let retained_snapshot = session.snapshot();
-    session.snapshot_host().retain_snapshot(&retained_snapshot);
-    clean_idle(&session, &ctx);
-    session.wait_for_background_tasks();
-    let snapshot = session.snapshot();
-    assert!(snapshot.project_collection.configured_project(&p1_config).is_none());
-    assert!(snapshot.config_file_registry.get_config(&p1_config).is_none());
-    assert!(snapshot.fs.cache_files.get(&Path::from("/p1/index.ts")).is_none());
-    let retained_project2 = snapshot.project_collection.configured_project(&p2_config).unwrap();
-    assert!(same_program(&retained_project2, &project2));
-    assert!(
-        session.snapshot_host().parse_cache.has(&key1),
-        "an in-flight snapshot must keep its source files alive"
-    );
-    retained_snapshot.deref();
-    assert!(!session.snapshot_host().parse_cache.has(&key1));
-    assert!(
-        session
-            .snapshot_host()
-            .extended_config_cache
-            .entries
-            .load(&Path::from("/p1/base.json"))
-            .is_none()
-    );
-    assert_eq!(session.snapshot_host().program_counter.len(), 1);
+        let retained_snapshot = session.snapshot();
+        session.snapshot_host().retain_snapshot(&retained_snapshot);
+        clean_idle(db, &session, &ctx);
+        session.wait_for_background_tasks();
+        let snapshot = session.snapshot();
+        assert!(snapshot.project_collection.configured_project(&p1_config).is_none());
+        assert!(snapshot.config_file_registry.get_config(&p1_config).is_none());
+        assert!(snapshot.fs.cache_files.get(&Path::from("/p1/index.ts")).is_none());
+        let retained_project2 = snapshot.project_collection.configured_project(&p2_config).unwrap();
+        assert!(same_program(&retained_project2, &project2));
+        assert!(
+            session.snapshot_host().parse_cache.has(&key1),
+            "an in-flight snapshot must keep its source files alive"
+        );
+        retained_snapshot.deref();
+        assert!(!session.snapshot_host().parse_cache.has(&key1));
+        assert!(
+            session
+                .snapshot_host()
+                .extended_config_cache
+                .entries
+                .load(&Path::from("/p1/base.json"))
+                .is_none()
+        );
+        assert_eq!(session.snapshot_host().program_counter.len(), 1);
 
-    session.did_close_file(&ctx, uri2);
-    clean_idle(&session, &ctx);
-    session.wait_for_background_tasks();
-    assert_eq!(session.snapshot().project_collection.projects().len(), 0);
-    assert!(session.snapshot().config_file_registry.get_config(&p2_config).is_none());
-    assert_eq!(session.snapshot().fs.cache_files.len(), 0);
-    assert_eq!(session.snapshot_host().program_counter.len(), 0);
+        session.did_close_file(db, &ctx, uri2);
+        clean_idle(db, &session, &ctx);
+        session.wait_for_background_tasks();
+        assert_eq!(session.snapshot().project_collection.projects().len(), 0);
+        assert!(session.snapshot().config_file_registry.get_config(&p2_config).is_none());
+        assert_eq!(session.snapshot().fs.cache_files.len(), 0);
+        assert_eq!(session.snapshot_host().program_counter.len(), 0);
 
-    session.did_open_file(&ctx, uri1, 2, P1_INDEX.to_string(), lsproto::LanguageKind::TYPE_SCRIPT);
-    assert!(session.snapshot().project_collection.configured_project(&p1_config).is_some());
-    session.close();
+        session.did_open_file(
+            db,
+            &ctx,
+            uri1,
+            2,
+            P1_INDEX.to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        assert!(session.snapshot().project_collection.configured_project(&p1_config).is_some());
+        session.close();
+    });
 }
 
 // Not in Go, where the collector frees what nothing reaches. A snapshot build freezes the compiler host of each
@@ -268,158 +294,198 @@ fn idle_cleanup_releases_unused_configured_projects() {
 // must not keep a file that the same build dropped from the cache.
 #[test]
 fn rebuilt_project_host_does_not_keep_files_its_build_swept_from_the_cache() {
-    const INDEX: &str = "import \"./old\";";
-    const SECOND: &str = "export const second = 2;";
-    let old = "export const old = 1;\n".repeat(64);
-    let session = setup(&[
-        (
-            "/b/tsconfig.json",
-            r#"{"compilerOptions":{"noLib":true},"files":["index.ts","second.ts"]}"#,
-        ),
-        ("/b/index.ts", INDEX),
-        ("/b/second.ts", SECOND),
-        ("/b/old.ts", &old),
-    ]);
-    let ctx = Context::background();
-    let index = uri("file:///b/index.ts");
-    let old_path = Path::from("/b/old.ts");
-    session.did_open_file(
-        &ctx,
-        index.clone(),
-        1,
-        INDEX.to_string(),
-        lsproto::LanguageKind::TYPE_SCRIPT,
-    );
-    session.wait_for_background_tasks();
-    let cached_old = Arc::downgrade(
-        session.snapshot().fs.cache_files.get(&old_path).expect("old.ts is read from disk").arc(),
-    );
+    tsrs_compiler::with_session(|db| {
+        const INDEX: &str = "import \"./old\";";
+        const SECOND: &str = "export const second = 2;";
+        let old = "export const old = 1;\n".repeat(64);
+        let session = setup(
+            db,
+            &[
+                (
+                    "/b/tsconfig.json",
+                    r#"{"compilerOptions":{"noLib":true},"files":["index.ts","second.ts"]}"#,
+                ),
+                ("/b/index.ts", INDEX),
+                ("/b/second.ts", SECOND),
+                ("/b/old.ts", &old),
+            ],
+        );
+        let ctx = Context::background();
+        let index = uri("file:///b/index.ts");
+        let old_path = Path::from("/b/old.ts");
+        session.did_open_file(
+            db,
+            &ctx,
+            index.clone(),
+            1,
+            INDEX.to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        session.wait_for_background_tasks();
+        let cached_old = Arc::downgrade(
+            session
+                .snapshot()
+                .fs
+                .cache_files
+                .get(&old_path)
+                .expect("old.ts is read from disk")
+                .arc(),
+        );
 
-    // One snapshot: the edit drops old.ts from b's program, and opening second.ts rebuilds b and sweeps the cache.
-    session.did_change_file(
-        &ctx,
-        index,
-        2,
-        vec![lsproto::TextDocumentContentChangePartialOrWholeDocument {
-            whole_document: Some(lsproto::TextDocumentContentChangeWholeDocument {
-                text: "export {};".to_string(),
-            }),
-            ..Default::default()
-        }],
-    );
-    session.did_open_file(
-        &ctx,
-        uri("file:///b/second.ts"),
-        1,
-        SECOND.to_string(),
-        lsproto::LanguageKind::TYPE_SCRIPT,
-    );
-    session.wait_for_background_tasks();
+        // One snapshot: the edit drops old.ts from b's program, and opening second.ts rebuilds b and sweeps the cache.
+        session.did_change_file(
+            db,
+            &ctx,
+            index,
+            2,
+            vec![lsproto::TextDocumentContentChangePartialOrWholeDocument {
+                whole_document: Some(lsproto::TextDocumentContentChangeWholeDocument {
+                    text: "export {};".to_string(),
+                }),
+                ..Default::default()
+            }],
+        );
+        session.did_open_file(
+            db,
+            &ctx,
+            uri("file:///b/second.ts"),
+            1,
+            SECOND.to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        session.wait_for_background_tasks();
 
-    let snapshot = session.snapshot();
-    let project =
-        snapshot.project_collection.configured_project(&Path::from("/b/tsconfig.json")).unwrap();
-    assert!(project.program.as_deref().unwrap().get_source_file("/b/old.ts").is_none());
-    assert!(snapshot.fs.cache_files.get(&old_path).is_none(), "the rebuild sweeps old.ts");
-    assert!(
-        cached_old.upgrade().is_none(),
-        "the rebuilt project's compiler host must not keep the swept old.ts"
-    );
-    drop(project);
-    session.close();
+        let snapshot = session.snapshot();
+        let project = snapshot
+            .project_collection
+            .configured_project(&Path::from("/b/tsconfig.json"))
+            .unwrap();
+        assert!(project.program.as_deref().unwrap().get_source_file("/b/old.ts").is_none());
+        assert!(snapshot.fs.cache_files.get(&old_path).is_none(), "the rebuild sweeps old.ts");
+        assert!(
+            cached_old.upgrade().is_none(),
+            "the rebuilt project's compiler host must not keep the swept old.ts"
+        );
+        drop(project);
+        session.close();
+    });
 }
 
 // snapshot_test.go:327
 #[test]
 fn idle_cleanup_retains_api_projects_and_files() {
-    for open_project in [false, true] {
-        let session = setup(&[
-            ("/p1/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["index.ts"]}"#),
-            ("/p1/index.ts", "export const a = 1;"),
-        ]);
-        let mut request = APISnapshotRequest::default();
-        if open_project {
-            request.open_projects = Some(new_set_from_items(["/p1/tsconfig.json".to_string()]));
-        } else {
-            request.open_files = Some(
-                std::iter::once((Path::from("/p1/index.ts"), "/p1/index.ts".to_string())).collect(),
+    tsrs_compiler::with_session(|db| {
+        for open_project in [false, true] {
+            let session = setup(
+                db,
+                &[
+                    (
+                        "/p1/tsconfig.json",
+                        r#"{"compilerOptions":{"noLib":true},"files":["index.ts"]}"#,
+                    ),
+                    ("/p1/index.ts", "export const a = 1;"),
+                ],
             );
-        }
-        let snapshot = session
-            .api_update(
+            let mut request = APISnapshotRequest::default();
+            if open_project {
+                request.open_projects = Some(new_set_from_items(["/p1/tsconfig.json".to_string()]));
+            } else {
+                request.open_files = Some(
+                    std::iter::once((Path::from("/p1/index.ts"), "/p1/index.ts".to_string()))
+                        .collect(),
+                );
+            }
+            let snapshot = session
+                .api_update(
+                    db,
+                    &Context::background(),
+                    &FileChangeSummary::default(),
+                    Some(Arc::new(request)),
+                )
+                .unwrap();
+            snapshot.deref();
+            session.wait_for_background_tasks();
+            let p1_config = Path::from("/p1/tsconfig.json");
+            let project =
+                session.snapshot().project_collection.configured_project(&p1_config).unwrap();
+            session.update_snapshot(
+                db,
                 &Context::background(),
-                &FileChangeSummary::default(),
-                Some(Arc::new(request)),
-            )
-            .unwrap();
-        snapshot.deref();
-        session.wait_for_background_tasks();
-        let p1_config = Path::from("/p1/tsconfig.json");
-        let project = session.snapshot().project_collection.configured_project(&p1_config).unwrap();
-        session.update_snapshot(
-            &Context::background(),
-            session.snapshot().overlays(),
-            idle_clean_disk_cache_change(),
-        );
-        let retained =
-            session.snapshot().project_collection.configured_project(&p1_config).unwrap();
-        assert!(Shared::ptr_eq(&retained, &project), "openProject={open_project}");
-        session.close();
-    }
+                session.snapshot().overlays(),
+                idle_clean_disk_cache_change(),
+            );
+            let retained =
+                session.snapshot().project_collection.configured_project(&p1_config).unwrap();
+            assert!(Shared::ptr_eq(&retained, &project), "openProject={open_project}");
+            session.close();
+        }
+    });
 }
 
 // snapshot_test.go:360
 #[test]
 fn idle_cleanup_retains_referenced_projects() {
-    const APP_INDEX: &str = r#"import { value } from "../lib"; export { value };"#;
-    const LIB_INDEX: &str = "export const value = 1;";
-    let session = setup(&[
-        (
-            "/app/tsconfig.json",
-            r#"{"compilerOptions":{"noLib":true},"files":["index.ts"],"references":[{"path":"../lib"}]}"#,
-        ),
-        ("/app/index.ts", APP_INDEX),
-        (
-            "/lib/tsconfig.json",
-            r#"{"compilerOptions":{"noLib":true,"composite":true},"files":["index.ts"]}"#,
-        ),
-        ("/lib/index.ts", LIB_INDEX),
-    ]);
-    let ctx = Context::background();
-    let app_uri = uri("file:///app/index.ts");
-    let lib_uri = uri("file:///lib/index.ts");
-    let app_config = Path::from("/app/tsconfig.json");
-    let lib_config = Path::from("/lib/tsconfig.json");
-    session.did_open_file(
-        &ctx,
-        lib_uri.clone(),
-        1,
-        LIB_INDEX.to_string(),
-        lsproto::LanguageKind::TYPE_SCRIPT,
-    );
-    session.did_open_file(
-        &ctx,
-        app_uri,
-        1,
-        APP_INDEX.to_string(),
-        lsproto::LanguageKind::TYPE_SCRIPT,
-    );
-    session.wait_for_background_tasks();
-    let app_project =
-        session.snapshot().project_collection.configured_project(&app_config).unwrap();
-    let lib_project =
-        session.snapshot().project_collection.configured_project(&lib_config).unwrap();
-    session.did_close_file(&ctx, lib_uri);
-    session.wait_for_background_tasks();
-    session.update_snapshot(&ctx, session.snapshot().overlays(), idle_clean_disk_cache_change());
-    assert!(Shared::ptr_eq(
-        &session.snapshot().project_collection.configured_project(&app_config).unwrap(),
-        &app_project
-    ));
-    assert!(Shared::ptr_eq(
-        &session.snapshot().project_collection.configured_project(&lib_config).unwrap(),
-        &lib_project
-    ));
-    assert!(session.snapshot().config_file_registry.get_config(&lib_config).is_some());
-    session.close();
+    tsrs_compiler::with_session(|db| {
+        const APP_INDEX: &str = r#"import { value } from "../lib"; export { value };"#;
+        const LIB_INDEX: &str = "export const value = 1;";
+        let session = setup(
+            db,
+            &[
+                (
+                    "/app/tsconfig.json",
+                    r#"{"compilerOptions":{"noLib":true},"files":["index.ts"],"references":[{"path":"../lib"}]}"#,
+                ),
+                ("/app/index.ts", APP_INDEX),
+                (
+                    "/lib/tsconfig.json",
+                    r#"{"compilerOptions":{"noLib":true,"composite":true},"files":["index.ts"]}"#,
+                ),
+                ("/lib/index.ts", LIB_INDEX),
+            ],
+        );
+        let ctx = Context::background();
+        let app_uri = uri("file:///app/index.ts");
+        let lib_uri = uri("file:///lib/index.ts");
+        let app_config = Path::from("/app/tsconfig.json");
+        let lib_config = Path::from("/lib/tsconfig.json");
+        session.did_open_file(
+            db,
+            &ctx,
+            lib_uri.clone(),
+            1,
+            LIB_INDEX.to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        session.did_open_file(
+            db,
+            &ctx,
+            app_uri,
+            1,
+            APP_INDEX.to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        session.wait_for_background_tasks();
+        let app_project =
+            session.snapshot().project_collection.configured_project(&app_config).unwrap();
+        let lib_project =
+            session.snapshot().project_collection.configured_project(&lib_config).unwrap();
+        session.did_close_file(db, &ctx, lib_uri);
+        session.wait_for_background_tasks();
+        session.update_snapshot(
+            db,
+            &ctx,
+            session.snapshot().overlays(),
+            idle_clean_disk_cache_change(),
+        );
+        assert!(Shared::ptr_eq(
+            &session.snapshot().project_collection.configured_project(&app_config).unwrap(),
+            &app_project
+        ));
+        assert!(Shared::ptr_eq(
+            &session.snapshot().project_collection.configured_project(&lib_config).unwrap(),
+            &lib_project
+        ));
+        assert!(session.snapshot().config_file_registry.get_config(&lib_config).is_some());
+        session.close();
+    });
 }

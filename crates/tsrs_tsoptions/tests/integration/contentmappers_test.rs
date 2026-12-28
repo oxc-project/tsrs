@@ -87,14 +87,19 @@ fn test_get_content_mapper_for_file_name_uses_host_case_sensitivity() {
 // contentmappers_test.go:46
 #[test]
 fn test_get_output_file_names_excludes_mapper_owned_outputs() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let mut command_line = new_parsed_command_line(
-        P::new(CompilerOptions {
-            out_dir: "/dist".to_string(),
-            declaration: Tristate::True,
-            declaration_map: Tristate::True,
-            source_map: Tristate::True,
-            ..Default::default()
-        }),
+        P::new_owned(
+            db,
+            CompilerOptions {
+                out_dir: "/dist".to_string(),
+                declaration: Tristate::True,
+                declaration_map: Tristate::True,
+                source_map: Tristate::True,
+                ..Default::default()
+            },
+        ),
         vec!["/src/Component.vue".to_string()],
         Vec::new(),
         ComparePathsOptions {
@@ -109,12 +114,17 @@ fn test_get_output_file_names_excludes_mapper_owned_outputs() {
 
 #[test]
 fn test_content_mapper_extension_rewrites_preserve_longest_extension() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let mut command_line = new_parsed_command_line(
-        P::new(CompilerOptions {
-            out_dir: "/dist".into(),
-            declaration: Tristate::True,
-            ..Default::default()
-        }),
+        P::new_owned(
+            db,
+            CompilerOptions {
+                out_dir: "/dist".into(),
+                declaration: Tristate::True,
+                ..Default::default()
+            },
+        ),
         vec![
             "/src/Widget.y.z".into(),
             "/src/Widget.identity.y.z".into(),
@@ -161,8 +171,10 @@ fn test_content_mapper_extension_rewrites_preserve_longest_extension() {
 
 #[test]
 fn test_content_mapper_output_paths_case_insensitive() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let mut command_line = new_parsed_command_line(
-        P::new(CompilerOptions { out_dir: "/dist".into(), ..Default::default() }),
+        P::new_owned(db, CompilerOptions { out_dir: "/dist".into(), ..Default::default() }),
         vec!["/src/Widget.Y.Z".into()],
         Vec::new(),
         ComparePathsOptions { current_directory: "/".into(), use_case_sensitive_file_names: false },
@@ -266,6 +278,8 @@ impl ParseConfigHost for ContentMapperTestParseConfigHost<'_> {
 // contentmappers_test.go:132
 #[test]
 fn test_parse_config_host_content_mapper_authorization() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     for allowed in [false, true] {
         let name = if allowed { "allowed" } else { "denied" };
         let host = ContentMapperTestParseConfigHost {
@@ -294,6 +308,7 @@ fn test_parse_config_host_content_mapper_authorization() {
             package_directory: Mutex::new(String::new()),
         };
         let (command_line, errors) = get_parsed_command_line_of_config_file(
+            db,
             "/project/tsconfig.json",
             Some(&CompilerOptions { run_external_code: Tristate::True, ..Default::default() }),
             None,
@@ -327,6 +342,8 @@ fn test_parse_config_host_content_mapper_authorization() {
 // contentmappers_test.go:68
 #[test]
 fn test_resolve_content_mapper_manifest() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let host = new_vfs_parse_config_host(
         &[
             (
@@ -377,7 +394,7 @@ fn test_resolve_content_mapper_manifest() {
 
     // Name, version, and the verbatim exec argv are preserved.
     let (manifest, package_directory, diagnostic) =
-        resolve_content_mapper_manifest(&host, "/home/project/tsconfig.json", "vue-ts-mapper");
+        resolve_content_mapper_manifest(db, &host, "/home/project/tsconfig.json", "vue-ts-mapper");
     assert!(diagnostic.is_none());
     assert_eq!(manifest.name, "vue-ts-mapper");
     assert_eq!(manifest.version, "1.2.3");
@@ -389,6 +406,7 @@ fn test_resolve_content_mapper_manifest() {
 
     // Resolution walks up node_modules; a package with no version resolves to a name and empty version.
     let (manifest, _, diagnostic) = resolve_content_mapper_manifest(
+        db,
         &host,
         "/home/project/src/tsconfig.json",
         "@scope/noversion",
@@ -399,7 +417,7 @@ fn test_resolve_content_mapper_manifest() {
 
     // A package that is not installed reports a resolution diagnostic.
     let (_, _, diagnostic) =
-        resolve_content_mapper_manifest(&host, "/home/project/tsconfig.json", "missing-mapper");
+        resolve_content_mapper_manifest(db, &host, "/home/project/tsconfig.json", "missing-mapper");
     assert_eq!(
         diagnostic.unwrap().code(),
         diagnostics::THE_CONTENT_MAPPER_PACKAGE_0_COULD_NOT_BE_RESOLVED.code()
@@ -407,7 +425,7 @@ fn test_resolve_content_mapper_manifest() {
 
     // A package whose package.json has no name reports a diagnostic.
     let (_, package_directory, diagnostic) =
-        resolve_content_mapper_manifest(&host, "/home/project/tsconfig.json", "no-name");
+        resolve_content_mapper_manifest(db, &host, "/home/project/tsconfig.json", "no-name");
     assert_eq!(package_directory, "/home/project/node_modules/no-name");
     assert_eq!(
         diagnostic.unwrap().code(),
@@ -417,7 +435,7 @@ fn test_resolve_content_mapper_manifest() {
 
     // A package that does not declare a "typescript.contentMapper" object reports a diagnostic.
     let (_, _, diagnostic) =
-        resolve_content_mapper_manifest(&host, "/home/project/tsconfig.json", "no-manifest");
+        resolve_content_mapper_manifest(db, &host, "/home/project/tsconfig.json", "no-manifest");
     assert_eq!(
         diagnostic.unwrap().code(),
         diagnostics::THE_PACKAGE_JSON_OF_THE_CONTENT_MAPPER_PACKAGE_0_DOES_NOT_DECLARE_A_TYPESCRIPT_CONTENT_MAPPER_OBJECT.code()
@@ -426,7 +444,7 @@ fn test_resolve_content_mapper_manifest() {
     // A "typescript.contentMapper" with no "exec", or an "exec" of the wrong type, reports a diagnostic.
     for pkg in ["no-exec", "bad-exec"] {
         let (_, _, diagnostic) =
-            resolve_content_mapper_manifest(&host, "/home/project/tsconfig.json", pkg);
+            resolve_content_mapper_manifest(db, &host, "/home/project/tsconfig.json", pkg);
         let Some(diagnostic) = diagnostic else {
             panic!("expected a diagnostic for {pkg}");
         };
@@ -439,6 +457,8 @@ fn test_resolve_content_mapper_manifest() {
 
 #[test]
 fn test_resolve_content_mapper_manifest_rejects_malformed_output_extensions() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let values = [
         (r#""invalid""#, 18122),
         ("null", 18122),
@@ -459,7 +479,7 @@ fn test_resolve_content_mapper_manifest_rejects_malformed_output_extensions() {
             true,
         );
         let (_, _, diagnostic) =
-            resolve_content_mapper_manifest(&host, "/home/project/tsconfig.json", "mapper");
+            resolve_content_mapper_manifest(db, &host, "/home/project/tsconfig.json", "mapper");
         assert_eq!(diagnostic.expect(value).code(), expected_code, "{value}");
     }
 }
@@ -467,6 +487,8 @@ fn test_resolve_content_mapper_manifest_rejects_malformed_output_extensions() {
 // contentmappers_test.go:274
 #[test]
 fn test_resolve_content_mapper_manifest_paths() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let tests = [
         (".", "/home/project"),
         ("..", "/home"),
@@ -512,7 +534,7 @@ fn test_resolve_content_mapper_manifest_paths() {
                 package_directory: Mutex::new(String::new()),
             };
             let (manifest, package_directory, diagnostic) =
-                resolve_content_mapper_manifest(&host, containing_file, package_name);
+                resolve_content_mapper_manifest(db, &host, containing_file, package_name);
             assert_eq!(
                 *host.package_directory.lock().unwrap(),
                 expected_package_directory,
@@ -537,6 +559,8 @@ fn test_resolve_content_mapper_manifest_paths() {
 // contentmappers_test.go:329
 #[test]
 fn test_resolve_content_mapper_manifest_missing_paths() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     for package_name in [
         "./does-not-exist",
         "../does-not-exist",
@@ -556,7 +580,7 @@ fn test_resolve_content_mapper_manifest_missing_paths() {
             true,
         );
         let (_, _, diagnostic) =
-            resolve_content_mapper_manifest(&host, "/home/project/tsconfig.json", package_name);
+            resolve_content_mapper_manifest(db, &host, "/home/project/tsconfig.json", package_name);
         assert_eq!(
             diagnostic.expect(package_name).code(),
             diagnostics::THE_CONTENT_MAPPER_PACKAGE_0_COULD_NOT_BE_RESOLVED.code(),
@@ -700,14 +724,15 @@ fn run_external_code() -> CompilerOptions {
     CompilerOptions { run_external_code: Tristate::True, ..Default::default() }
 }
 
-fn parse_project(
+fn parse_project<'db>(
+    db: tsrs_tsoptions::ConfigDb<'db>,
     files: &[(&str, &str)],
     config: &str,
     options: &CompilerOptions,
-) -> (ParsedCommandLine, Vec<P<tsrs_ast::Diagnostic>>) {
+) -> (ParsedCommandLine<'db>, Vec<P<'db, tsrs_ast::Diagnostic<'db>>>) {
     let host = new_vfs_parse_config_host(files, "/", true /*useCaseSensitiveFileNames*/);
     let (command_line, errors) =
-        get_parsed_command_line_of_config_file(config, Some(options), None, &host, None);
+        get_parsed_command_line_of_config_file(db, config, Some(options), None, &host, None);
     (command_line.unwrap(), errors)
 }
 
@@ -720,8 +745,11 @@ fn with_include(mut mapper: Mapper, include: Option<&[&str]>) -> Mapper {
 // contentmappers_test.go:43
 #[test]
 fn test_content_mapper_include_inheritance() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     // Inherited src is rebased; ${configDir} still refers to the extending config.
     let (config, errors) = parse_project(
+        db,
         &[
             (
                 "/shared/base.json",
@@ -758,6 +786,8 @@ fn test_content_mapper_include_inheritance() {
 // contentmappers_test.go:70
 #[test]
 fn test_content_mapper_manifest_extension_validation() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     for extensions in
         ["null", r#""toml""#, "[1]", r#"["toml"]"#, r#"[".ts"]"#, r#"[".foo.ts"]"#, r#"[".a/b"]"#]
     {
@@ -767,6 +797,7 @@ fn test_content_mapper_manifest_extension_validation() {
 				}}"#
         );
         let (config, errors) = parse_project(
+            db,
             &[
                 ("/project/tsconfig.json", r#"{"contentMappers": [{"package": "mapper"}]}"#),
                 ("/project/index.ts", ""),
@@ -785,12 +816,15 @@ fn test_content_mapper_manifest_extension_validation() {
 // contentmappers_test.go:93
 #[test]
 fn test_content_mapper_filtered_duplicate_extensions() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     for definition in [
         r#"{"package": "mapper", "include": ["src"]}"#,
         r#"{"package": "mapper", "include": ["src"], "extensions": [".toml", ".toml"]}"#,
     ] {
         let config_text = format!(r#"{{"contentMappers": [{definition}]}}"#);
         let (config, errors) = parse_project(
+            db,
             &[
                 ("/project/tsconfig.json", &config_text),
                 ("/project/index.ts", ""),
@@ -813,6 +847,8 @@ fn test_content_mapper_filtered_duplicate_extensions() {
 // contentmappers_test.go:118
 #[test]
 fn test_content_mapper_output_extension_consistency() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     for (name, definitions, conflict, conflicting_extension) in [
         (
             "same extension agrees",
@@ -879,6 +915,7 @@ fn test_content_mapper_output_extension_consistency() {
     ] {
         let config_text = format!(r#"{{"contentMappers": {definitions}}}"#);
         let (config, errors) = parse_project(
+            db,
             &[
                 ("/project/tsconfig.json", &config_text),
                 ("/project/index.ts", ""),
@@ -924,6 +961,8 @@ fn test_content_mapper_output_conflict_locations() {
         no_mapping: bool,
         inherited_output: bool,
     }
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let case = Case {
         name: "",
         first: "",
@@ -1035,6 +1074,7 @@ fn test_content_mapper_output_conflict_locations() {
             config_path = "/shared/base.json";
         }
         let (config, errors) = parse_project(
+            db,
             &files,
             "/project/tsconfig.json",
             &CompilerOptions {
@@ -1085,7 +1125,10 @@ fn test_content_mapper_output_conflict_locations() {
 // contentmappers_test.go:316
 #[test]
 fn test_content_mapper_include_and_manifest_extensions() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let (command_line, errors) = parse_project(
+        db,
         &[
             (
                 "/project/tsconfig.json",
@@ -1139,11 +1182,13 @@ fn test_content_mapper_include_and_manifest_extensions() {
 // contentmappers_test.go:361 (Go compares the *Mapper pointers; here the elements of the command line's list.)
 #[test]
 fn test_content_mapper_include_precedence() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let fallback = mapper("", &[".toml"]);
     let first = with_include(mapper("", &[".config.toml"]), Some(&["src"]));
     let second = with_include(mapper("", &[".toml"]), Some(&["**/blob.config.toml"]));
     let mut command_line = new_parsed_command_line(
-        P::new(CompilerOptions::default()),
+        P::new_owned(db, CompilerOptions::default()),
         Vec::new(),
         Vec::new(),
         ComparePathsOptions {
@@ -1168,6 +1213,8 @@ fn test_content_mapper_include_precedence() {
 // contentmappers_test.go:373
 #[test]
 fn test_content_mapper_include_reload_and_empty_filter() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     for include in [r#"["src"]"#, "[]"] {
         let config_text = format!(
             r#"{{
@@ -1192,6 +1239,7 @@ fn test_content_mapper_include_reload_and_empty_filter() {
             true, /*useCaseSensitiveFileNames*/
         );
         let (config, errors) = get_parsed_command_line_of_config_file(
+            db,
             "/project/tsconfig.json",
             Some(&run_external_code()),
             None,
@@ -1219,12 +1267,17 @@ fn test_content_mapper_include_reload_and_empty_filter() {
 // contentmappers_test.go:422
 #[test]
 fn test_content_mapper_output_paths_use_winning_mapper() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let mut config = new_parsed_command_line(
-        P::new(CompilerOptions {
-            declaration: Tristate::True,
-            out_dir: "/dist".to_string(),
-            ..Default::default()
-        }),
+        P::new_owned(
+            db,
+            CompilerOptions {
+                declaration: Tristate::True,
+                out_dir: "/dist".to_string(),
+                ..Default::default()
+            },
+        ),
         vec!["/project/src/a.config.toml".to_string(), "/project/other/b.config.toml".to_string()],
         Vec::new(),
         ComparePathsOptions {
@@ -1253,6 +1306,8 @@ fn test_content_mapper_output_paths_use_winning_mapper() {
 // contentmappers_test.go:472
 #[test]
 fn test_content_mapper_extension_rewrite_runtime_flags() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let filtered: &[&str] = &["src"];
     let empty: &[&str] = &[];
     for (name, include, fallback, want_runtime) in [
@@ -1262,7 +1317,7 @@ fn test_content_mapper_extension_rewrite_runtime_flags() {
         ("unfiltered fallback", Some(filtered), true, &[false, true][..]),
     ] {
         let mut command_line = new_parsed_command_line(
-            P::new(CompilerOptions::default()),
+            P::new_owned(db, CompilerOptions::default()),
             Vec::new(),
             Vec::new(),
             ComparePathsOptions {
@@ -1295,7 +1350,7 @@ fn test_extra_extension_include_module_suffixes() {
     struct Host {
         fs: Box<dyn FS>,
     }
-    impl tsrs_module::ResolutionHost for Host {
+    impl tsrs_module::ResolutionHost<'_> for Host {
         fn fs(&self) -> &dyn FS {
             &*self.fs
         }
@@ -1303,6 +1358,8 @@ fn test_extra_extension_include_module_suffixes() {
             "/project"
         }
     }
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     for (name, include, expected, mapped) in [
         ("unfiltered", None, "/project/blob.native.toml", true),
         ("excluded native suffix", Some(vec!["blob.toml".to_string()]), "/project/blob.toml", true),
@@ -1326,16 +1383,19 @@ fn test_extra_extension_include_module_suffixes() {
         ));
         let mut options = tsrs_module::ResolverOptions::new(
             &host,
-            P::new(CompilerOptions {
-                module_resolution: tsrs_core::ModuleResolutionKind::BUNDLER,
-                module_suffixes: Some(vec![".native".to_string(), String::new()]),
-                ..Default::default()
-            }),
+            P::new_owned(
+                db,
+                CompilerOptions {
+                    module_resolution: tsrs_core::ModuleResolutionKind::BUNDLER,
+                    module_suffixes: Some(vec![".native".to_string(), String::new()]),
+                    ..Default::default()
+                },
+            ),
         );
         options.extra_extensions = vec![".toml".to_string()];
         options.content_mapper_file_matcher = Some(matcher);
-        let resolver = tsrs_module::new_resolver(options);
-        let data = resolver.get_resolution_data().clone_data();
+        let resolver = tsrs_module::new_resolver(db, options);
+        let data = resolver.get_resolution_data().clone_data(db);
         let rebound = tsrs_module::ResolutionData::new_resolver(data, &host);
         for resolver in [&resolver, &rebound] {
             let (result, _) = tsrs_module::Resolver::resolve_module_name(

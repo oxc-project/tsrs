@@ -69,12 +69,15 @@ const SURFACE = [
     ["","field","IterationStatementBase","flow_node_base statement"],
     ["","field","JSDocCallbackTag","name"],
     ["","field","JSDocCommentBase","text"],
-    ["","field","JSDocLink","jsdoc_comment_base name"],
-    ["","field","JSDocLinkCode","jsdoc_comment_base name"],
-    ["","field","JSDocLinkPlain","jsdoc_comment_base name"],
+    ["","field","JSDocLink","name"],
+    ["pub(crate)","field","JSDocLink","jsdoc_comment_base"],
+    ["","field","JSDocLinkCode","name"],
+    ["pub(crate)","field","JSDocLinkCode","jsdoc_comment_base"],
+    ["","field","JSDocLinkPlain","name"],
+    ["pub(crate)","field","JSDocLinkPlain","jsdoc_comment_base"],
     ["","field","JSDocNameReference","name"],
     ["","field","JSDocSignature","declaration_base"],
-    ["","field","JSDocText","jsdoc_comment_base"],
+    ["pub(crate)","field","JSDocText","jsdoc_comment_base"],
     ["","field","JSDocTypedefTag","name"],
     ["","field","JSDocTypeLiteral","declaration_base"],
     ["","field","JsxAttribute","declaration_base"],
@@ -322,7 +325,6 @@ const SURFACE = [
     ["","fn","WhileStatement","clone_node for_each_child visit_each_child"],
     ["","fn","WithStatement","clone_node for_each_child visit_each_child"],
     ["","fn","YieldExpression","clone_node for_each_child visit_each_child"],
-    ["","struct","","JSDocAllType JsxClosingFragment JsxOpeningFragment OmittedExpression ThisTypeNode"],
     ["omit","fn","","is_additive_operator is_additive_operator_or_higher is_array_type_node is_assignment_operator_or_higher is_binary_operator is_bitwise_operator is_bitwise_operator_or_higher is_break_statement is_case_block is_compound_assignment_operator is_continue_statement is_debugger_statement is_delete_expression is_do_statement is_equality_operator is_equality_operator_or_higher is_exponentiation_operator is_import_attribute is_import_phase_modifier_kind is_jsdoc_all_type is_jsdoc_link is_jsdoc_link_code is_jsdoc_link_plain is_jsdoc_node_kind is_jsdoc_optional_type is_jsdoc_overload_tag is_jsdoc_override_tag is_jsdoc_private_tag is_jsdoc_property_tag is_jsdoc_protected_tag is_jsdoc_public_tag is_jsdoc_readonly_tag is_jsdoc_see_tag is_jsdoc_text is_jsdoc_this_tag is_jsdoc_throws_tag is_jsdoc_unknown_tag is_jsdoc_variadic_type is_jsx_closing_fragment is_jsx_token_kind is_keyword_expression is_keyword_expression_kind is_keyword_type_kind is_keyword_type_node is_logical_operator is_logical_operator_or_higher is_missing_declaration is_multiplicative_operator is_multiplicative_operator_or_higher is_not_emitted_type_element is_postfix_unary_operator is_prefix_unary_operator is_pseudo_literal_kind is_relational_operator is_relational_operator_or_higher is_semicolon_class_element is_shift_operator is_shift_operator_or_higher is_template_literal_type_node is_template_middle is_token is_trivia_kind is_type_assertion is_while_statement is_with_statement"],
     ["omit","fn","ArrowFunction","end_flow_node flow_node locals next_container set_end_flow_node set_flow_node set_full_signature set_locals set_next_container set_parameters set_symbol set_type set_type_parameters symbol"],
     ["omit","fn","BigIntLiteral","set_token_flags"],
@@ -583,31 +585,31 @@ function rustType(m: MemberInfo): string {
     if (m.goOnly) {
         switch (m.rawType) {
             case "*Symbol":
-                return "Option<P<Symbol>>";
+                return "Option<P<'db, Symbol<'db>>>";
             case "*FlowNode":
-                return "Option<P<FlowNode>>";
+                return "Option<P<'db, FlowNode<'db>>>";
             case "SymbolTable":
-                return "Option<P<SymbolTable>>";
+                return "Option<P<'db, SymbolTable<'db>>>";
             case "*Node":
-                return "Option<P<Node>>";
+                return "Option<P<'db, Node<'db>>>";
         }
         throw new Error(`unknown goOnly type ${m.rawType} for ${m.name}`);
     }
     const t = m.type;
     if (t.kind === "list") {
         if (t.listKind === "raw") {
-            if (t.elementType.baseKind() === "node") return "&'static [P<Node>]";
-            if (t.elementType.kind === "primitive" && t.elementType.name === "string") return "&'static [&'static str]";
+            if (t.elementType.baseKind() === "node") return "&'db [P<'db, Node<'db>>]";
+            if (t.elementType.kind === "primitive" && t.elementType.name === "string") return "&'db [&'db str]";
             throw new Error(`unsupported raw list for ${m.name}`);
         }
-        if (t.listKind === "ModifierList") return "Option<P<ModifierList>>";
-        return m.optional ? "Option<P<NodeList>>" : "P<NodeList>";
+        if (t.listKind === "ModifierList") return "Option<P<'db, ModifierList<'db>>>";
+        return m.optional ? "Option<P<'db, NodeList<'db>>>" : "P<'db, NodeList<'db>>";
     }
     switch (t.baseKind()) {
         case "list":
-            return m.optional ? "Option<P<NodeList>>" : "P<NodeList>";
+            return m.optional ? "Option<P<'db, NodeList<'db>>>" : "P<'db, NodeList<'db>>";
         case "node":
-            return m.optional ? "Option<P<Node>>" : "P<Node>";
+            return m.optional ? "Option<P<'db, Node<'db>>>" : "P<'db, Node<'db>>";
         case "kind":
             return "Kind";
         case "primitive": {
@@ -616,7 +618,7 @@ function rustType(m: MemberInfo): string {
                 case "bool":
                     return "bool";
                 case "string":
-                    return "&'static str";
+                    return "&'db str";
                 case "int":
                     return "i32";
                 case "TokenFlags":
@@ -646,7 +648,7 @@ const FORCE_OPTION = new Set(["FunctionLikeBase.Parameters", "TypeAliasDeclarati
 
 function makeField(owner: string, m: MemberInfo): Field {
     let ty = rustType(m);
-    if ((ty === "P<Node>" || ty === "P<NodeList>") && (OBSERVED_NIL.has(`${owner}.${m.name}`) || FORCE_OPTION.has(`${owner}.${m.name}`))) {
+    if ((ty === "P<'db, Node<'db>>" || ty === "P<'db, NodeList<'db>>") && (OBSERVED_NIL.has(`${owner}.${m.name}`) || FORCE_OPTION.has(`${owner}.${m.name}`))) {
         ty = `Option<${ty}>`;
         widenedToOption.push(`${owner}.${m.name}`);
     }
@@ -765,7 +767,7 @@ function w(s = "") {
 const HAND_WRITTEN_DATA = new Set(["Identifier"]);
 
 // Identifier and literal text is stored as a `PackedStr` (8 bytes: pointer and length in one word, tsrs_core::ptr); the getter
-// and the factory parameter stay `&'static str`.
+// and the factory parameter stay `&'db str`.
 const PACKED_STR_FIELDS = new Set(["Identifier.Text", "PrivateIdentifier.Text", "LiteralLikeNodeBase.Text"]);
 
 function isPackedStr(f: { owner: string; name: string; }): boolean {
@@ -773,7 +775,7 @@ function isPackedStr(f: { owner: string; name: string; }): boolean {
 }
 
 function fieldDecl(f: Field): string {
-    if (isPackedStr(f)) return "PackedStr";
+    if (isPackedStr(f)) return "PackedStr<'db>";
     return f.cell ? `OwnedCell<${f.ty}>` : f.ty;
 }
 
@@ -781,8 +783,8 @@ function defaultValue(ty: string): string {
     if (ty.startsWith("Option<")) return "None";
     if (ty === "Kind") return "Kind::Unknown";
     if (ty === "bool") return "false";
-    if (ty === "&'static str") return '""';
-    if (ty.startsWith("&'static [")) return "&[]";
+    if (ty === "&'db str") return '""';
+    if (ty.startsWith("&'db [")) return "&[]";
     if (ty === "TokenFlags" || ty === "NodeFlags" || ty === "ModifierFlags") return `${ty}::None`;
     throw new Error(`no default for ${ty}`);
 }
@@ -794,7 +796,7 @@ function flagConst(mask: string): string {
 }
 
 function isStringType(ty: string) {
-    return ty === "&'static str" || ty === "&'static [&'static str]";
+    return ty === "&'db str" || ty === "&'db [&'db str]";
 }
 
 // ── generation ────────────────────────────────────────────────────────────────
@@ -835,14 +837,19 @@ function header() {
     w();
 }
 
+// These payloads build strings on demand and keep them in the file graph.
+function needsStorage(l: Layout): boolean {
+    return l.name === "JSDocCommentBase" || l.name === "JsxNamespacedName";
+}
+
 function genBaseStructs() {
     w("// ── Base structs ──────────────────────────────────────────────────────────");
     w();
     for (const b of api.bases()) {
         if (!isKeptBase(b.key)) continue;
         const l = baseLayout(b.key);
-        w(`pub struct ${b.key} {`);
-        for (const e of l.embeds) w(`    pub ${snake(e)}: ${e},`);
+        w(`pub struct ${b.key}<'db> {`);        if (needsStorage(l)) w("    pub(crate) db: crate::Db<'db>,");
+        for (const e of l.embeds) w(`    pub ${snake(e)}: ${e}<'db>,`);
         for (const f of l.fields) w(`    pub ${f.rust}: ${fieldDecl(f)},`);
         w("}");
         w();
@@ -853,7 +860,7 @@ function genBaseStructs() {
 function genGetters(l: Layout) {
     const fields = promoted(l);
     if (fields.length === 0) return;
-    w(`impl ${l.name} {`);
+    w(`impl<'db> ${l.name}<'db> {`);
     for (const f of fields) {
         const fnName = f.rust;
         w(`    #[inline]`);
@@ -876,19 +883,20 @@ function genStruct(node: NodeType) {
     if (HAND_WRITTEN_DATA.has(node.name)) return;
     const l = layouts.get(node.name)!;
     if (isEmptyLayout(l)) {
+        w("#[doc(hidden)]");
         w(`pub struct ${node.name};`);
         w();
         return;
     }
     const rare = l.fields.filter(f => f.rare);
-    w(`pub struct ${node.name} {`);
-    if (rare.length > 0) w(`    rare: Option<P<${node.name}Rare>>,`);
-    for (const e of l.embeds) w(`    pub ${snake(e)}: ${e},`);
+    w(`pub struct ${node.name}<'db> {`);    if (needsStorage(l)) w("    pub(crate) db: crate::Db<'db>,");
+    if (rare.length > 0) w(`    rare: Option<P<'db, ${node.name}Rare<'db>>>,`);
+    for (const e of l.embeds) w(`    pub ${snake(e)}: ${e}<'db>,`);
     for (const f of l.fields) if (!f.rare) w(`    pub ${f.rust}: ${fieldDecl(f)},`);
     w("}");
     w();
     if (rare.length > 0) {
-        w(`struct ${node.name}Rare {`);
+        w(`struct ${node.name}Rare<'db> {`);
         for (const f of rare) w(`    ${f.rust}: ${fieldDecl(f)},`);
         w("}");
         w();
@@ -900,17 +908,18 @@ function genStruct(node: NodeType) {
 function structLiteral(l: Layout, values: Map<string, string>, indent: string): string {
     if (isEmptyLayout(l)) return l.name;
     const lines: string[] = [`${l.name} {`];
+    if (needsStorage(l)) lines.push(`${indent}    db: self.db,`);
     for (const e of l.embeds) {
         lines.push(`${indent}    ${snake(e)}: ${structLiteral(baseLayout(e), values, indent + "    ")},`);
     }
     for (const f of l.fields) {
         if (f.rare) continue;
         const v = values.get(f.name) ?? defaultValue(f.ty);
-        const value = f.cell ? `OwnedCell::new(${v})` : isPackedStr(f) ? `PackedStr::new(${v})` : v;
+        const value = f.cell ? `OwnedCell::new(${v})` : isPackedStr(f) ? `PackedStr::new(self.db, ${v})` : v;
         lines.push(value === f.rust ? `${indent}    ${f.rust},` : `${indent}    ${f.rust}: ${value},`);
     }
     const rare = rareLiteral(l, values, indent + "    ");
-    if (rare) lines.push(`${indent}    rare: if ${rare.cond} { Some(P::new_in(self.is_scratch(), ${rare.lit})) } else { None },`);
+    if (rare) lines.push(`${indent}    rare: if ${rare.cond} { Some(P::new(self.db, ${rare.lit})) } else { None },`);
     lines.push(`${indent}}`);
     return lines.join("\n");
 }
@@ -961,7 +970,7 @@ function canonicalKindsByNode(): Map<NodeType, string[]> {
 function genNewTokenFactory(token: NodeType) {
     const tokenKinds = new Set(token.allKinds().map(kind => kind.name));
 
-    w("    pub fn new_token(&self, kind: Kind) -> P<Node> {");
+    w("    pub fn new_token(&self, kind: Kind) -> P<'db, Node<'db>> {");
     w('        assert!(is_token_kind(kind), "Invalid token kind");');
     w("        match kind {");
     for (const [node, canonicalKinds] of canonicalKindsByNode()) {
@@ -989,7 +998,7 @@ function genNewFactory(node: NodeType) {
     const kindMember = params.find(p => p.m.isKindParam());
     const flagsMembers = params.filter(p => isNodeFlagsMember(p.m));
     const emit = (fnName: string, kindName: string) => {
-        w(`    pub fn ${fnName}(&self${params.map(p => `, ${p.name}: ${p.ty}`).join("")}) -> P<Node> {`);
+        w(`    pub fn ${fnName}(&self${params.map(p => `, ${p.name}: ${p.ty}`).join("")}) -> P<'db, Node<'db>> {`);
         if (kindMember) {
             const kinds = canonicalKindsByNode().get(node) ?? [];
             if (kinds.length === 0) throw new Error(`${node.name}: no canonical kinds`);
@@ -1025,7 +1034,7 @@ function genNewFactory(node: NodeType) {
 }
 
 function diffExpr(ty: string, a: string, b: string): string {
-    if (ty.startsWith("&'static [")) return `!same_slice(${a}, ${b})`;
+    if (ty.startsWith("&'db [")) return `!same_slice(${a}, ${b})`;
     return `${a} != ${b}`;
 }
 
@@ -1042,7 +1051,7 @@ function genUpdateFactory(node: NodeType) {
     const updateParams = params.filter(p => !p.m.isKindParam());
     if (updateParams.length === 0) return;
     if (!updateParams.some(p => p.m.isChild())) return;
-    w(`    pub fn update_${snake(node.name)}(&self, node: P<Node>${updateParams.map(p => `, ${p.name}: ${p.ty}`).join("")}) -> P<Node> {`);
+    w(`    pub fn update_${snake(node.name)}(&self, node: P<'db, Node<'db>>${updateParams.map(p => `, ${p.name}: ${p.ty}`).join("")}) -> P<'db, Node<'db>> {`);
     w(`        let data = node.as_${snake(node.name)}();`);
     const cmps = updateParams.map(p => diffExpr(p.ty, p.name, memberValue(l, p.m, "data", "node")));
     w(`        if ${cmps.join(" || ")} {`);
@@ -1077,8 +1086,8 @@ function genForEachChild(node: NodeType) {
     const l = layouts.get(node.name)!;
     const children = childMembers(node);
     if (children.length === 0) return;
-    w(`impl ${node.name} {`);
-    w(`    pub fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {`);
+    w(`impl<'db> ${node.name}<'db> {`);
+    w(`    pub fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {`);
     if (node.handWrittenVisitor) {
         w(`        for_each_child_${snake(node.name)}(self, v)`);
     }
@@ -1104,8 +1113,8 @@ function genVisitEachChild(node: NodeType) {
     const members = schemaMembers(node);
     const children = members.filter(m => m.isChild());
     if (children.length === 0) return;
-    w(`impl ${node.name} {`);
-    w(`    pub fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {`);
+    w(`impl<'db> ${node.name}<'db> {`);
+    w(`    pub fn visit_each_child(&self, node: P<'db, Node<'db>>, v: &mut impl ChildVisitor<'db>) -> P<'db, Node<'db>> {`);
     if (node.handWrittenVisitor) {
         w(`        visit_each_child_${snake(node.name)}(self, node, v)`);
         w(`    }`);
@@ -1124,7 +1133,7 @@ function genVisitEachChild(node: NodeType) {
         const access = `self.${f.rust}()`;
         const opt = f.ty.startsWith("Option");
         if (m.type.kind === "list" && m.type.listKind === "raw") {
-            w(`        let ${paramName(m)} = same_map_nodes(${access}, |n| required_child(v.visit_node_hooked(Some(n))));`);
+            w(`        let ${paramName(m)} = same_map_nodes(v.factory().db, ${access}, |n| required_child(v.visit_node_hooked(Some(n))));`);
             args.push(paramName(m));
             continue;
         }
@@ -1155,11 +1164,12 @@ function genClone(node: NodeType) {
     const l = layouts.get(node.name)!;
     const params = factoryParams(node);
     const args = params.map(p => memberValue(l, p.m, "self", "node")).join(", ");
-    w(`impl ${node.name} {`);
+    const empty = isEmptyLayout(l);
+    w(empty ? `impl ${node.name} {` : `impl<'db> ${node.name}<'db> {`);
     if (!args.includes("self.")) {
         w(`    #[expect(clippy::unused_self, reason = "Empty node data uses the same cloning interface as nodes with stored fields.")]`);
     }
-    w(`    pub fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {`);
+    w(`    pub fn clone_node${empty ? "<'db>" : ""}(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {`);
     if (node.kindAliases.length > 0) {
         w(`        let updated = match node.kind() {`);
         w(`            Kind::${node.syntaxKindName} => f.new_${snake(node.name)}(${args}),`);
@@ -1179,7 +1189,7 @@ function genClone(node: NodeType) {
 function genIsFunctions(node: NodeType) {
     const kindTypes = node.kindTypes();
     if (node.kindType.kind === "typeParameter") {
-        w(`pub fn is_${snake(node.name)}(node: P<Node>) -> bool {`);
+        w(`pub fn is_${snake(node.name)}<'db>(node: P<'db, Node<'db>>) -> bool {`);
         w(`    matches!(node.kind(), ${kindTypes.map(k => `Kind::${k.name}`).join(" | ")})`);
         w(`}`);
         w();
@@ -1187,19 +1197,19 @@ function genIsFunctions(node: NodeType) {
     }
     if (node.isMultiKind()) {
         for (const k of kindTypes) {
-            w(`pub fn is_${snake(k.name)}(node: P<Node>) -> bool {`);
+            w(`pub fn is_${snake(k.name)}<'db>(node: P<'db, Node<'db>>) -> bool {`);
             w(`    node.kind() == Kind::${k.name}`);
             w(`}`);
             w();
         }
         return;
     }
-    w(`pub fn is_${snake(node.name)}(node: P<Node>) -> bool {`);
+    w(`pub fn is_${snake(node.name)}<'db>(node: P<'db, Node<'db>>) -> bool {`);
     w(`    node.kind() == Kind::${node.syntaxKindName}`);
     w(`}`);
     w();
     for (const a of node.kindAliases) {
-        w(`pub fn is_${snake(a)}(node: P<Node>) -> bool {`);
+        w(`pub fn is_${snake(a)}<'db>(node: P<'db, Node<'db>>) -> bool {`);
         w(`    node.kind() == Kind::${a}`);
         w(`}`);
         w();
@@ -1214,26 +1224,25 @@ function genNodeDataEnum() {
     w();
     w("/// The node's data struct, as returned by `Node::data()` (the data itself lives right after the header).");
     w("#[derive(Clone, Copy)]");
-    w("pub enum NodeData<'a> {");
+    w("pub enum NodeData<'db, 'a> {");
     for (const n of nodes) {
         if (isEmptyLayout(layouts.get(n.name)!)) w(`    ${n.name},`);
-        else if (n.name === "Identifier") w("    Identifier(IdentifierRef<'a>),");
-        else w(`    ${n.name}(&'a ${n.name}),`);
+        else if (n.name === "Identifier") w("    Identifier(IdentifierRef<'db, 'a>),");
+        else w(`    ${n.name}(&'a ${n.name}<'db>),`);
     }
-    for (const e of EXTRA_DATA) w(`    ${e}(&'a ${e}),`);
+    for (const e of EXTRA_DATA) w(`    ${e}(&'a ${e}<'db>),`);
     w("}");
     w();
     w("/// Which data struct follows a node's header (one variant per `NodeData` variant).");
     w("#[repr(u8)]");
-    w("#[derive(Clone, Copy, PartialEq, Eq, Debug)]");
+    w("#[derive(Clone, Copy, PartialEq, Eq, Debug, zerocopy::IntoBytes, zerocopy::Immutable)]");
     w("pub enum NodeDataTag {");
     for (const n of nodes) w(`    ${n.name},`);
     for (const e of EXTRA_DATA) w(`    ${e},`);
     w("}");
     w();
-    w('#[cfg(target_pointer_width = "64")]');
     w("impl NodeDataTag {");
-    w("    /// Decode the payload tag stored beside a plain 64-bit parent.");
+    w("    /// Decode the index of an allocated payload.");
     w("    #[inline]");
     w("    pub(crate) fn from_u8(tag: u8) -> Self {");
     w("        match tag {");
@@ -1244,36 +1253,86 @@ function genNodeDataEnum() {
     w("    }");
     w("}");
     w();
-    w(`mod sealed {
+    // Leaf indices are the payload tags. Fill the last level to get a complete tree.
+    const leaves = tags.map(name => {
+        const suffix = layouts.has(name) && isEmptyLayout(layouts.get(name)!) ? "" : "<'db>";
+        return `tsrs_core::ptr::record::Leaf<${name}${suffix}>`;
+    });
+    while (leaves.length < 256) leaves.push("()");
+    function tree(types: string[]): string {
+        if (types.length === 1) return types[0];
+        const mid = types.length / 2;
+        return `(${tree(types.slice(0, mid))}, ${tree(types.slice(mid))})`;
+    }
+    // Split the record types evenly to keep both writer paths and Rust's type depth short.
+    const paths = new Map<string, number[]>();
+    function blocks(names: string[], path: number[] = []): string {
+        if (names.length === 1) {
+            const name = names[0];
+            paths.set(name, path);
+            const suffix = layouts.has(name) && isEmptyLayout(layouts.get(name)!) ? "" : "<'db>";
+            return `NodeAlloc<'db, ${name}${suffix}>`;
+        }
+        const mid = Math.ceil(names.length / 2);
+        return `(${blocks(names.slice(0, mid), [...path, 0])}, ${blocks(names.slice(mid), [...path, 1])})`;
+    }
+    w(`#[doc(hidden)]
+    pub struct NodeFamily<'db>(std::marker::PhantomData<&'db ()>);
+    impl<'db> tsrs_core::ptr::record::Family for NodeFamily<'db> {
+        type Tree = ${tree(leaves)};
+    }
+    #[doc(hidden)]
+    pub type NodeBlocks<'db> = tsrs_core::shared_graph!(storage ${blocks(tags)});
+    mod sealed {
         pub trait Sealed {}
     }
-    pub(crate) trait NodePayload: sealed::Sealed + Sized + Send + Sync + 'static {
-        const TAG: NodeDataTag;
+    pub(crate) trait NodePayload<'db>: sealed::Sealed + Sized + Send + Sync + 'db {
+        const TAG:NodeDataTag;
+        const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self>;
+        fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: tsrs_core::ptr::record::Parent<'db, Node<'db>, Kind, NodeDataTag>, fields: NodeFields) -> P<'db, Node<'db>>;
     }
     macro_rules! payload {
-        ($name:ident) => {
-            impl sealed::Sealed for $name {}
-            impl NodePayload for $name {
-                const TAG: NodeDataTag = NodeDataTag::$name;
+        ($name:ident $(<$lt:lifetime>)?, [$($step:tt),+], $($side:tt),+) => {
+            impl $(<$lt>)? sealed::Sealed for $name $(<$lt>)? {}
+            impl<'db> NodePayload<'db> for $name $(<$lt>)? {
+                const TAG:NodeDataTag=NodeDataTag::$name;
+                const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self> = {
+                    let path = tsrs_core::ptr::record::Path::<NodeFamily<'db>,_>::root()$(.split().$step)+;
+                    assert!(path.index() == NodeDataTag::$name as u8);
+                    path
+                };
+                #[inline]
+                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: tsrs_core::ptr::record::Parent<'db, Node<'db>, Kind, NodeDataTag>, fields: NodeFields) -> P<'db, Node<'db>> {
+                    let _ = (db, local);
+                    let block = Self::VARIANT.pack(fields, label, self);
+                    Node::handle(tsrs_core::shared_graph!(
+                        block.allocate(&crate::storage::nodes(db)$(.split().$side)+),
+                        block.allocate_local(local)
+                    ))
+                }
             }
         };
     }`);
-    for (const name of tags) w(`payload!(${name});`);
+    for (const [name, path] of paths) {
+        const suffix = layouts.has(name) && isEmptyLayout(layouts.get(name)!) ? "" : "<'db>";
+        const bits = tags.indexOf(name).toString(2).padStart(8, "0").split("");
+        w(`payload!(${name}${suffix}, [${bits.join(", ")}], ${path.join(", ")});`);
+    }
     w();
 }
 
 // One match arm over `self.data_tag()`; `d.` in `expr` stands for the node's data struct.
 function arm(name: string, expr: string, receiver = "self"): string {
     if (isEmptyLayout(layouts.get(name)!)) return `            NodeDataTag::${name} => ${expr},`;
-    return `            NodeDataTag::${name} => ${expr.replace(/\bd\./g, `${receiver}.payload::<${name}>().`)},`;
+    return `            NodeDataTag::${name} => ${expr.replace(/\bd\./g, `${receiver}.payload::<${name}<'db>>().`)},`;
 }
 
 function genNodeImpl() {
     w("// ── Node casts and generic dispatch ──────────────────────────────────────");
     w();
-    w("impl Node {");
+    w("impl<'db> Node<'db> {");
     w(`    /// The node's data struct.`);
-    w(`    pub fn data(&self) -> NodeData<'_> {`);
+    w(`    pub fn data(&self) -> NodeData<'db, '_> {`);
     w(`        match self.data_tag() {`);
     for (const n of nodes) {
         if (isEmptyLayout(layouts.get(n.name)!)) w(`            NodeDataTag::${n.name} => NodeData::${n.name},`);
@@ -1289,12 +1348,12 @@ function genNodeImpl() {
         const empty = isEmptyLayout(layouts.get(n.name)!);
         w(`    #[inline]`);
         if (n.name === "Identifier") {
-            w("    pub fn as_identifier(&self) -> IdentifierRef<'_> {");
+            w("    pub fn as_identifier(&self) -> IdentifierRef<'db, '_> {");
             w('        self.try_identifier().unwrap_or_else(|| panic!("as_identifier called on {:?}", self.kind()))');
             w("    }");
             continue;
         }
-        w(`    pub fn ${fn}(&self) -> &${n.name} {`);
+        w(`    pub fn ${fn}(&self) -> &${n.name}${empty ? "" : "<'db>"} {`);
         w(`        assert!(self.data_tag() == NodeDataTag::${n.name}, "${fn} called on {:?}", self.kind());`);
         w(empty ? `        &${n.name}` : `        self.payload()`);
         w(`    }`);
@@ -1302,7 +1361,7 @@ function genNodeImpl() {
     for (const e of EXTRA_DATA) {
         const fn = `as_${snake(e)}`;
         w(`    #[inline]`);
-        w(`    pub fn ${fn}(&self) -> &${e} {`);
+        w(`    pub fn ${fn}(&self) -> &${e}<'db> {`);
         w(`        assert!(self.data_tag() == NodeDataTag::${e}, "${fn} called on {:?}", self.kind());`);
         w(`        self.payload()`);
         w(`    }`);
@@ -1310,13 +1369,13 @@ function genNodeImpl() {
     w();
 
     // for_each_child dispatch
-    w(`    pub fn for_each_child(&self, v: &mut dyn FnMut(P<Node>) -> bool) -> bool {`);
+    w(`    pub fn for_each_child(&self, v: &mut dyn FnMut(P<'db, Node<'db>>) -> bool) -> bool {`);
     w(`        self.for_each_child_static(v)`);
     w(`    }`);
     w();
     w(`    /// \`for_each_child\` compiled for one visitor type: with a closure, no dynamic call per child (the parser`);
     w(`    /// visits the children of every node it finishes).`);
-    w(`    pub fn for_each_child_static<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {`);
+    w(`    pub fn for_each_child_static<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {`);
     w(`        match self.data_tag() {`);
     for (const n of nodes) {
         if (!hasForEachChild(n)) continue;
@@ -1328,7 +1387,7 @@ function genNodeImpl() {
     w();
 
     // visit_each_child dispatch
-    w(`    pub(crate) fn visit_node_children(node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {`);
+    w(`    pub(crate) fn visit_node_children(node: P<'db, Node<'db>>, v: &mut impl ChildVisitor<'db>) -> P<'db, Node<'db>> {`);
     w(`        match node.data_tag() {`);
     for (const n of nodes) {
         if (!hasForEachChild(n)) continue;
@@ -1340,7 +1399,7 @@ function genNodeImpl() {
     w();
 
     // clone_node dispatch
-    w(`    pub(crate) fn clone_from_handle(node: P<Node>, f: &NodeFactory) -> P<Node> {`);
+    w(`    pub(crate) fn clone_from_handle(node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {`);
     w(`        match node.data_tag() {`);
     for (const n of nodes) {
         if (isEmptyLayout(layouts.get(n.name)!)) w(arm(n.name, `${n.name}.clone_node(node, f)`));
@@ -1354,7 +1413,7 @@ function genNodeImpl() {
     // Name() / Modifiers()
     const withField = (fieldName: string) =>
         nodes.filter(n => n.name !== "SourceFile" && promoted(layouts.get(n.name)!).some(f => f.name === fieldName));
-    w(`    pub(crate) fn set_modifiers_data(&self, modifiers: Option<P<ModifierList>>) {`);
+    w(`    pub(crate) fn set_modifiers_data(&self, modifiers: Option<P<'db, ModifierList<'db>>>) {`);
     w(`        match self.data_tag() {`);
     for (const n of withField("modifiers")) w(arm(n.name, `{ d.set_modifiers(modifiers); }`));
     w(`            _ => {}`);
@@ -1364,87 +1423,44 @@ function genNodeImpl() {
 
     w("}");
     w();
-    w(`/// Only generated field paths and checked payloads can construct a projection.
-pub(crate) mod projection {
+    w(`mod projection {
     use super::*;
-    use std::marker::PhantomData;
-    use std::mem::{align_of, offset_of};
 
-    pub struct Projection<'a, T> {
-        node: &'a Node,
-        offset: usize,
-        field: PhantomData<&'a T>,
-    }
-
-    impl<'a, T> Projection<'a, T> {
-        #[inline]
-        pub(crate) fn parts(self) -> (&'a Node, usize) {
-            (self.node, self.offset)
-        }
-    }
-
-    // Each entry uses the same payload type for both tag and offset.
-    // Checking a raw pointer type prevents an implicit deref coercion
-    // from changing the type of a field at the selected offset.
     macro_rules! project {
-        ($node:expr, $field:ty, $( $payload:ident => $($path:ident).+ ),+ $(,)?) => {{
-            const OFFSETS: [u16; ${nodes.length + EXTRA_DATA.length}] = {
-                let mut table = [0; ${nodes.length + EXTRA_DATA.length}];
-                $(
-                    let _: fn(&$payload) -> *const $field = |v| &raw const v.$($path).+;
-                    let offset = offset_of!(NodeAlloc<$payload>, data.$($path).+);
-                    assert!(offset != 0 && offset <= u16::MAX as usize);
-                    assert!(offset.is_multiple_of(align_of::<$field>()));
-                    assert!(align_of::<NodeAlloc<$payload>>() >= align_of::<$field>());
-                    table[<$payload as NodePayload>::TAG as usize] = offset as u16;
-                )+
-                table
-            };
-            let node = $node;
-            let offset = usize::from(OFFSETS[node.data_tag() as usize]);
-            if offset == 0 {
-                None
-            } else {
-                Some(Projection::<$field> { node, offset, field: PhantomData }.get())
+        ($node:expr, $( $payload:ident => $($path:ident).+ ),+ $(,)?) => {
+            match $node.data_tag() {
+                $(NodeDataTag::$payload => Some(&$node.payload::<$payload>().$($path).+),)+
+                _ => None,
             }
-        }};
+        };
     }
 
-    impl Node {
-        #[inline]
-        pub(crate) fn payload<T: NodePayload>(&self) -> &T {
-            assert_eq!(self.data_tag(), T::TAG);
-            Projection::<T> {
-                node: self,
-                offset: offset_of!(NodeAlloc<T>, data),
-                field: PhantomData,
-            }.get()
-        }`);
+    impl<'db> Node<'db> {`);
     w();
-    function fieldTable(ty: string, entries: [string, string][], suffix: string) {
-        w(`            project!(self, ${ty},`);
+    function fieldTable(entries: [string, string][], suffix: string) {
+        w(`            project!(self,`);
         for (const [name, path] of entries) w(`                ${name} => ${path},`);
         w(`            )${suffix}`);
     }
     const names = withField("name").map(n => {
         const f = findFlat(layouts.get(n.name)!, "name");
-        if (f.cell || f.rare || !["P<Node>", "Option<P<Node>>"].includes(f.ty)) {
+        if (f.cell || f.rare || !["P<'db, Node<'db>>", "Option<P<'db, Node<'db>>>"].includes(f.ty)) {
             throw new Error(`expected an immutable inline name: ${n.name}`);
         }
         return { name: n.name, path: f.path, optional: f.ty.startsWith("Option") };
     });
     w(`        #[inline]`);
-    w(`        pub fn name(&self) -> Option<P<Node>> {`);
-    fieldTable("P<Node>", names.filter(n => !n.optional).map(n => [n.name, n.path]), ".copied().or_else(|| {");
-    fieldTable("Option<P<Node>>", names.filter(n => n.optional).map(n => [n.name, n.path]), ".copied().flatten()");
+    w(`        pub fn name(&self) -> Option<P<'db, Node<'db>>> {`);
+    fieldTable(names.filter(n => !n.optional).map(n => [n.name, n.path]), ".copied().or_else(|| {");
+    fieldTable(names.filter(n => n.optional).map(n => [n.name, n.path]), ".copied().flatten()");
     w(`            })`);
     w(`        }`);
     w();
     w(`        #[inline]`);
-    w(`        pub fn modifiers(&self) -> Option<P<ModifierList>> {`);
-    fieldTable("OwnedCell<Option<P<ModifierList>>>", withField("modifiers").map(n => {
+    w(`        pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {`);
+    fieldTable(withField("modifiers").map(n => {
         const f = findFlat(layouts.get(n.name)!, "modifiers");
-        if (!f.cell || f.rare || f.ty !== "Option<P<ModifierList>>") throw new Error(`unexpected modifiers field: ${n.name}`);
+        if (!f.cell || f.rare || f.ty !== "Option<P<'db, ModifierList<'db>>>") throw new Error(`unexpected modifiers field: ${n.name}`);
         return [n.name, f.path];
     }), "?.get()");
     w(`        }`);
@@ -1465,14 +1481,14 @@ pub(crate) mod projection {
     ];
     for (const [fn, base] of baseAccessors) {
         w(`        #[inline]`);
-        w(`        ${fn === "flow_node_base" ? "pub(crate)" : "pub"} fn ${fn}(&self) -> Option<&${base}> {`);
+        w(`        ${fn === "flow_node_base" ? "pub(crate)" : "pub"} fn ${fn}(&self) -> Option<&${base}<'db>> {`);
         const entries: [string, string][] = [];
         for (const n of nodes) {
             if (HAND_WRITTEN_DATA.has(n.name)) continue;
             const p = basePath(layouts.get(n.name)!, base);
             if (p) entries.push([n.name, p]);
         }
-        fieldTable(base, entries, "");
+        fieldTable(entries, "");
         w(`        }`);
         w();
     }
@@ -1484,7 +1500,7 @@ pub(crate) mod projection {
 function genFactory() {
     w("// ── NodeFactory constructors ─────────────────────────────────────────────");
     w();
-    w("impl NodeFactory {");
+    w("impl<'db> NodeFactory<'db> {");
     for (const n of nodes) {
         if (n.handWritten) continue;
         genNewFactory(n);

@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use tsrs_core::json::{self, JsonMap, Value};
-use tsrs_core::{CompilerOptions, ModuleKind, P, Tristate};
+use tsrs_core::{CompilerOptions, ModuleKind, Tristate};
 use tsrs_modulespecifiers as modulespecifiers;
 use tsrs_tsoptions::{self as tsoptions, ParseConfigHost};
 use tsrs_vfs::{FS, bundled, vfstest};
@@ -52,6 +52,9 @@ fn strings(v: impl IntoIterator<Item = String>) -> Value {
 }
 
 fn run(s: &Value) -> Value {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let cwd = str_field(s, "cwd");
     let case_sensitive = matches!(field(s, "caseSensitive"), Value::Bool(true));
     let mut files: Vec<(String, vfstest::MapFile)> = Vec::new();
@@ -68,11 +71,19 @@ fn run(s: &Value) -> Value {
         }));
     }
     let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(vfstest::from_map(files, case_sensitive)));
-    let host =
-        new_compiler_host(&cwd, std::sync::Arc::clone(&fs), &bundled::lib_path(), None, None, None);
+    let host = new_compiler_host(
+        db,
+        &cwd,
+        std::sync::Arc::clone(&fs),
+        &bundled::lib_path(),
+        None,
+        None,
+        None,
+    );
     let parse_host: &'static ParseConfigHostImpl =
         Box::leak(Box::new(ParseConfigHostImpl { fs, cwd: cwd.clone() }));
     let (config, errors) = tsoptions::get_parsed_command_line_of_config_file(
+        db,
         &str_field(s, "config"),
         Some(&CompilerOptions::default()),
         None,
@@ -87,9 +98,9 @@ fn run(s: &Value) -> Value {
             ("results", Value::Array(Vec::new())),
         ]);
     };
-    let mut opts = ProgramOptions::new(P::new(config), host);
+    let mut opts = ProgramOptions::new(db.store_config(config), host);
     opts.single_threaded = Tristate::True;
-    let program = new_program(&tsrs_compiler::Context::default(), opts).unwrap();
+    let program = new_program(db, &tsrs_compiler::Context::default(), opts).unwrap();
 
     let mut symlinks = Vec::new();
     program.get_symlink_cache().directories_by_realpath().range(|realpath, set| {

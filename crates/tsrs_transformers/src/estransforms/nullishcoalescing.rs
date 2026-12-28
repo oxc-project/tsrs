@@ -1,25 +1,25 @@
 use super::*;
 
 // nullishcoalescing.go:8
-struct NullishCoalescingTransformer {
-    base: Transformer,
+struct NullishCoalescingTransformer<'db> {
+    base: Transformer<'db>,
 }
 
-impl NullishCoalescingTransformer {
-    fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> NullishCoalescingTransformer<'db> {
+    fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor {
+    fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
     // nullishcoalescing.go:12
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if !node.subtree_facts().intersects(SubtreeFacts::ContainsNullishCoalescing) {
             return Some(node);
         }
@@ -30,7 +30,7 @@ impl NullishCoalescingTransformer {
     }
 
     // nullishcoalescing.go:24
-    fn visit_binary_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_binary_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let b = node.as_binary_expression();
         match b.operator_token.kind() {
             Kind::QuestionQuestionToken => {
@@ -60,7 +60,9 @@ impl NullishCoalescingTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_nullish_coalescing_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_nullish_coalescing_transformer<'db>(
+    opt: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let tx = Rc::new(NullishCoalescingTransformer { base: Transformer::default() });
     Some(tx.base.new_transformer(&tx, NullishCoalescingTransformer::visit, Rc::clone(&opt.context)))
 }

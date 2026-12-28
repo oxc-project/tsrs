@@ -3,6 +3,7 @@ pub mod arena;
 pub mod ptr;
 #[cfg(compressed_ptrs)]
 pub mod reserve;
+pub mod scoped;
 /// Whether `P<T>` is a 32-bit handle (`cfg(compressed_ptrs)`, see build.rs) rather than a reference.
 pub const COMPRESSED_PTRS: bool = cfg!(compressed_ptrs);
 /// True on targets that cannot start threads (wasm32 without atomics, such as `wasm32-wasip1`, where
@@ -15,8 +16,7 @@ pub const COMPRESSED_PTRS: bool = cfg!(compressed_ptrs);
 pub const NO_THREADS: bool = cfg!(all(target_family = "wasm", not(target_feature = "atomics")));
 pub use ptr::{
     ArenaPtr, OptionSliceCell, OptionThinSliceCell, P, PKey, PSliceCell, PackedSlice, PackedStr,
-    PackedText, SP, SliceCell, ThinSlice, ThinSliceCell, alloc, alloc_slice, alloc_slice_scratch,
-    alloc_str, alloc_str_scratch, alloc_vec, alloc_vec_scratch,
+    PackedText, SP, SliceCell, ThinSlice, ThinSliceCell, alloc, alloc_slice, alloc_str, alloc_vec,
 };
 
 pub mod frozen;

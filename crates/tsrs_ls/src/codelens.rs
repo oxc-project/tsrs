@@ -17,20 +17,20 @@ use crate::lsutil::CodeLensUserPreferences;
 use crate::spanmap::Feature;
 
 // The `visit` closure of ProvideCodeLenses and the state it captures.
-struct CodeLensVisitor<'a> {
-    l: &'a LanguageService,
+struct CodeLensVisitor<'db, 'a> {
+    l: &'a LanguageService<'db>,
     ctx: &'a Context,
     document_uri: &'a lsproto::DocumentUri,
-    projection: P<SourceFile>,
+    projection: P<'db, SourceFile<'db>>,
     user_prefs: &'a CodeLensUserPreferences,
     result: &'a mut Vec<lsproto::CodeLens>,
     seen: &'a mut FxHashSet<CodeLensKey>,
     // Keeps track of the last symbol to avoid duplicating code lenses across overloads.
-    last_symbol: Option<P<Symbol>>,
+    last_symbol: Option<P<'db, Symbol<'db>>>,
 }
 
-impl CodeLensVisitor<'_> {
-    fn visit(&mut self, node: P<Node>) -> bool {
+impl<'db> CodeLensVisitor<'db, '_> {
+    fn visit(&mut self, node: P<'db, Node<'db>>) -> bool {
         if self.ctx.err().is_some() {
             return true;
         }
@@ -73,7 +73,7 @@ impl CodeLensVisitor<'_> {
     }
 }
 
-impl LanguageService {
+impl LanguageService<'_> {
     // codelens.go:18
     #[expect(
         clippy::unnecessary_wraps,
@@ -136,14 +136,15 @@ fn key_for_code_lens(code_lens: &lsproto::CodeLens) -> CodeLensKey {
     }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // codelens.go:81
     pub fn resolve_code_lens(
         &self,
+        db: tsrs_ast::Db<'db>,
         ctx: &Context,
         code_lens: lsproto::CodeLens,
         show_locations_command_name: Option<&String>,
-        orchestrator: Option<&dyn CrossProjectOrchestrator>,
+        orchestrator: Option<&dyn CrossProjectOrchestrator<'db>>,
     ) -> Result<lsproto::CodeLens, lsproto::Error> {
         let mut code_lens = code_lens;
         let data = code_lens.data.clone().unwrap();
@@ -168,6 +169,7 @@ impl LanguageService {
                 .provide_symbols_and_entries_at_position(ctx, program, file, position, false, false)
                 .unwrap_or_default();
             let references_resp = self.provide_references_from_data(
+                db,
                 ctx,
                 &lsproto::ReferenceParams {
                     text_document: text_doc,
@@ -195,6 +197,7 @@ impl LanguageService {
                 .provide_symbols_and_entries_at_position(ctx, program, file, position, false, true)
                 .unwrap_or_default();
             let implementations = self.provide_implementations_from_data(
+                db,
                 ctx,
                 &lsproto::ImplementationParams {
                     text_document: text_doc,
@@ -239,8 +242,8 @@ impl LanguageService {
     fn new_code_lens_for_node(
         &self,
         file_uri: &lsproto::DocumentUri,
-        file: P<SourceFile>,
-        node: P<Node>,
+        file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
         kind: lsproto::CodeLensKind,
     ) -> Option<lsproto::CodeLens> {
         let node_for_range = node.name().unwrap_or(node);
@@ -273,8 +276,8 @@ impl LanguageService {
 }
 
 // codelens.go:197
-fn is_valid_implementations_code_lens_node(
-    node: P<Node>,
+fn is_valid_implementations_code_lens_node<'db>(
+    node: P<'db, Node<'db>>,
     user_prefs: &CodeLensUserPreferences,
 ) -> bool {
     match node.kind() {
@@ -314,7 +317,10 @@ fn is_valid_implementations_code_lens_node(
 }
 
 // codelens.go:224
-fn is_valid_reference_lens_node(node: P<Node>, user_prefs: &CodeLensUserPreferences) -> bool {
+fn is_valid_reference_lens_node<'db>(
+    node: P<'db, Node<'db>>,
+    user_prefs: &CodeLensUserPreferences,
+) -> bool {
     match node.kind() {
         Kind::FunctionDeclaration | Kind::VariableDeclaration => {
             if node.kind() == Kind::FunctionDeclaration

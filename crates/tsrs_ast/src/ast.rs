@@ -18,7 +18,8 @@ use crate::*;
 
 // parseJSDocForNode is the package-level function for lazily parsing JSDoc.
 // It is set by the parser crate via set_parse_jsdoc_for_node.
-pub type ParseJSDocForNodeFn = fn(&SourceFile, P<Node>) -> &'static [P<Node>];
+pub type ParseJSDocForNodeFn =
+    for<'db> fn(&SourceFile<'db>, P<'db, Node<'db>>) -> &'db [P<'db, Node<'db>>];
 
 static PARSE_JSDOC_FOR_NODE: OnceLock<ParseJSDocForNodeFn> = OnceLock::new();
 
@@ -32,7 +33,10 @@ pub fn set_parse_jsdoc_for_node(f: ParseJSDocForNodeFn) {
 // Go `type Visitor func(*Node) bool`; Rust visitors are `&mut dyn FnMut(P<Node>) -> bool`.
 
 #[inline]
-pub(crate) fn visit<V: FnMut(P<Node>) -> bool + ?Sized>(v: &mut V, node: Option<P<Node>>) -> bool {
+pub(crate) fn visit<'db, V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(
+    v: &mut V,
+    node: Option<P<'db, Node<'db>>>,
+) -> bool {
     match node {
         Some(node) => v(node),
         None => false,
@@ -40,17 +44,17 @@ pub(crate) fn visit<V: FnMut(P<Node>) -> bool + ?Sized>(v: &mut V, node: Option<
 }
 
 #[inline]
-pub(crate) fn visit_nodes<V: FnMut(P<Node>) -> bool + ?Sized>(
+pub(crate) fn visit_nodes<'db, V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(
     v: &mut V,
-    nodes: &[P<Node>],
+    nodes: &[P<'db, Node<'db>>],
 ) -> bool {
     nodes.iter().any(|&node| v(node))
 }
 
 #[inline]
-pub(crate) fn visit_node_list<V: FnMut(P<Node>) -> bool + ?Sized>(
+pub(crate) fn visit_node_list<'db, V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(
     v: &mut V,
-    node_list: Option<P<NodeList>>,
+    node_list: Option<P<'db, NodeList<'db>>>,
 ) -> bool {
     match node_list {
         Some(list) => visit_nodes(v, list.nodes()),
@@ -59,9 +63,9 @@ pub(crate) fn visit_node_list<V: FnMut(P<Node>) -> bool + ?Sized>(
 }
 
 #[inline]
-pub(crate) fn visit_modifiers<V: FnMut(P<Node>) -> bool + ?Sized>(
+pub(crate) fn visit_modifiers<'db, V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(
     v: &mut V,
-    modifiers: Option<P<ModifierList>>,
+    modifiers: Option<P<'db, ModifierList<'db>>>,
 ) -> bool {
     match modifiers {
         Some(list) => visit_nodes(v, list.list.nodes()),
@@ -77,14 +81,14 @@ pub(crate) fn same_slice<T>(a: &[T], b: &[T]) -> bool {
 
 // NodeFactory
 
-pub type NodeHook = Rc<dyn Fn(P<Node>)>;
-pub type NodeUpdateHook = Rc<dyn Fn(P<Node>, P<Node>)>;
+pub type NodeHook<'db> = Rc<dyn Fn(P<'db, Node<'db>>) + 'db>;
+pub type NodeUpdateHook<'db> = Rc<dyn Fn(P<'db, Node<'db>>, P<'db, Node<'db>>) + 'db>;
 
 #[derive(Default, Clone)]
-pub struct NodeFactoryHooks {
-    pub on_create: Option<NodeHook>, // Hooks the creation of a node.
-    pub on_update: Option<NodeUpdateHook>, // Hooks the updating of a node.
-    pub on_clone: Option<NodeUpdateHook>, // Hooks the cloning of a node.
+pub struct NodeFactoryHooks<'db> {
+    pub on_create: Option<NodeHook<'db>>, // Hooks the creation of a node.
+    pub on_update: Option<NodeUpdateHook<'db>>, // Hooks the updating of a node.
+    pub on_clone: Option<NodeUpdateHook<'db>>, // Hooks the cloning of a node.
 }
 
 /// Go `*ast.NodeFactory`.
@@ -93,53 +97,59 @@ pub struct NodeFactoryHooks {
 /// hooks and counters), like copying the Go pointer. So `f.new_x(f.new_y())` works and a factory can be
 /// shared by a visitor, the node builder and an emit context.
 #[derive(Clone)]
-pub struct NodeFactory {
-    pub(crate) hooks: NodeFactoryHooks,
+pub struct NodeFactory<'db> {
+    pub db: crate::Db<'db>,
+    local: &'db tsrs_core::arena::RecordArena,
+    pub(crate) hooks: NodeFactoryHooks<'db>,
     node_count: Rc<Cell<usize>>,
     pub(crate) text_count: Rc<Cell<usize>>,
-    /// tsrs-only: nodes and lists go to the thread's scratch region when one is entered (`P::new_scratch`), also
-    /// while the checker has escaped from it: the factory of a per-file emit context, whose nodes die with the file
-    /// (notes/mem-emit-regions.md).
-    scratch: bool,
 }
 
-impl Default for NodeFactory {
-    fn default() -> Self {
-        new_node_factory(NodeFactoryHooks::default())
+impl<'db> NodeFactory<'db> {
+    pub fn fresh(db: crate::Db<'db>) -> Self {
+        new_node_factory(db, NodeFactoryHooks::default())
     }
 }
 
-pub fn new_node_factory(hooks: NodeFactoryHooks) -> NodeFactory {
-    new_node_factory_ex(hooks, false)
+pub fn new_node_factory<'db>(db: crate::Db<'db>, hooks: NodeFactoryHooks<'db>) -> NodeFactory<'db> {
+    NodeFactory {
+        db,
+        local: db.local(),
+        hooks,
+        node_count: Rc::default(),
+        text_count: Rc::default(),
+    }
 }
 
-/// `new_node_factory`; `scratch`: see `NodeFactory::scratch`.
-pub fn new_node_factory_ex(hooks: NodeFactoryHooks, scratch: bool) -> NodeFactory {
-    NodeFactory { hooks, node_count: Rc::default(), text_count: Rc::default(), scratch }
-}
-
-fn node_header(kind: Kind, data_tag: NodeDataTag) -> Node {
-    Node {
-        header: NodeHeader::new(kind, data_tag),
+fn node_fields(loc: TextRange) -> NodeFields {
+    NodeFields {
         flags: OwnedCell::new(NodeFlags::None),
         id: AtomicU32::new(0),
-        loc: LocationCell::new(undefined_text_range()),
+        loc: LocationCell::new(loc),
     }
+}
+
+fn new_header<'db>(kind: Kind, marker: u8, tag: NodeDataTag) -> NodeHeader<'db> {
+    NodeHeader::new(kind, kind as u16, marker << 1, tag)
 }
 
 /// Creates a node that no factory makes (flow data), whose data struct is `data`.
-pub(crate) fn new_node<T: NodePayload>(kind: Kind, data: T) -> P<Node> {
-    P::new_with_data(node_header(kind, T::TAG), data)
+pub(crate) fn new_node<'db, T: NodePayload<'db>>(
+    db: crate::Db<'db>,
+    kind: Kind,
+    data: T,
+) -> P<'db, Node<'db>> {
+    data.allocate(db, db.local(), new_header(kind, 0, T::TAG), node_fields(undefined_text_range()))
 }
 
-impl NodeFactory {
-    pub fn new(hooks: NodeFactoryHooks) -> NodeFactory {
-        new_node_factory(hooks)
+impl<'db> NodeFactory<'db> {
+    pub fn new(db: crate::Db<'db>, hooks: NodeFactoryHooks<'db>) -> NodeFactory<'db> {
+        new_node_factory(db, hooks)
     }
 
     /// Publish the initialized node to the factory's hook.
     #[inline]
-    fn created(&self, node: P<Node>) -> P<Node> {
+    fn created(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.node_count.set(self.node_count.get() + 1);
         if let Some(on_create) = &self.hooks.on_create {
             on_create(node);
@@ -149,18 +159,30 @@ impl NodeFactory {
 
     /// Creates a node whose data struct is `data` (Go: the data struct embeds `NodeBase`, one allocation).
     #[inline]
-    pub(crate) fn new_node<T: NodePayload>(&self, kind: Kind, data: T) -> P<Node> {
-        self.created(P::new_with_data_in(self.scratch, node_header(kind, T::TAG), data))
+    pub(crate) fn new_node<T: NodePayload<'db>>(&self, kind: Kind, data: T) -> P<'db, Node<'db>> {
+        self.created(data.allocate(
+            self.db,
+            self.local,
+            new_header(kind, 0, T::TAG),
+            node_fields(undefined_text_range()),
+        ))
     }
 
     /// Initialize both the source range and the identifier's storage tag before
     /// any creation hook can read the name.
     #[inline]
-    pub(crate) fn new_identifier_node(&self, data: Identifier, tag: u8, loc: TextRange) -> P<Node> {
-        let mut node = node_header(Kind::Identifier, NodeDataTag::Identifier);
-        node.header = node.header.with_identifier_text_tag(tag);
-        node.loc = LocationCell::new(loc);
-        self.created(P::new_with_data_in(self.scratch, node, data))
+    pub(crate) fn new_identifier_node(
+        &self,
+        data: Identifier<'db>,
+        tag: u8,
+        loc: TextRange,
+    ) -> P<'db, Node<'db>> {
+        self.created(data.allocate(
+            self.db,
+            self.local,
+            new_header(Kind::Identifier, tag, NodeDataTag::Identifier),
+            node_fields(loc),
+        ))
     }
 
     pub fn node_count(&self) -> usize {
@@ -171,35 +193,28 @@ impl NodeFactory {
         self.text_count.get()
     }
 
-    /// Whether this factory allocates in the scratch region (see `NodeFactory::scratch`).
+    /// Copy text into the same graph as the node.
     #[inline]
-    pub fn is_scratch(&self) -> bool {
-        self.scratch
-    }
-
-    /// Copies `s` for a node this factory creates (identifier and literal text): into the scratch region for a
-    /// scratch factory, like the node.
-    #[inline]
-    pub fn alloc_text(&self, s: &str) -> &'static str {
-        if self.scratch { tsrs_core::alloc_str_scratch(s) } else { alloc_str(s) }
+    pub fn alloc_text(&self, s: &str) -> &'db str {
+        self.local.alloc_str(s)
     }
 
     #[inline]
-    fn alloc_nodes_vec(&self, nodes: Vec<P<Node>>) -> &'static [P<Node>] {
-        if self.scratch { tsrs_core::alloc_vec_scratch(nodes) } else { alloc_vec(nodes) }
+    fn alloc_nodes_vec(&self, nodes: Vec<P<'db, Node<'db>>>) -> &'db [P<'db, Node<'db>>] {
+        self.local.alloc_vec_dropless(nodes)
     }
 
     #[inline]
-    fn alloc_nodes_slice(&self, nodes: &[P<Node>]) -> &'static [P<Node>] {
-        if self.scratch { tsrs_core::alloc_slice_scratch(nodes) } else { alloc_slice(nodes) }
+    fn alloc_nodes_slice(&self, nodes: &[P<'db, Node<'db>>]) -> &'db [P<'db, Node<'db>>] {
+        self.local.alloc_slice(nodes)
     }
 }
 
-pub(crate) fn update_node(
-    updated: P<Node>,
-    original: P<Node>,
-    hooks: &NodeFactoryHooks,
-) -> P<Node> {
+pub(crate) fn update_node<'db>(
+    updated: P<'db, Node<'db>>,
+    original: P<'db, Node<'db>>,
+    hooks: &NodeFactoryHooks<'db>,
+) -> P<'db, Node<'db>> {
     if updated != original {
         updated.flags.set(original.flags.get());
         updated.loc.set(original.loc.get());
@@ -210,7 +225,11 @@ pub(crate) fn update_node(
     updated
 }
 
-pub(crate) fn clone_node(updated: P<Node>, original: P<Node>, hooks: &NodeFactoryHooks) -> P<Node> {
+pub(crate) fn clone_node<'db>(
+    updated: P<'db, Node<'db>>,
+    original: P<'db, Node<'db>>,
+    hooks: &NodeFactoryHooks<'db>,
+) -> P<'db, Node<'db>> {
     update_node(updated, original, hooks);
     if updated != original
         && let Some(on_clone) = &hooks.on_clone
@@ -222,7 +241,7 @@ pub(crate) fn clone_node(updated: P<Node>, original: P<Node>, hooks: &NodeFactor
 
 // NodeList
 
-pub struct NodeList(NodeListData);
+pub struct NodeList<'db>(NodeListData<'db>);
 
 // TextRange is two four-byte positions. An atomic cell must see an eight-byte
 // aligned value to read and write the whole range without a fallback lock.
@@ -260,18 +279,18 @@ pub struct NodeListLocation {
 
 // Keep ordinary lists inline. Lazy and missing lists use the slice's
 // non-null niche and keep the location in a separate record.
-enum NodeListData {
-    Eager { nodes: ThinSlice<P<Node>>, location: NodeListLocation },
-    Indirect(P<IndirectNodeList>),
+enum NodeListData<'db> {
+    Eager { nodes: ThinSlice<'db, P<'db, Node<'db>>>, location: NodeListLocation },
+    Indirect(P<'db, IndirectNodeList<'db>>),
 }
 
-struct IndirectNodeList {
+pub struct IndirectNodeList<'db> {
     location: NodeListLocation,
     // None marks a missing list. An ordinary empty list is eager.
-    record: Option<P<crate::lazylist::LazyNodeList>>,
+    record: Option<P<'db, crate::lazylist::LazyNodeList<'db>>>,
 }
 
-impl std::ops::Deref for NodeList {
+impl std::ops::Deref for NodeList<'_> {
     type Target = NodeListLocation;
 
     #[inline]
@@ -283,60 +302,81 @@ impl std::ops::Deref for NodeList {
     }
 }
 
-const _: () = assert!(std::mem::size_of::<NodeList>() == 16);
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(std::mem::size_of::<NodeList>() == 16);
+};
 
-impl NodeFactory {
-    pub fn new_node_list(&self, nodes: Vec<P<Node>>) -> P<NodeList> {
+impl<'db> NodeFactory<'db> {
+    pub fn new_node_list(&self, nodes: Vec<P<'db, Node<'db>>>) -> P<'db, NodeList<'db>> {
         self.new_node_list_from_static(self.alloc_nodes_vec(nodes))
     }
 
-    pub fn new_node_list_from_slice(&self, nodes: &[P<Node>]) -> P<NodeList> {
+    pub fn new_node_list_from_slice(&self, nodes: &[P<'db, Node<'db>>]) -> P<'db, NodeList<'db>> {
         self.new_node_list_at(undefined_text_range(), nodes)
     }
 
-    pub fn new_node_list_at(&self, loc: TextRange, nodes: &[P<Node>]) -> P<NodeList> {
-        P::new_in(self.scratch, NodeList::new(loc, self.alloc_nodes_slice(nodes)))
+    pub fn new_node_list_at(
+        &self,
+        loc: TextRange,
+        nodes: &[P<'db, Node<'db>>],
+    ) -> P<'db, NodeList<'db>> {
+        crate::store_local(
+            self.db,
+            self.local,
+            NodeList::new(self.db, loc, self.alloc_nodes_slice(nodes)),
+        )
     }
 
     /// Store the existing slice without copying it.
-    pub fn new_node_list_from_static(&self, nodes: &'static [P<Node>]) -> P<NodeList> {
-        P::new_in(self.scratch, NodeList::new(undefined_text_range(), nodes))
+    pub fn new_node_list_from_static(
+        &self,
+        nodes: &'db [P<'db, Node<'db>>],
+    ) -> P<'db, NodeList<'db>> {
+        crate::store_local(
+            self.db,
+            self.local,
+            NodeList::new(self.db, undefined_text_range(), nodes),
+        )
     }
 
     /// A member list parsed on first use (`lazylist`).
     pub fn new_lazy_node_list(
         &self,
         loc: TextRange,
-        record: P<crate::lazylist::LazyNodeList>,
-    ) -> P<NodeList> {
+        record: P<'db, crate::lazylist::LazyNodeList<'db>>,
+    ) -> P<'db, NodeList<'db>> {
         self.indirect_node_list(loc, Some(record))
     }
 
     /// A syntactically required list omitted from the source.
-    pub fn new_missing_node_list(&self, loc: TextRange) -> P<NodeList> {
+    pub fn new_missing_node_list(&self, loc: TextRange) -> P<'db, NodeList<'db>> {
         self.indirect_node_list(loc, None)
     }
 
     fn indirect_node_list(
         &self,
         loc: TextRange,
-        record: Option<P<crate::lazylist::LazyNodeList>>,
-    ) -> P<NodeList> {
+        record: Option<P<'db, crate::lazylist::LazyNodeList<'db>>>,
+    ) -> P<'db, NodeList<'db>> {
         let location = NodeListLocation { loc: LocationCell::new(loc) };
-        let list = P::new_in(self.scratch, IndirectNodeList { location, record });
-        P::new_in(self.scratch, NodeList(NodeListData::Indirect(list)))
+        let list = crate::store_local(self.db, self.local, IndirectNodeList { location, record });
+        crate::store_local(self.db, self.local, NodeList(NodeListData::Indirect(list)))
     }
 }
 
-impl NodeList {
+impl<'db> NodeList<'db> {
     /// A list value (callers allocate it with `P::new`); `nodes()` returns `nodes` (same slice).
     #[inline]
-    pub fn new(loc: TextRange, nodes: &'static [P<Node>]) -> NodeList {
+    pub fn new(
+        db: crate::Db<'db>,
+        loc: TextRange,
+        nodes: &'db [P<'db, Node<'db>>],
+    ) -> NodeList<'db> {
         let location = NodeListLocation { loc: LocationCell::new(loc) };
-        NodeList(NodeListData::Eager { nodes: ThinSlice::new(nodes), location })
+        NodeList(NodeListData::Eager { nodes: ThinSlice::new(db, nodes), location })
     }
     #[inline]
-    pub fn nodes(&self) -> &'static [P<Node>] {
+    pub fn nodes(&self) -> &'db [P<'db, Node<'db>>] {
         match &self.0 {
             NodeListData::Eager { nodes, .. } => nodes.get(),
             NodeListData::Indirect(list) => list.record.map_or(&[], |record| record.force_nodes()),
@@ -345,7 +385,7 @@ impl NodeList {
 
     /// The record of a list made by `new_lazy_node_list`, even after forcing.
     #[inline]
-    pub fn lazy_record(&self) -> Option<P<crate::lazylist::LazyNodeList>> {
+    pub fn lazy_record(&self) -> Option<P<'db, crate::lazylist::LazyNodeList<'db>>> {
         match &self.0 {
             NodeListData::Eager { .. } => None,
             NodeListData::Indirect(list) => list.record,
@@ -376,52 +416,56 @@ impl NodeList {
         matches!(&self.0, NodeListData::Indirect(list) if list.record.is_none())
     }
 
-    pub fn clone_list(&self, f: &NodeFactory) -> P<NodeList> {
+    pub fn clone_list(&self, f: &NodeFactory<'db>) -> P<'db, NodeList<'db>> {
         if self.is_missing() {
             return f.new_missing_node_list(self.loc());
         }
-        P::new_in(f.scratch, NodeList::new(self.loc.get(), self.nodes()))
+        crate::store_local(f.db, f.local, NodeList::new(f.db, self.loc.get(), self.nodes()))
     }
 }
 
 // ModifierList
 
-pub struct ModifierList {
-    pub list: P<NodeList>,
+pub struct ModifierList<'db> {
+    pub list: P<'db, NodeList<'db>>,
     pub modifier_flags: ModifierFlags,
 }
 
-impl NodeFactory {
-    pub fn new_modifier_list(&self, nodes: Vec<P<Node>>) -> P<ModifierList> {
+impl<'db> NodeFactory<'db> {
+    pub fn new_modifier_list(&self, nodes: Vec<P<'db, Node<'db>>>) -> P<'db, ModifierList<'db>> {
         self.new_modifier_list_from_static(undefined_text_range(), self.alloc_nodes_vec(nodes))
     }
 
-    pub fn new_modifier_list_from_slice(&self, nodes: &[P<Node>]) -> P<ModifierList> {
+    pub fn new_modifier_list_from_slice(
+        &self,
+        nodes: &[P<'db, Node<'db>>],
+    ) -> P<'db, ModifierList<'db>> {
         self.new_modifier_list_at(undefined_text_range(), nodes)
     }
 
-    pub fn new_modifier_list_at(&self, loc: TextRange, nodes: &[P<Node>]) -> P<ModifierList> {
+    pub fn new_modifier_list_at(
+        &self,
+        loc: TextRange,
+        nodes: &[P<'db, Node<'db>>],
+    ) -> P<'db, ModifierList<'db>> {
         self.new_modifier_list_from_static(loc, self.alloc_nodes_slice(nodes))
     }
 
     fn new_modifier_list_from_static(
         &self,
         loc: TextRange,
-        nodes: &'static [P<Node>],
-    ) -> P<ModifierList> {
-        P::new_in(
-            self.scratch,
-            ModifierList {
-                list: P::new_in(self.scratch, NodeList::new(loc, nodes)),
-                modifier_flags: modifiers_to_flags(nodes),
-            },
-        )
+        nodes: &'db [P<'db, Node<'db>>],
+    ) -> P<'db, ModifierList<'db>> {
+        self.local.alloc_dropless(ModifierList {
+            list: crate::store_local(self.db, self.local, NodeList::new(self.db, loc, nodes)),
+            modifier_flags: modifiers_to_flags(nodes),
+        })
     }
 }
 
-impl ModifierList {
+impl<'db> ModifierList<'db> {
     #[inline]
-    pub fn nodes(&self) -> &'static [P<Node>] {
+    pub fn nodes(&self) -> &'db [P<'db, Node<'db>>] {
         self.list.nodes()
     }
     #[inline]
@@ -441,14 +485,15 @@ impl ModifierList {
         self.list.has_trailing_comma()
     }
 
-    pub fn clone_list(&self, f: &NodeFactory) -> P<ModifierList> {
-        P::new_in(
-            f.scratch,
-            ModifierList {
-                list: P::new_in(f.scratch, NodeList::new(self.list.loc.get(), self.list.nodes())),
-                modifier_flags: self.modifier_flags,
-            },
-        )
+    pub fn clone_list(&self, f: &NodeFactory<'db>) -> P<'db, ModifierList<'db>> {
+        f.local.alloc_dropless(ModifierList {
+            list: crate::store_local(
+                f.db,
+                f.local,
+                NodeList::new(f.db, self.list.loc.get(), self.list.nodes()),
+            ),
+            modifier_flags: self.modifier_flags,
+        })
     }
 }
 
@@ -471,211 +516,64 @@ pub struct SyntheticTypeId {
 /// The header is 24 bytes: the kind, the data tag and the parent pointer share one word (`NodeHeader`),
 /// and the id is stored in 32 bits (ordinary ids are 31-bit; the high bit tags ids from a checker's reserved
 /// 64-bit block range, decoded by `get_node_id`).
-pub struct Node {
-    header: NodeHeader,
+#[repr(transparent)]
+#[derive(ref_cast::RefCast)]
+pub struct Node<'db>(NodeRecord<'db>);
+
+#[doc(hidden)]
+pub struct NodeFields {
     pub flags: OwnedCell<NodeFlags>,
     pub(crate) id: AtomicU32,
     pub(crate) loc: LocationCell, // set_loc() (compact identifiers derive their text from the end)
 }
 
-const _: () = {
-    assert!(std::mem::size_of::<Node>() == 24);
-    // Node allocations must stay off the region's destructor list.
-    assert!(!std::mem::needs_drop::<Node>());
-    assert!(!std::mem::needs_drop::<NodeList>());
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    {
+        assert!(std::mem::size_of::<Node>() == 24);
+        // Node allocations must stay off the region's destructor list.
+        assert!(!std::mem::needs_drop::<Node>());
+        assert!(!std::mem::needs_drop::<NodeList>());
+    };
 };
 
-// A four-byte parent leaves room for both enum values and two marker bits.
-// Use the handle key type selected by tsrs_core so feature unification cannot
-// put the AST and allocator in different pointer modes.
-trait ParentLayout {
-    type Header: HeaderFields;
-}
+type NodeHeader<'db> = tsrs_core::ptr::record::Parent<'db, Node<'db>, Kind, NodeDataTag>;
+type NodeRecord<'db> = tsrs_core::ptr::record::Record<NodeFamily<'db>, NodeFields, NodeHeader<'db>>;
+pub type NodeAlloc<'db, T> =
+    tsrs_core::ptr::record::Block<NodeFamily<'db>, NodeFields, NodeHeader<'db>, T>;
 
-impl ParentLayout for u32 {
-    type Header = DirectHeader;
-}
-impl ParentLayout for usize {
-    #[cfg(target_pointer_width = "32")]
-    type Header = DirectHeader;
-    #[cfg(target_pointer_width = "64")]
-    type Header = NodeHeaderWord;
-}
-
-type NodeHeader = <tsrs_core::PKey as ParentLayout>::Header;
-
-trait HeaderFields: Sized {
-    fn new(kind: Kind, data_tag: NodeDataTag) -> Self;
-    fn kind(&self) -> Kind;
-    fn data_tag(&self) -> NodeDataTag;
-    fn parent(&self) -> Option<P<Node>>;
-    fn set_parent(&self, parent: Option<P<Node>>);
-    fn with_identifier_text_tag(self, tag: u8) -> Self;
-    fn identifier_text_tag(&self) -> u8;
-    fn mark_trailing_comma(&self);
-    fn has_trailing_comma(&self) -> bool;
-}
-
-#[repr(C, align(8))]
-struct DirectHeader {
-    parent: OwnedCell<Option<P<Node>>>,
-    kind: Kind,
-    data_tag: NodeDataTag,
-    markers: OwnedCell<u8>,
-}
-
-impl DirectHeader {
-    const TRAILING_COMMA: u8 = 2;
-}
-
-impl HeaderFields for DirectHeader {
+impl std::ops::Deref for Node<'_> {
+    type Target = NodeFields;
     #[inline]
-    fn new(kind: Kind, data_tag: NodeDataTag) -> Self {
-        Self { parent: OwnedCell::new(None), kind, data_tag, markers: OwnedCell::new(0) }
-    }
-    #[inline]
-    fn kind(&self) -> Kind {
-        self.kind
-    }
-    #[inline]
-    fn data_tag(&self) -> NodeDataTag {
-        self.data_tag
-    }
-    #[inline]
-    fn parent(&self) -> Option<P<Node>> {
-        self.parent.get()
-    }
-    #[inline]
-    fn set_parent(&self, parent: Option<P<Node>>) {
-        self.parent.set(parent);
-    }
-    #[inline]
-    fn with_identifier_text_tag(self, tag: u8) -> Self {
-        debug_assert!(tag < 64 && self.markers.get() == 0);
-        Self { markers: OwnedCell::new(tag << 2), ..self }
-    }
-    #[inline]
-    fn identifier_text_tag(&self) -> u8 {
-        self.markers.get() >> 2
-    }
-    #[inline]
-    fn mark_trailing_comma(&self) {
-        self.markers.set(self.markers.get() | Self::TRAILING_COMMA);
-    }
-    #[inline]
-    fn has_trailing_comma(&self) -> bool {
-        self.markers.get() & Self::TRAILING_COMMA != 0
+    fn deref(&self) -> &NodeFields {
+        self.0.fields()
     }
 }
 
-// Plain 64-bit parents leave 19 bits for kind, payload tag and two markers.
-// Keep their publication together when changing a parent or a comma marker.
-#[cfg(target_pointer_width = "64")]
-struct NodeHeaderWord(OwnedCell<tsrs_core::ptr::HeaderLink<'static, Node>>);
-
-#[cfg(target_pointer_width = "64")]
-impl NodeHeaderWord {
-    const KIND_BITS: u32 = 9;
-    const KIND_MASK: u32 = (1 << Self::KIND_BITS) - 1;
-    const FIXED_END_BIT: u32 = 1 << (Self::KIND_BITS + 8);
-    const TRAILING_COMMA_BIT: u32 = Self::FIXED_END_BIT << 1;
-}
-
-#[cfg(target_pointer_width = "64")]
-impl HeaderFields for NodeHeaderWord {
+impl<'db> Node<'db> {
     #[inline]
-    fn new(kind: Kind, data_tag: NodeDataTag) -> Self {
-        let metadata = (kind as u32) | ((data_tag as u32) << Self::KIND_BITS);
-        Self(OwnedCell::new(tsrs_core::ptr::HeaderLink::new(None, metadata)))
+    pub(crate) fn handle(record: &'db NodeRecord<'db>) -> P<'db, Self> {
+        use ref_cast::RefCast;
+        record.handle(Self::ref_cast(record))
     }
-
     #[inline]
-    fn kind(&self) -> Kind {
-        Kind::from_i16((self.0.get().metadata() & Self::KIND_MASK) as i16)
-    }
-
-    #[inline]
-    fn data_tag(&self) -> NodeDataTag {
-        NodeDataTag::from_u8((self.0.get().metadata() >> Self::KIND_BITS) as u8)
-    }
-
-    #[inline]
-    fn parent(&self) -> Option<P<Node>> {
-        self.0.get().parent()
-    }
-
-    #[inline]
-    fn set_parent(&self, parent: Option<P<Node>>) {
-        self.0.set(tsrs_core::ptr::HeaderLink::new(parent, self.0.get().metadata()));
-    }
-
-    #[inline]
-    fn with_identifier_text_tag(self, tag: u8) -> Self {
-        if tag == 0 {
-            return self;
-        }
-        let link = self.0.get();
-        Self(OwnedCell::new(tsrs_core::ptr::HeaderLink::new(
-            link.parent(),
-            link.metadata() | Self::FIXED_END_BIT,
-        )))
-    }
-
-    #[inline]
-    fn identifier_text_tag(&self) -> u8 {
-        u8::from(self.0.get().metadata() & Self::FIXED_END_BIT != 0)
-    }
-
-    #[inline]
-    fn mark_trailing_comma(&self) {
-        let link = self.0.get();
-        self.0.set(tsrs_core::ptr::HeaderLink::new(
-            link.parent(),
-            link.metadata() | Self::TRAILING_COMMA_BIT,
-        ));
-    }
-
-    #[inline]
-    fn has_trailing_comma(&self) -> bool {
-        self.0.get().metadata() & Self::TRAILING_COMMA_BIT != 0
-    }
-}
-
-#[cfg(target_pointer_width = "64")]
-const _: () = {
-    assert!((Kind::Count as u32) <= NodeHeaderWord::KIND_MASK);
-    assert!(NodeHeaderWord::KIND_BITS + 10 == tsrs_core::ptr::HeaderLink::<Node>::METADATA_BITS);
-};
-
-/// One allocation holds a node header followed by its payload.
-///
-/// The header starts at offset zero. Every payload starts at byte 24.
-pub type NodeAlloc<T> = tsrs_core::ptr::WithHeader<Node, T>;
-
-impl<'a, T> crate::generated::projection::Projection<'a, T> {
-    #[inline]
-    pub(crate) fn get(self) -> &'a T {
-        let (node, offset) = self.parts();
-        // SAFETY: only the projection module constructs a token, pairing the
-        // borrowed node with the checked payload or field of that allocation.
-        // The factory derives its tag from the same sealed payload type.
-        unsafe { tsrs_core::ptr::arena_neighbor(node, offset as isize) }
+    pub(crate) fn payload<T: NodePayload<'db>>(&self) -> &T {
+        self.0.payload(T::VARIANT)
     }
 }
 
 // Node accessors. Accessors that dispatch over the node data (name(), modifiers(), *_data(), as_*(),
 // for_each_child(), ...) are generated in generated.rs.
 
-impl Node {
+impl<'db> Node<'db> {
     #[inline]
     pub fn kind(&self) -> Kind {
-        self.header.kind()
+        self.0.label().kind(|code| Kind::from_i16(code as i16))
     }
 
     /// Which data struct follows this node's header.
     #[inline]
     pub fn data_tag(&self) -> NodeDataTag {
-        self.header.data_tag()
+        self.0.label().variant(NodeDataTag::from_u8)
     }
 
     #[inline]
@@ -693,7 +591,7 @@ impl Node {
     #[inline]
     pub(crate) fn identifier_text_tag(&self) -> u8 {
         debug_assert_eq!(self.data_tag(), NodeDataTag::Identifier);
-        self.header.identifier_text_tag()
+        self.0.label().markers() >> 1
     }
     #[inline]
     pub fn set_loc(&self, loc: TextRange) {
@@ -711,26 +609,26 @@ impl Node {
         self.flags.set(flags);
     }
     #[inline]
-    pub fn parent(&self) -> Option<P<Node>> {
-        self.header.parent()
+    pub fn parent(&self) -> Option<P<'db, Node<'db>>> {
+        self.0.label().parent()
     }
     #[inline]
-    pub fn set_parent(&self, parent: Option<P<Node>>) {
-        self.header.set_parent(parent);
+    pub fn set_parent(&self, parent: Option<P<'db, Node<'db>>>) {
+        self.0.label().set_parent(parent);
     }
 
     #[inline]
     pub fn has_trailing_comma_marker(&self) -> bool {
-        self.header.has_trailing_comma()
+        self.0.label().markers() & 1 != 0
     }
 
     #[inline]
     pub fn mark_trailing_comma(&self) {
-        self.header.mark_trailing_comma();
+        self.0.label().mark(1);
     }
 
     /// Go `IterChildren`: the children in `for_each_child` order.
-    pub fn iter_children(&self) -> Vec<P<Node>> {
+    pub fn iter_children(&self) -> Vec<P<'db, Node<'db>>> {
         let mut children = Vec::new();
         self.for_each_child(&mut |child| {
             children.push(child);
@@ -739,11 +637,11 @@ impl Node {
         children
     }
 
-    pub fn parameter_list(&self) -> Option<P<NodeList>> {
+    pub fn parameter_list(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_data().unwrap().parameters.get()
     }
 
-    pub fn parameters(&self) -> &'static [P<Node>] {
+    pub fn parameters(&self) -> &'db [P<'db, Node<'db>>] {
         match self.parameter_list() {
             Some(list) => list.nodes(),
             None => &[],
@@ -754,7 +652,7 @@ impl Node {
         format!("{:?}", self.kind())
     }
 
-    pub fn decorators(&self) -> Vec<P<Node>> {
+    pub fn decorators(&self) -> Vec<P<'db, Node<'db>>> {
         match self.modifiers() {
             None => Vec::new(),
             Some(modifiers) => {
@@ -765,29 +663,29 @@ impl Node {
 
     /// Go `AsMutable()`: in Rust the mutators live on `Node` directly.
     #[inline]
-    pub fn as_mutable(&self) -> &Node {
+    pub fn as_mutable(&self) -> &Node<'db> {
         self
     }
 
-    pub fn set_modifiers(&self, modifiers: Option<P<ModifierList>>) {
+    pub fn set_modifiers(&self, modifiers: Option<P<'db, ModifierList<'db>>>) {
         self.set_modifiers_data(modifiers);
     }
 
-    pub fn symbol(&self) -> Option<P<Symbol>> {
+    pub fn symbol(&self) -> Option<P<'db, Symbol<'db>>> {
         match self.declaration_data() {
             Some(data) => data.symbol.get(),
             None => None,
         }
     }
 
-    pub fn local_symbol(&self) -> Option<P<Symbol>> {
+    pub fn local_symbol(&self) -> Option<P<'db, Symbol<'db>>> {
         match self.exportable_data() {
             Some(data) => data.local_symbol.get(),
             None => None,
         }
     }
 
-    pub fn locals(&self) -> Option<P<SymbolTable>> {
+    pub fn locals(&self) -> Option<P<'db, SymbolTable<'db>>> {
         match self.locals_container_data() {
             Some(data) => data.locals.get(),
             None => None,
@@ -802,7 +700,7 @@ impl Node {
 
     /// Go `node.FlowNodeData().FlowNode` (nil when the node has no flow node data).
     #[inline]
-    pub fn flow_node(&self) -> Option<P<FlowNode>> {
+    pub fn flow_node(&self) -> Option<P<'db, FlowNode<'db>>> {
         if let Some(identifier) = self.try_identifier() {
             return identifier.flow_node();
         }
@@ -814,14 +712,14 @@ impl Node {
 
     /// Go `node.FlowNodeData().FlowNode = flow`; panics when the node has no flow node data (Go: nil dereference).
     #[inline]
-    pub fn set_flow_node(&self, flow: Option<P<FlowNode>>) {
+    pub fn set_flow_node(&self, flow: Option<P<'db, FlowNode<'db>>>) {
         if let Some(identifier) = self.try_identifier() {
             return identifier.set_flow_node(flow);
         }
         self.flow_node_base().expect("node has no flow node data").flow_node.set(flow);
     }
 
-    pub fn body(&self) -> Option<P<Node>> {
+    pub fn body(&self) -> Option<P<'db, Node<'db>>> {
         match self.body_data() {
             Some(data) => data.body,
             None => None,
@@ -831,7 +729,7 @@ impl Node {
     /// Go `Text()`. Joined texts (`JsxNamespacedName`, `JSDoc` text) are allocated in the arena. Identifiers
     /// (most calls) inline; the other kinds out of line.
     #[inline]
-    pub fn text(&self) -> &'static str {
+    pub fn text(&self) -> &'db str {
         if let Some(identifier) = self.try_identifier() {
             return identifier.text();
         }
@@ -839,7 +737,7 @@ impl Node {
     }
 
     #[inline(never)]
-    fn text_of_non_identifier(&self) -> &'static str {
+    fn text_of_non_identifier(&self) -> &'db str {
         match self.kind() {
             Kind::Identifier => self.as_identifier().text(),
             Kind::PrivateIdentifier => self.as_private_identifier().text(),
@@ -855,18 +753,30 @@ impl Node {
             Kind::TemplateTail => self.as_template_tail().text(),
             Kind::JsxNamespacedName => {
                 let n = self.as_jsx_namespaced_name();
-                alloc_str(&format!("{}:{}", n.namespace.text(), n.name.text()))
+                alloc_str(n.db, &format!("{}:{}", n.namespace.text(), n.name.text()))
             }
             Kind::RegularExpressionLiteral => self.as_regular_expression_literal().text(),
-            Kind::JSDocText => join_texts(self.as_jsdoc_text().text()),
-            Kind::JSDocLink => join_texts(self.as_jsdoc_link().text()),
-            Kind::JSDocLinkCode => join_texts(self.as_jsdoc_link_code().text()),
-            Kind::JSDocLinkPlain => join_texts(self.as_jsdoc_link_plain().text()),
+            Kind::JSDocText => {
+                let node = self.as_jsdoc_text();
+                join_texts(node.jsdoc_comment_base.db, node.text())
+            }
+            Kind::JSDocLink => {
+                let node = self.as_jsdoc_link();
+                join_texts(node.jsdoc_comment_base.db, node.text())
+            }
+            Kind::JSDocLinkCode => {
+                let node = self.as_jsdoc_link_code();
+                join_texts(node.jsdoc_comment_base.db, node.text())
+            }
+            Kind::JSDocLinkPlain => {
+                let node = self.as_jsdoc_link_plain();
+                join_texts(node.jsdoc_comment_base.db, node.text())
+            }
             _ => panic!("Unhandled case in Node.Text: {:?}", self.kind()),
         }
     }
 
-    pub fn expression(&self) -> Option<P<Node>> {
+    pub fn expression(&self) -> Option<P<'db, Node<'db>>> {
         match self.data_tag() {
             NodeDataTag::PropertyAccessExpression => {
                 Some(self.as_property_access_expression().expression)
@@ -923,7 +833,7 @@ impl Node {
         }
     }
 
-    pub fn raw_text(&self) -> &'static str {
+    pub fn raw_text(&self) -> &'db str {
         match self.kind() {
             Kind::TemplateHead => self.as_template_head().raw_text(),
             Kind::TemplateMiddle => self.as_template_middle().raw_text(),
@@ -934,7 +844,7 @@ impl Node {
 
     /// Go `MutableNode.SetExpression`. Only the kinds the reparser mutates have a mutable `expression`
     /// field in this port; the other Go cases panic.
-    pub fn set_expression(&self, expr: P<Node>) {
+    pub fn set_expression(&self, expr: P<'db, Node<'db>>) {
         match self.kind() {
             Kind::ParenthesizedExpression => {
                 self.as_parenthesized_expression().expression.set(expr);
@@ -945,7 +855,7 @@ impl Node {
         }
     }
 
-    pub fn argument_list(&self) -> Option<P<NodeList>> {
+    pub fn argument_list(&self) -> Option<P<'db, NodeList<'db>>> {
         match self.kind() {
             Kind::CallExpression => Some(self.as_call_expression().arguments),
             Kind::NewExpression => self.as_new_expression().arguments,
@@ -953,14 +863,14 @@ impl Node {
         }
     }
 
-    pub fn arguments(&self) -> &'static [P<Node>] {
+    pub fn arguments(&self) -> &'db [P<'db, Node<'db>>] {
         match self.argument_list() {
             Some(list) => list.nodes(),
             None => &[],
         }
     }
 
-    pub fn type_argument_list(&self) -> Option<P<NodeList>> {
+    pub fn type_argument_list(&self) -> Option<P<'db, NodeList<'db>>> {
         match self.kind() {
             Kind::CallExpression => self.as_call_expression().type_arguments(),
             Kind::NewExpression => self.as_new_expression().type_arguments(),
@@ -977,14 +887,14 @@ impl Node {
         }
     }
 
-    pub fn type_arguments(&self) -> &'static [P<Node>] {
+    pub fn type_arguments(&self) -> &'db [P<'db, Node<'db>>] {
         match self.type_argument_list() {
             Some(list) => list.nodes(),
             None => &[],
         }
     }
 
-    pub fn type_parameter_list(&self) -> Option<P<NodeList>> {
+    pub fn type_parameter_list(&self) -> Option<P<'db, NodeList<'db>>> {
         match self.kind() {
             Kind::ClassDeclaration => self.as_class_declaration().type_parameters(),
             Kind::ClassExpression => self.as_class_expression().type_parameters(),
@@ -1002,14 +912,14 @@ impl Node {
         }
     }
 
-    pub fn type_parameters(&self) -> &'static [P<Node>] {
+    pub fn type_parameters(&self) -> &'db [P<'db, Node<'db>>] {
         match self.type_parameter_list() {
             Some(list) => list.nodes(),
             None => &[],
         }
     }
 
-    pub fn member_list(&self) -> Option<P<NodeList>> {
+    pub fn member_list(&self) -> Option<P<'db, NodeList<'db>>> {
         match self.kind() {
             Kind::ClassDeclaration => Some(self.as_class_declaration().members()),
             Kind::ClassExpression => Some(self.as_class_expression().members()),
@@ -1021,7 +931,7 @@ impl Node {
         }
     }
 
-    pub fn members(&self) -> &'static [P<Node>] {
+    pub fn members(&self) -> &'db [P<'db, Node<'db>>] {
         match self.member_list() {
             Some(list) => list.nodes(),
             None => &[],
@@ -1032,7 +942,7 @@ impl Node {
         clippy::unnecessary_wraps,
         reason = "Node list accessors share an optional-list interface with nullable member, argument and parameter lists."
     )]
-    pub fn statement_list(&self) -> Option<P<NodeList>> {
+    pub fn statement_list(&self) -> Option<P<'db, NodeList<'db>>> {
         match self.kind() {
             Kind::SourceFile => Some(self.as_source_file().statements),
             Kind::Block => Some(self.as_block().statements),
@@ -1044,7 +954,7 @@ impl Node {
         }
     }
 
-    pub fn statements(&self) -> &'static [P<Node>] {
+    pub fn statements(&self) -> &'db [P<'db, Node<'db>>] {
         match self.statement_list() {
             Some(list) => list.nodes(),
             None => &[],
@@ -1069,7 +979,7 @@ impl Node {
         }
     }
 
-    pub fn modifier_nodes(&self) -> &'static [P<Node>] {
+    pub fn modifier_nodes(&self) -> &'db [P<'db, Node<'db>>] {
         match self.modifiers() {
             Some(modifiers) => modifiers.nodes(),
             None => &[],
@@ -1077,7 +987,7 @@ impl Node {
     }
 
     /// Go `Type()`.
-    pub fn type_node(&self) -> Option<P<Node>> {
+    pub fn type_node(&self) -> Option<P<'db, Node<'db>>> {
         match self.data_tag() {
             NodeDataTag::VariableDeclaration => self.as_variable_declaration().type_.get(),
             NodeDataTag::ParameterDeclaration => self.as_parameter_declaration().type_.get(),
@@ -1123,7 +1033,7 @@ impl Node {
 
     /// Go `MutableNode.SetType`. Only the kinds the reparser mutates have a mutable type field in this
     /// port; the other Go cases panic.
-    pub fn set_type(&self, t: Option<P<Node>>) {
+    pub fn set_type(&self, t: Option<P<'db, Node<'db>>>) {
         match self.kind() {
             Kind::VariableDeclaration => self.as_variable_declaration().type_.set(t),
             Kind::Parameter => self.as_parameter_declaration().type_.set(t),
@@ -1148,7 +1058,7 @@ impl Node {
         }
     }
 
-    pub fn initializer(&self) -> Option<P<Node>> {
+    pub fn initializer(&self) -> Option<P<'db, Node<'db>>> {
         match self.data_tag() {
             NodeDataTag::VariableDeclaration => self.as_variable_declaration().initializer.get(),
             NodeDataTag::ParameterDeclaration => self.as_parameter_declaration().initializer(),
@@ -1173,7 +1083,7 @@ impl Node {
     }
 
     /// Go `MutableNode.SetInitializer`. Only the kinds the reparser mutates are supported.
-    pub fn set_initializer(&self, initializer: P<Node>) {
+    pub fn set_initializer(&self, initializer: P<'db, Node<'db>>) {
         match self.kind() {
             Kind::VariableDeclaration => {
                 self.as_variable_declaration().initializer.set(Some(initializer));
@@ -1186,7 +1096,7 @@ impl Node {
         }
     }
 
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         match self.kind() {
             Kind::JsxOpeningElement => self.as_jsx_opening_element().tag_name,
             Kind::JsxClosingElement => self.as_jsx_closing_element().tag_name,
@@ -1217,7 +1127,7 @@ impl Node {
         }
     }
 
-    fn jsdoc_tag_base(&self) -> &JSDocTagBase {
+    fn jsdoc_tag_base(&self) -> &JSDocTagBase<'db> {
         match self.data() {
             NodeData::JSDocUnknownTag(d) => &d.jsdoc_tag_base,
             NodeData::JSDocAugmentsTag(d) => &d.jsdoc_tag_base,
@@ -1244,7 +1154,7 @@ impl Node {
         }
     }
 
-    pub fn property_name(&self) -> Option<P<Node>> {
+    pub fn property_name(&self) -> Option<P<'db, Node<'db>>> {
         match self.kind() {
             Kind::ImportSpecifier => self.as_import_specifier().property_name(),
             Kind::ExportSpecifier => self.as_export_specifier().property_name,
@@ -1253,7 +1163,7 @@ impl Node {
         }
     }
 
-    pub fn property_name_or_name(&self) -> Option<P<Node>> {
+    pub fn property_name_or_name(&self) -> Option<P<'db, Node<'db>>> {
         let mut name = self.property_name();
         if name.is_none() {
             name = self.name();
@@ -1273,7 +1183,7 @@ impl Node {
     }
 
     // If updating this function, also update `hasComment`.
-    pub fn comment_list(&self) -> Option<P<NodeList>> {
+    pub fn comment_list(&self) -> Option<P<'db, NodeList<'db>>> {
         match self.kind() {
             Kind::JSDoc => Some(self.as_jsdoc().comment),
             Kind::JSDocUnknownTag
@@ -1302,14 +1212,14 @@ impl Node {
         }
     }
 
-    pub fn comments(&self) -> &[P<Node>] {
+    pub fn comments(&self) -> &[P<'db, Node<'db>>] {
         match self.comment_list() {
             Some(list) => list.nodes(),
             None => &[],
         }
     }
 
-    pub fn label(&self) -> Option<P<Node>> {
+    pub fn label(&self) -> Option<P<'db, Node<'db>>> {
         match self.kind() {
             Kind::LabeledStatement => Some(self.as_labeled_statement().label),
             Kind::BreakStatement => self.as_break_statement().label,
@@ -1318,7 +1228,7 @@ impl Node {
         }
     }
 
-    pub fn attributes(&self) -> Option<P<Node>> {
+    pub fn attributes(&self) -> Option<P<'db, Node<'db>>> {
         match self.kind() {
             Kind::JsxOpeningElement => Some(self.as_jsx_opening_element().attributes),
             Kind::JsxSelfClosingElement => Some(self.as_jsx_self_closing_element().attributes),
@@ -1327,7 +1237,7 @@ impl Node {
         }
     }
 
-    pub fn children(&self) -> P<NodeList> {
+    pub fn children(&self) -> P<'db, NodeList<'db>> {
         match self.kind() {
             Kind::JsxElement => self.as_jsx_element().children,
             Kind::JsxFragment => self.as_jsx_fragment().children,
@@ -1335,7 +1245,7 @@ impl Node {
         }
     }
 
-    pub fn module_specifier(&self) -> Option<P<Node>> {
+    pub fn module_specifier(&self) -> Option<P<'db, Node<'db>>> {
         match self.kind() {
             Kind::ImportDeclaration | Kind::JSImportDeclaration => {
                 Some(self.as_import_declaration().module_specifier)
@@ -1346,7 +1256,7 @@ impl Node {
         }
     }
 
-    pub fn import_clause(&self) -> Option<P<Node>> {
+    pub fn import_clause(&self) -> Option<P<'db, Node<'db>>> {
         match self.kind() {
             Kind::ImportDeclaration | Kind::JSImportDeclaration => {
                 self.as_import_declaration().import_clause
@@ -1356,7 +1266,7 @@ impl Node {
         }
     }
 
-    pub fn statement(&self) -> P<Node> {
+    pub fn statement(&self) -> P<'db, Node<'db>> {
         match self.kind() {
             Kind::DoStatement => self.as_do_statement().statement(),
             Kind::WhileStatement => self.as_while_statement().statement(),
@@ -1370,7 +1280,7 @@ impl Node {
         }
     }
 
-    pub fn property_list(&self) -> P<NodeList> {
+    pub fn property_list(&self) -> P<'db, NodeList<'db>> {
         match self.kind() {
             Kind::ObjectLiteralExpression => self.as_object_literal_expression().properties,
             Kind::JsxAttributes => self.as_jsx_attributes().properties,
@@ -1378,11 +1288,11 @@ impl Node {
         }
     }
 
-    pub fn properties(&self) -> &'static [P<Node>] {
+    pub fn properties(&self) -> &'db [P<'db, Node<'db>>] {
         self.property_list().nodes()
     }
 
-    pub fn element_list(&self) -> P<NodeList> {
+    pub fn element_list(&self) -> P<'db, NodeList<'db>> {
         match self.kind() {
             Kind::NamedImports => self.as_named_imports().elements,
             Kind::NamedExports => self.as_named_exports().elements,
@@ -1395,11 +1305,11 @@ impl Node {
         }
     }
 
-    pub fn elements(&self) -> &'static [P<Node>] {
+    pub fn elements(&self) -> &'db [P<'db, Node<'db>>] {
         self.element_list().nodes()
     }
 
-    pub fn postfix_token(&self) -> Option<P<Node>> {
+    pub fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
         match self.data_tag() {
             NodeDataTag::MethodDeclaration => self.as_method_declaration().postfix_token(),
             NodeDataTag::ShorthandPropertyAssignment => {
@@ -1424,7 +1334,7 @@ impl Node {
         }
     }
 
-    pub fn question_token(&self) -> Option<P<Node>> {
+    pub fn question_token(&self) -> Option<P<'db, Node<'db>>> {
         match self.data_tag() {
             NodeDataTag::ParameterDeclaration => {
                 return self.as_parameter_declaration().question_token.get();
@@ -1445,7 +1355,7 @@ impl Node {
         None
     }
 
-    pub fn question_dot_token(&self) -> Option<P<Node>> {
+    pub fn question_dot_token(&self) -> Option<P<'db, Node<'db>>> {
         match self.kind() {
             Kind::ElementAccessExpression => {
                 self.as_element_access_expression().question_dot_token()
@@ -1461,7 +1371,7 @@ impl Node {
         }
     }
 
-    pub fn type_expression(&self) -> Option<P<Node>> {
+    pub fn type_expression(&self) -> Option<P<'db, Node<'db>>> {
         match self.kind() {
             Kind::JSDocParameterTag | Kind::JSDocPropertyTag => {
                 self.as_jsdoc_parameter_or_property_tag().type_expression
@@ -1476,7 +1386,7 @@ impl Node {
         }
     }
 
-    pub fn class_name(&self) -> P<Node> {
+    pub fn class_name(&self) -> P<'db, Node<'db>> {
         match self.kind() {
             Kind::JSDocAugmentsTag => self.as_jsdoc_augments_tag().class_name,
             Kind::JSDocImplementsTag => self.as_jsdoc_implements_tag().class_name,
@@ -1486,7 +1396,7 @@ impl Node {
 
     // Determines if `n` contains `descendant` by walking up the `Parent` pointers from `descendant`. This method panics if
     // `descendant` or one of its ancestors is not parented except when that node is a `SourceFile`.
-    pub fn contains(&self, descendant: Option<P<Node>>) -> bool {
+    pub fn contains(&self, descendant: Option<P<'db, Node<'db>>>) -> bool {
         let mut descendant = descendant;
         while let Some(d) = descendant {
             if std::ptr::eq(d.get(), self) {
@@ -1506,25 +1416,25 @@ impl Node {
 
 /// Operations which need the original node handle, including when the
 /// result is the unchanged input. A bare node borrow cannot mint a handle.
-pub trait NodeHandle {
-    fn visit_each_child(&self, v: &mut impl ChildVisitor) -> P<Node>;
-    fn clone_node(&self, f: &NodeFactory) -> P<Node>;
-    fn jsdoc<'a>(&'a self, file: Option<&'a SourceFile>) -> &'a [P<Node>];
-    fn eager_jsdoc<'a>(&'a self, file: Option<&'a SourceFile>) -> &'a [P<Node>];
+pub trait NodeHandle<'db> {
+    fn visit_each_child(&self, v: &mut impl ChildVisitor<'db>) -> P<'db, Node<'db>>;
+    fn clone_node(&self, f: &NodeFactory<'db>) -> P<'db, Node<'db>>;
+    fn jsdoc<'a>(&'a self, file: Option<&'a SourceFile<'db>>) -> &'a [P<'db, Node<'db>>];
+    fn eager_jsdoc<'a>(&'a self, file: Option<&'a SourceFile<'db>>) -> &'a [P<'db, Node<'db>>];
 }
 
-impl NodeHandle for P<Node> {
+impl<'db> NodeHandle<'db> for P<'db, Node<'db>> {
     #[inline]
-    fn visit_each_child(&self, v: &mut impl ChildVisitor) -> P<Node> {
+    fn visit_each_child(&self, v: &mut impl ChildVisitor<'db>) -> P<'db, Node<'db>> {
         Node::visit_node_children(*self, v)
     }
 
     #[inline]
-    fn clone_node(&self, f: &NodeFactory) -> P<Node> {
+    fn clone_node(&self, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         Node::clone_from_handle(*self, f)
     }
 
-    fn jsdoc<'a>(&'a self, file: Option<&'a SourceFile>) -> &'a [P<Node>] {
+    fn jsdoc<'a>(&'a self, file: Option<&'a SourceFile<'db>>) -> &'a [P<'db, Node<'db>>] {
         if !self.flags.get().intersects(NodeFlags::HasJSDoc) {
             return &[];
         }
@@ -1544,7 +1454,7 @@ impl NodeHandle for P<Node> {
 
     // EagerJSDoc returns JSDoc nodes that have already been parsed and cached,
     // without triggering lazy JSDoc parsing.
-    fn eager_jsdoc<'a>(&'a self, file: Option<&'a SourceFile>) -> &'a [P<Node>] {
+    fn eager_jsdoc<'a>(&'a self, file: Option<&'a SourceFile<'db>>) -> &'a [P<'db, Node<'db>>] {
         if !self.flags.get().intersects(NodeFlags::HasJSDoc) {
             return &[];
         }
@@ -1563,31 +1473,33 @@ impl NodeHandle for P<Node> {
     }
 }
 
-fn join_texts(texts: &[&'static str]) -> &'static str {
+fn join_texts<'db>(db: crate::Db<'db>, texts: &[&'db str]) -> &'db str {
     if texts.len() == 1 {
         return texts[0];
     }
-    alloc_str(&texts.concat())
+    alloc_str(db, &texts.concat())
 }
 
 #[inline]
-pub fn is_write_only_access(node: P<Node>) -> bool {
+pub fn is_write_only_access<'db>(node: P<'db, Node<'db>>) -> bool {
     access_kind(node) == AccessKind::Write
 }
 
 #[inline]
-pub fn is_write_access(node: P<Node>) -> bool {
+pub fn is_write_access<'db>(node: P<'db, Node<'db>>) -> bool {
     access_kind(node) != AccessKind::Read
 }
 
-pub fn is_write_access_for_reference(node: P<Node>) -> bool {
+pub fn is_write_access_for_reference<'db>(node: P<'db, Node<'db>>) -> bool {
     let decl = get_declaration_from_name(Some(node));
     (decl.is_some() && declaration_is_write_access(decl))
         || node.kind() == Kind::DefaultKeyword
         || is_write_access(node)
 }
 
-pub fn get_declaration_from_name(name: Option<P<Node>>) -> Option<P<Node>> {
+pub fn get_declaration_from_name<'db>(
+    name: Option<P<'db, Node<'db>>>,
+) -> Option<P<'db, Node<'db>>> {
     let name = name?;
     let parent = name.parent()?;
     let mut fallthrough = false;
@@ -1638,7 +1550,7 @@ pub fn get_declaration_from_name(name: Option<P<Node>>) -> Option<P<Node>> {
     None
 }
 
-fn declaration_is_write_access(decl: Option<P<Node>>) -> bool {
+fn declaration_is_write_access<'db>(decl: Option<P<'db, Node<'db>>>) -> bool {
     let Some(decl) = decl else {
         return false;
     };
@@ -1700,7 +1612,9 @@ fn declaration_is_write_access(decl: Option<P<Node>>) -> bool {
     }
 }
 
-pub fn is_array_literal_or_object_literal_destructuring_pattern(node: Option<P<Node>>) -> bool {
+pub fn is_array_literal_or_object_literal_destructuring_pattern<'db>(
+    node: Option<P<'db, Node<'db>>>,
+) -> bool {
     let Some(node) = node else {
         return false;
     };
@@ -1733,7 +1647,7 @@ pub fn is_array_literal_or_object_literal_destructuring_pattern(node: Option<P<N
 }
 
 #[inline]
-fn access_kind(node: P<Node>) -> AccessKind {
+fn access_kind<'db>(node: P<'db, Node<'db>>) -> AccessKind {
     let Some(parent) = node.parent() else {
         return AccessKind::Read;
     };
@@ -1757,7 +1671,11 @@ fn access_kind(node: P<Node>) -> AccessKind {
 }
 
 #[inline(never)]
-fn access_kind_slow(node: P<Node>, parent: P<Node>, parent_kind: Kind) -> AccessKind {
+fn access_kind_slow<'db>(
+    node: P<'db, Node<'db>>,
+    parent: P<'db, Node<'db>>,
+    parent_kind: Kind,
+) -> AccessKind {
     match parent_kind {
         Kind::PrefixUnaryExpression => {
             let operator = parent.as_prefix_unary_expression().operator;
@@ -1835,39 +1753,39 @@ pub enum AccessKind {
     ReadWrite, // Reads from and writes to a variable. E.g.: `f(x++);`, `x/=1`.
 }
 
-pub fn is_declaration_node(node: P<Node>) -> bool {
+pub fn is_declaration_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.declaration_data().is_some()
 }
 
-pub fn is_locals_container(node: P<Node>) -> bool {
+pub fn is_locals_container<'db>(node: P<'db, Node<'db>>) -> bool {
     node.locals_container_data().is_some()
 }
 
-pub fn is_type_or_js_type_alias_declaration(node: P<Node>) -> bool {
+pub fn is_type_or_js_type_alias_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TypeAliasDeclaration || node.kind() == Kind::JSTypeAliasDeclaration
 }
 
-pub fn is_import_declaration_or_js_import_declaration(node: P<Node>) -> bool {
+pub fn is_import_declaration_or_js_import_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ImportDeclaration || node.kind() == Kind::JSImportDeclaration
 }
 
-pub fn is_any_export_assignment(node: P<Node>) -> bool {
+pub fn is_any_export_assignment<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ExportAssignment
 }
 
-impl NodeFactory {
-    pub fn new_modifier(&self, kind: Kind) -> P<Node> {
+impl<'db> NodeFactory<'db> {
+    pub fn new_modifier(&self, kind: Kind) -> P<'db, Node<'db>> {
         self.new_token(kind)
     }
 }
 
-impl ImportAttributes {
+impl<'db> ImportAttributes<'db> {
     /// Go `(*ImportAttributesNode).GetResolutionModeOverride`; `node` is the `ImportAttributes` node or None.
     pub(crate) fn get_resolution_mode_override(
-        node: Option<P<Node>>,
+        node: Option<P<'db, Node<'db>>>,
         mut grammar_error_on_node: Option<
             &mut dyn FnMut(
-                P<Node>,
+                P<'db, Node<'db>>,
                 &'static diagnostics::Message,
                 &[&dyn std::fmt::Display],
             ) -> bool,
@@ -1905,10 +1823,14 @@ impl ImportAttributes {
 
 /// Free-function spelling of `ImportAttributes::get_resolution_mode_override` (Go's nil-safe method on
 /// `*ImportAttributesNode`).
-pub fn get_resolution_mode_override(
-    node: Option<P<Node>>,
+pub fn get_resolution_mode_override<'db>(
+    node: Option<P<'db, Node<'db>>>,
     grammar_error_on_node: Option<
-        &mut dyn FnMut(P<Node>, &'static diagnostics::Message, &[&dyn std::fmt::Display]) -> bool,
+        &mut dyn FnMut(
+            P<'db, Node<'db>>,
+            &'static diagnostics::Message,
+            &[&dyn std::fmt::Display],
+        ) -> bool,
     >,
 ) -> Option<ResolutionMode> {
     ImportAttributes::get_resolution_mode_override(node, grammar_error_on_node)
@@ -1916,9 +1838,9 @@ pub fn get_resolution_mode_override(
 
 // PatternAmbientModule
 
-pub struct PatternAmbientModule {
+pub struct PatternAmbientModule<'db> {
     pub pattern: tsrs_core::Pattern,
-    pub symbol: P<Symbol>,
+    pub symbol: P<'db, Symbol<'db>>,
 }
 
 #[repr(u32)]
@@ -1966,68 +1888,66 @@ struct SourceComments {
     directives: Box<[CommentDirective]>,
 }
 
-pub struct SourceFile {
-    handles: OnceLock<(P<Node>, P<SourceFile>)>,
-    pub(crate) declaration_base: DeclarationBase,
-    pub(crate) locals_container_base: LocalsContainerBase,
+pub struct SourceFile<'db> {
+    pub db: crate::Db<'db>,
+    handles: OnceLock<(P<'db, Node<'db>>, P<'db, SourceFile<'db>>)>,
+    pub(crate) declaration_base: DeclarationBase<'db>,
+    pub(crate) locals_container_base: LocalsContainerBase<'db>,
 
     // Fields set by NewSourceFile
     parse_options: SourceFileParseOptions,
-    text: &'static str,
+    text: &'db str,
     /// API source with unpaired surrogates uses the cooked JS representation.
     /// Ordinary source text always retains its original UTF-8 bytes.
     pub text_has_lone_surrogates: OwnedCell<bool>,
     // Written once by the file loader (SetContentMapperInfo) before the file is published.
-    content_mapper_info: OnceLock<Arc<ContentMapperSourceFileInfo>>,
-    pub statements: P<NodeList>,    // NodeList[*Statement]
-    pub end_of_file_token: P<Node>, // TokenNode[*EndOfFileToken]
+    content_mapper_info: OnceLock<Arc<ContentMapperSourceFileInfo<'db>>>,
+    pub statements: P<'db, NodeList<'db>>, // NodeList[*Statement]
+    pub end_of_file_token: P<'db, Node<'db>>, // TokenNode[*EndOfFileToken]
 
     // Fields set by parser
-    diagnostics: OwnedCell<&'static [P<Diagnostic>]>,
-    js_diagnostics: OwnedCell<&'static [P<Diagnostic>]>,
-    jsdoc_diagnostics: OwnedCell<&'static [P<Diagnostic>]>,
+    diagnostics: OwnedCell<&'db [P<'db, Diagnostic<'db>>]>,
+    js_diagnostics: OwnedCell<&'db [P<'db, Diagnostic<'db>>]>,
+    jsdoc_diagnostics: OwnedCell<&'db [P<'db, Diagnostic<'db>>]>,
     pub language_variant: OwnedCell<LanguageVariant>,
     pub script_kind: OwnedCell<ScriptKind>,
     pub is_declaration_file: OwnedCell<bool>,
     pub uses_uri_style_node_core_modules: OwnedCell<Tristate>,
     pub identifier_count: OwnedCell<usize>,
-    pub identifier_source: OwnedCell<IdentifierSource>,
-    imports: OwnedCell<&'static [P<Node>]>, // []LiteralLikeNode
-    pub module_augmentations: OwnedCell<&'static [P<Node>]>, // []ModuleName
-    pub ambient_module_names: OwnedCell<&'static [&'static str]>,
+    pub identifier_source: OwnedCell<IdentifierSource<'db>>,
+    imports: OwnedCell<&'db [P<'db, Node<'db>>]>, // []LiteralLikeNode
+    pub module_augmentations: OwnedCell<&'db [P<'db, Node<'db>>]>, // []ModuleName
+    pub ambient_module_names: OwnedCell<&'db [&'db str]>,
     comments: OnceLock<Arc<SourceComments>>,
     // Go `jsdocCache`, in one of two forms per file. Without lazy JSDoc (JS files): the JSDoc the parser attached,
     // set once by `set_jsdoc_cache` and read without a lock. With lazy JSDoc: the parser's entries plus the ones
     // `resolve_jsdoc` parses on demand from any checker thread, under the lock (Go `jsdocMu`).
-    jsdoc_cache: OnceLock<FxHashMap<P<Node>, &'static [P<Node>]>>,
-    lazy_jsdoc_cache: RwLock<FxHashMap<P<Node>, &'static [P<Node>]>>,
+    jsdoc_cache: OnceLock<FxHashMap<P<'db, Node<'db>>, &'db [P<'db, Node<'db>>]>>,
+    lazy_jsdoc_cache: RwLock<FxHashMap<P<'db, Node<'db>>, &'db [P<'db, Node<'db>>]>>,
     has_lazy_jsdoc: OwnedCell<bool>,
-    reparsed_clones: OwnedCell<&'static [P<Node>]>,
+    reparsed_clones: OwnedCell<&'db [P<'db, Node<'db>>]>,
     // tsrs-only: the member lists of this declaration file that are parsed and bound on first use (`lazylist`).
-    lazy_lists: OwnedCell<&'static [P<crate::lazylist::LazyNodeList>]>,
-    referenced_files: OwnedCell<&'static [P<FileReference>]>,
-    type_reference_directives: OwnedCell<&'static [P<FileReference>]>,
-    lib_reference_directives: OwnedCell<&'static [P<FileReference>]>,
+    lazy_lists: OwnedCell<&'db [P<'db, crate::lazylist::LazyNodeList<'db>>]>,
+    referenced_files: OwnedCell<&'db [P<'db, FileReference>]>,
+    type_reference_directives: OwnedCell<&'db [P<'db, FileReference>]>,
+    lib_reference_directives: OwnedCell<&'db [P<'db, FileReference>]>,
     check_js_directive: OnceLock<CheckJsDirective>,
     pub node_count: OwnedCell<usize>,
     pub text_count: OwnedCell<usize>,
     // Go `Hash xxh3.Uint128`: the content hash the project system's parse cache keys files by (0 = unset).
     pub hash: OwnedCell<u128>,
-    pub common_js_module_indicator: OwnedCell<Option<P<Node>>>,
+    pub common_js_module_indicator: OwnedCell<Option<P<'db, Node<'db>>>>,
     // If this is the SourceFile itself, then this module was "forced"
     // to be an external module (previously "true").
-    pub external_module_indicator: OwnedCell<Option<P<Node>>>,
+    pub external_module_indicator: OwnedCell<Option<P<'db, Node<'db>>>>,
 
     // Fields set by binder
     is_bound: AtomicBool,
     bind_once: Once,
-    bind_diagnostics: OwnedCell<&'static [P<Diagnostic>]>,
+    bind_diagnostics: OwnedCell<&'db [P<'db, Diagnostic<'db>>]>,
     pub symbol_count: OwnedCell<usize>,
-    pattern_ambient_modules: OwnedCell<&'static [P<PatternAmbientModule>]>,
-    pub global_exports: OwnedCell<Option<P<SymbolTable>>>,
-    // tsrs-only: whether the binder gave an assignment such as `f.x = 1` a symbol. Without one, the declaration
-    // transformer skips its search for them, except in a CommonJS file.
-    pub has_expando_assignments: OwnedCell<bool>,
+    pattern_ambient_modules: OwnedCell<&'db [P<'db, PatternAmbientModule<'db>>]>,
+    pub global_exports: OwnedCell<Option<P<'db, SymbolTable<'db>>>>,
 
     // tsrs-only: set before the type-check pass when the CLI frees this file's tree once it is checked
     // (`tsrs_compiler` fileregions.rs): `CHECK_LEAF`, with `CHECK_LEAF_EXPORTS` added when its export table has an
@@ -2041,36 +1961,68 @@ pub struct SourceFile {
     ecma_line_map: OnceLock<Box<[u32]>>,
 
     // Most files in a type check never need the printer, language service or API indexes.
-    indexes: OnceLock<Box<SourceFileIndexes>>,
+    indexes: OnceLock<Box<SourceFileIndexes<'db>>>,
 }
 
 #[derive(Default)]
-struct SourceFileIndexes {
+struct SourceFileIndexes<'db> {
     position_map: OnceLock<PositionMap>,
-    identifiers: OnceLock<Set<&'static str>>,
+    identifiers: OnceLock<Set<&'db str>>,
     // ast.go:2517 nameTableOnce/nameTable (Go map, random order; insertion order here)
-    name_table: OnceLock<tsrs_core::collections::OrderedMap<&'static str, NameTableEntry>>,
+    name_table: OnceLock<tsrs_core::collections::OrderedMap<&'db str, NameTableEntry>>,
 
     // Language service token cache (Go `tokenCacheMu`, `tokenCache`), see get_or_create_token
-    token_cache: std::sync::Mutex<FxHashMap<TokenCacheKey, P<Node>>>,
+    token_cache: std::sync::Mutex<FxHashMap<TokenCacheKey<'db>, P<'db, Node<'db>>>>,
 
     // Go `declarationMapMu`, `declarationMap` (workspace symbols), see get_declaration_map
-    declaration_map: OnceLock<FxHashMap<String, Vec<P<Node>>>>,
+    declaration_map: OnceLock<FxHashMap<String, Vec<P<'db, Node<'db>>>>>,
 
     // Keep wire indexes out of files used only by the checker and language service.
-    api: OnceLock<Box<ApiFileIndexes>>,
+    api: OnceLock<Box<ApiFileIndexes<'db>>>,
 }
 
 #[derive(Default)]
-struct ApiFileIndexes {
-    symbols: OnceLock<FxHashMap<u64, P<Symbol>>>,
-    nodes: OnceLock<ApiNodeIndex>,
+struct ApiFileIndexes<'db> {
+    version: OnceLock<Arc<ApiFileVersion>>,
+    symbols: OnceLock<ApiSymbolIndex<'db>>,
+    nodes: OnceLock<ApiNodeIndex<'db>>,
+}
+
+/// The shared identity of a parse and its live API indexes.
+///
+/// An index can hold the identity without retaining the compiler graph.
+#[derive(Default)]
+pub struct ApiFileVersion {
+    source_id: OnceLock<NodeId>,
+    pub symbol_ids: OnceLock<Box<[u64]>>,
+    evictions: std::sync::Mutex<Vec<Box<dyn FnOnce() + Send>>>,
+}
+
+impl ApiFileVersion {
+    pub fn on_expire(&self, f: impl FnOnce() + Send + 'static) {
+        self.evictions.lock().unwrap().push(Box::new(f));
+    }
+}
+
+impl Drop for ApiFileVersion {
+    fn drop(&mut self) {
+        for evict in self.evictions.get_mut().unwrap().drain(..) {
+            evict();
+        }
+    }
+}
+
+/// Client IDs may originate in an equivalent live parse in another graph.
+/// The reverse map is empty on the first parse of a version.
+pub struct ApiSymbolIndex<'db> {
+    pub by_id: FxHashMap<u64, P<'db, Symbol<'db>>>,
+    pub aliases: FxHashMap<u64, u64>,
 }
 
 /// Wire order and its lazy reverse lookup for a live source file.
 #[derive(Default)]
-pub struct ApiNodeIndex {
-    pub nodes: Vec<Option<P<Node>>>,
+pub struct ApiNodeIndex<'db> {
+    pub nodes: Vec<Option<P<'db, Node<'db>>>>,
     pub sorted: OnceLock<Vec<std::num::NonZeroU32>>,
 }
 
@@ -2080,24 +2032,25 @@ pub enum NameTableEntry {
     Multiple,
 }
 
-impl NodeFactory {
+impl<'db> NodeFactory<'db> {
     pub fn new_source_file(
         &self,
         opts: SourceFileParseOptions,
-        text: &'static str,
-        statements: P<NodeList>,
-        end_of_file_token: P<Node>,
-    ) -> P<Node> {
+        text: &'db str,
+        statements: P<'db, NodeList<'db>>,
+        end_of_file_token: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         if tsrs_core::tspath::get_encoded_root_length(&opts.file_name)
             == tsrs_core::tspath::EncodedRootLength::Relative
             || opts.file_name != tsrs_core::tspath::normalize_path(&opts.file_name)
         {
             panic!("fileName should be normalized and absolute: {:?}", opts.file_name);
         }
-        let (node, file) = P::new_with_data_handles(
-            self.scratch,
-            node_header(Kind::SourceFile, <SourceFile as NodePayload>::TAG),
+        let block = <SourceFile<'db> as NodePayload<'db>>::VARIANT.pack(
+            node_fields(undefined_text_range()),
+            new_header(Kind::SourceFile, 0, NodeDataTag::SourceFile),
             SourceFile {
+                db: self.db,
                 handles: OnceLock::new(),
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 locals_container_base: LocalsContainerBase {
@@ -2150,21 +2103,24 @@ impl NodeFactory {
                 indexes: OnceLock::new(),
             },
         );
+        let (record, file) = block.allocate_pair(&crate::storage::source(self.db));
+        let node = Node::handle(record);
+        let file = P::from_ref(file);
         assert!(file.handles.set((node, file)).is_ok());
         self.created(node)
     }
 }
 
-impl SourceFile {
+impl<'db> SourceFile<'db> {
     /// The `SourceFile` node (Go `file.AsNode()`).
     #[inline]
-    pub fn as_node(&self) -> P<Node> {
+    pub fn as_node(&self) -> P<'db, Node<'db>> {
         self.handles.get().unwrap().0
     }
 
     /// `P<SourceFile>` for this file.
     #[inline]
-    pub fn as_p(&self) -> P<SourceFile> {
+    pub fn as_p(&self) -> P<'db, SourceFile<'db>> {
         self.handles.get().unwrap().1
     }
 
@@ -2172,7 +2128,7 @@ impl SourceFile {
         &self.parse_options
     }
 
-    pub fn text(&self) -> &'static str {
+    pub fn text(&self) -> &'db str {
         self.text
     }
 
@@ -2267,7 +2223,7 @@ pub struct MappedDiagnosticDirective {
 // ast.go:2623. Outputs share the original text and mapper identities. Only the
 // links between source files still require the owning graph.
 #[derive(Clone, Debug, Default)]
-pub struct ContentMapperSourceFileInfo {
+pub struct ContentMapperSourceFileInfo<'db> {
     pub content_mapper: Arc<str>,
     pub transform_identity: Arc<str>,
     pub parse_options: SourceFileParseOptions,
@@ -2275,11 +2231,11 @@ pub struct ContentMapperSourceFileInfo {
     pub original_text: Arc<str>,
     pub span_map: Option<Arc<SpanMap>>,
     pub diagnostic_directives: Vec<MappedDiagnosticDirective>,
-    pub supplemental_source_files: Vec<P<SourceFile>>,
-    pub canonical_source_file: Option<P<SourceFile>>,
+    pub supplemental_source_files: Vec<P<'db, SourceFile<'db>>>,
+    pub canonical_source_file: Option<P<'db, SourceFile<'db>>>,
 }
 
-impl SourceFile {
+impl<'db> SourceFile<'db> {
     // ContentMapperParseOptions returns the parse options used to acquire this file from the mapped parse cache.
     // ast.go:2558
     pub fn content_mapper_parse_options(&self) -> SourceFileParseOptions {
@@ -2291,7 +2247,7 @@ impl SourceFile {
 
     // SetContentMapperInfo initializes all content-mapper metadata before the source file is published.
     // ast.go:2644
-    pub fn set_content_mapper_info(&self, info: ContentMapperSourceFileInfo) {
+    pub fn set_content_mapper_info(&self, info: ContentMapperSourceFileInfo<'db>) {
         assert!(
             self.content_mapper_info.set(Arc::new(info)).is_ok(),
             "content mapper source file info already set"
@@ -2308,7 +2264,7 @@ impl SourceFile {
 
     // SupplementalSourceFiles returns the additional outputs produced from this canonical source file.
     // ast.go:2659
-    pub fn supplemental_source_files(&self) -> &[P<SourceFile>] {
+    pub fn supplemental_source_files(&self) -> &[P<'db, SourceFile<'db>>] {
         match self.content_mapper_info.get() {
             None => &[],
             Some(info) => &info.supplemental_source_files,
@@ -2317,7 +2273,7 @@ impl SourceFile {
 
     // CanonicalSourceFile returns the canonical output associated with this supplemental source file.
     // ast.go:2667
-    pub fn canonical_source_file(&self) -> Option<P<SourceFile>> {
+    pub fn canonical_source_file(&self) -> Option<P<'db, SourceFile<'db>>> {
         self.content_mapper_info.get()?.canonical_source_file
     }
 
@@ -2329,25 +2285,23 @@ impl SourceFile {
 
     // Initialize only the empty containers here. Each index is populated under
     // its own lock after the caller has entered the file's region.
-    fn indexes(&self) -> &SourceFileIndexes {
+    fn indexes(&self) -> &SourceFileIndexes<'db> {
         self.indexes.get_or_init(Box::default)
     }
 
     // GetNameTable returns a map of all names in the file to their positions.
     // If the name appears more than once, the value is `Multiple`.
     // ast.go:2857
-    pub fn get_name_table(
-        &self,
-    ) -> &tsrs_core::collections::OrderedMap<&'static str, NameTableEntry> {
+    pub fn get_name_table(&self) -> &tsrs_core::collections::OrderedMap<&'db str, NameTableEntry> {
         if let Some(t) = self.indexes.get().and_then(|indexes| indexes.name_table.get()) {
             return t;
         }
         let _region = self.owner_region();
         self.indexes().name_table.get_or_init(|| {
-            fn walk(
-                node: P<Node>,
-                file: &SourceFile,
-                name_table: &mut tsrs_core::collections::OrderedMap<&'static str, NameTableEntry>,
+            fn walk<'db>(
+                node: P<'db, Node<'db>>,
+                file: &SourceFile<'db>,
+                name_table: &mut tsrs_core::collections::OrderedMap<&'db str, NameTableEntry>,
             ) -> bool {
                 if is_identifier(node) && !is_tag_name(node) && !node.text().is_empty()
                     || is_string_or_numeric_literal_like(node) && literal_is_name(node)
@@ -2373,7 +2327,7 @@ impl SourceFile {
                 false
             }
 
-            let mut name_table: tsrs_core::collections::OrderedMap<&'static str, NameTableEntry> =
+            let mut name_table: tsrs_core::collections::OrderedMap<&'db str, NameTableEntry> =
                 tsrs_core::collections::OrderedMap::default();
             self.as_node().for_each_child(&mut |c| walk(c, self, &mut name_table));
             name_table
@@ -2397,7 +2351,7 @@ impl SourceFile {
     // any lock of the cache it fills (lock order: region, then cache). No-op without regions (CLI).
     #[inline]
     fn owner_region(&self) -> Option<tsrs_core::arena::RegionScope> {
-        tsrs_core::arena::enter_owner(std::ptr::from_ref::<SourceFile>(self) as usize)
+        tsrs_core::arena::enter_owner(std::ptr::from_ref::<SourceFile<'db>>(self) as usize)
     }
 
     pub fn file_name(&self) -> &str {
@@ -2409,13 +2363,13 @@ impl SourceFile {
     }
 
     #[inline]
-    pub fn imports(&self) -> &[P<Node>] {
+    pub fn imports(&self) -> &[P<'db, Node<'db>>] {
         self.imports.get()
     }
 
     #[inline]
-    pub fn set_imports(&self, imports: Vec<P<Node>>) {
-        self.imports.set(alloc_vec(imports));
+    pub fn set_imports(&self, imports: Vec<P<'db, Node<'db>>>) {
+        self.imports.set(alloc_vec(self.db, imports));
     }
 
     #[inline]
@@ -2433,42 +2387,42 @@ impl SourceFile {
     }
 
     #[inline]
-    pub fn lazy_lists(&self) -> &[P<crate::lazylist::LazyNodeList>] {
+    pub fn lazy_lists(&self) -> &[P<'db, crate::lazylist::LazyNodeList<'db>>] {
         self.lazy_lists.get()
     }
 
     #[inline]
-    pub fn set_lazy_lists(&self, lazy_lists: &[P<crate::lazylist::LazyNodeList>]) {
-        self.lazy_lists.set(alloc_slice(lazy_lists));
+    pub fn set_lazy_lists(&self, lazy_lists: &[P<'db, crate::lazylist::LazyNodeList<'db>>]) {
+        self.lazy_lists.set(alloc_slice(self.db, lazy_lists));
     }
 
-    pub fn diagnostics(&self) -> &[P<Diagnostic>] {
+    pub fn diagnostics(&self) -> &[P<'db, Diagnostic<'db>>] {
         self.diagnostics.get()
     }
 
-    pub fn set_diagnostics(&self, diags: &[P<Diagnostic>]) {
-        self.diagnostics.set(alloc_slice(diags));
+    pub fn set_diagnostics(&self, diags: &[P<'db, Diagnostic<'db>>]) {
+        self.diagnostics.set(alloc_slice(self.db, diags));
     }
 
-    pub fn js_diagnostics(&self) -> &[P<Diagnostic>] {
+    pub fn js_diagnostics(&self) -> &[P<'db, Diagnostic<'db>>] {
         self.js_diagnostics.get()
     }
 
-    pub fn set_js_diagnostics(&self, diags: &[P<Diagnostic>]) {
-        self.js_diagnostics.set(alloc_slice(diags));
+    pub fn set_js_diagnostics(&self, diags: &[P<'db, Diagnostic<'db>>]) {
+        self.js_diagnostics.set(alloc_slice(self.db, diags));
     }
 
-    pub fn jsdoc_diagnostics(&self) -> &[P<Diagnostic>] {
+    pub fn jsdoc_diagnostics(&self) -> &[P<'db, Diagnostic<'db>>] {
         self.jsdoc_diagnostics.get()
     }
 
-    pub fn set_jsdoc_diagnostics(&self, diags: &[P<Diagnostic>]) {
-        self.jsdoc_diagnostics.set(alloc_slice(diags));
+    pub fn set_jsdoc_diagnostics(&self, diags: &[P<'db, Diagnostic<'db>>]) {
+        self.jsdoc_diagnostics.set(alloc_slice(self.db, diags));
     }
 
     /// Stores the `JSDoc` the parser attached while parsing. The parser calls it once per file, after
     /// `set_has_lazy_jsdoc`, which decides which map holds the entries.
-    pub fn set_jsdoc_cache(&self, cache: FxHashMap<P<Node>, &'static [P<Node>]>) {
+    pub fn set_jsdoc_cache(&self, cache: FxHashMap<P<'db, Node<'db>>, &'db [P<'db, Node<'db>>]>) {
         if self.has_lazy_jsdoc.get() {
             let mut lazy = self.lazy_jsdoc_cache.write().unwrap();
             assert!(lazy.is_empty(), "SourceFile JSDoc cache set twice");
@@ -2482,7 +2436,7 @@ impl SourceFile {
     /// The `JSDoc` the parser attached to `n` in a file without lazy `JSDoc`. No lock: the map is set once,
     /// before the file is shared.
     #[inline]
-    fn parsed_jsdoc(&self, n: P<Node>) -> &'static [P<Node>] {
+    fn parsed_jsdoc(&self, n: P<'db, Node<'db>>) -> &'db [P<'db, Node<'db>>] {
         self.jsdoc_cache.get().and_then(|cache| cache.get(&n)).copied().unwrap_or(&[])
     }
 
@@ -2490,7 +2444,7 @@ impl SourceFile {
         self.has_lazy_jsdoc.set(lazy);
     }
 
-    fn resolve_jsdoc(&self, n: P<Node>) -> &'static [P<Node>] {
+    fn resolve_jsdoc(&self, n: P<'db, Node<'db>>) -> &'db [P<'db, Node<'db>>] {
         let Some(parse) = PARSE_JSDOC_FOR_NODE.get() else {
             panic!(
                 "resolveJSDoc called but parseJSDocForNode is not registered; ensure the parser package is imported"
@@ -2515,19 +2469,26 @@ impl SourceFile {
         jsdocs
     }
 
-    pub fn bind_diagnostics(&self) -> &[P<Diagnostic>] {
+    pub fn bind_diagnostics(&self) -> &[P<'db, Diagnostic<'db>>] {
         self.bind_diagnostics.get()
     }
 
-    pub fn set_bind_diagnostics(&self, diags: &[P<Diagnostic>]) {
-        self.bind_diagnostics.set(alloc_slice(diags));
+    pub fn set_bind_diagnostics(&self, diags: &[P<'db, Diagnostic<'db>>]) {
+        self.bind_diagnostics.set(alloc_slice(self.db, diags));
     }
 
-    pub(crate) fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+    pub(crate) fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(
+        &self,
+        v: &mut V,
+    ) -> bool {
         visit_node_list(v, Some(self.statements)) || visit(v, Some(self.end_of_file_token))
     }
 
-    pub(crate) fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+    pub(crate) fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let statements = required_child(v.visit_top_level_statements_hooked(Some(self.statements)));
         let end_of_file_token = required_child(v.visit_token_hooked(Some(self.end_of_file_token)));
         v.factory().update_source_file(node, statements, end_of_file_token)
@@ -2537,7 +2498,7 @@ impl SourceFile {
         is_source_file_js(self.as_p())
     }
 
-    fn copy_from(&self, other: &SourceFile) {
+    fn copy_from(&self, other: &SourceFile<'db>) {
         // Do not copy fields set by NewSourceFile (Text, FileName, Path, or Statements)
         if let Some(info) = other.content_mapper_info.get() {
             assert!(self.content_mapper_info.set(Arc::clone(info)).is_ok());
@@ -2565,7 +2526,11 @@ impl SourceFile {
         node.flags.set(node.flags.get() | other.as_node().flags.get());
     }
 
-    pub(crate) fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+    pub(crate) fn clone_node(
+        &self,
+        node: P<'db, Node<'db>>,
+        f: &NodeFactory<'db>,
+    ) -> P<'db, Node<'db>> {
         let updated = f.new_source_file(
             self.parse_options.clone(),
             self.text,
@@ -2664,51 +2629,57 @@ impl SourceFile {
         self.uses_uri_style_node_core_modules.get()
     }
 
-    pub fn module_augmentations(&self) -> &'static [P<Node>] {
+    pub fn module_augmentations(&self) -> &'db [P<'db, Node<'db>>] {
         self.module_augmentations.get()
     }
-    pub fn ambient_module_names(&self) -> &'static [&'static str] {
+    pub fn ambient_module_names(&self) -> &'db [&'db str] {
         self.ambient_module_names.get()
     }
 
     #[inline]
-    pub fn reparsed_clones(&self) -> &[P<Node>] {
+    pub fn reparsed_clones(&self) -> &[P<'db, Node<'db>>] {
         self.reparsed_clones.get()
     }
 
     #[inline]
-    pub fn set_reparsed_clones(&self, reparsed_clones: &[P<Node>]) {
-        self.reparsed_clones.set(alloc_slice(reparsed_clones));
+    pub fn set_reparsed_clones(&self, reparsed_clones: &[P<'db, Node<'db>>]) {
+        self.reparsed_clones.set(alloc_slice(self.db, reparsed_clones));
     }
     pub fn pragmas(&self) -> &[Pragma] {
         self.comments.get().map_or(&[], |comments| &comments.pragmas)
     }
     #[inline]
-    pub fn referenced_files(&self) -> &[P<FileReference>] {
+    pub fn referenced_files(&self) -> &[P<'db, FileReference>] {
         self.referenced_files.get()
     }
 
     #[inline]
-    pub fn set_referenced_files(&self, referenced_files: Vec<P<FileReference>>) {
-        self.referenced_files.set(alloc_vec(referenced_files));
+    pub fn set_referenced_files(&self, referenced_files: Vec<P<'db, FileReference>>) {
+        self.referenced_files.set(alloc_vec(self.db, referenced_files));
     }
     #[inline]
-    pub fn type_reference_directives(&self) -> &[P<FileReference>] {
+    pub fn type_reference_directives(&self) -> &[P<'db, FileReference>] {
         self.type_reference_directives.get()
     }
 
     #[inline]
-    pub fn set_type_reference_directives(&self, type_reference_directives: Vec<P<FileReference>>) {
-        self.type_reference_directives.set(alloc_vec(type_reference_directives));
+    pub fn set_type_reference_directives(
+        &self,
+        type_reference_directives: Vec<P<'db, FileReference>>,
+    ) {
+        self.type_reference_directives.set(alloc_vec(self.db, type_reference_directives));
     }
     #[inline]
-    pub fn lib_reference_directives(&self) -> &[P<FileReference>] {
+    pub fn lib_reference_directives(&self) -> &[P<'db, FileReference>] {
         self.lib_reference_directives.get()
     }
 
     #[inline]
-    pub fn set_lib_reference_directives(&self, lib_reference_directives: Vec<P<FileReference>>) {
-        self.lib_reference_directives.set(alloc_vec(lib_reference_directives));
+    pub fn set_lib_reference_directives(
+        &self,
+        lib_reference_directives: Vec<P<'db, FileReference>>,
+    ) {
+        self.lib_reference_directives.set(alloc_vec(self.db, lib_reference_directives));
     }
     pub fn check_js_directive(&self) -> Option<&CheckJsDirective> {
         self.check_js_directive.get()
@@ -2717,39 +2688,42 @@ impl SourceFile {
         assert!(self.check_js_directive.set(directive).is_ok(), "check JS directive already set");
     }
 
-    pub fn common_js_module_indicator(&self) -> Option<P<Node>> {
+    pub fn common_js_module_indicator(&self) -> Option<P<'db, Node<'db>>> {
         self.common_js_module_indicator.get()
     }
-    pub fn external_module_indicator(&self) -> Option<P<Node>> {
+    pub fn external_module_indicator(&self) -> Option<P<'db, Node<'db>>> {
         self.external_module_indicator.get()
     }
     pub fn symbol_count(&self) -> usize {
         self.symbol_count.get()
     }
     #[inline]
-    pub fn pattern_ambient_modules(&self) -> &[P<PatternAmbientModule>] {
+    pub fn pattern_ambient_modules(&self) -> &[P<'db, PatternAmbientModule<'db>>] {
         self.pattern_ambient_modules.get()
     }
 
     #[inline]
-    pub fn set_pattern_ambient_modules(&self, pattern_ambient_modules: &[P<PatternAmbientModule>]) {
-        self.pattern_ambient_modules.set(alloc_slice(pattern_ambient_modules));
+    pub fn set_pattern_ambient_modules(
+        &self,
+        pattern_ambient_modules: &[P<'db, PatternAmbientModule<'db>>],
+    ) {
+        self.pattern_ambient_modules.set(alloc_slice(self.db, pattern_ambient_modules));
     }
-    pub fn global_exports(&self) -> Option<P<SymbolTable>> {
+    pub fn global_exports(&self) -> Option<P<'db, SymbolTable<'db>>> {
         self.global_exports.get()
     }
-    pub fn symbol(&self) -> Option<P<Symbol>> {
+    pub fn symbol(&self) -> Option<P<'db, Symbol<'db>>> {
         self.declaration_base.symbol.get()
     }
-    pub fn locals(&self) -> Option<P<SymbolTable>> {
+    pub fn locals(&self) -> Option<P<'db, SymbolTable<'db>>> {
         self.locals_container_base.locals.get()
     }
-    pub fn statements(&self) -> P<NodeList> {
+    pub fn statements(&self) -> P<'db, NodeList<'db>> {
         self.statements
     }
 }
 
-impl HasFileName for SourceFile {
+impl HasFileName for SourceFile<'_> {
     fn file_name(&self) -> &str {
         SourceFile::file_name(self)
     }
@@ -2758,16 +2732,16 @@ impl HasFileName for SourceFile {
     }
 }
 
-impl Node {
+impl<'db> Node<'db> {
     /// The file handle published by the factory before the creation hook.
     #[inline]
-    pub fn as_source_file_p(&self) -> P<SourceFile> {
+    pub fn as_source_file_p(&self) -> P<'db, SourceFile<'db>> {
         self.as_source_file().as_p()
     }
 }
 
-fn collect_identifiers_for_source_file(source_file: &SourceFile) -> Set<&'static str> {
-    fn collect(node: P<Node>, identifiers: &mut Set<&'static str>) -> bool {
+fn collect_identifiers_for_source_file<'db>(source_file: &SourceFile<'db>) -> Set<&'db str> {
+    fn collect<'db>(node: P<'db, Node<'db>>, identifiers: &mut Set<&'db str>) -> bool {
         match node.kind() {
             Kind::Identifier
             | Kind::PrivateIdentifier
@@ -2783,18 +2757,18 @@ fn collect_identifiers_for_source_file(source_file: &SourceFile) -> Set<&'static
         false
     }
 
-    let mut identifiers: Set<&'static str> = Set::default();
+    let mut identifiers: Set<&'db str> = Set::default();
     collect(source_file.as_node(), &mut identifiers);
     identifiers
 }
 
-impl NodeFactory {
+impl<'db> NodeFactory<'db> {
     pub fn update_source_file(
         &self,
-        node: P<Node>,
-        statements: P<NodeList>,
-        end_of_file_token: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        statements: P<'db, NodeList<'db>>,
+        end_of_file_token: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let file = node.as_source_file();
         if statements != file.statements || end_of_file_token != file.end_of_file_token {
             let updated = self.new_source_file(
@@ -2812,21 +2786,21 @@ impl NodeFactory {
 
 // ast.go:2441
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct TokenCacheKey {
-    parent: P<Node>,
+pub struct TokenCacheKey<'db> {
+    parent: P<'db, Node<'db>>,
     loc: TextRange,
 }
 
-impl SourceFile {
+impl<'db> SourceFile<'db> {
     // ast.go:2909
     pub fn get_or_create_token(
         &self,
         kind: Kind,
         pos: u32,
         end: u32,
-        parent: P<Node>,
+        parent: P<'db, Node<'db>>,
         flags: TokenFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let _region = self.owner_region();
         let mut token_cache = self.indexes().token_cache.lock().unwrap();
         let loc = TextRange::new(pos, end);
@@ -2858,9 +2832,9 @@ impl SourceFile {
     }
 }
 
-impl SourceFile {
+impl<'db> SourceFile<'db> {
     // ast.go:2973
-    pub fn get_declaration_map(&self) -> &FxHashMap<String, Vec<P<Node>>> {
+    pub fn get_declaration_map(&self) -> &FxHashMap<String, Vec<P<'db, Node<'db>>>> {
         if let Some(m) = self.indexes.get().and_then(|indexes| indexes.declaration_map.get()) {
             return m;
         }
@@ -2868,15 +2842,27 @@ impl SourceFile {
         self.indexes().declaration_map.get_or_init(|| self.compute_declaration_map())
     }
 
-    fn api_indexes(&self) -> &ApiFileIndexes {
+    fn api_indexes(&self) -> &ApiFileIndexes<'db> {
         self.indexes().api.get_or_init(Box::default)
+    }
+
+    /// Independent graphs can own equivalent parses. Their compiler IDs
+    /// stay distinct while clients see the same ID for a live file version.
+    pub fn api_node_id(&self) -> NodeId {
+        *self.api_version().source_id.get_or_init(|| crate::get_node_id(self.as_node()))
+    }
+    pub fn set_api_version(&self, version: Arc<ApiFileVersion>) {
+        assert!(self.api_indexes().version.set(version).is_ok());
+    }
+    pub fn api_version(&self) -> &Arc<ApiFileVersion> {
+        self.api_indexes().version.get_or_init(Arc::default)
     }
 
     /// The file owns the index. No cache entry can keep its own region alive.
     pub fn get_or_compute_api_node_index(
         &self,
-        compute: impl FnOnce() -> Vec<Option<P<Node>>>,
-    ) -> &ApiNodeIndex {
+        compute: impl FnOnce() -> Vec<Option<P<'db, Node<'db>>>>,
+    ) -> &ApiNodeIndex<'db> {
         let slot = &self.api_indexes().nodes;
         if let Some(index) = slot.get() {
             return index;
@@ -2888,8 +2874,8 @@ impl SourceFile {
     // Go `GetOrComputeData(sourceFileSymbolIndexKey, ...)`: the API's file-owned symbols by id, computed once.
     pub fn get_or_compute_api_symbol_index(
         &self,
-        compute: impl FnOnce() -> FxHashMap<u64, P<Symbol>>,
-    ) -> &FxHashMap<u64, P<Symbol>> {
+        compute: impl FnOnce() -> ApiSymbolIndex<'db>,
+    ) -> &ApiSymbolIndex<'db> {
         let slot = &self.api_indexes().symbols;
         if let Some(m) = slot.get() {
             return m;
@@ -2899,15 +2885,21 @@ impl SourceFile {
     }
 
     // ast.go:2982
-    fn compute_declaration_map(&self) -> FxHashMap<String, Vec<P<Node>>> {
-        fn add_declaration(result: &mut FxHashMap<String, Vec<P<Node>>>, declaration: P<Node>) {
+    fn compute_declaration_map(&self) -> FxHashMap<String, Vec<P<'db, Node<'db>>>> {
+        fn add_declaration<'db>(
+            result: &mut FxHashMap<String, Vec<P<'db, Node<'db>>>>,
+            declaration: P<'db, Node<'db>>,
+        ) {
             let name = get_declaration_name(declaration);
             if !name.is_empty() {
                 result.entry(name).or_default().push(declaration);
             }
         }
 
-        fn visit(result: &mut FxHashMap<String, Vec<P<Node>>>, node: P<Node>) -> bool {
+        fn visit<'db>(
+            result: &mut FxHashMap<String, Vec<P<'db, Node<'db>>>>,
+            node: P<'db, Node<'db>>,
+        ) -> bool {
             match node.kind() {
                 Kind::FunctionDeclaration
                 | Kind::FunctionExpression
@@ -3026,7 +3018,7 @@ impl SourceFile {
             false
         }
 
-        let mut result: FxHashMap<String, Vec<P<Node>>> = FxHashMap::default();
+        let mut result: FxHashMap<String, Vec<P<'db, Node<'db>>>> = FxHashMap::default();
 
         self.as_node().for_each_child(&mut |c| visit(&mut result, c));
         result
@@ -3037,9 +3029,16 @@ impl SourceFile {
 // `kind` should be a token kind.
 // Go keeps one lazily created factory per file (`tokenFactory`); a NodeFactory handle is not `Sync`, and a factory
 // carries no state that tokens observe, so each call uses a fresh default factory.
-fn create_token(kind: Kind, file: &SourceFile, pos: u32, end: u32, flags: TokenFlags) -> P<Node> {
-    let token_factory = NodeFactory::default();
-    let text = tsrs_core::stringutil::slice_go_text_static(file.text, pos as usize, end as usize);
+fn create_token<'db>(
+    kind: Kind,
+    file: &SourceFile<'db>,
+    pos: u32,
+    end: u32,
+    flags: TokenFlags,
+) -> P<'db, Node<'db>> {
+    let token_factory = NodeFactory::fresh(file.db);
+    let text =
+        tsrs_core::stringutil::slice_go_text_static(file.db, file.text, pos as usize, end as usize);
     match kind {
         Kind::NumericLiteral => token_factory.new_numeric_literal(text, flags),
         Kind::BigIntLiteral => token_factory.new_big_int_literal(text, flags),
@@ -3065,7 +3064,7 @@ pub trait SourceFileLike {
     fn ecma_line_map(&self) -> &[u32];
 }
 
-impl SourceFileLike for SourceFile {
+impl SourceFileLike for SourceFile<'_> {
     fn text(&self) -> &str {
         self.text
     }
@@ -3128,23 +3127,26 @@ pub struct Pragma {
 pub type PragmaKindFlags = u8;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct PragmaArgumentSpecification {
-    name: &'static str,
+pub struct PragmaArgumentSpecification<'db> {
+    name: &'db str,
     optional: bool,
     capture_span: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct PragmaSpecification {
-    args: &'static [PragmaArgumentSpecification],
+pub struct PragmaSpecification<'db> {
+    args: &'db [PragmaArgumentSpecification<'db>],
     kind: PragmaKindFlags,
 }
 
 // Hand-written visitor implementations for nodes with runtime-dependent
 // child ordering. Generated code in generated.rs delegates to these.
 
-pub(crate) fn for_each_child_jsdoc_parameter_or_property_tag<V: FnMut(P<Node>) -> bool + ?Sized>(
-    node: &JSDocParameterOrPropertyTag,
+pub(crate) fn for_each_child_jsdoc_parameter_or_property_tag<
+    'db,
+    V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized,
+>(
+    node: &JSDocParameterOrPropertyTag<'db>,
     v: &mut V,
 ) -> bool {
     v(node.tag_name())
@@ -3153,11 +3155,11 @@ pub(crate) fn for_each_child_jsdoc_parameter_or_property_tag<V: FnMut(P<Node>) -
         || visit_node_list(v, node.comment())
 }
 
-pub(crate) fn visit_each_child_jsdoc_parameter_or_property_tag(
-    node: &JSDocParameterOrPropertyTag,
-    n: P<Node>,
-    v: &mut impl ChildVisitor,
-) -> P<Node> {
+pub(crate) fn visit_each_child_jsdoc_parameter_or_property_tag<'db>(
+    node: &JSDocParameterOrPropertyTag<'db>,
+    n: P<'db, Node<'db>>,
+    v: &mut impl ChildVisitor<'db>,
+) -> P<'db, Node<'db>> {
     let tag_name = v.visit_node_hooked(Some(node.tag_name()));
     let (name, type_expression);
     if node.is_name_first {
@@ -3181,7 +3183,7 @@ pub(crate) fn visit_each_child_jsdoc_parameter_or_property_tag(
     )
 }
 
-impl NodeFactory {
+impl NodeFactory<'_> {
     #[expect(
         clippy::unused_self,
         reason = "The factory keeps the same instance API for node construction, hooks and arena lifecycle operations."

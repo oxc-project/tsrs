@@ -139,7 +139,7 @@ impl TsConfig {
 
 // ConvertToTSConfig generates the tsconfig representation that `--showConfig` prints.
 pub fn convert_to_tsconfig(
-    config_parse_result: &ParsedCommandLine,
+    config_parse_result: &ParsedCommandLine<'_>,
     config_file_name: &str,
 ) -> TsConfig {
     let config_file_name = if config_file_name.is_empty() {

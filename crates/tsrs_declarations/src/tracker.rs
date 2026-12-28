@@ -4,7 +4,7 @@ use crate::*;
 //   type SymbolTrackerImpl (tracker.go:12)
 //   type SymbolTrackerSharedState (tracker.go:239)
 
-impl SymbolTrackerImpl {
+impl<'db> SymbolTrackerImpl<'db> {
     // tracker.go:27
     // PopErrorFallbackNode implements checker.SymbolTracker.
     pub(crate) fn pop_error_fallback_node(&self) {
@@ -15,39 +15,39 @@ impl SymbolTrackerImpl {
 
     // tracker.go:32
     // PushErrorFallbackNode implements checker.SymbolTracker.
-    pub(crate) fn push_error_fallback_node(&self, node: Option<P<Node>>) {
+    pub(crate) fn push_error_fallback_node(&self, node: Option<P<'db, Node<'db>>>) {
         self.fallback_stack.borrow_mut().push(node);
     }
 
     // tracker.go:37
     // ReportCyclicStructureError implements checker.SymbolTracker.
-    pub(crate) fn report_cyclic_structure_error(&self) {
+    pub(crate) fn report_cyclic_structure_error(&self, db: tsrs_ast::Db<'db>) {
         let location = self.error_location();
         if let Some(location) = location {
-            self.state.add_diagnostic(create_diagnostic_for_node(location, &diagnostics::THE_INFERRED_TYPE_OF_0_REFERENCES_A_TYPE_WITH_A_CYCLIC_STRUCTURE_WHICH_CANNOT_BE_TRIVIALLY_SERIALIZED_A_TYPE_ANNOTATION_IS_NECESSARY, &[&self.error_declaration_name_with_fallback()]));
+            self.state.add_diagnostic(create_diagnostic_for_node(db, location, &diagnostics::THE_INFERRED_TYPE_OF_0_REFERENCES_A_TYPE_WITH_A_CYCLIC_STRUCTURE_WHICH_CANNOT_BE_TRIVIALLY_SERIALIZED_A_TYPE_ANNOTATION_IS_NECESSARY, &[&self.error_declaration_name_with_fallback()]));
         }
     }
 
     // tracker.go:45
     // ReportInaccessibleThisError implements checker.SymbolTracker.
-    pub(crate) fn report_inaccessible_this_error(&self) {
+    pub(crate) fn report_inaccessible_this_error(&self, db: tsrs_ast::Db<'db>) {
         let location = self.error_location();
         if let Some(location) = location {
-            self.state.add_diagnostic(create_diagnostic_for_node(location, &diagnostics::THE_INFERRED_TYPE_OF_0_REFERENCES_AN_INACCESSIBLE_1_TYPE_A_TYPE_ANNOTATION_IS_NECESSARY, &[&self.error_declaration_name_with_fallback(), &"this"]));
+            self.state.add_diagnostic(create_diagnostic_for_node(db, location, &diagnostics::THE_INFERRED_TYPE_OF_0_REFERENCES_AN_INACCESSIBLE_1_TYPE_A_TYPE_ANNOTATION_IS_NECESSARY, &[&self.error_declaration_name_with_fallback(), &"this"]));
         }
     }
 
     // tracker.go:53
     // ReportInaccessibleUniqueSymbolError implements checker.SymbolTracker.
-    pub(crate) fn report_inaccessible_unique_symbol_error(&self) {
+    pub(crate) fn report_inaccessible_unique_symbol_error(&self, db: tsrs_ast::Db<'db>) {
         let location = self.error_location();
         if let Some(location) = location {
-            self.state.add_diagnostic(create_diagnostic_for_node(location, &diagnostics::THE_INFERRED_TYPE_OF_0_REFERENCES_AN_INACCESSIBLE_1_TYPE_A_TYPE_ANNOTATION_IS_NECESSARY, &[&self.error_declaration_name_with_fallback(), &"unique symbol"]));
+            self.state.add_diagnostic(create_diagnostic_for_node(db, location, &diagnostics::THE_INFERRED_TYPE_OF_0_REFERENCES_AN_INACCESSIBLE_1_TYPE_A_TYPE_ANNOTATION_IS_NECESSARY, &[&self.error_declaration_name_with_fallback(), &"unique symbol"]));
         }
     }
 
     // tracker.go:60
-    fn is_bound_expando(&self, c: &mut Checker, node: P<Node>) -> bool {
+    fn is_bound_expando(&self, c: &mut Checker<'db>, node: P<'db, Node<'db>>) -> bool {
         if !(ast::is_expando_property_declaration(node)
             && ast::is_property_access_expression(node.as_binary_expression().left))
         {
@@ -66,7 +66,7 @@ impl SymbolTrackerImpl {
     }
 
     // tracker.go:77
-    fn is_child_of_bound_expando(&self, c: &mut Checker, node: P<Node>) -> bool {
+    fn is_child_of_bound_expando(&self, c: &mut Checker<'db>, node: P<'db, Node<'db>>) -> bool {
         ast::find_ancestor_or_quit(node, |n| {
             if ast::is_source_file(n) || ast::is_block(n) {
                 return FindAncestorResult::Quit;
@@ -78,7 +78,7 @@ impl SymbolTrackerImpl {
 
     // tracker.go:87
     // ReportInferenceFallback implements checker.SymbolTracker.
-    pub(crate) fn report_inference_fallback(&self, c: &mut Checker, node: P<Node>) {
+    pub(crate) fn report_inference_fallback(&self, c: &mut Checker<'db>, node: P<'db, Node<'db>>) {
         if !self.state.isolated_declarations {
             return;
         }
@@ -99,25 +99,30 @@ impl SymbolTrackerImpl {
     // ReportLikelyUnsafeImportRequiredError implements checker.SymbolTracker.
     pub(crate) fn report_likely_unsafe_import_required_error(
         &self,
+        db: tsrs_ast::Db<'db>,
         specifier: &str,
         symbol_name: &str,
     ) {
         let location = self.error_location();
         if let Some(location) = location {
             if symbol_name.is_empty() {
-                self.state.add_diagnostic(create_diagnostic_for_node(location, &diagnostics::THE_INFERRED_TYPE_OF_0_CANNOT_BE_NAMED_WITHOUT_A_REFERENCE_TO_1_THIS_IS_LIKELY_NOT_PORTABLE_A_TYPE_ANNOTATION_IS_NECESSARY, &[&self.error_declaration_name_with_fallback(), &specifier]));
+                self.state.add_diagnostic(create_diagnostic_for_node(db, location, &diagnostics::THE_INFERRED_TYPE_OF_0_CANNOT_BE_NAMED_WITHOUT_A_REFERENCE_TO_1_THIS_IS_LIKELY_NOT_PORTABLE_A_TYPE_ANNOTATION_IS_NECESSARY, &[&self.error_declaration_name_with_fallback(), &specifier]));
             } else {
-                self.state.add_diagnostic(create_diagnostic_for_node(location, &diagnostics::THE_INFERRED_TYPE_OF_0_CANNOT_BE_NAMED_WITHOUT_A_REFERENCE_TO_2_FROM_1_THIS_IS_LIKELY_NOT_PORTABLE_A_TYPE_ANNOTATION_IS_NECESSARY, &[&self.error_declaration_name_with_fallback(), &specifier, &symbol_name]));
+                self.state.add_diagnostic(create_diagnostic_for_node(db, location, &diagnostics::THE_INFERRED_TYPE_OF_0_CANNOT_BE_NAMED_WITHOUT_A_REFERENCE_TO_2_FROM_1_THIS_IS_LIKELY_NOT_PORTABLE_A_TYPE_ANNOTATION_IS_NECESSARY, &[&self.error_declaration_name_with_fallback(), &specifier, &symbol_name]));
             }
         }
     }
 
     // tracker.go:115
     // ReportNonSerializableProperty implements checker.SymbolTracker.
-    pub(crate) fn report_non_serializable_property(&self, property_name: &str) {
+    pub(crate) fn report_non_serializable_property(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        property_name: &str,
+    ) {
         let location = self.error_location();
         if let Some(location) = location {
-            self.state.add_diagnostic(create_diagnostic_for_node(location, &diagnostics::THE_TYPE_OF_THIS_NODE_CANNOT_BE_SERIALIZED_BECAUSE_ITS_PROPERTY_0_CANNOT_BE_SERIALIZED, &[&property_name]));
+            self.state.add_diagnostic(create_diagnostic_for_node(db, location, &diagnostics::THE_TYPE_OF_THIS_NODE_CANNOT_BE_SERIALIZED_BECAUSE_ITS_PROPERTY_0_CANNOT_BE_SERIALIZED, &[&property_name]));
         }
     }
 
@@ -125,16 +130,16 @@ impl SymbolTrackerImpl {
     // ReportNonlocalAugmentation implements checker.SymbolTracker.
     pub(crate) fn report_nonlocal_augmentation(
         &self,
-        containing_file: P<SourceFile>,
-        parent_symbol: P<Symbol>,
-        augmenting_symbol: P<Symbol>,
+        containing_file: P<'db, SourceFile<'db>>,
+        parent_symbol: P<'db, Symbol<'db>>,
+        augmenting_symbol: P<'db, Symbol<'db>>,
     ) {
         let primary_declaration = parent_symbol
             .declarations()
             .iter()
             .copied()
             .find(|&d| ast::get_source_file_of_node(d) == Some(containing_file));
-        let augmenting_declarations: Vec<P<Node>> = augmenting_symbol
+        let augmenting_declarations: Vec<P<'db, Node<'db>>> = augmenting_symbol
             .declarations()
             .iter()
             .copied()
@@ -144,8 +149,8 @@ impl SymbolTrackerImpl {
             && !augmenting_declarations.is_empty()
         {
             for augmentations in augmenting_declarations {
-                let diag = create_diagnostic_for_node(augmentations, &diagnostics::DECLARATION_AUGMENTS_DECLARATION_IN_ANOTHER_FILE_THIS_CANNOT_BE_SERIALIZED, &[]);
-                let related = create_diagnostic_for_node(primary_declaration, &diagnostics::THIS_IS_THE_DECLARATION_BEING_AUGMENTED_CONSIDER_MOVING_THE_AUGMENTING_DECLARATION_INTO_THE_SAME_FILE, &[]);
+                let diag = create_diagnostic_for_node(containing_file.db, augmentations, &diagnostics::DECLARATION_AUGMENTS_DECLARATION_IN_ANOTHER_FILE_THIS_CANNOT_BE_SERIALIZED, &[]);
+                let related = create_diagnostic_for_node(containing_file.db, primary_declaration, &diagnostics::THIS_IS_THE_DECLARATION_BEING_AUGMENTED_CONSIDER_MOVING_THE_AUGMENTING_DECLARATION_INTO_THE_SAME_FILE, &[]);
                 diag.add_related_info(related);
                 self.state.add_diagnostic(diag);
             }
@@ -154,12 +159,17 @@ impl SymbolTrackerImpl {
 
     // tracker.go:137
     // ReportPrivateInBaseOfClassExpression implements checker.SymbolTracker.
-    pub(crate) fn report_private_in_base_of_class_expression(&self, property_name: &str) {
+    pub(crate) fn report_private_in_base_of_class_expression(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        property_name: &str,
+    ) {
         let location = self.error_location();
         if let Some(location) = location {
-            let diag = create_diagnostic_for_node(location, &diagnostics::PROPERTY_0_OF_EXPORTED_ANONYMOUS_CLASS_TYPE_MAY_NOT_BE_PRIVATE_OR_PROTECTED, &[&property_name]);
+            let diag = create_diagnostic_for_node(db, location, &diagnostics::PROPERTY_0_OF_EXPORTED_ANONYMOUS_CLASS_TYPE_MAY_NOT_BE_PRIVATE_OR_PROTECTED, &[&property_name]);
             if ast::is_variable_declaration(location.parent().unwrap()) {
                 let related = create_diagnostic_for_node(
+                    db,
                     location,
                     &diagnostics::ADD_A_TYPE_ANNOTATION_TO_THE_VARIABLE_0,
                     &[&self.error_declaration_name_with_fallback()],
@@ -172,15 +182,15 @@ impl SymbolTrackerImpl {
 
     // tracker.go:150
     // ReportTruncationError implements checker.SymbolTracker.
-    pub(crate) fn report_truncation_error(&self) {
+    pub(crate) fn report_truncation_error(&self, db: tsrs_ast::Db<'db>) {
         let location = self.error_location();
         if let Some(location) = location {
-            self.state.add_diagnostic(create_diagnostic_for_node(location, &diagnostics::THE_INFERRED_TYPE_OF_THIS_NODE_EXCEEDS_THE_MAXIMUM_LENGTH_THE_COMPILER_WILL_SERIALIZE_AN_EXPLICIT_TYPE_ANNOTATION_IS_NEEDED, &[]));
+            self.state.add_diagnostic(create_diagnostic_for_node(db, location, &diagnostics::THE_INFERRED_TYPE_OF_THIS_NODE_EXCEEDS_THE_MAXIMUM_LENGTH_THE_COMPILER_WILL_SERIALIZE_AN_EXPLICIT_TYPE_ANNOTATION_IS_NEEDED, &[]));
         }
     }
 
     // tracker.go:157
-    fn error_fallback_node(&self) -> Option<P<Node>> {
+    fn error_fallback_node(&self) -> Option<P<'db, Node<'db>>> {
         let fallback_stack = self.fallback_stack.borrow();
         if !fallback_stack.is_empty() {
             return fallback_stack[fallback_stack.len() - 1];
@@ -189,7 +199,7 @@ impl SymbolTrackerImpl {
     }
 
     // tracker.go:164
-    fn error_location(&self) -> Option<P<Node>> {
+    fn error_location(&self) -> Option<P<'db, Node<'db>>> {
         let mut location = self.state.error_name_node.get();
         if location.is_none() {
             location = self.error_fallback_node();
@@ -224,9 +234,9 @@ impl SymbolTrackerImpl {
     // TrackSymbol implements checker.SymbolTracker.
     pub(crate) fn track_symbol(
         &self,
-        c: &mut Checker,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
     ) -> bool {
         if symbol.flags().intersects(SymbolFlags::TypeParameter) {
@@ -240,19 +250,23 @@ impl SymbolTrackerImpl {
             return false;
         }
 
-        self.handle_symbol_accessibility_error(&self.resolver.is_symbol_accessible(
-            c,
-            symbol,
-            enclosing_declaration,
-            meaning,
-            true, /*shouldComputeAliasToMarkVisible*/
-        ))
+        self.handle_symbol_accessibility_error(
+            c.db,
+            &self.resolver.is_symbol_accessible(
+                c,
+                symbol,
+                enclosing_declaration,
+                meaning,
+                true, /*shouldComputeAliasToMarkVisible*/
+            ),
+        )
     }
 
     // tracker.go:204
     pub(crate) fn handle_symbol_accessibility_error(
         &self,
-        symbol_accessibility_result: &SymbolAccessibilityResult,
+        db: tsrs_ast::Db<'db>,
+        symbol_accessibility_result: &SymbolAccessibilityResult<'db>,
     ) -> bool {
         if symbol_accessibility_result.accessibility == SymbolAccessibility::Accessible {
             // Add aliases back onto the possible imports list if they're not there so we can try them again with updated visibility info
@@ -271,7 +285,7 @@ impl SymbolTrackerImpl {
         } else if symbol_accessibility_result.accessibility != SymbolAccessibility::NotResolved {
             // Report error
             let diagnostic_context = self.state.diagnostic_context.borrow().clone();
-            let error_info = diagnostic_context.get_diagnostic(symbol_accessibility_result);
+            let error_info = diagnostic_context.get_diagnostic(db, symbol_accessibility_result);
             if let Some(info) = error_info {
                 let mut diag_node = symbol_accessibility_result.error_node;
                 if diag_node.is_none() {
@@ -279,6 +293,7 @@ impl SymbolTrackerImpl {
                 }
                 if let Some(type_name) = info.type_name {
                     self.state.add_diagnostic(create_diagnostic_for_node(
+                        db,
                         diag_node,
                         info.diagnostic_message,
                         &[
@@ -289,6 +304,7 @@ impl SymbolTrackerImpl {
                     ));
                 } else {
                     self.state.add_diagnostic(create_diagnostic_for_node(
+                        db,
                         diag_node,
                         info.diagnostic_message,
                         &[
@@ -307,17 +323,22 @@ impl SymbolTrackerImpl {
 // tracker.go:235
 // SIG: node is `impl Into<Option<P<Node>>>` (was `P<Node>`): Go passes a possibly-nil node (handleSymbolAccessibilityError's
 // diagNode) and NewDiagnosticForNode accepts nil; existing `P<Node>` callers compile unchanged.
-pub fn create_diagnostic_for_node(
-    node: impl Into<Option<P<Node>>>,
+pub fn create_diagnostic_for_node<'db>(
+    db: tsrs_ast::Db<'db>,
+    node: impl Into<Option<P<'db, Node<'db>>>>,
     message: &'static Message,
     args: &[&dyn Display],
-) -> P<Diagnostic> {
-    checker::new_diagnostic_for_node(node.into(), Some(message), args)
+) -> P<'db, Diagnostic<'db>> {
+    checker::new_diagnostic_for_node(db, node.into(), Some(message), args)
 }
 
-impl SymbolTrackerSharedState {
+impl<'db> SymbolTrackerSharedState<'db> {
     // Called with the checker already borrowed, including by nested builder calls.
-    pub(crate) fn report_expando_function_errors(&self, c: &mut Checker, node: P<Node>) {
+    pub(crate) fn report_expando_function_errors(
+        &self,
+        c: &mut Checker<'db>,
+        node: P<'db, Node<'db>>,
+    ) {
         if !self.isolated_declarations {
             return;
         }
@@ -328,28 +349,30 @@ impl SymbolTrackerSharedState {
                 if ast::is_binary_expression(error_target) {
                     error_target = error_target.as_binary_expression().left;
                 }
-                self.add_diagnostic(create_diagnostic_for_node(error_target, &diagnostics::ASSIGNING_PROPERTIES_TO_FUNCTIONS_WITHOUT_DECLARING_THEM_IS_NOT_SUPPORTED_WITH_ISOLATED_DECLARATIONS_ADD_AN_EXPLICIT_DECLARATION_FOR_THE_PROPERTIES_ASSIGNED_TO_THIS_FUNCTION, &[]));
+                self.add_diagnostic(create_diagnostic_for_node(c.db, error_target, &diagnostics::ASSIGNING_PROPERTIES_TO_FUNCTIONS_WITHOUT_DECLARING_THEM_IS_NOT_SUPPORTED_WITH_ISOLATED_DECLARATIONS_ADD_AN_EXPLICIT_DECLARATION_FOR_THE_PROPERTIES_ASSIGNED_TO_THIS_FUNCTION, &[]));
             }
         }
     }
 
     // tracker.go:251
-    pub(crate) fn add_diagnostic(&self, diag: P<Diagnostic>) {
+    pub(crate) fn add_diagnostic(&self, diag: P<'db, Diagnostic<'db>>) {
         self.diagnostics.borrow_mut().push(diag);
     }
 }
 
 // tracker.go:255
-pub fn new_symbol_tracker(
-    resolver: Resolver,
-    state: Rc<SymbolTrackerSharedState>,
-) -> Rc<SymbolTrackerImpl> {
+pub fn new_symbol_tracker<'db>(
+    db: tsrs_ast::Db<'db>,
+    resolver: Resolver<'db>,
+    state: Rc<SymbolTrackerSharedState<'db>>,
+) -> Rc<SymbolTrackerImpl<'db>> {
     Rc::new(SymbolTrackerImpl {
+        db,
         resolver: resolver.clone(),
         state,
         fallback_stack: RefCell::new(Vec::new()),
         watched_class_symbol: Cell::new(None),
         class_symbol_tracked: Cell::new(false),
-        get_isolated_declaration_error: create_get_isolated_declaration_errors(resolver),
+        get_isolated_declaration_error: create_get_isolated_declaration_errors(db, resolver),
     })
 }

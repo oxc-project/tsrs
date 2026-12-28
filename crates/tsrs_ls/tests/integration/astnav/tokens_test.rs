@@ -19,8 +19,14 @@ fn test_files() -> Vec<PathBuf> {
     vec![repo_root().join("ts-ref/tsc/testdata/fixtures/services/mapCode.ts")]
 }
 
-pub fn parse_for_test(file_name: &str, text: &str, script_kind: ScriptKind) -> P<SourceFile> {
+pub fn parse_for_test<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    file_name: &str,
+    text: &str,
+    script_kind: ScriptKind,
+) -> P<'db, SourceFile<'db>> {
     tsrs_parser::parse_source_file(
+        db,
         SourceFileParseOptions {
             file_name: file_name.to_string(),
             path: file_name.into(),
@@ -59,7 +65,7 @@ struct TokenInfo {
 }
 
 // tokens_test.go:257
-fn to_token_info(node: Option<P<Node>>) -> Option<TokenInfo> {
+fn to_token_info<'db>(node: Option<P<'db, Node<'db>>>) -> Option<TokenInfo> {
     let node = node?;
     let mut kind = format!("{:?}", node.kind());
     if kind == "EndOfFile" {
@@ -81,13 +87,14 @@ struct TokenRun {
 }
 
 // tokens_test.go:196
-fn baseline_go_tokens_json(
+fn baseline_go_tokens_json<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     test_name: &str,
-    get_go_token: impl Fn(P<SourceFile>, u32) -> Option<TokenInfo>,
+    get_go_token: impl Fn(P<'db, SourceFile<'db>>, u32) -> Option<TokenInfo>,
 ) {
     for file_name in test_files() {
         let file_text = std::fs::read_to_string(&file_name).unwrap();
-        let file = parse_for_test("/file.ts", &file_text, ScriptKind::TS);
+        let file = parse_for_test(db, "/file.ts", &file_text, ScriptKind::TS);
 
         let max_pos = file_text.len();
         let mut runs: Vec<TokenRun> = Vec::new();
@@ -235,16 +242,17 @@ struct TokenDiff {
 }
 
 // tokens_test.go:140
-fn baseline_tokens(
+fn baseline_tokens<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     test_name: &str,
     include_eof: bool,
-    get_go_token: impl Fn(P<SourceFile>, u32) -> Option<TokenInfo>,
+    get_go_token: impl Fn(P<'db, SourceFile<'db>>, u32) -> Option<TokenInfo>,
 ) {
     for file_name in test_files() {
         let file_text = std::fs::read_to_string(&file_name).unwrap();
         let positions: Vec<usize> = (0..file_text.len() + usize::from(include_eof)).collect();
         let ts_tokens = ts_tokens(test_name, &file_text, &positions);
-        let file = parse_for_test("/file.ts", &file_text, ScriptKind::TS);
+        let file = parse_for_test(db, "/file.ts", &file_text, ScriptKind::TS);
 
         let mut output = String::new();
         let mut current_range = TextRange::new(0, 0);
@@ -281,9 +289,9 @@ fn baseline_tokens(
 }
 
 // tokens_test.go:381
-fn write_range_diff(
+fn write_range_diff<'db>(
     output: &mut String,
-    file: P<SourceFile>,
+    file: P<'db, SourceFile<'db>>,
     diff: &TokenDiff,
     rng: TextRange,
     position: u32,
@@ -402,22 +410,31 @@ fn write_range_diff(
 #[test]
 #[ignore = "needs node and ts-ref/node_modules/typescript (npm ci in ts-ref) or TSRS_TYPESCRIPT_JS"]
 fn test_get_token_at_position_baseline() {
-    baseline_tokens("GetTokenAtPosition", false /*includeEOF*/, |file, pos| {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    baseline_tokens(db, "GetTokenAtPosition", false /*includeEOF*/, |file, pos| {
         to_token_info(Some(get_token_at_position(file, pos)))
     });
 }
 
 #[test]
 fn test_get_token_at_position_go_baseline_json() {
-    baseline_go_tokens_json("GetTokenAtPosition", |file, pos| {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    baseline_go_tokens_json(db, "GetTokenAtPosition", |file, pos| {
         to_token_info(Some(get_token_at_position(file, pos)))
     });
 }
 
 #[test]
 fn test_get_token_at_position_jsdoc_type_assertion() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let file_text = "function foo(x) {\n    const s = /**@type {string}*/(x)\n}";
-    let file = parse_for_test("/test.js", file_text, ScriptKind::JS);
+    let file = parse_for_test(db, "/test.js", file_text, ScriptKind::JS);
 
     // Position of 'x' inside the parenthesized expression (position 52)
     let position = 52;
@@ -437,9 +454,12 @@ fn test_get_token_at_position_jsdoc_type_assertion() {
 
 #[test]
 fn test_get_token_at_position_jsdoc_type_assertion_with_comment() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     // Exact code from the issue report
     let file_text = "function foo(x) {\n    const s = /**@type {string}*/(x)  // Go-to-definition on x causes panic\n}";
-    let file = parse_for_test("/test.js", file_text, ScriptKind::JS);
+    let file = parse_for_test(db, "/test.js", file_text, ScriptKind::JS);
 
     // Find position of 'x' in the type assertion
     let x_pos = 52; // Position of 'x' in (x)
@@ -450,8 +470,11 @@ fn test_get_token_at_position_jsdoc_type_assertion_with_comment() {
 
 #[test]
 fn test_get_token_at_position_pointer_equality() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let file_text = "\n\t\t\tfunction foo() {\n\t\t\t\treturn 0;\n\t\t\t}\n\t\t";
-    let file = parse_for_test("/file.ts", file_text, ScriptKind::TS);
+    let file = parse_for_test(db, "/file.ts", file_text, ScriptKind::TS);
     assert_eq!(get_token_at_position(file, 0), get_token_at_position(file, 0));
 }
 
@@ -459,14 +482,20 @@ fn test_get_token_at_position_pointer_equality() {
 #[test]
 #[ignore = "needs node and ts-ref/node_modules/typescript (npm ci in ts-ref) or TSRS_TYPESCRIPT_JS"]
 fn test_get_touching_property_name_baseline() {
-    baseline_tokens("GetTouchingPropertyName", false /*includeEOF*/, |file, pos| {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    baseline_tokens(db, "GetTouchingPropertyName", false /*includeEOF*/, |file, pos| {
         to_token_info(Some(get_touching_property_name(file, pos)))
     });
 }
 
 #[test]
 fn test_get_touching_property_name_go_baseline_json() {
-    baseline_go_tokens_json("GetTouchingPropertyName", |file, pos| {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    baseline_go_tokens_json(db, "GetTouchingPropertyName", |file, pos| {
         to_token_info(Some(get_touching_property_name(file, pos)))
     });
 }
@@ -475,14 +504,20 @@ fn test_get_touching_property_name_go_baseline_json() {
 #[test]
 #[ignore = "needs node and ts-ref/node_modules/typescript (npm ci in ts-ref) or TSRS_TYPESCRIPT_JS"]
 fn test_find_preceding_token_baseline() {
-    baseline_tokens("FindPrecedingToken", true /*includeEOF*/, |file, pos| {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    baseline_tokens(db, "FindPrecedingToken", true /*includeEOF*/, |file, pos| {
         to_token_info(find_preceding_token(file, pos))
     });
 }
 
 #[test]
 fn test_find_preceding_token_go_baseline_json() {
-    baseline_go_tokens_json("FindPrecedingToken", |file, pos| {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    baseline_go_tokens_json(db, "FindPrecedingToken", |file, pos| {
         to_token_info(find_preceding_token(file, pos))
     });
 }
@@ -490,7 +525,10 @@ fn test_find_preceding_token_go_baseline_json() {
 // tokens_test.go:504
 #[test]
 fn test_find_next_token_go_baseline_json() {
-    baseline_go_tokens_json("FindNextToken", |file, pos| {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    baseline_go_tokens_json(db, "FindNextToken", |file, pos| {
         // FindNextToken panics (like Go's assert) when the scanner finds trivia between
         // previousToken.End() and the next syntactic token. Catch those to avoid crashing
         // the baseline generator; those positions will be absent from the baseline.
@@ -512,6 +550,9 @@ fn test_unit_find_preceding_token() {
         position: u32,
         expected_kind: Kind,
     }
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let test_cases = [
         TestCase {
             name: "after dot in jsdoc",
@@ -572,7 +613,7 @@ export function isAnyDirectorySeparator(charCode: number): boolean {
         },
     ];
     for test_case in test_cases {
-        let file = parse_for_test("/file.ts", test_case.file_content, ScriptKind::TS);
+        let file = parse_for_test(db, "/file.ts", test_case.file_content, ScriptKind::TS);
         let token = find_preceding_token(file, test_case.position).unwrap();
         assert_eq!(token.kind(), test_case.expected_kind, "{}", test_case.name);
     }

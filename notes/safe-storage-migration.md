@@ -1,12 +1,58 @@
 # Safe storage migration
 
-The working tree uses typed checker payloads, borrowed AST and API views,
-initialized reuse storage and compiler-managed region owners. The checker and
-parser forbid unsafe code. The inventory counts **149 unsafe sites and lifetime
-escapes** and **15 manual thread-safety implementations**, down from 466
-and 29 at `9cb24ea7c20d`. Copied graph handles can still outlive their
-arenas. The [safety boundary](#typed-checker-payloads-and-compiler-owners)
-remains open.
+## Borrowed compiler graphs
+
+Version 115 carries the graph lifetime through the compiler, tooling and
+server APIs. Every copy of `P<'db, T>` borrows its owner. A caller needs
+a graph or a borrowed allocator to create one. The parser, AST, binder,
+checker, compiler and server crates forbid unsafe code. The source audit
+counts 145 unsafe sites and lifetime escapes and 15 manual thread-safety
+implementations, down from 466 and 29 at `9cb24ea7c20d`. Low-level storage,
+pointer compression and platform boundaries still contain unsafe code.
+
+The owner types describe what can run destructors. A file graph owns syntax,
+symbols and diagnostics. Configuration and program storage add their own
+record types. Each worker writes to local chunks and a scoped thread can
+hand its results to another reader of the graph. Dropless allocations have
+a compile-time check. A typed writer ties the drop requirements of records
+with destructors to the owner. The shared-graph build uses typed writers
+for fields that own overlay changes.
+
+The AST generator produces both the allocation path and the payload
+projection from one schema. Checker types also store their payload inline,
+using dense discriminants. In the standalone API, independent snapshot
+histories have independent owners. An update keeps its base graph, and a
+request pins the graph until it exits. Shared parse identities contain
+IDs, so a wire reference need not keep an old compiler graph alive.
+
+The performance goal remains open. In an eight-project comparison, dense
+inline payloads in version 114 reduced the median instruction count by
+0.47% against version 106, peak RSS by 0.02% and elapsed time by 0.56%.
+Against the original compiler, the corresponding medians rose 3.21%, 2.54%
+and 6.22%. The largest RSS increase was 15.24% on vscode. Checking a leaf
+or retiring a checker can release its caches while records borrowed from
+the program graph remain live. The previous region totals omit those
+records.
+
+### Verification of the graph migration
+
+With the pinned reference at `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`,
+the three compiler runs covered 15,854 variants each. Normal, fast and
+forced lazy declaration parsing had 3, 5 and 3 known differences and no
+unexpected differences. All 260 regression cases passed. The Go fourslash
+suite passed 4,243 with 408 skipped. The Node API suite passed 1,178
+with four skipped, two TODOs and three soft mismatches. The lint baseline
+runner passed 8,829 cases with 26 upstream skips.
+
+Strict Clippy passed with default and all features. All nine generators
+reproduced the checked-in output. The shared-graph builds of core, AST,
+checker and compiler passed 422 integration tests. Strict-provenance Miri
+passed all eight record tests with plain pointers. In a separate rustc
+check, all 94 positive and negative examples behaved as expected in each
+pointer mode, including owner drops, borrowed buffers, cross-thread reads
+and writes through shared cells.
+
+## Earlier comparisons
 
 In the [version 89 comparison](#version-89-catalog-results) against
 the original compiler, median peak RSS fell 1.73%. Retired

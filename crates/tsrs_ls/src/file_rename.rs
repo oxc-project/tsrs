@@ -38,12 +38,12 @@ struct ToImport {
 }
 
 // file_rename.go:29
-struct MovedFile {
-    source_file: P<SourceFile>,
+struct MovedFile<'db> {
+    source_file: P<'db, SourceFile<'db>>,
     new_file_name: String,
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // file_rename.go:34
     /// tsrs-only: the edits for renaming several files or directories at once (`workspace/willRenameFiles`). Go
     /// computes each rename on its own and the server concatenates the edits, so where one renamed file imports
@@ -51,6 +51,7 @@ impl LanguageService {
     /// updater maps every renamed path, so each import is rewritten once, for where both files end up.
     pub fn get_edits_for_file_renames(
         &self,
+        db: tsrs_ast::Db<'db>,
         ctx: &Context,
         renames: &[(lsproto::DocumentUri, lsproto::DocumentUri)],
     ) -> Vec<lsproto::TextDocumentEditOrCreateFileOrRenameFileOrDeleteFile> {
@@ -63,6 +64,7 @@ impl LanguageService {
         let old_to_new = self.create_path_updater(&renames);
 
         let mut change_tracker = change::new_tracker(
+            db,
             ctx,
             &program.options(),
             self.format_options(),
@@ -200,8 +202,8 @@ impl LanguageService {
     // file_rename.go:109
     fn update_tsconfig_files(
         &self,
-        program: &Program,
-        change_tracker: &mut change::Tracker,
+        program: &Program<'db>,
+        change_tracker: &mut change::Tracker<'db>,
         old_to_new: &PathUpdater,
         renames: &[(String, String)],
     ) {
@@ -247,11 +249,14 @@ impl LanguageService {
                                 let elements = initializer.elements();
                                 if !elements.is_empty() {
                                     let literal = change_tracker.node_factory.new_string_literal(
-                                        alloc_str(&relative_path_from_directory(
-                                            &config_dir,
-                                            new_path,
-                                            use_case_sensitive_file_names,
-                                        )),
+                                        alloc_str(
+                                            program.db,
+                                            &relative_path_from_directory(
+                                                &config_dir,
+                                                new_path,
+                                                use_case_sensitive_file_names,
+                                            ),
+                                        ),
                                         TokenFlags::None,
                                     );
                                     change_tracker.insert_node_after(
@@ -344,15 +349,15 @@ impl LanguageService {
     // file_rename.go:221
     fn update_imports_for_file_rename(
         &self,
-        program: &Program,
-        change_tracker: &mut change::Tracker,
+        program: &Program<'db>,
+        change_tracker: &mut change::Tracker<'db>,
         old_to_new: &PathUpdater,
     ) {
         let all_files = program.get_source_files();
         let mut checker = program.get_type_checker(&Context::background());
         let module_specifier_preferences = self.user_preferences().module_specifier_preferences();
 
-        let mut moved_files: Vec<MovedFile> = Vec::new();
+        let mut moved_files: Vec<MovedFile<'db>> = Vec::new();
         moved_files.extend(all_files.iter().filter_map(|&source_file| {
             old_to_new(crate::lsconv::Script::original_file_name(&source_file))
                 .map(|new_file_name| MovedFile { source_file, new_file_name })
@@ -415,12 +420,12 @@ impl LanguageService {
     // We assume the source file did not move to a different program.
     fn get_updated_import_specifier(
         &self,
-        program: &Program,
-        checker: &mut Checker,
-        source_file: P<SourceFile>, // old importing source file
-        import_literal: P<Node>,
+        program: &Program<'db>,
+        checker: &mut Checker<'db>,
+        source_file: P<'db, SourceFile<'db>>, // old importing source file
+        import_literal: P<'db, Node<'db>>,
         old_to_new: &PathUpdater,
-        moved_files: &[MovedFile],
+        moved_files: &[MovedFile<'db>],
         new_import_from_path: &str,
         importing_source_file_moved: bool,
         user_preferences: &modulespecifiers::UserPreferences,
@@ -491,17 +496,17 @@ impl LanguageService {
 }
 
 // file_rename.go:162
-fn update_paths_property(
-    config_file: P<SourceFile>,
+fn update_paths_property<'db>(
+    config_file: P<'db, SourceFile<'db>>,
     config_dir: &str,
-    property: P<Node>,
-    change_tracker: &mut change::Tracker,
+    property: P<'db, Node<'db>>,
+    change_tracker: &mut change::Tracker<'db>,
     old_to_new: &PathUpdater,
     converters: &Converters,
     use_case_sensitive_file_names: bool,
 ) -> bool {
     let initializer = property.initializer().unwrap();
-    let elements: Vec<P<Node>> = if ast::is_array_literal_expression(initializer) {
+    let elements: Vec<P<'db, Node<'db>>> = if ast::is_array_literal_expression(initializer) {
         initializer.elements().to_vec()
     } else {
         vec![initializer]
@@ -526,11 +531,11 @@ fn update_paths_property(
 }
 
 // file_rename.go:175
-fn try_update_config_string(
-    config_file: P<SourceFile>,
+fn try_update_config_string<'db>(
+    config_file: P<'db, SourceFile<'db>>,
     config_dir: &str,
-    element: P<Node>,
-    change_tracker: &mut change::Tracker,
+    element: P<'db, Node<'db>>,
+    change_tracker: &mut change::Tracker<'db>,
     old_to_new: &PathUpdater,
     converters: &Converters,
     use_case_sensitive_file_names: bool,
@@ -562,8 +567,8 @@ fn try_update_config_string(
     true
 }
 
-fn get_reference_path_edit(
-    file: P<SourceFile>,
+fn get_reference_path_edit<'db>(
+    file: P<'db, SourceFile<'db>>,
     range: TextRange,
     path: &str,
 ) -> Option<(TextRange, String)> {
@@ -585,10 +590,10 @@ fn get_reference_path_edit(
 }
 
 // file_rename.go:310
-fn get_source_file_to_import(
-    program: &Program,
-    source_file: P<SourceFile>,
-    import_literal: P<Node>,
+fn get_source_file_to_import<'db>(
+    program: &Program<'db>,
+    source_file: P<'db, SourceFile<'db>>,
+    import_literal: P<'db, Node<'db>>,
     old_to_new: &PathUpdater,
 ) -> Option<ToImport> {
     if let Some(resolved) =
@@ -608,11 +613,11 @@ fn get_source_file_to_import(
 // file_rename.go:329
 // As a fall back for unresolved modules, we'll check every file affected by the rename to see if any of them would match
 // the import specifier, and if so, we'll obtain the updated specifier for that file.
-fn get_updated_import_specifier_from_moved_source_files(
-    program: &Program,
-    source_file: P<SourceFile>,
-    import_literal: P<Node>,
-    moved_files: &[MovedFile],
+fn get_updated_import_specifier_from_moved_source_files<'db>(
+    program: &Program<'db>,
+    source_file: P<'db, SourceFile<'db>>,
+    import_literal: P<'db, Node<'db>>,
+    moved_files: &[MovedFile<'db>],
     importing_source_file_name: &str,
     user_preferences: &modulespecifiers::UserPreferences,
 ) -> String {
@@ -649,7 +654,10 @@ fn get_updated_import_specifier_from_moved_source_files(
 }
 
 // file_rename.go:366
-fn create_string_text_range(source_file: P<SourceFile>, node: P<Node>) -> TextRange {
+fn create_string_text_range<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+) -> TextRange {
     TextRange::new(
         scanner::get_token_pos_of_node(node, source_file, false) + 1,
         node.end().expect_source("parsed nodes have source positions") - 1,
@@ -657,9 +665,9 @@ fn create_string_text_range(source_file: P<SourceFile>, node: P<Node>) -> TextRa
 }
 
 // file_rename.go:370
-fn get_ts_config_object_literal_expression(
-    ts_config_source_file: Option<P<SourceFile>>,
-) -> Option<P<Node>> {
+fn get_ts_config_object_literal_expression<'db>(
+    ts_config_source_file: Option<P<'db, SourceFile<'db>>>,
+) -> Option<P<'db, Node<'db>>> {
     let ts_config_source_file = ts_config_source_file?;
     let statements = ts_config_source_file.statements.nodes();
     if !statements.is_empty() {
@@ -672,7 +680,10 @@ fn get_ts_config_object_literal_expression(
 }
 
 // file_rename.go:380
-fn for_each_object_property(object_literal: Option<P<Node>>, cb: &mut dyn FnMut(P<Node>, &str)) {
+fn for_each_object_property<'db>(
+    object_literal: Option<P<'db, Node<'db>>>,
+    cb: &mut dyn FnMut(P<'db, Node<'db>>, &str),
+) {
     let Some(object_literal) = object_literal else {
         return;
     };
@@ -711,7 +722,7 @@ fn relative_import_path_from_directory(
 }
 
 // file_rename.go:402
-fn is_ambient_module_symbol(symbol: Option<P<Symbol>>) -> bool {
+fn is_ambient_module_symbol<'db>(symbol: Option<P<'db, Symbol<'db>>>) -> bool {
     let Some(symbol) = symbol else {
         return false;
     };

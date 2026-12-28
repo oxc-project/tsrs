@@ -30,22 +30,22 @@ use crate::watchmanager::{self, DirWatchSet, WatchManager, WatchState};
 use crate::watchmem::{FileRegions, Freer};
 
 #[derive(Clone, Copy)]
-struct CachedSourceFile {
-    file: P<SourceFile>,
+struct CachedSourceFile<'db> {
+    file: P<'db, SourceFile<'db>>,
     mod_time: Option<SystemTime>,
 }
 
-type SourceFileCache = Arc<SyncMap<Path, CachedSourceFile>>;
+type SourceFileCache<'db> = Arc<SyncMap<Path, CachedSourceFile<'db>>>;
 
 /// Go `watchCompilerHost`: the compiler host, with parsed files reused while their modification time is unchanged.
-struct WatchCompilerHost {
-    inner: Arc<dyn CompilerHost>,
-    cache: SourceFileCache,
+struct WatchCompilerHost<'db> {
+    inner: Arc<dyn CompilerHost<'db> + 'db>,
+    cache: SourceFileCache<'db>,
     // tsrs-only: each parsed file gets a region of its own (watchmem.rs).
     regions: Arc<FileRegions>,
 }
 
-impl CompilerHost for WatchCompilerHost {
+impl<'db> CompilerHost<'db> for WatchCompilerHost<'db> {
     fn fs(&self) -> &dyn FS {
         self.inner.fs()
     }
@@ -58,7 +58,7 @@ impl CompilerHost for WatchCompilerHost {
     fn trace(&self, msg: &'static tsrs_diagnostics::Message, args: &[&dyn std::fmt::Display]) {
         self.inner.trace(msg, args);
     }
-    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<SourceFile>> {
+    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<'db, SourceFile<'db>>> {
         let info = self.inner.fs().stat(&opts.file_name);
         if let Some(cached) = self.cache.load(&opts.path)
             && let Some(info) = &info
@@ -83,7 +83,7 @@ impl CompilerHost for WatchCompilerHost {
         &self,
         parse_options: SourceFileParseOptions,
         mapper: &Mapper,
-    ) -> Result<contentmapper::SourceFiles, contentmapper::Error> {
+    ) -> Result<contentmapper::SourceFiles<'db>, contentmapper::Error> {
         // Not cached: each full build transforms the file again. Its region lives while a snapshot's kept diagnostics
         // refer to a version of it, as for the other files (`live_files`).
         let size = self
@@ -102,7 +102,7 @@ impl CompilerHost for WatchCompilerHost {
         &self,
         file_name: &str,
         path: Path,
-    ) -> Option<P<ParsedCommandLine>> {
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
         self.inner.get_resolved_project_reference(file_name, path)
     }
 }
@@ -110,57 +110,42 @@ impl CompilerHost for WatchCompilerHost {
 // Files per declaration emit of `start_signature_job`: what a new cycle may wait for once it cancels the job.
 pub(crate) const SIGNATURE_JOB_CHUNK: usize = 256;
 
-// tsrs-only: a build's file system cache. It is disabled and cleared when this is dropped: at the end of a build that
-// starts no signature job, or when the job ends (`start_signature_job`), however either ends.
-struct BuildCache(Arc<cachedvfs::FS<Arc<dyn FS>>>);
-
-impl BuildCache {
-    fn new(fs: Arc<dyn FS>) -> BuildCache {
-        BuildCache(Arc::new(cachedvfs::from(fs)))
-    }
-}
-
-impl Drop for BuildCache {
-    fn drop(&mut self) {
-        self.0.disable_and_clear_cache();
-    }
-}
-
-pub struct Watcher {
+pub struct Watcher<'db> {
+    db: tsrs_compiler::ProgramDb<'db>,
     sys: SystemRef<'static>,
     // Frees what the last `install_program` replaced, once the cycle has reported (`free_replaced_program`).
-    free_replaced: Option<Box<dyn FnOnce() + Send>>,
+    free_replaced: Option<Box<dyn FnOnce() + Send + 'db>>,
     // The background computation of the program's placeholder signatures (`start_signature_job`).
-    signature_job: Option<(tsrs_core::context::CancelFunc, std::thread::JoinHandle<()>)>,
+    signature_job: Option<(tsrs_core::context::CancelFunc, std::sync::mpsc::Receiver<()>)>,
     config_file_name: String,
-    config: P<ParsedCommandLine>,
-    compiler_options_from_command_line: P<CompilerOptions>,
+    config: P<'db, ParsedCommandLine<'db>>,
+    compiler_options_from_command_line: P<'db, CompilerOptions>,
     command_line_raw: Option<CompilerOptionsValue>,
-    report_diagnostic: DiagnosticReporter<'static>,
-    report_error_summary: DiagnosticsReporter<'static>,
-    report_watch_status: DiagnosticReporter<'static>,
+    report_diagnostic: DiagnosticReporter<'db, 'db>,
+    report_error_summary: DiagnosticsReporter<'db, 'db>,
+    report_watch_status: DiagnosticReporter<'db, 'db>,
     testing: Option<&'static dyn CommandLineTesting>,
 
     // Created once per watch session (when enabled) and reused across cycles.
     content_mapper_host: Option<Arc<dyn contentmapper::Host>>,
     content_mapper_project: Option<Arc<dyn contentmapper::Project>>,
 
-    program: Option<Arc<tsrs_incremental::Program>>,
-    extended_config_cache: Arc<ExtendedConfigCache>,
+    program: Option<Arc<tsrs_incremental::Program<'db>>>,
+    extended_config_cache: Arc<ExtendedConfigCache<'db>>,
     config_modified: bool,
     config_has_errors: bool,
     config_file_paths: Vec<String>,
 
-    source_file_cache: SourceFileCache,
+    source_file_cache: SourceFileCache<'db>,
     // tsrs-only (watchmem.rs): the regions of the parsed files, the files of the last full build (the programs
     // updated from it share its processed-file data, which refers to them), and the thread that frees what the
     // session no longer uses.
     file_regions: Arc<FileRegions>,
-    full_build_files: Vec<P<SourceFile>>,
+    full_build_files: Vec<P<'db, SourceFile<'db>>>,
     // What the file loader allocated for the last full build (resolutions, include reasons, processed-file data),
     // freed after the data the programs updated from it share (`install_program`).
     full_build_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
-    freer: Freer,
+    freer: Freer<'db>,
 
     wm: Arc<WatchManager>,
     seen_files: FxHashSet<Path>, // all build dependencies (for event filtering)
@@ -179,24 +164,28 @@ pub struct Watcher {
     full_builds: usize,
 }
 
-impl tsc::Watcher for Watcher {
+impl<'db> tsc::Watcher<'db> for Watcher<'db> {
+    fn as_single_project(&self) -> Option<&Watcher<'db>> {
+        Some(self)
+    }
     fn do_cycle(&mut self, ctx: &Context) {
-        Watcher::do_cycle(self, ctx);
+        Watcher::do_cycle(self, self.db, ctx);
     }
 }
 
 /// Go `createWatcher` + `start`. Without the test harness this blocks, running cycles until ctx is cancelled.
-pub(crate) fn run_watcher(
+pub(crate) fn run_watcher<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     ctx: &Context,
     sys: SystemRef<'static>,
-    config: P<ParsedCommandLine>,
-    compiler_options_from_command_line: P<CompilerOptions>,
+    config: P<'db, ParsedCommandLine<'db>>,
+    compiler_options_from_command_line: P<'db, CompilerOptions>,
     command_line_raw: Option<CompilerOptionsValue>,
-    report_diagnostic: DiagnosticReporter<'static>,
-    report_error_summary: DiagnosticsReporter<'static>,
+    report_diagnostic: DiagnosticReporter<'db, 'db>,
+    report_error_summary: DiagnosticsReporter<'db, 'db>,
     testing: Option<&'static dyn CommandLineTesting>,
     backend: Option<Arc<dyn watchmanager::WatchBackend>>,
-) -> Option<Box<Watcher>> {
+) -> Option<Box<Watcher<'db>>> {
     let writer = sys.writer();
     let fs = sys.fs();
     let wm =
@@ -215,68 +204,71 @@ pub(crate) fn run_watcher(
     }
     let options = config.compiler_options().unwrap();
     tsrs_compiler::bind_in_file_regions();
-    let mut w = Box::new(Watcher {
-        sys: sys.clone(),
-        free_replaced: None,
-        signature_job: None,
-        config_file_name: config
-            .config_file
-            .map_or_default(|f| f.source_file.file_name().to_string()),
-        config,
-        compiler_options_from_command_line,
-        command_line_raw,
-        report_diagnostic,
-        report_error_summary,
-        report_watch_status: tsc::create_watch_status_reporter(
-            sys,
-            &options,
-            testing.map(|t| t as &dyn CommandLineTesting),
-        ),
-        testing,
-        content_mapper_host: None,
-        content_mapper_project: None,
-        program: None,
-        extended_config_cache: Arc::new(ExtendedConfigCache::for_watch()),
-        config_modified: false,
-        config_has_errors: false,
-        config_file_paths: Vec::new(),
-        source_file_cache: Arc::default(),
-        file_regions: Arc::default(),
-        full_build_files: Vec::new(),
-        full_build_regions: None,
-        freer: Freer::new(testing.is_some()),
-        wm,
-        seen_files: FxHashSet::default(),
-        seen_directories: FxHashSet::default(),
-        emitted_files: SyncMap::default(),
-        config_mtimes: FxHashMap::default(),
-        watch_set_dirty: false,
-        force_full_rebuild: false,
-        program_ready: false,
-        fast_path_builds: 0,
-        full_builds: 0,
-    });
-    w.start(ctx);
-    if testing.is_some() {
-        return Some(w);
-    }
-    let wm = Arc::clone(&w.wm);
-    w.freer.after_cycle();
-    wm.run_loop(ctx, |ctx| {
-        w.do_cycle(ctx);
+    Freer::with_workers(testing.is_some(), true, |freer| {
+        let mut w = Box::new(Watcher {
+            db,
+            sys: sys.clone(),
+            free_replaced: None,
+            signature_job: None,
+            config_file_name: config
+                .config_file
+                .map_or_default(|f| f.source_file.file_name().to_string()),
+            config,
+            compiler_options_from_command_line,
+            command_line_raw,
+            report_diagnostic,
+            report_error_summary,
+            report_watch_status: tsc::create_watch_status_reporter(
+                sys,
+                &options,
+                testing.map(|t| t as &dyn CommandLineTesting),
+            ),
+            testing,
+            content_mapper_host: None,
+            content_mapper_project: None,
+            program: None,
+            extended_config_cache: Arc::new(ExtendedConfigCache::new(db)),
+            config_modified: false,
+            config_has_errors: false,
+            config_file_paths: Vec::new(),
+            source_file_cache: Arc::default(),
+            file_regions: Arc::default(),
+            full_build_files: Vec::new(),
+            full_build_regions: None,
+            freer,
+            wm,
+            seen_files: FxHashSet::default(),
+            seen_directories: FxHashSet::default(),
+            emitted_files: SyncMap::default(),
+            config_mtimes: FxHashMap::default(),
+            watch_set_dirty: false,
+            force_full_rebuild: false,
+            program_ready: false,
+            fast_path_builds: 0,
+            full_builds: 0,
+        });
+        w.start(db, ctx);
+        if testing.is_some() {
+            return Some(w);
+        }
+        let wm = Arc::clone(&w.wm);
         w.freer.after_cycle();
-    });
-    // The session ended (ctx was cancelled). Go's content mapper host closes itself with the context.
-    w.stop_signature_job();
-    drop(tsc::ContentMapperCloser {
-        host: w.content_mapper_host.take(),
-        project: w.content_mapper_project.take(),
-    });
-    None
+        wm.run_loop(ctx, |ctx| {
+            w.do_cycle(db, ctx);
+            w.freer.after_cycle();
+        });
+        // The session ended (ctx was cancelled). Go's content mapper host closes itself with the context.
+        w.stop_signature_job();
+        drop(tsc::ContentMapperCloser {
+            host: w.content_mapper_host.take(),
+            project: w.content_mapper_project.take(),
+        });
+        None
+    })
 }
 
-impl Watcher {
-    fn start(&mut self, ctx: &Context) {
+impl<'db> Watcher<'db> {
+    fn start(&mut self, db: tsrs_compiler::ProgramDb<'db>, ctx: &Context) {
         self.content_mapper_host = tsc::new_content_mapper_host(
             ctx,
             self.sys.clone(),
@@ -285,8 +277,9 @@ impl Watcher {
         self.replace_content_mapper_project(self.config);
         let wm = Arc::clone(&self.wm);
         let mut state = wm.lock();
-        let host = self.new_compiler_host(self.sys.fs());
+        let host = self.new_compiler_host(db, self.sys.fs());
         self.program = tsrs_incremental::read_build_info_program(
+            db,
             self.config,
             &*tsrs_incremental::new_build_info_reader(Arc::clone(&host)),
             &*host,
@@ -301,11 +294,12 @@ impl Watcher {
             wm.ensure_default_backend(&mut state);
         }
         (self.report_watch_status)(new_compiler_diagnostic(
+            db,
             &diagnostics::STARTING_COMPILATION_IN_WATCH_MODE,
             &[],
         ));
         self.watch_set_dirty = true;
-        if self.do_build(ctx, &mut state, true).is_err() {
+        if self.do_build(db, ctx, &mut state, true).is_err() {
             wm.force_overflow();
         }
     }
@@ -344,31 +338,39 @@ impl Watcher {
         }
     }
 
-    fn new_compiler_host(&self, fs: Arc<dyn FS>) -> Arc<dyn CompilerHost> {
+    fn new_compiler_host(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        fs: Arc<dyn FS>,
+    ) -> Arc<dyn CompilerHost<'db> + 'db> {
         new_compiler_host(
+            db,
             self.sys.get_current_directory(),
             fs,
             self.sys.default_library_path(),
             Some(Arc::clone(&self.extended_config_cache)
-                as Arc<dyn tsoptions::ExtendedConfigCache + Send>),
+                as Arc<dyn tsoptions::ExtendedConfigCache<'db> + Send + 'db>),
             Some(crate::execute::get_trace_from_sys(&self.sys, self.testing)),
             self.content_mapper_project.clone(),
         )
     }
 
-    fn replace_content_mapper_project(&mut self, config: P<ParsedCommandLine>) {
+    fn replace_content_mapper_project(&mut self, config: P<'db, ParsedCommandLine<'db>>) {
         if self.content_mapper_host.is_none() {
             return;
         }
-        let project =
-            crate::execute::get_content_mapper_project(self.content_mapper_host.as_ref(), config);
+        let project = crate::execute::get_content_mapper_project(
+            self.db,
+            self.content_mapper_host.as_ref(),
+            config,
+        );
         if let Some(old) = self.content_mapper_project.take() {
             let _ = old.close();
         }
         self.content_mapper_project = project;
     }
 
-    fn content_mapper_watched_files(&self) -> Vec<String> {
+    fn content_mapper_watched_files(&self, db: tsrs_compiler::ProgramDb<'db>) -> Vec<String> {
         let mut files: Vec<String> = self
             .config
             .content_mappers()
@@ -381,7 +383,7 @@ impl Watcher {
                 Ok(dynamic) => files.extend(dynamic),
                 Err(err) => {
                     (self.report_diagnostic)(tsrs_compiler::content_mapper_project_diagnostic(
-                        &err,
+                        db, &err,
                     ));
                     return files;
                 }
@@ -407,7 +409,7 @@ impl Watcher {
         )
     }
 
-    fn compiler_program(&self) -> &Program {
+    fn compiler_program(&self) -> &Program<'db> {
         self.program.as_ref().expect("built").get_program()
     }
 
@@ -498,7 +500,7 @@ impl Watcher {
     }
 
     /// Go `DoCycle`.
-    fn do_cycle(&mut self, ctx: &Context) {
+    fn do_cycle(&mut self, db: tsrs_compiler::ProgramDb<'db>, ctx: &Context) {
         let wm = Arc::clone(&self.wm);
         let mut state = wm.lock();
         if ctx.is_canceled() {
@@ -509,14 +511,14 @@ impl Watcher {
         let has_events = !changed_paths.is_empty() || overflow;
 
         let manifest_changed = self.content_mapper_manifest_changed(&changed_paths);
-        if self.recheck_ts_config(manifest_changed) {
+        if self.recheck_ts_config(db, manifest_changed) {
             return;
         }
 
         if has_events && !overflow && !self.config_modified {
             // Filter fswatch events against known dependencies
             let event_count = changed_paths.len();
-            self.filter_relevant_changes(&state, &mut changed_paths);
+            self.filter_relevant_changes(db, &state, &mut changed_paths);
             if changed_paths.is_empty() {
                 if let Some(log) = wm.debug_log() {
                     log(&format!(
@@ -532,7 +534,7 @@ impl Watcher {
             let fs = self.sys.fs();
             let program_files = self.program.as_ref().expect("built").get_program().files_by_path();
             let content_mapper_watched_files: FxHashSet<Path> =
-                self.content_mapper_watched_files().iter().map(|f| self.to_path(f)).collect();
+                self.content_mapper_watched_files(db).iter().map(|f| self.to_path(f)).collect();
             let mut content_mapper_config_changed = false;
             for event_path in sorted_keys(&changed_paths) {
                 if self.is_directory_change(event_path) {
@@ -590,6 +592,7 @@ impl Watcher {
                 && project.refresh().is_err()
             {
                 (self.report_diagnostic)(new_compiler_diagnostic(
+                    db,
                     &diagnostics::THE_CONTENT_MAPPER_PROCESS_COULD_NOT_BE_STARTED_OR_INITIALIZED,
                     &[],
                 ));
@@ -618,11 +621,12 @@ impl Watcher {
         self.stop_signature_job();
         self.report_status(|| {
             new_compiler_diagnostic(
+                db,
                 &diagnostics::FILE_CHANGE_DETECTED_STARTING_INCREMENTAL_COMPILATION,
                 &[],
             )
         });
-        if self.do_build(ctx, &mut state, false).is_err() {
+        if self.do_build(db, ctx, &mut state, false).is_err() {
             // Mid-cycle watch failure; force a full rebuild on the next event
             wm.force_overflow();
         }
@@ -631,6 +635,7 @@ impl Watcher {
     // watcher.go:401
     fn filter_relevant_changes(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         state: &WatchState,
         changed_paths: &mut FxHashMap<String, EventKind>,
     ) {
@@ -657,7 +662,7 @@ impl Watcher {
             .map(|extensions| extensions.iter().map(String::as_str).collect())
             .collect();
         let content_mapper_watched_files: FxHashSet<Path> =
-            self.content_mapper_watched_files().iter().map(|f| self.to_path(f)).collect();
+            self.content_mapper_watched_files(db).iter().map(|f| self.to_path(f)).collect();
         let opts = self.compare_paths_options();
         changed_paths.retain(|event_path, _| {
             let p = self.to_path(event_path);
@@ -693,6 +698,7 @@ impl Watcher {
     // `first`: tsrs-only, the session's first build (`queue_files_changed_during_build`).
     fn do_build(
         &mut self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         state: &mut WatchState,
         first: bool,
@@ -710,6 +716,9 @@ impl Watcher {
             if self.config.config_file.is_some()
                 && self.config.wildcard_directories().is_some_and(|w| !w.is_empty())
             {
+                let new_config = db.store_config(
+                    self.config.reload_file_names_of_parsed_command_line(&*self.sys.fs()),
+                );
                 reloaded_file_names = true;
                 if !self.reload_config_file_names() {
                     self.watch_set_dirty = false;
@@ -725,9 +734,9 @@ impl Watcher {
             && !self.watch_set_dirty
             && !self.force_full_rebuild
         {
-            let cached = BuildCache::new(self.sys.fs());
-            let inner_host = self.new_compiler_host(Arc::clone(&cached.0) as Arc<dyn FS>);
-            let host: Arc<dyn CompilerHost> = Arc::new(WatchCompilerHost {
+            let cached = Arc::new(cachedvfs::from(self.sys.fs()));
+            let inner_host = self.new_compiler_host(db, Arc::clone(&cached) as Arc<dyn FS>);
+            let host: Arc<dyn CompilerHost<'db> + 'db> = Arc::new(WatchCompilerHost {
                 inner: inner_host,
                 cache: Arc::clone(&self.source_file_cache),
                 regions: Arc::clone(&self.file_regions),
@@ -740,7 +749,7 @@ impl Watcher {
                 }
                 self.record_config_mtimes();
                 self.config_modified = false;
-                self.report_error_count(result.diagnostics.len());
+                self.report_error_count(db, result.diagnostics.len());
                 self.free_replaced_program();
                 self.start_signature_job(cached);
                 if let Some(testing) = self.testing {
@@ -750,10 +759,10 @@ impl Watcher {
             }
         }
 
-        let cached = BuildCache::new(self.sys.fs());
-        let tfs = Arc::new(trackingvfs::FS::new(Arc::clone(&cached.0)));
-        let inner_host = self.new_compiler_host(Arc::clone(&tfs) as Arc<dyn FS>);
-        let host: Arc<dyn CompilerHost> = Arc::new(WatchCompilerHost {
+        let cached = Arc::new(cachedvfs::from(self.sys.fs()));
+        let tfs = Arc::new(trackingvfs::FS::new(Arc::clone(&cached)));
+        let inner_host = self.new_compiler_host(db, Arc::clone(&tfs) as Arc<dyn FS>);
+        let host: Arc<dyn CompilerHost<'db> + 'db> = Arc::new(WatchCompilerHost {
             inner: inner_host,
             cache: Arc::clone(&self.source_file_cache),
             regions: Arc::clone(&self.file_regions),
@@ -769,13 +778,15 @@ impl Watcher {
                 && !self.watch_set_dirty
                 && self.config.wildcard_directories().is_some_and(|w| !w.is_empty())
             {
-                self.reload_config_file_names();
+                self.config = db.store_config(
+                    self.config.reload_file_names_of_parsed_command_line(&*self.sys.fs()),
+                );
             }
         }
         for path in &self.config_file_paths {
             tfs.add_seen_file(path);
         }
-        for path in self.content_mapper_watched_files() {
+        for path in self.content_mapper_watched_files(db) {
             tfs.add_seen_file(&path);
         }
 
@@ -788,7 +799,7 @@ impl Watcher {
         program_options.checker_diagnostic_regions = self.testing.is_none();
         let regions = Arc::new(tsrs_compiler::ProgramRegions::default());
         program_options.regions = Some(Arc::clone(&regions));
-        let program = match new_program(ctx, program_options) {
+        let program = match new_program(db, ctx, program_options) {
             Ok(program) => program,
             Err(err) => return Err(tsrs_fswatch::Error::new(err.to_string())),
         };
@@ -833,7 +844,7 @@ impl Watcher {
             }
             // tsrs-only: the build's diagnostics and status line still go out (Go returns here and prints neither);
             // the status line also flushes the output, which would otherwise hold the error until the next cycle.
-            self.report_error_count(result.diagnostics.len());
+            self.report_error_count(db, result.diagnostics.len());
             return Err(err);
         }
         self.watch_set_dirty = false;
@@ -850,7 +861,7 @@ impl Watcher {
         if first {
             self.queue_files_changed_during_build(ctx);
         }
-        self.report_error_count(result.diagnostics.len());
+        self.report_error_count(db, result.diagnostics.len());
         self.free_replaced_program();
         self.start_signature_job(cached);
         if let Some(testing) = self.testing {
@@ -881,12 +892,17 @@ impl Watcher {
             .collect();
     }
 
-    fn report_error_count(&self, error_count: usize) {
+    fn report_error_count(&self, db: tsrs_compiler::ProgramDb<'db>, error_count: usize) {
         self.report_status(|| {
             if error_count == 1 {
-                new_compiler_diagnostic(&diagnostics::FOUND_1_ERROR_WATCHING_FOR_FILE_CHANGES, &[])
+                new_compiler_diagnostic(
+                    db,
+                    &diagnostics::FOUND_1_ERROR_WATCHING_FOR_FILE_CHANGES,
+                    &[],
+                )
             } else {
                 new_compiler_diagnostic(
+                    db,
                     &diagnostics::FOUND_0_ERRORS_WATCHING_FOR_FILE_CHANGES,
                     &[&error_count],
                 )
@@ -896,7 +912,7 @@ impl Watcher {
 
     // tsrs-only: reports a status message made in a region freed right after (the reporter writes it out and keeps
     // nothing); the two of each cycle would otherwise stay in the thread arena.
-    fn report_status(&self, make: impl FnOnce() -> P<tsrs_ast::Diagnostic>) {
+    fn report_status(&self, make: impl FnOnce() -> P<'db, tsrs_ast::Diagnostic<'db>>) {
         let region = Region::new_scratch(4 << 10);
         let diagnostic = {
             let _route = region.route_diagnostics();
@@ -905,7 +921,7 @@ impl Watcher {
         (self.report_watch_status)(diagnostic);
     }
 
-    fn try_update_program(&mut self, host: Arc<dyn CompilerHost>) -> bool {
+    fn try_update_program(&mut self, host: Arc<dyn CompilerHost<'db> + 'db>) -> bool {
         let old_program = self.compiler_program();
         let mut changed_path: Option<&Path> = None;
         let mut changed_count = 0;
@@ -959,8 +975,8 @@ impl Watcher {
     // `full_build_regions`: the file loader's regions of a full build (`None` for a program updated from the current one).
     fn install_program(
         &mut self,
-        program: Arc<Program>,
-        host: Arc<dyn CompilerHost>,
+        program: Arc<Program<'db>>,
+        host: Arc<dyn CompilerHost<'db> + 'db>,
         full_build_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
     ) {
         let full_build = full_build_regions.is_some();
@@ -1019,31 +1035,24 @@ impl Watcher {
         }
         let (ctx, cancel) = tsrs_compiler::Context::default().with_cancel();
         let wm = Arc::clone(&self.wm);
-        // When one checker has all of the files, their declarations are emitted on this thread: it needs a checker
-        // thread's stack.
-        let job = std::thread::Builder::new()
-            .name("tsrs-signatures".to_string())
-            .stack_size(512 << 20)
-            .spawn(move || {
-                let start = std::time::Instant::now();
-                let stored = program.compute_placeholder_signatures(&ctx, SIGNATURE_JOB_CHUNK);
-                drop(cached);
-                if let Some(log) = wm.debug_log() {
-                    let state = if ctx.err().is_some() { "canceled" } else { "done" };
-                    log(&format!(
-                        "[watch] stored {stored} declaration signature(s) in {:?} ({state})\n",
-                        start.elapsed()
-                    ));
-                }
-            })
-            .expect("failed to spawn a thread");
+        let job = self.freer.signatures(move || {
+            let start = std::time::Instant::now();
+            let stored = program.compute_placeholder_signatures(&ctx, SIGNATURE_JOB_CHUNK);
+            if let Some(log) = wm.debug_log() {
+                let state = if ctx.err().is_some() { "canceled" } else { "done" };
+                log(&format!(
+                    "[watch] stored {stored} declaration signature(s) in {:?} ({state})\n",
+                    start.elapsed()
+                ));
+            }
+        });
         self.signature_job = Some((cancel, job));
     }
 
     fn stop_signature_job(&mut self) {
         if let Some((cancel, job)) = self.signature_job.take() {
             cancel.call();
-            job.join().expect("the signature computation panicked");
+            job.recv().expect("the signature computation panicked");
         }
     }
 
@@ -1060,7 +1069,7 @@ impl Watcher {
     // build's (its processed-file data, which the current program shares, refers to them), and those the
     // diagnostics the new snapshot copied from the old one refer to. The old incremental program also refers to
     // older files, but nothing reads it again.
-    fn live_files(&self, program: &tsrs_incremental::Program) -> FxHashSet<usize> {
+    fn live_files(&self, program: &tsrs_incremental::Program<'db>) -> FxHashSet<usize> {
         let mut live = FxHashSet::default();
         self.source_file_cache.range(|_, cached| {
             live.insert(cached.file.addr());
@@ -1111,7 +1120,7 @@ impl Watcher {
     }
 
     // watcher.go:704
-    fn prune_emitted_files(&self, program: &Program) {
+    fn prune_emitted_files(&self, program: &Program<'db>) {
         // Go's PathKey of an empty build info file name is empty; `to_path` would resolve it to the directory.
         let build_info_file_name = self.config.get_build_info_file_name();
         let build_info_path = if build_info_file_name.is_empty() {
@@ -1149,14 +1158,14 @@ impl Watcher {
         });
     }
 
-    fn compile_and_emit(&self, ctx: &Context) -> tsc::CompileAndEmitResult {
+    fn compile_and_emit(&self, ctx: &Context) -> tsc::CompileAndEmitResult<'db> {
         let program = self.program.as_deref().unwrap();
         let compiler_program = program.get_program();
         self.prune_emitted_files(compiler_program);
         let emitted_files = &self.emitted_files;
         let current_directory = self.sys.get_current_directory();
         let use_case_sensitive_file_names = self.sys.fs().use_case_sensitive_file_names();
-        let write_file = |file_name: &str, text: &str, data: &mut WriteFileData| {
+        let write_file = |file_name: &str, text: &str, data: &mut WriteFileData<'db>| {
             compiler_program.host().fs().write_file(file_name, text)?;
             let source_path =
                 data.source_file.map_or_default(|source_file| source_file.path().clone());
@@ -1219,7 +1228,7 @@ impl Watcher {
     }
 
     // Returns true when the config could not be parsed (its errors were reported and the cycle ends).
-    fn recheck_ts_config(&mut self, force: bool) -> bool {
+    fn recheck_ts_config(&mut self, db: tsrs_compiler::ProgramDb<'db>, force: bool) -> bool {
         if self.config_file_name.is_empty() {
             return false;
         }
@@ -1237,7 +1246,7 @@ impl Watcher {
             }
         }
 
-        let Some(config_parse_result) = self.parse_config_file() else {
+        let Some(config_parse_result) = self.parse_config_file(db) else {
             return true;
         };
         let (config_parse_result, config_region) =
@@ -1259,11 +1268,15 @@ impl Watcher {
         false
     }
 
-    fn parse_config_file(&mut self) -> Option<P<ParsedCommandLine>> {
-        let extended_config_cache = Arc::new(ExtendedConfigCache::default());
+    fn parse_config_file(
+        &mut self,
+        db: tsrs_compiler::ProgramDb<'db>,
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
+        let extended_config_cache = Arc::new(ExtendedConfigCache::new(db));
         let host = crate::execute::parse_config_host(&*self.sys);
         let (config_parse_result, errors) = tsrs_compiler::worker_pool().install(|| {
             tsoptions::get_parsed_command_line_of_config_file(
+                db,
                 &self.config_file_name,
                 Some(&self.compiler_options_from_command_line),
                 self.command_line_raw.as_ref(),
@@ -1277,11 +1290,11 @@ impl Watcher {
                 (self.report_diagnostic)(e);
             }
             self.config_has_errors = true;
-            self.report_error_count(error_count);
+            self.report_error_count(db, error_count);
             return None;
         }
         self.extended_config_cache = extended_config_cache;
-        config_parse_result
+        config_parse_result.map(|value| db.store_config(value))
     }
 }
 
@@ -1293,6 +1306,6 @@ fn sorted_keys(changed_paths: &FxHashMap<String, EventKind>) -> Vec<&String> {
 }
 
 // Go `w.config.ParsedConfig.Equals(configParseResult.ParsedConfig)`.
-fn parsed_configs_equal(a: &ParsedCommandLine, b: &ParsedCommandLine) -> bool {
+fn parsed_configs_equal<'db>(a: &ParsedCommandLine<'db>, b: &ParsedCommandLine<'db>) -> bool {
     a.parsed_config.equals(&b.parsed_config)
 }

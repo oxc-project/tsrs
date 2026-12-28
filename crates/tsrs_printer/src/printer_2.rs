@@ -8,16 +8,16 @@ use crate::*;
 // Expressions
 //
 
-impl PrintSession<'_> {
-    fn emit_keyword_expression(&mut self, node: P<Node>) {
+impl<'db> PrintSession<'db, '_> {
+    fn emit_keyword_expression(&mut self, node: P<'db, Node<'db>>) {
         self.emit_keyword_node(Some(node));
     }
 
-    fn emit_array_literal_expression_element(&mut self, node: P<Node>) {
+    fn emit_array_literal_expression_element(&mut self, node: P<'db, Node<'db>>) {
         self.emit_expression(node, OperatorPrecedence::Spread);
     }
 
-    fn emit_array_literal_expression(&mut self, node: P<Node>) {
+    fn emit_array_literal_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_array_literal_expression();
         self.emit_list(
@@ -30,7 +30,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_object_literal_expression(&mut self, node: P<Node>) {
+    fn emit_object_literal_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_object_literal_expression();
         let indented = self.should_emit_indented(node);
@@ -57,7 +57,7 @@ impl PrintSession<'_> {
 
     // 1..toString is a valid property access, emit a dot after the literal
     // Also emit a dot if expression is a integer const enum value - it will appear in generated code as numeric literal
-    fn may_need_dot_dot_for_property_access(&mut self, expression: P<Node>) -> bool {
+    fn may_need_dot_dot_for_property_access(&mut self, expression: P<'db, Node<'db>>) -> bool {
         let expression = skip_partially_emitted_expressions(expression);
         if is_numeric_literal(expression) {
             // check if numeric literal is a decimal literal that was originally written with a dot
@@ -79,7 +79,7 @@ impl PrintSession<'_> {
         false
     }
 
-    pub(crate) fn emit_property_access_expression(&mut self, node: P<Node>) {
+    pub(crate) fn emit_property_access_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_property_access_expression();
         self.emit_expression(
@@ -122,7 +122,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_element_access_expression(&mut self, node: P<Node>) {
+    fn emit_element_access_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_element_access_expression();
         self.emit_expression(
@@ -150,11 +150,11 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_argument(&mut self, node: P<Node>) {
+    fn emit_argument(&mut self, node: P<'db, Node<'db>>) {
         self.emit_expression(node, OperatorPrecedence::Spread);
     }
 
-    fn emit_callee(&mut self, callee: P<Node>, parent_node: P<Node>) {
+    fn emit_callee(&mut self, callee: P<'db, Node<'db>>, parent_node: P<'db, Node<'db>>) {
         if self.should_emit_indirect_call(parent_node) {
             self.write_punctuation("(");
             self.write_literal("0");
@@ -179,7 +179,7 @@ impl PrintSession<'_> {
         }
     }
 
-    fn emit_call_expression(&mut self, node: P<Node>) {
+    fn emit_call_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_call_expression();
         self.emit_callee(n.expression(), node);
@@ -194,7 +194,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_new_expression(&mut self, node: P<Node>) {
+    fn emit_new_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_new_expression();
         self.emit_token(Kind::NewKeyword, node.pos(), WriteKind::Keyword, node);
@@ -216,7 +216,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_template_literal(&mut self, node: P<Node>) {
+    fn emit_template_literal(&mut self, node: P<'db, Node<'db>>) {
         match node.kind() {
             Kind::NoSubstitutionTemplateLiteral => self.emit_no_substitution_template_literal(node),
             Kind::TemplateExpression => self.emit_template_expression(node),
@@ -224,7 +224,7 @@ impl PrintSession<'_> {
         }
     }
 
-    fn emit_tagged_template_expression(&mut self, node: P<Node>) {
+    fn emit_tagged_template_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_tagged_template_expression();
         self.emit_callee(n.tag(), node);
@@ -234,7 +234,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_type_assertion_expression(&mut self, node: P<Node>) {
+    fn emit_type_assertion_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_type_assertion();
         self.write_punctuation("<");
@@ -244,7 +244,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_parenthesized_expression(&mut self, node: P<Node>) {
+    fn emit_parenthesized_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let expression = node.as_parenthesized_expression().expression();
         let _open_paren_pos =
@@ -259,7 +259,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_function_expression(&mut self, node: P<Node>) {
+    fn emit_function_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_function_expression();
         self.generate_name_if_needed(n.name());
@@ -278,7 +278,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_concise_body(&mut self, node: P<Node>) {
+    fn emit_concise_body(&mut self, node: P<'db, Node<'db>>) {
         if is_block(node) {
             self.emit_function_body(node);
         } else if is_object_literal_expression(get_leftmost_expression(
@@ -297,7 +297,7 @@ impl PrintSession<'_> {
         }
     }
 
-    fn emit_arrow_function(&mut self, node: P<Node>) {
+    fn emit_arrow_function(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_arrow_function();
         self.emit_modifier_list(node, node.modifiers(), false /*allowDecorators*/);
@@ -316,7 +316,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_delete_expression(&mut self, node: P<Node>) {
+    fn emit_delete_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.emit_token(Kind::DeleteKeyword, node.pos(), WriteKind::Keyword, node);
         self.write_space();
@@ -324,7 +324,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_type_of_expression(&mut self, node: P<Node>) {
+    fn emit_type_of_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.emit_token(Kind::TypeOfKeyword, node.pos(), WriteKind::Keyword, node);
         self.write_space();
@@ -332,7 +332,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_void_expression(&mut self, node: P<Node>) {
+    fn emit_void_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.emit_token(Kind::VoidKeyword, node.pos(), WriteKind::Keyword, node);
         self.write_space();
@@ -340,7 +340,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_await_expression(&mut self, node: P<Node>) {
+    fn emit_await_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.emit_token(Kind::AwaitKeyword, node.pos(), WriteKind::Keyword, node);
         self.write_space();
@@ -348,7 +348,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_prefix_unary_expression(&mut self, node: P<Node>) {
+    fn emit_prefix_unary_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_prefix_unary_expression();
         let operator = n.operator;
@@ -382,7 +382,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_postfix_unary_expression(&mut self, node: P<Node>) {
+    fn emit_postfix_unary_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_postfix_unary_expression();
         self.emit_expression(n.operand(), OperatorPrecedence::LeftHandSide);
@@ -394,7 +394,7 @@ impl PrintSession<'_> {
     // literal expressions or binary plus expressions that all share the same literal kind.
     // It is used to determine whether the right-hand operand of a binary plus expression can be
     // emitted without parentheses.
-    fn get_literal_kind_of_binary_plus_operand(node: P<Node>) -> Kind {
+    fn get_literal_kind_of_binary_plus_operand(node: P<'db, Node<'db>>) -> Kind {
         let node = skip_partially_emitted_expressions(node);
 
         if is_literal_kind(node.kind()) {
@@ -425,7 +425,9 @@ impl PrintSession<'_> {
         Kind::Unknown
     }
 
-    fn get_binary_expression_precedence(node: P<Node>) -> (OperatorPrecedence, OperatorPrecedence) {
+    fn get_binary_expression_precedence(
+        node: P<'db, Node<'db>>,
+    ) -> (OperatorPrecedence, OperatorPrecedence) {
         let n = node.as_binary_expression();
         let precedence = get_expression_precedence(node);
         let mut left_prec = precedence;
@@ -501,7 +503,7 @@ impl PrintSession<'_> {
         (left_prec, right_prec)
     }
 
-    fn emit_binary_expression(&mut self, node: P<Node>) {
+    fn emit_binary_expression(&mut self, node: P<'db, Node<'db>>) {
         let n = node.as_binary_expression();
         let (mut left_prec, mut right_prec) = Self::get_binary_expression_precedence(node);
         let emitted_left = skip_partially_emitted_expressions(n.left());
@@ -542,7 +544,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_short_circuit_expression(&mut self, node: P<Node>) {
+    fn emit_short_circuit_expression(&mut self, node: P<'db, Node<'db>>) {
         if is_binary_operation(
             skip_partially_emitted_expressions(node),
             Kind::QuestionQuestionToken,
@@ -553,7 +555,7 @@ impl PrintSession<'_> {
         }
     }
 
-    fn emit_conditional_expression(&mut self, node: P<Node>) {
+    fn emit_conditional_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_conditional_expression();
         let lines_before_question =
@@ -578,7 +580,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_template_expression(&mut self, node: P<Node>) {
+    fn emit_template_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_template_expression();
         self.emit_template_head(n.head());
@@ -591,7 +593,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_yield_expression(&mut self, node: P<Node>) {
+    fn emit_yield_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_yield_expression();
         self.emit_token(Kind::YieldKeyword, node.pos(), WriteKind::Keyword, node);
@@ -603,7 +605,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_spread_element(&mut self, node: P<Node>) {
+    fn emit_spread_element(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.emit_token(Kind::DotDotDotToken, node.pos(), WriteKind::Punctuation, node);
         self.emit_expression(
@@ -613,7 +615,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_class_expression(&mut self, node: P<Node>) {
+    fn emit_class_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_class_expression();
         self.generate_name_if_needed(n.name());
@@ -648,12 +650,12 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_omitted_expression(&mut self, node: P<Node>) {
+    fn emit_omitted_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_expression_with_type_arguments(&mut self, node: P<Node>) {
+    pub(crate) fn emit_expression_with_type_arguments(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_expression_with_type_arguments();
         self.emit_expression(n.expression(), OperatorPrecedence::Member);
@@ -661,7 +663,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_as_expression(&mut self, node: P<Node>) {
+    fn emit_as_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_as_expression();
         self.emit_expression(n.expression(), OperatorPrecedence::Relational);
@@ -672,7 +674,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_satisfies_expression(&mut self, node: P<Node>) {
+    fn emit_satisfies_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_satisfies_expression();
         self.emit_expression(n.expression(), OperatorPrecedence::Relational);
@@ -683,7 +685,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_non_null_expression(&mut self, node: P<Node>) {
+    fn emit_non_null_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.emit_expression(
             node.as_non_null_expression().expression(),
@@ -693,7 +695,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_meta_property(&mut self, node: P<Node>) {
+    fn emit_meta_property(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_meta_property();
         let pos = self.emit_token(n.keyword_token, node.pos(), WriteKind::Punctuation, node);
@@ -702,14 +704,14 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_partially_emitted_expression(&mut self, node: P<Node>) {
+    fn emit_partially_emitted_expression(&mut self, node: P<'db, Node<'db>>) {
         // avoid reprinting parens for nested partially emitted expressions
-        struct Entry {
-            node: P<Node>,
+        struct Entry<'db> {
+            node: P<'db, Node<'db>>,
             state: PrinterState,
         }
         let mut node = node;
-        let mut stack: Vec<Entry> = Vec::new();
+        let mut stack: Vec<Entry<'db>> = Vec::new();
         loop {
             let state = self.enter_node(node);
             let emit_flags = self.emit_context.emit_flags(node);
@@ -760,12 +762,12 @@ impl PrintSession<'_> {
             || comment.text.chars().any(|c| stringutil::is_line_break(c as u32))
     }
 
-    fn has_synthetic_leading_comment_introducing_new_line(&self, node: P<Node>) -> bool {
+    fn has_synthetic_leading_comment_introducing_new_line(&self, node: P<'db, Node<'db>>) -> bool {
         self.emit_context
             .any_synthetic_leading_comment(node, Self::synthetic_leading_comment_will_emit_new_line)
     }
 
-    fn will_emit_leading_new_line(&self, node: P<Node>) -> bool {
+    fn will_emit_leading_new_line(&self, node: P<'db, Node<'db>>) -> bool {
         if let Some(current_source_file) = self.current_source_file() {
             let mut has_leading_comment_ranges = false;
             let mut has_new_line_comment = false;
@@ -816,7 +818,7 @@ impl PrintSession<'_> {
 
     // parenthesizeExpressionForNoAsi wraps an expression in parens if we would emit a leading comment
     // that would introduce a line separator between the node and its parent.
-    fn parenthesize_expression_for_no_asi(&mut self, node: P<Node>) -> P<Node> {
+    fn parenthesize_expression_for_no_asi(&mut self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if !self.comments_disabled {
             if node.kind() != Kind::PartiallyEmittedExpression
                 && self.has_synthetic_leading_comment_introducing_new_line(node)
@@ -961,12 +963,16 @@ impl PrintSession<'_> {
         node
     }
 
-    fn emit_expression_no_asi(&mut self, node: P<Node>, precedence: OperatorPrecedence) {
+    fn emit_expression_no_asi(&mut self, node: P<'db, Node<'db>>, precedence: OperatorPrecedence) {
         let node = self.parenthesize_expression_for_no_asi(node);
         self.emit_expression(node, precedence);
     }
 
-    pub(crate) fn emit_expression(&mut self, node: P<Node>, precedence: OperatorPrecedence) {
+    pub(crate) fn emit_expression(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        precedence: OperatorPrecedence,
+    ) {
         let parens =
             get_expression_precedence(skip_partially_emitted_expressions(node)) < precedence;
         if parens {
@@ -1053,8 +1059,8 @@ impl PrintSession<'_> {
 // Misc
 //
 
-impl PrintSession<'_> {
-    pub(crate) fn emit_template_span(&mut self, node: P<Node>) {
+impl<'db> PrintSession<'db, '_> {
+    pub(crate) fn emit_template_span(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_template_span();
         self.emit_expression(n.expression(), OperatorPrecedence::Comma);
@@ -1062,11 +1068,11 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_template_span_node(&mut self, node: P<Node>) {
+    fn emit_template_span_node(&mut self, node: P<'db, Node<'db>>) {
         self.emit_template_span(node);
     }
 
-    pub(crate) fn emit_semicolon_class_element(&mut self, node: P<Node>) {
+    pub(crate) fn emit_semicolon_class_element(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.write_trailing_semicolon();
         self.exit_node(node, state);
@@ -1077,8 +1083,8 @@ impl PrintSession<'_> {
 // Statements
 //
 
-impl PrintSession<'_> {
-    fn is_empty_block(&self, block: P<Node>, statements: P<NodeList>) -> bool {
+impl<'db> PrintSession<'db, '_> {
+    fn is_empty_block(&self, block: P<'db, Node<'db>>, statements: P<'db, NodeList<'db>>) -> bool {
         statements.nodes().is_empty()
             && (self.current_source_file().is_none()
                 || range_end_is_on_same_line_as_range_start(
@@ -1088,7 +1094,7 @@ impl PrintSession<'_> {
                 ))
     }
 
-    fn emit_block(&mut self, node: P<Node>) {
+    fn emit_block(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_block();
         self.generate_names(Some(node));
@@ -1117,7 +1123,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_variable_statement(&mut self, node: P<Node>) {
+    fn emit_variable_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.emit_modifier_list(node, node.modifiers(), false /*allowDecorators*/);
         self.emit_variable_declaration_list(node.as_variable_statement().declaration_list());
@@ -1125,7 +1131,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_empty_statement(&mut self, node: P<Node>, is_embedded_statement: bool) {
+    fn emit_empty_statement(&mut self, node: P<'db, Node<'db>>, is_embedded_statement: bool) {
         let state = self.enter_node(node);
 
         // While most trailing semicolons are possibly insignificant, an embedded "empty"
@@ -1138,7 +1144,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_expression_statement(&mut self, node: P<Node>) {
+    fn emit_expression_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let expression = node.as_expression_statement().expression();
 
@@ -1180,7 +1186,7 @@ impl PrintSession<'_> {
     // instead of:
     //
     //	(function() { }())   -- parens around entire call
-    fn emit_iife_with_parenthesized_callee(&mut self, node: P<Node>) {
+    fn emit_iife_with_parenthesized_callee(&mut self, node: P<'db, Node<'db>>) {
         // Walk through PartiallyEmittedExpression wrappers to find the call
         let call_node = skip_partially_emitted_expressions(node);
         let call = call_node.as_call_expression();
@@ -1200,7 +1206,7 @@ impl PrintSession<'_> {
         self.exit_node(call_node, state);
     }
 
-    fn emit_if_statement(&mut self, node: P<Node>) {
+    fn emit_if_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_if_statement();
         let pos = self.emit_token(Kind::IfKeyword, node.pos(), WriteKind::Keyword, node);
@@ -1222,7 +1228,12 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_while_clause(&mut self, node: P<Node>, expression: P<Node>, start_pos: TextPos) {
+    fn emit_while_clause(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        start_pos: TextPos,
+    ) {
         let pos = self.emit_token(Kind::WhileKeyword, start_pos, WriteKind::Keyword, node);
         self.write_space();
         self.emit_token(Kind::OpenParenToken, pos, WriteKind::Punctuation, node);
@@ -1230,7 +1241,7 @@ impl PrintSession<'_> {
         self.emit_token(Kind::CloseParenToken, expression.end(), WriteKind::Punctuation, node);
     }
 
-    fn emit_do_statement(&mut self, node: P<Node>) {
+    fn emit_do_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_do_statement();
         self.emit_token(Kind::DoKeyword, node.pos(), WriteKind::Keyword, node);
@@ -1246,7 +1257,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_while_statement(&mut self, node: P<Node>) {
+    fn emit_while_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_while_statement();
         self.emit_while_clause(node, n.expression(), node.pos());
@@ -1254,7 +1265,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_for_initializer(&mut self, node: P<Node>) {
+    fn emit_for_initializer(&mut self, node: P<'db, Node<'db>>) {
         if node.kind() == Kind::VariableDeclarationList {
             self.emit_variable_declaration_list(node);
         } else {
@@ -1262,7 +1273,7 @@ impl PrintSession<'_> {
         }
     }
 
-    fn emit_for_statement(&mut self, node: P<Node>) {
+    fn emit_for_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_for_statement();
         let mut pos = self.emit_token(Kind::ForKeyword, node.pos(), WriteKind::Keyword, node);
@@ -1289,7 +1300,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_for_in_statement(&mut self, node: P<Node>) {
+    fn emit_for_in_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_for_in_or_of_statement();
         let pos = self.emit_token(Kind::ForKeyword, node.pos(), WriteKind::Keyword, node);
@@ -1305,7 +1316,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_for_of_statement(&mut self, node: P<Node>) {
+    fn emit_for_of_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_for_in_or_of_statement();
         let open_paren_pos =
@@ -1326,7 +1337,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_continue_statement(&mut self, node: P<Node>) {
+    fn emit_continue_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.emit_token(Kind::ContinueKeyword, node.pos(), WriteKind::Keyword, node);
         if let Some(label) = node.as_continue_statement().label() {
@@ -1337,7 +1348,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_break_statement(&mut self, node: P<Node>) {
+    fn emit_break_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.emit_token(Kind::BreakKeyword, node.pos(), WriteKind::Keyword, node);
         if let Some(label) = node.as_break_statement().label() {
@@ -1348,7 +1359,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_return_statement(&mut self, node: P<Node>) {
+    fn emit_return_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.emit_token(Kind::ReturnKeyword, node.pos(), WriteKind::Keyword, node);
         if let Some(expression) = node.as_return_statement().expression() {
@@ -1359,7 +1370,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_with_statement(&mut self, node: P<Node>) {
+    fn emit_with_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_with_statement();
         let pos = self.emit_token(Kind::WithKeyword, node.pos(), WriteKind::Keyword, node);
@@ -1371,7 +1382,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_switch_statement(&mut self, node: P<Node>) {
+    fn emit_switch_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_switch_statement();
         let pos = self.emit_token(Kind::SwitchKeyword, node.pos(), WriteKind::Keyword, node);
@@ -1384,7 +1395,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_labeled_statement(&mut self, node: P<Node>) {
+    fn emit_labeled_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_labeled_statement();
         self.emit_label_identifier(n.label());
@@ -1401,7 +1412,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_throw_statement(&mut self, node: P<Node>) {
+    fn emit_throw_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.emit_token(Kind::ThrowKeyword, node.pos(), WriteKind::Keyword, node);
         self.write_space();
@@ -1413,7 +1424,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_try_statement(&mut self, node: P<Node>) {
+    fn emit_try_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_try_statement();
         self.emit_token(Kind::TryKeyword, node.pos(), WriteKind::Keyword, node);
@@ -1433,19 +1444,19 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_debugger_statement(&mut self, node: P<Node>) {
+    fn emit_debugger_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.emit_token(Kind::DebuggerKeyword, node.pos(), WriteKind::Keyword, node);
         self.write_trailing_semicolon();
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_not_emitted_statement(&mut self, node: P<Node>) {
+    pub(crate) fn emit_not_emitted_statement(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_not_emitted_type_element(&mut self, node: P<Node>) {
+    pub(crate) fn emit_not_emitted_type_element(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.exit_node(node, state);
     }
@@ -1455,8 +1466,8 @@ impl PrintSession<'_> {
 // Declarations
 //
 
-impl PrintSession<'_> {
-    pub(crate) fn emit_variable_declaration(&mut self, node: P<Node>) {
+impl<'db> PrintSession<'db, '_> {
+    pub(crate) fn emit_variable_declaration(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_variable_declaration();
         self.emit_binding_name(Some(n.name()));
@@ -1471,11 +1482,11 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_variable_declaration_node(&mut self, node: P<Node>) {
+    fn emit_variable_declaration_node(&mut self, node: P<'db, Node<'db>>) {
         self.emit_variable_declaration(node);
     }
 
-    pub(crate) fn emit_variable_declaration_list(&mut self, node: P<Node>) {
+    pub(crate) fn emit_variable_declaration_list(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         if is_var_let(node) {
             self.write_keyword("let");
@@ -1500,7 +1511,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_function_declaration(&mut self, node: P<Node>) {
+    fn emit_function_declaration(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_function_declaration();
         self.generate_name_if_needed(n.name());
@@ -1521,7 +1532,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_class_declaration(&mut self, node: P<Node>) {
+    fn emit_class_declaration(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_class_declaration();
         self.generate_name_if_needed(n.name());
@@ -1551,7 +1562,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_interface_declaration(&mut self, node: P<Node>) {
+    fn emit_interface_declaration(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_interface_declaration();
         self.emit_modifier_list(node, node.modifiers(), false /*allowDecorators*/);
@@ -1580,7 +1591,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_type_alias_declaration(&mut self, node: P<Node>) {
+    pub(crate) fn emit_type_alias_declaration(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_type_alias_declaration();
         self.emit_modifier_list(node, node.modifiers(), false /*allowDecorators*/);
@@ -1596,7 +1607,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_enum_declaration(&mut self, node: P<Node>) {
+    fn emit_enum_declaration(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_enum_declaration();
         self.emit_modifier_list(node, node.modifiers(), false /*allowDecorators*/);
@@ -1615,7 +1626,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_module_declaration(&mut self, node: P<Node>) {
+    fn emit_module_declaration(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_module_declaration();
         self.emit_modifier_list(node, node.modifiers(), false /*allowDecorators*/);
@@ -1654,7 +1665,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_module_block(&mut self, node: P<Node>) {
+    pub(crate) fn emit_module_block(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let statements = node.as_module_block().statements();
         self.generate_names(Some(node));
@@ -1680,7 +1691,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_case_block(&mut self, node: P<Node>) {
+    pub(crate) fn emit_case_block(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let clauses = node.as_case_block().clauses();
         self.emit_token(Kind::OpenBraceToken, node.pos(), WriteKind::Punctuation, node);
@@ -1700,7 +1711,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_import_equals_declaration(&mut self, node: P<Node>) {
+    fn emit_import_equals_declaration(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_import_equals_declaration();
         self.emit_modifier_list(node, node.modifiers(), false /*allowDecorators*/);
@@ -1724,7 +1735,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_module_reference(&mut self, node: P<Node>) {
+    fn emit_module_reference(&mut self, node: P<'db, Node<'db>>) {
         match node.kind() {
             Kind::Identifier => self.emit_identifier_reference(node),
             Kind::QualifiedName => self.emit_qualified_name(node),
@@ -1733,7 +1744,7 @@ impl PrintSession<'_> {
         }
     }
 
-    fn emit_import_declaration(&mut self, node: P<Node>) {
+    fn emit_import_declaration(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_import_declaration();
         self.emit_modifier_list(node, node.modifiers(), false /*allowDecorators*/);
@@ -1759,7 +1770,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_import_clause(&mut self, node: P<Node>) {
+    pub(crate) fn emit_import_clause(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_import_clause();
         if n.phase_modifier() != Kind::Unknown {
@@ -1777,7 +1788,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_namespace_import(&mut self, node: P<Node>) {
+    pub(crate) fn emit_namespace_import(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let pos = self.emit_token(Kind::AsteriskToken, node.pos(), WriteKind::Punctuation, node);
         self.write_space();
@@ -1787,7 +1798,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_named_imports(&mut self, node: P<Node>) {
+    pub(crate) fn emit_named_imports(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.write_punctuation("{");
         self.emit_list(
@@ -1800,7 +1811,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_named_import_bindings(&mut self, node: Option<P<Node>>) {
+    fn emit_named_import_bindings(&mut self, node: Option<P<'db, Node<'db>>>) {
         let Some(node) = node else {
             return;
         };
@@ -1811,7 +1822,7 @@ impl PrintSession<'_> {
         }
     }
 
-    pub(crate) fn emit_import_specifier(&mut self, node: P<Node>) {
+    pub(crate) fn emit_import_specifier(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_import_specifier();
         if n.is_type_only {
@@ -1828,11 +1839,11 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_import_specifier_node(&mut self, node: P<Node>) {
+    fn emit_import_specifier_node(&mut self, node: P<'db, Node<'db>>) {
         self.emit_import_specifier(node);
     }
 
-    fn emit_export_assignment(&mut self, node: P<Node>) {
+    fn emit_export_assignment(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_export_assignment();
         let next_pos = self.emit_token(Kind::ExportKeyword, node.pos(), WriteKind::Keyword, node);
@@ -1859,7 +1870,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_export_declaration(&mut self, node: P<Node>) {
+    fn emit_export_declaration(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_export_declaration();
         self.emit_modifier_list(node, node.modifiers(), false /*allowDecorators*/);
@@ -1893,7 +1904,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_import_attributes(&mut self, node: P<Node>) {
+    pub(crate) fn emit_import_attributes(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_import_attributes();
         self.emit_token(n.token, node.pos(), WriteKind::Keyword, node);
@@ -1907,7 +1918,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_import_attribute(&mut self, node: P<Node>) {
+    pub(crate) fn emit_import_attribute(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_import_attribute();
         self.emit_import_attribute_name(n.name().unwrap());
@@ -1922,11 +1933,11 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_import_attribute_node(&mut self, node: P<Node>) {
+    pub(crate) fn emit_import_attribute_node(&mut self, node: P<'db, Node<'db>>) {
         self.emit_import_attribute(node);
     }
 
-    fn emit_namespace_export_declaration(&mut self, node: P<Node>) {
+    fn emit_namespace_export_declaration(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let mut pos = self.emit_token(Kind::ExportKeyword, node.pos(), WriteKind::Keyword, node);
         self.write_space();
@@ -1939,7 +1950,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_namespace_export(&mut self, node: P<Node>) {
+    pub(crate) fn emit_namespace_export(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let pos = self.emit_token(Kind::AsteriskToken, node.pos(), WriteKind::Punctuation, node);
         self.write_space();
@@ -1949,7 +1960,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_named_exports(&mut self, node: P<Node>) {
+    pub(crate) fn emit_named_exports(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.write_punctuation("{");
         self.emit_list(
@@ -1962,7 +1973,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_named_export_bindings(&mut self, node: P<Node>) {
+    fn emit_named_export_bindings(&mut self, node: P<'db, Node<'db>>) {
         match node.kind() {
             Kind::NamespaceExport => self.emit_namespace_export(node),
             Kind::NamedExports => self.emit_named_exports(node),
@@ -1970,7 +1981,7 @@ impl PrintSession<'_> {
         }
     }
 
-    pub(crate) fn emit_export_specifier(&mut self, node: P<Node>) {
+    pub(crate) fn emit_export_specifier(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_export_specifier();
         if n.is_type_only {
@@ -1987,11 +1998,11 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_export_specifier_node(&mut self, node: P<Node>) {
+    fn emit_export_specifier_node(&mut self, node: P<'db, Node<'db>>) {
         self.emit_export_specifier(node);
     }
 
-    fn emit_embedded_statement(&mut self, parent_node: P<Node>, node: P<Node>) {
+    fn emit_embedded_statement(&mut self, parent_node: P<'db, Node<'db>>, node: P<'db, Node<'db>>) {
         if is_block(node)
             || self.should_emit_on_single_line(parent_node)
             || self.options.preserve_source_newlines
@@ -2015,7 +2026,7 @@ impl PrintSession<'_> {
         }
     }
 
-    pub(crate) fn emit_statement(&mut self, node: P<Node>) {
+    pub(crate) fn emit_statement(&mut self, node: P<'db, Node<'db>>) {
         if let Some(snippet_element) = self.emit_context.snippet_element(node) {
             self.emit_snippet_node(node, snippet_element);
             return;
@@ -2075,8 +2086,8 @@ impl PrintSession<'_> {
 // Module references
 //
 
-impl PrintSession<'_> {
-    pub(crate) fn emit_external_module_reference(&mut self, node: P<Node>) {
+impl<'db> PrintSession<'db, '_> {
+    pub(crate) fn emit_external_module_reference(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.write_keyword("require");
         self.write_punctuation("(");
@@ -2093,8 +2104,8 @@ impl PrintSession<'_> {
 // JSX
 //
 
-impl PrintSession<'_> {
-    fn emit_jsx_element(&mut self, node: P<Node>) {
+impl<'db> PrintSession<'db, '_> {
+    fn emit_jsx_element(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_jsx_element();
         self.emit_jsx_opening_element(n.opening_element());
@@ -2108,7 +2119,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_jsx_self_closing_element(&mut self, node: P<Node>) {
+    fn emit_jsx_self_closing_element(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_jsx_self_closing_element();
         self.write_punctuation("<");
@@ -2120,7 +2131,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_jsx_fragment(&mut self, node: P<Node>) {
+    fn emit_jsx_fragment(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_jsx_fragment();
         self.emit_jsx_opening_fragment(n.opening_fragment());
@@ -2134,7 +2145,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_jsx_opening_element(&mut self, node: P<Node>) {
+    pub(crate) fn emit_jsx_opening_element(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_jsx_opening_element();
         self.write_punctuation("<");
@@ -2151,7 +2162,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_jsx_closing_element(&mut self, node: P<Node>) {
+    pub(crate) fn emit_jsx_closing_element(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.write_punctuation("</");
         self.emit_jsx_tag_name(node.as_jsx_closing_element().tag_name());
@@ -2159,28 +2170,28 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_jsx_opening_fragment(&mut self, node: P<Node>) {
+    pub(crate) fn emit_jsx_opening_fragment(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.write_punctuation("<");
         self.write_punctuation(">");
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_jsx_closing_fragment(&mut self, node: P<Node>) {
+    pub(crate) fn emit_jsx_closing_fragment(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.write_punctuation("</");
         self.write_punctuation(">");
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_jsx_text(&mut self, node: P<Node>) {
+    pub(crate) fn emit_jsx_text(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         // TODO(rbuckton): Should this be using `getLiteralTextOfNode` instead?
         self.write_literal(node.as_jsx_text().text());
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_jsx_attributes(&mut self, node: P<Node>) {
+    pub(crate) fn emit_jsx_attributes(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.emit_list(
             Self::emit_jsx_attribute_like,
@@ -2191,7 +2202,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_jsx_attribute(&mut self, node: P<Node>) {
+    pub(crate) fn emit_jsx_attribute(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_jsx_attribute();
         self.emit_jsx_attribute_name(n.name());
@@ -2202,7 +2213,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_jsx_spread_attribute(&mut self, node: P<Node>) {
+    pub(crate) fn emit_jsx_spread_attribute(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         self.write_punctuation("{...");
         self.emit_expression(
@@ -2213,7 +2224,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_jsx_attribute_like(&mut self, node: P<Node>) {
+    fn emit_jsx_attribute_like(&mut self, node: P<'db, Node<'db>>) {
         match node.kind() {
             Kind::JsxAttribute => self.emit_jsx_attribute(node),
             Kind::JsxSpreadAttribute => self.emit_jsx_spread_attribute(node),
@@ -2221,7 +2232,7 @@ impl PrintSession<'_> {
         }
     }
 
-    pub(crate) fn emit_jsx_expression(&mut self, node: P<Node>) {
+    pub(crate) fn emit_jsx_expression(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_jsx_expression();
         if n.expression().is_some()
@@ -2256,7 +2267,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_jsx_namespaced_name(&mut self, node: P<Node>) {
+    pub(crate) fn emit_jsx_namespaced_name(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_jsx_namespaced_name();
         self.emit_identifier_name(n.namespace());
@@ -2265,7 +2276,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_jsx_child(&mut self, node: P<Node>) {
+    fn emit_jsx_child(&mut self, node: P<'db, Node<'db>>) {
         match node.kind() {
             Kind::JsxText => self.emit_jsx_text(node),
             Kind::JsxExpression => self.emit_jsx_expression(node),
@@ -2276,7 +2287,7 @@ impl PrintSession<'_> {
         }
     }
 
-    fn emit_jsx_tag_name(&mut self, node: P<Node>) {
+    fn emit_jsx_tag_name(&mut self, node: P<'db, Node<'db>>) {
         match node.kind() {
             Kind::Identifier => self.emit_identifier_reference(node),
             Kind::ThisKeyword => self.emit_keyword_expression(node),
@@ -2286,7 +2297,7 @@ impl PrintSession<'_> {
         }
     }
 
-    fn emit_jsx_attribute_name(&mut self, node: P<Node>) {
+    fn emit_jsx_attribute_name(&mut self, node: P<'db, Node<'db>>) {
         match node.kind() {
             Kind::Identifier => self.emit_identifier_name(node),
             Kind::JsxNamespacedName => self.emit_jsx_namespaced_name(node),
@@ -2294,7 +2305,7 @@ impl PrintSession<'_> {
         }
     }
 
-    fn emit_jsx_attribute_value(&mut self, node: P<Node>) {
+    fn emit_jsx_attribute_value(&mut self, node: P<'db, Node<'db>>) {
         match node.kind() {
             Kind::StringLiteral => self.emit_string_literal(node),
             Kind::JsxExpression => self.emit_jsx_expression(node),
@@ -2310,8 +2321,12 @@ impl PrintSession<'_> {
 // Clauses
 //
 
-impl PrintSession<'_> {
-    fn emit_case_or_default_clause_statements(&mut self, node: P<Node>, colon_pos: TextPos) {
+impl<'db> PrintSession<'db, '_> {
+    fn emit_case_or_default_clause_statements(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        colon_pos: TextPos,
+    ) {
         let statements = node.statement_list().unwrap();
         let emit_as_single_statement = statements.nodes().len() == 1
             // treat synthesized nodes as located on the same line for emit purposes
@@ -2334,7 +2349,7 @@ impl PrintSession<'_> {
         self.emit_list(Self::emit_statement, node, Some(statements), format);
     }
 
-    pub(crate) fn emit_case_clause(&mut self, node: P<Node>) {
+    pub(crate) fn emit_case_clause(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let expression = node.as_case_clause().expression();
         self.emit_token(Kind::CaseKeyword, node.pos(), WriteKind::Keyword, node);
@@ -2344,14 +2359,14 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_default_clause(&mut self, node: P<Node>) {
+    pub(crate) fn emit_default_clause(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let pos = self.emit_token(Kind::DefaultKeyword, node.pos(), WriteKind::Keyword, node);
         self.emit_case_or_default_clause_statements(node, pos);
         self.exit_node(node, state);
     }
 
-    fn emit_case_or_default_clause_node(&mut self, node: P<Node>) {
+    fn emit_case_or_default_clause_node(&mut self, node: P<'db, Node<'db>>) {
         match node.kind() {
             Kind::CaseClause => self.emit_case_clause(node),
             Kind::DefaultClause => self.emit_default_clause(node),
@@ -2359,7 +2374,7 @@ impl PrintSession<'_> {
         }
     }
 
-    pub(crate) fn emit_heritage_clause(&mut self, node: P<Node>) {
+    pub(crate) fn emit_heritage_clause(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_heritage_clause();
         self.write_space();
@@ -2374,7 +2389,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_heritage_clause_element(&mut self, node: P<Node>) {
+    fn emit_heritage_clause_element(&mut self, node: P<'db, Node<'db>>) {
         match node.kind() {
             Kind::ExpressionWithTypeArguments => self.emit_expression_with_type_arguments(node),
             Kind::TypeReference => self.emit_type_reference(node),
@@ -2382,11 +2397,11 @@ impl PrintSession<'_> {
         }
     }
 
-    fn emit_heritage_clause_node(&mut self, node: P<Node>) {
+    fn emit_heritage_clause_node(&mut self, node: P<'db, Node<'db>>) {
         self.emit_heritage_clause(node);
     }
 
-    pub(crate) fn emit_catch_clause(&mut self, node: P<Node>) {
+    pub(crate) fn emit_catch_clause(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_catch_clause();
         let open_paren_pos =
@@ -2414,8 +2429,8 @@ impl PrintSession<'_> {
 // Property assignments
 //
 
-impl PrintSession<'_> {
-    pub(crate) fn emit_property_assignment(&mut self, node: P<Node>) {
+impl<'db> PrintSession<'db, '_> {
+    pub(crate) fn emit_property_assignment(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_property_assignment();
         self.emit_property_name(Some(n.name()));
@@ -2437,7 +2452,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_shorthand_property_assignment(&mut self, node: P<Node>) {
+    pub(crate) fn emit_shorthand_property_assignment(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_shorthand_property_assignment();
         self.emit_property_name(Some(n.name()));
@@ -2450,7 +2465,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    pub(crate) fn emit_spread_assignment(&mut self, node: P<Node>) {
+    pub(crate) fn emit_spread_assignment(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         // Go checks `node.Expression != nil`; the field is never nil here.
         let expression = node.as_spread_assignment().expression();
@@ -2464,8 +2479,8 @@ impl PrintSession<'_> {
 // Enum
 //
 
-impl PrintSession<'_> {
-    pub(crate) fn emit_enum_member(&mut self, node: P<Node>) {
+impl<'db> PrintSession<'db, '_> {
+    pub(crate) fn emit_enum_member(&mut self, node: P<'db, Node<'db>>) {
         let state = self.enter_node(node);
         let n = node.as_enum_member();
         self.emit_property_name(Some(n.name()));
@@ -2473,7 +2488,7 @@ impl PrintSession<'_> {
         self.exit_node(node, state);
     }
 
-    fn emit_enum_member_node(&mut self, node: P<Node>) {
+    fn emit_enum_member_node(&mut self, node: P<'db, Node<'db>>) {
         self.emit_enum_member(node);
     }
 }
@@ -2482,8 +2497,8 @@ impl PrintSession<'_> {
 // JSDoc
 //
 
-impl PrintSession<'_> {
-    pub(crate) fn emit_jsdoc_node(_node: P<Node>) {
+impl<'db> PrintSession<'db, '_> {
+    pub(crate) fn emit_jsdoc_node(_node: P<'db, Node<'db>>) {
         // !!!
         panic!("not implemented");
     }
@@ -2493,8 +2508,8 @@ impl PrintSession<'_> {
 // Top-level nodes
 //
 
-impl PrintSession<'_> {
-    fn emit_shebang_if_needed(&mut self, node: P<SourceFile>) {
+impl<'db> PrintSession<'db, '_> {
+    fn emit_shebang_if_needed(&mut self, node: P<'db, SourceFile<'db>>) {
         if node_is_synthesized(node.as_node()) {
             return;
         }
@@ -2505,7 +2520,7 @@ impl PrintSession<'_> {
         }
     }
 
-    pub(crate) fn emit_prologue_directives(&mut self, statements: P<NodeList>) -> usize {
+    pub(crate) fn emit_prologue_directives(&mut self, statements: P<'db, NodeList<'db>>) -> usize {
         for (i, statement) in statements.nodes().iter().enumerate() {
             if is_prologue_directive(*statement) {
                 self.write_line();
@@ -2517,7 +2532,7 @@ impl PrintSession<'_> {
         statements.nodes().len()
     }
 
-    pub(crate) fn emit_helpers(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn emit_helpers(&mut self, node: P<'db, Node<'db>>) -> bool {
         let mut helpers_emitted = false;
         let source_file = self.current_source_file();
         let should_skip = self.options.no_emit_helpers
@@ -2554,7 +2569,7 @@ impl PrintSession<'_> {
     }
 
     // Go `(*Printer).emitSourceFile`; suffixed because the exported `EmitSourceFile` takes the plain snake_case name.
-    pub(crate) fn emit_source_file_(&mut self, node: P<Node>) {
+    pub(crate) fn emit_source_file_(&mut self, node: P<'db, Node<'db>>) {
         let file = node.as_source_file_p();
         let saved_current_source_file = self.current_source_file();
         let saved_comments_disabled = self.comments_disabled;
@@ -2597,13 +2612,13 @@ impl PrintSession<'_> {
         self.comments_disabled = saved_comments_disabled;
     }
 
-    fn emit_triple_slash_directives(&mut self, node: P<SourceFile>) {
+    fn emit_triple_slash_directives(&mut self, node: P<'db, SourceFile<'db>>) {
         self.emit_directive("path", node.referenced_files());
         self.emit_directive("types", node.type_reference_directives());
         self.emit_directive("lib", node.lib_reference_directives());
     }
 
-    fn emit_directive(&mut self, kind: &str, refs: &[P<FileReference>]) {
+    fn emit_directive(&mut self, kind: &str, refs: &[P<'db, FileReference>]) {
         for r in refs {
             let mut resolution_mode = String::new();
             if r.resolution_mode != RESOLUTION_MODE_NONE {

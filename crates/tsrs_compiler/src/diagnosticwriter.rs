@@ -14,16 +14,16 @@ use tsrs_diagnostics::{self as diagnostics, Category};
 // Go `FileLike`: the file a diagnostic renders against. Go's ASTDiagnostic.File returns the source file itself, or
 // a fresh `renamedFile` / `originalTextFile` on every call; `key` keeps that identity (getErrorSummary groups by it).
 // diagnosticwriter.go:21
-pub enum FileLike {
+pub enum FileLike<'db> {
     // The diagnostic's source file.
-    SourceFile(P<SourceFile>),
+    SourceFile(P<'db, SourceFile<'db>>),
     // diagnosticwriter.go:135 renamedFile
-    Renamed { file: P<SourceFile> },
+    Renamed { file: P<'db, SourceFile<'db>> },
     // diagnosticwriter.go:116 originalTextFile
-    OriginalText(OriginalTextFile),
+    OriginalText(OriginalTextFile<'db>),
 }
 
-impl FileLike {
+impl<'db> FileLike<'db> {
     pub fn file_name(&self) -> &str {
         match self {
             FileLike::SourceFile(file) => file.get().file_name(),
@@ -33,7 +33,7 @@ impl FileLike {
     }
 
     // The map key Go's interface value is: the file for the file itself, nothing (a new key) for a wrapper.
-    fn key(&self) -> Option<P<SourceFile>> {
+    fn key(&self) -> Option<P<'db, SourceFile<'db>>> {
         match self {
             FileLike::SourceFile(file) => Some(*file),
             _ => None,
@@ -41,7 +41,7 @@ impl FileLike {
     }
 }
 
-impl SourceFileLike for FileLike {
+impl SourceFileLike for FileLike<'_> {
     fn text(&self) -> &str {
         match self {
             FileLike::SourceFile(file) | FileLike::Renamed { file } => file.get().text(),
@@ -58,7 +58,7 @@ impl SourceFileLike for FileLike {
 }
 
 // diagnosticwriter.go:58 (ASTDiagnostic).File
-pub fn diagnostic_file(d: P<Diagnostic>) -> Option<FileLike> {
+pub fn diagnostic_file<'db>(d: P<'db, Diagnostic<'db>>) -> Option<FileLike<'db>> {
     d.loc()?;
     let file = d.file()?;
     if resolve(d).use_original {
@@ -74,18 +74,18 @@ pub fn diagnostic_file(d: P<Diagnostic>) -> Option<FileLike> {
 }
 
 // diagnosticwriter.go:89
-fn diagnostic_pos(d: P<Diagnostic>) -> u32 {
+fn diagnostic_pos<'db>(d: P<'db, Diagnostic<'db>>) -> u32 {
     resolve(d).loc.pos().expect_source("rendered diagnostics have source positions")
 }
 
 // diagnosticwriter.go:90
-fn diagnostic_end(d: P<Diagnostic>) -> u32 {
+fn diagnostic_end<'db>(d: P<'db, Diagnostic<'db>>) -> u32 {
     resolve(d).loc.end().expect_source("rendered diagnostics have source positions")
 }
 
 // The range (ASTDiagnostic).Pos and End read (diagnosticwriter.go:89-90), for a caller that handles a synthetic
 // position itself.
-pub fn diagnostic_loc(d: P<Diagnostic>) -> TextRange {
+pub fn diagnostic_loc<'db>(d: P<'db, Diagnostic<'db>>) -> TextRange {
     resolve(d).loc
 }
 
@@ -102,7 +102,7 @@ struct ResolvedLocation {
 // virtual range mapped back to the original; if it falls entirely within synthesized code, there is no
 // original location, so it is shown against the virtual text and flagged as synthesized.
 // diagnosticwriter.go:98
-fn resolve(d: P<Diagnostic>) -> ResolvedLocation {
+fn resolve<'db>(d: P<'db, Diagnostic<'db>>) -> ResolvedLocation {
     let loc = d.loc().unwrap_or_else(TextRange::synthetic);
     let Some(file) = d.file() else {
         return ResolvedLocation { loc, use_original: false, synthesized: false };
@@ -123,26 +123,26 @@ fn resolve(d: P<Diagnostic>) -> ResolvedLocation {
 // originalTextFile presents a source file's original (untransformed) text as a FileLike, so that
 // diagnostics whose ranges point into that text render at the correct locations.
 // diagnosticwriter.go:116
-pub struct OriginalTextFile {
-    source: P<SourceFile>,
+pub struct OriginalTextFile<'db> {
+    source: P<'db, SourceFile<'db>>,
     line_map: Vec<u32>,
 }
 
 // diagnosticwriter.go:122
-fn new_original_text_file(file: P<SourceFile>) -> OriginalTextFile {
+fn new_original_text_file<'db>(file: P<'db, SourceFile<'db>>) -> OriginalTextFile<'db> {
     let text = file.original_text();
     OriginalTextFile { source: file, line_map: tsrs_core::compute_ecma_line_starts(text) }
 }
 
 // diagnosticwriter.go:144 (ASTDiagnostic).MessageChain
-pub fn diagnostic_message_chain(d: P<Diagnostic>) -> Vec<P<Diagnostic>> {
+pub fn diagnostic_message_chain<'db>(d: P<'db, Diagnostic<'db>>) -> Vec<P<'db, Diagnostic<'db>>> {
     let chain = d.message_chain();
     let mut result = Vec::with_capacity(chain.len() + 1);
     result.extend_from_slice(chain);
     if resolve(d).synthesized {
         // The diagnostic points into synthesized virtual code; make clear the shown location is not in the
         // original file, and which content mapper produced it.
-        let note = new_compiler_diagnostic(
+        let note = new_compiler_diagnostic(d.db,
             &diagnostics::THIS_LOCATION_IS_IN_VIRTUAL_CODE_PRODUCED_BY_THE_CONTENT_MAPPER_0_AND_HAS_NO_CORRESPONDING_LOCATION_IN_THE_ORIGINAL_FILE,
             &[&d.file().unwrap().content_mapper()],
         );
@@ -154,14 +154,14 @@ pub fn diagnostic_message_chain(d: P<Diagnostic>) -> Vec<P<Diagnostic>> {
 /// A diagnostic as rendered against its original source. Neither its file nor related
 /// diagnostics can escape the borrow of the build that owns the diagnostic.
 #[derive(Clone, Copy)]
-pub struct DiagnosticView<'a>(&'a P<Diagnostic>);
+pub struct DiagnosticView<'db, 'a>(&'a P<'db, Diagnostic<'db>>);
 
-impl<'a> DiagnosticView<'a> {
-    pub fn new(diagnostic: &'a P<Diagnostic>) -> Self {
+impl<'db, 'a> DiagnosticView<'db, 'a> {
+    pub fn new(diagnostic: &'a P<'db, Diagnostic<'db>>) -> Self {
         Self(diagnostic)
     }
 
-    pub fn file(self) -> Option<DiagnosticFile<'a>> {
+    pub fn file(self) -> Option<DiagnosticFile<'db, 'a>> {
         diagnostic_file(*self.0).map(|file| DiagnosticFile { file, diagnostic: self.0 })
     }
 
@@ -197,21 +197,21 @@ impl<'a> DiagnosticView<'a> {
         self.0.reports_deprecated()
     }
 
-    pub fn map_message_chain<R>(self, map: impl FnMut(DiagnosticView<'_>) -> R) -> Vec<R> {
+    pub fn map_message_chain<R>(self, map: impl FnMut(DiagnosticView<'db, '_>) -> R) -> Vec<R> {
         diagnostic_message_chain(*self.0).iter().map(DiagnosticView::new).map(map).collect()
     }
 
-    pub fn related_information(self) -> impl ExactSizeIterator<Item = DiagnosticView<'a>> {
+    pub fn related_information(self) -> impl ExactSizeIterator<Item = DiagnosticView<'db, 'a>> {
         self.0.related_information().iter().map(DiagnosticView::new)
     }
 }
 
-pub struct DiagnosticFile<'a> {
-    file: FileLike,
-    diagnostic: &'a P<Diagnostic>,
+pub struct DiagnosticFile<'db, 'a> {
+    file: FileLike<'db>,
+    diagnostic: &'a P<'db, Diagnostic<'db>>,
 }
 
-impl DiagnosticFile<'_> {
+impl DiagnosticFile<'_, '_> {
     pub fn file_name(&self) -> &str {
         self.file.file_name()
     }
@@ -228,7 +228,7 @@ impl DiagnosticFile<'_> {
     }
 }
 
-impl SourceFileLike for DiagnosticFile<'_> {
+impl SourceFileLike for DiagnosticFile<'_, '_> {
     fn text(&self) -> &str {
         self.file.text()
     }
@@ -261,9 +261,9 @@ macro_rules! w {
     }};
 }
 
-pub fn format_diagnostic_with_color_and_context(
+pub fn format_diagnostic_with_color_and_context<'db>(
     output: &mut dyn Write,
-    diagnostic: P<Diagnostic>,
+    diagnostic: P<'db, Diagnostic<'db>>,
     format_opts: &FormattingOptions,
 ) {
     if let Some(file) = diagnostic_file(diagnostic) {
@@ -339,7 +339,7 @@ fn utf16_len(s: &str) -> usize {
 // diagnosticwriter.go:272. Go takes the signed length end - start, which is negative for a reversed range.
 fn write_code_snippet(
     writer: &mut dyn Write,
-    source_file: &FileLike,
+    source_file: &FileLike<'_>,
     start: u32,
     end: u32,
     squiggle_color: &str,
@@ -442,9 +442,9 @@ fn go_repeat_count(n: i64) -> usize {
     n as usize
 }
 
-pub fn write_flattened_diagnostic_message(
+pub fn write_flattened_diagnostic_message<'db>(
     writer: &mut dyn Write,
-    diagnostic: P<Diagnostic>,
+    diagnostic: P<'db, Diagnostic<'db>>,
     newline: &str,
 ) {
     w!(writer, "{}", diagnostic.localize());
@@ -454,9 +454,9 @@ pub fn write_flattened_diagnostic_message(
     }
 }
 
-fn flatten_diagnostic_message_chain(
+fn flatten_diagnostic_message_chain<'db>(
     writer: &mut dyn Write,
-    chain: P<Diagnostic>,
+    chain: P<'db, Diagnostic<'db>>,
     new_line: &str,
     level: usize,
 ) {
@@ -473,7 +473,7 @@ fn flatten_diagnostic_message_chain(
 
 // diagnosticPrefix returns the prefix shown before a diagnostic's code, e.g. "TS" for compiler
 // diagnostics or an external source's custom prefix.
-fn diagnostic_prefix(diagnostic: &Diagnostic) -> &str {
+fn diagnostic_prefix<'s>(diagnostic: &'s Diagnostic<'_>) -> &'s str {
     let source = diagnostic.source();
     if !source.is_empty() {
         return source;
@@ -481,7 +481,7 @@ fn diagnostic_prefix(diagnostic: &Diagnostic) -> &str {
     "TS"
 }
 
-fn get_category_format(category: Category) -> &'static str {
+fn get_category_format<'db>(category: Category) -> &'db str {
     match category {
         Category::Error => FOREGROUND_COLOR_ESCAPE_RED,
         Category::Warning => FOREGROUND_COLOR_ESCAPE_YELLOW,
@@ -511,7 +511,7 @@ fn format_file_name_relative_to(file_name: &str, options: &ComparePathsOptions) 
 
 fn write_location(
     output: &mut dyn Write,
-    file: &FileLike,
+    file: &FileLike<'_>,
     pos: u32,
     format_opts: Option<&FormattingOptions>,
     write_with_style_and_reset: &FormattedWriter,
@@ -556,9 +556,9 @@ struct FileErrorSummary {
 
 impl ErrorSummary {
     /// Capture all positions while the files and any source mappings are still available.
-    pub fn from_diagnostics(diags: &[P<Diagnostic>]) -> Self {
+    pub fn from_diagnostics<'db>(diags: &[P<'db, Diagnostic<'db>>]) -> Self {
         let mut summary = Self::default();
-        let mut index_by_file = rustc_hash::FxHashMap::<P<SourceFile>, usize>::default();
+        let mut index_by_file = rustc_hash::FxHashMap::<P<'db, SourceFile<'db>>, usize>::default();
         for &diagnostic in diags {
             if diagnostic.category() != Category::Error {
                 continue;
@@ -594,9 +594,9 @@ impl ErrorSummary {
     }
 }
 
-pub fn write_error_summary_text(
+pub fn write_error_summary_text<'db>(
     output: &mut dyn Write,
-    all_diagnostics: &[P<Diagnostic>],
+    all_diagnostics: &[P<'db, Diagnostic<'db>>],
     format_opts: &FormattingOptions,
 ) {
     write_error_summary(output, ErrorSummary::from_diagnostics(all_diagnostics), format_opts);
@@ -687,9 +687,9 @@ fn pretty_path_for_file_error(file: &FileErrorSummary, format_opts: &FormattingO
     format!("{}{}:{}{}", file_name, FOREGROUND_COLOR_ESCAPE_GREY, line + 1, RESET_ESCAPE_SEQUENCE)
 }
 
-pub fn write_format_diagnostic(
+pub fn write_format_diagnostic<'db>(
     output: &mut dyn Write,
-    diagnostic: P<Diagnostic>,
+    diagnostic: P<'db, Diagnostic<'db>>,
     format_opts: &FormattingOptions,
 ) {
     if let Some(file) = diagnostic_file(diagnostic) {
@@ -726,11 +726,11 @@ const PARALLEL_FORMAT_CHUNK: usize = 2048;
 /// (line maps, relative file names, messages) one at a time on the main thread was the serial tail of the run.
 /// `format` only reads the diagnostics and their files (a line map is built once, under its file's region lock).
 /// Once `ctx` is cancelled no diagnostic is formatted or written (Go checks it before reporting each one).
-pub fn format_diagnostics_in_order(
+pub fn format_diagnostics_in_order<'db>(
     ctx: &Context,
-    diagnostics: &[P<Diagnostic>],
+    diagnostics: &[P<'db, Diagnostic<'db>>],
     single_threaded: bool,
-    format: &(dyn Fn(&mut Vec<u8>, P<Diagnostic>) + Sync),
+    format: &(dyn Fn(&mut Vec<u8>, P<'db, Diagnostic<'db>>) + Sync),
     write: &mut dyn FnMut(&[u8]),
 ) {
     use rayon::prelude::*;
@@ -772,10 +772,10 @@ pub fn format_diagnostics_in_order(
 }
 
 // diagnosticwriter.go:584
-pub fn format_diagnostics_status_with_color_and_time(
+pub fn format_diagnostics_status_with_color_and_time<'db>(
     output: &mut dyn Write,
     time: &str,
-    diag: P<Diagnostic>,
+    diag: P<'db, Diagnostic<'db>>,
     format_opts: &FormattingOptions,
 ) {
     w!(output, "[");
@@ -785,10 +785,10 @@ pub fn format_diagnostics_status_with_color_and_time(
 }
 
 // diagnosticwriter.go:591
-pub fn format_diagnostics_status_and_time(
+pub fn format_diagnostics_status_and_time<'db>(
     output: &mut dyn Write,
     time: &str,
-    diag: P<Diagnostic>,
+    diag: P<'db, Diagnostic<'db>>,
     format_opts: &FormattingOptions,
 ) {
     w!(output, "{} - ", time);
@@ -802,9 +802,9 @@ fn is_screen_starting_code(code: i32) -> bool {
 }
 
 // diagnosticwriter.go:601
-pub fn try_clear_screen(
+pub fn try_clear_screen<'db>(
     output: &mut dyn Write,
-    diag: P<Diagnostic>,
+    diag: P<'db, Diagnostic<'db>>,
     options: &tsrs_core::CompilerOptions,
 ) -> bool {
     if !options.preserve_watch_output.is_true()

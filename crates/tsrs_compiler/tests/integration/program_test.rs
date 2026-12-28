@@ -27,13 +27,19 @@ impl ParseConfigHost for ParseConfigHostImpl {
     }
 }
 
-pub fn host_for(files: &[(&str, &str)]) -> Arc<dyn CompilerHost> {
+pub fn host_for<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    files: &[(&str, &str)],
+) -> Arc<dyn CompilerHost<'db> + 'db> {
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true));
-    new_compiler_host("/", fs, "", None, None, None)
+    new_compiler_host(db, "/", fs, "", None, None, None)
 }
 
 #[test]
 fn later_relative_import_restarts_package_imports_at_lower_depth() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         (
             "/src/tsconfig.json",
@@ -57,6 +63,7 @@ fn later_relative_import_restarts_package_imports_at_lower_depth() {
     let config_host: &'static ParseConfigHostImpl =
         Box::leak(Box::new(ParseConfigHostImpl { fs: Arc::clone(&fs) }));
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
+        db,
         "/src/tsconfig.json",
         None,
         None,
@@ -65,10 +72,11 @@ fn later_relative_import_restarts_package_imports_at_lower_depth() {
     );
     assert_eq!(diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
     let program = new_program(
+        db,
         &tsrs_compiler::Context::default(),
         ProgramOptions::new(
-            P::new(config.unwrap()),
-            new_compiler_host("/", fs, "", None, None, None),
+            db.store_config(config.unwrap()),
+            new_compiler_host(db, "/", fs, "", None, None, None),
         ),
     )
     .unwrap();
@@ -80,6 +88,9 @@ fn later_relative_import_restarts_package_imports_at_lower_depth() {
 // program_test.go: TestImportSourceProgram
 #[test]
 fn source_phase_imports_do_not_resolve_or_keep_stale_programs() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for (source, evaluation) in [
         ("import source a from \"./a.js\";", "import { a as value } from \"./a.js\";"),
         ("import.source(\"./a.js\");", "import(\"./a.js\");"),
@@ -93,10 +104,11 @@ fn source_phase_imports_do_not_resolve_or_keep_stale_programs() {
             ("/src/index.ts", content.as_str()),
             ("/src/a.ts", "export const a = 1;"),
         ];
-        let config = config_for(&files);
+        let config = config_for(db, &files);
         let program = new_program(
+            db,
             &tsrs_compiler::Context::default(),
-            ProgramOptions::new(config, host_for(&files)),
+            ProgramOptions::new(config, host_for(db, &files)),
         )
         .unwrap();
         assert!(program.get_source_file("/src/a.ts").is_none());
@@ -115,7 +127,7 @@ fn source_phase_imports_do_not_resolve_or_keep_stale_programs() {
         let (updated, _, reused) = program.update_program(
             &Context::default(),
             &Path::from("/src/index.ts"),
-            host_for(&edited_files),
+            host_for(db, &edited_files),
             None,
             None,
         );
@@ -135,7 +147,7 @@ fn source_phase_imports_do_not_resolve_or_keep_stale_programs() {
         let (restored, _, reused) = updated.update_program(
             &Context::default(),
             &Path::from("/src/index.ts"),
-            host_for(&files),
+            host_for(db, &files),
             None,
             None,
         );
@@ -145,10 +157,14 @@ fn source_phase_imports_do_not_resolve_or_keep_stale_programs() {
     }
 }
 
-pub fn config_for(files: &[(&str, &str)]) -> P<tsoptions::ParsedCommandLine> {
+pub fn config_for<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    files: &[(&str, &str)],
+) -> P<'db, tsoptions::ParsedCommandLine<'db>> {
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true));
     let host: &'static ParseConfigHostImpl = Box::leak(Box::new(ParseConfigHostImpl { fs }));
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
+        db,
         "/src/tsconfig.json",
         None,
         None,
@@ -156,11 +172,14 @@ pub fn config_for(files: &[(&str, &str)]) -> P<tsoptions::ParsedCommandLine> {
         None,
     );
     assert_eq!(diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
-    P::new(config.unwrap())
+    db.store_config(config.unwrap())
 }
 
 #[test]
 fn program_emit_returns_the_maps_written_for_javascript_and_declarations() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         (
             "/src/tsconfig.json",
@@ -169,10 +188,11 @@ fn program_emit_returns_the_maps_written_for_javascript_and_declarations() {
         ("/src/a.ts", "export const word = \"📚\";"),
     ];
     let emit = |collect| {
-        let host = host_for(&files);
+        let host = host_for(db, &files);
         let program = new_program(
+            db,
             &tsrs_compiler::Context::default(),
-            ProgramOptions::new(config_for(&files), Arc::clone(&host)),
+            ProgramOptions::new(config_for(db, &files), Arc::clone(&host)),
         )
         .unwrap();
         let ctx = Context::default();
@@ -200,15 +220,18 @@ fn program_emit_returns_the_maps_written_for_javascript_and_declarations() {
 
 #[test]
 fn parallel_checkers_join_borrowed_work_on_panic() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true,"types":[],"checkers":2}}"#),
         ("/src/a.ts", "export const a = 1;"),
         ("/src/b.ts", "export const b = 2;"),
     ];
     let make_program = || {
-        let mut opts = ProgramOptions::new(config_for(&files), host_for(&files));
+        let mut opts = ProgramOptions::new(config_for(db, &files), host_for(db, &files));
         opts.single_threaded = tsrs_core::Tristate::False;
-        new_program(&Context::default(), opts).unwrap()
+        new_program(db, &Context::default(), opts).unwrap()
     };
     let program = make_program();
     let completed = AtomicUsize::new(0);
@@ -235,16 +258,19 @@ fn parallel_checkers_join_borrowed_work_on_panic() {
 
 #[test]
 fn program_owners_and_detached_checker_data_have_distinct_lifetimes() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
         ("/src/a.ts", "export const a = 1;"),
     ];
-    let host = host_for(&files);
+    let host = host_for(db, &files);
     let weak_host = Arc::downgrade(&host);
     let ctx = Context::default();
     let region = tsrs_core::arena::Region::new(64 << 10);
     let weak_region = region.weak();
-    let config = config_for(&files);
+    let config = config_for(db, &files);
     let program = {
         let _scope = region.enter();
         let mut options = ProgramOptions::new(config, host);
@@ -252,7 +278,7 @@ fn program_owners_and_detached_checker_data_have_distinct_lifetimes() {
         // Here the final host release must be observable synchronously.
         options.single_threaded = tsrs_core::Tristate::True;
         options.checker_regions = true;
-        new_program(&ctx, options).unwrap()
+        new_program(db, &ctx, options).unwrap()
     };
     drop(region);
     assert!(weak_region.upgrade().is_some());
@@ -277,104 +303,134 @@ fn program_owners_and_detached_checker_data_have_distinct_lifetimes() {
 
 #[test]
 fn program_options_retain_the_command_line_before_loading() {
-    let files = [
-        ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
-        ("/src/a.ts", "export const a = 1;"),
-    ];
-    let region = tsrs_core::arena::Region::new_scratch(64 << 10);
-    let weak = region.weak();
-    let mut options = {
-        let _scope = region.enter();
-        ProgramOptions::new(config_for(&files), host_for(&files))
+    let options_owner = {
+        let config_storage = tsrs_compiler::ConfigStorage::new();
+        let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+        let files = [
+            (
+                "/src/tsconfig.json",
+                r#"{"compilerOptions":{"noLib":true,"paths":{"alias":["./a.ts"]}},"files":["a.ts"]}"#,
+            ),
+            ("/src/a.ts", "export const a = 1;"),
+        ];
+        let region = tsrs_core::arena::Region::new_scratch(64 << 10);
+        let region_owner = region.weak();
+        let (mut options, weak) = {
+            let _scope = region.enter();
+            let config = config_for(db, &files);
+            let weak = Arc::downgrade(config.compiler_options().unwrap().paths.as_ref().unwrap());
+            (ProgramOptions::new(config, host_for(db, &files)), weak)
+        };
+        drop(region);
+        assert!(region_owner.upgrade().is_none());
+        assert!(weak.upgrade().is_some());
+        options.single_threaded = tsrs_core::Tristate::True;
+        let program = new_program(db, &Context::default(), options).unwrap();
+        let checker_host = program.checker_host();
+        drop(program);
+        assert!(weak.upgrade().is_some());
+        assert_eq!(checker_host.get_source_file("/src/a.ts").unwrap().text(), files[1].1);
+        drop(checker_host);
+        weak
     };
-    drop(region);
-    assert!(weak.upgrade().is_some());
-    options.single_threaded = tsrs_core::Tristate::True;
-    let program = new_program(&Context::default(), options).unwrap();
-    let checker_host = program.checker_host();
-    drop(program);
-    assert!(weak.upgrade().is_some());
-    assert_eq!(checker_host.get_source_file("/src/a.ts").unwrap().text(), files[1].1);
-    drop(checker_host);
-    assert!(weak.upgrade().is_none());
+    assert!(options_owner.upgrade().is_none());
 }
 
 #[test]
 fn reused_program_retains_only_current_file_versions() {
-    use tsrs_core::arena::Region;
+    fn run<'db>(db: tsrs_compiler::ProgramDb<'db>) {
+        use tsrs_core::arena::Region;
 
-    for registered in [false, true] {
-        let mut files = [
-            ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts","b.ts"]}"#),
-            ("/src/a.ts", "export const a = 1;"),
-            ("/src/b.ts", "export const b = 1;"),
-        ];
-        let mut options = ProgramOptions::new(config_for(&files), host_for(&files));
-        options.single_threaded = tsrs_core::Tristate::True;
-        let external = Region::new_scratch(64 << 10);
-        let external_owner = external.weak();
-        options.retain_region(external);
-        let first = new_program(&Context::default(), options).unwrap();
-        let mut edit = |old: &Program, index: usize, text: &'static str| {
-            files[index].1 = text;
-            let region =
-                if registered { Region::new(64 << 10) } else { Region::new_scratch(64 << 10) };
-            let _scope = region.enter();
-            let (next, file, reused) =
-                old.reuse_program(&Path::from(files[index].0), host_for(&files), None, None);
-            assert!(reused);
-            assert!(tsrs_core::ptr::allocated_here(file.unwrap()));
-            (next.unwrap(), region.weak())
-        };
-        let (second, a) = edit(&first, 1, "export const a = 2;");
-        drop(first);
-        let (third, b) = edit(&second, 2, "export const b = 2;");
-        drop(second);
-        assert!(a.upgrade().is_some());
-        let old_id = tsrs_ast::get_node_id(third.get_source_file("/src/a.ts").unwrap().as_node());
-        let old = third.source_file_by_node_id(old_id).unwrap();
-        assert_eq!(old.text(), "export const a = 2;");
-        let (last, c) = edit(&third, 1, "export const a = 3;");
-        let new_id = tsrs_ast::get_node_id(last.get_source_file("/src/a.ts").unwrap().as_node());
-        let new = last.source_file_by_node_id(new_id).unwrap();
-        assert_eq!(old.index_in(&third), new.index_in(&last));
-        assert!(old.index_in(&last).is_none());
-        assert!(new.index_in(&third).is_none());
-        assert!(third.source_file_by_node_id(new_id).is_none());
-        drop(third);
-        assert!(a.upgrade().is_none());
-        assert!(last.source_file_by_node_id(old_id).is_none());
-        assert_eq!(new.text(), "export const a = 3;");
-        assert!(b.upgrade().is_some());
-        let checker_host = last.checker_host();
-        drop(last);
-        assert!(c.upgrade().is_some());
-        assert!(external_owner.upgrade().is_some());
-        assert_eq!(
-            checker_host.get_source_file("/src/b.ts").unwrap().text(),
-            "export const b = 2;"
-        );
-        drop(checker_host);
-        assert!(b.upgrade().is_none());
-        assert!(c.upgrade().is_none());
-        assert!(external_owner.upgrade().is_none());
+        for registered in [false, true] {
+            let mut files = [
+                (
+                    "/src/tsconfig.json",
+                    r#"{"compilerOptions":{"noLib":true},"files":["a.ts","b.ts"]}"#,
+                ),
+                ("/src/a.ts", "export const a = 1;"),
+                ("/src/b.ts", "export const b = 1;"),
+            ];
+            let mut options = ProgramOptions::new(config_for(db, &files), host_for(db, &files));
+            options.single_threaded = tsrs_core::Tristate::True;
+            let external = Region::new_scratch(64 << 10);
+            let external_owner = external.weak();
+            options.retain_region(external);
+            let first = new_program(db, &Context::default(), options).unwrap();
+            let mut edit = |old: &Program<'db>, index: usize, text: &'static str| {
+                files[index].1 = text;
+                let region =
+                    if registered { Region::new(64 << 10) } else { Region::new_scratch(64 << 10) };
+                let _scope = region.enter();
+                let (next, file, reused) = old.reuse_program(
+                    &Path::from(files[index].0),
+                    host_for(db, &files),
+                    None,
+                    None,
+                );
+                assert!(reused);
+                assert!(db.local().contains(file.unwrap().addr()));
+                (next.unwrap(), region.weak())
+            };
+            let (second, a) = edit(&first, 1, "export const a = 2;");
+            drop(first);
+            let (third, b) = edit(&second, 2, "export const b = 2;");
+            let previous = Arc::downgrade(&second);
+            drop(second);
+            assert!(previous.upgrade().is_none());
+            assert!(
+                a.upgrade().is_none(),
+                "the file belongs to the graph, independent of the edit scope"
+            );
+            let old_id =
+                tsrs_ast::get_node_id(third.get_source_file("/src/a.ts").unwrap().as_node());
+            let old = third.source_file_by_node_id(old_id).unwrap();
+            assert_eq!(old.text(), "export const a = 2;");
+            let (last, c) = edit(&third, 1, "export const a = 3;");
+            let new_id =
+                tsrs_ast::get_node_id(last.get_source_file("/src/a.ts").unwrap().as_node());
+            let new = last.source_file_by_node_id(new_id).unwrap();
+            assert_eq!(old.index_in(&third), new.index_in(&last));
+            assert!(old.index_in(&last).is_none());
+            assert!(new.index_in(&third).is_none());
+            assert!(third.source_file_by_node_id(new_id).is_none());
+            drop(third);
+            assert!(last.source_file_by_node_id(old_id).is_none());
+            assert_eq!(new.text(), "export const a = 3;");
+            assert!(b.upgrade().is_none());
+            let checker_host = last.checker_host();
+            drop(last);
+            assert!(c.upgrade().is_none());
+            assert!(external_owner.upgrade().is_some());
+            assert_eq!(
+                checker_host.get_source_file("/src/b.ts").unwrap().text(),
+                "export const b = 2;"
+            );
+            drop(checker_host);
+            assert!(external_owner.upgrade().is_none());
+        }
     }
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    run(&tsrs_compiler::ProgramStorage::new(&config_storage));
 }
 
 #[test]
 fn reused_program_keeps_loader_alive_until_last_version_drops() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
         ("/src/a.ts", "export const a = 1;"),
     ];
-    let host = host_for(&files);
+    let host = host_for(db, &files);
     let original_host = Arc::downgrade(&host);
-    let mut options = ProgramOptions::new(config_for(&files), host);
+    let mut options = ProgramOptions::new(config_for(db, &files), host);
     options.single_threaded = tsrs_core::Tristate::True;
-    let first = new_program(&Context::default(), options).unwrap();
+    let first = new_program(db, &Context::default(), options).unwrap();
     let edited = [files[0], ("/src/a.ts", "export const a = 2;")];
     let (next, _, reused) =
-        first.reuse_program(&Path::from("/src/a.ts"), host_for(&edited), None, None);
+        first.reuse_program(&Path::from("/src/a.ts"), host_for(db, &edited), None, None);
     assert!(reused);
     let next = next.unwrap();
     drop(first);
@@ -386,13 +442,16 @@ fn reused_program_keeps_loader_alive_until_last_version_drops() {
 
 #[test]
 fn reused_program_shares_and_releases_symlink_indexes() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
         ("/src/a.ts", "export const a = 1;"),
     ];
-    let mut options = ProgramOptions::new(config_for(&files), host_for(&files));
+    let mut options = ProgramOptions::new(config_for(db, &files), host_for(db, &files));
     options.single_threaded = tsrs_core::Tristate::True;
-    let first = new_program(&Context::default(), options).unwrap();
+    let first = new_program(db, &Context::default(), options).unwrap();
     let cache = first.get_symlink_cache();
     let link = Path::from("/src/node_modules/pkg/");
     let real = Path::from("/src/packages/pkg/");
@@ -403,7 +462,7 @@ fn reused_program_shares_and_releases_symlink_indexes() {
     let files_by_path = Arc::downgrade(&cache.files_by_realpath().load(&file).unwrap());
     let edited = [files[0], ("/src/a.ts", "export const a = 2;")];
     let (next, _, reused) =
-        first.reuse_program(&Path::from("/src/a.ts"), host_for(&edited), None, None);
+        first.reuse_program(&Path::from("/src/a.ts"), host_for(db, &edited), None, None);
     assert!(reused);
     let next = next.unwrap();
     assert!(std::ptr::eq(cache, next.get_symlink_cache()));
@@ -419,21 +478,22 @@ fn reused_program_shares_and_releases_symlink_indexes() {
 
 // A pool outside the built-in one: hands out checkers through `CheckerHandle::external` and takes them back on
 // release, like the project system's pool.
-struct TestPool {
-    program: Arc<dyn tsrs_checker::Program>,
-    idle: Arc<Mutex<Vec<PooledChecker>>>,
+struct TestPool<'db> {
+    db: tsrs_compiler::ProgramDb<'db>,
+    program: Arc<dyn tsrs_checker::Program<'db> + 'db>,
+    idle: Arc<Mutex<Vec<PooledChecker<'db>>>>,
     acquired: Arc<AtomicUsize>,
 }
 
-impl CheckerPool for TestPool {
+impl<'db> CheckerPool<'db> for TestPool<'db> {
     fn get_checker(
         &self,
         _ctx: &Context,
-        _file: Option<P<tsrs_ast::SourceFile>>,
-    ) -> CheckerHandle<'_> {
+        _file: Option<P<'db, tsrs_ast::SourceFile<'db>>>,
+    ) -> CheckerHandle<'db, '_> {
         self.acquired.fetch_add(1, Ordering::Relaxed);
         let checker = self.idle.lock().unwrap().pop().unwrap_or_else(|| {
-            PooledChecker::new(tsrs_checker::new_checker(Arc::clone(&self.program)))
+            PooledChecker::new(tsrs_checker::new_checker(self.db, Arc::clone(&self.program)))
         });
         CheckerHandle::external(checker, |checker| self.idle.lock().unwrap().push(checker))
     }
@@ -441,14 +501,19 @@ impl CheckerPool for TestPool {
 
 #[test]
 fn external_checker_returns_once_on_unwind() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
         ("/src/a.ts", "export const a = 1"),
     ];
     let ctx = Context::default();
     let program =
-        new_program(&ctx, ProgramOptions::new(config_for(&files), host_for(&files))).unwrap();
+        new_program(db, &ctx, ProgramOptions::new(config_for(db, &files), host_for(db, &files)))
+            .unwrap();
     let pool = TestPool {
+        db,
         program: program.checker_host(),
         idle: Arc::default(),
         acquired: Arc::default(),
@@ -468,19 +533,22 @@ fn external_checker_returns_once_on_unwind() {
 
 #[test]
 fn builtin_pool_owns_its_checker_regions() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
         ("/src/a.ts", "export const a = 1"),
     ];
     let ctx = Context::default();
-    let mut options = ProgramOptions::new(config_for(&files), host_for(&files));
+    let mut options = ProgramOptions::new(config_for(db, &files), host_for(db, &files));
     options.checker_regions = true;
-    let program = new_program(&ctx, options).unwrap();
+    let program = new_program(db, &ctx, options).unwrap();
     let pool = CheckerPoolImpl::new(&program, None);
     let checker = pool.get_checker(&ctx, None);
     // Scratch regions are unregistered. Observe destruction through a value owned by the region.
     let probe = Arc::new(());
-    let _ = P::new(Arc::clone(&probe));
+    let _ = tsrs_core::arena::current_region().unwrap().allocator().alloc(Arc::clone(&probe));
     let id = checker.owner_id();
     drop(checker);
     assert_eq!(pool.get_checker(&ctx, None).owner_id(), id);
@@ -492,6 +560,9 @@ fn builtin_pool_owns_its_checker_regions() {
 // program_test.go:95 TestProgramHostsAndFactories
 #[test]
 fn program_hosts_and_factories() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let index = "/// <reference types=\"dep\" />\nimport { value } from \"./dep.js\"; export const result = value;";
     let files = [
         (
@@ -502,23 +573,21 @@ fn program_hosts_and_factories() {
         ("/src/dep.ts", "export const value = 1;"),
         ("/src/node_modules/@types/dep/index.d.ts", "export {};"),
     ];
-    let config = config_for(&files);
+    let config = config_for(db, &files);
     let pools = Arc::new(AtomicUsize::new(0));
     let resolvers = Arc::new(AtomicUsize::new(0));
-    let mut opts = ProgramOptions::new(config, host_for(&files));
+    let mut opts = ProgramOptions::new(config, host_for(db, &files));
     let pools_c = std::sync::Arc::clone(&pools);
-    opts.create_checker_pool = Some(Arc::new(move |p: &Program| -> Box<dyn CheckerPool> {
+    opts.create_checker_pool = Some(Arc::new(move |p| {
         pools_c.fetch_add(1, Ordering::Relaxed);
         Box::new(CheckerPoolImpl::new(p, None))
     }));
     let resolvers_c = std::sync::Arc::clone(&resolvers);
-    opts.create_module_resolver = Some(Arc::new(
-        move |options: tsrs_module::ResolverOptions<'static>| -> Box<dyn tsrs_module::Resolver> {
-            resolvers_c.fetch_add(1, Ordering::Relaxed);
-            Box::new(tsrs_module::new_resolver(options))
-        },
-    ));
-    let p = new_program(&tsrs_compiler::Context::default(), opts).unwrap();
+    opts.create_module_resolver = Some(Arc::new(move |options| {
+        resolvers_c.fetch_add(1, Ordering::Relaxed);
+        Box::new(tsrs_module::new_resolver(db, options))
+    }));
+    let p = new_program(db, &tsrs_compiler::Context::default(), opts).unwrap();
     assert_eq!(pools.load(Ordering::Relaxed), 1);
     assert_eq!(resolvers.load(Ordering::Relaxed), 1);
     let old_file = p.get_source_file("/src/index.ts").unwrap();
@@ -541,10 +610,10 @@ fn program_hosts_and_factories() {
         files[3],
         ("/probe/package.json", r#"{"name":"new-host"}"#),
     ];
-    let new_host = host_for(&new_files);
+    let new_host = host_for(db, &new_files);
     let pools_c = std::sync::Arc::clone(&pools);
     let new_host_c = std::sync::Arc::clone(&new_host);
-    let create: CreateCheckerPool = Arc::new(move |p: &Program| -> Box<dyn CheckerPool> {
+    let create: CreateCheckerPool = Arc::new(move |p| {
         pools_c.fetch_add(1, Ordering::Relaxed);
         assert!(Arc::ptr_eq(p.host(), &new_host_c));
         assert_eq!(p.get_source_file("/src/index.ts").unwrap().text(), format!("\n{index}"));
@@ -600,7 +669,7 @@ fn program_hosts_and_factories() {
         files[3],
         ("/src/other.ts", "export {};"),
     ];
-    let rebuild_host = host_for(&rebuild_files);
+    let rebuild_host = host_for(db, &rebuild_files);
     let (rebuilt, _, reused) = p.update_program(
         &Context::default(),
         &Path::from("/src/index.ts"),
@@ -621,6 +690,9 @@ fn program_hosts_and_factories() {
 // `GetChecker` path) as through the built-in grouped pool, and every acquired checker is released.
 #[test]
 fn external_checker_pool_diagnostics() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         (
             "/src/tsconfig.json",
@@ -632,24 +704,26 @@ fn external_checker_pool_diagnostics() {
             "import { a } from \"./a\";\nconst b: string = a;\n// @ts-expect-error\nconst ok = 1;",
         ),
     ];
-    let config = config_for(&files);
+    let config = config_for(db, &files);
     let builtin = new_program(
+        db,
         &tsrs_compiler::Context::default(),
-        ProgramOptions::new(config, host_for(&files)),
+        ProgramOptions::new(config, host_for(db, &files)),
     )
     .unwrap();
     let idle = Arc::new(Mutex::new(Vec::new()));
     let acquired = Arc::new(AtomicUsize::new(0));
-    let mut opts = ProgramOptions::new(config, host_for(&files));
+    let mut opts = ProgramOptions::new(config, host_for(db, &files));
     let (idle_c, acquired_c) = (std::sync::Arc::clone(&idle), std::sync::Arc::clone(&acquired));
-    opts.create_checker_pool = Some(Arc::new(move |program: &Program| -> Box<dyn CheckerPool> {
+    opts.create_checker_pool = Some(Arc::new(move |program| {
         Box::new(TestPool {
+            db: program.db,
             program: program.checker_host(),
             idle: std::sync::Arc::clone(&idle_c),
             acquired: std::sync::Arc::clone(&acquired_c),
         })
     }));
-    let external = new_program(&tsrs_compiler::Context::default(), opts).unwrap();
+    let external = new_program(db, &tsrs_compiler::Context::default(), opts).unwrap();
     assert!(external.compiler_checker_pool().is_none());
 
     let ctx = Context::default();
@@ -686,6 +760,9 @@ fn external_checker_pool_diagnostics() {
 // program.go: GetDiagnosticsOfAnyProgram still collects globals after an options error.
 #[test]
 fn no_emit_option_errors_preserve_globals_and_later_file_checks() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         (
             "/src/tsconfig.json",
@@ -696,7 +773,8 @@ fn no_emit_option_errors_preserve_globals_and_later_file_checks() {
     ];
     let ctx = Context::default();
     let program =
-        new_program(&ctx, ProgramOptions::new(config_for(&files), host_for(&files))).unwrap();
+        new_program(db, &ctx, ProgramOptions::new(config_for(db, &files), host_for(db, &files)))
+            .unwrap();
     let diagnostics = tsrs_compiler::get_diagnostics_of_any_program(
         &ctx,
         &program,
@@ -728,6 +806,9 @@ fn single_file_diagnostics_of_a_freed_leaf_panic() {
     // Leaf prediction changes the allocation policy for the whole process.
     const TEST: &str = "program_test::single_file_diagnostics_of_a_freed_leaf_panic";
     const CHILD: &str = "TSRS_ISOLATED_TEST";
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     if std::env::var_os(CHILD).is_none_or(|name| name != TEST) {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", TEST, "--nocapture"])
@@ -758,10 +839,10 @@ fn single_file_diagnostics_of_a_freed_leaf_panic() {
     );
     let ctx = Context::default();
     for own_registry in [false, true] {
-        let mut opts = ProgramOptions::new(config_for(&files), host_for(&files));
+        let mut opts = ProgramOptions::new(config_for(db, &files), host_for(db, &files));
         opts.leaf_files = tsrs_compiler::LeafMode::Free;
         opts.regions = own_registry.then(Arc::default);
-        let program = new_program(&ctx, opts).unwrap();
+        let program = new_program(db, &ctx, opts).unwrap();
         let file = program.get_source_file("/src/a.test.ts").unwrap();
         let id = tsrs_ast::get_node_id(file.as_node());
         assert!(!file.is_check_leaf());
@@ -771,7 +852,7 @@ fn single_file_diagnostics_of_a_freed_leaf_panic() {
         // still retire the unchanged tree they share.
         let edited = [files[0], files[1], ("/src/b.ts", "export const b = 2;")];
         let (next, changed, reused) =
-            program.reuse_program(&Path::from("/src/b.ts"), host_for(&edited), None, None);
+            program.reuse_program(&Path::from("/src/b.ts"), host_for(db, &edited), None, None);
         assert!(reused);
         let next = next.unwrap();
         assert_eq!(next.get_source_file("/src/a.test.ts"), Some(file));
@@ -797,6 +878,9 @@ fn single_file_diagnostics_of_a_freed_leaf_panic() {
 // (checkerpool.rs `inherited_associations`) instead of computing its own, once that pool has assigned its files.
 #[test]
 fn a_reused_program_keeps_the_checker_assignment() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     // Assignment is process-wide; exercise both defaults without racing the other compiler tests.
     let Ok(assignment) = std::env::var("TSRS_CHECKER_ASSIGNMENT") else {
         for assignment in ["go", "locality"] {
@@ -821,11 +905,12 @@ fn a_reused_program_keeps_the_checker_assignment() {
     let a = Path::from("/src/a.ts");
 
     let p = new_program(
+        db,
         &tsrs_compiler::Context::default(),
-        ProgramOptions::new(config_for(&files), host_for(&files)),
+        ProgramOptions::new(config_for(db, &files), host_for(db, &files)),
     )
     .unwrap();
-    let (unassigned, _, reused) = p.reuse_program(&a, host_for(&edited), None, None);
+    let (unassigned, _, reused) = p.reuse_program(&a, host_for(db, &edited), None, None);
     assert!(reused);
     assert!(
         unassigned.unwrap().pool().inherited_associations.is_none(),
@@ -834,7 +919,7 @@ fn a_reused_program_keeps_the_checker_assignment() {
 
     let associations = p.pool().state().associations.clone();
     assert_eq!(associations.len(), 4);
-    let (cloned, _, reused) = p.reuse_program(&a, host_for(&edited), None, None);
+    let (cloned, _, reused) = p.reuse_program(&a, host_for(db, &edited), None, None);
     assert!(reused);
     let cloned = cloned.unwrap();
     assert_eq!(
@@ -849,6 +934,9 @@ fn a_reused_program_keeps_the_checker_assignment() {
 // the edit changes the reparsed file's weight.
 #[test]
 fn a_reused_program_computes_the_tsgo_slots_of_a_fresh_one() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true,"types":[]}}"#),
         ("/src/a.ts", "export const a = 1;"),
@@ -871,13 +959,14 @@ fn a_reused_program_computes_the_tsgo_slots_of_a_fresh_one() {
     };
 
     let p = new_program(
+        db,
         &tsrs_compiler::Context::default(),
-        ProgramOptions::new(config_for(&files), host_for(&files)),
+        ProgramOptions::new(config_for(db, &files), host_for(db, &files)),
     )
     .unwrap();
     let before = by_path(&p);
     let (reused_program, _, reused) =
-        p.reuse_program(&Path::from("/src/a.ts"), host_for(&edited), None, None);
+        p.reuse_program(&Path::from("/src/a.ts"), host_for(db, &edited), None, None);
     assert!(reused);
     let reused_program = reused_program.unwrap();
     assert!(Arc::ptr_eq(
@@ -886,8 +975,9 @@ fn a_reused_program_computes_the_tsgo_slots_of_a_fresh_one() {
     ));
     let fresh = by_path(
         &new_program(
+            db,
             &tsrs_compiler::Context::default(),
-            ProgramOptions::new(config_for(&edited), host_for(&edited)),
+            ProgramOptions::new(config_for(db, &edited), host_for(db, &edited)),
         )
         .unwrap(),
     );
@@ -900,6 +990,9 @@ fn a_reused_program_computes_the_tsgo_slots_of_a_fresh_one() {
 // synthesized node's position, of which Go's scanner yields none (position -1); tsrs panicked there.
 #[test]
 fn emit_of_a_synthesized_return_expression() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         (
             "/src/tsconfig.json",
@@ -908,8 +1001,9 @@ fn emit_of_a_synthesized_return_expression() {
         ("/src/a.ts", "export function f(p: object) {\n    return { a: 1, ...p } as object;\n}\n"),
     ];
     let program = new_program(
+        db,
         &tsrs_compiler::Context::default(),
-        ProgramOptions::new(config_for(&files), host_for(&files)),
+        ProgramOptions::new(config_for(db, &files), host_for(db, &files)),
     )
     .unwrap();
     let written = Mutex::new(Vec::new());
@@ -936,6 +1030,9 @@ fn emit_of_a_synthesized_return_expression() {
 // Re-emitting through the same checker must not keep the prior file's scratch node builder or emit state.
 #[test]
 fn repeated_js_and_declaration_emit_with_shared_context() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         (
             "/src/tsconfig.json",
@@ -947,8 +1044,9 @@ fn repeated_js_and_declaration_emit_with_shared_context() {
         ),
     ];
     let program = new_program(
+        db,
         &tsrs_compiler::Context::default(),
-        ProgramOptions::new(config_for(&files), host_for(&files)),
+        ProgramOptions::new(config_for(db, &files), host_for(db, &files)),
     )
     .unwrap();
     let written = Mutex::new(Vec::<(String, String)>::new());
@@ -984,6 +1082,9 @@ fn repeated_js_and_declaration_emit_with_shared_context() {
 // with the compiler host's file system (fileloader.go:293).
 #[test]
 fn wildcard_types_with_project_reference_sources() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         (
             "/src/tsconfig.json",
@@ -1001,9 +1102,9 @@ fn wildcard_types_with_project_reference_sources() {
             r#"{"name":"@types/fake","version":"1.0.0","types":"index.d.ts"}"#,
         ),
     ];
-    let mut options = ProgramOptions::new(config_for(&files), host_for(&files));
+    let mut options = ProgramOptions::new(config_for(db, &files), host_for(db, &files));
     options.use_source_of_project_reference = true;
-    let program = new_program(&tsrs_compiler::Context::default(), options).unwrap();
+    let program = new_program(db, &tsrs_compiler::Context::default(), options).unwrap();
     let mut file_names: Vec<_> =
         program.get_source_files().iter().map(|file| file.file_name()).collect();
     file_names.sort_unstable();
@@ -1046,6 +1147,9 @@ fn walk_ahead_follows_the_options_of_the_referenced_project() {
 
 #[test]
 fn a_declaration_piece_returns_its_cached_diagnostics() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         (
             "/src/tsconfig.json",
@@ -1061,15 +1165,16 @@ fn a_declaration_piece_returns_its_cached_diagnostics() {
         ),
     ];
     let program = new_program(
+        db,
         &tsrs_compiler::Context::default(),
-        ProgramOptions::new(config_for(&files), host_for(&files)),
+        ProgramOptions::new(config_for(db, &files), host_for(db, &files)),
     )
     .unwrap();
     program.bind_source_files();
     let ctx = Context::default();
     let types = program.get_source_file("/src/types.d.ts").unwrap();
     let augment = program.get_source_file("/src/augment.d.ts").unwrap();
-    let mut worker = tsrs_checker::new_checker(program);
+    let mut worker = tsrs_checker::new_checker(db, program);
     worker.get_diagnostics_exported(&ctx, augment);
     let (diagnostics, _) = worker.check_source_file_piece(&ctx, types, 1..3);
     let reports: Vec<_> = diagnostics.iter().map(|d| (d.file(), d.pos(), d.code())).collect();
@@ -1083,11 +1188,15 @@ fn a_declaration_piece_returns_its_cached_diagnostics() {
 // program_test.go: TestUpdateProgramCommonJSFile
 #[test]
 fn update_program_common_js_file() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let config_file = r#"{"compilerOptions":{"allowJs":true,"noLib":true},"files":["index.js"]}"#;
     let files = [("/src/tsconfig.json", config_file), ("/src/index.js", "exports.a = 1;")];
     let mut program = new_program(
+        db,
         &tsrs_compiler::Context::default(),
-        ProgramOptions::new(config_for(&files), host_for(&files)),
+        ProgramOptions::new(config_for(db, &files), host_for(db, &files)),
     )
     .unwrap();
     program.bind_source_files();
@@ -1097,7 +1206,7 @@ fn update_program_common_js_file() {
         let (updated, _, reused) = program.update_program(
             &Context::default(),
             &Path::from("/src/index.js"),
-            host_for(&files),
+            host_for(db, &files),
             None,
             None,
         );
@@ -1117,14 +1226,14 @@ fn update_program_common_js_file() {
     );
 }
 
-// program_test.go cancellingCompilerHost: counts the files it gives out and, with `cancel`, cancels on every one.
-struct CancellingCompilerHost {
-    inner: Arc<dyn CompilerHost>,
-    cancel: Option<tsrs_core::context::CancelFunc>,
+// program_test.go cancellingCompilerHost: cancels on every file it gives out.
+struct CancellingCompilerHost<'db> {
+    inner: Arc<dyn CompilerHost<'db> + 'db>,
+    cancel: tsrs_core::context::CancelFunc,
     reads: AtomicUsize,
 }
 
-impl CompilerHost for CancellingCompilerHost {
+impl<'db> CompilerHost<'db> for CancellingCompilerHost<'db> {
     fn fs(&self) -> &dyn FS {
         self.inner.fs()
     }
@@ -1140,7 +1249,7 @@ impl CompilerHost for CancellingCompilerHost {
     fn get_source_file(
         &self,
         opts: tsrs_ast::SourceFileParseOptions,
-    ) -> Option<P<tsrs_ast::SourceFile>> {
+    ) -> Option<P<'db, tsrs_ast::SourceFile<'db>>> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         let file = self.inner.get_source_file(opts);
         if let Some(cancel) = &self.cancel {
@@ -1152,7 +1261,7 @@ impl CompilerHost for CancellingCompilerHost {
         &self,
         parse_options: tsrs_ast::SourceFileParseOptions,
         mapper: &tsrs_tsoptions::Mapper,
-    ) -> Result<tsrs_contentmapper::SourceFiles, tsrs_contentmapper::Error> {
+    ) -> Result<tsrs_contentmapper::SourceFiles<'db>, tsrs_contentmapper::Error> {
         self.inner.get_content_mapped_source_files(parse_options, mapper)
     }
     fn content_mapper_project(&self) -> Option<Arc<dyn tsrs_contentmapper::Project>> {
@@ -1162,25 +1271,31 @@ impl CompilerHost for CancellingCompilerHost {
         &self,
         file_name: &str,
         path: Path,
-    ) -> Option<P<tsoptions::ParsedCommandLine>> {
+    ) -> Option<P<'db, tsoptions::ParsedCommandLine<'db>>> {
         self.inner.get_resolved_project_reference(file_name, path)
     }
 }
 
-fn two_file_config(code: (&str, &str)) -> (P<tsoptions::ParsedCommandLine>, Arc<dyn CompilerHost>) {
+fn two_file_config<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    code: (&str, &str),
+) -> (P<'db, tsoptions::ParsedCommandLine<'db>>, Arc<dyn CompilerHost<'db> + 'db>) {
     let files = [
         ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts","b.ts"]}"#),
         ("/src/a.ts", code.0),
         ("/src/b.ts", code.1),
     ];
-    (config_for(&files), host_for(&files))
+    (config_for(db, &files), host_for(db, &files))
 }
 
 // program_test.go TestProgramLoadingStopsOnCancellation: loading stops at the file being read when the context is
 // cancelled, and a program is not made; an already cancelled context reads nothing.
 #[test]
 fn program_loading_stops_on_cancellation() {
-    let (config, inner) = two_file_config(("export const a = 1;", "export const b = 2;"));
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let (config, inner) = two_file_config(db, ("export const a = 1;", "export const b = 2;"));
     let (ctx, cancel) = Context::default().with_cancel();
     let host = Arc::new(CancellingCompilerHost {
         inner,
@@ -1189,20 +1304,23 @@ fn program_loading_stops_on_cancellation() {
     });
     let mut opts = ProgramOptions::new(config, Arc::clone(&host) as Arc<dyn CompilerHost>);
     opts.single_threaded = tsrs_core::Tristate::True;
-    assert_eq!(new_program(&ctx, opts).err(), Some(tsrs_core::context::ContextError::Canceled));
+    assert_eq!(new_program(db, &ctx, opts).err(), Some(tsrs_core::context::ContextError::Canceled));
     assert_eq!(host.reads.load(Ordering::SeqCst), 1);
 
     let opts = ProgramOptions::new(config, Arc::clone(&host) as Arc<dyn CompilerHost>);
-    assert_eq!(new_program(&ctx, opts).err(), Some(tsrs_core::context::ContextError::Canceled));
+    assert_eq!(new_program(db, &ctx, opts).err(), Some(tsrs_core::context::ContextError::Canceled));
     assert_eq!(host.reads.load(Ordering::SeqCst), 1);
 }
 
 // program_test.go TestProgramSharedData (its cancellation part): updating with a cancelled context acquires nothing.
 #[test]
 fn update_program_with_cancelled_context() {
-    let (config, host) = two_file_config(("export const a = 1;", "export const b = 2;"));
-    let p =
-        new_program(&Context::default(), ProgramOptions::new(config, Arc::clone(&host))).unwrap();
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let (config, host) = two_file_config(db, ("export const a = 1;", "export const b = 2;"));
+    let p = new_program(db, &Context::default(), ProgramOptions::new(config, Arc::clone(&host)))
+        .unwrap();
     let (ctx, cancel) = Context::default().with_cancel();
     cancel.call();
     let (cancelled, acquired, reused) =
@@ -1215,10 +1333,13 @@ fn update_program_with_cancelled_context() {
 // checkerpool_test.go TestCheckerGroupStopsOnCancellation: a checker group stops at the next file.
 #[test]
 fn checker_group_stops_on_cancellation() {
-    let (config, host) = two_file_config(("export const a = 1;", "export const b = 2;"));
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let (config, host) = two_file_config(db, ("export const a = 1;", "export const b = 2;"));
     let mut opts = ProgramOptions::new(config, host);
     opts.single_threaded = tsrs_core::Tristate::True;
-    let program = new_program(&Context::default(), opts).unwrap();
+    let program = new_program(db, &Context::default(), opts).unwrap();
     let (ctx, cancel) = Context::default().with_cancel();
     let visited = AtomicUsize::new(0);
     assert!(program.for_each_checker_group(&ctx, program.get_source_files(), |c, _, file| {
@@ -1233,12 +1354,15 @@ fn checker_group_stops_on_cancellation() {
 // later call with a live one gives them all.
 #[test]
 fn semantic_diagnostics_with_cancelled_context() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for single_threaded in [tsrs_core::Tristate::True, tsrs_core::Tristate::False] {
         let (config, host) =
-            two_file_config(("export const a: string = 1;", "export const b: string = 2;"));
+            two_file_config(db, ("export const a: string = 1;", "export const b: string = 2;"));
         let mut opts = ProgramOptions::new(config, host);
         opts.single_threaded = single_threaded;
-        let program = new_program(&Context::default(), opts).unwrap();
+        let program = new_program(db, &Context::default(), opts).unwrap();
         let (ctx, cancel) = Context::default().with_cancel();
         cancel.call();
         assert_eq!(program.get_semantic_diagnostics(&ctx, None).len(), 0, "{single_threaded:?}");
@@ -1254,6 +1378,9 @@ fn semantic_diagnostics_with_cancelled_context() {
 // no result.
 #[test]
 fn emit_stops_writing_on_cancellation() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         (
             "/src/tsconfig.json",
@@ -1262,9 +1389,9 @@ fn emit_stops_writing_on_cancellation() {
         ("/src/a.ts", "export const a = 1;"),
         ("/src/b.ts", "export const b = 2;"),
     ];
-    let mut opts = ProgramOptions::new(config_for(&files), host_for(&files));
+    let mut opts = ProgramOptions::new(config_for(db, &files), host_for(db, &files));
     opts.single_threaded = tsrs_core::Tristate::True;
-    let program = new_program(&Context::default(), opts).unwrap();
+    let program = new_program(db, &Context::default(), opts).unwrap();
     let (ctx, cancel) = Context::default().with_cancel();
     let writes = AtomicUsize::new(0);
     let write_file =
@@ -1292,6 +1419,8 @@ const SPLIT_CANCEL_CHILD: &str = "TSRS_SPLIT_CANCEL_TEST";
 #[test]
 fn a_cancelled_split_check_stops_the_owner() {
     use std::fmt::Write as _;
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
 
     if std::env::var_os(SPLIT_CANCEL_CHILD).is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
@@ -1341,9 +1470,12 @@ fn a_cancelled_split_check_stops_the_owner() {
         ("/src/big.d.ts", big.as_str()),
         ("/src/work.ts", work.as_str()),
     ];
-    let program =
-        new_program(&Context::default(), ProgramOptions::new(config_for(&files), host_for(&files)))
-            .unwrap();
+    let program = new_program(
+        db,
+        &Context::default(),
+        ProgramOptions::new(config_for(db, &files), host_for(db, &files)),
+    )
+    .unwrap();
     program.bind_source_files();
     let (ctx, cancel) = Context::default().with_cancel();
     let timer = std::thread::spawn(move || {
@@ -1519,6 +1651,9 @@ fn probes_until_cancelled(
     under: &str,
     single_threaded: bool,
 ) -> Vec<String> {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let (ctx, cancel) = Context::default().with_cancel();
     let fs = Arc::new(ProbeFs {
         inner: Arc::new(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true)),
@@ -1526,15 +1661,15 @@ fn probes_until_cancelled(
         cancel,
         probes: Mutex::new(Vec::new()),
     });
-    let host = new_compiler_host("/", Arc::clone(&fs) as Arc<dyn FS>, "", None, None, None);
-    let mut opts = ProgramOptions::new(config_for(files), host);
+    let host = new_compiler_host(db, "/", Arc::clone(&fs) as Arc<dyn FS>, "", None, None, None);
+    let mut opts = ProgramOptions::new(config_for(db, files), host);
     if single_threaded {
         opts.single_threaded = tsrs_core::Tristate::True;
     } else {
         // Rounds of two files or more go to the worker pool, which resolves a parsed file's imports ahead.
         opts.single_threaded = tsrs_core::Tristate::False;
     }
-    assert_eq!(new_program(&ctx, opts).err(), Some(tsrs_core::context::ContextError::Canceled));
+    assert_eq!(new_program(db, &ctx, opts).err(), Some(tsrs_core::context::ContextError::Canceled));
     let probes = fs.probes.lock().unwrap();
     probes.iter().filter(|p| p.starts_with(under)).cloned().collect()
 }
@@ -1574,12 +1709,12 @@ fn import_resolution_ahead_stops_on_cancellation() {
 // after the walk that collects the files has passed its cancellation check for that task. Here the only traces are
 // those of the automatic type reference directives, the last task, so the cancellation is first seen by
 // `new_program`'s last check.
-struct CancelOnTraceHost {
-    inner: Arc<dyn CompilerHost>,
+struct CancelOnTraceHost<'db> {
+    inner: Arc<dyn CompilerHost<'db> + 'db>,
     cancel: tsrs_core::context::CancelFunc,
 }
 
-impl CompilerHost for CancelOnTraceHost {
+impl<'db> CompilerHost<'db> for CancelOnTraceHost<'db> {
     fn fs(&self) -> &dyn FS {
         self.inner.fs()
     }
@@ -1595,14 +1730,14 @@ impl CompilerHost for CancelOnTraceHost {
     fn get_source_file(
         &self,
         opts: tsrs_ast::SourceFileParseOptions,
-    ) -> Option<P<tsrs_ast::SourceFile>> {
+    ) -> Option<P<'db, tsrs_ast::SourceFile<'db>>> {
         self.inner.get_source_file(opts)
     }
     fn get_content_mapped_source_files(
         &self,
         parse_options: tsrs_ast::SourceFileParseOptions,
         mapper: &tsrs_tsoptions::Mapper,
-    ) -> Result<tsrs_contentmapper::SourceFiles, tsrs_contentmapper::Error> {
+    ) -> Result<tsrs_contentmapper::SourceFiles<'db>, tsrs_contentmapper::Error> {
         self.inner.get_content_mapped_source_files(parse_options, mapper)
     }
     fn content_mapper_project(&self) -> Option<Arc<dyn tsrs_contentmapper::Project>> {
@@ -1612,7 +1747,7 @@ impl CompilerHost for CancelOnTraceHost {
         &self,
         file_name: &str,
         path: Path,
-    ) -> Option<P<tsoptions::ParsedCommandLine>> {
+    ) -> Option<P<'db, tsoptions::ParsedCommandLine<'db>>> {
         self.inner.get_resolved_project_reference(file_name, path)
     }
 }
@@ -1621,6 +1756,9 @@ impl CompilerHost for CancelOnTraceHost {
 // before `new_program` returns, so nothing keeps its compiler host.
 #[test]
 fn a_program_cancelled_late_releases_its_host() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         (
             "/src/tsconfig.json",
@@ -1629,11 +1767,11 @@ fn a_program_cancelled_late_releases_its_host() {
         ("/src/a.ts", "export {};"),
     ];
     let (ctx, cancel) = Context::default().with_cancel();
-    let host = Arc::new(CancelOnTraceHost { inner: host_for(&files), cancel });
+    let host = Arc::new(CancelOnTraceHost { inner: host_for(db, &files), cancel });
     let mut opts =
-        ProgramOptions::new(config_for(&files), Arc::clone(&host) as Arc<dyn CompilerHost>);
+        ProgramOptions::new(config_for(db, &files), Arc::clone(&host) as Arc<dyn CompilerHost>);
     opts.single_threaded = tsrs_core::Tristate::True;
-    assert_eq!(new_program(&ctx, opts).err(), Some(tsrs_core::context::ContextError::Canceled));
+    assert_eq!(new_program(db, &ctx, opts).err(), Some(tsrs_core::context::ContextError::Canceled));
     assert_eq!(Arc::strong_count(&host), 1, "the cancelled program still holds its host");
 }
 
@@ -1642,6 +1780,9 @@ fn a_program_cancelled_late_releases_its_host() {
 // imported by a file, the later one gets TS1261; otherwise TS1149.
 #[test]
 fn file_name_casing_conflict_names_the_already_included_import() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for (import, roots, code) in
         [("./D", r#""c.ts", "d.ts""#, 1261), ("./d", r#""D.ts", "c.ts""#, 1149)]
     {
@@ -1654,8 +1795,9 @@ fn file_name_casing_conflict_names_the_already_included_import() {
             ("/src/c.ts", c.as_str()),
         ];
         let program = new_program(
+            db,
             &tsrs_compiler::Context::default(),
-            ProgramOptions::new(config_for(&files), host_for(&files)),
+            ProgramOptions::new(config_for(db, &files), host_for(db, &files)),
         )
         .unwrap();
         let c_ts = program.get_source_file("/src/c.ts").unwrap();
@@ -1667,16 +1809,20 @@ fn file_name_casing_conflict_names_the_already_included_import() {
 
 #[test]
 fn relation_caches_belong_to_each_checker() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
         ("/src/a.ts", "interface A { a: string; b: number } interface B { a: string }"),
     ];
     let ctx = Context::default();
     let program =
-        new_program(&ctx, ProgramOptions::new(config_for(&files), host_for(&files))).unwrap();
+        new_program(db, &ctx, ProgramOptions::new(config_for(db, &files), host_for(db, &files)))
+            .unwrap();
     program.bind_source_files();
     let locals = program.get_source_file("/src/a.ts").unwrap().locals().unwrap();
-    let mut seed = tsrs_checker::new_checker(program.checker_host());
+    let mut seed = tsrs_checker::new_checker(db, program.checker_host());
     let a = seed.get_declared_type_of_symbol_exported(locals.lookup("A").unwrap());
     let b = seed.get_declared_type_of_symbol_exported(locals.lookup("B").unwrap());
     assert!(seed.is_type_assignable_to_exported(a, b));

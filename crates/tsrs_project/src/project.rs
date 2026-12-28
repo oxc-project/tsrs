@@ -67,7 +67,7 @@ impl ConfiguredProjectID {
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
 pub struct InferredProjectID(String);
 
-pub(crate) type ModuleResolverFactoryRef = Option<Arc<dyn ModuleResolverFactory>>;
+pub(crate) type ModuleResolverFactoryRef<'db> = Option<Arc<dyn ModuleResolverFactory<'db> + 'db>>;
 
 pub(crate) fn inferred_project_id() -> InferredProjectID {
     InferredProjectID(INFERRED_PROJECT_NAME.to_string())
@@ -185,7 +185,7 @@ pub enum PendingReload {
 // Snapshots share projects as `Shared<Project>` (Go `*Project`). `#[derive(Clone)]` is a field-by-field copy
 // used for copy-on-write; Go's `Clone` is `Cloneable::clone_value`.
 #[derive(Clone)]
-pub struct Project {
+pub struct Project<'db> {
     pub kind: Kind,
     id: ID,
     handle: Handle,
@@ -196,11 +196,11 @@ pub struct Project {
     pub(crate) dirty: bool,
     pub(crate) dirty_file_path: Path,
 
-    pub(crate) host: Option<Arc<CompilerHostImpl>>,
-    pub command_line: Option<P<ParsedCommandLine>>,
+    pub(crate) host: Option<Arc<CompilerHostImpl<'db>>>,
+    pub command_line: Option<P<'db, ParsedCommandLine<'db>>>,
     // Go: `commandLineWithTypingsFiles` + `commandLineWithTypingsFilesOnce`.
-    command_line_with_typings_files: Arc<OnceLock<P<ParsedCommandLine>>>,
-    pub program: Option<Arc<Program>>,
+    command_line_with_typings_files: Arc<OnceLock<P<'db, ParsedCommandLine<'db>>>>,
+    pub program: Option<Arc<Program<'db>>>,
     // The kind of update that was performed on the program last time it was updated.
     pub program_update_kind: ProgramUpdateKind,
     // The ID of the snapshot that created the program stored in this project.
@@ -214,25 +214,25 @@ pub struct Project {
     pub(crate) content_mapper_watch: Option<Arc<WatchedFiles<Vec<String>>>>,
     pub(crate) content_mapper_watched_files: Option<Arc<Set<Path>>>,
 
-    pub checker_pool: Option<Arc<CheckerPoolImpl>>,
+    pub checker_pool: Option<Arc<CheckerPoolImpl<'db>>>,
 
-    pub(crate) module_resolver_factory: Option<Arc<dyn ModuleResolverFactory>>,
+    pub(crate) module_resolver_factory: Option<Arc<dyn ModuleResolverFactory<'db> + 'db>>,
     pub(crate) module_resolver_id: u64,
 
     // installedTypingsInfo is the value of `project.ComputeTypingsInfo()` that was
     // used during the most recently completed typings installation.
-    pub(crate) installed_typings_info: Option<Arc<ata::TypingsInfo>>,
+    pub(crate) installed_typings_info: Option<Arc<ata::TypingsInfo<'db>>>,
     // typingsFiles are the root files added by the typings installer.
     pub(crate) typings_files: Vec<String>,
 }
 
 // project.go:180
-pub(crate) fn new_configured_project(
+pub(crate) fn new_configured_project<'db>(
     config_file_name: &str,
     config_file_path: &Path,
-    builder: &ProjectCollectionBuilder,
+    builder: &ProjectCollectionBuilder<'db>,
     logger: &LogTree,
-) -> Project {
+) -> Project<'db> {
     let Some(configured_project_id) = parse_configured_project_id(config_file_path) else {
         panic!("invalid configured project ID: {}", config_file_path.0);
     };
@@ -249,16 +249,17 @@ pub(crate) fn new_configured_project(
 }
 
 // project.go:196
-pub(crate) fn new_inferred_project(
+pub(crate) fn new_inferred_project<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     current_directory: &str,
-    compiler_options: Option<P<CompilerOptions>>,
+    compiler_options: Option<P<'db, CompilerOptions>>,
     root_file_names: Vec<String>,
     project_references: Option<Vec<ProjectReference>>,
     content_mappers: Vec<Mapper>,
-    errors: Vec<P<Diagnostic>>,
-    builder: &ProjectCollectionBuilder,
+    errors: Vec<P<'db, Diagnostic<'db>>>,
+    builder: &ProjectCollectionBuilder<'db>,
     logger: &LogTree,
-) -> Project {
+) -> Project<'db> {
     let mut p = new_project(
         inferred_project_id().as_id(),
         Kind::Inferred,
@@ -267,22 +268,26 @@ pub(crate) fn new_inferred_project(
         logger,
     );
     let compiler_options = compiler_options.unwrap_or_else(|| {
-        P::new(CompilerOptions {
-            allow_js: Tristate::True,
-            module: ModuleKind::ES_NEXT,
-            module_resolution: ModuleResolutionKind::BUNDLER,
-            target: ScriptTarget::LATEST_STANDARD,
-            jsx: JsxEmit::REACT_JSX,
-            allow_importing_ts_extensions: Tristate::True,
-            strict_null_checks: Tristate::True,
-            strict_function_types: Tristate::True,
-            source_map: Tristate::True,
-            allow_non_ts_extensions: Tristate::True,
-            resolve_json_module: Tristate::True,
-            ..Default::default()
-        })
+        P::new_owned(
+            db,
+            CompilerOptions {
+                allow_js: Tristate::True,
+                module: ModuleKind::ES_NEXT,
+                module_resolution: ModuleResolutionKind::BUNDLER,
+                target: ScriptTarget::LATEST_STANDARD,
+                jsx: JsxEmit::REACT_JSX,
+                allow_importing_ts_extensions: Tristate::True,
+                strict_null_checks: Tristate::True,
+                strict_function_types: Tristate::True,
+                source_map: Tristate::True,
+                allow_non_ts_extensions: Tristate::True,
+                resolve_json_module: Tristate::True,
+                ..Default::default()
+            },
+        )
     });
     p.command_line = Some(new_inferred_project_command_line(
+        db,
         compiler_options,
         root_file_names,
         project_references,
@@ -297,19 +302,21 @@ pub(crate) fn new_inferred_project(
 }
 
 // project.go:234
-pub(crate) fn new_synthetic_project(
+pub(crate) fn new_synthetic_project<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     id: &SyntheticProjectID,
     current_directory: &str,
-    compiler_options: P<CompilerOptions>,
+    compiler_options: P<'db, CompilerOptions>,
     root_file_names: Vec<String>,
     project_references: Option<Vec<ProjectReference>>,
     content_mappers: Vec<Mapper>,
-    errors: Vec<P<Diagnostic>>,
-    builder: &ProjectCollectionBuilder,
+    errors: Vec<P<'db, Diagnostic<'db>>>,
+    builder: &ProjectCollectionBuilder<'db>,
     logger: &LogTree,
-) -> Project {
+) -> Project<'db> {
     let mut project = new_project(id.as_id(), Kind::Synthetic, current_directory, builder, logger);
     project.command_line = Some(new_inferred_project_command_line(
+        db,
         compiler_options,
         root_file_names,
         project_references,
@@ -326,14 +333,15 @@ pub(crate) fn new_synthetic_project(
 // project.go:258
 // `errors` is the `Errors` slice Go assigns on the returned command line right after creating it (Rust's
 // command line is immutable once allocated).
-pub(crate) fn new_inferred_project_command_line(
-    compiler_options: P<CompilerOptions>,
+pub(crate) fn new_inferred_project_command_line<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    compiler_options: P<'db, CompilerOptions>,
     root_file_names: Vec<String>,
     project_references: Option<Vec<ProjectReference>>,
     content_mappers: Vec<Mapper>,
     compare_paths_options: ComparePathsOptions,
-    errors: Vec<P<Diagnostic>>,
-) -> P<ParsedCommandLine> {
+    errors: Vec<P<'db, Diagnostic<'db>>>,
+) -> P<'db, ParsedCommandLine<'db>> {
     let project_references_is_nil = project_references.is_none();
     let mut command_line = tsoptions::new_parsed_command_line(
         compiler_options,
@@ -344,17 +352,17 @@ pub(crate) fn new_inferred_project_command_line(
     command_line.parsed_config.project_references_is_nil = project_references_is_nil;
     command_line.parsed_config.content_mappers = content_mappers.into();
     command_line.errors = errors;
-    P::new(command_line)
+    db.store_config(command_line)
 }
 
 // project.go:270
-fn new_project(
+fn new_project<'db>(
     id: ID,
     kind: Kind,
     current_directory: &str,
-    builder: &ProjectCollectionBuilder,
+    builder: &ProjectCollectionBuilder<'db>,
     logger: &LogTree,
-) -> Project {
+) -> Project<'db> {
     if !logger.is_nil() {
         logger.log(&format!(
             "Creating {}Project: {}, currentDirectory: {}",
@@ -426,15 +434,15 @@ fn new_project(
 }
 
 // The result of `CreateProgram`.
-pub(crate) struct CreateProgramResult {
-    pub(crate) program: Arc<Program>,
+pub(crate) struct CreateProgramResult<'db> {
+    pub(crate) program: Arc<Program<'db>>,
     pub(crate) update_kind: ProgramUpdateKind,
     // Go reads the pool back with `program.GetCheckerPool().(*checkerPool)`; the program keeps the pool behind
     // `dyn CheckerPool`, so the factory hands the concrete pool out here.
-    pub(crate) checker_pool: Option<Arc<CheckerPoolImpl>>,
+    pub(crate) checker_pool: Option<Arc<CheckerPoolImpl<'db>>>,
 }
 
-impl Project {
+impl<'db> Project<'db> {
     // project.go:312
     pub fn current_directory(&self) -> &str {
         &self.current_directory
@@ -496,7 +504,7 @@ impl Project {
     }
 
     // project.go:357
-    pub fn get_program(&self) -> Option<Arc<Program>> {
+    pub fn get_program(&self) -> Option<Arc<Program<'db>>> {
         self.program.clone()
     }
 
@@ -509,7 +517,7 @@ impl Project {
     // GetProjectDiagnostics returns program diagnostics combined with any global
     // diagnostics discovered during checking. These are the diagnostics reported on
     // the tsconfig.json file.
-    pub fn get_project_diagnostics(&self, _ctx: &Context) -> Vec<P<Diagnostic>> {
+    pub fn get_project_diagnostics(&self, _ctx: &Context) -> Vec<P<'db, Diagnostic<'db>>> {
         let mut global_diags = Vec::new();
         if let Some(checker_pool) = &self.checker_pool {
             global_diags = checker_pool.get_global_diagnostics();
@@ -544,7 +552,10 @@ impl Project {
     //     the augmented command line is rebuilt from the new command line on next access);
     //   - potentialProjectReferences, the pre-load placeholder derived from the old
     //     command line (always nil for inferred projects, which have no project references).
-    pub(crate) fn set_command_line(&mut self, command_line: Option<P<ParsedCommandLine>>) {
+    pub(crate) fn set_command_line(
+        &mut self,
+        command_line: Option<P<'db, ParsedCommandLine<'db>>>,
+    ) {
         self.command_line = command_line;
         self.command_line_with_typings_files = Arc::new(OnceLock::new());
         self.potential_project_references = None;
@@ -554,7 +565,10 @@ impl Project {
 
     // project.go:443
     // getCommandLineWithTypingsFiles returns the command line augmented with typing files if ATA is enabled.
-    pub(crate) fn get_command_line_with_typings_files(&self) -> Option<P<ParsedCommandLine>> {
+    pub(crate) fn get_command_line_with_typings_files(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
         if self.typings_files.is_empty() {
             return self.command_line;
         }
@@ -574,7 +588,7 @@ impl Project {
             new_root_names.extend(original_root_names.iter().cloned());
             new_root_names.extend(self.typings_files.iter().cloned());
 
-            P::new(command_line.with_file_names(new_root_names))
+            db.store_config(command_line.with_file_names(new_root_names))
         }))
     }
 
@@ -615,34 +629,38 @@ impl Project {
     }
 
     // project.go:529
-    pub(crate) fn create_program(&self, ctx: &Context) -> CreateProgramResult {
+    pub(crate) fn create_program(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        ctx: &Context,
+    ) -> CreateProgramResult<'db> {
         // Snapshot construction must finish so all acquired parse-cache entries have an owner.
         // (Go `context.WithoutCancel(ctx)`: program creation reads nothing from the context but its cancellation.)
         let program_ctx = Context::background();
         let host = self.host.clone().unwrap();
         let mut update_kind = ProgramUpdateKind::NewFiles;
         let mut program_cloned = false;
-        let new_program_result: Arc<Program>;
+        let new_program_result: Arc<Program<'db>>;
 
-        let pool_slot: Arc<Mutex<Option<Arc<CheckerPoolImpl>>>> = Arc::new(Mutex::new(None));
-        let create_checker_pool: CreateCheckerPool = {
+        let pool_slot: Arc<Mutex<Option<Arc<CheckerPoolImpl<'db>>>>> = Arc::new(Mutex::new(None));
+        let create_checker_pool: CreateCheckerPool<'db> = {
             let options = host.session_options.checker_pool_options;
             let pool_slot = Arc::clone(&pool_slot);
-            Arc::new(move |program: &Program| -> Box<dyn CheckerPool> {
+            Arc::new(move |program: &Program<'db>| -> Box<dyn CheckerPool<'db> + 'db> {
                 let pool = new_checker_pool(options, program, None);
                 *pool_slot.lock().unwrap() = Some(Arc::clone(&pool));
                 Box::new(CheckerPoolHandle(pool))
             })
         };
-        let cleanup_module_resolver: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>> =
+        let cleanup_module_resolver: Arc<Mutex<Option<Box<dyn FnOnce() + Send + 'db>>>> =
             Arc::new(Mutex::new(None));
-        let create_module_resolver: CreateModuleResolver = {
+        let create_module_resolver: CreateModuleResolver<'db> = {
             let factory = self.module_resolver_factory.clone();
             let cleanup_module_resolver = Arc::clone(&cleanup_module_resolver);
             let ctx = ctx.clone();
-            Arc::new(move |options: ResolverOptions<'static>| -> Box<dyn Resolver> {
+            Arc::new(move |options: ResolverOptions<'db, 'db>| -> Box<dyn Resolver<'db> + 'db> {
                 let Some(factory) = &factory else {
-                    return Box::new(module::new_resolver(options));
+                    return Box::new(module::new_resolver(db, options));
                 };
                 let (resolver, cleanup) = factory.new_resolver(&ctx, options);
                 *cleanup_module_resolver.lock().unwrap() = Some(cleanup);
@@ -651,7 +669,7 @@ impl Project {
         };
 
         // Create the command line, potentially augmented with typing files
-        let command_line = self.get_command_line_with_typings_files();
+        let command_line = self.get_command_line_with_typings_files(db);
         // Memory regions: what the new program version allocates lives in its own region (memregions.rs). The
         // command line above is memoized in the project and outlives the program, so it is made before. Building
         // allocates mostly in the loader's regions (programregions.rs) and the files' own, and a first chunk over a
@@ -668,7 +686,7 @@ impl Project {
             let (program, dirty_file, cloned) = old_program.update_program(
                 &program_ctx,
                 &self.dirty_file_path,
-                Arc::<CompilerHostImpl>::clone(&host),
+                Arc::<CompilerHostImpl<'db>>::clone(&host),
                 Some(create_checker_pool),
                 Some(create_module_resolver),
             );
@@ -734,7 +752,7 @@ impl Project {
             opts.regions = Some(Arc::default());
             opts.size_load_pool = true;
             new_program_result =
-                new_program(&program_ctx, opts).unwrap_or_else(|err| panic!("{err}"));
+                new_program(db, &program_ctx, opts).unwrap_or_else(|err| panic!("{err}"));
         }
         let cleanup = cleanup_module_resolver.lock().unwrap().take();
         if let Some(cleanup) = cleanup {
@@ -848,7 +866,7 @@ impl Project {
     // ShouldTriggerATA determines if ATA should be triggered for this project.
 
     // project.go:668
-    pub(crate) fn compute_typings_info(&self) -> ata::TypingsInfo {
+    pub(crate) fn compute_typings_info(&self) -> ata::TypingsInfo<'db> {
         ata::TypingsInfo {
             compiler_options: self.command_line.unwrap().compiler_options(),
             type_acquisition: self.get_type_acquisition(),
@@ -857,9 +875,9 @@ impl Project {
     }
 }
 
-impl Cloneable for Project {
+impl<'db> Cloneable for Project<'db> {
     // project.go:392
-    fn clone_value(&self) -> Project {
+    fn clone_value(&self) -> Project<'db> {
         Project {
             kind: self.kind,
             id: self.id.clone(),
@@ -903,12 +921,12 @@ impl Cloneable for Project {
 }
 
 // project.go:178 `var _ ls.Project = (*Project)(nil)`
-impl ls::Project for Project {
+impl<'db> ls::Project<'db> for Project<'db> {
     fn id(&self) -> String {
         self.id_string()
     }
 
-    fn get_program(&self) -> Option<Arc<Program>> {
+    fn get_program(&self) -> Option<Arc<Program<'db>>> {
         self.program.clone()
     }
 

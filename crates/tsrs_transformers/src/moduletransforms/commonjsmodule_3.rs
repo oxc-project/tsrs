@@ -2,16 +2,19 @@ use super::*;
 
 /// The pending-statement state shared by the `commitPendingVariables` / `commitPendingExpressions` /
 /// `pushVariable` / `pushExpression` closures of `visitTopLevelVariableStatement`.
-struct PendingTopLevelVariables {
-    statements: Vec<P<Node>>,
-    variables: Vec<P<Node>>,
-    expressions: Vec<P<Node>>,
-    modifiers: Option<P<ModifierList>>,
+struct PendingTopLevelVariables<'db> {
+    statements: Vec<P<'db, Node<'db>>>,
+    variables: Vec<P<'db, Node<'db>>>,
+    expressions: Vec<P<'db, Node<'db>>>,
+    modifiers: Option<P<'db, ModifierList<'db>>>,
 }
 
-impl CommonJSModuleTransformer {
+impl<'db> CommonJSModuleTransformer<'db> {
     // commonjsmodule.go:986
-    pub(crate) fn visit_top_level_variable_statement(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_top_level_variable_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if !ast::has_syntactic_modifier(node, ModifierFlags::Export) {
             return self.visit_top_level_nested_variable_statement(node);
         }
@@ -27,7 +30,7 @@ impl CommonJSModuleTransformer {
             modifiers: None,
         };
 
-        let commit_pending_variables = |st: &mut PendingTopLevelVariables| {
+        let commit_pending_variables = |st: &mut PendingTopLevelVariables<'db>| {
             if !st.variables.is_empty() {
                 let variable_list = f.new_node_list(std::mem::take(&mut st.variables));
                 let statement = f.update_variable_statement(
@@ -46,7 +49,7 @@ impl CommonJSModuleTransformer {
             }
         };
 
-        let commit_pending_expressions = |st: &mut PendingTopLevelVariables| {
+        let commit_pending_expressions = |st: &mut PendingTopLevelVariables<'db>| {
             if !st.expressions.is_empty() {
                 let statement =
                     f.new_expression_statement(f.inline_expressions(&st.expressions).unwrap());
@@ -59,12 +62,14 @@ impl CommonJSModuleTransformer {
             }
         };
 
-        let push_variable = |st: &mut PendingTopLevelVariables, variable: P<Node>| {
+        let push_variable = |st: &mut PendingTopLevelVariables<'db>,
+                             variable: P<'db, Node<'db>>| {
             commit_pending_expressions(st);
             st.variables.push(variable);
         };
 
-        let push_expression = |st: &mut PendingTopLevelVariables, expression: P<Node>| {
+        let push_expression = |st: &mut PendingTopLevelVariables<'db>,
+                               expression: P<'db, Node<'db>>| {
             commit_pending_variables(st);
             st.expressions.push(expression);
         };
@@ -168,7 +173,7 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1110
-    fn transform_initialized_variable(&self, node: P<Node>) -> Option<P<Node>> {
+    fn transform_initialized_variable(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let initializer = node.initializer()?;
         let name = node.name().unwrap();
         if ast::is_binding_pattern(name) {
@@ -201,8 +206,11 @@ impl CommonJSModuleTransformer {
     // Visits a top-level nested variable statement as it may contain `var` declarations that are hoisted and may still be
     // exported with `export {}`.
     // commonjsmodule.go:1138
-    fn visit_top_level_nested_variable_statement(&self, node: P<Node>) -> Option<P<Node>> {
-        let mut statements: Vec<P<Node>> = Vec::new();
+    fn visit_top_level_nested_variable_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
+        let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
         statements.extend(self.visitor().visit_each_child(Some(node)));
         self.append_exports_of_variable_statement(&mut statements, node);
         single_or_many(Some(statements), self.factory())
@@ -211,7 +219,10 @@ impl CommonJSModuleTransformer {
     // Visits a top-level nested `for` statement as it may contain `var` declarations that are hoisted and may still be
     // exported with `export {}`.
     // commonjsmodule.go:1147
-    pub(crate) fn visit_top_level_nested_for_statement(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_top_level_nested_for_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let f = self.factory();
         let emit_context = self.emit_context();
         let n = node.as_for_statement();
@@ -219,7 +230,7 @@ impl CommonJSModuleTransformer {
             && ast::is_variable_declaration_list(initializer)
             && !initializer.flags().intersects(NodeFlags::BlockScoped)
         {
-            let mut export_statements: Vec<P<Node>> = Vec::new();
+            let mut export_statements: Vec<P<'db, Node<'db>>> = Vec::new();
             self.append_exports_of_variable_declaration_list(
                 &mut export_statements,
                 initializer,
@@ -234,7 +245,7 @@ impl CommonJSModuleTransformer {
                 //   exports.x = x;
                 //   for (; ;) { }
 
-                let mut statements: Vec<P<Node>> = Vec::new();
+                let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
                 let var_decl_list =
                     self.discarded_value_visitor().visit_node(Some(initializer)).unwrap();
                 let var_statement =
@@ -273,14 +284,17 @@ impl CommonJSModuleTransformer {
     // Visits a top-level nested `for..in` or `for..of` statement as it may contain `var` declarations that are hoisted and
     // may still be exported with `export {}`.
     // commonjsmodule.go:1192
-    pub(crate) fn visit_top_level_nested_for_in_or_of_statement(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_top_level_nested_for_in_or_of_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let emit_context = self.emit_context();
         let n = node.as_for_in_or_of_statement();
         if ast::is_variable_declaration_list(n.initializer)
             && !n.initializer.flags().intersects(NodeFlags::BlockScoped)
         {
-            let mut export_statements: Vec<P<Node>> = Vec::new();
+            let mut export_statements: Vec<P<'db, Node<'db>>> = Vec::new();
             self.append_exports_of_variable_declaration_list(
                 &mut export_statements,
                 n.initializer,
@@ -337,7 +351,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1240
-    pub(crate) fn visit_top_level_nested_do_statement(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_top_level_nested_do_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let n = node.as_do_statement();
         let statement = self
             .emit_context()
@@ -351,7 +368,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1250
-    pub(crate) fn visit_top_level_nested_while_statement(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_top_level_nested_while_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let n = node.as_while_statement();
         let expression = self.visitor().visit_node(Some(n.expression)).unwrap();
         self.factory().update_while_statement(
@@ -364,7 +384,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1260
-    pub(crate) fn visit_top_level_nested_labeled_statement(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_top_level_nested_labeled_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let n = node.as_labeled_statement();
         let statement = self
             .top_level_nested_visitor()
@@ -374,7 +397,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1270
-    pub(crate) fn visit_top_level_nested_with_statement(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_top_level_nested_with_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let n = node.as_with_statement();
         let statement = self
             .top_level_nested_visitor()
@@ -385,7 +411,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1280
-    pub(crate) fn visit_top_level_nested_if_statement(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_top_level_nested_if_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let n = node.as_if_statement();
         let expression = self.visitor().visit_node(Some(n.expression)).unwrap();
@@ -399,7 +428,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1292
-    pub(crate) fn visit_top_level_nested_switch_statement(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_top_level_nested_switch_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let n = node.as_switch_statement();
         let expression = self.visitor().visit_node(Some(n.expression)).unwrap();
         self.factory().update_switch_statement(
@@ -410,12 +442,18 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1302
-    pub(crate) fn visit_top_level_nested_case_block(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_top_level_nested_case_block(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.top_level_nested_visitor().visit_each_child(Some(node))
     }
 
     // commonjsmodule.go:1308
-    pub(crate) fn visit_top_level_nested_case_or_default_clause(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_top_level_nested_case_or_default_clause(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         if node.kind() == Kind::CaseClause {
             return self.factory().update_case_clause(
                 node,
@@ -430,12 +468,18 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1318
-    pub(crate) fn visit_top_level_nested_try_statement(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_top_level_nested_try_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.top_level_nested_visitor().visit_each_child(Some(node))
     }
 
     // commonjsmodule.go:1324
-    pub(crate) fn visit_top_level_nested_catch_clause(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_top_level_nested_catch_clause(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let n = node.as_catch_clause();
         self.factory().update_catch_clause(
             node,
@@ -445,7 +489,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1334
-    pub(crate) fn visit_top_level_nested_block(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_top_level_nested_block(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.top_level_nested_visitor().visit_each_child(Some(node))
     }
 }

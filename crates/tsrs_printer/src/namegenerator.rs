@@ -18,18 +18,19 @@ bitflags::bitflags! {
 }
 
 /// Go `func(string, bool) bool` callback (Printer.isFileLevelUniqueNameInCurrentFile).
-pub type IsFileLevelUniqueNameFn = Rc<dyn Fn(&str, bool) -> bool>;
+pub type IsFileLevelUniqueNameFn<'db> = Rc<dyn Fn(&str, bool) -> bool + 'db>;
 /// Go `func(*ast.Node) string` callback (Printer.getTextOfNode).
 ///
 /// It receives the generator back (PORTING.md callback convention) because the printer's implementation
 /// re-enters `generate_name` for generated names.
-pub type GetTextOfNodeFn = Rc<dyn Fn(&mut NameGenerator, P<Node>) -> String>;
+pub type GetTextOfNodeFn<'db> =
+    Rc<dyn Fn(&mut NameGenerator<'db>, P<'db, Node<'db>>) -> String + 'db>;
 
 #[derive(Default)]
-pub struct NameGenerator {
-    pub(crate) context: Option<Rc<EmitContext>>,
-    pub(crate) is_file_level_unique_name_in_current_file: Option<IsFileLevelUniqueNameFn>, // callback for Printer.isFileLevelUniqueNameInCurrentFile
-    pub(crate) get_text_of_node: Option<GetTextOfNodeFn>, // callback for Printer.getTextOfNode
+pub struct NameGenerator<'db> {
+    pub(crate) context: Option<Rc<EmitContext<'db>>>,
+    pub(crate) is_file_level_unique_name_in_current_file: Option<IsFileLevelUniqueNameFn<'db>>, // callback for Printer.isFileLevelUniqueNameInCurrentFile
+    pub(crate) get_text_of_node: Option<GetTextOfNodeFn<'db>>, // callback for Printer.getTextOfNode
     node_id_to_generated_name: Option<FxHashMap<NodeId, String>>, // Map of generated names for specific nodes
     node_id_to_generated_private_name: Option<FxHashMap<NodeId, String>>, // Map of generated private names for specific nodes
     auto_generated_id_to_generated_name: Option<FxHashMap<AutoGenerateId, String>>, // Map of generated names for temp and loop variables
@@ -47,7 +48,7 @@ pub struct NameGenerationScope {
                                        // generatedNames         collections.Set[string] // NOTE: generated names should be scoped after Strada port is complete.
 }
 
-impl NameGenerator {
+impl<'db> NameGenerator<'db> {
     pub(crate) fn push_scope(&mut self, reuse_temp_variable_scope: bool) {
         self.private_name_generation_scope = Some(Box::new(NameGenerationScope {
             next: self.private_name_generation_scope.take(),
@@ -131,13 +132,13 @@ impl NameGenerator {
         }
     }
 
-    fn call_get_text_of_node(&mut self, node: P<Node>) -> String {
+    fn call_get_text_of_node(&mut self, node: P<'db, Node<'db>>) -> String {
         let f = self.get_text_of_node.clone().expect("NameGenerator.GetTextOfNode is not set");
         f(self, node)
     }
 
     // Generate the text for a generated identifier or private identifier
-    pub(crate) fn generate_name(&mut self, name: P<Node>) -> String {
+    pub(crate) fn generate_name(&mut self, name: P<'db, Node<'db>>) -> String {
         if let Some(context) = &self.context
             && let Some(auto_generate) = context.get_auto_generate_info(Some(name))
         {
@@ -171,7 +172,7 @@ impl NameGenerator {
 
     fn generate_name_for_node_cached(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         private_name: bool,
         flags: GeneratedIdentifierFlags,
         prefix: &str,
@@ -201,7 +202,7 @@ impl NameGenerator {
 
     fn generate_name_for_node(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         private_name: bool,
         flags: GeneratedIdentifierFlags,
         prefix: &str,
@@ -291,7 +292,7 @@ impl NameGenerator {
 
     fn generate_name_for_module_or_enum(
         &mut self,
-        node: P<Node>, /* ModuleDeclaration | EnumDeclaration */
+        node: P<'db, Node<'db>>, /* ModuleDeclaration | EnumDeclaration */
     ) -> String {
         let name = self.call_get_text_of_node(node.name().unwrap());
         // Use module/enum name itself if it is unique, otherwise make a unique variation
@@ -311,7 +312,7 @@ impl NameGenerator {
 
     fn generate_name_for_import_or_export_declaration(
         &mut self,
-        node: P<Node>, /* ImportDeclaration | ExportDeclaration */
+        node: P<'db, Node<'db>>, /* ImportDeclaration | ExportDeclaration */
     ) -> String {
         let expr = get_external_module_name(node);
         let mut base_name = "module".to_string();
@@ -354,7 +355,7 @@ impl NameGenerator {
 
     fn generate_name_for_method_or_accessor(
         &mut self,
-        node: P<Node>, /* MethodDeclaration | AccessorDeclaration */
+        node: P<'db, Node<'db>>, /* MethodDeclaration | AccessorDeclaration */
         private_name: bool,
         prefix: &str,
         suffix: &str,
@@ -377,7 +378,7 @@ impl NameGenerator {
         )
     }
 
-    fn make_name(&mut self, name: P<Node>) -> String {
+    fn make_name(&mut self, name: P<'db, Node<'db>>) -> String {
         if let Some(context) = &self.context
             && let Some(auto_generate) = context.get_auto_generate_info(Some(name))
         {
@@ -504,7 +505,7 @@ impl NameGenerator {
     fn make_unique_name(
         &mut self,
         base_name: &str,
-        check_fn: Option<&IsFileLevelUniqueNameFn>,
+        check_fn: Option<&IsFileLevelUniqueNameFn<'db>>,
         optimistic: bool,
         scoped: bool,
         private_name: bool,
@@ -554,7 +555,7 @@ impl NameGenerator {
         &mut self,
         name: &str,
         private_name: bool,
-        check_fn: Option<&IsFileLevelUniqueNameFn>,
+        check_fn: Option<&IsFileLevelUniqueNameFn<'db>>,
     ) -> bool {
         if let Some(check_fn) = check_fn {
             check_fn(name, private_name)
@@ -590,7 +591,7 @@ impl NameGenerator {
     }
 }
 
-fn next_container(node: P<Node>) -> Option<P<Node>> {
+fn next_container<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     let data = node.locals_container_data();
     if let Some(data) = data {
         return data.next_container.get();
@@ -598,7 +599,7 @@ fn next_container(node: P<Node>) -> Option<P<Node>> {
     None
 }
 
-fn is_unique_local_name(name: &str, container: P<Node>) -> bool {
+fn is_unique_local_name<'db>(name: &str, container: P<'db, Node<'db>>) -> bool {
     let mut node = Some(container);
     while let Some(n) = node {
         if !(is_node_descendant_of(n, container) && n.locals_container_data().is_some()) {

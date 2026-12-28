@@ -10,10 +10,13 @@ use tsrs_core::P;
 
 #[test]
 fn link_store_preserves_nil_key_through_growth() {
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
     let mut store = LinkStore::<u64, Cell<u32>>::default();
     store.get(None).set(42);
     for i in 0..4096 {
-        let key = P::new(i);
+        let key = P::new(db, i);
         let links = store.get(key);
         assert_eq!(links.get(), 0);
         links.set(i as u32);
@@ -23,7 +26,10 @@ fn link_store_preserves_nil_key_through_growth() {
 
 #[test]
 fn type_node_and_signature_links_keep_mixed_ids_separate() {
-    let factory = ast::NodeFactory::default();
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
+    let factory = ast::NodeFactory::fresh(db);
     let nodes: Vec<_> =
         std::iter::repeat_with(|| factory.new_identifier("node")).take(4096).collect();
     let mut first_types = NodeValueLinkStore::<TypeNodeLinks>::default();
@@ -41,12 +47,13 @@ fn type_node_and_signature_links_keep_mixed_ids_separate() {
             (&mut second_types, &mut second_signatures, i + 2),
         ] {
             let t = Type::alloc(
+                db,
                 TypeFlags::Any,
                 ObjectFlags::None,
                 TypeId(id as u32),
                 IntrinsicType::default(),
             );
-            let s = P::new(Signature::default());
+            let s = db.record(Signature::default());
             s.id.set(SignatureId(id as u32));
             types.get(node).resolved_type.set(Some(t));
             signatures.get(node).resolved_signature.set(Some(s));
@@ -71,7 +78,10 @@ fn type_node_and_signature_links_keep_mixed_ids_separate() {
 
 #[test]
 fn node_value_link_fork_is_independent_of_the_seed() {
-    let node = ast::NodeFactory::default().new_identifier("node");
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
+    let node = ast::NodeFactory::fresh(db).new_identifier("node");
     let mut seed = NodeValueLinkStore::<Cell<u32>>::default();
     seed.get(node).set(7);
     let mut fork = seed.fork();
@@ -86,14 +96,17 @@ const GO_PAGE_LINK_COUNT: u64 = 0x100_0000;
 
 #[test]
 fn symbol_link_store_separates_reserved_and_ordinary_ids() {
-    let ordinary = Symbol::new(SymbolFlags::None, "");
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
+    let ordinary = Symbol::new(db, SymbolFlags::None, "");
     let ordinary_id = ast::get_symbol_id(ordinary).0;
     assert!(ordinary_id < ast::BLOCK_ID_OFFSET);
 
     let mut store: SymbolArenaLinkStore<Cell<u32>> = SymbolArenaLinkStore::default();
     store.get(ordinary).set(7);
     let symbols: Vec<_> =
-        std::iter::repeat_with(|| Symbol::new(SymbolFlags::None, "")).take(600).collect();
+        std::iter::repeat_with(|| Symbol::new(db, SymbolFlags::None, "")).take(600).collect();
     for (index, &symbol) in symbols.iter().enumerate() {
         assert!(store.try_get_if_id_assigned(symbol).is_none());
         let link = store.get(symbol);
@@ -117,17 +130,20 @@ fn symbol_link_store_separates_reserved_and_ordinary_ids() {
 // own symbols only, and a symbol numbered elsewhere with an ordinary id cannot alias a reserved one.
 #[test]
 fn merged_symbol_store_numbers_symbols_on_lookup() {
-    let ordinary = Symbol::new(SymbolFlags::None, "ordinary");
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
+    let ordinary = Symbol::new(db, SymbolFlags::None, "ordinary");
     let ordinary_id = ast::get_symbol_id(ordinary).0;
     assert!(ordinary_id < ast::BLOCK_ID_OFFSET);
-    let ordinary_target = Symbol::new(SymbolFlags::None, "ordinary_target");
+    let ordinary_target = Symbol::new(db, SymbolFlags::None, "ordinary_target");
 
     let mut store = SymbolLinkStore::<Cell<Option<P<Symbol>>>>::default();
     store.get(ordinary).set(Some(ordinary_target));
     let symbols: Vec<_> =
-        std::iter::repeat_with(|| Symbol::new(SymbolFlags::None, "s")).take(600).collect();
+        std::iter::repeat_with(|| Symbol::new(db, SymbolFlags::None, "s")).take(600).collect();
     let targets: Vec<_> =
-        std::iter::repeat_with(|| Symbol::new(SymbolFlags::None, "t")).take(600).collect();
+        std::iter::repeat_with(|| Symbol::new(db, SymbolFlags::None, "t")).take(600).collect();
     for (index, &symbol) in symbols.iter().enumerate() {
         assert!(ast::get_assigned_symbol_id(symbol).is_none());
         assert_eq!(
@@ -153,9 +169,12 @@ fn merged_symbol_store_numbers_symbols_on_lookup() {
 
 #[test]
 fn merged_symbol_fork_reads_the_seed_and_keeps_its_own_merges() {
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
     let [merged, later, seed_target, fork_target] =
         ["merged", "later", "seed_target", "fork_target"]
-            .map(|n| Symbol::new(SymbolFlags::None, n));
+            .map(|n| Symbol::new(db, SymbolFlags::None, n));
     let mut seed = SymbolLinkStore::<Cell<Option<P<Symbol>>>>::default();
     seed.get(merged).set(Some(seed_target));
     // Number both symbols in the same block so the fork also exercises partially filled groups.
@@ -272,8 +291,11 @@ fn inline_index_growth_keeps_every_value() {
 // never referenced must read as `None` without getting a record.
 #[test]
 fn reference_kinds_accumulate_in_their_slots() {
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
     let symbols: Vec<P<Symbol>> =
-        std::iter::repeat_with(|| Symbol::new(SymbolFlags::None, "")).take(20000).collect();
+        std::iter::repeat_with(|| Symbol::new(db, SymbolFlags::None, "")).take(20000).collect();
     let mut store = SymbolReferenceLinkStore::default();
     for (i, &symbol) in symbols.iter().enumerate().filter(|(i, _)| i % 3 != 0) {
         store.add_reference_kinds(symbol, SymbolFlags::Value);
@@ -317,13 +339,16 @@ fn groups_map_ids_to_their_slots() {
 // have indexed them densely instead of hashing them.
 #[test]
 fn ids_past_the_old_cap_stay_dense() {
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
     if !crate::isolated::in_child("links_test::ids_past_the_old_cap_stay_dense") {
         return;
     }
-    let factory = ast::NodeFactory::default();
+    let factory = ast::NodeFactory::fresh(db);
     let blocks = GO_PAGE_LINK_COUNT / tsrs_core::LINK_PAGE_SIZE as u64;
     for _ in 0..blocks {
-        ast::SymbolIdGenerator::default().get_symbol_id(Symbol::new(SymbolFlags::None, ""));
+        ast::SymbolIdGenerator::default().get_symbol_id(Symbol::new(db, SymbolFlags::None, ""));
         ast::NodeIdGenerator::default().get_node_id(factory.new_identifier("n"));
     }
 
@@ -332,7 +357,7 @@ fn ids_past_the_old_cap_stay_dense() {
     let mut values: NodeValueLinkStore<Cell<u32>> = NodeValueLinkStore::default();
     let held: Vec<_> = (0..600u32)
         .map(|i| {
-            let symbol = Symbol::new(SymbolFlags::None, "");
+            let symbol = Symbol::new(db, SymbolFlags::None, "");
             symbols.get(symbol).set(i + 1);
             let node = factory.new_identifier("n");
             nodes.get(node).set(i + 1);
@@ -366,14 +391,16 @@ fn ids_past_the_old_cap_stay_dense() {
 #[test]
 fn link_store_owns_and_drops_records_after_growth_and_fork() {
     use std::sync::Arc;
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
 
-    let key = P::new(42u64);
+    let key = P::new(db, 42u64);
     let token = Arc::new(());
     let mut fork = {
         let mut seed = LinkStore::<u64, Vec<Arc<()>>>::default();
         seed.get(key).push(Arc::clone(&token));
         for i in 0..4096u64 {
-            seed.get(P::new(i));
+            seed.get(P::new(db, i));
         }
         let fork = seed.fork();
         assert_eq!(Arc::strong_count(&token), 3);
@@ -387,19 +414,23 @@ fn link_store_owns_and_drops_records_after_growth_and_fork() {
 
 #[test]
 fn forked_type_links_do_not_share_a_mutable_outer_parameter_list() {
-    let node = ast::NodeFactory::default().new_identifier("type");
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
+    let node = ast::NodeFactory::fresh(db).new_identifier("type");
     let mut seed = NodeValueLinkStore::<TypeNodeLinks>::default();
-    seed.get(node).set_outer_type_parameters(Some(&[]));
+    seed.get(node).set_outer_type_parameters(db, Some(&[]));
     let mut fork = seed.fork();
-    let t = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
-    fork.get(node).set_outer_type_parameters(Some(tsrs_core::alloc_vec(vec![t])));
+    let t = Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
+    fork.get(node).set_outer_type_parameters(db, Some(tsrs_core::alloc_vec(db, vec![t])));
     assert_eq!(fork.get(node).outer_type_parameters().unwrap(), &[t]);
     assert_eq!(seed.get(node).outer_type_parameters().unwrap(), &[]);
 }
 
 #[test]
 fn paged_links_grow_after_forking_a_partial_page() {
-    let keys: Vec<_> = (0..4097u32).map(P::new).collect();
+    let db = &tsrs_core::arena::GraphArena::<()>::new(4096);
+    let keys: Vec<_> = (0..4097u32).map(|v| P::new(db, v)).collect();
     let mut hashed = LinkStore::<u32, Cell<u32>>::default();
     let mut indexed = IdLinkStore::<Cell<u32>>::default();
     // A full page and a partial page whose length is not a power of two.

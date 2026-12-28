@@ -6,7 +6,7 @@ pub trait Source {
 }
 
 // Go: *ast.SourceFile satisfies Source implicitly through its Text/FileName/ECMALineMap methods.
-impl Source for tsrs_ast::SourceFile {
+impl Source for tsrs_ast::SourceFile<'_> {
     fn text(&self) -> &str {
         tsrs_ast::SourceFile::text(self)
     }

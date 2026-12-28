@@ -34,26 +34,26 @@ struct NestedEmitState {
     time: Duration,
 }
 
-pub struct Program {
-    pub snapshot: Arc<Snapshot>,
-    pub program: Option<Arc<CompilerProgram>>,
-    pub(crate) host: Option<Box<dyn Host + Send + Sync>>,
+pub struct Program<'db> {
+    pub snapshot: Arc<Snapshot<'db>>,
+    pub program: Option<Arc<CompilerProgram<'db>>>,
+    pub(crate) host: Option<Box<dyn Host + Send + Sync + 'db>>,
 
     // Testing data
-    pub(crate) testing_data: Option<Mutex<TestingData>>,
+    pub(crate) testing_data: Option<Mutex<TestingData<'db>>>,
 
     nested_emit_now: Option<fn() -> Instant>,
     nested_emit: Mutex<NestedEmitState>,
 }
 
 // program.go:46
-pub fn new_program(
-    program: Arc<CompilerProgram>,
-    old_program: Option<Arc<Program>>,
-    host: Box<dyn Host + Send + Sync>,
+pub fn new_program<'db>(
+    program: Arc<CompilerProgram<'db>>,
+    old_program: Option<Arc<Program<'db>>>,
+    host: Box<dyn Host + Send + Sync + 'db>,
     nested_emit_now: Option<fn() -> Instant>,
     testing: bool,
-) -> Arc<Program> {
+) -> Arc<Program<'db>> {
     // Reused diagnostics can point into the previous checker's region. Copy
     // them while the previous version is pinned. The harness keeps its old
     // snapshot and intentionally compares identity instead.
@@ -110,8 +110,8 @@ pub fn new_program_without_ambient_references(
 
 // Go's TestingData holds pointers to the program's and the old program's semantic diagnostics maps; Rust keeps the
 // old snapshot and answers the questions the harness asks (Program::testing_semantic_diagnostics_state).
-pub struct TestingData {
-    old_snapshot: Option<Arc<Snapshot>>,
+pub struct TestingData<'db> {
+    old_snapshot: Option<Arc<Snapshot<'db>>>,
     pub(crate) updated_signature_kinds: FxHashMap<Path, SignatureUpdateKind>,
 }
 
@@ -123,8 +123,8 @@ pub enum SemanticDiagnosticsState {
     Reused,
 }
 
-impl Program {
-    pub(crate) fn new_from_snapshot(snapshot: Arc<Snapshot>) -> Arc<Program> {
+impl<'db> Program<'db> {
+    pub(crate) fn new_from_snapshot(snapshot: Arc<Snapshot<'db>>) -> Arc<Program<'db>> {
         Arc::new(Program {
             snapshot,
             program: None,
@@ -202,7 +202,7 @@ impl Program {
 
     // program.go:119
     /// The compiler program, `None` for one read from a build info.
-    pub fn compiler_program(&self) -> Option<&CompilerProgram> {
+    pub fn compiler_program(&self) -> Option<&CompilerProgram<'db>> {
         self.program.as_deref()
     }
 
@@ -228,7 +228,7 @@ impl Program {
             return 0;
         }
         let program = self.p();
-        let files: Vec<P<SourceFile>> = program
+        let files: Vec<P<'db, SourceFile<'db>>> = program
             .get_source_files()
             .iter()
             .copied()
@@ -243,7 +243,7 @@ impl Program {
             .collect();
         let stored = std::sync::atomic::AtomicUsize::new(0);
         let write_file =
-            |file_name: &str, text: &str, data: &mut WriteFileData| -> Result<(), String> {
+            |file_name: &str, text: &str, data: &mut WriteFileData<'db>| -> Result<(), String> {
                 assert!(
                     tspath::is_declaration_file_name(file_name),
                     "File extension for signature expected to be dts, got : {file_name}"
@@ -286,8 +286,11 @@ impl Program {
     /// file that the diagnostics the snapshot keeps refer to, related information and message chains
     /// included. Diagnostics copied from an older snapshot refer to the file versions they were reported for,
     /// which need not be the program's.
-    pub fn for_each_diagnostic_file(&self, f: &mut dyn FnMut(P<SourceFile>)) {
-        fn visit(diagnostics: &[P<Diagnostic>], f: &mut dyn FnMut(P<SourceFile>)) {
+    pub fn for_each_diagnostic_file(&self, f: &mut dyn FnMut(P<'db, SourceFile<'db>>)) {
+        fn visit<'db>(
+            diagnostics: &[P<'db, Diagnostic<'db>>],
+            f: &mut dyn FnMut(P<'db, SourceFile<'db>>),
+        ) {
             for d in diagnostics {
                 if let Some(file) = d.file() {
                     f(file);
@@ -317,13 +320,16 @@ impl Program {
         }
     }
 
-    pub fn get_program(&self) -> &CompilerProgram {
+    pub fn get_program(&self) -> &CompilerProgram<'db> {
         self.panic_if_no_program("GetProgram");
         self.program.as_deref().unwrap()
     }
 
     // program.go:120
-    pub fn for_each_emitted_declaration_file(&self, action: &mut dyn FnMut(&str, P<SourceFile>)) {
+    pub fn for_each_emitted_declaration_file(
+        &self,
+        action: &mut dyn FnMut(&str, P<'db, SourceFile<'db>>),
+    ) {
         self.panic_if_no_program("ForEachEmittedDeclarationFile");
         let options = self.snapshot.options();
         if options.no_emit.is_true() {
@@ -353,7 +359,7 @@ impl Program {
         self.snapshot.has_changed_dts_file.get()
     }
 
-    pub(crate) fn p(&self) -> &CompilerProgram {
+    pub(crate) fn p(&self) -> &CompilerProgram<'db> {
         self.program.as_deref().unwrap()
     }
 
@@ -361,8 +367,8 @@ impl Program {
     fn get_semantic_diagnostics_impl(
         &self,
         ctx: &Context,
-        file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>> {
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         self.panic_if_no_program("GetSemanticDiagnostics");
         if self.snapshot.options().no_check.is_true() {
             return Vec::new();
@@ -390,14 +396,17 @@ impl Program {
     }
 
     // program.go:186
-    fn get_semantic_diagnostics_of_file(&self, file: P<SourceFile>) -> Vec<P<Diagnostic>> {
+    fn get_semantic_diagnostics_of_file(
+        &self,
+        file: P<'db, SourceFile<'db>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         let Some(cached_diagnostics) =
             self.snapshot.semantic_diagnostics_per_file.load(file.path())
         else {
             panic!("After handling all the affected files, there shouldnt be more changes");
         };
         let mut result = filter_no_emit_semantic_diagnostics(
-            cached_diagnostics.get_diagnostics(self.p(), Some(file)),
+            cached_diagnostics.get_diagnostics(self.p().db, self.p(), Some(file)),
             &self.snapshot.options(),
         );
         result.extend(self.p().get_include_processor_diagnostics(file));
@@ -409,7 +418,7 @@ impl Program {
     fn collect_semantic_diagnostics_of_affected_files(
         &self,
         ctx: &Context,
-        file: Option<P<SourceFile>>,
+        file: Option<P<'db, SourceFile<'db>>>,
     ) {
         if self.snapshot.can_use_incremental_state() {
             // Get all affected files
@@ -426,7 +435,7 @@ impl Program {
             }
         }
 
-        let affected_files: Vec<P<SourceFile>> = match file {
+        let affected_files: Vec<P<'db, SourceFile<'db>>> = match file {
             Some(file) => {
                 if self.snapshot.semantic_diagnostics_per_file.load(file.path()).is_some() {
                     return;
@@ -476,8 +485,8 @@ impl Program {
     pub(crate) fn emit_build_info(
         &self,
         ctx: &Context,
-        options: &EmitOptions,
-    ) -> Option<EmitResult> {
+        options: &EmitOptions<'db, '_>,
+    ) -> Option<EmitResult<'db>> {
         let program = self.p();
         let build_info_file_name = tsrs_tsoptions::outputpaths::get_build_info_file_name(
             &self.snapshot.options(),
@@ -545,7 +554,10 @@ impl Program {
             Err(err) => {
                 return Some(EmitResult {
                     emit_skipped: true,
-                    diagnostics: vec![tsrs_compiler::content_mapper_project_diagnostic(&err)],
+                    diagnostics: vec![tsrs_compiler::content_mapper_project_diagnostic(
+                        self.p().db,
+                        &err,
+                    )],
                     ..Default::default()
                 });
             }
@@ -571,6 +583,7 @@ impl Program {
             return Some(EmitResult {
                 emit_skipped: true,
                 diagnostics: vec![new_compiler_diagnostic(
+                    self.p().db,
                     &diagnostics::COULD_NOT_WRITE_FILE_0_COLON_1,
                     &[&build_info_file_name, &err],
                 )],
@@ -586,7 +599,7 @@ impl Program {
     }
 
     // program.go:368
-    fn ensure_has_errors_for_state(&self, ctx: &Context, program: &CompilerProgram) {
+    fn ensure_has_errors_for_state(&self, ctx: &Context, program: &CompilerProgram<'db>) {
         let mut has_include_processing_diagnostics: Option<bool> = None;
         let mut has_emit_diagnostics = false;
         let snapshot = &self.snapshot;
@@ -738,26 +751,26 @@ fn normalize_package_jsons(mut package_jsons: Vec<String>) -> Vec<String> {
     package_jsons
 }
 
-impl ProgramLike for Program {
+impl<'db> ProgramLike<'db> for Program<'db> {
     // Options implements compiler.AnyProgram interface.
-    fn options(&self) -> P<CompilerOptions> {
+    fn options(&self) -> P<'db, CompilerOptions> {
         self.snapshot.options()
     }
 
     // GetSourceFile implements compiler.AnyProgram interface.
-    fn get_source_file(&self, path: &str) -> Option<P<SourceFile>> {
+    fn get_source_file(&self, path: &str) -> Option<P<'db, SourceFile<'db>>> {
         self.panic_if_no_program("GetSourceFile");
         self.p().get_source_file(path)
     }
 
     // GetSourceFiles implements compiler.AnyProgram interface.
-    fn get_source_files(&self) -> &[P<SourceFile>] {
+    fn get_source_files(&self) -> &[P<'db, SourceFile<'db>>] {
         self.panic_if_no_program("GetSourceFiles");
         self.p().get_source_files()
     }
 
     // GetConfigFileParsingDiagnostics implements compiler.AnyProgram interface.
-    fn get_config_file_parsing_diagnostics(&self) -> Vec<P<Diagnostic>> {
+    fn get_config_file_parsing_diagnostics(&self) -> Vec<P<'db, Diagnostic<'db>>> {
         self.panic_if_no_program("GetConfigFileParsingDiagnostics");
         self.p().get_config_file_parsing_diagnostics()
     }
@@ -766,8 +779,8 @@ impl ProgramLike for Program {
     fn get_syntactic_diagnostics(
         &self,
         ctx: &Context,
-        file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>> {
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         self.panic_if_no_program("GetSyntacticDiagnostics");
         self.p().get_syntactic_diagnostics(ctx, file)
     }
@@ -776,18 +789,18 @@ impl ProgramLike for Program {
     fn get_bind_diagnostics(
         &self,
         ctx: &Context,
-        file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>> {
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         self.panic_if_no_program("GetBindDiagnostics");
         self.p().get_bind_diagnostics(ctx, file)
     }
 
-    fn get_program_diagnostics(&self) -> Vec<P<Diagnostic>> {
+    fn get_program_diagnostics(&self) -> Vec<P<'db, Diagnostic<'db>>> {
         self.panic_if_no_program("GetProgramDiagnostics");
         self.p().get_program_diagnostics()
     }
 
-    fn get_global_diagnostics(&self, ctx: &Context) -> Vec<P<Diagnostic>> {
+    fn get_global_diagnostics(&self, ctx: &Context) -> Vec<P<'db, Diagnostic<'db>>> {
         self.panic_if_no_program("GetGlobalDiagnostics");
         self.p().get_global_diagnostics(ctx)
     }
@@ -796,8 +809,8 @@ impl ProgramLike for Program {
     fn get_semantic_diagnostics(
         &self,
         ctx: &Context,
-        file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>> {
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         self.get_semantic_diagnostics_impl(ctx, file)
     }
 
@@ -805,8 +818,8 @@ impl ProgramLike for Program {
     fn get_declaration_diagnostics(
         &self,
         ctx: &Context,
-        file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>> {
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         self.panic_if_no_program("GetDeclarationDiagnostics");
         let result = emit_files(
             ctx,
@@ -824,20 +837,20 @@ impl ProgramLike for Program {
     fn get_suggestion_diagnostics(
         &self,
         ctx: &Context,
-        file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>> {
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         self.panic_if_no_program("GetSuggestionDiagnostics");
         self.p().get_suggestion_diagnostics(ctx, file) // TODO: incremental suggestion diagnostics (only relevant in editor incremental builder?)
     }
 
     // program.go:221
-    fn emit(&self, ctx: &Context, options: EmitOptions) -> Option<EmitResult> {
+    fn emit(&self, ctx: &Context, options: EmitOptions<'db, '_>) -> Option<EmitResult<'db>> {
         self.panic_if_no_program("Emit");
 
         let mut result = None;
         if !options.force_emit && options.emit_only != EmitOnly::EmitOnlyBuilderSignature {
             let emit_build_info = || self.emit_build_info(ctx, &options);
-            let emit_build_info: Option<&dyn Fn() -> Option<EmitResult>> =
+            let emit_build_info: Option<&dyn Fn() -> Option<EmitResult<'db>>> =
                 if self.options().no_emit.is_true() { Some(&emit_build_info) } else { None };
             result = handle_no_emit_options(
                 ctx,
@@ -877,7 +890,7 @@ impl ProgramLike for Program {
     }
 
     // Program implements compiler.AnyProgram interface.
-    fn program(&self) -> &CompilerProgram {
+    fn program(&self) -> &CompilerProgram<'db> {
         self.panic_if_no_program("Program");
         self.p()
     }

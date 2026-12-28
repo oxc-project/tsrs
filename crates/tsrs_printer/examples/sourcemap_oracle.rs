@@ -21,7 +21,9 @@ fn main() {
             force: false,
         },
     };
+    let db = &tsrs_ast::FileStorage::new(65536);
     let file = tsrs_parser::parse_source_file(
+        db,
         opts,
         &text,
         tsrs_core::ensure_script_kind_from_file_name(path),
@@ -38,6 +40,7 @@ fn main() {
         },
     );
     let mut p = new_printer(
+        db,
         PrinterOptions {
             source_map: true,
             target: tsrs_core::ScriptTarget::ES_NEXT,

@@ -38,16 +38,19 @@ fn build_multiple_exports_are_types_message(names: &str) -> RuleMessage {
     }
 }
 
-struct AnalyzedNamedExport {
-    node: P<Node>,
-    type_texts: Vec<&'static str>,
-    type_based_nodes: Vec<P<Node>>,
-    type_based_names: Vec<&'static str>,
-    value_texts: Vec<&'static str>,
-    module_source: &'static str,
+struct AnalyzedNamedExport<'db> {
+    node: P<'db, Node<'db>>,
+    type_texts: Vec<&'db str>,
+    type_based_nodes: Vec<P<'db, Node<'db>>>,
+    type_based_names: Vec<&'db str>,
+    value_texts: Vec<&'db str>,
+    module_source: &'db str,
 }
 
-fn is_symbol_type_based(checker: &mut Checker, mut symbol: Option<P<Symbol>>) -> (bool, bool) {
+fn is_symbol_type_based<'db>(
+    checker: &mut Checker<'db>,
+    mut symbol: Option<P<'db, Symbol<'db>>>,
+) -> (bool, bool) {
     let mut visited = FxHashSet::default();
     while let Some(current) = symbol {
         if !visited.insert(current) {
@@ -75,7 +78,7 @@ fn is_symbol_type_based(checker: &mut Checker, mut symbol: Option<P<Symbol>>) ->
     (false, false)
 }
 
-fn get_node_text(file: P<SourceFile>, node: P<Node>) -> &'static str {
+fn get_node_text<'db>(file: P<'db, SourceFile<'db>>, node: P<'db, Node<'db>>) -> &'db str {
     let range = trim_node_range(file, node);
     &file.text()[range.pos as usize..range.end as usize]
 }
@@ -94,7 +97,10 @@ fn strip_leading_type_keyword(text: &str) -> &str {
     text[4..].trim_start_matches([' ', '\t', '\r', '\n'])
 }
 
-fn get_export_specifier_text(file: P<SourceFile>, node: P<Node>) -> &'static str {
+fn get_export_specifier_text<'db>(
+    file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+) -> &'db str {
     let specifier = node.as_export_specifier();
     let text = get_node_text(file, node).trim();
     if specifier.is_type_only {
@@ -106,11 +112,11 @@ fn get_export_specifier_text(file: P<SourceFile>, node: P<Node>) -> &'static str
     if local_text == exported_text {
         local_text
     } else {
-        tsrs_core::alloc_str(&format!("{local_text} as {exported_text}"))
+        tsrs_core::alloc_str(file.db, &format!("{local_text} as {exported_text}"))
     }
 }
 
-fn get_export_keyword_range(file: P<SourceFile>, node: P<Node>) -> Range {
+fn get_export_keyword_range<'db>(file: P<'db, SourceFile<'db>>, node: P<'db, Node<'db>>) -> Range {
     let storage = tsrs_scanner::TokenStorage::default();
     let mut scanner =
         storage.scanner_for_source_file(&file, node.pos().expect_source("parsed export"));
@@ -169,7 +175,7 @@ impl ConsistentTypeExports {
         Ok(Self { fix_mixed_exports_with_inline_type_specifier: inline })
     }
 
-    fn check_star_export(node: P<Node>, context: &mut RuleContext<'_>) {
+    fn check_star_export<'db>(node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let declaration = node.as_export_declaration();
         // After a parse error, the specifier can be any expression (`export * from foo;`).
         let Some(module) =
@@ -239,10 +245,10 @@ impl ConsistentTypeExports {
         context.report_diagnostic(diagnostic);
     }
 
-    fn analyze_named_export(
-        node: P<Node>,
-        context: &mut RuleContext<'_>,
-    ) -> Option<AnalyzedNamedExport> {
+    fn analyze_named_export<'db>(
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) -> Option<AnalyzedNamedExport<'db>> {
         let declaration = node.as_export_declaration();
         let clause = declaration.export_clause?;
         if clause.kind() != Kind::NamedExports || declaration.is_type_only {
@@ -282,7 +288,11 @@ impl ConsistentTypeExports {
         Some(report)
     }
 
-    fn check_named_export(&self, report: AnalyzedNamedExport, context: &mut RuleContext<'_>) {
+    fn check_named_export<'db>(
+        &self,
+        report: AnalyzedNamedExport<'db>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         if report.type_based_nodes.is_empty() {
             return;
         }
@@ -361,12 +371,12 @@ impl ConsistentTypeExports {
     }
 }
 
-impl Rule for ConsistentTypeExports {
+impl<'db> Rule<'db> for ConsistentTypeExports {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::ExportDeclaration)
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let clause = node.as_export_declaration().export_clause;
         if clause.is_none_or(|clause| clause.kind() == Kind::NamespaceExport) {
             Self::check_star_export(node, context);

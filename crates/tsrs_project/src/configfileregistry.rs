@@ -14,9 +14,9 @@ use crate::project::{ID, PendingReload};
 use crate::watch::{ALL_WATCH_KINDS, PatternsAndIgnored, WatchedFiles, new_watched_files};
 
 #[derive(Clone, Default)]
-pub struct ConfigFileRegistry {
+pub struct ConfigFileRegistry<'db> {
     // configs is a map of config file paths to their entries.
-    pub(crate) configs: SharedMap<Path, ConfigFileEntry>,
+    pub(crate) configs: SharedMap<Path, ConfigFileEntry<'db>>,
     // configFileNames is a map of open file paths to information
     // about their ancestor config file names. It is only used as
     // a cache during
@@ -73,8 +73,8 @@ fn content_mapper_selector(base: &str, pattern: &str, extension: &str) -> Conten
 }
 
 // configfileregistry.go:73
-pub fn collect_configured_content_mappers(
-    command_lines: &[P<ParsedCommandLine>],
+pub fn collect_configured_content_mappers<'db>(
+    command_lines: &[P<'db, ParsedCommandLine<'db>>],
 ) -> Arc<ConfiguredContentMappers> {
     let mut seen_extensions: Set<String> = Set::default();
     let mut extensions: Vec<String> = Vec::new();
@@ -121,23 +121,23 @@ pub fn collect_configured_content_mappers(
     Arc::new(ConfiguredContentMappers { extensions, selectors })
 }
 
-impl ConfigFileRegistry {
+impl<'db> ConfigFileRegistry<'db> {
     // configfileregistry.go:48
     pub(crate) fn content_mappers(&self) -> Arc<ConfiguredContentMappers> {
         if let Some(mappers) = &self.all_configured_content_mappers {
             return Arc::clone(mappers);
         }
-        let command_lines: Vec<P<ParsedCommandLine>> =
+        let command_lines: Vec<P<'db, ParsedCommandLine<'db>>> =
             self.configs.values().filter_map(|entry| entry.command_line).collect();
         collect_configured_content_mappers(&command_lines)
     }
 }
 
 #[derive(Clone)]
-pub struct ConfigFileEntry {
+pub struct ConfigFileEntry<'db> {
     pub(crate) file_name: String,
     pub(crate) pending_reload: PendingReload,
-    pub(crate) command_line: Option<P<ParsedCommandLine>>,
+    pub(crate) command_line: Option<P<'db, ParsedCommandLine<'db>>>,
     // retainingProjects is the set of projects that have called acquireConfig
     // without releasing it. A config file entry may be acquired by a project
     // either because it is the config for that project or because it is the
@@ -162,10 +162,10 @@ pub struct ConfigFileEntry {
 }
 
 // configfileregistry.go:88
-pub(crate) fn new_config_file_entry(
+pub(crate) fn new_config_file_entry<'db>(
     has_relative_pattern_capability: bool,
     file_name: &str,
-) -> ConfigFileEntry {
+) -> ConfigFileEntry<'db> {
     ConfigFileEntry {
         file_name: file_name.to_string(),
         pending_reload: PendingReload::Full,
@@ -183,10 +183,10 @@ pub(crate) fn new_config_file_entry(
 }
 
 // configfileregistry.go:101
-pub(crate) fn new_extended_config_file_entry(
+pub(crate) fn new_extended_config_file_entry<'db>(
     file_name: &str,
     extending_config_path: Path,
-) -> ConfigFileEntry {
+) -> ConfigFileEntry<'db> {
     let mut retaining_configs = FxHashSet::default();
     retaining_configs.insert(extending_config_path);
     ConfigFileEntry {
@@ -200,9 +200,9 @@ pub(crate) fn new_extended_config_file_entry(
     }
 }
 
-impl Cloneable for ConfigFileEntry {
+impl<'db> Cloneable for ConfigFileEntry<'db> {
     // configfileregistry.go:109
-    fn clone_value(&self) -> ConfigFileEntry {
+    fn clone_value(&self) -> ConfigFileEntry<'db> {
         ConfigFileEntry {
             file_name: self.file_name.clone(),
             pending_reload: self.pending_reload,
@@ -217,9 +217,9 @@ impl Cloneable for ConfigFileEntry {
     }
 }
 
-impl ConfigFileRegistry {
+impl<'db> ConfigFileRegistry<'db> {
     // configfileregistry.go:123
-    pub fn get_config(&self, path: &Path) -> Option<P<ParsedCommandLine>> {
+    pub fn get_config(&self, path: &Path) -> Option<P<'db, ParsedCommandLine<'db>>> {
         self.configs.get(path)?.command_line
     }
 
@@ -254,7 +254,7 @@ impl ConfigFileRegistry {
 
     // configfileregistry.go:150
     // clone creates a shallow copy of the configFileRegistry.
-    pub(crate) fn clone_registry(&self) -> ConfigFileRegistry {
+    pub(crate) fn clone_registry(&self) -> ConfigFileRegistry<'db> {
         ConfigFileRegistry {
             configs: Arc::new((*self.configs).clone()),
             config_file_names: Arc::new((*self.config_file_names).clone()),
@@ -272,7 +272,7 @@ pub struct TestConfigEntry {
     pub retaining_configs: Vec<Path>,
 }
 
-fn test_config_entry(entry: &ConfigFileEntry) -> TestConfigEntry {
+fn test_config_entry(entry: &ConfigFileEntry<'_>) -> TestConfigEntry {
     TestConfigEntry {
         file_name: entry.file_name.clone(),
         retaining_projects: entry.retaining_projects.iter().flatten().cloned().collect(),
@@ -281,7 +281,7 @@ fn test_config_entry(entry: &ConfigFileEntry) -> TestConfigEntry {
     }
 }
 
-impl ConfigFileRegistry {
+impl ConfigFileRegistry<'_> {
     // configfileregistry.go:168
     // For testing
     pub fn for_each_test_config_entry(&self, mut cb: impl FnMut(&Path, &TestConfigEntry)) {

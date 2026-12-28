@@ -37,38 +37,67 @@ use tsrs_diagnostics::Message;
 /// Error message to report when `NameResolver::resolve` fails to find a symbol.
 /// `ForName` defers choosing the library/typo-specific diagnostic until resolution actually fails.
 #[derive(Clone, Copy)]
-pub enum NameNotFoundMessage {
+pub enum NameNotFoundMessage<'db> {
     Message(&'static Message),
-    ForName(P<Node>),
+    ForName(P<'db, Node<'db>>),
 }
 
-pub struct NameResolver<H: 'static> {
-    pub compiler_options: P<CompilerOptions>,
-    pub get_symbol_of_declaration: Option<fn(&mut H, P<Node>) -> Option<P<Symbol>>>,
-    pub error:
-        Option<fn(&mut H, Option<P<Node>>, &'static Message, &[&dyn Display]) -> P<Diagnostic>>,
-    pub globals: Option<P<SymbolTable>>,
-    pub arguments_symbol: SharedCell<Option<P<Symbol>>>,
-    pub require_symbol: Option<P<Symbol>>,
-    pub lookup: Option<fn(&mut H, Option<P<SymbolTable>>, &str, SymbolFlags) -> Option<P<Symbol>>>,
-    pub symbol_referenced: Option<fn(&mut H, P<Symbol>, SymbolFlags)>,
-    pub set_requires_scope_change_cache: Option<fn(&mut H, P<Node>, Tristate)>,
-    pub get_requires_scope_change_cache: Option<fn(&mut H, P<Node>) -> Tristate>,
-    pub on_property_with_invalid_initializer:
-        Option<fn(&mut H, Option<P<Node>>, &str, P<Node>, Option<P<Symbol>>) -> bool>,
+pub struct NameResolver<'db, H: 'db> {
+    pub compiler_options: P<'db, CompilerOptions>,
+    pub get_symbol_of_declaration:
+        Option<fn(&mut H, P<'db, Node<'db>>) -> Option<P<'db, Symbol<'db>>>>,
+    pub error: Option<
+        fn(
+            &mut H,
+            Option<P<'db, Node<'db>>>,
+            &'static Message,
+            &[&dyn Display],
+        ) -> P<'db, Diagnostic<'db>>,
+    >,
+    pub globals: Option<P<'db, SymbolTable<'db>>>,
+    pub arguments_symbol: SharedCell<Option<P<'db, Symbol<'db>>>>,
+    pub require_symbol: Option<P<'db, Symbol<'db>>>,
+    pub lookup: Option<
+        fn(
+            &mut H,
+            Option<P<'db, SymbolTable<'db>>>,
+            &str,
+            SymbolFlags,
+        ) -> Option<P<'db, Symbol<'db>>>,
+    >,
+    pub symbol_referenced: Option<fn(&mut H, P<'db, Symbol<'db>>, SymbolFlags)>,
+    pub set_requires_scope_change_cache: Option<fn(&mut H, P<'db, Node<'db>>, Tristate)>,
+    pub get_requires_scope_change_cache: Option<fn(&mut H, P<'db, Node<'db>>) -> Tristate>,
+    pub on_property_with_invalid_initializer: Option<
+        fn(
+            &mut H,
+            Option<P<'db, Node<'db>>>,
+            &str,
+            P<'db, Node<'db>>,
+            Option<P<'db, Symbol<'db>>>,
+        ) -> bool,
+    >,
     pub on_failed_to_resolve_symbol:
-        Option<fn(&mut H, Option<P<Node>>, &str, SymbolFlags, NameNotFoundMessage)>,
+        Option<fn(&mut H, Option<P<'db, Node<'db>>>, &str, SymbolFlags, NameNotFoundMessage<'db>)>,
     pub on_successfully_resolved_symbol: Option<
-        fn(&mut H, Option<P<Node>>, P<Symbol>, SymbolFlags, Option<P<Node>>, Option<P<Node>>, bool),
+        fn(
+            &mut H,
+            Option<P<'db, Node<'db>>>,
+            P<'db, Symbol<'db>>,
+            SymbolFlags,
+            Option<P<'db, Node<'db>>>,
+            Option<P<'db, Node<'db>>>,
+            bool,
+        ),
     >,
 }
 
-impl<H: 'static> NameResolver<H> {
+impl<'db, H: 'db> NameResolver<'db, H> {
     // All hooks nil, like a Go `&binder.NameResolver{CompilerOptions: ..., Globals: ...}` literal.
     pub fn new(
-        compiler_options: P<CompilerOptions>,
-        globals: Option<P<SymbolTable>>,
-    ) -> NameResolver<H> {
+        compiler_options: P<'db, CompilerOptions>,
+        globals: Option<P<'db, SymbolTable<'db>>>,
+    ) -> NameResolver<'db, H> {
         NameResolver {
             compiler_options,
             get_symbol_of_declaration: None,
@@ -88,21 +117,23 @@ impl<H: 'static> NameResolver<H> {
 
     pub fn resolve(
         &self,
+        db: tsrs_ast::Db<'db>,
         host: &mut H,
-        location: Option<P<Node>>,
+        location: Option<P<'db, Node<'db>>>,
         name: &str,
         meaning: SymbolFlags,
-        name_not_found_message: Option<NameNotFoundMessage>,
+        name_not_found_message: Option<NameNotFoundMessage<'db>>,
         is_use: bool,
         exclude_globals: bool,
-    ) -> Option<P<Symbol>> {
+    ) -> Option<P<'db, Symbol<'db>>> {
         let mut location = location;
-        let mut result: Option<P<Symbol>> = None;
-        let mut last_location: Option<P<Node>> = None;
-        let mut last_self_reference_location: Option<P<Node>> = None;
-        let mut property_with_invalid_initializer: Option<P<Node>> = None;
-        let mut associated_declaration_for_containing_initializer_or_binding_name: Option<P<Node>> =
-            None;
+        let mut result: Option<P<'db, Symbol<'db>>> = None;
+        let mut last_location: Option<P<'db, Node<'db>>> = None;
+        let mut last_self_reference_location: Option<P<'db, Node<'db>>> = None;
+        let mut property_with_invalid_initializer: Option<P<'db, Node<'db>>> = None;
+        let mut associated_declaration_for_containing_initializer_or_binding_name: Option<
+            P<'db, Node<'db>>,
+        > = None;
         let mut within_deferred_context = false;
         let original_location = location; // needed for did-you-mean error reporting, which gathers candidates starting from the original location
         let name_is_const = name == "const";
@@ -424,13 +455,13 @@ impl<H: 'static> NameResolver<H> {
                     | Kind::SetAccessor
                     | Kind::FunctionDeclaration => {
                         if meaning.intersects(SymbolFlags::Variable) && name == "arguments" {
-                            result = Some(self.arguments_symbol());
+                            result = Some(self.arguments_symbol(db));
                             break 'loop_;
                         }
                     }
                     Kind::FunctionExpression => {
                         if meaning.intersects(SymbolFlags::Variable) && name == "arguments" {
-                            result = Some(self.arguments_symbol());
+                            result = Some(self.arguments_symbol(db));
                             break 'loop_;
                         }
                         if meaning.intersects(SymbolFlags::Function)
@@ -602,9 +633,9 @@ impl<H: 'static> NameResolver<H> {
     fn use_outer_variable_scope_in_parameter(
         &self,
         host: &mut H,
-        result: P<Symbol>,
-        location: P<Node>,
-        last_location: P<Node>,
+        result: P<'db, Symbol<'db>>,
+        location: P<'db, Node<'db>>,
+        last_location: P<'db, Node<'db>>,
     ) -> bool {
         if ast::is_parameter_declaration(last_location)
             && let (Some(body), Some(value_declaration)) =
@@ -647,14 +678,14 @@ impl<H: 'static> NameResolver<H> {
         false
     }
 
-    fn requires_scope_change(&self, node: P<Node>) -> bool {
+    fn requires_scope_change(&self, node: P<'db, Node<'db>>) -> bool {
         let d = node.as_parameter_declaration();
         self.requires_scope_change_worker(node.name().unwrap())
             || d.initializer()
                 .is_some_and(|initializer| self.requires_scope_change_worker(initializer))
     }
 
-    fn requires_scope_change_worker(&self, node: P<Node>) -> bool {
+    fn requires_scope_change_worker(&self, node: P<'db, Node<'db>>) -> bool {
         match node.kind() {
             Kind::ArrowFunction
             | Kind::FunctionExpression
@@ -691,7 +722,7 @@ impl<H: 'static> NameResolver<H> {
     fn error(
         &self,
         host: &mut H,
-        location: Option<P<Node>>,
+        location: Option<P<'db, Node<'db>>>,
         message: &'static Message,
         args: &[&dyn Display],
     ) {
@@ -701,7 +732,11 @@ impl<H: 'static> NameResolver<H> {
         // Default implementation does not report errors
     }
 
-    fn get_symbol_of_declaration(&self, host: &mut H, node: P<Node>) -> Option<P<Symbol>> {
+    fn get_symbol_of_declaration(
+        &self,
+        host: &mut H,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         if let Some(get_symbol_of_declaration) = self.get_symbol_of_declaration {
             return get_symbol_of_declaration(host, node);
         }
@@ -713,10 +748,10 @@ impl<H: 'static> NameResolver<H> {
     fn lookup(
         &self,
         host: &mut H,
-        symbols: Option<P<SymbolTable>>,
+        symbols: Option<P<'db, SymbolTable<'db>>>,
         name: &str,
         meaning: SymbolFlags,
-    ) -> Option<P<Symbol>> {
+    ) -> Option<P<'db, Symbol<'db>>> {
         if let Some(lookup) = self.lookup {
             return lookup(host, symbols, name, meaning);
         }
@@ -730,19 +765,21 @@ impl<H: 'static> NameResolver<H> {
         None
     }
 
-    fn arguments_symbol(&self) -> P<Symbol> {
+    fn arguments_symbol(&self, db: tsrs_ast::Db<'db>) -> P<'db, Symbol<'db>> {
         if let Some(arguments_symbol) = self.arguments_symbol.get() {
             return arguments_symbol;
         }
         // Default implementation synthesizes a transient symbol for `arguments`
         let arguments_symbol =
-            Symbol::new(SymbolFlags::Property | SymbolFlags::Transient, "arguments");
+            Symbol::new(db, SymbolFlags::Property | SymbolFlags::Transient, "arguments");
         self.arguments_symbol.set(Some(arguments_symbol));
         arguments_symbol
     }
 }
 
-pub fn get_local_symbol_for_export_default(symbol: P<Symbol>) -> Option<P<Symbol>> {
+pub fn get_local_symbol_for_export_default<'db>(
+    symbol: P<'db, Symbol<'db>>,
+) -> Option<P<'db, Symbol<'db>>> {
     if !is_export_default_symbol(Some(symbol)) || symbol.declarations().is_empty() {
         return None;
     }
@@ -759,7 +796,7 @@ pub fn get_local_symbol_for_export_default(symbol: P<Symbol>) -> Option<P<Symbol
     None
 }
 
-fn is_export_default_symbol(symbol: Option<P<Symbol>>) -> bool {
+fn is_export_default_symbol<'db>(symbol: Option<P<'db, Symbol<'db>>>) -> bool {
     let Some(symbol) = symbol else {
         return false;
     };
@@ -843,7 +880,10 @@ fn is_pass_through_scope_kind(kind: Kind) -> bool {
 /// tsrs: name resolution asks this of every ancestor of a reference (131M calls on the 38k-file codebase), and only
 /// these kinds can answer true; the test itself is out of line.
 #[inline]
-fn get_is_deferred_context(location: P<Node>, last_location: Option<P<Node>>) -> bool {
+fn get_is_deferred_context<'db>(
+    location: P<'db, Node<'db>>,
+    last_location: Option<P<'db, Node<'db>>>,
+) -> bool {
     let kind = location.kind();
     if !matches!(
         kind,
@@ -859,7 +899,10 @@ fn get_is_deferred_context(location: P<Node>, last_location: Option<P<Node>>) ->
 }
 
 #[inline(never)]
-fn get_is_deferred_context_worker(location: P<Node>, last_location: Option<P<Node>>) -> bool {
+fn get_is_deferred_context_worker<'db>(
+    location: P<'db, Node<'db>>,
+    last_location: Option<P<'db, Node<'db>>>,
+) -> bool {
     if location.kind() != Kind::ArrowFunction && location.kind() != Kind::FunctionExpression {
         // initializers in instance property declaration of class like entities are executed in constructor and thus deferred
         // A name is evaluated within the enclosing scope - so it shouldn't count as deferred
@@ -880,7 +923,10 @@ fn get_is_deferred_context_worker(location: P<Node>, last_location: Option<P<Nod
     ast::get_immediately_invoked_function_expression(location).is_none()
 }
 
-fn is_type_parameter_symbol_declared_in_container(symbol: P<Symbol>, container: P<Node>) -> bool {
+fn is_type_parameter_symbol_declared_in_container<'db>(
+    symbol: P<'db, Symbol<'db>>,
+    container: P<'db, Node<'db>>,
+) -> bool {
     symbol.declarations().iter().any(|&decl| {
         if decl.kind() == Kind::TypeParameter {
             let parent = decl.parent();
@@ -893,7 +939,10 @@ fn is_type_parameter_symbol_declared_in_container(symbol: P<Symbol>, container: 
     })
 }
 
-fn is_self_reference_location(node: P<Node>, last_location: Option<P<Node>>) -> bool {
+fn is_self_reference_location<'db>(
+    node: P<'db, Node<'db>>,
+    last_location: Option<P<'db, Node<'db>>>,
+) -> bool {
     match node.kind() {
         Kind::Parameter => last_location.is_some() && last_location == node.name(),
         Kind::FunctionDeclaration

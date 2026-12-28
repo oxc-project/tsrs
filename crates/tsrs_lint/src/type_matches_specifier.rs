@@ -76,7 +76,11 @@ impl TypeOrValueSpecifier {
         matches!(self.from, SpecifierFrom::Name) && self.matches_name(name)
     }
 
-    fn matches_source(&self, declarations: &[P<Node>], program: &Program) -> bool {
+    fn matches_source<'db>(
+        &self,
+        declarations: &[P<'db, Node<'db>>],
+        program: &Program<'db>,
+    ) -> bool {
         let files = || declarations.iter().filter_map(|&node| ast::get_source_file_of_node(node));
         match self.from {
             SpecifierFrom::Name => true,
@@ -119,7 +123,7 @@ impl TypeOrValueSpecifier {
     }
 }
 
-fn find_parent_module_declaration(mut node: P<Node>) -> Option<P<Node>> {
+fn find_parent_module_declaration<'db>(mut node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     loop {
         match node.kind() {
             Kind::ModuleDeclaration => {
@@ -143,7 +147,7 @@ fn path_is_in_package(path: &str, package: &str) -> bool {
     path == package || path.strip_prefix(package).is_some_and(|suffix| suffix.starts_with('/'))
 }
 
-fn source_file_package_name(program: &Program, file_name: &str) -> Option<String> {
+fn source_file_package_name(program: &Program<'_>, file_name: &str) -> Option<String> {
     let file_name = tspath::normalize_slashes(file_name);
     if !contains_node_modules_segment(&file_name) {
         return None;
@@ -209,7 +213,11 @@ fn get_types_package_name(package: &str) -> String {
     package.into()
 }
 
-fn type_matches_specifier(t: P<Type>, specifier: &TypeOrValueSpecifier, program: &Program) -> bool {
+fn type_matches_specifier<'db>(
+    t: P<'db, Type<'db>>,
+    specifier: &TypeOrValueSpecifier,
+    program: &Program<'db>,
+) -> bool {
     let name_symbol = if let Some(alias) = t.alias() { alias.symbol() } else { t.symbol() };
     if !(name_symbol.is_some_and(|symbol| specifier.matches_name(symbol.name()))
         || t.flags().intersects(TypeFlags::Intrinsic)
@@ -221,12 +229,12 @@ fn type_matches_specifier(t: P<Type>, specifier: &TypeOrValueSpecifier, program:
     specifier.matches_source(source_symbol.map_or(&[], |symbol| symbol.declarations()), program)
 }
 
-pub fn type_matches_some_specifier(
-    t: P<Type>,
+pub fn type_matches_some_specifier<'db>(
+    t: P<'db, Type<'db>>,
     specifiers: &[TypeOrValueSpecifier],
-    program: &Program,
+    program: &Program<'db>,
 ) -> bool {
-    let matches = |t: P<Type>| {
+    let matches = |t: P<'db, Type<'db>>| {
         if t.flags().intersects(TypeFlags::Intrinsic)
             && t.as_intrinsic_type().intrinsic_name() == "error"
         {
@@ -239,18 +247,18 @@ pub fn type_matches_some_specifier(
             && t.types().iter().any(|&part| part != t && matches(part))
 }
 
-pub fn symbol_matches_specifier_name_and_source(
-    symbol: Option<P<Symbol>>,
+pub fn symbol_matches_specifier_name_and_source<'db>(
+    symbol: Option<P<'db, Symbol<'db>>>,
     name: &str,
     specifier: &TypeOrValueSpecifier,
-    program: &Program,
+    program: &Program<'db>,
 ) -> bool {
     symbol.is_some_and(|symbol| {
         specifier.matches_name(name) && specifier.matches_source(symbol.declarations(), program)
     })
 }
 
-fn static_name(node: P<Node>) -> &'static str {
+fn static_name<'db>(node: P<'db, Node<'db>>) -> &'db str {
     match node.kind() {
         Kind::Identifier | Kind::StringLiteral => node.text(),
         Kind::PrivateIdentifier => node.text().strip_prefix('#').unwrap_or(node.text()),
@@ -258,11 +266,11 @@ fn static_name(node: P<Node>) -> &'static str {
     }
 }
 
-pub fn value_matches_some_specifier(
-    node: P<Node>,
+pub fn value_matches_some_specifier<'db>(
+    node: P<'db, Node<'db>>,
     specifiers: &[TypeOrValueSpecifier],
-    program: &Program,
-    checker: &mut Checker,
+    program: &Program<'db>,
+    checker: &mut Checker<'db>,
 ) -> bool {
     let name = static_name(node);
     if name.is_empty() {

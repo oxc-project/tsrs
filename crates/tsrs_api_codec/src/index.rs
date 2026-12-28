@@ -4,24 +4,21 @@
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use tsrs_ast::{
-    Kind, Node, NodeFlags, NodeId, SourceFile, get_assigned_node_id, get_assigned_raw_node_id,
-    get_node_id,
-};
-use tsrs_core::arena::{Region, WeakRegion};
+use tsrs_ast::ApiFileVersion;
+use tsrs_ast::{Kind, Node, NodeFlags, NodeId, SourceFile, get_assigned_raw_node_id, get_node_id};
 use tsrs_core::{P, TextRange, binary_search_unique_func};
 
 use crate::encoder::{SourceVisitor, sorted_node_indices};
 
 /// Temporary state of the encoder walk. Ownership of the graph is only
 /// required until construction of the immutable index finishes.
-pub struct Records {
-    nodes: Vec<Option<P<Node>>>,
+pub struct Records<'db> {
+    nodes: Vec<Option<P<'db, Node<'db>>>>,
     last: Vec<u32>,
     attachments: Vec<usize>,
 }
 
-impl Records {
+impl Records<'_> {
     pub(crate) fn new(capacity: usize) -> Self {
         Self {
             nodes: Vec::with_capacity(capacity),
@@ -31,8 +28,8 @@ impl Records {
     }
 }
 
-impl SourceVisitor for Records {
-    fn record(&mut self, node: Option<P<Node>>) {
+impl<'db> SourceVisitor<'db> for Records<'db> {
+    fn record(&mut self, node: Option<P<'db, Node<'db>>>) {
         self.nodes.push(node);
         self.last.push(0);
     }
@@ -162,7 +159,7 @@ impl<'table> NodeView<'table> {
         table.get_index(self.id())
     }
 
-    pub fn handle(self, table: &NodeIndexTable, file: &SourceFile) -> String {
+    pub fn handle(self, table: &NodeIndexTable, file: &SourceFile<'_>) -> String {
         crate::handle::node_handle(table, file, self)
     }
 }
@@ -171,24 +168,27 @@ impl<'table> NodeView<'table> {
 /// identical text has its own root ID and cannot reopen this entry.
 pub struct CachedNodeIndexTable {
     data: Arc<NodeIndexData>,
-    owner: WeakRegion,
+    owner: std::sync::Weak<ApiFileVersion>,
 }
 
 impl CachedNodeIndexTable {
-    pub fn for_file(&self, file: &SourceFile) -> Option<NodeIndexTable> {
+    pub fn for_file(&self, file: &SourceFile<'_>) -> Option<NodeIndexTable> {
         let owner = self.owner.upgrade()?;
-        if get_assigned_node_id(file.as_node())? != self.data.source_id? {
+        if tsrs_ast::get_assigned_raw_node_id(file.as_node()) != self.data.nodes[1].as_ref()?.raw_id
+            || !Arc::ptr_eq(&owner, file.api_version())
+            || file.api_node_id() != self.data.source_id?
+        {
             return None;
         }
         Some(NodeIndexTable { data: Arc::clone(&self.data), owner: Some(owner) })
     }
 }
 
-/// Go `NodeIndexTable`. A registered full-file table holds a lease for cache
+/// Go `NodeIndexTable`. A full-file table holds a version for cache
 /// lifetime compatibility. No lookup relies on that lease for memory safety.
 pub struct NodeIndexTable {
     data: Arc<NodeIndexData>,
-    owner: Option<Region>,
+    owner: Option<Arc<ApiFileVersion>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -198,15 +198,15 @@ pub enum NodeIndexError {
 }
 
 impl NodeIndexTable {
-    pub(crate) fn new(records: Records, file: Option<&SourceFile>) -> Self {
+    pub(crate) fn new<'db>(records: Records<'db>, file: Option<&SourceFile<'db>>) -> Self {
         let Records { nodes, last, attachments } = records;
         let root = nodes[1].expect("encoder record 1 is the root");
         let source = file.filter(|file| file.as_node() == root);
-        let owner = source.and_then(|_| Region::containing(root.addr()));
+        let owner = source.map(|file| Arc::clone(file.api_version()));
         // The Go sort must assign lazy IDs in comparison order. An isolated
         // root is the only node that might never participate in a comparison.
         let sorted = sorted_node_indices(&nodes);
-        let root_id = get_node_id(root);
+        let _ = get_node_id(root);
         let mut nodes: Vec<_> = nodes
             .into_iter()
             .zip(last)
@@ -238,7 +238,7 @@ impl NodeIndexTable {
         for index in attachments {
             nodes[index].as_mut().expect("attached JSDoc node").attachment = true;
         }
-        let data = NodeIndexData { source_id: source.map(|_| root_id), nodes, sorted };
+        let data = NodeIndexData { source_id: source.map(SourceFile::api_node_id), nodes, sorted };
         Self { data: Arc::new(data), owner }
     }
 
@@ -246,7 +246,7 @@ impl NodeIndexTable {
         self.data.source_id
     }
 
-    /// Release the optional parse lease. An owned snapshot can still answer
+    /// Release the optional source version. An owned snapshot can still answer
     /// every lookup, but cannot reopen or register a live-source cache entry.
     #[must_use]
     pub fn into_detached(mut self) -> Self {
@@ -256,8 +256,9 @@ impl NodeIndexTable {
 
     pub fn cache(&self, on_free: impl FnOnce() + Send + 'static) -> Option<CachedNodeIndexTable> {
         let owner = self.owner.as_ref()?;
-        let cached = CachedNodeIndexTable { data: Arc::clone(&self.data), owner: owner.weak() };
-        owner.on_free(Box::new(on_free));
+        let cached =
+            CachedNodeIndexTable { data: Arc::clone(&self.data), owner: Arc::downgrade(owner) };
+        owner.on_expire(on_free);
         Some(cached)
     }
 

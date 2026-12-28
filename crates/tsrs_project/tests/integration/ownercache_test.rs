@@ -17,9 +17,9 @@ impl LoadArgs for NoArgs {
     type Args<'a> = ();
 }
 
-fn new_cache(
+fn new_cache<'db>(
     parse: impl Fn() -> Arc<u32> + Send + Sync + 'static,
-) -> OwnerCache<u32, Arc<u32>, NoArgs> {
+) -> OwnerCache<'db, u32, Arc<u32>, NoArgs> {
     new_owner_cache(move |_: &u32, (): &()| parse(), None, None)
 }
 
@@ -38,7 +38,7 @@ impl LoadArgs for Hooked {
     type Args<'a> = HookArgs<'a>;
 }
 
-fn new_hooked_cache() -> OwnerCache<u32, Arc<u32>, Hooked> {
+fn new_hooked_cache<'db>() -> OwnerCache<'db, u32, Arc<u32>, Hooked> {
     new_owner_cache(
         |_: &u32, args: &HookArgs<'_>| {
             (args.during_parse)();
@@ -61,7 +61,7 @@ struct CycleArgs;
 struct CycleLoad<'a> {
     owner: u64,
     stack: Vec<&'static str>,
-    cache: &'a OwnerCache<&'static str, &'static str, CycleArgs>,
+    cache: &'a OwnerCache<'static, &'static str, &'static str, CycleArgs>,
 }
 
 impl LoadArgs for CycleArgs {
@@ -157,8 +157,8 @@ fn concurrent_loads_keep_first_stored_value() {
 // released it belongs to an entry already gone from the cache, and a snapshot holding such an owner panics with
 // "OwnerCache.AddOwner: entry not found" when it is cloned. The cycling stops only after CYCLES cycles and JOINS
 // joins, so the two loops overlap however the threads are scheduled. Returns the joins that found the entry gone.
-fn joins_of_released_entries(
-    join: impl Fn(&OwnerCache<u32, Arc<u32>, NoArgs>) -> bool + Sync,
+fn joins_of_released_entries<'db>(
+    join: impl Fn(&OwnerCache<'db, u32, Arc<u32>, NoArgs>) -> bool + Sync,
 ) -> usize {
     const CYCLES: usize = 100_000;
     const JOINS: usize = 1_000;

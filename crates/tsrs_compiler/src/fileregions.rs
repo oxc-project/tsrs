@@ -169,21 +169,21 @@ static LAZY_DTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 ///
 /// Forcing a list early changes nothing observable (`lazylist`). `TSRS_LAZY_DTS_SHARED=0` forces only the
 /// merges.
-pub(crate) fn force_shared_lists(program: &crate::program::Program) {
+pub(crate) fn force_shared_lists<'db>(program: &crate::program::Program<'db>) {
     use rayon::prelude::*;
 
     // Relaxed: see `LAZY_DTS`.
     if !LAZY_DTS.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    let mut lists: Vec<P<tsrs_ast::lazylist::LazyNodeList>> = Vec::new();
+    let mut lists: Vec<P<'db, tsrs_ast::lazylist::LazyNodeList<'db>>> = Vec::new();
     if std::env::var_os("TSRS_LAZY_DTS_SHARED").is_none_or(|v| v != "0") {
         lists.extend(global_library_files(program).iter().flat_map(|file| {
             file.lazy_lists().iter().copied().filter(|l| l.state() == tsrs_ast::lazylist::DEFERRED)
         }));
     }
-    let mut by_name: FxHashMap<&'static str, Vec<P<tsrs_ast::Symbol>>> = FxHashMap::default();
-    let mut add = |table: Option<P<tsrs_ast::SymbolTable>>| {
+    let mut by_name: FxHashMap<&'db str, Vec<P<'db, tsrs_ast::Symbol<'db>>>> = FxHashMap::default();
+    let mut add = |table: Option<P<'db, tsrs_ast::SymbolTable<'db>>>| {
         if let Some(table) = table {
             table.for_each(|name, symbol| by_name.entry(name).or_default().push(symbol));
         }
@@ -223,7 +223,9 @@ pub(crate) fn force_shared_lists(program: &crate::program::Program) {
 }
 
 /// The declaration files of the global libraries (`force_shared_lists`), in program order.
-fn global_library_files(program: &crate::program::Program) -> Vec<P<SourceFile>> {
+fn global_library_files<'db>(
+    program: &crate::program::Program<'db>,
+) -> Vec<P<'db, SourceFile<'db>>> {
     use crate::file_include::{FileIncludeKind as K, ReferenceKind};
     let reasons = &program.file_include_data.file_include_reasons;
     let mut global: FxHashSet<&str> = FxHashSet::default();
@@ -427,14 +429,20 @@ fn first_chunk(text_len: usize) -> usize {
 /// used page. Binding on the same thread right away (the parallel loader) grows the region into the space just given
 /// back.
 pub(crate) fn parse(
+    db: tsrs_ast::Db<'_>,
     opts: SourceFileParseOptions,
     text: String,
     script_kind: ScriptKind,
-) -> P<SourceFile> {
+) -> P<'_, SourceFile<'_>> {
     let region = Region::new_scratch_in_large_slabs(first_chunk(text.len()));
     let file = {
         let _scratch = region.enter_scratch();
-        tsrs_parser::parse_source_file_keep_text(opts, text, script_kind)
+        tsrs_parser::parse_source_file_keep_text(
+            db,
+            opts,
+            db.local().alloc_string(text),
+            script_kind,
+        )
     };
     region.trim();
     let own = ROOT_PARSE.with_borrow(|task| task.as_ref()?.0.clone());
@@ -447,7 +455,7 @@ pub(crate) fn parse(
 
 /// `tsrs_binder::bind_source_file`, in the file's region if it has one (then trimmed to what parse and bind used, if
 /// this thread carved it last). `regions`: the loader regions of the file's program.
-pub(crate) fn bind(file: P<SourceFile>, regions: Option<&ProgramRegions>) {
+pub(crate) fn bind<'db>(file: P<'db, SourceFile<'db>>, regions: Option<&ProgramRegions>) {
     // Relaxed: see `bind_in_file_regions`.
     if !file.is_bound()
         && OWN_FILE_REGIONS.load(Ordering::Relaxed)
@@ -479,7 +487,7 @@ pub(crate) fn bind(file: P<SourceFile>, regions: Option<&ProgramRegions>) {
 
 /// Marks the leaves among `program`'s files before its type-check pass (`SourceFile::set_check_leaf`) when its
 /// `leaf_files` mode asks for it, and returns whether the pass frees them.
-pub fn classify(program: &Program) -> bool {
+pub fn classify(program: &Program<'_>) -> bool {
     let mode = program.leaf_files;
     if mode == LeafMode::Off {
         return false;
@@ -574,7 +582,7 @@ pub fn classify(program: &Program) -> bool {
 /// checker pool creates its checkers and assigns them files (checkerpool.rs `create_checkers`), so that it is not
 /// one more serial step between them and the pass (vscode: 4-5 ms on the 64-vCPU runner, about 1% of the check time
 /// at 32 checkers). Does nothing for a program that frees nothing.
-pub(crate) fn prepare(program: &Program) {
+pub(crate) fn prepare(program: &Program<'_>) {
     if program.leaf_files != LeafMode::Off {
         // Not under the lock: binding (`bind`) takes it, and creating a checker may bind.
         let with_region: FxHashSet<PKey> =
@@ -586,10 +594,10 @@ pub(crate) fn prepare(program: &Program) {
 /// `referred_files` of the files that can be leaves (those with a region; every file with `stats`, which also counts
 /// the leaves the prediction missed), computed once per program. The program's files, include reasons and resolutions
 /// do not change once it is loaded, and the regions are all made while it loads.
-fn leaf_referred(
-    program: &Program,
-    has_region: impl Fn(P<SourceFile>) -> bool + Sync,
-) -> &FxHashSet<P<SourceFile>> {
+fn leaf_referred<'db, 's>(
+    program: &'s Program<'db>,
+    has_region: impl Fn(P<'db, SourceFile<'db>>) -> bool + Sync,
+) -> &'s FxHashSet<P<'db, SourceFile<'db>>> {
     program
         .leaf_referred
         .get_or_init(|| referred_files(program, |file| stats() || has_region(file)))
@@ -606,10 +614,10 @@ fn leaf_referred(
 /// resolved name is looked up by the name itself first (`files_by_name`): normalizing every name
 /// (`get_source_file_for_resolved_module`) took 24 ms on one thread, and collecting every importer's names
 /// before that another 3-5 ms on one thread.
-fn referred_files(
-    program: &Program,
-    wanted: impl Fn(P<SourceFile>) -> bool + Sync,
-) -> FxHashSet<P<SourceFile>> {
+fn referred_files<'db>(
+    program: &Program<'db>,
+    wanted: impl Fn(P<'db, SourceFile<'db>>) -> bool + Sync,
+) -> FxHashSet<P<'db, SourceFile<'db>>> {
     let mut referred = FxHashSet::default();
     // builds a set; the order of insertion cannot be seen
     referred.extend(program.file_include_data.file_include_reasons.iter().filter_map(
@@ -626,16 +634,17 @@ fn referred_files(
         },
     ));
     let by_name = files_by_name(program);
-    let target = |from: Option<P<SourceFile>>, name: &str| -> Option<P<SourceFile>> {
-        let file = by_name
-            .get(name)
-            .copied()
-            .or_else(|| program.get_source_file_for_resolved_module(name))?;
-        (Some(file) != from && wanted(file)).then_some(file)
-    };
+    let target =
+        |from: Option<P<'db, SourceFile<'db>>>, name: &str| -> Option<P<'db, SourceFile<'db>>> {
+            let file = by_name
+                .get(name)
+                .copied()
+                .or_else(|| program.get_source_file_for_resolved_module(name))?;
+            (Some(file) != from && wanted(file)).then_some(file)
+        };
     let modules = |(path, resolutions): (
         &tsrs_core::tspath::Path,
-        &tsrs_module::ModeAwareCache<P<tsrs_module::ResolvedModule>>,
+        &tsrs_module::ModeAwareCache<'db, P<'db, tsrs_module::ResolvedModule<'db>>>,
     )| {
         let from = program.files_by_path.get(path).copied();
         resolutions
@@ -646,7 +655,7 @@ fn referred_files(
     };
     let types = |(path, resolutions): (
         &tsrs_core::tspath::Path,
-        &tsrs_module::ModeAwareCache<P<tsrs_module::ResolvedTypeReferenceDirective>>,
+        &tsrs_module::ModeAwareCache<'db, P<'db, tsrs_module::ResolvedTypeReferenceDirective<'db>>>,
     )| {
         let from = program.files_by_path.get(path).copied();
         resolutions
@@ -655,7 +664,7 @@ fn referred_files(
             .filter_map(|r| target(from, r.resolved_file_name))
             .collect::<Vec<_>>()
     };
-    let targets: Vec<Vec<P<SourceFile>>> = if program.single_threaded() {
+    let targets: Vec<Vec<P<'db, SourceFile<'db>>>> = if program.single_threaded() {
         program
             .resolved_modules
             .iter()
@@ -665,7 +674,7 @@ fn referred_files(
     } else {
         use rayon::prelude::*;
         crate::program::worker_pool().install(|| {
-            let mut targets: Vec<Vec<P<SourceFile>>> =
+            let mut targets: Vec<Vec<P<'db, SourceFile<'db>>>> =
                 program.resolved_modules.par_iter().map(modules).collect();
             targets.par_extend(program.type_resolutions_in_file.par_iter().map(types));
             targets
@@ -678,7 +687,9 @@ fn referred_files(
 /// The program's files by name, for `referred_files`: only files that `files_by_path` maps their own path to, so that
 /// finding a resolved name here gives the file `get_source_file_for_resolved_module` would (it looks the normalized
 /// name up in `files_by_path`, and a file's path is its normalized name).
-fn files_by_name(program: &Program) -> FxHashMap<&str, P<SourceFile>> {
+fn files_by_name<'db, 's>(
+    program: &'s Program<'db>,
+) -> FxHashMap<&'s str, P<'db, SourceFile<'db>>> {
     program
         .files
         .iter()
@@ -696,7 +707,7 @@ fn files_by_name(program: &Program) -> FxHashMap<&str, P<SourceFile>> {
 /// }`, `export default <name>`): the checker's whole-program loops (`getAlternativeContainingModules`) ask
 /// every module whether it re-exports a symbol, and a module whose exports are its own declarations answers
 /// no for any symbol declared elsewhere, so they can skip it (`Checker::is_unreadable_check_leaf`).
-fn adds_nothing(program: &Program, file: P<SourceFile>) -> bool {
+fn adds_nothing<'db>(program: &Program<'db>, file: P<'db, SourceFile<'db>>) -> bool {
     if program.skip_type_checking(file, false)
         || file.is_declaration_file.get()
         || !matches!(file.script_kind.get(), ScriptKind::TS | ScriptKind::TSX)
@@ -729,12 +740,12 @@ fn adds_nothing(program: &Program, file: P<SourceFile>) -> bool {
 /// One atomic load for any other file.
 /// Whether `file` was parsed into a region of its own: it may be freed once checked (the shared-graph seed must not
 /// check it, sharedgraph.rs).
-pub(crate) fn has_region(program: &Program, file: P<SourceFile>) -> bool {
+pub(crate) fn has_region<'db>(program: &Program<'db>, file: P<'db, SourceFile<'db>>) -> bool {
     region_candidate(file.file_name(), file.script_kind.get())
         && registry(program.opts.regions.as_deref()).lock().unwrap().contains_key(&file.key())
 }
 
-pub(crate) fn assert_not_freed(program: &Program, file: P<SourceFile>) {
+pub(crate) fn assert_not_freed<'db>(program: &Program<'db>, file: P<'db, SourceFile<'db>>) {
     assert!(
         !file.is_check_leaf()
             || registry(program.opts.regions.as_deref()).lock().unwrap().contains_key(&file.key()),
@@ -750,7 +761,7 @@ pub fn pass_done() {
 
 /// Frees `file`'s region (a leaf of `program` whose diagnostics the pass has collected). Called on the checker
 /// thread that checked it; nothing reads the file's tree or binder output afterwards (`classify`).
-pub fn free(program: &Program, file: P<SourceFile>) {
+pub fn free<'db>(program: &Program<'db>, file: P<'db, SourceFile<'db>>) {
     let Some(FileRegion { tree: region, .. }) =
         registry(program.opts.regions.as_deref()).lock().unwrap().remove(&file.key())
     else {

@@ -36,7 +36,7 @@ static FAST_OPTION: CommandLineOption = CommandLineOption {
     ..CommandLineOption::DEFAULT
 };
 
-impl CommandLineParser<'_> {
+impl CommandLineParser<'_, '_> {
     pub(crate) fn alternate_mode(&self) -> Option<&AlternateModeDiagnostics> {
         self.worker_diagnostics.did_you_mean.alternate_mode.as_ref()
     }
@@ -55,21 +55,23 @@ impl CommandLineParser<'_> {
 }
 
 // The Go struct also holds the file system; here it is passed to the methods that read response files.
-pub struct CommandLineParser<'a> {
+pub struct CommandLineParser<'db, 'a> {
     pub worker_diagnostics: &'a ParseCommandLineWorkerDiagnostics,
     pub options_map: NameMap,
     pub current_directory: String,
     pub options: OrderedMap<String, CompilerOptionsValue>,
     pub file_names: Vec<String>,
-    pub errors: Vec<P<Diagnostic>>,
+    pub errors: Vec<P<'db, Diagnostic<'db>>>,
     pub response_file_stack: FxHashSet<Path>,
 }
 
-pub fn parse_command_line(
+pub fn parse_command_line<'db>(
+    db: crate::ConfigDb<'db>,
     command_line: &[String],
     host: &dyn ParseConfigHost,
-) -> ParsedCommandLine {
+) -> ParsedCommandLine<'db> {
     let parser = parse_command_line_worker(
+        db,
         &COMPILER_OPTIONS_DID_YOU_MEAN_DIAGNOSTICS,
         command_line,
         Some(host.fs()),
@@ -88,7 +90,7 @@ pub fn parse_command_line(
         .map(|file_name| tspath::to_rooted_path(file_name, host.get_current_directory()))
         .collect();
     let mut result = new_parsed_command_line(
-        P::new(compiler_options),
+        P::new_owned(db, compiler_options),
         file_names,
         Vec::new(),
         ComparePathsOptions {
@@ -102,11 +104,13 @@ pub fn parse_command_line(
     result
 }
 
-pub fn parse_build_command_line(
+pub fn parse_build_command_line<'db>(
+    db: crate::ConfigDb<'db>,
     command_line: &[String],
     host: &dyn ParseConfigHost,
-) -> ParsedBuildCommandLine {
+) -> ParsedBuildCommandLine<'db> {
     let parser = parse_command_line_worker(
+        db,
         &BUILD_OPTIONS_DID_YOU_MEAN_DIAGNOSTICS,
         command_line,
         Some(host.fs()),
@@ -152,24 +156,28 @@ pub fn parse_build_command_line(
     // Nonsensical combinations
     if result.build_options.clean.is_true() && result.build_options.force.is_true() {
         result.errors.push(new_compiler_diagnostic(
+            db,
             &diagnostics::OPTIONS_0_AND_1_CANNOT_BE_COMBINED,
             &[&"clean", &"force"],
         ));
     }
     if result.build_options.clean.is_true() && result.build_options.verbose.is_true() {
         result.errors.push(new_compiler_diagnostic(
+            db,
             &diagnostics::OPTIONS_0_AND_1_CANNOT_BE_COMBINED,
             &[&"clean", &"verbose"],
         ));
     }
     if result.build_options.clean.is_true() && result.compiler_options.watch.is_true() {
         result.errors.push(new_compiler_diagnostic(
+            db,
             &diagnostics::OPTIONS_0_AND_1_CANNOT_BE_COMBINED,
             &[&"clean", &"watch"],
         ));
     }
     if result.compiler_options.watch.is_true() && result.build_options.dry.is_true() {
         result.errors.push(new_compiler_diagnostic(
+            db,
             &diagnostics::OPTIONS_0_AND_1_CANNOT_BE_COMBINED,
             &[&"watch", &"dry"],
         ));
@@ -178,12 +186,13 @@ pub fn parse_build_command_line(
     result
 }
 
-fn parse_command_line_worker<'a>(
+fn parse_command_line_worker<'db, 'a>(
+    db: crate::ConfigDb<'db>,
     parse_command_line_with_diagnostics: &'a ParseCommandLineWorkerDiagnostics,
     command_line: &[String],
     fs: Option<&dyn FS>,
     current_directory: &str,
-) -> CommandLineParser<'a> {
+) -> CommandLineParser<'db, 'a> {
     let mut parser = CommandLineParser {
         current_directory: current_directory.to_string(),
         worker_diagnostics: parse_command_line_with_diagnostics,
@@ -194,12 +203,17 @@ fn parse_command_line_worker<'a>(
         response_file_stack: FxHashSet::default(),
     };
     parser.options_map = get_name_map_from_list(parser.options_declarations());
-    parser.parse_strings(command_line, fs);
+    parser.parse_strings(db, command_line, fs);
     parser
 }
 
-impl CommandLineParser<'_> {
-    pub fn parse_strings(&mut self, args: &[String], fs: Option<&dyn FS>) {
+impl<'db> CommandLineParser<'db, '_> {
+    pub fn parse_strings(
+        &mut self,
+        db: crate::ConfigDb<'db>,
+        args: &[String],
+        fs: Option<&dyn FS>,
+    ) {
         let mut i = 0;
         while i < args.len() {
             let s = &args[i];
@@ -209,7 +223,7 @@ impl CommandLineParser<'_> {
             }
             match s.as_bytes()[0] {
                 b'@' => {
-                    self.parse_response_file(&s[1..], fs);
+                    self.parse_response_file(db, &s[1..], fs);
                 }
                 b'-' => {
                     let input_option_name = get_input_option_name(s);
@@ -224,6 +238,7 @@ impl CommandLineParser<'_> {
                         });
                     if let Some(opt) = opt {
                         i = self.parse_option_value(
+                            db,
                             args,
                             i,
                             opt,
@@ -231,7 +246,7 @@ impl CommandLineParser<'_> {
                         );
                     } else {
                         let err =
-                            self.create_unknown_option_error(input_option_name, s, None, None);
+                            self.create_unknown_option_error(db, input_option_name, s, None, None);
                         self.errors.push(err);
                     }
                 }
@@ -249,10 +264,14 @@ fn get_input_option_name(input: &str) -> &str {
     input.strip_prefix('-').unwrap_or(input)
 }
 
-impl CommandLineParser<'_> {
-    fn parse_response_file(&mut self, file_name: &str, fs: Option<&dyn FS>) {
-        let typed_file_name =
-            tspath::get_normalized_absolute_path(file_name, &self.current_directory);
+impl<'db> CommandLineParser<'db, '_> {
+    fn parse_response_file(
+        &mut self,
+        db: crate::ConfigDb<'db>,
+        file_name: &str,
+        fs: Option<&dyn FS>,
+    ) {
+        let file_name = tspath::get_normalized_absolute_path(file_name, &self.current_directory);
         let use_case_sensitive_file_names = match fs {
             Some(fs) => fs.use_case_sensitive_file_names(),
             None => false,
@@ -269,7 +288,8 @@ impl CommandLineParser<'_> {
 
         let errors = std::mem::take(&mut self.errors);
         let (file_contents, errors) = try_read_file(
-            &typed_file_name,
+            db,
+            &file_name,
             |file_name| match fs {
                 None => None,
                 Some(fs) => fs.read_file(file_name),
@@ -301,6 +321,7 @@ impl CommandLineParser<'_> {
                     pos += 1;
                 } else {
                     self.errors.push(new_compiler_diagnostic(
+                        db,
                         &diagnostics::UNTERMINATED_QUOTED_STRING_IN_RESPONSE_FILE_0,
                         &[&file_name],
                     ));
@@ -310,31 +331,33 @@ impl CommandLineParser<'_> {
                 args.push(text[start..pos].iter().collect());
             }
         }
-        self.parse_strings(&args, fs);
+        self.parse_strings(db, &args, fs);
         self.response_file_stack.remove(&path);
     }
 }
 
-pub(crate) fn try_read_file(
+pub(crate) fn try_read_file<'db>(
+    db: crate::ConfigDb<'db>,
     file_name: &str,
     read_file: impl FnOnce(&str) -> Option<String>,
-    mut errors: Vec<P<Diagnostic>>,
-) -> (String, Vec<P<Diagnostic>>) {
+    mut errors: Vec<P<'db, Diagnostic<'db>>>,
+) -> (String, Vec<P<'db, Diagnostic<'db>>>) {
     // this function adds a compiler diagnostic if the file cannot be read
     let text = if let Some(text) = read_file(file_name) {
         text
     } else {
         // !!! Divergence: the returned error will not give a useful message
         // errors = append(errors, ast.NewCompilerDiagnostic(diagnostics.Cannot_read_file_0_Colon_1, *e));
-        errors.push(new_compiler_diagnostic(&diagnostics::CANNOT_READ_FILE_0, &[&file_name]));
+        errors.push(new_compiler_diagnostic(db, &diagnostics::CANNOT_READ_FILE_0, &[&file_name]));
         String::new()
     };
     (text, errors)
 }
 
-impl CommandLineParser<'_> {
+impl<'db> CommandLineParser<'db, '_> {
     fn parse_option_value(
         &mut self,
+        db: crate::ConfigDb<'db>,
         args: &[String],
         mut i: usize,
         opt: &'static CommandLineOption,
@@ -342,6 +365,7 @@ impl CommandLineParser<'_> {
     ) -> usize {
         if opt.name == "runExternalCode" && !self.response_file_stack.is_empty() {
             self.errors.push(new_compiler_diagnostic(
+                db,
                 &diagnostics::OPTION_0_CAN_ONLY_BE_SPECIFIED_ON_COMMAND_LINE,
                 &[&opt.name],
             ));
@@ -363,13 +387,13 @@ impl CommandLineParser<'_> {
                     if opt_value == "true" {
                         i += 1;
                     }
-                    self.errors.push(new_compiler_diagnostic(
+                    self.errors.push(new_compiler_diagnostic(db,
                         &diagnostics::OPTION_0_CAN_ONLY_BE_SPECIFIED_IN_TSCONFIG_JSON_FILE_OR_SET_TO_FALSE_OR_NULL_ON_COMMAND_LINE,
                         &[&opt.name],
                     ));
                 }
             } else {
-                self.errors.push(new_compiler_diagnostic(
+                self.errors.push(new_compiler_diagnostic(db,
                     &diagnostics::OPTION_0_CAN_ONLY_BE_SPECIFIED_IN_TSCONFIG_JSON_FILE_OR_SET_TO_NULL_ON_COMMAND_LINE,
                     &[&opt.name],
                 ));
@@ -384,6 +408,7 @@ impl CommandLineParser<'_> {
                     self.options.insert(opt.name.to_string(), CompilerOptionsValue::Bool(true));
                 } else {
                     self.errors.push(new_compiler_diagnostic(
+                        db,
                         diag,
                         &[&opt.name, &get_compiler_option_value_type_string(opt)],
                     ));
@@ -393,7 +418,8 @@ impl CommandLineParser<'_> {
                             CompilerOptionsValue::StringArray(Vec::new()),
                         );
                     } else if opt.kind == CommandLineOptionKind::Enum {
-                        self.errors.push(create_diagnostic_for_invalid_enum_type(opt, None, None));
+                        self.errors
+                            .push(create_diagnostic_for_invalid_enum_type(db, opt, None, None));
                     }
                 }
                 return i;
@@ -414,14 +440,18 @@ impl CommandLineParser<'_> {
                                     );
                                 } else {
                                     self.errors.push(new_compiler_diagnostic(
+                                        db,
                                         &diagnostics::OPTION_0_REQUIRES_VALUE_TO_BE_GREATER_THAN_1,
                                         &[&opt.name, &opt.min_value.to_string()],
                                     ));
                                 }
                             }
                             Err(_) => {
-                                self.errors
-                                    .push(new_compiler_diagnostic(diag, &[&opt.name, &"number"]));
+                                self.errors.push(new_compiler_diagnostic(
+                                    db,
+                                    diag,
+                                    &[&opt.name, &"number"],
+                                ));
                             }
                         }
                         i += 1;
@@ -445,6 +475,7 @@ impl CommandLineParser<'_> {
                     }
                     CommandLineOptionKind::String => {
                         let (val, err) = validate_json_option_value(
+                            db,
                             opt,
                             CompilerOptionsValue::String(args[i].clone()),
                             None,
@@ -456,6 +487,7 @@ impl CommandLineParser<'_> {
                             && is_network_path_value(path, &self.current_directory)
                         {
                             self.errors.push(new_compiler_diagnostic(
+                                db,
                                 &diagnostics::NETWORK_PATH_0_IS_NOT_SUPPORTED,
                                 &[path],
                             ));
@@ -467,7 +499,7 @@ impl CommandLineParser<'_> {
                         i += 1;
                     }
                     CommandLineOptionKind::List => {
-                        let (result, err) = Self::parse_list_type_option(opt, &args[i]);
+                        let (result, err) = Self::parse_list_type_option(db, opt, &args[i]);
                         let advance = !result.is_empty() || !err.is_empty();
                         self.options
                             .insert(opt.name.to_string(), CompilerOptionsValue::Array(result));
@@ -482,6 +514,7 @@ impl CommandLineParser<'_> {
                     }
                     _ => {
                         let (val, err) = convert_json_option_of_enum_type(
+                            db,
                             opt,
                             args[i]
                                 .trim_matches(|c: char| stringutil::is_white_space_like(c as u32)),
@@ -499,24 +532,27 @@ impl CommandLineParser<'_> {
     }
 
     fn parse_list_type_option(
+        db: crate::ConfigDb<'db>,
         opt: &'static CommandLineOption,
         value: &str,
-    ) -> (Vec<CompilerOptionsValue>, Vec<P<Diagnostic>>) {
-        parse_list_type_option(opt, value)
+    ) -> (Vec<CompilerOptionsValue>, Vec<P<'db, Diagnostic<'db>>>) {
+        parse_list_type_option(db, opt, value)
     }
 }
 
-pub fn parse_list_type_option(
+pub fn parse_list_type_option<'db>(
+    db: crate::ConfigDb<'db>,
     opt: &'static CommandLineOption,
     value: &str,
-) -> (Vec<CompilerOptionsValue>, Vec<P<Diagnostic>>) {
+) -> (Vec<CompilerOptionsValue>, Vec<P<'db, Diagnostic<'db>>>) {
     let value = value.trim();
-    let mut errors: Vec<P<Diagnostic>> = Vec::new();
+    let mut errors: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
     if value.starts_with('-') {
         return (Vec::new(), errors);
     }
     if opt.kind == CommandLineOptionKind::ListOrElement && !value.contains(',') {
         let (val, err) = validate_json_option_value(
+            db,
             opt,
             CompilerOptionsValue::String(value.to_string()),
             None,
@@ -537,6 +573,7 @@ pub fn parse_list_type_option(
             let mut result = Vec::new();
             for v in values {
                 let (val, err) = validate_json_option_value(
+                    db,
                     elements,
                     CompilerOptionsValue::String(v.to_string()),
                     None,
@@ -564,6 +601,7 @@ pub fn parse_list_type_option(
             let mut result = Vec::new();
             for v in values {
                 let (val, err) = convert_json_option_of_enum_type(
+                    db,
                     elements,
                     v.trim_matches(|c: char| stringutil::is_white_space_like(c as u32)),
                     None,
@@ -583,12 +621,13 @@ pub fn parse_list_type_option(
     }
 }
 
-pub(crate) fn convert_json_option_of_enum_type(
+pub(crate) fn convert_json_option_of_enum_type<'db>(
+    db: crate::ConfigDb<'db>,
     opt: &'static CommandLineOption,
     value: &str,
-    value_expression: Option<P<Node>>,
-    source_file: Option<P<SourceFile>>,
-) -> (CompilerOptionsValue, Vec<P<Diagnostic>>) {
+    value_expression: Option<P<'db, Node<'db>>>,
+    source_file: Option<P<'db, SourceFile<'db>>>,
+) -> (CompilerOptionsValue, Vec<P<'db, Diagnostic<'db>>>) {
     if value.is_empty() {
         return (CompilerOptionsValue::Null, Vec::new());
     }
@@ -597,10 +636,10 @@ pub(crate) fn convert_json_option_of_enum_type(
         return (CompilerOptionsValue::Null, Vec::new());
     };
     if let Some(val) = type_map.get(key.as_str()) {
-        return validate_json_option_value(opt, val.clone(), value_expression, source_file);
+        return validate_json_option_value(db, opt, val.clone(), value_expression, source_file);
     }
     (
         CompilerOptionsValue::Null,
-        vec![create_diagnostic_for_invalid_enum_type(opt, source_file, value_expression)],
+        vec![create_diagnostic_for_invalid_enum_type(db, opt, source_file, value_expression)],
     )
 }

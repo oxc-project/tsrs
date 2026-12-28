@@ -10,7 +10,6 @@
 use std::sync::Arc;
 
 use tsrs_compiler::{CompilerHost, ProgramOptions, new_compiler_host, new_program};
-use tsrs_core::P;
 use tsrs_core::context::Context;
 use tsrs_core::json::{self, JsonMap, Value};
 use tsrs_lsproto::{self as lsproto, Json};
@@ -115,7 +114,11 @@ fn project_files() -> Vec<(String, String)> {
     files
 }
 
-fn setup(spec: &Value, files: &[(String, String)]) -> (LanguageService, Context) {
+fn setup<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    spec: &Value,
+    files: &[(String, String)],
+) -> (LanguageService<'db>, Context) {
     let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(vfstest::from_map(
         files.iter().map(|(k, v)| (k.as_str(), v.as_str())),
         true,
@@ -123,6 +126,7 @@ fn setup(spec: &Value, files: &[(String, String)]) -> (LanguageService, Context)
     let config_host: &'static ParseConfigHostImpl =
         Box::leak(Box::new(ParseConfigHostImpl { fs: std::sync::Arc::clone(&fs) }));
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
+        db,
         "/tsconfig.json",
         None,
         None,
@@ -130,11 +134,19 @@ fn setup(spec: &Value, files: &[(String, String)]) -> (LanguageService, Context)
         None,
     );
     assert_eq!(diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
-    let host: Arc<dyn CompilerHost> =
-        new_compiler_host("/", std::sync::Arc::clone(&fs), &bundled::lib_path(), None, None, None);
+    let host: Arc<dyn CompilerHost> = new_compiler_host(
+        db,
+        "/",
+        std::sync::Arc::clone(&fs),
+        &bundled::lib_path(),
+        None,
+        None,
+        None,
+    );
     let program = new_program(
+        db,
         &tsrs_compiler::Context::default(),
-        ProgramOptions::new(P::new(config.unwrap()), host),
+        ProgramOptions::new(db.store_config(config.unwrap()), host),
     )
     .unwrap();
     let fs_for_lines = std::sync::Arc::clone(&fs);
@@ -220,11 +232,14 @@ fn rich_expected() -> JsonMap {
 }
 
 fn run_profile(name: &str) {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let spec =
         json::unmarshal(&std::fs::read_to_string(format!("{DIR}/{name}.json")).unwrap()).unwrap();
     let expected = read_expected(name);
     let files = project_files();
-    let (ls, ctx) = setup(&spec, &files);
+    let (ls, ctx) = setup(db, &spec, &files);
     let Value::Array(cases) = field(&spec, "cases") else { panic!("cases") };
     let mut failures = Vec::new();
     for case in cases {
@@ -305,6 +320,9 @@ fn run_profile(name: &str) {
 
 #[test]
 fn property_completion_labels_preserve_noncharacters_and_follow_go_json_for_surrogates() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let spec =
         json::unmarshal(&std::fs::read_to_string(format!("{DIR}/rich.json")).unwrap()).unwrap();
     let text = r#"declare const object: { "\uFDD0": 1; "\uD800": 2; "\uFDD0\uFDE0\uFDE0": 3 }; object[""]; object."#;
@@ -315,7 +333,7 @@ fn property_completion_labels_preserve_noncharacters_and_follow_go_json_for_surr
         ),
         ("/index.ts".into(), text.into()),
     ];
-    let (ls, ctx) = setup(&spec, &files);
+    let (ls, ctx) = setup(db, &spec, &files);
     let uri = lsconv::file_name_to_document_uri("/index.ts");
     let result =
         ls.provide_completion(&ctx, &uri, position_of(text, "object.|"), None).unwrap().to_json();

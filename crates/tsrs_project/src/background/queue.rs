@@ -15,7 +15,8 @@ type Task = Box<dyn FnOnce() + Send>;
 // Go starts a goroutine per task (`wg.Go`). Every OS thread owns a leak arena (docs/LSP.md "Threading
 // model"), so tasks run on a fixed set of worker threads shared by all queues instead, started on first use;
 // `Wait` waits for this queue's tasks like Go's WaitGroup (tasks enqueued by running tasks included).
-pub struct Queue {
+pub struct Queue<'db> {
+    run: Box<dyn Fn(Box<dyn FnOnce() + Send + 'db>) + Send + Sync + 'db>,
     pending: Arc<PendingCount>,
     closed: RwLock<bool>,
 }
@@ -77,16 +78,24 @@ pub(crate) fn go(f: impl FnOnce() + Send + 'static) {
 
 // queue.go:16
 // NewQueue creates a new background queue for managing background tasks execution.
-pub fn new_queue() -> Queue {
+pub fn new_queue() -> Queue<'static> {
     Queue {
+        run: Box::new(go),
         pending: Arc::new(PendingCount { count: Mutex::new(0), zero: Condvar::new() }),
         closed: RwLock::new(false),
     }
 }
 
-impl Queue {
+impl<'db> Queue<'db> {
+    pub fn scoped(workers: tsrs_core::scoped::Workers<'db>) -> Self {
+        Self {
+            run: Box::new(move |f| workers.enqueue(f)),
+            pending: Arc::new(PendingCount { count: Mutex::new(0), zero: Condvar::new() }),
+            closed: RwLock::new(false),
+        }
+    }
     // queue.go:20
-    pub fn enqueue(&self, ctx: &Context, f: impl FnOnce(&Context) + Send + 'static) {
+    pub fn enqueue(&self, ctx: &Context, f: impl FnOnce(&Context) + Send + 'db) {
         let closed = self.closed.read().unwrap();
         if *closed {
             return;
@@ -101,8 +110,8 @@ impl Queue {
         drop(closed);
         let pending = Arc::clone(&self.pending);
         let ctx = ctx.clone();
-        let task: Task = Box::new(move || {
-            let done = ScopeDone(pending);
+        let done = ScopeDone(pending);
+        let task = Box::new(move || {
             // Check context again before executing
             if ctx.err().is_some() {
                 return;
@@ -110,9 +119,7 @@ impl Queue {
             f(&ctx);
             drop(done);
         });
-        let pool = worker_pool();
-        pool.tasks.lock().unwrap().push_back(task);
-        pool.available.notify_one();
+        (self.run)(task);
     }
 
     // queue.go:44

@@ -4,7 +4,7 @@ use tsrs_core::*;
 /// Externally opaque interface for printing text
 ///
 /// Go's optional `interface{ Grow(n int) }` (probed by `Printer.Write`) is the defaulted `grow` method.
-pub trait EmitTextWriter {
+pub trait EmitTextWriter<'db> {
     fn write(&mut self, s: &str);
     fn write_trailing_semicolon(&mut self, text: &str);
     fn write_comment(&mut self, text: &str);
@@ -15,7 +15,7 @@ pub trait EmitTextWriter {
     fn write_string_literal(&mut self, text: &str);
     fn write_parameter(&mut self, text: &str);
     fn write_property(&mut self, text: &str);
-    fn write_symbol(&mut self, text: &str, symbol: P<Symbol>);
+    fn write_symbol(&mut self, text: &str, symbol: P<'db, Symbol<'db>>);
     fn write_line(&mut self);
     fn write_line_force(&mut self, force: bool);
     fn increase_indent(&mut self);
@@ -42,7 +42,7 @@ pub trait EmitTextWriter {
 
 // Lets a `Box<dyn EmitTextWriter>` (what `new_text_writer`/`get_single_line_string_writer` return) be passed
 // wherever a `&mut dyn EmitTextWriter` is expected.
-impl<T: EmitTextWriter + ?Sized> EmitTextWriter for Box<T> {
+impl<'db, T: EmitTextWriter<'db> + ?Sized> EmitTextWriter<'db> for Box<T> {
     fn write(&mut self, s: &str) {
         (**self).write(s);
     }
@@ -73,7 +73,7 @@ impl<T: EmitTextWriter + ?Sized> EmitTextWriter for Box<T> {
     fn write_property(&mut self, text: &str) {
         (**self).write_property(text);
     }
-    fn write_symbol(&mut self, text: &str, symbol: P<Symbol>) {
+    fn write_symbol(&mut self, text: &str, symbol: P<'db, Symbol<'db>>) {
         (**self).write_symbol(text, symbol);
     }
     fn write_line(&mut self) {

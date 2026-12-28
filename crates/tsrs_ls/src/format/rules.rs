@@ -14,7 +14,7 @@ macro_rules! preds {
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) fn get_all_rules() -> Vec<RuleSpec> {
+pub(crate) fn get_all_rules<'db>() -> Vec<RuleSpec<'db>> {
     let mut all_tokens: Vec<Kind> =
         Vec::with_capacity((Kind::LAST_TOKEN as usize) - (Kind::FIRST_TOKEN as usize) + 1);
     all_tokens.extend(((Kind::FIRST_TOKEN as i16)..=(Kind::LAST_TOKEN as i16)).filter_map(
@@ -125,7 +125,7 @@ pub(crate) fn get_all_rules() -> Vec<RuleSpec> {
         Kind::CatchKeyword,
     ]);
 
-    let high_priority_common_rules: Vec<RuleSpec> = vec![
+    let high_priority_common_rules: Vec<RuleSpec<'db>> = vec![
         // Leave comments alone
         rule(
             "IgnoreBeforeComment",
@@ -826,7 +826,7 @@ pub(crate) fn get_all_rules() -> Vec<RuleSpec> {
     ];
 
     // These rules are applied after high priority
-    let user_configurable_rules: Vec<RuleSpec> = vec![
+    let user_configurable_rules: Vec<RuleSpec<'db>> = vec![
         // Treat constructor as an identifier in a function declaration, and remove spaces between constructor and following left parentheses
         rule(
             "SpaceAfterConstructor",
@@ -1475,7 +1475,7 @@ pub(crate) fn get_all_rules() -> Vec<RuleSpec> {
     ];
 
     // These rules are lower in priority than user-configurable. Rules earlier in this list have priority over rules later in the list.
-    let low_priority_common_rules: Vec<RuleSpec> = vec![
+    let low_priority_common_rules: Vec<RuleSpec<'db>> = vec![
         // Space after keyword but not before ; or : or ?
         rule(
             "NoSpaceBeforeSemicolon",
@@ -1610,7 +1610,7 @@ pub(crate) fn get_all_rules() -> Vec<RuleSpec> {
         ),
     ];
 
-    let mut result: Vec<RuleSpec> = Vec::with_capacity(
+    let mut result: Vec<RuleSpec<'db>> = Vec::with_capacity(
         high_priority_common_rules.len()
             + user_configurable_rules.len()
             + low_priority_common_rules.len(),

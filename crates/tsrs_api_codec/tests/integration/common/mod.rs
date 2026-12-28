@@ -4,7 +4,6 @@ use std::path::PathBuf;
 use tsrs_api_codec::decoder::kind_from_u32;
 use tsrs_api_codec::format::*;
 use tsrs_ast::{ExternalModuleIndicatorOptions, SourceFile, SourceFileParseOptions};
-use tsrs_core::arena::Region;
 use tsrs_core::{P, tspath};
 
 pub fn crate_dir() -> PathBuf {
@@ -38,24 +37,26 @@ pub fn client_golden(name: &str) -> Vec<u8> {
 
 /// Parses and binds `text` the way the pinned server's `createSourceFile` does
 /// (snapshothost.AcquireSourceFile → parse cache: `ParseSourceFile`, Hash = xxh3-128 of the content,
-/// `BindSourceFile`), in a region the caller owns.
-pub fn parse_like_server(name: &str, text: &str) -> (Region, P<SourceFile>) {
+/// `BindSourceFile`), in the caller's file storage.
+pub fn parse_like_server<'db>(
+    db: tsrs_ast::Db<'db>,
+    name: &str,
+    text: &str,
+) -> P<'db, SourceFile<'db>> {
     let file_name = format!("/fixtures/{name}");
-    let region = Region::new(1 << 16);
-    let file = {
-        let _scope = region.enter();
+
+    {
         let opts = SourceFileParseOptions {
             file_name: file_name.clone(),
             path: tspath::Path(file_name.as_str().into()),
             external_module_indicator_options: ExternalModuleIndicatorOptions::default(),
         };
         let kind = tsrs_core::ensure_script_kind_from_file_name(&file_name);
-        let file = tsrs_parser::parse_source_file(opts, text, kind);
+        let file = tsrs_parser::parse_source_file(db, opts, text, kind);
         file.hash.set(xxhash_rust::xxh3::xxh3_128(text.as_bytes()));
         tsrs_binder::bind_source_file(file);
         file
-    };
-    (region, file)
+    }
 }
 
 pub fn rd(b: &[u8], o: usize) -> u32 {

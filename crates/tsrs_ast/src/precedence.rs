@@ -73,7 +73,7 @@ impl OperatorPrecedence {
     pub const COALESCE: OperatorPrecedence = OperatorPrecedence::LogicalOR;
 }
 
-fn get_operator(expression: P<Node>) -> Kind {
+fn get_operator<'db>(expression: P<'db, Node<'db>>) -> Kind {
     match expression.kind() {
         Kind::BinaryExpression => expression.as_binary_expression().operator_token.kind(),
         Kind::PrefixUnaryExpression => expression.as_prefix_unary_expression().operator,
@@ -83,7 +83,7 @@ fn get_operator(expression: P<Node>) -> Kind {
 }
 
 // Gets the precedence of an expression
-pub fn get_expression_precedence(expression: P<Node>) -> OperatorPrecedence {
+pub fn get_expression_precedence<'db>(expression: P<'db, Node<'db>>) -> OperatorPrecedence {
     let operator = get_operator(expression);
     let mut flags = OperatorPrecedenceFlags::None;
     if expression.kind() == Kind::NewExpression && expression.argument_list().is_none() {
@@ -227,7 +227,10 @@ pub fn get_binary_operator_precedence(operator_kind: Kind) -> OperatorPrecedence
 }
 
 // Gets the leftmost expression of an expression, e.g. `a` in `a.b`, `a[b]`, `a++`, `a+b`, `a?b:c`, `a as B`, etc.
-pub fn get_leftmost_expression(mut node: P<Node>, stop_at_call_expressions: bool) -> P<Node> {
+pub fn get_leftmost_expression<'db>(
+    mut node: P<'db, Node<'db>>,
+    stop_at_call_expressions: bool,
+) -> P<'db, Node<'db>> {
     loop {
         match node.kind() {
             Kind::PostfixUnaryExpression => {
@@ -292,7 +295,7 @@ impl TypePrecedence {
 }
 
 // Gets the precedence of a TypeNode
-pub fn get_type_node_precedence(n: P<Node>) -> TypePrecedence {
+pub fn get_type_node_precedence<'db>(n: P<'db, Node<'db>>) -> TypePrecedence {
     match n.kind() {
         Kind::ConditionalType => TypePrecedence::Conditional,
         Kind::JSDocOptionalType | Kind::JSDocVariadicType => TypePrecedence::JSDoc,

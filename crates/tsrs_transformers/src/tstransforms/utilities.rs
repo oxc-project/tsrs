@@ -8,10 +8,13 @@ pub enum ConstantValue<'a> {
 }
 
 // utilities.go:9
-pub fn constant_expression(value: ConstantValue, factory: &printer::NodeFactory) -> P<Node> {
+pub fn constant_expression<'db>(
+    value: ConstantValue,
+    factory: &printer::NodeFactory<'db>,
+) -> P<'db, Node<'db>> {
     match value {
         ConstantValue::String(value) => {
-            factory.new_string_literal(alloc_str(value), TokenFlags::None)
+            factory.new_string_literal(alloc_str(factory.db, value), TokenFlags::None)
         }
         ConstantValue::Number(value) => {
             if value.is_inf() {
@@ -32,7 +35,7 @@ pub fn constant_expression(value: ConstantValue, factory: &printer::NodeFactory)
                     constant_expression(ConstantValue::Number(-value), factory),
                 );
             }
-            factory.new_numeric_literal(alloc_str(&value.string()), TokenFlags::None)
+            factory.new_numeric_literal(alloc_str(factory.db, &value.string()), TokenFlags::None)
         }
     }
 }

@@ -100,7 +100,12 @@ pub fn materialize(
         .map_err(|e| e.to_string())?;
         return Ok(Materialized { skipped: true, dropped: Vec::new() });
     }
-    let ts_config = crate::options::parse_test_ts_config(&payload, &harness_config);
+    let config = tsrs_tsoptions::ConfigStorage::new();
+    let db = &crate::compile::Batch {
+        storage: tsrs_compiler::ProgramStorage::new(&config),
+        cache: std::sync::Mutex::default(),
+    };
+    let ts_config = crate::options::parse_test_ts_config(db, &payload, &harness_config);
     let split = compiler_runner::split_units(
         &payload,
         &mut harness_config,

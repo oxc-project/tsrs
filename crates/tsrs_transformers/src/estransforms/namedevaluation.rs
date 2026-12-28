@@ -8,7 +8,10 @@ use super::*;
  * call's second argument is the value stored in the `assignedName` property of the block's `EmitNode`.
  * @internal
  */
-pub fn is_class_named_evaluation_helper_block(emit_context: &EmitContext, node: P<Node>) -> bool {
+pub fn is_class_named_evaluation_helper_block<'db>(
+    emit_context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     if !ast::is_class_static_block_declaration(node)
         || node.as_class_static_block_declaration().body.statements().len() != 1
     {
@@ -33,7 +36,10 @@ pub fn is_class_named_evaluation_helper_block(emit_context: &EmitContext, node: 
  * `__setFunctionName` helper.
  * @internal
  */
-pub fn class_has_explicitly_assigned_name(emit_context: &EmitContext, node: P<Node>) -> bool {
+pub fn class_has_explicitly_assigned_name<'db>(
+    emit_context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     emit_context.assigned_name(node).is_some()
         && node
             .members()
@@ -47,9 +53,9 @@ pub fn class_has_explicitly_assigned_name(emit_context: &EmitContext, node: P<No
  * call to the `__setFunctionName` helper.
  * @internal
  */
-pub fn class_has_declared_or_explicitly_assigned_name(
-    emit_context: &EmitContext,
-    node: P<Node>,
+pub fn class_has_declared_or_explicitly_assigned_name<'db>(
+    emit_context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>,
 ) -> bool {
     node.name().is_some() || class_has_explicitly_assigned_name(emit_context, node)
 }
@@ -58,10 +64,10 @@ pub fn class_has_declared_or_explicitly_assigned_name(
 // Indicates whether an expression is an anonymous function definition.
 //
 // See https://tc39.es/ecma262/#sec-isanonymousfunctiondefinition
-pub fn is_anonymous_function_definition(
-    emit_context: &EmitContext,
-    node: P<Node>,
-    cb: Option<&dyn Fn(P<Node>) -> bool>,
+pub fn is_anonymous_function_definition<'db>(
+    emit_context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>,
+    cb: Option<&dyn Fn(P<'db, Node<'db>>) -> bool>,
 ) -> bool {
     let node = ast::skip_outer_expressions(node, OEK::All);
     match node.kind() {
@@ -87,15 +93,15 @@ pub fn is_anonymous_function_definition(
 }
 
 // namedevaluation.go:85
-pub fn is_named_evaluation(emit_context: &EmitContext, node: P<Node>) -> bool {
+pub fn is_named_evaluation<'db>(emit_context: &EmitContext<'db>, node: P<'db, Node<'db>>) -> bool {
     is_named_evaluation_and(emit_context, node, None)
 }
 
 // namedevaluation.go:89
-pub fn is_named_evaluation_and(
-    emit_context: &EmitContext,
-    node: P<Node>,
-    cb: Option<&dyn Fn(P<Node>) -> bool>,
+pub fn is_named_evaluation_and<'db>(
+    emit_context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>,
+    cb: Option<&dyn Fn(P<'db, Node<'db>>) -> bool>,
 ) -> bool {
     if !ast::is_named_evaluation_source(node) {
         return false;
@@ -125,11 +131,11 @@ pub fn is_named_evaluation_and(
 
 // namedevaluation.go:109
 // Gets a string literal to use as the assigned name of an anonymous class or function declaration.
-pub fn get_assigned_name_of_identifier(
-    emit_context: &EmitContext,
-    name: P<Node>,
-    expression: P<Node>, /*WrappedExpression<AnonymousFunctionDefinition>*/
-) -> P<Node> {
+pub fn get_assigned_name_of_identifier<'db>(
+    emit_context: &EmitContext<'db>,
+    name: P<'db, Node<'db>>,
+    expression: P<'db, Node<'db>>, /*WrappedExpression<AnonymousFunctionDefinition>*/
+) -> P<'db, Node<'db>> {
     let original = emit_context
         .most_original(Some(ast::skip_outer_expressions(expression, OEK::All)))
         .unwrap();
@@ -143,15 +149,16 @@ pub fn get_assigned_name_of_identifier(
 }
 
 // namedevaluation.go:118
-pub fn get_assigned_name_of_property_name(
-    emit_context: &EmitContext,
-    name: P<Node>,
+pub fn get_assigned_name_of_property_name<'db>(
+    db: tsrs_ast::Db<'db>,
+    emit_context: &EmitContext<'db>,
+    name: P<'db, Node<'db>>,
     assigned_name_text: &str,
-) -> (P<Node>, P<Node>) {
+) -> (P<'db, Node<'db>>, P<'db, Node<'db>>) {
     let factory = &emit_context.factory;
     if !assigned_name_text.is_empty() {
         let assigned_name =
-            factory.new_string_literal(alloc_str(assigned_name_text), TokenFlags::None);
+            factory.new_string_literal(alloc_str(db, assigned_name_text), TokenFlags::None);
         return (assigned_name, name);
     }
 
@@ -184,11 +191,11 @@ pub fn get_assigned_name_of_property_name(
 // side effects.
 // The thisExpression parameter overrides the expression to use for the actual `this` reference. This can be used to provide an
 // expression that has already had its `EmitFlags` set or may have been tracked to prevent substitution.
-pub fn create_class_named_evaluation_helper_block(
-    emit_context: &EmitContext,
-    assigned_name: P<Node>,
-    this_expression: Option<P<Node>>,
-) -> P<Node> {
+pub fn create_class_named_evaluation_helper_block<'db>(
+    emit_context: &EmitContext<'db>,
+    assigned_name: P<'db, Node<'db>>,
+    this_expression: Option<P<'db, Node<'db>>>,
+) -> P<'db, Node<'db>> {
     // produces:
     //
     //  static { __setFunctionName(this, "C"); }
@@ -212,12 +219,12 @@ pub fn create_class_named_evaluation_helper_block(
 
 // namedevaluation.go:176
 // Injects a class `static {}` block used to dynamically set the name of a class, if one does not already exist.
-pub fn inject_class_named_evaluation_helper_block_if_missing(
-    emit_context: &EmitContext,
-    node: P<Node>,
-    assigned_name: P<Node>,
-    this_expression: Option<P<Node>>,
-) -> P<Node> {
+pub fn inject_class_named_evaluation_helper_block_if_missing<'db>(
+    emit_context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>,
+    assigned_name: P<'db, Node<'db>>,
+    this_expression: Option<P<'db, Node<'db>>>,
+) -> P<'db, Node<'db>> {
     // given:
     //
     //  let C = class {
@@ -253,7 +260,7 @@ pub fn inject_class_named_evaluation_helper_block_if_missing(
     let leading = &node.members()[..insertion_index];
     let trailing = &node.members()[insertion_index..];
 
-    let mut members: Vec<P<Node>> = Vec::new();
+    let mut members: Vec<P<'db, Node<'db>>> = Vec::new();
     members.extend_from_slice(leading);
     members.push(named_evaluation_block);
     members.extend_from_slice(trailing);
@@ -293,12 +300,12 @@ pub fn inject_class_named_evaluation_helper_block_if_missing(
 }
 
 // namedevaluation.go:250
-pub fn finish_transform_named_evaluation(
-    emit_context: &EmitContext,
-    expression: P<Node>, // WrappedExpression<AnonymousFunctionDefinition>,
-    assigned_name: P<Node>,
+pub fn finish_transform_named_evaluation<'db>(
+    emit_context: &EmitContext<'db>,
+    expression: P<'db, Node<'db>>, // WrappedExpression<AnonymousFunctionDefinition>,
+    assigned_name: P<'db, Node<'db>>,
     ignore_empty_string_literal: bool,
-) -> P<Node> {
+) -> P<'db, Node<'db>> {
     if ignore_empty_string_literal
         && ast::is_string_literal(assigned_name)
         && assigned_name.text().is_empty()
@@ -324,12 +331,13 @@ pub fn finish_transform_named_evaluation(
 }
 
 // namedevaluation.go:273
-pub fn transform_named_evaluation_of_property_assignment(
-    context: &EmitContext,
-    node: P<Node>, /*NamedEvaluation & PropertyAssignment*/
+pub fn transform_named_evaluation_of_property_assignment<'db>(
+    db: tsrs_ast::Db<'db>,
+    context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>, /*NamedEvaluation & PropertyAssignment*/
     ignore_empty_string_literal: bool,
     assigned_name_text: &str,
-) -> P<Node> {
+) -> P<'db, Node<'db>> {
     // 13.2.5.5 RS: PropertyDefinitionEvaluation
     //   PropertyAssignment : PropertyName `:` AssignmentExpression
     //     ...
@@ -339,7 +347,7 @@ pub fn transform_named_evaluation_of_property_assignment(
 
     let factory = &context.factory;
     let (assigned_name, name) =
-        get_assigned_name_of_property_name(context, node.name().unwrap(), assigned_name_text);
+        get_assigned_name_of_property_name(db, context, node.name().unwrap(), assigned_name_text);
     let initializer = finish_transform_named_evaluation(
         context,
         node.initializer().unwrap(),
@@ -357,12 +365,13 @@ pub fn transform_named_evaluation_of_property_assignment(
 }
 
 // namedevaluation.go:287
-pub fn transform_named_evaluation_of_shorthand_assignment_property(
-    emit_context: &EmitContext,
-    node: P<Node>, /*NamedEvaluation & ShorthandPropertyAssignment*/
+pub fn transform_named_evaluation_of_shorthand_assignment_property<'db>(
+    db: tsrs_ast::Db<'db>,
+    emit_context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>, /*NamedEvaluation & ShorthandPropertyAssignment*/
     ignore_empty_string_literal: bool,
     assigned_name_text: &str,
-) -> P<Node> {
+) -> P<'db, Node<'db>> {
     // 13.15.5.3 RS: PropertyDestructuringAssignmentEvaluation
     //   AssignmentProperty : IdentifierReference Initializer?
     //     ...
@@ -381,7 +390,7 @@ pub fn transform_named_evaluation_of_shorthand_assignment_property(
             object_assignment_initializer_in,
         )
     } else {
-        factory.new_string_literal(alloc_str(assigned_name_text), TokenFlags::None)
+        factory.new_string_literal(alloc_str(db, assigned_name_text), TokenFlags::None)
     };
     let object_assignment_initializer = finish_transform_named_evaluation(
         emit_context,
@@ -401,12 +410,13 @@ pub fn transform_named_evaluation_of_shorthand_assignment_property(
 }
 
 // namedevaluation.go:315
-pub fn transform_named_evaluation_of_variable_declaration(
-    emit_context: &EmitContext,
-    node: P<Node>, /*NamedEvaluation & VariableDeclaration*/
+pub fn transform_named_evaluation_of_variable_declaration<'db>(
+    db: tsrs_ast::Db<'db>,
+    emit_context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>, /*NamedEvaluation & VariableDeclaration*/
     ignore_empty_string_literal: bool,
     assigned_name_text: &str,
-) -> P<Node> {
+) -> P<'db, Node<'db>> {
     // 14.3.1.2 RS: Evaluation
     //   LexicalBinding : BindingIdentifier Initializer
     //     ...
@@ -429,7 +439,7 @@ pub fn transform_named_evaluation_of_variable_declaration(
             node.initializer().unwrap(),
         )
     } else {
-        factory.new_string_literal(alloc_str(assigned_name_text), TokenFlags::None)
+        factory.new_string_literal(alloc_str(db, assigned_name_text), TokenFlags::None)
     };
     let initializer = finish_transform_named_evaluation(
         emit_context,
@@ -447,12 +457,13 @@ pub fn transform_named_evaluation_of_variable_declaration(
 }
 
 // namedevaluation.go:347
-pub fn transform_named_evaluation_of_parameter_declaration(
-    emit_context: &EmitContext,
-    node: P<Node>, /*NamedEvaluation & ParameterDeclaration*/
+pub fn transform_named_evaluation_of_parameter_declaration<'db>(
+    db: tsrs_ast::Db<'db>,
+    emit_context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>, /*NamedEvaluation & ParameterDeclaration*/
     ignore_empty_string_literal: bool,
     assigned_name_text: &str,
-) -> P<Node> {
+) -> P<'db, Node<'db>> {
     // 8.6.3 RS: IteratorBindingInitialization
     //   SingleNameBinding : BindingIdentifier Initializer?
     //     ...
@@ -477,7 +488,7 @@ pub fn transform_named_evaluation_of_parameter_declaration(
             node.initializer().unwrap(),
         )
     } else {
-        factory.new_string_literal(alloc_str(assigned_name_text), TokenFlags::None)
+        factory.new_string_literal(alloc_str(db, assigned_name_text), TokenFlags::None)
     };
     let initializer = finish_transform_named_evaluation(
         emit_context,
@@ -497,12 +508,13 @@ pub fn transform_named_evaluation_of_parameter_declaration(
 }
 
 // namedevaluation.go:383
-pub fn transform_named_evaluation_of_binding_element(
-    emit_context: &EmitContext,
-    node: P<Node>, /*NamedEvaluation & BindingElement*/
+pub fn transform_named_evaluation_of_binding_element<'db>(
+    db: tsrs_ast::Db<'db>,
+    emit_context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>, /*NamedEvaluation & BindingElement*/
     ignore_empty_string_literal: bool,
     assigned_name_text: &str,
-) -> P<Node> {
+) -> P<'db, Node<'db>> {
     // 8.6.3 RS: IteratorBindingInitialization
     //   SingleNameBinding : BindingIdentifier Initializer?
     //     ...
@@ -527,7 +539,7 @@ pub fn transform_named_evaluation_of_binding_element(
             node.initializer().unwrap(),
         )
     } else {
-        factory.new_string_literal(alloc_str(assigned_name_text), TokenFlags::None)
+        factory.new_string_literal(alloc_str(db, assigned_name_text), TokenFlags::None)
     };
     let initializer = finish_transform_named_evaluation(
         emit_context,
@@ -546,12 +558,13 @@ pub fn transform_named_evaluation_of_binding_element(
 }
 
 // namedevaluation.go:417
-pub fn transform_named_evaluation_of_property_declaration(
-    emit_context: &EmitContext,
-    node: P<Node>, /*NamedEvaluation & PropertyDeclaration*/
+pub fn transform_named_evaluation_of_property_declaration<'db>(
+    db: tsrs_ast::Db<'db>,
+    emit_context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>, /*NamedEvaluation & PropertyDeclaration*/
     ignore_empty_string_literal: bool,
     assigned_name_text: &str,
-) -> P<Node> {
+) -> P<'db, Node<'db>> {
     // 10.2.1.3 RS: EvaluateBody
     //   Initializer : `=` AssignmentExpression
     //     ...
@@ -560,8 +573,12 @@ pub fn transform_named_evaluation_of_property_declaration(
     //     ...
 
     let factory = &emit_context.factory;
-    let (assigned_name, name) =
-        get_assigned_name_of_property_name(emit_context, node.name().unwrap(), assigned_name_text);
+    let (assigned_name, name) = get_assigned_name_of_property_name(
+        db,
+        emit_context,
+        node.name().unwrap(),
+        assigned_name_text,
+    );
     let initializer = finish_transform_named_evaluation(
         emit_context,
         node.initializer().unwrap(),
@@ -579,12 +596,13 @@ pub fn transform_named_evaluation_of_property_declaration(
 }
 
 // namedevaluation.go:438
-pub fn transform_named_evaluation_of_assignment_expression(
-    emit_context: &EmitContext,
-    node: P<Node>, /*NamedEvaluation & BinaryExpression*/
+pub fn transform_named_evaluation_of_assignment_expression<'db>(
+    db: tsrs_ast::Db<'db>,
+    emit_context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>, /*NamedEvaluation & BinaryExpression*/
     ignore_empty_string_literal: bool,
     assigned_name_text: &str,
-) -> P<Node> {
+) -> P<'db, Node<'db>> {
     // 13.15.2 RS: Evaluation
     //   AssignmentExpression : LeftHandSideExpression `=` AssignmentExpression
     //     1. If |LeftHandSideExpression| is neither an |ObjectLiteral| nor an |ArrayLiteral|, then
@@ -616,7 +634,7 @@ pub fn transform_named_evaluation_of_assignment_expression(
     let assigned_name = if assigned_name_text.is_empty() {
         get_assigned_name_of_identifier(emit_context, b.left, b.right())
     } else {
-        factory.new_string_literal(alloc_str(assigned_name_text), TokenFlags::None)
+        factory.new_string_literal(alloc_str(db, assigned_name_text), TokenFlags::None)
     };
     let right = finish_transform_named_evaluation(
         emit_context,
@@ -635,12 +653,13 @@ pub fn transform_named_evaluation_of_assignment_expression(
 }
 
 // namedevaluation.go:483
-pub fn transform_named_evaluation_of_export_assignment(
-    emit_context: &EmitContext,
-    node: P<Node>, /*NamedEvaluation & ExportAssignment*/
+pub fn transform_named_evaluation_of_export_assignment<'db>(
+    db: tsrs_ast::Db<'db>,
+    emit_context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>, /*NamedEvaluation & ExportAssignment*/
     ignore_empty_string_literal: bool,
     assigned_name_text: &str,
-) -> P<Node> {
+) -> P<'db, Node<'db>> {
     // 16.2.3.7 RS: Evaluation
     //   ExportDeclaration : `export` `default` AssignmentExpression `;`
     //     1. If IsAnonymousFunctionDefinition(|AssignmentExpression|) is *true*, then
@@ -653,7 +672,7 @@ pub fn transform_named_evaluation_of_export_assignment(
     let factory = &emit_context.factory;
     let e = node.as_export_assignment();
     let assigned_name = if !assigned_name_text.is_empty() {
-        factory.new_string_literal(alloc_str(assigned_name_text), TokenFlags::None)
+        factory.new_string_literal(alloc_str(db, assigned_name_text), TokenFlags::None)
     } else if e.is_export_equals {
         factory.new_string_literal("", TokenFlags::None)
     } else {
@@ -676,14 +695,16 @@ pub fn transform_named_evaluation_of_export_assignment(
 
 // namedevaluation.go:513
 // Performs a shallow transformation of a `NamedEvaluation` node, such that a valid name will be assigned.
-pub fn transform_named_evaluation(
-    context: &EmitContext,
-    node: P<Node>, /*NamedEvaluation*/
+pub fn transform_named_evaluation<'db>(
+    db: tsrs_ast::Db<'db>,
+    context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>, /*NamedEvaluation*/
     ignore_empty_string_literal: bool,
     assigned_name: &str,
-) -> P<Node> {
+) -> P<'db, Node<'db>> {
     match node.kind() {
         Kind::PropertyAssignment => transform_named_evaluation_of_property_assignment(
+            db,
             context,
             node,
             ignore_empty_string_literal,
@@ -691,6 +712,7 @@ pub fn transform_named_evaluation(
         ),
         Kind::ShorthandPropertyAssignment => {
             transform_named_evaluation_of_shorthand_assignment_property(
+                db,
                 context,
                 node,
                 ignore_empty_string_literal,
@@ -698,36 +720,42 @@ pub fn transform_named_evaluation(
             )
         }
         Kind::VariableDeclaration => transform_named_evaluation_of_variable_declaration(
+            db,
             context,
             node,
             ignore_empty_string_literal,
             assigned_name,
         ),
         Kind::Parameter => transform_named_evaluation_of_parameter_declaration(
+            db,
             context,
             node,
             ignore_empty_string_literal,
             assigned_name,
         ),
         Kind::BindingElement => transform_named_evaluation_of_binding_element(
+            db,
             context,
             node,
             ignore_empty_string_literal,
             assigned_name,
         ),
         Kind::PropertyDeclaration => transform_named_evaluation_of_property_declaration(
+            db,
             context,
             node,
             ignore_empty_string_literal,
             assigned_name,
         ),
         Kind::BinaryExpression => transform_named_evaluation_of_assignment_expression(
+            db,
             context,
             node,
             ignore_empty_string_literal,
             assigned_name,
         ),
         Kind::ExportAssignment => transform_named_evaluation_of_export_assignment(
+            db,
             context,
             node,
             ignore_empty_string_literal,

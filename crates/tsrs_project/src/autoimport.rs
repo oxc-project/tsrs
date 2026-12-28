@@ -64,9 +64,9 @@ impl FileSource for AutoImportBuilderFS {
     }
 }
 
-pub struct AutoImportRegistryCloneHost {
-    project_collection: Arc<ProjectCollection>,
-    parse_cache: Arc<ParseCache>,
+pub struct AutoImportRegistryCloneHost<'db> {
+    project_collection: Arc<ProjectCollection<'db>>,
+    parse_cache: Arc<ParseCache<'db>>,
     fs: Arc<SourceFS>,
     current_directory: String,
 
@@ -75,13 +75,13 @@ pub struct AutoImportRegistryCloneHost {
 }
 
 // autoimport.go:73
-pub fn new_auto_import_registry_clone_host(
-    project_collection: Arc<ProjectCollection>,
-    parse_cache: Arc<ParseCache>,
+pub fn new_auto_import_registry_clone_host<'db>(
+    project_collection: Arc<ProjectCollection<'db>>,
+    parse_cache: Arc<ParseCache<'db>>,
     snapshot_fs_builder: Arc<SnapshotFSBuilder>,
     current_directory: &str,
     to_path: ToPath,
-) -> AutoImportRegistryCloneHost {
+) -> AutoImportRegistryCloneHost<'db> {
     AutoImportRegistryCloneHost {
         project_collection,
         parse_cache,
@@ -98,7 +98,7 @@ pub fn new_auto_import_registry_clone_host(
     }
 }
 
-impl ResolutionHost for AutoImportRegistryCloneHost {
+impl<'db> ResolutionHost<'db> for AutoImportRegistryCloneHost<'db> {
     // autoimport.go:89
     fn fs(&self) -> &dyn FS {
         &self.fs
@@ -110,12 +110,12 @@ impl ResolutionHost for AutoImportRegistryCloneHost {
     }
 }
 
-impl RegistryCloneHost for AutoImportRegistryCloneHost {
+impl<'db> RegistryCloneHost<'db> for AutoImportRegistryCloneHost<'db> {
     fn shared_fs(&self) -> Arc<dyn FS> {
         Arc::<SourceFS>::clone(&self.fs)
     }
     // autoimport.go:99
-    fn get_default_project(&self, path: &Path) -> (Option<ProjectID>, Option<Arc<Program>>) {
+    fn get_default_project(&self, path: &Path) -> (Option<ProjectID>, Option<Arc<Program<'db>>>) {
         let Some(project) = self.project_collection.get_default_project(path) else {
             return (None, None);
         };
@@ -123,7 +123,7 @@ impl RegistryCloneHost for AutoImportRegistryCloneHost {
     }
 
     // autoimport.go:139
-    fn get_program_for_project(&self, project_id: &ProjectID) -> Option<Arc<Program>> {
+    fn get_program_for_project(&self, project_id: &ProjectID) -> Option<Arc<Program<'db>>> {
         let id = ID(project_id.0.clone());
         let project = self.project_collection.get_project(&id)?;
         project.get_program()
@@ -150,7 +150,7 @@ impl RegistryCloneHost for AutoImportRegistryCloneHost {
     }
 
     // autoimport.go:152
-    fn get_source_file(&self, file_name: &str, path: &Path) -> Option<P<SourceFile>> {
+    fn get_source_file(&self, file_name: &str, path: &Path) -> Option<P<'db, SourceFile<'db>>> {
         let fh = self.fs.get_file(file_name)?;
         let opts = SourceFileParseOptions {
             file_name: file_name.to_string(),

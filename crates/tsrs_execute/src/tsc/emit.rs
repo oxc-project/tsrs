@@ -11,26 +11,26 @@ use super::{
     DiagnosticsReporter, ExitStatus, Statistics, System, statistics_from_program,
 };
 
-pub struct EmitInput<'a> {
+pub struct EmitInput<'db, 'a> {
     pub(crate) sys: &'a dyn System,
-    pub(crate) program: &'a Program,
-    pub(crate) config: P<ParsedCommandLine>,
-    pub(crate) report_diagnostic: &'a DiagnosticReporter<'a>,
+    pub(crate) program: &'a Program<'db>,
+    pub(crate) config: P<'db, ParsedCommandLine<'db>>,
+    pub(crate) report_diagnostic: &'a DiagnosticReporter<'db, 'a>,
     // tsrs-only: what `report_diagnostic` writes for a diagnostic, when it writes it through `write` (see
     // `create_diagnostic_formatter`); the report loop then formats the diagnostics in parallel (`report_diagnostics`).
-    pub(crate) format_diagnostic: Option<&'a DiagnosticFormatter<'a>>,
-    pub(crate) report_error_summary: &'a DiagnosticsReporter<'a>,
+    pub(crate) format_diagnostic: Option<&'a DiagnosticFormatter<'db, 'a>>,
+    pub(crate) report_error_summary: &'a DiagnosticsReporter<'db, 'a>,
     pub(crate) compile_times: CompileTimes,
     // Go `EmitInput.ProgramLike` when it is an `*incremental.Program`.
-    pub(crate) incremental: Option<&'a tsrs_incremental::Program>,
+    pub(crate) incremental: Option<&'a tsrs_incremental::Program<'db>>,
     // Go `EmitInput.Writer` (nil here means `sys.Writer()`), `EmitInput.WriteFile` and `EmitInput.Testing`.
     pub(crate) writer: Option<&'a (dyn Fn(&str) + 'a)>,
-    pub(crate) write_file: Option<tsrs_compiler::WriteFile<'a>>,
+    pub(crate) write_file: Option<tsrs_compiler::WriteFile<'db, 'a>>,
     pub(crate) testing: Option<&'a dyn super::CommandLineTesting>,
     pub(crate) testing_m_times_cache: Option<super::MTimesCache>,
 }
 
-impl EmitInput<'_> {
+impl<'db> EmitInput<'db, '_> {
     fn write(&self, text: &str) {
         match self.writer {
             Some(w) => w(text),
@@ -39,7 +39,7 @@ impl EmitInput<'_> {
     }
 
     /// `report_diagnostic` of each diagnostic, in order, until ctx is cancelled.
-    fn report_diagnostics(&self, ctx: &Context, diagnostics: &[P<tsrs_ast::Diagnostic>]) {
+    fn report_diagnostics(&self, ctx: &Context, diagnostics: &[P<'db, tsrs_ast::Diagnostic<'db>>]) {
         match self.format_diagnostic {
             Some(format) => tsrs_compiler::diagnosticwriter::format_diagnostics_in_order(
                 ctx,
@@ -61,7 +61,7 @@ impl EmitInput<'_> {
 }
 
 // emit.go:83
-fn cancelled_compilation(times: CompileTimes) -> CompileAndEmitResult {
+fn cancelled_compilation<'db>(times: CompileTimes) -> CompileAndEmitResult<'db> {
     CompileAndEmitResult {
         diagnostics: Vec::new(),
         emit_skipped: true,
@@ -71,10 +71,10 @@ fn cancelled_compilation(times: CompileTimes) -> CompileAndEmitResult {
     }
 }
 
-pub fn emit_and_report_statistics(
+pub fn emit_and_report_statistics<'db>(
     ctx: &Context,
-    input: &EmitInput,
-) -> (CompileAndEmitResult, Option<Statistics>) {
+    input: &EmitInput<'db, '_>,
+) -> (CompileAndEmitResult<'db>, Option<Statistics>) {
     let mut statistics = None;
     let mut result = emit_files_and_report_errors(ctx, input);
     if result.status != ExitStatus::Success {
@@ -112,7 +112,10 @@ pub fn emit_and_report_statistics(
     (result, statistics)
 }
 
-pub fn emit_files_and_report_errors(ctx: &Context, input: &EmitInput) -> CompileAndEmitResult {
+pub fn emit_files_and_report_errors<'db>(
+    ctx: &Context,
+    input: &EmitInput<'db, '_>,
+) -> CompileAndEmitResult<'db> {
     if ctx.is_canceled() {
         return cancelled_compilation(input.compile_times.clone());
     }
@@ -223,7 +226,11 @@ pub fn emit_files_and_report_errors(ctx: &Context, input: &EmitInput) -> Compile
 }
 
 // emit.go:178
-fn list_files(ctx: &Context, input: &EmitInput, emit_result: &tsrs_compiler::EmitResult) {
+fn list_files<'db>(
+    ctx: &Context,
+    input: &EmitInput<'db, '_>,
+    emit_result: &tsrs_compiler::EmitResult<'db>,
+) {
     if let Some(testing) = input.testing {
         testing.on_list_files_start(&|t: &str| input.write(t));
     }
@@ -235,7 +242,11 @@ fn list_files(ctx: &Context, input: &EmitInput, emit_result: &tsrs_compiler::Emi
 
 // Each line is written as Go's `fmt.Fprintln` writes it, and each listing stops before the next line once ctx is
 // cancelled, so a writer that cancels the command sees no later line.
-fn list_files_worker(ctx: &Context, input: &EmitInput, emit_result: &tsrs_compiler::EmitResult) {
+fn list_files_worker<'db>(
+    ctx: &Context,
+    input: &EmitInput<'db, '_>,
+    emit_result: &tsrs_compiler::EmitResult<'db>,
+) {
     let options = input.program.options();
     if options.list_emitted_files.is_true() {
         for file in &emit_result.emitted_files {
@@ -266,12 +277,12 @@ fn list_files_worker(ctx: &Context, input: &EmitInput, emit_result: &tsrs_compil
 }
 
 // The input's writer one line at a time: `explain_files` writes a line in several pieces.
-struct LineWriter<'a, 'b> {
-    input: &'a EmitInput<'b>,
+struct LineWriter<'db, 'a, 'b> {
+    input: &'a EmitInput<'db, 'b>,
     line: Vec<u8>,
 }
 
-impl LineWriter<'_, '_> {
+impl LineWriter<'_, '_, '_> {
     fn write_line(&mut self) {
         if !self.line.is_empty() {
             self.input.write(&tsrs_core::utf8::from_utf8_lossy(&self.line));
@@ -280,7 +291,7 @@ impl LineWriter<'_, '_> {
     }
 }
 
-impl std::io::Write for LineWriter<'_, '_> {
+impl std::io::Write for LineWriter<'_, '_, '_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let mut rest = buf;
         while let Some(end) = rest.iter().position(|&b| b == b'\n') {
@@ -298,11 +309,11 @@ impl std::io::Write for LineWriter<'_, '_> {
 }
 
 // emit.go:72 EmitFilesAndReportErrors with an incremental program as the ProgramLike.
-fn emit_files_and_report_errors_incremental(
+fn emit_files_and_report_errors_incremental<'db>(
     ctx: &Context,
-    input: &EmitInput,
-    program_like: &tsrs_incremental::Program,
-) -> CompileAndEmitResult {
+    input: &EmitInput<'db, '_>,
+    program_like: &tsrs_incremental::Program<'db>,
+) -> CompileAndEmitResult<'db> {
     use tsrs_incremental::emit::{
         EmitOptions, EmitResult, ProgramLike,
         get_diagnostics_of_any_program as get_diagnostics_of_any_program_like,

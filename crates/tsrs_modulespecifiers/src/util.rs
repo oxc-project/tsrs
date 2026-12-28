@@ -186,7 +186,7 @@ fn extension_from_path(path: &str) -> String {
 
 // util.go:194
 pub(crate) fn try_get_any_file_from_path(
-    host: &dyn ModuleSpecifierGenerationHost,
+    host: &dyn ModuleSpecifierGenerationHost<'_>,
     path: &str,
 ) -> bool {
     // !!! TODO: shouldn't this use readdir instead of fileexists for perf?
@@ -368,12 +368,12 @@ pub fn get_package_name_from_directory(file_or_directory_path: &str) -> String {
 // util.go:388
 // ProcessEntrypointEnding processes a pre-computed module specifier from a package.json exports
 // entrypoint according to the entrypoint's Ending type and the user's preferred endings.
-pub fn process_entrypoint_ending(
+pub fn process_entrypoint_ending<'db>(
     entrypoint: &tsrs_module::ResolvedEntrypoint,
     prefs: &UserPreferences,
-    host: &dyn ModuleSpecifierGenerationHost,
+    host: &dyn ModuleSpecifierGenerationHost<'db>,
     options: &CompilerOptions,
-    importing_source_file: P<SourceFile>,
+    importing_source_file: P<'db, SourceFile<'db>>,
     allowed_endings: &[ModuleSpecifierEnding],
 ) -> String {
     let mut specifier = entrypoint.module_specifier.clone();

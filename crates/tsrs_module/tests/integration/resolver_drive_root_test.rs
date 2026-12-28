@@ -14,7 +14,7 @@ struct Host {
     cwd: String,
 }
 
-impl ResolutionHost for Host {
+impl ResolutionHost<'_> for Host {
     fn fs(&self) -> &dyn FS {
         &*self.fs
     }
@@ -28,13 +28,16 @@ fn host(files: &[(&str, &str)], cwd: &str) -> &'static Host {
     Box::leak(Box::new(Host { fs: Box::new(fs), cwd: cwd.to_string() }))
 }
 
-fn options(type_roots: Option<&str>) -> P<CompilerOptions> {
-    P::new(CompilerOptions {
-        module_resolution: ModuleResolutionKind::BUNDLER,
-        type_roots: type_roots.map(|root| vec![root.to_string()]),
-        trace_resolution: Tristate::True,
-        ..Default::default()
-    })
+fn options<'db>(db: tsrs_ast::Db<'db>, type_roots: Option<&str>) -> P<'db, CompilerOptions> {
+    P::new_owned(
+        db,
+        CompilerOptions {
+            module_resolution: ModuleResolutionKind::BUNDLER,
+            type_roots: type_roots.map(|root| vec![root.to_string()]),
+            trace_resolution: Tristate::True,
+            ..Default::default()
+        },
+    )
 }
 
 fn format_trace(trace: &[DiagAndArgs]) -> Vec<String> {
@@ -49,10 +52,12 @@ fn format_trace(trace: &[DiagAndArgs]) -> Vec<String> {
 }
 
 fn resolve_type(files: &[(&str, &str)], cwd: &str, name: &str) -> (String, Vec<String>) {
-    let resolver = new_resolver(ResolverOptions::new(
-        host(files, cwd),
-        options(Some(&format!("{cwd}/types"))),
-    ));
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let resolver = new_resolver(
+        db,
+        ResolverOptions::new(host(files, cwd), options(db, Some(&format!("{cwd}/types")))),
+    );
     let (resolved, trace) = resolver.resolve_type_reference_directive(
         name,
         &format!("{cwd}/a.ts"),
@@ -63,9 +68,11 @@ fn resolve_type(files: &[(&str, &str)], cwd: &str, name: &str) -> (String, Vec<S
 }
 
 fn resolve_module(files: &[(&str, &str)], name: &str) -> (String, Vec<String>) {
-    let resolver = new_resolver(ResolverOptions::new(host(files, "C:/app"), options(None)));
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let resolver = new_resolver(db, ResolverOptions::new(host(files, "C:/app"), options(db, None)));
     let (resolved, trace) =
-        resolver.resolve_module_name(name, "C:/app/a.ts", ModuleKind::COMMON_JS, None).unwrap();
+        resolver.resolve_module_name(db, name, "C:/app/a.ts", ModuleKind::COMMON_JS, None).unwrap();
     (resolved.resolved_file_name.to_string(), format_trace(&trace))
 }
 

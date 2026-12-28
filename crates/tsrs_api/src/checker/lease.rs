@@ -49,14 +49,14 @@ fn lock_gates() -> std::sync::MutexGuard<'static, Option<FxHashMap<usize, Arc<Ga
 }
 
 /// Exclusive right to acquire the program's API checker; released on drop.
-pub struct ApiCheckerLease {
-    pub(super) program: Arc<Program>,
+pub struct ApiCheckerLease<'db> {
+    pub(super) program: Arc<Program<'db>>,
     gate: Arc<Gate>,
 }
 
 const RESOURCE: &str = "the program's API checker";
 
-pub fn acquire(program: Arc<Program>) -> CheckerResult<ApiCheckerLease> {
+pub fn acquire(program: Arc<Program<'_>>) -> CheckerResult<ApiCheckerLease<'_>> {
     let key = Arc::as_ptr(&program) as usize;
     let gate =
         Arc::clone(lock_gates().get_or_insert_with(FxHashMap::default).entry(key).or_default());
@@ -121,7 +121,7 @@ fn forget_if_unused(key: usize, gate: &Arc<Gate>) {
     }
 }
 
-impl Drop for ApiCheckerLease {
+impl Drop for ApiCheckerLease<'_> {
     fn drop(&mut self) {
         let waiters = {
             let mut st = self.gate.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -137,8 +137,8 @@ impl Drop for ApiCheckerLease {
     }
 }
 
-pub fn is_tracked(program: &Program) -> bool {
+pub fn is_tracked<'db>(program: &Program<'db>) -> bool {
     lock_gates()
         .as_ref()
-        .is_some_and(|m| m.contains_key(&(std::ptr::from_ref::<Program>(program) as usize)))
+        .is_some_and(|m| m.contains_key(&(std::ptr::from_ref::<Program<'db>>(program) as usize)))
 }

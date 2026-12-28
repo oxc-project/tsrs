@@ -13,17 +13,21 @@ pub enum BigIntSign {
 
 // PseudoBigInt represents a JS-like bigint. The zero state of the struct represents the value 0.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct PseudoBigInt {
-    pub negative: bool,             // true if the value is a non-zero negative number.
-    pub base10_value: &'static str, // The absolute value in base 10 with no leading zeros. The value zero is represented as an empty string.
+pub struct PseudoBigInt<'db> {
+    pub negative: bool,         // true if the value is a non-zero negative number.
+    pub base10_value: &'db str, // The absolute value in base 10 with no leading zeros. The value zero is represented as an empty string.
 }
 
-pub fn new_pseudo_big_int(value: &str, negative: bool) -> PseudoBigInt {
+pub fn new_pseudo_big_int<'db>(
+    db: &'db crate::arena::GraphArena<impl Sized>,
+    value: &str,
+    negative: bool,
+) -> PseudoBigInt<'db> {
     let value = value.trim_start_matches('0');
-    PseudoBigInt { negative: negative && !value.is_empty(), base10_value: alloc_str(value) }
+    PseudoBigInt { negative: negative && !value.is_empty(), base10_value: alloc_str(db, value) }
 }
 
-impl PseudoBigInt {
+impl PseudoBigInt<'_> {
     pub fn string(self) -> String {
         if self.base10_value.is_empty() {
             return "0".to_string();
@@ -44,7 +48,7 @@ impl PseudoBigInt {
         BigIntSign::Positive
     }
 
-    pub fn compare(self, other: PseudoBigInt) -> Ordering {
+    pub fn compare(self, other: PseudoBigInt<'_>) -> Ordering {
         let c = self.sign().cmp(&other.sign());
         if c != Ordering::Equal {
             return c;
@@ -60,18 +64,21 @@ impl PseudoBigInt {
     }
 }
 
-impl fmt::Display for PseudoBigInt {
+impl fmt::Display for PseudoBigInt<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.string())
     }
 }
 
-pub fn parse_valid_big_int(text: &str) -> PseudoBigInt {
+pub fn parse_valid_big_int<'db>(
+    db: &'db crate::arena::GraphArena<impl Sized>,
+    text: &str,
+) -> PseudoBigInt<'db> {
     let (text, negative) = match text.strip_prefix('-') {
         Some(rest) => (rest, true),
         None => (text, false),
     };
-    new_pseudo_big_int(&parse_pseudo_big_int(text), negative)
+    new_pseudo_big_int(db, &parse_pseudo_big_int(text), negative)
 }
 
 pub fn parse_pseudo_big_int(string_value: &str) -> String {

@@ -35,35 +35,35 @@ fn build_switch_is_not_exhaustive_message(missing_branches: &str) -> RuleMessage
     }
 }
 
-struct SwitchMetadata {
+struct SwitchMetadata<'db> {
     contains_non_literal_type: bool,
-    default_case: Option<P<Node>>,
+    default_case: Option<P<'db, Node<'db>>>,
     default_case_comment: Option<Range>,
-    missing_literal_branch_types: Vec<P<Type>>,
+    missing_literal_branch_types: Vec<P<'db, Type<'db>>>,
     symbol_name: String,
 }
 
-impl SwitchMetadata {
+impl SwitchMetadata<'_> {
     fn has_default_case(&self) -> bool {
         self.default_case.is_some() || self.default_case_comment.is_some()
     }
 }
 
-fn is_literal_like_type(t: P<Type>) -> bool {
+fn is_literal_like_type<'db>(t: P<'db, Type<'db>>) -> bool {
     t.flags().intersects(
         TypeFlags::Literal | TypeFlags::Undefined | TypeFlags::Null | TypeFlags::UniqueESSymbol,
     )
 }
 
-fn does_type_contain_non_literal_type(t: P<Type>) -> bool {
+fn does_type_contain_non_literal_type<'db>(t: P<'db, Type<'db>>) -> bool {
     union_type_parts(&t)
         .iter()
         .any(|part| intersection_type_parts(part).iter().all(|&t| !is_literal_like_type(t)))
 }
 
-fn get_comment_default_case(
-    source_file: P<SourceFile>,
-    node: P<Node>,
+fn get_comment_default_case<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
     pattern: Option<&regress::Regex>,
 ) -> Option<Range> {
     let block = node.as_switch_statement().case_block;
@@ -99,12 +99,12 @@ fn get_comment_default_case(
     None
 }
 
-fn get_switch_metadata(
-    source_file: P<SourceFile>,
-    checker: &mut Checker,
-    node: P<Node>,
+fn get_switch_metadata<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
     pattern: Option<&regress::Regex>,
-) -> SwitchMetadata {
+) -> SwitchMetadata<'db> {
     let statement = node.as_switch_statement();
     let cases = statement.case_block.as_case_block().clauses.nodes();
     let default_case = cases.iter().copied().find(|clause| clause.kind() == Kind::DefaultClause);
@@ -153,16 +153,16 @@ fn requires_quoting(text: &str) -> bool {
     !tsrs_scanner::is_identifier_text(text, LanguageVariant::Standard)
 }
 
-fn get_node_indent(source_file: P<SourceFile>, node: P<Node>) -> String {
+fn get_node_indent<'db>(source_file: P<'db, SourceFile<'db>>, node: P<'db, Node<'db>>) -> String {
     let trimmed = trim_node_range(source_file, node);
     let (_, column) =
         tsrs_scanner::get_ecma_line_and_utf16_character_of_position(source_file.get(), trimmed.pos);
     " ".repeat(column as usize)
 }
 
-fn build_case_test(
-    checker: &mut Checker,
-    missing_branch_type: P<Type>,
+fn build_case_test<'db>(
+    checker: &mut Checker<'db>,
+    missing_branch_type: P<'db, Type<'db>>,
     symbol_name: &str,
 ) -> String {
     let missing_branch_name = missing_branch_type.symbol().map_or("", |symbol| symbol.name());
@@ -177,9 +177,9 @@ fn build_case_test(
     case_test
 }
 
-fn build_missing_case_line(
-    checker: &mut Checker,
-    missing_branch_type: Option<P<Type>>,
+fn build_missing_case_line<'db>(
+    checker: &mut Checker<'db>,
+    missing_branch_type: Option<P<'db, Type<'db>>>,
     symbol_name: &str,
 ) -> String {
     let Some(missing_branch_type) = missing_branch_type else {
@@ -190,18 +190,18 @@ fn build_missing_case_line(
     format!("case {case_test}: {{ throw new Error('Not implemented yet: {escaped_case} case') }}")
 }
 
-fn build_missing_cases(
-    checker: &mut Checker,
-    missing_branch_types: &[Option<P<Type>>],
+fn build_missing_cases<'db>(
+    checker: &mut Checker<'db>,
+    missing_branch_types: &[Option<P<'db, Type<'db>>>],
     symbol_name: &str,
 ) -> Vec<String> {
     missing_branch_types.iter().map(|&t| build_missing_case_line(checker, t, symbol_name)).collect()
 }
 
-fn apply_missing_cases(
-    source_file: P<SourceFile>,
-    node: P<Node>,
-    default_case: Option<P<Node>>,
+fn apply_missing_cases<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+    default_case: Option<P<'db, Node<'db>>>,
     missing_cases: &[String],
 ) -> Vec<Fix> {
     let statement = node.as_switch_statement();
@@ -234,12 +234,12 @@ fn apply_missing_cases(
     )]
 }
 
-fn fix_switch(
-    source_file: P<SourceFile>,
-    checker: &mut Checker,
-    node: P<Node>,
-    missing_branch_types: &[Option<P<Type>>],
-    default_case: Option<P<Node>>,
+fn fix_switch<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+    missing_branch_types: &[Option<P<'db, Type<'db>>>],
+    default_case: Option<P<'db, Node<'db>>>,
     symbol_name: &str,
 ) -> Vec<Fix> {
     let missing_cases = build_missing_cases(checker, missing_branch_types, symbol_name);
@@ -539,12 +539,12 @@ impl SwitchExhaustivenessCheck {
         })
     }
 
-    fn report_missing_cases(
-        context: &mut RuleContext<'_>,
-        node: P<Node>,
-        metadata: &SwitchMetadata,
+    fn report_missing_cases<'db>(
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+        metadata: &SwitchMetadata<'db>,
         missing_branches: &str,
-        types: &[Option<P<Type>>],
+        types: &[Option<P<'db, Type<'db>>>],
     ) {
         let suggestions = if context.options.fix_suggestions {
             vec![Suggestion {
@@ -572,11 +572,11 @@ impl SwitchExhaustivenessCheck {
         });
     }
 
-    fn check_switch_exhaustive(
+    fn check_switch_exhaustive<'db>(
         &self,
-        context: &mut RuleContext<'_>,
-        node: P<Node>,
-        metadata: &SwitchMetadata,
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+        metadata: &SwitchMetadata<'db>,
     ) {
         if self.consider_default_exhaustive_for_unions && metadata.has_default_case() {
             return;
@@ -602,10 +602,10 @@ impl SwitchExhaustivenessCheck {
         Self::report_missing_cases(context, node, metadata, &missing_branches, &types);
     }
 
-    fn check_switch_unnecessary_default_case(
+    fn check_switch_unnecessary_default_case<'db>(
         &self,
-        context: &mut RuleContext<'_>,
-        metadata: &SwitchMetadata,
+        context: &mut RuleContext<'db, '_>,
+        metadata: &SwitchMetadata<'db>,
     ) {
         if self.allow_default_case_for_exhaustive_switch {
             return;
@@ -622,11 +622,11 @@ impl SwitchExhaustivenessCheck {
         }
     }
 
-    fn check_switch_no_union_default_case(
+    fn check_switch_no_union_default_case<'db>(
         &self,
-        context: &mut RuleContext<'_>,
-        node: P<Node>,
-        metadata: &SwitchMetadata,
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+        metadata: &SwitchMetadata<'db>,
     ) {
         if !self.require_default_for_non_union {
             return;
@@ -637,12 +637,12 @@ impl SwitchExhaustivenessCheck {
     }
 }
 
-impl Rule for SwitchExhaustivenessCheck {
+impl<'db> Rule<'db> for SwitchExhaustivenessCheck {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::SwitchStatement)
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let metadata = get_switch_metadata(
             context.source_file,
             context.checker,

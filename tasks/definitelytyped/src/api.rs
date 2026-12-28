@@ -18,19 +18,19 @@ pub struct Api {
     next_id: u32,
 }
 
-pub(crate) struct SourceAst {
-    decoded: DecodedNode,
+pub(crate) struct SourceAst<'db> {
+    decoded: DecodedNode<'db>,
     /// The server's node id for this file, which request node handles must also name.
     source_file_id: u64,
 }
 
-impl SourceAst {
-    pub(crate) fn file(&self) -> DecodedView<'_> {
+impl<'db> SourceAst<'db> {
+    pub(crate) fn file(&self) -> DecodedView<'db, '_> {
         self.decoded.root()
     }
 
     /// The request form of a node handle, `"<index>.#<sourceFileID>"`.
-    pub(crate) fn handle(&self, node: DecodedView<'_>) -> String {
+    pub(crate) fn handle(&self, node: DecodedView<'db, '_>) -> String {
         format!("{}.#{}", node.index().unwrap_or(0), self.source_file_id)
     }
 }
@@ -95,12 +95,13 @@ impl Api {
         Ok((snapshot, projects))
     }
 
-    pub(crate) fn source_ast(
+    pub(crate) fn source_ast<'db>(
         &mut self,
+        db: tsrs_ast::Db<'db>,
         snapshot: u64,
         project: u64,
         file: &str,
-    ) -> Result<SourceAst> {
+    ) -> Result<SourceAst<'db>> {
         let response = self.request(
             "getSourceFile",
             &json!({ "snapshot": snapshot, "project": project, "file": file }),
@@ -112,7 +113,7 @@ impl Api {
             .and_then(|bytes| bytes.try_into().ok())
             .map(u64::from_le_bytes)
             .ok_or("source file AST has no header")?;
-        let decoded = decode_source_file(&data)?;
+        let decoded = decode_source_file(db, &data)?;
         Ok(SourceAst { decoded, source_file_id })
     }
 }

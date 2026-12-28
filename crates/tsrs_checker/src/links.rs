@@ -90,10 +90,10 @@ impl<V> std::ops::IndexMut<usize> for Records<V> {
 /// Values live in checker-owned pages, indexed in first-access order. Growth can move them,
 /// so recursive checks save the key and borrow again to publish their result. No record can
 /// outlive its store. A fork takes an independent clone, including any mutable side objects.
-pub struct LinkStore<K: 'static, V> {
+pub struct LinkStore<'db, K: 'db, V> {
     slots: hashbrown::HashTable<LinkSlot>,
     records: Records<V>,
-    key: std::marker::PhantomData<fn(P<K>)>,
+    key: std::marker::PhantomData<fn(P<'db, K>)>,
 }
 
 #[repr(C, packed(4))]
@@ -108,7 +108,7 @@ const _: () = assert!(size_of::<LinkSlot>() == if tsrs_core::COMPRESSED_PTRS { 8
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(size_of::<LinkSlot>() == 8);
 
-impl<K, V> Default for LinkStore<K, V> {
+impl<K, V> Default for LinkStore<'_, K, V> {
     fn default() -> Self {
         Self {
             slots: hashbrown::HashTable::new(),
@@ -118,7 +118,7 @@ impl<K, V> Default for LinkStore<K, V> {
     }
 }
 
-impl<K, V> LinkStore<K, V> {
+impl<'db, K, V> LinkStore<'db, K, V> {
     #[inline]
     fn hash(key: PKey) -> u64 {
         use std::hash::BuildHasher;
@@ -131,12 +131,12 @@ impl<K, V> LinkStore<K, V> {
     }
 
     #[inline]
-    pub(crate) fn try_get(&self, key: P<K>) -> Option<&V> {
+    pub(crate) fn try_get(&self, key: P<'db, K>) -> Option<&V> {
         Some(&self.records[self.index(key.key())? as usize])
     }
 
     #[inline]
-    pub(crate) fn has(&self, key: P<K>) -> bool {
+    pub(crate) fn has(&self, key: P<'db, K>) -> bool {
         self.index(key.key()).is_some()
     }
 
@@ -153,18 +153,18 @@ impl<K, V> LinkStore<K, V> {
     }
 }
 
-impl<K, V: Default> LinkStore<K, V> {
+impl<'db, K, V: Default> LinkStore<'db, K, V> {
     /// Returns the links for `key`, creating them on first use.
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub fn get(&mut self, key: impl Into<Option<P<K>>>) -> &mut V {
+    pub fn get(&mut self, key: impl Into<Option<P<'db, K>>>) -> &mut V {
         let id = self.ensure(key);
         &mut self[id]
     }
 
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn ensure(&mut self, key: impl Into<Option<P<K>>>) -> LinkId<V> {
+    pub(crate) fn ensure(&mut self, key: impl Into<Option<P<'db, K>>>) -> LinkId<V> {
         // Go pointer keys may be nil. Zero is never an arena handle or address.
         let key = key.into().map_or(0, P::key);
         let index = self.index(key).unwrap_or_else(|| self.create(key, V::default()));
@@ -174,7 +174,7 @@ impl<K, V: Default> LinkStore<K, V> {
     /// The caller is publishing a newly created symbol for the first time.
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn insert_new(&mut self, key: P<K>, value: V) {
+    pub(crate) fn insert_new(&mut self, key: P<'db, K>, value: V) {
         debug_assert!(self.index(key.key()).is_none());
         self.create(key.key(), value);
     }
@@ -241,7 +241,7 @@ impl SymbolReferenceLinkStore {
     /// Go `c.symbolReferenceLinks.Get(symbol).referenceKinds |= meaning`: creates the record on first use.
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub fn add_reference_kinds(&mut self, symbol: P<Symbol>, meaning: SymbolFlags) {
+    pub fn add_reference_kinds<'db>(&mut self, symbol: P<'db, Symbol<'db>>, meaning: SymbolFlags) {
         let key = symbol.key();
         if key == self.last_key && self.last_kinds.contains(meaning) {
             return;
@@ -273,7 +273,7 @@ impl SymbolReferenceLinkStore {
     /// Go `c.symbolReferenceLinks.Get(symbol).referenceKinds`, without creating a record for a symbol never
     /// referenced (`SymbolFlags::None` either way).
     #[inline]
-    pub fn reference_kinds(&self, symbol: P<Symbol>) -> SymbolFlags {
+    pub fn reference_kinds<'db>(&self, symbol: P<'db, Symbol<'db>>) -> SymbolFlags {
         let key = symbol.key();
         self.slots.find(Self::hash(key), |s| s.key == key).map_or(SymbolFlags::None, |s| s.kinds)
     }
@@ -446,35 +446,35 @@ fn split_raw_id(raw: u32) -> (bool, u32) {
 }
 
 /// A link-store key that carries an id word: a node or a symbol.
-pub trait IdKey: Sized + 'static {
+pub trait IdKey<'db>: Sized + 'db {
     /// Go's checker-local 256-id generator for the key.
     type Generator: Default;
     /// The key's id word; a key without an id gets a reserved one from `generator`.
-    fn raw_id(generator: &Self::Generator, key: P<Self>) -> u32;
+    fn raw_id(generator: &Self::Generator, key: P<'db, Self>) -> u32;
     /// The key's id word, 0 if it has no id.
-    fn assigned_raw_id(key: P<Self>) -> u32;
+    fn assigned_raw_id(key: P<'db, Self>) -> u32;
 }
 
-impl IdKey for Node {
+impl<'db> IdKey<'db> for Node<'db> {
     type Generator = ast::NodeIdGenerator;
     #[inline]
-    fn raw_id(generator: &Self::Generator, key: P<Self>) -> u32 {
+    fn raw_id(generator: &Self::Generator, key: P<'db, Self>) -> u32 {
         generator.get_raw_node_id(key)
     }
     #[inline]
-    fn assigned_raw_id(key: P<Self>) -> u32 {
+    fn assigned_raw_id(key: P<'db, Self>) -> u32 {
         ast::get_assigned_raw_node_id(key)
     }
 }
 
-impl IdKey for Symbol {
+impl<'db> IdKey<'db> for Symbol<'db> {
     type Generator = ast::SymbolIdGenerator;
     #[inline]
-    fn raw_id(generator: &Self::Generator, key: P<Self>) -> u32 {
+    fn raw_id(generator: &Self::Generator, key: P<'db, Self>) -> u32 {
         generator.get_raw_symbol_id(key)
     }
     #[inline]
-    fn assigned_raw_id(key: P<Self>) -> u32 {
+    fn assigned_raw_id(key: P<'db, Self>) -> u32 {
         ast::get_assigned_raw_symbol_id(key)
     }
 }
@@ -488,7 +488,7 @@ impl IdKey for Symbol {
 /// `ordinary_store`, so the two ranges cannot alias.
 ///
 /// The id store `S` decides where the values live: see the three aliases below.
-pub struct SplitIdStore<K: IdKey, S> {
+pub struct SplitIdStore<'db, K: IdKey<'db>, S> {
     generator: K::Generator,
     pub block_store: S, // public for the integration tests
     ordinary_store: S,
@@ -496,13 +496,13 @@ pub struct SplitIdStore<K: IdKey, S> {
 
 /// Values in the table itself (`InlineIdStore`). Its one user, `symbol_node_links`, holds a 4-byte symbol handle per
 /// node.
-pub type NodeLinkStore<V> = SplitIdStore<Node, InlineIdStore<V>>;
+pub type NodeLinkStore<'db, V> = SplitIdStore<'db, Node<'db>, InlineIdStore<V>>;
 /// As `NodeLinkStore`, for symbols. Its one user, `merged_symbols`, holds a 4-byte symbol handle per symbol.
-pub type SymbolLinkStore<V> = SplitIdStore<Symbol, InlineIdStore<V>>;
+pub type SymbolLinkStore<'db, V> = SplitIdStore<'db, Symbol<'db>, InlineIdStore<V>>;
 /// Symbol values indexed by id in first-access order.
-pub type SymbolArenaLinkStore<V> = SplitIdStore<Symbol, IdLinkStore<V>>;
+pub type SymbolArenaLinkStore<'db, V> = SplitIdStore<'db, Symbol<'db>, IdLinkStore<V>>;
 
-impl<K: IdKey, S: Default> Default for SplitIdStore<K, S> {
+impl<'db, K: IdKey<'db>, S: Default> Default for SplitIdStore<'db, K, S> {
     fn default() -> Self {
         SplitIdStore {
             generator: K::Generator::default(),
@@ -512,7 +512,7 @@ impl<K: IdKey, S: Default> Default for SplitIdStore<K, S> {
     }
 }
 
-impl<K: IdKey, S> SplitIdStore<K, S> {
+impl<'db, K: IdKey<'db>, S> SplitIdStore<'db, K, S> {
     /// The store and the id in it for a non-zero id word.
     #[inline]
     fn store(&self, raw: u32) -> (&S, u32) {
@@ -527,7 +527,7 @@ impl<K: IdKey, S> SplitIdStore<K, S> {
     }
 }
 
-impl<K: IdKey, V: 'static> SplitIdStore<K, InlineIdStore<V>> {
+impl<'db, K: IdKey<'db>, V: 'db> SplitIdStore<'db, K, InlineIdStore<V>> {
     #[must_use]
     pub fn fork(&self) -> Self
     where
@@ -543,7 +543,7 @@ impl<K: IdKey, V: 'static> SplitIdStore<K, InlineIdStore<V>> {
     /// `None` if no id of the key's group of 32 has links yet; otherwise the key's value, unset if the key itself
     /// never had links (`InlineIdStore`).
     #[inline]
-    pub fn try_get(&self, key: P<K>) -> Option<&V> {
+    pub fn try_get(&self, key: P<'db, K>) -> Option<&V> {
         self.try_get_raw(K::raw_id(&self.generator, key))
     }
 
@@ -556,7 +556,7 @@ impl<K: IdKey, V: 'static> SplitIdStore<K, InlineIdStore<V>> {
 
     /// `try_get` that returns `None` for a key without an id instead of assigning one (no side effect).
     #[inline]
-    pub fn try_get_if_id_assigned(&self, key: P<K>) -> Option<&V> {
+    pub fn try_get_if_id_assigned(&self, key: P<'db, K>) -> Option<&V> {
         match K::assigned_raw_id(key) {
             0 => None,
             raw => self.try_get_raw(raw),
@@ -564,17 +564,17 @@ impl<K: IdKey, V: 'static> SplitIdStore<K, InlineIdStore<V>> {
     }
 }
 
-impl<K: IdKey, V: Default> SplitIdStore<K, InlineIdStore<V>> {
+impl<'db, K: IdKey<'db>, V: Default> SplitIdStore<'db, K, InlineIdStore<V>> {
     /// The key's links, created on first use.
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub fn get(&mut self, key: P<K>) -> &V {
+    pub fn get(&mut self, key: P<'db, K>) -> &V {
         let (store, id) = self.store_mut(K::raw_id(&self.generator, key));
         store.get(id)
     }
 }
 
-impl<K: IdKey, V: 'static> SplitIdStore<K, IdLinkStore<V>> {
+impl<'db, K: IdKey<'db>, V: 'db> SplitIdStore<'db, K, IdLinkStore<V>> {
     #[must_use]
     pub(crate) fn fork(&self) -> Self
     where
@@ -588,7 +588,7 @@ impl<K: IdKey, V: 'static> SplitIdStore<K, IdLinkStore<V>> {
     }
 
     #[inline]
-    pub(crate) fn try_get(&self, key: P<K>) -> Option<&V> {
+    pub(crate) fn try_get(&self, key: P<'db, K>) -> Option<&V> {
         let (store, id) = self.store(K::raw_id(&self.generator, key));
         store.try_get(id)
     }
@@ -596,7 +596,7 @@ impl<K: IdKey, V: 'static> SplitIdStore<K, IdLinkStore<V>> {
     /// `try_get` that returns `None` for a key without an id instead of assigning one (no side effect, no call:
     /// for fast paths whose fallback does the `get`).
     #[inline]
-    pub fn try_get_if_id_assigned(&self, key: P<K>) -> Option<&V> {
+    pub fn try_get_if_id_assigned(&self, key: P<'db, K>) -> Option<&V> {
         let raw = K::assigned_raw_id(key);
         if raw == 0 {
             return None;
@@ -606,11 +606,11 @@ impl<K: IdKey, V: 'static> SplitIdStore<K, IdLinkStore<V>> {
     }
 }
 
-impl<K: IdKey, V: Default> SplitIdStore<K, IdLinkStore<V>> {
+impl<'db, K: IdKey<'db>, V: Default> SplitIdStore<'db, K, IdLinkStore<V>> {
     /// Publish the complete record for a fresh key before passing it to another checker operation.
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn insert_new(&mut self, key: P<K>, value: V) {
+    pub(crate) fn insert_new(&mut self, key: P<'db, K>, value: V) {
         let (store, id) = self.store_mut(K::raw_id(&self.generator, key));
         debug_assert!(store.slot(id).is_none());
         store.create(id, value);
@@ -618,7 +618,7 @@ impl<K: IdKey, V: Default> SplitIdStore<K, IdLinkStore<V>> {
 
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub fn get(&mut self, key: P<K>) -> &V {
+    pub fn get(&mut self, key: P<'db, K>) -> &V {
         let (store, id) = self.store_mut(K::raw_id(&self.generator, key));
         store.get(id)
     }
@@ -653,12 +653,12 @@ impl<V> NodeValueLinkStore<V> {
     }
 
     #[inline]
-    pub fn try_get(&self, node: P<Node>) -> Option<&V> {
+    pub fn try_get<'db>(&self, node: P<'db, Node<'db>>) -> Option<&V> {
         self.try_get_id(self.generator.get_raw_node_id(node))
     }
 
     #[inline]
-    pub fn try_get_if_id_assigned(&self, node: P<Node>) -> Option<&V> {
+    pub fn try_get_if_id_assigned<'db>(&self, node: P<'db, Node<'db>>) -> Option<&V> {
         let raw = ast::get_assigned_raw_node_id(node);
         if raw == 0 {
             return None;
@@ -667,7 +667,7 @@ impl<V> NodeValueLinkStore<V> {
     }
 
     #[inline]
-    pub fn has(&self, node: P<Node>) -> bool {
+    pub fn has<'db>(&self, node: P<'db, Node<'db>>) -> bool {
         self.try_get(node).is_some()
     }
 
@@ -687,7 +687,7 @@ impl<V> NodeValueLinkStore<V> {
 impl<V: Default> NodeValueLinkStore<V> {
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub fn get(&mut self, node: P<Node>) -> &V {
+    pub fn get<'db>(&mut self, node: P<'db, Node<'db>>) -> &V {
         let id = self.ensure(node);
         &self[id]
     }
@@ -724,21 +724,21 @@ pub(crate) struct ResolutionLink {
     ordinary: bool,
 }
 
-impl From<LinkId<ValueSymbolLinks>> for ResolutionLink {
+impl<'db> From<LinkId<ValueSymbolLinks<'db>>> for ResolutionLink {
     #[inline]
-    fn from(id: LinkId<ValueSymbolLinks>) -> Self {
+    fn from(id: LinkId<ValueSymbolLinks<'db>>) -> Self {
         Self { index: id.index, ordinary: id.ordinary }
     }
 }
 
 impl ResolutionLink {
     #[inline]
-    pub(crate) fn id(self) -> LinkId<ValueSymbolLinks> {
+    pub(crate) fn id<'db>(self) -> LinkId<ValueSymbolLinks<'db>> {
         LinkId::new(self.index, self.ordinary)
     }
 }
 
-impl<K: 'static, V> std::ops::Index<LinkId<V>> for LinkStore<K, V> {
+impl<'db, K: 'db, V> std::ops::Index<LinkId<V>> for LinkStore<'db, K, V> {
     type Output = V;
     #[inline]
     fn index(&self, id: LinkId<V>) -> &V {
@@ -746,14 +746,14 @@ impl<K: 'static, V> std::ops::Index<LinkId<V>> for LinkStore<K, V> {
     }
 }
 
-impl<K: 'static, V> std::ops::IndexMut<LinkId<V>> for LinkStore<K, V> {
+impl<'db, K: 'db, V> std::ops::IndexMut<LinkId<V>> for LinkStore<'db, K, V> {
     #[inline]
     fn index_mut(&mut self, id: LinkId<V>) -> &mut V {
         &mut self.records[id.index as usize]
     }
 }
 
-impl<K: IdKey, V> std::ops::Index<LinkId<V>> for SplitIdStore<K, IdLinkStore<V>> {
+impl<'db, K: IdKey<'db>, V> std::ops::Index<LinkId<V>> for SplitIdStore<'db, K, IdLinkStore<V>> {
     type Output = V;
     #[inline]
     fn index(&self, id: LinkId<V>) -> &V {
@@ -762,10 +762,10 @@ impl<K: IdKey, V> std::ops::Index<LinkId<V>> for SplitIdStore<K, IdLinkStore<V>>
     }
 }
 
-impl<K: IdKey, V: Default> SplitIdStore<K, IdLinkStore<V>> {
+impl<'db, K: IdKey<'db>, V: Default> SplitIdStore<'db, K, IdLinkStore<V>> {
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn ensure(&mut self, key: P<K>) -> LinkId<V> {
+    pub(crate) fn ensure(&mut self, key: P<'db, K>) -> LinkId<V> {
         let raw = K::raw_id(&self.generator, key);
         let (store, id) = self.store_mut(raw);
         let index = store.slot(id).unwrap_or_else(|| store.create(id, V::default()));
@@ -784,7 +784,7 @@ impl<V> std::ops::Index<LinkId<V>> for NodeValueLinkStore<V> {
 impl<V: Default> NodeValueLinkStore<V> {
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn ensure(&mut self, node: P<Node>) -> LinkId<V> {
+    pub(crate) fn ensure<'db>(&mut self, node: P<'db, Node<'db>>) -> LinkId<V> {
         let raw = self.generator.get_raw_node_id(node);
         if let (true, key) = split_raw_id(raw) {
             let index =
@@ -800,7 +800,7 @@ impl<V: Default> NodeValueLinkStore<V> {
     }
 }
 
-impl<K: IdKey, V> std::ops::Index<LinkId<V>> for SplitIdStore<K, InlineIdStore<V>> {
+impl<'db, K: IdKey<'db>, V> std::ops::Index<LinkId<V>> for SplitIdStore<'db, K, InlineIdStore<V>> {
     type Output = V;
     #[inline]
     fn index(&self, id: LinkId<V>) -> &V {
@@ -809,10 +809,10 @@ impl<K: IdKey, V> std::ops::Index<LinkId<V>> for SplitIdStore<K, InlineIdStore<V
     }
 }
 
-impl<K: IdKey, V: Default> SplitIdStore<K, InlineIdStore<V>> {
+impl<'db, K: IdKey<'db>, V: Default> SplitIdStore<'db, K, InlineIdStore<V>> {
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn ensure(&mut self, key: P<K>) -> LinkId<V> {
+    pub(crate) fn ensure(&mut self, key: P<'db, K>) -> LinkId<V> {
         let raw = K::raw_id(&self.generator, key);
         let (store, id) = self.store_mut(raw);
         store.get(id);
@@ -826,7 +826,7 @@ trait StorageBytes {
     fn storage_bytes(&self) -> usize;
 }
 
-impl<K, V> StorageBytes for LinkStore<K, V> {
+impl<K, V> StorageBytes for LinkStore<'_, K, V> {
     fn storage_bytes(&self) -> usize {
         self.slots.capacity() * size_of::<LinkSlot>() + self.records.storage_bytes()
     }
@@ -846,7 +846,7 @@ impl<V> StorageBytes for InlineIdStore<V> {
     }
 }
 
-impl<K: IdKey, S: StorageBytes> StorageBytes for SplitIdStore<K, S> {
+impl<'db, K: IdKey<'db>, S: StorageBytes> StorageBytes for SplitIdStore<'db, K, S> {
     fn storage_bytes(&self) -> usize {
         self.block_store.storage_bytes() + self.ordinary_store.storage_bytes()
     }
@@ -858,7 +858,7 @@ impl<V> StorageBytes for NodeValueLinkStore<V> {
     }
 }
 
-impl Checker {
+impl Checker<'_> {
     /// Estimated heap capacity of this checker's link tables. Excludes allocations owned
     /// by individual records, the graph arena, and allocator overhead.
     pub fn link_storage_bytes(&self) -> usize {

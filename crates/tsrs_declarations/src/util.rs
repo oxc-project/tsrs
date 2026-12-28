@@ -1,7 +1,7 @@
 use crate::*;
 
 // util.go:9
-pub fn needs_scope_marker(result: P<Node>) -> bool {
+pub fn needs_scope_marker<'db>(result: P<'db, Node<'db>>) -> bool {
     !ast::is_any_import_or_re_export(result)
         && !ast::is_export_assignment(result)
         && !ast::has_syntactic_modifier(result, ModifierFlags::Export)
@@ -9,7 +9,10 @@ pub fn needs_scope_marker(result: P<Node>) -> bool {
 }
 
 // util.go:13
-pub fn can_have_literal_initializer(resolver: &Resolver, node: P<Node>) -> bool {
+pub fn can_have_literal_initializer<'db>(
+    resolver: &Resolver<'db>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     match node.kind() {
         Kind::PropertyDeclaration | Kind::PropertySignature => {
             resolver.get_effective_declaration_flags(node, ModifierFlags::Private).is_empty()
@@ -20,7 +23,7 @@ pub fn can_have_literal_initializer(resolver: &Resolver, node: P<Node>) -> bool 
 }
 
 // util.go:25
-pub fn can_produce_diagnostics(node: P<Node>) -> bool {
+pub fn can_produce_diagnostics<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_variable_declaration(node)
         || ast::is_property_declaration(node)
         || ast::is_property_signature_declaration(node)
@@ -51,17 +54,17 @@ pub fn can_produce_diagnostics(node: P<Node>) -> bool {
 }
 
 // util.go:52
-pub fn can_reuse_modifier_nodes(nodes: &[P<Node>]) -> bool {
+pub fn can_reuse_modifier_nodes<'db>(nodes: &[P<'db, Node<'db>>]) -> bool {
     !(nodes
         .iter()
         .any(|&node| ast::is_modifier(node) && node.flags().intersects(NodeFlags::Reparsed)))
 }
 
 // util.go:61
-pub fn is_declaration_and_not_visible(
-    emit_context: &EmitContext,
-    resolver: &Resolver,
-    node: P<Node>,
+pub fn is_declaration_and_not_visible<'db>(
+    emit_context: &EmitContext<'db>,
+    resolver: &Resolver<'db>,
+    node: P<'db, Node<'db>>,
 ) -> bool {
     let node = emit_context.parse_node(Some(node)).unwrap();
     match node.kind() {
@@ -80,7 +83,7 @@ pub fn is_declaration_and_not_visible(
 }
 
 // util.go:87
-pub fn get_binding_name_visible(resolver: &Resolver, elem: P<Node>) -> bool {
+pub fn get_binding_name_visible<'db>(resolver: &Resolver<'db>, elem: P<'db, Node<'db>>) -> bool {
     if ast::is_omitted_expression(elem) {
         return false;
     }
@@ -98,7 +101,7 @@ pub fn get_binding_name_visible(resolver: &Resolver, elem: P<Node>) -> bool {
 }
 
 // util.go:109
-pub fn is_enclosing_declaration(node: P<Node>) -> bool {
+pub fn is_enclosing_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_source_file(node)
         || ast::is_type_alias_declaration(node)
         || ast::is_js_type_alias_declaration(node)
@@ -112,13 +115,13 @@ pub fn is_enclosing_declaration(node: P<Node>) -> bool {
 }
 
 // util.go:122
-pub fn is_always_type(node: P<Node>) -> bool {
+pub fn is_always_type<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::InterfaceDeclaration
 }
 
 // util.go:129
-pub fn mask_modifier_flags(
-    node: P<Node>,
+pub fn mask_modifier_flags<'db>(
+    node: P<'db, Node<'db>>,
     modifier_mask: ModifierFlags,
     modifier_additions: ModifierFlags,
 ) -> ModifierFlags {
@@ -135,7 +138,7 @@ pub fn mask_modifier_flags(
 }
 
 // util.go:142
-pub fn unwrap_parenthesized_expression(o: P<Node>) -> P<Node> {
+pub fn unwrap_parenthesized_expression<'db>(o: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     let mut o = o;
     while o.kind() == Kind::ParenthesizedExpression {
         o = o.expression().unwrap();
@@ -144,7 +147,10 @@ pub fn unwrap_parenthesized_expression(o: P<Node>) -> P<Node> {
 }
 
 // util.go:149
-pub fn is_private_method_type_parameter(resolver: &Resolver, node: P<Node>) -> bool {
+pub fn is_private_method_type_parameter<'db>(
+    resolver: &Resolver<'db>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let parent = node.parent().unwrap();
     parent.kind() == Kind::MethodDeclaration
         && !resolver.get_effective_declaration_flags(parent, ModifierFlags::Private).is_empty()
@@ -153,7 +159,7 @@ pub fn is_private_method_type_parameter(resolver: &Resolver, node: P<Node>) -> b
 // util.go:153
 // Returns true if expando properties should be emitted for this function.
 // Properties are emitted if any overload in the symbol has a body (implementation).
-pub fn should_emit_function_properties(input: P<Node>) -> bool {
+pub fn should_emit_function_properties<'db>(input: P<'db, Node<'db>>) -> bool {
     if input.body().is_some() {
         return true;
     }
@@ -165,12 +171,12 @@ pub fn should_emit_function_properties(input: P<Node>) -> bool {
 }
 
 // util.go:164
-pub fn is_scope_marker(node: P<Node>) -> bool {
+pub fn is_scope_marker<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_export_assignment(node) || ast::is_export_declaration(node)
 }
 
 // util.go:168
-pub fn has_scope_marker(statements: Option<P<NodeList>>) -> bool {
+pub fn has_scope_marker<'db>(statements: Option<P<'db, NodeList<'db>>>) -> bool {
     let Some(statements) = statements else {
         return false;
     };

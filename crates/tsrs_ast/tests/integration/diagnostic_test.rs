@@ -8,19 +8,21 @@ use tsrs_ast::diagnostic::*;
 
 #[test]
 fn diagnostics_collection_deduplicates_exact_diagnostics_on_add() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let mut collection = DiagnosticsCollection::default();
     let first =
-        new_compiler_diagnostic(&diagnostics::CANNOT_FIND_NAME_0, &[&"x"]).add_related_info(Some(
-            new_compiler_diagnostic(&diagnostics::X_0_IS_DECLARED_HERE, &[&"first"]),
-        ));
+        new_compiler_diagnostic(db, &diagnostics::CANNOT_FIND_NAME_0, &[&"x"]).add_related_info(
+            Some(new_compiler_diagnostic(db, &diagnostics::X_0_IS_DECLARED_HERE, &[&"first"])),
+        );
     let second =
-        new_compiler_diagnostic(&diagnostics::CANNOT_FIND_NAME_0, &[&"x"]).add_related_info(Some(
-            new_compiler_diagnostic(&diagnostics::X_0_IS_DECLARED_HERE, &[&"first"]),
-        ));
+        new_compiler_diagnostic(db, &diagnostics::CANNOT_FIND_NAME_0, &[&"x"]).add_related_info(
+            Some(new_compiler_diagnostic(db, &diagnostics::X_0_IS_DECLARED_HERE, &[&"first"])),
+        );
     let different =
-        new_compiler_diagnostic(&diagnostics::CANNOT_FIND_NAME_0, &[&"x"]).add_related_info(Some(
-            new_compiler_diagnostic(&diagnostics::X_0_IS_DECLARED_HERE, &[&"second"]),
-        ));
+        new_compiler_diagnostic(db, &diagnostics::CANNOT_FIND_NAME_0, &[&"x"]).add_related_info(
+            Some(new_compiler_diagnostic(db, &diagnostics::X_0_IS_DECLARED_HERE, &[&"second"])),
+        );
 
     assert_eq!(collection.add(first), first);
     let canonical = collection.add(second);
@@ -28,6 +30,7 @@ fn diagnostics_collection_deduplicates_exact_diagnostics_on_add() {
     assert_eq!(collection.add(different), different);
 
     canonical.add_related_info(Some(new_compiler_diagnostic(
+        db,
         &diagnostics::X_0_IS_DECLARED_HERE,
         &[&"third"],
     )));
@@ -38,9 +41,11 @@ fn diagnostics_collection_deduplicates_exact_diagnostics_on_add() {
 
 #[test]
 fn diagnostics_collection_preserves_distinct_ad_hoc_messages() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let mut collection = DiagnosticsCollection::default();
-    let first = new_compiler_diagnostic(new_ad_hoc_message("first"), &[]);
-    let second = new_compiler_diagnostic(new_ad_hoc_message("second"), &[]);
+    let first = new_compiler_diagnostic(db, new_ad_hoc_message("first"), &[]);
+    let second = new_compiler_diagnostic(db, new_ad_hoc_message("second"), &[]);
     collection.add(first);
     collection.add(second);
     assert_eq!(collection.get_global_diagnostics().len(), 2);
@@ -48,16 +53,18 @@ fn diagnostics_collection_preserves_distinct_ad_hoc_messages() {
 
 #[test]
 fn ad_hoc_message_keeps_text_after_its_creating_region_drops() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let (message, previous) = {
         let region = Region::new(4096);
         let _scope = region.enter();
-        let text = tsrs_core::alloc_str("expected {0} here");
+        let text = tsrs_core::alloc_str(db, "expected {0} here");
         (new_ad_hoc_message(text), region.weak())
     };
     assert!(previous.upgrade().is_none());
     let current = Region::new(4096);
     let _scope = current.enter();
-    let diagnostic = new_compiler_diagnostic(message.clone(), &[&"x"]);
+    let diagnostic = new_compiler_diagnostic(db, message.clone(), &[&"x"]);
     drop(message);
     assert_eq!(diagnostic.message().unwrap().text(), "expected {0} here");
     assert_eq!(diagnostic.code(), -1);
@@ -67,16 +74,21 @@ fn ad_hoc_message_keeps_text_after_its_creating_region_drops() {
 
 #[test]
 fn copied_messages_do_not_retain_arena_backed_message_records() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let current = Region::new(4096);
     let _scope = current.enter();
     let (runtime, catalog, previous) = {
         let region = Region::new(4096);
         let (runtime, catalog) = {
             let _previous_scope = region.enter();
-            let text = tsrs_core::alloc_str("missing {0}");
-            let message = tsrs_core::alloc(diagnostics::Message::ad_hoc(text));
-            let entry = tsrs_core::alloc(diagnostics::X_0_EXPECTED);
-            (new_diagnostic(None, None, message, &[&"x"]), new_compiler_diagnostic(entry, &[&")"]))
+            let text = tsrs_core::alloc_str(db, "missing {0}");
+            let message = tsrs_core::alloc(db, diagnostics::MessageView::ad_hoc(text));
+            let entry = tsrs_core::alloc(db, diagnostics::X_0_EXPECTED);
+            (
+                new_diagnostic(db, None, None, message, &[&"x"]),
+                new_compiler_diagnostic(db, entry, &[&")"]),
+            )
         };
         (runtime.copy_deep(), catalog.clone_diagnostic(), region.weak())
     };
@@ -87,6 +99,8 @@ fn copied_messages_do_not_retain_arena_backed_message_records() {
 
 #[test]
 fn copied_diagnostics_keep_build_info_keys_after_snapshot_release() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let current = Region::new(4096);
     let _scope = current.enter();
     let (shallow, deep, previous) = {
@@ -95,6 +109,7 @@ fn copied_diagnostics_keep_build_info_keys_after_snapshot_release() {
             let _previous_scope = region.enter();
             let key = String::from("_0_expected_1005");
             new_diagnostic_from_serialized(
+                db,
                 None,
                 TextRange::synthetic(),
                 1005,
@@ -120,6 +135,8 @@ fn copied_diagnostics_keep_build_info_keys_after_snapshot_release() {
 
 #[test]
 fn copied_external_diagnostics_keep_localized_text_after_snapshot_release() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let current = Region::new(4096);
     let _scope = current.enter();
     let (shallow, deep, previous) = {
@@ -127,14 +144,15 @@ fn copied_external_diagnostics_keep_localized_text_after_snapshot_release() {
         let diagnostic = {
             let _previous_scope = region.enter();
             new_diagnostic_from_serialized(
+                db,
                 None,
                 TextRange::synthetic(),
                 123,
                 Category::Warning,
                 SerializedMessage {
-                    key: diagnostics::Key(tsrs_core::alloc_str("external_123")),
-                    source: tsrs_core::alloc_str("mapper"),
-                    message_text: tsrs_core::alloc_str("literal {0}"),
+                    key: diagnostics::Key(tsrs_core::alloc_str(db, "external_123")),
+                    source: tsrs_core::alloc_str(db, "mapper"),
+                    message_text: tsrs_core::alloc_str(db, "literal {0}"),
                 },
                 vec![String::from("unsubstituted")],
                 &[],
@@ -157,13 +175,15 @@ fn copied_external_diagnostics_keep_localized_text_after_snapshot_release() {
 
 #[test]
 fn external_diagnostic_identity() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let loc = TextRange::new(1, 2);
-    let first = new_external_diagnostic(None, loc, "mapper-a", Category::Error, 0, "first");
+    let first = new_external_diagnostic(db, None, loc, "mapper-a", Category::Error, 0, "first");
     let all = [
         first,
-        new_external_diagnostic(None, loc, "mapper-a", Category::Error, 0, "second"),
-        new_external_diagnostic(None, loc, "mapper-b", Category::Error, 0, "first"),
-        new_external_diagnostic(None, loc, "mapper-a", Category::Warning, 0, "first"),
+        new_external_diagnostic(db, None, loc, "mapper-a", Category::Error, 0, "second"),
+        new_external_diagnostic(db, None, loc, "mapper-b", Category::Error, 0, "first"),
+        new_external_diagnostic(db, None, loc, "mapper-a", Category::Warning, 0, "first"),
     ];
     let mut collection = DiagnosticsCollection::default();
     for &diagnostic in &all {
@@ -178,7 +198,9 @@ fn external_diagnostic_identity() {
 // the virtual one; a partial span or an external source shows the stored arguments, which never change.
 #[test]
 fn display_message_args_substitutes_complete_alias() {
-    let f = tsrs_ast::NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = tsrs_ast::NodeFactory::fresh(db);
     let statements = f.new_node_list(vec![]);
     let eof = f.new_token(tsrs_ast::Kind::EndOfFile);
     let opts =
@@ -202,6 +224,7 @@ fn display_message_args_substitutes_complete_alias() {
     });
 
     let alias = new_diagnostic(
+        db,
         Some(file),
         TextRange::new(4, 11),
         &diagnostics::CANNOT_FIND_NAME_0,
@@ -210,6 +233,7 @@ fn display_message_args_substitutes_complete_alias() {
     assert_eq!(alias.localize(), "Cannot find name 'x'.");
     assert_eq!(alias.message_args(), ["__alias"]);
     let partial = new_diagnostic(
+        db,
         Some(file),
         TextRange::new(5, 11),
         &diagnostics::CANNOT_FIND_NAME_0,
@@ -218,6 +242,7 @@ fn display_message_args_substitutes_complete_alias() {
     assert_eq!(partial.localize(), "Cannot find name '__alias'.");
     let message = &diagnostics::CANNOT_FIND_NAME_0;
     let external = new_diagnostic_from_serialized(
+        db,
         Some(file),
         TextRange::new(4, 11),
         message.code(),

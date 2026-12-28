@@ -17,24 +17,26 @@ use crate::spanmap::Feature;
 // CodeFixProvider represents a provider for a specific type of code fix
 pub struct CodeFixProvider {
     pub(crate) error_codes: &'static [i32],
-    pub(crate) get_code_actions:
-        fn(ctx: &Context, fix_context: &CodeFixContext) -> Result<Vec<CodeAction>, lsproto::Error>,
+    pub(crate) get_code_actions: for<'db> fn(
+        ctx: &Context,
+        fix_context: &CodeFixContext<'db, '_>,
+    ) -> Result<Vec<CodeAction>, lsproto::Error>,
     pub(crate) get_all_code_actions: Option<
-        fn(
+        for<'db> fn(
             ctx: &Context,
-            fix_context: &CodeFixContext,
+            fix_context: &CodeFixContext<'db, '_>,
         ) -> Result<Option<CombinedCodeActions>, lsproto::Error>,
     >,
 }
 
 // codeactions.go:29
 // CodeFixContext contains the context needed to generate code fixes
-pub struct CodeFixContext<'a> {
-    pub(crate) source_file: P<SourceFile>,
+pub struct CodeFixContext<'db, 'a> {
+    pub(crate) source_file: P<'db, SourceFile<'db>>,
     pub(crate) span: TextRange,
     pub(crate) error_code: i32,
-    pub(crate) program: &'a Program,
-    pub(crate) ls: &'a LanguageService,
+    pub(crate) program: &'a Program<'db>,
+    pub(crate) ls: &'a LanguageService<'db>,
     pub(crate) diagnostic: Option<&'a lsproto::Diagnostic>,
 }
 
@@ -102,7 +104,7 @@ fn code_fix_providers() -> &'static [&'static CodeFixProvider] {
     &PROVIDERS
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // codeactions.go:80
     // ProvideCodeActions returns code actions for the given range and context
     pub fn provide_code_actions(
@@ -202,8 +204,8 @@ impl LanguageService {
     fn get_fix_all_quick_fixes(
         &self,
         ctx: &Context,
-        program: &Program,
-        file: P<SourceFile>,
+        program: &Program<'db>,
+        file: P<'db, SourceFile<'db>>,
         uri: &lsproto::DocumentUri,
         fix_id_seen: &OrderedMap<String, &'static CodeFixProvider>,
     ) -> Result<Vec<lsproto::CommandOrCodeAction>, lsproto::Error> {
@@ -264,8 +266,8 @@ impl LanguageService {
     fn create_fix_all_action(
         &self,
         ctx: &Context,
-        program: &Program,
-        file: P<SourceFile>,
+        program: &Program<'db>,
+        file: P<'db, SourceFile<'db>>,
         uri: &lsproto::DocumentUri,
     ) -> Result<Option<lsproto::CommandOrCodeAction>, lsproto::Error> {
         let kind = lsproto::CodeActionKind::SOURCE_FIX_ALL_TS;
@@ -317,8 +319,8 @@ impl LanguageService {
     fn create_organize_imports_action(
         &self,
         ctx: &Context,
-        program: &Program,
-        file: P<SourceFile>,
+        program: &Program<'db>,
+        file: P<'db, SourceFile<'db>>,
         kind: lsproto::CodeActionKind,
     ) -> lsproto::CommandOrCodeAction {
         let title = get_organize_imports_action_title(&kind);
@@ -364,10 +366,10 @@ impl LanguageService {
 // hasMultipleFixableDiagnostics returns true if the file has at least 2 diagnostics
 // matching the given error codes. Checks all diagnostic sources (semantic,
 // syntactic, suggestion, declaration) to match ProvideDiagnostics.
-fn has_multiple_fixable_diagnostics(
+fn has_multiple_fixable_diagnostics<'db>(
     ctx: &Context,
-    program: &Program,
-    file: P<SourceFile>,
+    program: &Program<'db>,
+    file: P<'db, SourceFile<'db>>,
     error_codes: &[i32],
 ) -> bool {
     let all_diags = get_all_diagnostics(ctx, program, file);
@@ -392,7 +394,10 @@ fn code_fix_provider_matches_lsp_diagnostic(
 }
 
 // codeactions.go:220
-pub fn is_fixable_diagnostic(diagnostic: P<Diagnostic>, error_codes: &[i32]) -> bool {
+pub fn is_fixable_diagnostic<'db>(
+    diagnostic: P<'db, Diagnostic<'db>>,
+    error_codes: &[i32],
+) -> bool {
     diagnostic.source().is_empty() && contains_error_code(error_codes, diagnostic.code())
 }
 

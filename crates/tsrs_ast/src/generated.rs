@@ -14,135 +14,135 @@ use crate::visitor::{ChildVisitor, required_child, required_nilable_child, same_
 
 // ── Base structs ──────────────────────────────────────────────────────────
 
-pub struct IterationStatementBase {
-    flow_node_base: FlowNodeBase,
-    statement: P<Node>,
+pub struct IterationStatementBase<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    statement: P<'db, Node<'db>>,
 }
 
-pub struct NodeWithTypeArgumentsBase {
-    type_arguments: Option<P<NodeList>>,
+pub struct NodeWithTypeArgumentsBase<'db> {
+    type_arguments: Option<P<'db, NodeList<'db>>>,
 }
 
-pub struct DeclarationBase {
-    pub symbol: OwnedCell<Option<P<Symbol>>>,
+pub struct DeclarationBase<'db> {
+    pub symbol: OwnedCell<Option<P<'db, Symbol<'db>>>>,
 }
 
-impl DeclarationBase {
+impl<'db> DeclarationBase<'db> {
     #[inline]
-    pub fn symbol(&self) -> Option<P<Symbol>> {
+    pub fn symbol(&self) -> Option<P<'db, Symbol<'db>>> {
         self.symbol.get()
     }
     #[inline]
-    pub fn set_symbol(&self, value: Option<P<Symbol>>) {
+    pub fn set_symbol(&self, value: Option<P<'db, Symbol<'db>>>) {
         self.symbol.set(value);
     }
 }
 
-pub struct ExportableBase {
-    pub local_symbol: OwnedCell<Option<P<Symbol>>>,
+pub struct ExportableBase<'db> {
+    pub local_symbol: OwnedCell<Option<P<'db, Symbol<'db>>>>,
 }
 
-pub struct ModifiersBase {
-    modifiers: OwnedCell<Option<P<ModifierList>>>,
+pub struct ModifiersBase<'db> {
+    modifiers: OwnedCell<Option<P<'db, ModifierList<'db>>>>,
 }
 
-pub struct LocalsContainerBase {
-    pub locals: OwnedCell<Option<P<SymbolTable>>>,
-    pub next_container: OwnedCell<Option<P<Node>>>,
+pub struct LocalsContainerBase<'db> {
+    pub locals: OwnedCell<Option<P<'db, SymbolTable<'db>>>>,
+    pub next_container: OwnedCell<Option<P<'db, Node<'db>>>>,
 }
 
-impl LocalsContainerBase {
+impl<'db> LocalsContainerBase<'db> {
     #[inline]
-    pub fn set_locals(&self, value: Option<P<SymbolTable>>) {
+    pub fn set_locals(&self, value: Option<P<'db, SymbolTable<'db>>>) {
         self.locals.set(value);
     }
 }
 
-pub struct FlowNodeBase {
-    pub(crate) flow_node: OwnedCell<Option<P<FlowNode>>>,
+pub struct FlowNodeBase<'db> {
+    pub(crate) flow_node: OwnedCell<Option<P<'db, FlowNode<'db>>>>,
 }
 
-pub struct FunctionLikeBase {
-    locals_container_base: LocalsContainerBase,
-    pub type_parameters: OwnedCell<Option<P<NodeList>>>,
-    pub parameters: OwnedCell<Option<P<NodeList>>>,
-    pub type_: OwnedCell<Option<P<Node>>>,
-    pub full_signature: OwnedCell<Option<P<Node>>>,
+pub struct FunctionLikeBase<'db> {
+    locals_container_base: LocalsContainerBase<'db>,
+    pub type_parameters: OwnedCell<Option<P<'db, NodeList<'db>>>>,
+    pub parameters: OwnedCell<Option<P<'db, NodeList<'db>>>>,
+    pub type_: OwnedCell<Option<P<'db, Node<'db>>>>,
+    pub full_signature: OwnedCell<Option<P<'db, Node<'db>>>>,
 }
 
-impl FunctionLikeBase {
+impl<'db> FunctionLikeBase<'db> {
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.type_parameters.get()
     }
     #[inline]
-    pub fn parameters(&self) -> Option<P<NodeList>> {
+    pub fn parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.parameters.get()
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.type_.get()
     }
     #[inline]
-    pub fn full_signature(&self) -> Option<P<Node>> {
+    pub fn full_signature(&self) -> Option<P<'db, Node<'db>>> {
         self.full_signature.get()
     }
 }
 
-pub struct BodyBase {
-    pub asterisk_token: Option<P<Node>>,
-    pub body: Option<P<Node>>,
-    pub end_flow_node: OwnedCell<Option<P<FlowNode>>>,
+pub struct BodyBase<'db> {
+    pub asterisk_token: Option<P<'db, Node<'db>>>,
+    pub body: Option<P<'db, Node<'db>>>,
+    pub end_flow_node: OwnedCell<Option<P<'db, FlowNode<'db>>>>,
 }
 
-impl BodyBase {
+impl<'db> BodyBase<'db> {
     #[inline]
-    pub fn end_flow_node(&self) -> Option<P<FlowNode>> {
+    pub fn end_flow_node(&self) -> Option<P<'db, FlowNode<'db>>> {
         self.end_flow_node.get()
     }
 }
 
-pub struct ClassLikeBase {
-    exportable_base: ExportableBase,
-    modifiers_base: ModifiersBase,
-    locals_container_base: LocalsContainerBase,
-    name: Option<P<Node>>,
-    pub type_parameters: OwnedCell<Option<P<NodeList>>>,
-    pub heritage_clauses: OwnedCell<Option<P<NodeList>>>,
-    pub members: P<NodeList>,
+pub struct ClassLikeBase<'db> {
+    exportable_base: ExportableBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    locals_container_base: LocalsContainerBase<'db>,
+    name: Option<P<'db, Node<'db>>>,
+    pub type_parameters: OwnedCell<Option<P<'db, NodeList<'db>>>>,
+    pub heritage_clauses: OwnedCell<Option<P<'db, NodeList<'db>>>>,
+    pub members: P<'db, NodeList<'db>>,
 }
 
-impl ClassLikeBase {
+impl<'db> ClassLikeBase<'db> {
     #[inline]
-    pub(crate) fn name(&self) -> Option<P<Node>> {
+    pub(crate) fn name(&self) -> Option<P<'db, Node<'db>>> {
         self.name
     }
     #[inline]
-    pub(crate) fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub(crate) fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.type_parameters.get()
     }
     #[inline]
-    pub fn heritage_clauses(&self) -> Option<P<NodeList>> {
+    pub fn heritage_clauses(&self) -> Option<P<'db, NodeList<'db>>> {
         self.heritage_clauses.get()
     }
     #[inline]
-    pub fn members(&self) -> P<NodeList> {
+    pub fn members(&self) -> P<'db, NodeList<'db>> {
         self.members
     }
     #[inline]
-    pub(crate) fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub(crate) fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
 }
 
-pub struct LiteralLikeNodeBase {
-    pub text: PackedStr,
+pub struct LiteralLikeNodeBase<'db> {
+    pub text: PackedStr<'db>,
     pub token_flags: OwnedCell<TokenFlags>,
 }
 
-impl LiteralLikeNodeBase {
+impl<'db> LiteralLikeNodeBase<'db> {
     #[inline]
-    pub fn text(&self) -> &'static str {
+    pub fn text(&self) -> &'db str {
         self.text.as_str()
     }
     #[inline]
@@ -151,437 +151,439 @@ impl LiteralLikeNodeBase {
     }
 }
 
-pub struct TemplateLiteralLikeNodeBase {
-    pub literal_like_node_base: LiteralLikeNodeBase,
-    pub raw_text: &'static str,
+pub struct TemplateLiteralLikeNodeBase<'db> {
+    pub literal_like_node_base: LiteralLikeNodeBase<'db>,
+    pub raw_text: &'db str,
     pub template_flags: TokenFlags,
 }
 
-pub struct NamedMemberBase {
-    modifiers_base: ModifiersBase,
-    name: P<Node>,
-    pub postfix_token: Option<P<Node>>,
+pub struct NamedMemberBase<'db> {
+    modifiers_base: ModifiersBase<'db>,
+    name: P<'db, Node<'db>>,
+    pub postfix_token: Option<P<'db, Node<'db>>>,
 }
 
-pub struct UnionOrIntersectionTypeNodeBase {
-    pub types: P<NodeList>,
+pub struct UnionOrIntersectionTypeNodeBase<'db> {
+    pub types: P<'db, NodeList<'db>>,
 }
 
-pub struct JSDocTagBase {
-    pub(crate) tag_name: P<Node>,
-    pub(crate) comment: Option<P<NodeList>>,
+pub struct JSDocTagBase<'db> {
+    pub(crate) tag_name: P<'db, Node<'db>>,
+    pub(crate) comment: Option<P<'db, NodeList<'db>>>,
 }
 
-pub struct CaseOrDefaultClauseBase {
-    pub statements: P<NodeList>,
-    pub fallthrough_flow_node: OwnedCell<Option<P<FlowNode>>>,
+pub struct CaseOrDefaultClauseBase<'db> {
+    pub statements: P<'db, NodeList<'db>>,
+    pub fallthrough_flow_node: OwnedCell<Option<P<'db, FlowNode<'db>>>>,
 }
 
-impl CaseOrDefaultClauseBase {
+impl<'db> CaseOrDefaultClauseBase<'db> {
     #[inline]
-    pub fn statements(&self) -> P<NodeList> {
+    pub fn statements(&self) -> P<'db, NodeList<'db>> {
         self.statements
     }
     #[inline]
-    pub fn fallthrough_flow_node(&self) -> Option<P<FlowNode>> {
+    pub fn fallthrough_flow_node(&self) -> Option<P<'db, FlowNode<'db>>> {
         self.fallthrough_flow_node.get()
     }
     #[inline]
-    pub fn set_fallthrough_flow_node(&self, value: Option<P<FlowNode>>) {
+    pub fn set_fallthrough_flow_node(&self, value: Option<P<'db, FlowNode<'db>>>) {
         self.fallthrough_flow_node.set(value);
     }
 }
 
-pub struct JSDocCommentBase {
-    text: &'static [&'static str],
+pub struct JSDocCommentBase<'db> {
+    pub(crate) db: crate::Db<'db>,
+    text: &'db [&'db str],
 }
 
 // ── Node data structs ─────────────────────────────────────────────────────
 
+#[doc(hidden)]
 pub struct Token;
 
-pub struct PrivateIdentifier {
-    text: PackedStr,
+pub struct PrivateIdentifier<'db> {
+    text: PackedStr<'db>,
 }
 
-impl PrivateIdentifier {
+impl<'db> PrivateIdentifier<'db> {
     #[inline]
-    pub fn text(&self) -> &'static str {
+    pub fn text(&self) -> &'db str {
         self.text.as_str()
     }
 }
 
-pub struct QualifiedName {
-    flow_node_base: FlowNodeBase,
-    pub left: P<Node>,
-    pub right: P<Node>,
+pub struct QualifiedName<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    pub left: P<'db, Node<'db>>,
+    pub right: P<'db, Node<'db>>,
 }
 
-impl QualifiedName {
+impl<'db> QualifiedName<'db> {
     #[inline]
-    pub fn left(&self) -> P<Node> {
+    pub fn left(&self) -> P<'db, Node<'db>> {
         self.left
     }
     #[inline]
-    pub fn right(&self) -> P<Node> {
+    pub fn right(&self) -> P<'db, Node<'db>> {
         self.right
     }
 }
 
-pub struct ComputedPropertyName {
-    pub expression: P<Node>,
+pub struct ComputedPropertyName<'db> {
+    pub expression: P<'db, Node<'db>>,
 }
 
-impl ComputedPropertyName {
+impl<'db> ComputedPropertyName<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
 }
 
-pub struct Decorator {
-    pub expression: P<Node>,
+pub struct Decorator<'db> {
+    pub expression: P<'db, Node<'db>>,
 }
 
-impl Decorator {
+impl<'db> Decorator<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
 }
 
-pub struct EmptyStatement {
-    flow_node_base: FlowNodeBase,
+pub struct EmptyStatement<'db> {
+    flow_node_base: FlowNodeBase<'db>,
 }
 
-pub struct IfStatement {
-    flow_node_base: FlowNodeBase,
-    pub expression: P<Node>,
-    pub then_statement: P<Node>,
-    pub else_statement: Option<P<Node>>,
+pub struct IfStatement<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    pub expression: P<'db, Node<'db>>,
+    pub then_statement: P<'db, Node<'db>>,
+    pub else_statement: Option<P<'db, Node<'db>>>,
 }
 
-impl IfStatement {
+impl<'db> IfStatement<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
     #[inline]
-    pub fn then_statement(&self) -> P<Node> {
+    pub fn then_statement(&self) -> P<'db, Node<'db>> {
         self.then_statement
     }
     #[inline]
-    pub fn else_statement(&self) -> Option<P<Node>> {
+    pub fn else_statement(&self) -> Option<P<'db, Node<'db>>> {
         self.else_statement
     }
 }
 
-pub struct DoStatement {
-    iteration_statement_base: IterationStatementBase,
-    pub expression: P<Node>,
+pub struct DoStatement<'db> {
+    iteration_statement_base: IterationStatementBase<'db>,
+    pub expression: P<'db, Node<'db>>,
 }
 
-impl DoStatement {
+impl<'db> DoStatement<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
     #[inline]
-    pub fn statement(&self) -> P<Node> {
+    pub fn statement(&self) -> P<'db, Node<'db>> {
         self.iteration_statement_base.statement
     }
 }
 
-pub struct WhileStatement {
-    iteration_statement_base: IterationStatementBase,
-    pub expression: P<Node>,
+pub struct WhileStatement<'db> {
+    iteration_statement_base: IterationStatementBase<'db>,
+    pub expression: P<'db, Node<'db>>,
 }
 
-impl WhileStatement {
+impl<'db> WhileStatement<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
     #[inline]
-    pub fn statement(&self) -> P<Node> {
+    pub fn statement(&self) -> P<'db, Node<'db>> {
         self.iteration_statement_base.statement
     }
 }
 
-pub struct ForStatement {
-    iteration_statement_base: IterationStatementBase,
-    locals_container_base: LocalsContainerBase,
-    pub initializer: Option<P<Node>>,
-    pub condition: Option<P<Node>>,
-    pub incrementor: Option<P<Node>>,
+pub struct ForStatement<'db> {
+    iteration_statement_base: IterationStatementBase<'db>,
+    locals_container_base: LocalsContainerBase<'db>,
+    pub initializer: Option<P<'db, Node<'db>>>,
+    pub condition: Option<P<'db, Node<'db>>>,
+    pub incrementor: Option<P<'db, Node<'db>>>,
 }
 
-impl ForStatement {
+impl<'db> ForStatement<'db> {
     #[inline]
-    pub fn initializer(&self) -> Option<P<Node>> {
+    pub fn initializer(&self) -> Option<P<'db, Node<'db>>> {
         self.initializer
     }
     #[inline]
-    pub fn condition(&self) -> Option<P<Node>> {
+    pub fn condition(&self) -> Option<P<'db, Node<'db>>> {
         self.condition
     }
     #[inline]
-    pub fn incrementor(&self) -> Option<P<Node>> {
+    pub fn incrementor(&self) -> Option<P<'db, Node<'db>>> {
         self.incrementor
     }
     #[inline]
-    pub fn statement(&self) -> P<Node> {
+    pub fn statement(&self) -> P<'db, Node<'db>> {
         self.iteration_statement_base.statement
     }
 }
 
-pub struct ForInOrOfStatement {
-    flow_node_base: FlowNodeBase,
-    locals_container_base: LocalsContainerBase,
-    pub await_modifier: Option<P<Node>>,
-    pub initializer: P<Node>,
-    pub expression: P<Node>,
-    pub statement: P<Node>,
+pub struct ForInOrOfStatement<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    locals_container_base: LocalsContainerBase<'db>,
+    pub await_modifier: Option<P<'db, Node<'db>>>,
+    pub initializer: P<'db, Node<'db>>,
+    pub expression: P<'db, Node<'db>>,
+    pub statement: P<'db, Node<'db>>,
 }
 
-impl ForInOrOfStatement {
+impl<'db> ForInOrOfStatement<'db> {
     #[inline]
-    pub fn await_modifier(&self) -> Option<P<Node>> {
+    pub fn await_modifier(&self) -> Option<P<'db, Node<'db>>> {
         self.await_modifier
     }
     #[inline]
-    pub fn initializer(&self) -> P<Node> {
+    pub fn initializer(&self) -> P<'db, Node<'db>> {
         self.initializer
     }
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
     #[inline]
-    pub fn statement(&self) -> P<Node> {
+    pub fn statement(&self) -> P<'db, Node<'db>> {
         self.statement
     }
 }
 
-pub struct BreakStatement {
-    flow_node_base: FlowNodeBase,
-    pub(crate) label: Option<P<Node>>,
+pub struct BreakStatement<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    pub(crate) label: Option<P<'db, Node<'db>>>,
 }
 
-impl BreakStatement {
+impl<'db> BreakStatement<'db> {
     #[inline]
-    pub fn label(&self) -> Option<P<Node>> {
+    pub fn label(&self) -> Option<P<'db, Node<'db>>> {
         self.label
     }
 }
 
-pub struct ContinueStatement {
-    flow_node_base: FlowNodeBase,
-    pub(crate) label: Option<P<Node>>,
+pub struct ContinueStatement<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    pub(crate) label: Option<P<'db, Node<'db>>>,
 }
 
-impl ContinueStatement {
+impl<'db> ContinueStatement<'db> {
     #[inline]
-    pub fn label(&self) -> Option<P<Node>> {
+    pub fn label(&self) -> Option<P<'db, Node<'db>>> {
         self.label
     }
 }
 
-pub struct ReturnStatement {
-    flow_node_base: FlowNodeBase,
-    pub(crate) expression: OwnedCell<Option<P<Node>>>,
+pub struct ReturnStatement<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    pub(crate) expression: OwnedCell<Option<P<'db, Node<'db>>>>,
 }
 
-impl ReturnStatement {
+impl<'db> ReturnStatement<'db> {
     #[inline]
-    pub fn expression(&self) -> Option<P<Node>> {
+    pub fn expression(&self) -> Option<P<'db, Node<'db>>> {
         self.expression.get()
     }
 }
 
-pub struct WithStatement {
-    flow_node_base: FlowNodeBase,
-    pub expression: P<Node>,
-    pub(crate) statement: P<Node>,
+pub struct WithStatement<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    pub expression: P<'db, Node<'db>>,
+    pub(crate) statement: P<'db, Node<'db>>,
 }
 
-impl WithStatement {
+impl<'db> WithStatement<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
     #[inline]
-    pub fn statement(&self) -> P<Node> {
+    pub fn statement(&self) -> P<'db, Node<'db>> {
         self.statement
     }
 }
 
-pub struct SwitchStatement {
-    flow_node_base: FlowNodeBase,
-    pub expression: P<Node>,
-    pub case_block: P<Node>,
+pub struct SwitchStatement<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    pub expression: P<'db, Node<'db>>,
+    pub case_block: P<'db, Node<'db>>,
 }
 
-impl SwitchStatement {
+impl<'db> SwitchStatement<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
     #[inline]
-    pub fn case_block(&self) -> P<Node> {
+    pub fn case_block(&self) -> P<'db, Node<'db>> {
         self.case_block
     }
 }
 
-pub struct CaseBlock {
-    locals_container_base: LocalsContainerBase,
-    pub clauses: P<NodeList>,
+pub struct CaseBlock<'db> {
+    locals_container_base: LocalsContainerBase<'db>,
+    pub clauses: P<'db, NodeList<'db>>,
 }
 
-impl CaseBlock {
+impl<'db> CaseBlock<'db> {
     #[inline]
-    pub fn clauses(&self) -> P<NodeList> {
+    pub fn clauses(&self) -> P<'db, NodeList<'db>> {
         self.clauses
     }
 }
 
-pub struct CaseClause {
-    pub case_or_default_clause_base: CaseOrDefaultClauseBase,
-    pub expression: P<Node>,
+pub struct CaseClause<'db> {
+    pub case_or_default_clause_base: CaseOrDefaultClauseBase<'db>,
+    pub expression: P<'db, Node<'db>>,
 }
 
-impl CaseClause {
+impl<'db> CaseClause<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
     #[inline]
-    pub fn statements(&self) -> P<NodeList> {
+    pub fn statements(&self) -> P<'db, NodeList<'db>> {
         self.case_or_default_clause_base.statements
     }
     #[inline]
-    pub fn fallthrough_flow_node(&self) -> Option<P<FlowNode>> {
+    pub fn fallthrough_flow_node(&self) -> Option<P<'db, FlowNode<'db>>> {
         self.case_or_default_clause_base.fallthrough_flow_node.get()
     }
     #[inline]
-    pub fn set_fallthrough_flow_node(&self, value: Option<P<FlowNode>>) {
+    pub fn set_fallthrough_flow_node(&self, value: Option<P<'db, FlowNode<'db>>>) {
         self.case_or_default_clause_base.fallthrough_flow_node.set(value);
     }
 }
 
-pub struct DefaultClause {
-    pub case_or_default_clause_base: CaseOrDefaultClauseBase,
+pub struct DefaultClause<'db> {
+    pub case_or_default_clause_base: CaseOrDefaultClauseBase<'db>,
 }
 
-impl DefaultClause {
+impl<'db> DefaultClause<'db> {
     #[inline]
-    pub fn statements(&self) -> P<NodeList> {
+    pub fn statements(&self) -> P<'db, NodeList<'db>> {
         self.case_or_default_clause_base.statements
     }
     #[inline]
-    pub fn fallthrough_flow_node(&self) -> Option<P<FlowNode>> {
+    pub fn fallthrough_flow_node(&self) -> Option<P<'db, FlowNode<'db>>> {
         self.case_or_default_clause_base.fallthrough_flow_node.get()
     }
     #[inline]
-    pub fn set_fallthrough_flow_node(&self, value: Option<P<FlowNode>>) {
+    pub fn set_fallthrough_flow_node(&self, value: Option<P<'db, FlowNode<'db>>>) {
         self.case_or_default_clause_base.fallthrough_flow_node.set(value);
     }
 }
 
-pub struct ThrowStatement {
-    flow_node_base: FlowNodeBase,
-    pub(crate) expression: P<Node>,
+pub struct ThrowStatement<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    pub(crate) expression: P<'db, Node<'db>>,
 }
 
-impl ThrowStatement {
+impl<'db> ThrowStatement<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
 }
 
-pub struct TryStatement {
-    flow_node_base: FlowNodeBase,
-    pub try_block: P<Node>,
-    pub catch_clause: Option<P<Node>>,
-    pub finally_block: Option<P<Node>>,
+pub struct TryStatement<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    pub try_block: P<'db, Node<'db>>,
+    pub catch_clause: Option<P<'db, Node<'db>>>,
+    pub finally_block: Option<P<'db, Node<'db>>>,
 }
 
-impl TryStatement {
+impl<'db> TryStatement<'db> {
     #[inline]
-    pub fn try_block(&self) -> P<Node> {
+    pub fn try_block(&self) -> P<'db, Node<'db>> {
         self.try_block
     }
     #[inline]
-    pub fn catch_clause(&self) -> Option<P<Node>> {
+    pub fn catch_clause(&self) -> Option<P<'db, Node<'db>>> {
         self.catch_clause
     }
     #[inline]
-    pub fn finally_block(&self) -> Option<P<Node>> {
+    pub fn finally_block(&self) -> Option<P<'db, Node<'db>>> {
         self.finally_block
     }
 }
 
-pub struct CatchClause {
-    locals_container_base: LocalsContainerBase,
-    pub variable_declaration: Option<P<Node>>,
-    pub block: P<Node>,
+pub struct CatchClause<'db> {
+    locals_container_base: LocalsContainerBase<'db>,
+    pub variable_declaration: Option<P<'db, Node<'db>>>,
+    pub block: P<'db, Node<'db>>,
 }
 
-impl CatchClause {
+impl<'db> CatchClause<'db> {
     #[inline]
-    pub fn variable_declaration(&self) -> Option<P<Node>> {
+    pub fn variable_declaration(&self) -> Option<P<'db, Node<'db>>> {
         self.variable_declaration
     }
     #[inline]
-    pub fn block(&self) -> P<Node> {
+    pub fn block(&self) -> P<'db, Node<'db>> {
         self.block
     }
 }
 
-pub struct DebuggerStatement {
-    flow_node_base: FlowNodeBase,
+pub struct DebuggerStatement<'db> {
+    flow_node_base: FlowNodeBase<'db>,
 }
 
-pub struct LabeledStatement {
-    flow_node_base: FlowNodeBase,
-    pub label: P<Node>,
-    pub statement: P<Node>,
+pub struct LabeledStatement<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    pub label: P<'db, Node<'db>>,
+    pub statement: P<'db, Node<'db>>,
 }
 
-impl LabeledStatement {
+impl<'db> LabeledStatement<'db> {
     #[inline]
-    pub fn label(&self) -> P<Node> {
+    pub fn label(&self) -> P<'db, Node<'db>> {
         self.label
     }
     #[inline]
-    pub fn statement(&self) -> P<Node> {
+    pub fn statement(&self) -> P<'db, Node<'db>> {
         self.statement
     }
 }
 
-pub struct ExpressionStatement {
-    flow_node_base: FlowNodeBase,
-    pub expression: P<Node>,
+pub struct ExpressionStatement<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    pub expression: P<'db, Node<'db>>,
 }
 
-impl ExpressionStatement {
+impl<'db> ExpressionStatement<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
 }
 
-pub struct Block {
-    flow_node_base: FlowNodeBase,
-    locals_container_base: LocalsContainerBase,
-    pub statements: P<NodeList>,
+pub struct Block<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    locals_container_base: LocalsContainerBase<'db>,
+    pub statements: P<'db, NodeList<'db>>,
     pub multi_line: bool,
 }
 
-impl Block {
+impl<'db> Block<'db> {
     #[inline]
-    pub fn statements(&self) -> P<NodeList> {
+    pub fn statements(&self) -> P<'db, NodeList<'db>> {
         self.statements
     }
     #[inline]
@@ -590,1037 +592,1038 @@ impl Block {
     }
 }
 
-pub struct VariableStatement {
-    flow_node_base: FlowNodeBase,
-    modifiers_base: ModifiersBase,
-    pub declaration_list: P<Node>,
+pub struct VariableStatement<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    pub declaration_list: P<'db, Node<'db>>,
 }
 
-impl VariableStatement {
+impl<'db> VariableStatement<'db> {
     #[inline]
-    pub fn declaration_list(&self) -> P<Node> {
+    pub fn declaration_list(&self) -> P<'db, Node<'db>> {
         self.declaration_list
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct VariableDeclaration {
-    declaration_base: DeclarationBase,
-    exportable_base: ExportableBase,
-    pub name: P<Node>,
-    exclamation_token: Option<P<Node>>,
-    pub(crate) type_: OwnedCell<Option<P<Node>>>,
-    pub(crate) initializer: OwnedCell<Option<P<Node>>>,
+pub struct VariableDeclaration<'db> {
+    declaration_base: DeclarationBase<'db>,
+    exportable_base: ExportableBase<'db>,
+    pub name: P<'db, Node<'db>>,
+    exclamation_token: Option<P<'db, Node<'db>>>,
+    pub(crate) type_: OwnedCell<Option<P<'db, Node<'db>>>>,
+    pub(crate) initializer: OwnedCell<Option<P<'db, Node<'db>>>>,
 }
 
-impl VariableDeclaration {
+impl<'db> VariableDeclaration<'db> {
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
     #[inline]
-    pub fn exclamation_token(&self) -> Option<P<Node>> {
+    pub fn exclamation_token(&self) -> Option<P<'db, Node<'db>>> {
         self.exclamation_token
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.type_.get()
     }
     #[inline]
-    pub fn initializer(&self) -> Option<P<Node>> {
+    pub fn initializer(&self) -> Option<P<'db, Node<'db>>> {
         self.initializer.get()
     }
 }
 
-pub struct VariableDeclarationList {
-    pub declarations: P<NodeList>,
+pub struct VariableDeclarationList<'db> {
+    pub declarations: P<'db, NodeList<'db>>,
 }
 
-impl VariableDeclarationList {
+impl<'db> VariableDeclarationList<'db> {
     #[inline]
-    pub fn declarations(&self) -> P<NodeList> {
+    pub fn declarations(&self) -> P<'db, NodeList<'db>> {
         self.declarations
     }
 }
 
-pub struct BindingPattern {
-    pub elements: P<NodeList>,
+pub struct BindingPattern<'db> {
+    pub elements: P<'db, NodeList<'db>>,
 }
 
-impl BindingPattern {
+impl<'db> BindingPattern<'db> {
     #[inline]
-    pub fn elements(&self) -> P<NodeList> {
+    pub fn elements(&self) -> P<'db, NodeList<'db>> {
         self.elements
     }
 }
 
-pub struct ParameterDeclaration {
-    rare: Option<P<ParameterDeclarationRare>>,
-    declaration_base: DeclarationBase,
-    modifiers_base: ModifiersBase,
-    pub name: P<Node>,
-    pub question_token: OwnedCell<Option<P<Node>>>,
-    pub type_: OwnedCell<Option<P<Node>>>,
+pub struct ParameterDeclaration<'db> {
+    rare: Option<P<'db, ParameterDeclarationRare<'db>>>,
+    declaration_base: DeclarationBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    pub name: P<'db, Node<'db>>,
+    pub question_token: OwnedCell<Option<P<'db, Node<'db>>>>,
+    pub type_: OwnedCell<Option<P<'db, Node<'db>>>>,
 }
 
-struct ParameterDeclarationRare {
-    dot_dot_dot_token: Option<P<Node>>,
-    initializer: Option<P<Node>>,
+struct ParameterDeclarationRare<'db> {
+    dot_dot_dot_token: Option<P<'db, Node<'db>>>,
+    initializer: Option<P<'db, Node<'db>>>,
 }
 
-impl ParameterDeclaration {
+impl<'db> ParameterDeclaration<'db> {
     #[inline]
-    pub fn dot_dot_dot_token(&self) -> Option<P<Node>> {
+    pub fn dot_dot_dot_token(&self) -> Option<P<'db, Node<'db>>> {
         self.rare?.dot_dot_dot_token
     }
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
     #[inline]
-    pub fn question_token(&self) -> Option<P<Node>> {
+    pub fn question_token(&self) -> Option<P<'db, Node<'db>>> {
         self.question_token.get()
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.type_.get()
     }
     #[inline]
-    pub fn initializer(&self) -> Option<P<Node>> {
+    pub fn initializer(&self) -> Option<P<'db, Node<'db>>> {
         self.rare?.initializer
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct BindingElement {
-    rare: Option<P<BindingElementRare>>,
-    declaration_base: DeclarationBase,
-    exportable_base: ExportableBase,
-    flow_node_base: FlowNodeBase,
-    pub name: Option<P<Node>>,
+pub struct BindingElement<'db> {
+    rare: Option<P<'db, BindingElementRare<'db>>>,
+    declaration_base: DeclarationBase<'db>,
+    exportable_base: ExportableBase<'db>,
+    flow_node_base: FlowNodeBase<'db>,
+    pub name: Option<P<'db, Node<'db>>>,
 }
 
-struct BindingElementRare {
-    dot_dot_dot_token: Option<P<Node>>,
-    property_name: Option<P<Node>>,
-    initializer: Option<P<Node>>,
+struct BindingElementRare<'db> {
+    dot_dot_dot_token: Option<P<'db, Node<'db>>>,
+    property_name: Option<P<'db, Node<'db>>>,
+    initializer: Option<P<'db, Node<'db>>>,
 }
 
-impl BindingElement {
+impl<'db> BindingElement<'db> {
     #[inline]
-    pub fn dot_dot_dot_token(&self) -> Option<P<Node>> {
+    pub fn dot_dot_dot_token(&self) -> Option<P<'db, Node<'db>>> {
         self.rare?.dot_dot_dot_token
     }
     #[inline]
-    pub fn property_name(&self) -> Option<P<Node>> {
+    pub fn property_name(&self) -> Option<P<'db, Node<'db>>> {
         self.rare?.property_name
     }
     #[inline]
-    pub fn name(&self) -> Option<P<Node>> {
+    pub fn name(&self) -> Option<P<'db, Node<'db>>> {
         self.name
     }
     #[inline]
-    pub fn initializer(&self) -> Option<P<Node>> {
+    pub fn initializer(&self) -> Option<P<'db, Node<'db>>> {
         self.rare?.initializer
     }
 }
 
-pub struct MissingDeclaration {
-    flow_node_base: FlowNodeBase,
-    declaration_base: DeclarationBase,
-    modifiers_base: ModifiersBase,
+pub struct MissingDeclaration<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    declaration_base: DeclarationBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
 }
 
-impl MissingDeclaration {
+impl<'db> MissingDeclaration<'db> {
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct FunctionDeclaration {
-    flow_node_base: FlowNodeBase,
-    declaration_base: DeclarationBase,
-    exportable_base: ExportableBase,
-    modifiers_base: ModifiersBase,
-    function_like_base: FunctionLikeBase,
-    pub body_base: BodyBase,
-    name: Option<P<Node>>,
-    return_flow_node: OwnedCell<Option<P<FlowNode>>>,
+pub struct FunctionDeclaration<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    declaration_base: DeclarationBase<'db>,
+    exportable_base: ExportableBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    function_like_base: FunctionLikeBase<'db>,
+    pub body_base: BodyBase<'db>,
+    name: Option<P<'db, Node<'db>>>,
+    return_flow_node: OwnedCell<Option<P<'db, FlowNode<'db>>>>,
 }
 
-impl FunctionDeclaration {
+impl<'db> FunctionDeclaration<'db> {
     #[inline]
-    pub fn name(&self) -> Option<P<Node>> {
+    pub fn name(&self) -> Option<P<'db, Node<'db>>> {
         self.name
     }
     #[inline]
-    pub fn return_flow_node(&self) -> Option<P<FlowNode>> {
+    pub fn return_flow_node(&self) -> Option<P<'db, FlowNode<'db>>> {
         self.return_flow_node.get()
     }
     #[inline]
-    pub fn set_return_flow_node(&self, value: Option<P<FlowNode>>) {
+    pub fn set_return_flow_node(&self, value: Option<P<'db, FlowNode<'db>>>) {
         self.return_flow_node.set(value);
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.type_parameters.get()
     }
     #[inline]
-    pub fn parameters(&self) -> Option<P<NodeList>> {
+    pub fn parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.parameters.get()
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.type_.get()
     }
     #[inline]
-    pub fn full_signature(&self) -> Option<P<Node>> {
+    pub fn full_signature(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.full_signature.get()
     }
     #[inline]
-    pub fn asterisk_token(&self) -> Option<P<Node>> {
+    pub fn asterisk_token(&self) -> Option<P<'db, Node<'db>>> {
         self.body_base.asterisk_token
     }
     #[inline]
-    pub fn body(&self) -> Option<P<Node>> {
+    pub fn body(&self) -> Option<P<'db, Node<'db>>> {
         self.body_base.body
     }
 }
 
-pub struct ClassDeclaration {
-    flow_node_base: FlowNodeBase,
-    declaration_base: DeclarationBase,
-    pub class_like_base: ClassLikeBase,
+pub struct ClassDeclaration<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    declaration_base: DeclarationBase<'db>,
+    pub class_like_base: ClassLikeBase<'db>,
 }
 
-impl ClassDeclaration {
+impl<'db> ClassDeclaration<'db> {
     #[inline]
-    pub fn name(&self) -> Option<P<Node>> {
+    pub fn name(&self) -> Option<P<'db, Node<'db>>> {
         self.class_like_base.name
     }
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.class_like_base.type_parameters.get()
     }
     #[inline]
-    pub fn heritage_clauses(&self) -> Option<P<NodeList>> {
+    pub fn heritage_clauses(&self) -> Option<P<'db, NodeList<'db>>> {
         self.class_like_base.heritage_clauses.get()
     }
     #[inline]
-    pub fn members(&self) -> P<NodeList> {
+    pub fn members(&self) -> P<'db, NodeList<'db>> {
         self.class_like_base.members
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.class_like_base.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.class_like_base.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct ClassExpression {
-    declaration_base: DeclarationBase,
-    pub class_like_base: ClassLikeBase,
+pub struct ClassExpression<'db> {
+    declaration_base: DeclarationBase<'db>,
+    pub class_like_base: ClassLikeBase<'db>,
 }
 
-impl ClassExpression {
+impl<'db> ClassExpression<'db> {
     #[inline]
-    pub fn name(&self) -> Option<P<Node>> {
+    pub fn name(&self) -> Option<P<'db, Node<'db>>> {
         self.class_like_base.name
     }
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.class_like_base.type_parameters.get()
     }
     #[inline]
-    pub fn heritage_clauses(&self) -> Option<P<NodeList>> {
+    pub fn heritage_clauses(&self) -> Option<P<'db, NodeList<'db>>> {
         self.class_like_base.heritage_clauses.get()
     }
     #[inline]
-    pub fn members(&self) -> P<NodeList> {
+    pub fn members(&self) -> P<'db, NodeList<'db>> {
         self.class_like_base.members
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.class_like_base.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.class_like_base.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct HeritageClause {
+pub struct HeritageClause<'db> {
     pub token: Kind,
-    pub types: OwnedCell<P<NodeList>>,
+    pub types: OwnedCell<P<'db, NodeList<'db>>>,
 }
 
-impl HeritageClause {
+impl<'db> HeritageClause<'db> {
     #[inline]
     pub fn token(&self) -> Kind {
         self.token
     }
     #[inline]
-    pub fn types(&self) -> P<NodeList> {
+    pub fn types(&self) -> P<'db, NodeList<'db>> {
         self.types.get()
     }
     #[inline]
-    pub fn set_types(&self, value: P<NodeList>) {
+    pub fn set_types(&self, value: P<'db, NodeList<'db>>) {
         self.types.set(value);
     }
 }
 
-pub struct InterfaceDeclaration {
-    flow_node_base: FlowNodeBase,
-    declaration_base: DeclarationBase,
-    exportable_base: ExportableBase,
-    modifiers_base: ModifiersBase,
-    pub name: P<Node>,
-    pub type_parameters: Option<P<NodeList>>,
-    pub heritage_clauses: Option<P<NodeList>>,
-    pub members: P<NodeList>,
+pub struct InterfaceDeclaration<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    declaration_base: DeclarationBase<'db>,
+    exportable_base: ExportableBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    pub name: P<'db, Node<'db>>,
+    pub type_parameters: Option<P<'db, NodeList<'db>>>,
+    pub heritage_clauses: Option<P<'db, NodeList<'db>>>,
+    pub members: P<'db, NodeList<'db>>,
 }
 
-impl InterfaceDeclaration {
+impl<'db> InterfaceDeclaration<'db> {
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.type_parameters
     }
     #[inline]
-    pub fn heritage_clauses(&self) -> Option<P<NodeList>> {
+    pub fn heritage_clauses(&self) -> Option<P<'db, NodeList<'db>>> {
         self.heritage_clauses
     }
     #[inline]
-    pub fn members(&self) -> P<NodeList> {
+    pub fn members(&self) -> P<'db, NodeList<'db>> {
         self.members
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct TypeAliasDeclaration {
-    flow_node_base: FlowNodeBase,
-    declaration_base: DeclarationBase,
-    exportable_base: ExportableBase,
-    modifiers_base: ModifiersBase,
-    locals_container_base: LocalsContainerBase,
-    name: P<Node>,
-    pub type_parameters: OwnedCell<Option<P<NodeList>>>,
-    pub type_: OwnedCell<Option<P<Node>>>,
+pub struct TypeAliasDeclaration<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    declaration_base: DeclarationBase<'db>,
+    exportable_base: ExportableBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    locals_container_base: LocalsContainerBase<'db>,
+    name: P<'db, Node<'db>>,
+    pub type_parameters: OwnedCell<Option<P<'db, NodeList<'db>>>>,
+    pub type_: OwnedCell<Option<P<'db, Node<'db>>>>,
 }
 
-impl TypeAliasDeclaration {
+impl<'db> TypeAliasDeclaration<'db> {
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.type_parameters.get()
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.type_.get()
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct EnumMember {
-    declaration_base: DeclarationBase,
-    named_member_base: NamedMemberBase,
-    pub initializer: Option<P<Node>>,
+pub struct EnumMember<'db> {
+    declaration_base: DeclarationBase<'db>,
+    named_member_base: NamedMemberBase<'db>,
+    pub initializer: Option<P<'db, Node<'db>>>,
 }
 
-impl EnumMember {
+impl<'db> EnumMember<'db> {
     #[inline]
-    pub fn initializer(&self) -> Option<P<Node>> {
+    pub fn initializer(&self) -> Option<P<'db, Node<'db>>> {
         self.initializer
     }
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.named_member_base.name
     }
     #[inline]
-    pub(crate) fn postfix_token(&self) -> Option<P<Node>> {
+    pub(crate) fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
         self.named_member_base.postfix_token
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.named_member_base.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct EnumDeclaration {
-    flow_node_base: FlowNodeBase,
-    declaration_base: DeclarationBase,
-    exportable_base: ExportableBase,
-    modifiers_base: ModifiersBase,
-    pub name: P<Node>,
-    pub members: P<NodeList>,
+pub struct EnumDeclaration<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    declaration_base: DeclarationBase<'db>,
+    exportable_base: ExportableBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    pub name: P<'db, Node<'db>>,
+    pub members: P<'db, NodeList<'db>>,
 }
 
-impl EnumDeclaration {
+impl<'db> EnumDeclaration<'db> {
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
     #[inline]
-    pub fn members(&self) -> P<NodeList> {
+    pub fn members(&self) -> P<'db, NodeList<'db>> {
         self.members
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct ModuleBlock {
-    flow_node_base: FlowNodeBase,
-    pub statements: P<NodeList>,
+pub struct ModuleBlock<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    pub statements: P<'db, NodeList<'db>>,
 }
 
-impl ModuleBlock {
+impl<'db> ModuleBlock<'db> {
     #[inline]
-    pub fn statements(&self) -> P<NodeList> {
+    pub fn statements(&self) -> P<'db, NodeList<'db>> {
         self.statements
     }
 }
 
-pub struct NotEmittedStatement {
-    flow_node_base: FlowNodeBase,
+pub struct NotEmittedStatement<'db> {
+    flow_node_base: FlowNodeBase<'db>,
 }
 
-pub struct NotEmittedTypeElement {
-    declaration_base: DeclarationBase,
+pub struct NotEmittedTypeElement<'db> {
+    declaration_base: DeclarationBase<'db>,
 }
 
-pub struct ImportDeclaration {
-    flow_node_base: FlowNodeBase,
-    modifiers_base: ModifiersBase,
-    declaration_base: DeclarationBase,
-    pub import_clause: Option<P<Node>>,
-    pub module_specifier: P<Node>,
-    attributes: Option<P<Node>>,
+pub struct ImportDeclaration<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    declaration_base: DeclarationBase<'db>,
+    pub import_clause: Option<P<'db, Node<'db>>>,
+    pub module_specifier: P<'db, Node<'db>>,
+    attributes: Option<P<'db, Node<'db>>>,
 }
 
-impl ImportDeclaration {
+impl<'db> ImportDeclaration<'db> {
     #[inline]
-    pub fn import_clause(&self) -> Option<P<Node>> {
+    pub fn import_clause(&self) -> Option<P<'db, Node<'db>>> {
         self.import_clause
     }
     #[inline]
-    pub fn module_specifier(&self) -> P<Node> {
+    pub fn module_specifier(&self) -> P<'db, Node<'db>> {
         self.module_specifier
     }
     #[inline]
-    pub fn attributes(&self) -> Option<P<Node>> {
+    pub fn attributes(&self) -> Option<P<'db, Node<'db>>> {
         self.attributes
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct ExternalModuleReference {
-    pub(crate) expression: P<Node>,
+pub struct ExternalModuleReference<'db> {
+    pub(crate) expression: P<'db, Node<'db>>,
 }
 
-impl ExternalModuleReference {
+impl<'db> ExternalModuleReference<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
 }
 
-pub struct NamespaceImport {
-    declaration_base: DeclarationBase,
-    exportable_base: ExportableBase,
-    name: P<Node>,
+pub struct NamespaceImport<'db> {
+    declaration_base: DeclarationBase<'db>,
+    exportable_base: ExportableBase<'db>,
+    name: P<'db, Node<'db>>,
 }
 
-impl NamespaceImport {
+impl<'db> NamespaceImport<'db> {
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
 }
 
-pub struct NamedImports {
-    pub elements: P<NodeList>,
+pub struct NamedImports<'db> {
+    pub elements: P<'db, NodeList<'db>>,
 }
 
-impl NamedImports {
+impl<'db> NamedImports<'db> {
     #[inline]
-    pub fn elements(&self) -> P<NodeList> {
+    pub fn elements(&self) -> P<'db, NodeList<'db>> {
         self.elements
     }
 }
 
-pub struct ExportAssignment {
-    flow_node_base: FlowNodeBase,
-    declaration_base: DeclarationBase,
-    modifiers_base: ModifiersBase,
+pub struct ExportAssignment<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    declaration_base: DeclarationBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
     pub is_export_equals: bool,
-    pub(crate) type_: OwnedCell<Option<P<Node>>>,
-    pub(crate) expression: OwnedCell<P<Node>>,
+    pub(crate) type_: OwnedCell<Option<P<'db, Node<'db>>>>,
+    pub(crate) expression: OwnedCell<P<'db, Node<'db>>>,
 }
 
-impl ExportAssignment {
+impl<'db> ExportAssignment<'db> {
     #[inline]
     pub fn is_export_equals(&self) -> bool {
         self.is_export_equals
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.type_.get()
     }
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression.get()
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct NamespaceExportDeclaration {
-    flow_node_base: FlowNodeBase,
-    declaration_base: DeclarationBase,
-    modifiers_base: ModifiersBase,
-    name: P<Node>,
+pub struct NamespaceExportDeclaration<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    declaration_base: DeclarationBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    name: P<'db, Node<'db>>,
 }
 
-impl NamespaceExportDeclaration {
+impl<'db> NamespaceExportDeclaration<'db> {
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct NamespaceExport {
-    declaration_base: DeclarationBase,
-    name: P<Node>,
+pub struct NamespaceExport<'db> {
+    declaration_base: DeclarationBase<'db>,
+    name: P<'db, Node<'db>>,
 }
 
-impl NamespaceExport {
+impl<'db> NamespaceExport<'db> {
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
 }
 
-pub struct NamedExports {
-    pub elements: P<NodeList>,
+pub struct NamedExports<'db> {
+    pub elements: P<'db, NodeList<'db>>,
 }
 
-impl NamedExports {
+impl<'db> NamedExports<'db> {
     #[inline]
-    pub fn elements(&self) -> P<NodeList> {
+    pub fn elements(&self) -> P<'db, NodeList<'db>> {
         self.elements
     }
 }
 
-pub struct ExportSpecifier {
-    declaration_base: DeclarationBase,
-    exportable_base: ExportableBase,
+pub struct ExportSpecifier<'db> {
+    declaration_base: DeclarationBase<'db>,
+    exportable_base: ExportableBase<'db>,
     pub is_type_only: bool,
-    pub property_name: Option<P<Node>>,
-    pub name: P<Node>,
+    pub property_name: Option<P<'db, Node<'db>>>,
+    pub name: P<'db, Node<'db>>,
 }
 
-impl ExportSpecifier {
+impl<'db> ExportSpecifier<'db> {
     #[inline]
     pub fn is_type_only(&self) -> bool {
         self.is_type_only
     }
     #[inline]
-    pub fn property_name(&self) -> Option<P<Node>> {
+    pub fn property_name(&self) -> Option<P<'db, Node<'db>>> {
         self.property_name
     }
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
 }
 
-pub struct CallSignatureDeclaration {
-    declaration_base: DeclarationBase,
-    function_like_base: FunctionLikeBase,
+pub struct CallSignatureDeclaration<'db> {
+    declaration_base: DeclarationBase<'db>,
+    function_like_base: FunctionLikeBase<'db>,
 }
 
-impl CallSignatureDeclaration {
+impl<'db> CallSignatureDeclaration<'db> {
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.type_parameters.get()
     }
     #[inline]
-    pub fn parameters(&self) -> Option<P<NodeList>> {
+    pub fn parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.parameters.get()
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.type_.get()
     }
 }
 
-pub struct ConstructSignatureDeclaration {
-    declaration_base: DeclarationBase,
-    function_like_base: FunctionLikeBase,
+pub struct ConstructSignatureDeclaration<'db> {
+    declaration_base: DeclarationBase<'db>,
+    function_like_base: FunctionLikeBase<'db>,
 }
 
-impl ConstructSignatureDeclaration {
+impl<'db> ConstructSignatureDeclaration<'db> {
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.type_parameters.get()
     }
     #[inline]
-    pub fn parameters(&self) -> Option<P<NodeList>> {
+    pub fn parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.parameters.get()
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.type_.get()
     }
 }
 
-pub struct ConstructorDeclaration {
-    declaration_base: DeclarationBase,
-    modifiers_base: ModifiersBase,
-    pub function_like_base: FunctionLikeBase,
-    body_base: BodyBase,
-    pub return_flow_node: OwnedCell<Option<P<FlowNode>>>,
+pub struct ConstructorDeclaration<'db> {
+    declaration_base: DeclarationBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    pub function_like_base: FunctionLikeBase<'db>,
+    body_base: BodyBase<'db>,
+    pub return_flow_node: OwnedCell<Option<P<'db, FlowNode<'db>>>>,
 }
 
-impl ConstructorDeclaration {
+impl<'db> ConstructorDeclaration<'db> {
     #[inline]
-    pub fn return_flow_node(&self) -> Option<P<FlowNode>> {
+    pub fn return_flow_node(&self) -> Option<P<'db, FlowNode<'db>>> {
         self.return_flow_node.get()
     }
     #[inline]
-    pub fn set_return_flow_node(&self, value: Option<P<FlowNode>>) {
+    pub fn set_return_flow_node(&self, value: Option<P<'db, FlowNode<'db>>>) {
         self.return_flow_node.set(value);
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.type_parameters.get()
     }
     #[inline]
-    pub fn parameters(&self) -> Option<P<NodeList>> {
+    pub fn parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.parameters.get()
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.type_.get()
     }
     #[inline]
-    pub(crate) fn full_signature(&self) -> Option<P<Node>> {
+    pub(crate) fn full_signature(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.full_signature.get()
     }
     #[inline]
-    pub fn body(&self) -> Option<P<Node>> {
+    pub fn body(&self) -> Option<P<'db, Node<'db>>> {
         self.body_base.body
     }
 }
 
-pub struct GetAccessorDeclaration {
-    declaration_base: DeclarationBase,
-    named_member_base: NamedMemberBase,
-    function_like_base: FunctionLikeBase,
-    body_base: BodyBase,
-    flow_node_base: FlowNodeBase,
+pub struct GetAccessorDeclaration<'db> {
+    declaration_base: DeclarationBase<'db>,
+    named_member_base: NamedMemberBase<'db>,
+    function_like_base: FunctionLikeBase<'db>,
+    body_base: BodyBase<'db>,
+    flow_node_base: FlowNodeBase<'db>,
 }
 
-impl GetAccessorDeclaration {
+impl<'db> GetAccessorDeclaration<'db> {
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.named_member_base.name
     }
     #[inline]
-    pub(crate) fn postfix_token(&self) -> Option<P<Node>> {
+    pub(crate) fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
         self.named_member_base.postfix_token
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.named_member_base.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.named_member_base.modifiers_base.modifiers.set(value);
     }
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.type_parameters.get()
     }
     #[inline]
-    pub fn parameters(&self) -> Option<P<NodeList>> {
+    pub fn parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.parameters.get()
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.type_.get()
     }
     #[inline]
-    pub fn full_signature(&self) -> Option<P<Node>> {
+    pub fn full_signature(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.full_signature.get()
     }
     #[inline]
-    pub fn body(&self) -> Option<P<Node>> {
+    pub fn body(&self) -> Option<P<'db, Node<'db>>> {
         self.body_base.body
     }
 }
 
-pub struct SetAccessorDeclaration {
-    declaration_base: DeclarationBase,
-    named_member_base: NamedMemberBase,
-    function_like_base: FunctionLikeBase,
-    body_base: BodyBase,
-    flow_node_base: FlowNodeBase,
+pub struct SetAccessorDeclaration<'db> {
+    declaration_base: DeclarationBase<'db>,
+    named_member_base: NamedMemberBase<'db>,
+    function_like_base: FunctionLikeBase<'db>,
+    body_base: BodyBase<'db>,
+    flow_node_base: FlowNodeBase<'db>,
 }
 
-impl SetAccessorDeclaration {
+impl<'db> SetAccessorDeclaration<'db> {
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.named_member_base.name
     }
     #[inline]
-    pub(crate) fn postfix_token(&self) -> Option<P<Node>> {
+    pub(crate) fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
         self.named_member_base.postfix_token
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.named_member_base.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.named_member_base.modifiers_base.modifiers.set(value);
     }
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.type_parameters.get()
     }
     #[inline]
-    pub fn parameters(&self) -> Option<P<NodeList>> {
+    pub fn parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.parameters.get()
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.type_.get()
     }
     #[inline]
-    pub fn full_signature(&self) -> Option<P<Node>> {
+    pub fn full_signature(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.full_signature.get()
     }
     #[inline]
-    pub fn body(&self) -> Option<P<Node>> {
+    pub fn body(&self) -> Option<P<'db, Node<'db>>> {
         self.body_base.body
     }
 }
 
-pub struct IndexSignatureDeclaration {
-    declaration_base: DeclarationBase,
-    modifiers_base: ModifiersBase,
-    pub function_like_base: FunctionLikeBase,
+pub struct IndexSignatureDeclaration<'db> {
+    declaration_base: DeclarationBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    pub function_like_base: FunctionLikeBase<'db>,
 }
 
-impl IndexSignatureDeclaration {
+impl<'db> IndexSignatureDeclaration<'db> {
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
     #[inline]
-    pub fn parameters(&self) -> Option<P<NodeList>> {
+    pub fn parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.parameters.get()
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.type_.get()
     }
 }
 
-pub struct MethodSignatureDeclaration {
-    declaration_base: DeclarationBase,
-    named_member_base: NamedMemberBase,
-    function_like_base: FunctionLikeBase,
+pub struct MethodSignatureDeclaration<'db> {
+    declaration_base: DeclarationBase<'db>,
+    named_member_base: NamedMemberBase<'db>,
+    function_like_base: FunctionLikeBase<'db>,
 }
 
-impl MethodSignatureDeclaration {
+impl<'db> MethodSignatureDeclaration<'db> {
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.named_member_base.name
     }
     #[inline]
-    pub fn postfix_token(&self) -> Option<P<Node>> {
+    pub fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
         self.named_member_base.postfix_token
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.named_member_base.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.named_member_base.modifiers_base.modifiers.set(value);
     }
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.type_parameters.get()
     }
     #[inline]
-    pub fn parameters(&self) -> Option<P<NodeList>> {
+    pub fn parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.parameters.get()
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.type_.get()
     }
 }
 
-pub struct MethodDeclaration {
-    declaration_base: DeclarationBase,
-    pub named_member_base: NamedMemberBase,
-    function_like_base: FunctionLikeBase,
-    pub body_base: BodyBase,
-    flow_node_base: FlowNodeBase,
+pub struct MethodDeclaration<'db> {
+    declaration_base: DeclarationBase<'db>,
+    pub named_member_base: NamedMemberBase<'db>,
+    function_like_base: FunctionLikeBase<'db>,
+    pub body_base: BodyBase<'db>,
+    flow_node_base: FlowNodeBase<'db>,
 }
 
-impl MethodDeclaration {
+impl<'db> MethodDeclaration<'db> {
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.named_member_base.name
     }
     #[inline]
-    pub fn postfix_token(&self) -> Option<P<Node>> {
+    pub fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
         self.named_member_base.postfix_token
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.named_member_base.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.named_member_base.modifiers_base.modifiers.set(value);
     }
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.type_parameters.get()
     }
     #[inline]
-    pub fn parameters(&self) -> Option<P<NodeList>> {
+    pub fn parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.parameters.get()
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.type_.get()
     }
     #[inline]
-    pub fn full_signature(&self) -> Option<P<Node>> {
+    pub fn full_signature(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.full_signature.get()
     }
     #[inline]
-    pub fn asterisk_token(&self) -> Option<P<Node>> {
+    pub fn asterisk_token(&self) -> Option<P<'db, Node<'db>>> {
         self.body_base.asterisk_token
     }
     #[inline]
-    pub fn body(&self) -> Option<P<Node>> {
+    pub fn body(&self) -> Option<P<'db, Node<'db>>> {
         self.body_base.body
     }
 }
 
-pub struct PropertySignatureDeclaration {
-    pub declaration_base: DeclarationBase,
-    named_member_base: NamedMemberBase,
-    pub type_: OwnedCell<Option<P<Node>>>,
-    initializer: Option<P<Node>>,
+pub struct PropertySignatureDeclaration<'db> {
+    pub declaration_base: DeclarationBase<'db>,
+    named_member_base: NamedMemberBase<'db>,
+    pub type_: OwnedCell<Option<P<'db, Node<'db>>>>,
+    initializer: Option<P<'db, Node<'db>>>,
 }
 
-impl PropertySignatureDeclaration {
+impl<'db> PropertySignatureDeclaration<'db> {
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.type_.get()
     }
     #[inline]
-    pub fn initializer(&self) -> Option<P<Node>> {
+    pub fn initializer(&self) -> Option<P<'db, Node<'db>>> {
         self.initializer
     }
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.named_member_base.name
     }
     #[inline]
-    pub fn postfix_token(&self) -> Option<P<Node>> {
+    pub fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
         self.named_member_base.postfix_token
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.named_member_base.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.named_member_base.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct PropertyDeclaration {
-    declaration_base: DeclarationBase,
-    pub named_member_base: NamedMemberBase,
-    pub(crate) type_: OwnedCell<Option<P<Node>>>,
-    pub(crate) initializer: OwnedCell<Option<P<Node>>>,
+pub struct PropertyDeclaration<'db> {
+    declaration_base: DeclarationBase<'db>,
+    pub named_member_base: NamedMemberBase<'db>,
+    pub(crate) type_: OwnedCell<Option<P<'db, Node<'db>>>>,
+    pub(crate) initializer: OwnedCell<Option<P<'db, Node<'db>>>>,
 }
 
-impl PropertyDeclaration {
+impl<'db> PropertyDeclaration<'db> {
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.type_.get()
     }
     #[inline]
-    pub fn initializer(&self) -> Option<P<Node>> {
+    pub fn initializer(&self) -> Option<P<'db, Node<'db>>> {
         self.initializer.get()
     }
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.named_member_base.name
     }
     #[inline]
-    pub fn postfix_token(&self) -> Option<P<Node>> {
+    pub fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
         self.named_member_base.postfix_token
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.named_member_base.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.named_member_base.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct SemicolonClassElement {
-    declaration_base: DeclarationBase,
+pub struct SemicolonClassElement<'db> {
+    declaration_base: DeclarationBase<'db>,
 }
 
-pub struct ClassStaticBlockDeclaration {
-    declaration_base: DeclarationBase,
-    modifiers_base: ModifiersBase,
-    locals_container_base: LocalsContainerBase,
-    pub body: P<Node>,
-    pub return_flow_node: OwnedCell<Option<P<FlowNode>>>,
+pub struct ClassStaticBlockDeclaration<'db> {
+    declaration_base: DeclarationBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    locals_container_base: LocalsContainerBase<'db>,
+    pub body: P<'db, Node<'db>>,
+    pub return_flow_node: OwnedCell<Option<P<'db, FlowNode<'db>>>>,
 }
 
-impl ClassStaticBlockDeclaration {
+impl<'db> ClassStaticBlockDeclaration<'db> {
     #[inline]
-    pub fn body(&self) -> P<Node> {
+    pub fn body(&self) -> P<'db, Node<'db>> {
         self.body
     }
     #[inline]
-    pub fn return_flow_node(&self) -> Option<P<FlowNode>> {
+    pub fn return_flow_node(&self) -> Option<P<'db, FlowNode<'db>>> {
         self.return_flow_node.get()
     }
     #[inline]
-    pub fn set_return_flow_node(&self, value: Option<P<FlowNode>>) {
+    pub fn set_return_flow_node(&self, value: Option<P<'db, FlowNode<'db>>>) {
         self.return_flow_node.set(value);
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
 }
 
-struct OmittedExpression;
+#[doc(hidden)]
+pub struct OmittedExpression;
 
-pub struct KeywordExpression {
-    flow_node_base: FlowNodeBase,
+pub struct KeywordExpression<'db> {
+    flow_node_base: FlowNodeBase<'db>,
 }
 
-pub struct StringLiteral {
-    pub literal_like_node_base: LiteralLikeNodeBase,
+pub struct StringLiteral<'db> {
+    pub literal_like_node_base: LiteralLikeNodeBase<'db>,
 }
 
-impl StringLiteral {
+impl<'db> StringLiteral<'db> {
     #[inline]
-    pub fn text(&self) -> &'static str {
+    pub fn text(&self) -> &'db str {
         self.literal_like_node_base.text.as_str()
     }
     #[inline]
@@ -1629,13 +1632,13 @@ impl StringLiteral {
     }
 }
 
-pub struct NumericLiteral {
-    pub literal_like_node_base: LiteralLikeNodeBase,
+pub struct NumericLiteral<'db> {
+    pub literal_like_node_base: LiteralLikeNodeBase<'db>,
 }
 
-impl NumericLiteral {
+impl<'db> NumericLiteral<'db> {
     #[inline]
-    pub fn text(&self) -> &'static str {
+    pub fn text(&self) -> &'db str {
         self.literal_like_node_base.text.as_str()
     }
     #[inline]
@@ -1644,13 +1647,13 @@ impl NumericLiteral {
     }
 }
 
-pub struct BigIntLiteral {
-    literal_like_node_base: LiteralLikeNodeBase,
+pub struct BigIntLiteral<'db> {
+    literal_like_node_base: LiteralLikeNodeBase<'db>,
 }
 
-impl BigIntLiteral {
+impl<'db> BigIntLiteral<'db> {
     #[inline]
-    pub fn text(&self) -> &'static str {
+    pub fn text(&self) -> &'db str {
         self.literal_like_node_base.text.as_str()
     }
     #[inline]
@@ -1659,13 +1662,13 @@ impl BigIntLiteral {
     }
 }
 
-pub struct RegularExpressionLiteral {
-    literal_like_node_base: LiteralLikeNodeBase,
+pub struct RegularExpressionLiteral<'db> {
+    literal_like_node_base: LiteralLikeNodeBase<'db>,
 }
 
-impl RegularExpressionLiteral {
+impl<'db> RegularExpressionLiteral<'db> {
     #[inline]
-    pub fn text(&self) -> &'static str {
+    pub fn text(&self) -> &'db str {
         self.literal_like_node_base.text.as_str()
     }
     #[inline]
@@ -1674,82 +1677,82 @@ impl RegularExpressionLiteral {
     }
 }
 
-pub struct NoSubstitutionTemplateLiteral {
-    template_literal_like_node_base: TemplateLiteralLikeNodeBase,
-    declaration_base: DeclarationBase,
+pub struct NoSubstitutionTemplateLiteral<'db> {
+    template_literal_like_node_base: TemplateLiteralLikeNodeBase<'db>,
+    declaration_base: DeclarationBase<'db>,
 }
 
-impl NoSubstitutionTemplateLiteral {
+impl<'db> NoSubstitutionTemplateLiteral<'db> {
     #[inline]
     pub fn template_flags(&self) -> TokenFlags {
         self.template_literal_like_node_base.template_flags
     }
     #[inline]
-    pub fn text(&self) -> &'static str {
+    pub fn text(&self) -> &'db str {
         self.template_literal_like_node_base.literal_like_node_base.text.as_str()
     }
 }
 
-pub struct BinaryExpression {
-    declaration_base: DeclarationBase,
-    modifiers_base: ModifiersBase,
-    pub left: P<Node>,
-    pub type_: OwnedCell<Option<P<Node>>>,
-    pub operator_token: P<Node>,
-    pub right: OwnedCell<P<Node>>,
+pub struct BinaryExpression<'db> {
+    declaration_base: DeclarationBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    pub left: P<'db, Node<'db>>,
+    pub type_: OwnedCell<Option<P<'db, Node<'db>>>>,
+    pub operator_token: P<'db, Node<'db>>,
+    pub right: OwnedCell<P<'db, Node<'db>>>,
 }
 
-impl BinaryExpression {
+impl<'db> BinaryExpression<'db> {
     #[inline]
-    pub fn left(&self) -> P<Node> {
+    pub fn left(&self) -> P<'db, Node<'db>> {
         self.left
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.type_.get()
     }
     #[inline]
-    pub fn operator_token(&self) -> P<Node> {
+    pub fn operator_token(&self) -> P<'db, Node<'db>> {
         self.operator_token
     }
     #[inline]
-    pub fn right(&self) -> P<Node> {
+    pub fn right(&self) -> P<'db, Node<'db>> {
         self.right.get()
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct PrefixUnaryExpression {
+pub struct PrefixUnaryExpression<'db> {
     pub operator: Kind,
-    pub operand: P<Node>,
+    pub operand: P<'db, Node<'db>>,
 }
 
-impl PrefixUnaryExpression {
+impl<'db> PrefixUnaryExpression<'db> {
     #[inline]
     pub fn operator(&self) -> Kind {
         self.operator
     }
     #[inline]
-    pub fn operand(&self) -> P<Node> {
+    pub fn operand(&self) -> P<'db, Node<'db>> {
         self.operand
     }
 }
 
-pub struct PostfixUnaryExpression {
-    pub operand: P<Node>,
+pub struct PostfixUnaryExpression<'db> {
+    pub operand: P<'db, Node<'db>>,
     pub operator: Kind,
 }
 
-impl PostfixUnaryExpression {
+impl<'db> PostfixUnaryExpression<'db> {
     #[inline]
-    pub fn operand(&self) -> P<Node> {
+    pub fn operand(&self) -> P<'db, Node<'db>> {
         self.operand
     }
     #[inline]
@@ -1758,402 +1761,402 @@ impl PostfixUnaryExpression {
     }
 }
 
-pub struct YieldExpression {
-    pub asterisk_token: Option<P<Node>>,
-    pub expression: Option<P<Node>>,
+pub struct YieldExpression<'db> {
+    pub asterisk_token: Option<P<'db, Node<'db>>>,
+    pub expression: Option<P<'db, Node<'db>>>,
 }
 
-impl YieldExpression {
+impl<'db> YieldExpression<'db> {
     #[inline]
-    pub fn asterisk_token(&self) -> Option<P<Node>> {
+    pub fn asterisk_token(&self) -> Option<P<'db, Node<'db>>> {
         self.asterisk_token
     }
     #[inline]
-    pub fn expression(&self) -> Option<P<Node>> {
+    pub fn expression(&self) -> Option<P<'db, Node<'db>>> {
         self.expression
     }
 }
 
-pub struct ArrowFunction {
-    declaration_base: DeclarationBase,
-    modifiers_base: ModifiersBase,
-    pub function_like_base: FunctionLikeBase,
-    body_base: BodyBase,
-    flow_node_base: FlowNodeBase,
-    pub equals_greater_than_token: Option<P<Node>>,
+pub struct ArrowFunction<'db> {
+    declaration_base: DeclarationBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    pub function_like_base: FunctionLikeBase<'db>,
+    body_base: BodyBase<'db>,
+    flow_node_base: FlowNodeBase<'db>,
+    pub equals_greater_than_token: Option<P<'db, Node<'db>>>,
 }
 
-impl ArrowFunction {
+impl<'db> ArrowFunction<'db> {
     #[inline]
-    pub fn equals_greater_than_token(&self) -> Option<P<Node>> {
+    pub fn equals_greater_than_token(&self) -> Option<P<'db, Node<'db>>> {
         self.equals_greater_than_token
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.type_parameters.get()
     }
     #[inline]
-    pub fn parameters(&self) -> Option<P<NodeList>> {
+    pub fn parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.parameters.get()
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.type_.get()
     }
     #[inline]
-    pub fn full_signature(&self) -> Option<P<Node>> {
+    pub fn full_signature(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.full_signature.get()
     }
     #[inline]
-    pub fn asterisk_token(&self) -> Option<P<Node>> {
+    pub fn asterisk_token(&self) -> Option<P<'db, Node<'db>>> {
         self.body_base.asterisk_token
     }
     #[inline]
-    pub fn body(&self) -> Option<P<Node>> {
+    pub fn body(&self) -> Option<P<'db, Node<'db>>> {
         self.body_base.body
     }
 }
 
-pub struct FunctionExpression {
-    declaration_base: DeclarationBase,
-    modifiers_base: ModifiersBase,
-    function_like_base: FunctionLikeBase,
-    pub body_base: BodyBase,
-    flow_node_base: FlowNodeBase,
-    name: Option<P<Node>>,
-    return_flow_node: OwnedCell<Option<P<FlowNode>>>,
+pub struct FunctionExpression<'db> {
+    declaration_base: DeclarationBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    function_like_base: FunctionLikeBase<'db>,
+    pub body_base: BodyBase<'db>,
+    flow_node_base: FlowNodeBase<'db>,
+    name: Option<P<'db, Node<'db>>>,
+    return_flow_node: OwnedCell<Option<P<'db, FlowNode<'db>>>>,
 }
 
-impl FunctionExpression {
+impl<'db> FunctionExpression<'db> {
     #[inline]
-    pub fn name(&self) -> Option<P<Node>> {
+    pub fn name(&self) -> Option<P<'db, Node<'db>>> {
         self.name
     }
     #[inline]
-    pub fn return_flow_node(&self) -> Option<P<FlowNode>> {
+    pub fn return_flow_node(&self) -> Option<P<'db, FlowNode<'db>>> {
         self.return_flow_node.get()
     }
     #[inline]
-    pub fn set_return_flow_node(&self, value: Option<P<FlowNode>>) {
+    pub fn set_return_flow_node(&self, value: Option<P<'db, FlowNode<'db>>>) {
         self.return_flow_node.set(value);
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.type_parameters.get()
     }
     #[inline]
-    pub fn parameters(&self) -> Option<P<NodeList>> {
+    pub fn parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.parameters.get()
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.type_.get()
     }
     #[inline]
-    pub fn full_signature(&self) -> Option<P<Node>> {
+    pub fn full_signature(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.full_signature.get()
     }
     #[inline]
-    pub fn asterisk_token(&self) -> Option<P<Node>> {
+    pub fn asterisk_token(&self) -> Option<P<'db, Node<'db>>> {
         self.body_base.asterisk_token
     }
     #[inline]
-    pub fn body(&self) -> Option<P<Node>> {
+    pub fn body(&self) -> Option<P<'db, Node<'db>>> {
         self.body_base.body
     }
 }
 
-pub struct AsExpression {
-    pub expression: P<Node>,
-    pub type_: P<Node>,
+pub struct AsExpression<'db> {
+    pub expression: P<'db, Node<'db>>,
+    pub type_: P<'db, Node<'db>>,
 }
 
-impl AsExpression {
+impl<'db> AsExpression<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
     #[inline]
-    pub fn type_(&self) -> P<Node> {
+    pub fn type_(&self) -> P<'db, Node<'db>> {
         self.type_
     }
 }
 
-pub struct SatisfiesExpression {
-    pub expression: P<Node>,
-    pub type_: P<Node>,
+pub struct SatisfiesExpression<'db> {
+    pub expression: P<'db, Node<'db>>,
+    pub type_: P<'db, Node<'db>>,
 }
 
-impl SatisfiesExpression {
+impl<'db> SatisfiesExpression<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
     #[inline]
-    pub fn type_(&self) -> P<Node> {
+    pub fn type_(&self) -> P<'db, Node<'db>> {
         self.type_
     }
 }
 
-pub struct ConditionalExpression {
-    pub condition: P<Node>,
-    pub(crate) question_token: P<Node>,
-    pub when_true: P<Node>,
-    colon_token: P<Node>,
-    pub when_false: P<Node>,
+pub struct ConditionalExpression<'db> {
+    pub condition: P<'db, Node<'db>>,
+    pub(crate) question_token: P<'db, Node<'db>>,
+    pub when_true: P<'db, Node<'db>>,
+    colon_token: P<'db, Node<'db>>,
+    pub when_false: P<'db, Node<'db>>,
 }
 
-impl ConditionalExpression {
+impl<'db> ConditionalExpression<'db> {
     #[inline]
-    pub fn condition(&self) -> P<Node> {
+    pub fn condition(&self) -> P<'db, Node<'db>> {
         self.condition
     }
     #[inline]
-    pub fn question_token(&self) -> P<Node> {
+    pub fn question_token(&self) -> P<'db, Node<'db>> {
         self.question_token
     }
     #[inline]
-    pub fn when_true(&self) -> P<Node> {
+    pub fn when_true(&self) -> P<'db, Node<'db>> {
         self.when_true
     }
     #[inline]
-    pub fn colon_token(&self) -> P<Node> {
+    pub fn colon_token(&self) -> P<'db, Node<'db>> {
         self.colon_token
     }
     #[inline]
-    pub fn when_false(&self) -> P<Node> {
+    pub fn when_false(&self) -> P<'db, Node<'db>> {
         self.when_false
     }
 }
 
-pub struct PropertyAccessExpression {
-    flow_node_base: FlowNodeBase,
-    pub expression: P<Node>,
-    question_dot_token: Option<P<Node>>,
-    pub name: P<Node>,
+pub struct PropertyAccessExpression<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    pub expression: P<'db, Node<'db>>,
+    question_dot_token: Option<P<'db, Node<'db>>>,
+    pub name: P<'db, Node<'db>>,
 }
 
-impl PropertyAccessExpression {
+impl<'db> PropertyAccessExpression<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
     #[inline]
-    pub fn question_dot_token(&self) -> Option<P<Node>> {
+    pub fn question_dot_token(&self) -> Option<P<'db, Node<'db>>> {
         self.question_dot_token
     }
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
 }
 
-pub struct ElementAccessExpression {
-    flow_node_base: FlowNodeBase,
-    pub expression: P<Node>,
-    question_dot_token: Option<P<Node>>,
-    pub argument_expression: P<Node>,
+pub struct ElementAccessExpression<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    pub expression: P<'db, Node<'db>>,
+    question_dot_token: Option<P<'db, Node<'db>>>,
+    pub argument_expression: P<'db, Node<'db>>,
 }
 
-impl ElementAccessExpression {
+impl<'db> ElementAccessExpression<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
     #[inline]
-    pub fn question_dot_token(&self) -> Option<P<Node>> {
+    pub fn question_dot_token(&self) -> Option<P<'db, Node<'db>>> {
         self.question_dot_token
     }
     #[inline]
-    pub fn argument_expression(&self) -> P<Node> {
+    pub fn argument_expression(&self) -> P<'db, Node<'db>> {
         self.argument_expression
     }
 }
 
-pub struct CallExpression {
-    rare: Option<P<CallExpressionRare>>,
-    declaration_base: DeclarationBase,
-    pub expression: P<Node>,
-    pub arguments: P<NodeList>,
+pub struct CallExpression<'db> {
+    rare: Option<P<'db, CallExpressionRare<'db>>>,
+    declaration_base: DeclarationBase<'db>,
+    pub expression: P<'db, Node<'db>>,
+    pub arguments: P<'db, NodeList<'db>>,
 }
 
-struct CallExpressionRare {
-    question_dot_token: Option<P<Node>>,
-    type_arguments: Option<P<NodeList>>,
+struct CallExpressionRare<'db> {
+    question_dot_token: Option<P<'db, Node<'db>>>,
+    type_arguments: Option<P<'db, NodeList<'db>>>,
 }
 
-impl CallExpression {
+impl<'db> CallExpression<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
     #[inline]
-    pub fn question_dot_token(&self) -> Option<P<Node>> {
+    pub fn question_dot_token(&self) -> Option<P<'db, Node<'db>>> {
         self.rare?.question_dot_token
     }
     #[inline]
-    pub fn type_arguments(&self) -> Option<P<NodeList>> {
+    pub fn type_arguments(&self) -> Option<P<'db, NodeList<'db>>> {
         self.rare?.type_arguments
     }
     #[inline]
-    pub fn arguments(&self) -> P<NodeList> {
+    pub fn arguments(&self) -> P<'db, NodeList<'db>> {
         self.arguments
     }
 }
 
-pub struct NewExpression {
-    pub expression: P<Node>,
-    type_arguments: Option<P<NodeList>>,
-    pub arguments: Option<P<NodeList>>,
+pub struct NewExpression<'db> {
+    pub expression: P<'db, Node<'db>>,
+    type_arguments: Option<P<'db, NodeList<'db>>>,
+    pub arguments: Option<P<'db, NodeList<'db>>>,
 }
 
-impl NewExpression {
+impl<'db> NewExpression<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
     #[inline]
-    pub fn type_arguments(&self) -> Option<P<NodeList>> {
+    pub fn type_arguments(&self) -> Option<P<'db, NodeList<'db>>> {
         self.type_arguments
     }
     #[inline]
-    pub fn arguments(&self) -> Option<P<NodeList>> {
+    pub fn arguments(&self) -> Option<P<'db, NodeList<'db>>> {
         self.arguments
     }
 }
 
-pub struct MetaProperty {
-    flow_node_base: FlowNodeBase,
+pub struct MetaProperty<'db> {
+    flow_node_base: FlowNodeBase<'db>,
     pub keyword_token: Kind,
-    pub name: P<Node>,
+    pub name: P<'db, Node<'db>>,
 }
 
-impl MetaProperty {
+impl<'db> MetaProperty<'db> {
     #[inline]
     pub fn keyword_token(&self) -> Kind {
         self.keyword_token
     }
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
 }
 
-pub struct NonNullExpression {
-    pub(crate) expression: P<Node>,
+pub struct NonNullExpression<'db> {
+    pub(crate) expression: P<'db, Node<'db>>,
 }
 
-impl NonNullExpression {
+impl<'db> NonNullExpression<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
 }
 
-pub struct SpreadElement {
-    pub expression: P<Node>,
+pub struct SpreadElement<'db> {
+    pub expression: P<'db, Node<'db>>,
 }
 
-impl SpreadElement {
+impl<'db> SpreadElement<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
 }
 
-pub struct TemplateExpression {
-    pub head: P<Node>,
-    pub template_spans: P<NodeList>,
+pub struct TemplateExpression<'db> {
+    pub head: P<'db, Node<'db>>,
+    pub template_spans: P<'db, NodeList<'db>>,
 }
 
-impl TemplateExpression {
+impl<'db> TemplateExpression<'db> {
     #[inline]
-    pub fn head(&self) -> P<Node> {
+    pub fn head(&self) -> P<'db, Node<'db>> {
         self.head
     }
     #[inline]
-    pub fn template_spans(&self) -> P<NodeList> {
+    pub fn template_spans(&self) -> P<'db, NodeList<'db>> {
         self.template_spans
     }
 }
 
-pub struct TemplateSpan {
-    pub expression: P<Node>,
-    pub literal: P<Node>,
+pub struct TemplateSpan<'db> {
+    pub expression: P<'db, Node<'db>>,
+    pub literal: P<'db, Node<'db>>,
 }
 
-impl TemplateSpan {
+impl<'db> TemplateSpan<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
     #[inline]
-    pub fn literal(&self) -> P<Node> {
+    pub fn literal(&self) -> P<'db, Node<'db>> {
         self.literal
     }
 }
 
-pub struct TaggedTemplateExpression {
-    pub tag: P<Node>,
-    pub question_dot_token: Option<P<Node>>,
-    pub(crate) type_arguments: Option<P<NodeList>>,
-    pub template: P<Node>,
+pub struct TaggedTemplateExpression<'db> {
+    pub tag: P<'db, Node<'db>>,
+    pub question_dot_token: Option<P<'db, Node<'db>>>,
+    pub(crate) type_arguments: Option<P<'db, NodeList<'db>>>,
+    pub template: P<'db, Node<'db>>,
 }
 
-impl TaggedTemplateExpression {
+impl<'db> TaggedTemplateExpression<'db> {
     #[inline]
-    pub fn tag(&self) -> P<Node> {
+    pub fn tag(&self) -> P<'db, Node<'db>> {
         self.tag
     }
     #[inline]
-    pub fn question_dot_token(&self) -> Option<P<Node>> {
+    pub fn question_dot_token(&self) -> Option<P<'db, Node<'db>>> {
         self.question_dot_token
     }
     #[inline]
-    pub fn type_arguments(&self) -> Option<P<NodeList>> {
+    pub fn type_arguments(&self) -> Option<P<'db, NodeList<'db>>> {
         self.type_arguments
     }
     #[inline]
-    pub fn template(&self) -> P<Node> {
+    pub fn template(&self) -> P<'db, Node<'db>> {
         self.template
     }
 }
 
-pub struct ParenthesizedExpression {
-    pub expression: OwnedCell<P<Node>>,
+pub struct ParenthesizedExpression<'db> {
+    pub expression: OwnedCell<P<'db, Node<'db>>>,
 }
 
-impl ParenthesizedExpression {
+impl<'db> ParenthesizedExpression<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression.get()
     }
 }
 
-pub struct ArrayLiteralExpression {
-    pub elements: P<NodeList>,
+pub struct ArrayLiteralExpression<'db> {
+    pub elements: P<'db, NodeList<'db>>,
     pub multi_line: bool,
 }
 
-impl ArrayLiteralExpression {
+impl<'db> ArrayLiteralExpression<'db> {
     #[inline]
-    pub fn elements(&self) -> P<NodeList> {
+    pub fn elements(&self) -> P<'db, NodeList<'db>> {
         self.elements
     }
     #[inline]
@@ -2162,15 +2165,15 @@ impl ArrayLiteralExpression {
     }
 }
 
-pub struct ObjectLiteralExpression {
-    declaration_base: DeclarationBase,
-    pub properties: P<NodeList>,
+pub struct ObjectLiteralExpression<'db> {
+    declaration_base: DeclarationBase<'db>,
+    pub properties: P<'db, NodeList<'db>>,
     pub multi_line: bool,
 }
 
-impl ObjectLiteralExpression {
+impl<'db> ObjectLiteralExpression<'db> {
     #[inline]
-    pub fn properties(&self) -> P<NodeList> {
+    pub fn properties(&self) -> P<'db, NodeList<'db>> {
         self.properties
     }
     #[inline]
@@ -2179,351 +2182,353 @@ impl ObjectLiteralExpression {
     }
 }
 
-pub struct SpreadAssignment {
-    declaration_base: DeclarationBase,
-    pub expression: P<Node>,
+pub struct SpreadAssignment<'db> {
+    declaration_base: DeclarationBase<'db>,
+    pub expression: P<'db, Node<'db>>,
 }
 
-impl SpreadAssignment {
+impl<'db> SpreadAssignment<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
 }
 
-pub struct PropertyAssignment {
-    declaration_base: DeclarationBase,
-    pub named_member_base: NamedMemberBase,
-    pub(crate) type_: OwnedCell<Option<P<Node>>>,
-    pub initializer: OwnedCell<P<Node>>,
+pub struct PropertyAssignment<'db> {
+    declaration_base: DeclarationBase<'db>,
+    pub named_member_base: NamedMemberBase<'db>,
+    pub(crate) type_: OwnedCell<Option<P<'db, Node<'db>>>>,
+    pub initializer: OwnedCell<P<'db, Node<'db>>>,
 }
 
-impl PropertyAssignment {
+impl<'db> PropertyAssignment<'db> {
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.type_.get()
     }
     #[inline]
-    pub fn initializer(&self) -> P<Node> {
+    pub fn initializer(&self) -> P<'db, Node<'db>> {
         self.initializer.get()
     }
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.named_member_base.name
     }
     #[inline]
-    pub fn postfix_token(&self) -> Option<P<Node>> {
+    pub fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
         self.named_member_base.postfix_token
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.named_member_base.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.named_member_base.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct ShorthandPropertyAssignment {
-    declaration_base: DeclarationBase,
-    pub named_member_base: NamedMemberBase,
-    pub(crate) type_: OwnedCell<Option<P<Node>>>,
-    pub equals_token: Option<P<Node>>,
-    pub object_assignment_initializer: OwnedCell<Option<P<Node>>>,
+pub struct ShorthandPropertyAssignment<'db> {
+    declaration_base: DeclarationBase<'db>,
+    pub named_member_base: NamedMemberBase<'db>,
+    pub(crate) type_: OwnedCell<Option<P<'db, Node<'db>>>>,
+    pub equals_token: Option<P<'db, Node<'db>>>,
+    pub object_assignment_initializer: OwnedCell<Option<P<'db, Node<'db>>>>,
 }
 
-impl ShorthandPropertyAssignment {
+impl<'db> ShorthandPropertyAssignment<'db> {
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.type_.get()
     }
     #[inline]
-    pub fn equals_token(&self) -> Option<P<Node>> {
+    pub fn equals_token(&self) -> Option<P<'db, Node<'db>>> {
         self.equals_token
     }
     #[inline]
-    pub fn object_assignment_initializer(&self) -> Option<P<Node>> {
+    pub fn object_assignment_initializer(&self) -> Option<P<'db, Node<'db>>> {
         self.object_assignment_initializer.get()
     }
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.named_member_base.name
     }
     #[inline]
-    pub fn postfix_token(&self) -> Option<P<Node>> {
+    pub fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
         self.named_member_base.postfix_token
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.named_member_base.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.named_member_base.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct DeleteExpression {
-    pub(crate) expression: P<Node>,
+pub struct DeleteExpression<'db> {
+    pub(crate) expression: P<'db, Node<'db>>,
 }
 
-impl DeleteExpression {
+impl<'db> DeleteExpression<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
 }
 
-pub struct TypeOfExpression {
-    pub expression: P<Node>,
+pub struct TypeOfExpression<'db> {
+    pub expression: P<'db, Node<'db>>,
 }
 
-impl TypeOfExpression {
+impl<'db> TypeOfExpression<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
 }
 
-pub struct VoidExpression {
-    pub(crate) expression: P<Node>,
+pub struct VoidExpression<'db> {
+    pub(crate) expression: P<'db, Node<'db>>,
 }
 
-impl VoidExpression {
+impl<'db> VoidExpression<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
 }
 
-pub struct AwaitExpression {
-    pub expression: P<Node>,
+pub struct AwaitExpression<'db> {
+    pub expression: P<'db, Node<'db>>,
 }
 
-impl AwaitExpression {
+impl<'db> AwaitExpression<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
 }
 
-pub struct TypeAssertion {
-    pub type_: P<Node>,
-    pub expression: P<Node>,
+pub struct TypeAssertion<'db> {
+    pub type_: P<'db, Node<'db>>,
+    pub expression: P<'db, Node<'db>>,
 }
 
-impl TypeAssertion {
+impl<'db> TypeAssertion<'db> {
     #[inline]
-    pub fn type_(&self) -> P<Node> {
+    pub fn type_(&self) -> P<'db, Node<'db>> {
         self.type_
     }
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
 }
 
+#[doc(hidden)]
 pub struct KeywordTypeNode;
 
-pub struct UnionTypeNode {
-    pub union_or_intersection_type_node_base: UnionOrIntersectionTypeNodeBase,
+pub struct UnionTypeNode<'db> {
+    pub union_or_intersection_type_node_base: UnionOrIntersectionTypeNodeBase<'db>,
 }
 
-impl UnionTypeNode {
+impl<'db> UnionTypeNode<'db> {
     #[inline]
-    pub fn types(&self) -> P<NodeList> {
+    pub fn types(&self) -> P<'db, NodeList<'db>> {
         self.union_or_intersection_type_node_base.types
     }
 }
 
-pub struct IntersectionTypeNode {
-    pub union_or_intersection_type_node_base: UnionOrIntersectionTypeNodeBase,
+pub struct IntersectionTypeNode<'db> {
+    pub union_or_intersection_type_node_base: UnionOrIntersectionTypeNodeBase<'db>,
 }
 
-impl IntersectionTypeNode {
+impl<'db> IntersectionTypeNode<'db> {
     #[inline]
-    pub fn types(&self) -> P<NodeList> {
+    pub fn types(&self) -> P<'db, NodeList<'db>> {
         self.union_or_intersection_type_node_base.types
     }
 }
 
-pub struct ConditionalTypeNode {
-    locals_container_base: LocalsContainerBase,
-    pub check_type: P<Node>,
-    pub extends_type: P<Node>,
-    pub true_type: P<Node>,
-    pub false_type: P<Node>,
+pub struct ConditionalTypeNode<'db> {
+    locals_container_base: LocalsContainerBase<'db>,
+    pub check_type: P<'db, Node<'db>>,
+    pub extends_type: P<'db, Node<'db>>,
+    pub true_type: P<'db, Node<'db>>,
+    pub false_type: P<'db, Node<'db>>,
 }
 
-impl ConditionalTypeNode {
+impl<'db> ConditionalTypeNode<'db> {
     #[inline]
-    pub fn check_type(&self) -> P<Node> {
+    pub fn check_type(&self) -> P<'db, Node<'db>> {
         self.check_type
     }
     #[inline]
-    pub fn extends_type(&self) -> P<Node> {
+    pub fn extends_type(&self) -> P<'db, Node<'db>> {
         self.extends_type
     }
     #[inline]
-    pub fn true_type(&self) -> P<Node> {
+    pub fn true_type(&self) -> P<'db, Node<'db>> {
         self.true_type
     }
     #[inline]
-    pub fn false_type(&self) -> P<Node> {
+    pub fn false_type(&self) -> P<'db, Node<'db>> {
         self.false_type
     }
 }
 
-pub struct TypeOperatorNode {
+pub struct TypeOperatorNode<'db> {
     pub operator: Kind,
-    pub type_: P<Node>,
+    pub type_: P<'db, Node<'db>>,
 }
 
-impl TypeOperatorNode {
+impl<'db> TypeOperatorNode<'db> {
     #[inline]
     pub fn operator(&self) -> Kind {
         self.operator
     }
     #[inline]
-    pub fn type_(&self) -> P<Node> {
+    pub fn type_(&self) -> P<'db, Node<'db>> {
         self.type_
     }
 }
 
-pub struct InferTypeNode {
-    pub type_parameter: P<Node>,
+pub struct InferTypeNode<'db> {
+    pub type_parameter: P<'db, Node<'db>>,
 }
 
-impl InferTypeNode {
+impl<'db> InferTypeNode<'db> {
     #[inline]
-    pub fn type_parameter(&self) -> P<Node> {
+    pub fn type_parameter(&self) -> P<'db, Node<'db>> {
         self.type_parameter
     }
 }
 
-pub struct ArrayTypeNode {
-    pub element_type: P<Node>,
+pub struct ArrayTypeNode<'db> {
+    pub element_type: P<'db, Node<'db>>,
 }
 
-impl ArrayTypeNode {
+impl<'db> ArrayTypeNode<'db> {
     #[inline]
-    pub fn element_type(&self) -> P<Node> {
+    pub fn element_type(&self) -> P<'db, Node<'db>> {
         self.element_type
     }
 }
 
-pub struct IndexedAccessTypeNode {
-    pub object_type: P<Node>,
-    pub index_type: P<Node>,
+pub struct IndexedAccessTypeNode<'db> {
+    pub object_type: P<'db, Node<'db>>,
+    pub index_type: P<'db, Node<'db>>,
 }
 
-impl IndexedAccessTypeNode {
+impl<'db> IndexedAccessTypeNode<'db> {
     #[inline]
-    pub fn object_type(&self) -> P<Node> {
+    pub fn object_type(&self) -> P<'db, Node<'db>> {
         self.object_type
     }
     #[inline]
-    pub fn index_type(&self) -> P<Node> {
+    pub fn index_type(&self) -> P<'db, Node<'db>> {
         self.index_type
     }
 }
 
-pub struct TypeReferenceNode {
-    node_with_type_arguments_base: NodeWithTypeArgumentsBase,
-    pub type_name: P<Node>,
+pub struct TypeReferenceNode<'db> {
+    node_with_type_arguments_base: NodeWithTypeArgumentsBase<'db>,
+    pub type_name: P<'db, Node<'db>>,
 }
 
-impl TypeReferenceNode {
+impl<'db> TypeReferenceNode<'db> {
     #[inline]
-    pub fn type_name(&self) -> P<Node> {
+    pub fn type_name(&self) -> P<'db, Node<'db>> {
         self.type_name
     }
     #[inline]
-    pub fn type_arguments(&self) -> Option<P<NodeList>> {
+    pub fn type_arguments(&self) -> Option<P<'db, NodeList<'db>>> {
         self.node_with_type_arguments_base.type_arguments
     }
 }
 
-pub struct ExpressionWithTypeArguments {
-    pub expression: P<Node>,
-    pub type_arguments: OwnedCell<Option<P<NodeList>>>,
+pub struct ExpressionWithTypeArguments<'db> {
+    pub expression: P<'db, Node<'db>>,
+    pub type_arguments: OwnedCell<Option<P<'db, NodeList<'db>>>>,
 }
 
-impl ExpressionWithTypeArguments {
+impl<'db> ExpressionWithTypeArguments<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
     #[inline]
-    pub fn type_arguments(&self) -> Option<P<NodeList>> {
+    pub fn type_arguments(&self) -> Option<P<'db, NodeList<'db>>> {
         self.type_arguments.get()
     }
 }
 
-pub struct LiteralTypeNode {
-    pub literal: P<Node>,
+pub struct LiteralTypeNode<'db> {
+    pub literal: P<'db, Node<'db>>,
 }
 
-impl LiteralTypeNode {
+impl<'db> LiteralTypeNode<'db> {
     #[inline]
-    pub fn literal(&self) -> P<Node> {
+    pub fn literal(&self) -> P<'db, Node<'db>> {
         self.literal
     }
 }
 
-struct ThisTypeNode;
+#[doc(hidden)]
+pub struct ThisTypeNode;
 
-pub struct TypePredicateNode {
-    pub asserts_modifier: Option<P<Node>>,
-    pub parameter_name: P<Node>,
-    pub type_: Option<P<Node>>,
+pub struct TypePredicateNode<'db> {
+    pub asserts_modifier: Option<P<'db, Node<'db>>>,
+    pub parameter_name: P<'db, Node<'db>>,
+    pub type_: Option<P<'db, Node<'db>>>,
 }
 
-impl TypePredicateNode {
+impl<'db> TypePredicateNode<'db> {
     #[inline]
-    pub fn asserts_modifier(&self) -> Option<P<Node>> {
+    pub fn asserts_modifier(&self) -> Option<P<'db, Node<'db>>> {
         self.asserts_modifier
     }
     #[inline]
-    pub fn parameter_name(&self) -> P<Node> {
+    pub fn parameter_name(&self) -> P<'db, Node<'db>> {
         self.parameter_name
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.type_
     }
 }
 
-pub struct ImportAttribute {
-    pub name: Option<P<Node>>,
-    pub value: P<Node>,
+pub struct ImportAttribute<'db> {
+    pub name: Option<P<'db, Node<'db>>>,
+    pub value: P<'db, Node<'db>>,
 }
 
-impl ImportAttribute {
+impl<'db> ImportAttribute<'db> {
     #[inline]
-    pub fn name(&self) -> Option<P<Node>> {
+    pub fn name(&self) -> Option<P<'db, Node<'db>>> {
         self.name
     }
     #[inline]
-    pub fn value(&self) -> P<Node> {
+    pub fn value(&self) -> P<'db, Node<'db>> {
         self.value
     }
 }
 
-pub struct ImportAttributes {
+pub struct ImportAttributes<'db> {
     pub token: Kind,
-    pub attributes: P<NodeList>,
+    pub attributes: P<'db, NodeList<'db>>,
     multi_line: bool,
 }
 
-impl ImportAttributes {
+impl<'db> ImportAttributes<'db> {
     #[inline]
     pub fn token(&self) -> Kind {
         self.token
     }
     #[inline]
-    pub fn attributes(&self) -> P<NodeList> {
+    pub fn attributes(&self) -> P<'db, NodeList<'db>> {
         self.attributes
     }
     #[inline]
@@ -2532,204 +2537,204 @@ impl ImportAttributes {
     }
 }
 
-pub struct TypeQueryNode {
-    node_with_type_arguments_base: NodeWithTypeArgumentsBase,
-    pub expr_name: P<Node>,
+pub struct TypeQueryNode<'db> {
+    node_with_type_arguments_base: NodeWithTypeArgumentsBase<'db>,
+    pub expr_name: P<'db, Node<'db>>,
 }
 
-impl TypeQueryNode {
+impl<'db> TypeQueryNode<'db> {
     #[inline]
-    pub fn expr_name(&self) -> P<Node> {
+    pub fn expr_name(&self) -> P<'db, Node<'db>> {
         self.expr_name
     }
     #[inline]
-    pub fn type_arguments(&self) -> Option<P<NodeList>> {
+    pub fn type_arguments(&self) -> Option<P<'db, NodeList<'db>>> {
         self.node_with_type_arguments_base.type_arguments
     }
 }
 
-pub struct MappedTypeNode {
-    declaration_base: DeclarationBase,
-    locals_container_base: LocalsContainerBase,
-    pub readonly_token: Option<P<Node>>,
-    pub type_parameter: P<Node>,
-    pub name_type: Option<P<Node>>,
-    pub question_token: Option<P<Node>>,
-    pub type_: Option<P<Node>>,
-    pub members: Option<P<NodeList>>,
+pub struct MappedTypeNode<'db> {
+    declaration_base: DeclarationBase<'db>,
+    locals_container_base: LocalsContainerBase<'db>,
+    pub readonly_token: Option<P<'db, Node<'db>>>,
+    pub type_parameter: P<'db, Node<'db>>,
+    pub name_type: Option<P<'db, Node<'db>>>,
+    pub question_token: Option<P<'db, Node<'db>>>,
+    pub type_: Option<P<'db, Node<'db>>>,
+    pub members: Option<P<'db, NodeList<'db>>>,
 }
 
-impl MappedTypeNode {
+impl<'db> MappedTypeNode<'db> {
     #[inline]
-    pub fn readonly_token(&self) -> Option<P<Node>> {
+    pub fn readonly_token(&self) -> Option<P<'db, Node<'db>>> {
         self.readonly_token
     }
     #[inline]
-    pub fn type_parameter(&self) -> P<Node> {
+    pub fn type_parameter(&self) -> P<'db, Node<'db>> {
         self.type_parameter
     }
     #[inline]
-    pub fn name_type(&self) -> Option<P<Node>> {
+    pub fn name_type(&self) -> Option<P<'db, Node<'db>>> {
         self.name_type
     }
     #[inline]
-    pub fn question_token(&self) -> Option<P<Node>> {
+    pub fn question_token(&self) -> Option<P<'db, Node<'db>>> {
         self.question_token
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.type_
     }
     #[inline]
-    pub fn members(&self) -> Option<P<NodeList>> {
+    pub fn members(&self) -> Option<P<'db, NodeList<'db>>> {
         self.members
     }
 }
 
-pub struct TypeLiteralNode {
-    declaration_base: DeclarationBase,
-    pub members: P<NodeList>,
+pub struct TypeLiteralNode<'db> {
+    declaration_base: DeclarationBase<'db>,
+    pub members: P<'db, NodeList<'db>>,
 }
 
-impl TypeLiteralNode {
+impl<'db> TypeLiteralNode<'db> {
     #[inline]
-    pub fn members(&self) -> P<NodeList> {
+    pub fn members(&self) -> P<'db, NodeList<'db>> {
         self.members
     }
 }
 
-pub struct TupleTypeNode {
-    pub(crate) elements: P<NodeList>,
+pub struct TupleTypeNode<'db> {
+    pub(crate) elements: P<'db, NodeList<'db>>,
 }
 
-impl TupleTypeNode {
+impl<'db> TupleTypeNode<'db> {
     #[inline]
-    pub fn elements(&self) -> P<NodeList> {
+    pub fn elements(&self) -> P<'db, NodeList<'db>> {
         self.elements
     }
 }
 
-pub struct NamedTupleMember {
-    declaration_base: DeclarationBase,
-    pub dot_dot_dot_token: Option<P<Node>>,
-    name: P<Node>,
-    pub question_token: Option<P<Node>>,
-    pub type_: P<Node>,
+pub struct NamedTupleMember<'db> {
+    declaration_base: DeclarationBase<'db>,
+    pub dot_dot_dot_token: Option<P<'db, Node<'db>>>,
+    name: P<'db, Node<'db>>,
+    pub question_token: Option<P<'db, Node<'db>>>,
+    pub type_: P<'db, Node<'db>>,
 }
 
-impl NamedTupleMember {
+impl<'db> NamedTupleMember<'db> {
     #[inline]
-    pub fn dot_dot_dot_token(&self) -> Option<P<Node>> {
+    pub fn dot_dot_dot_token(&self) -> Option<P<'db, Node<'db>>> {
         self.dot_dot_dot_token
     }
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
     #[inline]
-    pub fn question_token(&self) -> Option<P<Node>> {
+    pub fn question_token(&self) -> Option<P<'db, Node<'db>>> {
         self.question_token
     }
     #[inline]
-    pub fn type_(&self) -> P<Node> {
+    pub fn type_(&self) -> P<'db, Node<'db>> {
         self.type_
     }
 }
 
-pub struct OptionalTypeNode {
-    pub(crate) type_: P<Node>,
+pub struct OptionalTypeNode<'db> {
+    pub(crate) type_: P<'db, Node<'db>>,
 }
 
-impl OptionalTypeNode {
+impl<'db> OptionalTypeNode<'db> {
     #[inline]
-    pub fn type_(&self) -> P<Node> {
+    pub fn type_(&self) -> P<'db, Node<'db>> {
         self.type_
     }
 }
 
-pub struct RestTypeNode {
-    pub(crate) type_: P<Node>,
+pub struct RestTypeNode<'db> {
+    pub(crate) type_: P<'db, Node<'db>>,
 }
 
-impl RestTypeNode {
+impl<'db> RestTypeNode<'db> {
     #[inline]
-    pub fn type_(&self) -> P<Node> {
+    pub fn type_(&self) -> P<'db, Node<'db>> {
         self.type_
     }
 }
 
-pub struct ParenthesizedTypeNode {
-    pub type_: P<Node>,
+pub struct ParenthesizedTypeNode<'db> {
+    pub type_: P<'db, Node<'db>>,
 }
 
-impl ParenthesizedTypeNode {
+impl<'db> ParenthesizedTypeNode<'db> {
     #[inline]
-    pub fn type_(&self) -> P<Node> {
+    pub fn type_(&self) -> P<'db, Node<'db>> {
         self.type_
     }
 }
 
-pub struct FunctionTypeNode {
-    declaration_base: DeclarationBase,
-    modifiers_base: ModifiersBase,
-    function_like_base: FunctionLikeBase,
+pub struct FunctionTypeNode<'db> {
+    declaration_base: DeclarationBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    function_like_base: FunctionLikeBase<'db>,
 }
 
-impl FunctionTypeNode {
+impl<'db> FunctionTypeNode<'db> {
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.type_parameters.get()
     }
     #[inline]
-    pub fn parameters(&self) -> Option<P<NodeList>> {
+    pub fn parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.parameters.get()
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.type_.get()
     }
 }
 
-pub struct ConstructorTypeNode {
-    declaration_base: DeclarationBase,
-    modifiers_base: ModifiersBase,
-    function_like_base: FunctionLikeBase,
+pub struct ConstructorTypeNode<'db> {
+    declaration_base: DeclarationBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    function_like_base: FunctionLikeBase<'db>,
 }
 
-impl ConstructorTypeNode {
+impl<'db> ConstructorTypeNode<'db> {
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.type_parameters.get()
     }
     #[inline]
-    pub fn parameters(&self) -> Option<P<NodeList>> {
+    pub fn parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.function_like_base.parameters.get()
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.function_like_base.type_.get()
     }
 }
 
-pub struct TemplateHead {
-    template_literal_like_node_base: TemplateLiteralLikeNodeBase,
+pub struct TemplateHead<'db> {
+    template_literal_like_node_base: TemplateLiteralLikeNodeBase<'db>,
 }
 
-impl TemplateHead {
+impl<'db> TemplateHead<'db> {
     #[inline]
-    pub fn raw_text(&self) -> &'static str {
+    pub fn raw_text(&self) -> &'db str {
         self.template_literal_like_node_base.raw_text
     }
     #[inline]
@@ -2737,18 +2742,18 @@ impl TemplateHead {
         self.template_literal_like_node_base.template_flags
     }
     #[inline]
-    pub fn text(&self) -> &'static str {
+    pub fn text(&self) -> &'db str {
         self.template_literal_like_node_base.literal_like_node_base.text.as_str()
     }
 }
 
-pub struct TemplateMiddle {
-    template_literal_like_node_base: TemplateLiteralLikeNodeBase,
+pub struct TemplateMiddle<'db> {
+    template_literal_like_node_base: TemplateLiteralLikeNodeBase<'db>,
 }
 
-impl TemplateMiddle {
+impl<'db> TemplateMiddle<'db> {
     #[inline]
-    pub fn raw_text(&self) -> &'static str {
+    pub fn raw_text(&self) -> &'db str {
         self.template_literal_like_node_base.raw_text
     }
     #[inline]
@@ -2756,18 +2761,18 @@ impl TemplateMiddle {
         self.template_literal_like_node_base.template_flags
     }
     #[inline]
-    pub fn text(&self) -> &'static str {
+    pub fn text(&self) -> &'db str {
         self.template_literal_like_node_base.literal_like_node_base.text.as_str()
     }
 }
 
-pub struct TemplateTail {
-    template_literal_like_node_base: TemplateLiteralLikeNodeBase,
+pub struct TemplateTail<'db> {
+    template_literal_like_node_base: TemplateLiteralLikeNodeBase<'db>,
 }
 
-impl TemplateTail {
+impl<'db> TemplateTail<'db> {
     #[inline]
-    pub fn raw_text(&self) -> &'static str {
+    pub fn raw_text(&self) -> &'db str {
         self.template_literal_like_node_base.raw_text
     }
     #[inline]
@@ -2775,50 +2780,50 @@ impl TemplateTail {
         self.template_literal_like_node_base.template_flags
     }
     #[inline]
-    pub fn text(&self) -> &'static str {
+    pub fn text(&self) -> &'db str {
         self.template_literal_like_node_base.literal_like_node_base.text.as_str()
     }
 }
 
-pub struct TemplateLiteralTypeNode {
-    pub head: P<Node>,
-    pub template_spans: P<NodeList>,
+pub struct TemplateLiteralTypeNode<'db> {
+    pub head: P<'db, Node<'db>>,
+    pub template_spans: P<'db, NodeList<'db>>,
 }
 
-impl TemplateLiteralTypeNode {
+impl<'db> TemplateLiteralTypeNode<'db> {
     #[inline]
-    pub fn head(&self) -> P<Node> {
+    pub fn head(&self) -> P<'db, Node<'db>> {
         self.head
     }
     #[inline]
-    pub fn template_spans(&self) -> P<NodeList> {
+    pub fn template_spans(&self) -> P<'db, NodeList<'db>> {
         self.template_spans
     }
 }
 
-pub struct TemplateLiteralTypeSpan {
-    pub(crate) type_: P<Node>,
-    pub literal: P<Node>,
+pub struct TemplateLiteralTypeSpan<'db> {
+    pub(crate) type_: P<'db, Node<'db>>,
+    pub literal: P<'db, Node<'db>>,
 }
 
-impl TemplateLiteralTypeSpan {
+impl<'db> TemplateLiteralTypeSpan<'db> {
     #[inline]
-    pub fn type_(&self) -> P<Node> {
+    pub fn type_(&self) -> P<'db, Node<'db>> {
         self.type_
     }
     #[inline]
-    pub fn literal(&self) -> P<Node> {
+    pub fn literal(&self) -> P<'db, Node<'db>> {
         self.literal
     }
 }
 
-pub struct SyntheticExpression {
+pub struct SyntheticExpression<'db> {
     pub type_: SyntheticTypeId,
     pub is_spread: bool,
-    pub tuple_name_source: Option<P<Node>>,
+    pub tuple_name_source: Option<P<'db, Node<'db>>>,
 }
 
-impl SyntheticExpression {
+impl<'db> SyntheticExpression<'db> {
     #[inline]
     fn type_(&self) -> SyntheticTypeId {
         self.type_
@@ -2828,1023 +2833,1027 @@ impl SyntheticExpression {
         self.is_spread
     }
     #[inline]
-    pub fn tuple_name_source(&self) -> Option<P<Node>> {
+    pub fn tuple_name_source(&self) -> Option<P<'db, Node<'db>>> {
         self.tuple_name_source
     }
 }
 
-pub struct PartiallyEmittedExpression {
-    pub expression: P<Node>,
+pub struct PartiallyEmittedExpression<'db> {
+    pub expression: P<'db, Node<'db>>,
 }
 
-impl PartiallyEmittedExpression {
+impl<'db> PartiallyEmittedExpression<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
 }
 
-pub struct JsxElement {
-    pub opening_element: P<Node>,
-    pub children: P<NodeList>,
-    pub closing_element: P<Node>,
+pub struct JsxElement<'db> {
+    pub opening_element: P<'db, Node<'db>>,
+    pub children: P<'db, NodeList<'db>>,
+    pub closing_element: P<'db, Node<'db>>,
 }
 
-impl JsxElement {
+impl<'db> JsxElement<'db> {
     #[inline]
-    pub fn opening_element(&self) -> P<Node> {
+    pub fn opening_element(&self) -> P<'db, Node<'db>> {
         self.opening_element
     }
     #[inline]
-    pub fn children(&self) -> P<NodeList> {
+    pub fn children(&self) -> P<'db, NodeList<'db>> {
         self.children
     }
     #[inline]
-    pub fn closing_element(&self) -> P<Node> {
+    pub fn closing_element(&self) -> P<'db, Node<'db>> {
         self.closing_element
     }
 }
 
-pub struct JsxAttributes {
-    declaration_base: DeclarationBase,
-    pub(crate) properties: P<NodeList>,
+pub struct JsxAttributes<'db> {
+    declaration_base: DeclarationBase<'db>,
+    pub(crate) properties: P<'db, NodeList<'db>>,
 }
 
-impl JsxAttributes {
+impl<'db> JsxAttributes<'db> {
     #[inline]
-    pub fn properties(&self) -> P<NodeList> {
+    pub fn properties(&self) -> P<'db, NodeList<'db>> {
         self.properties
     }
 }
 
-pub struct JsxNamespacedName {
-    pub namespace: P<Node>,
-    pub name: P<Node>,
+pub struct JsxNamespacedName<'db> {
+    pub(crate) db: crate::Db<'db>,
+    pub namespace: P<'db, Node<'db>>,
+    pub name: P<'db, Node<'db>>,
 }
 
-impl JsxNamespacedName {
+impl<'db> JsxNamespacedName<'db> {
     #[inline]
-    pub fn namespace(&self) -> P<Node> {
+    pub fn namespace(&self) -> P<'db, Node<'db>> {
         self.namespace
     }
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
 }
 
-pub struct JsxOpeningElement {
-    pub tag_name: P<Node>,
-    pub(crate) type_arguments: Option<P<NodeList>>,
-    pub attributes: P<Node>,
+pub struct JsxOpeningElement<'db> {
+    pub tag_name: P<'db, Node<'db>>,
+    pub(crate) type_arguments: Option<P<'db, NodeList<'db>>>,
+    pub attributes: P<'db, Node<'db>>,
 }
 
-impl JsxOpeningElement {
+impl<'db> JsxOpeningElement<'db> {
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.tag_name
     }
     #[inline]
-    pub fn type_arguments(&self) -> Option<P<NodeList>> {
+    pub fn type_arguments(&self) -> Option<P<'db, NodeList<'db>>> {
         self.type_arguments
     }
     #[inline]
-    pub fn attributes(&self) -> P<Node> {
+    pub fn attributes(&self) -> P<'db, Node<'db>> {
         self.attributes
     }
 }
 
-pub struct JsxSelfClosingElement {
-    pub tag_name: P<Node>,
-    pub(crate) type_arguments: Option<P<NodeList>>,
-    pub attributes: P<Node>,
+pub struct JsxSelfClosingElement<'db> {
+    pub tag_name: P<'db, Node<'db>>,
+    pub(crate) type_arguments: Option<P<'db, NodeList<'db>>>,
+    pub attributes: P<'db, Node<'db>>,
 }
 
-impl JsxSelfClosingElement {
+impl<'db> JsxSelfClosingElement<'db> {
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.tag_name
     }
     #[inline]
-    pub fn type_arguments(&self) -> Option<P<NodeList>> {
+    pub fn type_arguments(&self) -> Option<P<'db, NodeList<'db>>> {
         self.type_arguments
     }
     #[inline]
-    pub fn attributes(&self) -> P<Node> {
+    pub fn attributes(&self) -> P<'db, Node<'db>> {
         self.attributes
     }
 }
 
-pub struct JsxFragment {
-    pub opening_fragment: P<Node>,
-    pub children: P<NodeList>,
-    pub closing_fragment: P<Node>,
+pub struct JsxFragment<'db> {
+    pub opening_fragment: P<'db, Node<'db>>,
+    pub children: P<'db, NodeList<'db>>,
+    pub closing_fragment: P<'db, Node<'db>>,
 }
 
-impl JsxFragment {
+impl<'db> JsxFragment<'db> {
     #[inline]
-    pub fn opening_fragment(&self) -> P<Node> {
+    pub fn opening_fragment(&self) -> P<'db, Node<'db>> {
         self.opening_fragment
     }
     #[inline]
-    pub fn children(&self) -> P<NodeList> {
+    pub fn children(&self) -> P<'db, NodeList<'db>> {
         self.children
     }
     #[inline]
-    pub fn closing_fragment(&self) -> P<Node> {
+    pub fn closing_fragment(&self) -> P<'db, Node<'db>> {
         self.closing_fragment
     }
 }
 
-struct JsxOpeningFragment;
+#[doc(hidden)]
+pub struct JsxOpeningFragment;
 
-struct JsxClosingFragment;
+#[doc(hidden)]
+pub struct JsxClosingFragment;
 
-pub struct JsxAttribute {
-    declaration_base: DeclarationBase,
-    pub name: P<Node>,
-    pub initializer: Option<P<Node>>,
+pub struct JsxAttribute<'db> {
+    declaration_base: DeclarationBase<'db>,
+    pub name: P<'db, Node<'db>>,
+    pub initializer: Option<P<'db, Node<'db>>>,
 }
 
-impl JsxAttribute {
+impl<'db> JsxAttribute<'db> {
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
     #[inline]
-    pub fn initializer(&self) -> Option<P<Node>> {
+    pub fn initializer(&self) -> Option<P<'db, Node<'db>>> {
         self.initializer
     }
 }
 
-pub struct JsxSpreadAttribute {
-    declaration_base: DeclarationBase,
-    pub expression: P<Node>,
+pub struct JsxSpreadAttribute<'db> {
+    declaration_base: DeclarationBase<'db>,
+    pub expression: P<'db, Node<'db>>,
 }
 
-impl JsxSpreadAttribute {
+impl<'db> JsxSpreadAttribute<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
 }
 
-pub struct JsxClosingElement {
-    pub(crate) tag_name: P<Node>,
+pub struct JsxClosingElement<'db> {
+    pub(crate) tag_name: P<'db, Node<'db>>,
 }
 
-impl JsxClosingElement {
+impl<'db> JsxClosingElement<'db> {
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.tag_name
     }
 }
 
-pub struct JsxExpression {
-    pub dot_dot_dot_token: Option<P<Node>>,
-    pub expression: Option<P<Node>>,
+pub struct JsxExpression<'db> {
+    pub dot_dot_dot_token: Option<P<'db, Node<'db>>>,
+    pub expression: Option<P<'db, Node<'db>>>,
 }
 
-impl JsxExpression {
+impl<'db> JsxExpression<'db> {
     #[inline]
-    pub fn dot_dot_dot_token(&self) -> Option<P<Node>> {
+    pub fn dot_dot_dot_token(&self) -> Option<P<'db, Node<'db>>> {
         self.dot_dot_dot_token
     }
     #[inline]
-    pub fn expression(&self) -> Option<P<Node>> {
+    pub fn expression(&self) -> Option<P<'db, Node<'db>>> {
         self.expression
     }
 }
 
-pub struct JsxText {
-    literal_like_node_base: LiteralLikeNodeBase,
+pub struct JsxText<'db> {
+    literal_like_node_base: LiteralLikeNodeBase<'db>,
     pub contains_only_trivia_white_spaces: bool,
 }
 
-impl JsxText {
+impl<'db> JsxText<'db> {
     #[inline]
     pub fn contains_only_trivia_white_spaces(&self) -> bool {
         self.contains_only_trivia_white_spaces
     }
     #[inline]
-    pub fn text(&self) -> &'static str {
+    pub fn text(&self) -> &'db str {
         self.literal_like_node_base.text.as_str()
     }
 }
 
-pub struct SyntaxList {
-    pub children: &'static [P<Node>],
+pub struct SyntaxList<'db> {
+    pub children: &'db [P<'db, Node<'db>>],
 }
 
-impl SyntaxList {
+impl<'db> SyntaxList<'db> {
     #[inline]
-    pub fn children(&self) -> &'static [P<Node>] {
+    pub fn children(&self) -> &'db [P<'db, Node<'db>>] {
         self.children
     }
 }
 
-pub struct JSDoc {
-    pub comment: P<NodeList>,
-    pub tags: Option<P<NodeList>>,
+pub struct JSDoc<'db> {
+    pub comment: P<'db, NodeList<'db>>,
+    pub tags: Option<P<'db, NodeList<'db>>>,
 }
 
-impl JSDoc {
+impl<'db> JSDoc<'db> {
     #[inline]
-    pub fn comment(&self) -> P<NodeList> {
+    pub fn comment(&self) -> P<'db, NodeList<'db>> {
         self.comment
     }
     #[inline]
-    pub fn tags(&self) -> Option<P<NodeList>> {
+    pub fn tags(&self) -> Option<P<'db, NodeList<'db>>> {
         self.tags
     }
 }
 
-pub struct JSDocTypeExpression {
-    pub type_: P<Node>,
+pub struct JSDocTypeExpression<'db> {
+    pub type_: P<'db, Node<'db>>,
 }
 
-impl JSDocTypeExpression {
+impl<'db> JSDocTypeExpression<'db> {
     #[inline]
-    pub fn type_(&self) -> P<Node> {
+    pub fn type_(&self) -> P<'db, Node<'db>> {
         self.type_
     }
 }
 
-pub struct JSDocNonNullableType {
-    pub type_: P<Node>,
+pub struct JSDocNonNullableType<'db> {
+    pub type_: P<'db, Node<'db>>,
 }
 
-impl JSDocNonNullableType {
+impl<'db> JSDocNonNullableType<'db> {
     #[inline]
-    pub fn type_(&self) -> P<Node> {
+    pub fn type_(&self) -> P<'db, Node<'db>> {
         self.type_
     }
 }
 
-pub struct JSDocNullableType {
-    pub type_: P<Node>,
+pub struct JSDocNullableType<'db> {
+    pub type_: P<'db, Node<'db>>,
 }
 
-impl JSDocNullableType {
+impl<'db> JSDocNullableType<'db> {
     #[inline]
-    pub fn type_(&self) -> P<Node> {
+    pub fn type_(&self) -> P<'db, Node<'db>> {
         self.type_
     }
 }
 
-struct JSDocAllType;
+#[doc(hidden)]
+pub struct JSDocAllType;
 
-pub struct JSDocVariadicType {
-    pub type_: P<Node>,
+pub struct JSDocVariadicType<'db> {
+    pub type_: P<'db, Node<'db>>,
 }
 
-impl JSDocVariadicType {
+impl<'db> JSDocVariadicType<'db> {
     #[inline]
-    pub fn type_(&self) -> P<Node> {
+    pub fn type_(&self) -> P<'db, Node<'db>> {
         self.type_
     }
 }
 
-pub struct JSDocOptionalType {
-    pub type_: P<Node>,
+pub struct JSDocOptionalType<'db> {
+    pub type_: P<'db, Node<'db>>,
 }
 
-impl JSDocOptionalType {
+impl<'db> JSDocOptionalType<'db> {
     #[inline]
-    pub fn type_(&self) -> P<Node> {
+    pub fn type_(&self) -> P<'db, Node<'db>> {
         self.type_
     }
 }
 
-pub struct JSDocTypeTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
-    pub type_expression: P<Node>,
+pub struct JSDocTypeTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
+    pub type_expression: P<'db, Node<'db>>,
 }
 
-impl JSDocTypeTag {
+impl<'db> JSDocTypeTag<'db> {
     #[inline]
-    pub fn type_expression(&self) -> P<Node> {
+    pub fn type_expression(&self) -> P<'db, Node<'db>> {
         self.type_expression
     }
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocUnknownTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
+pub struct JSDocUnknownTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
 }
 
-impl JSDocUnknownTag {
+impl<'db> JSDocUnknownTag<'db> {
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocTemplateTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
-    pub constraint: Option<P<Node>>,
-    pub type_parameters: P<NodeList>,
+pub struct JSDocTemplateTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
+    pub constraint: Option<P<'db, Node<'db>>>,
+    pub type_parameters: P<'db, NodeList<'db>>,
 }
 
-impl JSDocTemplateTag {
+impl<'db> JSDocTemplateTag<'db> {
     #[inline]
-    pub fn constraint(&self) -> Option<P<Node>> {
+    pub fn constraint(&self) -> Option<P<'db, Node<'db>>> {
         self.constraint
     }
     #[inline]
-    pub fn type_parameters(&self) -> P<NodeList> {
+    pub fn type_parameters(&self) -> P<'db, NodeList<'db>> {
         self.type_parameters
     }
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocReturnTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
-    pub(crate) type_expression: Option<P<Node>>,
+pub struct JSDocReturnTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
+    pub(crate) type_expression: Option<P<'db, Node<'db>>>,
 }
 
-impl JSDocReturnTag {
+impl<'db> JSDocReturnTag<'db> {
     #[inline]
-    pub fn type_expression(&self) -> Option<P<Node>> {
+    pub fn type_expression(&self) -> Option<P<'db, Node<'db>>> {
         self.type_expression
     }
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocPublicTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
+pub struct JSDocPublicTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
 }
 
-impl JSDocPublicTag {
+impl<'db> JSDocPublicTag<'db> {
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocPrivateTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
+pub struct JSDocPrivateTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
 }
 
-impl JSDocPrivateTag {
+impl<'db> JSDocPrivateTag<'db> {
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocProtectedTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
+pub struct JSDocProtectedTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
 }
 
-impl JSDocProtectedTag {
+impl<'db> JSDocProtectedTag<'db> {
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocReadonlyTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
+pub struct JSDocReadonlyTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
 }
 
-impl JSDocReadonlyTag {
+impl<'db> JSDocReadonlyTag<'db> {
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocOverrideTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
+pub struct JSDocOverrideTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
 }
 
-impl JSDocOverrideTag {
+impl<'db> JSDocOverrideTag<'db> {
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocDeprecatedTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
+pub struct JSDocDeprecatedTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
 }
 
-impl JSDocDeprecatedTag {
+impl<'db> JSDocDeprecatedTag<'db> {
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocSeeTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
-    pub name_expression: Option<P<Node>>,
+pub struct JSDocSeeTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
+    pub name_expression: Option<P<'db, Node<'db>>>,
 }
 
-impl JSDocSeeTag {
+impl<'db> JSDocSeeTag<'db> {
     #[inline]
-    pub fn name_expression(&self) -> Option<P<Node>> {
+    pub fn name_expression(&self) -> Option<P<'db, Node<'db>>> {
         self.name_expression
     }
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocImplementsTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
-    pub class_name: P<Node>,
+pub struct JSDocImplementsTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
+    pub class_name: P<'db, Node<'db>>,
 }
 
-impl JSDocImplementsTag {
+impl<'db> JSDocImplementsTag<'db> {
     #[inline]
-    pub fn class_name(&self) -> P<Node> {
+    pub fn class_name(&self) -> P<'db, Node<'db>> {
         self.class_name
     }
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocAugmentsTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
-    pub class_name: P<Node>,
+pub struct JSDocAugmentsTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
+    pub class_name: P<'db, Node<'db>>,
 }
 
-impl JSDocAugmentsTag {
+impl<'db> JSDocAugmentsTag<'db> {
     #[inline]
-    pub fn class_name(&self) -> P<Node> {
+    pub fn class_name(&self) -> P<'db, Node<'db>> {
         self.class_name
     }
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocSatisfiesTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
-    pub type_expression: P<Node>,
+pub struct JSDocSatisfiesTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
+    pub type_expression: P<'db, Node<'db>>,
 }
 
-impl JSDocSatisfiesTag {
+impl<'db> JSDocSatisfiesTag<'db> {
     #[inline]
-    pub fn type_expression(&self) -> P<Node> {
+    pub fn type_expression(&self) -> P<'db, Node<'db>> {
         self.type_expression
     }
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocThrowsTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
-    pub type_expression: Option<P<Node>>,
+pub struct JSDocThrowsTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
+    pub type_expression: Option<P<'db, Node<'db>>>,
 }
 
-impl JSDocThrowsTag {
+impl<'db> JSDocThrowsTag<'db> {
     #[inline]
-    pub fn type_expression(&self) -> Option<P<Node>> {
+    pub fn type_expression(&self) -> Option<P<'db, Node<'db>>> {
         self.type_expression
     }
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocThisTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
-    pub type_expression: P<Node>,
+pub struct JSDocThisTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
+    pub type_expression: P<'db, Node<'db>>,
 }
 
-impl JSDocThisTag {
+impl<'db> JSDocThisTag<'db> {
     #[inline]
-    pub fn type_expression(&self) -> P<Node> {
+    pub fn type_expression(&self) -> P<'db, Node<'db>> {
         self.type_expression
     }
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocImportTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
-    pub import_clause: Option<P<Node>>,
-    pub module_specifier: P<Node>,
-    pub attributes: Option<P<Node>>,
+pub struct JSDocImportTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
+    pub import_clause: Option<P<'db, Node<'db>>>,
+    pub module_specifier: P<'db, Node<'db>>,
+    pub attributes: Option<P<'db, Node<'db>>>,
 }
 
-impl JSDocImportTag {
+impl<'db> JSDocImportTag<'db> {
     #[inline]
-    pub fn import_clause(&self) -> Option<P<Node>> {
+    pub fn import_clause(&self) -> Option<P<'db, Node<'db>>> {
         self.import_clause
     }
     #[inline]
-    pub fn module_specifier(&self) -> P<Node> {
+    pub fn module_specifier(&self) -> P<'db, Node<'db>> {
         self.module_specifier
     }
     #[inline]
-    pub fn attributes(&self) -> Option<P<Node>> {
+    pub fn attributes(&self) -> Option<P<'db, Node<'db>>> {
         self.attributes
     }
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocCallbackTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
-    pub(crate) type_expression: P<Node>,
-    name: Option<P<Node>>,
+pub struct JSDocCallbackTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
+    pub(crate) type_expression: P<'db, Node<'db>>,
+    name: Option<P<'db, Node<'db>>>,
 }
 
-impl JSDocCallbackTag {
+impl<'db> JSDocCallbackTag<'db> {
     #[inline]
-    pub fn type_expression(&self) -> P<Node> {
+    pub fn type_expression(&self) -> P<'db, Node<'db>> {
         self.type_expression
     }
     #[inline]
-    pub fn name(&self) -> Option<P<Node>> {
+    pub fn name(&self) -> Option<P<'db, Node<'db>>> {
         self.name
     }
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocOverloadTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
-    pub type_expression: P<Node>,
+pub struct JSDocOverloadTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
+    pub type_expression: P<'db, Node<'db>>,
 }
 
-impl JSDocOverloadTag {
+impl<'db> JSDocOverloadTag<'db> {
     #[inline]
-    pub fn type_expression(&self) -> P<Node> {
+    pub fn type_expression(&self) -> P<'db, Node<'db>> {
         self.type_expression
     }
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocTypedefTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
-    pub(crate) type_expression: Option<P<Node>>,
-    name: Option<P<Node>>,
+pub struct JSDocTypedefTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
+    pub(crate) type_expression: Option<P<'db, Node<'db>>>,
+    name: Option<P<'db, Node<'db>>>,
 }
 
-impl JSDocTypedefTag {
+impl<'db> JSDocTypedefTag<'db> {
     #[inline]
-    pub fn type_expression(&self) -> Option<P<Node>> {
+    pub fn type_expression(&self) -> Option<P<'db, Node<'db>>> {
         self.type_expression
     }
     #[inline]
-    pub fn name(&self) -> Option<P<Node>> {
+    pub fn name(&self) -> Option<P<'db, Node<'db>>> {
         self.name
     }
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
 
-pub struct JSDocSignature {
-    declaration_base: DeclarationBase,
-    pub type_parameters: Option<P<NodeList>>,
-    pub parameters: P<NodeList>,
-    pub type_: Option<P<Node>>,
+pub struct JSDocSignature<'db> {
+    declaration_base: DeclarationBase<'db>,
+    pub type_parameters: Option<P<'db, NodeList<'db>>>,
+    pub parameters: P<'db, NodeList<'db>>,
+    pub type_: Option<P<'db, Node<'db>>>,
 }
 
-impl JSDocSignature {
+impl<'db> JSDocSignature<'db> {
     #[inline]
-    pub fn type_parameters(&self) -> Option<P<NodeList>> {
+    pub fn type_parameters(&self) -> Option<P<'db, NodeList<'db>>> {
         self.type_parameters
     }
     #[inline]
-    pub fn parameters(&self) -> P<NodeList> {
+    pub fn parameters(&self) -> P<'db, NodeList<'db>> {
         self.parameters
     }
     #[inline]
-    pub fn type_(&self) -> Option<P<Node>> {
+    pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
         self.type_
     }
 }
 
-pub struct JSDocNameReference {
-    name: P<Node>,
+pub struct JSDocNameReference<'db> {
+    name: P<'db, Node<'db>>,
 }
 
-impl JSDocNameReference {
+impl<'db> JSDocNameReference<'db> {
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
 }
 
-pub struct ModuleDeclaration {
-    flow_node_base: FlowNodeBase,
-    declaration_base: DeclarationBase,
-    exportable_base: ExportableBase,
-    modifiers_base: ModifiersBase,
-    locals_container_base: LocalsContainerBase,
-    body_base: BodyBase,
+pub struct ModuleDeclaration<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    declaration_base: DeclarationBase<'db>,
+    exportable_base: ExportableBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    locals_container_base: LocalsContainerBase<'db>,
+    body_base: BodyBase<'db>,
     pub keyword: Kind,
-    name: P<Node>,
-    pub attributes: Option<P<Node>>,
+    name: P<'db, Node<'db>>,
+    pub attributes: Option<P<'db, Node<'db>>>,
 }
 
-impl ModuleDeclaration {
+impl<'db> ModuleDeclaration<'db> {
     #[inline]
     pub fn keyword(&self) -> Kind {
         self.keyword
     }
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
     #[inline]
-    pub fn attributes(&self) -> Option<P<Node>> {
+    pub fn attributes(&self) -> Option<P<'db, Node<'db>>> {
         self.attributes
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
     #[inline]
-    pub fn body(&self) -> Option<P<Node>> {
+    pub fn body(&self) -> Option<P<'db, Node<'db>>> {
         self.body_base.body
     }
 }
 
-pub struct ImportEqualsDeclaration {
-    flow_node_base: FlowNodeBase,
-    declaration_base: DeclarationBase,
-    exportable_base: ExportableBase,
-    modifiers_base: ModifiersBase,
+pub struct ImportEqualsDeclaration<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    declaration_base: DeclarationBase<'db>,
+    exportable_base: ExportableBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
     pub is_type_only: bool,
-    pub name: P<Node>,
-    pub module_reference: P<Node>,
+    pub name: P<'db, Node<'db>>,
+    pub module_reference: P<'db, Node<'db>>,
 }
 
-impl ImportEqualsDeclaration {
+impl<'db> ImportEqualsDeclaration<'db> {
     #[inline]
     pub fn is_type_only(&self) -> bool {
         self.is_type_only
     }
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
     #[inline]
-    pub fn module_reference(&self) -> P<Node> {
+    pub fn module_reference(&self) -> P<'db, Node<'db>> {
         self.module_reference
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct ExportDeclaration {
-    flow_node_base: FlowNodeBase,
-    declaration_base: DeclarationBase,
-    modifiers_base: ModifiersBase,
+pub struct ExportDeclaration<'db> {
+    flow_node_base: FlowNodeBase<'db>,
+    declaration_base: DeclarationBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
     pub is_type_only: bool,
-    pub export_clause: Option<P<Node>>,
-    pub module_specifier: Option<P<Node>>,
-    pub attributes: Option<P<Node>>,
+    pub export_clause: Option<P<'db, Node<'db>>>,
+    pub module_specifier: Option<P<'db, Node<'db>>>,
+    pub attributes: Option<P<'db, Node<'db>>>,
 }
 
-impl ExportDeclaration {
+impl<'db> ExportDeclaration<'db> {
     #[inline]
     pub fn is_type_only(&self) -> bool {
         self.is_type_only
     }
     #[inline]
-    pub fn export_clause(&self) -> Option<P<Node>> {
+    pub fn export_clause(&self) -> Option<P<'db, Node<'db>>> {
         self.export_clause
     }
     #[inline]
-    pub fn module_specifier(&self) -> Option<P<Node>> {
+    pub fn module_specifier(&self) -> Option<P<'db, Node<'db>>> {
         self.module_specifier
     }
     #[inline]
-    pub fn attributes(&self) -> Option<P<Node>> {
+    pub fn attributes(&self) -> Option<P<'db, Node<'db>>> {
         self.attributes
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct ImportTypeNode {
-    node_with_type_arguments_base: NodeWithTypeArgumentsBase,
+pub struct ImportTypeNode<'db> {
+    node_with_type_arguments_base: NodeWithTypeArgumentsBase<'db>,
     pub is_type_of: bool,
-    pub argument: P<Node>,
-    pub attributes: Option<P<Node>>,
-    pub qualifier: Option<P<Node>>,
+    pub argument: P<'db, Node<'db>>,
+    pub attributes: Option<P<'db, Node<'db>>>,
+    pub qualifier: Option<P<'db, Node<'db>>>,
 }
 
-impl ImportTypeNode {
+impl<'db> ImportTypeNode<'db> {
     #[inline]
     pub fn is_type_of(&self) -> bool {
         self.is_type_of
     }
     #[inline]
-    pub fn argument(&self) -> P<Node> {
+    pub fn argument(&self) -> P<'db, Node<'db>> {
         self.argument
     }
     #[inline]
-    pub fn attributes(&self) -> Option<P<Node>> {
+    pub fn attributes(&self) -> Option<P<'db, Node<'db>>> {
         self.attributes
     }
     #[inline]
-    pub fn qualifier(&self) -> Option<P<Node>> {
+    pub fn qualifier(&self) -> Option<P<'db, Node<'db>>> {
         self.qualifier
     }
     #[inline]
-    pub fn type_arguments(&self) -> Option<P<NodeList>> {
+    pub fn type_arguments(&self) -> Option<P<'db, NodeList<'db>>> {
         self.node_with_type_arguments_base.type_arguments
     }
 }
 
-pub struct ImportClause {
-    declaration_base: DeclarationBase,
-    exportable_base: ExportableBase,
+pub struct ImportClause<'db> {
+    declaration_base: DeclarationBase<'db>,
+    exportable_base: ExportableBase<'db>,
     pub phase_modifier: OwnedCell<Kind>,
-    pub name: Option<P<Node>>,
-    pub named_bindings: Option<P<Node>>,
+    pub name: Option<P<'db, Node<'db>>>,
+    pub named_bindings: Option<P<'db, Node<'db>>>,
 }
 
-impl ImportClause {
+impl<'db> ImportClause<'db> {
     #[inline]
     pub fn phase_modifier(&self) -> Kind {
         self.phase_modifier.get()
     }
     #[inline]
-    pub fn name(&self) -> Option<P<Node>> {
+    pub fn name(&self) -> Option<P<'db, Node<'db>>> {
         self.name
     }
     #[inline]
-    pub fn named_bindings(&self) -> Option<P<Node>> {
+    pub fn named_bindings(&self) -> Option<P<'db, Node<'db>>> {
         self.named_bindings
     }
 }
 
-pub struct ImportSpecifier {
-    declaration_base: DeclarationBase,
-    exportable_base: ExportableBase,
+pub struct ImportSpecifier<'db> {
+    declaration_base: DeclarationBase<'db>,
+    exportable_base: ExportableBase<'db>,
     pub is_type_only: bool,
-    property_name: Option<P<Node>>,
-    name: P<Node>,
+    property_name: Option<P<'db, Node<'db>>>,
+    name: P<'db, Node<'db>>,
 }
 
-impl ImportSpecifier {
+impl<'db> ImportSpecifier<'db> {
     #[inline]
     pub fn is_type_only(&self) -> bool {
         self.is_type_only
     }
     #[inline]
-    pub fn property_name(&self) -> Option<P<Node>> {
+    pub fn property_name(&self) -> Option<P<'db, Node<'db>>> {
         self.property_name
     }
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
 }
 
-pub struct JSDocText {
-    jsdoc_comment_base: JSDocCommentBase,
+pub struct JSDocText<'db> {
+    pub(crate) jsdoc_comment_base: JSDocCommentBase<'db>,
 }
 
-impl JSDocText {
+impl<'db> JSDocText<'db> {
     #[inline]
-    pub fn text(&self) -> &'static [&'static str] {
+    pub fn text(&self) -> &'db [&'db str] {
         self.jsdoc_comment_base.text
     }
 }
 
-pub struct JSDocLink {
-    jsdoc_comment_base: JSDocCommentBase,
-    name: Option<P<Node>>,
+pub struct JSDocLink<'db> {
+    pub(crate) jsdoc_comment_base: JSDocCommentBase<'db>,
+    name: Option<P<'db, Node<'db>>>,
 }
 
-impl JSDocLink {
+impl<'db> JSDocLink<'db> {
     #[inline]
-    pub fn name(&self) -> Option<P<Node>> {
+    pub fn name(&self) -> Option<P<'db, Node<'db>>> {
         self.name
     }
     #[inline]
-    pub fn text(&self) -> &'static [&'static str] {
+    pub fn text(&self) -> &'db [&'db str] {
         self.jsdoc_comment_base.text
     }
 }
 
-pub struct JSDocLinkPlain {
-    jsdoc_comment_base: JSDocCommentBase,
-    name: Option<P<Node>>,
+pub struct JSDocLinkPlain<'db> {
+    pub(crate) jsdoc_comment_base: JSDocCommentBase<'db>,
+    name: Option<P<'db, Node<'db>>>,
 }
 
-impl JSDocLinkPlain {
+impl<'db> JSDocLinkPlain<'db> {
     #[inline]
-    pub fn name(&self) -> Option<P<Node>> {
+    pub fn name(&self) -> Option<P<'db, Node<'db>>> {
         self.name
     }
     #[inline]
-    pub fn text(&self) -> &'static [&'static str] {
+    pub fn text(&self) -> &'db [&'db str] {
         self.jsdoc_comment_base.text
     }
 }
 
-pub struct JSDocLinkCode {
-    jsdoc_comment_base: JSDocCommentBase,
-    name: Option<P<Node>>,
+pub struct JSDocLinkCode<'db> {
+    pub(crate) jsdoc_comment_base: JSDocCommentBase<'db>,
+    name: Option<P<'db, Node<'db>>>,
 }
 
-impl JSDocLinkCode {
+impl<'db> JSDocLinkCode<'db> {
     #[inline]
-    pub fn name(&self) -> Option<P<Node>> {
+    pub fn name(&self) -> Option<P<'db, Node<'db>>> {
         self.name
     }
     #[inline]
-    pub fn text(&self) -> &'static [&'static str] {
+    pub fn text(&self) -> &'db [&'db str] {
         self.jsdoc_comment_base.text
     }
 }
 
-pub struct TypeParameterDeclaration {
-    declaration_base: DeclarationBase,
-    modifiers_base: ModifiersBase,
-    pub name: P<Node>,
-    pub constraint: Option<P<Node>>,
-    pub expression: Option<P<Node>>,
-    pub default_type: Option<P<Node>>,
+pub struct TypeParameterDeclaration<'db> {
+    declaration_base: DeclarationBase<'db>,
+    modifiers_base: ModifiersBase<'db>,
+    pub name: P<'db, Node<'db>>,
+    pub constraint: Option<P<'db, Node<'db>>>,
+    pub expression: Option<P<'db, Node<'db>>>,
+    pub default_type: Option<P<'db, Node<'db>>>,
 }
 
-impl TypeParameterDeclaration {
+impl<'db> TypeParameterDeclaration<'db> {
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
     #[inline]
-    pub fn constraint(&self) -> Option<P<Node>> {
+    pub fn constraint(&self) -> Option<P<'db, Node<'db>>> {
         self.constraint
     }
     #[inline]
-    pub fn expression(&self) -> Option<P<Node>> {
+    pub fn expression(&self) -> Option<P<'db, Node<'db>>> {
         self.expression
     }
     #[inline]
-    pub fn default_type(&self) -> Option<P<Node>> {
+    pub fn default_type(&self) -> Option<P<'db, Node<'db>>> {
         self.default_type
     }
     #[inline]
-    pub fn modifiers(&self) -> Option<P<ModifierList>> {
+    pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
         self.modifiers_base.modifiers.get()
     }
     #[inline]
-    fn set_modifiers(&self, value: Option<P<ModifierList>>) {
+    fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
         self.modifiers_base.modifiers.set(value);
     }
 }
 
-pub struct SyntheticReferenceExpression {
-    pub expression: P<Node>,
-    pub this_arg: P<Node>,
+pub struct SyntheticReferenceExpression<'db> {
+    pub expression: P<'db, Node<'db>>,
+    pub this_arg: P<'db, Node<'db>>,
 }
 
-impl SyntheticReferenceExpression {
+impl<'db> SyntheticReferenceExpression<'db> {
     #[inline]
-    pub fn expression(&self) -> P<Node> {
+    pub fn expression(&self) -> P<'db, Node<'db>> {
         self.expression
     }
     #[inline]
-    pub fn this_arg(&self) -> P<Node> {
+    pub fn this_arg(&self) -> P<'db, Node<'db>> {
         self.this_arg
     }
 }
 
-pub struct JSDocTypeLiteral {
-    declaration_base: DeclarationBase,
-    pub jsdoc_property_tags: &'static [P<Node>],
+pub struct JSDocTypeLiteral<'db> {
+    declaration_base: DeclarationBase<'db>,
+    pub jsdoc_property_tags: &'db [P<'db, Node<'db>>],
     pub is_array_type: bool,
 }
 
-impl JSDocTypeLiteral {
+impl<'db> JSDocTypeLiteral<'db> {
     #[inline]
-    pub fn jsdoc_property_tags(&self) -> &'static [P<Node>] {
+    pub fn jsdoc_property_tags(&self) -> &'db [P<'db, Node<'db>>] {
         self.jsdoc_property_tags
     }
     #[inline]
@@ -3853,17 +3862,17 @@ impl JSDocTypeLiteral {
     }
 }
 
-pub struct JSDocParameterOrPropertyTag {
-    pub(crate) jsdoc_tag_base: JSDocTagBase,
-    pub(crate) name: P<Node>,
+pub struct JSDocParameterOrPropertyTag<'db> {
+    pub(crate) jsdoc_tag_base: JSDocTagBase<'db>,
+    pub(crate) name: P<'db, Node<'db>>,
     pub is_bracketed: bool,
-    pub type_expression: Option<P<Node>>,
+    pub type_expression: Option<P<'db, Node<'db>>>,
     pub is_name_first: bool,
 }
 
-impl JSDocParameterOrPropertyTag {
+impl<'db> JSDocParameterOrPropertyTag<'db> {
     #[inline]
-    pub fn name(&self) -> P<Node> {
+    pub fn name(&self) -> P<'db, Node<'db>> {
         self.name
     }
     #[inline]
@@ -3871,7 +3880,7 @@ impl JSDocParameterOrPropertyTag {
         self.is_bracketed
     }
     #[inline]
-    pub fn type_expression(&self) -> Option<P<Node>> {
+    pub fn type_expression(&self) -> Option<P<'db, Node<'db>>> {
         self.type_expression
     }
     #[inline]
@@ -3879,11 +3888,11 @@ impl JSDocParameterOrPropertyTag {
         self.is_name_first
     }
     #[inline]
-    pub fn tag_name(&self) -> P<Node> {
+    pub fn tag_name(&self) -> P<'db, Node<'db>> {
         self.jsdoc_tag_base.tag_name
     }
     #[inline]
-    pub fn comment(&self) -> Option<P<NodeList>> {
+    pub fn comment(&self) -> Option<P<'db, NodeList<'db>>> {
         self.jsdoc_tag_base.comment
     }
 }
@@ -3892,207 +3901,207 @@ impl JSDocParameterOrPropertyTag {
 
 /// The node's data struct, as returned by `Node::data()` (the data itself lives right after the header).
 #[derive(Clone, Copy)]
-pub enum NodeData<'a> {
+pub enum NodeData<'db, 'a> {
     Token,
-    Identifier(IdentifierRef<'a>),
-    PrivateIdentifier(&'a PrivateIdentifier),
-    QualifiedName(&'a QualifiedName),
-    ComputedPropertyName(&'a ComputedPropertyName),
-    Decorator(&'a Decorator),
-    EmptyStatement(&'a EmptyStatement),
-    IfStatement(&'a IfStatement),
-    DoStatement(&'a DoStatement),
-    WhileStatement(&'a WhileStatement),
-    ForStatement(&'a ForStatement),
-    ForInOrOfStatement(&'a ForInOrOfStatement),
-    BreakStatement(&'a BreakStatement),
-    ContinueStatement(&'a ContinueStatement),
-    ReturnStatement(&'a ReturnStatement),
-    WithStatement(&'a WithStatement),
-    SwitchStatement(&'a SwitchStatement),
-    CaseBlock(&'a CaseBlock),
-    CaseClause(&'a CaseClause),
-    DefaultClause(&'a DefaultClause),
-    ThrowStatement(&'a ThrowStatement),
-    TryStatement(&'a TryStatement),
-    CatchClause(&'a CatchClause),
-    DebuggerStatement(&'a DebuggerStatement),
-    LabeledStatement(&'a LabeledStatement),
-    ExpressionStatement(&'a ExpressionStatement),
-    Block(&'a Block),
-    VariableStatement(&'a VariableStatement),
-    VariableDeclaration(&'a VariableDeclaration),
-    VariableDeclarationList(&'a VariableDeclarationList),
-    BindingPattern(&'a BindingPattern),
-    ParameterDeclaration(&'a ParameterDeclaration),
-    BindingElement(&'a BindingElement),
-    MissingDeclaration(&'a MissingDeclaration),
-    FunctionDeclaration(&'a FunctionDeclaration),
-    ClassDeclaration(&'a ClassDeclaration),
-    ClassExpression(&'a ClassExpression),
-    HeritageClause(&'a HeritageClause),
-    InterfaceDeclaration(&'a InterfaceDeclaration),
-    TypeAliasDeclaration(&'a TypeAliasDeclaration),
-    EnumMember(&'a EnumMember),
-    EnumDeclaration(&'a EnumDeclaration),
-    ModuleBlock(&'a ModuleBlock),
-    NotEmittedStatement(&'a NotEmittedStatement),
-    NotEmittedTypeElement(&'a NotEmittedTypeElement),
-    ImportDeclaration(&'a ImportDeclaration),
-    ExternalModuleReference(&'a ExternalModuleReference),
-    NamespaceImport(&'a NamespaceImport),
-    NamedImports(&'a NamedImports),
-    ExportAssignment(&'a ExportAssignment),
-    NamespaceExportDeclaration(&'a NamespaceExportDeclaration),
-    NamespaceExport(&'a NamespaceExport),
-    NamedExports(&'a NamedExports),
-    ExportSpecifier(&'a ExportSpecifier),
-    CallSignatureDeclaration(&'a CallSignatureDeclaration),
-    ConstructSignatureDeclaration(&'a ConstructSignatureDeclaration),
-    ConstructorDeclaration(&'a ConstructorDeclaration),
-    GetAccessorDeclaration(&'a GetAccessorDeclaration),
-    SetAccessorDeclaration(&'a SetAccessorDeclaration),
-    IndexSignatureDeclaration(&'a IndexSignatureDeclaration),
-    MethodSignatureDeclaration(&'a MethodSignatureDeclaration),
-    MethodDeclaration(&'a MethodDeclaration),
-    PropertySignatureDeclaration(&'a PropertySignatureDeclaration),
-    PropertyDeclaration(&'a PropertyDeclaration),
-    SemicolonClassElement(&'a SemicolonClassElement),
-    ClassStaticBlockDeclaration(&'a ClassStaticBlockDeclaration),
+    Identifier(IdentifierRef<'db, 'a>),
+    PrivateIdentifier(&'a PrivateIdentifier<'db>),
+    QualifiedName(&'a QualifiedName<'db>),
+    ComputedPropertyName(&'a ComputedPropertyName<'db>),
+    Decorator(&'a Decorator<'db>),
+    EmptyStatement(&'a EmptyStatement<'db>),
+    IfStatement(&'a IfStatement<'db>),
+    DoStatement(&'a DoStatement<'db>),
+    WhileStatement(&'a WhileStatement<'db>),
+    ForStatement(&'a ForStatement<'db>),
+    ForInOrOfStatement(&'a ForInOrOfStatement<'db>),
+    BreakStatement(&'a BreakStatement<'db>),
+    ContinueStatement(&'a ContinueStatement<'db>),
+    ReturnStatement(&'a ReturnStatement<'db>),
+    WithStatement(&'a WithStatement<'db>),
+    SwitchStatement(&'a SwitchStatement<'db>),
+    CaseBlock(&'a CaseBlock<'db>),
+    CaseClause(&'a CaseClause<'db>),
+    DefaultClause(&'a DefaultClause<'db>),
+    ThrowStatement(&'a ThrowStatement<'db>),
+    TryStatement(&'a TryStatement<'db>),
+    CatchClause(&'a CatchClause<'db>),
+    DebuggerStatement(&'a DebuggerStatement<'db>),
+    LabeledStatement(&'a LabeledStatement<'db>),
+    ExpressionStatement(&'a ExpressionStatement<'db>),
+    Block(&'a Block<'db>),
+    VariableStatement(&'a VariableStatement<'db>),
+    VariableDeclaration(&'a VariableDeclaration<'db>),
+    VariableDeclarationList(&'a VariableDeclarationList<'db>),
+    BindingPattern(&'a BindingPattern<'db>),
+    ParameterDeclaration(&'a ParameterDeclaration<'db>),
+    BindingElement(&'a BindingElement<'db>),
+    MissingDeclaration(&'a MissingDeclaration<'db>),
+    FunctionDeclaration(&'a FunctionDeclaration<'db>),
+    ClassDeclaration(&'a ClassDeclaration<'db>),
+    ClassExpression(&'a ClassExpression<'db>),
+    HeritageClause(&'a HeritageClause<'db>),
+    InterfaceDeclaration(&'a InterfaceDeclaration<'db>),
+    TypeAliasDeclaration(&'a TypeAliasDeclaration<'db>),
+    EnumMember(&'a EnumMember<'db>),
+    EnumDeclaration(&'a EnumDeclaration<'db>),
+    ModuleBlock(&'a ModuleBlock<'db>),
+    NotEmittedStatement(&'a NotEmittedStatement<'db>),
+    NotEmittedTypeElement(&'a NotEmittedTypeElement<'db>),
+    ImportDeclaration(&'a ImportDeclaration<'db>),
+    ExternalModuleReference(&'a ExternalModuleReference<'db>),
+    NamespaceImport(&'a NamespaceImport<'db>),
+    NamedImports(&'a NamedImports<'db>),
+    ExportAssignment(&'a ExportAssignment<'db>),
+    NamespaceExportDeclaration(&'a NamespaceExportDeclaration<'db>),
+    NamespaceExport(&'a NamespaceExport<'db>),
+    NamedExports(&'a NamedExports<'db>),
+    ExportSpecifier(&'a ExportSpecifier<'db>),
+    CallSignatureDeclaration(&'a CallSignatureDeclaration<'db>),
+    ConstructSignatureDeclaration(&'a ConstructSignatureDeclaration<'db>),
+    ConstructorDeclaration(&'a ConstructorDeclaration<'db>),
+    GetAccessorDeclaration(&'a GetAccessorDeclaration<'db>),
+    SetAccessorDeclaration(&'a SetAccessorDeclaration<'db>),
+    IndexSignatureDeclaration(&'a IndexSignatureDeclaration<'db>),
+    MethodSignatureDeclaration(&'a MethodSignatureDeclaration<'db>),
+    MethodDeclaration(&'a MethodDeclaration<'db>),
+    PropertySignatureDeclaration(&'a PropertySignatureDeclaration<'db>),
+    PropertyDeclaration(&'a PropertyDeclaration<'db>),
+    SemicolonClassElement(&'a SemicolonClassElement<'db>),
+    ClassStaticBlockDeclaration(&'a ClassStaticBlockDeclaration<'db>),
     OmittedExpression,
-    KeywordExpression(&'a KeywordExpression),
-    StringLiteral(&'a StringLiteral),
-    NumericLiteral(&'a NumericLiteral),
-    BigIntLiteral(&'a BigIntLiteral),
-    RegularExpressionLiteral(&'a RegularExpressionLiteral),
-    NoSubstitutionTemplateLiteral(&'a NoSubstitutionTemplateLiteral),
-    BinaryExpression(&'a BinaryExpression),
-    PrefixUnaryExpression(&'a PrefixUnaryExpression),
-    PostfixUnaryExpression(&'a PostfixUnaryExpression),
-    YieldExpression(&'a YieldExpression),
-    ArrowFunction(&'a ArrowFunction),
-    FunctionExpression(&'a FunctionExpression),
-    AsExpression(&'a AsExpression),
-    SatisfiesExpression(&'a SatisfiesExpression),
-    ConditionalExpression(&'a ConditionalExpression),
-    PropertyAccessExpression(&'a PropertyAccessExpression),
-    ElementAccessExpression(&'a ElementAccessExpression),
-    CallExpression(&'a CallExpression),
-    NewExpression(&'a NewExpression),
-    MetaProperty(&'a MetaProperty),
-    NonNullExpression(&'a NonNullExpression),
-    SpreadElement(&'a SpreadElement),
-    TemplateExpression(&'a TemplateExpression),
-    TemplateSpan(&'a TemplateSpan),
-    TaggedTemplateExpression(&'a TaggedTemplateExpression),
-    ParenthesizedExpression(&'a ParenthesizedExpression),
-    ArrayLiteralExpression(&'a ArrayLiteralExpression),
-    ObjectLiteralExpression(&'a ObjectLiteralExpression),
-    SpreadAssignment(&'a SpreadAssignment),
-    PropertyAssignment(&'a PropertyAssignment),
-    ShorthandPropertyAssignment(&'a ShorthandPropertyAssignment),
-    DeleteExpression(&'a DeleteExpression),
-    TypeOfExpression(&'a TypeOfExpression),
-    VoidExpression(&'a VoidExpression),
-    AwaitExpression(&'a AwaitExpression),
-    TypeAssertion(&'a TypeAssertion),
+    KeywordExpression(&'a KeywordExpression<'db>),
+    StringLiteral(&'a StringLiteral<'db>),
+    NumericLiteral(&'a NumericLiteral<'db>),
+    BigIntLiteral(&'a BigIntLiteral<'db>),
+    RegularExpressionLiteral(&'a RegularExpressionLiteral<'db>),
+    NoSubstitutionTemplateLiteral(&'a NoSubstitutionTemplateLiteral<'db>),
+    BinaryExpression(&'a BinaryExpression<'db>),
+    PrefixUnaryExpression(&'a PrefixUnaryExpression<'db>),
+    PostfixUnaryExpression(&'a PostfixUnaryExpression<'db>),
+    YieldExpression(&'a YieldExpression<'db>),
+    ArrowFunction(&'a ArrowFunction<'db>),
+    FunctionExpression(&'a FunctionExpression<'db>),
+    AsExpression(&'a AsExpression<'db>),
+    SatisfiesExpression(&'a SatisfiesExpression<'db>),
+    ConditionalExpression(&'a ConditionalExpression<'db>),
+    PropertyAccessExpression(&'a PropertyAccessExpression<'db>),
+    ElementAccessExpression(&'a ElementAccessExpression<'db>),
+    CallExpression(&'a CallExpression<'db>),
+    NewExpression(&'a NewExpression<'db>),
+    MetaProperty(&'a MetaProperty<'db>),
+    NonNullExpression(&'a NonNullExpression<'db>),
+    SpreadElement(&'a SpreadElement<'db>),
+    TemplateExpression(&'a TemplateExpression<'db>),
+    TemplateSpan(&'a TemplateSpan<'db>),
+    TaggedTemplateExpression(&'a TaggedTemplateExpression<'db>),
+    ParenthesizedExpression(&'a ParenthesizedExpression<'db>),
+    ArrayLiteralExpression(&'a ArrayLiteralExpression<'db>),
+    ObjectLiteralExpression(&'a ObjectLiteralExpression<'db>),
+    SpreadAssignment(&'a SpreadAssignment<'db>),
+    PropertyAssignment(&'a PropertyAssignment<'db>),
+    ShorthandPropertyAssignment(&'a ShorthandPropertyAssignment<'db>),
+    DeleteExpression(&'a DeleteExpression<'db>),
+    TypeOfExpression(&'a TypeOfExpression<'db>),
+    VoidExpression(&'a VoidExpression<'db>),
+    AwaitExpression(&'a AwaitExpression<'db>),
+    TypeAssertion(&'a TypeAssertion<'db>),
     KeywordTypeNode,
-    UnionTypeNode(&'a UnionTypeNode),
-    IntersectionTypeNode(&'a IntersectionTypeNode),
-    ConditionalTypeNode(&'a ConditionalTypeNode),
-    TypeOperatorNode(&'a TypeOperatorNode),
-    InferTypeNode(&'a InferTypeNode),
-    ArrayTypeNode(&'a ArrayTypeNode),
-    IndexedAccessTypeNode(&'a IndexedAccessTypeNode),
-    TypeReferenceNode(&'a TypeReferenceNode),
-    ExpressionWithTypeArguments(&'a ExpressionWithTypeArguments),
-    LiteralTypeNode(&'a LiteralTypeNode),
+    UnionTypeNode(&'a UnionTypeNode<'db>),
+    IntersectionTypeNode(&'a IntersectionTypeNode<'db>),
+    ConditionalTypeNode(&'a ConditionalTypeNode<'db>),
+    TypeOperatorNode(&'a TypeOperatorNode<'db>),
+    InferTypeNode(&'a InferTypeNode<'db>),
+    ArrayTypeNode(&'a ArrayTypeNode<'db>),
+    IndexedAccessTypeNode(&'a IndexedAccessTypeNode<'db>),
+    TypeReferenceNode(&'a TypeReferenceNode<'db>),
+    ExpressionWithTypeArguments(&'a ExpressionWithTypeArguments<'db>),
+    LiteralTypeNode(&'a LiteralTypeNode<'db>),
     ThisTypeNode,
-    TypePredicateNode(&'a TypePredicateNode),
-    ImportAttribute(&'a ImportAttribute),
-    ImportAttributes(&'a ImportAttributes),
-    TypeQueryNode(&'a TypeQueryNode),
-    MappedTypeNode(&'a MappedTypeNode),
-    TypeLiteralNode(&'a TypeLiteralNode),
-    TupleTypeNode(&'a TupleTypeNode),
-    NamedTupleMember(&'a NamedTupleMember),
-    OptionalTypeNode(&'a OptionalTypeNode),
-    RestTypeNode(&'a RestTypeNode),
-    ParenthesizedTypeNode(&'a ParenthesizedTypeNode),
-    FunctionTypeNode(&'a FunctionTypeNode),
-    ConstructorTypeNode(&'a ConstructorTypeNode),
-    TemplateHead(&'a TemplateHead),
-    TemplateMiddle(&'a TemplateMiddle),
-    TemplateTail(&'a TemplateTail),
-    TemplateLiteralTypeNode(&'a TemplateLiteralTypeNode),
-    TemplateLiteralTypeSpan(&'a TemplateLiteralTypeSpan),
-    SyntheticExpression(&'a SyntheticExpression),
-    PartiallyEmittedExpression(&'a PartiallyEmittedExpression),
-    JsxElement(&'a JsxElement),
-    JsxAttributes(&'a JsxAttributes),
-    JsxNamespacedName(&'a JsxNamespacedName),
-    JsxOpeningElement(&'a JsxOpeningElement),
-    JsxSelfClosingElement(&'a JsxSelfClosingElement),
-    JsxFragment(&'a JsxFragment),
+    TypePredicateNode(&'a TypePredicateNode<'db>),
+    ImportAttribute(&'a ImportAttribute<'db>),
+    ImportAttributes(&'a ImportAttributes<'db>),
+    TypeQueryNode(&'a TypeQueryNode<'db>),
+    MappedTypeNode(&'a MappedTypeNode<'db>),
+    TypeLiteralNode(&'a TypeLiteralNode<'db>),
+    TupleTypeNode(&'a TupleTypeNode<'db>),
+    NamedTupleMember(&'a NamedTupleMember<'db>),
+    OptionalTypeNode(&'a OptionalTypeNode<'db>),
+    RestTypeNode(&'a RestTypeNode<'db>),
+    ParenthesizedTypeNode(&'a ParenthesizedTypeNode<'db>),
+    FunctionTypeNode(&'a FunctionTypeNode<'db>),
+    ConstructorTypeNode(&'a ConstructorTypeNode<'db>),
+    TemplateHead(&'a TemplateHead<'db>),
+    TemplateMiddle(&'a TemplateMiddle<'db>),
+    TemplateTail(&'a TemplateTail<'db>),
+    TemplateLiteralTypeNode(&'a TemplateLiteralTypeNode<'db>),
+    TemplateLiteralTypeSpan(&'a TemplateLiteralTypeSpan<'db>),
+    SyntheticExpression(&'a SyntheticExpression<'db>),
+    PartiallyEmittedExpression(&'a PartiallyEmittedExpression<'db>),
+    JsxElement(&'a JsxElement<'db>),
+    JsxAttributes(&'a JsxAttributes<'db>),
+    JsxNamespacedName(&'a JsxNamespacedName<'db>),
+    JsxOpeningElement(&'a JsxOpeningElement<'db>),
+    JsxSelfClosingElement(&'a JsxSelfClosingElement<'db>),
+    JsxFragment(&'a JsxFragment<'db>),
     JsxOpeningFragment,
     JsxClosingFragment,
-    JsxAttribute(&'a JsxAttribute),
-    JsxSpreadAttribute(&'a JsxSpreadAttribute),
-    JsxClosingElement(&'a JsxClosingElement),
-    JsxExpression(&'a JsxExpression),
-    JsxText(&'a JsxText),
-    SyntaxList(&'a SyntaxList),
-    JSDoc(&'a JSDoc),
-    JSDocTypeExpression(&'a JSDocTypeExpression),
-    JSDocNonNullableType(&'a JSDocNonNullableType),
-    JSDocNullableType(&'a JSDocNullableType),
+    JsxAttribute(&'a JsxAttribute<'db>),
+    JsxSpreadAttribute(&'a JsxSpreadAttribute<'db>),
+    JsxClosingElement(&'a JsxClosingElement<'db>),
+    JsxExpression(&'a JsxExpression<'db>),
+    JsxText(&'a JsxText<'db>),
+    SyntaxList(&'a SyntaxList<'db>),
+    JSDoc(&'a JSDoc<'db>),
+    JSDocTypeExpression(&'a JSDocTypeExpression<'db>),
+    JSDocNonNullableType(&'a JSDocNonNullableType<'db>),
+    JSDocNullableType(&'a JSDocNullableType<'db>),
     JSDocAllType,
-    JSDocVariadicType(&'a JSDocVariadicType),
-    JSDocOptionalType(&'a JSDocOptionalType),
-    JSDocTypeTag(&'a JSDocTypeTag),
-    JSDocUnknownTag(&'a JSDocUnknownTag),
-    JSDocTemplateTag(&'a JSDocTemplateTag),
-    JSDocReturnTag(&'a JSDocReturnTag),
-    JSDocPublicTag(&'a JSDocPublicTag),
-    JSDocPrivateTag(&'a JSDocPrivateTag),
-    JSDocProtectedTag(&'a JSDocProtectedTag),
-    JSDocReadonlyTag(&'a JSDocReadonlyTag),
-    JSDocOverrideTag(&'a JSDocOverrideTag),
-    JSDocDeprecatedTag(&'a JSDocDeprecatedTag),
-    JSDocSeeTag(&'a JSDocSeeTag),
-    JSDocImplementsTag(&'a JSDocImplementsTag),
-    JSDocAugmentsTag(&'a JSDocAugmentsTag),
-    JSDocSatisfiesTag(&'a JSDocSatisfiesTag),
-    JSDocThrowsTag(&'a JSDocThrowsTag),
-    JSDocThisTag(&'a JSDocThisTag),
-    JSDocImportTag(&'a JSDocImportTag),
-    JSDocCallbackTag(&'a JSDocCallbackTag),
-    JSDocOverloadTag(&'a JSDocOverloadTag),
-    JSDocTypedefTag(&'a JSDocTypedefTag),
-    JSDocSignature(&'a JSDocSignature),
-    JSDocNameReference(&'a JSDocNameReference),
-    SourceFile(&'a SourceFile),
-    ModuleDeclaration(&'a ModuleDeclaration),
-    ImportEqualsDeclaration(&'a ImportEqualsDeclaration),
-    ExportDeclaration(&'a ExportDeclaration),
-    ImportTypeNode(&'a ImportTypeNode),
-    ImportClause(&'a ImportClause),
-    ImportSpecifier(&'a ImportSpecifier),
-    JSDocText(&'a JSDocText),
-    JSDocLink(&'a JSDocLink),
-    JSDocLinkPlain(&'a JSDocLinkPlain),
-    JSDocLinkCode(&'a JSDocLinkCode),
-    TypeParameterDeclaration(&'a TypeParameterDeclaration),
-    SyntheticReferenceExpression(&'a SyntheticReferenceExpression),
-    JSDocTypeLiteral(&'a JSDocTypeLiteral),
-    JSDocParameterOrPropertyTag(&'a JSDocParameterOrPropertyTag),
-    FlowSwitchClauseData(&'a FlowSwitchClauseData),
-    FlowReduceLabelData(&'a FlowReduceLabelData),
+    JSDocVariadicType(&'a JSDocVariadicType<'db>),
+    JSDocOptionalType(&'a JSDocOptionalType<'db>),
+    JSDocTypeTag(&'a JSDocTypeTag<'db>),
+    JSDocUnknownTag(&'a JSDocUnknownTag<'db>),
+    JSDocTemplateTag(&'a JSDocTemplateTag<'db>),
+    JSDocReturnTag(&'a JSDocReturnTag<'db>),
+    JSDocPublicTag(&'a JSDocPublicTag<'db>),
+    JSDocPrivateTag(&'a JSDocPrivateTag<'db>),
+    JSDocProtectedTag(&'a JSDocProtectedTag<'db>),
+    JSDocReadonlyTag(&'a JSDocReadonlyTag<'db>),
+    JSDocOverrideTag(&'a JSDocOverrideTag<'db>),
+    JSDocDeprecatedTag(&'a JSDocDeprecatedTag<'db>),
+    JSDocSeeTag(&'a JSDocSeeTag<'db>),
+    JSDocImplementsTag(&'a JSDocImplementsTag<'db>),
+    JSDocAugmentsTag(&'a JSDocAugmentsTag<'db>),
+    JSDocSatisfiesTag(&'a JSDocSatisfiesTag<'db>),
+    JSDocThrowsTag(&'a JSDocThrowsTag<'db>),
+    JSDocThisTag(&'a JSDocThisTag<'db>),
+    JSDocImportTag(&'a JSDocImportTag<'db>),
+    JSDocCallbackTag(&'a JSDocCallbackTag<'db>),
+    JSDocOverloadTag(&'a JSDocOverloadTag<'db>),
+    JSDocTypedefTag(&'a JSDocTypedefTag<'db>),
+    JSDocSignature(&'a JSDocSignature<'db>),
+    JSDocNameReference(&'a JSDocNameReference<'db>),
+    SourceFile(&'a SourceFile<'db>),
+    ModuleDeclaration(&'a ModuleDeclaration<'db>),
+    ImportEqualsDeclaration(&'a ImportEqualsDeclaration<'db>),
+    ExportDeclaration(&'a ExportDeclaration<'db>),
+    ImportTypeNode(&'a ImportTypeNode<'db>),
+    ImportClause(&'a ImportClause<'db>),
+    ImportSpecifier(&'a ImportSpecifier<'db>),
+    JSDocText(&'a JSDocText<'db>),
+    JSDocLink(&'a JSDocLink<'db>),
+    JSDocLinkPlain(&'a JSDocLinkPlain<'db>),
+    JSDocLinkCode(&'a JSDocLinkCode<'db>),
+    TypeParameterDeclaration(&'a TypeParameterDeclaration<'db>),
+    SyntheticReferenceExpression(&'a SyntheticReferenceExpression<'db>),
+    JSDocTypeLiteral(&'a JSDocTypeLiteral<'db>),
+    JSDocParameterOrPropertyTag(&'a JSDocParameterOrPropertyTag<'db>),
+    FlowSwitchClauseData(&'a FlowSwitchClauseData<'db>),
+    FlowReduceLabelData(&'a FlowReduceLabelData<'db>),
 }
 
 /// Which data struct follows a node's header (one variant per `NodeData` variant).
 #[repr(u8)]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, zerocopy::IntoBytes, zerocopy::Immutable)]
 pub enum NodeDataTag {
     Token,
     Identifier,
@@ -4291,9 +4300,8 @@ pub enum NodeDataTag {
     FlowReduceLabelData,
 }
 
-#[cfg(target_pointer_width = "64")]
 impl NodeDataTag {
-    /// Decode the payload tag stored beside a plain 64-bit parent.
+    /// Decode the index of an allocated payload.
     #[inline]
     pub(crate) fn from_u8(tag: u8) -> Self {
         match tag {
@@ -4497,221 +4505,1438 @@ impl NodeDataTag {
     }
 }
 
+#[doc(hidden)]
+pub struct NodeFamily<'db>(std::marker::PhantomData<&'db ()>);
+impl<'db> tsrs_core::ptr::record::Family for NodeFamily<'db> {
+    type Tree = (
+        (
+            (
+                (
+                    (
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<Token>,
+                                    tsrs_core::ptr::record::Leaf<Identifier<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<PrivateIdentifier<'db>>,
+                                    tsrs_core::ptr::record::Leaf<QualifiedName<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<ComputedPropertyName<'db>>,
+                                    tsrs_core::ptr::record::Leaf<Decorator<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<EmptyStatement<'db>>,
+                                    tsrs_core::ptr::record::Leaf<IfStatement<'db>>,
+                                ),
+                            ),
+                        ),
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<DoStatement<'db>>,
+                                    tsrs_core::ptr::record::Leaf<WhileStatement<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<ForStatement<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ForInOrOfStatement<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<BreakStatement<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ContinueStatement<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<ReturnStatement<'db>>,
+                                    tsrs_core::ptr::record::Leaf<WithStatement<'db>>,
+                                ),
+                            ),
+                        ),
+                    ),
+                    (
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<SwitchStatement<'db>>,
+                                    tsrs_core::ptr::record::Leaf<CaseBlock<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<CaseClause<'db>>,
+                                    tsrs_core::ptr::record::Leaf<DefaultClause<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<ThrowStatement<'db>>,
+                                    tsrs_core::ptr::record::Leaf<TryStatement<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<CatchClause<'db>>,
+                                    tsrs_core::ptr::record::Leaf<DebuggerStatement<'db>>,
+                                ),
+                            ),
+                        ),
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<LabeledStatement<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ExpressionStatement<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<Block<'db>>,
+                                    tsrs_core::ptr::record::Leaf<VariableStatement<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<VariableDeclaration<'db>>,
+                                    tsrs_core::ptr::record::Leaf<VariableDeclarationList<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<BindingPattern<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ParameterDeclaration<'db>>,
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+                (
+                    (
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<BindingElement<'db>>,
+                                    tsrs_core::ptr::record::Leaf<MissingDeclaration<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<FunctionDeclaration<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ClassDeclaration<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<ClassExpression<'db>>,
+                                    tsrs_core::ptr::record::Leaf<HeritageClause<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<InterfaceDeclaration<'db>>,
+                                    tsrs_core::ptr::record::Leaf<TypeAliasDeclaration<'db>>,
+                                ),
+                            ),
+                        ),
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<EnumMember<'db>>,
+                                    tsrs_core::ptr::record::Leaf<EnumDeclaration<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<ModuleBlock<'db>>,
+                                    tsrs_core::ptr::record::Leaf<NotEmittedStatement<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<NotEmittedTypeElement<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ImportDeclaration<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<ExternalModuleReference<'db>>,
+                                    tsrs_core::ptr::record::Leaf<NamespaceImport<'db>>,
+                                ),
+                            ),
+                        ),
+                    ),
+                    (
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<NamedImports<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ExportAssignment<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<NamespaceExportDeclaration<'db>>,
+                                    tsrs_core::ptr::record::Leaf<NamespaceExport<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<NamedExports<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ExportSpecifier<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<CallSignatureDeclaration<'db>>,
+                                    tsrs_core::ptr::record::Leaf<
+                                        ConstructSignatureDeclaration<'db>,
+                                    >,
+                                ),
+                            ),
+                        ),
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<ConstructorDeclaration<'db>>,
+                                    tsrs_core::ptr::record::Leaf<GetAccessorDeclaration<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<SetAccessorDeclaration<'db>>,
+                                    tsrs_core::ptr::record::Leaf<IndexSignatureDeclaration<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<MethodSignatureDeclaration<'db>>,
+                                    tsrs_core::ptr::record::Leaf<MethodDeclaration<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<PropertySignatureDeclaration<'db>>,
+                                    tsrs_core::ptr::record::Leaf<PropertyDeclaration<'db>>,
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            (
+                (
+                    (
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<SemicolonClassElement<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ClassStaticBlockDeclaration<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<OmittedExpression>,
+                                    tsrs_core::ptr::record::Leaf<KeywordExpression<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<StringLiteral<'db>>,
+                                    tsrs_core::ptr::record::Leaf<NumericLiteral<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<BigIntLiteral<'db>>,
+                                    tsrs_core::ptr::record::Leaf<RegularExpressionLiteral<'db>>,
+                                ),
+                            ),
+                        ),
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<
+                                        NoSubstitutionTemplateLiteral<'db>,
+                                    >,
+                                    tsrs_core::ptr::record::Leaf<BinaryExpression<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<PrefixUnaryExpression<'db>>,
+                                    tsrs_core::ptr::record::Leaf<PostfixUnaryExpression<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<YieldExpression<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ArrowFunction<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<FunctionExpression<'db>>,
+                                    tsrs_core::ptr::record::Leaf<AsExpression<'db>>,
+                                ),
+                            ),
+                        ),
+                    ),
+                    (
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<SatisfiesExpression<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ConditionalExpression<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<PropertyAccessExpression<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ElementAccessExpression<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<CallExpression<'db>>,
+                                    tsrs_core::ptr::record::Leaf<NewExpression<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<MetaProperty<'db>>,
+                                    tsrs_core::ptr::record::Leaf<NonNullExpression<'db>>,
+                                ),
+                            ),
+                        ),
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<SpreadElement<'db>>,
+                                    tsrs_core::ptr::record::Leaf<TemplateExpression<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<TemplateSpan<'db>>,
+                                    tsrs_core::ptr::record::Leaf<TaggedTemplateExpression<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<ParenthesizedExpression<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ArrayLiteralExpression<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<ObjectLiteralExpression<'db>>,
+                                    tsrs_core::ptr::record::Leaf<SpreadAssignment<'db>>,
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+                (
+                    (
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<PropertyAssignment<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ShorthandPropertyAssignment<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<DeleteExpression<'db>>,
+                                    tsrs_core::ptr::record::Leaf<TypeOfExpression<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<VoidExpression<'db>>,
+                                    tsrs_core::ptr::record::Leaf<AwaitExpression<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<TypeAssertion<'db>>,
+                                    tsrs_core::ptr::record::Leaf<KeywordTypeNode>,
+                                ),
+                            ),
+                        ),
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<UnionTypeNode<'db>>,
+                                    tsrs_core::ptr::record::Leaf<IntersectionTypeNode<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<ConditionalTypeNode<'db>>,
+                                    tsrs_core::ptr::record::Leaf<TypeOperatorNode<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<InferTypeNode<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ArrayTypeNode<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<IndexedAccessTypeNode<'db>>,
+                                    tsrs_core::ptr::record::Leaf<TypeReferenceNode<'db>>,
+                                ),
+                            ),
+                        ),
+                    ),
+                    (
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<ExpressionWithTypeArguments<'db>>,
+                                    tsrs_core::ptr::record::Leaf<LiteralTypeNode<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<ThisTypeNode>,
+                                    tsrs_core::ptr::record::Leaf<TypePredicateNode<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<ImportAttribute<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ImportAttributes<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<TypeQueryNode<'db>>,
+                                    tsrs_core::ptr::record::Leaf<MappedTypeNode<'db>>,
+                                ),
+                            ),
+                        ),
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<TypeLiteralNode<'db>>,
+                                    tsrs_core::ptr::record::Leaf<TupleTypeNode<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<NamedTupleMember<'db>>,
+                                    tsrs_core::ptr::record::Leaf<OptionalTypeNode<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<RestTypeNode<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ParenthesizedTypeNode<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<FunctionTypeNode<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ConstructorTypeNode<'db>>,
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        (
+            (
+                (
+                    (
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<TemplateHead<'db>>,
+                                    tsrs_core::ptr::record::Leaf<TemplateMiddle<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<TemplateTail<'db>>,
+                                    tsrs_core::ptr::record::Leaf<TemplateLiteralTypeNode<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<TemplateLiteralTypeSpan<'db>>,
+                                    tsrs_core::ptr::record::Leaf<SyntheticExpression<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<PartiallyEmittedExpression<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JsxElement<'db>>,
+                                ),
+                            ),
+                        ),
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<JsxAttributes<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JsxNamespacedName<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<JsxOpeningElement<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JsxSelfClosingElement<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<JsxFragment<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JsxOpeningFragment>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<JsxClosingFragment>,
+                                    tsrs_core::ptr::record::Leaf<JsxAttribute<'db>>,
+                                ),
+                            ),
+                        ),
+                    ),
+                    (
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<JsxSpreadAttribute<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JsxClosingElement<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<JsxExpression<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JsxText<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<SyntaxList<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDoc<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<JSDocTypeExpression<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDocNonNullableType<'db>>,
+                                ),
+                            ),
+                        ),
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<JSDocNullableType<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDocAllType>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<JSDocVariadicType<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDocOptionalType<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<JSDocTypeTag<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDocUnknownTag<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<JSDocTemplateTag<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDocReturnTag<'db>>,
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+                (
+                    (
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<JSDocPublicTag<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDocPrivateTag<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<JSDocProtectedTag<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDocReadonlyTag<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<JSDocOverrideTag<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDocDeprecatedTag<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<JSDocSeeTag<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDocImplementsTag<'db>>,
+                                ),
+                            ),
+                        ),
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<JSDocAugmentsTag<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDocSatisfiesTag<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<JSDocThrowsTag<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDocThisTag<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<JSDocImportTag<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDocCallbackTag<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<JSDocOverloadTag<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDocTypedefTag<'db>>,
+                                ),
+                            ),
+                        ),
+                    ),
+                    (
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<JSDocSignature<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDocNameReference<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<SourceFile<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ModuleDeclaration<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<ImportEqualsDeclaration<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ExportDeclaration<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<ImportTypeNode<'db>>,
+                                    tsrs_core::ptr::record::Leaf<ImportClause<'db>>,
+                                ),
+                            ),
+                        ),
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<ImportSpecifier<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDocText<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<JSDocLink<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDocLinkPlain<'db>>,
+                                ),
+                            ),
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<JSDocLinkCode<'db>>,
+                                    tsrs_core::ptr::record::Leaf<TypeParameterDeclaration<'db>>,
+                                ),
+                                (
+                                    tsrs_core::ptr::record::Leaf<SyntheticReferenceExpression<'db>>,
+                                    tsrs_core::ptr::record::Leaf<JSDocTypeLiteral<'db>>,
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            (
+                (
+                    (
+                        (
+                            (
+                                (
+                                    tsrs_core::ptr::record::Leaf<JSDocParameterOrPropertyTag<'db>>,
+                                    tsrs_core::ptr::record::Leaf<FlowSwitchClauseData<'db>>,
+                                ),
+                                (tsrs_core::ptr::record::Leaf<FlowReduceLabelData<'db>>, ()),
+                            ),
+                            (((), ()), ((), ())),
+                        ),
+                        ((((), ()), ((), ())), (((), ()), ((), ()))),
+                    ),
+                    (
+                        ((((), ()), ((), ())), (((), ()), ((), ()))),
+                        ((((), ()), ((), ())), (((), ()), ((), ()))),
+                    ),
+                ),
+                (
+                    (
+                        ((((), ()), ((), ())), (((), ()), ((), ()))),
+                        ((((), ()), ((), ())), (((), ()), ((), ()))),
+                    ),
+                    (
+                        ((((), ()), ((), ())), (((), ()), ((), ()))),
+                        ((((), ()), ((), ())), (((), ()), ((), ()))),
+                    ),
+                ),
+            ),
+        ),
+    );
+}
+#[doc(hidden)]
+pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
+    storage(
+        (
+            (
+                (
+                    (
+                        (
+                            (
+                                (NodeAlloc<'db, Token>, NodeAlloc<'db, Identifier<'db>>),
+                                (
+                                    NodeAlloc<'db, PrivateIdentifier<'db>>,
+                                    NodeAlloc<'db, QualifiedName<'db>>
+                                )
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, ComputedPropertyName<'db>>,
+                                    NodeAlloc<'db, Decorator<'db>>
+                                ),
+                                NodeAlloc<'db, EmptyStatement<'db>>
+                            )
+                        ),
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, IfStatement<'db>>,
+                                    NodeAlloc<'db, DoStatement<'db>>
+                                ),
+                                NodeAlloc<'db, WhileStatement<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, ForStatement<'db>>,
+                                    NodeAlloc<'db, ForInOrOfStatement<'db>>
+                                ),
+                                NodeAlloc<'db, BreakStatement<'db>>
+                            )
+                        )
+                    ),
+                    (
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, ContinueStatement<'db>>,
+                                    NodeAlloc<'db, ReturnStatement<'db>>
+                                ),
+                                NodeAlloc<'db, WithStatement<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, SwitchStatement<'db>>,
+                                    NodeAlloc<'db, CaseBlock<'db>>
+                                ),
+                                NodeAlloc<'db, CaseClause<'db>>
+                            )
+                        ),
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, DefaultClause<'db>>,
+                                    NodeAlloc<'db, ThrowStatement<'db>>
+                                ),
+                                NodeAlloc<'db, TryStatement<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, CatchClause<'db>>,
+                                    NodeAlloc<'db, DebuggerStatement<'db>>
+                                ),
+                                NodeAlloc<'db, LabeledStatement<'db>>
+                            )
+                        )
+                    )
+                ),
+                (
+                    (
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, ExpressionStatement<'db>>,
+                                    NodeAlloc<'db, Block<'db>>
+                                ),
+                                NodeAlloc<'db, VariableStatement<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, VariableDeclaration<'db>>,
+                                    NodeAlloc<'db, VariableDeclarationList<'db>>
+                                ),
+                                NodeAlloc<'db, BindingPattern<'db>>
+                            )
+                        ),
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, ParameterDeclaration<'db>>,
+                                    NodeAlloc<'db, BindingElement<'db>>
+                                ),
+                                NodeAlloc<'db, MissingDeclaration<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, FunctionDeclaration<'db>>,
+                                    NodeAlloc<'db, ClassDeclaration<'db>>
+                                ),
+                                NodeAlloc<'db, ClassExpression<'db>>
+                            )
+                        )
+                    ),
+                    (
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, HeritageClause<'db>>,
+                                    NodeAlloc<'db, InterfaceDeclaration<'db>>
+                                ),
+                                NodeAlloc<'db, TypeAliasDeclaration<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, EnumMember<'db>>,
+                                    NodeAlloc<'db, EnumDeclaration<'db>>
+                                ),
+                                NodeAlloc<'db, ModuleBlock<'db>>
+                            )
+                        ),
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, NotEmittedStatement<'db>>,
+                                    NodeAlloc<'db, NotEmittedTypeElement<'db>>
+                                ),
+                                NodeAlloc<'db, ImportDeclaration<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, ExternalModuleReference<'db>>,
+                                    NodeAlloc<'db, NamespaceImport<'db>>
+                                ),
+                                NodeAlloc<'db, NamedImports<'db>>
+                            )
+                        )
+                    )
+                )
+            ),
+            (
+                (
+                    (
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, ExportAssignment<'db>>,
+                                    NodeAlloc<'db, NamespaceExportDeclaration<'db>>
+                                ),
+                                (
+                                    NodeAlloc<'db, NamespaceExport<'db>>,
+                                    NodeAlloc<'db, NamedExports<'db>>
+                                )
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, ExportSpecifier<'db>>,
+                                    NodeAlloc<'db, CallSignatureDeclaration<'db>>
+                                ),
+                                NodeAlloc<'db, ConstructSignatureDeclaration<'db>>
+                            )
+                        ),
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, ConstructorDeclaration<'db>>,
+                                    NodeAlloc<'db, GetAccessorDeclaration<'db>>
+                                ),
+                                NodeAlloc<'db, SetAccessorDeclaration<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, IndexSignatureDeclaration<'db>>,
+                                    NodeAlloc<'db, MethodSignatureDeclaration<'db>>
+                                ),
+                                NodeAlloc<'db, MethodDeclaration<'db>>
+                            )
+                        )
+                    ),
+                    (
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, PropertySignatureDeclaration<'db>>,
+                                    NodeAlloc<'db, PropertyDeclaration<'db>>
+                                ),
+                                NodeAlloc<'db, SemicolonClassElement<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, ClassStaticBlockDeclaration<'db>>,
+                                    NodeAlloc<'db, OmittedExpression>
+                                ),
+                                NodeAlloc<'db, KeywordExpression<'db>>
+                            )
+                        ),
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, StringLiteral<'db>>,
+                                    NodeAlloc<'db, NumericLiteral<'db>>
+                                ),
+                                NodeAlloc<'db, BigIntLiteral<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, RegularExpressionLiteral<'db>>,
+                                    NodeAlloc<'db, NoSubstitutionTemplateLiteral<'db>>
+                                ),
+                                NodeAlloc<'db, BinaryExpression<'db>>
+                            )
+                        )
+                    )
+                ),
+                (
+                    (
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, PrefixUnaryExpression<'db>>,
+                                    NodeAlloc<'db, PostfixUnaryExpression<'db>>
+                                ),
+                                NodeAlloc<'db, YieldExpression<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, ArrowFunction<'db>>,
+                                    NodeAlloc<'db, FunctionExpression<'db>>
+                                ),
+                                NodeAlloc<'db, AsExpression<'db>>
+                            )
+                        ),
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, SatisfiesExpression<'db>>,
+                                    NodeAlloc<'db, ConditionalExpression<'db>>
+                                ),
+                                NodeAlloc<'db, PropertyAccessExpression<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, ElementAccessExpression<'db>>,
+                                    NodeAlloc<'db, CallExpression<'db>>
+                                ),
+                                NodeAlloc<'db, NewExpression<'db>>
+                            )
+                        )
+                    ),
+                    (
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, MetaProperty<'db>>,
+                                    NodeAlloc<'db, NonNullExpression<'db>>
+                                ),
+                                NodeAlloc<'db, SpreadElement<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, TemplateExpression<'db>>,
+                                    NodeAlloc<'db, TemplateSpan<'db>>
+                                ),
+                                NodeAlloc<'db, TaggedTemplateExpression<'db>>
+                            )
+                        ),
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, ParenthesizedExpression<'db>>,
+                                    NodeAlloc<'db, ArrayLiteralExpression<'db>>
+                                ),
+                                NodeAlloc<'db, ObjectLiteralExpression<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, SpreadAssignment<'db>>,
+                                    NodeAlloc<'db, PropertyAssignment<'db>>
+                                ),
+                                NodeAlloc<'db, ShorthandPropertyAssignment<'db>>
+                            )
+                        )
+                    )
+                )
+            )
+        ),
+        (
+            (
+                (
+                    (
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, DeleteExpression<'db>>,
+                                    NodeAlloc<'db, TypeOfExpression<'db>>
+                                ),
+                                (
+                                    NodeAlloc<'db, VoidExpression<'db>>,
+                                    NodeAlloc<'db, AwaitExpression<'db>>
+                                )
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, TypeAssertion<'db>>,
+                                    NodeAlloc<'db, KeywordTypeNode>
+                                ),
+                                NodeAlloc<'db, UnionTypeNode<'db>>
+                            )
+                        ),
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, IntersectionTypeNode<'db>>,
+                                    NodeAlloc<'db, ConditionalTypeNode<'db>>
+                                ),
+                                NodeAlloc<'db, TypeOperatorNode<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, InferTypeNode<'db>>,
+                                    NodeAlloc<'db, ArrayTypeNode<'db>>
+                                ),
+                                NodeAlloc<'db, IndexedAccessTypeNode<'db>>
+                            )
+                        )
+                    ),
+                    (
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, TypeReferenceNode<'db>>,
+                                    NodeAlloc<'db, ExpressionWithTypeArguments<'db>>
+                                ),
+                                NodeAlloc<'db, LiteralTypeNode<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, ThisTypeNode>,
+                                    NodeAlloc<'db, TypePredicateNode<'db>>
+                                ),
+                                NodeAlloc<'db, ImportAttribute<'db>>
+                            )
+                        ),
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, ImportAttributes<'db>>,
+                                    NodeAlloc<'db, TypeQueryNode<'db>>
+                                ),
+                                NodeAlloc<'db, MappedTypeNode<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, TypeLiteralNode<'db>>,
+                                    NodeAlloc<'db, TupleTypeNode<'db>>
+                                ),
+                                NodeAlloc<'db, NamedTupleMember<'db>>
+                            )
+                        )
+                    )
+                ),
+                (
+                    (
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, OptionalTypeNode<'db>>,
+                                    NodeAlloc<'db, RestTypeNode<'db>>
+                                ),
+                                NodeAlloc<'db, ParenthesizedTypeNode<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, FunctionTypeNode<'db>>,
+                                    NodeAlloc<'db, ConstructorTypeNode<'db>>
+                                ),
+                                NodeAlloc<'db, TemplateHead<'db>>
+                            )
+                        ),
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, TemplateMiddle<'db>>,
+                                    NodeAlloc<'db, TemplateTail<'db>>
+                                ),
+                                NodeAlloc<'db, TemplateLiteralTypeNode<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, TemplateLiteralTypeSpan<'db>>,
+                                    NodeAlloc<'db, SyntheticExpression<'db>>
+                                ),
+                                NodeAlloc<'db, PartiallyEmittedExpression<'db>>
+                            )
+                        )
+                    ),
+                    (
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, JsxElement<'db>>,
+                                    NodeAlloc<'db, JsxAttributes<'db>>
+                                ),
+                                NodeAlloc<'db, JsxNamespacedName<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, JsxOpeningElement<'db>>,
+                                    NodeAlloc<'db, JsxSelfClosingElement<'db>>
+                                ),
+                                NodeAlloc<'db, JsxFragment<'db>>
+                            )
+                        ),
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, JsxOpeningFragment>,
+                                    NodeAlloc<'db, JsxClosingFragment>
+                                ),
+                                NodeAlloc<'db, JsxAttribute<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, JsxSpreadAttribute<'db>>,
+                                    NodeAlloc<'db, JsxClosingElement<'db>>
+                                ),
+                                NodeAlloc<'db, JsxExpression<'db>>
+                            )
+                        )
+                    )
+                )
+            ),
+            (
+                (
+                    (
+                        (
+                            (
+                                (NodeAlloc<'db, JsxText<'db>>, NodeAlloc<'db, SyntaxList<'db>>),
+                                NodeAlloc<'db, JSDoc<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, JSDocTypeExpression<'db>>,
+                                    NodeAlloc<'db, JSDocNonNullableType<'db>>
+                                ),
+                                NodeAlloc<'db, JSDocNullableType<'db>>
+                            )
+                        ),
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, JSDocAllType>,
+                                    NodeAlloc<'db, JSDocVariadicType<'db>>
+                                ),
+                                NodeAlloc<'db, JSDocOptionalType<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, JSDocTypeTag<'db>>,
+                                    NodeAlloc<'db, JSDocUnknownTag<'db>>
+                                ),
+                                NodeAlloc<'db, JSDocTemplateTag<'db>>
+                            )
+                        )
+                    ),
+                    (
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, JSDocReturnTag<'db>>,
+                                    NodeAlloc<'db, JSDocPublicTag<'db>>
+                                ),
+                                NodeAlloc<'db, JSDocPrivateTag<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, JSDocProtectedTag<'db>>,
+                                    NodeAlloc<'db, JSDocReadonlyTag<'db>>
+                                ),
+                                NodeAlloc<'db, JSDocOverrideTag<'db>>
+                            )
+                        ),
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, JSDocDeprecatedTag<'db>>,
+                                    NodeAlloc<'db, JSDocSeeTag<'db>>
+                                ),
+                                NodeAlloc<'db, JSDocImplementsTag<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, JSDocAugmentsTag<'db>>,
+                                    NodeAlloc<'db, JSDocSatisfiesTag<'db>>
+                                ),
+                                NodeAlloc<'db, JSDocThrowsTag<'db>>
+                            )
+                        )
+                    )
+                ),
+                (
+                    (
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, JSDocThisTag<'db>>,
+                                    NodeAlloc<'db, JSDocImportTag<'db>>
+                                ),
+                                NodeAlloc<'db, JSDocCallbackTag<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, JSDocOverloadTag<'db>>,
+                                    NodeAlloc<'db, JSDocTypedefTag<'db>>
+                                ),
+                                NodeAlloc<'db, JSDocSignature<'db>>
+                            )
+                        ),
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, JSDocNameReference<'db>>,
+                                    NodeAlloc<'db, SourceFile<'db>>
+                                ),
+                                NodeAlloc<'db, ModuleDeclaration<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, ImportEqualsDeclaration<'db>>,
+                                    NodeAlloc<'db, ExportDeclaration<'db>>
+                                ),
+                                NodeAlloc<'db, ImportTypeNode<'db>>
+                            )
+                        )
+                    ),
+                    (
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, ImportClause<'db>>,
+                                    NodeAlloc<'db, ImportSpecifier<'db>>
+                                ),
+                                NodeAlloc<'db, JSDocText<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, JSDocLink<'db>>,
+                                    NodeAlloc<'db, JSDocLinkPlain<'db>>
+                                ),
+                                NodeAlloc<'db, JSDocLinkCode<'db>>
+                            )
+                        ),
+                        (
+                            (
+                                (
+                                    NodeAlloc<'db, TypeParameterDeclaration<'db>>,
+                                    NodeAlloc<'db, SyntheticReferenceExpression<'db>>
+                                ),
+                                NodeAlloc<'db, JSDocTypeLiteral<'db>>
+                            ),
+                            (
+                                (
+                                    NodeAlloc<'db, JSDocParameterOrPropertyTag<'db>>,
+                                    NodeAlloc<'db, FlowSwitchClauseData<'db>>
+                                ),
+                                NodeAlloc<'db, FlowReduceLabelData<'db>>
+                            )
+                        )
+                    )
+                )
+            )
+        ),
+    )
+);
 mod sealed {
     pub trait Sealed {}
 }
-pub(crate) trait NodePayload: sealed::Sealed + Sized + Send + Sync + 'static {
+pub(crate) trait NodePayload<'db>: sealed::Sealed + Sized + Send + Sync + 'db {
     const TAG: NodeDataTag;
+    const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>, Self>;
+    fn allocate(
+        self,
+        db: crate::Db<'db>,
+        local: &'db tsrs_core::arena::RecordArena,
+        label: tsrs_core::ptr::record::Parent<'db, Node<'db>, Kind, NodeDataTag>,
+        fields: NodeFields,
+    ) -> P<'db, Node<'db>>;
 }
 macro_rules! payload {
-    ($name:ident) => {
-        impl sealed::Sealed for $name {}
-        impl NodePayload for $name {
-            const TAG: NodeDataTag = NodeDataTag::$name;
-        }
-    };
-}
-payload!(Token);
-payload!(Identifier);
-payload!(PrivateIdentifier);
-payload!(QualifiedName);
-payload!(ComputedPropertyName);
-payload!(Decorator);
-payload!(EmptyStatement);
-payload!(IfStatement);
-payload!(DoStatement);
-payload!(WhileStatement);
-payload!(ForStatement);
-payload!(ForInOrOfStatement);
-payload!(BreakStatement);
-payload!(ContinueStatement);
-payload!(ReturnStatement);
-payload!(WithStatement);
-payload!(SwitchStatement);
-payload!(CaseBlock);
-payload!(CaseClause);
-payload!(DefaultClause);
-payload!(ThrowStatement);
-payload!(TryStatement);
-payload!(CatchClause);
-payload!(DebuggerStatement);
-payload!(LabeledStatement);
-payload!(ExpressionStatement);
-payload!(Block);
-payload!(VariableStatement);
-payload!(VariableDeclaration);
-payload!(VariableDeclarationList);
-payload!(BindingPattern);
-payload!(ParameterDeclaration);
-payload!(BindingElement);
-payload!(MissingDeclaration);
-payload!(FunctionDeclaration);
-payload!(ClassDeclaration);
-payload!(ClassExpression);
-payload!(HeritageClause);
-payload!(InterfaceDeclaration);
-payload!(TypeAliasDeclaration);
-payload!(EnumMember);
-payload!(EnumDeclaration);
-payload!(ModuleBlock);
-payload!(NotEmittedStatement);
-payload!(NotEmittedTypeElement);
-payload!(ImportDeclaration);
-payload!(ExternalModuleReference);
-payload!(NamespaceImport);
-payload!(NamedImports);
-payload!(ExportAssignment);
-payload!(NamespaceExportDeclaration);
-payload!(NamespaceExport);
-payload!(NamedExports);
-payload!(ExportSpecifier);
-payload!(CallSignatureDeclaration);
-payload!(ConstructSignatureDeclaration);
-payload!(ConstructorDeclaration);
-payload!(GetAccessorDeclaration);
-payload!(SetAccessorDeclaration);
-payload!(IndexSignatureDeclaration);
-payload!(MethodSignatureDeclaration);
-payload!(MethodDeclaration);
-payload!(PropertySignatureDeclaration);
-payload!(PropertyDeclaration);
-payload!(SemicolonClassElement);
-payload!(ClassStaticBlockDeclaration);
-payload!(OmittedExpression);
-payload!(KeywordExpression);
-payload!(StringLiteral);
-payload!(NumericLiteral);
-payload!(BigIntLiteral);
-payload!(RegularExpressionLiteral);
-payload!(NoSubstitutionTemplateLiteral);
-payload!(BinaryExpression);
-payload!(PrefixUnaryExpression);
-payload!(PostfixUnaryExpression);
-payload!(YieldExpression);
-payload!(ArrowFunction);
-payload!(FunctionExpression);
-payload!(AsExpression);
-payload!(SatisfiesExpression);
-payload!(ConditionalExpression);
-payload!(PropertyAccessExpression);
-payload!(ElementAccessExpression);
-payload!(CallExpression);
-payload!(NewExpression);
-payload!(MetaProperty);
-payload!(NonNullExpression);
-payload!(SpreadElement);
-payload!(TemplateExpression);
-payload!(TemplateSpan);
-payload!(TaggedTemplateExpression);
-payload!(ParenthesizedExpression);
-payload!(ArrayLiteralExpression);
-payload!(ObjectLiteralExpression);
-payload!(SpreadAssignment);
-payload!(PropertyAssignment);
-payload!(ShorthandPropertyAssignment);
-payload!(DeleteExpression);
-payload!(TypeOfExpression);
-payload!(VoidExpression);
-payload!(AwaitExpression);
-payload!(TypeAssertion);
-payload!(KeywordTypeNode);
-payload!(UnionTypeNode);
-payload!(IntersectionTypeNode);
-payload!(ConditionalTypeNode);
-payload!(TypeOperatorNode);
-payload!(InferTypeNode);
-payload!(ArrayTypeNode);
-payload!(IndexedAccessTypeNode);
-payload!(TypeReferenceNode);
-payload!(ExpressionWithTypeArguments);
-payload!(LiteralTypeNode);
-payload!(ThisTypeNode);
-payload!(TypePredicateNode);
-payload!(ImportAttribute);
-payload!(ImportAttributes);
-payload!(TypeQueryNode);
-payload!(MappedTypeNode);
-payload!(TypeLiteralNode);
-payload!(TupleTypeNode);
-payload!(NamedTupleMember);
-payload!(OptionalTypeNode);
-payload!(RestTypeNode);
-payload!(ParenthesizedTypeNode);
-payload!(FunctionTypeNode);
-payload!(ConstructorTypeNode);
-payload!(TemplateHead);
-payload!(TemplateMiddle);
-payload!(TemplateTail);
-payload!(TemplateLiteralTypeNode);
-payload!(TemplateLiteralTypeSpan);
-payload!(SyntheticExpression);
-payload!(PartiallyEmittedExpression);
-payload!(JsxElement);
-payload!(JsxAttributes);
-payload!(JsxNamespacedName);
-payload!(JsxOpeningElement);
-payload!(JsxSelfClosingElement);
-payload!(JsxFragment);
-payload!(JsxOpeningFragment);
-payload!(JsxClosingFragment);
-payload!(JsxAttribute);
-payload!(JsxSpreadAttribute);
-payload!(JsxClosingElement);
-payload!(JsxExpression);
-payload!(JsxText);
-payload!(SyntaxList);
-payload!(JSDoc);
-payload!(JSDocTypeExpression);
-payload!(JSDocNonNullableType);
-payload!(JSDocNullableType);
-payload!(JSDocAllType);
-payload!(JSDocVariadicType);
-payload!(JSDocOptionalType);
-payload!(JSDocTypeTag);
-payload!(JSDocUnknownTag);
-payload!(JSDocTemplateTag);
-payload!(JSDocReturnTag);
-payload!(JSDocPublicTag);
-payload!(JSDocPrivateTag);
-payload!(JSDocProtectedTag);
-payload!(JSDocReadonlyTag);
-payload!(JSDocOverrideTag);
-payload!(JSDocDeprecatedTag);
-payload!(JSDocSeeTag);
-payload!(JSDocImplementsTag);
-payload!(JSDocAugmentsTag);
-payload!(JSDocSatisfiesTag);
-payload!(JSDocThrowsTag);
-payload!(JSDocThisTag);
-payload!(JSDocImportTag);
-payload!(JSDocCallbackTag);
-payload!(JSDocOverloadTag);
-payload!(JSDocTypedefTag);
-payload!(JSDocSignature);
-payload!(JSDocNameReference);
-payload!(SourceFile);
-payload!(ModuleDeclaration);
-payload!(ImportEqualsDeclaration);
-payload!(ExportDeclaration);
-payload!(ImportTypeNode);
-payload!(ImportClause);
-payload!(ImportSpecifier);
-payload!(JSDocText);
-payload!(JSDocLink);
-payload!(JSDocLinkPlain);
-payload!(JSDocLinkCode);
-payload!(TypeParameterDeclaration);
-payload!(SyntheticReferenceExpression);
-payload!(JSDocTypeLiteral);
-payload!(JSDocParameterOrPropertyTag);
-payload!(FlowSwitchClauseData);
-payload!(FlowReduceLabelData);
+        ($name:ident $(<$lt:lifetime>)?, [$($step:tt),+], $($side:tt),+) => {
+            impl $(<$lt>)? sealed::Sealed for $name $(<$lt>)? {}
+            impl<'db> NodePayload<'db> for $name $(<$lt>)? {
+                const TAG:NodeDataTag=NodeDataTag::$name;
+                const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self> = {
+                    let path = tsrs_core::ptr::record::Path::<NodeFamily<'db>,_>::root()$(.split().$step)+;
+                    assert!(path.index() == NodeDataTag::$name as u8);
+                    path
+                };
+                #[inline]
+                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: tsrs_core::ptr::record::Parent<'db, Node<'db>, Kind, NodeDataTag>, fields: NodeFields) -> P<'db, Node<'db>> {
+                    let _ = (db, local);
+                    let block = Self::VARIANT.pack(fields, label, self);
+                    Node::handle(tsrs_core::shared_graph!(
+                        block.allocate(&crate::storage::nodes(db)$(.split().$side)+),
+                        block.allocate_local(local)
+                    ))
+                }
+            }
+        };
+    }
+payload!(Token, [0, 0, 0, 0, 0, 0, 0, 0], 0, 0, 0, 0, 0, 0, 0, 0);
+payload!(Identifier<'db>, [0, 0, 0, 0, 0, 0, 0, 1], 0, 0, 0, 0, 0, 0, 0, 1);
+payload!(PrivateIdentifier<'db>, [0, 0, 0, 0, 0, 0, 1, 0], 0, 0, 0, 0, 0, 0, 1, 0);
+payload!(QualifiedName<'db>, [0, 0, 0, 0, 0, 0, 1, 1], 0, 0, 0, 0, 0, 0, 1, 1);
+payload!(ComputedPropertyName<'db>, [0, 0, 0, 0, 0, 1, 0, 0], 0, 0, 0, 0, 0, 1, 0, 0);
+payload!(Decorator<'db>, [0, 0, 0, 0, 0, 1, 0, 1], 0, 0, 0, 0, 0, 1, 0, 1);
+payload!(EmptyStatement<'db>, [0, 0, 0, 0, 0, 1, 1, 0], 0, 0, 0, 0, 0, 1, 1);
+payload!(IfStatement<'db>, [0, 0, 0, 0, 0, 1, 1, 1], 0, 0, 0, 0, 1, 0, 0, 0);
+payload!(DoStatement<'db>, [0, 0, 0, 0, 1, 0, 0, 0], 0, 0, 0, 0, 1, 0, 0, 1);
+payload!(WhileStatement<'db>, [0, 0, 0, 0, 1, 0, 0, 1], 0, 0, 0, 0, 1, 0, 1);
+payload!(ForStatement<'db>, [0, 0, 0, 0, 1, 0, 1, 0], 0, 0, 0, 0, 1, 1, 0, 0);
+payload!(ForInOrOfStatement<'db>, [0, 0, 0, 0, 1, 0, 1, 1], 0, 0, 0, 0, 1, 1, 0, 1);
+payload!(BreakStatement<'db>, [0, 0, 0, 0, 1, 1, 0, 0], 0, 0, 0, 0, 1, 1, 1);
+payload!(ContinueStatement<'db>, [0, 0, 0, 0, 1, 1, 0, 1], 0, 0, 0, 1, 0, 0, 0, 0);
+payload!(ReturnStatement<'db>, [0, 0, 0, 0, 1, 1, 1, 0], 0, 0, 0, 1, 0, 0, 0, 1);
+payload!(WithStatement<'db>, [0, 0, 0, 0, 1, 1, 1, 1], 0, 0, 0, 1, 0, 0, 1);
+payload!(SwitchStatement<'db>, [0, 0, 0, 1, 0, 0, 0, 0], 0, 0, 0, 1, 0, 1, 0, 0);
+payload!(CaseBlock<'db>, [0, 0, 0, 1, 0, 0, 0, 1], 0, 0, 0, 1, 0, 1, 0, 1);
+payload!(CaseClause<'db>, [0, 0, 0, 1, 0, 0, 1, 0], 0, 0, 0, 1, 0, 1, 1);
+payload!(DefaultClause<'db>, [0, 0, 0, 1, 0, 0, 1, 1], 0, 0, 0, 1, 1, 0, 0, 0);
+payload!(ThrowStatement<'db>, [0, 0, 0, 1, 0, 1, 0, 0], 0, 0, 0, 1, 1, 0, 0, 1);
+payload!(TryStatement<'db>, [0, 0, 0, 1, 0, 1, 0, 1], 0, 0, 0, 1, 1, 0, 1);
+payload!(CatchClause<'db>, [0, 0, 0, 1, 0, 1, 1, 0], 0, 0, 0, 1, 1, 1, 0, 0);
+payload!(DebuggerStatement<'db>, [0, 0, 0, 1, 0, 1, 1, 1], 0, 0, 0, 1, 1, 1, 0, 1);
+payload!(LabeledStatement<'db>, [0, 0, 0, 1, 1, 0, 0, 0], 0, 0, 0, 1, 1, 1, 1);
+payload!(ExpressionStatement<'db>, [0, 0, 0, 1, 1, 0, 0, 1], 0, 0, 1, 0, 0, 0, 0, 0);
+payload!(Block<'db>, [0, 0, 0, 1, 1, 0, 1, 0], 0, 0, 1, 0, 0, 0, 0, 1);
+payload!(VariableStatement<'db>, [0, 0, 0, 1, 1, 0, 1, 1], 0, 0, 1, 0, 0, 0, 1);
+payload!(VariableDeclaration<'db>, [0, 0, 0, 1, 1, 1, 0, 0], 0, 0, 1, 0, 0, 1, 0, 0);
+payload!(VariableDeclarationList<'db>, [0, 0, 0, 1, 1, 1, 0, 1], 0, 0, 1, 0, 0, 1, 0, 1);
+payload!(BindingPattern<'db>, [0, 0, 0, 1, 1, 1, 1, 0], 0, 0, 1, 0, 0, 1, 1);
+payload!(ParameterDeclaration<'db>, [0, 0, 0, 1, 1, 1, 1, 1], 0, 0, 1, 0, 1, 0, 0, 0);
+payload!(BindingElement<'db>, [0, 0, 1, 0, 0, 0, 0, 0], 0, 0, 1, 0, 1, 0, 0, 1);
+payload!(MissingDeclaration<'db>, [0, 0, 1, 0, 0, 0, 0, 1], 0, 0, 1, 0, 1, 0, 1);
+payload!(FunctionDeclaration<'db>, [0, 0, 1, 0, 0, 0, 1, 0], 0, 0, 1, 0, 1, 1, 0, 0);
+payload!(ClassDeclaration<'db>, [0, 0, 1, 0, 0, 0, 1, 1], 0, 0, 1, 0, 1, 1, 0, 1);
+payload!(ClassExpression<'db>, [0, 0, 1, 0, 0, 1, 0, 0], 0, 0, 1, 0, 1, 1, 1);
+payload!(HeritageClause<'db>, [0, 0, 1, 0, 0, 1, 0, 1], 0, 0, 1, 1, 0, 0, 0, 0);
+payload!(InterfaceDeclaration<'db>, [0, 0, 1, 0, 0, 1, 1, 0], 0, 0, 1, 1, 0, 0, 0, 1);
+payload!(TypeAliasDeclaration<'db>, [0, 0, 1, 0, 0, 1, 1, 1], 0, 0, 1, 1, 0, 0, 1);
+payload!(EnumMember<'db>, [0, 0, 1, 0, 1, 0, 0, 0], 0, 0, 1, 1, 0, 1, 0, 0);
+payload!(EnumDeclaration<'db>, [0, 0, 1, 0, 1, 0, 0, 1], 0, 0, 1, 1, 0, 1, 0, 1);
+payload!(ModuleBlock<'db>, [0, 0, 1, 0, 1, 0, 1, 0], 0, 0, 1, 1, 0, 1, 1);
+payload!(NotEmittedStatement<'db>, [0, 0, 1, 0, 1, 0, 1, 1], 0, 0, 1, 1, 1, 0, 0, 0);
+payload!(NotEmittedTypeElement<'db>, [0, 0, 1, 0, 1, 1, 0, 0], 0, 0, 1, 1, 1, 0, 0, 1);
+payload!(ImportDeclaration<'db>, [0, 0, 1, 0, 1, 1, 0, 1], 0, 0, 1, 1, 1, 0, 1);
+payload!(ExternalModuleReference<'db>, [0, 0, 1, 0, 1, 1, 1, 0], 0, 0, 1, 1, 1, 1, 0, 0);
+payload!(NamespaceImport<'db>, [0, 0, 1, 0, 1, 1, 1, 1], 0, 0, 1, 1, 1, 1, 0, 1);
+payload!(NamedImports<'db>, [0, 0, 1, 1, 0, 0, 0, 0], 0, 0, 1, 1, 1, 1, 1);
+payload!(ExportAssignment<'db>, [0, 0, 1, 1, 0, 0, 0, 1], 0, 1, 0, 0, 0, 0, 0, 0);
+payload!(NamespaceExportDeclaration<'db>, [0, 0, 1, 1, 0, 0, 1, 0], 0, 1, 0, 0, 0, 0, 0, 1);
+payload!(NamespaceExport<'db>, [0, 0, 1, 1, 0, 0, 1, 1], 0, 1, 0, 0, 0, 0, 1, 0);
+payload!(NamedExports<'db>, [0, 0, 1, 1, 0, 1, 0, 0], 0, 1, 0, 0, 0, 0, 1, 1);
+payload!(ExportSpecifier<'db>, [0, 0, 1, 1, 0, 1, 0, 1], 0, 1, 0, 0, 0, 1, 0, 0);
+payload!(CallSignatureDeclaration<'db>, [0, 0, 1, 1, 0, 1, 1, 0], 0, 1, 0, 0, 0, 1, 0, 1);
+payload!(ConstructSignatureDeclaration<'db>, [0, 0, 1, 1, 0, 1, 1, 1], 0, 1, 0, 0, 0, 1, 1);
+payload!(ConstructorDeclaration<'db>, [0, 0, 1, 1, 1, 0, 0, 0], 0, 1, 0, 0, 1, 0, 0, 0);
+payload!(GetAccessorDeclaration<'db>, [0, 0, 1, 1, 1, 0, 0, 1], 0, 1, 0, 0, 1, 0, 0, 1);
+payload!(SetAccessorDeclaration<'db>, [0, 0, 1, 1, 1, 0, 1, 0], 0, 1, 0, 0, 1, 0, 1);
+payload!(IndexSignatureDeclaration<'db>, [0, 0, 1, 1, 1, 0, 1, 1], 0, 1, 0, 0, 1, 1, 0, 0);
+payload!(MethodSignatureDeclaration<'db>, [0, 0, 1, 1, 1, 1, 0, 0], 0, 1, 0, 0, 1, 1, 0, 1);
+payload!(MethodDeclaration<'db>, [0, 0, 1, 1, 1, 1, 0, 1], 0, 1, 0, 0, 1, 1, 1);
+payload!(PropertySignatureDeclaration<'db>, [0, 0, 1, 1, 1, 1, 1, 0], 0, 1, 0, 1, 0, 0, 0, 0);
+payload!(PropertyDeclaration<'db>, [0, 0, 1, 1, 1, 1, 1, 1], 0, 1, 0, 1, 0, 0, 0, 1);
+payload!(SemicolonClassElement<'db>, [0, 1, 0, 0, 0, 0, 0, 0], 0, 1, 0, 1, 0, 0, 1);
+payload!(ClassStaticBlockDeclaration<'db>, [0, 1, 0, 0, 0, 0, 0, 1], 0, 1, 0, 1, 0, 1, 0, 0);
+payload!(OmittedExpression, [0, 1, 0, 0, 0, 0, 1, 0], 0, 1, 0, 1, 0, 1, 0, 1);
+payload!(KeywordExpression<'db>, [0, 1, 0, 0, 0, 0, 1, 1], 0, 1, 0, 1, 0, 1, 1);
+payload!(StringLiteral<'db>, [0, 1, 0, 0, 0, 1, 0, 0], 0, 1, 0, 1, 1, 0, 0, 0);
+payload!(NumericLiteral<'db>, [0, 1, 0, 0, 0, 1, 0, 1], 0, 1, 0, 1, 1, 0, 0, 1);
+payload!(BigIntLiteral<'db>, [0, 1, 0, 0, 0, 1, 1, 0], 0, 1, 0, 1, 1, 0, 1);
+payload!(RegularExpressionLiteral<'db>, [0, 1, 0, 0, 0, 1, 1, 1], 0, 1, 0, 1, 1, 1, 0, 0);
+payload!(NoSubstitutionTemplateLiteral<'db>, [0, 1, 0, 0, 1, 0, 0, 0], 0, 1, 0, 1, 1, 1, 0, 1);
+payload!(BinaryExpression<'db>, [0, 1, 0, 0, 1, 0, 0, 1], 0, 1, 0, 1, 1, 1, 1);
+payload!(PrefixUnaryExpression<'db>, [0, 1, 0, 0, 1, 0, 1, 0], 0, 1, 1, 0, 0, 0, 0, 0);
+payload!(PostfixUnaryExpression<'db>, [0, 1, 0, 0, 1, 0, 1, 1], 0, 1, 1, 0, 0, 0, 0, 1);
+payload!(YieldExpression<'db>, [0, 1, 0, 0, 1, 1, 0, 0], 0, 1, 1, 0, 0, 0, 1);
+payload!(ArrowFunction<'db>, [0, 1, 0, 0, 1, 1, 0, 1], 0, 1, 1, 0, 0, 1, 0, 0);
+payload!(FunctionExpression<'db>, [0, 1, 0, 0, 1, 1, 1, 0], 0, 1, 1, 0, 0, 1, 0, 1);
+payload!(AsExpression<'db>, [0, 1, 0, 0, 1, 1, 1, 1], 0, 1, 1, 0, 0, 1, 1);
+payload!(SatisfiesExpression<'db>, [0, 1, 0, 1, 0, 0, 0, 0], 0, 1, 1, 0, 1, 0, 0, 0);
+payload!(ConditionalExpression<'db>, [0, 1, 0, 1, 0, 0, 0, 1], 0, 1, 1, 0, 1, 0, 0, 1);
+payload!(PropertyAccessExpression<'db>, [0, 1, 0, 1, 0, 0, 1, 0], 0, 1, 1, 0, 1, 0, 1);
+payload!(ElementAccessExpression<'db>, [0, 1, 0, 1, 0, 0, 1, 1], 0, 1, 1, 0, 1, 1, 0, 0);
+payload!(CallExpression<'db>, [0, 1, 0, 1, 0, 1, 0, 0], 0, 1, 1, 0, 1, 1, 0, 1);
+payload!(NewExpression<'db>, [0, 1, 0, 1, 0, 1, 0, 1], 0, 1, 1, 0, 1, 1, 1);
+payload!(MetaProperty<'db>, [0, 1, 0, 1, 0, 1, 1, 0], 0, 1, 1, 1, 0, 0, 0, 0);
+payload!(NonNullExpression<'db>, [0, 1, 0, 1, 0, 1, 1, 1], 0, 1, 1, 1, 0, 0, 0, 1);
+payload!(SpreadElement<'db>, [0, 1, 0, 1, 1, 0, 0, 0], 0, 1, 1, 1, 0, 0, 1);
+payload!(TemplateExpression<'db>, [0, 1, 0, 1, 1, 0, 0, 1], 0, 1, 1, 1, 0, 1, 0, 0);
+payload!(TemplateSpan<'db>, [0, 1, 0, 1, 1, 0, 1, 0], 0, 1, 1, 1, 0, 1, 0, 1);
+payload!(TaggedTemplateExpression<'db>, [0, 1, 0, 1, 1, 0, 1, 1], 0, 1, 1, 1, 0, 1, 1);
+payload!(ParenthesizedExpression<'db>, [0, 1, 0, 1, 1, 1, 0, 0], 0, 1, 1, 1, 1, 0, 0, 0);
+payload!(ArrayLiteralExpression<'db>, [0, 1, 0, 1, 1, 1, 0, 1], 0, 1, 1, 1, 1, 0, 0, 1);
+payload!(ObjectLiteralExpression<'db>, [0, 1, 0, 1, 1, 1, 1, 0], 0, 1, 1, 1, 1, 0, 1);
+payload!(SpreadAssignment<'db>, [0, 1, 0, 1, 1, 1, 1, 1], 0, 1, 1, 1, 1, 1, 0, 0);
+payload!(PropertyAssignment<'db>, [0, 1, 1, 0, 0, 0, 0, 0], 0, 1, 1, 1, 1, 1, 0, 1);
+payload!(ShorthandPropertyAssignment<'db>, [0, 1, 1, 0, 0, 0, 0, 1], 0, 1, 1, 1, 1, 1, 1);
+payload!(DeleteExpression<'db>, [0, 1, 1, 0, 0, 0, 1, 0], 1, 0, 0, 0, 0, 0, 0, 0);
+payload!(TypeOfExpression<'db>, [0, 1, 1, 0, 0, 0, 1, 1], 1, 0, 0, 0, 0, 0, 0, 1);
+payload!(VoidExpression<'db>, [0, 1, 1, 0, 0, 1, 0, 0], 1, 0, 0, 0, 0, 0, 1, 0);
+payload!(AwaitExpression<'db>, [0, 1, 1, 0, 0, 1, 0, 1], 1, 0, 0, 0, 0, 0, 1, 1);
+payload!(TypeAssertion<'db>, [0, 1, 1, 0, 0, 1, 1, 0], 1, 0, 0, 0, 0, 1, 0, 0);
+payload!(KeywordTypeNode, [0, 1, 1, 0, 0, 1, 1, 1], 1, 0, 0, 0, 0, 1, 0, 1);
+payload!(UnionTypeNode<'db>, [0, 1, 1, 0, 1, 0, 0, 0], 1, 0, 0, 0, 0, 1, 1);
+payload!(IntersectionTypeNode<'db>, [0, 1, 1, 0, 1, 0, 0, 1], 1, 0, 0, 0, 1, 0, 0, 0);
+payload!(ConditionalTypeNode<'db>, [0, 1, 1, 0, 1, 0, 1, 0], 1, 0, 0, 0, 1, 0, 0, 1);
+payload!(TypeOperatorNode<'db>, [0, 1, 1, 0, 1, 0, 1, 1], 1, 0, 0, 0, 1, 0, 1);
+payload!(InferTypeNode<'db>, [0, 1, 1, 0, 1, 1, 0, 0], 1, 0, 0, 0, 1, 1, 0, 0);
+payload!(ArrayTypeNode<'db>, [0, 1, 1, 0, 1, 1, 0, 1], 1, 0, 0, 0, 1, 1, 0, 1);
+payload!(IndexedAccessTypeNode<'db>, [0, 1, 1, 0, 1, 1, 1, 0], 1, 0, 0, 0, 1, 1, 1);
+payload!(TypeReferenceNode<'db>, [0, 1, 1, 0, 1, 1, 1, 1], 1, 0, 0, 1, 0, 0, 0, 0);
+payload!(ExpressionWithTypeArguments<'db>, [0, 1, 1, 1, 0, 0, 0, 0], 1, 0, 0, 1, 0, 0, 0, 1);
+payload!(LiteralTypeNode<'db>, [0, 1, 1, 1, 0, 0, 0, 1], 1, 0, 0, 1, 0, 0, 1);
+payload!(ThisTypeNode, [0, 1, 1, 1, 0, 0, 1, 0], 1, 0, 0, 1, 0, 1, 0, 0);
+payload!(TypePredicateNode<'db>, [0, 1, 1, 1, 0, 0, 1, 1], 1, 0, 0, 1, 0, 1, 0, 1);
+payload!(ImportAttribute<'db>, [0, 1, 1, 1, 0, 1, 0, 0], 1, 0, 0, 1, 0, 1, 1);
+payload!(ImportAttributes<'db>, [0, 1, 1, 1, 0, 1, 0, 1], 1, 0, 0, 1, 1, 0, 0, 0);
+payload!(TypeQueryNode<'db>, [0, 1, 1, 1, 0, 1, 1, 0], 1, 0, 0, 1, 1, 0, 0, 1);
+payload!(MappedTypeNode<'db>, [0, 1, 1, 1, 0, 1, 1, 1], 1, 0, 0, 1, 1, 0, 1);
+payload!(TypeLiteralNode<'db>, [0, 1, 1, 1, 1, 0, 0, 0], 1, 0, 0, 1, 1, 1, 0, 0);
+payload!(TupleTypeNode<'db>, [0, 1, 1, 1, 1, 0, 0, 1], 1, 0, 0, 1, 1, 1, 0, 1);
+payload!(NamedTupleMember<'db>, [0, 1, 1, 1, 1, 0, 1, 0], 1, 0, 0, 1, 1, 1, 1);
+payload!(OptionalTypeNode<'db>, [0, 1, 1, 1, 1, 0, 1, 1], 1, 0, 1, 0, 0, 0, 0, 0);
+payload!(RestTypeNode<'db>, [0, 1, 1, 1, 1, 1, 0, 0], 1, 0, 1, 0, 0, 0, 0, 1);
+payload!(ParenthesizedTypeNode<'db>, [0, 1, 1, 1, 1, 1, 0, 1], 1, 0, 1, 0, 0, 0, 1);
+payload!(FunctionTypeNode<'db>, [0, 1, 1, 1, 1, 1, 1, 0], 1, 0, 1, 0, 0, 1, 0, 0);
+payload!(ConstructorTypeNode<'db>, [0, 1, 1, 1, 1, 1, 1, 1], 1, 0, 1, 0, 0, 1, 0, 1);
+payload!(TemplateHead<'db>, [1, 0, 0, 0, 0, 0, 0, 0], 1, 0, 1, 0, 0, 1, 1);
+payload!(TemplateMiddle<'db>, [1, 0, 0, 0, 0, 0, 0, 1], 1, 0, 1, 0, 1, 0, 0, 0);
+payload!(TemplateTail<'db>, [1, 0, 0, 0, 0, 0, 1, 0], 1, 0, 1, 0, 1, 0, 0, 1);
+payload!(TemplateLiteralTypeNode<'db>, [1, 0, 0, 0, 0, 0, 1, 1], 1, 0, 1, 0, 1, 0, 1);
+payload!(TemplateLiteralTypeSpan<'db>, [1, 0, 0, 0, 0, 1, 0, 0], 1, 0, 1, 0, 1, 1, 0, 0);
+payload!(SyntheticExpression<'db>, [1, 0, 0, 0, 0, 1, 0, 1], 1, 0, 1, 0, 1, 1, 0, 1);
+payload!(PartiallyEmittedExpression<'db>, [1, 0, 0, 0, 0, 1, 1, 0], 1, 0, 1, 0, 1, 1, 1);
+payload!(JsxElement<'db>, [1, 0, 0, 0, 0, 1, 1, 1], 1, 0, 1, 1, 0, 0, 0, 0);
+payload!(JsxAttributes<'db>, [1, 0, 0, 0, 1, 0, 0, 0], 1, 0, 1, 1, 0, 0, 0, 1);
+payload!(JsxNamespacedName<'db>, [1, 0, 0, 0, 1, 0, 0, 1], 1, 0, 1, 1, 0, 0, 1);
+payload!(JsxOpeningElement<'db>, [1, 0, 0, 0, 1, 0, 1, 0], 1, 0, 1, 1, 0, 1, 0, 0);
+payload!(JsxSelfClosingElement<'db>, [1, 0, 0, 0, 1, 0, 1, 1], 1, 0, 1, 1, 0, 1, 0, 1);
+payload!(JsxFragment<'db>, [1, 0, 0, 0, 1, 1, 0, 0], 1, 0, 1, 1, 0, 1, 1);
+payload!(JsxOpeningFragment, [1, 0, 0, 0, 1, 1, 0, 1], 1, 0, 1, 1, 1, 0, 0, 0);
+payload!(JsxClosingFragment, [1, 0, 0, 0, 1, 1, 1, 0], 1, 0, 1, 1, 1, 0, 0, 1);
+payload!(JsxAttribute<'db>, [1, 0, 0, 0, 1, 1, 1, 1], 1, 0, 1, 1, 1, 0, 1);
+payload!(JsxSpreadAttribute<'db>, [1, 0, 0, 1, 0, 0, 0, 0], 1, 0, 1, 1, 1, 1, 0, 0);
+payload!(JsxClosingElement<'db>, [1, 0, 0, 1, 0, 0, 0, 1], 1, 0, 1, 1, 1, 1, 0, 1);
+payload!(JsxExpression<'db>, [1, 0, 0, 1, 0, 0, 1, 0], 1, 0, 1, 1, 1, 1, 1);
+payload!(JsxText<'db>, [1, 0, 0, 1, 0, 0, 1, 1], 1, 1, 0, 0, 0, 0, 0, 0);
+payload!(SyntaxList<'db>, [1, 0, 0, 1, 0, 1, 0, 0], 1, 1, 0, 0, 0, 0, 0, 1);
+payload!(JSDoc<'db>, [1, 0, 0, 1, 0, 1, 0, 1], 1, 1, 0, 0, 0, 0, 1);
+payload!(JSDocTypeExpression<'db>, [1, 0, 0, 1, 0, 1, 1, 0], 1, 1, 0, 0, 0, 1, 0, 0);
+payload!(JSDocNonNullableType<'db>, [1, 0, 0, 1, 0, 1, 1, 1], 1, 1, 0, 0, 0, 1, 0, 1);
+payload!(JSDocNullableType<'db>, [1, 0, 0, 1, 1, 0, 0, 0], 1, 1, 0, 0, 0, 1, 1);
+payload!(JSDocAllType, [1, 0, 0, 1, 1, 0, 0, 1], 1, 1, 0, 0, 1, 0, 0, 0);
+payload!(JSDocVariadicType<'db>, [1, 0, 0, 1, 1, 0, 1, 0], 1, 1, 0, 0, 1, 0, 0, 1);
+payload!(JSDocOptionalType<'db>, [1, 0, 0, 1, 1, 0, 1, 1], 1, 1, 0, 0, 1, 0, 1);
+payload!(JSDocTypeTag<'db>, [1, 0, 0, 1, 1, 1, 0, 0], 1, 1, 0, 0, 1, 1, 0, 0);
+payload!(JSDocUnknownTag<'db>, [1, 0, 0, 1, 1, 1, 0, 1], 1, 1, 0, 0, 1, 1, 0, 1);
+payload!(JSDocTemplateTag<'db>, [1, 0, 0, 1, 1, 1, 1, 0], 1, 1, 0, 0, 1, 1, 1);
+payload!(JSDocReturnTag<'db>, [1, 0, 0, 1, 1, 1, 1, 1], 1, 1, 0, 1, 0, 0, 0, 0);
+payload!(JSDocPublicTag<'db>, [1, 0, 1, 0, 0, 0, 0, 0], 1, 1, 0, 1, 0, 0, 0, 1);
+payload!(JSDocPrivateTag<'db>, [1, 0, 1, 0, 0, 0, 0, 1], 1, 1, 0, 1, 0, 0, 1);
+payload!(JSDocProtectedTag<'db>, [1, 0, 1, 0, 0, 0, 1, 0], 1, 1, 0, 1, 0, 1, 0, 0);
+payload!(JSDocReadonlyTag<'db>, [1, 0, 1, 0, 0, 0, 1, 1], 1, 1, 0, 1, 0, 1, 0, 1);
+payload!(JSDocOverrideTag<'db>, [1, 0, 1, 0, 0, 1, 0, 0], 1, 1, 0, 1, 0, 1, 1);
+payload!(JSDocDeprecatedTag<'db>, [1, 0, 1, 0, 0, 1, 0, 1], 1, 1, 0, 1, 1, 0, 0, 0);
+payload!(JSDocSeeTag<'db>, [1, 0, 1, 0, 0, 1, 1, 0], 1, 1, 0, 1, 1, 0, 0, 1);
+payload!(JSDocImplementsTag<'db>, [1, 0, 1, 0, 0, 1, 1, 1], 1, 1, 0, 1, 1, 0, 1);
+payload!(JSDocAugmentsTag<'db>, [1, 0, 1, 0, 1, 0, 0, 0], 1, 1, 0, 1, 1, 1, 0, 0);
+payload!(JSDocSatisfiesTag<'db>, [1, 0, 1, 0, 1, 0, 0, 1], 1, 1, 0, 1, 1, 1, 0, 1);
+payload!(JSDocThrowsTag<'db>, [1, 0, 1, 0, 1, 0, 1, 0], 1, 1, 0, 1, 1, 1, 1);
+payload!(JSDocThisTag<'db>, [1, 0, 1, 0, 1, 0, 1, 1], 1, 1, 1, 0, 0, 0, 0, 0);
+payload!(JSDocImportTag<'db>, [1, 0, 1, 0, 1, 1, 0, 0], 1, 1, 1, 0, 0, 0, 0, 1);
+payload!(JSDocCallbackTag<'db>, [1, 0, 1, 0, 1, 1, 0, 1], 1, 1, 1, 0, 0, 0, 1);
+payload!(JSDocOverloadTag<'db>, [1, 0, 1, 0, 1, 1, 1, 0], 1, 1, 1, 0, 0, 1, 0, 0);
+payload!(JSDocTypedefTag<'db>, [1, 0, 1, 0, 1, 1, 1, 1], 1, 1, 1, 0, 0, 1, 0, 1);
+payload!(JSDocSignature<'db>, [1, 0, 1, 1, 0, 0, 0, 0], 1, 1, 1, 0, 0, 1, 1);
+payload!(JSDocNameReference<'db>, [1, 0, 1, 1, 0, 0, 0, 1], 1, 1, 1, 0, 1, 0, 0, 0);
+payload!(SourceFile<'db>, [1, 0, 1, 1, 0, 0, 1, 0], 1, 1, 1, 0, 1, 0, 0, 1);
+payload!(ModuleDeclaration<'db>, [1, 0, 1, 1, 0, 0, 1, 1], 1, 1, 1, 0, 1, 0, 1);
+payload!(ImportEqualsDeclaration<'db>, [1, 0, 1, 1, 0, 1, 0, 0], 1, 1, 1, 0, 1, 1, 0, 0);
+payload!(ExportDeclaration<'db>, [1, 0, 1, 1, 0, 1, 0, 1], 1, 1, 1, 0, 1, 1, 0, 1);
+payload!(ImportTypeNode<'db>, [1, 0, 1, 1, 0, 1, 1, 0], 1, 1, 1, 0, 1, 1, 1);
+payload!(ImportClause<'db>, [1, 0, 1, 1, 0, 1, 1, 1], 1, 1, 1, 1, 0, 0, 0, 0);
+payload!(ImportSpecifier<'db>, [1, 0, 1, 1, 1, 0, 0, 0], 1, 1, 1, 1, 0, 0, 0, 1);
+payload!(JSDocText<'db>, [1, 0, 1, 1, 1, 0, 0, 1], 1, 1, 1, 1, 0, 0, 1);
+payload!(JSDocLink<'db>, [1, 0, 1, 1, 1, 0, 1, 0], 1, 1, 1, 1, 0, 1, 0, 0);
+payload!(JSDocLinkPlain<'db>, [1, 0, 1, 1, 1, 0, 1, 1], 1, 1, 1, 1, 0, 1, 0, 1);
+payload!(JSDocLinkCode<'db>, [1, 0, 1, 1, 1, 1, 0, 0], 1, 1, 1, 1, 0, 1, 1);
+payload!(TypeParameterDeclaration<'db>, [1, 0, 1, 1, 1, 1, 0, 1], 1, 1, 1, 1, 1, 0, 0, 0);
+payload!(SyntheticReferenceExpression<'db>, [1, 0, 1, 1, 1, 1, 1, 0], 1, 1, 1, 1, 1, 0, 0, 1);
+payload!(JSDocTypeLiteral<'db>, [1, 0, 1, 1, 1, 1, 1, 1], 1, 1, 1, 1, 1, 0, 1);
+payload!(JSDocParameterOrPropertyTag<'db>, [1, 1, 0, 0, 0, 0, 0, 0], 1, 1, 1, 1, 1, 1, 0, 0);
+payload!(FlowSwitchClauseData<'db>, [1, 1, 0, 0, 0, 0, 0, 1], 1, 1, 1, 1, 1, 1, 0, 1);
+payload!(FlowReduceLabelData<'db>, [1, 1, 0, 0, 0, 0, 1, 0], 1, 1, 1, 1, 1, 1, 1);
 
 // ── Node casts and generic dispatch ──────────────────────────────────────
 
-impl Node {
+impl<'db> Node<'db> {
     /// The node's data struct.
-    pub fn data(&self) -> NodeData<'_> {
+    pub fn data(&self) -> NodeData<'db, '_> {
         match self.data_tag() {
             NodeDataTag::Token => NodeData::Token,
             NodeDataTag::Identifier => NodeData::Identifier(self.as_identifier()),
@@ -4967,11 +6192,11 @@ impl Node {
         &Token
     }
     #[inline]
-    pub fn as_identifier(&self) -> IdentifierRef<'_> {
+    pub fn as_identifier(&self) -> IdentifierRef<'db, '_> {
         self.try_identifier().unwrap_or_else(|| panic!("as_identifier called on {:?}", self.kind()))
     }
     #[inline]
-    pub fn as_private_identifier(&self) -> &PrivateIdentifier {
+    pub fn as_private_identifier(&self) -> &PrivateIdentifier<'db> {
         assert!(
             self.data_tag() == NodeDataTag::PrivateIdentifier,
             "as_private_identifier called on {:?}",
@@ -4980,7 +6205,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_qualified_name(&self) -> &QualifiedName {
+    pub fn as_qualified_name(&self) -> &QualifiedName<'db> {
         assert!(
             self.data_tag() == NodeDataTag::QualifiedName,
             "as_qualified_name called on {:?}",
@@ -4989,7 +6214,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_computed_property_name(&self) -> &ComputedPropertyName {
+    pub fn as_computed_property_name(&self) -> &ComputedPropertyName<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ComputedPropertyName,
             "as_computed_property_name called on {:?}",
@@ -4998,7 +6223,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_decorator(&self) -> &Decorator {
+    pub fn as_decorator(&self) -> &Decorator<'db> {
         assert!(
             self.data_tag() == NodeDataTag::Decorator,
             "as_decorator called on {:?}",
@@ -5007,7 +6232,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_if_statement(&self) -> &IfStatement {
+    pub fn as_if_statement(&self) -> &IfStatement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::IfStatement,
             "as_if_statement called on {:?}",
@@ -5016,7 +6241,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_do_statement(&self) -> &DoStatement {
+    pub fn as_do_statement(&self) -> &DoStatement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::DoStatement,
             "as_do_statement called on {:?}",
@@ -5025,7 +6250,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_while_statement(&self) -> &WhileStatement {
+    pub fn as_while_statement(&self) -> &WhileStatement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::WhileStatement,
             "as_while_statement called on {:?}",
@@ -5034,7 +6259,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_for_statement(&self) -> &ForStatement {
+    pub fn as_for_statement(&self) -> &ForStatement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ForStatement,
             "as_for_statement called on {:?}",
@@ -5043,7 +6268,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_for_in_or_of_statement(&self) -> &ForInOrOfStatement {
+    pub fn as_for_in_or_of_statement(&self) -> &ForInOrOfStatement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ForInOrOfStatement,
             "as_for_in_or_of_statement called on {:?}",
@@ -5052,7 +6277,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_break_statement(&self) -> &BreakStatement {
+    pub fn as_break_statement(&self) -> &BreakStatement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::BreakStatement,
             "as_break_statement called on {:?}",
@@ -5061,7 +6286,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_continue_statement(&self) -> &ContinueStatement {
+    pub fn as_continue_statement(&self) -> &ContinueStatement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ContinueStatement,
             "as_continue_statement called on {:?}",
@@ -5070,7 +6295,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_return_statement(&self) -> &ReturnStatement {
+    pub fn as_return_statement(&self) -> &ReturnStatement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ReturnStatement,
             "as_return_statement called on {:?}",
@@ -5079,7 +6304,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_with_statement(&self) -> &WithStatement {
+    pub fn as_with_statement(&self) -> &WithStatement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::WithStatement,
             "as_with_statement called on {:?}",
@@ -5088,7 +6313,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_switch_statement(&self) -> &SwitchStatement {
+    pub fn as_switch_statement(&self) -> &SwitchStatement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::SwitchStatement,
             "as_switch_statement called on {:?}",
@@ -5097,7 +6322,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_case_block(&self) -> &CaseBlock {
+    pub fn as_case_block(&self) -> &CaseBlock<'db> {
         assert!(
             self.data_tag() == NodeDataTag::CaseBlock,
             "as_case_block called on {:?}",
@@ -5106,7 +6331,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_case_clause(&self) -> &CaseClause {
+    pub fn as_case_clause(&self) -> &CaseClause<'db> {
         assert!(
             self.data_tag() == NodeDataTag::CaseClause,
             "as_case_clause called on {:?}",
@@ -5115,7 +6340,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_default_clause(&self) -> &DefaultClause {
+    pub fn as_default_clause(&self) -> &DefaultClause<'db> {
         assert!(
             self.data_tag() == NodeDataTag::DefaultClause,
             "as_default_clause called on {:?}",
@@ -5124,7 +6349,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_throw_statement(&self) -> &ThrowStatement {
+    pub fn as_throw_statement(&self) -> &ThrowStatement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ThrowStatement,
             "as_throw_statement called on {:?}",
@@ -5133,7 +6358,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_try_statement(&self) -> &TryStatement {
+    pub fn as_try_statement(&self) -> &TryStatement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TryStatement,
             "as_try_statement called on {:?}",
@@ -5142,7 +6367,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_catch_clause(&self) -> &CatchClause {
+    pub fn as_catch_clause(&self) -> &CatchClause<'db> {
         assert!(
             self.data_tag() == NodeDataTag::CatchClause,
             "as_catch_clause called on {:?}",
@@ -5151,7 +6376,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_labeled_statement(&self) -> &LabeledStatement {
+    pub fn as_labeled_statement(&self) -> &LabeledStatement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::LabeledStatement,
             "as_labeled_statement called on {:?}",
@@ -5160,7 +6385,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_expression_statement(&self) -> &ExpressionStatement {
+    pub fn as_expression_statement(&self) -> &ExpressionStatement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ExpressionStatement,
             "as_expression_statement called on {:?}",
@@ -5169,12 +6394,12 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_block(&self) -> &Block {
+    pub fn as_block(&self) -> &Block<'db> {
         assert!(self.data_tag() == NodeDataTag::Block, "as_block called on {:?}", self.kind());
         self.payload()
     }
     #[inline]
-    pub fn as_variable_statement(&self) -> &VariableStatement {
+    pub fn as_variable_statement(&self) -> &VariableStatement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::VariableStatement,
             "as_variable_statement called on {:?}",
@@ -5183,7 +6408,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_variable_declaration(&self) -> &VariableDeclaration {
+    pub fn as_variable_declaration(&self) -> &VariableDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::VariableDeclaration,
             "as_variable_declaration called on {:?}",
@@ -5192,7 +6417,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_variable_declaration_list(&self) -> &VariableDeclarationList {
+    pub fn as_variable_declaration_list(&self) -> &VariableDeclarationList<'db> {
         assert!(
             self.data_tag() == NodeDataTag::VariableDeclarationList,
             "as_variable_declaration_list called on {:?}",
@@ -5201,7 +6426,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_binding_pattern(&self) -> &BindingPattern {
+    pub fn as_binding_pattern(&self) -> &BindingPattern<'db> {
         assert!(
             self.data_tag() == NodeDataTag::BindingPattern,
             "as_binding_pattern called on {:?}",
@@ -5210,7 +6435,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_parameter_declaration(&self) -> &ParameterDeclaration {
+    pub fn as_parameter_declaration(&self) -> &ParameterDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ParameterDeclaration,
             "as_parameter_declaration called on {:?}",
@@ -5219,7 +6444,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_binding_element(&self) -> &BindingElement {
+    pub fn as_binding_element(&self) -> &BindingElement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::BindingElement,
             "as_binding_element called on {:?}",
@@ -5228,7 +6453,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_missing_declaration(&self) -> &MissingDeclaration {
+    pub fn as_missing_declaration(&self) -> &MissingDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::MissingDeclaration,
             "as_missing_declaration called on {:?}",
@@ -5237,7 +6462,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_function_declaration(&self) -> &FunctionDeclaration {
+    pub fn as_function_declaration(&self) -> &FunctionDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::FunctionDeclaration,
             "as_function_declaration called on {:?}",
@@ -5246,7 +6471,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_class_declaration(&self) -> &ClassDeclaration {
+    pub fn as_class_declaration(&self) -> &ClassDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ClassDeclaration,
             "as_class_declaration called on {:?}",
@@ -5255,7 +6480,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_class_expression(&self) -> &ClassExpression {
+    pub fn as_class_expression(&self) -> &ClassExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ClassExpression,
             "as_class_expression called on {:?}",
@@ -5264,7 +6489,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_heritage_clause(&self) -> &HeritageClause {
+    pub fn as_heritage_clause(&self) -> &HeritageClause<'db> {
         assert!(
             self.data_tag() == NodeDataTag::HeritageClause,
             "as_heritage_clause called on {:?}",
@@ -5273,7 +6498,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_interface_declaration(&self) -> &InterfaceDeclaration {
+    pub fn as_interface_declaration(&self) -> &InterfaceDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::InterfaceDeclaration,
             "as_interface_declaration called on {:?}",
@@ -5282,7 +6507,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_type_alias_declaration(&self) -> &TypeAliasDeclaration {
+    pub fn as_type_alias_declaration(&self) -> &TypeAliasDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TypeAliasDeclaration,
             "as_type_alias_declaration called on {:?}",
@@ -5291,7 +6516,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_enum_member(&self) -> &EnumMember {
+    pub fn as_enum_member(&self) -> &EnumMember<'db> {
         assert!(
             self.data_tag() == NodeDataTag::EnumMember,
             "as_enum_member called on {:?}",
@@ -5300,7 +6525,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_enum_declaration(&self) -> &EnumDeclaration {
+    pub fn as_enum_declaration(&self) -> &EnumDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::EnumDeclaration,
             "as_enum_declaration called on {:?}",
@@ -5309,7 +6534,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_module_block(&self) -> &ModuleBlock {
+    pub fn as_module_block(&self) -> &ModuleBlock<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ModuleBlock,
             "as_module_block called on {:?}",
@@ -5318,7 +6543,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_import_declaration(&self) -> &ImportDeclaration {
+    pub fn as_import_declaration(&self) -> &ImportDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ImportDeclaration,
             "as_import_declaration called on {:?}",
@@ -5327,7 +6552,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_external_module_reference(&self) -> &ExternalModuleReference {
+    pub fn as_external_module_reference(&self) -> &ExternalModuleReference<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ExternalModuleReference,
             "as_external_module_reference called on {:?}",
@@ -5336,7 +6561,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_namespace_import(&self) -> &NamespaceImport {
+    pub fn as_namespace_import(&self) -> &NamespaceImport<'db> {
         assert!(
             self.data_tag() == NodeDataTag::NamespaceImport,
             "as_namespace_import called on {:?}",
@@ -5345,7 +6570,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_named_imports(&self) -> &NamedImports {
+    pub fn as_named_imports(&self) -> &NamedImports<'db> {
         assert!(
             self.data_tag() == NodeDataTag::NamedImports,
             "as_named_imports called on {:?}",
@@ -5354,7 +6579,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_export_assignment(&self) -> &ExportAssignment {
+    pub fn as_export_assignment(&self) -> &ExportAssignment<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ExportAssignment,
             "as_export_assignment called on {:?}",
@@ -5363,7 +6588,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_namespace_export_declaration(&self) -> &NamespaceExportDeclaration {
+    pub fn as_namespace_export_declaration(&self) -> &NamespaceExportDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::NamespaceExportDeclaration,
             "as_namespace_export_declaration called on {:?}",
@@ -5372,7 +6597,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_namespace_export(&self) -> &NamespaceExport {
+    pub fn as_namespace_export(&self) -> &NamespaceExport<'db> {
         assert!(
             self.data_tag() == NodeDataTag::NamespaceExport,
             "as_namespace_export called on {:?}",
@@ -5381,7 +6606,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_named_exports(&self) -> &NamedExports {
+    pub fn as_named_exports(&self) -> &NamedExports<'db> {
         assert!(
             self.data_tag() == NodeDataTag::NamedExports,
             "as_named_exports called on {:?}",
@@ -5390,7 +6615,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_export_specifier(&self) -> &ExportSpecifier {
+    pub fn as_export_specifier(&self) -> &ExportSpecifier<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ExportSpecifier,
             "as_export_specifier called on {:?}",
@@ -5399,7 +6624,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_call_signature_declaration(&self) -> &CallSignatureDeclaration {
+    pub fn as_call_signature_declaration(&self) -> &CallSignatureDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::CallSignatureDeclaration,
             "as_call_signature_declaration called on {:?}",
@@ -5408,7 +6633,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_construct_signature_declaration(&self) -> &ConstructSignatureDeclaration {
+    pub fn as_construct_signature_declaration(&self) -> &ConstructSignatureDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ConstructSignatureDeclaration,
             "as_construct_signature_declaration called on {:?}",
@@ -5417,7 +6642,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_constructor_declaration(&self) -> &ConstructorDeclaration {
+    pub fn as_constructor_declaration(&self) -> &ConstructorDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ConstructorDeclaration,
             "as_constructor_declaration called on {:?}",
@@ -5426,7 +6651,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_get_accessor_declaration(&self) -> &GetAccessorDeclaration {
+    pub fn as_get_accessor_declaration(&self) -> &GetAccessorDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::GetAccessorDeclaration,
             "as_get_accessor_declaration called on {:?}",
@@ -5435,7 +6660,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_set_accessor_declaration(&self) -> &SetAccessorDeclaration {
+    pub fn as_set_accessor_declaration(&self) -> &SetAccessorDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::SetAccessorDeclaration,
             "as_set_accessor_declaration called on {:?}",
@@ -5444,7 +6669,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_index_signature_declaration(&self) -> &IndexSignatureDeclaration {
+    pub fn as_index_signature_declaration(&self) -> &IndexSignatureDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::IndexSignatureDeclaration,
             "as_index_signature_declaration called on {:?}",
@@ -5453,7 +6678,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_method_signature_declaration(&self) -> &MethodSignatureDeclaration {
+    pub fn as_method_signature_declaration(&self) -> &MethodSignatureDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::MethodSignatureDeclaration,
             "as_method_signature_declaration called on {:?}",
@@ -5462,7 +6687,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_method_declaration(&self) -> &MethodDeclaration {
+    pub fn as_method_declaration(&self) -> &MethodDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::MethodDeclaration,
             "as_method_declaration called on {:?}",
@@ -5471,7 +6696,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_property_signature_declaration(&self) -> &PropertySignatureDeclaration {
+    pub fn as_property_signature_declaration(&self) -> &PropertySignatureDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::PropertySignatureDeclaration,
             "as_property_signature_declaration called on {:?}",
@@ -5480,7 +6705,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_property_declaration(&self) -> &PropertyDeclaration {
+    pub fn as_property_declaration(&self) -> &PropertyDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::PropertyDeclaration,
             "as_property_declaration called on {:?}",
@@ -5489,7 +6714,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_class_static_block_declaration(&self) -> &ClassStaticBlockDeclaration {
+    pub fn as_class_static_block_declaration(&self) -> &ClassStaticBlockDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ClassStaticBlockDeclaration,
             "as_class_static_block_declaration called on {:?}",
@@ -5498,7 +6723,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_keyword_expression(&self) -> &KeywordExpression {
+    pub fn as_keyword_expression(&self) -> &KeywordExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::KeywordExpression,
             "as_keyword_expression called on {:?}",
@@ -5507,7 +6732,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_string_literal(&self) -> &StringLiteral {
+    pub fn as_string_literal(&self) -> &StringLiteral<'db> {
         assert!(
             self.data_tag() == NodeDataTag::StringLiteral,
             "as_string_literal called on {:?}",
@@ -5516,7 +6741,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_numeric_literal(&self) -> &NumericLiteral {
+    pub fn as_numeric_literal(&self) -> &NumericLiteral<'db> {
         assert!(
             self.data_tag() == NodeDataTag::NumericLiteral,
             "as_numeric_literal called on {:?}",
@@ -5525,7 +6750,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_big_int_literal(&self) -> &BigIntLiteral {
+    pub fn as_big_int_literal(&self) -> &BigIntLiteral<'db> {
         assert!(
             self.data_tag() == NodeDataTag::BigIntLiteral,
             "as_big_int_literal called on {:?}",
@@ -5534,7 +6759,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_regular_expression_literal(&self) -> &RegularExpressionLiteral {
+    pub fn as_regular_expression_literal(&self) -> &RegularExpressionLiteral<'db> {
         assert!(
             self.data_tag() == NodeDataTag::RegularExpressionLiteral,
             "as_regular_expression_literal called on {:?}",
@@ -5543,7 +6768,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_no_substitution_template_literal(&self) -> &NoSubstitutionTemplateLiteral {
+    pub fn as_no_substitution_template_literal(&self) -> &NoSubstitutionTemplateLiteral<'db> {
         assert!(
             self.data_tag() == NodeDataTag::NoSubstitutionTemplateLiteral,
             "as_no_substitution_template_literal called on {:?}",
@@ -5552,7 +6777,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_binary_expression(&self) -> &BinaryExpression {
+    pub fn as_binary_expression(&self) -> &BinaryExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::BinaryExpression,
             "as_binary_expression called on {:?}",
@@ -5561,7 +6786,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_prefix_unary_expression(&self) -> &PrefixUnaryExpression {
+    pub fn as_prefix_unary_expression(&self) -> &PrefixUnaryExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::PrefixUnaryExpression,
             "as_prefix_unary_expression called on {:?}",
@@ -5570,7 +6795,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_postfix_unary_expression(&self) -> &PostfixUnaryExpression {
+    pub fn as_postfix_unary_expression(&self) -> &PostfixUnaryExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::PostfixUnaryExpression,
             "as_postfix_unary_expression called on {:?}",
@@ -5579,7 +6804,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_yield_expression(&self) -> &YieldExpression {
+    pub fn as_yield_expression(&self) -> &YieldExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::YieldExpression,
             "as_yield_expression called on {:?}",
@@ -5588,7 +6813,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_arrow_function(&self) -> &ArrowFunction {
+    pub fn as_arrow_function(&self) -> &ArrowFunction<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ArrowFunction,
             "as_arrow_function called on {:?}",
@@ -5597,7 +6822,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_function_expression(&self) -> &FunctionExpression {
+    pub fn as_function_expression(&self) -> &FunctionExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::FunctionExpression,
             "as_function_expression called on {:?}",
@@ -5606,7 +6831,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_as_expression(&self) -> &AsExpression {
+    pub fn as_as_expression(&self) -> &AsExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::AsExpression,
             "as_as_expression called on {:?}",
@@ -5615,7 +6840,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_satisfies_expression(&self) -> &SatisfiesExpression {
+    pub fn as_satisfies_expression(&self) -> &SatisfiesExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::SatisfiesExpression,
             "as_satisfies_expression called on {:?}",
@@ -5624,7 +6849,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_conditional_expression(&self) -> &ConditionalExpression {
+    pub fn as_conditional_expression(&self) -> &ConditionalExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ConditionalExpression,
             "as_conditional_expression called on {:?}",
@@ -5633,7 +6858,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_property_access_expression(&self) -> &PropertyAccessExpression {
+    pub fn as_property_access_expression(&self) -> &PropertyAccessExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::PropertyAccessExpression,
             "as_property_access_expression called on {:?}",
@@ -5642,7 +6867,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_element_access_expression(&self) -> &ElementAccessExpression {
+    pub fn as_element_access_expression(&self) -> &ElementAccessExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ElementAccessExpression,
             "as_element_access_expression called on {:?}",
@@ -5651,7 +6876,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_call_expression(&self) -> &CallExpression {
+    pub fn as_call_expression(&self) -> &CallExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::CallExpression,
             "as_call_expression called on {:?}",
@@ -5660,7 +6885,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_new_expression(&self) -> &NewExpression {
+    pub fn as_new_expression(&self) -> &NewExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::NewExpression,
             "as_new_expression called on {:?}",
@@ -5669,7 +6894,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_meta_property(&self) -> &MetaProperty {
+    pub fn as_meta_property(&self) -> &MetaProperty<'db> {
         assert!(
             self.data_tag() == NodeDataTag::MetaProperty,
             "as_meta_property called on {:?}",
@@ -5678,7 +6903,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_non_null_expression(&self) -> &NonNullExpression {
+    pub fn as_non_null_expression(&self) -> &NonNullExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::NonNullExpression,
             "as_non_null_expression called on {:?}",
@@ -5687,7 +6912,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_spread_element(&self) -> &SpreadElement {
+    pub fn as_spread_element(&self) -> &SpreadElement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::SpreadElement,
             "as_spread_element called on {:?}",
@@ -5696,7 +6921,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_template_expression(&self) -> &TemplateExpression {
+    pub fn as_template_expression(&self) -> &TemplateExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TemplateExpression,
             "as_template_expression called on {:?}",
@@ -5705,7 +6930,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_template_span(&self) -> &TemplateSpan {
+    pub fn as_template_span(&self) -> &TemplateSpan<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TemplateSpan,
             "as_template_span called on {:?}",
@@ -5714,7 +6939,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_tagged_template_expression(&self) -> &TaggedTemplateExpression {
+    pub fn as_tagged_template_expression(&self) -> &TaggedTemplateExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TaggedTemplateExpression,
             "as_tagged_template_expression called on {:?}",
@@ -5723,7 +6948,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_parenthesized_expression(&self) -> &ParenthesizedExpression {
+    pub fn as_parenthesized_expression(&self) -> &ParenthesizedExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ParenthesizedExpression,
             "as_parenthesized_expression called on {:?}",
@@ -5732,7 +6957,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_array_literal_expression(&self) -> &ArrayLiteralExpression {
+    pub fn as_array_literal_expression(&self) -> &ArrayLiteralExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ArrayLiteralExpression,
             "as_array_literal_expression called on {:?}",
@@ -5741,7 +6966,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_object_literal_expression(&self) -> &ObjectLiteralExpression {
+    pub fn as_object_literal_expression(&self) -> &ObjectLiteralExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ObjectLiteralExpression,
             "as_object_literal_expression called on {:?}",
@@ -5750,7 +6975,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_spread_assignment(&self) -> &SpreadAssignment {
+    pub fn as_spread_assignment(&self) -> &SpreadAssignment<'db> {
         assert!(
             self.data_tag() == NodeDataTag::SpreadAssignment,
             "as_spread_assignment called on {:?}",
@@ -5759,7 +6984,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_property_assignment(&self) -> &PropertyAssignment {
+    pub fn as_property_assignment(&self) -> &PropertyAssignment<'db> {
         assert!(
             self.data_tag() == NodeDataTag::PropertyAssignment,
             "as_property_assignment called on {:?}",
@@ -5768,7 +6993,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_shorthand_property_assignment(&self) -> &ShorthandPropertyAssignment {
+    pub fn as_shorthand_property_assignment(&self) -> &ShorthandPropertyAssignment<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ShorthandPropertyAssignment,
             "as_shorthand_property_assignment called on {:?}",
@@ -5777,7 +7002,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_delete_expression(&self) -> &DeleteExpression {
+    pub fn as_delete_expression(&self) -> &DeleteExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::DeleteExpression,
             "as_delete_expression called on {:?}",
@@ -5786,7 +7011,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_type_of_expression(&self) -> &TypeOfExpression {
+    pub fn as_type_of_expression(&self) -> &TypeOfExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TypeOfExpression,
             "as_type_of_expression called on {:?}",
@@ -5795,7 +7020,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_void_expression(&self) -> &VoidExpression {
+    pub fn as_void_expression(&self) -> &VoidExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::VoidExpression,
             "as_void_expression called on {:?}",
@@ -5804,7 +7029,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_await_expression(&self) -> &AwaitExpression {
+    pub fn as_await_expression(&self) -> &AwaitExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::AwaitExpression,
             "as_await_expression called on {:?}",
@@ -5813,7 +7038,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_type_assertion(&self) -> &TypeAssertion {
+    pub fn as_type_assertion(&self) -> &TypeAssertion<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TypeAssertion,
             "as_type_assertion called on {:?}",
@@ -5831,7 +7056,7 @@ impl Node {
         &KeywordTypeNode
     }
     #[inline]
-    pub fn as_union_type_node(&self) -> &UnionTypeNode {
+    pub fn as_union_type_node(&self) -> &UnionTypeNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::UnionTypeNode,
             "as_union_type_node called on {:?}",
@@ -5840,7 +7065,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_intersection_type_node(&self) -> &IntersectionTypeNode {
+    pub fn as_intersection_type_node(&self) -> &IntersectionTypeNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::IntersectionTypeNode,
             "as_intersection_type_node called on {:?}",
@@ -5849,7 +7074,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_conditional_type_node(&self) -> &ConditionalTypeNode {
+    pub fn as_conditional_type_node(&self) -> &ConditionalTypeNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ConditionalTypeNode,
             "as_conditional_type_node called on {:?}",
@@ -5858,7 +7083,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_type_operator_node(&self) -> &TypeOperatorNode {
+    pub fn as_type_operator_node(&self) -> &TypeOperatorNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TypeOperatorNode,
             "as_type_operator_node called on {:?}",
@@ -5867,7 +7092,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_infer_type_node(&self) -> &InferTypeNode {
+    pub fn as_infer_type_node(&self) -> &InferTypeNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::InferTypeNode,
             "as_infer_type_node called on {:?}",
@@ -5876,7 +7101,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_array_type_node(&self) -> &ArrayTypeNode {
+    pub fn as_array_type_node(&self) -> &ArrayTypeNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ArrayTypeNode,
             "as_array_type_node called on {:?}",
@@ -5885,7 +7110,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_indexed_access_type_node(&self) -> &IndexedAccessTypeNode {
+    pub fn as_indexed_access_type_node(&self) -> &IndexedAccessTypeNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::IndexedAccessTypeNode,
             "as_indexed_access_type_node called on {:?}",
@@ -5894,7 +7119,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_type_reference_node(&self) -> &TypeReferenceNode {
+    pub fn as_type_reference_node(&self) -> &TypeReferenceNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TypeReferenceNode,
             "as_type_reference_node called on {:?}",
@@ -5903,7 +7128,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_expression_with_type_arguments(&self) -> &ExpressionWithTypeArguments {
+    pub fn as_expression_with_type_arguments(&self) -> &ExpressionWithTypeArguments<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ExpressionWithTypeArguments,
             "as_expression_with_type_arguments called on {:?}",
@@ -5912,7 +7137,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_literal_type_node(&self) -> &LiteralTypeNode {
+    pub fn as_literal_type_node(&self) -> &LiteralTypeNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::LiteralTypeNode,
             "as_literal_type_node called on {:?}",
@@ -5921,7 +7146,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_type_predicate_node(&self) -> &TypePredicateNode {
+    pub fn as_type_predicate_node(&self) -> &TypePredicateNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TypePredicateNode,
             "as_type_predicate_node called on {:?}",
@@ -5930,7 +7155,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_import_attribute(&self) -> &ImportAttribute {
+    pub fn as_import_attribute(&self) -> &ImportAttribute<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ImportAttribute,
             "as_import_attribute called on {:?}",
@@ -5939,7 +7164,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_import_attributes(&self) -> &ImportAttributes {
+    pub fn as_import_attributes(&self) -> &ImportAttributes<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ImportAttributes,
             "as_import_attributes called on {:?}",
@@ -5948,7 +7173,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_type_query_node(&self) -> &TypeQueryNode {
+    pub fn as_type_query_node(&self) -> &TypeQueryNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TypeQueryNode,
             "as_type_query_node called on {:?}",
@@ -5957,7 +7182,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_mapped_type_node(&self) -> &MappedTypeNode {
+    pub fn as_mapped_type_node(&self) -> &MappedTypeNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::MappedTypeNode,
             "as_mapped_type_node called on {:?}",
@@ -5966,7 +7191,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_type_literal_node(&self) -> &TypeLiteralNode {
+    pub fn as_type_literal_node(&self) -> &TypeLiteralNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TypeLiteralNode,
             "as_type_literal_node called on {:?}",
@@ -5975,7 +7200,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_tuple_type_node(&self) -> &TupleTypeNode {
+    pub fn as_tuple_type_node(&self) -> &TupleTypeNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TupleTypeNode,
             "as_tuple_type_node called on {:?}",
@@ -5984,7 +7209,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_named_tuple_member(&self) -> &NamedTupleMember {
+    pub fn as_named_tuple_member(&self) -> &NamedTupleMember<'db> {
         assert!(
             self.data_tag() == NodeDataTag::NamedTupleMember,
             "as_named_tuple_member called on {:?}",
@@ -5993,7 +7218,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_optional_type_node(&self) -> &OptionalTypeNode {
+    pub fn as_optional_type_node(&self) -> &OptionalTypeNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::OptionalTypeNode,
             "as_optional_type_node called on {:?}",
@@ -6002,7 +7227,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_rest_type_node(&self) -> &RestTypeNode {
+    pub fn as_rest_type_node(&self) -> &RestTypeNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::RestTypeNode,
             "as_rest_type_node called on {:?}",
@@ -6011,7 +7236,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_parenthesized_type_node(&self) -> &ParenthesizedTypeNode {
+    pub fn as_parenthesized_type_node(&self) -> &ParenthesizedTypeNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ParenthesizedTypeNode,
             "as_parenthesized_type_node called on {:?}",
@@ -6020,7 +7245,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_function_type_node(&self) -> &FunctionTypeNode {
+    pub fn as_function_type_node(&self) -> &FunctionTypeNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::FunctionTypeNode,
             "as_function_type_node called on {:?}",
@@ -6029,7 +7254,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_constructor_type_node(&self) -> &ConstructorTypeNode {
+    pub fn as_constructor_type_node(&self) -> &ConstructorTypeNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ConstructorTypeNode,
             "as_constructor_type_node called on {:?}",
@@ -6038,7 +7263,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_template_head(&self) -> &TemplateHead {
+    pub fn as_template_head(&self) -> &TemplateHead<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TemplateHead,
             "as_template_head called on {:?}",
@@ -6047,7 +7272,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_template_middle(&self) -> &TemplateMiddle {
+    pub fn as_template_middle(&self) -> &TemplateMiddle<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TemplateMiddle,
             "as_template_middle called on {:?}",
@@ -6056,7 +7281,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_template_tail(&self) -> &TemplateTail {
+    pub fn as_template_tail(&self) -> &TemplateTail<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TemplateTail,
             "as_template_tail called on {:?}",
@@ -6065,7 +7290,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_template_literal_type_node(&self) -> &TemplateLiteralTypeNode {
+    pub fn as_template_literal_type_node(&self) -> &TemplateLiteralTypeNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TemplateLiteralTypeNode,
             "as_template_literal_type_node called on {:?}",
@@ -6074,7 +7299,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_template_literal_type_span(&self) -> &TemplateLiteralTypeSpan {
+    pub fn as_template_literal_type_span(&self) -> &TemplateLiteralTypeSpan<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TemplateLiteralTypeSpan,
             "as_template_literal_type_span called on {:?}",
@@ -6083,7 +7308,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_synthetic_expression(&self) -> &SyntheticExpression {
+    pub fn as_synthetic_expression(&self) -> &SyntheticExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::SyntheticExpression,
             "as_synthetic_expression called on {:?}",
@@ -6092,7 +7317,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_partially_emitted_expression(&self) -> &PartiallyEmittedExpression {
+    pub fn as_partially_emitted_expression(&self) -> &PartiallyEmittedExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::PartiallyEmittedExpression,
             "as_partially_emitted_expression called on {:?}",
@@ -6101,7 +7326,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsx_element(&self) -> &JsxElement {
+    pub fn as_jsx_element(&self) -> &JsxElement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JsxElement,
             "as_jsx_element called on {:?}",
@@ -6110,7 +7335,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsx_attributes(&self) -> &JsxAttributes {
+    pub fn as_jsx_attributes(&self) -> &JsxAttributes<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JsxAttributes,
             "as_jsx_attributes called on {:?}",
@@ -6119,7 +7344,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsx_namespaced_name(&self) -> &JsxNamespacedName {
+    pub fn as_jsx_namespaced_name(&self) -> &JsxNamespacedName<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JsxNamespacedName,
             "as_jsx_namespaced_name called on {:?}",
@@ -6128,7 +7353,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsx_opening_element(&self) -> &JsxOpeningElement {
+    pub fn as_jsx_opening_element(&self) -> &JsxOpeningElement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JsxOpeningElement,
             "as_jsx_opening_element called on {:?}",
@@ -6137,7 +7362,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsx_self_closing_element(&self) -> &JsxSelfClosingElement {
+    pub fn as_jsx_self_closing_element(&self) -> &JsxSelfClosingElement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JsxSelfClosingElement,
             "as_jsx_self_closing_element called on {:?}",
@@ -6146,7 +7371,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsx_fragment(&self) -> &JsxFragment {
+    pub fn as_jsx_fragment(&self) -> &JsxFragment<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JsxFragment,
             "as_jsx_fragment called on {:?}",
@@ -6155,7 +7380,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsx_attribute(&self) -> &JsxAttribute {
+    pub fn as_jsx_attribute(&self) -> &JsxAttribute<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JsxAttribute,
             "as_jsx_attribute called on {:?}",
@@ -6164,7 +7389,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsx_spread_attribute(&self) -> &JsxSpreadAttribute {
+    pub fn as_jsx_spread_attribute(&self) -> &JsxSpreadAttribute<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JsxSpreadAttribute,
             "as_jsx_spread_attribute called on {:?}",
@@ -6173,7 +7398,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsx_closing_element(&self) -> &JsxClosingElement {
+    pub fn as_jsx_closing_element(&self) -> &JsxClosingElement<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JsxClosingElement,
             "as_jsx_closing_element called on {:?}",
@@ -6182,7 +7407,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsx_expression(&self) -> &JsxExpression {
+    pub fn as_jsx_expression(&self) -> &JsxExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JsxExpression,
             "as_jsx_expression called on {:?}",
@@ -6191,12 +7416,12 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsx_text(&self) -> &JsxText {
+    pub fn as_jsx_text(&self) -> &JsxText<'db> {
         assert!(self.data_tag() == NodeDataTag::JsxText, "as_jsx_text called on {:?}", self.kind());
         self.payload()
     }
     #[inline]
-    pub fn as_syntax_list(&self) -> &SyntaxList {
+    pub fn as_syntax_list(&self) -> &SyntaxList<'db> {
         assert!(
             self.data_tag() == NodeDataTag::SyntaxList,
             "as_syntax_list called on {:?}",
@@ -6205,12 +7430,12 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc(&self) -> &JSDoc {
+    pub fn as_jsdoc(&self) -> &JSDoc<'db> {
         assert!(self.data_tag() == NodeDataTag::JSDoc, "as_jsdoc called on {:?}", self.kind());
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_type_expression(&self) -> &JSDocTypeExpression {
+    pub fn as_jsdoc_type_expression(&self) -> &JSDocTypeExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocTypeExpression,
             "as_jsdoc_type_expression called on {:?}",
@@ -6219,7 +7444,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_non_nullable_type(&self) -> &JSDocNonNullableType {
+    pub fn as_jsdoc_non_nullable_type(&self) -> &JSDocNonNullableType<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocNonNullableType,
             "as_jsdoc_non_nullable_type called on {:?}",
@@ -6228,7 +7453,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_nullable_type(&self) -> &JSDocNullableType {
+    pub fn as_jsdoc_nullable_type(&self) -> &JSDocNullableType<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocNullableType,
             "as_jsdoc_nullable_type called on {:?}",
@@ -6237,7 +7462,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_variadic_type(&self) -> &JSDocVariadicType {
+    pub fn as_jsdoc_variadic_type(&self) -> &JSDocVariadicType<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocVariadicType,
             "as_jsdoc_variadic_type called on {:?}",
@@ -6246,7 +7471,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_optional_type(&self) -> &JSDocOptionalType {
+    pub fn as_jsdoc_optional_type(&self) -> &JSDocOptionalType<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocOptionalType,
             "as_jsdoc_optional_type called on {:?}",
@@ -6255,7 +7480,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_type_tag(&self) -> &JSDocTypeTag {
+    pub fn as_jsdoc_type_tag(&self) -> &JSDocTypeTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocTypeTag,
             "as_jsdoc_type_tag called on {:?}",
@@ -6264,7 +7489,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_unknown_tag(&self) -> &JSDocUnknownTag {
+    pub fn as_jsdoc_unknown_tag(&self) -> &JSDocUnknownTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocUnknownTag,
             "as_jsdoc_unknown_tag called on {:?}",
@@ -6273,7 +7498,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_template_tag(&self) -> &JSDocTemplateTag {
+    pub fn as_jsdoc_template_tag(&self) -> &JSDocTemplateTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocTemplateTag,
             "as_jsdoc_template_tag called on {:?}",
@@ -6282,7 +7507,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_return_tag(&self) -> &JSDocReturnTag {
+    pub fn as_jsdoc_return_tag(&self) -> &JSDocReturnTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocReturnTag,
             "as_jsdoc_return_tag called on {:?}",
@@ -6291,7 +7516,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_public_tag(&self) -> &JSDocPublicTag {
+    pub fn as_jsdoc_public_tag(&self) -> &JSDocPublicTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocPublicTag,
             "as_jsdoc_public_tag called on {:?}",
@@ -6300,7 +7525,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_private_tag(&self) -> &JSDocPrivateTag {
+    pub fn as_jsdoc_private_tag(&self) -> &JSDocPrivateTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocPrivateTag,
             "as_jsdoc_private_tag called on {:?}",
@@ -6309,7 +7534,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_protected_tag(&self) -> &JSDocProtectedTag {
+    pub fn as_jsdoc_protected_tag(&self) -> &JSDocProtectedTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocProtectedTag,
             "as_jsdoc_protected_tag called on {:?}",
@@ -6318,7 +7543,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_readonly_tag(&self) -> &JSDocReadonlyTag {
+    pub fn as_jsdoc_readonly_tag(&self) -> &JSDocReadonlyTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocReadonlyTag,
             "as_jsdoc_readonly_tag called on {:?}",
@@ -6327,7 +7552,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_override_tag(&self) -> &JSDocOverrideTag {
+    pub fn as_jsdoc_override_tag(&self) -> &JSDocOverrideTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocOverrideTag,
             "as_jsdoc_override_tag called on {:?}",
@@ -6336,7 +7561,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_deprecated_tag(&self) -> &JSDocDeprecatedTag {
+    pub fn as_jsdoc_deprecated_tag(&self) -> &JSDocDeprecatedTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocDeprecatedTag,
             "as_jsdoc_deprecated_tag called on {:?}",
@@ -6345,7 +7570,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_see_tag(&self) -> &JSDocSeeTag {
+    pub fn as_jsdoc_see_tag(&self) -> &JSDocSeeTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocSeeTag,
             "as_jsdoc_see_tag called on {:?}",
@@ -6354,7 +7579,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_implements_tag(&self) -> &JSDocImplementsTag {
+    pub fn as_jsdoc_implements_tag(&self) -> &JSDocImplementsTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocImplementsTag,
             "as_jsdoc_implements_tag called on {:?}",
@@ -6363,7 +7588,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_augments_tag(&self) -> &JSDocAugmentsTag {
+    pub fn as_jsdoc_augments_tag(&self) -> &JSDocAugmentsTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocAugmentsTag,
             "as_jsdoc_augments_tag called on {:?}",
@@ -6372,7 +7597,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_satisfies_tag(&self) -> &JSDocSatisfiesTag {
+    pub fn as_jsdoc_satisfies_tag(&self) -> &JSDocSatisfiesTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocSatisfiesTag,
             "as_jsdoc_satisfies_tag called on {:?}",
@@ -6381,7 +7606,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_throws_tag(&self) -> &JSDocThrowsTag {
+    pub fn as_jsdoc_throws_tag(&self) -> &JSDocThrowsTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocThrowsTag,
             "as_jsdoc_throws_tag called on {:?}",
@@ -6390,7 +7615,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_this_tag(&self) -> &JSDocThisTag {
+    pub fn as_jsdoc_this_tag(&self) -> &JSDocThisTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocThisTag,
             "as_jsdoc_this_tag called on {:?}",
@@ -6399,7 +7624,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_import_tag(&self) -> &JSDocImportTag {
+    pub fn as_jsdoc_import_tag(&self) -> &JSDocImportTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocImportTag,
             "as_jsdoc_import_tag called on {:?}",
@@ -6408,7 +7633,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_callback_tag(&self) -> &JSDocCallbackTag {
+    pub fn as_jsdoc_callback_tag(&self) -> &JSDocCallbackTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocCallbackTag,
             "as_jsdoc_callback_tag called on {:?}",
@@ -6417,7 +7642,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_overload_tag(&self) -> &JSDocOverloadTag {
+    pub fn as_jsdoc_overload_tag(&self) -> &JSDocOverloadTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocOverloadTag,
             "as_jsdoc_overload_tag called on {:?}",
@@ -6426,7 +7651,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_typedef_tag(&self) -> &JSDocTypedefTag {
+    pub fn as_jsdoc_typedef_tag(&self) -> &JSDocTypedefTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocTypedefTag,
             "as_jsdoc_typedef_tag called on {:?}",
@@ -6435,7 +7660,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_signature(&self) -> &JSDocSignature {
+    pub fn as_jsdoc_signature(&self) -> &JSDocSignature<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocSignature,
             "as_jsdoc_signature called on {:?}",
@@ -6444,7 +7669,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_name_reference(&self) -> &JSDocNameReference {
+    pub fn as_jsdoc_name_reference(&self) -> &JSDocNameReference<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocNameReference,
             "as_jsdoc_name_reference called on {:?}",
@@ -6453,7 +7678,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_source_file(&self) -> &SourceFile {
+    pub fn as_source_file(&self) -> &SourceFile<'db> {
         assert!(
             self.data_tag() == NodeDataTag::SourceFile,
             "as_source_file called on {:?}",
@@ -6462,7 +7687,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_module_declaration(&self) -> &ModuleDeclaration {
+    pub fn as_module_declaration(&self) -> &ModuleDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ModuleDeclaration,
             "as_module_declaration called on {:?}",
@@ -6471,7 +7696,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_import_equals_declaration(&self) -> &ImportEqualsDeclaration {
+    pub fn as_import_equals_declaration(&self) -> &ImportEqualsDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ImportEqualsDeclaration,
             "as_import_equals_declaration called on {:?}",
@@ -6480,7 +7705,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_export_declaration(&self) -> &ExportDeclaration {
+    pub fn as_export_declaration(&self) -> &ExportDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ExportDeclaration,
             "as_export_declaration called on {:?}",
@@ -6489,7 +7714,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_import_type_node(&self) -> &ImportTypeNode {
+    pub fn as_import_type_node(&self) -> &ImportTypeNode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ImportTypeNode,
             "as_import_type_node called on {:?}",
@@ -6498,7 +7723,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_import_clause(&self) -> &ImportClause {
+    pub fn as_import_clause(&self) -> &ImportClause<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ImportClause,
             "as_import_clause called on {:?}",
@@ -6507,7 +7732,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_import_specifier(&self) -> &ImportSpecifier {
+    pub fn as_import_specifier(&self) -> &ImportSpecifier<'db> {
         assert!(
             self.data_tag() == NodeDataTag::ImportSpecifier,
             "as_import_specifier called on {:?}",
@@ -6516,7 +7741,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub(crate) fn as_jsdoc_text(&self) -> &JSDocText {
+    pub(crate) fn as_jsdoc_text(&self) -> &JSDocText<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocText,
             "as_jsdoc_text called on {:?}",
@@ -6525,7 +7750,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_link(&self) -> &JSDocLink {
+    pub fn as_jsdoc_link(&self) -> &JSDocLink<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocLink,
             "as_jsdoc_link called on {:?}",
@@ -6534,7 +7759,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_link_plain(&self) -> &JSDocLinkPlain {
+    pub fn as_jsdoc_link_plain(&self) -> &JSDocLinkPlain<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocLinkPlain,
             "as_jsdoc_link_plain called on {:?}",
@@ -6543,7 +7768,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_link_code(&self) -> &JSDocLinkCode {
+    pub fn as_jsdoc_link_code(&self) -> &JSDocLinkCode<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocLinkCode,
             "as_jsdoc_link_code called on {:?}",
@@ -6552,7 +7777,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_type_parameter_declaration(&self) -> &TypeParameterDeclaration {
+    pub fn as_type_parameter_declaration(&self) -> &TypeParameterDeclaration<'db> {
         assert!(
             self.data_tag() == NodeDataTag::TypeParameterDeclaration,
             "as_type_parameter_declaration called on {:?}",
@@ -6561,7 +7786,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_synthetic_reference_expression(&self) -> &SyntheticReferenceExpression {
+    pub fn as_synthetic_reference_expression(&self) -> &SyntheticReferenceExpression<'db> {
         assert!(
             self.data_tag() == NodeDataTag::SyntheticReferenceExpression,
             "as_synthetic_reference_expression called on {:?}",
@@ -6570,7 +7795,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_type_literal(&self) -> &JSDocTypeLiteral {
+    pub fn as_jsdoc_type_literal(&self) -> &JSDocTypeLiteral<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocTypeLiteral,
             "as_jsdoc_type_literal called on {:?}",
@@ -6579,7 +7804,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_jsdoc_parameter_or_property_tag(&self) -> &JSDocParameterOrPropertyTag {
+    pub fn as_jsdoc_parameter_or_property_tag(&self) -> &JSDocParameterOrPropertyTag<'db> {
         assert!(
             self.data_tag() == NodeDataTag::JSDocParameterOrPropertyTag,
             "as_jsdoc_parameter_or_property_tag called on {:?}",
@@ -6588,7 +7813,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_flow_switch_clause_data(&self) -> &FlowSwitchClauseData {
+    pub fn as_flow_switch_clause_data(&self) -> &FlowSwitchClauseData<'db> {
         assert!(
             self.data_tag() == NodeDataTag::FlowSwitchClauseData,
             "as_flow_switch_clause_data called on {:?}",
@@ -6597,7 +7822,7 @@ impl Node {
         self.payload()
     }
     #[inline]
-    pub fn as_flow_reduce_label_data(&self) -> &FlowReduceLabelData {
+    pub fn as_flow_reduce_label_data(&self) -> &FlowReduceLabelData<'db> {
         assert!(
             self.data_tag() == NodeDataTag::FlowReduceLabelData,
             "as_flow_reduce_label_data called on {:?}",
@@ -6606,1254 +7831,1496 @@ impl Node {
         self.payload()
     }
 
-    pub fn for_each_child(&self, v: &mut dyn FnMut(P<Node>) -> bool) -> bool {
+    pub fn for_each_child(&self, v: &mut dyn FnMut(P<'db, Node<'db>>) -> bool) -> bool {
         self.for_each_child_static(v)
     }
 
     /// `for_each_child` compiled for one visitor type: with a closure, no dynamic call per child (the parser
     /// visits the children of every node it finishes).
-    pub fn for_each_child_static<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+    pub fn for_each_child_static<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(
+        &self,
+        v: &mut V,
+    ) -> bool {
         match self.data_tag() {
-            NodeDataTag::QualifiedName => self.payload::<QualifiedName>().for_each_child(v),
+            NodeDataTag::QualifiedName => self.payload::<QualifiedName<'db>>().for_each_child(v),
             NodeDataTag::ComputedPropertyName => {
-                self.payload::<ComputedPropertyName>().for_each_child(v)
+                self.payload::<ComputedPropertyName<'db>>().for_each_child(v)
             }
-            NodeDataTag::Decorator => self.payload::<Decorator>().for_each_child(v),
-            NodeDataTag::IfStatement => self.payload::<IfStatement>().for_each_child(v),
-            NodeDataTag::DoStatement => self.payload::<DoStatement>().for_each_child(v),
-            NodeDataTag::WhileStatement => self.payload::<WhileStatement>().for_each_child(v),
-            NodeDataTag::ForStatement => self.payload::<ForStatement>().for_each_child(v),
+            NodeDataTag::Decorator => self.payload::<Decorator<'db>>().for_each_child(v),
+            NodeDataTag::IfStatement => self.payload::<IfStatement<'db>>().for_each_child(v),
+            NodeDataTag::DoStatement => self.payload::<DoStatement<'db>>().for_each_child(v),
+            NodeDataTag::WhileStatement => self.payload::<WhileStatement<'db>>().for_each_child(v),
+            NodeDataTag::ForStatement => self.payload::<ForStatement<'db>>().for_each_child(v),
             NodeDataTag::ForInOrOfStatement => {
-                self.payload::<ForInOrOfStatement>().for_each_child(v)
+                self.payload::<ForInOrOfStatement<'db>>().for_each_child(v)
             }
-            NodeDataTag::BreakStatement => self.payload::<BreakStatement>().for_each_child(v),
-            NodeDataTag::ContinueStatement => self.payload::<ContinueStatement>().for_each_child(v),
-            NodeDataTag::ReturnStatement => self.payload::<ReturnStatement>().for_each_child(v),
-            NodeDataTag::WithStatement => self.payload::<WithStatement>().for_each_child(v),
-            NodeDataTag::SwitchStatement => self.payload::<SwitchStatement>().for_each_child(v),
-            NodeDataTag::CaseBlock => self.payload::<CaseBlock>().for_each_child(v),
-            NodeDataTag::CaseClause => self.payload::<CaseClause>().for_each_child(v),
-            NodeDataTag::DefaultClause => self.payload::<DefaultClause>().for_each_child(v),
-            NodeDataTag::ThrowStatement => self.payload::<ThrowStatement>().for_each_child(v),
-            NodeDataTag::TryStatement => self.payload::<TryStatement>().for_each_child(v),
-            NodeDataTag::CatchClause => self.payload::<CatchClause>().for_each_child(v),
-            NodeDataTag::LabeledStatement => self.payload::<LabeledStatement>().for_each_child(v),
+            NodeDataTag::BreakStatement => self.payload::<BreakStatement<'db>>().for_each_child(v),
+            NodeDataTag::ContinueStatement => {
+                self.payload::<ContinueStatement<'db>>().for_each_child(v)
+            }
+            NodeDataTag::ReturnStatement => {
+                self.payload::<ReturnStatement<'db>>().for_each_child(v)
+            }
+            NodeDataTag::WithStatement => self.payload::<WithStatement<'db>>().for_each_child(v),
+            NodeDataTag::SwitchStatement => {
+                self.payload::<SwitchStatement<'db>>().for_each_child(v)
+            }
+            NodeDataTag::CaseBlock => self.payload::<CaseBlock<'db>>().for_each_child(v),
+            NodeDataTag::CaseClause => self.payload::<CaseClause<'db>>().for_each_child(v),
+            NodeDataTag::DefaultClause => self.payload::<DefaultClause<'db>>().for_each_child(v),
+            NodeDataTag::ThrowStatement => self.payload::<ThrowStatement<'db>>().for_each_child(v),
+            NodeDataTag::TryStatement => self.payload::<TryStatement<'db>>().for_each_child(v),
+            NodeDataTag::CatchClause => self.payload::<CatchClause<'db>>().for_each_child(v),
+            NodeDataTag::LabeledStatement => {
+                self.payload::<LabeledStatement<'db>>().for_each_child(v)
+            }
             NodeDataTag::ExpressionStatement => {
-                self.payload::<ExpressionStatement>().for_each_child(v)
+                self.payload::<ExpressionStatement<'db>>().for_each_child(v)
             }
-            NodeDataTag::Block => self.payload::<Block>().for_each_child(v),
-            NodeDataTag::VariableStatement => self.payload::<VariableStatement>().for_each_child(v),
+            NodeDataTag::Block => self.payload::<Block<'db>>().for_each_child(v),
+            NodeDataTag::VariableStatement => {
+                self.payload::<VariableStatement<'db>>().for_each_child(v)
+            }
             NodeDataTag::VariableDeclaration => {
-                self.payload::<VariableDeclaration>().for_each_child(v)
+                self.payload::<VariableDeclaration<'db>>().for_each_child(v)
             }
             NodeDataTag::VariableDeclarationList => {
-                self.payload::<VariableDeclarationList>().for_each_child(v)
+                self.payload::<VariableDeclarationList<'db>>().for_each_child(v)
             }
-            NodeDataTag::BindingPattern => self.payload::<BindingPattern>().for_each_child(v),
+            NodeDataTag::BindingPattern => self.payload::<BindingPattern<'db>>().for_each_child(v),
             NodeDataTag::ParameterDeclaration => {
-                self.payload::<ParameterDeclaration>().for_each_child(v)
+                self.payload::<ParameterDeclaration<'db>>().for_each_child(v)
             }
-            NodeDataTag::BindingElement => self.payload::<BindingElement>().for_each_child(v),
+            NodeDataTag::BindingElement => self.payload::<BindingElement<'db>>().for_each_child(v),
             NodeDataTag::MissingDeclaration => {
-                self.payload::<MissingDeclaration>().for_each_child(v)
+                self.payload::<MissingDeclaration<'db>>().for_each_child(v)
             }
             NodeDataTag::FunctionDeclaration => {
-                self.payload::<FunctionDeclaration>().for_each_child(v)
+                self.payload::<FunctionDeclaration<'db>>().for_each_child(v)
             }
-            NodeDataTag::ClassDeclaration => self.payload::<ClassDeclaration>().for_each_child(v),
-            NodeDataTag::ClassExpression => self.payload::<ClassExpression>().for_each_child(v),
-            NodeDataTag::HeritageClause => self.payload::<HeritageClause>().for_each_child(v),
+            NodeDataTag::ClassDeclaration => {
+                self.payload::<ClassDeclaration<'db>>().for_each_child(v)
+            }
+            NodeDataTag::ClassExpression => {
+                self.payload::<ClassExpression<'db>>().for_each_child(v)
+            }
+            NodeDataTag::HeritageClause => self.payload::<HeritageClause<'db>>().for_each_child(v),
             NodeDataTag::InterfaceDeclaration => {
-                self.payload::<InterfaceDeclaration>().for_each_child(v)
+                self.payload::<InterfaceDeclaration<'db>>().for_each_child(v)
             }
             NodeDataTag::TypeAliasDeclaration => {
-                self.payload::<TypeAliasDeclaration>().for_each_child(v)
+                self.payload::<TypeAliasDeclaration<'db>>().for_each_child(v)
             }
-            NodeDataTag::EnumMember => self.payload::<EnumMember>().for_each_child(v),
-            NodeDataTag::EnumDeclaration => self.payload::<EnumDeclaration>().for_each_child(v),
-            NodeDataTag::ModuleBlock => self.payload::<ModuleBlock>().for_each_child(v),
-            NodeDataTag::ImportDeclaration => self.payload::<ImportDeclaration>().for_each_child(v),
+            NodeDataTag::EnumMember => self.payload::<EnumMember<'db>>().for_each_child(v),
+            NodeDataTag::EnumDeclaration => {
+                self.payload::<EnumDeclaration<'db>>().for_each_child(v)
+            }
+            NodeDataTag::ModuleBlock => self.payload::<ModuleBlock<'db>>().for_each_child(v),
+            NodeDataTag::ImportDeclaration => {
+                self.payload::<ImportDeclaration<'db>>().for_each_child(v)
+            }
             NodeDataTag::ExternalModuleReference => {
-                self.payload::<ExternalModuleReference>().for_each_child(v)
+                self.payload::<ExternalModuleReference<'db>>().for_each_child(v)
             }
-            NodeDataTag::NamespaceImport => self.payload::<NamespaceImport>().for_each_child(v),
-            NodeDataTag::NamedImports => self.payload::<NamedImports>().for_each_child(v),
-            NodeDataTag::ExportAssignment => self.payload::<ExportAssignment>().for_each_child(v),
+            NodeDataTag::NamespaceImport => {
+                self.payload::<NamespaceImport<'db>>().for_each_child(v)
+            }
+            NodeDataTag::NamedImports => self.payload::<NamedImports<'db>>().for_each_child(v),
+            NodeDataTag::ExportAssignment => {
+                self.payload::<ExportAssignment<'db>>().for_each_child(v)
+            }
             NodeDataTag::NamespaceExportDeclaration => {
-                self.payload::<NamespaceExportDeclaration>().for_each_child(v)
+                self.payload::<NamespaceExportDeclaration<'db>>().for_each_child(v)
             }
-            NodeDataTag::NamespaceExport => self.payload::<NamespaceExport>().for_each_child(v),
-            NodeDataTag::NamedExports => self.payload::<NamedExports>().for_each_child(v),
-            NodeDataTag::ExportSpecifier => self.payload::<ExportSpecifier>().for_each_child(v),
+            NodeDataTag::NamespaceExport => {
+                self.payload::<NamespaceExport<'db>>().for_each_child(v)
+            }
+            NodeDataTag::NamedExports => self.payload::<NamedExports<'db>>().for_each_child(v),
+            NodeDataTag::ExportSpecifier => {
+                self.payload::<ExportSpecifier<'db>>().for_each_child(v)
+            }
             NodeDataTag::CallSignatureDeclaration => {
-                self.payload::<CallSignatureDeclaration>().for_each_child(v)
+                self.payload::<CallSignatureDeclaration<'db>>().for_each_child(v)
             }
             NodeDataTag::ConstructSignatureDeclaration => {
-                self.payload::<ConstructSignatureDeclaration>().for_each_child(v)
+                self.payload::<ConstructSignatureDeclaration<'db>>().for_each_child(v)
             }
             NodeDataTag::ConstructorDeclaration => {
-                self.payload::<ConstructorDeclaration>().for_each_child(v)
+                self.payload::<ConstructorDeclaration<'db>>().for_each_child(v)
             }
             NodeDataTag::GetAccessorDeclaration => {
-                self.payload::<GetAccessorDeclaration>().for_each_child(v)
+                self.payload::<GetAccessorDeclaration<'db>>().for_each_child(v)
             }
             NodeDataTag::SetAccessorDeclaration => {
-                self.payload::<SetAccessorDeclaration>().for_each_child(v)
+                self.payload::<SetAccessorDeclaration<'db>>().for_each_child(v)
             }
             NodeDataTag::IndexSignatureDeclaration => {
-                self.payload::<IndexSignatureDeclaration>().for_each_child(v)
+                self.payload::<IndexSignatureDeclaration<'db>>().for_each_child(v)
             }
             NodeDataTag::MethodSignatureDeclaration => {
-                self.payload::<MethodSignatureDeclaration>().for_each_child(v)
+                self.payload::<MethodSignatureDeclaration<'db>>().for_each_child(v)
             }
-            NodeDataTag::MethodDeclaration => self.payload::<MethodDeclaration>().for_each_child(v),
+            NodeDataTag::MethodDeclaration => {
+                self.payload::<MethodDeclaration<'db>>().for_each_child(v)
+            }
             NodeDataTag::PropertySignatureDeclaration => {
-                self.payload::<PropertySignatureDeclaration>().for_each_child(v)
+                self.payload::<PropertySignatureDeclaration<'db>>().for_each_child(v)
             }
             NodeDataTag::PropertyDeclaration => {
-                self.payload::<PropertyDeclaration>().for_each_child(v)
+                self.payload::<PropertyDeclaration<'db>>().for_each_child(v)
             }
             NodeDataTag::ClassStaticBlockDeclaration => {
-                self.payload::<ClassStaticBlockDeclaration>().for_each_child(v)
+                self.payload::<ClassStaticBlockDeclaration<'db>>().for_each_child(v)
             }
-            NodeDataTag::BinaryExpression => self.payload::<BinaryExpression>().for_each_child(v),
+            NodeDataTag::BinaryExpression => {
+                self.payload::<BinaryExpression<'db>>().for_each_child(v)
+            }
             NodeDataTag::PrefixUnaryExpression => {
-                self.payload::<PrefixUnaryExpression>().for_each_child(v)
+                self.payload::<PrefixUnaryExpression<'db>>().for_each_child(v)
             }
             NodeDataTag::PostfixUnaryExpression => {
-                self.payload::<PostfixUnaryExpression>().for_each_child(v)
+                self.payload::<PostfixUnaryExpression<'db>>().for_each_child(v)
             }
-            NodeDataTag::YieldExpression => self.payload::<YieldExpression>().for_each_child(v),
-            NodeDataTag::ArrowFunction => self.payload::<ArrowFunction>().for_each_child(v),
+            NodeDataTag::YieldExpression => {
+                self.payload::<YieldExpression<'db>>().for_each_child(v)
+            }
+            NodeDataTag::ArrowFunction => self.payload::<ArrowFunction<'db>>().for_each_child(v),
             NodeDataTag::FunctionExpression => {
-                self.payload::<FunctionExpression>().for_each_child(v)
+                self.payload::<FunctionExpression<'db>>().for_each_child(v)
             }
-            NodeDataTag::AsExpression => self.payload::<AsExpression>().for_each_child(v),
+            NodeDataTag::AsExpression => self.payload::<AsExpression<'db>>().for_each_child(v),
             NodeDataTag::SatisfiesExpression => {
-                self.payload::<SatisfiesExpression>().for_each_child(v)
+                self.payload::<SatisfiesExpression<'db>>().for_each_child(v)
             }
             NodeDataTag::ConditionalExpression => {
-                self.payload::<ConditionalExpression>().for_each_child(v)
+                self.payload::<ConditionalExpression<'db>>().for_each_child(v)
             }
             NodeDataTag::PropertyAccessExpression => {
-                self.payload::<PropertyAccessExpression>().for_each_child(v)
+                self.payload::<PropertyAccessExpression<'db>>().for_each_child(v)
             }
             NodeDataTag::ElementAccessExpression => {
-                self.payload::<ElementAccessExpression>().for_each_child(v)
+                self.payload::<ElementAccessExpression<'db>>().for_each_child(v)
             }
-            NodeDataTag::CallExpression => self.payload::<CallExpression>().for_each_child(v),
-            NodeDataTag::NewExpression => self.payload::<NewExpression>().for_each_child(v),
-            NodeDataTag::MetaProperty => self.payload::<MetaProperty>().for_each_child(v),
-            NodeDataTag::NonNullExpression => self.payload::<NonNullExpression>().for_each_child(v),
-            NodeDataTag::SpreadElement => self.payload::<SpreadElement>().for_each_child(v),
+            NodeDataTag::CallExpression => self.payload::<CallExpression<'db>>().for_each_child(v),
+            NodeDataTag::NewExpression => self.payload::<NewExpression<'db>>().for_each_child(v),
+            NodeDataTag::MetaProperty => self.payload::<MetaProperty<'db>>().for_each_child(v),
+            NodeDataTag::NonNullExpression => {
+                self.payload::<NonNullExpression<'db>>().for_each_child(v)
+            }
+            NodeDataTag::SpreadElement => self.payload::<SpreadElement<'db>>().for_each_child(v),
             NodeDataTag::TemplateExpression => {
-                self.payload::<TemplateExpression>().for_each_child(v)
+                self.payload::<TemplateExpression<'db>>().for_each_child(v)
             }
-            NodeDataTag::TemplateSpan => self.payload::<TemplateSpan>().for_each_child(v),
+            NodeDataTag::TemplateSpan => self.payload::<TemplateSpan<'db>>().for_each_child(v),
             NodeDataTag::TaggedTemplateExpression => {
-                self.payload::<TaggedTemplateExpression>().for_each_child(v)
+                self.payload::<TaggedTemplateExpression<'db>>().for_each_child(v)
             }
             NodeDataTag::ParenthesizedExpression => {
-                self.payload::<ParenthesizedExpression>().for_each_child(v)
+                self.payload::<ParenthesizedExpression<'db>>().for_each_child(v)
             }
             NodeDataTag::ArrayLiteralExpression => {
-                self.payload::<ArrayLiteralExpression>().for_each_child(v)
+                self.payload::<ArrayLiteralExpression<'db>>().for_each_child(v)
             }
             NodeDataTag::ObjectLiteralExpression => {
-                self.payload::<ObjectLiteralExpression>().for_each_child(v)
+                self.payload::<ObjectLiteralExpression<'db>>().for_each_child(v)
             }
-            NodeDataTag::SpreadAssignment => self.payload::<SpreadAssignment>().for_each_child(v),
+            NodeDataTag::SpreadAssignment => {
+                self.payload::<SpreadAssignment<'db>>().for_each_child(v)
+            }
             NodeDataTag::PropertyAssignment => {
-                self.payload::<PropertyAssignment>().for_each_child(v)
+                self.payload::<PropertyAssignment<'db>>().for_each_child(v)
             }
             NodeDataTag::ShorthandPropertyAssignment => {
-                self.payload::<ShorthandPropertyAssignment>().for_each_child(v)
+                self.payload::<ShorthandPropertyAssignment<'db>>().for_each_child(v)
             }
-            NodeDataTag::DeleteExpression => self.payload::<DeleteExpression>().for_each_child(v),
-            NodeDataTag::TypeOfExpression => self.payload::<TypeOfExpression>().for_each_child(v),
-            NodeDataTag::VoidExpression => self.payload::<VoidExpression>().for_each_child(v),
-            NodeDataTag::AwaitExpression => self.payload::<AwaitExpression>().for_each_child(v),
-            NodeDataTag::TypeAssertion => self.payload::<TypeAssertion>().for_each_child(v),
-            NodeDataTag::UnionTypeNode => self.payload::<UnionTypeNode>().for_each_child(v),
+            NodeDataTag::DeleteExpression => {
+                self.payload::<DeleteExpression<'db>>().for_each_child(v)
+            }
+            NodeDataTag::TypeOfExpression => {
+                self.payload::<TypeOfExpression<'db>>().for_each_child(v)
+            }
+            NodeDataTag::VoidExpression => self.payload::<VoidExpression<'db>>().for_each_child(v),
+            NodeDataTag::AwaitExpression => {
+                self.payload::<AwaitExpression<'db>>().for_each_child(v)
+            }
+            NodeDataTag::TypeAssertion => self.payload::<TypeAssertion<'db>>().for_each_child(v),
+            NodeDataTag::UnionTypeNode => self.payload::<UnionTypeNode<'db>>().for_each_child(v),
             NodeDataTag::IntersectionTypeNode => {
-                self.payload::<IntersectionTypeNode>().for_each_child(v)
+                self.payload::<IntersectionTypeNode<'db>>().for_each_child(v)
             }
             NodeDataTag::ConditionalTypeNode => {
-                self.payload::<ConditionalTypeNode>().for_each_child(v)
+                self.payload::<ConditionalTypeNode<'db>>().for_each_child(v)
             }
-            NodeDataTag::TypeOperatorNode => self.payload::<TypeOperatorNode>().for_each_child(v),
-            NodeDataTag::InferTypeNode => self.payload::<InferTypeNode>().for_each_child(v),
-            NodeDataTag::ArrayTypeNode => self.payload::<ArrayTypeNode>().for_each_child(v),
+            NodeDataTag::TypeOperatorNode => {
+                self.payload::<TypeOperatorNode<'db>>().for_each_child(v)
+            }
+            NodeDataTag::InferTypeNode => self.payload::<InferTypeNode<'db>>().for_each_child(v),
+            NodeDataTag::ArrayTypeNode => self.payload::<ArrayTypeNode<'db>>().for_each_child(v),
             NodeDataTag::IndexedAccessTypeNode => {
-                self.payload::<IndexedAccessTypeNode>().for_each_child(v)
+                self.payload::<IndexedAccessTypeNode<'db>>().for_each_child(v)
             }
-            NodeDataTag::TypeReferenceNode => self.payload::<TypeReferenceNode>().for_each_child(v),
+            NodeDataTag::TypeReferenceNode => {
+                self.payload::<TypeReferenceNode<'db>>().for_each_child(v)
+            }
             NodeDataTag::ExpressionWithTypeArguments => {
-                self.payload::<ExpressionWithTypeArguments>().for_each_child(v)
+                self.payload::<ExpressionWithTypeArguments<'db>>().for_each_child(v)
             }
-            NodeDataTag::LiteralTypeNode => self.payload::<LiteralTypeNode>().for_each_child(v),
-            NodeDataTag::TypePredicateNode => self.payload::<TypePredicateNode>().for_each_child(v),
-            NodeDataTag::ImportAttribute => self.payload::<ImportAttribute>().for_each_child(v),
-            NodeDataTag::ImportAttributes => self.payload::<ImportAttributes>().for_each_child(v),
-            NodeDataTag::TypeQueryNode => self.payload::<TypeQueryNode>().for_each_child(v),
-            NodeDataTag::MappedTypeNode => self.payload::<MappedTypeNode>().for_each_child(v),
-            NodeDataTag::TypeLiteralNode => self.payload::<TypeLiteralNode>().for_each_child(v),
-            NodeDataTag::TupleTypeNode => self.payload::<TupleTypeNode>().for_each_child(v),
-            NodeDataTag::NamedTupleMember => self.payload::<NamedTupleMember>().for_each_child(v),
-            NodeDataTag::OptionalTypeNode => self.payload::<OptionalTypeNode>().for_each_child(v),
-            NodeDataTag::RestTypeNode => self.payload::<RestTypeNode>().for_each_child(v),
+            NodeDataTag::LiteralTypeNode => {
+                self.payload::<LiteralTypeNode<'db>>().for_each_child(v)
+            }
+            NodeDataTag::TypePredicateNode => {
+                self.payload::<TypePredicateNode<'db>>().for_each_child(v)
+            }
+            NodeDataTag::ImportAttribute => {
+                self.payload::<ImportAttribute<'db>>().for_each_child(v)
+            }
+            NodeDataTag::ImportAttributes => {
+                self.payload::<ImportAttributes<'db>>().for_each_child(v)
+            }
+            NodeDataTag::TypeQueryNode => self.payload::<TypeQueryNode<'db>>().for_each_child(v),
+            NodeDataTag::MappedTypeNode => self.payload::<MappedTypeNode<'db>>().for_each_child(v),
+            NodeDataTag::TypeLiteralNode => {
+                self.payload::<TypeLiteralNode<'db>>().for_each_child(v)
+            }
+            NodeDataTag::TupleTypeNode => self.payload::<TupleTypeNode<'db>>().for_each_child(v),
+            NodeDataTag::NamedTupleMember => {
+                self.payload::<NamedTupleMember<'db>>().for_each_child(v)
+            }
+            NodeDataTag::OptionalTypeNode => {
+                self.payload::<OptionalTypeNode<'db>>().for_each_child(v)
+            }
+            NodeDataTag::RestTypeNode => self.payload::<RestTypeNode<'db>>().for_each_child(v),
             NodeDataTag::ParenthesizedTypeNode => {
-                self.payload::<ParenthesizedTypeNode>().for_each_child(v)
+                self.payload::<ParenthesizedTypeNode<'db>>().for_each_child(v)
             }
-            NodeDataTag::FunctionTypeNode => self.payload::<FunctionTypeNode>().for_each_child(v),
+            NodeDataTag::FunctionTypeNode => {
+                self.payload::<FunctionTypeNode<'db>>().for_each_child(v)
+            }
             NodeDataTag::ConstructorTypeNode => {
-                self.payload::<ConstructorTypeNode>().for_each_child(v)
+                self.payload::<ConstructorTypeNode<'db>>().for_each_child(v)
             }
             NodeDataTag::TemplateLiteralTypeNode => {
-                self.payload::<TemplateLiteralTypeNode>().for_each_child(v)
+                self.payload::<TemplateLiteralTypeNode<'db>>().for_each_child(v)
             }
             NodeDataTag::TemplateLiteralTypeSpan => {
-                self.payload::<TemplateLiteralTypeSpan>().for_each_child(v)
+                self.payload::<TemplateLiteralTypeSpan<'db>>().for_each_child(v)
             }
             NodeDataTag::SyntheticExpression => {
-                self.payload::<SyntheticExpression>().for_each_child(v)
+                self.payload::<SyntheticExpression<'db>>().for_each_child(v)
             }
             NodeDataTag::PartiallyEmittedExpression => {
-                self.payload::<PartiallyEmittedExpression>().for_each_child(v)
+                self.payload::<PartiallyEmittedExpression<'db>>().for_each_child(v)
             }
-            NodeDataTag::JsxElement => self.payload::<JsxElement>().for_each_child(v),
-            NodeDataTag::JsxAttributes => self.payload::<JsxAttributes>().for_each_child(v),
-            NodeDataTag::JsxNamespacedName => self.payload::<JsxNamespacedName>().for_each_child(v),
-            NodeDataTag::JsxOpeningElement => self.payload::<JsxOpeningElement>().for_each_child(v),
+            NodeDataTag::JsxElement => self.payload::<JsxElement<'db>>().for_each_child(v),
+            NodeDataTag::JsxAttributes => self.payload::<JsxAttributes<'db>>().for_each_child(v),
+            NodeDataTag::JsxNamespacedName => {
+                self.payload::<JsxNamespacedName<'db>>().for_each_child(v)
+            }
+            NodeDataTag::JsxOpeningElement => {
+                self.payload::<JsxOpeningElement<'db>>().for_each_child(v)
+            }
             NodeDataTag::JsxSelfClosingElement => {
-                self.payload::<JsxSelfClosingElement>().for_each_child(v)
+                self.payload::<JsxSelfClosingElement<'db>>().for_each_child(v)
             }
-            NodeDataTag::JsxFragment => self.payload::<JsxFragment>().for_each_child(v),
-            NodeDataTag::JsxAttribute => self.payload::<JsxAttribute>().for_each_child(v),
+            NodeDataTag::JsxFragment => self.payload::<JsxFragment<'db>>().for_each_child(v),
+            NodeDataTag::JsxAttribute => self.payload::<JsxAttribute<'db>>().for_each_child(v),
             NodeDataTag::JsxSpreadAttribute => {
-                self.payload::<JsxSpreadAttribute>().for_each_child(v)
+                self.payload::<JsxSpreadAttribute<'db>>().for_each_child(v)
             }
-            NodeDataTag::JsxClosingElement => self.payload::<JsxClosingElement>().for_each_child(v),
-            NodeDataTag::JsxExpression => self.payload::<JsxExpression>().for_each_child(v),
-            NodeDataTag::SyntaxList => self.payload::<SyntaxList>().for_each_child(v),
-            NodeDataTag::JSDoc => self.payload::<JSDoc>().for_each_child(v),
+            NodeDataTag::JsxClosingElement => {
+                self.payload::<JsxClosingElement<'db>>().for_each_child(v)
+            }
+            NodeDataTag::JsxExpression => self.payload::<JsxExpression<'db>>().for_each_child(v),
+            NodeDataTag::SyntaxList => self.payload::<SyntaxList<'db>>().for_each_child(v),
+            NodeDataTag::JSDoc => self.payload::<JSDoc<'db>>().for_each_child(v),
             NodeDataTag::JSDocTypeExpression => {
-                self.payload::<JSDocTypeExpression>().for_each_child(v)
+                self.payload::<JSDocTypeExpression<'db>>().for_each_child(v)
             }
             NodeDataTag::JSDocNonNullableType => {
-                self.payload::<JSDocNonNullableType>().for_each_child(v)
+                self.payload::<JSDocNonNullableType<'db>>().for_each_child(v)
             }
-            NodeDataTag::JSDocNullableType => self.payload::<JSDocNullableType>().for_each_child(v),
-            NodeDataTag::JSDocVariadicType => self.payload::<JSDocVariadicType>().for_each_child(v),
-            NodeDataTag::JSDocOptionalType => self.payload::<JSDocOptionalType>().for_each_child(v),
-            NodeDataTag::JSDocTypeTag => self.payload::<JSDocTypeTag>().for_each_child(v),
-            NodeDataTag::JSDocUnknownTag => self.payload::<JSDocUnknownTag>().for_each_child(v),
-            NodeDataTag::JSDocTemplateTag => self.payload::<JSDocTemplateTag>().for_each_child(v),
-            NodeDataTag::JSDocReturnTag => self.payload::<JSDocReturnTag>().for_each_child(v),
-            NodeDataTag::JSDocPublicTag => self.payload::<JSDocPublicTag>().for_each_child(v),
-            NodeDataTag::JSDocPrivateTag => self.payload::<JSDocPrivateTag>().for_each_child(v),
-            NodeDataTag::JSDocProtectedTag => self.payload::<JSDocProtectedTag>().for_each_child(v),
-            NodeDataTag::JSDocReadonlyTag => self.payload::<JSDocReadonlyTag>().for_each_child(v),
-            NodeDataTag::JSDocOverrideTag => self.payload::<JSDocOverrideTag>().for_each_child(v),
+            NodeDataTag::JSDocNullableType => {
+                self.payload::<JSDocNullableType<'db>>().for_each_child(v)
+            }
+            NodeDataTag::JSDocVariadicType => {
+                self.payload::<JSDocVariadicType<'db>>().for_each_child(v)
+            }
+            NodeDataTag::JSDocOptionalType => {
+                self.payload::<JSDocOptionalType<'db>>().for_each_child(v)
+            }
+            NodeDataTag::JSDocTypeTag => self.payload::<JSDocTypeTag<'db>>().for_each_child(v),
+            NodeDataTag::JSDocUnknownTag => {
+                self.payload::<JSDocUnknownTag<'db>>().for_each_child(v)
+            }
+            NodeDataTag::JSDocTemplateTag => {
+                self.payload::<JSDocTemplateTag<'db>>().for_each_child(v)
+            }
+            NodeDataTag::JSDocReturnTag => self.payload::<JSDocReturnTag<'db>>().for_each_child(v),
+            NodeDataTag::JSDocPublicTag => self.payload::<JSDocPublicTag<'db>>().for_each_child(v),
+            NodeDataTag::JSDocPrivateTag => {
+                self.payload::<JSDocPrivateTag<'db>>().for_each_child(v)
+            }
+            NodeDataTag::JSDocProtectedTag => {
+                self.payload::<JSDocProtectedTag<'db>>().for_each_child(v)
+            }
+            NodeDataTag::JSDocReadonlyTag => {
+                self.payload::<JSDocReadonlyTag<'db>>().for_each_child(v)
+            }
+            NodeDataTag::JSDocOverrideTag => {
+                self.payload::<JSDocOverrideTag<'db>>().for_each_child(v)
+            }
             NodeDataTag::JSDocDeprecatedTag => {
-                self.payload::<JSDocDeprecatedTag>().for_each_child(v)
+                self.payload::<JSDocDeprecatedTag<'db>>().for_each_child(v)
             }
-            NodeDataTag::JSDocSeeTag => self.payload::<JSDocSeeTag>().for_each_child(v),
+            NodeDataTag::JSDocSeeTag => self.payload::<JSDocSeeTag<'db>>().for_each_child(v),
             NodeDataTag::JSDocImplementsTag => {
-                self.payload::<JSDocImplementsTag>().for_each_child(v)
+                self.payload::<JSDocImplementsTag<'db>>().for_each_child(v)
             }
-            NodeDataTag::JSDocAugmentsTag => self.payload::<JSDocAugmentsTag>().for_each_child(v),
-            NodeDataTag::JSDocSatisfiesTag => self.payload::<JSDocSatisfiesTag>().for_each_child(v),
-            NodeDataTag::JSDocThrowsTag => self.payload::<JSDocThrowsTag>().for_each_child(v),
-            NodeDataTag::JSDocThisTag => self.payload::<JSDocThisTag>().for_each_child(v),
-            NodeDataTag::JSDocImportTag => self.payload::<JSDocImportTag>().for_each_child(v),
-            NodeDataTag::JSDocCallbackTag => self.payload::<JSDocCallbackTag>().for_each_child(v),
-            NodeDataTag::JSDocOverloadTag => self.payload::<JSDocOverloadTag>().for_each_child(v),
-            NodeDataTag::JSDocTypedefTag => self.payload::<JSDocTypedefTag>().for_each_child(v),
-            NodeDataTag::JSDocSignature => self.payload::<JSDocSignature>().for_each_child(v),
+            NodeDataTag::JSDocAugmentsTag => {
+                self.payload::<JSDocAugmentsTag<'db>>().for_each_child(v)
+            }
+            NodeDataTag::JSDocSatisfiesTag => {
+                self.payload::<JSDocSatisfiesTag<'db>>().for_each_child(v)
+            }
+            NodeDataTag::JSDocThrowsTag => self.payload::<JSDocThrowsTag<'db>>().for_each_child(v),
+            NodeDataTag::JSDocThisTag => self.payload::<JSDocThisTag<'db>>().for_each_child(v),
+            NodeDataTag::JSDocImportTag => self.payload::<JSDocImportTag<'db>>().for_each_child(v),
+            NodeDataTag::JSDocCallbackTag => {
+                self.payload::<JSDocCallbackTag<'db>>().for_each_child(v)
+            }
+            NodeDataTag::JSDocOverloadTag => {
+                self.payload::<JSDocOverloadTag<'db>>().for_each_child(v)
+            }
+            NodeDataTag::JSDocTypedefTag => {
+                self.payload::<JSDocTypedefTag<'db>>().for_each_child(v)
+            }
+            NodeDataTag::JSDocSignature => self.payload::<JSDocSignature<'db>>().for_each_child(v),
             NodeDataTag::JSDocNameReference => {
-                self.payload::<JSDocNameReference>().for_each_child(v)
+                self.payload::<JSDocNameReference<'db>>().for_each_child(v)
             }
-            NodeDataTag::SourceFile => self.payload::<SourceFile>().for_each_child(v),
-            NodeDataTag::ModuleDeclaration => self.payload::<ModuleDeclaration>().for_each_child(v),
+            NodeDataTag::SourceFile => self.payload::<SourceFile<'db>>().for_each_child(v),
+            NodeDataTag::ModuleDeclaration => {
+                self.payload::<ModuleDeclaration<'db>>().for_each_child(v)
+            }
             NodeDataTag::ImportEqualsDeclaration => {
-                self.payload::<ImportEqualsDeclaration>().for_each_child(v)
+                self.payload::<ImportEqualsDeclaration<'db>>().for_each_child(v)
             }
-            NodeDataTag::ExportDeclaration => self.payload::<ExportDeclaration>().for_each_child(v),
-            NodeDataTag::ImportTypeNode => self.payload::<ImportTypeNode>().for_each_child(v),
-            NodeDataTag::ImportClause => self.payload::<ImportClause>().for_each_child(v),
-            NodeDataTag::ImportSpecifier => self.payload::<ImportSpecifier>().for_each_child(v),
-            NodeDataTag::JSDocLink => self.payload::<JSDocLink>().for_each_child(v),
-            NodeDataTag::JSDocLinkPlain => self.payload::<JSDocLinkPlain>().for_each_child(v),
-            NodeDataTag::JSDocLinkCode => self.payload::<JSDocLinkCode>().for_each_child(v),
+            NodeDataTag::ExportDeclaration => {
+                self.payload::<ExportDeclaration<'db>>().for_each_child(v)
+            }
+            NodeDataTag::ImportTypeNode => self.payload::<ImportTypeNode<'db>>().for_each_child(v),
+            NodeDataTag::ImportClause => self.payload::<ImportClause<'db>>().for_each_child(v),
+            NodeDataTag::ImportSpecifier => {
+                self.payload::<ImportSpecifier<'db>>().for_each_child(v)
+            }
+            NodeDataTag::JSDocLink => self.payload::<JSDocLink<'db>>().for_each_child(v),
+            NodeDataTag::JSDocLinkPlain => self.payload::<JSDocLinkPlain<'db>>().for_each_child(v),
+            NodeDataTag::JSDocLinkCode => self.payload::<JSDocLinkCode<'db>>().for_each_child(v),
             NodeDataTag::TypeParameterDeclaration => {
-                self.payload::<TypeParameterDeclaration>().for_each_child(v)
+                self.payload::<TypeParameterDeclaration<'db>>().for_each_child(v)
             }
             NodeDataTag::SyntheticReferenceExpression => {
-                self.payload::<SyntheticReferenceExpression>().for_each_child(v)
+                self.payload::<SyntheticReferenceExpression<'db>>().for_each_child(v)
             }
-            NodeDataTag::JSDocTypeLiteral => self.payload::<JSDocTypeLiteral>().for_each_child(v),
+            NodeDataTag::JSDocTypeLiteral => {
+                self.payload::<JSDocTypeLiteral<'db>>().for_each_child(v)
+            }
             NodeDataTag::JSDocParameterOrPropertyTag => {
-                self.payload::<JSDocParameterOrPropertyTag>().for_each_child(v)
+                self.payload::<JSDocParameterOrPropertyTag<'db>>().for_each_child(v)
             }
             _ => false,
         }
     }
 
-    pub(crate) fn visit_node_children(node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+    pub(crate) fn visit_node_children(
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         match node.data_tag() {
-            NodeDataTag::QualifiedName => node.payload::<QualifiedName>().visit_each_child(node, v),
+            NodeDataTag::QualifiedName => {
+                node.payload::<QualifiedName<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::ComputedPropertyName => {
-                node.payload::<ComputedPropertyName>().visit_each_child(node, v)
+                node.payload::<ComputedPropertyName<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::Decorator => node.payload::<Decorator>().visit_each_child(node, v),
-            NodeDataTag::IfStatement => node.payload::<IfStatement>().visit_each_child(node, v),
-            NodeDataTag::DoStatement => node.payload::<DoStatement>().visit_each_child(node, v),
+            NodeDataTag::Decorator => node.payload::<Decorator<'db>>().visit_each_child(node, v),
+            NodeDataTag::IfStatement => {
+                node.payload::<IfStatement<'db>>().visit_each_child(node, v)
+            }
+            NodeDataTag::DoStatement => {
+                node.payload::<DoStatement<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::WhileStatement => {
-                node.payload::<WhileStatement>().visit_each_child(node, v)
+                node.payload::<WhileStatement<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::ForStatement => node.payload::<ForStatement>().visit_each_child(node, v),
+            NodeDataTag::ForStatement => {
+                node.payload::<ForStatement<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::ForInOrOfStatement => {
-                node.payload::<ForInOrOfStatement>().visit_each_child(node, v)
+                node.payload::<ForInOrOfStatement<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::BreakStatement => {
-                node.payload::<BreakStatement>().visit_each_child(node, v)
+                node.payload::<BreakStatement<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ContinueStatement => {
-                node.payload::<ContinueStatement>().visit_each_child(node, v)
+                node.payload::<ContinueStatement<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ReturnStatement => {
-                node.payload::<ReturnStatement>().visit_each_child(node, v)
+                node.payload::<ReturnStatement<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::WithStatement => node.payload::<WithStatement>().visit_each_child(node, v),
+            NodeDataTag::WithStatement => {
+                node.payload::<WithStatement<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::SwitchStatement => {
-                node.payload::<SwitchStatement>().visit_each_child(node, v)
+                node.payload::<SwitchStatement<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::CaseBlock => node.payload::<CaseBlock>().visit_each_child(node, v),
-            NodeDataTag::CaseClause => node.payload::<CaseClause>().visit_each_child(node, v),
-            NodeDataTag::DefaultClause => node.payload::<DefaultClause>().visit_each_child(node, v),
+            NodeDataTag::CaseBlock => node.payload::<CaseBlock<'db>>().visit_each_child(node, v),
+            NodeDataTag::CaseClause => node.payload::<CaseClause<'db>>().visit_each_child(node, v),
+            NodeDataTag::DefaultClause => {
+                node.payload::<DefaultClause<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::ThrowStatement => {
-                node.payload::<ThrowStatement>().visit_each_child(node, v)
+                node.payload::<ThrowStatement<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::TryStatement => node.payload::<TryStatement>().visit_each_child(node, v),
-            NodeDataTag::CatchClause => node.payload::<CatchClause>().visit_each_child(node, v),
+            NodeDataTag::TryStatement => {
+                node.payload::<TryStatement<'db>>().visit_each_child(node, v)
+            }
+            NodeDataTag::CatchClause => {
+                node.payload::<CatchClause<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::LabeledStatement => {
-                node.payload::<LabeledStatement>().visit_each_child(node, v)
+                node.payload::<LabeledStatement<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ExpressionStatement => {
-                node.payload::<ExpressionStatement>().visit_each_child(node, v)
+                node.payload::<ExpressionStatement<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::Block => node.payload::<Block>().visit_each_child(node, v),
+            NodeDataTag::Block => node.payload::<Block<'db>>().visit_each_child(node, v),
             NodeDataTag::VariableStatement => {
-                node.payload::<VariableStatement>().visit_each_child(node, v)
+                node.payload::<VariableStatement<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::VariableDeclaration => {
-                node.payload::<VariableDeclaration>().visit_each_child(node, v)
+                node.payload::<VariableDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::VariableDeclarationList => {
-                node.payload::<VariableDeclarationList>().visit_each_child(node, v)
+                node.payload::<VariableDeclarationList<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::BindingPattern => {
-                node.payload::<BindingPattern>().visit_each_child(node, v)
+                node.payload::<BindingPattern<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ParameterDeclaration => {
-                node.payload::<ParameterDeclaration>().visit_each_child(node, v)
+                node.payload::<ParameterDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::BindingElement => {
-                node.payload::<BindingElement>().visit_each_child(node, v)
+                node.payload::<BindingElement<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::MissingDeclaration => {
-                node.payload::<MissingDeclaration>().visit_each_child(node, v)
+                node.payload::<MissingDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::FunctionDeclaration => {
-                node.payload::<FunctionDeclaration>().visit_each_child(node, v)
+                node.payload::<FunctionDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ClassDeclaration => {
-                node.payload::<ClassDeclaration>().visit_each_child(node, v)
+                node.payload::<ClassDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ClassExpression => {
-                node.payload::<ClassExpression>().visit_each_child(node, v)
+                node.payload::<ClassExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::HeritageClause => {
-                node.payload::<HeritageClause>().visit_each_child(node, v)
+                node.payload::<HeritageClause<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::InterfaceDeclaration => {
-                node.payload::<InterfaceDeclaration>().visit_each_child(node, v)
+                node.payload::<InterfaceDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::TypeAliasDeclaration => {
-                node.payload::<TypeAliasDeclaration>().visit_each_child(node, v)
+                node.payload::<TypeAliasDeclaration<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::EnumMember => node.payload::<EnumMember>().visit_each_child(node, v),
+            NodeDataTag::EnumMember => node.payload::<EnumMember<'db>>().visit_each_child(node, v),
             NodeDataTag::EnumDeclaration => {
-                node.payload::<EnumDeclaration>().visit_each_child(node, v)
+                node.payload::<EnumDeclaration<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::ModuleBlock => node.payload::<ModuleBlock>().visit_each_child(node, v),
+            NodeDataTag::ModuleBlock => {
+                node.payload::<ModuleBlock<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::ImportDeclaration => {
-                node.payload::<ImportDeclaration>().visit_each_child(node, v)
+                node.payload::<ImportDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ExternalModuleReference => {
-                node.payload::<ExternalModuleReference>().visit_each_child(node, v)
+                node.payload::<ExternalModuleReference<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::NamespaceImport => {
-                node.payload::<NamespaceImport>().visit_each_child(node, v)
+                node.payload::<NamespaceImport<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::NamedImports => node.payload::<NamedImports>().visit_each_child(node, v),
+            NodeDataTag::NamedImports => {
+                node.payload::<NamedImports<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::ExportAssignment => {
-                node.payload::<ExportAssignment>().visit_each_child(node, v)
+                node.payload::<ExportAssignment<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::NamespaceExportDeclaration => {
-                node.payload::<NamespaceExportDeclaration>().visit_each_child(node, v)
+                node.payload::<NamespaceExportDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::NamespaceExport => {
-                node.payload::<NamespaceExport>().visit_each_child(node, v)
+                node.payload::<NamespaceExport<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::NamedExports => node.payload::<NamedExports>().visit_each_child(node, v),
+            NodeDataTag::NamedExports => {
+                node.payload::<NamedExports<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::ExportSpecifier => {
-                node.payload::<ExportSpecifier>().visit_each_child(node, v)
+                node.payload::<ExportSpecifier<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::CallSignatureDeclaration => {
-                node.payload::<CallSignatureDeclaration>().visit_each_child(node, v)
+                node.payload::<CallSignatureDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ConstructSignatureDeclaration => {
-                node.payload::<ConstructSignatureDeclaration>().visit_each_child(node, v)
+                node.payload::<ConstructSignatureDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ConstructorDeclaration => {
-                node.payload::<ConstructorDeclaration>().visit_each_child(node, v)
+                node.payload::<ConstructorDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::GetAccessorDeclaration => {
-                node.payload::<GetAccessorDeclaration>().visit_each_child(node, v)
+                node.payload::<GetAccessorDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::SetAccessorDeclaration => {
-                node.payload::<SetAccessorDeclaration>().visit_each_child(node, v)
+                node.payload::<SetAccessorDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::IndexSignatureDeclaration => {
-                node.payload::<IndexSignatureDeclaration>().visit_each_child(node, v)
+                node.payload::<IndexSignatureDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::MethodSignatureDeclaration => {
-                node.payload::<MethodSignatureDeclaration>().visit_each_child(node, v)
+                node.payload::<MethodSignatureDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::MethodDeclaration => {
-                node.payload::<MethodDeclaration>().visit_each_child(node, v)
+                node.payload::<MethodDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::PropertySignatureDeclaration => {
-                node.payload::<PropertySignatureDeclaration>().visit_each_child(node, v)
+                node.payload::<PropertySignatureDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::PropertyDeclaration => {
-                node.payload::<PropertyDeclaration>().visit_each_child(node, v)
+                node.payload::<PropertyDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ClassStaticBlockDeclaration => {
-                node.payload::<ClassStaticBlockDeclaration>().visit_each_child(node, v)
+                node.payload::<ClassStaticBlockDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::BinaryExpression => {
-                node.payload::<BinaryExpression>().visit_each_child(node, v)
+                node.payload::<BinaryExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::PrefixUnaryExpression => {
-                node.payload::<PrefixUnaryExpression>().visit_each_child(node, v)
+                node.payload::<PrefixUnaryExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::PostfixUnaryExpression => {
-                node.payload::<PostfixUnaryExpression>().visit_each_child(node, v)
+                node.payload::<PostfixUnaryExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::YieldExpression => {
-                node.payload::<YieldExpression>().visit_each_child(node, v)
+                node.payload::<YieldExpression<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::ArrowFunction => node.payload::<ArrowFunction>().visit_each_child(node, v),
+            NodeDataTag::ArrowFunction => {
+                node.payload::<ArrowFunction<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::FunctionExpression => {
-                node.payload::<FunctionExpression>().visit_each_child(node, v)
+                node.payload::<FunctionExpression<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::AsExpression => node.payload::<AsExpression>().visit_each_child(node, v),
+            NodeDataTag::AsExpression => {
+                node.payload::<AsExpression<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::SatisfiesExpression => {
-                node.payload::<SatisfiesExpression>().visit_each_child(node, v)
+                node.payload::<SatisfiesExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ConditionalExpression => {
-                node.payload::<ConditionalExpression>().visit_each_child(node, v)
+                node.payload::<ConditionalExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::PropertyAccessExpression => {
-                node.payload::<PropertyAccessExpression>().visit_each_child(node, v)
+                node.payload::<PropertyAccessExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ElementAccessExpression => {
-                node.payload::<ElementAccessExpression>().visit_each_child(node, v)
+                node.payload::<ElementAccessExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::CallExpression => {
-                node.payload::<CallExpression>().visit_each_child(node, v)
+                node.payload::<CallExpression<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::NewExpression => node.payload::<NewExpression>().visit_each_child(node, v),
-            NodeDataTag::MetaProperty => node.payload::<MetaProperty>().visit_each_child(node, v),
+            NodeDataTag::NewExpression => {
+                node.payload::<NewExpression<'db>>().visit_each_child(node, v)
+            }
+            NodeDataTag::MetaProperty => {
+                node.payload::<MetaProperty<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::NonNullExpression => {
-                node.payload::<NonNullExpression>().visit_each_child(node, v)
+                node.payload::<NonNullExpression<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::SpreadElement => node.payload::<SpreadElement>().visit_each_child(node, v),
+            NodeDataTag::SpreadElement => {
+                node.payload::<SpreadElement<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::TemplateExpression => {
-                node.payload::<TemplateExpression>().visit_each_child(node, v)
+                node.payload::<TemplateExpression<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::TemplateSpan => node.payload::<TemplateSpan>().visit_each_child(node, v),
+            NodeDataTag::TemplateSpan => {
+                node.payload::<TemplateSpan<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::TaggedTemplateExpression => {
-                node.payload::<TaggedTemplateExpression>().visit_each_child(node, v)
+                node.payload::<TaggedTemplateExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ParenthesizedExpression => {
-                node.payload::<ParenthesizedExpression>().visit_each_child(node, v)
+                node.payload::<ParenthesizedExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ArrayLiteralExpression => {
-                node.payload::<ArrayLiteralExpression>().visit_each_child(node, v)
+                node.payload::<ArrayLiteralExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ObjectLiteralExpression => {
-                node.payload::<ObjectLiteralExpression>().visit_each_child(node, v)
+                node.payload::<ObjectLiteralExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::SpreadAssignment => {
-                node.payload::<SpreadAssignment>().visit_each_child(node, v)
+                node.payload::<SpreadAssignment<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::PropertyAssignment => {
-                node.payload::<PropertyAssignment>().visit_each_child(node, v)
+                node.payload::<PropertyAssignment<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ShorthandPropertyAssignment => {
-                node.payload::<ShorthandPropertyAssignment>().visit_each_child(node, v)
+                node.payload::<ShorthandPropertyAssignment<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::DeleteExpression => {
-                node.payload::<DeleteExpression>().visit_each_child(node, v)
+                node.payload::<DeleteExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::TypeOfExpression => {
-                node.payload::<TypeOfExpression>().visit_each_child(node, v)
+                node.payload::<TypeOfExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::VoidExpression => {
-                node.payload::<VoidExpression>().visit_each_child(node, v)
+                node.payload::<VoidExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::AwaitExpression => {
-                node.payload::<AwaitExpression>().visit_each_child(node, v)
+                node.payload::<AwaitExpression<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::TypeAssertion => node.payload::<TypeAssertion>().visit_each_child(node, v),
-            NodeDataTag::UnionTypeNode => node.payload::<UnionTypeNode>().visit_each_child(node, v),
+            NodeDataTag::TypeAssertion => {
+                node.payload::<TypeAssertion<'db>>().visit_each_child(node, v)
+            }
+            NodeDataTag::UnionTypeNode => {
+                node.payload::<UnionTypeNode<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::IntersectionTypeNode => {
-                node.payload::<IntersectionTypeNode>().visit_each_child(node, v)
+                node.payload::<IntersectionTypeNode<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ConditionalTypeNode => {
-                node.payload::<ConditionalTypeNode>().visit_each_child(node, v)
+                node.payload::<ConditionalTypeNode<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::TypeOperatorNode => {
-                node.payload::<TypeOperatorNode>().visit_each_child(node, v)
+                node.payload::<TypeOperatorNode<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::InferTypeNode => node.payload::<InferTypeNode>().visit_each_child(node, v),
-            NodeDataTag::ArrayTypeNode => node.payload::<ArrayTypeNode>().visit_each_child(node, v),
+            NodeDataTag::InferTypeNode => {
+                node.payload::<InferTypeNode<'db>>().visit_each_child(node, v)
+            }
+            NodeDataTag::ArrayTypeNode => {
+                node.payload::<ArrayTypeNode<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::IndexedAccessTypeNode => {
-                node.payload::<IndexedAccessTypeNode>().visit_each_child(node, v)
+                node.payload::<IndexedAccessTypeNode<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::TypeReferenceNode => {
-                node.payload::<TypeReferenceNode>().visit_each_child(node, v)
+                node.payload::<TypeReferenceNode<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ExpressionWithTypeArguments => {
-                node.payload::<ExpressionWithTypeArguments>().visit_each_child(node, v)
+                node.payload::<ExpressionWithTypeArguments<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::LiteralTypeNode => {
-                node.payload::<LiteralTypeNode>().visit_each_child(node, v)
+                node.payload::<LiteralTypeNode<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::TypePredicateNode => {
-                node.payload::<TypePredicateNode>().visit_each_child(node, v)
+                node.payload::<TypePredicateNode<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ImportAttribute => {
-                node.payload::<ImportAttribute>().visit_each_child(node, v)
+                node.payload::<ImportAttribute<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ImportAttributes => {
-                node.payload::<ImportAttributes>().visit_each_child(node, v)
+                node.payload::<ImportAttributes<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::TypeQueryNode => node.payload::<TypeQueryNode>().visit_each_child(node, v),
+            NodeDataTag::TypeQueryNode => {
+                node.payload::<TypeQueryNode<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::MappedTypeNode => {
-                node.payload::<MappedTypeNode>().visit_each_child(node, v)
+                node.payload::<MappedTypeNode<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::TypeLiteralNode => {
-                node.payload::<TypeLiteralNode>().visit_each_child(node, v)
+                node.payload::<TypeLiteralNode<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::TupleTypeNode => node.payload::<TupleTypeNode>().visit_each_child(node, v),
+            NodeDataTag::TupleTypeNode => {
+                node.payload::<TupleTypeNode<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::NamedTupleMember => {
-                node.payload::<NamedTupleMember>().visit_each_child(node, v)
+                node.payload::<NamedTupleMember<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::OptionalTypeNode => {
-                node.payload::<OptionalTypeNode>().visit_each_child(node, v)
+                node.payload::<OptionalTypeNode<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::RestTypeNode => node.payload::<RestTypeNode>().visit_each_child(node, v),
+            NodeDataTag::RestTypeNode => {
+                node.payload::<RestTypeNode<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::ParenthesizedTypeNode => {
-                node.payload::<ParenthesizedTypeNode>().visit_each_child(node, v)
+                node.payload::<ParenthesizedTypeNode<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::FunctionTypeNode => {
-                node.payload::<FunctionTypeNode>().visit_each_child(node, v)
+                node.payload::<FunctionTypeNode<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ConstructorTypeNode => {
-                node.payload::<ConstructorTypeNode>().visit_each_child(node, v)
+                node.payload::<ConstructorTypeNode<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::TemplateLiteralTypeNode => {
-                node.payload::<TemplateLiteralTypeNode>().visit_each_child(node, v)
+                node.payload::<TemplateLiteralTypeNode<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::TemplateLiteralTypeSpan => {
-                node.payload::<TemplateLiteralTypeSpan>().visit_each_child(node, v)
+                node.payload::<TemplateLiteralTypeSpan<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::SyntheticExpression => {
-                node.payload::<SyntheticExpression>().visit_each_child(node, v)
+                node.payload::<SyntheticExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::PartiallyEmittedExpression => {
-                node.payload::<PartiallyEmittedExpression>().visit_each_child(node, v)
+                node.payload::<PartiallyEmittedExpression<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::JsxElement => node.payload::<JsxElement>().visit_each_child(node, v),
-            NodeDataTag::JsxAttributes => node.payload::<JsxAttributes>().visit_each_child(node, v),
+            NodeDataTag::JsxElement => node.payload::<JsxElement<'db>>().visit_each_child(node, v),
+            NodeDataTag::JsxAttributes => {
+                node.payload::<JsxAttributes<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::JsxNamespacedName => {
-                node.payload::<JsxNamespacedName>().visit_each_child(node, v)
+                node.payload::<JsxNamespacedName<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JsxOpeningElement => {
-                node.payload::<JsxOpeningElement>().visit_each_child(node, v)
+                node.payload::<JsxOpeningElement<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JsxSelfClosingElement => {
-                node.payload::<JsxSelfClosingElement>().visit_each_child(node, v)
+                node.payload::<JsxSelfClosingElement<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::JsxFragment => node.payload::<JsxFragment>().visit_each_child(node, v),
-            NodeDataTag::JsxAttribute => node.payload::<JsxAttribute>().visit_each_child(node, v),
+            NodeDataTag::JsxFragment => {
+                node.payload::<JsxFragment<'db>>().visit_each_child(node, v)
+            }
+            NodeDataTag::JsxAttribute => {
+                node.payload::<JsxAttribute<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::JsxSpreadAttribute => {
-                node.payload::<JsxSpreadAttribute>().visit_each_child(node, v)
+                node.payload::<JsxSpreadAttribute<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JsxClosingElement => {
-                node.payload::<JsxClosingElement>().visit_each_child(node, v)
+                node.payload::<JsxClosingElement<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::JsxExpression => node.payload::<JsxExpression>().visit_each_child(node, v),
-            NodeDataTag::SyntaxList => node.payload::<SyntaxList>().visit_each_child(node, v),
-            NodeDataTag::JSDoc => node.payload::<JSDoc>().visit_each_child(node, v),
+            NodeDataTag::JsxExpression => {
+                node.payload::<JsxExpression<'db>>().visit_each_child(node, v)
+            }
+            NodeDataTag::SyntaxList => node.payload::<SyntaxList<'db>>().visit_each_child(node, v),
+            NodeDataTag::JSDoc => node.payload::<JSDoc<'db>>().visit_each_child(node, v),
             NodeDataTag::JSDocTypeExpression => {
-                node.payload::<JSDocTypeExpression>().visit_each_child(node, v)
+                node.payload::<JSDocTypeExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocNonNullableType => {
-                node.payload::<JSDocNonNullableType>().visit_each_child(node, v)
+                node.payload::<JSDocNonNullableType<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocNullableType => {
-                node.payload::<JSDocNullableType>().visit_each_child(node, v)
+                node.payload::<JSDocNullableType<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocVariadicType => {
-                node.payload::<JSDocVariadicType>().visit_each_child(node, v)
+                node.payload::<JSDocVariadicType<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocOptionalType => {
-                node.payload::<JSDocOptionalType>().visit_each_child(node, v)
+                node.payload::<JSDocOptionalType<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::JSDocTypeTag => node.payload::<JSDocTypeTag>().visit_each_child(node, v),
+            NodeDataTag::JSDocTypeTag => {
+                node.payload::<JSDocTypeTag<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::JSDocUnknownTag => {
-                node.payload::<JSDocUnknownTag>().visit_each_child(node, v)
+                node.payload::<JSDocUnknownTag<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocTemplateTag => {
-                node.payload::<JSDocTemplateTag>().visit_each_child(node, v)
+                node.payload::<JSDocTemplateTag<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocReturnTag => {
-                node.payload::<JSDocReturnTag>().visit_each_child(node, v)
+                node.payload::<JSDocReturnTag<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocPublicTag => {
-                node.payload::<JSDocPublicTag>().visit_each_child(node, v)
+                node.payload::<JSDocPublicTag<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocPrivateTag => {
-                node.payload::<JSDocPrivateTag>().visit_each_child(node, v)
+                node.payload::<JSDocPrivateTag<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocProtectedTag => {
-                node.payload::<JSDocProtectedTag>().visit_each_child(node, v)
+                node.payload::<JSDocProtectedTag<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocReadonlyTag => {
-                node.payload::<JSDocReadonlyTag>().visit_each_child(node, v)
+                node.payload::<JSDocReadonlyTag<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocOverrideTag => {
-                node.payload::<JSDocOverrideTag>().visit_each_child(node, v)
+                node.payload::<JSDocOverrideTag<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocDeprecatedTag => {
-                node.payload::<JSDocDeprecatedTag>().visit_each_child(node, v)
+                node.payload::<JSDocDeprecatedTag<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::JSDocSeeTag => node.payload::<JSDocSeeTag>().visit_each_child(node, v),
+            NodeDataTag::JSDocSeeTag => {
+                node.payload::<JSDocSeeTag<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::JSDocImplementsTag => {
-                node.payload::<JSDocImplementsTag>().visit_each_child(node, v)
+                node.payload::<JSDocImplementsTag<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocAugmentsTag => {
-                node.payload::<JSDocAugmentsTag>().visit_each_child(node, v)
+                node.payload::<JSDocAugmentsTag<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocSatisfiesTag => {
-                node.payload::<JSDocSatisfiesTag>().visit_each_child(node, v)
+                node.payload::<JSDocSatisfiesTag<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocThrowsTag => {
-                node.payload::<JSDocThrowsTag>().visit_each_child(node, v)
+                node.payload::<JSDocThrowsTag<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::JSDocThisTag => node.payload::<JSDocThisTag>().visit_each_child(node, v),
+            NodeDataTag::JSDocThisTag => {
+                node.payload::<JSDocThisTag<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::JSDocImportTag => {
-                node.payload::<JSDocImportTag>().visit_each_child(node, v)
+                node.payload::<JSDocImportTag<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocCallbackTag => {
-                node.payload::<JSDocCallbackTag>().visit_each_child(node, v)
+                node.payload::<JSDocCallbackTag<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocOverloadTag => {
-                node.payload::<JSDocOverloadTag>().visit_each_child(node, v)
+                node.payload::<JSDocOverloadTag<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocTypedefTag => {
-                node.payload::<JSDocTypedefTag>().visit_each_child(node, v)
+                node.payload::<JSDocTypedefTag<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocSignature => {
-                node.payload::<JSDocSignature>().visit_each_child(node, v)
+                node.payload::<JSDocSignature<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocNameReference => {
-                node.payload::<JSDocNameReference>().visit_each_child(node, v)
+                node.payload::<JSDocNameReference<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::SourceFile => node.payload::<SourceFile>().visit_each_child(node, v),
+            NodeDataTag::SourceFile => node.payload::<SourceFile<'db>>().visit_each_child(node, v),
             NodeDataTag::ModuleDeclaration => {
-                node.payload::<ModuleDeclaration>().visit_each_child(node, v)
+                node.payload::<ModuleDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ImportEqualsDeclaration => {
-                node.payload::<ImportEqualsDeclaration>().visit_each_child(node, v)
+                node.payload::<ImportEqualsDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ExportDeclaration => {
-                node.payload::<ExportDeclaration>().visit_each_child(node, v)
+                node.payload::<ExportDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::ImportTypeNode => {
-                node.payload::<ImportTypeNode>().visit_each_child(node, v)
+                node.payload::<ImportTypeNode<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::ImportClause => node.payload::<ImportClause>().visit_each_child(node, v),
+            NodeDataTag::ImportClause => {
+                node.payload::<ImportClause<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::ImportSpecifier => {
-                node.payload::<ImportSpecifier>().visit_each_child(node, v)
+                node.payload::<ImportSpecifier<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::JSDocLink => node.payload::<JSDocLink>().visit_each_child(node, v),
+            NodeDataTag::JSDocLink => node.payload::<JSDocLink<'db>>().visit_each_child(node, v),
             NodeDataTag::JSDocLinkPlain => {
-                node.payload::<JSDocLinkPlain>().visit_each_child(node, v)
+                node.payload::<JSDocLinkPlain<'db>>().visit_each_child(node, v)
             }
-            NodeDataTag::JSDocLinkCode => node.payload::<JSDocLinkCode>().visit_each_child(node, v),
+            NodeDataTag::JSDocLinkCode => {
+                node.payload::<JSDocLinkCode<'db>>().visit_each_child(node, v)
+            }
             NodeDataTag::TypeParameterDeclaration => {
-                node.payload::<TypeParameterDeclaration>().visit_each_child(node, v)
+                node.payload::<TypeParameterDeclaration<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::SyntheticReferenceExpression => {
-                node.payload::<SyntheticReferenceExpression>().visit_each_child(node, v)
+                node.payload::<SyntheticReferenceExpression<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocTypeLiteral => {
-                node.payload::<JSDocTypeLiteral>().visit_each_child(node, v)
+                node.payload::<JSDocTypeLiteral<'db>>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocParameterOrPropertyTag => {
-                node.payload::<JSDocParameterOrPropertyTag>().visit_each_child(node, v)
+                node.payload::<JSDocParameterOrPropertyTag<'db>>().visit_each_child(node, v)
             }
             _ => node,
         }
     }
 
-    pub(crate) fn clone_from_handle(node: P<Node>, f: &NodeFactory) -> P<Node> {
+    pub(crate) fn clone_from_handle(
+        node: P<'db, Node<'db>>,
+        f: &NodeFactory<'db>,
+    ) -> P<'db, Node<'db>> {
         match node.data_tag() {
             NodeDataTag::Token => Token.clone_node(node, f),
-            NodeDataTag::Identifier => node.payload::<Identifier>().clone_node(node, f),
+            NodeDataTag::Identifier => node.payload::<Identifier<'db>>().clone_node(node, f),
             NodeDataTag::PrivateIdentifier => {
-                node.payload::<PrivateIdentifier>().clone_node(node, f)
+                node.payload::<PrivateIdentifier<'db>>().clone_node(node, f)
             }
-            NodeDataTag::QualifiedName => node.payload::<QualifiedName>().clone_node(node, f),
+            NodeDataTag::QualifiedName => node.payload::<QualifiedName<'db>>().clone_node(node, f),
             NodeDataTag::ComputedPropertyName => {
-                node.payload::<ComputedPropertyName>().clone_node(node, f)
+                node.payload::<ComputedPropertyName<'db>>().clone_node(node, f)
             }
-            NodeDataTag::Decorator => node.payload::<Decorator>().clone_node(node, f),
-            NodeDataTag::EmptyStatement => node.payload::<EmptyStatement>().clone_node(node, f),
-            NodeDataTag::IfStatement => node.payload::<IfStatement>().clone_node(node, f),
-            NodeDataTag::DoStatement => node.payload::<DoStatement>().clone_node(node, f),
-            NodeDataTag::WhileStatement => node.payload::<WhileStatement>().clone_node(node, f),
-            NodeDataTag::ForStatement => node.payload::<ForStatement>().clone_node(node, f),
+            NodeDataTag::Decorator => node.payload::<Decorator<'db>>().clone_node(node, f),
+            NodeDataTag::EmptyStatement => {
+                node.payload::<EmptyStatement<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::IfStatement => node.payload::<IfStatement<'db>>().clone_node(node, f),
+            NodeDataTag::DoStatement => node.payload::<DoStatement<'db>>().clone_node(node, f),
+            NodeDataTag::WhileStatement => {
+                node.payload::<WhileStatement<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::ForStatement => node.payload::<ForStatement<'db>>().clone_node(node, f),
             NodeDataTag::ForInOrOfStatement => {
-                node.payload::<ForInOrOfStatement>().clone_node(node, f)
+                node.payload::<ForInOrOfStatement<'db>>().clone_node(node, f)
             }
-            NodeDataTag::BreakStatement => node.payload::<BreakStatement>().clone_node(node, f),
+            NodeDataTag::BreakStatement => {
+                node.payload::<BreakStatement<'db>>().clone_node(node, f)
+            }
             NodeDataTag::ContinueStatement => {
-                node.payload::<ContinueStatement>().clone_node(node, f)
+                node.payload::<ContinueStatement<'db>>().clone_node(node, f)
             }
-            NodeDataTag::ReturnStatement => node.payload::<ReturnStatement>().clone_node(node, f),
-            NodeDataTag::WithStatement => node.payload::<WithStatement>().clone_node(node, f),
-            NodeDataTag::SwitchStatement => node.payload::<SwitchStatement>().clone_node(node, f),
-            NodeDataTag::CaseBlock => node.payload::<CaseBlock>().clone_node(node, f),
-            NodeDataTag::CaseClause => node.payload::<CaseClause>().clone_node(node, f),
-            NodeDataTag::DefaultClause => node.payload::<DefaultClause>().clone_node(node, f),
-            NodeDataTag::ThrowStatement => node.payload::<ThrowStatement>().clone_node(node, f),
-            NodeDataTag::TryStatement => node.payload::<TryStatement>().clone_node(node, f),
-            NodeDataTag::CatchClause => node.payload::<CatchClause>().clone_node(node, f),
+            NodeDataTag::ReturnStatement => {
+                node.payload::<ReturnStatement<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::WithStatement => node.payload::<WithStatement<'db>>().clone_node(node, f),
+            NodeDataTag::SwitchStatement => {
+                node.payload::<SwitchStatement<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::CaseBlock => node.payload::<CaseBlock<'db>>().clone_node(node, f),
+            NodeDataTag::CaseClause => node.payload::<CaseClause<'db>>().clone_node(node, f),
+            NodeDataTag::DefaultClause => node.payload::<DefaultClause<'db>>().clone_node(node, f),
+            NodeDataTag::ThrowStatement => {
+                node.payload::<ThrowStatement<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::TryStatement => node.payload::<TryStatement<'db>>().clone_node(node, f),
+            NodeDataTag::CatchClause => node.payload::<CatchClause<'db>>().clone_node(node, f),
             NodeDataTag::DebuggerStatement => {
-                node.payload::<DebuggerStatement>().clone_node(node, f)
+                node.payload::<DebuggerStatement<'db>>().clone_node(node, f)
             }
-            NodeDataTag::LabeledStatement => node.payload::<LabeledStatement>().clone_node(node, f),
+            NodeDataTag::LabeledStatement => {
+                node.payload::<LabeledStatement<'db>>().clone_node(node, f)
+            }
             NodeDataTag::ExpressionStatement => {
-                node.payload::<ExpressionStatement>().clone_node(node, f)
+                node.payload::<ExpressionStatement<'db>>().clone_node(node, f)
             }
-            NodeDataTag::Block => node.payload::<Block>().clone_node(node, f),
+            NodeDataTag::Block => node.payload::<Block<'db>>().clone_node(node, f),
             NodeDataTag::VariableStatement => {
-                node.payload::<VariableStatement>().clone_node(node, f)
+                node.payload::<VariableStatement<'db>>().clone_node(node, f)
             }
             NodeDataTag::VariableDeclaration => {
-                node.payload::<VariableDeclaration>().clone_node(node, f)
+                node.payload::<VariableDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::VariableDeclarationList => {
-                node.payload::<VariableDeclarationList>().clone_node(node, f)
+                node.payload::<VariableDeclarationList<'db>>().clone_node(node, f)
             }
-            NodeDataTag::BindingPattern => node.payload::<BindingPattern>().clone_node(node, f),
+            NodeDataTag::BindingPattern => {
+                node.payload::<BindingPattern<'db>>().clone_node(node, f)
+            }
             NodeDataTag::ParameterDeclaration => {
-                node.payload::<ParameterDeclaration>().clone_node(node, f)
+                node.payload::<ParameterDeclaration<'db>>().clone_node(node, f)
             }
-            NodeDataTag::BindingElement => node.payload::<BindingElement>().clone_node(node, f),
+            NodeDataTag::BindingElement => {
+                node.payload::<BindingElement<'db>>().clone_node(node, f)
+            }
             NodeDataTag::MissingDeclaration => {
-                node.payload::<MissingDeclaration>().clone_node(node, f)
+                node.payload::<MissingDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::FunctionDeclaration => {
-                node.payload::<FunctionDeclaration>().clone_node(node, f)
+                node.payload::<FunctionDeclaration<'db>>().clone_node(node, f)
             }
-            NodeDataTag::ClassDeclaration => node.payload::<ClassDeclaration>().clone_node(node, f),
-            NodeDataTag::ClassExpression => node.payload::<ClassExpression>().clone_node(node, f),
-            NodeDataTag::HeritageClause => node.payload::<HeritageClause>().clone_node(node, f),
+            NodeDataTag::ClassDeclaration => {
+                node.payload::<ClassDeclaration<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::ClassExpression => {
+                node.payload::<ClassExpression<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::HeritageClause => {
+                node.payload::<HeritageClause<'db>>().clone_node(node, f)
+            }
             NodeDataTag::InterfaceDeclaration => {
-                node.payload::<InterfaceDeclaration>().clone_node(node, f)
+                node.payload::<InterfaceDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::TypeAliasDeclaration => {
-                node.payload::<TypeAliasDeclaration>().clone_node(node, f)
+                node.payload::<TypeAliasDeclaration<'db>>().clone_node(node, f)
             }
-            NodeDataTag::EnumMember => node.payload::<EnumMember>().clone_node(node, f),
-            NodeDataTag::EnumDeclaration => node.payload::<EnumDeclaration>().clone_node(node, f),
-            NodeDataTag::ModuleBlock => node.payload::<ModuleBlock>().clone_node(node, f),
+            NodeDataTag::EnumMember => node.payload::<EnumMember<'db>>().clone_node(node, f),
+            NodeDataTag::EnumDeclaration => {
+                node.payload::<EnumDeclaration<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::ModuleBlock => node.payload::<ModuleBlock<'db>>().clone_node(node, f),
             NodeDataTag::NotEmittedStatement => {
-                node.payload::<NotEmittedStatement>().clone_node(node, f)
+                node.payload::<NotEmittedStatement<'db>>().clone_node(node, f)
             }
             NodeDataTag::NotEmittedTypeElement => {
-                node.payload::<NotEmittedTypeElement>().clone_node(node, f)
+                node.payload::<NotEmittedTypeElement<'db>>().clone_node(node, f)
             }
             NodeDataTag::ImportDeclaration => {
-                node.payload::<ImportDeclaration>().clone_node(node, f)
+                node.payload::<ImportDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::ExternalModuleReference => {
-                node.payload::<ExternalModuleReference>().clone_node(node, f)
+                node.payload::<ExternalModuleReference<'db>>().clone_node(node, f)
             }
-            NodeDataTag::NamespaceImport => node.payload::<NamespaceImport>().clone_node(node, f),
-            NodeDataTag::NamedImports => node.payload::<NamedImports>().clone_node(node, f),
-            NodeDataTag::ExportAssignment => node.payload::<ExportAssignment>().clone_node(node, f),
+            NodeDataTag::NamespaceImport => {
+                node.payload::<NamespaceImport<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::NamedImports => node.payload::<NamedImports<'db>>().clone_node(node, f),
+            NodeDataTag::ExportAssignment => {
+                node.payload::<ExportAssignment<'db>>().clone_node(node, f)
+            }
             NodeDataTag::NamespaceExportDeclaration => {
-                node.payload::<NamespaceExportDeclaration>().clone_node(node, f)
+                node.payload::<NamespaceExportDeclaration<'db>>().clone_node(node, f)
             }
-            NodeDataTag::NamespaceExport => node.payload::<NamespaceExport>().clone_node(node, f),
-            NodeDataTag::NamedExports => node.payload::<NamedExports>().clone_node(node, f),
-            NodeDataTag::ExportSpecifier => node.payload::<ExportSpecifier>().clone_node(node, f),
+            NodeDataTag::NamespaceExport => {
+                node.payload::<NamespaceExport<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::NamedExports => node.payload::<NamedExports<'db>>().clone_node(node, f),
+            NodeDataTag::ExportSpecifier => {
+                node.payload::<ExportSpecifier<'db>>().clone_node(node, f)
+            }
             NodeDataTag::CallSignatureDeclaration => {
-                node.payload::<CallSignatureDeclaration>().clone_node(node, f)
+                node.payload::<CallSignatureDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::ConstructSignatureDeclaration => {
-                node.payload::<ConstructSignatureDeclaration>().clone_node(node, f)
+                node.payload::<ConstructSignatureDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::ConstructorDeclaration => {
-                node.payload::<ConstructorDeclaration>().clone_node(node, f)
+                node.payload::<ConstructorDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::GetAccessorDeclaration => {
-                node.payload::<GetAccessorDeclaration>().clone_node(node, f)
+                node.payload::<GetAccessorDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::SetAccessorDeclaration => {
-                node.payload::<SetAccessorDeclaration>().clone_node(node, f)
+                node.payload::<SetAccessorDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::IndexSignatureDeclaration => {
-                node.payload::<IndexSignatureDeclaration>().clone_node(node, f)
+                node.payload::<IndexSignatureDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::MethodSignatureDeclaration => {
-                node.payload::<MethodSignatureDeclaration>().clone_node(node, f)
+                node.payload::<MethodSignatureDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::MethodDeclaration => {
-                node.payload::<MethodDeclaration>().clone_node(node, f)
+                node.payload::<MethodDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::PropertySignatureDeclaration => {
-                node.payload::<PropertySignatureDeclaration>().clone_node(node, f)
+                node.payload::<PropertySignatureDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::PropertyDeclaration => {
-                node.payload::<PropertyDeclaration>().clone_node(node, f)
+                node.payload::<PropertyDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::SemicolonClassElement => {
-                node.payload::<SemicolonClassElement>().clone_node(node, f)
+                node.payload::<SemicolonClassElement<'db>>().clone_node(node, f)
             }
             NodeDataTag::ClassStaticBlockDeclaration => {
-                node.payload::<ClassStaticBlockDeclaration>().clone_node(node, f)
+                node.payload::<ClassStaticBlockDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::OmittedExpression => OmittedExpression.clone_node(node, f),
             NodeDataTag::KeywordExpression => {
-                node.payload::<KeywordExpression>().clone_node(node, f)
+                node.payload::<KeywordExpression<'db>>().clone_node(node, f)
             }
-            NodeDataTag::StringLiteral => node.payload::<StringLiteral>().clone_node(node, f),
-            NodeDataTag::NumericLiteral => node.payload::<NumericLiteral>().clone_node(node, f),
-            NodeDataTag::BigIntLiteral => node.payload::<BigIntLiteral>().clone_node(node, f),
+            NodeDataTag::StringLiteral => node.payload::<StringLiteral<'db>>().clone_node(node, f),
+            NodeDataTag::NumericLiteral => {
+                node.payload::<NumericLiteral<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::BigIntLiteral => node.payload::<BigIntLiteral<'db>>().clone_node(node, f),
             NodeDataTag::RegularExpressionLiteral => {
-                node.payload::<RegularExpressionLiteral>().clone_node(node, f)
+                node.payload::<RegularExpressionLiteral<'db>>().clone_node(node, f)
             }
             NodeDataTag::NoSubstitutionTemplateLiteral => {
-                node.payload::<NoSubstitutionTemplateLiteral>().clone_node(node, f)
+                node.payload::<NoSubstitutionTemplateLiteral<'db>>().clone_node(node, f)
             }
-            NodeDataTag::BinaryExpression => node.payload::<BinaryExpression>().clone_node(node, f),
+            NodeDataTag::BinaryExpression => {
+                node.payload::<BinaryExpression<'db>>().clone_node(node, f)
+            }
             NodeDataTag::PrefixUnaryExpression => {
-                node.payload::<PrefixUnaryExpression>().clone_node(node, f)
+                node.payload::<PrefixUnaryExpression<'db>>().clone_node(node, f)
             }
             NodeDataTag::PostfixUnaryExpression => {
-                node.payload::<PostfixUnaryExpression>().clone_node(node, f)
+                node.payload::<PostfixUnaryExpression<'db>>().clone_node(node, f)
             }
-            NodeDataTag::YieldExpression => node.payload::<YieldExpression>().clone_node(node, f),
-            NodeDataTag::ArrowFunction => node.payload::<ArrowFunction>().clone_node(node, f),
+            NodeDataTag::YieldExpression => {
+                node.payload::<YieldExpression<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::ArrowFunction => node.payload::<ArrowFunction<'db>>().clone_node(node, f),
             NodeDataTag::FunctionExpression => {
-                node.payload::<FunctionExpression>().clone_node(node, f)
+                node.payload::<FunctionExpression<'db>>().clone_node(node, f)
             }
-            NodeDataTag::AsExpression => node.payload::<AsExpression>().clone_node(node, f),
+            NodeDataTag::AsExpression => node.payload::<AsExpression<'db>>().clone_node(node, f),
             NodeDataTag::SatisfiesExpression => {
-                node.payload::<SatisfiesExpression>().clone_node(node, f)
+                node.payload::<SatisfiesExpression<'db>>().clone_node(node, f)
             }
             NodeDataTag::ConditionalExpression => {
-                node.payload::<ConditionalExpression>().clone_node(node, f)
+                node.payload::<ConditionalExpression<'db>>().clone_node(node, f)
             }
             NodeDataTag::PropertyAccessExpression => {
-                node.payload::<PropertyAccessExpression>().clone_node(node, f)
+                node.payload::<PropertyAccessExpression<'db>>().clone_node(node, f)
             }
             NodeDataTag::ElementAccessExpression => {
-                node.payload::<ElementAccessExpression>().clone_node(node, f)
+                node.payload::<ElementAccessExpression<'db>>().clone_node(node, f)
             }
-            NodeDataTag::CallExpression => node.payload::<CallExpression>().clone_node(node, f),
-            NodeDataTag::NewExpression => node.payload::<NewExpression>().clone_node(node, f),
-            NodeDataTag::MetaProperty => node.payload::<MetaProperty>().clone_node(node, f),
+            NodeDataTag::CallExpression => {
+                node.payload::<CallExpression<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::NewExpression => node.payload::<NewExpression<'db>>().clone_node(node, f),
+            NodeDataTag::MetaProperty => node.payload::<MetaProperty<'db>>().clone_node(node, f),
             NodeDataTag::NonNullExpression => {
-                node.payload::<NonNullExpression>().clone_node(node, f)
+                node.payload::<NonNullExpression<'db>>().clone_node(node, f)
             }
-            NodeDataTag::SpreadElement => node.payload::<SpreadElement>().clone_node(node, f),
+            NodeDataTag::SpreadElement => node.payload::<SpreadElement<'db>>().clone_node(node, f),
             NodeDataTag::TemplateExpression => {
-                node.payload::<TemplateExpression>().clone_node(node, f)
+                node.payload::<TemplateExpression<'db>>().clone_node(node, f)
             }
-            NodeDataTag::TemplateSpan => node.payload::<TemplateSpan>().clone_node(node, f),
+            NodeDataTag::TemplateSpan => node.payload::<TemplateSpan<'db>>().clone_node(node, f),
             NodeDataTag::TaggedTemplateExpression => {
-                node.payload::<TaggedTemplateExpression>().clone_node(node, f)
+                node.payload::<TaggedTemplateExpression<'db>>().clone_node(node, f)
             }
             NodeDataTag::ParenthesizedExpression => {
-                node.payload::<ParenthesizedExpression>().clone_node(node, f)
+                node.payload::<ParenthesizedExpression<'db>>().clone_node(node, f)
             }
             NodeDataTag::ArrayLiteralExpression => {
-                node.payload::<ArrayLiteralExpression>().clone_node(node, f)
+                node.payload::<ArrayLiteralExpression<'db>>().clone_node(node, f)
             }
             NodeDataTag::ObjectLiteralExpression => {
-                node.payload::<ObjectLiteralExpression>().clone_node(node, f)
+                node.payload::<ObjectLiteralExpression<'db>>().clone_node(node, f)
             }
-            NodeDataTag::SpreadAssignment => node.payload::<SpreadAssignment>().clone_node(node, f),
+            NodeDataTag::SpreadAssignment => {
+                node.payload::<SpreadAssignment<'db>>().clone_node(node, f)
+            }
             NodeDataTag::PropertyAssignment => {
-                node.payload::<PropertyAssignment>().clone_node(node, f)
+                node.payload::<PropertyAssignment<'db>>().clone_node(node, f)
             }
             NodeDataTag::ShorthandPropertyAssignment => {
-                node.payload::<ShorthandPropertyAssignment>().clone_node(node, f)
+                node.payload::<ShorthandPropertyAssignment<'db>>().clone_node(node, f)
             }
-            NodeDataTag::DeleteExpression => node.payload::<DeleteExpression>().clone_node(node, f),
-            NodeDataTag::TypeOfExpression => node.payload::<TypeOfExpression>().clone_node(node, f),
-            NodeDataTag::VoidExpression => node.payload::<VoidExpression>().clone_node(node, f),
-            NodeDataTag::AwaitExpression => node.payload::<AwaitExpression>().clone_node(node, f),
-            NodeDataTag::TypeAssertion => node.payload::<TypeAssertion>().clone_node(node, f),
+            NodeDataTag::DeleteExpression => {
+                node.payload::<DeleteExpression<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::TypeOfExpression => {
+                node.payload::<TypeOfExpression<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::VoidExpression => {
+                node.payload::<VoidExpression<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::AwaitExpression => {
+                node.payload::<AwaitExpression<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::TypeAssertion => node.payload::<TypeAssertion<'db>>().clone_node(node, f),
             NodeDataTag::KeywordTypeNode => KeywordTypeNode.clone_node(node, f),
-            NodeDataTag::UnionTypeNode => node.payload::<UnionTypeNode>().clone_node(node, f),
+            NodeDataTag::UnionTypeNode => node.payload::<UnionTypeNode<'db>>().clone_node(node, f),
             NodeDataTag::IntersectionTypeNode => {
-                node.payload::<IntersectionTypeNode>().clone_node(node, f)
+                node.payload::<IntersectionTypeNode<'db>>().clone_node(node, f)
             }
             NodeDataTag::ConditionalTypeNode => {
-                node.payload::<ConditionalTypeNode>().clone_node(node, f)
+                node.payload::<ConditionalTypeNode<'db>>().clone_node(node, f)
             }
-            NodeDataTag::TypeOperatorNode => node.payload::<TypeOperatorNode>().clone_node(node, f),
-            NodeDataTag::InferTypeNode => node.payload::<InferTypeNode>().clone_node(node, f),
-            NodeDataTag::ArrayTypeNode => node.payload::<ArrayTypeNode>().clone_node(node, f),
+            NodeDataTag::TypeOperatorNode => {
+                node.payload::<TypeOperatorNode<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::InferTypeNode => node.payload::<InferTypeNode<'db>>().clone_node(node, f),
+            NodeDataTag::ArrayTypeNode => node.payload::<ArrayTypeNode<'db>>().clone_node(node, f),
             NodeDataTag::IndexedAccessTypeNode => {
-                node.payload::<IndexedAccessTypeNode>().clone_node(node, f)
+                node.payload::<IndexedAccessTypeNode<'db>>().clone_node(node, f)
             }
             NodeDataTag::TypeReferenceNode => {
-                node.payload::<TypeReferenceNode>().clone_node(node, f)
+                node.payload::<TypeReferenceNode<'db>>().clone_node(node, f)
             }
             NodeDataTag::ExpressionWithTypeArguments => {
-                node.payload::<ExpressionWithTypeArguments>().clone_node(node, f)
+                node.payload::<ExpressionWithTypeArguments<'db>>().clone_node(node, f)
             }
-            NodeDataTag::LiteralTypeNode => node.payload::<LiteralTypeNode>().clone_node(node, f),
+            NodeDataTag::LiteralTypeNode => {
+                node.payload::<LiteralTypeNode<'db>>().clone_node(node, f)
+            }
             NodeDataTag::ThisTypeNode => ThisTypeNode.clone_node(node, f),
             NodeDataTag::TypePredicateNode => {
-                node.payload::<TypePredicateNode>().clone_node(node, f)
+                node.payload::<TypePredicateNode<'db>>().clone_node(node, f)
             }
-            NodeDataTag::ImportAttribute => node.payload::<ImportAttribute>().clone_node(node, f),
-            NodeDataTag::ImportAttributes => node.payload::<ImportAttributes>().clone_node(node, f),
-            NodeDataTag::TypeQueryNode => node.payload::<TypeQueryNode>().clone_node(node, f),
-            NodeDataTag::MappedTypeNode => node.payload::<MappedTypeNode>().clone_node(node, f),
-            NodeDataTag::TypeLiteralNode => node.payload::<TypeLiteralNode>().clone_node(node, f),
-            NodeDataTag::TupleTypeNode => node.payload::<TupleTypeNode>().clone_node(node, f),
-            NodeDataTag::NamedTupleMember => node.payload::<NamedTupleMember>().clone_node(node, f),
-            NodeDataTag::OptionalTypeNode => node.payload::<OptionalTypeNode>().clone_node(node, f),
-            NodeDataTag::RestTypeNode => node.payload::<RestTypeNode>().clone_node(node, f),
+            NodeDataTag::ImportAttribute => {
+                node.payload::<ImportAttribute<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::ImportAttributes => {
+                node.payload::<ImportAttributes<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::TypeQueryNode => node.payload::<TypeQueryNode<'db>>().clone_node(node, f),
+            NodeDataTag::MappedTypeNode => {
+                node.payload::<MappedTypeNode<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::TypeLiteralNode => {
+                node.payload::<TypeLiteralNode<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::TupleTypeNode => node.payload::<TupleTypeNode<'db>>().clone_node(node, f),
+            NodeDataTag::NamedTupleMember => {
+                node.payload::<NamedTupleMember<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::OptionalTypeNode => {
+                node.payload::<OptionalTypeNode<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::RestTypeNode => node.payload::<RestTypeNode<'db>>().clone_node(node, f),
             NodeDataTag::ParenthesizedTypeNode => {
-                node.payload::<ParenthesizedTypeNode>().clone_node(node, f)
+                node.payload::<ParenthesizedTypeNode<'db>>().clone_node(node, f)
             }
-            NodeDataTag::FunctionTypeNode => node.payload::<FunctionTypeNode>().clone_node(node, f),
+            NodeDataTag::FunctionTypeNode => {
+                node.payload::<FunctionTypeNode<'db>>().clone_node(node, f)
+            }
             NodeDataTag::ConstructorTypeNode => {
-                node.payload::<ConstructorTypeNode>().clone_node(node, f)
+                node.payload::<ConstructorTypeNode<'db>>().clone_node(node, f)
             }
-            NodeDataTag::TemplateHead => node.payload::<TemplateHead>().clone_node(node, f),
-            NodeDataTag::TemplateMiddle => node.payload::<TemplateMiddle>().clone_node(node, f),
-            NodeDataTag::TemplateTail => node.payload::<TemplateTail>().clone_node(node, f),
+            NodeDataTag::TemplateHead => node.payload::<TemplateHead<'db>>().clone_node(node, f),
+            NodeDataTag::TemplateMiddle => {
+                node.payload::<TemplateMiddle<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::TemplateTail => node.payload::<TemplateTail<'db>>().clone_node(node, f),
             NodeDataTag::TemplateLiteralTypeNode => {
-                node.payload::<TemplateLiteralTypeNode>().clone_node(node, f)
+                node.payload::<TemplateLiteralTypeNode<'db>>().clone_node(node, f)
             }
             NodeDataTag::TemplateLiteralTypeSpan => {
-                node.payload::<TemplateLiteralTypeSpan>().clone_node(node, f)
+                node.payload::<TemplateLiteralTypeSpan<'db>>().clone_node(node, f)
             }
             NodeDataTag::SyntheticExpression => {
-                node.payload::<SyntheticExpression>().clone_node(node, f)
+                node.payload::<SyntheticExpression<'db>>().clone_node(node, f)
             }
             NodeDataTag::PartiallyEmittedExpression => {
-                node.payload::<PartiallyEmittedExpression>().clone_node(node, f)
+                node.payload::<PartiallyEmittedExpression<'db>>().clone_node(node, f)
             }
-            NodeDataTag::JsxElement => node.payload::<JsxElement>().clone_node(node, f),
-            NodeDataTag::JsxAttributes => node.payload::<JsxAttributes>().clone_node(node, f),
+            NodeDataTag::JsxElement => node.payload::<JsxElement<'db>>().clone_node(node, f),
+            NodeDataTag::JsxAttributes => node.payload::<JsxAttributes<'db>>().clone_node(node, f),
             NodeDataTag::JsxNamespacedName => {
-                node.payload::<JsxNamespacedName>().clone_node(node, f)
+                node.payload::<JsxNamespacedName<'db>>().clone_node(node, f)
             }
             NodeDataTag::JsxOpeningElement => {
-                node.payload::<JsxOpeningElement>().clone_node(node, f)
+                node.payload::<JsxOpeningElement<'db>>().clone_node(node, f)
             }
             NodeDataTag::JsxSelfClosingElement => {
-                node.payload::<JsxSelfClosingElement>().clone_node(node, f)
+                node.payload::<JsxSelfClosingElement<'db>>().clone_node(node, f)
             }
-            NodeDataTag::JsxFragment => node.payload::<JsxFragment>().clone_node(node, f),
+            NodeDataTag::JsxFragment => node.payload::<JsxFragment<'db>>().clone_node(node, f),
             NodeDataTag::JsxOpeningFragment => JsxOpeningFragment.clone_node(node, f),
             NodeDataTag::JsxClosingFragment => JsxClosingFragment.clone_node(node, f),
-            NodeDataTag::JsxAttribute => node.payload::<JsxAttribute>().clone_node(node, f),
+            NodeDataTag::JsxAttribute => node.payload::<JsxAttribute<'db>>().clone_node(node, f),
             NodeDataTag::JsxSpreadAttribute => {
-                node.payload::<JsxSpreadAttribute>().clone_node(node, f)
+                node.payload::<JsxSpreadAttribute<'db>>().clone_node(node, f)
             }
             NodeDataTag::JsxClosingElement => {
-                node.payload::<JsxClosingElement>().clone_node(node, f)
+                node.payload::<JsxClosingElement<'db>>().clone_node(node, f)
             }
-            NodeDataTag::JsxExpression => node.payload::<JsxExpression>().clone_node(node, f),
-            NodeDataTag::JsxText => node.payload::<JsxText>().clone_node(node, f),
-            NodeDataTag::SyntaxList => node.payload::<SyntaxList>().clone_node(node, f),
-            NodeDataTag::JSDoc => node.payload::<JSDoc>().clone_node(node, f),
+            NodeDataTag::JsxExpression => node.payload::<JsxExpression<'db>>().clone_node(node, f),
+            NodeDataTag::JsxText => node.payload::<JsxText<'db>>().clone_node(node, f),
+            NodeDataTag::SyntaxList => node.payload::<SyntaxList<'db>>().clone_node(node, f),
+            NodeDataTag::JSDoc => node.payload::<JSDoc<'db>>().clone_node(node, f),
             NodeDataTag::JSDocTypeExpression => {
-                node.payload::<JSDocTypeExpression>().clone_node(node, f)
+                node.payload::<JSDocTypeExpression<'db>>().clone_node(node, f)
             }
             NodeDataTag::JSDocNonNullableType => {
-                node.payload::<JSDocNonNullableType>().clone_node(node, f)
+                node.payload::<JSDocNonNullableType<'db>>().clone_node(node, f)
             }
             NodeDataTag::JSDocNullableType => {
-                node.payload::<JSDocNullableType>().clone_node(node, f)
+                node.payload::<JSDocNullableType<'db>>().clone_node(node, f)
             }
             NodeDataTag::JSDocAllType => JSDocAllType.clone_node(node, f),
             NodeDataTag::JSDocVariadicType => {
-                node.payload::<JSDocVariadicType>().clone_node(node, f)
+                node.payload::<JSDocVariadicType<'db>>().clone_node(node, f)
             }
             NodeDataTag::JSDocOptionalType => {
-                node.payload::<JSDocOptionalType>().clone_node(node, f)
+                node.payload::<JSDocOptionalType<'db>>().clone_node(node, f)
             }
-            NodeDataTag::JSDocTypeTag => node.payload::<JSDocTypeTag>().clone_node(node, f),
-            NodeDataTag::JSDocUnknownTag => node.payload::<JSDocUnknownTag>().clone_node(node, f),
-            NodeDataTag::JSDocTemplateTag => node.payload::<JSDocTemplateTag>().clone_node(node, f),
-            NodeDataTag::JSDocReturnTag => node.payload::<JSDocReturnTag>().clone_node(node, f),
-            NodeDataTag::JSDocPublicTag => node.payload::<JSDocPublicTag>().clone_node(node, f),
-            NodeDataTag::JSDocPrivateTag => node.payload::<JSDocPrivateTag>().clone_node(node, f),
+            NodeDataTag::JSDocTypeTag => node.payload::<JSDocTypeTag<'db>>().clone_node(node, f),
+            NodeDataTag::JSDocUnknownTag => {
+                node.payload::<JSDocUnknownTag<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::JSDocTemplateTag => {
+                node.payload::<JSDocTemplateTag<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::JSDocReturnTag => {
+                node.payload::<JSDocReturnTag<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::JSDocPublicTag => {
+                node.payload::<JSDocPublicTag<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::JSDocPrivateTag => {
+                node.payload::<JSDocPrivateTag<'db>>().clone_node(node, f)
+            }
             NodeDataTag::JSDocProtectedTag => {
-                node.payload::<JSDocProtectedTag>().clone_node(node, f)
+                node.payload::<JSDocProtectedTag<'db>>().clone_node(node, f)
             }
-            NodeDataTag::JSDocReadonlyTag => node.payload::<JSDocReadonlyTag>().clone_node(node, f),
-            NodeDataTag::JSDocOverrideTag => node.payload::<JSDocOverrideTag>().clone_node(node, f),
+            NodeDataTag::JSDocReadonlyTag => {
+                node.payload::<JSDocReadonlyTag<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::JSDocOverrideTag => {
+                node.payload::<JSDocOverrideTag<'db>>().clone_node(node, f)
+            }
             NodeDataTag::JSDocDeprecatedTag => {
-                node.payload::<JSDocDeprecatedTag>().clone_node(node, f)
+                node.payload::<JSDocDeprecatedTag<'db>>().clone_node(node, f)
             }
-            NodeDataTag::JSDocSeeTag => node.payload::<JSDocSeeTag>().clone_node(node, f),
+            NodeDataTag::JSDocSeeTag => node.payload::<JSDocSeeTag<'db>>().clone_node(node, f),
             NodeDataTag::JSDocImplementsTag => {
-                node.payload::<JSDocImplementsTag>().clone_node(node, f)
+                node.payload::<JSDocImplementsTag<'db>>().clone_node(node, f)
             }
-            NodeDataTag::JSDocAugmentsTag => node.payload::<JSDocAugmentsTag>().clone_node(node, f),
+            NodeDataTag::JSDocAugmentsTag => {
+                node.payload::<JSDocAugmentsTag<'db>>().clone_node(node, f)
+            }
             NodeDataTag::JSDocSatisfiesTag => {
-                node.payload::<JSDocSatisfiesTag>().clone_node(node, f)
+                node.payload::<JSDocSatisfiesTag<'db>>().clone_node(node, f)
             }
-            NodeDataTag::JSDocThrowsTag => node.payload::<JSDocThrowsTag>().clone_node(node, f),
-            NodeDataTag::JSDocThisTag => node.payload::<JSDocThisTag>().clone_node(node, f),
-            NodeDataTag::JSDocImportTag => node.payload::<JSDocImportTag>().clone_node(node, f),
-            NodeDataTag::JSDocCallbackTag => node.payload::<JSDocCallbackTag>().clone_node(node, f),
-            NodeDataTag::JSDocOverloadTag => node.payload::<JSDocOverloadTag>().clone_node(node, f),
-            NodeDataTag::JSDocTypedefTag => node.payload::<JSDocTypedefTag>().clone_node(node, f),
-            NodeDataTag::JSDocSignature => node.payload::<JSDocSignature>().clone_node(node, f),
+            NodeDataTag::JSDocThrowsTag => {
+                node.payload::<JSDocThrowsTag<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::JSDocThisTag => node.payload::<JSDocThisTag<'db>>().clone_node(node, f),
+            NodeDataTag::JSDocImportTag => {
+                node.payload::<JSDocImportTag<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::JSDocCallbackTag => {
+                node.payload::<JSDocCallbackTag<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::JSDocOverloadTag => {
+                node.payload::<JSDocOverloadTag<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::JSDocTypedefTag => {
+                node.payload::<JSDocTypedefTag<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::JSDocSignature => {
+                node.payload::<JSDocSignature<'db>>().clone_node(node, f)
+            }
             NodeDataTag::JSDocNameReference => {
-                node.payload::<JSDocNameReference>().clone_node(node, f)
+                node.payload::<JSDocNameReference<'db>>().clone_node(node, f)
             }
-            NodeDataTag::SourceFile => node.payload::<SourceFile>().clone_node(node, f),
+            NodeDataTag::SourceFile => node.payload::<SourceFile<'db>>().clone_node(node, f),
             NodeDataTag::ModuleDeclaration => {
-                node.payload::<ModuleDeclaration>().clone_node(node, f)
+                node.payload::<ModuleDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::ImportEqualsDeclaration => {
-                node.payload::<ImportEqualsDeclaration>().clone_node(node, f)
+                node.payload::<ImportEqualsDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::ExportDeclaration => {
-                node.payload::<ExportDeclaration>().clone_node(node, f)
+                node.payload::<ExportDeclaration<'db>>().clone_node(node, f)
             }
-            NodeDataTag::ImportTypeNode => node.payload::<ImportTypeNode>().clone_node(node, f),
-            NodeDataTag::ImportClause => node.payload::<ImportClause>().clone_node(node, f),
-            NodeDataTag::ImportSpecifier => node.payload::<ImportSpecifier>().clone_node(node, f),
-            NodeDataTag::JSDocText => node.payload::<JSDocText>().clone_node(node, f),
-            NodeDataTag::JSDocLink => node.payload::<JSDocLink>().clone_node(node, f),
-            NodeDataTag::JSDocLinkPlain => node.payload::<JSDocLinkPlain>().clone_node(node, f),
-            NodeDataTag::JSDocLinkCode => node.payload::<JSDocLinkCode>().clone_node(node, f),
+            NodeDataTag::ImportTypeNode => {
+                node.payload::<ImportTypeNode<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::ImportClause => node.payload::<ImportClause<'db>>().clone_node(node, f),
+            NodeDataTag::ImportSpecifier => {
+                node.payload::<ImportSpecifier<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::JSDocText => node.payload::<JSDocText<'db>>().clone_node(node, f),
+            NodeDataTag::JSDocLink => node.payload::<JSDocLink<'db>>().clone_node(node, f),
+            NodeDataTag::JSDocLinkPlain => {
+                node.payload::<JSDocLinkPlain<'db>>().clone_node(node, f)
+            }
+            NodeDataTag::JSDocLinkCode => node.payload::<JSDocLinkCode<'db>>().clone_node(node, f),
             NodeDataTag::TypeParameterDeclaration => {
-                node.payload::<TypeParameterDeclaration>().clone_node(node, f)
+                node.payload::<TypeParameterDeclaration<'db>>().clone_node(node, f)
             }
             NodeDataTag::SyntheticReferenceExpression => {
-                node.payload::<SyntheticReferenceExpression>().clone_node(node, f)
+                node.payload::<SyntheticReferenceExpression<'db>>().clone_node(node, f)
             }
-            NodeDataTag::JSDocTypeLiteral => node.payload::<JSDocTypeLiteral>().clone_node(node, f),
+            NodeDataTag::JSDocTypeLiteral => {
+                node.payload::<JSDocTypeLiteral<'db>>().clone_node(node, f)
+            }
             NodeDataTag::JSDocParameterOrPropertyTag => {
-                node.payload::<JSDocParameterOrPropertyTag>().clone_node(node, f)
+                node.payload::<JSDocParameterOrPropertyTag<'db>>().clone_node(node, f)
             }
             _ => panic!("clone_node: unsupported node data for {:?}", node.kind()),
         }
     }
 
-    pub(crate) fn set_modifiers_data(&self, modifiers: Option<P<ModifierList>>) {
+    pub(crate) fn set_modifiers_data(&self, modifiers: Option<P<'db, ModifierList<'db>>>) {
         match self.data_tag() {
             NodeDataTag::VariableStatement => {
-                self.payload::<VariableStatement>().set_modifiers(modifiers);
+                self.payload::<VariableStatement<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::ParameterDeclaration => {
-                self.payload::<ParameterDeclaration>().set_modifiers(modifiers);
+                self.payload::<ParameterDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::MissingDeclaration => {
-                self.payload::<MissingDeclaration>().set_modifiers(modifiers);
+                self.payload::<MissingDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::FunctionDeclaration => {
-                self.payload::<FunctionDeclaration>().set_modifiers(modifiers);
+                self.payload::<FunctionDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::ClassDeclaration => {
-                self.payload::<ClassDeclaration>().set_modifiers(modifiers);
+                self.payload::<ClassDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::ClassExpression => {
-                self.payload::<ClassExpression>().set_modifiers(modifiers);
+                self.payload::<ClassExpression<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::InterfaceDeclaration => {
-                self.payload::<InterfaceDeclaration>().set_modifiers(modifiers);
+                self.payload::<InterfaceDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::TypeAliasDeclaration => {
-                self.payload::<TypeAliasDeclaration>().set_modifiers(modifiers);
+                self.payload::<TypeAliasDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::EnumMember => {
-                self.payload::<EnumMember>().set_modifiers(modifiers);
+                self.payload::<EnumMember<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::EnumDeclaration => {
-                self.payload::<EnumDeclaration>().set_modifiers(modifiers);
+                self.payload::<EnumDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::ImportDeclaration => {
-                self.payload::<ImportDeclaration>().set_modifiers(modifiers);
+                self.payload::<ImportDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::ExportAssignment => {
-                self.payload::<ExportAssignment>().set_modifiers(modifiers);
+                self.payload::<ExportAssignment<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::NamespaceExportDeclaration => {
-                self.payload::<NamespaceExportDeclaration>().set_modifiers(modifiers);
+                self.payload::<NamespaceExportDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::ConstructorDeclaration => {
-                self.payload::<ConstructorDeclaration>().set_modifiers(modifiers);
+                self.payload::<ConstructorDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::GetAccessorDeclaration => {
-                self.payload::<GetAccessorDeclaration>().set_modifiers(modifiers);
+                self.payload::<GetAccessorDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::SetAccessorDeclaration => {
-                self.payload::<SetAccessorDeclaration>().set_modifiers(modifiers);
+                self.payload::<SetAccessorDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::IndexSignatureDeclaration => {
-                self.payload::<IndexSignatureDeclaration>().set_modifiers(modifiers);
+                self.payload::<IndexSignatureDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::MethodSignatureDeclaration => {
-                self.payload::<MethodSignatureDeclaration>().set_modifiers(modifiers);
+                self.payload::<MethodSignatureDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::MethodDeclaration => {
-                self.payload::<MethodDeclaration>().set_modifiers(modifiers);
+                self.payload::<MethodDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::PropertySignatureDeclaration => {
-                self.payload::<PropertySignatureDeclaration>().set_modifiers(modifiers);
+                self.payload::<PropertySignatureDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::PropertyDeclaration => {
-                self.payload::<PropertyDeclaration>().set_modifiers(modifiers);
+                self.payload::<PropertyDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::ClassStaticBlockDeclaration => {
-                self.payload::<ClassStaticBlockDeclaration>().set_modifiers(modifiers);
+                self.payload::<ClassStaticBlockDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::BinaryExpression => {
-                self.payload::<BinaryExpression>().set_modifiers(modifiers);
+                self.payload::<BinaryExpression<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::ArrowFunction => {
-                self.payload::<ArrowFunction>().set_modifiers(modifiers);
+                self.payload::<ArrowFunction<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::FunctionExpression => {
-                self.payload::<FunctionExpression>().set_modifiers(modifiers);
+                self.payload::<FunctionExpression<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::PropertyAssignment => {
-                self.payload::<PropertyAssignment>().set_modifiers(modifiers);
+                self.payload::<PropertyAssignment<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::ShorthandPropertyAssignment => {
-                self.payload::<ShorthandPropertyAssignment>().set_modifiers(modifiers);
+                self.payload::<ShorthandPropertyAssignment<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::FunctionTypeNode => {
-                self.payload::<FunctionTypeNode>().set_modifiers(modifiers);
+                self.payload::<FunctionTypeNode<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::ConstructorTypeNode => {
-                self.payload::<ConstructorTypeNode>().set_modifiers(modifiers);
+                self.payload::<ConstructorTypeNode<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::ModuleDeclaration => {
-                self.payload::<ModuleDeclaration>().set_modifiers(modifiers);
+                self.payload::<ModuleDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::ImportEqualsDeclaration => {
-                self.payload::<ImportEqualsDeclaration>().set_modifiers(modifiers);
+                self.payload::<ImportEqualsDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::ExportDeclaration => {
-                self.payload::<ExportDeclaration>().set_modifiers(modifiers);
+                self.payload::<ExportDeclaration<'db>>().set_modifiers(modifiers);
             }
             NodeDataTag::TypeParameterDeclaration => {
-                self.payload::<TypeParameterDeclaration>().set_modifiers(modifiers);
+                self.payload::<TypeParameterDeclaration<'db>>().set_modifiers(modifiers);
             }
             _ => {}
         }
     }
 }
 
-/// Only generated field paths and checked payloads can construct a projection.
-pub(crate) mod projection {
+mod projection {
     use super::*;
-    use std::marker::PhantomData;
-    use std::mem::{align_of, offset_of};
 
-    pub struct Projection<'a, T> {
-        node: &'a Node,
-        offset: usize,
-        field: PhantomData<&'a T>,
-    }
-
-    impl<'a, T> Projection<'a, T> {
-        #[inline]
-        pub(crate) fn parts(self) -> (&'a Node, usize) {
-            (self.node, self.offset)
-        }
-    }
-
-    // Each entry uses the same payload type for both tag and offset.
-    // Checking a raw pointer type prevents an implicit deref coercion
-    // from changing the type of a field at the selected offset.
     macro_rules! project {
-        ($node:expr, $field:ty, $( $payload:ident => $($path:ident).+ ),+ $(,)?) => {{
-            const OFFSETS: [u16; 195] = {
-                let mut table = [0; 195];
-                $(
-                    let _: fn(&$payload) -> *const $field = |v| &raw const v.$($path).+;
-                    let offset = offset_of!(NodeAlloc<$payload>, data.$($path).+);
-                    assert!(offset != 0 && offset <= u16::MAX as usize);
-                    assert!(offset.is_multiple_of(align_of::<$field>()));
-                    assert!(align_of::<NodeAlloc<$payload>>() >= align_of::<$field>());
-                    table[<$payload as NodePayload>::TAG as usize] = offset as u16;
-                )+
-                table
-            };
-            let node = $node;
-            let offset = usize::from(OFFSETS[node.data_tag() as usize]);
-            if offset == 0 {
-                None
-            } else {
-                Some(Projection::<$field> { node, offset, field: PhantomData }.get())
+        ($node:expr, $( $payload:ident => $($path:ident).+ ),+ $(,)?) => {
+            match $node.data_tag() {
+                $(NodeDataTag::$payload => Some(&$node.payload::<$payload>().$($path).+),)+
+                _ => None,
             }
-        }};
+        };
     }
 
-    impl Node {
+    impl<'db> Node<'db> {
         #[inline]
-        pub(crate) fn payload<T: NodePayload>(&self) -> &T {
-            assert_eq!(self.data_tag(), T::TAG);
-            Projection::<T> {
-                node: self,
-                offset: offset_of!(NodeAlloc<T>, data),
-                field: PhantomData,
-            }
-            .get()
-        }
-
-        #[inline]
-        pub fn name(&self) -> Option<P<Node>> {
-            project!(self, P<Node>,
+        pub fn name(&self) -> Option<P<'db, Node<'db>>> {
+            project!(self,
                 VariableDeclaration => name,
                 ParameterDeclaration => name,
                 InterfaceDeclaration => name,
@@ -7886,7 +9353,7 @@ pub(crate) mod projection {
             )
             .copied()
             .or_else(|| {
-                project!(self, Option<P<Node>>,
+                project!(self,
                     BindingElement => name,
                     FunctionDeclaration => name,
                     ClassDeclaration => class_like_base.name,
@@ -7906,8 +9373,8 @@ pub(crate) mod projection {
         }
 
         #[inline]
-        pub fn modifiers(&self) -> Option<P<ModifierList>> {
-            project!(self, OwnedCell<Option<P<ModifierList>>>,
+        pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
+            project!(self,
                 VariableStatement => modifiers_base.modifiers,
                 ParameterDeclaration => modifiers_base.modifiers,
                 MissingDeclaration => modifiers_base.modifiers,
@@ -7946,16 +9413,16 @@ pub(crate) mod projection {
         }
 
         #[inline]
-        pub fn case_or_default_clause_data(&self) -> Option<&CaseOrDefaultClauseBase> {
-            project!(self, CaseOrDefaultClauseBase,
+        pub fn case_or_default_clause_data(&self) -> Option<&CaseOrDefaultClauseBase<'db>> {
+            project!(self,
                 CaseClause => case_or_default_clause_base,
                 DefaultClause => case_or_default_clause_base,
             )
         }
 
         #[inline]
-        pub(crate) fn flow_node_base(&self) -> Option<&FlowNodeBase> {
-            project!(self, FlowNodeBase,
+        pub(crate) fn flow_node_base(&self) -> Option<&FlowNodeBase<'db>> {
+            project!(self,
                 QualifiedName => flow_node_base,
                 EmptyStatement => flow_node_base,
                 IfStatement => flow_node_base,
@@ -8003,8 +9470,8 @@ pub(crate) mod projection {
         }
 
         #[inline]
-        pub fn declaration_data(&self) -> Option<&DeclarationBase> {
-            project!(self, DeclarationBase,
+        pub fn declaration_data(&self) -> Option<&DeclarationBase<'db>> {
+            project!(self,
                 VariableDeclaration => declaration_base,
                 ParameterDeclaration => declaration_base,
                 BindingElement => declaration_base,
@@ -8065,8 +9532,8 @@ pub(crate) mod projection {
         }
 
         #[inline]
-        pub fn exportable_data(&self) -> Option<&ExportableBase> {
-            project!(self, ExportableBase,
+        pub fn exportable_data(&self) -> Option<&ExportableBase<'db>> {
+            project!(self,
                 VariableDeclaration => exportable_base,
                 BindingElement => exportable_base,
                 FunctionDeclaration => exportable_base,
@@ -8085,8 +9552,8 @@ pub(crate) mod projection {
         }
 
         #[inline]
-        pub fn locals_container_data(&self) -> Option<&LocalsContainerBase> {
-            project!(self, LocalsContainerBase,
+        pub fn locals_container_data(&self) -> Option<&LocalsContainerBase<'db>> {
+            project!(self,
                 ForStatement => locals_container_base,
                 ForInOrOfStatement => locals_container_base,
                 CaseBlock => locals_container_base,
@@ -8117,8 +9584,8 @@ pub(crate) mod projection {
         }
 
         #[inline]
-        pub fn function_like_data(&self) -> Option<&FunctionLikeBase> {
-            project!(self, FunctionLikeBase,
+        pub fn function_like_data(&self) -> Option<&FunctionLikeBase<'db>> {
+            project!(self,
                 FunctionDeclaration => function_like_base,
                 CallSignatureDeclaration => function_like_base,
                 ConstructSignatureDeclaration => function_like_base,
@@ -8136,16 +9603,16 @@ pub(crate) mod projection {
         }
 
         #[inline]
-        pub fn class_like_data(&self) -> Option<&ClassLikeBase> {
-            project!(self, ClassLikeBase,
+        pub fn class_like_data(&self) -> Option<&ClassLikeBase<'db>> {
+            project!(self,
                 ClassDeclaration => class_like_base,
                 ClassExpression => class_like_base,
             )
         }
 
         #[inline]
-        pub fn body_data(&self) -> Option<&BodyBase> {
-            project!(self, BodyBase,
+        pub fn body_data(&self) -> Option<&BodyBase<'db>> {
+            project!(self,
                 FunctionDeclaration => body_base,
                 ConstructorDeclaration => body_base,
                 GetAccessorDeclaration => body_base,
@@ -8158,8 +9625,8 @@ pub(crate) mod projection {
         }
 
         #[inline]
-        pub fn literal_like_data(&self) -> Option<&LiteralLikeNodeBase> {
-            project!(self, LiteralLikeNodeBase,
+        pub fn literal_like_data(&self) -> Option<&LiteralLikeNodeBase<'db>> {
+            project!(self,
                 StringLiteral => literal_like_node_base,
                 NumericLiteral => literal_like_node_base,
                 BigIntLiteral => literal_like_node_base,
@@ -8173,8 +9640,8 @@ pub(crate) mod projection {
         }
 
         #[inline]
-        pub fn template_literal_like_data(&self) -> Option<&TemplateLiteralLikeNodeBase> {
-            project!(self, TemplateLiteralLikeNodeBase,
+        pub fn template_literal_like_data(&self) -> Option<&TemplateLiteralLikeNodeBase<'db>> {
+            project!(self,
                 NoSubstitutionTemplateLiteral => template_literal_like_node_base,
                 TemplateHead => template_literal_like_node_base,
                 TemplateMiddle => template_literal_like_node_base,
@@ -8186,15 +9653,15 @@ pub(crate) mod projection {
 
 // ── NodeFactory constructors ─────────────────────────────────────────────
 
-impl NodeFactory {
-    pub fn new_token(&self, kind: Kind) -> P<Node> {
+impl<'db> NodeFactory<'db> {
+    pub fn new_token(&self, kind: Kind) -> P<'db, Node<'db>> {
         assert!(is_token_kind(kind), "Invalid token kind");
         match kind {
             Kind::NumericLiteral => self.new_node(
                 kind,
                 NumericLiteral {
                     literal_like_node_base: LiteralLikeNodeBase {
-                        text: PackedStr::new(""),
+                        text: PackedStr::new(self.db, ""),
                         token_flags: OwnedCell::new(TokenFlags::None),
                     },
                 },
@@ -8203,7 +9670,7 @@ impl NodeFactory {
                 kind,
                 BigIntLiteral {
                     literal_like_node_base: LiteralLikeNodeBase {
-                        text: PackedStr::new(""),
+                        text: PackedStr::new(self.db, ""),
                         token_flags: OwnedCell::new(TokenFlags::None),
                     },
                 },
@@ -8212,7 +9679,7 @@ impl NodeFactory {
                 kind,
                 StringLiteral {
                     literal_like_node_base: LiteralLikeNodeBase {
-                        text: PackedStr::new(""),
+                        text: PackedStr::new(self.db, ""),
                         token_flags: OwnedCell::new(TokenFlags::None),
                     },
                 },
@@ -8221,7 +9688,7 @@ impl NodeFactory {
                 kind,
                 JsxText {
                     literal_like_node_base: LiteralLikeNodeBase {
-                        text: PackedStr::new(""),
+                        text: PackedStr::new(self.db, ""),
                         token_flags: OwnedCell::new(TokenFlags::None),
                     },
                     contains_only_trivia_white_spaces: false,
@@ -8231,7 +9698,7 @@ impl NodeFactory {
                 kind,
                 RegularExpressionLiteral {
                     literal_like_node_base: LiteralLikeNodeBase {
-                        text: PackedStr::new(""),
+                        text: PackedStr::new(self.db, ""),
                         token_flags: OwnedCell::new(TokenFlags::None),
                     },
                 },
@@ -8241,7 +9708,7 @@ impl NodeFactory {
                 NoSubstitutionTemplateLiteral {
                     template_literal_like_node_base: TemplateLiteralLikeNodeBase {
                         literal_like_node_base: LiteralLikeNodeBase {
-                            text: PackedStr::new(""),
+                            text: PackedStr::new(self.db, ""),
                             token_flags: OwnedCell::new(TokenFlags::None),
                         },
                         raw_text: "",
@@ -8255,7 +9722,7 @@ impl NodeFactory {
                 TemplateHead {
                     template_literal_like_node_base: TemplateLiteralLikeNodeBase {
                         literal_like_node_base: LiteralLikeNodeBase {
-                            text: PackedStr::new(""),
+                            text: PackedStr::new(self.db, ""),
                             token_flags: OwnedCell::new(TokenFlags::None),
                         },
                         raw_text: "",
@@ -8268,7 +9735,7 @@ impl NodeFactory {
                 TemplateMiddle {
                     template_literal_like_node_base: TemplateLiteralLikeNodeBase {
                         literal_like_node_base: LiteralLikeNodeBase {
-                            text: PackedStr::new(""),
+                            text: PackedStr::new(self.db, ""),
                             token_flags: OwnedCell::new(TokenFlags::None),
                         },
                         raw_text: "",
@@ -8281,7 +9748,7 @@ impl NodeFactory {
                 TemplateTail {
                     template_literal_like_node_base: TemplateLiteralLikeNodeBase {
                         literal_like_node_base: LiteralLikeNodeBase {
-                            text: PackedStr::new(""),
+                            text: PackedStr::new(self.db, ""),
                             token_flags: OwnedCell::new(TokenFlags::None),
                         },
                         raw_text: "",
@@ -8291,7 +9758,7 @@ impl NodeFactory {
             ),
             Kind::Identifier => self.new_identifier_token(),
             Kind::PrivateIdentifier => {
-                self.new_node(kind, PrivateIdentifier { text: PackedStr::new("") })
+                self.new_node(kind, PrivateIdentifier { text: PackedStr::new(self.db, "") })
             }
             Kind::FalseKeyword
             | Kind::ImportKeyword
@@ -8320,12 +9787,19 @@ impl NodeFactory {
         }
     }
 
-    pub fn new_private_identifier(&self, text: &'static str) -> P<Node> {
+    pub fn new_private_identifier(&self, text: &'db str) -> P<'db, Node<'db>> {
         self.text_count.set(self.text_count.get() + 1);
-        self.new_node(Kind::PrivateIdentifier, PrivateIdentifier { text: PackedStr::new(text) })
+        self.new_node(
+            Kind::PrivateIdentifier,
+            PrivateIdentifier { text: PackedStr::new(self.db, text) },
+        )
     }
 
-    pub fn new_qualified_name(&self, left: P<Node>, right: P<Node>) -> P<Node> {
+    pub fn new_qualified_name(
+        &self,
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::QualifiedName,
             QualifiedName {
@@ -8336,7 +9810,12 @@ impl NodeFactory {
         )
     }
 
-    fn update_qualified_name(&self, node: P<Node>, left: P<Node>, right: P<Node>) -> P<Node> {
+    fn update_qualified_name(
+        &self,
+        node: P<'db, Node<'db>>,
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_qualified_name();
         if left != data.left() || right != data.right() {
             return update_node(self.new_qualified_name(left, right), node, &self.hooks);
@@ -8344,11 +9823,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_computed_property_name(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_computed_property_name(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::ComputedPropertyName, ComputedPropertyName { expression })
     }
 
-    pub fn update_computed_property_name(&self, node: P<Node>, expression: P<Node>) -> P<Node> {
+    pub fn update_computed_property_name(
+        &self,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_computed_property_name();
         if expression != data.expression() {
             return update_node(self.new_computed_property_name(expression), node, &self.hooks);
@@ -8356,11 +9839,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_decorator(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_decorator(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::Decorator, Decorator { expression })
     }
 
-    fn update_decorator(&self, node: P<Node>, expression: P<Node>) -> P<Node> {
+    fn update_decorator(
+        &self,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_decorator();
         if expression != data.expression() {
             return update_node(self.new_decorator(expression), node, &self.hooks);
@@ -8368,7 +9855,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_empty_statement(&self) -> P<Node> {
+    pub fn new_empty_statement(&self) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::EmptyStatement,
             EmptyStatement { flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) } },
@@ -8377,10 +9864,10 @@ impl NodeFactory {
 
     pub fn new_if_statement(
         &self,
-        expression: P<Node>,
-        then_statement: P<Node>,
-        else_statement: Option<P<Node>>,
-    ) -> P<Node> {
+        expression: P<'db, Node<'db>>,
+        then_statement: P<'db, Node<'db>>,
+        else_statement: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::IfStatement,
             IfStatement {
@@ -8394,11 +9881,11 @@ impl NodeFactory {
 
     pub fn update_if_statement(
         &self,
-        node: P<Node>,
-        expression: P<Node>,
-        then_statement: P<Node>,
-        else_statement: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        then_statement: P<'db, Node<'db>>,
+        else_statement: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_if_statement();
         if expression != data.expression()
             || then_statement != data.then_statement()
@@ -8413,7 +9900,11 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_do_statement(&self, statement: P<Node>, expression: P<Node>) -> P<Node> {
+    pub fn new_do_statement(
+        &self,
+        statement: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::DoStatement,
             DoStatement {
@@ -8428,10 +9919,10 @@ impl NodeFactory {
 
     pub fn update_do_statement(
         &self,
-        node: P<Node>,
-        statement: P<Node>,
-        expression: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        statement: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_do_statement();
         if statement != data.statement() || expression != data.expression() {
             return update_node(self.new_do_statement(statement, expression), node, &self.hooks);
@@ -8439,7 +9930,11 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_while_statement(&self, expression: P<Node>, statement: P<Node>) -> P<Node> {
+    pub fn new_while_statement(
+        &self,
+        expression: P<'db, Node<'db>>,
+        statement: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::WhileStatement,
             WhileStatement {
@@ -8454,10 +9949,10 @@ impl NodeFactory {
 
     pub fn update_while_statement(
         &self,
-        node: P<Node>,
-        expression: P<Node>,
-        statement: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        statement: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_while_statement();
         if expression != data.expression() || statement != data.statement() {
             return update_node(self.new_while_statement(expression, statement), node, &self.hooks);
@@ -8467,11 +9962,11 @@ impl NodeFactory {
 
     pub fn new_for_statement(
         &self,
-        initializer: Option<P<Node>>,
-        condition: Option<P<Node>>,
-        incrementor: Option<P<Node>>,
-        statement: P<Node>,
-    ) -> P<Node> {
+        initializer: Option<P<'db, Node<'db>>>,
+        condition: Option<P<'db, Node<'db>>>,
+        incrementor: Option<P<'db, Node<'db>>>,
+        statement: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ForStatement,
             ForStatement {
@@ -8492,12 +9987,12 @@ impl NodeFactory {
 
     pub fn update_for_statement(
         &self,
-        node: P<Node>,
-        initializer: Option<P<Node>>,
-        condition: Option<P<Node>>,
-        incrementor: Option<P<Node>>,
-        statement: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        initializer: Option<P<'db, Node<'db>>>,
+        condition: Option<P<'db, Node<'db>>>,
+        incrementor: Option<P<'db, Node<'db>>>,
+        statement: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_for_statement();
         if initializer != data.initializer()
             || condition != data.condition()
@@ -8516,11 +10011,11 @@ impl NodeFactory {
     pub fn new_for_in_or_of_statement(
         &self,
         kind: Kind,
-        await_modifier: Option<P<Node>>,
-        initializer: P<Node>,
-        expression: P<Node>,
-        statement: P<Node>,
-    ) -> P<Node> {
+        await_modifier: Option<P<'db, Node<'db>>>,
+        initializer: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        statement: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         assert!(
             matches!(kind, Kind::ForInStatement | Kind::ForOfStatement),
             "Invalid node kind for ForInOrOfStatement"
@@ -8543,12 +10038,12 @@ impl NodeFactory {
 
     pub fn update_for_in_or_of_statement(
         &self,
-        node: P<Node>,
-        await_modifier: Option<P<Node>>,
-        initializer: P<Node>,
-        expression: P<Node>,
-        statement: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        await_modifier: Option<P<'db, Node<'db>>>,
+        initializer: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        statement: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_for_in_or_of_statement();
         if await_modifier != data.await_modifier()
             || initializer != data.initializer()
@@ -8570,7 +10065,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_break_statement(&self, label: Option<P<Node>>) -> P<Node> {
+    pub fn new_break_statement(&self, label: Option<P<'db, Node<'db>>>) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::BreakStatement,
             BreakStatement {
@@ -8580,7 +10075,11 @@ impl NodeFactory {
         )
     }
 
-    fn update_break_statement(&self, node: P<Node>, label: Option<P<Node>>) -> P<Node> {
+    fn update_break_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+        label: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_break_statement();
         if label != data.label() {
             return update_node(self.new_break_statement(label), node, &self.hooks);
@@ -8588,7 +10087,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_continue_statement(&self, label: Option<P<Node>>) -> P<Node> {
+    pub fn new_continue_statement(&self, label: Option<P<'db, Node<'db>>>) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ContinueStatement,
             ContinueStatement {
@@ -8598,7 +10097,11 @@ impl NodeFactory {
         )
     }
 
-    fn update_continue_statement(&self, node: P<Node>, label: Option<P<Node>>) -> P<Node> {
+    fn update_continue_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+        label: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_continue_statement();
         if label != data.label() {
             return update_node(self.new_continue_statement(label), node, &self.hooks);
@@ -8606,7 +10109,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_return_statement(&self, expression: Option<P<Node>>) -> P<Node> {
+    pub fn new_return_statement(&self, expression: Option<P<'db, Node<'db>>>) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ReturnStatement,
             ReturnStatement {
@@ -8616,7 +10119,11 @@ impl NodeFactory {
         )
     }
 
-    pub fn update_return_statement(&self, node: P<Node>, expression: Option<P<Node>>) -> P<Node> {
+    pub fn update_return_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+        expression: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_return_statement();
         if expression != data.expression() {
             return update_node(self.new_return_statement(expression), node, &self.hooks);
@@ -8624,7 +10131,11 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_with_statement(&self, expression: P<Node>, statement: P<Node>) -> P<Node> {
+    pub fn new_with_statement(
+        &self,
+        expression: P<'db, Node<'db>>,
+        statement: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::WithStatement,
             WithStatement {
@@ -8637,10 +10148,10 @@ impl NodeFactory {
 
     pub fn update_with_statement(
         &self,
-        node: P<Node>,
-        expression: P<Node>,
-        statement: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        statement: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_with_statement();
         if expression != data.expression() || statement != data.statement() {
             return update_node(self.new_with_statement(expression, statement), node, &self.hooks);
@@ -8648,7 +10159,11 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_switch_statement(&self, expression: P<Node>, case_block: P<Node>) -> P<Node> {
+    pub fn new_switch_statement(
+        &self,
+        expression: P<'db, Node<'db>>,
+        case_block: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::SwitchStatement,
             SwitchStatement {
@@ -8661,10 +10176,10 @@ impl NodeFactory {
 
     pub fn update_switch_statement(
         &self,
-        node: P<Node>,
-        expression: P<Node>,
-        case_block: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        case_block: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_switch_statement();
         if expression != data.expression() || case_block != data.case_block() {
             return update_node(
@@ -8676,7 +10191,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_case_block(&self, clauses: P<NodeList>) -> P<Node> {
+    pub fn new_case_block(&self, clauses: P<'db, NodeList<'db>>) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::CaseBlock,
             CaseBlock {
@@ -8689,7 +10204,11 @@ impl NodeFactory {
         )
     }
 
-    fn update_case_block(&self, node: P<Node>, clauses: P<NodeList>) -> P<Node> {
+    fn update_case_block(
+        &self,
+        node: P<'db, Node<'db>>,
+        clauses: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_case_block();
         if clauses != data.clauses() {
             return update_node(self.new_case_block(clauses), node, &self.hooks);
@@ -8697,7 +10216,11 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_case_clause(&self, expression: P<Node>, statements: P<NodeList>) -> P<Node> {
+    pub fn new_case_clause(
+        &self,
+        expression: P<'db, Node<'db>>,
+        statements: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::CaseClause,
             CaseClause {
@@ -8712,10 +10235,10 @@ impl NodeFactory {
 
     pub fn update_case_clause(
         &self,
-        node: P<Node>,
-        expression: P<Node>,
-        statements: P<NodeList>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        statements: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_case_clause();
         if expression != data.expression() || statements != data.statements() {
             return update_node(self.new_case_clause(expression, statements), node, &self.hooks);
@@ -8723,7 +10246,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_default_clause(&self, statements: P<NodeList>) -> P<Node> {
+    pub fn new_default_clause(&self, statements: P<'db, NodeList<'db>>) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::DefaultClause,
             DefaultClause {
@@ -8735,7 +10258,11 @@ impl NodeFactory {
         )
     }
 
-    pub fn update_default_clause(&self, node: P<Node>, statements: P<NodeList>) -> P<Node> {
+    pub fn update_default_clause(
+        &self,
+        node: P<'db, Node<'db>>,
+        statements: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_default_clause();
         if statements != data.statements() {
             return update_node(self.new_default_clause(statements), node, &self.hooks);
@@ -8743,7 +10270,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_throw_statement(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_throw_statement(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ThrowStatement,
             ThrowStatement {
@@ -8753,7 +10280,11 @@ impl NodeFactory {
         )
     }
 
-    fn update_throw_statement(&self, node: P<Node>, expression: P<Node>) -> P<Node> {
+    fn update_throw_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_throw_statement();
         if expression != data.expression() {
             return update_node(self.new_throw_statement(expression), node, &self.hooks);
@@ -8763,10 +10294,10 @@ impl NodeFactory {
 
     pub fn new_try_statement(
         &self,
-        try_block: P<Node>,
-        catch_clause: Option<P<Node>>,
-        finally_block: Option<P<Node>>,
-    ) -> P<Node> {
+        try_block: P<'db, Node<'db>>,
+        catch_clause: Option<P<'db, Node<'db>>>,
+        finally_block: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::TryStatement,
             TryStatement {
@@ -8780,11 +10311,11 @@ impl NodeFactory {
 
     pub fn update_try_statement(
         &self,
-        node: P<Node>,
-        try_block: P<Node>,
-        catch_clause: Option<P<Node>>,
-        finally_block: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        try_block: P<'db, Node<'db>>,
+        catch_clause: Option<P<'db, Node<'db>>>,
+        finally_block: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_try_statement();
         if try_block != data.try_block()
             || catch_clause != data.catch_clause()
@@ -8801,9 +10332,9 @@ impl NodeFactory {
 
     pub fn new_catch_clause(
         &self,
-        variable_declaration: Option<P<Node>>,
-        block: P<Node>,
-    ) -> P<Node> {
+        variable_declaration: Option<P<'db, Node<'db>>>,
+        block: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::CatchClause,
             CatchClause {
@@ -8819,10 +10350,10 @@ impl NodeFactory {
 
     pub fn update_catch_clause(
         &self,
-        node: P<Node>,
-        variable_declaration: Option<P<Node>>,
-        block: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        variable_declaration: Option<P<'db, Node<'db>>>,
+        block: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_catch_clause();
         if variable_declaration != data.variable_declaration() || block != data.block() {
             return update_node(
@@ -8834,14 +10365,18 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_debugger_statement(&self) -> P<Node> {
+    pub fn new_debugger_statement(&self) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::DebuggerStatement,
             DebuggerStatement { flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) } },
         )
     }
 
-    pub fn new_labeled_statement(&self, label: P<Node>, statement: P<Node>) -> P<Node> {
+    pub fn new_labeled_statement(
+        &self,
+        label: P<'db, Node<'db>>,
+        statement: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::LabeledStatement,
             LabeledStatement {
@@ -8854,10 +10389,10 @@ impl NodeFactory {
 
     pub fn update_labeled_statement(
         &self,
-        node: P<Node>,
-        label: P<Node>,
-        statement: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        label: P<'db, Node<'db>>,
+        statement: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_labeled_statement();
         if label != data.label() || statement != data.statement() {
             return update_node(self.new_labeled_statement(label, statement), node, &self.hooks);
@@ -8865,7 +10400,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_expression_statement(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_expression_statement(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ExpressionStatement,
             ExpressionStatement {
@@ -8875,7 +10410,11 @@ impl NodeFactory {
         )
     }
 
-    pub fn update_expression_statement(&self, node: P<Node>, expression: P<Node>) -> P<Node> {
+    pub fn update_expression_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_expression_statement();
         if expression != data.expression() {
             return update_node(self.new_expression_statement(expression), node, &self.hooks);
@@ -8883,7 +10422,11 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_block(&self, statements: P<NodeList>, multi_line: bool) -> P<Node> {
+    pub fn new_block(
+        &self,
+        statements: P<'db, NodeList<'db>>,
+        multi_line: bool,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::Block,
             Block {
@@ -8900,10 +10443,10 @@ impl NodeFactory {
 
     pub fn update_block(
         &self,
-        node: P<Node>,
-        statements: P<NodeList>,
+        node: P<'db, Node<'db>>,
+        statements: P<'db, NodeList<'db>>,
         multi_line: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let data = node.as_block();
         if statements != data.statements() || multi_line != data.multi_line() {
             return update_node(self.new_block(statements, multi_line), node, &self.hooks);
@@ -8913,9 +10456,9 @@ impl NodeFactory {
 
     pub fn new_variable_statement(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        declaration_list: P<Node>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        declaration_list: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::VariableStatement,
             VariableStatement {
@@ -8928,10 +10471,10 @@ impl NodeFactory {
 
     pub fn update_variable_statement(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        declaration_list: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        declaration_list: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_variable_statement();
         if modifiers != data.modifiers() || declaration_list != data.declaration_list() {
             return update_node(
@@ -8945,11 +10488,11 @@ impl NodeFactory {
 
     pub fn new_variable_declaration(
         &self,
-        name: P<Node>,
-        exclamation_token: Option<P<Node>>,
-        type_node: Option<P<Node>>,
-        initializer: Option<P<Node>>,
-    ) -> P<Node> {
+        name: P<'db, Node<'db>>,
+        exclamation_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::VariableDeclaration,
             VariableDeclaration {
@@ -8965,12 +10508,12 @@ impl NodeFactory {
 
     pub fn update_variable_declaration(
         &self,
-        node: P<Node>,
-        name: P<Node>,
-        exclamation_token: Option<P<Node>>,
-        type_node: Option<P<Node>>,
-        initializer: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
+        exclamation_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_variable_declaration();
         if name != data.name()
             || exclamation_token != data.exclamation_token()
@@ -8988,9 +10531,9 @@ impl NodeFactory {
 
     pub fn new_variable_declaration_list(
         &self,
-        declarations: P<NodeList>,
+        declarations: P<'db, NodeList<'db>>,
         flags: NodeFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let node =
             self.new_node(Kind::VariableDeclarationList, VariableDeclarationList { declarations });
         node.flags.set(flags);
@@ -8999,10 +10542,10 @@ impl NodeFactory {
 
     pub fn update_variable_declaration_list(
         &self,
-        node: P<Node>,
-        declarations: P<NodeList>,
+        node: P<'db, Node<'db>>,
+        declarations: P<'db, NodeList<'db>>,
         flags: NodeFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let data = node.as_variable_declaration_list();
         if declarations != data.declarations() || flags != node.flags.get() {
             return update_node(
@@ -9014,7 +10557,11 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_binding_pattern(&self, kind: Kind, elements: P<NodeList>) -> P<Node> {
+    pub fn new_binding_pattern(
+        &self,
+        kind: Kind,
+        elements: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         assert!(
             matches!(kind, Kind::ObjectBindingPattern | Kind::ArrayBindingPattern),
             "Invalid node kind for BindingPattern"
@@ -9022,7 +10569,11 @@ impl NodeFactory {
         self.new_node(kind, BindingPattern { elements })
     }
 
-    fn update_binding_pattern(&self, node: P<Node>, elements: P<NodeList>) -> P<Node> {
+    fn update_binding_pattern(
+        &self,
+        node: P<'db, Node<'db>>,
+        elements: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_binding_pattern();
         if elements != data.elements() {
             return update_node(self.new_binding_pattern(node.kind(), elements), node, &self.hooks);
@@ -9032,13 +10583,13 @@ impl NodeFactory {
 
     pub fn new_parameter_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        dot_dot_dot_token: Option<P<Node>>,
-        name: P<Node>,
-        question_token: Option<P<Node>>,
-        type_node: Option<P<Node>>,
-        initializer: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        dot_dot_dot_token: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
+        question_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::Parameter,
             ParameterDeclaration {
@@ -9048,8 +10599,8 @@ impl NodeFactory {
                 question_token: OwnedCell::new(question_token),
                 type_: OwnedCell::new(type_node),
                 rare: if dot_dot_dot_token.is_some() || initializer.is_some() {
-                    Some(P::new_in(
-                        self.is_scratch(),
+                    Some(P::new(
+                        self.db,
                         ParameterDeclarationRare { dot_dot_dot_token, initializer },
                     ))
                 } else {
@@ -9061,14 +10612,14 @@ impl NodeFactory {
 
     pub fn update_parameter_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        dot_dot_dot_token: Option<P<Node>>,
-        name: P<Node>,
-        question_token: Option<P<Node>>,
-        type_node: Option<P<Node>>,
-        initializer: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        dot_dot_dot_token: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
+        question_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_parameter_declaration();
         if modifiers != data.modifiers()
             || dot_dot_dot_token != data.dot_dot_dot_token()
@@ -9095,11 +10646,11 @@ impl NodeFactory {
 
     pub fn new_binding_element(
         &self,
-        dot_dot_dot_token: Option<P<Node>>,
-        property_name: Option<P<Node>>,
-        name: Option<P<Node>>,
-        initializer: Option<P<Node>>,
-    ) -> P<Node> {
+        dot_dot_dot_token: Option<P<'db, Node<'db>>>,
+        property_name: Option<P<'db, Node<'db>>>,
+        name: Option<P<'db, Node<'db>>>,
+        initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::BindingElement,
             BindingElement {
@@ -9111,8 +10662,8 @@ impl NodeFactory {
                     || property_name.is_some()
                     || initializer.is_some()
                 {
-                    Some(P::new_in(
-                        self.is_scratch(),
+                    Some(P::new(
+                        self.db,
                         BindingElementRare { dot_dot_dot_token, property_name, initializer },
                     ))
                 } else {
@@ -9124,12 +10675,12 @@ impl NodeFactory {
 
     pub fn update_binding_element(
         &self,
-        node: P<Node>,
-        dot_dot_dot_token: Option<P<Node>>,
-        property_name: Option<P<Node>>,
-        name: Option<P<Node>>,
-        initializer: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        dot_dot_dot_token: Option<P<'db, Node<'db>>>,
+        property_name: Option<P<'db, Node<'db>>>,
+        name: Option<P<'db, Node<'db>>>,
+        initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_binding_element();
         if dot_dot_dot_token != data.dot_dot_dot_token()
             || property_name != data.property_name()
@@ -9145,7 +10696,10 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_missing_declaration(&self, modifiers: Option<P<ModifierList>>) -> P<Node> {
+    pub fn new_missing_declaration(
+        &self,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::MissingDeclaration,
             MissingDeclaration {
@@ -9158,9 +10712,9 @@ impl NodeFactory {
 
     fn update_missing_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_missing_declaration();
         if modifiers != data.modifiers() {
             return update_node(self.new_missing_declaration(modifiers), node, &self.hooks);
@@ -9170,15 +10724,15 @@ impl NodeFactory {
 
     pub fn new_function_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        asterisk_token: Option<P<Node>>,
-        name: Option<P<Node>>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-        full_signature: Option<P<Node>>,
-        body: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        asterisk_token: Option<P<'db, Node<'db>>>,
+        name: Option<P<'db, Node<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        full_signature: Option<P<'db, Node<'db>>>,
+        body: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::FunctionDeclaration,
             FunctionDeclaration {
@@ -9205,16 +10759,16 @@ impl NodeFactory {
 
     pub fn update_function_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        asterisk_token: Option<P<Node>>,
-        name: Option<P<Node>>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-        full_signature: Option<P<Node>>,
-        body: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        asterisk_token: Option<P<'db, Node<'db>>>,
+        name: Option<P<'db, Node<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        full_signature: Option<P<'db, Node<'db>>>,
+        body: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_function_declaration();
         if modifiers != data.modifiers()
             || asterisk_token != data.asterisk_token()
@@ -9245,12 +10799,12 @@ impl NodeFactory {
 
     pub fn new_class_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: Option<P<Node>>,
-        type_parameters: Option<P<NodeList>>,
-        heritage_clauses: Option<P<NodeList>>,
-        members: P<NodeList>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: Option<P<'db, Node<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        heritage_clauses: Option<P<'db, NodeList<'db>>>,
+        members: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ClassDeclaration,
             ClassDeclaration {
@@ -9274,13 +10828,13 @@ impl NodeFactory {
 
     pub fn update_class_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        name: Option<P<Node>>,
-        type_parameters: Option<P<NodeList>>,
-        heritage_clauses: Option<P<NodeList>>,
-        members: P<NodeList>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: Option<P<'db, Node<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        heritage_clauses: Option<P<'db, NodeList<'db>>>,
+        members: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_class_declaration();
         if modifiers != data.modifiers()
             || name != data.name()
@@ -9305,12 +10859,12 @@ impl NodeFactory {
 
     pub fn new_class_expression(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: Option<P<Node>>,
-        type_parameters: Option<P<NodeList>>,
-        heritage_clauses: Option<P<NodeList>>,
-        members: P<NodeList>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: Option<P<'db, Node<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        heritage_clauses: Option<P<'db, NodeList<'db>>>,
+        members: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ClassExpression,
             ClassExpression {
@@ -9333,13 +10887,13 @@ impl NodeFactory {
 
     pub fn update_class_expression(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        name: Option<P<Node>>,
-        type_parameters: Option<P<NodeList>>,
-        heritage_clauses: Option<P<NodeList>>,
-        members: P<NodeList>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: Option<P<'db, Node<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        heritage_clauses: Option<P<'db, NodeList<'db>>>,
+        members: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_class_expression();
         if modifiers != data.modifiers()
             || name != data.name()
@@ -9362,16 +10916,20 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_heritage_clause(&self, token: Kind, types: P<NodeList>) -> P<Node> {
+    pub fn new_heritage_clause(
+        &self,
+        token: Kind,
+        types: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::HeritageClause, HeritageClause { token, types: OwnedCell::new(types) })
     }
 
     pub fn update_heritage_clause(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         token: Kind,
-        types: P<NodeList>,
-    ) -> P<Node> {
+        types: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_heritage_clause();
         if token != data.token() || types != data.types() {
             return update_node(self.new_heritage_clause(token, types), node, &self.hooks);
@@ -9381,12 +10939,12 @@ impl NodeFactory {
 
     pub fn new_interface_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        type_parameters: Option<P<NodeList>>,
-        heritage_clauses: Option<P<NodeList>>,
-        members: P<NodeList>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        heritage_clauses: Option<P<'db, NodeList<'db>>>,
+        members: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::InterfaceDeclaration,
             InterfaceDeclaration {
@@ -9404,13 +10962,13 @@ impl NodeFactory {
 
     pub fn update_interface_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        type_parameters: Option<P<NodeList>>,
-        heritage_clauses: Option<P<NodeList>>,
-        members: P<NodeList>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        heritage_clauses: Option<P<'db, NodeList<'db>>>,
+        members: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_interface_declaration();
         if modifiers != data.modifiers()
             || name != data.name()
@@ -9435,11 +10993,11 @@ impl NodeFactory {
 
     pub fn new_type_alias_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        type_parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::TypeAliasDeclaration,
             TypeAliasDeclaration {
@@ -9460,11 +11018,11 @@ impl NodeFactory {
 
     pub fn new_js_type_alias_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        type_parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSTypeAliasDeclaration,
             TypeAliasDeclaration {
@@ -9485,12 +11043,12 @@ impl NodeFactory {
 
     pub fn update_type_alias_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        type_parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_type_alias_declaration();
         if modifiers != data.modifiers()
             || name != data.name()
@@ -9511,7 +11069,11 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_enum_member(&self, name: P<Node>, initializer: Option<P<Node>>) -> P<Node> {
+    pub fn new_enum_member(
+        &self,
+        name: P<'db, Node<'db>>,
+        initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::EnumMember,
             EnumMember {
@@ -9528,10 +11090,10 @@ impl NodeFactory {
 
     pub fn update_enum_member(
         &self,
-        node: P<Node>,
-        name: P<Node>,
-        initializer: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
+        initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_enum_member();
         if name != data.name() || initializer != data.initializer() {
             return update_node(self.new_enum_member(name, initializer), node, &self.hooks);
@@ -9541,10 +11103,10 @@ impl NodeFactory {
 
     pub fn new_enum_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        members: P<NodeList>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        members: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::EnumDeclaration,
             EnumDeclaration {
@@ -9560,11 +11122,11 @@ impl NodeFactory {
 
     pub fn update_enum_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        members: P<NodeList>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        members: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_enum_declaration();
         if modifiers != data.modifiers() || name != data.name() || members != data.members() {
             return update_node(
@@ -9576,7 +11138,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_module_block(&self, statements: P<NodeList>) -> P<Node> {
+    pub fn new_module_block(&self, statements: P<'db, NodeList<'db>>) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ModuleBlock,
             ModuleBlock {
@@ -9586,7 +11148,11 @@ impl NodeFactory {
         )
     }
 
-    pub fn update_module_block(&self, node: P<Node>, statements: P<NodeList>) -> P<Node> {
+    pub fn update_module_block(
+        &self,
+        node: P<'db, Node<'db>>,
+        statements: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_module_block();
         if statements != data.statements() {
             return update_node(self.new_module_block(statements), node, &self.hooks);
@@ -9594,7 +11160,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_not_emitted_statement(&self) -> P<Node> {
+    pub fn new_not_emitted_statement(&self) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::NotEmittedStatement,
             NotEmittedStatement {
@@ -9603,7 +11169,7 @@ impl NodeFactory {
         )
     }
 
-    pub fn new_not_emitted_type_element(&self) -> P<Node> {
+    pub fn new_not_emitted_type_element(&self) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::NotEmittedTypeElement,
             NotEmittedTypeElement {
@@ -9614,11 +11180,11 @@ impl NodeFactory {
 
     pub fn new_import_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        import_clause: Option<P<Node>>,
-        module_specifier: P<Node>,
-        attributes: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        import_clause: Option<P<'db, Node<'db>>>,
+        module_specifier: P<'db, Node<'db>>,
+        attributes: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ImportDeclaration,
             ImportDeclaration {
@@ -9634,11 +11200,11 @@ impl NodeFactory {
 
     pub fn new_js_import_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        import_clause: Option<P<Node>>,
-        module_specifier: P<Node>,
-        attributes: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        import_clause: Option<P<'db, Node<'db>>>,
+        module_specifier: P<'db, Node<'db>>,
+        attributes: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSImportDeclaration,
             ImportDeclaration {
@@ -9654,12 +11220,12 @@ impl NodeFactory {
 
     pub fn update_import_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        import_clause: Option<P<Node>>,
-        module_specifier: P<Node>,
-        attributes: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        import_clause: Option<P<'db, Node<'db>>>,
+        module_specifier: P<'db, Node<'db>>,
+        attributes: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_import_declaration();
         if modifiers != data.modifiers()
             || import_clause != data.import_clause()
@@ -9686,11 +11252,18 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_external_module_reference(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_external_module_reference(
+        &self,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::ExternalModuleReference, ExternalModuleReference { expression })
     }
 
-    pub fn update_external_module_reference(&self, node: P<Node>, expression: P<Node>) -> P<Node> {
+    pub fn update_external_module_reference(
+        &self,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_external_module_reference();
         if expression != data.expression() {
             return update_node(self.new_external_module_reference(expression), node, &self.hooks);
@@ -9698,7 +11271,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_namespace_import(&self, name: P<Node>) -> P<Node> {
+    pub fn new_namespace_import(&self, name: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::NamespaceImport,
             NamespaceImport {
@@ -9709,7 +11282,11 @@ impl NodeFactory {
         )
     }
 
-    fn update_namespace_import(&self, node: P<Node>, name: P<Node>) -> P<Node> {
+    fn update_namespace_import(
+        &self,
+        node: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_namespace_import();
         if name != data.name() {
             return update_node(self.new_namespace_import(name), node, &self.hooks);
@@ -9717,11 +11294,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_named_imports(&self, elements: P<NodeList>) -> P<Node> {
+    pub fn new_named_imports(&self, elements: P<'db, NodeList<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::NamedImports, NamedImports { elements })
     }
 
-    pub fn update_named_imports(&self, node: P<Node>, elements: P<NodeList>) -> P<Node> {
+    pub fn update_named_imports(
+        &self,
+        node: P<'db, Node<'db>>,
+        elements: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_named_imports();
         if elements != data.elements() {
             return update_node(self.new_named_imports(elements), node, &self.hooks);
@@ -9731,11 +11312,11 @@ impl NodeFactory {
 
     pub fn new_export_assignment(
         &self,
-        modifiers: Option<P<ModifierList>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
         is_export_equals: bool,
-        type_node: Option<P<Node>>,
-        expression: P<Node>,
-    ) -> P<Node> {
+        type_node: Option<P<'db, Node<'db>>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ExportAssignment,
             ExportAssignment {
@@ -9751,12 +11332,12 @@ impl NodeFactory {
 
     pub fn update_export_assignment(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
         is_export_equals: bool,
-        type_node: Option<P<Node>>,
-        expression: P<Node>,
-    ) -> P<Node> {
+        type_node: Option<P<'db, Node<'db>>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_export_assignment();
         if modifiers != data.modifiers()
             || is_export_equals != data.is_export_equals()
@@ -9774,9 +11355,9 @@ impl NodeFactory {
 
     pub fn new_namespace_export_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::NamespaceExportDeclaration,
             NamespaceExportDeclaration {
@@ -9790,10 +11371,10 @@ impl NodeFactory {
 
     fn update_namespace_export_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_namespace_export_declaration();
         if modifiers != data.modifiers() || name != data.name() {
             return update_node(
@@ -9805,7 +11386,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_namespace_export(&self, name: P<Node>) -> P<Node> {
+    pub fn new_namespace_export(&self, name: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::NamespaceExport,
             NamespaceExport {
@@ -9815,7 +11396,11 @@ impl NodeFactory {
         )
     }
 
-    fn update_namespace_export(&self, node: P<Node>, name: P<Node>) -> P<Node> {
+    fn update_namespace_export(
+        &self,
+        node: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_namespace_export();
         if name != data.name() {
             return update_node(self.new_namespace_export(name), node, &self.hooks);
@@ -9823,11 +11408,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_named_exports(&self, elements: P<NodeList>) -> P<Node> {
+    pub fn new_named_exports(&self, elements: P<'db, NodeList<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::NamedExports, NamedExports { elements })
     }
 
-    pub fn update_named_exports(&self, node: P<Node>, elements: P<NodeList>) -> P<Node> {
+    pub fn update_named_exports(
+        &self,
+        node: P<'db, Node<'db>>,
+        elements: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_named_exports();
         if elements != data.elements() {
             return update_node(self.new_named_exports(elements), node, &self.hooks);
@@ -9838,9 +11427,9 @@ impl NodeFactory {
     pub fn new_export_specifier(
         &self,
         is_type_only: bool,
-        property_name: Option<P<Node>>,
-        name: P<Node>,
-    ) -> P<Node> {
+        property_name: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ExportSpecifier,
             ExportSpecifier {
@@ -9855,11 +11444,11 @@ impl NodeFactory {
 
     fn update_export_specifier(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         is_type_only: bool,
-        property_name: Option<P<Node>>,
-        name: P<Node>,
-    ) -> P<Node> {
+        property_name: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_export_specifier();
         if is_type_only != data.is_type_only()
             || property_name != data.property_name()
@@ -9876,10 +11465,10 @@ impl NodeFactory {
 
     pub fn new_call_signature_declaration(
         &self,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::CallSignature,
             CallSignatureDeclaration {
@@ -9900,11 +11489,11 @@ impl NodeFactory {
 
     pub fn update_call_signature_declaration(
         &self,
-        node: P<Node>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_call_signature_declaration();
         if type_parameters != data.type_parameters()
             || parameters != data.parameters()
@@ -9921,10 +11510,10 @@ impl NodeFactory {
 
     pub fn new_construct_signature_declaration(
         &self,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ConstructSignature,
             ConstructSignatureDeclaration {
@@ -9945,11 +11534,11 @@ impl NodeFactory {
 
     pub fn update_construct_signature_declaration(
         &self,
-        node: P<Node>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_construct_signature_declaration();
         if type_parameters != data.type_parameters()
             || parameters != data.parameters()
@@ -9966,13 +11555,13 @@ impl NodeFactory {
 
     pub fn new_constructor_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-        full_signature: Option<P<Node>>,
-        body: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        full_signature: Option<P<'db, Node<'db>>>,
+        body: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::Constructor,
             ConstructorDeclaration {
@@ -10000,14 +11589,14 @@ impl NodeFactory {
 
     pub fn update_constructor_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-        full_signature: Option<P<Node>>,
-        body: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        full_signature: Option<P<'db, Node<'db>>>,
+        body: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_constructor_declaration();
         if modifiers != data.modifiers()
             || type_parameters != data.type_parameters()
@@ -10034,14 +11623,14 @@ impl NodeFactory {
 
     pub fn new_get_accessor_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-        full_signature: Option<P<Node>>,
-        body: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        full_signature: Option<P<'db, Node<'db>>>,
+        body: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::GetAccessor,
             GetAccessorDeclaration {
@@ -10073,15 +11662,15 @@ impl NodeFactory {
 
     pub fn update_get_accessor_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-        full_signature: Option<P<Node>>,
-        body: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        full_signature: Option<P<'db, Node<'db>>>,
+        body: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_get_accessor_declaration();
         if modifiers != data.modifiers()
             || name != data.name()
@@ -10110,14 +11699,14 @@ impl NodeFactory {
 
     pub fn new_set_accessor_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-        full_signature: Option<P<Node>>,
-        body: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        full_signature: Option<P<'db, Node<'db>>>,
+        body: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::SetAccessor,
             SetAccessorDeclaration {
@@ -10149,15 +11738,15 @@ impl NodeFactory {
 
     pub fn update_set_accessor_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-        full_signature: Option<P<Node>>,
-        body: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        full_signature: Option<P<'db, Node<'db>>>,
+        body: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_set_accessor_declaration();
         if modifiers != data.modifiers()
             || name != data.name()
@@ -10186,10 +11775,10 @@ impl NodeFactory {
 
     pub fn new_index_signature_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::IndexSignature,
             IndexSignatureDeclaration {
@@ -10211,11 +11800,11 @@ impl NodeFactory {
 
     pub fn update_index_signature_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_index_signature_declaration();
         if modifiers != data.modifiers()
             || parameters != data.parameters()
@@ -10232,13 +11821,13 @@ impl NodeFactory {
 
     pub fn new_method_signature_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        postfix_token: Option<P<Node>>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        postfix_token: Option<P<'db, Node<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::MethodSignature,
             MethodSignatureDeclaration {
@@ -10264,14 +11853,14 @@ impl NodeFactory {
 
     pub fn update_method_signature_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        postfix_token: Option<P<Node>>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        postfix_token: Option<P<'db, Node<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_method_signature_declaration();
         if modifiers != data.modifiers()
             || name != data.name()
@@ -10298,16 +11887,16 @@ impl NodeFactory {
 
     pub fn new_method_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        asterisk_token: Option<P<Node>>,
-        name: P<Node>,
-        postfix_token: Option<P<Node>>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-        full_signature: Option<P<Node>>,
-        body: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        asterisk_token: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
+        postfix_token: Option<P<'db, Node<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        full_signature: Option<P<'db, Node<'db>>>,
+        body: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::MethodDeclaration,
             MethodDeclaration {
@@ -10335,17 +11924,17 @@ impl NodeFactory {
 
     pub fn update_method_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        asterisk_token: Option<P<Node>>,
-        name: P<Node>,
-        postfix_token: Option<P<Node>>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-        full_signature: Option<P<Node>>,
-        body: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        asterisk_token: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
+        postfix_token: Option<P<'db, Node<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        full_signature: Option<P<'db, Node<'db>>>,
+        body: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_method_declaration();
         if modifiers != data.modifiers()
             || asterisk_token != data.asterisk_token()
@@ -10378,12 +11967,12 @@ impl NodeFactory {
 
     pub fn new_property_signature_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        postfix_token: Option<P<Node>>,
-        type_node: Option<P<Node>>,
-        initializer: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        postfix_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::PropertySignature,
             PropertySignatureDeclaration {
@@ -10401,13 +11990,13 @@ impl NodeFactory {
 
     pub fn update_property_signature_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        postfix_token: Option<P<Node>>,
-        type_node: Option<P<Node>>,
-        initializer: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        postfix_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_property_signature_declaration();
         if modifiers != data.modifiers()
             || name != data.name()
@@ -10432,12 +12021,12 @@ impl NodeFactory {
 
     pub fn new_property_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        postfix_token: Option<P<Node>>,
-        type_node: Option<P<Node>>,
-        initializer: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        postfix_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::PropertyDeclaration,
             PropertyDeclaration {
@@ -10455,13 +12044,13 @@ impl NodeFactory {
 
     pub fn update_property_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        postfix_token: Option<P<Node>>,
-        type_node: Option<P<Node>>,
-        initializer: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        postfix_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_property_declaration();
         if modifiers != data.modifiers()
             || name != data.name()
@@ -10484,7 +12073,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_semicolon_class_element(&self) -> P<Node> {
+    pub fn new_semicolon_class_element(&self) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::SemicolonClassElement,
             SemicolonClassElement {
@@ -10495,9 +12084,9 @@ impl NodeFactory {
 
     pub fn new_class_static_block_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        body: P<Node>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        body: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ClassStaticBlockDeclaration,
             ClassStaticBlockDeclaration {
@@ -10515,10 +12104,10 @@ impl NodeFactory {
 
     fn update_class_static_block_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        body: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        body: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_class_static_block_declaration();
         if modifiers != data.modifiers() || body != data.body() {
             return update_node(
@@ -10530,11 +12119,11 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_omitted_expression(&self) -> P<Node> {
+    pub fn new_omitted_expression(&self) -> P<'db, Node<'db>> {
         self.new_node(Kind::OmittedExpression, OmittedExpression)
     }
 
-    pub fn new_keyword_expression(&self, kind: Kind) -> P<Node> {
+    pub fn new_keyword_expression(&self, kind: Kind) -> P<'db, Node<'db>> {
         assert!(
             matches!(
                 kind,
@@ -10553,39 +12142,47 @@ impl NodeFactory {
         )
     }
 
-    pub fn new_string_literal(&self, text: &'static str, token_flags: TokenFlags) -> P<Node> {
+    pub fn new_string_literal(&self, text: &'db str, token_flags: TokenFlags) -> P<'db, Node<'db>> {
         self.text_count.set(self.text_count.get() + 1);
         self.new_node(
             Kind::StringLiteral,
             StringLiteral {
                 literal_like_node_base: LiteralLikeNodeBase {
-                    text: PackedStr::new(text),
+                    text: PackedStr::new(self.db, text),
                     token_flags: OwnedCell::new(token_flags & TokenFlags::StringLiteralFlags),
                 },
             },
         )
     }
 
-    pub fn new_numeric_literal(&self, text: &'static str, token_flags: TokenFlags) -> P<Node> {
+    pub fn new_numeric_literal(
+        &self,
+        text: &'db str,
+        token_flags: TokenFlags,
+    ) -> P<'db, Node<'db>> {
         self.text_count.set(self.text_count.get() + 1);
         self.new_node(
             Kind::NumericLiteral,
             NumericLiteral {
                 literal_like_node_base: LiteralLikeNodeBase {
-                    text: PackedStr::new(text),
+                    text: PackedStr::new(self.db, text),
                     token_flags: OwnedCell::new(token_flags & TokenFlags::NumericLiteralFlags),
                 },
             },
         )
     }
 
-    pub fn new_big_int_literal(&self, text: &'static str, token_flags: TokenFlags) -> P<Node> {
+    pub fn new_big_int_literal(
+        &self,
+        text: &'db str,
+        token_flags: TokenFlags,
+    ) -> P<'db, Node<'db>> {
         self.text_count.set(self.text_count.get() + 1);
         self.new_node(
             Kind::BigIntLiteral,
             BigIntLiteral {
                 literal_like_node_base: LiteralLikeNodeBase {
-                    text: PackedStr::new(text),
+                    text: PackedStr::new(self.db, text),
                     token_flags: OwnedCell::new(token_flags & TokenFlags::NumericLiteralFlags),
                 },
             },
@@ -10594,15 +12191,15 @@ impl NodeFactory {
 
     pub fn new_regular_expression_literal(
         &self,
-        text: &'static str,
+        text: &'db str,
         token_flags: TokenFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.text_count.set(self.text_count.get() + 1);
         self.new_node(
             Kind::RegularExpressionLiteral,
             RegularExpressionLiteral {
                 literal_like_node_base: LiteralLikeNodeBase {
-                    text: PackedStr::new(text),
+                    text: PackedStr::new(self.db, text),
                     token_flags: OwnedCell::new(
                         token_flags & TokenFlags::RegularExpressionLiteralFlags,
                     ),
@@ -10613,16 +12210,16 @@ impl NodeFactory {
 
     pub fn new_no_substitution_template_literal(
         &self,
-        text: &'static str,
+        text: &'db str,
         template_flags: TokenFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.text_count.set(self.text_count.get() + 1);
         self.new_node(
             Kind::NoSubstitutionTemplateLiteral,
             NoSubstitutionTemplateLiteral {
                 template_literal_like_node_base: TemplateLiteralLikeNodeBase {
                     literal_like_node_base: LiteralLikeNodeBase {
-                        text: PackedStr::new(text),
+                        text: PackedStr::new(self.db, text),
                         token_flags: OwnedCell::new(TokenFlags::None),
                     },
                     raw_text: "",
@@ -10635,12 +12232,12 @@ impl NodeFactory {
 
     pub fn new_binary_expression(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        left: P<Node>,
-        type_node: Option<P<Node>>,
-        operator_token: P<Node>,
-        right: P<Node>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        left: P<'db, Node<'db>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        operator_token: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::BinaryExpression,
             BinaryExpression {
@@ -10656,13 +12253,13 @@ impl NodeFactory {
 
     pub fn update_binary_expression(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        left: P<Node>,
-        type_node: Option<P<Node>>,
-        operator_token: P<Node>,
-        right: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        left: P<'db, Node<'db>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        operator_token: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_binary_expression();
         if modifiers != data.modifiers()
             || left != data.left()
@@ -10679,16 +12276,20 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_prefix_unary_expression(&self, operator: Kind, operand: P<Node>) -> P<Node> {
+    pub fn new_prefix_unary_expression(
+        &self,
+        operator: Kind,
+        operand: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::PrefixUnaryExpression, PrefixUnaryExpression { operator, operand })
     }
 
     pub fn update_prefix_unary_expression(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         operator: Kind,
-        operand: P<Node>,
-    ) -> P<Node> {
+        operand: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_prefix_unary_expression();
         if operator != data.operator() || operand != data.operand() {
             return update_node(
@@ -10700,16 +12301,20 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_postfix_unary_expression(&self, operand: P<Node>, operator: Kind) -> P<Node> {
+    pub fn new_postfix_unary_expression(
+        &self,
+        operand: P<'db, Node<'db>>,
+        operator: Kind,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::PostfixUnaryExpression, PostfixUnaryExpression { operand, operator })
     }
 
     pub fn update_postfix_unary_expression(
         &self,
-        node: P<Node>,
-        operand: P<Node>,
+        node: P<'db, Node<'db>>,
+        operand: P<'db, Node<'db>>,
         operator: Kind,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let data = node.as_postfix_unary_expression();
         if operand != data.operand() || operator != data.operator() {
             return update_node(
@@ -10723,18 +12328,18 @@ impl NodeFactory {
 
     pub fn new_yield_expression(
         &self,
-        asterisk_token: Option<P<Node>>,
-        expression: Option<P<Node>>,
-    ) -> P<Node> {
+        asterisk_token: Option<P<'db, Node<'db>>>,
+        expression: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::YieldExpression, YieldExpression { asterisk_token, expression })
     }
 
     pub fn update_yield_expression(
         &self,
-        node: P<Node>,
-        asterisk_token: Option<P<Node>>,
-        expression: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        asterisk_token: Option<P<'db, Node<'db>>>,
+        expression: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_yield_expression();
         if asterisk_token != data.asterisk_token() || expression != data.expression() {
             return update_node(
@@ -10748,14 +12353,14 @@ impl NodeFactory {
 
     pub fn new_arrow_function(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-        full_signature: Option<P<Node>>,
-        equals_greater_than_token: Option<P<Node>>,
-        body: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        full_signature: Option<P<'db, Node<'db>>>,
+        equals_greater_than_token: Option<P<'db, Node<'db>>>,
+        body: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let equals_greater_than_token = equals_greater_than_token
             .or_else(|| Some(self.new_token(Kind::EqualsGreaterThanToken)));
         self.new_node(
@@ -10786,15 +12391,15 @@ impl NodeFactory {
 
     pub fn update_arrow_function(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-        full_signature: Option<P<Node>>,
-        equals_greater_than_token: Option<P<Node>>,
-        body: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        full_signature: Option<P<'db, Node<'db>>>,
+        equals_greater_than_token: Option<P<'db, Node<'db>>>,
+        body: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_arrow_function();
         if modifiers != data.modifiers()
             || type_parameters != data.type_parameters()
@@ -10823,15 +12428,15 @@ impl NodeFactory {
 
     pub fn new_function_expression(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        asterisk_token: Option<P<Node>>,
-        name: Option<P<Node>>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-        full_signature: Option<P<Node>>,
-        body: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        asterisk_token: Option<P<'db, Node<'db>>>,
+        name: Option<P<'db, Node<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        full_signature: Option<P<'db, Node<'db>>>,
+        body: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::FunctionExpression,
             FunctionExpression {
@@ -10857,16 +12462,16 @@ impl NodeFactory {
 
     pub fn update_function_expression(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        asterisk_token: Option<P<Node>>,
-        name: Option<P<Node>>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-        full_signature: Option<P<Node>>,
-        body: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        asterisk_token: Option<P<'db, Node<'db>>>,
+        name: Option<P<'db, Node<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        full_signature: Option<P<'db, Node<'db>>>,
+        body: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_function_expression();
         if modifiers != data.modifiers()
             || asterisk_token != data.asterisk_token()
@@ -10895,16 +12500,20 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_as_expression(&self, expression: P<Node>, type_node: P<Node>) -> P<Node> {
+    pub fn new_as_expression(
+        &self,
+        expression: P<'db, Node<'db>>,
+        type_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::AsExpression, AsExpression { expression, type_: type_node })
     }
 
     pub fn update_as_expression(
         &self,
-        node: P<Node>,
-        expression: P<Node>,
-        type_node: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        type_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_as_expression();
         if expression != data.expression() || type_node != data.type_() {
             return update_node(self.new_as_expression(expression, type_node), node, &self.hooks);
@@ -10912,7 +12521,11 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_satisfies_expression(&self, expression: P<Node>, type_node: P<Node>) -> P<Node> {
+    pub fn new_satisfies_expression(
+        &self,
+        expression: P<'db, Node<'db>>,
+        type_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::SatisfiesExpression,
             SatisfiesExpression { expression, type_: type_node },
@@ -10921,10 +12534,10 @@ impl NodeFactory {
 
     pub fn update_satisfies_expression(
         &self,
-        node: P<Node>,
-        expression: P<Node>,
-        type_node: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        type_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_satisfies_expression();
         if expression != data.expression() || type_node != data.type_() {
             return update_node(
@@ -10938,12 +12551,12 @@ impl NodeFactory {
 
     pub fn new_conditional_expression(
         &self,
-        condition: P<Node>,
-        question_token: P<Node>,
-        when_true: P<Node>,
-        colon_token: P<Node>,
-        when_false: P<Node>,
-    ) -> P<Node> {
+        condition: P<'db, Node<'db>>,
+        question_token: P<'db, Node<'db>>,
+        when_true: P<'db, Node<'db>>,
+        colon_token: P<'db, Node<'db>>,
+        when_false: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ConditionalExpression,
             ConditionalExpression { condition, question_token, when_true, colon_token, when_false },
@@ -10952,13 +12565,13 @@ impl NodeFactory {
 
     pub fn update_conditional_expression(
         &self,
-        node: P<Node>,
-        condition: P<Node>,
-        question_token: P<Node>,
-        when_true: P<Node>,
-        colon_token: P<Node>,
-        when_false: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        condition: P<'db, Node<'db>>,
+        question_token: P<'db, Node<'db>>,
+        when_true: P<'db, Node<'db>>,
+        colon_token: P<'db, Node<'db>>,
+        when_false: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_conditional_expression();
         if condition != data.condition()
             || question_token != data.question_token()
@@ -10983,11 +12596,11 @@ impl NodeFactory {
 
     pub fn new_property_access_expression(
         &self,
-        expression: P<Node>,
-        question_dot_token: Option<P<Node>>,
-        name: P<Node>,
+        expression: P<'db, Node<'db>>,
+        question_dot_token: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
         flags: NodeFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let node = self.new_node(
             Kind::PropertyAccessExpression,
             PropertyAccessExpression {
@@ -11003,12 +12616,12 @@ impl NodeFactory {
 
     pub fn update_property_access_expression(
         &self,
-        node: P<Node>,
-        expression: P<Node>,
-        question_dot_token: Option<P<Node>>,
-        name: P<Node>,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        question_dot_token: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
         flags: NodeFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let data = node.as_property_access_expression();
         if expression != data.expression()
             || question_dot_token != data.question_dot_token()
@@ -11026,11 +12639,11 @@ impl NodeFactory {
 
     pub fn new_element_access_expression(
         &self,
-        expression: P<Node>,
-        question_dot_token: Option<P<Node>>,
-        argument_expression: P<Node>,
+        expression: P<'db, Node<'db>>,
+        question_dot_token: Option<P<'db, Node<'db>>>,
+        argument_expression: P<'db, Node<'db>>,
         flags: NodeFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let node = self.new_node(
             Kind::ElementAccessExpression,
             ElementAccessExpression {
@@ -11046,12 +12659,12 @@ impl NodeFactory {
 
     pub fn update_element_access_expression(
         &self,
-        node: P<Node>,
-        expression: P<Node>,
-        question_dot_token: Option<P<Node>>,
-        argument_expression: P<Node>,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        question_dot_token: Option<P<'db, Node<'db>>>,
+        argument_expression: P<'db, Node<'db>>,
         flags: NodeFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let data = node.as_element_access_expression();
         if expression != data.expression()
             || question_dot_token != data.question_dot_token()
@@ -11074,12 +12687,12 @@ impl NodeFactory {
 
     pub fn new_call_expression(
         &self,
-        expression: P<Node>,
-        question_dot_token: Option<P<Node>>,
-        type_arguments: Option<P<NodeList>>,
-        arguments: P<NodeList>,
+        expression: P<'db, Node<'db>>,
+        question_dot_token: Option<P<'db, Node<'db>>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+        arguments: P<'db, NodeList<'db>>,
         flags: NodeFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let node = self.new_node(
             Kind::CallExpression,
             CallExpression {
@@ -11087,10 +12700,7 @@ impl NodeFactory {
                 expression,
                 arguments,
                 rare: if question_dot_token.is_some() || type_arguments.is_some() {
-                    Some(P::new_in(
-                        self.is_scratch(),
-                        CallExpressionRare { question_dot_token, type_arguments },
-                    ))
+                    Some(P::new(self.db, CallExpressionRare { question_dot_token, type_arguments }))
                 } else {
                     None
                 },
@@ -11102,13 +12712,13 @@ impl NodeFactory {
 
     pub fn update_call_expression(
         &self,
-        node: P<Node>,
-        expression: P<Node>,
-        question_dot_token: Option<P<Node>>,
-        type_arguments: Option<P<NodeList>>,
-        arguments: P<NodeList>,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        question_dot_token: Option<P<'db, Node<'db>>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+        arguments: P<'db, NodeList<'db>>,
         flags: NodeFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let data = node.as_call_expression();
         if expression != data.expression()
             || question_dot_token != data.question_dot_token()
@@ -11133,20 +12743,20 @@ impl NodeFactory {
 
     pub fn new_new_expression(
         &self,
-        expression: P<Node>,
-        type_arguments: Option<P<NodeList>>,
-        arguments: Option<P<NodeList>>,
-    ) -> P<Node> {
+        expression: P<'db, Node<'db>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+        arguments: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::NewExpression, NewExpression { expression, type_arguments, arguments })
     }
 
     pub fn update_new_expression(
         &self,
-        node: P<Node>,
-        expression: P<Node>,
-        type_arguments: Option<P<NodeList>>,
-        arguments: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+        arguments: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_new_expression();
         if expression != data.expression()
             || type_arguments != data.type_arguments()
@@ -11161,7 +12771,11 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_meta_property(&self, keyword_token: Kind, name: P<Node>) -> P<Node> {
+    pub fn new_meta_property(
+        &self,
+        keyword_token: Kind,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::MetaProperty,
             MetaProperty {
@@ -11172,7 +12786,12 @@ impl NodeFactory {
         )
     }
 
-    fn update_meta_property(&self, node: P<Node>, keyword_token: Kind, name: P<Node>) -> P<Node> {
+    fn update_meta_property(
+        &self,
+        node: P<'db, Node<'db>>,
+        keyword_token: Kind,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_meta_property();
         if keyword_token != data.keyword_token() || name != data.name() {
             return update_node(self.new_meta_property(keyword_token, name), node, &self.hooks);
@@ -11180,7 +12799,11 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_non_null_expression(&self, expression: P<Node>, flags: NodeFlags) -> P<Node> {
+    pub fn new_non_null_expression(
+        &self,
+        expression: P<'db, Node<'db>>,
+        flags: NodeFlags,
+    ) -> P<'db, Node<'db>> {
         let node = self.new_node(Kind::NonNullExpression, NonNullExpression { expression });
         node.flags.set(node.flags.get() | (flags & NodeFlags::OptionalChain));
         node
@@ -11188,10 +12811,10 @@ impl NodeFactory {
 
     pub fn update_non_null_expression(
         &self,
-        node: P<Node>,
-        expression: P<Node>,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
         flags: NodeFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let data = node.as_non_null_expression();
         if expression != data.expression() || flags != node.flags.get() {
             return update_node(self.new_non_null_expression(expression, flags), node, &self.hooks);
@@ -11199,11 +12822,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_spread_element(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_spread_element(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::SpreadElement, SpreadElement { expression })
     }
 
-    pub fn update_spread_element(&self, node: P<Node>, expression: P<Node>) -> P<Node> {
+    pub fn update_spread_element(
+        &self,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_spread_element();
         if expression != data.expression() {
             return update_node(self.new_spread_element(expression), node, &self.hooks);
@@ -11211,16 +12838,20 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_template_expression(&self, head: P<Node>, template_spans: P<NodeList>) -> P<Node> {
+    pub fn new_template_expression(
+        &self,
+        head: P<'db, Node<'db>>,
+        template_spans: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::TemplateExpression, TemplateExpression { head, template_spans })
     }
 
     fn update_template_expression(
         &self,
-        node: P<Node>,
-        head: P<Node>,
-        template_spans: P<NodeList>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        head: P<'db, Node<'db>>,
+        template_spans: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_template_expression();
         if head != data.head() || template_spans != data.template_spans() {
             return update_node(
@@ -11232,16 +12863,20 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_template_span(&self, expression: P<Node>, literal: P<Node>) -> P<Node> {
+    pub fn new_template_span(
+        &self,
+        expression: P<'db, Node<'db>>,
+        literal: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::TemplateSpan, TemplateSpan { expression, literal })
     }
 
     fn update_template_span(
         &self,
-        node: P<Node>,
-        expression: P<Node>,
-        literal: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        literal: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_template_span();
         if expression != data.expression() || literal != data.literal() {
             return update_node(self.new_template_span(expression, literal), node, &self.hooks);
@@ -11251,12 +12886,12 @@ impl NodeFactory {
 
     pub fn new_tagged_template_expression(
         &self,
-        tag: P<Node>,
-        question_dot_token: Option<P<Node>>,
-        type_arguments: Option<P<NodeList>>,
-        template: P<Node>,
+        tag: P<'db, Node<'db>>,
+        question_dot_token: Option<P<'db, Node<'db>>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+        template: P<'db, Node<'db>>,
         flags: NodeFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let node = self.new_node(
             Kind::TaggedTemplateExpression,
             TaggedTemplateExpression { tag, question_dot_token, type_arguments, template },
@@ -11267,13 +12902,13 @@ impl NodeFactory {
 
     pub fn update_tagged_template_expression(
         &self,
-        node: P<Node>,
-        tag: P<Node>,
-        question_dot_token: Option<P<Node>>,
-        type_arguments: Option<P<NodeList>>,
-        template: P<Node>,
+        node: P<'db, Node<'db>>,
+        tag: P<'db, Node<'db>>,
+        question_dot_token: Option<P<'db, Node<'db>>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+        template: P<'db, Node<'db>>,
         flags: NodeFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let data = node.as_tagged_template_expression();
         if tag != data.tag()
             || question_dot_token != data.question_dot_token()
@@ -11296,14 +12931,18 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_parenthesized_expression(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_parenthesized_expression(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ParenthesizedExpression,
             ParenthesizedExpression { expression: OwnedCell::new(expression) },
         )
     }
 
-    pub fn update_parenthesized_expression(&self, node: P<Node>, expression: P<Node>) -> P<Node> {
+    pub fn update_parenthesized_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_parenthesized_expression();
         if expression != data.expression() {
             return update_node(self.new_parenthesized_expression(expression), node, &self.hooks);
@@ -11311,16 +12950,20 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_array_literal_expression(&self, elements: P<NodeList>, multi_line: bool) -> P<Node> {
+    pub fn new_array_literal_expression(
+        &self,
+        elements: P<'db, NodeList<'db>>,
+        multi_line: bool,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::ArrayLiteralExpression, ArrayLiteralExpression { elements, multi_line })
     }
 
     pub fn update_array_literal_expression(
         &self,
-        node: P<Node>,
-        elements: P<NodeList>,
+        node: P<'db, Node<'db>>,
+        elements: P<'db, NodeList<'db>>,
         multi_line: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let data = node.as_array_literal_expression();
         if elements != data.elements() || multi_line != data.multi_line() {
             return update_node(
@@ -11334,9 +12977,9 @@ impl NodeFactory {
 
     pub fn new_object_literal_expression(
         &self,
-        properties: P<NodeList>,
+        properties: P<'db, NodeList<'db>>,
         multi_line: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ObjectLiteralExpression,
             ObjectLiteralExpression {
@@ -11349,10 +12992,10 @@ impl NodeFactory {
 
     pub fn update_object_literal_expression(
         &self,
-        node: P<Node>,
-        properties: P<NodeList>,
+        node: P<'db, Node<'db>>,
+        properties: P<'db, NodeList<'db>>,
         multi_line: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let data = node.as_object_literal_expression();
         if properties != data.properties() || multi_line != data.multi_line() {
             return update_node(
@@ -11364,7 +13007,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_spread_assignment(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_spread_assignment(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::SpreadAssignment,
             SpreadAssignment {
@@ -11374,7 +13017,11 @@ impl NodeFactory {
         )
     }
 
-    pub fn update_spread_assignment(&self, node: P<Node>, expression: P<Node>) -> P<Node> {
+    pub fn update_spread_assignment(
+        &self,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_spread_assignment();
         if expression != data.expression() {
             return update_node(self.new_spread_assignment(expression), node, &self.hooks);
@@ -11384,12 +13031,12 @@ impl NodeFactory {
 
     pub fn new_property_assignment(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        postfix_token: Option<P<Node>>,
-        type_node: Option<P<Node>>,
-        initializer: P<Node>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        postfix_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        initializer: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::PropertyAssignment,
             PropertyAssignment {
@@ -11407,13 +13054,13 @@ impl NodeFactory {
 
     pub fn update_property_assignment(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        postfix_token: Option<P<Node>>,
-        type_node: Option<P<Node>>,
-        initializer: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        postfix_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        initializer: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_property_assignment();
         if modifiers != data.modifiers()
             || name != data.name()
@@ -11438,13 +13085,13 @@ impl NodeFactory {
 
     pub fn new_shorthand_property_assignment(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        postfix_token: Option<P<Node>>,
-        type_node: Option<P<Node>>,
-        equals_token: Option<P<Node>>,
-        object_assignment_initializer: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        postfix_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        equals_token: Option<P<'db, Node<'db>>>,
+        object_assignment_initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ShorthandPropertyAssignment,
             ShorthandPropertyAssignment {
@@ -11463,14 +13110,14 @@ impl NodeFactory {
 
     pub fn update_shorthand_property_assignment(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        postfix_token: Option<P<Node>>,
-        type_node: Option<P<Node>>,
-        equals_token: Option<P<Node>>,
-        object_assignment_initializer: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        postfix_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        equals_token: Option<P<'db, Node<'db>>>,
+        object_assignment_initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_shorthand_property_assignment();
         if modifiers != data.modifiers()
             || name != data.name()
@@ -11495,11 +13142,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_delete_expression(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_delete_expression(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::DeleteExpression, DeleteExpression { expression })
     }
 
-    fn update_delete_expression(&self, node: P<Node>, expression: P<Node>) -> P<Node> {
+    fn update_delete_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_delete_expression();
         if expression != data.expression() {
             return update_node(self.new_delete_expression(expression), node, &self.hooks);
@@ -11507,11 +13158,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_type_of_expression(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_type_of_expression(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::TypeOfExpression, TypeOfExpression { expression })
     }
 
-    fn update_type_of_expression(&self, node: P<Node>, expression: P<Node>) -> P<Node> {
+    fn update_type_of_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_type_of_expression();
         if expression != data.expression() {
             return update_node(self.new_type_of_expression(expression), node, &self.hooks);
@@ -11519,11 +13174,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_void_expression(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_void_expression(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::VoidExpression, VoidExpression { expression })
     }
 
-    fn update_void_expression(&self, node: P<Node>, expression: P<Node>) -> P<Node> {
+    fn update_void_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_void_expression();
         if expression != data.expression() {
             return update_node(self.new_void_expression(expression), node, &self.hooks);
@@ -11531,11 +13190,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_await_expression(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_await_expression(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::AwaitExpression, AwaitExpression { expression })
     }
 
-    fn update_await_expression(&self, node: P<Node>, expression: P<Node>) -> P<Node> {
+    fn update_await_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_await_expression();
         if expression != data.expression() {
             return update_node(self.new_await_expression(expression), node, &self.hooks);
@@ -11543,16 +13206,20 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_type_assertion(&self, type_node: P<Node>, expression: P<Node>) -> P<Node> {
+    pub fn new_type_assertion(
+        &self,
+        type_node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::TypeAssertionExpression, TypeAssertion { type_: type_node, expression })
     }
 
     pub fn update_type_assertion(
         &self,
-        node: P<Node>,
-        type_node: P<Node>,
-        expression: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        type_node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_type_assertion();
         if type_node != data.type_() || expression != data.expression() {
             return update_node(self.new_type_assertion(type_node, expression), node, &self.hooks);
@@ -11560,7 +13227,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_keyword_type_node(&self, kind: Kind) -> P<Node> {
+    pub fn new_keyword_type_node(&self, kind: Kind) -> P<'db, Node<'db>> {
         assert!(
             matches!(
                 kind,
@@ -11582,7 +13249,7 @@ impl NodeFactory {
         self.new_node(kind, KeywordTypeNode)
     }
 
-    pub fn new_union_type_node(&self, types: P<NodeList>) -> P<Node> {
+    pub fn new_union_type_node(&self, types: P<'db, NodeList<'db>>) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::UnionType,
             UnionTypeNode {
@@ -11591,7 +13258,11 @@ impl NodeFactory {
         )
     }
 
-    pub fn update_union_type_node(&self, node: P<Node>, types: P<NodeList>) -> P<Node> {
+    pub fn update_union_type_node(
+        &self,
+        node: P<'db, Node<'db>>,
+        types: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_union_type_node();
         if types != data.types() {
             return update_node(self.new_union_type_node(types), node, &self.hooks);
@@ -11599,7 +13270,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_intersection_type_node(&self, types: P<NodeList>) -> P<Node> {
+    pub fn new_intersection_type_node(&self, types: P<'db, NodeList<'db>>) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::IntersectionType,
             IntersectionTypeNode {
@@ -11608,7 +13279,11 @@ impl NodeFactory {
         )
     }
 
-    fn update_intersection_type_node(&self, node: P<Node>, types: P<NodeList>) -> P<Node> {
+    fn update_intersection_type_node(
+        &self,
+        node: P<'db, Node<'db>>,
+        types: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_intersection_type_node();
         if types != data.types() {
             return update_node(self.new_intersection_type_node(types), node, &self.hooks);
@@ -11618,11 +13293,11 @@ impl NodeFactory {
 
     pub fn new_conditional_type_node(
         &self,
-        check_type: P<Node>,
-        extends_type: P<Node>,
-        true_type: P<Node>,
-        false_type: P<Node>,
-    ) -> P<Node> {
+        check_type: P<'db, Node<'db>>,
+        extends_type: P<'db, Node<'db>>,
+        true_type: P<'db, Node<'db>>,
+        false_type: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ConditionalType,
             ConditionalTypeNode {
@@ -11640,12 +13315,12 @@ impl NodeFactory {
 
     pub fn update_conditional_type_node(
         &self,
-        node: P<Node>,
-        check_type: P<Node>,
-        extends_type: P<Node>,
-        true_type: P<Node>,
-        false_type: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        check_type: P<'db, Node<'db>>,
+        extends_type: P<'db, Node<'db>>,
+        true_type: P<'db, Node<'db>>,
+        false_type: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_conditional_type_node();
         if check_type != data.check_type()
             || extends_type != data.extends_type()
@@ -11661,16 +13336,20 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_type_operator_node(&self, operator: Kind, type_node: P<Node>) -> P<Node> {
+    pub fn new_type_operator_node(
+        &self,
+        operator: Kind,
+        type_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::TypeOperator, TypeOperatorNode { operator, type_: type_node })
     }
 
     pub fn update_type_operator_node(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         operator: Kind,
-        type_node: P<Node>,
-    ) -> P<Node> {
+        type_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_type_operator_node();
         if operator != data.operator() || type_node != data.type_() {
             return update_node(
@@ -11682,11 +13361,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_infer_type_node(&self, type_parameter: P<Node>) -> P<Node> {
+    pub fn new_infer_type_node(&self, type_parameter: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::InferType, InferTypeNode { type_parameter })
     }
 
-    fn update_infer_type_node(&self, node: P<Node>, type_parameter: P<Node>) -> P<Node> {
+    fn update_infer_type_node(
+        &self,
+        node: P<'db, Node<'db>>,
+        type_parameter: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_infer_type_node();
         if type_parameter != data.type_parameter() {
             return update_node(self.new_infer_type_node(type_parameter), node, &self.hooks);
@@ -11694,11 +13377,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_array_type_node(&self, element_type: P<Node>) -> P<Node> {
+    pub fn new_array_type_node(&self, element_type: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::ArrayType, ArrayTypeNode { element_type })
     }
 
-    fn update_array_type_node(&self, node: P<Node>, element_type: P<Node>) -> P<Node> {
+    fn update_array_type_node(
+        &self,
+        node: P<'db, Node<'db>>,
+        element_type: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_array_type_node();
         if element_type != data.element_type() {
             return update_node(self.new_array_type_node(element_type), node, &self.hooks);
@@ -11708,18 +13395,18 @@ impl NodeFactory {
 
     pub fn new_indexed_access_type_node(
         &self,
-        object_type: P<Node>,
-        index_type: P<Node>,
-    ) -> P<Node> {
+        object_type: P<'db, Node<'db>>,
+        index_type: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::IndexedAccessType, IndexedAccessTypeNode { object_type, index_type })
     }
 
     pub fn update_indexed_access_type_node(
         &self,
-        node: P<Node>,
-        object_type: P<Node>,
-        index_type: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        object_type: P<'db, Node<'db>>,
+        index_type: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_indexed_access_type_node();
         if object_type != data.object_type() || index_type != data.index_type() {
             return update_node(
@@ -11733,9 +13420,9 @@ impl NodeFactory {
 
     pub fn new_type_reference_node(
         &self,
-        type_name: P<Node>,
-        type_arguments: Option<P<NodeList>>,
-    ) -> P<Node> {
+        type_name: P<'db, Node<'db>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::TypeReference,
             TypeReferenceNode {
@@ -11747,10 +13434,10 @@ impl NodeFactory {
 
     pub fn update_type_reference_node(
         &self,
-        node: P<Node>,
-        type_name: P<Node>,
-        type_arguments: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        type_name: P<'db, Node<'db>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_type_reference_node();
         if type_name != data.type_name() || type_arguments != data.type_arguments() {
             return update_node(
@@ -11764,9 +13451,9 @@ impl NodeFactory {
 
     pub fn new_expression_with_type_arguments(
         &self,
-        expression: P<Node>,
-        type_arguments: Option<P<NodeList>>,
-    ) -> P<Node> {
+        expression: P<'db, Node<'db>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ExpressionWithTypeArguments,
             ExpressionWithTypeArguments {
@@ -11778,10 +13465,10 @@ impl NodeFactory {
 
     pub fn update_expression_with_type_arguments(
         &self,
-        node: P<Node>,
-        expression: P<Node>,
-        type_arguments: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_expression_with_type_arguments();
         if expression != data.expression() || type_arguments != data.type_arguments() {
             return update_node(
@@ -11793,11 +13480,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_literal_type_node(&self, literal: P<Node>) -> P<Node> {
+    pub fn new_literal_type_node(&self, literal: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::LiteralType, LiteralTypeNode { literal })
     }
 
-    pub fn update_literal_type_node(&self, node: P<Node>, literal: P<Node>) -> P<Node> {
+    pub fn update_literal_type_node(
+        &self,
+        node: P<'db, Node<'db>>,
+        literal: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_literal_type_node();
         if literal != data.literal() {
             return update_node(self.new_literal_type_node(literal), node, &self.hooks);
@@ -11805,16 +13496,16 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_this_type_node(&self) -> P<Node> {
+    pub fn new_this_type_node(&self) -> P<'db, Node<'db>> {
         self.new_node(Kind::ThisType, ThisTypeNode)
     }
 
     pub fn new_type_predicate_node(
         &self,
-        asserts_modifier: Option<P<Node>>,
-        parameter_name: P<Node>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        asserts_modifier: Option<P<'db, Node<'db>>>,
+        parameter_name: P<'db, Node<'db>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::TypePredicate,
             TypePredicateNode { asserts_modifier, parameter_name, type_: type_node },
@@ -11823,11 +13514,11 @@ impl NodeFactory {
 
     pub fn update_type_predicate_node(
         &self,
-        node: P<Node>,
-        asserts_modifier: Option<P<Node>>,
-        parameter_name: P<Node>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        asserts_modifier: Option<P<'db, Node<'db>>>,
+        parameter_name: P<'db, Node<'db>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_type_predicate_node();
         if asserts_modifier != data.asserts_modifier()
             || parameter_name != data.parameter_name()
@@ -11842,16 +13533,20 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_import_attribute(&self, name: Option<P<Node>>, value: P<Node>) -> P<Node> {
+    pub fn new_import_attribute(
+        &self,
+        name: Option<P<'db, Node<'db>>>,
+        value: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::ImportAttribute, ImportAttribute { name, value })
     }
 
     fn update_import_attribute(
         &self,
-        node: P<Node>,
-        name: Option<P<Node>>,
-        value: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        name: Option<P<'db, Node<'db>>>,
+        value: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_import_attribute();
         if name != data.name() || value != data.value() {
             return update_node(self.new_import_attribute(name, value), node, &self.hooks);
@@ -11862,19 +13557,19 @@ impl NodeFactory {
     pub fn new_import_attributes(
         &self,
         token: Kind,
-        attributes: P<NodeList>,
+        attributes: P<'db, NodeList<'db>>,
         multi_line: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::ImportAttributes, ImportAttributes { token, attributes, multi_line })
     }
 
     fn update_import_attributes(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         token: Kind,
-        attributes: P<NodeList>,
+        attributes: P<'db, NodeList<'db>>,
         multi_line: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let data = node.as_import_attributes();
         if token != data.token()
             || attributes != data.attributes()
@@ -11891,9 +13586,9 @@ impl NodeFactory {
 
     pub fn new_type_query_node(
         &self,
-        expr_name: P<Node>,
-        type_arguments: Option<P<NodeList>>,
-    ) -> P<Node> {
+        expr_name: P<'db, Node<'db>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::TypeQuery,
             TypeQueryNode {
@@ -11905,10 +13600,10 @@ impl NodeFactory {
 
     pub fn update_type_query_node(
         &self,
-        node: P<Node>,
-        expr_name: P<Node>,
-        type_arguments: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        expr_name: P<'db, Node<'db>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_type_query_node();
         if expr_name != data.expr_name() || type_arguments != data.type_arguments() {
             return update_node(
@@ -11922,13 +13617,13 @@ impl NodeFactory {
 
     pub fn new_mapped_type_node(
         &self,
-        readonly_token: Option<P<Node>>,
-        type_parameter: P<Node>,
-        name_type: Option<P<Node>>,
-        question_token: Option<P<Node>>,
-        type_node: Option<P<Node>>,
-        members: Option<P<NodeList>>,
-    ) -> P<Node> {
+        readonly_token: Option<P<'db, Node<'db>>>,
+        type_parameter: P<'db, Node<'db>>,
+        name_type: Option<P<'db, Node<'db>>>,
+        question_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        members: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::MappedType,
             MappedTypeNode {
@@ -11949,14 +13644,14 @@ impl NodeFactory {
 
     pub fn update_mapped_type_node(
         &self,
-        node: P<Node>,
-        readonly_token: Option<P<Node>>,
-        type_parameter: P<Node>,
-        name_type: Option<P<Node>>,
-        question_token: Option<P<Node>>,
-        type_node: Option<P<Node>>,
-        members: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        readonly_token: Option<P<'db, Node<'db>>>,
+        type_parameter: P<'db, Node<'db>>,
+        name_type: Option<P<'db, Node<'db>>>,
+        question_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        members: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_mapped_type_node();
         if readonly_token != data.readonly_token()
             || type_parameter != data.type_parameter()
@@ -11981,7 +13676,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_type_literal_node(&self, members: P<NodeList>) -> P<Node> {
+    pub fn new_type_literal_node(&self, members: P<'db, NodeList<'db>>) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::TypeLiteral,
             TypeLiteralNode {
@@ -11991,7 +13686,11 @@ impl NodeFactory {
         )
     }
 
-    pub fn update_type_literal_node(&self, node: P<Node>, members: P<NodeList>) -> P<Node> {
+    pub fn update_type_literal_node(
+        &self,
+        node: P<'db, Node<'db>>,
+        members: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_type_literal_node();
         if members != data.members() {
             return update_node(self.new_type_literal_node(members), node, &self.hooks);
@@ -11999,11 +13698,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_tuple_type_node(&self, elements: P<NodeList>) -> P<Node> {
+    pub fn new_tuple_type_node(&self, elements: P<'db, NodeList<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::TupleType, TupleTypeNode { elements })
     }
 
-    fn update_tuple_type_node(&self, node: P<Node>, elements: P<NodeList>) -> P<Node> {
+    fn update_tuple_type_node(
+        &self,
+        node: P<'db, Node<'db>>,
+        elements: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_tuple_type_node();
         if elements != data.elements() {
             return update_node(self.new_tuple_type_node(elements), node, &self.hooks);
@@ -12013,11 +13716,11 @@ impl NodeFactory {
 
     pub fn new_named_tuple_member(
         &self,
-        dot_dot_dot_token: Option<P<Node>>,
-        name: P<Node>,
-        question_token: Option<P<Node>>,
-        type_node: P<Node>,
-    ) -> P<Node> {
+        dot_dot_dot_token: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
+        question_token: Option<P<'db, Node<'db>>>,
+        type_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::NamedTupleMember,
             NamedTupleMember {
@@ -12032,12 +13735,12 @@ impl NodeFactory {
 
     fn update_named_tuple_member(
         &self,
-        node: P<Node>,
-        dot_dot_dot_token: Option<P<Node>>,
-        name: P<Node>,
-        question_token: Option<P<Node>>,
-        type_node: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        dot_dot_dot_token: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
+        question_token: Option<P<'db, Node<'db>>>,
+        type_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_named_tuple_member();
         if dot_dot_dot_token != data.dot_dot_dot_token()
             || name != data.name()
@@ -12053,11 +13756,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_optional_type_node(&self, type_node: P<Node>) -> P<Node> {
+    pub fn new_optional_type_node(&self, type_node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::OptionalType, OptionalTypeNode { type_: type_node })
     }
 
-    fn update_optional_type_node(&self, node: P<Node>, type_node: P<Node>) -> P<Node> {
+    fn update_optional_type_node(
+        &self,
+        node: P<'db, Node<'db>>,
+        type_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_optional_type_node();
         if type_node != data.type_() {
             return update_node(self.new_optional_type_node(type_node), node, &self.hooks);
@@ -12065,11 +13772,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_rest_type_node(&self, type_node: P<Node>) -> P<Node> {
+    pub fn new_rest_type_node(&self, type_node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::RestType, RestTypeNode { type_: type_node })
     }
 
-    fn update_rest_type_node(&self, node: P<Node>, type_node: P<Node>) -> P<Node> {
+    fn update_rest_type_node(
+        &self,
+        node: P<'db, Node<'db>>,
+        type_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_rest_type_node();
         if type_node != data.type_() {
             return update_node(self.new_rest_type_node(type_node), node, &self.hooks);
@@ -12077,11 +13788,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_parenthesized_type_node(&self, type_node: P<Node>) -> P<Node> {
+    pub fn new_parenthesized_type_node(&self, type_node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::ParenthesizedType, ParenthesizedTypeNode { type_: type_node })
     }
 
-    fn update_parenthesized_type_node(&self, node: P<Node>, type_node: P<Node>) -> P<Node> {
+    fn update_parenthesized_type_node(
+        &self,
+        node: P<'db, Node<'db>>,
+        type_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_parenthesized_type_node();
         if type_node != data.type_() {
             return update_node(self.new_parenthesized_type_node(type_node), node, &self.hooks);
@@ -12091,10 +13806,10 @@ impl NodeFactory {
 
     pub fn new_function_type_node(
         &self,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::FunctionType,
             FunctionTypeNode {
@@ -12116,11 +13831,11 @@ impl NodeFactory {
 
     pub fn update_function_type_node(
         &self,
-        node: P<Node>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_function_type_node();
         if type_parameters != data.type_parameters()
             || parameters != data.parameters()
@@ -12137,11 +13852,11 @@ impl NodeFactory {
 
     pub fn new_constructor_type_node(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ConstructorType,
             ConstructorTypeNode {
@@ -12163,12 +13878,12 @@ impl NodeFactory {
 
     pub fn update_constructor_type_node(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: Option<P<NodeList>>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_constructor_type_node();
         if modifiers != data.modifiers()
             || type_parameters != data.type_parameters()
@@ -12186,17 +13901,17 @@ impl NodeFactory {
 
     pub fn new_template_head(
         &self,
-        text: &'static str,
-        raw_text: &'static str,
+        text: &'db str,
+        raw_text: &'db str,
         template_flags: TokenFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.text_count.set(self.text_count.get() + 1);
         self.new_node(
             Kind::TemplateHead,
             TemplateHead {
                 template_literal_like_node_base: TemplateLiteralLikeNodeBase {
                     literal_like_node_base: LiteralLikeNodeBase {
-                        text: PackedStr::new(text),
+                        text: PackedStr::new(self.db, text),
                         token_flags: OwnedCell::new(TokenFlags::None),
                     },
                     raw_text,
@@ -12208,17 +13923,17 @@ impl NodeFactory {
 
     pub fn new_template_middle(
         &self,
-        text: &'static str,
-        raw_text: &'static str,
+        text: &'db str,
+        raw_text: &'db str,
         template_flags: TokenFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.text_count.set(self.text_count.get() + 1);
         self.new_node(
             Kind::TemplateMiddle,
             TemplateMiddle {
                 template_literal_like_node_base: TemplateLiteralLikeNodeBase {
                     literal_like_node_base: LiteralLikeNodeBase {
-                        text: PackedStr::new(text),
+                        text: PackedStr::new(self.db, text),
                         token_flags: OwnedCell::new(TokenFlags::None),
                     },
                     raw_text,
@@ -12230,17 +13945,17 @@ impl NodeFactory {
 
     pub fn new_template_tail(
         &self,
-        text: &'static str,
-        raw_text: &'static str,
+        text: &'db str,
+        raw_text: &'db str,
         template_flags: TokenFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.text_count.set(self.text_count.get() + 1);
         self.new_node(
             Kind::TemplateTail,
             TemplateTail {
                 template_literal_like_node_base: TemplateLiteralLikeNodeBase {
                     literal_like_node_base: LiteralLikeNodeBase {
-                        text: PackedStr::new(text),
+                        text: PackedStr::new(self.db, text),
                         token_flags: OwnedCell::new(TokenFlags::None),
                     },
                     raw_text,
@@ -12252,18 +13967,18 @@ impl NodeFactory {
 
     pub fn new_template_literal_type_node(
         &self,
-        head: P<Node>,
-        template_spans: P<NodeList>,
-    ) -> P<Node> {
+        head: P<'db, Node<'db>>,
+        template_spans: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::TemplateLiteralType, TemplateLiteralTypeNode { head, template_spans })
     }
 
     fn update_template_literal_type_node(
         &self,
-        node: P<Node>,
-        head: P<Node>,
-        template_spans: P<NodeList>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        head: P<'db, Node<'db>>,
+        template_spans: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_template_literal_type_node();
         if head != data.head() || template_spans != data.template_spans() {
             return update_node(
@@ -12275,7 +13990,11 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_template_literal_type_span(&self, type_node: P<Node>, literal: P<Node>) -> P<Node> {
+    pub fn new_template_literal_type_span(
+        &self,
+        type_node: P<'db, Node<'db>>,
+        literal: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::TemplateLiteralTypeSpan,
             TemplateLiteralTypeSpan { type_: type_node, literal },
@@ -12284,10 +14003,10 @@ impl NodeFactory {
 
     fn update_template_literal_type_span(
         &self,
-        node: P<Node>,
-        type_node: P<Node>,
-        literal: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        type_node: P<'db, Node<'db>>,
+        literal: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_template_literal_type_span();
         if type_node != data.type_() || literal != data.literal() {
             return update_node(
@@ -12303,8 +14022,8 @@ impl NodeFactory {
         &self,
         type_node: SyntheticTypeId,
         is_spread: bool,
-        tuple_name_source: Option<P<Node>>,
-    ) -> P<Node> {
+        tuple_name_source: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::SyntheticExpression,
             SyntheticExpression { type_: type_node, is_spread, tuple_name_source },
@@ -12313,11 +14032,11 @@ impl NodeFactory {
 
     fn update_synthetic_expression(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         type_node: SyntheticTypeId,
         is_spread: bool,
-        tuple_name_source: Option<P<Node>>,
-    ) -> P<Node> {
+        tuple_name_source: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_synthetic_expression();
         if type_node != data.type_()
             || is_spread != data.is_spread()
@@ -12332,15 +14051,18 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_partially_emitted_expression(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_partially_emitted_expression(
+        &self,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::PartiallyEmittedExpression, PartiallyEmittedExpression { expression })
     }
 
     pub fn update_partially_emitted_expression(
         &self,
-        node: P<Node>,
-        expression: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_partially_emitted_expression();
         if expression != data.expression() {
             return update_node(
@@ -12354,20 +14076,20 @@ impl NodeFactory {
 
     pub fn new_jsx_element(
         &self,
-        opening_element: P<Node>,
-        children: P<NodeList>,
-        closing_element: P<Node>,
-    ) -> P<Node> {
+        opening_element: P<'db, Node<'db>>,
+        children: P<'db, NodeList<'db>>,
+        closing_element: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::JsxElement, JsxElement { opening_element, children, closing_element })
     }
 
     fn update_jsx_element(
         &self,
-        node: P<Node>,
-        opening_element: P<Node>,
-        children: P<NodeList>,
-        closing_element: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        opening_element: P<'db, Node<'db>>,
+        children: P<'db, NodeList<'db>>,
+        closing_element: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsx_element();
         if opening_element != data.opening_element()
             || children != data.children()
@@ -12382,7 +14104,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_jsx_attributes(&self, properties: P<NodeList>) -> P<Node> {
+    pub fn new_jsx_attributes(&self, properties: P<'db, NodeList<'db>>) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JsxAttributes,
             JsxAttributes {
@@ -12392,7 +14114,11 @@ impl NodeFactory {
         )
     }
 
-    fn update_jsx_attributes(&self, node: P<Node>, properties: P<NodeList>) -> P<Node> {
+    fn update_jsx_attributes(
+        &self,
+        node: P<'db, Node<'db>>,
+        properties: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsx_attributes();
         if properties != data.properties() {
             return update_node(self.new_jsx_attributes(properties), node, &self.hooks);
@@ -12400,16 +14126,20 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_jsx_namespaced_name(&self, namespace: P<Node>, name: P<Node>) -> P<Node> {
-        self.new_node(Kind::JsxNamespacedName, JsxNamespacedName { namespace, name })
+    pub fn new_jsx_namespaced_name(
+        &self,
+        namespace: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
+        self.new_node(Kind::JsxNamespacedName, JsxNamespacedName { db: self.db, namespace, name })
     }
 
     fn update_jsx_namespaced_name(
         &self,
-        node: P<Node>,
-        namespace: P<Node>,
-        name: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        namespace: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsx_namespaced_name();
         if namespace != data.namespace() || name != data.name() {
             return update_node(self.new_jsx_namespaced_name(namespace, name), node, &self.hooks);
@@ -12419,10 +14149,10 @@ impl NodeFactory {
 
     pub fn new_jsx_opening_element(
         &self,
-        tag_name: P<Node>,
-        type_arguments: Option<P<NodeList>>,
-        attributes: P<Node>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+        attributes: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JsxOpeningElement,
             JsxOpeningElement { tag_name, type_arguments, attributes },
@@ -12431,11 +14161,11 @@ impl NodeFactory {
 
     pub fn update_jsx_opening_element(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        type_arguments: Option<P<NodeList>>,
-        attributes: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+        attributes: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsx_opening_element();
         if tag_name != data.tag_name()
             || type_arguments != data.type_arguments()
@@ -12452,10 +14182,10 @@ impl NodeFactory {
 
     pub fn new_jsx_self_closing_element(
         &self,
-        tag_name: P<Node>,
-        type_arguments: Option<P<NodeList>>,
-        attributes: P<Node>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+        attributes: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JsxSelfClosingElement,
             JsxSelfClosingElement { tag_name, type_arguments, attributes },
@@ -12464,11 +14194,11 @@ impl NodeFactory {
 
     pub fn update_jsx_self_closing_element(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        type_arguments: Option<P<NodeList>>,
-        attributes: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+        attributes: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsx_self_closing_element();
         if tag_name != data.tag_name()
             || type_arguments != data.type_arguments()
@@ -12485,10 +14215,10 @@ impl NodeFactory {
 
     pub fn new_jsx_fragment(
         &self,
-        opening_fragment: P<Node>,
-        children: P<NodeList>,
-        closing_fragment: P<Node>,
-    ) -> P<Node> {
+        opening_fragment: P<'db, Node<'db>>,
+        children: P<'db, NodeList<'db>>,
+        closing_fragment: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JsxFragment,
             JsxFragment { opening_fragment, children, closing_fragment },
@@ -12497,11 +14227,11 @@ impl NodeFactory {
 
     fn update_jsx_fragment(
         &self,
-        node: P<Node>,
-        opening_fragment: P<Node>,
-        children: P<NodeList>,
-        closing_fragment: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        opening_fragment: P<'db, Node<'db>>,
+        children: P<'db, NodeList<'db>>,
+        closing_fragment: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsx_fragment();
         if opening_fragment != data.opening_fragment()
             || children != data.children()
@@ -12516,15 +14246,19 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_jsx_opening_fragment(&self) -> P<Node> {
+    pub fn new_jsx_opening_fragment(&self) -> P<'db, Node<'db>> {
         self.new_node(Kind::JsxOpeningFragment, JsxOpeningFragment)
     }
 
-    pub fn new_jsx_closing_fragment(&self) -> P<Node> {
+    pub fn new_jsx_closing_fragment(&self) -> P<'db, Node<'db>> {
         self.new_node(Kind::JsxClosingFragment, JsxClosingFragment)
     }
 
-    pub fn new_jsx_attribute(&self, name: P<Node>, initializer: Option<P<Node>>) -> P<Node> {
+    pub fn new_jsx_attribute(
+        &self,
+        name: P<'db, Node<'db>>,
+        initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JsxAttribute,
             JsxAttribute {
@@ -12537,10 +14271,10 @@ impl NodeFactory {
 
     fn update_jsx_attribute(
         &self,
-        node: P<Node>,
-        name: P<Node>,
-        initializer: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
+        initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsx_attribute();
         if name != data.name() || initializer != data.initializer() {
             return update_node(self.new_jsx_attribute(name, initializer), node, &self.hooks);
@@ -12548,7 +14282,7 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_jsx_spread_attribute(&self, expression: P<Node>) -> P<Node> {
+    pub fn new_jsx_spread_attribute(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JsxSpreadAttribute,
             JsxSpreadAttribute {
@@ -12558,7 +14292,11 @@ impl NodeFactory {
         )
     }
 
-    fn update_jsx_spread_attribute(&self, node: P<Node>, expression: P<Node>) -> P<Node> {
+    fn update_jsx_spread_attribute(
+        &self,
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsx_spread_attribute();
         if expression != data.expression() {
             return update_node(self.new_jsx_spread_attribute(expression), node, &self.hooks);
@@ -12566,11 +14304,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_jsx_closing_element(&self, tag_name: P<Node>) -> P<Node> {
+    pub fn new_jsx_closing_element(&self, tag_name: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::JsxClosingElement, JsxClosingElement { tag_name })
     }
 
-    fn update_jsx_closing_element(&self, node: P<Node>, tag_name: P<Node>) -> P<Node> {
+    fn update_jsx_closing_element(
+        &self,
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsx_closing_element();
         if tag_name != data.tag_name() {
             return update_node(self.new_jsx_closing_element(tag_name), node, &self.hooks);
@@ -12580,18 +14322,18 @@ impl NodeFactory {
 
     pub fn new_jsx_expression(
         &self,
-        dot_dot_dot_token: Option<P<Node>>,
-        expression: Option<P<Node>>,
-    ) -> P<Node> {
+        dot_dot_dot_token: Option<P<'db, Node<'db>>>,
+        expression: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::JsxExpression, JsxExpression { dot_dot_dot_token, expression })
     }
 
     fn update_jsx_expression(
         &self,
-        node: P<Node>,
-        dot_dot_dot_token: Option<P<Node>>,
-        expression: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        dot_dot_dot_token: Option<P<'db, Node<'db>>>,
+        expression: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsx_expression();
         if dot_dot_dot_token != data.dot_dot_dot_token() || expression != data.expression() {
             return update_node(
@@ -12605,15 +14347,15 @@ impl NodeFactory {
 
     pub fn new_jsx_text(
         &self,
-        text: &'static str,
+        text: &'db str,
         contains_only_trivia_white_spaces: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.text_count.set(self.text_count.get() + 1);
         self.new_node(
             Kind::JsxText,
             JsxText {
                 literal_like_node_base: LiteralLikeNodeBase {
-                    text: PackedStr::new(text),
+                    text: PackedStr::new(self.db, text),
                     token_flags: OwnedCell::new(TokenFlags::None),
                 },
                 contains_only_trivia_white_spaces,
@@ -12621,11 +14363,15 @@ impl NodeFactory {
         )
     }
 
-    pub fn new_syntax_list(&self, children: &'static [P<Node>]) -> P<Node> {
+    pub fn new_syntax_list(&self, children: &'db [P<'db, Node<'db>>]) -> P<'db, Node<'db>> {
         self.new_node(Kind::SyntaxList, SyntaxList { children })
     }
 
-    fn update_syntax_list(&self, node: P<Node>, children: &'static [P<Node>]) -> P<Node> {
+    fn update_syntax_list(
+        &self,
+        node: P<'db, Node<'db>>,
+        children: &'db [P<'db, Node<'db>>],
+    ) -> P<'db, Node<'db>> {
         let data = node.as_syntax_list();
         if !same_slice(children, data.children()) {
             return update_node(self.new_syntax_list(children), node, &self.hooks);
@@ -12633,16 +14379,20 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_jsdoc(&self, comment: P<NodeList>, tags: Option<P<NodeList>>) -> P<Node> {
+    pub fn new_jsdoc(
+        &self,
+        comment: P<'db, NodeList<'db>>,
+        tags: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(Kind::JSDoc, JSDoc { comment, tags })
     }
 
     fn update_jsdoc(
         &self,
-        node: P<Node>,
-        comment: P<NodeList>,
-        tags: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        comment: P<'db, NodeList<'db>>,
+        tags: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc();
         if comment != data.comment() || tags != data.tags() {
             return update_node(self.new_jsdoc(comment, tags), node, &self.hooks);
@@ -12650,11 +14400,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_jsdoc_type_expression(&self, type_node: P<Node>) -> P<Node> {
+    pub fn new_jsdoc_type_expression(&self, type_node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::JSDocTypeExpression, JSDocTypeExpression { type_: type_node })
     }
 
-    fn update_jsdoc_type_expression(&self, node: P<Node>, type_node: P<Node>) -> P<Node> {
+    fn update_jsdoc_type_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+        type_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_type_expression();
         if type_node != data.type_() {
             return update_node(self.new_jsdoc_type_expression(type_node), node, &self.hooks);
@@ -12662,11 +14416,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_jsdoc_non_nullable_type(&self, type_node: P<Node>) -> P<Node> {
+    pub fn new_jsdoc_non_nullable_type(&self, type_node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::JSDocNonNullableType, JSDocNonNullableType { type_: type_node })
     }
 
-    fn update_jsdoc_non_nullable_type(&self, node: P<Node>, type_node: P<Node>) -> P<Node> {
+    fn update_jsdoc_non_nullable_type(
+        &self,
+        node: P<'db, Node<'db>>,
+        type_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_non_nullable_type();
         if type_node != data.type_() {
             return update_node(self.new_jsdoc_non_nullable_type(type_node), node, &self.hooks);
@@ -12674,11 +14432,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_jsdoc_nullable_type(&self, type_node: P<Node>) -> P<Node> {
+    pub fn new_jsdoc_nullable_type(&self, type_node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::JSDocNullableType, JSDocNullableType { type_: type_node })
     }
 
-    fn update_jsdoc_nullable_type(&self, node: P<Node>, type_node: P<Node>) -> P<Node> {
+    fn update_jsdoc_nullable_type(
+        &self,
+        node: P<'db, Node<'db>>,
+        type_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_nullable_type();
         if type_node != data.type_() {
             return update_node(self.new_jsdoc_nullable_type(type_node), node, &self.hooks);
@@ -12686,15 +14448,19 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_jsdoc_all_type(&self) -> P<Node> {
+    pub fn new_jsdoc_all_type(&self) -> P<'db, Node<'db>> {
         self.new_node(Kind::JSDocAllType, JSDocAllType)
     }
 
-    pub fn new_jsdoc_variadic_type(&self, type_node: P<Node>) -> P<Node> {
+    pub fn new_jsdoc_variadic_type(&self, type_node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::JSDocVariadicType, JSDocVariadicType { type_: type_node })
     }
 
-    fn update_jsdoc_variadic_type(&self, node: P<Node>, type_node: P<Node>) -> P<Node> {
+    fn update_jsdoc_variadic_type(
+        &self,
+        node: P<'db, Node<'db>>,
+        type_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_variadic_type();
         if type_node != data.type_() {
             return update_node(self.new_jsdoc_variadic_type(type_node), node, &self.hooks);
@@ -12702,11 +14468,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_jsdoc_optional_type(&self, type_node: P<Node>) -> P<Node> {
+    pub fn new_jsdoc_optional_type(&self, type_node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::JSDocOptionalType, JSDocOptionalType { type_: type_node })
     }
 
-    fn update_jsdoc_optional_type(&self, node: P<Node>, type_node: P<Node>) -> P<Node> {
+    fn update_jsdoc_optional_type(
+        &self,
+        node: P<'db, Node<'db>>,
+        type_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_optional_type();
         if type_node != data.type_() {
             return update_node(self.new_jsdoc_optional_type(type_node), node, &self.hooks);
@@ -12716,10 +14486,10 @@ impl NodeFactory {
 
     pub fn new_jsdoc_type_tag(
         &self,
-        tag_name: P<Node>,
-        type_expression: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        type_expression: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocTypeTag,
             JSDocTypeTag { jsdoc_tag_base: JSDocTagBase { tag_name, comment }, type_expression },
@@ -12728,11 +14498,11 @@ impl NodeFactory {
 
     fn update_jsdoc_type_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        type_expression: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        type_expression: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_type_tag();
         if tag_name != data.tag_name()
             || type_expression != data.type_expression()
@@ -12749,9 +14519,9 @@ impl NodeFactory {
 
     pub fn new_jsdoc_unknown_tag(
         &self,
-        tag_name: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocUnknownTag,
             JSDocUnknownTag { jsdoc_tag_base: JSDocTagBase { tag_name, comment } },
@@ -12760,10 +14530,10 @@ impl NodeFactory {
 
     fn update_jsdoc_unknown_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_unknown_tag();
         if tag_name != data.tag_name() || comment != data.comment() {
             return update_node(self.new_jsdoc_unknown_tag(tag_name, comment), node, &self.hooks);
@@ -12773,11 +14543,11 @@ impl NodeFactory {
 
     pub fn new_jsdoc_template_tag(
         &self,
-        tag_name: P<Node>,
-        constraint: Option<P<Node>>,
-        type_parameters: P<NodeList>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        constraint: Option<P<'db, Node<'db>>>,
+        type_parameters: P<'db, NodeList<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocTemplateTag,
             JSDocTemplateTag {
@@ -12790,12 +14560,12 @@ impl NodeFactory {
 
     fn update_jsdoc_template_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        constraint: Option<P<Node>>,
-        type_parameters: P<NodeList>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        constraint: Option<P<'db, Node<'db>>>,
+        type_parameters: P<'db, NodeList<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_template_tag();
         if tag_name != data.tag_name()
             || constraint != data.constraint()
@@ -12813,10 +14583,10 @@ impl NodeFactory {
 
     pub fn new_jsdoc_return_tag(
         &self,
-        tag_name: P<Node>,
-        type_expression: Option<P<Node>>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        type_expression: Option<P<'db, Node<'db>>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocReturnTag,
             JSDocReturnTag { jsdoc_tag_base: JSDocTagBase { tag_name, comment }, type_expression },
@@ -12825,11 +14595,11 @@ impl NodeFactory {
 
     fn update_jsdoc_return_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        type_expression: Option<P<Node>>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        type_expression: Option<P<'db, Node<'db>>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_return_tag();
         if tag_name != data.tag_name()
             || type_expression != data.type_expression()
@@ -12844,7 +14614,11 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_jsdoc_public_tag(&self, tag_name: P<Node>, comment: Option<P<NodeList>>) -> P<Node> {
+    pub fn new_jsdoc_public_tag(
+        &self,
+        tag_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocPublicTag,
             JSDocPublicTag { jsdoc_tag_base: JSDocTagBase { tag_name, comment } },
@@ -12853,10 +14627,10 @@ impl NodeFactory {
 
     fn update_jsdoc_public_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_public_tag();
         if tag_name != data.tag_name() || comment != data.comment() {
             return update_node(self.new_jsdoc_public_tag(tag_name, comment), node, &self.hooks);
@@ -12866,9 +14640,9 @@ impl NodeFactory {
 
     pub fn new_jsdoc_private_tag(
         &self,
-        tag_name: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocPrivateTag,
             JSDocPrivateTag { jsdoc_tag_base: JSDocTagBase { tag_name, comment } },
@@ -12877,10 +14651,10 @@ impl NodeFactory {
 
     fn update_jsdoc_private_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_private_tag();
         if tag_name != data.tag_name() || comment != data.comment() {
             return update_node(self.new_jsdoc_private_tag(tag_name, comment), node, &self.hooks);
@@ -12890,9 +14664,9 @@ impl NodeFactory {
 
     pub fn new_jsdoc_protected_tag(
         &self,
-        tag_name: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocProtectedTag,
             JSDocProtectedTag { jsdoc_tag_base: JSDocTagBase { tag_name, comment } },
@@ -12901,10 +14675,10 @@ impl NodeFactory {
 
     fn update_jsdoc_protected_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_protected_tag();
         if tag_name != data.tag_name() || comment != data.comment() {
             return update_node(self.new_jsdoc_protected_tag(tag_name, comment), node, &self.hooks);
@@ -12914,9 +14688,9 @@ impl NodeFactory {
 
     pub fn new_jsdoc_readonly_tag(
         &self,
-        tag_name: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocReadonlyTag,
             JSDocReadonlyTag { jsdoc_tag_base: JSDocTagBase { tag_name, comment } },
@@ -12925,10 +14699,10 @@ impl NodeFactory {
 
     fn update_jsdoc_readonly_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_readonly_tag();
         if tag_name != data.tag_name() || comment != data.comment() {
             return update_node(self.new_jsdoc_readonly_tag(tag_name, comment), node, &self.hooks);
@@ -12938,9 +14712,9 @@ impl NodeFactory {
 
     pub fn new_jsdoc_override_tag(
         &self,
-        tag_name: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocOverrideTag,
             JSDocOverrideTag { jsdoc_tag_base: JSDocTagBase { tag_name, comment } },
@@ -12949,10 +14723,10 @@ impl NodeFactory {
 
     fn update_jsdoc_override_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_override_tag();
         if tag_name != data.tag_name() || comment != data.comment() {
             return update_node(self.new_jsdoc_override_tag(tag_name, comment), node, &self.hooks);
@@ -12962,9 +14736,9 @@ impl NodeFactory {
 
     pub fn new_jsdoc_deprecated_tag(
         &self,
-        tag_name: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocDeprecatedTag,
             JSDocDeprecatedTag { jsdoc_tag_base: JSDocTagBase { tag_name, comment } },
@@ -12973,10 +14747,10 @@ impl NodeFactory {
 
     fn update_jsdoc_deprecated_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_deprecated_tag();
         if tag_name != data.tag_name() || comment != data.comment() {
             return update_node(
@@ -12990,10 +14764,10 @@ impl NodeFactory {
 
     pub fn new_jsdoc_see_tag(
         &self,
-        tag_name: P<Node>,
-        name_expression: Option<P<Node>>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        name_expression: Option<P<'db, Node<'db>>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocSeeTag,
             JSDocSeeTag { jsdoc_tag_base: JSDocTagBase { tag_name, comment }, name_expression },
@@ -13002,11 +14776,11 @@ impl NodeFactory {
 
     fn update_jsdoc_see_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        name_expression: Option<P<Node>>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        name_expression: Option<P<'db, Node<'db>>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_see_tag();
         if tag_name != data.tag_name()
             || name_expression != data.name_expression()
@@ -13023,10 +14797,10 @@ impl NodeFactory {
 
     pub fn new_jsdoc_implements_tag(
         &self,
-        tag_name: P<Node>,
-        class_name: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        class_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocImplementsTag,
             JSDocImplementsTag { jsdoc_tag_base: JSDocTagBase { tag_name, comment }, class_name },
@@ -13035,11 +14809,11 @@ impl NodeFactory {
 
     fn update_jsdoc_implements_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        class_name: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        class_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_implements_tag();
         if tag_name != data.tag_name()
             || class_name != data.class_name()
@@ -13056,10 +14830,10 @@ impl NodeFactory {
 
     pub fn new_jsdoc_augments_tag(
         &self,
-        tag_name: P<Node>,
-        class_name: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        class_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocAugmentsTag,
             JSDocAugmentsTag { jsdoc_tag_base: JSDocTagBase { tag_name, comment }, class_name },
@@ -13068,11 +14842,11 @@ impl NodeFactory {
 
     fn update_jsdoc_augments_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        class_name: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        class_name: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_augments_tag();
         if tag_name != data.tag_name()
             || class_name != data.class_name()
@@ -13089,10 +14863,10 @@ impl NodeFactory {
 
     pub fn new_jsdoc_satisfies_tag(
         &self,
-        tag_name: P<Node>,
-        type_expression: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        type_expression: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocSatisfiesTag,
             JSDocSatisfiesTag {
@@ -13104,11 +14878,11 @@ impl NodeFactory {
 
     fn update_jsdoc_satisfies_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        type_expression: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        type_expression: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_satisfies_tag();
         if tag_name != data.tag_name()
             || type_expression != data.type_expression()
@@ -13125,10 +14899,10 @@ impl NodeFactory {
 
     pub fn new_jsdoc_throws_tag(
         &self,
-        tag_name: P<Node>,
-        type_expression: Option<P<Node>>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        type_expression: Option<P<'db, Node<'db>>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocThrowsTag,
             JSDocThrowsTag { jsdoc_tag_base: JSDocTagBase { tag_name, comment }, type_expression },
@@ -13137,11 +14911,11 @@ impl NodeFactory {
 
     fn update_jsdoc_throws_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        type_expression: Option<P<Node>>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        type_expression: Option<P<'db, Node<'db>>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_throws_tag();
         if tag_name != data.tag_name()
             || type_expression != data.type_expression()
@@ -13158,10 +14932,10 @@ impl NodeFactory {
 
     pub fn new_jsdoc_this_tag(
         &self,
-        tag_name: P<Node>,
-        type_expression: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        type_expression: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocThisTag,
             JSDocThisTag { jsdoc_tag_base: JSDocTagBase { tag_name, comment }, type_expression },
@@ -13170,11 +14944,11 @@ impl NodeFactory {
 
     fn update_jsdoc_this_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        type_expression: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        type_expression: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_this_tag();
         if tag_name != data.tag_name()
             || type_expression != data.type_expression()
@@ -13191,12 +14965,12 @@ impl NodeFactory {
 
     pub fn new_jsdoc_import_tag(
         &self,
-        tag_name: P<Node>,
-        import_clause: Option<P<Node>>,
-        module_specifier: P<Node>,
-        attributes: Option<P<Node>>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        import_clause: Option<P<'db, Node<'db>>>,
+        module_specifier: P<'db, Node<'db>>,
+        attributes: Option<P<'db, Node<'db>>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocImportTag,
             JSDocImportTag {
@@ -13210,13 +14984,13 @@ impl NodeFactory {
 
     fn update_jsdoc_import_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        import_clause: Option<P<Node>>,
-        module_specifier: P<Node>,
-        attributes: Option<P<Node>>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        import_clause: Option<P<'db, Node<'db>>>,
+        module_specifier: P<'db, Node<'db>>,
+        attributes: Option<P<'db, Node<'db>>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_import_tag();
         if tag_name != data.tag_name()
             || import_clause != data.import_clause()
@@ -13241,11 +15015,11 @@ impl NodeFactory {
 
     pub fn new_jsdoc_callback_tag(
         &self,
-        tag_name: P<Node>,
-        type_expression: P<Node>,
-        name: Option<P<Node>>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        type_expression: P<'db, Node<'db>>,
+        name: Option<P<'db, Node<'db>>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocCallbackTag,
             JSDocCallbackTag {
@@ -13258,12 +15032,12 @@ impl NodeFactory {
 
     fn update_jsdoc_callback_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        type_expression: P<Node>,
-        name: Option<P<Node>>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        type_expression: P<'db, Node<'db>>,
+        name: Option<P<'db, Node<'db>>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_callback_tag();
         if tag_name != data.tag_name()
             || type_expression != data.type_expression()
@@ -13281,10 +15055,10 @@ impl NodeFactory {
 
     pub fn new_jsdoc_overload_tag(
         &self,
-        tag_name: P<Node>,
-        type_expression: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        type_expression: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocOverloadTag,
             JSDocOverloadTag {
@@ -13296,11 +15070,11 @@ impl NodeFactory {
 
     fn update_jsdoc_overload_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        type_expression: P<Node>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        type_expression: P<'db, Node<'db>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_overload_tag();
         if tag_name != data.tag_name()
             || type_expression != data.type_expression()
@@ -13317,11 +15091,11 @@ impl NodeFactory {
 
     pub fn new_jsdoc_typedef_tag(
         &self,
-        tag_name: P<Node>,
-        type_expression: Option<P<Node>>,
-        name: Option<P<Node>>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        tag_name: P<'db, Node<'db>>,
+        type_expression: Option<P<'db, Node<'db>>>,
+        name: Option<P<'db, Node<'db>>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocTypedefTag,
             JSDocTypedefTag {
@@ -13334,12 +15108,12 @@ impl NodeFactory {
 
     fn update_jsdoc_typedef_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        type_expression: Option<P<Node>>,
-        name: Option<P<Node>>,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        type_expression: Option<P<'db, Node<'db>>>,
+        name: Option<P<'db, Node<'db>>>,
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_typedef_tag();
         if tag_name != data.tag_name()
             || type_expression != data.type_expression()
@@ -13357,10 +15131,10 @@ impl NodeFactory {
 
     pub fn new_jsdoc_signature(
         &self,
-        type_parameters: Option<P<NodeList>>,
-        parameters: P<NodeList>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: P<'db, NodeList<'db>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocSignature,
             JSDocSignature {
@@ -13374,11 +15148,11 @@ impl NodeFactory {
 
     pub fn update_jsdoc_signature(
         &self,
-        node: P<Node>,
-        type_parameters: Option<P<NodeList>>,
-        parameters: P<NodeList>,
-        type_node: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        type_parameters: Option<P<'db, NodeList<'db>>>,
+        parameters: P<'db, NodeList<'db>>,
+        type_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_signature();
         if type_parameters != data.type_parameters()
             || parameters != data.parameters()
@@ -13393,11 +15167,15 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_jsdoc_name_reference(&self, name: P<Node>) -> P<Node> {
+    pub fn new_jsdoc_name_reference(&self, name: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_node(Kind::JSDocNameReference, JSDocNameReference { name })
     }
 
-    fn update_jsdoc_name_reference(&self, node: P<Node>, name: P<Node>) -> P<Node> {
+    fn update_jsdoc_name_reference(
+        &self,
+        node: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_name_reference();
         if name != data.name() {
             return update_node(self.new_jsdoc_name_reference(name), node, &self.hooks);
@@ -13407,12 +15185,12 @@ impl NodeFactory {
 
     pub fn new_module_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
         keyword: Kind,
-        name: P<Node>,
-        attributes: Option<P<Node>>,
-        body: Option<P<Node>>,
-    ) -> P<Node> {
+        name: P<'db, Node<'db>>,
+        attributes: Option<P<'db, Node<'db>>>,
+        body: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ModuleDeclaration,
             ModuleDeclaration {
@@ -13438,13 +15216,13 @@ impl NodeFactory {
 
     pub fn update_module_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
         keyword: Kind,
-        name: P<Node>,
-        attributes: Option<P<Node>>,
-        body: Option<P<Node>>,
-    ) -> P<Node> {
+        name: P<'db, Node<'db>>,
+        attributes: Option<P<'db, Node<'db>>>,
+        body: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_module_declaration();
         if modifiers != data.modifiers()
             || keyword != data.keyword()
@@ -13463,11 +15241,11 @@ impl NodeFactory {
 
     pub fn new_import_equals_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
         is_type_only: bool,
-        name: P<Node>,
-        module_reference: P<Node>,
-    ) -> P<Node> {
+        name: P<'db, Node<'db>>,
+        module_reference: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ImportEqualsDeclaration,
             ImportEqualsDeclaration {
@@ -13484,12 +15262,12 @@ impl NodeFactory {
 
     pub fn update_import_equals_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
         is_type_only: bool,
-        name: P<Node>,
-        module_reference: P<Node>,
-    ) -> P<Node> {
+        name: P<'db, Node<'db>>,
+        module_reference: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_import_equals_declaration();
         if modifiers != data.modifiers()
             || is_type_only != data.is_type_only()
@@ -13507,12 +15285,12 @@ impl NodeFactory {
 
     pub fn new_export_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
         is_type_only: bool,
-        export_clause: Option<P<Node>>,
-        module_specifier: Option<P<Node>>,
-        attributes: Option<P<Node>>,
-    ) -> P<Node> {
+        export_clause: Option<P<'db, Node<'db>>>,
+        module_specifier: Option<P<'db, Node<'db>>>,
+        attributes: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ExportDeclaration,
             ExportDeclaration {
@@ -13529,13 +15307,13 @@ impl NodeFactory {
 
     pub fn update_export_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
         is_type_only: bool,
-        export_clause: Option<P<Node>>,
-        module_specifier: Option<P<Node>>,
-        attributes: Option<P<Node>>,
-    ) -> P<Node> {
+        export_clause: Option<P<'db, Node<'db>>>,
+        module_specifier: Option<P<'db, Node<'db>>>,
+        attributes: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_export_declaration();
         if modifiers != data.modifiers()
             || is_type_only != data.is_type_only()
@@ -13561,11 +15339,11 @@ impl NodeFactory {
     pub fn new_import_type_node(
         &self,
         is_type_of: bool,
-        argument: P<Node>,
-        attributes: Option<P<Node>>,
-        qualifier: Option<P<Node>>,
-        type_arguments: Option<P<NodeList>>,
-    ) -> P<Node> {
+        argument: P<'db, Node<'db>>,
+        attributes: Option<P<'db, Node<'db>>>,
+        qualifier: Option<P<'db, Node<'db>>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ImportType,
             ImportTypeNode {
@@ -13580,13 +15358,13 @@ impl NodeFactory {
 
     pub fn update_import_type_node(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         is_type_of: bool,
-        argument: P<Node>,
-        attributes: Option<P<Node>>,
-        qualifier: Option<P<Node>>,
-        type_arguments: Option<P<NodeList>>,
-    ) -> P<Node> {
+        argument: P<'db, Node<'db>>,
+        attributes: Option<P<'db, Node<'db>>>,
+        qualifier: Option<P<'db, Node<'db>>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_import_type_node();
         if is_type_of != data.is_type_of()
             || argument != data.argument()
@@ -13612,9 +15390,9 @@ impl NodeFactory {
     pub fn new_import_clause(
         &self,
         phase_modifier: Kind,
-        name: Option<P<Node>>,
-        named_bindings: Option<P<Node>>,
-    ) -> P<Node> {
+        name: Option<P<'db, Node<'db>>>,
+        named_bindings: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ImportClause,
             ImportClause {
@@ -13629,11 +15407,11 @@ impl NodeFactory {
 
     pub fn update_import_clause(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         phase_modifier: Kind,
-        name: Option<P<Node>>,
-        named_bindings: Option<P<Node>>,
-    ) -> P<Node> {
+        name: Option<P<'db, Node<'db>>>,
+        named_bindings: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_import_clause();
         if phase_modifier != data.phase_modifier()
             || name != data.name()
@@ -13651,9 +15429,9 @@ impl NodeFactory {
     pub fn new_import_specifier(
         &self,
         is_type_only: bool,
-        property_name: Option<P<Node>>,
-        name: P<Node>,
-    ) -> P<Node> {
+        property_name: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::ImportSpecifier,
             ImportSpecifier {
@@ -13668,11 +15446,11 @@ impl NodeFactory {
 
     pub fn update_import_specifier(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         is_type_only: bool,
-        property_name: Option<P<Node>>,
-        name: P<Node>,
-    ) -> P<Node> {
+        property_name: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_import_specifier();
         if is_type_only != data.is_type_only()
             || property_name != data.property_name()
@@ -13687,25 +15465,32 @@ impl NodeFactory {
         node
     }
 
-    pub fn new_jsdoc_text(&self, text: &'static [&'static str]) -> P<Node> {
+    pub fn new_jsdoc_text(&self, text: &'db [&'db str]) -> P<'db, Node<'db>> {
         self.text_count.set(self.text_count.get() + 1);
-        self.new_node(Kind::JSDocText, JSDocText { jsdoc_comment_base: JSDocCommentBase { text } })
+        self.new_node(
+            Kind::JSDocText,
+            JSDocText { jsdoc_comment_base: JSDocCommentBase { db: self.db, text } },
+        )
     }
 
-    pub fn new_jsdoc_link(&self, name: Option<P<Node>>, text: &'static [&'static str]) -> P<Node> {
+    pub fn new_jsdoc_link(
+        &self,
+        name: Option<P<'db, Node<'db>>>,
+        text: &'db [&'db str],
+    ) -> P<'db, Node<'db>> {
         self.text_count.set(self.text_count.get() + 1);
         self.new_node(
             Kind::JSDocLink,
-            JSDocLink { jsdoc_comment_base: JSDocCommentBase { text }, name },
+            JSDocLink { jsdoc_comment_base: JSDocCommentBase { db: self.db, text }, name },
         )
     }
 
     fn update_jsdoc_link(
         &self,
-        node: P<Node>,
-        name: Option<P<Node>>,
-        text: &'static [&'static str],
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        name: Option<P<'db, Node<'db>>>,
+        text: &'db [&'db str],
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_link();
         if name != data.name() || !same_slice(text, data.text()) {
             return update_node(self.new_jsdoc_link(name, text), node, &self.hooks);
@@ -13715,22 +15500,22 @@ impl NodeFactory {
 
     pub fn new_jsdoc_link_plain(
         &self,
-        name: Option<P<Node>>,
-        text: &'static [&'static str],
-    ) -> P<Node> {
+        name: Option<P<'db, Node<'db>>>,
+        text: &'db [&'db str],
+    ) -> P<'db, Node<'db>> {
         self.text_count.set(self.text_count.get() + 1);
         self.new_node(
             Kind::JSDocLinkPlain,
-            JSDocLinkPlain { jsdoc_comment_base: JSDocCommentBase { text }, name },
+            JSDocLinkPlain { jsdoc_comment_base: JSDocCommentBase { db: self.db, text }, name },
         )
     }
 
     fn update_jsdoc_link_plain(
         &self,
-        node: P<Node>,
-        name: Option<P<Node>>,
-        text: &'static [&'static str],
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        name: Option<P<'db, Node<'db>>>,
+        text: &'db [&'db str],
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_link_plain();
         if name != data.name() || !same_slice(text, data.text()) {
             return update_node(self.new_jsdoc_link_plain(name, text), node, &self.hooks);
@@ -13740,22 +15525,22 @@ impl NodeFactory {
 
     pub fn new_jsdoc_link_code(
         &self,
-        name: Option<P<Node>>,
-        text: &'static [&'static str],
-    ) -> P<Node> {
+        name: Option<P<'db, Node<'db>>>,
+        text: &'db [&'db str],
+    ) -> P<'db, Node<'db>> {
         self.text_count.set(self.text_count.get() + 1);
         self.new_node(
             Kind::JSDocLinkCode,
-            JSDocLinkCode { jsdoc_comment_base: JSDocCommentBase { text }, name },
+            JSDocLinkCode { jsdoc_comment_base: JSDocCommentBase { db: self.db, text }, name },
         )
     }
 
     fn update_jsdoc_link_code(
         &self,
-        node: P<Node>,
-        name: Option<P<Node>>,
-        text: &'static [&'static str],
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        name: Option<P<'db, Node<'db>>>,
+        text: &'db [&'db str],
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_link_code();
         if name != data.name() || !same_slice(text, data.text()) {
             return update_node(self.new_jsdoc_link_code(name, text), node, &self.hooks);
@@ -13765,12 +15550,12 @@ impl NodeFactory {
 
     pub fn new_type_parameter_declaration(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        constraint: Option<P<Node>>,
-        expression: Option<P<Node>>,
-        default_type: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        constraint: Option<P<'db, Node<'db>>>,
+        expression: Option<P<'db, Node<'db>>>,
+        default_type: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::TypeParameter,
             TypeParameterDeclaration {
@@ -13786,13 +15571,13 @@ impl NodeFactory {
 
     pub fn update_type_parameter_declaration(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        constraint: Option<P<Node>>,
-        expression: Option<P<Node>>,
-        default_type: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        constraint: Option<P<'db, Node<'db>>>,
+        expression: Option<P<'db, Node<'db>>>,
+        default_type: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_type_parameter_declaration();
         if modifiers != data.modifiers()
             || name != data.name()
@@ -13817,9 +15602,9 @@ impl NodeFactory {
 
     pub fn new_synthetic_reference_expression(
         &self,
-        expression: P<Node>,
-        this_arg: P<Node>,
-    ) -> P<Node> {
+        expression: P<'db, Node<'db>>,
+        this_arg: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::SyntheticReferenceExpression,
             SyntheticReferenceExpression { expression, this_arg },
@@ -13828,10 +15613,10 @@ impl NodeFactory {
 
     fn update_synthetic_reference_expression(
         &self,
-        node: P<Node>,
-        expression: P<Node>,
-        this_arg: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        expression: P<'db, Node<'db>>,
+        this_arg: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_synthetic_reference_expression();
         if expression != data.expression() || this_arg != data.this_arg() {
             return update_node(
@@ -13845,9 +15630,9 @@ impl NodeFactory {
 
     pub fn new_jsdoc_type_literal(
         &self,
-        jsdoc_property_tags: &'static [P<Node>],
+        jsdoc_property_tags: &'db [P<'db, Node<'db>>],
         is_array_type: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::JSDocTypeLiteral,
             JSDocTypeLiteral {
@@ -13860,10 +15645,10 @@ impl NodeFactory {
 
     fn update_jsdoc_type_literal(
         &self,
-        node: P<Node>,
-        jsdoc_property_tags: &'static [P<Node>],
+        node: P<'db, Node<'db>>,
+        jsdoc_property_tags: &'db [P<'db, Node<'db>>],
         is_array_type: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_type_literal();
         if !same_slice(jsdoc_property_tags, data.jsdoc_property_tags())
             || is_array_type != data.is_array_type()
@@ -13880,13 +15665,13 @@ impl NodeFactory {
     pub fn new_jsdoc_parameter_or_property_tag(
         &self,
         kind: Kind,
-        tag_name: P<Node>,
-        name: P<Node>,
+        tag_name: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
         is_bracketed: bool,
-        type_expression: Option<P<Node>>,
+        type_expression: Option<P<'db, Node<'db>>>,
         is_name_first: bool,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         assert!(
             matches!(kind, Kind::JSDocParameterTag | Kind::JSDocPropertyTag),
             "Invalid node kind for JSDocParameterOrPropertyTag"
@@ -13905,14 +15690,14 @@ impl NodeFactory {
 
     pub(crate) fn update_jsdoc_parameter_or_property_tag(
         &self,
-        node: P<Node>,
-        tag_name: P<Node>,
-        name: P<Node>,
+        node: P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
         is_bracketed: bool,
-        type_expression: Option<P<Node>>,
+        type_expression: Option<P<'db, Node<'db>>>,
         is_name_first: bool,
-        comment: Option<P<NodeList>>,
-    ) -> P<Node> {
+        comment: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_parameter_or_property_tag();
         if tag_name != data.tag_name()
             || name != data.name()
@@ -13944,93 +15729,109 @@ impl Token {
         clippy::unused_self,
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+    fn clone_node<'db>(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_token(node.kind()), node, &f.hooks)
     }
 }
 
-impl PrivateIdentifier {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> PrivateIdentifier<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_private_identifier(self.text()), node, &f.hooks)
     }
 }
 
-impl QualifiedName {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> QualifiedName<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.left()) || v(self.right())
     }
 }
 
-impl QualifiedName {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> QualifiedName<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let left_ = required_child(v.visit_node_hooked(Some(self.left())));
         let right_ = required_child(v.visit_node_hooked(Some(self.right())));
         v.factory().update_qualified_name(node, left_, right_)
     }
 }
 
-impl QualifiedName {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> QualifiedName<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_qualified_name(self.left(), self.right()), node, &f.hooks)
     }
 }
 
-impl ComputedPropertyName {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ComputedPropertyName<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression())
     }
 }
 
-impl ComputedPropertyName {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ComputedPropertyName<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         v.factory().update_computed_property_name(node, expression_)
     }
 }
 
-impl ComputedPropertyName {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ComputedPropertyName<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_computed_property_name(self.expression()), node, &f.hooks)
     }
 }
 
-impl Decorator {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> Decorator<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression())
     }
 }
 
-impl Decorator {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> Decorator<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         v.factory().update_decorator(node, expression_)
     }
 }
 
-impl Decorator {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> Decorator<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_decorator(self.expression()), node, &f.hooks)
     }
 }
 
-impl EmptyStatement {
+impl<'db> EmptyStatement<'db> {
     #[expect(
         clippy::unused_self,
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_empty_statement(), node, &f.hooks)
     }
 }
 
-impl IfStatement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> IfStatement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression()) || v(self.then_statement()) || visit(v, self.else_statement())
     }
 }
 
-impl IfStatement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> IfStatement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         let then_statement_ =
             required_child(v.visit_embedded_statement_hooked(Some(self.then_statement())));
@@ -14039,8 +15840,8 @@ impl IfStatement {
     }
 }
 
-impl IfStatement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> IfStatement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_if_statement(self.expression(), self.then_statement(), self.else_statement()),
             node,
@@ -14049,48 +15850,56 @@ impl IfStatement {
     }
 }
 
-impl DoStatement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> DoStatement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.statement()) || v(self.expression())
     }
 }
 
-impl DoStatement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> DoStatement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let statement_ = required_child(v.visit_iteration_body_hooked(Some(self.statement())));
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         v.factory().update_do_statement(node, statement_, expression_)
     }
 }
 
-impl DoStatement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> DoStatement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_do_statement(self.statement(), self.expression()), node, &f.hooks)
     }
 }
 
-impl WhileStatement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> WhileStatement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression()) || v(self.statement())
     }
 }
 
-impl WhileStatement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> WhileStatement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         let statement_ = required_child(v.visit_iteration_body_hooked(Some(self.statement())));
         v.factory().update_while_statement(node, expression_, statement_)
     }
 }
 
-impl WhileStatement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> WhileStatement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_while_statement(self.expression(), self.statement()), node, &f.hooks)
     }
 }
 
-impl ForStatement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ForStatement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.initializer())
             || visit(v, self.condition())
             || visit(v, self.incrementor())
@@ -14098,8 +15907,12 @@ impl ForStatement {
     }
 }
 
-impl ForStatement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ForStatement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let initializer_ = v.visit_node_hooked(self.initializer());
         let condition_ = v.visit_node_hooked(self.condition());
         let incrementor_ = v.visit_node_hooked(self.incrementor());
@@ -14108,8 +15921,8 @@ impl ForStatement {
     }
 }
 
-impl ForStatement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ForStatement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_for_statement(
                 self.initializer(),
@@ -14123,8 +15936,8 @@ impl ForStatement {
     }
 }
 
-impl ForInOrOfStatement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ForInOrOfStatement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.await_modifier())
             || v(self.initializer())
             || v(self.expression())
@@ -14132,8 +15945,12 @@ impl ForInOrOfStatement {
     }
 }
 
-impl ForInOrOfStatement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ForInOrOfStatement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let await_modifier_ = v.visit_node_hooked(self.await_modifier());
         let initializer_ = required_child(v.visit_node_hooked(Some(self.initializer())));
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
@@ -14148,8 +15965,8 @@ impl ForInOrOfStatement {
     }
 }
 
-impl ForInOrOfStatement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ForInOrOfStatement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_for_in_or_of_statement(
                 node.kind(),
@@ -14164,188 +15981,228 @@ impl ForInOrOfStatement {
     }
 }
 
-impl BreakStatement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> BreakStatement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.label())
     }
 }
 
-impl BreakStatement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> BreakStatement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let label_ = v.visit_node_hooked(self.label());
         v.factory().update_break_statement(node, label_)
     }
 }
 
-impl BreakStatement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> BreakStatement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_break_statement(self.label()), node, &f.hooks)
     }
 }
 
-impl ContinueStatement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ContinueStatement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.label())
     }
 }
 
-impl ContinueStatement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ContinueStatement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let label_ = v.visit_node_hooked(self.label());
         v.factory().update_continue_statement(node, label_)
     }
 }
 
-impl ContinueStatement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ContinueStatement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_continue_statement(self.label()), node, &f.hooks)
     }
 }
 
-impl ReturnStatement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ReturnStatement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.expression())
     }
 }
 
-impl ReturnStatement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ReturnStatement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = v.visit_node_hooked(self.expression());
         v.factory().update_return_statement(node, expression_)
     }
 }
 
-impl ReturnStatement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ReturnStatement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_return_statement(self.expression()), node, &f.hooks)
     }
 }
 
-impl WithStatement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> WithStatement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression()) || v(self.statement())
     }
 }
 
-impl WithStatement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> WithStatement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         let statement_ = required_child(v.visit_embedded_statement_hooked(Some(self.statement())));
         v.factory().update_with_statement(node, expression_, statement_)
     }
 }
 
-impl WithStatement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> WithStatement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_with_statement(self.expression(), self.statement()), node, &f.hooks)
     }
 }
 
-impl SwitchStatement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> SwitchStatement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression()) || v(self.case_block())
     }
 }
 
-impl SwitchStatement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> SwitchStatement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         let case_block_ = required_child(v.visit_node_hooked(Some(self.case_block())));
         v.factory().update_switch_statement(node, expression_, case_block_)
     }
 }
 
-impl SwitchStatement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> SwitchStatement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_switch_statement(self.expression(), self.case_block()), node, &f.hooks)
     }
 }
 
-impl CaseBlock {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> CaseBlock<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.clauses()))
     }
 }
 
-impl CaseBlock {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> CaseBlock<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let clauses_ = required_child(v.visit_nodes_hooked(Some(self.clauses())));
         v.factory().update_case_block(node, clauses_)
     }
 }
 
-impl CaseBlock {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> CaseBlock<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_case_block(self.clauses()), node, &f.hooks)
     }
 }
 
-impl CaseClause {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> CaseClause<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression()) || visit_node_list(v, Some(self.statements()))
     }
 }
 
-impl CaseClause {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> CaseClause<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         let statements_ = required_child(v.visit_nodes_hooked(Some(self.statements())));
         v.factory().update_case_clause(node, expression_, statements_)
     }
 }
 
-impl CaseClause {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> CaseClause<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_case_clause(self.expression(), self.statements()), node, &f.hooks)
     }
 }
 
-impl DefaultClause {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> DefaultClause<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.statements()))
     }
 }
 
-impl DefaultClause {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> DefaultClause<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let statements_ = required_child(v.visit_nodes_hooked(Some(self.statements())));
         v.factory().update_default_clause(node, statements_)
     }
 }
 
-impl DefaultClause {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> DefaultClause<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_default_clause(self.statements()), node, &f.hooks)
     }
 }
 
-impl ThrowStatement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ThrowStatement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression())
     }
 }
 
-impl ThrowStatement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ThrowStatement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         v.factory().update_throw_statement(node, expression_)
     }
 }
 
-impl ThrowStatement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ThrowStatement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_throw_statement(self.expression()), node, &f.hooks)
     }
 }
 
-impl TryStatement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> TryStatement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.try_block()) || visit(v, self.catch_clause()) || visit(v, self.finally_block())
     }
 }
 
-impl TryStatement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> TryStatement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let try_block_ = required_child(v.visit_node_hooked(Some(self.try_block())));
         let catch_clause_ = v.visit_node_hooked(self.catch_clause());
         let finally_block_ = v.visit_node_hooked(self.finally_block());
@@ -14353,8 +16210,8 @@ impl TryStatement {
     }
 }
 
-impl TryStatement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TryStatement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_try_statement(self.try_block(), self.catch_clause(), self.finally_block()),
             node,
@@ -14363,110 +16220,130 @@ impl TryStatement {
     }
 }
 
-impl CatchClause {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> CatchClause<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.variable_declaration()) || v(self.block())
     }
 }
 
-impl CatchClause {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> CatchClause<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let variable_declaration_ = v.visit_node_hooked(self.variable_declaration());
         let block_ = required_child(v.visit_node_hooked(Some(self.block())));
         v.factory().update_catch_clause(node, variable_declaration_, block_)
     }
 }
 
-impl CatchClause {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> CatchClause<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_catch_clause(self.variable_declaration(), self.block()), node, &f.hooks)
     }
 }
 
-impl DebuggerStatement {
+impl<'db> DebuggerStatement<'db> {
     #[expect(
         clippy::unused_self,
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_debugger_statement(), node, &f.hooks)
     }
 }
 
-impl LabeledStatement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> LabeledStatement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.label()) || v(self.statement())
     }
 }
 
-impl LabeledStatement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> LabeledStatement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let label_ = required_child(v.visit_node_hooked(Some(self.label())));
         let statement_ = required_child(v.visit_embedded_statement_hooked(Some(self.statement())));
         v.factory().update_labeled_statement(node, label_, statement_)
     }
 }
 
-impl LabeledStatement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> LabeledStatement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_labeled_statement(self.label(), self.statement()), node, &f.hooks)
     }
 }
 
-impl ExpressionStatement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ExpressionStatement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression())
     }
 }
 
-impl ExpressionStatement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ExpressionStatement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         v.factory().update_expression_statement(node, expression_)
     }
 }
 
-impl ExpressionStatement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ExpressionStatement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_expression_statement(self.expression()), node, &f.hooks)
     }
 }
 
-impl Block {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> Block<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.statements()))
     }
 }
 
-impl Block {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> Block<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let statements_ = required_child(v.visit_nodes_hooked(Some(self.statements())));
         v.factory().update_block(node, statements_, self.multi_line())
     }
 }
 
-impl Block {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> Block<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_block(self.statements(), self.multi_line()), node, &f.hooks)
     }
 }
 
-impl VariableStatement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> VariableStatement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers()) || v(self.declaration_list())
     }
 }
 
-impl VariableStatement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> VariableStatement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let declaration_list_ = required_child(v.visit_node_hooked(Some(self.declaration_list())));
         v.factory().update_variable_statement(node, modifiers_, declaration_list_)
     }
 }
 
-impl VariableStatement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> VariableStatement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_variable_statement(self.modifiers(), self.declaration_list()),
             node,
@@ -14475,8 +16352,8 @@ impl VariableStatement {
     }
 }
 
-impl VariableDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> VariableDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.name())
             || visit(v, self.exclamation_token())
             || visit(v, self.type_())
@@ -14484,8 +16361,12 @@ impl VariableDeclaration {
     }
 }
 
-impl VariableDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> VariableDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         let exclamation_token_ = v.visit_node_hooked(self.exclamation_token());
         let type_node_ = v.visit_node_hooked(self.type_());
@@ -14500,8 +16381,8 @@ impl VariableDeclaration {
     }
 }
 
-impl VariableDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> VariableDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_variable_declaration(
                 self.name(),
@@ -14515,21 +16396,25 @@ impl VariableDeclaration {
     }
 }
 
-impl VariableDeclarationList {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> VariableDeclarationList<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.declarations()))
     }
 }
 
-impl VariableDeclarationList {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> VariableDeclarationList<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let declarations_ = required_child(v.visit_nodes_hooked(Some(self.declarations())));
         v.factory().update_variable_declaration_list(node, declarations_, node.flags.get())
     }
 }
 
-impl VariableDeclarationList {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> VariableDeclarationList<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_variable_declaration_list(self.declarations(), node.flags.get()),
             node,
@@ -14538,27 +16423,31 @@ impl VariableDeclarationList {
     }
 }
 
-impl BindingPattern {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> BindingPattern<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.elements()))
     }
 }
 
-impl BindingPattern {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> BindingPattern<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let elements_ = required_child(v.visit_nodes_hooked(Some(self.elements())));
         v.factory().update_binding_pattern(node, elements_)
     }
 }
 
-impl BindingPattern {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> BindingPattern<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_binding_pattern(node.kind(), self.elements()), node, &f.hooks)
     }
 }
 
-impl ParameterDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ParameterDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || visit(v, self.dot_dot_dot_token())
             || v(self.name())
@@ -14568,8 +16457,12 @@ impl ParameterDeclaration {
     }
 }
 
-impl ParameterDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ParameterDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let dot_dot_dot_token_ = v.visit_node_hooked(self.dot_dot_dot_token());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
@@ -14588,8 +16481,8 @@ impl ParameterDeclaration {
     }
 }
 
-impl ParameterDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ParameterDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_parameter_declaration(
                 self.modifiers(),
@@ -14605,8 +16498,8 @@ impl ParameterDeclaration {
     }
 }
 
-impl BindingElement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> BindingElement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.dot_dot_dot_token())
             || visit(v, self.property_name())
             || visit(v, self.name())
@@ -14614,8 +16507,12 @@ impl BindingElement {
     }
 }
 
-impl BindingElement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> BindingElement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let dot_dot_dot_token_ = v.visit_node_hooked(self.dot_dot_dot_token());
         let property_name_ = v.visit_node_hooked(self.property_name());
         let name_ = v.visit_node_hooked(self.name());
@@ -14630,8 +16527,8 @@ impl BindingElement {
     }
 }
 
-impl BindingElement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> BindingElement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_binding_element(
                 self.dot_dot_dot_token(),
@@ -14645,27 +16542,31 @@ impl BindingElement {
     }
 }
 
-impl MissingDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> MissingDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
     }
 }
 
-impl MissingDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> MissingDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         v.factory().update_missing_declaration(node, modifiers_)
     }
 }
 
-impl MissingDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> MissingDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_missing_declaration(self.modifiers()), node, &f.hooks)
     }
 }
 
-impl FunctionDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> FunctionDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || visit(v, self.asterisk_token())
             || visit(v, self.name())
@@ -14677,8 +16578,12 @@ impl FunctionDeclaration {
     }
 }
 
-impl FunctionDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> FunctionDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let asterisk_token_ = v.visit_node_hooked(self.asterisk_token());
         let name_ = v.visit_node_hooked(self.name());
@@ -14702,8 +16607,8 @@ impl FunctionDeclaration {
     }
 }
 
-impl FunctionDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> FunctionDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_function_declaration(
                 self.modifiers(),
@@ -14721,8 +16626,8 @@ impl FunctionDeclaration {
     }
 }
 
-impl ClassDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ClassDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || visit(v, self.name())
             || visit_node_list(v, self.type_parameters())
@@ -14731,8 +16636,12 @@ impl ClassDeclaration {
     }
 }
 
-impl ClassDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ClassDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let name_ = v.visit_node_hooked(self.name());
         let type_parameters_ = v.visit_nodes_hooked(self.type_parameters());
@@ -14749,8 +16658,8 @@ impl ClassDeclaration {
     }
 }
 
-impl ClassDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ClassDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_class_declaration(
                 self.modifiers(),
@@ -14765,8 +16674,8 @@ impl ClassDeclaration {
     }
 }
 
-impl ClassExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ClassExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || visit(v, self.name())
             || visit_node_list(v, self.type_parameters())
@@ -14775,8 +16684,12 @@ impl ClassExpression {
     }
 }
 
-impl ClassExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ClassExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let name_ = v.visit_node_hooked(self.name());
         let type_parameters_ = v.visit_nodes_hooked(self.type_parameters());
@@ -14793,8 +16706,8 @@ impl ClassExpression {
     }
 }
 
-impl ClassExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ClassExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_class_expression(
                 self.modifiers(),
@@ -14809,27 +16722,31 @@ impl ClassExpression {
     }
 }
 
-impl HeritageClause {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> HeritageClause<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.types()))
     }
 }
 
-impl HeritageClause {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> HeritageClause<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let types_ = required_child(v.visit_nodes_hooked(Some(self.types())));
         v.factory().update_heritage_clause(node, self.token(), types_)
     }
 }
 
-impl HeritageClause {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> HeritageClause<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_heritage_clause(self.token(), self.types()), node, &f.hooks)
     }
 }
 
-impl InterfaceDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> InterfaceDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || v(self.name())
             || visit_node_list(v, self.type_parameters())
@@ -14838,8 +16755,12 @@ impl InterfaceDeclaration {
     }
 }
 
-impl InterfaceDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> InterfaceDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         let type_parameters_ = v.visit_nodes_hooked(self.type_parameters());
@@ -14856,8 +16777,8 @@ impl InterfaceDeclaration {
     }
 }
 
-impl InterfaceDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> InterfaceDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_interface_declaration(
                 self.modifiers(),
@@ -14872,8 +16793,8 @@ impl InterfaceDeclaration {
     }
 }
 
-impl TypeAliasDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> TypeAliasDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || v(self.name())
             || visit_node_list(v, self.type_parameters())
@@ -14881,8 +16802,12 @@ impl TypeAliasDeclaration {
     }
 }
 
-impl TypeAliasDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> TypeAliasDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         let type_parameters_ = v.visit_nodes_hooked(self.type_parameters());
@@ -14897,8 +16822,8 @@ impl TypeAliasDeclaration {
     }
 }
 
-impl TypeAliasDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TypeAliasDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         let updated = match node.kind() {
             Kind::TypeAliasDeclaration => f.new_type_alias_declaration(
                 self.modifiers(),
@@ -14918,36 +16843,44 @@ impl TypeAliasDeclaration {
     }
 }
 
-impl EnumMember {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> EnumMember<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.name()) || visit(v, self.initializer())
     }
 }
 
-impl EnumMember {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> EnumMember<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         let initializer_ = v.visit_node_hooked(self.initializer());
         v.factory().update_enum_member(node, name_, initializer_)
     }
 }
 
-impl EnumMember {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> EnumMember<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_enum_member(self.name(), self.initializer()), node, &f.hooks)
     }
 }
 
-impl EnumDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> EnumDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || v(self.name())
             || visit_node_list(v, Some(self.members()))
     }
 }
 
-impl EnumDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> EnumDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         let members_ = required_child(v.visit_nodes_hooked(Some(self.members())));
@@ -14955,8 +16888,8 @@ impl EnumDeclaration {
     }
 }
 
-impl EnumDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> EnumDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_enum_declaration(self.modifiers(), self.name(), self.members()),
             node,
@@ -14965,47 +16898,51 @@ impl EnumDeclaration {
     }
 }
 
-impl ModuleBlock {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ModuleBlock<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.statements()))
     }
 }
 
-impl ModuleBlock {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ModuleBlock<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let statements_ = required_child(v.visit_nodes_hooked(Some(self.statements())));
         v.factory().update_module_block(node, statements_)
     }
 }
 
-impl ModuleBlock {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ModuleBlock<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_module_block(self.statements()), node, &f.hooks)
     }
 }
 
-impl NotEmittedStatement {
+impl<'db> NotEmittedStatement<'db> {
     #[expect(
         clippy::unused_self,
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_not_emitted_statement(), node, &f.hooks)
     }
 }
 
-impl NotEmittedTypeElement {
+impl<'db> NotEmittedTypeElement<'db> {
     #[expect(
         clippy::unused_self,
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_not_emitted_type_element(), node, &f.hooks)
     }
 }
 
-impl ImportDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ImportDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || visit(v, self.import_clause())
             || v(self.module_specifier())
@@ -15013,8 +16950,12 @@ impl ImportDeclaration {
     }
 }
 
-impl ImportDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ImportDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let import_clause_ = v.visit_node_hooked(self.import_clause());
         let module_specifier_ = required_child(v.visit_node_hooked(Some(self.module_specifier())));
@@ -15029,8 +16970,8 @@ impl ImportDeclaration {
     }
 }
 
-impl ImportDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ImportDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         let updated = match node.kind() {
             Kind::ImportDeclaration => f.new_import_declaration(
                 self.modifiers(),
@@ -15050,71 +16991,87 @@ impl ImportDeclaration {
     }
 }
 
-impl ExternalModuleReference {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ExternalModuleReference<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression())
     }
 }
 
-impl ExternalModuleReference {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ExternalModuleReference<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         v.factory().update_external_module_reference(node, expression_)
     }
 }
 
-impl ExternalModuleReference {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ExternalModuleReference<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_external_module_reference(self.expression()), node, &f.hooks)
     }
 }
 
-impl NamespaceImport {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> NamespaceImport<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.name())
     }
 }
 
-impl NamespaceImport {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> NamespaceImport<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         v.factory().update_namespace_import(node, name_)
     }
 }
 
-impl NamespaceImport {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> NamespaceImport<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_namespace_import(self.name()), node, &f.hooks)
     }
 }
 
-impl NamedImports {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> NamedImports<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.elements()))
     }
 }
 
-impl NamedImports {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> NamedImports<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let elements_ = required_child(v.visit_nodes_hooked(Some(self.elements())));
         v.factory().update_named_imports(node, elements_)
     }
 }
 
-impl NamedImports {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> NamedImports<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_named_imports(self.elements()), node, &f.hooks)
     }
 }
 
-impl ExportAssignment {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ExportAssignment<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers()) || visit(v, self.type_()) || v(self.expression())
     }
 }
 
-impl ExportAssignment {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ExportAssignment<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let type_node_ = v.visit_node_hooked(self.type_());
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
@@ -15128,8 +17085,8 @@ impl ExportAssignment {
     }
 }
 
-impl ExportAssignment {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ExportAssignment<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_export_assignment(
                 self.modifiers(),
@@ -15143,22 +17100,26 @@ impl ExportAssignment {
     }
 }
 
-impl NamespaceExportDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> NamespaceExportDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers()) || v(self.name())
     }
 }
 
-impl NamespaceExportDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> NamespaceExportDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         v.factory().update_namespace_export_declaration(node, modifiers_, name_)
     }
 }
 
-impl NamespaceExportDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> NamespaceExportDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_namespace_export_declaration(self.modifiers(), self.name()),
             node,
@@ -15167,60 +17128,72 @@ impl NamespaceExportDeclaration {
     }
 }
 
-impl NamespaceExport {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> NamespaceExport<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.name())
     }
 }
 
-impl NamespaceExport {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> NamespaceExport<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         v.factory().update_namespace_export(node, name_)
     }
 }
 
-impl NamespaceExport {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> NamespaceExport<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_namespace_export(self.name()), node, &f.hooks)
     }
 }
 
-impl NamedExports {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> NamedExports<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.elements()))
     }
 }
 
-impl NamedExports {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> NamedExports<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let elements_ = required_child(v.visit_nodes_hooked(Some(self.elements())));
         v.factory().update_named_exports(node, elements_)
     }
 }
 
-impl NamedExports {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> NamedExports<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_named_exports(self.elements()), node, &f.hooks)
     }
 }
 
-impl ExportSpecifier {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ExportSpecifier<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.property_name()) || v(self.name())
     }
 }
 
-impl ExportSpecifier {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ExportSpecifier<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let property_name_ = v.visit_node_hooked(self.property_name());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         v.factory().update_export_specifier(node, self.is_type_only(), property_name_, name_)
     }
 }
 
-impl ExportSpecifier {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ExportSpecifier<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_export_specifier(self.is_type_only(), self.property_name(), self.name()),
             node,
@@ -15229,16 +17202,20 @@ impl ExportSpecifier {
     }
 }
 
-impl CallSignatureDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> CallSignatureDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, self.type_parameters())
             || visit_node_list(v, self.parameters())
             || visit(v, self.type_())
     }
 }
 
-impl CallSignatureDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> CallSignatureDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let type_parameters_ = v.visit_nodes_hooked(self.type_parameters());
         let parameters_ =
             required_nilable_child(self.parameters(), v.visit_nodes_hooked(self.parameters()));
@@ -15252,8 +17229,8 @@ impl CallSignatureDeclaration {
     }
 }
 
-impl CallSignatureDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> CallSignatureDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_call_signature_declaration(
                 self.type_parameters(),
@@ -15266,16 +17243,20 @@ impl CallSignatureDeclaration {
     }
 }
 
-impl ConstructSignatureDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ConstructSignatureDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, self.type_parameters())
             || visit_node_list(v, self.parameters())
             || visit(v, self.type_())
     }
 }
 
-impl ConstructSignatureDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ConstructSignatureDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let type_parameters_ = v.visit_nodes_hooked(self.type_parameters());
         let parameters_ =
             required_nilable_child(self.parameters(), v.visit_nodes_hooked(self.parameters()));
@@ -15289,8 +17270,8 @@ impl ConstructSignatureDeclaration {
     }
 }
 
-impl ConstructSignatureDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ConstructSignatureDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_construct_signature_declaration(
                 self.type_parameters(),
@@ -15303,8 +17284,8 @@ impl ConstructSignatureDeclaration {
     }
 }
 
-impl ConstructorDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ConstructorDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || visit_node_list(v, self.type_parameters())
             || visit_node_list(v, self.parameters())
@@ -15314,8 +17295,12 @@ impl ConstructorDeclaration {
     }
 }
 
-impl ConstructorDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ConstructorDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let type_parameters_ = v.visit_nodes_hooked(self.type_parameters());
         let parameters_ =
@@ -15335,8 +17320,8 @@ impl ConstructorDeclaration {
     }
 }
 
-impl ConstructorDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ConstructorDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_constructor_declaration(
                 self.modifiers(),
@@ -15352,8 +17337,8 @@ impl ConstructorDeclaration {
     }
 }
 
-impl GetAccessorDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> GetAccessorDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || v(self.name())
             || visit_node_list(v, self.type_parameters())
@@ -15364,8 +17349,12 @@ impl GetAccessorDeclaration {
     }
 }
 
-impl GetAccessorDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> GetAccessorDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         let type_parameters_ = v.visit_nodes_hooked(self.type_parameters());
@@ -15387,8 +17376,8 @@ impl GetAccessorDeclaration {
     }
 }
 
-impl GetAccessorDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> GetAccessorDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_get_accessor_declaration(
                 self.modifiers(),
@@ -15405,8 +17394,8 @@ impl GetAccessorDeclaration {
     }
 }
 
-impl SetAccessorDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> SetAccessorDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || v(self.name())
             || visit_node_list(v, self.type_parameters())
@@ -15417,8 +17406,12 @@ impl SetAccessorDeclaration {
     }
 }
 
-impl SetAccessorDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> SetAccessorDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         let type_parameters_ = v.visit_nodes_hooked(self.type_parameters());
@@ -15440,8 +17433,8 @@ impl SetAccessorDeclaration {
     }
 }
 
-impl SetAccessorDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> SetAccessorDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_set_accessor_declaration(
                 self.modifiers(),
@@ -15458,16 +17451,20 @@ impl SetAccessorDeclaration {
     }
 }
 
-impl IndexSignatureDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> IndexSignatureDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || visit_node_list(v, self.parameters())
             || visit(v, self.type_())
     }
 }
 
-impl IndexSignatureDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> IndexSignatureDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let parameters_ =
             required_nilable_child(self.parameters(), v.visit_nodes_hooked(self.parameters()));
@@ -15476,8 +17473,8 @@ impl IndexSignatureDeclaration {
     }
 }
 
-impl IndexSignatureDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> IndexSignatureDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_index_signature_declaration(self.modifiers(), self.parameters(), self.type_()),
             node,
@@ -15486,8 +17483,8 @@ impl IndexSignatureDeclaration {
     }
 }
 
-impl MethodSignatureDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> MethodSignatureDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || v(self.name())
             || visit(v, self.postfix_token())
@@ -15497,8 +17494,12 @@ impl MethodSignatureDeclaration {
     }
 }
 
-impl MethodSignatureDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> MethodSignatureDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         let postfix_token_ = v.visit_node_hooked(self.postfix_token());
@@ -15518,8 +17519,8 @@ impl MethodSignatureDeclaration {
     }
 }
 
-impl MethodSignatureDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> MethodSignatureDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_method_signature_declaration(
                 self.modifiers(),
@@ -15535,8 +17536,8 @@ impl MethodSignatureDeclaration {
     }
 }
 
-impl MethodDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> MethodDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || visit(v, self.asterisk_token())
             || v(self.name())
@@ -15549,8 +17550,12 @@ impl MethodDeclaration {
     }
 }
 
-impl MethodDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> MethodDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let asterisk_token_ = v.visit_node_hooked(self.asterisk_token());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
@@ -15576,8 +17581,8 @@ impl MethodDeclaration {
     }
 }
 
-impl MethodDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> MethodDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_method_declaration(
                 self.modifiers(),
@@ -15596,8 +17601,8 @@ impl MethodDeclaration {
     }
 }
 
-impl PropertySignatureDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> PropertySignatureDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || v(self.name())
             || visit(v, self.postfix_token())
@@ -15606,8 +17611,12 @@ impl PropertySignatureDeclaration {
     }
 }
 
-impl PropertySignatureDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> PropertySignatureDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         let postfix_token_ = v.visit_node_hooked(self.postfix_token());
@@ -15624,8 +17633,8 @@ impl PropertySignatureDeclaration {
     }
 }
 
-impl PropertySignatureDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> PropertySignatureDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_property_signature_declaration(
                 self.modifiers(),
@@ -15640,8 +17649,8 @@ impl PropertySignatureDeclaration {
     }
 }
 
-impl PropertyDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> PropertyDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || v(self.name())
             || visit(v, self.postfix_token())
@@ -15650,8 +17659,12 @@ impl PropertyDeclaration {
     }
 }
 
-impl PropertyDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> PropertyDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         let postfix_token_ = v.visit_node_hooked(self.postfix_token());
@@ -15668,8 +17681,8 @@ impl PropertyDeclaration {
     }
 }
 
-impl PropertyDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> PropertyDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_property_declaration(
                 self.modifiers(),
@@ -15684,32 +17697,36 @@ impl PropertyDeclaration {
     }
 }
 
-impl SemicolonClassElement {
+impl<'db> SemicolonClassElement<'db> {
     #[expect(
         clippy::unused_self,
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_semicolon_class_element(), node, &f.hooks)
     }
 }
 
-impl ClassStaticBlockDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ClassStaticBlockDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers()) || v(self.body())
     }
 }
 
-impl ClassStaticBlockDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ClassStaticBlockDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let body_ = required_child(v.visit_node_hooked(Some(self.body())));
         v.factory().update_class_static_block_declaration(node, modifiers_, body_)
     }
 }
 
-impl ClassStaticBlockDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ClassStaticBlockDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_class_static_block_declaration(self.modifiers(), self.body()),
             node,
@@ -15723,41 +17740,41 @@ impl OmittedExpression {
         clippy::unused_self,
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+    fn clone_node<'db>(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_omitted_expression(), node, &f.hooks)
     }
 }
 
-impl KeywordExpression {
+impl<'db> KeywordExpression<'db> {
     #[expect(
         clippy::unused_self,
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_keyword_expression(node.kind()), node, &f.hooks)
     }
 }
 
-impl StringLiteral {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> StringLiteral<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_string_literal(self.text(), self.token_flags()), node, &f.hooks)
     }
 }
 
-impl NumericLiteral {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> NumericLiteral<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_numeric_literal(self.text(), self.token_flags()), node, &f.hooks)
     }
 }
 
-impl BigIntLiteral {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> BigIntLiteral<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_big_int_literal(self.text(), self.token_flags()), node, &f.hooks)
     }
 }
 
-impl RegularExpressionLiteral {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> RegularExpressionLiteral<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_regular_expression_literal(self.text(), self.token_flags()),
             node,
@@ -15766,8 +17783,8 @@ impl RegularExpressionLiteral {
     }
 }
 
-impl NoSubstitutionTemplateLiteral {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> NoSubstitutionTemplateLiteral<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_no_substitution_template_literal(self.text(), self.template_flags()),
             node,
@@ -15776,8 +17793,8 @@ impl NoSubstitutionTemplateLiteral {
     }
 }
 
-impl BinaryExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> BinaryExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || v(self.left())
             || visit(v, self.type_())
@@ -15786,8 +17803,12 @@ impl BinaryExpression {
     }
 }
 
-impl BinaryExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> BinaryExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let left_ = required_child(v.visit_node_hooked(Some(self.left())));
         let type_node_ = v.visit_node_hooked(self.type_());
@@ -15804,8 +17825,8 @@ impl BinaryExpression {
     }
 }
 
-impl BinaryExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> BinaryExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_binary_expression(
                 self.modifiers(),
@@ -15820,66 +17841,78 @@ impl BinaryExpression {
     }
 }
 
-impl PrefixUnaryExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> PrefixUnaryExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.operand())
     }
 }
 
-impl PrefixUnaryExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> PrefixUnaryExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let operand_ = required_child(v.visit_node_hooked(Some(self.operand())));
         v.factory().update_prefix_unary_expression(node, self.operator(), operand_)
     }
 }
 
-impl PrefixUnaryExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> PrefixUnaryExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_prefix_unary_expression(self.operator(), self.operand()), node, &f.hooks)
     }
 }
 
-impl PostfixUnaryExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> PostfixUnaryExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.operand())
     }
 }
 
-impl PostfixUnaryExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> PostfixUnaryExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let operand_ = required_child(v.visit_node_hooked(Some(self.operand())));
         v.factory().update_postfix_unary_expression(node, operand_, self.operator())
     }
 }
 
-impl PostfixUnaryExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> PostfixUnaryExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_postfix_unary_expression(self.operand(), self.operator()), node, &f.hooks)
     }
 }
 
-impl YieldExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> YieldExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.asterisk_token()) || visit(v, self.expression())
     }
 }
 
-impl YieldExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> YieldExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let asterisk_token_ = v.visit_node_hooked(self.asterisk_token());
         let expression_ = v.visit_node_hooked(self.expression());
         v.factory().update_yield_expression(node, asterisk_token_, expression_)
     }
 }
 
-impl YieldExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> YieldExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_yield_expression(self.asterisk_token(), self.expression()), node, &f.hooks)
     }
 }
 
-impl ArrowFunction {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ArrowFunction<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || visit_node_list(v, self.type_parameters())
             || visit_node_list(v, self.parameters())
@@ -15890,8 +17923,12 @@ impl ArrowFunction {
     }
 }
 
-impl ArrowFunction {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ArrowFunction<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let type_parameters_ = v.visit_nodes_hooked(self.type_parameters());
         let parameters_ =
@@ -15916,8 +17953,8 @@ impl ArrowFunction {
     }
 }
 
-impl ArrowFunction {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ArrowFunction<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_arrow_function(
                 self.modifiers(),
@@ -15934,8 +17971,8 @@ impl ArrowFunction {
     }
 }
 
-impl FunctionExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> FunctionExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || visit(v, self.asterisk_token())
             || visit(v, self.name())
@@ -15947,8 +17984,12 @@ impl FunctionExpression {
     }
 }
 
-impl FunctionExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> FunctionExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let asterisk_token_ = v.visit_node_hooked(self.asterisk_token());
         let name_ = v.visit_node_hooked(self.name());
@@ -15972,8 +18013,8 @@ impl FunctionExpression {
     }
 }
 
-impl FunctionExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> FunctionExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_function_expression(
                 self.modifiers(),
@@ -15991,48 +18032,56 @@ impl FunctionExpression {
     }
 }
 
-impl AsExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> AsExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression()) || v(self.type_())
     }
 }
 
-impl AsExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> AsExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         let type_node_ = required_child(v.visit_node_hooked(Some(self.type_())));
         v.factory().update_as_expression(node, expression_, type_node_)
     }
 }
 
-impl AsExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> AsExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_as_expression(self.expression(), self.type_()), node, &f.hooks)
     }
 }
 
-impl SatisfiesExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> SatisfiesExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression()) || v(self.type_())
     }
 }
 
-impl SatisfiesExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> SatisfiesExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         let type_node_ = required_child(v.visit_node_hooked(Some(self.type_())));
         v.factory().update_satisfies_expression(node, expression_, type_node_)
     }
 }
 
-impl SatisfiesExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> SatisfiesExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_satisfies_expression(self.expression(), self.type_()), node, &f.hooks)
     }
 }
 
-impl ConditionalExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ConditionalExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.condition())
             || v(self.question_token())
             || v(self.when_true())
@@ -16041,8 +18090,12 @@ impl ConditionalExpression {
     }
 }
 
-impl ConditionalExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ConditionalExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let condition_ = required_child(v.visit_node_hooked(Some(self.condition())));
         let question_token_ = required_child(v.visit_node_hooked(Some(self.question_token())));
         let when_true_ = required_child(v.visit_node_hooked(Some(self.when_true())));
@@ -16059,8 +18112,8 @@ impl ConditionalExpression {
     }
 }
 
-impl ConditionalExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ConditionalExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_conditional_expression(
                 self.condition(),
@@ -16075,14 +18128,18 @@ impl ConditionalExpression {
     }
 }
 
-impl PropertyAccessExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> PropertyAccessExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression()) || visit(v, self.question_dot_token()) || v(self.name())
     }
 }
 
-impl PropertyAccessExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> PropertyAccessExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         let question_dot_token_ = v.visit_node_hooked(self.question_dot_token());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
@@ -16096,8 +18153,8 @@ impl PropertyAccessExpression {
     }
 }
 
-impl PropertyAccessExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> PropertyAccessExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_property_access_expression(
                 self.expression(),
@@ -16111,14 +18168,18 @@ impl PropertyAccessExpression {
     }
 }
 
-impl ElementAccessExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ElementAccessExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression()) || visit(v, self.question_dot_token()) || v(self.argument_expression())
     }
 }
 
-impl ElementAccessExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ElementAccessExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         let question_dot_token_ = v.visit_node_hooked(self.question_dot_token());
         let argument_expression_ =
@@ -16133,8 +18194,8 @@ impl ElementAccessExpression {
     }
 }
 
-impl ElementAccessExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ElementAccessExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_element_access_expression(
                 self.expression(),
@@ -16148,8 +18209,8 @@ impl ElementAccessExpression {
     }
 }
 
-impl CallExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> CallExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression())
             || visit(v, self.question_dot_token())
             || visit_node_list(v, self.type_arguments())
@@ -16157,8 +18218,12 @@ impl CallExpression {
     }
 }
 
-impl CallExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> CallExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         let question_dot_token_ = v.visit_node_hooked(self.question_dot_token());
         let type_arguments_ = v.visit_nodes_hooked(self.type_arguments());
@@ -16174,8 +18239,8 @@ impl CallExpression {
     }
 }
 
-impl CallExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> CallExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_call_expression(
                 self.expression(),
@@ -16190,16 +18255,20 @@ impl CallExpression {
     }
 }
 
-impl NewExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> NewExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression())
             || visit_node_list(v, self.type_arguments())
             || visit_node_list(v, self.arguments())
     }
 }
 
-impl NewExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> NewExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         let type_arguments_ = v.visit_nodes_hooked(self.type_arguments());
         let arguments_ = v.visit_nodes_hooked(self.arguments());
@@ -16207,8 +18276,8 @@ impl NewExpression {
     }
 }
 
-impl NewExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> NewExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_new_expression(self.expression(), self.type_arguments(), self.arguments()),
             node,
@@ -16217,105 +18286,125 @@ impl NewExpression {
     }
 }
 
-impl MetaProperty {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> MetaProperty<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.name())
     }
 }
 
-impl MetaProperty {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> MetaProperty<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         v.factory().update_meta_property(node, self.keyword_token(), name_)
     }
 }
 
-impl MetaProperty {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> MetaProperty<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_meta_property(self.keyword_token(), self.name()), node, &f.hooks)
     }
 }
 
-impl NonNullExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> NonNullExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression())
     }
 }
 
-impl NonNullExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> NonNullExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         v.factory().update_non_null_expression(node, expression_, node.flags.get())
     }
 }
 
-impl NonNullExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> NonNullExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_non_null_expression(self.expression(), node.flags.get()), node, &f.hooks)
     }
 }
 
-impl SpreadElement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> SpreadElement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression())
     }
 }
 
-impl SpreadElement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> SpreadElement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         v.factory().update_spread_element(node, expression_)
     }
 }
 
-impl SpreadElement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> SpreadElement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_spread_element(self.expression()), node, &f.hooks)
     }
 }
 
-impl TemplateExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> TemplateExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.head()) || visit_node_list(v, Some(self.template_spans()))
     }
 }
 
-impl TemplateExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> TemplateExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let head_ = required_child(v.visit_node_hooked(Some(self.head())));
         let template_spans_ = required_child(v.visit_nodes_hooked(Some(self.template_spans())));
         v.factory().update_template_expression(node, head_, template_spans_)
     }
 }
 
-impl TemplateExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TemplateExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_template_expression(self.head(), self.template_spans()), node, &f.hooks)
     }
 }
 
-impl TemplateSpan {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> TemplateSpan<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression()) || v(self.literal())
     }
 }
 
-impl TemplateSpan {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> TemplateSpan<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         let literal_ = required_child(v.visit_node_hooked(Some(self.literal())));
         v.factory().update_template_span(node, expression_, literal_)
     }
 }
 
-impl TemplateSpan {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TemplateSpan<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_template_span(self.expression(), self.literal()), node, &f.hooks)
     }
 }
 
-impl TaggedTemplateExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> TaggedTemplateExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag())
             || visit(v, self.question_dot_token())
             || visit_node_list(v, self.type_arguments())
@@ -16323,8 +18412,12 @@ impl TaggedTemplateExpression {
     }
 }
 
-impl TaggedTemplateExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> TaggedTemplateExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_ = required_child(v.visit_node_hooked(Some(self.tag())));
         let question_dot_token_ = v.visit_node_hooked(self.question_dot_token());
         let type_arguments_ = v.visit_nodes_hooked(self.type_arguments());
@@ -16340,8 +18433,8 @@ impl TaggedTemplateExpression {
     }
 }
 
-impl TaggedTemplateExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TaggedTemplateExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_tagged_template_expression(
                 self.tag(),
@@ -16356,40 +18449,48 @@ impl TaggedTemplateExpression {
     }
 }
 
-impl ParenthesizedExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ParenthesizedExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression())
     }
 }
 
-impl ParenthesizedExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ParenthesizedExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         v.factory().update_parenthesized_expression(node, expression_)
     }
 }
 
-impl ParenthesizedExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ParenthesizedExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_parenthesized_expression(self.expression()), node, &f.hooks)
     }
 }
 
-impl ArrayLiteralExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ArrayLiteralExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.elements()))
     }
 }
 
-impl ArrayLiteralExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ArrayLiteralExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let elements_ = required_child(v.visit_nodes_hooked(Some(self.elements())));
         v.factory().update_array_literal_expression(node, elements_, self.multi_line())
     }
 }
 
-impl ArrayLiteralExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ArrayLiteralExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_array_literal_expression(self.elements(), self.multi_line()),
             node,
@@ -16398,21 +18499,25 @@ impl ArrayLiteralExpression {
     }
 }
 
-impl ObjectLiteralExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ObjectLiteralExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.properties()))
     }
 }
 
-impl ObjectLiteralExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ObjectLiteralExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let properties_ = required_child(v.visit_nodes_hooked(Some(self.properties())));
         v.factory().update_object_literal_expression(node, properties_, self.multi_line())
     }
 }
 
-impl ObjectLiteralExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ObjectLiteralExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_object_literal_expression(self.properties(), self.multi_line()),
             node,
@@ -16421,27 +18526,31 @@ impl ObjectLiteralExpression {
     }
 }
 
-impl SpreadAssignment {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> SpreadAssignment<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression())
     }
 }
 
-impl SpreadAssignment {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> SpreadAssignment<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         v.factory().update_spread_assignment(node, expression_)
     }
 }
 
-impl SpreadAssignment {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> SpreadAssignment<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_spread_assignment(self.expression()), node, &f.hooks)
     }
 }
 
-impl PropertyAssignment {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> PropertyAssignment<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || v(self.name())
             || visit(v, self.postfix_token())
@@ -16450,8 +18559,12 @@ impl PropertyAssignment {
     }
 }
 
-impl PropertyAssignment {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> PropertyAssignment<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         let postfix_token_ = v.visit_node_hooked(self.postfix_token());
@@ -16468,8 +18581,8 @@ impl PropertyAssignment {
     }
 }
 
-impl PropertyAssignment {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> PropertyAssignment<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_property_assignment(
                 self.modifiers(),
@@ -16484,8 +18597,8 @@ impl PropertyAssignment {
     }
 }
 
-impl ShorthandPropertyAssignment {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ShorthandPropertyAssignment<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || v(self.name())
             || visit(v, self.postfix_token())
@@ -16495,8 +18608,12 @@ impl ShorthandPropertyAssignment {
     }
 }
 
-impl ShorthandPropertyAssignment {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ShorthandPropertyAssignment<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         let postfix_token_ = v.visit_node_hooked(self.postfix_token());
@@ -16516,8 +18633,8 @@ impl ShorthandPropertyAssignment {
     }
 }
 
-impl ShorthandPropertyAssignment {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ShorthandPropertyAssignment<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_shorthand_property_assignment(
                 self.modifiers(),
@@ -16533,98 +18650,118 @@ impl ShorthandPropertyAssignment {
     }
 }
 
-impl DeleteExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> DeleteExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression())
     }
 }
 
-impl DeleteExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> DeleteExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         v.factory().update_delete_expression(node, expression_)
     }
 }
 
-impl DeleteExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> DeleteExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_delete_expression(self.expression()), node, &f.hooks)
     }
 }
 
-impl TypeOfExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> TypeOfExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression())
     }
 }
 
-impl TypeOfExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> TypeOfExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         v.factory().update_type_of_expression(node, expression_)
     }
 }
 
-impl TypeOfExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TypeOfExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_type_of_expression(self.expression()), node, &f.hooks)
     }
 }
 
-impl VoidExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> VoidExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression())
     }
 }
 
-impl VoidExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> VoidExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         v.factory().update_void_expression(node, expression_)
     }
 }
 
-impl VoidExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> VoidExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_void_expression(self.expression()), node, &f.hooks)
     }
 }
 
-impl AwaitExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> AwaitExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression())
     }
 }
 
-impl AwaitExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> AwaitExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         v.factory().update_await_expression(node, expression_)
     }
 }
 
-impl AwaitExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> AwaitExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_await_expression(self.expression()), node, &f.hooks)
     }
 }
 
-impl TypeAssertion {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> TypeAssertion<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.type_()) || v(self.expression())
     }
 }
 
-impl TypeAssertion {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> TypeAssertion<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let type_node_ = required_child(v.visit_node_hooked(Some(self.type_())));
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         v.factory().update_type_assertion(node, type_node_, expression_)
     }
 }
 
-impl TypeAssertion {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TypeAssertion<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_type_assertion(self.type_(), self.expression()), node, &f.hooks)
     }
 }
@@ -16634,51 +18771,59 @@ impl KeywordTypeNode {
         clippy::unused_self,
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+    fn clone_node<'db>(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_keyword_type_node(node.kind()), node, &f.hooks)
     }
 }
 
-impl UnionTypeNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> UnionTypeNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.types()))
     }
 }
 
-impl UnionTypeNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> UnionTypeNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let types_ = required_child(v.visit_nodes_hooked(Some(self.types())));
         v.factory().update_union_type_node(node, types_)
     }
 }
 
-impl UnionTypeNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> UnionTypeNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_union_type_node(self.types()), node, &f.hooks)
     }
 }
 
-impl IntersectionTypeNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> IntersectionTypeNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.types()))
     }
 }
 
-impl IntersectionTypeNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> IntersectionTypeNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let types_ = required_child(v.visit_nodes_hooked(Some(self.types())));
         v.factory().update_intersection_type_node(node, types_)
     }
 }
 
-impl IntersectionTypeNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> IntersectionTypeNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_intersection_type_node(self.types()), node, &f.hooks)
     }
 }
 
-impl ConditionalTypeNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ConditionalTypeNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.check_type())
             || v(self.extends_type())
             || v(self.true_type())
@@ -16686,8 +18831,12 @@ impl ConditionalTypeNode {
     }
 }
 
-impl ConditionalTypeNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ConditionalTypeNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let check_type_ = required_child(v.visit_node_hooked(Some(self.check_type())));
         let extends_type_ = required_child(v.visit_node_hooked(Some(self.extends_type())));
         let true_type_ = required_child(v.visit_node_hooked(Some(self.true_type())));
@@ -16702,8 +18851,8 @@ impl ConditionalTypeNode {
     }
 }
 
-impl ConditionalTypeNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ConditionalTypeNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_conditional_type_node(
                 self.check_type(),
@@ -16717,79 +18866,95 @@ impl ConditionalTypeNode {
     }
 }
 
-impl TypeOperatorNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> TypeOperatorNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.type_())
     }
 }
 
-impl TypeOperatorNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> TypeOperatorNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let type_node_ = required_child(v.visit_node_hooked(Some(self.type_())));
         v.factory().update_type_operator_node(node, self.operator(), type_node_)
     }
 }
 
-impl TypeOperatorNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TypeOperatorNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_type_operator_node(self.operator(), self.type_()), node, &f.hooks)
     }
 }
 
-impl InferTypeNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> InferTypeNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.type_parameter())
     }
 }
 
-impl InferTypeNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> InferTypeNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let type_parameter_ = required_child(v.visit_node_hooked(Some(self.type_parameter())));
         v.factory().update_infer_type_node(node, type_parameter_)
     }
 }
 
-impl InferTypeNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> InferTypeNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_infer_type_node(self.type_parameter()), node, &f.hooks)
     }
 }
 
-impl ArrayTypeNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ArrayTypeNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.element_type())
     }
 }
 
-impl ArrayTypeNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ArrayTypeNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let element_type_ = required_child(v.visit_node_hooked(Some(self.element_type())));
         v.factory().update_array_type_node(node, element_type_)
     }
 }
 
-impl ArrayTypeNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ArrayTypeNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_array_type_node(self.element_type()), node, &f.hooks)
     }
 }
 
-impl IndexedAccessTypeNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> IndexedAccessTypeNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.object_type()) || v(self.index_type())
     }
 }
 
-impl IndexedAccessTypeNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> IndexedAccessTypeNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let object_type_ = required_child(v.visit_node_hooked(Some(self.object_type())));
         let index_type_ = required_child(v.visit_node_hooked(Some(self.index_type())));
         v.factory().update_indexed_access_type_node(node, object_type_, index_type_)
     }
 }
 
-impl IndexedAccessTypeNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> IndexedAccessTypeNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_indexed_access_type_node(self.object_type(), self.index_type()),
             node,
@@ -16798,22 +18963,26 @@ impl IndexedAccessTypeNode {
     }
 }
 
-impl TypeReferenceNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> TypeReferenceNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.type_name()) || visit_node_list(v, self.type_arguments())
     }
 }
 
-impl TypeReferenceNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> TypeReferenceNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let type_name_ = required_child(v.visit_node_hooked(Some(self.type_name())));
         let type_arguments_ = v.visit_nodes_hooked(self.type_arguments());
         v.factory().update_type_reference_node(node, type_name_, type_arguments_)
     }
 }
 
-impl TypeReferenceNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TypeReferenceNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_type_reference_node(self.type_name(), self.type_arguments()),
             node,
@@ -16822,22 +18991,26 @@ impl TypeReferenceNode {
     }
 }
 
-impl ExpressionWithTypeArguments {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ExpressionWithTypeArguments<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression()) || visit_node_list(v, self.type_arguments())
     }
 }
 
-impl ExpressionWithTypeArguments {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ExpressionWithTypeArguments<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         let type_arguments_ = v.visit_nodes_hooked(self.type_arguments());
         v.factory().update_expression_with_type_arguments(node, expression_, type_arguments_)
     }
 }
 
-impl ExpressionWithTypeArguments {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ExpressionWithTypeArguments<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_expression_with_type_arguments(self.expression(), self.type_arguments()),
             node,
@@ -16846,21 +19019,25 @@ impl ExpressionWithTypeArguments {
     }
 }
 
-impl LiteralTypeNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> LiteralTypeNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.literal())
     }
 }
 
-impl LiteralTypeNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> LiteralTypeNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let literal_ = required_child(v.visit_node_hooked(Some(self.literal())));
         v.factory().update_literal_type_node(node, literal_)
     }
 }
 
-impl LiteralTypeNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> LiteralTypeNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_literal_type_node(self.literal()), node, &f.hooks)
     }
 }
@@ -16870,19 +19047,23 @@ impl ThisTypeNode {
         clippy::unused_self,
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+    fn clone_node<'db>(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_this_type_node(), node, &f.hooks)
     }
 }
 
-impl TypePredicateNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> TypePredicateNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.asserts_modifier()) || v(self.parameter_name()) || visit(v, self.type_())
     }
 }
 
-impl TypePredicateNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> TypePredicateNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let asserts_modifier_ = v.visit_node_hooked(self.asserts_modifier());
         let parameter_name_ = required_child(v.visit_node_hooked(Some(self.parameter_name())));
         let type_node_ = v.visit_node_hooked(self.type_());
@@ -16890,8 +19071,8 @@ impl TypePredicateNode {
     }
 }
 
-impl TypePredicateNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TypePredicateNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_type_predicate_node(self.asserts_modifier(), self.parameter_name(), self.type_()),
             node,
@@ -16900,41 +19081,49 @@ impl TypePredicateNode {
     }
 }
 
-impl ImportAttribute {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ImportAttribute<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.name()) || v(self.value())
     }
 }
 
-impl ImportAttribute {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ImportAttribute<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let name_ = required_nilable_child(self.name(), v.visit_node_hooked(self.name()));
         let value_ = required_child(v.visit_node_hooked(Some(self.value())));
         v.factory().update_import_attribute(node, name_, value_)
     }
 }
 
-impl ImportAttribute {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ImportAttribute<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_import_attribute(self.name(), self.value()), node, &f.hooks)
     }
 }
 
-impl ImportAttributes {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ImportAttributes<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.attributes()))
     }
 }
 
-impl ImportAttributes {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ImportAttributes<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let attributes_ = required_child(v.visit_nodes_hooked(Some(self.attributes())));
         v.factory().update_import_attributes(node, self.token(), attributes_, self.multi_line())
     }
 }
 
-impl ImportAttributes {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ImportAttributes<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_import_attributes(self.token(), self.attributes(), self.multi_line()),
             node,
@@ -16943,28 +19132,32 @@ impl ImportAttributes {
     }
 }
 
-impl TypeQueryNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> TypeQueryNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expr_name()) || visit_node_list(v, self.type_arguments())
     }
 }
 
-impl TypeQueryNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> TypeQueryNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expr_name_ = required_child(v.visit_node_hooked(Some(self.expr_name())));
         let type_arguments_ = v.visit_nodes_hooked(self.type_arguments());
         v.factory().update_type_query_node(node, expr_name_, type_arguments_)
     }
 }
 
-impl TypeQueryNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TypeQueryNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_type_query_node(self.expr_name(), self.type_arguments()), node, &f.hooks)
     }
 }
 
-impl MappedTypeNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> MappedTypeNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.readonly_token())
             || v(self.type_parameter())
             || visit(v, self.name_type())
@@ -16974,8 +19167,12 @@ impl MappedTypeNode {
     }
 }
 
-impl MappedTypeNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> MappedTypeNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let readonly_token_ = v.visit_node_hooked(self.readonly_token());
         let type_parameter_ = required_child(v.visit_node_hooked(Some(self.type_parameter())));
         let name_type_ = v.visit_node_hooked(self.name_type());
@@ -16994,8 +19191,8 @@ impl MappedTypeNode {
     }
 }
 
-impl MappedTypeNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> MappedTypeNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_mapped_type_node(
                 self.readonly_token(),
@@ -17011,46 +19208,54 @@ impl MappedTypeNode {
     }
 }
 
-impl TypeLiteralNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> TypeLiteralNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.members()))
     }
 }
 
-impl TypeLiteralNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> TypeLiteralNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let members_ = required_child(v.visit_nodes_hooked(Some(self.members())));
         v.factory().update_type_literal_node(node, members_)
     }
 }
 
-impl TypeLiteralNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TypeLiteralNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_type_literal_node(self.members()), node, &f.hooks)
     }
 }
 
-impl TupleTypeNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> TupleTypeNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.elements()))
     }
 }
 
-impl TupleTypeNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> TupleTypeNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let elements_ = required_child(v.visit_nodes_hooked(Some(self.elements())));
         v.factory().update_tuple_type_node(node, elements_)
     }
 }
 
-impl TupleTypeNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TupleTypeNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_tuple_type_node(self.elements()), node, &f.hooks)
     }
 }
 
-impl NamedTupleMember {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> NamedTupleMember<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.dot_dot_dot_token())
             || v(self.name())
             || visit(v, self.question_token())
@@ -17058,8 +19263,12 @@ impl NamedTupleMember {
     }
 }
 
-impl NamedTupleMember {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> NamedTupleMember<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let dot_dot_dot_token_ = v.visit_node_hooked(self.dot_dot_dot_token());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         let question_token_ = v.visit_node_hooked(self.question_token());
@@ -17074,8 +19283,8 @@ impl NamedTupleMember {
     }
 }
 
-impl NamedTupleMember {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> NamedTupleMember<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_named_tuple_member(
                 self.dot_dot_dot_token(),
@@ -17089,73 +19298,89 @@ impl NamedTupleMember {
     }
 }
 
-impl OptionalTypeNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> OptionalTypeNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.type_())
     }
 }
 
-impl OptionalTypeNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> OptionalTypeNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let type_node_ = required_child(v.visit_node_hooked(Some(self.type_())));
         v.factory().update_optional_type_node(node, type_node_)
     }
 }
 
-impl OptionalTypeNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> OptionalTypeNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_optional_type_node(self.type_()), node, &f.hooks)
     }
 }
 
-impl RestTypeNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> RestTypeNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.type_())
     }
 }
 
-impl RestTypeNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> RestTypeNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let type_node_ = required_child(v.visit_node_hooked(Some(self.type_())));
         v.factory().update_rest_type_node(node, type_node_)
     }
 }
 
-impl RestTypeNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> RestTypeNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_rest_type_node(self.type_()), node, &f.hooks)
     }
 }
 
-impl ParenthesizedTypeNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ParenthesizedTypeNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.type_())
     }
 }
 
-impl ParenthesizedTypeNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ParenthesizedTypeNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let type_node_ = required_child(v.visit_node_hooked(Some(self.type_())));
         v.factory().update_parenthesized_type_node(node, type_node_)
     }
 }
 
-impl ParenthesizedTypeNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ParenthesizedTypeNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_parenthesized_type_node(self.type_()), node, &f.hooks)
     }
 }
 
-impl FunctionTypeNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> FunctionTypeNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, self.type_parameters())
             || visit_node_list(v, self.parameters())
             || visit(v, self.type_())
     }
 }
 
-impl FunctionTypeNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> FunctionTypeNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let type_parameters_ = v.visit_nodes_hooked(self.type_parameters());
         let parameters_ =
             required_nilable_child(self.parameters(), v.visit_nodes_hooked(self.parameters()));
@@ -17164,8 +19389,8 @@ impl FunctionTypeNode {
     }
 }
 
-impl FunctionTypeNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> FunctionTypeNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_function_type_node(self.type_parameters(), self.parameters(), self.type_()),
             node,
@@ -17174,8 +19399,8 @@ impl FunctionTypeNode {
     }
 }
 
-impl ConstructorTypeNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ConstructorTypeNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || visit_node_list(v, self.type_parameters())
             || visit_node_list(v, self.parameters())
@@ -17183,8 +19408,12 @@ impl ConstructorTypeNode {
     }
 }
 
-impl ConstructorTypeNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ConstructorTypeNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let type_parameters_ = v.visit_nodes_hooked(self.type_parameters());
         let parameters_ =
@@ -17200,8 +19429,8 @@ impl ConstructorTypeNode {
     }
 }
 
-impl ConstructorTypeNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ConstructorTypeNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_constructor_type_node(
                 self.modifiers(),
@@ -17215,8 +19444,8 @@ impl ConstructorTypeNode {
     }
 }
 
-impl TemplateHead {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TemplateHead<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_template_head(self.text(), self.raw_text(), self.template_flags()),
             node,
@@ -17225,8 +19454,8 @@ impl TemplateHead {
     }
 }
 
-impl TemplateMiddle {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TemplateMiddle<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_template_middle(self.text(), self.raw_text(), self.template_flags()),
             node,
@@ -17235,8 +19464,8 @@ impl TemplateMiddle {
     }
 }
 
-impl TemplateTail {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TemplateTail<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_template_tail(self.text(), self.raw_text(), self.template_flags()),
             node,
@@ -17245,22 +19474,26 @@ impl TemplateTail {
     }
 }
 
-impl TemplateLiteralTypeNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> TemplateLiteralTypeNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.head()) || visit_node_list(v, Some(self.template_spans()))
     }
 }
 
-impl TemplateLiteralTypeNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> TemplateLiteralTypeNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let head_ = required_child(v.visit_node_hooked(Some(self.head())));
         let template_spans_ = required_child(v.visit_nodes_hooked(Some(self.template_spans())));
         v.factory().update_template_literal_type_node(node, head_, template_spans_)
     }
 }
 
-impl TemplateLiteralTypeNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TemplateLiteralTypeNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_template_literal_type_node(self.head(), self.template_spans()),
             node,
@@ -17269,34 +19502,42 @@ impl TemplateLiteralTypeNode {
     }
 }
 
-impl TemplateLiteralTypeSpan {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> TemplateLiteralTypeSpan<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.type_()) || v(self.literal())
     }
 }
 
-impl TemplateLiteralTypeSpan {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> TemplateLiteralTypeSpan<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let type_node_ = required_child(v.visit_node_hooked(Some(self.type_())));
         let literal_ = required_child(v.visit_node_hooked(Some(self.literal())));
         v.factory().update_template_literal_type_span(node, type_node_, literal_)
     }
 }
 
-impl TemplateLiteralTypeSpan {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TemplateLiteralTypeSpan<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_template_literal_type_span(self.type_(), self.literal()), node, &f.hooks)
     }
 }
 
-impl SyntheticExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> SyntheticExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.tuple_name_source())
     }
 }
 
-impl SyntheticExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> SyntheticExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tuple_name_source_ = v.visit_node_hooked(self.tuple_name_source());
         v.factory().update_synthetic_expression(
             node,
@@ -17307,8 +19548,8 @@ impl SyntheticExpression {
     }
 }
 
-impl SyntheticExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> SyntheticExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_synthetic_expression(self.type_(), self.is_spread(), self.tuple_name_source()),
             node,
@@ -17317,35 +19558,43 @@ impl SyntheticExpression {
     }
 }
 
-impl PartiallyEmittedExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> PartiallyEmittedExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression())
     }
 }
 
-impl PartiallyEmittedExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> PartiallyEmittedExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         v.factory().update_partially_emitted_expression(node, expression_)
     }
 }
 
-impl PartiallyEmittedExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> PartiallyEmittedExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_partially_emitted_expression(self.expression()), node, &f.hooks)
     }
 }
 
-impl JsxElement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JsxElement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.opening_element())
             || visit_node_list(v, Some(self.children()))
             || v(self.closing_element())
     }
 }
 
-impl JsxElement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JsxElement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let opening_element_ = required_child(v.visit_node_hooked(Some(self.opening_element())));
         let children_ = required_child(v.visit_nodes_hooked(Some(self.children())));
         let closing_element_ = required_child(v.visit_node_hooked(Some(self.closing_element())));
@@ -17353,8 +19602,8 @@ impl JsxElement {
     }
 }
 
-impl JsxElement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JsxElement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsx_element(self.opening_element(), self.children(), self.closing_element()),
             node,
@@ -17363,53 +19612,65 @@ impl JsxElement {
     }
 }
 
-impl JsxAttributes {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JsxAttributes<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.properties()))
     }
 }
 
-impl JsxAttributes {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JsxAttributes<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let properties_ = required_child(v.visit_nodes_hooked(Some(self.properties())));
         v.factory().update_jsx_attributes(node, properties_)
     }
 }
 
-impl JsxAttributes {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JsxAttributes<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsx_attributes(self.properties()), node, &f.hooks)
     }
 }
 
-impl JsxNamespacedName {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JsxNamespacedName<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.namespace()) || v(self.name())
     }
 }
 
-impl JsxNamespacedName {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JsxNamespacedName<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let namespace_ = required_child(v.visit_node_hooked(Some(self.namespace())));
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         v.factory().update_jsx_namespaced_name(node, namespace_, name_)
     }
 }
 
-impl JsxNamespacedName {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JsxNamespacedName<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsx_namespaced_name(self.namespace(), self.name()), node, &f.hooks)
     }
 }
 
-impl JsxOpeningElement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JsxOpeningElement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || visit_node_list(v, self.type_arguments()) || v(self.attributes())
     }
 }
 
-impl JsxOpeningElement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JsxOpeningElement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let type_arguments_ = v.visit_nodes_hooked(self.type_arguments());
         let attributes_ = required_child(v.visit_node_hooked(Some(self.attributes())));
@@ -17417,8 +19678,8 @@ impl JsxOpeningElement {
     }
 }
 
-impl JsxOpeningElement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JsxOpeningElement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsx_opening_element(self.tag_name(), self.type_arguments(), self.attributes()),
             node,
@@ -17427,14 +19688,18 @@ impl JsxOpeningElement {
     }
 }
 
-impl JsxSelfClosingElement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JsxSelfClosingElement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || visit_node_list(v, self.type_arguments()) || v(self.attributes())
     }
 }
 
-impl JsxSelfClosingElement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JsxSelfClosingElement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let type_arguments_ = v.visit_nodes_hooked(self.type_arguments());
         let attributes_ = required_child(v.visit_node_hooked(Some(self.attributes())));
@@ -17442,8 +19707,8 @@ impl JsxSelfClosingElement {
     }
 }
 
-impl JsxSelfClosingElement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JsxSelfClosingElement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsx_self_closing_element(
                 self.tag_name(),
@@ -17456,16 +19721,20 @@ impl JsxSelfClosingElement {
     }
 }
 
-impl JsxFragment {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JsxFragment<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.opening_fragment())
             || visit_node_list(v, Some(self.children()))
             || v(self.closing_fragment())
     }
 }
 
-impl JsxFragment {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JsxFragment<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let opening_fragment_ = required_child(v.visit_node_hooked(Some(self.opening_fragment())));
         let children_ = required_child(v.visit_nodes_hooked(Some(self.children())));
         let closing_fragment_ = required_child(v.visit_node_hooked(Some(self.closing_fragment())));
@@ -17473,8 +19742,8 @@ impl JsxFragment {
     }
 }
 
-impl JsxFragment {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JsxFragment<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsx_fragment(self.opening_fragment(), self.children(), self.closing_fragment()),
             node,
@@ -17488,7 +19757,7 @@ impl JsxOpeningFragment {
         clippy::unused_self,
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+    fn clone_node<'db>(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsx_opening_fragment(), node, &f.hooks)
     }
 }
@@ -17498,85 +19767,101 @@ impl JsxClosingFragment {
         clippy::unused_self,
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+    fn clone_node<'db>(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsx_closing_fragment(), node, &f.hooks)
     }
 }
 
-impl JsxAttribute {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JsxAttribute<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.name()) || visit(v, self.initializer())
     }
 }
 
-impl JsxAttribute {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JsxAttribute<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         let initializer_ = v.visit_node_hooked(self.initializer());
         v.factory().update_jsx_attribute(node, name_, initializer_)
     }
 }
 
-impl JsxAttribute {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JsxAttribute<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsx_attribute(self.name(), self.initializer()), node, &f.hooks)
     }
 }
 
-impl JsxSpreadAttribute {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JsxSpreadAttribute<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression())
     }
 }
 
-impl JsxSpreadAttribute {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JsxSpreadAttribute<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         v.factory().update_jsx_spread_attribute(node, expression_)
     }
 }
 
-impl JsxSpreadAttribute {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JsxSpreadAttribute<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsx_spread_attribute(self.expression()), node, &f.hooks)
     }
 }
 
-impl JsxClosingElement {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JsxClosingElement<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name())
     }
 }
 
-impl JsxClosingElement {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JsxClosingElement<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         v.factory().update_jsx_closing_element(node, tag_name_)
     }
 }
 
-impl JsxClosingElement {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JsxClosingElement<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsx_closing_element(self.tag_name()), node, &f.hooks)
     }
 }
 
-impl JsxExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JsxExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.dot_dot_dot_token()) || visit(v, self.expression())
     }
 }
 
-impl JsxExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JsxExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let dot_dot_dot_token_ = v.visit_node_hooked(self.dot_dot_dot_token());
         let expression_ = v.visit_node_hooked(self.expression());
         v.factory().update_jsx_expression(node, dot_dot_dot_token_, expression_)
     }
 }
 
-impl JsxExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JsxExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsx_expression(self.dot_dot_dot_token(), self.expression()),
             node,
@@ -17585,8 +19870,8 @@ impl JsxExpression {
     }
 }
 
-impl JsxText {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JsxText<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsx_text(self.text(), self.contains_only_trivia_white_spaces()),
             node,
@@ -17595,99 +19880,120 @@ impl JsxText {
     }
 }
 
-impl SyntaxList {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> SyntaxList<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_nodes(v, self.children())
     }
 }
 
-impl SyntaxList {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
-        let children =
-            same_map_nodes(self.children(), |n| required_child(v.visit_node_hooked(Some(n))));
+impl<'db> SyntaxList<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
+        let children = same_map_nodes(v.factory().db, self.children(), |n| {
+            required_child(v.visit_node_hooked(Some(n)))
+        });
         v.factory().update_syntax_list(node, children)
     }
 }
 
-impl SyntaxList {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> SyntaxList<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_syntax_list(self.children()), node, &f.hooks)
     }
 }
 
-impl JSDoc {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDoc<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, Some(self.comment())) || visit_node_list(v, self.tags())
     }
 }
 
-impl JSDoc {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDoc<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let comment_ = required_child(v.visit_nodes_hooked(Some(self.comment())));
         let tags_ = v.visit_nodes_hooked(self.tags());
         v.factory().update_jsdoc(node, comment_, tags_)
     }
 }
 
-impl JSDoc {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDoc<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc(self.comment(), self.tags()), node, &f.hooks)
     }
 }
 
-impl JSDocTypeExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocTypeExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.type_())
     }
 }
 
-impl JSDocTypeExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocTypeExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let type_node_ = required_child(v.visit_node_hooked(Some(self.type_())));
         v.factory().update_jsdoc_type_expression(node, type_node_)
     }
 }
 
-impl JSDocTypeExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocTypeExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_type_expression(self.type_()), node, &f.hooks)
     }
 }
 
-impl JSDocNonNullableType {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocNonNullableType<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.type_())
     }
 }
 
-impl JSDocNonNullableType {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocNonNullableType<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let type_node_ = required_child(v.visit_node_hooked(Some(self.type_())));
         v.factory().update_jsdoc_non_nullable_type(node, type_node_)
     }
 }
 
-impl JSDocNonNullableType {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocNonNullableType<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_non_nullable_type(self.type_()), node, &f.hooks)
     }
 }
 
-impl JSDocNullableType {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocNullableType<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.type_())
     }
 }
 
-impl JSDocNullableType {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocNullableType<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let type_node_ = required_child(v.visit_node_hooked(Some(self.type_())));
         v.factory().update_jsdoc_nullable_type(node, type_node_)
     }
 }
 
-impl JSDocNullableType {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocNullableType<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_nullable_type(self.type_()), node, &f.hooks)
     }
 }
@@ -17697,57 +20003,69 @@ impl JSDocAllType {
         clippy::unused_self,
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+    fn clone_node<'db>(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_all_type(), node, &f.hooks)
     }
 }
 
-impl JSDocVariadicType {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocVariadicType<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.type_())
     }
 }
 
-impl JSDocVariadicType {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocVariadicType<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let type_node_ = required_child(v.visit_node_hooked(Some(self.type_())));
         v.factory().update_jsdoc_variadic_type(node, type_node_)
     }
 }
 
-impl JSDocVariadicType {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocVariadicType<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_variadic_type(self.type_()), node, &f.hooks)
     }
 }
 
-impl JSDocOptionalType {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocOptionalType<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.type_())
     }
 }
 
-impl JSDocOptionalType {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocOptionalType<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let type_node_ = required_child(v.visit_node_hooked(Some(self.type_())));
         v.factory().update_jsdoc_optional_type(node, type_node_)
     }
 }
 
-impl JSDocOptionalType {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocOptionalType<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_optional_type(self.type_()), node, &f.hooks)
     }
 }
 
-impl JSDocTypeTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocTypeTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || v(self.type_expression()) || visit_node_list(v, self.comment())
     }
 }
 
-impl JSDocTypeTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocTypeTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let type_expression_ = required_child(v.visit_node_hooked(Some(self.type_expression())));
         let comment_ = v.visit_nodes_hooked(self.comment());
@@ -17755,8 +20073,8 @@ impl JSDocTypeTag {
     }
 }
 
-impl JSDocTypeTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocTypeTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsdoc_type_tag(self.tag_name(), self.type_expression(), self.comment()),
             node,
@@ -17765,28 +20083,32 @@ impl JSDocTypeTag {
     }
 }
 
-impl JSDocUnknownTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocUnknownTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || visit_node_list(v, self.comment())
     }
 }
 
-impl JSDocUnknownTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocUnknownTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let comment_ = v.visit_nodes_hooked(self.comment());
         v.factory().update_jsdoc_unknown_tag(node, tag_name_, comment_)
     }
 }
 
-impl JSDocUnknownTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocUnknownTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_unknown_tag(self.tag_name(), self.comment()), node, &f.hooks)
     }
 }
 
-impl JSDocTemplateTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocTemplateTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name())
             || visit(v, self.constraint())
             || visit_node_list(v, Some(self.type_parameters()))
@@ -17794,8 +20116,12 @@ impl JSDocTemplateTag {
     }
 }
 
-impl JSDocTemplateTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocTemplateTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let constraint_ = v.visit_node_hooked(self.constraint());
         let type_parameters_ = required_child(v.visit_nodes_hooked(Some(self.type_parameters())));
@@ -17810,8 +20136,8 @@ impl JSDocTemplateTag {
     }
 }
 
-impl JSDocTemplateTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocTemplateTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsdoc_template_tag(
                 self.tag_name(),
@@ -17825,14 +20151,18 @@ impl JSDocTemplateTag {
     }
 }
 
-impl JSDocReturnTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocReturnTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || visit(v, self.type_expression()) || visit_node_list(v, self.comment())
     }
 }
 
-impl JSDocReturnTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocReturnTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let type_expression_ = v.visit_node_hooked(self.type_expression());
         let comment_ = v.visit_nodes_hooked(self.comment());
@@ -17840,8 +20170,8 @@ impl JSDocReturnTag {
     }
 }
 
-impl JSDocReturnTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocReturnTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsdoc_return_tag(self.tag_name(), self.type_expression(), self.comment()),
             node,
@@ -17850,134 +20180,162 @@ impl JSDocReturnTag {
     }
 }
 
-impl JSDocPublicTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocPublicTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || visit_node_list(v, self.comment())
     }
 }
 
-impl JSDocPublicTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocPublicTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let comment_ = v.visit_nodes_hooked(self.comment());
         v.factory().update_jsdoc_public_tag(node, tag_name_, comment_)
     }
 }
 
-impl JSDocPublicTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocPublicTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_public_tag(self.tag_name(), self.comment()), node, &f.hooks)
     }
 }
 
-impl JSDocPrivateTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocPrivateTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || visit_node_list(v, self.comment())
     }
 }
 
-impl JSDocPrivateTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocPrivateTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let comment_ = v.visit_nodes_hooked(self.comment());
         v.factory().update_jsdoc_private_tag(node, tag_name_, comment_)
     }
 }
 
-impl JSDocPrivateTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocPrivateTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_private_tag(self.tag_name(), self.comment()), node, &f.hooks)
     }
 }
 
-impl JSDocProtectedTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocProtectedTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || visit_node_list(v, self.comment())
     }
 }
 
-impl JSDocProtectedTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocProtectedTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let comment_ = v.visit_nodes_hooked(self.comment());
         v.factory().update_jsdoc_protected_tag(node, tag_name_, comment_)
     }
 }
 
-impl JSDocProtectedTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocProtectedTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_protected_tag(self.tag_name(), self.comment()), node, &f.hooks)
     }
 }
 
-impl JSDocReadonlyTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocReadonlyTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || visit_node_list(v, self.comment())
     }
 }
 
-impl JSDocReadonlyTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocReadonlyTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let comment_ = v.visit_nodes_hooked(self.comment());
         v.factory().update_jsdoc_readonly_tag(node, tag_name_, comment_)
     }
 }
 
-impl JSDocReadonlyTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocReadonlyTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_readonly_tag(self.tag_name(), self.comment()), node, &f.hooks)
     }
 }
 
-impl JSDocOverrideTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocOverrideTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || visit_node_list(v, self.comment())
     }
 }
 
-impl JSDocOverrideTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocOverrideTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let comment_ = v.visit_nodes_hooked(self.comment());
         v.factory().update_jsdoc_override_tag(node, tag_name_, comment_)
     }
 }
 
-impl JSDocOverrideTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocOverrideTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_override_tag(self.tag_name(), self.comment()), node, &f.hooks)
     }
 }
 
-impl JSDocDeprecatedTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocDeprecatedTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || visit_node_list(v, self.comment())
     }
 }
 
-impl JSDocDeprecatedTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocDeprecatedTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let comment_ = v.visit_nodes_hooked(self.comment());
         v.factory().update_jsdoc_deprecated_tag(node, tag_name_, comment_)
     }
 }
 
-impl JSDocDeprecatedTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocDeprecatedTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_deprecated_tag(self.tag_name(), self.comment()), node, &f.hooks)
     }
 }
 
-impl JSDocSeeTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocSeeTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || visit(v, self.name_expression()) || visit_node_list(v, self.comment())
     }
 }
 
-impl JSDocSeeTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocSeeTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let name_expression_ = v.visit_node_hooked(self.name_expression());
         let comment_ = v.visit_nodes_hooked(self.comment());
@@ -17985,8 +20343,8 @@ impl JSDocSeeTag {
     }
 }
 
-impl JSDocSeeTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocSeeTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsdoc_see_tag(self.tag_name(), self.name_expression(), self.comment()),
             node,
@@ -17995,14 +20353,18 @@ impl JSDocSeeTag {
     }
 }
 
-impl JSDocImplementsTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocImplementsTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || v(self.class_name()) || visit_node_list(v, self.comment())
     }
 }
 
-impl JSDocImplementsTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocImplementsTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let class_name_ = required_child(v.visit_node_hooked(Some(self.class_name())));
         let comment_ = v.visit_nodes_hooked(self.comment());
@@ -18010,8 +20372,8 @@ impl JSDocImplementsTag {
     }
 }
 
-impl JSDocImplementsTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocImplementsTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsdoc_implements_tag(self.tag_name(), self.class_name(), self.comment()),
             node,
@@ -18020,14 +20382,18 @@ impl JSDocImplementsTag {
     }
 }
 
-impl JSDocAugmentsTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocAugmentsTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || v(self.class_name()) || visit_node_list(v, self.comment())
     }
 }
 
-impl JSDocAugmentsTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocAugmentsTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let class_name_ = required_child(v.visit_node_hooked(Some(self.class_name())));
         let comment_ = v.visit_nodes_hooked(self.comment());
@@ -18035,8 +20401,8 @@ impl JSDocAugmentsTag {
     }
 }
 
-impl JSDocAugmentsTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocAugmentsTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsdoc_augments_tag(self.tag_name(), self.class_name(), self.comment()),
             node,
@@ -18045,14 +20411,18 @@ impl JSDocAugmentsTag {
     }
 }
 
-impl JSDocSatisfiesTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocSatisfiesTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || v(self.type_expression()) || visit_node_list(v, self.comment())
     }
 }
 
-impl JSDocSatisfiesTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocSatisfiesTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let type_expression_ = required_child(v.visit_node_hooked(Some(self.type_expression())));
         let comment_ = v.visit_nodes_hooked(self.comment());
@@ -18060,8 +20430,8 @@ impl JSDocSatisfiesTag {
     }
 }
 
-impl JSDocSatisfiesTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocSatisfiesTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsdoc_satisfies_tag(self.tag_name(), self.type_expression(), self.comment()),
             node,
@@ -18070,14 +20440,18 @@ impl JSDocSatisfiesTag {
     }
 }
 
-impl JSDocThrowsTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocThrowsTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || visit(v, self.type_expression()) || visit_node_list(v, self.comment())
     }
 }
 
-impl JSDocThrowsTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocThrowsTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let type_expression_ = v.visit_node_hooked(self.type_expression());
         let comment_ = v.visit_nodes_hooked(self.comment());
@@ -18085,8 +20459,8 @@ impl JSDocThrowsTag {
     }
 }
 
-impl JSDocThrowsTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocThrowsTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsdoc_throws_tag(self.tag_name(), self.type_expression(), self.comment()),
             node,
@@ -18095,14 +20469,18 @@ impl JSDocThrowsTag {
     }
 }
 
-impl JSDocThisTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocThisTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || v(self.type_expression()) || visit_node_list(v, self.comment())
     }
 }
 
-impl JSDocThisTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocThisTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let type_expression_ = required_child(v.visit_node_hooked(Some(self.type_expression())));
         let comment_ = v.visit_nodes_hooked(self.comment());
@@ -18110,8 +20488,8 @@ impl JSDocThisTag {
     }
 }
 
-impl JSDocThisTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocThisTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsdoc_this_tag(self.tag_name(), self.type_expression(), self.comment()),
             node,
@@ -18120,8 +20498,8 @@ impl JSDocThisTag {
     }
 }
 
-impl JSDocImportTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocImportTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name())
             || visit(v, self.import_clause())
             || v(self.module_specifier())
@@ -18130,8 +20508,12 @@ impl JSDocImportTag {
     }
 }
 
-impl JSDocImportTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocImportTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let import_clause_ = v.visit_node_hooked(self.import_clause());
         let module_specifier_ = required_child(v.visit_node_hooked(Some(self.module_specifier())));
@@ -18148,8 +20530,8 @@ impl JSDocImportTag {
     }
 }
 
-impl JSDocImportTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocImportTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsdoc_import_tag(
                 self.tag_name(),
@@ -18164,8 +20546,8 @@ impl JSDocImportTag {
     }
 }
 
-impl JSDocCallbackTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocCallbackTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name())
             || v(self.type_expression())
             || visit(v, self.name())
@@ -18173,8 +20555,12 @@ impl JSDocCallbackTag {
     }
 }
 
-impl JSDocCallbackTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocCallbackTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let type_expression_ = required_child(v.visit_node_hooked(Some(self.type_expression())));
         let name_ = v.visit_node_hooked(self.name());
@@ -18183,8 +20569,8 @@ impl JSDocCallbackTag {
     }
 }
 
-impl JSDocCallbackTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocCallbackTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsdoc_callback_tag(
                 self.tag_name(),
@@ -18198,14 +20584,18 @@ impl JSDocCallbackTag {
     }
 }
 
-impl JSDocOverloadTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocOverloadTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name()) || v(self.type_expression()) || visit_node_list(v, self.comment())
     }
 }
 
-impl JSDocOverloadTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocOverloadTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let type_expression_ = required_child(v.visit_node_hooked(Some(self.type_expression())));
         let comment_ = v.visit_nodes_hooked(self.comment());
@@ -18213,8 +20603,8 @@ impl JSDocOverloadTag {
     }
 }
 
-impl JSDocOverloadTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocOverloadTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsdoc_overload_tag(self.tag_name(), self.type_expression(), self.comment()),
             node,
@@ -18223,8 +20613,8 @@ impl JSDocOverloadTag {
     }
 }
 
-impl JSDocTypedefTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocTypedefTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.tag_name())
             || visit(v, self.type_expression())
             || visit(v, self.name())
@@ -18232,8 +20622,12 @@ impl JSDocTypedefTag {
     }
 }
 
-impl JSDocTypedefTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocTypedefTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let tag_name_ = required_child(v.visit_node_hooked(Some(self.tag_name())));
         let type_expression_ = v.visit_node_hooked(self.type_expression());
         let name_ = v.visit_node_hooked(self.name());
@@ -18242,8 +20636,8 @@ impl JSDocTypedefTag {
     }
 }
 
-impl JSDocTypedefTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocTypedefTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsdoc_typedef_tag(
                 self.tag_name(),
@@ -18257,16 +20651,20 @@ impl JSDocTypedefTag {
     }
 }
 
-impl JSDocSignature {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocSignature<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_node_list(v, self.type_parameters())
             || visit_node_list(v, Some(self.parameters()))
             || visit(v, self.type_())
     }
 }
 
-impl JSDocSignature {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocSignature<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let type_parameters_ = v.visit_nodes_hooked(self.type_parameters());
         let parameters_ = required_child(v.visit_nodes_hooked(Some(self.parameters())));
         let type_node_ = v.visit_node_hooked(self.type_());
@@ -18274,8 +20672,8 @@ impl JSDocSignature {
     }
 }
 
-impl JSDocSignature {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocSignature<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsdoc_signature(self.type_parameters(), self.parameters(), self.type_()),
             node,
@@ -18284,27 +20682,31 @@ impl JSDocSignature {
     }
 }
 
-impl JSDocNameReference {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocNameReference<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.name())
     }
 }
 
-impl JSDocNameReference {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocNameReference<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         v.factory().update_jsdoc_name_reference(node, name_)
     }
 }
 
-impl JSDocNameReference {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocNameReference<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_name_reference(self.name()), node, &f.hooks)
     }
 }
 
-impl ModuleDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ModuleDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || v(self.name())
             || visit(v, self.attributes())
@@ -18312,8 +20714,12 @@ impl ModuleDeclaration {
     }
 }
 
-impl ModuleDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ModuleDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         let attributes_ = v.visit_node_hooked(self.attributes());
@@ -18329,8 +20735,8 @@ impl ModuleDeclaration {
     }
 }
 
-impl ModuleDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ModuleDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_module_declaration(
                 self.modifiers(),
@@ -18345,14 +20751,18 @@ impl ModuleDeclaration {
     }
 }
 
-impl ImportEqualsDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ImportEqualsDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers()) || v(self.name()) || v(self.module_reference())
     }
 }
 
-impl ImportEqualsDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ImportEqualsDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         let module_reference_ = required_child(v.visit_node_hooked(Some(self.module_reference())));
@@ -18366,8 +20776,8 @@ impl ImportEqualsDeclaration {
     }
 }
 
-impl ImportEqualsDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ImportEqualsDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_import_equals_declaration(
                 self.modifiers(),
@@ -18381,8 +20791,8 @@ impl ImportEqualsDeclaration {
     }
 }
 
-impl ExportDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ExportDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || visit(v, self.export_clause())
             || visit(v, self.module_specifier())
@@ -18390,8 +20800,12 @@ impl ExportDeclaration {
     }
 }
 
-impl ExportDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ExportDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let export_clause_ = v.visit_node_hooked(self.export_clause());
         let module_specifier_ = v.visit_node_hooked(self.module_specifier());
@@ -18407,8 +20821,8 @@ impl ExportDeclaration {
     }
 }
 
-impl ExportDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ExportDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_export_declaration(
                 self.modifiers(),
@@ -18423,8 +20837,8 @@ impl ExportDeclaration {
     }
 }
 
-impl ImportTypeNode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ImportTypeNode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.argument())
             || visit(v, self.attributes())
             || visit(v, self.qualifier())
@@ -18432,8 +20846,12 @@ impl ImportTypeNode {
     }
 }
 
-impl ImportTypeNode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ImportTypeNode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let argument_ = required_child(v.visit_node_hooked(Some(self.argument())));
         let attributes_ = v.visit_node_hooked(self.attributes());
         let qualifier_ = v.visit_node_hooked(self.qualifier());
@@ -18449,8 +20867,8 @@ impl ImportTypeNode {
     }
 }
 
-impl ImportTypeNode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ImportTypeNode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_import_type_node(
                 self.is_type_of(),
@@ -18465,22 +20883,26 @@ impl ImportTypeNode {
     }
 }
 
-impl ImportClause {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ImportClause<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.name()) || visit(v, self.named_bindings())
     }
 }
 
-impl ImportClause {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ImportClause<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let name_ = v.visit_node_hooked(self.name());
         let named_bindings_ = v.visit_node_hooked(self.named_bindings());
         v.factory().update_import_clause(node, self.phase_modifier(), name_, named_bindings_)
     }
 }
 
-impl ImportClause {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ImportClause<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_import_clause(self.phase_modifier(), self.name(), self.named_bindings()),
             node,
@@ -18489,22 +20911,26 @@ impl ImportClause {
     }
 }
 
-impl ImportSpecifier {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> ImportSpecifier<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.property_name()) || v(self.name())
     }
 }
 
-impl ImportSpecifier {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> ImportSpecifier<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let property_name_ = v.visit_node_hooked(self.property_name());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         v.factory().update_import_specifier(node, self.is_type_only(), property_name_, name_)
     }
 }
 
-impl ImportSpecifier {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> ImportSpecifier<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_import_specifier(self.is_type_only(), self.property_name(), self.name()),
             node,
@@ -18513,71 +20939,83 @@ impl ImportSpecifier {
     }
 }
 
-impl JSDocText {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocText<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_text(self.text()), node, &f.hooks)
     }
 }
 
-impl JSDocLink {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocLink<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.name())
     }
 }
 
-impl JSDocLink {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocLink<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let name_ = v.visit_node_hooked(self.name());
         v.factory().update_jsdoc_link(node, name_, self.text())
     }
 }
 
-impl JSDocLink {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocLink<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_link(self.name(), self.text()), node, &f.hooks)
     }
 }
 
-impl JSDocLinkPlain {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocLinkPlain<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.name())
     }
 }
 
-impl JSDocLinkPlain {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocLinkPlain<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let name_ = v.visit_node_hooked(self.name());
         v.factory().update_jsdoc_link_plain(node, name_, self.text())
     }
 }
 
-impl JSDocLinkPlain {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocLinkPlain<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_link_plain(self.name(), self.text()), node, &f.hooks)
     }
 }
 
-impl JSDocLinkCode {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocLinkCode<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit(v, self.name())
     }
 }
 
-impl JSDocLinkCode {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocLinkCode<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let name_ = v.visit_node_hooked(self.name());
         v.factory().update_jsdoc_link_code(node, name_, self.text())
     }
 }
 
-impl JSDocLinkCode {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocLinkCode<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(f.new_jsdoc_link_code(self.name(), self.text()), node, &f.hooks)
     }
 }
 
-impl TypeParameterDeclaration {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> TypeParameterDeclaration<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_modifiers(v, self.modifiers())
             || v(self.name())
             || visit(v, self.constraint())
@@ -18586,8 +21024,12 @@ impl TypeParameterDeclaration {
     }
 }
 
-impl TypeParameterDeclaration {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> TypeParameterDeclaration<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let modifiers_ = v.visit_modifiers_hooked(self.modifiers());
         let name_ = required_child(v.visit_node_hooked(Some(self.name())));
         let constraint_ = v.visit_node_hooked(self.constraint());
@@ -18604,8 +21046,8 @@ impl TypeParameterDeclaration {
     }
 }
 
-impl TypeParameterDeclaration {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> TypeParameterDeclaration<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_type_parameter_declaration(
                 self.modifiers(),
@@ -18620,22 +21062,26 @@ impl TypeParameterDeclaration {
     }
 }
 
-impl SyntheticReferenceExpression {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> SyntheticReferenceExpression<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         v(self.expression()) || v(self.this_arg())
     }
 }
 
-impl SyntheticReferenceExpression {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> SyntheticReferenceExpression<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let expression_ = required_child(v.visit_node_hooked(Some(self.expression())));
         let this_arg_ = required_child(v.visit_node_hooked(Some(self.this_arg())));
         v.factory().update_synthetic_reference_expression(node, expression_, this_arg_)
     }
 }
 
-impl SyntheticReferenceExpression {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> SyntheticReferenceExpression<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_synthetic_reference_expression(self.expression(), self.this_arg()),
             node,
@@ -18644,23 +21090,27 @@ impl SyntheticReferenceExpression {
     }
 }
 
-impl JSDocTypeLiteral {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocTypeLiteral<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         visit_nodes(v, self.jsdoc_property_tags())
     }
 }
 
-impl JSDocTypeLiteral {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
-        let jsdoc_property_tags = same_map_nodes(self.jsdoc_property_tags(), |n| {
+impl<'db> JSDocTypeLiteral<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
+        let jsdoc_property_tags = same_map_nodes(v.factory().db, self.jsdoc_property_tags(), |n| {
             required_child(v.visit_node_hooked(Some(n)))
         });
         v.factory().update_jsdoc_type_literal(node, jsdoc_property_tags, self.is_array_type())
     }
 }
 
-impl JSDocTypeLiteral {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocTypeLiteral<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsdoc_type_literal(self.jsdoc_property_tags(), self.is_array_type()),
             node,
@@ -18669,20 +21119,24 @@ impl JSDocTypeLiteral {
     }
 }
 
-impl JSDocParameterOrPropertyTag {
-    fn for_each_child<V: FnMut(P<Node>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
+impl<'db> JSDocParameterOrPropertyTag<'db> {
+    fn for_each_child<V: FnMut(P<'db, Node<'db>>) -> bool + ?Sized>(&self, v: &mut V) -> bool {
         for_each_child_jsdoc_parameter_or_property_tag(self, v)
     }
 }
 
-impl JSDocParameterOrPropertyTag {
-    fn visit_each_child(&self, node: P<Node>, v: &mut impl ChildVisitor) -> P<Node> {
+impl<'db> JSDocParameterOrPropertyTag<'db> {
+    fn visit_each_child(
+        &self,
+        node: P<'db, Node<'db>>,
+        v: &mut impl ChildVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         visit_each_child_jsdoc_parameter_or_property_tag(self, node, v)
     }
 }
 
-impl JSDocParameterOrPropertyTag {
-    fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
+impl<'db> JSDocParameterOrPropertyTag<'db> {
+    fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
         clone_node(
             f.new_jsdoc_parameter_or_property_tag(
                 node.kind(),
@@ -18701,643 +21155,643 @@ impl JSDocParameterOrPropertyTag {
 
 // ── is_* predicates ──────────────────────────────────────────────────────
 
-pub fn is_identifier(node: P<Node>) -> bool {
+pub fn is_identifier<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::Identifier
 }
 
-pub fn is_private_identifier(node: P<Node>) -> bool {
+pub fn is_private_identifier<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::PrivateIdentifier
 }
 
-pub fn is_qualified_name(node: P<Node>) -> bool {
+pub fn is_qualified_name<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::QualifiedName
 }
 
-pub fn is_computed_property_name(node: P<Node>) -> bool {
+pub fn is_computed_property_name<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ComputedPropertyName
 }
 
-pub fn is_decorator(node: P<Node>) -> bool {
+pub fn is_decorator<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::Decorator
 }
 
-pub fn is_empty_statement(node: P<Node>) -> bool {
+pub fn is_empty_statement<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::EmptyStatement
 }
 
-pub fn is_if_statement(node: P<Node>) -> bool {
+pub fn is_if_statement<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::IfStatement
 }
 
-pub fn is_for_statement(node: P<Node>) -> bool {
+pub fn is_for_statement<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ForStatement
 }
 
-pub fn is_for_in_statement(node: P<Node>) -> bool {
+pub fn is_for_in_statement<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ForInStatement
 }
 
-pub fn is_for_of_statement(node: P<Node>) -> bool {
+pub fn is_for_of_statement<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ForOfStatement
 }
 
-pub fn is_return_statement(node: P<Node>) -> bool {
+pub fn is_return_statement<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ReturnStatement
 }
 
-pub fn is_switch_statement(node: P<Node>) -> bool {
+pub fn is_switch_statement<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::SwitchStatement
 }
 
-pub fn is_case_clause(node: P<Node>) -> bool {
+pub fn is_case_clause<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::CaseClause
 }
 
-pub fn is_default_clause(node: P<Node>) -> bool {
+pub fn is_default_clause<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::DefaultClause
 }
 
-pub fn is_throw_statement(node: P<Node>) -> bool {
+pub fn is_throw_statement<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ThrowStatement
 }
 
-pub fn is_try_statement(node: P<Node>) -> bool {
+pub fn is_try_statement<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TryStatement
 }
 
-pub fn is_catch_clause(node: P<Node>) -> bool {
+pub fn is_catch_clause<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::CatchClause
 }
 
-pub fn is_labeled_statement(node: P<Node>) -> bool {
+pub fn is_labeled_statement<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::LabeledStatement
 }
 
-pub fn is_expression_statement(node: P<Node>) -> bool {
+pub fn is_expression_statement<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ExpressionStatement
 }
 
-pub fn is_block(node: P<Node>) -> bool {
+pub fn is_block<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::Block
 }
 
-pub fn is_variable_statement(node: P<Node>) -> bool {
+pub fn is_variable_statement<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::VariableStatement
 }
 
-pub fn is_variable_declaration(node: P<Node>) -> bool {
+pub fn is_variable_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::VariableDeclaration
 }
 
-pub fn is_variable_declaration_list(node: P<Node>) -> bool {
+pub fn is_variable_declaration_list<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::VariableDeclarationList
 }
 
-pub fn is_object_binding_pattern(node: P<Node>) -> bool {
+pub fn is_object_binding_pattern<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ObjectBindingPattern
 }
 
-pub fn is_array_binding_pattern(node: P<Node>) -> bool {
+pub fn is_array_binding_pattern<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ArrayBindingPattern
 }
 
-pub fn is_parameter_declaration(node: P<Node>) -> bool {
+pub fn is_parameter_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::Parameter
 }
 
-pub fn is_binding_element(node: P<Node>) -> bool {
+pub fn is_binding_element<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::BindingElement
 }
 
-pub fn is_function_declaration(node: P<Node>) -> bool {
+pub fn is_function_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::FunctionDeclaration
 }
 
-pub fn is_class_declaration(node: P<Node>) -> bool {
+pub fn is_class_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ClassDeclaration
 }
 
-pub fn is_class_expression(node: P<Node>) -> bool {
+pub fn is_class_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ClassExpression
 }
 
-pub fn is_heritage_clause(node: P<Node>) -> bool {
+pub fn is_heritage_clause<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::HeritageClause
 }
 
-pub fn is_interface_declaration(node: P<Node>) -> bool {
+pub fn is_interface_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::InterfaceDeclaration
 }
 
-pub fn is_type_alias_declaration(node: P<Node>) -> bool {
+pub fn is_type_alias_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TypeAliasDeclaration
 }
 
-pub fn is_js_type_alias_declaration(node: P<Node>) -> bool {
+pub fn is_js_type_alias_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSTypeAliasDeclaration
 }
 
-pub fn is_enum_member(node: P<Node>) -> bool {
+pub fn is_enum_member<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::EnumMember
 }
 
-pub fn is_enum_declaration(node: P<Node>) -> bool {
+pub fn is_enum_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::EnumDeclaration
 }
 
-pub fn is_module_block(node: P<Node>) -> bool {
+pub fn is_module_block<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ModuleBlock
 }
 
-pub fn is_not_emitted_statement(node: P<Node>) -> bool {
+pub fn is_not_emitted_statement<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::NotEmittedStatement
 }
 
-pub fn is_import_declaration(node: P<Node>) -> bool {
+pub fn is_import_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ImportDeclaration
 }
 
-pub fn is_js_import_declaration(node: P<Node>) -> bool {
+pub fn is_js_import_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSImportDeclaration
 }
 
-pub fn is_external_module_reference(node: P<Node>) -> bool {
+pub fn is_external_module_reference<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ExternalModuleReference
 }
 
-pub fn is_namespace_import(node: P<Node>) -> bool {
+pub fn is_namespace_import<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::NamespaceImport
 }
 
-pub fn is_named_imports(node: P<Node>) -> bool {
+pub fn is_named_imports<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::NamedImports
 }
 
-pub fn is_export_assignment(node: P<Node>) -> bool {
+pub fn is_export_assignment<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ExportAssignment
 }
 
-pub fn is_namespace_export_declaration(node: P<Node>) -> bool {
+pub fn is_namespace_export_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::NamespaceExportDeclaration
 }
 
-pub fn is_namespace_export(node: P<Node>) -> bool {
+pub fn is_namespace_export<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::NamespaceExport
 }
 
-pub fn is_named_exports(node: P<Node>) -> bool {
+pub fn is_named_exports<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::NamedExports
 }
 
-pub fn is_export_specifier(node: P<Node>) -> bool {
+pub fn is_export_specifier<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ExportSpecifier
 }
 
-pub fn is_call_signature_declaration(node: P<Node>) -> bool {
+pub fn is_call_signature_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::CallSignature
 }
 
-pub fn is_construct_signature_declaration(node: P<Node>) -> bool {
+pub fn is_construct_signature_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ConstructSignature
 }
 
-pub fn is_constructor_declaration(node: P<Node>) -> bool {
+pub fn is_constructor_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::Constructor
 }
 
-pub fn is_get_accessor_declaration(node: P<Node>) -> bool {
+pub fn is_get_accessor_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::GetAccessor
 }
 
-pub fn is_set_accessor_declaration(node: P<Node>) -> bool {
+pub fn is_set_accessor_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::SetAccessor
 }
 
-pub fn is_index_signature_declaration(node: P<Node>) -> bool {
+pub fn is_index_signature_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::IndexSignature
 }
 
-pub fn is_method_signature_declaration(node: P<Node>) -> bool {
+pub fn is_method_signature_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::MethodSignature
 }
 
-pub fn is_method_declaration(node: P<Node>) -> bool {
+pub fn is_method_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::MethodDeclaration
 }
 
-pub fn is_property_signature_declaration(node: P<Node>) -> bool {
+pub fn is_property_signature_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::PropertySignature
 }
 
-pub fn is_property_declaration(node: P<Node>) -> bool {
+pub fn is_property_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::PropertyDeclaration
 }
 
-pub fn is_class_static_block_declaration(node: P<Node>) -> bool {
+pub fn is_class_static_block_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ClassStaticBlockDeclaration
 }
 
-pub fn is_omitted_expression(node: P<Node>) -> bool {
+pub fn is_omitted_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::OmittedExpression
 }
 
-pub fn is_string_literal(node: P<Node>) -> bool {
+pub fn is_string_literal<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::StringLiteral
 }
 
-pub fn is_numeric_literal(node: P<Node>) -> bool {
+pub fn is_numeric_literal<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::NumericLiteral
 }
 
-pub fn is_big_int_literal(node: P<Node>) -> bool {
+pub fn is_big_int_literal<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::BigIntLiteral
 }
 
-pub fn is_regular_expression_literal(node: P<Node>) -> bool {
+pub fn is_regular_expression_literal<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::RegularExpressionLiteral
 }
 
-pub fn is_no_substitution_template_literal(node: P<Node>) -> bool {
+pub fn is_no_substitution_template_literal<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::NoSubstitutionTemplateLiteral
 }
 
-pub fn is_binary_expression(node: P<Node>) -> bool {
+pub fn is_binary_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::BinaryExpression
 }
 
-pub fn is_prefix_unary_expression(node: P<Node>) -> bool {
+pub fn is_prefix_unary_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::PrefixUnaryExpression
 }
 
-pub fn is_postfix_unary_expression(node: P<Node>) -> bool {
+pub fn is_postfix_unary_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::PostfixUnaryExpression
 }
 
-pub fn is_yield_expression(node: P<Node>) -> bool {
+pub fn is_yield_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::YieldExpression
 }
 
-pub fn is_arrow_function(node: P<Node>) -> bool {
+pub fn is_arrow_function<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ArrowFunction
 }
 
-pub fn is_function_expression(node: P<Node>) -> bool {
+pub fn is_function_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::FunctionExpression
 }
 
-pub(crate) fn is_as_expression(node: P<Node>) -> bool {
+pub(crate) fn is_as_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::AsExpression
 }
 
-pub fn is_satisfies_expression(node: P<Node>) -> bool {
+pub fn is_satisfies_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::SatisfiesExpression
 }
 
-pub fn is_conditional_expression(node: P<Node>) -> bool {
+pub fn is_conditional_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ConditionalExpression
 }
 
-pub fn is_property_access_expression(node: P<Node>) -> bool {
+pub fn is_property_access_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::PropertyAccessExpression
 }
 
-pub fn is_element_access_expression(node: P<Node>) -> bool {
+pub fn is_element_access_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ElementAccessExpression
 }
 
-pub fn is_call_expression(node: P<Node>) -> bool {
+pub fn is_call_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::CallExpression
 }
 
-pub fn is_new_expression(node: P<Node>) -> bool {
+pub fn is_new_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::NewExpression
 }
 
-pub fn is_meta_property(node: P<Node>) -> bool {
+pub fn is_meta_property<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::MetaProperty
 }
 
-pub fn is_non_null_expression(node: P<Node>) -> bool {
+pub fn is_non_null_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::NonNullExpression
 }
 
-pub fn is_spread_element(node: P<Node>) -> bool {
+pub fn is_spread_element<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::SpreadElement
 }
 
-pub fn is_template_expression(node: P<Node>) -> bool {
+pub fn is_template_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TemplateExpression
 }
 
-pub fn is_template_span(node: P<Node>) -> bool {
+pub fn is_template_span<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TemplateSpan
 }
 
-pub fn is_tagged_template_expression(node: P<Node>) -> bool {
+pub fn is_tagged_template_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TaggedTemplateExpression
 }
 
-pub fn is_parenthesized_expression(node: P<Node>) -> bool {
+pub fn is_parenthesized_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ParenthesizedExpression
 }
 
-pub fn is_array_literal_expression(node: P<Node>) -> bool {
+pub fn is_array_literal_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ArrayLiteralExpression
 }
 
-pub fn is_object_literal_expression(node: P<Node>) -> bool {
+pub fn is_object_literal_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ObjectLiteralExpression
 }
 
-pub fn is_spread_assignment(node: P<Node>) -> bool {
+pub fn is_spread_assignment<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::SpreadAssignment
 }
 
-pub fn is_property_assignment(node: P<Node>) -> bool {
+pub fn is_property_assignment<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::PropertyAssignment
 }
 
-pub fn is_shorthand_property_assignment(node: P<Node>) -> bool {
+pub fn is_shorthand_property_assignment<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ShorthandPropertyAssignment
 }
 
-pub fn is_type_of_expression(node: P<Node>) -> bool {
+pub fn is_type_of_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TypeOfExpression
 }
 
-pub fn is_void_expression(node: P<Node>) -> bool {
+pub fn is_void_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::VoidExpression
 }
 
-pub fn is_await_expression(node: P<Node>) -> bool {
+pub fn is_await_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::AwaitExpression
 }
 
-pub fn is_union_type_node(node: P<Node>) -> bool {
+pub fn is_union_type_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::UnionType
 }
 
-pub fn is_intersection_type_node(node: P<Node>) -> bool {
+pub fn is_intersection_type_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::IntersectionType
 }
 
-pub fn is_conditional_type_node(node: P<Node>) -> bool {
+pub fn is_conditional_type_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ConditionalType
 }
 
-pub fn is_type_operator_node(node: P<Node>) -> bool {
+pub fn is_type_operator_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TypeOperator
 }
 
-pub fn is_infer_type_node(node: P<Node>) -> bool {
+pub fn is_infer_type_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::InferType
 }
 
-pub fn is_indexed_access_type_node(node: P<Node>) -> bool {
+pub fn is_indexed_access_type_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::IndexedAccessType
 }
 
-pub fn is_type_reference_node(node: P<Node>) -> bool {
+pub fn is_type_reference_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TypeReference
 }
 
-pub fn is_expression_with_type_arguments(node: P<Node>) -> bool {
+pub fn is_expression_with_type_arguments<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ExpressionWithTypeArguments
 }
 
-pub fn is_literal_type_node(node: P<Node>) -> bool {
+pub fn is_literal_type_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::LiteralType
 }
 
-pub fn is_this_type_node(node: P<Node>) -> bool {
+pub fn is_this_type_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ThisType
 }
 
-pub fn is_type_predicate_node(node: P<Node>) -> bool {
+pub fn is_type_predicate_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TypePredicate
 }
 
-pub fn is_import_attributes(node: P<Node>) -> bool {
+pub fn is_import_attributes<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ImportAttributes
 }
 
-pub fn is_type_query_node(node: P<Node>) -> bool {
+pub fn is_type_query_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TypeQuery
 }
 
-pub fn is_mapped_type_node(node: P<Node>) -> bool {
+pub fn is_mapped_type_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::MappedType
 }
 
-pub fn is_type_literal_node(node: P<Node>) -> bool {
+pub fn is_type_literal_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TypeLiteral
 }
 
-pub fn is_tuple_type_node(node: P<Node>) -> bool {
+pub fn is_tuple_type_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TupleType
 }
 
-pub fn is_named_tuple_member(node: P<Node>) -> bool {
+pub fn is_named_tuple_member<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::NamedTupleMember
 }
 
-pub fn is_optional_type_node(node: P<Node>) -> bool {
+pub fn is_optional_type_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::OptionalType
 }
 
-pub fn is_rest_type_node(node: P<Node>) -> bool {
+pub fn is_rest_type_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::RestType
 }
 
-pub fn is_parenthesized_type_node(node: P<Node>) -> bool {
+pub fn is_parenthesized_type_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ParenthesizedType
 }
 
-pub fn is_function_type_node(node: P<Node>) -> bool {
+pub fn is_function_type_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::FunctionType
 }
 
-pub fn is_constructor_type_node(node: P<Node>) -> bool {
+pub fn is_constructor_type_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ConstructorType
 }
 
-pub fn is_template_head(node: P<Node>) -> bool {
+pub fn is_template_head<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TemplateHead
 }
 
-pub fn is_template_tail(node: P<Node>) -> bool {
+pub fn is_template_tail<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TemplateTail
 }
 
-pub fn is_template_literal_type_span(node: P<Node>) -> bool {
+pub fn is_template_literal_type_span<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TemplateLiteralTypeSpan
 }
 
-pub fn is_synthetic_expression(node: P<Node>) -> bool {
+pub fn is_synthetic_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::SyntheticExpression
 }
 
-pub fn is_partially_emitted_expression(node: P<Node>) -> bool {
+pub fn is_partially_emitted_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::PartiallyEmittedExpression
 }
 
-pub fn is_jsx_element(node: P<Node>) -> bool {
+pub fn is_jsx_element<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JsxElement
 }
 
-pub fn is_jsx_attributes(node: P<Node>) -> bool {
+pub fn is_jsx_attributes<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JsxAttributes
 }
 
-pub fn is_jsx_namespaced_name(node: P<Node>) -> bool {
+pub fn is_jsx_namespaced_name<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JsxNamespacedName
 }
 
-pub fn is_jsx_opening_element(node: P<Node>) -> bool {
+pub fn is_jsx_opening_element<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JsxOpeningElement
 }
 
-pub fn is_jsx_self_closing_element(node: P<Node>) -> bool {
+pub fn is_jsx_self_closing_element<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JsxSelfClosingElement
 }
 
-pub fn is_jsx_fragment(node: P<Node>) -> bool {
+pub fn is_jsx_fragment<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JsxFragment
 }
 
-pub fn is_jsx_opening_fragment(node: P<Node>) -> bool {
+pub fn is_jsx_opening_fragment<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JsxOpeningFragment
 }
 
-pub fn is_jsx_attribute(node: P<Node>) -> bool {
+pub fn is_jsx_attribute<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JsxAttribute
 }
 
-pub fn is_jsx_spread_attribute(node: P<Node>) -> bool {
+pub fn is_jsx_spread_attribute<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JsxSpreadAttribute
 }
 
-pub fn is_jsx_closing_element(node: P<Node>) -> bool {
+pub fn is_jsx_closing_element<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JsxClosingElement
 }
 
-pub fn is_jsx_expression(node: P<Node>) -> bool {
+pub fn is_jsx_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JsxExpression
 }
 
-pub fn is_jsx_text(node: P<Node>) -> bool {
+pub fn is_jsx_text<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JsxText
 }
 
-pub fn is_syntax_list(node: P<Node>) -> bool {
+pub fn is_syntax_list<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::SyntaxList
 }
 
-pub fn is_jsdoc(node: P<Node>) -> bool {
+pub fn is_jsdoc<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDoc
 }
 
-pub fn is_jsdoc_type_expression(node: P<Node>) -> bool {
+pub fn is_jsdoc_type_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDocTypeExpression
 }
 
-pub fn is_jsdoc_non_nullable_type(node: P<Node>) -> bool {
+pub fn is_jsdoc_non_nullable_type<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDocNonNullableType
 }
 
-pub fn is_jsdoc_nullable_type(node: P<Node>) -> bool {
+pub fn is_jsdoc_nullable_type<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDocNullableType
 }
 
-pub fn is_jsdoc_type_tag(node: P<Node>) -> bool {
+pub fn is_jsdoc_type_tag<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDocTypeTag
 }
 
-pub fn is_jsdoc_template_tag(node: P<Node>) -> bool {
+pub fn is_jsdoc_template_tag<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDocTemplateTag
 }
 
-pub fn is_jsdoc_return_tag(node: P<Node>) -> bool {
+pub fn is_jsdoc_return_tag<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDocReturnTag
 }
 
-pub(crate) fn is_jsdoc_deprecated_tag(node: P<Node>) -> bool {
+pub(crate) fn is_jsdoc_deprecated_tag<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDocDeprecatedTag
 }
 
-pub fn is_jsdoc_implements_tag(node: P<Node>) -> bool {
+pub fn is_jsdoc_implements_tag<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDocImplementsTag
 }
 
-pub fn is_jsdoc_augments_tag(node: P<Node>) -> bool {
+pub fn is_jsdoc_augments_tag<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDocAugmentsTag
 }
 
-pub fn is_jsdoc_satisfies_tag(node: P<Node>) -> bool {
+pub fn is_jsdoc_satisfies_tag<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDocSatisfiesTag
 }
 
-pub fn is_jsdoc_import_tag(node: P<Node>) -> bool {
+pub fn is_jsdoc_import_tag<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDocImportTag
 }
 
-pub fn is_jsdoc_callback_tag(node: P<Node>) -> bool {
+pub fn is_jsdoc_callback_tag<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDocCallbackTag
 }
 
-pub fn is_jsdoc_typedef_tag(node: P<Node>) -> bool {
+pub fn is_jsdoc_typedef_tag<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDocTypedefTag
 }
 
-pub fn is_jsdoc_signature(node: P<Node>) -> bool {
+pub fn is_jsdoc_signature<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDocSignature
 }
 
-pub(crate) fn is_jsdoc_name_reference(node: P<Node>) -> bool {
+pub(crate) fn is_jsdoc_name_reference<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDocNameReference
 }
 
-pub fn is_source_file(node: P<Node>) -> bool {
+pub fn is_source_file<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::SourceFile
 }
 
-pub fn is_module_declaration(node: P<Node>) -> bool {
+pub fn is_module_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ModuleDeclaration
 }
 
-pub fn is_import_equals_declaration(node: P<Node>) -> bool {
+pub fn is_import_equals_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ImportEqualsDeclaration
 }
 
-pub fn is_export_declaration(node: P<Node>) -> bool {
+pub fn is_export_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ExportDeclaration
 }
 
-pub fn is_import_type_node(node: P<Node>) -> bool {
+pub fn is_import_type_node<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ImportType
 }
 
-pub fn is_import_clause(node: P<Node>) -> bool {
+pub fn is_import_clause<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ImportClause
 }
 
-pub fn is_import_specifier(node: P<Node>) -> bool {
+pub fn is_import_specifier<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ImportSpecifier
 }
 
-pub fn is_type_parameter_declaration(node: P<Node>) -> bool {
+pub fn is_type_parameter_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TypeParameter
 }
 
-pub fn is_synthetic_reference_expression(node: P<Node>) -> bool {
+pub fn is_synthetic_reference_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::SyntheticReferenceExpression
 }
 
-pub fn is_jsdoc_type_literal(node: P<Node>) -> bool {
+pub fn is_jsdoc_type_literal<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDocTypeLiteral
 }
 
-pub fn is_jsdoc_parameter_tag(node: P<Node>) -> bool {
+pub fn is_jsdoc_parameter_tag<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDocParameterTag
 }
 

@@ -39,13 +39,14 @@ pub(crate) struct FormattingScanner<'text> {
 }
 
 // scanner.go:43
-pub(crate) fn new_formatting_scanner<'text>(
+pub(crate) fn new_formatting_scanner<'db, 'text>(
+    db: tsrs_ast::Db<'db>,
     storage: &'text TokenStorage,
     text: &'text str,
     language_variant: LanguageVariant,
     start_pos: u32,
     end_pos: u32,
-    worker: &mut FormatSpanWorker<'text>,
+    worker: &mut FormatSpanWorker<'db, 'text>,
 ) -> Vec<TextChange> {
     let mut scan = storage.scanner(text);
     scan.set_skip_trivia(false);
@@ -65,7 +66,7 @@ pub(crate) fn new_formatting_scanner<'text>(
         was_new_line: true,
     };
 
-    worker.execute(fmt_scn)
+    worker.execute(db, fmt_scn)
 }
 
 impl FormattingScanner<'_> {
@@ -107,7 +108,7 @@ impl FormattingScanner<'_> {
 }
 
 // scanner.go:99
-fn should_rescan_greater_than_token(node: P<Node>) -> bool {
+fn should_rescan_greater_than_token<'db>(node: P<'db, Node<'db>>) -> bool {
     matches!(
         node.kind(),
         Kind::GreaterThanEqualsToken
@@ -119,7 +120,7 @@ fn should_rescan_greater_than_token(node: P<Node>) -> bool {
 }
 
 // scanner.go:111
-fn should_rescan_jsx_identifier(node: P<Node>) -> bool {
+fn should_rescan_jsx_identifier<'db>(node: P<'db, Node<'db>>) -> bool {
     if let Some(parent) = node.parent() {
         match parent.kind() {
             Kind::JsxAttribute
@@ -142,7 +143,7 @@ fn should_rescan_jsx_identifier(node: P<Node>) -> bool {
 }
 
 // scanner.go:129
-fn is_leftmost_jsx_tag_name(node: P<Node>) -> bool {
+fn is_leftmost_jsx_tag_name<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::find_ancestor_or_quit(node, |n| {
         if n.parent().is_none() {
             FindAncestorResult::Quit
@@ -161,7 +162,7 @@ fn is_leftmost_jsx_tag_name(node: P<Node>) -> bool {
 
 impl FormattingScanner<'_> {
     // scanner.go:144
-    fn should_rescan_jsx_text(&self, node: P<Node>) -> bool {
+    fn should_rescan_jsx_text<'db>(&self, node: P<'db, Node<'db>>) -> bool {
         if ast::is_jsx_text(node) {
             return true;
         }
@@ -174,22 +175,22 @@ impl FormattingScanner<'_> {
 }
 
 // scanner.go:155
-fn should_rescan_less_than_slash_token(container: P<Node>) -> bool {
+fn should_rescan_less_than_slash_token<'db>(container: P<'db, Node<'db>>) -> bool {
     container.kind() == Kind::JsxClosingElement || container.kind() == Kind::JsxClosingFragment
 }
 
 // scanner.go:159
-fn should_rescan_slash_token(container: P<Node>) -> bool {
+fn should_rescan_slash_token<'db>(container: P<'db, Node<'db>>) -> bool {
     container.kind() == Kind::RegularExpressionLiteral
 }
 
 // scanner.go:163
-fn should_rescan_template_token(container: P<Node>) -> bool {
+fn should_rescan_template_token<'db>(container: P<'db, Node<'db>>) -> bool {
     container.kind() == Kind::TemplateMiddle || container.kind() == Kind::TemplateTail
 }
 
 // scanner.go:168
-fn should_rescan_jsx_attribute_value(node: P<Node>) -> bool {
+fn should_rescan_jsx_attribute_value<'db>(node: P<'db, Node<'db>>) -> bool {
     node.parent().is_some_and(|p| ast::is_jsx_attribute(p) && p.initializer() == Some(node))
 }
 
@@ -212,7 +213,7 @@ enum ScanAction {
 }
 
 // scanner.go:189
-fn fix_token_kind(mut token_info: TokenInfo, container: P<Node>) -> TokenInfo {
+fn fix_token_kind<'db>(mut token_info: TokenInfo, container: P<'db, Node<'db>>) -> TokenInfo {
     if ast::is_token_kind(container.kind()) && token_info.token.kind != container.kind() {
         token_info.token.kind = container.kind();
     }
@@ -221,7 +222,7 @@ fn fix_token_kind(mut token_info: TokenInfo, container: P<Node>) -> TokenInfo {
 
 impl FormattingScanner<'_> {
     // scanner.go:196
-    pub(crate) fn read_token_info(&mut self, n: P<Node>) -> TokenInfo {
+    pub(crate) fn read_token_info<'db>(&mut self, n: P<'db, Node<'db>>) -> TokenInfo {
         assert!(self.is_on_token());
 
         // normally scanner returns the smallest available token
@@ -301,7 +302,11 @@ impl FormattingScanner<'_> {
     }
 
     // scanner.go:279
-    fn get_next_token(&mut self, n: P<Node>, expected_scan_action: ScanAction) -> Kind {
+    fn get_next_token<'db>(
+        &mut self,
+        n: P<'db, Node<'db>>,
+        expected_scan_action: ScanAction,
+    ) -> Kind {
         let token = self.s.token();
         self.last_scan_action = ScanAction::Scan;
         match expected_scan_action {

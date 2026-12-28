@@ -8,23 +8,24 @@ use super::*;
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) struct CommonJSModuleTransformer {
-    pub(crate) base: Transformer,
-    top_level_visitor: OnceCell<NodeVisitor>, // visits statements at top level of a module
-    top_level_nested_visitor: OnceCell<NodeVisitor>, // visits nested statements at top level of a module
-    discarded_value_visitor: OnceCell<NodeVisitor>, // visits expressions whose values would be discarded at runtime
-    assignment_pattern_visitor: OnceCell<NodeVisitor>, // visits assignment patterns in a destructuring assignment
-    pub(crate) compiler_options: P<CompilerOptions>,
-    pub(crate) resolver: ReferenceResolverRef,
-    pub(crate) get_emit_module_format_of_file: Rc<dyn Fn(P<SourceFile>) -> ModuleKind>,
+pub(crate) struct CommonJSModuleTransformer<'db> {
+    pub(crate) base: Transformer<'db>,
+    top_level_visitor: OnceCell<NodeVisitor<'db>>, // visits statements at top level of a module
+    top_level_nested_visitor: OnceCell<NodeVisitor<'db>>, // visits nested statements at top level of a module
+    discarded_value_visitor: OnceCell<NodeVisitor<'db>>, // visits expressions whose values would be discarded at runtime
+    assignment_pattern_visitor: OnceCell<NodeVisitor<'db>>, // visits assignment patterns in a destructuring assignment
+    pub(crate) compiler_options: P<'db, CompilerOptions>,
+    pub(crate) resolver: ReferenceResolverRef<'db>,
+    pub(crate) get_emit_module_format_of_file:
+        Rc<dyn Fn(P<'db, SourceFile<'db>>) -> ModuleKind + 'db>,
     pub(crate) module_kind: ModuleKind,
     pub(crate) language_version: ScriptTarget,
-    pub(crate) current_source_file: Cell<Option<P<SourceFile>>>,
-    current_module_info: RefCell<Option<Rc<ExternalModuleInfo>>>,
-    pub(crate) parent_node: Cell<Option<P<Node>>>, // used for ancestor tracking via pushNode/popNode to detect expression identifiers
-    current_node: Cell<Option<P<Node>>>, // used for ancestor tracking via pushNode/popNode to detect expression identifiers
+    pub(crate) current_source_file: Cell<Option<P<'db, SourceFile<'db>>>>,
+    current_module_info: RefCell<Option<Rc<ExternalModuleInfo<'db>>>>,
+    pub(crate) parent_node: Cell<Option<P<'db, Node<'db>>>>, // used for ancestor tracking via pushNode/popNode to detect expression identifiers
+    current_node: Cell<Option<P<'db, Node<'db>>>>, // used for ancestor tracking via pushNode/popNode to detect expression identifiers
     pub(crate) content_mapper_extension_rewrites: Vec<tspath::ExtensionRewrite>,
-    pub(crate) content_mapper_extension_for_file_name: Option<Rc<dyn Fn(&str) -> String>>,
+    pub(crate) content_mapper_extension_for_file_name: Option<Rc<dyn Fn(&str) -> String + 'db>>,
     pub(crate) use_case_sensitive_file_names: bool,
 }
 
@@ -33,7 +34,9 @@ pub(crate) struct CommonJSModuleTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_common_js_module_transformer(opts: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_common_js_module_transformer<'db>(
+    opts: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let compiler_options = opts.compiler_options;
     let emit_context = Rc::clone(&opts.context);
     let tx = Rc::new(CommonJSModuleTransformer {
@@ -73,42 +76,42 @@ pub fn new_common_js_module_transformer(opts: &TransformOptions) -> Option<Trans
     Some(tx.base.new_transformer(&tx, CommonJSModuleTransformer::visit, emit_context))
 }
 
-impl CommonJSModuleTransformer {
-    pub(crate) fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> CommonJSModuleTransformer<'db> {
+    pub(crate) fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    pub(crate) fn factory(&self) -> &printer::NodeFactory {
+    pub(crate) fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    pub(crate) fn visitor(&self) -> NodeVisitor {
+    pub(crate) fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
-    fn top_level_visitor(&self) -> NodeVisitor {
+    fn top_level_visitor(&self) -> NodeVisitor<'db> {
         self.top_level_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn top_level_nested_visitor(&self) -> NodeVisitor {
+    pub(crate) fn top_level_nested_visitor(&self) -> NodeVisitor<'db> {
         self.top_level_nested_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn discarded_value_visitor(&self) -> NodeVisitor {
+    pub(crate) fn discarded_value_visitor(&self) -> NodeVisitor<'db> {
         self.discarded_value_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn assignment_pattern_visitor(&self) -> NodeVisitor {
+    pub(crate) fn assignment_pattern_visitor(&self) -> NodeVisitor<'db> {
         self.assignment_pattern_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn module_info(&self) -> Rc<ExternalModuleInfo> {
+    pub(crate) fn module_info(&self) -> Rc<ExternalModuleInfo<'db>> {
         self.current_module_info.borrow().clone().unwrap()
     }
 
     // Pushes a new child node onto the ancestor tracking stack, returning the grandparent node to be restored later via `popNode`.
     // commonjsmodule.go:46
-    pub(crate) fn push_node(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn push_node(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let grandparent_node = self.parent_node.get();
         self.parent_node.set(self.current_node.get());
         self.current_node.set(Some(node));
@@ -117,14 +120,14 @@ impl CommonJSModuleTransformer {
 
     // Pops the last child node off the ancestor tracking stack, restoring the grandparent node.
     // commonjsmodule.go:54
-    pub(crate) fn pop_node(&self, grandparent_node: Option<P<Node>>) {
+    pub(crate) fn pop_node(&self, grandparent_node: Option<P<'db, Node<'db>>>) {
         self.current_node.set(self.parent_node.get());
         self.parent_node.set(grandparent_node);
     }
 
     // Visits a node at the top level of the source file.
     // commonjsmodule.go:60
-    fn visit_top_level(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_top_level(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let grandparent_node = self.push_node(node);
         let result = match node.kind() {
             Kind::ImportDeclaration => self.visit_top_level_import_declaration(node),
@@ -142,7 +145,7 @@ impl CommonJSModuleTransformer {
 
     // Visits nested elements at the top-level of a module.
     // commonjsmodule.go:85
-    fn visit_top_level_nested(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_top_level_nested(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let grandparent_node = self.push_node(node);
         let result = self.visit_top_level_nested_no_stack(node);
         self.pop_node(grandparent_node);
@@ -151,7 +154,10 @@ impl CommonJSModuleTransformer {
 
     // Visits nested elements at the top-level of a module without ancestor tracking.
     // commonjsmodule.go:93
-    fn visit_top_level_nested_no_stack(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_top_level_nested_no_stack(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         match node.kind() {
             Kind::VariableStatement => self.visit_top_level_variable_statement(node),
             Kind::ForStatement => self.visit_top_level_nested_for_statement(node),
@@ -177,7 +183,7 @@ impl CommonJSModuleTransformer {
 
     // Visits source elements that are not top-level or top-level nested statements.
     // commonjsmodule.go:131
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let grandparent_node = self.push_node(node);
         let result = self.visit_no_stack(node, false /*resultIsDiscarded*/);
         self.pop_node(grandparent_node);
@@ -188,9 +194,9 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:139
     pub(crate) fn visit_no_stack(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         result_is_discarded: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         // This visitor does not need to descend into the tree if there are no dynamic imports or identifiers in the subtree
         if !ast::is_source_file(node)
             && !node
@@ -233,7 +239,7 @@ impl CommonJSModuleTransformer {
 
     // Visits source elements whose value is discarded if they are expressions.
     // commonjsmodule.go:186
-    fn visit_discarded_value(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_discarded_value(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let grandparent_node = self.push_node(node);
         let result = self.visit_no_stack(node, true /*resultIsDiscarded*/);
         self.pop_node(grandparent_node);
@@ -241,7 +247,7 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:193
-    fn visit_assignment_pattern(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_assignment_pattern(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let grandparent_node = self.push_node(node);
         let result = self.visit_assignment_pattern_no_stack(node);
         self.pop_node(grandparent_node);
@@ -249,7 +255,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:200
-    pub(crate) fn visit_assignment_pattern_no_stack(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_assignment_pattern_no_stack(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         match node.kind() {
             // AssignmentPattern
             Kind::ObjectLiteralExpression | Kind::ArrayLiteralExpression => {
@@ -280,7 +289,7 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:231
-    fn visit_source_file(&self, node: P<SourceFile>) -> P<Node> {
+    fn visit_source_file(&self, node: P<'db, SourceFile<'db>>) -> P<'db, Node<'db>> {
         if node.is_declaration_file.get()
             || !(ast::is_effective_external_module(node, &self.compiler_options)
                 || node.as_node().subtree_facts().intersects(SubtreeFacts::ContainsDynamicImport))
@@ -324,7 +333,7 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:258
-    fn create_underscore_underscore_es_module(&self) -> P<Node> {
+    fn create_underscore_underscore_es_module(&self) -> P<'db, Node<'db>> {
         let f = self.factory();
         let statement = f.new_expression_statement(f.new_call_expression(
             f.new_property_access_expression(
@@ -356,14 +365,14 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:290
-    fn transform_common_js_module(&self, node: P<SourceFile>) -> P<Node> {
+    fn transform_common_js_module(&self, node: P<'db, SourceFile<'db>>) -> P<'db, Node<'db>> {
         let f = self.factory();
         let emit_context = self.emit_context();
         emit_context.start_variable_environment();
 
         // emit standard prologue directives (e.g. "use strict")
         let (prologue, rest) = f.split_standard_prologue(node.statements.nodes());
-        let mut statements: Vec<P<Node>> = prologue.to_vec();
+        let mut statements: Vec<P<'db, Node<'db>>> = prologue.to_vec();
 
         // emit custom prologues from other transformations
         let (custom, rest) = f.split_custom_prologue(rest);
@@ -452,7 +461,7 @@ impl CommonJSModuleTransformer {
         if let Some(external_helpers_import_declaration) = external_helpers_import_declaration {
             let (prologue, rest) = f.split_standard_prologue(result.statements.nodes());
             let (custom, rest) = f.split_custom_prologue(rest);
-            let mut statements: Vec<P<Node>> = prologue.to_vec();
+            let mut statements: Vec<P<'db, Node<'db>>> = prologue.to_vec();
             statements.extend_from_slice(custom);
             statements.extend(
                 self.top_level_visitor().visit_node(Some(external_helpers_import_declaration)),
@@ -472,7 +481,7 @@ impl CommonJSModuleTransformer {
     //
     // - The `statements` parameter is a statement list to which the down-level export statements are to be appended.
     // commonjsmodule.go:386
-    fn append_export_equals_if_needed(&self, statements: &mut Vec<P<Node>>) {
+    fn append_export_equals_if_needed(&self, statements: &mut Vec<P<'db, Node<'db>>>) {
         if let Some(export_equals) = self.module_info().export_equals {
             let expression_result = self.visit_export_equals(export_equals);
             if let Some(expression_result) = expression_result {
@@ -495,7 +504,7 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:410
-    fn visit_export_equals(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_export_equals(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let grandparent_node = self.push_node(node);
         let result = self.visitor().visit_node(node.expression());
         self.pop_node(grandparent_node);
@@ -506,8 +515,8 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:420
     pub(crate) fn append_exports_of_import_declaration(
         &self,
-        statements: &mut Vec<P<Node>>,
-        decl: P<Node>,
+        statements: &mut Vec<P<'db, Node<'db>>>,
+        decl: P<'db, Node<'db>>,
     ) {
         if self.module_info().export_equals.is_some() {
             return;
@@ -517,7 +526,7 @@ impl CommonJSModuleTransformer {
             return;
         };
 
-        let mut seen: Set<&'static str> = Set::default();
+        let mut seen: Set<&'db str> = Set::default();
         if import_clause.name().is_some() {
             self.append_exports_of_declaration(
                 statements,
@@ -556,8 +565,8 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:455
     pub(crate) fn append_exports_of_variable_statement(
         &self,
-        statements: &mut Vec<P<Node>>,
-        node: P<Node>,
+        statements: &mut Vec<P<'db, Node<'db>>>,
+        node: P<'db, Node<'db>>,
     ) {
         self.append_exports_of_variable_declaration_list(
             statements,
@@ -570,8 +579,8 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:463
     pub(crate) fn append_exports_of_variable_declaration_list(
         &self,
-        statements: &mut Vec<P<Node>>,
-        node: P<Node>,
+        statements: &mut Vec<P<'db, Node<'db>>>,
+        node: P<'db, Node<'db>>,
         is_for_in_or_of_initializer: bool,
     ) {
         if self.module_info().export_equals.is_some() {
@@ -587,8 +596,8 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:479
     fn append_exports_of_binding_element(
         &self,
-        statements: &mut Vec<P<Node>>,
-        decl: P<Node>, /*VariableDeclaration | BindingElement*/
+        statements: &mut Vec<P<'db, Node<'db>>>,
+        decl: P<'db, Node<'db>>, /*VariableDeclaration | BindingElement*/
         is_for_in_or_of_initializer: bool,
     ) {
         let Some(name) = decl.name() else {
@@ -624,15 +633,15 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:502
     pub(crate) fn append_exports_of_class_or_function_declaration(
         &self,
-        statements: &mut Vec<P<Node>>,
-        decl: P<Node>,
+        statements: &mut Vec<P<'db, Node<'db>>>,
+        decl: P<'db, Node<'db>>,
     ) {
         if self.module_info().export_equals.is_some() {
             return;
         }
 
         let f = self.factory();
-        let mut seen: Set<&'static str> = Set::default();
+        let mut seen: Set<&'db str> = Set::default();
         if ast::has_syntactic_modifier(decl, ModifierFlags::Export) {
             let export_name = if ast::has_syntactic_modifier(decl, ModifierFlags::Default) {
                 f.new_identifier("default")
@@ -666,9 +675,9 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:531
     pub(crate) fn append_exports_of_declaration(
         &self,
-        statements: &mut Vec<P<Node>>,
-        decl: P<Node>,
-        seen: Option<&mut Set<&'static str>>,
+        statements: &mut Vec<P<'db, Node<'db>>>,
+        decl: P<'db, Node<'db>>,
+        seen: Option<&mut Set<&'db str>>,
         live_binding: bool,
     ) {
         let info = self.module_info();
@@ -676,7 +685,7 @@ impl CommonJSModuleTransformer {
             return;
         }
 
-        let mut own_seen: Set<&'static str> = Set::default();
+        let mut own_seen: Set<&'db str> = Set::default();
         let seen = match seen {
             Some(seen) => seen,
             None => &mut own_seen,

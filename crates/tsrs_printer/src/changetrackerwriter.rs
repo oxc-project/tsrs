@@ -11,27 +11,30 @@ use crate::{EmitTextWriter, PrintHandlers};
 
 // changetrackerwriter.go:19 (Go interface `*ast.Node | *ast.NodeList`, compared by pointer)
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum TriviaPositionKey {
-    Node(P<Node>),
-    NodeList(P<NodeList>),
+enum TriviaPositionKey<'db> {
+    Node(P<'db, Node<'db>>),
+    NodeList(P<'db, NodeList<'db>>),
 }
 
 // The fields Go's `GetPrintHandlers` closures share with the writer through the `*ChangeTrackerWriter` pointer.
 #[derive(Default)]
-struct ChangeTrackerPositions {
+struct ChangeTrackerPositions<'db> {
     last_non_trivia_position: u32,
-    pos: FxHashMap<TriviaPositionKey, u32>,
-    end: FxHashMap<TriviaPositionKey, u32>,
+    pos: FxHashMap<TriviaPositionKey<'db>, u32>,
+    end: FxHashMap<TriviaPositionKey<'db>, u32>,
 }
 
 // changetrackerwriter.go:12
-pub struct ChangeTrackerWriter {
+pub struct ChangeTrackerWriter<'db> {
     text_writer: TextWriter,
-    positions: Rc<RefCell<ChangeTrackerPositions>>,
+    positions: Rc<RefCell<ChangeTrackerPositions<'db>>>,
 }
 
 // changetrackerwriter.go:24
-pub fn new_change_tracker_writer(newline: &str, indent_size: Option<usize>) -> ChangeTrackerWriter {
+pub fn new_change_tracker_writer<'db>(
+    newline: &str,
+    indent_size: Option<usize>,
+) -> ChangeTrackerWriter<'db> {
     let indent_size = indent_size.unwrap_or_else(get_default_indent_size);
     let mut ctw = ChangeTrackerWriter {
         text_writer: TextWriter::new_with(newline, indent_size),
@@ -41,9 +44,9 @@ pub fn new_change_tracker_writer(newline: &str, indent_size: Option<usize>) -> C
     ctw
 }
 
-impl ChangeTrackerWriter {
+impl<'db> ChangeTrackerWriter<'db> {
     // changetrackerwriter.go:39
-    pub fn get_print_handlers(&self) -> PrintHandlers {
+    pub fn get_print_handlers(&self) -> PrintHandlers<'db> {
         let p1 = Rc::clone(&self.positions);
         let p2 = Rc::clone(&self.positions);
         let p3 = Rc::clone(&self.positions);
@@ -52,32 +55,36 @@ impl ChangeTrackerWriter {
         let p6 = Rc::clone(&self.positions);
         PrintHandlers {
             map_source_position: None,
-            on_before_emit_node: Some(Box::new(move |node_opt: Option<P<Node>>| {
+            on_before_emit_node: Some(Box::new(move |node_opt: Option<P<'db, Node<'db>>>| {
                 if let Some(node) = node_opt {
                     set_pos(&p1, TriviaPositionKey::Node(node));
                 }
             })),
-            on_after_emit_node: Some(Box::new(move |node_opt: Option<P<Node>>| {
+            on_after_emit_node: Some(Box::new(move |node_opt: Option<P<'db, Node<'db>>>| {
                 if let Some(node) = node_opt {
                     set_end(&p2, TriviaPositionKey::Node(node));
                 }
             })),
-            on_before_emit_node_list: Some(Box::new(move |nodes_opt: Option<P<NodeList>>| {
-                if let Some(nodes) = nodes_opt {
-                    set_pos(&p3, TriviaPositionKey::NodeList(nodes));
-                }
-            })),
-            on_after_emit_node_list: Some(Box::new(move |nodes_opt: Option<P<NodeList>>| {
-                if let Some(nodes) = nodes_opt {
-                    set_end(&p4, TriviaPositionKey::NodeList(nodes));
-                }
-            })),
-            on_before_emit_token: Some(Box::new(move |node_opt: Option<P<Node>>| {
+            on_before_emit_node_list: Some(Box::new(
+                move |nodes_opt: Option<P<'db, NodeList<'db>>>| {
+                    if let Some(nodes) = nodes_opt {
+                        set_pos(&p3, TriviaPositionKey::NodeList(nodes));
+                    }
+                },
+            )),
+            on_after_emit_node_list: Some(Box::new(
+                move |nodes_opt: Option<P<'db, NodeList<'db>>>| {
+                    if let Some(nodes) = nodes_opt {
+                        set_end(&p4, TriviaPositionKey::NodeList(nodes));
+                    }
+                },
+            )),
+            on_before_emit_token: Some(Box::new(move |node_opt: Option<P<'db, Node<'db>>>| {
                 if let Some(node) = node_opt {
                     set_pos(&p5, TriviaPositionKey::Node(node));
                 }
             })),
-            on_after_emit_token: Some(Box::new(move |node_opt: Option<P<Node>>| {
+            on_after_emit_token: Some(Box::new(move |node_opt: Option<P<'db, Node<'db>>>| {
                 if let Some(node) = node_opt {
                     set_end(&p6, TriviaPositionKey::Node(node));
                 }
@@ -108,7 +115,11 @@ impl ChangeTrackerWriter {
     }
 
     // changetrackerwriter.go:107
-    pub fn assign_positions_to_node(&self, node: P<Node>, factory: &NodeFactory) -> P<Node> {
+    pub fn assign_positions_to_node(
+        &self,
+        node: P<'db, Node<'db>>,
+        factory: &NodeFactory<'db>,
+    ) -> P<'db, Node<'db>> {
         let positions = Rc::clone(&self.positions);
         let p_visit = Rc::clone(&positions);
         let p_node = Rc::clone(&positions);
@@ -117,24 +128,30 @@ impl ChangeTrackerWriter {
         let p_modifiers = Rc::clone(&positions);
         let modifiers_factory = factory.clone();
         let mut visitor = new_node_visitor(
-            Some(Rc::new(move |v: &mut NodeVisitor, n: P<Node>| {
+            factory.db,
+            Some(Rc::new(move |v: &mut NodeVisitor<'db>, n: P<'db, Node<'db>>| {
                 assign_positions_to_node_worker(&p_visit, Some(n), v)
             })),
             Some(factory.clone()),
             NodeVisitorHooks {
-                visit_node: Some(Rc::new(move |n: Option<P<Node>>, v: &mut NodeVisitor| {
-                    assign_positions_to_node_worker(&p_node, n, v)
-                })),
+                visit_node: Some(Rc::new(
+                    move |n: Option<P<'db, Node<'db>>>, v: &mut NodeVisitor<'db>| {
+                        assign_positions_to_node_worker(&p_node, n, v)
+                    },
+                )),
                 visit_nodes: Some(Rc::new(
-                    move |nodes: Option<P<NodeList>>, v: &mut NodeVisitor| {
+                    move |nodes: Option<P<'db, NodeList<'db>>>, v: &mut NodeVisitor<'db>| {
                         assign_positions_to_node_array(&p_nodes, nodes, v)
                     },
                 )),
-                visit_token: Some(Rc::new(move |n: Option<P<Node>>, v: &mut NodeVisitor| {
-                    assign_positions_to_node_worker(&p_token, n, v)
-                })),
+                visit_token: Some(Rc::new(
+                    move |n: Option<P<'db, Node<'db>>>, v: &mut NodeVisitor<'db>| {
+                        assign_positions_to_node_worker(&p_token, n, v)
+                    },
+                )),
                 visit_modifiers: Some(Rc::new(
-                    move |modifiers: Option<P<ModifierList>>, v: &mut NodeVisitor| {
+                    move |modifiers: Option<P<'db, ModifierList<'db>>>,
+                          v: &mut NodeVisitor<'db>| {
                         if let Some(modifiers) = modifiers {
                             let new_node_list = assign_positions_to_node_array(
                                 &p_modifiers,
@@ -160,35 +177,47 @@ impl ChangeTrackerWriter {
 }
 
 // changetrackerwriter.go:74
-fn set_pos(positions: &Rc<RefCell<ChangeTrackerPositions>>, node: TriviaPositionKey) {
+fn set_pos<'db>(
+    positions: &Rc<RefCell<ChangeTrackerPositions<'db>>>,
+    node: TriviaPositionKey<'db>,
+) {
     let mut p = positions.borrow_mut();
     let last = p.last_non_trivia_position;
     p.pos.insert(node, last);
 }
 
 // changetrackerwriter.go:78
-fn set_end(positions: &Rc<RefCell<ChangeTrackerPositions>>, node: TriviaPositionKey) {
+fn set_end<'db>(
+    positions: &Rc<RefCell<ChangeTrackerPositions<'db>>>,
+    node: TriviaPositionKey<'db>,
+) {
     let mut p = positions.borrow_mut();
     let last = p.last_non_trivia_position;
     p.end.insert(node, last);
 }
 
 // changetrackerwriter.go:82
-fn get_pos(positions: &Rc<RefCell<ChangeTrackerPositions>>, node: TriviaPositionKey) -> u32 {
+fn get_pos<'db>(
+    positions: &Rc<RefCell<ChangeTrackerPositions<'db>>>,
+    node: TriviaPositionKey<'db>,
+) -> u32 {
     positions.borrow().pos.get(&node).copied().unwrap_or(0)
 }
 
 // changetrackerwriter.go:86
-fn get_end(positions: &Rc<RefCell<ChangeTrackerPositions>>, node: TriviaPositionKey) -> u32 {
+fn get_end<'db>(
+    positions: &Rc<RefCell<ChangeTrackerPositions<'db>>>,
+    node: TriviaPositionKey<'db>,
+) -> u32 {
     positions.borrow().end.get(&node).copied().unwrap_or(0)
 }
 
 // changetrackerwriter.go:130
-fn assign_positions_to_node_worker(
-    positions: &Rc<RefCell<ChangeTrackerPositions>>,
-    node: Option<P<Node>>,
-    v: &mut NodeVisitor,
-) -> Option<P<Node>> {
+fn assign_positions_to_node_worker<'db>(
+    positions: &Rc<RefCell<ChangeTrackerPositions<'db>>>,
+    node: Option<P<'db, Node<'db>>>,
+    v: &mut NodeVisitor<'db>,
+) -> Option<P<'db, Node<'db>>> {
     let node = node?;
     let visited = node.visit_each_child(v);
     // Assigning positions must not mutate the caller's node: it may be printed again (a change in a
@@ -211,11 +240,11 @@ fn assign_positions_to_node_worker(
 }
 
 // changetrackerwriter.go:154
-fn assign_positions_to_node_array(
-    positions: &Rc<RefCell<ChangeTrackerPositions>>,
-    nodes: Option<P<NodeList>>,
-    v: &mut NodeVisitor,
-) -> Option<P<NodeList>> {
+fn assign_positions_to_node_array<'db>(
+    positions: &Rc<RefCell<ChangeTrackerPositions<'db>>>,
+    nodes: Option<P<'db, NodeList<'db>>>,
+    v: &mut NodeVisitor<'db>,
+) -> Option<P<'db, NodeList<'db>>> {
     let visited = v.visit_nodes(nodes)?;
     let Some(nodes) = nodes else {
         // Debug.assert(nodes);
@@ -234,7 +263,7 @@ fn assign_positions_to_node_array(
     Some(node_array)
 }
 
-impl EmitTextWriter for ChangeTrackerWriter {
+impl<'db> EmitTextWriter<'db> for ChangeTrackerWriter<'db> {
     // changetrackerwriter.go:176
     fn write(&mut self, text: &str) {
         self.text_writer.write(text);
@@ -293,7 +322,7 @@ impl EmitTextWriter for ChangeTrackerWriter {
     }
 
     // changetrackerwriter.go:221
-    fn write_symbol(&mut self, text: &str, symbol: P<Symbol>) {
+    fn write_symbol(&mut self, text: &str, symbol: P<'db, Symbol<'db>>) {
         self.text_writer.write_symbol(text, symbol);
         self.set_last_non_trivia_position(text, false);
     }

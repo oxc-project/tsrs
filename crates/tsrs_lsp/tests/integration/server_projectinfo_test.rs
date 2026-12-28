@@ -18,8 +18,12 @@ pub fn expected_code_action_kinds() -> Vec<lsproto::CodeActionKind> {
 }
 
 // server_projectinfo_test.go:26
-fn init_project_info_client(files: &[(&str, &str)]) -> (Arc<LSPClient>, CloseClient) {
+fn init_project_info_client<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    files: &[(&str, &str)],
+) -> (Arc<LSPClient<'db>>, CloseClient) {
     let (client, close_client) = new_lsp_client(
+        db,
         test_server_options("/home/projects", files),
         Some(acknowledge_registrations()),
     );
@@ -36,49 +40,54 @@ fn init_project_info_client(files: &[(&str, &str)]) -> (Arc<LSPClient>, CloseCli
 // server_projectinfo_test.go:61
 #[test]
 fn test_initialize_code_action_kinds() {
-    let (client, close_client) = new_lsp_client(test_server_options("/home/projects", &[]), None);
+    tsrs_compiler::with_session(|db| {
+        let (client, close_client) =
+            new_lsp_client(db, test_server_options("/home/projects", &[]), None);
 
-    let (message, result) =
-        client.send_request(lsproto::INITIALIZE_INFO, lsproto::InitializeParams::default());
-    assert!(message.error.is_none(), "Initialize failed");
-    let result = result.unwrap();
-    assert_eq!(
-        result
-            .capabilities
-            .code_action_provider
-            .unwrap()
-            .code_action_options
-            .unwrap()
-            .code_action_kinds
-            .unwrap(),
-        expected_code_action_kinds()
-    );
-    let _ = close_client.close();
+        let (message, result) =
+            client.send_request(lsproto::INITIALIZE_INFO, lsproto::InitializeParams::default());
+        assert!(message.error.is_none(), "Initialize failed");
+        let result = result.unwrap();
+        assert_eq!(
+            result
+                .capabilities
+                .code_action_provider
+                .unwrap()
+                .code_action_options
+                .unwrap()
+                .code_action_kinds
+                .unwrap(),
+            expected_code_action_kinds()
+        );
+        let _ = close_client.close();
+    });
 }
 
 fn project_info_config_file_path(files: &[(&str, &str)]) -> String {
-    let (client, close_client) = init_project_info_client(files);
+    tsrs_compiler::with_session(|db| {
+        let (client, close_client) = init_project_info_client(db, files);
 
-    let uri = lsproto::DocumentUri::from("file:///home/projects/index.ts");
-    client.send_notification(
-        lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
-        lsproto::DidOpenTextDocumentParams {
-            text_document: lsproto::TextDocumentItem {
-                uri: uri.clone(),
-                language_id: lsproto::LanguageKind::TYPE_SCRIPT,
-                text: "export const x = 1;".to_string(),
-                ..Default::default()
+        let uri = lsproto::DocumentUri::from("file:///home/projects/index.ts");
+        client.send_notification(
+            lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
+            lsproto::DidOpenTextDocumentParams {
+                text_document: lsproto::TextDocumentItem {
+                    uri: uri.clone(),
+                    language_id: lsproto::LanguageKind::TYPE_SCRIPT,
+                    text: "export const x = 1;".to_string(),
+                    ..Default::default()
+                },
             },
-        },
-    );
+        );
 
-    let (msg, resp) = client.send_request(
-        lsproto::CUSTOM_PROJECT_INFO_INFO,
-        lsproto::ProjectInfoParams { text_document: lsproto::TextDocumentIdentifier { uri } },
-    );
-    assert!(msg.error.is_none(), "{:?}", msg.error);
-    let _ = close_client.close();
-    resp.expect("expected a response").config_file_path
+        let (msg, resp) = client.send_request(
+            lsproto::CUSTOM_PROJECT_INFO_INFO,
+            lsproto::ProjectInfoParams { text_document: lsproto::TextDocumentIdentifier { uri } },
+        );
+        assert!(msg.error.is_none(), "{:?}", msg.error);
+        let _ = close_client.close();
+        resp.expect("expected a response").config_file_path
+    })
 }
 
 // server_projectinfo_test.go:78
@@ -107,42 +116,44 @@ fn test_project_info_inferred_project() {
 // server_projectinfo_test.go:130
 #[test]
 fn test_empty_file_uri_does_not_stop_server() {
-    if !tsrs_vfs::bundled::EMBEDDED {
-        return;
-    }
+    tsrs_compiler::with_session(|db| {
+        if !tsrs_vfs::bundled::EMBEDDED {
+            return;
+        }
 
-    let (client, close_client) =
-        init_project_info_client(&[("/home/projects/index.ts", "export const x = 1;")]);
+        let (client, close_client) =
+            init_project_info_client(db, &[("/home/projects/index.ts", "export const x = 1;")]);
 
-    client.send_notification(
-        lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
-        lsproto::DidOpenTextDocumentParams {
-            text_document: lsproto::TextDocumentItem {
-                uri: lsproto::DocumentUri::from("file://"),
-                language_id: lsproto::LanguageKind::TYPE_SCRIPT,
-                version: 1,
-                text: "export const root = true;".to_string(),
+        client.send_notification(
+            lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
+            lsproto::DidOpenTextDocumentParams {
+                text_document: lsproto::TextDocumentItem {
+                    uri: lsproto::DocumentUri::from("file://"),
+                    language_id: lsproto::LanguageKind::TYPE_SCRIPT,
+                    version: 1,
+                    text: "export const root = true;".to_string(),
+                },
             },
-        },
-    );
+        );
 
-    let uri = lsproto::DocumentUri::from("file:///home/projects/index.ts");
-    client.send_notification(
-        lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
-        lsproto::DidOpenTextDocumentParams {
-            text_document: lsproto::TextDocumentItem {
-                uri: uri.clone(),
-                language_id: lsproto::LanguageKind::TYPE_SCRIPT,
-                version: 1,
-                text: "export const x = 1;".to_string(),
+        let uri = lsproto::DocumentUri::from("file:///home/projects/index.ts");
+        client.send_notification(
+            lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
+            lsproto::DidOpenTextDocumentParams {
+                text_document: lsproto::TextDocumentItem {
+                    uri: uri.clone(),
+                    language_id: lsproto::LanguageKind::TYPE_SCRIPT,
+                    version: 1,
+                    text: "export const x = 1;".to_string(),
+                },
             },
-        },
-    );
+        );
 
-    let (msg, _) = client.send_request(
-        lsproto::CUSTOM_PROJECT_INFO_INFO,
-        lsproto::ProjectInfoParams { text_document: lsproto::TextDocumentIdentifier { uri } },
-    );
-    assert!(msg.error.is_none(), "valid request failed after empty file URI: {:?}", msg.error);
-    let _ = close_client.close();
+        let (msg, _) = client.send_request(
+            lsproto::CUSTOM_PROJECT_INFO_INFO,
+            lsproto::ProjectInfoParams { text_document: lsproto::TextDocumentIdentifier { uri } },
+        );
+        assert!(msg.error.is_none(), "valid request failed after empty file URI: {:?}", msg.error);
+        let _ = close_client.close();
+    });
 }

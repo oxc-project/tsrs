@@ -10,28 +10,34 @@ use tsrs_core::alloc_str;
 
 use crate::program_test::{config_for, host_for};
 
-fn new_checker() -> Box<tsrs_checker::Checker> {
+fn new_checker(db: tsrs_compiler::ProgramDb<'_>) -> Box<tsrs_checker::Checker<'_>> {
     let files = [
         ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
         ("/src/a.ts", "export {};"),
     ];
-    let program =
-        new_program(&Context::default(), ProgramOptions::new(config_for(&files), host_for(&files)))
-            .unwrap();
-    tsrs_checker::new_checker(program)
+    let program = new_program(
+        db,
+        &Context::default(),
+        ProgramOptions::new(config_for(db, &files), host_for(db, &files)),
+    )
+    .unwrap();
+    tsrs_checker::new_checker(db, program)
 }
 
 #[test]
 fn union_intersection_property_cache_sharing() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for intersection in [false, true] {
         for augmented_first in [false, true] {
-            let mut c = new_checker();
-            let members = SymbolTable::new();
+            let mut c = new_checker(db);
+            let members = SymbolTable::new(db);
             for i in 0..300 {
-                let name = alloc_str(&i.to_string());
-                members.set(name, c.new_symbol(SymbolFlags::Property, name));
+                let name = alloc_str(db, &i.to_string());
+                members.set(db, name, c.new_symbol(SymbolFlags::Property, name));
             }
-            members.set("", c.new_symbol(SymbolFlags::Property, ""));
+            members.set(db, "", c.new_symbol(SymbolFlags::Property, ""));
             let object = c.new_anonymous_type(None, Some(members), &[], &[], &[]);
             let t = if intersection {
                 c.new_intersection_type(ObjectFlags::None, &[object, object])
@@ -66,8 +72,11 @@ fn union_intersection_property_cache_sharing() {
 
 #[test]
 fn union_intersection_property_cache_modes() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for intersection in [false, true] {
-        let mut c = new_checker();
+        let mut c = new_checker(db);
         let t = if intersection {
             c.new_intersection_type(ObjectFlags::None, &[])
         } else {
@@ -78,26 +87,26 @@ fn union_intersection_property_cache_modes() {
         assert!(c.get_union_or_intersection_property(t, "missing", false).is_none());
         assert!(data.property_cache(false).is_none(), "intersection={intersection}");
         assert!(data.property_cache(true).is_none(), "intersection={intersection}");
-        let without_augment = data.property_cache_for_write(true);
-        let with_augment = data.property_cache_for_write(false);
+        let without_augment = data.property_cache_for_write(db, true);
+        let with_augment = data.property_cache_for_write(db, false);
         for flags in [CheckFlags::ReadPartial, CheckFlags::WritePartial] {
-            let name = alloc_str(&flags.bits().to_string());
+            let name = alloc_str(db, &flags.bits().to_string());
             let partial = c.new_symbol_ex(SymbolFlags::Property, name, flags);
             let complete = c.new_symbol(SymbolFlags::Property, name);
-            without_augment.set(name, partial);
+            without_augment.set(db, name, partial);
             assert_eq!(c.get_union_or_intersection_property(t, name, true), Some(partial));
             assert!(c.get_union_or_intersection_property(t, name, false).is_none());
             assert_eq!(
                 c.get_property_of_union_or_intersection_type(t, name, true).is_none(),
                 flags.intersects(CheckFlags::ReadPartial)
             );
-            with_augment.set(name, complete);
+            with_augment.set(db, name, complete);
             assert_eq!(c.get_union_or_intersection_property(t, name, false), Some(complete));
         }
         let non_augmented = c.new_symbol(SymbolFlags::Property, "different");
         let augmented = c.new_symbol(SymbolFlags::Property, "different");
-        without_augment.set("different", non_augmented);
-        with_augment.set("different", augmented);
+        without_augment.set(db, "different", non_augmented);
+        with_augment.set(db, "different", augmented);
         assert_eq!(c.get_union_or_intersection_property(t, "different", true), Some(non_augmented));
         assert_eq!(c.get_union_or_intersection_property(t, "different", false), Some(augmented));
     }

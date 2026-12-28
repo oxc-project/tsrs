@@ -21,9 +21,9 @@ use tsrs_vfs::{FS, bundled, vfstest};
 use crate::checker::session_tests::get;
 use tsrs_api::session::{Session, SessionOptions};
 
-struct Fwd(Arc<Session>);
+struct Fwd<'db>(Arc<Session<'db>>);
 
-impl transport::Handler for Fwd {
+impl transport::Handler for Fwd<'_> {
     fn handle_request(
         &self,
         _cx: &transport::RequestContext,
@@ -120,20 +120,20 @@ impl Client {
     }
 }
 
-fn start() -> Client {
+fn start(db: tsrs_compiler::ProgramDb<'_>) -> Client {
     let files: [(&str, &str); 0] = [];
     let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(vfstest::from_map(
         files.iter().map(|(k, v)| (k.to_string(), v.to_string())),
         false,
     )));
     let session =
-        Session::new(SessionOptions::new("/".to_string(), bundled::lib_path(), fs, false));
+        Session::new(db, SessionOptions::new("/".to_string(), bundled::lib_path(), fs, false));
     let (server_r, client_w) = std::io::pipe().unwrap();
     let (client_r, server_w) = std::io::pipe().unwrap();
     let conn = transport::AsyncConn::new(
         Box::new(FrameReader::new(server_r)),
         Box::new(FrameWriter::new(server_w)),
-        Arc::new(Fwd(session)),
+        Arc::new(tsrs_api::adapter::SessionHandler::scoped(&db.workers, Fwd(session))),
         transport::ConnOptions::default(),
         None,
     );
@@ -193,223 +193,239 @@ fn checker_requests_race_snapshot_update_and_release() {
 }
 
 fn run_stress(rounds: usize, fanout: usize) -> Counts {
-    let mut c = start();
-    let mut counts = Counts::default();
-    let full = format!(
-        r#"{{"kind":"full","files":{{"/p/tsconfig.json":{},"/p/a.ts":{},"/p/b.ts":{}}}}}"#,
-        q(TSCONFIG),
-        q(&a_ts(0)),
-        q(B)
-    );
-    let r = c.call(
-        "createSnapshot",
-        &format!(r#"{{"openProjects":["/p/tsconfig.json"],"fileSystem":{full}}}"#),
-    );
-    let mut snap = match get(&r, "snapshot") {
-        Value::Number(n) => n,
-        other => panic!("{other:?}"),
-    };
-    let project = match get(
-        &match get(&r, "projects") {
-            Value::Array(a) => a[0].clone(),
+    tsrs_compiler::with_session(|db| {
+        let mut c = start(db);
+        let mut counts = Counts::default();
+        let full = format!(
+            r#"{{"kind":"full","files":{{"/p/tsconfig.json":{},"/p/a.ts":{},"/p/b.ts":{}}}}}"#,
+            q(TSCONFIG),
+            q(&a_ts(0)),
+            q(B)
+        );
+        let r = c.call(
+            "createSnapshot",
+            &format!(r#"{{"openProjects":["/p/tsconfig.json"],"fileSystem":{full}}}"#),
+        );
+        let mut snap = match get(&r, "snapshot") {
+            Value::Number(n) => n,
             other => panic!("{other:?}"),
-        },
-        "handle",
-    ) {
-        Value::Number(p) => p,
-        other => panic!("{other:?}"),
-    };
-    let use_pos = B.find("use =").unwrap();
-    let all_pos = B.find("all =").unwrap();
-    for k in 0..rounds {
-        let expected = if k % 2 == 0 { NUMBER } else { STRING };
-        let sp = format!(r#""snapshot":{snap},"project":{project}"#);
-        // Handles obtained from S_k before the race.
-        let t = c.call(
-            "getTypeAtPosition",
-            &format!(r#"{{{sp},"file":"/p/b.ts","position":{use_pos}}}"#),
-        );
-        assert_eq!(get(&t, "flags"), Value::Number(expected));
-        let type_id = json::marshal(&get(&t, "id")).unwrap();
-        let sym = c.call(
-            "getSymbolAtPosition",
-            &format!(r#"{{{sp},"file":"/p/b.ts","position":{use_pos}}}"#),
-        );
-        let sym_ref = json::marshal(&get(&sym, "reference")).unwrap();
-        // Race: fan-out of checker requests on S_k, the update to S_{k+1} and the release of S_k.
-        // The update reads S_k, so it completes before S_k is released.
-        let layer = format!(r#"{{"kind":"layer","files":{{"/p/a.ts":{}}}}}"#, q(&a_ts(k + 1)));
-        let update = c.send(
+        };
+        let project = match get(
+            &match get(&r, "projects") {
+                Value::Array(a) => a[0].clone(),
+                other => panic!("{other:?}"),
+            },
+            "handle",
+        ) {
+            Value::Number(p) => p,
+            other => panic!("{other:?}"),
+        };
+        let use_pos = B.find("use =").unwrap();
+        let all_pos = B.find("all =").unwrap();
+        for k in 0..rounds {
+            let expected = if k % 2 == 0 { NUMBER } else { STRING };
+            let sp = format!(r#""snapshot":{snap},"project":{project}"#);
+            // Handles obtained from S_k before the race.
+            let t = c.call(
+                "getTypeAtPosition",
+                &format!(r#"{{{sp},"file":"/p/b.ts","position":{use_pos}}}"#),
+            );
+            assert_eq!(get(&t, "flags"), Value::Number(expected));
+            let type_id = json::marshal(&get(&t, "id")).unwrap();
+            let sym = c.call(
+                "getSymbolAtPosition",
+                &format!(r#"{{{sp},"file":"/p/b.ts","position":{use_pos}}}"#),
+            );
+            let sym_ref = json::marshal(&get(&sym, "reference")).unwrap();
+            // Race: fan-out of checker requests on S_k, the update to S_{k+1} and the release of S_k.
+            // The update reads S_k, so it completes before S_k is released.
+            let layer = format!(r#"{{"kind":"layer","files":{{"/p/a.ts":{}}}}}"#, q(&a_ts(k + 1)));
+            let update = c.send(
             "updateSnapshot",
             &format!(
                 r#"{{"snapshot":{snap},"changes":{{"ensurePrograms":true,"fileSystem":{layer}}}}}"#
             ),
         );
-        let v = c.wait(&update);
-        let Value::Number(next) = get(&get(&v, "result"), "snapshot") else {
-            panic!("updateSnapshot failed: {}", json::marshal(&v).unwrap());
-        };
-        // Race: a fan-out of checker requests on S_k (the first ones do the heavy `big` resolution on
-        // S_k's API checker) with the release of S_k sent right behind the first heavy request.
-        let mut ids = Vec::new();
-        for i in 0..fanout {
-            let (method, params, check): (&str, String, u8) = match i % 4 {
-                0 => (
-                    "getTypeAtPosition",
-                    format!(r#"{{{sp},"file":"/p/b.ts","position":{all_pos}}}"#),
-                    1,
-                ),
-                1 => (
-                    "getTypeAtPosition",
-                    format!(r#"{{{sp},"file":"/p/b.ts","position":{use_pos}}}"#),
-                    0,
-                ),
-                2 => ("typeToString", format!(r#"{{{sp},"type":{type_id}}}"#), 2),
-                _ => ("getTypeOfSymbol", format!(r#"{{{sp},"symbol":{sym_ref}}}"#), 0),
+            let v = c.wait(&update);
+            let Value::Number(next) = get(&get(&v, "result"), "snapshot") else {
+                panic!("updateSnapshot failed: {}", json::marshal(&v).unwrap());
             };
-            ids.push((c.send(method, &params), check));
-            if i == 0 {
-                ids.push((c.send("release", &format!(r#"{{"snapshot":{snap}}}"#)), 8));
+            // Race: a fan-out of checker requests on S_k (the first ones do the heavy `big` resolution on
+            // S_k's API checker) with the release of S_k sent right behind the first heavy request.
+            let mut ids = Vec::new();
+            for i in 0..fanout {
+                let (method, params, check): (&str, String, u8) = match i % 4 {
+                    0 => (
+                        "getTypeAtPosition",
+                        format!(r#"{{{sp},"file":"/p/b.ts","position":{all_pos}}}"#),
+                        1,
+                    ),
+                    1 => (
+                        "getTypeAtPosition",
+                        format!(r#"{{{sp},"file":"/p/b.ts","position":{use_pos}}}"#),
+                        0,
+                    ),
+                    2 => ("typeToString", format!(r#"{{{sp},"type":{type_id}}}"#), 2),
+                    _ => ("getTypeOfSymbol", format!(r#"{{{sp},"symbol":{sym_ref}}}"#), 0),
+                };
+                ids.push((c.send(method, &params), check));
+                if i == 0 {
+                    ids.push((c.send("release", &format!(r#"{{"snapshot":{snap}}}"#)), 8));
+                }
             }
-        }
-        let mut arrivals = Vec::new();
-        for (id, check) in ids {
+            let mut arrivals = Vec::new();
+            for (id, check) in ids {
+                let v = c.wait(&id);
+                arrivals.push((check, get(&v, "arrival"), get(&v, "error") == Value::Null));
+                let result = get(&v, "result");
+                let error = get(&get(&v, "error"), "message");
+                match (check, &error) {
+                    (8, Value::Null) => {}
+                    (0, Value::Null) if get(&result, "flags") == Value::Number(expected) => {
+                        counts.correct += 1;
+                    }
+                    (1, Value::Null) if get(&result, "flags") != Value::Null => counts.correct += 1,
+                    (2, Value::Null)
+                        if result
+                            == Value::String(
+                                if k % 2 == 0 { "number" } else { "string" }.into(),
+                            ) =>
+                    {
+                        counts.correct += 1;
+                    }
+                    (0..=2, Value::String(m))
+                        if m == &format!("api: client error: snapshot {snap} not found") =>
+                    {
+                        counts.snapshot_gone += 1;
+                    }
+                    _ => counts
+                        .other
+                        .push(format!("round {k} check {check}: {}", json::marshal(&v).unwrap())),
+                }
+            }
+            let released_at = arrivals
+                .iter()
+                .find(|(c, _, _)| *c == 8)
+                .map(|(_, a, _)| json::marshal(a).unwrap().parse::<f64>().unwrap())
+                .unwrap();
+            counts.correct_across_release += arrivals
+                .iter()
+                .filter(|(c, a, ok)| {
+                    *c != 8
+                        && *ok
+                        && json::marshal(a).unwrap().parse::<f64>().unwrap() > released_at
+                })
+                .count();
+            // After the release every S_k handle fails safely, also in the new snapshot's requests.
+            for (method, params) in [
+                ("typeToString", format!(r#"{{{sp},"type":{type_id}}}"#)),
+                ("getTypeOfSymbol", format!(r#"{{{sp},"symbol":{sym_ref}}}"#)),
+                ("getTypeAtPosition", format!(r#"{{{sp},"file":"/p/b.ts","position":{use_pos}}}"#)),
+            ] {
+                let id = c.send(method, &params);
+                let v = c.wait(&id);
+                match get(&get(&v, "error"), "message") {
+                    Value::String(m)
+                        if m == format!("api: client error: snapshot {snap} not found") =>
+                    {
+                        counts.stale_handle_rejected += 1;
+                    }
+                    _ => counts
+                        .other
+                        .push(format!("round {k} stale {method}: {}", json::marshal(&v).unwrap())),
+                }
+            }
+            snap = next;
+            // The old symbol reference names a.ts/b.ts files: b.ts is unchanged, so a file-owned reference
+            // may still resolve in S_{k+1} (pinned Go behaves the same); it must answer the *new* type.
+            let sp2 = format!(r#""snapshot":{snap},"project":{project}"#);
+            let id = c.send("getTypeOfSymbol", &format!(r#"{{{sp2},"symbol":{sym_ref}}}"#));
             let v = c.wait(&id);
-            arrivals.push((check, get(&v, "arrival"), get(&v, "error") == Value::Null));
-            let result = get(&v, "result");
-            let error = get(&get(&v, "error"), "message");
-            match (check, &error) {
-                (8, Value::Null) => {}
-                (0, Value::Null) if get(&result, "flags") == Value::Number(expected) => {
-                    counts.correct += 1;
-                }
-                (1, Value::Null) if get(&result, "flags") != Value::Null => counts.correct += 1,
-                (2, Value::Null)
-                    if result
-                        == Value::String(if k % 2 == 0 { "number" } else { "string" }.into()) =>
-                {
-                    counts.correct += 1;
-                }
-                (0..=2, Value::String(m))
-                    if m == &format!("api: client error: snapshot {snap} not found") =>
-                {
-                    counts.snapshot_gone += 1;
-                }
+            let next_expected = if k % 2 == 0 { STRING } else { NUMBER };
+            match (get(&v, "error"), get(&get(&v, "result"), "flags")) {
+                (Value::Null, f) if f == Value::Number(next_expected) => counts.correct += 1,
+                (Value::Object(_), _) => counts.stale_handle_rejected += 1,
                 _ => counts
                     .other
-                    .push(format!("round {k} check {check}: {}", json::marshal(&v).unwrap())),
+                    .push(format!("round {k} carried symbol: {}", json::marshal(&v).unwrap())),
             }
         }
-        let released_at = arrivals
-            .iter()
-            .find(|(c, _, _)| *c == 8)
-            .map(|(_, a, _)| json::marshal(a).unwrap().parse::<f64>().unwrap())
-            .unwrap();
-        counts.correct_across_release += arrivals
-            .iter()
-            .filter(|(c, a, ok)| {
-                *c != 8 && *ok && json::marshal(a).unwrap().parse::<f64>().unwrap() > released_at
-            })
-            .count();
-        // After the release every S_k handle fails safely, also in the new snapshot's requests.
-        for (method, params) in [
-            ("typeToString", format!(r#"{{{sp},"type":{type_id}}}"#)),
-            ("getTypeOfSymbol", format!(r#"{{{sp},"symbol":{sym_ref}}}"#)),
-            ("getTypeAtPosition", format!(r#"{{{sp},"file":"/p/b.ts","position":{use_pos}}}"#)),
-        ] {
-            let id = c.send(method, &params);
-            let v = c.wait(&id);
-            match get(&get(&v, "error"), "message") {
-                Value::String(m)
-                    if m == format!("api: client error: snapshot {snap} not found") =>
-                {
-                    counts.stale_handle_rejected += 1;
-                }
-                _ => counts
-                    .other
-                    .push(format!("round {k} stale {method}: {}", json::marshal(&v).unwrap())),
-            }
-        }
-        snap = next;
-        // The old symbol reference names a.ts/b.ts files: b.ts is unchanged, so a file-owned reference
-        // may still resolve in S_{k+1} (pinned Go behaves the same); it must answer the *new* type.
-        let sp2 = format!(r#""snapshot":{snap},"project":{project}"#);
-        let id = c.send("getTypeOfSymbol", &format!(r#"{{{sp2},"symbol":{sym_ref}}}"#));
-        let v = c.wait(&id);
-        let next_expected = if k % 2 == 0 { STRING } else { NUMBER };
-        match (get(&v, "error"), get(&get(&v, "result"), "flags")) {
-            (Value::Null, f) if f == Value::Number(next_expected) => counts.correct += 1,
-            (Value::Object(_), _) => counts.stale_handle_rejected += 1,
-            _ => counts
-                .other
-                .push(format!("round {k} carried symbol: {}", json::marshal(&v).unwrap())),
-        }
-    }
-    drop(c.w);
-    c.run.join().unwrap().unwrap();
-    counts
+        drop(c.w);
+        assert!(c.run.join().unwrap().is_ok());
+        counts
+    })
 }
 
 /// Observe the lifetime of the actual region behind the registered type.
 /// This works with and without page poisoning, without reading retired data.
 #[test]
 fn released_snapshot_reclaims_checker_region() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use tsrs_api::handler::{Handler, Response};
-    use tsrs_core::arena::Region;
-    use tsrs_core::context::{CheckerLifetime, Context, with_checker_lifetime};
-    let files: [(&str, &str); 0] = [];
-    let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(vfstest::from_map(
-        files.iter().map(|(k, v)| (k.to_string(), v.to_string())),
-        false,
-    )));
-    let session =
-        Session::new(SessionOptions::new("/".to_string(), bundled::lib_path(), fs, false));
-    let call = |method: &str, params: String| -> Value {
-        match session.handle_request(method, params.as_bytes()) {
-            Ok(Response::Json(t)) => json::unmarshal(&t).unwrap(),
-            other => panic!("{method}: {other:?}"),
-        }
-    };
-    let full = format!(
-        r#"{{"kind":"full","files":{{"/p/tsconfig.json":{},"/p/a.ts":{},"/p/b.ts":{}}}}}"#,
-        q(TSCONFIG),
-        q(&a_ts(0)),
-        q(B)
-    );
-    let r = call(
-        "createSnapshot",
-        format!(r#"{{"openProjects":["/p/tsconfig.json"],"fileSystem":{full}}}"#),
-    );
-    let Value::Number(snap) = get(&r, "snapshot") else { panic!() };
-    let Value::Array(projects) = get(&r, "projects") else { panic!() };
-    let Value::Number(project) = get(&projects[0], "handle") else { panic!() };
-    let pos = B.find("all =").unwrap();
-    let t = call(
-        "getTypeAtPosition",
-        format!(r#"{{"snapshot":{snap},"project":{project},"file":"/p/b.ts","position":{pos}}}"#),
-    );
-    let Value::Number(id) = get(&t, "id") else { panic!() };
-    let released = Arc::new(AtomicBool::new(false));
-    {
-        let sd = session.snapshot_data(snap as u64).unwrap();
-        // Obtain the type from its live checker. The registry exposes only
-        // validation and cannot hand a type to a caller holding just its ID.
-        let project = tsrs_project::Handle(project as u64);
-        let program = sd.get_program(project).unwrap();
-        let ctx = with_checker_lifetime(&Context::background(), CheckerLifetime::API);
-        let mut checker = program.get_type_checker(&ctx);
-        sd.checker_state.registry.validate_type(project, id as u32, checker.owner_id()).unwrap();
-        let file = program.get_source_file("/p/b.ts").unwrap();
-        let node = tsrs_astnav::get_touching_property_name(file, pos as u32);
-        let ty = checker.get_type_at_location(node);
-        assert_eq!(ty.id().0, id as u32);
-        let region = Region::containing(ty.addr()).expect("type belongs to a live checker region");
-        let signal = Arc::clone(&released);
-        region.on_free(Box::new(move || signal.store(true, Ordering::Release)));
-    }
-    assert!(!released.load(Ordering::Acquire));
-    call("release", format!(r#"{{"snapshot":{snap}}}"#));
-    session.close();
-    assert!(released.load(Ordering::Acquire), "checker region still alive after session close");
+    tsrs_compiler::with_session(|db| {
+        use tsrs_api::handler::{Handler, Response};
+        use tsrs_core::context::{CheckerLifetime, Context, with_checker_lifetime};
+        let files: [(&str, &str); 0] = [];
+        let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(vfstest::from_map(
+            files.iter().map(|(k, v)| (k.to_string(), v.to_string())),
+            false,
+        )));
+        let session = Session::new_server(
+            db,
+            SessionOptions::new("/".to_string(), bundled::lib_path(), fs, false),
+        );
+        let call = |method: &str, params: String| -> Value {
+            match session.handle_request(method, params.as_bytes()) {
+                Ok(Response::Json(t)) => json::unmarshal(&t).unwrap(),
+                other => panic!("{method}: {other:?}"),
+            }
+        };
+        let full = format!(
+            r#"{{"kind":"full","files":{{"/p/tsconfig.json":{},"/p/a.ts":{},"/p/b.ts":{}}}}}"#,
+            q(TSCONFIG),
+            q(&a_ts(0)),
+            q(B)
+        );
+        let r = call(
+            "createSnapshot",
+            format!(r#"{{"openProjects":["/p/tsconfig.json"],"fileSystem":{full}}}"#),
+        );
+        let Value::Number(snap) = get(&r, "snapshot") else { panic!() };
+        let Value::Array(projects) = get(&r, "projects") else { panic!() };
+        let Value::Number(project) = get(&projects[0], "handle") else { panic!() };
+        let pos = B.find("all =").unwrap();
+        let t = call(
+            "getTypeAtPosition",
+            format!(
+                r#"{{"snapshot":{snap},"project":{project},"file":"/p/b.ts","position":{pos}}}"#
+            ),
+        );
+        let Value::Number(id) = get(&t, "id") else { panic!() };
+        let records = session
+            .with_snapshot_data(snap as u64, |sd| {
+                // Obtain the type from its live checker. The registry exposes only
+                // validation and cannot hand a type to a caller holding just its ID.
+                let project = tsrs_project::Handle(project as u64);
+                let program = sd.get_program(project).unwrap();
+                let ctx = with_checker_lifetime(&Context::background(), CheckerLifetime::API);
+                let mut checker = program.get_type_checker(&ctx);
+                sd.checker_state
+                    .registry
+                    .validate_type(project, id as u32, checker.owner_id())
+                    .unwrap();
+                let file = program.get_source_file("/p/b.ts").unwrap();
+                let node = tsrs_astnav::get_touching_property_name(file, pos as u32);
+                let ty = checker.get_type_at_location(node);
+                assert_eq!(ty.id().0, id as u32);
+                let allocations = checker.db.local_records();
+                assert!(allocations.contains(ty.addr()), "type belongs to this checker worker");
+                let marker = Arc::new(());
+                let weak = Arc::downgrade(&marker);
+                let _ = allocations.alloc_owned(marker);
+                weak
+            })
+            .unwrap();
+        assert!(records.upgrade().is_some());
+        call("release", format!(r#"{{"snapshot":{snap}}}"#));
+        assert!(records.upgrade().is_none(), "checker allocations survived snapshot release");
+        session.close();
+    });
 }

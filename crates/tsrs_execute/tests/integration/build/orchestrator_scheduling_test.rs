@@ -9,14 +9,18 @@ use tsrs_execute::build::orchestrator::*;
 
 #[test]
 fn schedules_full_selected_and_references_only_graphs_by_dependency_depth() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let sys = Arc::new(tsrs_execute::sys::new_system());
     let host = tsrs_execute::execute::parse_config_host(&*sys);
     let command = Arc::new(tsrs_tsoptions::parse_build_command_line(
+        db,
         &["--build".into(), "--builders".into(), "1".into()],
         &host,
     ));
     let orchestrator =
-        new_orchestrator(Options { sys: SystemRef::Shared(sys), command, testing: None });
+        new_orchestrator(db, Options { sys: SystemRef::Shared(sys), command, testing: None });
 
     let names = ["Leaf", "Middle", "Independent", "Root", "Other"];
     let mut tasks = FxHashMap::default();

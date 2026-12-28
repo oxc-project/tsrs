@@ -1,14 +1,14 @@
 use super::*;
 
 // using.go:11
-struct UsingDeclarationTransformer {
-    base: Transformer,
+struct UsingDeclarationTransformer<'db> {
+    base: Transformer<'db>,
 
-    export_bindings: RefCell<Option<FxHashMap<&'static str, P<Node>>>>,
-    export_binding_names: RefCell<Vec<&'static str>>,
-    export_vars: RefCell<Vec<P<Node>>>,
-    default_export_binding: Cell<Option<P<Node>>>,
-    export_equals_binding: Cell<Option<P<Node>>>,
+    export_bindings: RefCell<Option<FxHashMap<&'db str, P<'db, Node<'db>>>>>,
+    export_binding_names: RefCell<Vec<&'db str>>,
+    export_vars: RefCell<Vec<P<'db, Node<'db>>>>,
+    default_export_binding: Cell<Option<P<'db, Node<'db>>>>,
+    export_equals_binding: Cell<Option<P<'db, Node<'db>>>>,
 }
 
 // using.go:21
@@ -16,7 +16,9 @@ struct UsingDeclarationTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_using_declaration_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_using_declaration_transformer<'db>(
+    opt: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let tx = Rc::new(UsingDeclarationTransformer {
         base: Transformer::default(),
         export_bindings: RefCell::new(None),
@@ -36,21 +38,21 @@ enum UsingKind {
     Async,
 }
 
-impl UsingDeclarationTransformer {
-    fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> UsingDeclarationTransformer<'db> {
+    fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor {
+    fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
     // using.go:34
-    fn visit(&self, node: P<Node>) -> P<Node> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if !node.subtree_facts().intersects(SubtreeFacts::ContainsUsing) {
             return node;
         }
@@ -65,7 +67,7 @@ impl UsingDeclarationTransformer {
     }
 
     // using.go:54
-    fn visit_source_file(&self, node: P<SourceFile>) -> P<Node> {
+    fn visit_source_file(&self, node: P<'db, SourceFile<'db>>) -> P<'db, Node<'db>> {
         if node.is_declaration_file.get() {
             return node.as_node();
         }
@@ -74,7 +76,7 @@ impl UsingDeclarationTransformer {
         let emit_context = self.emit_context();
 
         let using_kind = get_using_kind_of_statements(node.statements.nodes());
-        let visited: P<Node> = if using_kind == UsingKind::None {
+        let visited: P<'db, Node<'db>> = if using_kind == UsingKind::None {
             self.visitor().visit_each_child(Some(node.as_node())).unwrap()
         } else {
             // Imports and exports must stay at the top level. This means we must hoist all imports, exports, and
@@ -90,7 +92,7 @@ impl UsingDeclarationTransformer {
             self.export_vars.borrow_mut().clear();
 
             let (prologue, rest) = f.split_standard_prologue(node.statements.nodes());
-            let mut top_level_statements: Vec<P<Node>> = Vec::new();
+            let mut top_level_statements: Vec<P<'db, Node<'db>>> = Vec::new();
             top_level_statements.extend_from_slice(self.visitor().visit_slice(prologue).0);
 
             // Collect and transform any leading statements up to the first `using` or `await using`. This preserves
@@ -123,7 +125,7 @@ impl UsingDeclarationTransformer {
             let has_export_bindings =
                 self.export_bindings.borrow().as_ref().is_some_and(|b| !b.is_empty());
             if has_export_bindings {
-                let export_specifiers: Vec<P<Node>> = {
+                let export_specifiers: Vec<P<'db, Node<'db>>> = {
                     let bindings = self.export_bindings.borrow();
                     let bindings = bindings.as_ref().unwrap();
                     self.export_binding_names
@@ -184,14 +186,14 @@ impl UsingDeclarationTransformer {
     }
 
     // using.go:192
-    fn visit_block(&self, node: P<Node>) -> P<Node> {
+    fn visit_block(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.factory();
         let block = node.as_block();
         let using_kind = get_using_kind_of_statements(block.statements.nodes());
         if using_kind != UsingKind::None {
             let (prologue, rest) = f.split_standard_prologue(block.statements.nodes());
             let env_binding = self.create_env_binding();
-            let mut statements: Vec<P<Node>> = Vec::with_capacity(prologue.len() + 2);
+            let mut statements: Vec<P<'db, Node<'db>>> = Vec::with_capacity(prologue.len() + 2);
             statements.extend_from_slice(self.visitor().visit_slice(prologue).0);
             let body = self.transform_using_declarations(
                 rest,
@@ -211,7 +213,7 @@ impl UsingDeclarationTransformer {
     }
 
     // using.go:211
-    fn visit_for_statement(&self, node: P<Node>) -> P<Node> {
+    fn visit_for_statement(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.factory();
         let n = node.as_for_statement();
         if let Some(initializer) = n.initializer
@@ -250,7 +252,7 @@ impl UsingDeclarationTransformer {
     }
 
     // using.go:241
-    fn visit_for_of_statement(&self, node: P<Node>) -> P<Node> {
+    fn visit_for_of_statement(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.factory();
         let n = node.as_for_in_or_of_statement();
         if is_using_variable_declaration_list(n.initializer) {
@@ -295,7 +297,8 @@ impl UsingDeclarationTransformer {
                 f.new_variable_statement(None /*modifiers*/, using_var_list);
             let body = n.statement();
             let statement = if ast::is_block(body) {
-                let mut statements: Vec<P<Node>> = Vec::with_capacity(body.statements().len() + 1);
+                let mut statements: Vec<P<'db, Node<'db>>> =
+                    Vec::with_capacity(body.statements().len() + 1);
                 statements.push(using_var_statement);
                 statements.extend_from_slice(body.statements());
                 f.update_block(body, f.new_node_list(statements), body.as_block().multi_line)
@@ -329,9 +332,9 @@ impl UsingDeclarationTransformer {
     // The `hoist` closure of transformUsingDeclarations (using.go:309).
     fn hoist(
         &self,
-        node: P<Node>,
-        top_level_statements: &mut Option<&mut Vec<P<Node>>>,
-    ) -> Option<P<Node>> {
+        node: P<'db, Node<'db>>,
+        top_level_statements: &mut Option<&mut Vec<P<'db, Node<'db>>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let Some(top_level_statements) = top_level_statements else {
             return Some(node);
         };
@@ -354,19 +357,19 @@ impl UsingDeclarationTransformer {
     // using.go:306
     fn transform_using_declarations(
         &self,
-        statements_in: &'static [P<Node>],
-        env_binding: P<Node>,
-        mut top_level_statements: Option<&mut Vec<P<Node>>>,
-    ) -> Vec<P<Node>> {
+        statements_in: &'db [P<'db, Node<'db>>],
+        env_binding: P<'db, Node<'db>>,
+        mut top_level_statements: Option<&mut Vec<P<'db, Node<'db>>>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         let f = self.factory();
         let emit_context = self.emit_context();
-        let mut statements: Vec<P<Node>> = Vec::new();
+        let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
 
         let hoist_or_append_node =
             |this: &Self,
-             node: P<Node>,
-             top: &mut Option<&mut Vec<P<Node>>>,
-             statements: &mut Vec<P<Node>>| {
+             node: P<'db, Node<'db>>,
+             top: &mut Option<&mut Vec<P<'db, Node<'db>>>>,
+             statements: &mut Vec<P<'db, Node<'db>>>| {
                 if let Some(node) = this.hoist(node, top) {
                     statements.push(node);
                 }
@@ -377,7 +380,7 @@ impl UsingDeclarationTransformer {
             if using_kind != UsingKind::None {
                 let var_statement = statement.as_variable_statement();
                 let declaration_list = var_statement.declaration_list;
-                let mut declarations: Vec<P<Node>> = Vec::new();
+                let mut declarations: Vec<P<'db, Node<'db>>> = Vec::new();
                 for &declaration in
                     declaration_list.as_variable_declaration_list().declarations.nodes()
                 {
@@ -391,6 +394,7 @@ impl UsingDeclarationTransformer {
                     let mut declaration = declaration;
                     if is_named_evaluation(&emit_context, declaration) {
                         declaration = transform_named_evaluation(
+                            self.base.factory().db,
                             &emit_context,
                             declaration,
                             false, /*ignoreEmptyStringLiteral*/
@@ -447,15 +451,15 @@ impl UsingDeclarationTransformer {
 
     // using.go:397
     fn hoist_import_or_export_or_hoisted_declaration(
-        node: P<Node>,
-        top_level_statements: &mut Vec<P<Node>>,
+        node: P<'db, Node<'db>>,
+        top_level_statements: &mut Vec<P<'db, Node<'db>>>,
     ) {
         // NOTE: `node` has already been visited
         top_level_statements.push(node);
     }
 
     // using.go:402
-    fn hoist_export_assignment(&self, node: P<Node>) -> P<Node> {
+    fn hoist_export_assignment(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if node.as_export_assignment().is_export_equals {
             self.hoist_export_equals(node)
         } else {
@@ -464,7 +468,7 @@ impl UsingDeclarationTransformer {
     }
 
     // using.go:410
-    fn hoist_export_default(&self, node: P<Node>) -> P<Node> {
+    fn hoist_export_default(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         // NOTE: `node` has already been visited
         if self.default_export_binding.get().is_some() {
             // invalid case of multiple `export default` declarations. Don't assert here, just pass it through
@@ -509,6 +513,7 @@ impl UsingDeclarationTransformer {
             ast::skip_outer_expressions(expression, OuterExpressionKinds::All);
         if is_named_evaluation(&emit_context, inner_expression) {
             inner_expression = transform_named_evaluation(
+                self.base.factory().db,
                 &emit_context,
                 inner_expression,
                 false, /*ignoreEmptyStringLiteral*/
@@ -526,7 +531,7 @@ impl UsingDeclarationTransformer {
     }
 
     // using.go:445
-    fn hoist_export_equals(&self, node: P<Node>) -> P<Node> {
+    fn hoist_export_equals(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         // NOTE: `node` has already been visited
         if self.export_equals_binding.get().is_some() {
             // invalid case of multiple `export default` declarations. Don't assert here, just pass it through
@@ -570,7 +575,7 @@ impl UsingDeclarationTransformer {
     }
 
     // using.go:477
-    fn hoist_class_declaration(&self, node: P<Node>) -> P<Node> {
+    fn hoist_class_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         // NOTE: `node` has already been visited
         if node.name().is_none() && self.default_export_binding.get().is_some() {
             // invalid case of multiple `export default` declarations. Don't assert here, just pass it through
@@ -620,6 +625,7 @@ impl UsingDeclarationTransformer {
             emit_context.set_comment_range(expression, node.loc());
             if is_named_evaluation(&emit_context, expression) {
                 expression = transform_named_evaluation(
+                    self.base.factory().db,
                     &emit_context,
                     expression,
                     false, /*ignoreEmptyStringLiteral*/
@@ -652,6 +658,7 @@ impl UsingDeclarationTransformer {
             emit_context.set_original(expression, node);
             if is_named_evaluation(&emit_context, expression) {
                 expression = transform_named_evaluation(
+                    self.base.factory().db,
                     &emit_context,
                     expression,
                     false, /*ignoreEmptyStringLiteral*/
@@ -664,11 +671,11 @@ impl UsingDeclarationTransformer {
     }
 
     // using.go:562
-    fn hoist_variable_statement(&self, node: P<Node>) -> Option<P<Node>> {
+    fn hoist_variable_statement(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         // NOTE: `node` has already been visited
         let f = self.factory();
         let emit_context = self.emit_context();
-        let mut expressions: Vec<P<Node>> = Vec::new();
+        let mut expressions: Vec<P<'db, Node<'db>>> = Vec::new();
         let is_exported = ast::has_syntactic_modifier(node, ModifierFlags::Export);
         expressions.extend(
             node.as_variable_statement()
@@ -697,7 +704,7 @@ impl UsingDeclarationTransformer {
     }
 
     // using.go:582
-    fn hoist_initialized_variable(&self, node: P<Node>) -> P<Node> {
+    fn hoist_initialized_variable(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         // NOTE: `node` has already been visited
         let f = self.factory();
         let emit_context = self.emit_context();
@@ -726,9 +733,9 @@ impl UsingDeclarationTransformer {
     // using.go:602
     fn hoist_binding_element(
         &self,
-        node: P<Node>, /*VariableDeclaration|BindingElement*/
+        node: P<'db, Node<'db>>, /*VariableDeclaration|BindingElement*/
         is_exported_declaration: bool,
-        original: Option<P<Node>>,
+        original: Option<P<'db, Node<'db>>>,
     ) {
         // NOTE: `node` has already been visited
         let name = node.name().unwrap();
@@ -751,10 +758,10 @@ impl UsingDeclarationTransformer {
     // using.go:615
     fn hoist_binding_identifier(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         is_export: bool,
-        export_alias: Option<P<Node>>,
-        original: Option<P<Node>>,
+        export_alias: Option<P<'db, Node<'db>>>,
+        original: Option<P<'db, Node<'db>>>,
     ) {
         // NOTE: `node` has already been visited
         let f = self.factory();
@@ -797,19 +804,19 @@ impl UsingDeclarationTransformer {
     }
 
     // using.go:654
-    fn create_env_binding(&self) -> P<Node> {
+    fn create_env_binding(&self) -> P<'db, Node<'db>> {
         self.factory().new_unique_name("env")
     }
 
     // using.go:658
     fn create_downlevel_using_statements(
         &self,
-        body_statements: Vec<P<Node>>,
-        env_binding: P<Node>,
+        body_statements: Vec<P<'db, Node<'db>>>,
+        env_binding: P<'db, Node<'db>>,
         async_: bool,
-    ) -> Vec<P<Node>> {
+    ) -> Vec<P<'db, Node<'db>>> {
         let f = self.factory();
-        let mut statements: Vec<P<Node>> = Vec::with_capacity(2);
+        let mut statements: Vec<P<'db, Node<'db>>> = Vec::with_capacity(2);
 
         // produces:
         //
@@ -962,13 +969,13 @@ impl UsingDeclarationTransformer {
 }
 
 // using.go:761
-fn is_using_variable_declaration_list(node: P<Node>) -> bool {
+fn is_using_variable_declaration_list<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_variable_declaration_list(node)
         && get_using_kind_of_variable_declaration_list(node) != UsingKind::None
 }
 
 // using.go:765
-fn get_using_kind_of_variable_declaration_list(node: P<Node>) -> UsingKind {
+fn get_using_kind_of_variable_declaration_list<'db>(node: P<'db, Node<'db>>) -> UsingKind {
     let flags = node.flags() & NodeFlags::BlockScoped;
     if flags == NodeFlags::AwaitUsing {
         UsingKind::Async
@@ -980,12 +987,12 @@ fn get_using_kind_of_variable_declaration_list(node: P<Node>) -> UsingKind {
 }
 
 // using.go:776
-fn get_using_kind_of_variable_statement(node: P<Node>) -> UsingKind {
+fn get_using_kind_of_variable_statement<'db>(node: P<'db, Node<'db>>) -> UsingKind {
     get_using_kind_of_variable_declaration_list(node.as_variable_statement().declaration_list)
 }
 
 // using.go:780
-fn get_using_kind(statement: P<Node>) -> UsingKind {
+fn get_using_kind<'db>(statement: P<'db, Node<'db>>) -> UsingKind {
     if ast::is_variable_statement(statement) {
         return get_using_kind_of_variable_statement(statement);
     }
@@ -993,7 +1000,7 @@ fn get_using_kind(statement: P<Node>) -> UsingKind {
 }
 
 // using.go:787
-fn get_using_kind_of_statements(statements: &[P<Node>]) -> UsingKind {
+fn get_using_kind_of_statements<'db>(statements: &[P<'db, Node<'db>>]) -> UsingKind {
     let mut result = UsingKind::None;
     for &statement in statements {
         let using_kind = get_using_kind(statement);

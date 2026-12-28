@@ -20,10 +20,10 @@ pub fn token_is_identifier_or_keyword_or_greater_than(token: Kind) -> bool {
     token == Kind::GreaterThanToken || token_is_identifier_or_keyword(token)
 }
 
-pub fn get_jsdoc_comment_ranges(
-    _f: &mut NodeFactory,
+pub fn get_jsdoc_comment_ranges<'db>(
+    _f: &mut NodeFactory<'db>,
     comment_ranges: &[CommentRange],
-    node: P<Node>,
+    node: P<'db, Node<'db>>,
     text: &str,
 ) -> Vec<CommentRange> {
     let mut comment_ranges = comment_ranges.to_vec();
@@ -33,9 +33,9 @@ pub fn get_jsdoc_comment_ranges(
 
 /// `get_jsdoc_comment_ranges` into the caller's vector (the parser keeps one between nodes), which it filters as a
 /// whole like the slice `get_jsdoc_comment_ranges` starts from.
-pub fn append_jsdoc_comment_ranges(
+pub fn append_jsdoc_comment_ranges<'db>(
     comment_ranges: &mut Vec<CommentRange>,
-    node: P<Node>,
+    node: P<'db, Node<'db>>,
     text: &str,
 ) {
     let node_pos = node.pos().expect_source("parsed nodes have source positions");

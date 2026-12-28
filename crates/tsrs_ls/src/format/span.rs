@@ -13,9 +13,16 @@ use crate::visitedchildren::{VisitedChild, collect_visited_children};
 
 // span.go:20
 /* find node that fully contains given text range */
-pub(crate) fn find_enclosing_node(r: TextRange, source_file: P<SourceFile>) -> P<Node> {
-    fn find(n: P<Node>, r: TextRange, source_file: P<SourceFile>) -> P<Node> {
-        let mut candidate: Option<P<Node>> = None;
+pub(crate) fn find_enclosing_node<'db>(
+    r: TextRange,
+    source_file: P<'db, SourceFile<'db>>,
+) -> P<'db, Node<'db>> {
+    fn find<'db>(
+        n: P<'db, Node<'db>>,
+        r: TextRange,
+        source_file: P<'db, SourceFile<'db>>,
+    ) -> P<'db, Node<'db>> {
+        let mut candidate: Option<P<'db, Node<'db>>> = None;
         n.for_each_child(&mut |c| {
             if c.flags().intersects(NodeFlags::Reparsed) {
                 return false;
@@ -41,10 +48,10 @@ pub(crate) fn find_enclosing_node(r: TextRange, source_file: P<SourceFile>) -> P
  * This function will look for token that is located before the start of target range
  * and return its end as start position for the scanner.
  */
-pub(crate) fn get_scan_start_position(
-    enclosing_node: P<Node>,
+pub(crate) fn get_scan_start_position<'db>(
+    enclosing_node: P<'db, Node<'db>>,
     original_range: TextRange,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> u32 {
     let adjusted = with_token_start(enclosing_node, source_file);
     let start = adjusted.pos();
@@ -89,13 +96,13 @@ pub(crate) fn get_scan_start_position(
  * if parent is on the different line - its delta was already contributed
  * to the initial indentation.
  */
-pub(crate) fn get_own_or_inherited_delta(
-    n: P<Node>,
+pub(crate) fn get_own_or_inherited_delta<'db>(
+    n: P<'db, Node<'db>>,
     options: &FormatCodeSettings,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> i32 {
     let mut previous_line = None;
-    let mut child: Option<P<Node>> = None;
+    let mut child: Option<P<'db, Node<'db>>> = None;
     let mut n = Some(n);
     while let Some(node) = n {
         let line = scanner::get_ecma_line_of_position(
@@ -127,8 +134,8 @@ fn range_has_no_errors(_: TextRange) -> bool {
 pub(crate) type RangeContainsError = Box<dyn FnMut(TextRange) -> bool>;
 
 // span.go:113
-pub(crate) fn prepare_range_contains_error_function(
-    errors: &[P<Diagnostic>],
+pub(crate) fn prepare_range_contains_error_function<'db>(
+    errors: &[P<'db, Diagnostic<'db>>],
     original_range: TextRange,
 ) -> RangeContainsError {
     if errors.is_empty() {
@@ -175,49 +182,49 @@ pub(crate) fn prepare_range_contains_error_function(
 }
 
 // span.go:155
-pub(crate) struct FormatSpanWorker<'text> {
+pub(crate) struct FormatSpanWorker<'db, 'text> {
     original_range: TextRange,
-    enclosing_node: P<Node>,
+    enclosing_node: P<'db, Node<'db>>,
     initial_indentation: i32,
     delta: i32,
     request_kind: FormatRequestKind,
     range_contains_error: RangeContainsError,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 
     ctx: FormatContext,
 
     pub(crate) formatting_scanner: Option<FormattingScanner<'text>>,
-    formatting_context: Option<FormattingContext>,
+    formatting_context: Option<FormattingContext<'db>>,
 
     edits: Vec<TextChange>,
     previous_range: TextRangeWithKind,
     previous_range_trivia_end: u32,
-    previous_parent: Option<P<Node>>,
+    previous_parent: Option<P<'db, Node<'db>>>,
     previous_range_start_line: usize,
 
-    child_context_node: Option<P<Node>>,
+    child_context_node: Option<P<'db, Node<'db>>>,
     last_indented_line: Option<usize>,
     indentation_on_last_indented_line: Option<i32>,
 
-    visiting_node: Option<P<Node>>,
-    visiting_indenter: Option<DynamicIndenterRef>,
+    visiting_node: Option<P<'db, Node<'db>>>,
+    visiting_indenter: Option<DynamicIndenterRef<'db>>,
     visiting_node_start_line: usize,
     visiting_undecorated_node_start_line: usize,
 
-    current_rules: Vec<&'static RuleImpl>,
+    current_rules: Vec<&'db RuleImpl<'db>>,
 }
 
 // span.go:188
-pub(crate) fn new_format_span_worker<'text>(
+pub(crate) fn new_format_span_worker<'db, 'text>(
     ctx: &FormatContext,
     original_range: TextRange,
-    enclosing_node: P<Node>,
+    enclosing_node: P<'db, Node<'db>>,
     initial_indentation: i32,
     delta: i32,
     request_kind: FormatRequestKind,
     range_contains_error: RangeContainsError,
-    source_file: P<SourceFile>,
-) -> FormatSpanWorker<'text> {
+    source_file: P<'db, SourceFile<'db>>,
+) -> FormatSpanWorker<'db, 'text> {
     FormatSpanWorker {
         ctx: ctx.clone(),
         original_range,
@@ -246,8 +253,11 @@ pub(crate) fn new_format_span_worker<'text>(
 }
 
 // span.go:211
-fn get_non_decorator_token_pos_of_node(node: P<Node>, file: Option<P<SourceFile>>) -> u32 {
-    let mut last_decorator: Option<P<Node>> = None;
+fn get_non_decorator_token_pos_of_node<'db>(
+    node: P<'db, Node<'db>>,
+    file: Option<P<'db, SourceFile<'db>>>,
+) -> u32 {
+    let mut last_decorator: Option<P<'db, Node<'db>>> = None;
     if ast::has_decorators(node) {
         last_decorator = tsrs_core::find_last(node.modifier_nodes(), |&n| ast::is_decorator(n));
     }
@@ -266,7 +276,7 @@ fn get_non_decorator_token_pos_of_node(node: P<Node>, file: Option<P<SourceFile>
     )
 }
 
-impl<'text> FormatSpanWorker<'text> {
+impl<'db, 'text> FormatSpanWorker<'db, 'text> {
     fn fs(&mut self) -> &mut FormattingScanner<'text> {
         self.formatting_scanner.as_mut().unwrap()
     }
@@ -275,12 +285,16 @@ impl<'text> FormatSpanWorker<'text> {
         self.formatting_scanner.as_ref().unwrap()
     }
 
-    fn fc(&self) -> &FormattingContext {
+    fn fc(&self) -> &FormattingContext<'db> {
         self.formatting_context.as_ref().unwrap()
     }
 
     // span.go:225
-    pub(crate) fn execute(&mut self, s: FormattingScanner<'text>) -> Vec<TextChange> {
+    pub(crate) fn execute(
+        &mut self,
+        db: tsrs_ast::Db<'db>,
+        s: FormattingScanner<'text>,
+    ) -> Vec<TextChange> {
         self.formatting_scanner = Some(s);
         self.indentation_on_last_indented_line = None;
         self.last_indented_line = None;
@@ -310,6 +324,7 @@ impl<'text> FormatSpanWorker<'text> {
             }
 
             self.process_node(
+                db,
                 self.enclosing_node,
                 Some(self.enclosing_node),
                 start_line,
@@ -339,7 +354,7 @@ impl<'text> FormatSpanWorker<'text> {
                 &remaining_trivia,
                 indentation,
                 true,
-                &mut |w: &mut FormatSpanWorker, item: TextRangeWithKind| {
+                &mut |w: &mut FormatSpanWorker<'db, '_>, item: TextRangeWithKind| {
                     let (start_line, start_char) =
                         scanner::get_ecma_line_and_byte_offset_of_position(
                             w.source_file.get(),
@@ -435,14 +450,15 @@ impl<'text> FormatSpanWorker<'text> {
     // span.go:334
     fn process_child_node(
         &mut self,
-        node: P<Node>,
-        _indenter: Option<DynamicIndenterRef>,
+        db: tsrs_ast::Db<'db>,
+        node: P<'db, Node<'db>>,
+        _indenter: Option<DynamicIndenterRef<'db>>,
         _node_start_line: usize,
         _undecorated_node_start_line: usize,
-        child: P<Node>,
+        child: P<'db, Node<'db>>,
         mut inherited_indentation: Option<i32>,
-        parent: P<Node>,
-        parent_dynamic_indentation: &DynamicIndenterRef,
+        parent: P<'db, Node<'db>>,
+        parent_dynamic_indentation: &DynamicIndenterRef<'db>,
         parent_start_line: usize,
         undecorated_parent_start_line: usize,
         is_list_item: bool,
@@ -577,6 +593,7 @@ impl<'text> FormatSpanWorker<'text> {
         }
 
         self.process_node(
+            db,
             child,
             self.child_context_node,
             child_start_line,
@@ -600,14 +617,15 @@ impl<'text> FormatSpanWorker<'text> {
     // span.go:439
     fn process_child_nodes(
         &mut self,
-        node: P<Node>,
-        indenter: Option<&DynamicIndenterRef>,
+        db: tsrs_ast::Db<'db>,
+        node: P<'db, Node<'db>>,
+        indenter: Option<&DynamicIndenterRef<'db>>,
         node_start_line: usize,
         undecorated_node_start_line: usize,
-        nodes: P<NodeList>,
-        parent: P<Node>,
+        nodes: P<'db, NodeList<'db>>,
+        parent: P<'db, Node<'db>>,
         parent_start_line: usize,
-        parent_dynamic_indentation: &DynamicIndenterRef,
+        parent_dynamic_indentation: &DynamicIndenterRef<'db>,
     ) {
         assert!(!ast::position_is_synthesized(nodes.pos()));
         assert!(!ast::position_is_synthesized(nodes.end()));
@@ -698,6 +716,7 @@ impl<'text> FormatSpanWorker<'text> {
         let mut inherited_indentation = None;
         for (i, &child) in nodes.nodes().iter().enumerate() {
             inherited_indentation = self.process_child_node(
+                db,
                 node,
                 indenter.cloned(),
                 node_start_line,
@@ -758,8 +777,9 @@ impl<'text> FormatSpanWorker<'text> {
     // span.go:528
     fn execute_process_node_visitor(
         &mut self,
-        node: P<Node>,
-        indenter: DynamicIndenterRef,
+        db: tsrs_ast::Db<'db>,
+        node: P<'db, Node<'db>>,
+        indenter: DynamicIndenterRef<'db>,
         node_start_line: usize,
         undecorated_node_start_line: usize,
     ) {
@@ -771,12 +791,13 @@ impl<'text> FormatSpanWorker<'text> {
         self.visiting_indenter = Some(indenter);
         self.visiting_node_start_line = node_start_line;
         self.visiting_undecorated_node_start_line = undecorated_node_start_line;
-        for child in collect_visited_children(node) {
+        for child in collect_visited_children(db, node) {
             let visiting_node = self.visiting_node.unwrap();
             let visiting_indenter = self.visiting_indenter.clone().unwrap();
             match child {
                 VisitedChild::Node(child) => {
                     self.process_child_node(
+                        db,
                         visiting_node,
                         Some(Rc::clone(&visiting_indenter)),
                         self.visiting_node_start_line,
@@ -793,6 +814,7 @@ impl<'text> FormatSpanWorker<'text> {
                 }
                 VisitedChild::Nodes(nodes) => {
                     self.process_child_nodes(
+                        db,
                         visiting_node,
                         Some(&visiting_indenter),
                         self.visiting_node_start_line,
@@ -825,11 +847,11 @@ impl<'text> FormatSpanWorker<'text> {
     // span.go:549
     fn compute_indentation(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         start_line: usize,
         inherited_indentation: Option<i32>,
-        parent: P<Node>,
-        parent_dynamic_indentation: &DynamicIndenterRef,
+        parent: P<'db, Node<'db>>,
+        parent_dynamic_indentation: &DynamicIndenterRef<'db>,
         effective_parent_start_line: usize,
     ) -> (i32, i32) {
         let mut delta = 0;
@@ -928,8 +950,9 @@ impl<'text> FormatSpanWorker<'text> {
     // span.go:615
     fn process_node(
         &mut self,
-        node: P<Node>,
-        context_node: Option<P<Node>>,
+        db: tsrs_ast::Db<'db>,
+        node: P<'db, Node<'db>>,
+        context_node: Option<P<'db, Node<'db>>>,
         node_start_line: usize,
         undecorated_node_start_line: usize,
         indentation: i32,
@@ -959,6 +982,7 @@ impl<'text> FormatSpanWorker<'text> {
         // if there are any tokens that logically belong to node and interleave child nodes
         // such tokens will be consumed in processChildNode for the child that follows them
         self.execute_process_node_visitor(
+            db,
             node,
             Rc::clone(&node_dynamic_indentation),
             node_start_line,
@@ -989,12 +1013,12 @@ impl<'text> FormatSpanWorker<'text> {
         &mut self,
         current_item: TextRangeWithKind,
         current_start_line: usize,
-        current_parent: Option<P<Node>>,
+        current_parent: Option<P<'db, Node<'db>>>,
         previous_item: TextRangeWithKind,
         previous_start_line: usize,
-        previous_parent: Option<P<Node>>,
-        context_node: Option<P<Node>>,
-        dynamic_indentation: Option<&DynamicIndenterRef>,
+        previous_parent: Option<P<'db, Node<'db>>>,
+        context_node: Option<P<'db, Node<'db>>>,
+        dynamic_indentation: Option<&DynamicIndenterRef<'db>>,
     ) -> LineAction {
         self.formatting_context.as_mut().unwrap().update_context(
             previous_item,
@@ -1087,7 +1111,7 @@ impl<'text> FormatSpanWorker<'text> {
     // span.go:700
     fn apply_rule_edits(
         &mut self,
-        rule: &'static RuleImpl,
+        rule: &'db RuleImpl<'db>,
         previous_range: TextRangeWithKind,
         previous_start_line: usize,
         current_range: TextRangeWithKind,
@@ -1213,16 +1237,16 @@ pub enum LineAction {
     LineRemoved,
 }
 
-impl FormatSpanWorker<'_> {
+impl<'db> FormatSpanWorker<'db, '_> {
     // span.go:762
     fn process_range(
         &mut self,
         r: TextRangeWithKind,
         range_start_line: usize,
         _range_start_character: u32,
-        parent: Option<P<Node>>,
-        context_node: Option<P<Node>>,
-        dynamic_indentation: Option<&DynamicIndenterRef>,
+        parent: Option<P<'db, Node<'db>>>,
+        context_node: Option<P<'db, Node<'db>>>,
+        dynamic_indentation: Option<&DynamicIndenterRef<'db>>,
     ) -> LineAction {
         let range_has_error = (self.range_contains_error)(r.loc);
         let mut line_action = LineAction::None;
@@ -1267,9 +1291,9 @@ impl FormatSpanWorker<'_> {
     fn process_trivia(
         &mut self,
         trivia: &[TextRangeWithKind],
-        parent: Option<P<Node>>,
-        context_node: Option<P<Node>>,
-        dynamic_indentation: Option<&DynamicIndenterRef>,
+        parent: Option<P<'db, Node<'db>>>,
+        context_node: Option<P<'db, Node<'db>>>,
+        dynamic_indentation: Option<&DynamicIndenterRef<'db>>,
     ) {
         for &trivia_item in trivia {
             if is_comment(trivia_item.kind) && trivia_item.loc.contained_by(self.original_range) {
@@ -1443,7 +1467,7 @@ fn is_comment(kind: Kind) -> bool {
     kind == Kind::SingleLineCommentTrivia || kind == Kind::MultiLineCommentTrivia
 }
 
-impl FormatSpanWorker<'_> {
+impl<'db> FormatSpanWorker<'db, '_> {
     // span.go:878
     fn insert_indentation(&mut self, pos: u32, indentation: i32, line_added: bool) {
         let indentation_string = get_indentation_string(indentation, &self.fc().options);
@@ -1501,7 +1525,7 @@ impl FormatSpanWorker<'_> {
         trivia: &[TextRangeWithKind],
         comment_indentation: i32,
         mut indent_next_token_or_trivia: bool,
-        indent_single_line: &mut dyn FnMut(&mut FormatSpanWorker, TextRangeWithKind),
+        indent_single_line: &mut dyn FnMut(&mut FormatSpanWorker<'db, '_>, TextRangeWithKind),
     ) -> bool {
         for &trivia_item in trivia {
             let trivia_in_range = trivia_item.loc.contained_by(self.original_range);
@@ -1664,7 +1688,7 @@ fn create_text_change_from_start_length(start: u32, length: u32, new_text: &str)
     }
 }
 
-impl FormatSpanWorker<'_> {
+impl<'db> FormatSpanWorker<'db, '_> {
     // span.go:1024
     fn record_delete(&mut self, start: u32, length: u32) {
         if length != 0 {
@@ -1690,9 +1714,9 @@ impl FormatSpanWorker<'_> {
     fn consume_token_and_advance_scanner(
         &mut self,
         current_token_info: &TokenInfo,
-        parent: P<Node>,
-        dynamic_indenation: &DynamicIndenterRef,
-        container: P<Node>,
+        parent: P<'db, Node<'db>>,
+        dynamic_indenation: &DynamicIndenterRef<'db>,
+        container: P<'db, Node<'db>>,
         is_list_end_token: bool,
     ) {
         // assert(currentTokenInfo.token.Loc.ContainedBy(parent.Loc)) // !!!
@@ -1805,7 +1829,7 @@ impl FormatSpanWorker<'_> {
                     &current_token_info.leading_trivia,
                     comment_indentation,
                     indent_next_token_or_trivia,
-                    &mut |w: &mut FormatSpanWorker, item: TextRangeWithKind| {
+                    &mut |w: &mut FormatSpanWorker<'db, '_>, item: TextRangeWithKind| {
                         w.insert_indentation(
                             item.loc.pos().expect_source("formatting ranges have source positions"),
                             comment_indentation,
@@ -1841,26 +1865,26 @@ impl FormatSpanWorker<'_> {
 }
 
 // span.go:1121
-pub(crate) struct DynamicIndenter {
-    node: P<Node>,
+pub(crate) struct DynamicIndenter<'db> {
+    node: P<'db, Node<'db>>,
     node_start_line: usize,
     indentation: Cell<i32>,
     delta: Cell<i32>,
 
     options: Rc<FormatCodeSettings>,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 }
 
 // Go passes `*dynamicIndenter` around and mutates it in place (recomputeIndentation).
-pub(crate) type DynamicIndenterRef = Rc<DynamicIndenter>;
+pub(crate) type DynamicIndenterRef<'db> = Rc<DynamicIndenter<'db>>;
 
-impl DynamicIndenter {
+impl<'db> DynamicIndenter<'db> {
     // span.go:1131
     fn get_indentation_for_comment(
         &self,
         kind: Kind,
         token_indentation: Option<i32>,
-        container: P<Node>,
+        container: P<'db, Node<'db>>,
     ) -> i32 {
         match kind {
             // preceding comment to the token that closes the indentation scope inherits the indentation from the scope
@@ -1896,7 +1920,7 @@ impl DynamicIndenter {
         &self,
         line: usize,
         kind: Kind,
-        container: P<Node>,
+        container: P<'db, Node<'db>>,
         suppress_delta: bool,
     ) -> i32 {
         if !suppress_delta && self.should_add_delta(line, kind, container) {
@@ -1911,7 +1935,7 @@ impl DynamicIndenter {
     }
 
     // span.go:1170
-    fn get_delta(&self, child: Option<P<Node>>) -> i32 {
+    fn get_delta(&self, child: Option<P<'db, Node<'db>>>) -> i32 {
         // Delta value should be zero when the node explicitly prevents indentation of the child node
         if node_will_indent_child(&self.options, self.node, child, Some(self.source_file), true) {
             return self.delta.get();
@@ -1920,7 +1944,7 @@ impl DynamicIndenter {
     }
 
     // span.go:1178
-    fn recompute_indentation(&self, line_added: bool, parent: P<Node>) {
+    fn recompute_indentation(&self, line_added: bool, parent: P<'db, Node<'db>>) {
         if should_indent_child_node(
             &self.options,
             parent,
@@ -1942,7 +1966,7 @@ impl DynamicIndenter {
     }
 
     // span.go:1193
-    fn should_add_delta(&self, line: usize, kind: Kind, container: P<Node>) -> bool {
+    fn should_add_delta(&self, line: usize, kind: Kind, container: P<'db, Node<'db>>) -> bool {
         match kind {
             // open and close brace, 'else' and 'while' (in do statement) tokens has indentation of the parent
             Kind::OpenBraceToken
@@ -1974,7 +1998,7 @@ impl DynamicIndenter {
 }
 
 // span.go:1214
-fn get_first_non_decorator_token_of_node(node: P<Node>) -> Kind {
+fn get_first_non_decorator_token_of_node<'db>(node: P<'db, Node<'db>>) -> Kind {
     if ast::can_have_modifiers(node) {
         let modifier_nodes = node.modifier_nodes();
         let first_decorator = tsrs_core::find_index(modifier_nodes, |&n| ast::is_decorator(n));
@@ -2012,15 +2036,15 @@ fn get_first_non_decorator_token_of_node(node: P<Node>) -> Kind {
     Kind::Unknown
 }
 
-impl FormatSpanWorker<'_> {
+impl<'db> FormatSpanWorker<'db, '_> {
     // span.go:1251
     fn get_dynamic_indentation(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         node_start_line: usize,
         indentation: i32,
         delta: i32,
-    ) -> DynamicIndenterRef {
+    ) -> DynamicIndenterRef<'db> {
         Rc::new(DynamicIndenter {
             node,
             node_start_line,

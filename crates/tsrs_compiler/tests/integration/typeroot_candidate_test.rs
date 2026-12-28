@@ -29,6 +29,9 @@ impl ParseConfigHost for ParseConfigHostImpl {
 // "canonical symlink path did not match its presentation path".
 #[test]
 fn relative_type_reference_from_a_type_root_into_a_symlinked_package() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         (
             "/app/tsconfig.json",
@@ -62,6 +65,7 @@ fn relative_type_reference_from_a_type_root_into_a_symlinked_package() {
     let config_host: &'static ParseConfigHostImpl =
         Box::leak(Box::new(ParseConfigHostImpl { fs: Arc::clone(&fs) }));
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
+        db,
         "/app/tsconfig.json",
         None,
         None,
@@ -70,11 +74,11 @@ fn relative_type_reference_from_a_type_root_into_a_symlinked_package() {
     );
     assert_eq!(diagnostics, [] as [P<tsrs_ast::Diagnostic>; 0]);
     let mut options = ProgramOptions::new(
-        P::new(config.unwrap()),
-        new_compiler_host("/", fs, "", None, None, None),
+        db.store_config(config.unwrap()),
+        new_compiler_host(db, "/", fs, "", None, None, None),
     );
     options.use_source_of_project_reference = true;
-    let program = new_program(&tsrs_compiler::Context::default(), options).unwrap();
+    let program = new_program(db, &tsrs_compiler::Context::default(), options).unwrap();
     let mut file_names: Vec<&str> =
         program.get_source_files().iter().map(|file| file.file_name()).collect();
     file_names.sort_unstable();

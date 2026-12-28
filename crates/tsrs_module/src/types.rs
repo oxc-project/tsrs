@@ -10,63 +10,63 @@ use tsrs_vfs::FS;
 use crate::cache::ResolutionData;
 use crate::resolver::DiagAndArgs;
 
-pub trait ResolutionHost: Send + Sync {
+pub trait ResolutionHost<'db>: Send + Sync {
     fn fs(&self) -> &dyn FS;
     fn get_current_directory(&self) -> &str;
 }
 
-pub trait Resolver: Send + Sync {
+pub trait Resolver<'db>: Send + Sync {
     fn resolve_module_name(
         &self,
         module_name: &str,
         containing_file: &str,
         resolution_mode: ResolutionMode,
-        redirected_reference: Option<&dyn ResolvedProjectReference>,
-    ) -> Result<(P<ResolvedModule>, Vec<DiagAndArgs>), String>;
+        redirected_reference: Option<&dyn ResolvedProjectReference<'db>>,
+    ) -> Result<(P<'db, ResolvedModule<'db>>, Vec<DiagAndArgs>), String>;
     fn resolve_module_name_from_directory(
         &self,
         module_name: &str,
         containing_directory: &str,
         resolution_mode: ResolutionMode,
-    ) -> Result<(P<ResolvedModule>, Vec<DiagAndArgs>), String>;
+    ) -> Result<(P<'db, ResolvedModule<'db>>, Vec<DiagAndArgs>), String>;
     fn resolve_type_reference_directive(
         &self,
         type_reference_directive_name: &str,
         containing_file: &str,
         resolution_mode: ResolutionMode,
-        redirected_reference: Option<&dyn ResolvedProjectReference>,
-    ) -> (P<ResolvedTypeReferenceDirective>, Vec<DiagAndArgs>);
-    fn get_resolution_data(&self) -> Arc<ResolutionData>;
+        redirected_reference: Option<&dyn ResolvedProjectReference<'db>>,
+    ) -> (P<'db, ResolvedTypeReferenceDirective<'db>>, Vec<DiagAndArgs>);
+    fn get_resolution_data(&self) -> Arc<ResolutionData<'db>>;
 }
 
 // Four-byte alignment lets a key and a compressed result handle share a 16-byte bucket.
 // Read the packed name by value. Equality and hashing use its text, just like a borrowed lookup.
 #[repr(C, packed(4))]
 #[derive(Clone, Copy, Debug)]
-pub struct ModeAwareCacheKey {
-    name: PackedStr,
+pub struct ModeAwareCacheKey<'db> {
+    name: PackedStr<'db>,
     pub mode: ResolutionMode,
 }
 
-impl ModeAwareCacheKey {
-    pub fn new(name: &'static str, mode: ResolutionMode) -> Self {
-        Self { name: PackedStr::new(name), mode }
+impl<'db> ModeAwareCacheKey<'db> {
+    pub fn new(db: tsrs_ast::Db<'db>, name: &'db str, mode: ResolutionMode) -> Self {
+        Self { name: PackedStr::new(db, name), mode }
     }
 
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> &'db str {
         self.name.as_str()
     }
 }
 
-impl PartialEq for ModeAwareCacheKey {
+impl PartialEq for ModeAwareCacheKey<'_> {
     fn eq(&self, other: &Self) -> bool {
         self.name() == other.name() && self.mode == other.mode
     }
 }
 
-impl Eq for ModeAwareCacheKey {}
+impl Eq for ModeAwareCacheKey<'_> {}
 
-impl std::hash::Hash for ModeAwareCacheKey {
+impl std::hash::Hash for ModeAwareCacheKey<'_> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.name().hash(state);
         self.mode.hash(state);
@@ -75,7 +75,7 @@ impl std::hash::Hash for ModeAwareCacheKey {
 
 const _: () = assert!(size_of::<ModeAwareCacheKey>() == 12);
 
-pub trait ResolvedProjectReference: Send + Sync {
+pub trait ResolvedProjectReference<'db>: Send + Sync {
     fn mapper_extensions(&self) -> Vec<String> {
         Vec::new()
     }
@@ -83,7 +83,7 @@ pub trait ResolvedProjectReference: Send + Sync {
         None
     }
     fn config_name(&self) -> &str;
-    fn compiler_options(&self) -> Option<P<CompilerOptions>>;
+    fn compiler_options(&self) -> Option<P<'db, CompilerOptions>>;
 }
 
 bitflags! {
@@ -106,20 +106,20 @@ bitflags! {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
-pub struct PackageId {
-    pub name: &'static str,
-    pub sub_module_name: &'static str,
-    pub version: &'static str,
-    pub peer_dependencies: &'static str,
+pub struct PackageId<'db> {
+    pub name: &'db str,
+    pub sub_module_name: &'db str,
+    pub version: &'db str,
+    pub peer_dependencies: &'db str,
 }
 
-impl fmt::Display for PackageId {
+impl fmt::Display for PackageId<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}@{}{}", self.package_name(), self.version, self.peer_dependencies)
     }
 }
 
-impl PackageId {
+impl PackageId<'_> {
     fn package_name(&self) -> String {
         if !self.sub_module_name.is_empty() {
             return format!("{}/{}", self.name, self.sub_module_name);
@@ -129,28 +129,28 @@ impl PackageId {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct ResolvedModuleBuilder {
-    pub resolution_diagnostics: &'static [P<Diagnostic>],
-    pub resolved_file_name: &'static str,
-    pub original_path: &'static str,
-    pub extension: &'static str,
+pub struct ResolvedModuleBuilder<'db> {
+    pub resolution_diagnostics: &'db [P<'db, Diagnostic<'db>>],
+    pub resolved_file_name: &'db str,
+    pub original_path: &'db str,
+    pub extension: &'db str,
     pub resolved_using_ts_extension: bool,
     pub resolved_using_extra_extensions: bool,
-    pub package_id: PackageId,
+    pub package_id: PackageId<'db>,
     pub is_external_library_import: bool,
     pub is_custom_resolution: bool,
-    pub alternate_result: &'static str,
+    pub alternate_result: &'db str,
     /// A file found during a failed resolution that was skipped because its content mapper extension is outside
     /// every mapper's include.
-    pub unclaimed_content_mapper_file: &'static str,
+    pub unclaimed_content_mapper_file: &'db str,
 }
 
-impl ResolvedModuleBuilder {
+impl<'db> ResolvedModuleBuilder<'db> {
     pub fn is_resolved(&self) -> bool {
         !self.resolved_file_name.is_empty()
     }
 
-    pub fn finish(self) -> ResolvedModule {
+    pub fn finish(self, db: tsrs_ast::Db<'db>) -> ResolvedModule<'db> {
         let extra = ResolvedModuleExtra {
             package_id: self.package_id,
             original_path: self.original_path,
@@ -160,12 +160,12 @@ impl ResolvedModuleBuilder {
         };
         let result = ResolvedModule {
             resolved_file_name: self.resolved_file_name,
-            extension: PackedStr::new(self.extension),
+            extension: PackedStr::new(db, self.extension),
             resolved_using_ts_extension: self.resolved_using_ts_extension,
             resolved_using_extra_extensions: self.resolved_using_extra_extensions,
             is_external_library_import: self.is_external_library_import,
             is_custom_resolution: self.is_custom_resolution,
-            extra: (extra != EMPTY_MODULE_EXTRA).then(|| P::new(extra)),
+            extra: (extra != ResolvedModuleExtra::EMPTY).then(|| P::new(db, extra)),
         };
         debug_assert_eq!(result.package_id, self.package_id);
         debug_assert_eq!(result.original_path, self.original_path);
@@ -177,55 +177,67 @@ impl ResolvedModuleBuilder {
 // Most imports resolve to a local file with no package, symlink or diagnostics. Keep the
 // uncommon fields together and share their empty values across those resolutions.
 #[derive(Clone, Debug)]
-pub struct ResolvedModule {
-    pub resolved_file_name: &'static str,
-    extension: PackedStr,
+pub struct ResolvedModule<'db> {
+    pub resolved_file_name: &'db str,
+    extension: PackedStr<'db>,
     pub resolved_using_ts_extension: bool,
     pub resolved_using_extra_extensions: bool,
     pub is_external_library_import: bool,
     pub is_custom_resolution: bool,
-    extra: Option<P<ResolvedModuleExtra>>,
+    extra: Option<P<'db, ResolvedModuleExtra<'db>>>,
 }
 
 const _: () = {
-    if std::mem::size_of::<P<ResolvedModule>>() == 4 && cfg!(target_pointer_width = "64") {
+    if std::mem::size_of::<P<'static, ResolvedModule<'static>>>() == 4
+        && cfg!(target_pointer_width = "64")
+    {
         assert!(std::mem::size_of::<ResolvedModule>() == 32);
     }
 };
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct ResolvedModuleExtra {
-    pub package_id: PackageId,
-    pub original_path: &'static str,
-    pub resolution_diagnostics: &'static [P<Diagnostic>],
-    pub alternate_result: &'static str,
-    pub unclaimed_content_mapper_file: &'static str,
+pub struct ResolvedModuleExtra<'db> {
+    pub package_id: PackageId<'db>,
+    pub original_path: &'db str,
+    pub resolution_diagnostics: &'db [P<'db, Diagnostic<'db>>],
+    pub alternate_result: &'db str,
+    pub unclaimed_content_mapper_file: &'db str,
 }
 
-static EMPTY_MODULE_EXTRA: ResolvedModuleExtra = ResolvedModuleExtra {
-    package_id: PackageId { name: "", sub_module_name: "", version: "", peer_dependencies: "" },
-    original_path: "",
-    resolution_diagnostics: &[],
-    alternate_result: "",
-    unclaimed_content_mapper_file: "",
-};
+impl ResolvedModuleExtra<'_> {
+    const EMPTY: Self = ResolvedModuleExtra {
+        package_id: PackageId { name: "", sub_module_name: "", version: "", peer_dependencies: "" },
+        original_path: "",
+        resolution_diagnostics: &[],
+        alternate_result: "",
+        unclaimed_content_mapper_file: "",
+    };
+}
 
-impl Default for ResolvedModule {
+impl Default for ResolvedModule<'_> {
     fn default() -> Self {
-        ResolvedModuleBuilder::default().finish()
+        Self {
+            resolved_file_name: "",
+            extension: PackedStr::empty(),
+            resolved_using_ts_extension: false,
+            resolved_using_extra_extensions: false,
+            is_external_library_import: false,
+            is_custom_resolution: false,
+            extra: None,
+        }
     }
 }
 
-impl std::ops::Deref for ResolvedModule {
-    type Target = ResolvedModuleExtra;
+impl<'db> std::ops::Deref for ResolvedModule<'db> {
+    type Target = ResolvedModuleExtra<'db>;
 
     fn deref(&self) -> &Self::Target {
-        self.extra.as_deref().unwrap_or(&EMPTY_MODULE_EXTRA)
+        self.extra.as_deref().unwrap_or(&ResolvedModuleExtra::EMPTY)
     }
 }
 
-impl ResolvedModule {
-    pub fn extension(&self) -> &'static str {
+impl<'db> ResolvedModule<'db> {
+    pub fn extension(&self) -> &'db str {
         self.extension.as_str()
     }
 
@@ -246,16 +258,16 @@ pub trait ContentMapperFileMatcher: Send + Sync {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct ResolvedTypeReferenceDirective {
-    pub resolution_diagnostics: &'static [P<Diagnostic>],
+pub struct ResolvedTypeReferenceDirective<'db> {
+    pub resolution_diagnostics: &'db [P<'db, Diagnostic<'db>>],
     pub primary: bool,
-    pub resolved_file_name: &'static str,
-    pub original_path: &'static str,
-    pub package_id: PackageId,
+    pub resolved_file_name: &'db str,
+    pub original_path: &'db str,
+    pub package_id: PackageId<'db>,
     pub is_external_library_import: bool,
 }
 
-impl ResolvedTypeReferenceDirective {
+impl ResolvedTypeReferenceDirective<'_> {
     pub fn is_resolved(&self) -> bool {
         !self.resolved_file_name.is_empty()
     }
@@ -293,7 +305,7 @@ impl fmt::Display for Extensions {
 }
 
 impl Extensions {
-    pub(crate) fn array(self) -> Vec<&'static str> {
+    pub(crate) fn array<'db>(self) -> Vec<&'db str> {
         let mut result = Vec::new();
         if self.intersects(Extensions::TypeScript) {
             result.extend_from_slice(tspath::SUPPORTED_TS_IMPLEMENTATION_EXTENSIONS);

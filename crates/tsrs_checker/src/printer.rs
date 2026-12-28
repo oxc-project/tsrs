@@ -13,13 +13,20 @@ fn is_identifier_export_name(name: &str) -> bool {
 
 // TODO: Memoize once per checker to retain threadsafety
 // printer.go:13
-fn create_printer_with_defaults(emit_context: Rc<EmitContext>) -> Printer {
-    new_printer(PrinterOptions::default(), PrintHandlers::default(), Some(emit_context))
+fn create_printer_with_defaults<'db>(
+    db: crate::CheckerDb<'db>,
+    emit_context: Rc<EmitContext<'db>>,
+) -> Printer<'db> {
+    new_printer(db, PrinterOptions::default(), PrintHandlers::default(), Some(emit_context))
 }
 
 // printer.go:17
-fn create_printer_with_remove_comments(emit_context: Rc<EmitContext>) -> Printer {
+fn create_printer_with_remove_comments<'db>(
+    db: crate::CheckerDb<'db>,
+    emit_context: Rc<EmitContext<'db>>,
+) -> Printer<'db> {
     new_printer(
+        db,
         PrinterOptions { remove_comments: true, ..Default::default() },
         PrintHandlers::default(),
         Some(emit_context),
@@ -27,10 +34,12 @@ fn create_printer_with_remove_comments(emit_context: Rc<EmitContext>) -> Printer
 }
 
 // printer.go:21
-fn create_printer_with_remove_comments_omit_trailing_semicolon(
-    emit_context: Rc<EmitContext>,
-) -> Printer {
+fn create_printer_with_remove_comments_omit_trailing_semicolon<'db>(
+    db: crate::CheckerDb<'db>,
+    emit_context: Rc<EmitContext<'db>>,
+) -> Printer<'db> {
     new_printer(
+        db,
         PrinterOptions {
             remove_comments: true,
             omit_trailing_semicolon: true,
@@ -42,10 +51,12 @@ fn create_printer_with_remove_comments_omit_trailing_semicolon(
 }
 
 // printer.go:28
-fn create_printer_with_remove_comments_omit_trailing_semicolon_never_ascii_escape(
-    emit_context: Rc<EmitContext>,
-) -> Printer {
+fn create_printer_with_remove_comments_omit_trailing_semicolon_never_ascii_escape<'db>(
+    db: crate::CheckerDb<'db>,
+    emit_context: Rc<EmitContext<'db>>,
+) -> Printer<'db> {
     new_printer(
+        db,
         PrinterOptions {
             remove_comments: true,
             omit_trailing_semicolon: true,
@@ -57,14 +68,14 @@ fn create_printer_with_remove_comments_omit_trailing_semicolon_never_ascii_escap
     )
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // printer.go:43
-    pub fn type_to_string_exported(&mut self, t: P<Type>) -> String {
+    pub fn type_to_string_exported(&mut self, t: P<'db, Type<'db>>) -> String {
         self.type_to_string(t, None)
     }
 
     /// Preserves Go's byte truncation, including a possible incomplete UTF-8 character.
-    pub fn type_to_string_bytes_exported(&mut self, t: P<Type>) -> Vec<u8> {
+    pub fn type_to_string_bytes_exported(&mut self, t: P<'db, Type<'db>>) -> Vec<u8> {
         self.type_to_string_ex_with(
             t,
             None,
@@ -85,8 +96,8 @@ impl Checker {
     // printer.go:47
     pub(crate) fn type_to_string(
         &mut self,
-        t: P<Type>,
-        enclosing_declaration: Option<P<Node>>,
+        t: P<'db, Type<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
     ) -> String {
         self.type_to_string_ex(
             t,
@@ -103,14 +114,14 @@ fn to_node_builder_flags(flags: TypeFormatFlags) -> Flags {
     Flags::from_bits_retain((flags & TypeFormatFlags::NodeBuilderFlagsMask).bits())
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // printer.go:55
     pub fn type_to_string_ex_exported(
         &mut self,
-        t: P<Type>,
-        enclosing_declaration: Option<P<Node>>,
+        t: P<'db, Type<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: TypeFormatFlags,
-        vc: Option<P<VerbosityContext>>,
+        vc: Option<P<'db, VerbosityContext>>,
     ) -> String {
         self.type_to_string_ex(t, enclosing_declaration, flags, vc)
     }
@@ -118,10 +129,10 @@ impl Checker {
     // printer.go:59
     pub fn type_to_string_ex(
         &mut self,
-        t: P<Type>,
-        enclosing_declaration: Option<P<Node>>,
+        t: P<'db, Type<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: TypeFormatFlags,
-        vc: Option<P<VerbosityContext>>,
+        vc: Option<P<'db, VerbosityContext>>,
     ) -> String {
         self.type_to_string_ex_with(t, enclosing_declaration, flags, vc, |result, cut| {
             if let Some(cut) = cut {
@@ -134,10 +145,10 @@ impl Checker {
 
     fn type_to_string_ex_with<R>(
         &mut self,
-        t: P<Type>,
-        enclosing_declaration: Option<P<Node>>,
+        t: P<'db, Type<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: TypeFormatFlags,
-        vc: Option<P<VerbosityContext>>,
+        vc: Option<P<'db, VerbosityContext>>,
         finish: impl FnOnce(String, Option<usize>) -> R,
     ) -> R {
         // Serialization of types can lead to (lazy) resolution of members, which can cause diagnostics that again require
@@ -177,9 +188,9 @@ impl Checker {
         // The unresolved type gets a synthesized comment on `any` to hint to users that it's not a plain `any`.
         // Otherwise, we always strip comments out.
         let mut p = if t == self.unresolved_type {
-            create_printer_with_defaults(node_builder.emit_context())
+            create_printer_with_defaults(self.db, node_builder.emit_context())
         } else {
-            create_printer_with_remove_comments(node_builder.emit_context())
+            create_printer_with_remove_comments(self.db, node_builder.emit_context())
         };
         let mut source_file = None;
         if let Some(enclosing_declaration) = enclosing_declaration {
@@ -210,12 +221,12 @@ impl Checker {
     }
 
     // printer.go:120
-    pub fn symbol_to_string_exported(&mut self, s: P<Symbol>) -> String {
+    pub fn symbol_to_string_exported(&mut self, s: P<'db, Symbol<'db>>) -> String {
         self.symbol_to_string(s)
     }
 
     // printer.go:124
-    pub(crate) fn symbol_to_string(&mut self, symbol: P<Symbol>) -> String {
+    pub(crate) fn symbol_to_string(&mut self, symbol: P<'db, Symbol<'db>>) -> String {
         self.symbol_to_string_ex(
             symbol,
             None,
@@ -227,8 +238,8 @@ impl Checker {
     // printer.go:128
     pub fn symbol_to_string_ex_exported(
         &mut self,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
         flags: SymbolFormatFlags,
     ) -> String {
@@ -238,8 +249,8 @@ impl Checker {
     // printer.go:132
     pub fn symbol_to_string_ex(
         &mut self,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
         flags: SymbolFormatFlags,
     ) -> String {
@@ -271,10 +282,14 @@ impl Checker {
         // add neverAsciiEscape for GH#39027
         let mut printer_ = if enclosing_declaration.is_some_and(|e| e.kind() == Kind::SourceFile) {
             create_printer_with_remove_comments_omit_trailing_semicolon_never_ascii_escape(
+                self.db,
                 node_builder.emit_context(),
             )
         } else {
-            create_printer_with_remove_comments_omit_trailing_semicolon(node_builder.emit_context())
+            create_printer_with_remove_comments_omit_trailing_semicolon(
+                self.db,
+                node_builder.emit_context(),
+            )
         };
 
         let entity = if flags.intersects(SymbolFormatFlags::AllowAnyNodeKind) {
@@ -306,17 +321,17 @@ impl Checker {
     }
 
     // printer.go:179
-    pub(crate) fn signature_to_string(&mut self, signature: P<Signature>) -> String {
+    pub(crate) fn signature_to_string(&mut self, signature: P<'db, Signature<'db>>) -> String {
         self.signature_to_string_ex(signature, None, TypeFormatFlags::None, None)
     }
 
     // printer.go:187
     pub fn signature_to_string_ex(
         &mut self,
-        signature: P<Signature>,
-        enclosing_declaration: Option<P<Node>>,
+        signature: P<'db, Signature<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: TypeFormatFlags,
-        vc: Option<P<VerbosityContext>>,
+        vc: Option<P<'db, VerbosityContext>>,
     ) -> String {
         let is_constructor = signature.flags.get().intersects(SignatureFlags::Construct)
             && !flags.intersects(TypeFormatFlags::WriteCallStyleSignature);
@@ -344,6 +359,7 @@ impl Checker {
             None,
         );
         let mut p = create_printer_with_remove_comments_omit_trailing_semicolon_never_ascii_escape(
+            self.db,
             node_builder.emit_context(),
         );
         let mut source_file = None;
@@ -367,7 +383,10 @@ impl Checker {
     }
 
     // printer.go:229
-    pub(crate) fn type_predicate_to_string(&mut self, type_predicate: P<TypePredicate>) -> String {
+    pub(crate) fn type_predicate_to_string(
+        &mut self,
+        type_predicate: P<'db, TypePredicate<'db>>,
+    ) -> String {
         self.type_predicate_to_string_ex(
             type_predicate,
             None,
@@ -378,8 +397,8 @@ impl Checker {
     // printer.go:233
     pub fn type_predicate_to_string_ex_exported(
         &mut self,
-        type_predicate: P<TypePredicate>,
-        enclosing_declaration: Option<P<Node>>,
+        type_predicate: P<'db, TypePredicate<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: TypeFormatFlags,
     ) -> String {
         self.type_predicate_to_string_ex(type_predicate, enclosing_declaration, flags)
@@ -388,8 +407,8 @@ impl Checker {
     // printer.go:237
     fn type_predicate_to_string_ex(
         &mut self,
-        type_predicate: P<TypePredicate>,
-        enclosing_declaration: Option<P<Node>>,
+        type_predicate: P<'db, TypePredicate<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: TypeFormatFlags,
     ) -> String {
         let (mut writer, put_writer) = get_single_line_string_writer();
@@ -405,7 +424,8 @@ impl Checker {
             InternalFlags::None,
             None,
         ); // TODO: GH#18217
-        let mut printer_ = create_printer_with_remove_comments(node_builder.emit_context());
+        let mut printer_ =
+            create_printer_with_remove_comments(self.db, node_builder.emit_context());
         let mut source_file = None;
         if let Some(enclosing_declaration) = enclosing_declaration {
             source_file = ast::get_source_file_of_node(enclosing_declaration);
@@ -418,16 +438,16 @@ impl Checker {
     }
 
     // printer.go:253
-    pub(crate) fn value_to_string(value: LiteralValue) -> String {
+    pub(crate) fn value_to_string(value: LiteralValue<'db>) -> String {
         crate::value_to_string(value)
     }
 
     // printer.go:257
     pub(crate) fn format_union_types(
         &mut self,
-        types: &[P<Type>],
+        types: &[P<'db, Type<'db>>],
         expanding_enum: bool,
-    ) -> Vec<P<Type>> {
+    ) -> Vec<P<'db, Type<'db>>> {
         let mut result = Vec::new();
         let mut flags = TypeFlags::None;
         let mut i = 0;
@@ -477,15 +497,15 @@ impl Checker {
 const HOVER_ONLY_NODE_BUILDER_FLAGS: Flags =
     Flags::WriteTypeArgumentsOfSignature.union(Flags::UseInstantiationExpressions);
 
-impl Checker {
+impl<'db> Checker<'db> {
     // printer.go:296
     pub fn type_to_type_node(
         &mut self,
-        t: P<Type>,
-        enclosing_declaration: Option<P<Node>>,
+        t: P<'db, Type<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
-        id_to_symbol: Option<&IdentifierSymbols>,
-    ) -> Option<P<Node>> {
+        id_to_symbol: Option<&IdentifierSymbols<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let flags = flags & !HOVER_ONLY_NODE_BUILDER_FLAGS;
         let node_builder = self.get_node_builder_ex(id_to_symbol);
         node_builder.type_to_type_node(
@@ -501,11 +521,11 @@ impl Checker {
     // printer.go:302
     pub fn signature_to_signature_declaration(
         &mut self,
-        signature: P<Signature>,
+        signature: P<'db, Signature<'db>>,
         kind: Kind,
-        enclosing_declaration: Option<P<Node>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let flags = flags & !HOVER_ONLY_NODE_BUILDER_FLAGS;
         let node_builder = self.get_node_builder();
         let result = node_builder.signature_to_signature_declaration(
@@ -524,11 +544,11 @@ impl Checker {
     // printer.go:309
     pub fn symbol_to_entity_name(
         &mut self,
-        symbol: P<Symbol>,
+        symbol: P<'db, Symbol<'db>>,
         meaning: SymbolFlags,
-        enclosing_declaration: Option<P<Node>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let node_builder = self.get_node_builder();
         let result = node_builder.symbol_to_entity_name(
             self,
@@ -546,11 +566,11 @@ impl Checker {
     // printer.go:315
     pub fn symbol_to_expression(
         &mut self,
-        symbol: P<Symbol>,
+        symbol: P<'db, Symbol<'db>>,
         meaning: SymbolFlags,
-        enclosing_declaration: Option<P<Node>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let node_builder = self.get_node_builder();
         let result = node_builder.symbol_to_expression(
             self,
@@ -568,10 +588,10 @@ impl Checker {
     // printer.go:321
     pub fn symbol_to_parameter_declaration(
         &mut self,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let node_builder = self.get_node_builder();
         let result = node_builder.symbol_to_parameter_declaration(
             self,
@@ -588,10 +608,10 @@ impl Checker {
     // printer.go:327
     pub fn symbol_to_type_parameter_declarations(
         &mut self,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
-    ) -> Vec<P<Node>> {
+    ) -> Vec<P<'db, Node<'db>>> {
         let node_builder = self.get_node_builder();
         let result = node_builder.symbol_to_type_parameter_declarations(
             self,
@@ -608,10 +628,10 @@ impl Checker {
     // printer.go:333
     pub fn type_parameter_to_declaration(
         &mut self,
-        parameter: P<Type>,
-        enclosing_declaration: Option<P<Node>>,
+        parameter: P<'db, Type<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let node_builder = self.get_node_builder();
         let result = node_builder.type_parameter_to_declaration(
             self,
@@ -628,10 +648,10 @@ impl Checker {
     // printer.go:339
     pub fn index_info_to_index_signature_declaration(
         &mut self,
-        info: P<IndexInfo>,
-        enclosing_declaration: Option<P<Node>>,
+        info: P<'db, IndexInfo<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let node_builder = self.get_node_builder();
         let result = node_builder.index_info_to_index_signature_declaration(
             self,
@@ -649,9 +669,9 @@ impl Checker {
     // printer.go:346
     pub fn expand_symbol_for_hover(
         &mut self,
-        symbol: P<Symbol>,
+        symbol: P<'db, Symbol<'db>>,
         meaning: SymbolFlags,
-        vc: Option<P<VerbosityContext>>,
+        vc: Option<P<'db, VerbosityContext>>,
     ) -> String {
         let node_builder = self.get_node_builder();
         let old_verbosity = node_builder.verbosity.get();
@@ -662,7 +682,7 @@ impl Checker {
             node_builder.release();
             return String::new();
         }
-        let mut p = create_printer_with_remove_comments(node_builder.emit_context());
+        let mut p = create_printer_with_remove_comments(self.db, node_builder.emit_context());
         let mut source_file = None;
         if let Some(value_declaration) = symbol.value_declaration() {
             source_file = ast::get_source_file_of_node(value_declaration);
@@ -683,9 +703,9 @@ impl Checker {
     // printer.go:374
     pub fn type_parameter_to_string_ex(
         &mut self,
-        t: P<Type>,
-        enclosing_declaration: Option<P<Node>>,
-        vc: Option<P<VerbosityContext>>,
+        t: P<'db, Type<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
+        vc: Option<P<'db, VerbosityContext>>,
     ) -> String {
         let node_builder = self.get_node_builder();
         let old_verbosity = node_builder.verbosity.get();
@@ -701,7 +721,8 @@ impl Checker {
         let result = match type_param_node {
             None => self.type_to_string_exported(t),
             Some(type_param_node) => {
-                let mut p = create_printer_with_remove_comments(node_builder.emit_context());
+                let mut p =
+                    create_printer_with_remove_comments(self.db, node_builder.emit_context());
                 let mut source_file = None;
                 if let Some(enclosing_declaration) = enclosing_declaration {
                     source_file = ast::get_source_file_of_node(enclosing_declaration);
@@ -717,12 +738,12 @@ impl Checker {
     // printer.go:394
     pub fn type_to_type_node_ex(
         &mut self,
-        t: P<Type>,
-        enclosing_declaration: Option<P<Node>>,
+        t: P<'db, Type<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        id_to_symbol: Option<&IdentifierSymbols>,
-    ) -> Option<P<Node>> {
+        id_to_symbol: Option<&IdentifierSymbols<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let node_builder = self.get_node_builder_ex(id_to_symbol);
         node_builder.type_to_type_node(self, t, enclosing_declaration, flags, internal_flags, None)
     }
@@ -730,11 +751,11 @@ impl Checker {
     // printer.go:399
     pub fn type_predicate_to_type_predicate_node(
         &mut self,
-        t: P<TypePredicate>,
-        enclosing_declaration: Option<P<Node>>,
+        t: P<'db, TypePredicate<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
-        id_to_symbol: Option<&IdentifierSymbols>,
-    ) -> Option<P<Node>> {
+        id_to_symbol: Option<&IdentifierSymbols<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let node_builder = self.get_node_builder_ex(id_to_symbol);
         node_builder.type_predicate_to_type_predicate_node(
             self,
@@ -749,12 +770,12 @@ impl Checker {
 
 // ---- symbolaccessibility.go ----
 
-impl Checker {
+impl<'db> Checker<'db> {
     // symbolaccessibility.go:11
     pub(crate) fn is_type_symbol_accessible(
         &mut self,
-        type_symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        type_symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
     ) -> bool {
         self.symbol_is_visible(Some(type_symbol), enclosing_declaration, SymbolFlags::Type, true)
     }
@@ -762,8 +783,8 @@ impl Checker {
     // symbolaccessibility.go:16
     pub(crate) fn is_value_symbol_accessible(
         &mut self,
-        symbol: Option<P<Symbol>>,
-        enclosing_declaration: Option<P<Node>>,
+        symbol: Option<P<'db, Symbol<'db>>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
     ) -> bool {
         self.symbol_is_visible(symbol, enclosing_declaration, SymbolFlags::Value, true)
     }
@@ -771,8 +792,8 @@ impl Checker {
     // symbolaccessibility.go:21
     pub(crate) fn is_symbol_accessible_by_flags(
         &mut self,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: SymbolFlags,
     ) -> bool {
         self.symbol_is_visible(Some(symbol), enclosing_declaration, flags, false)
@@ -782,8 +803,8 @@ impl Checker {
     /// a diagnostic name when no accessible chain exists.
     pub(crate) fn symbol_is_visible(
         &mut self,
-        symbol: Option<P<Symbol>>,
-        enclosing_declaration: Option<P<Node>>,
+        symbol: Option<P<'db, Symbol<'db>>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
         allow_modules: bool,
     ) -> bool {
@@ -804,18 +825,18 @@ impl Checker {
     // symbolaccessibility.go:26
     fn is_any_symbol_accessible(
         &mut self,
-        symbols: &[P<Symbol>],
-        enclosing_declaration: Option<P<Node>>,
-        initial_symbol: P<Symbol>,
+        symbols: &[P<'db, Symbol<'db>>],
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
+        initial_symbol: P<'db, Symbol<'db>>,
         meaning: SymbolFlags,
         should_compute_aliases_to_make_visible: bool,
         allow_modules: bool,
-    ) -> Option<P<SymbolAccessibilityResult>> {
+    ) -> Option<P<'db, SymbolAccessibilityResult<'db>>> {
         if symbols.is_empty() {
             return None;
         }
 
-        let mut had_accessible_chain: Option<P<Symbol>> = None;
+        let mut had_accessible_chain: Option<P<'db, Symbol<'db>>> = None;
         let mut early_module_bail = false;
         for &symbol in symbols {
             // Symbol is accessible if it by itself is accessible
@@ -853,7 +874,7 @@ impl Checker {
                         continue;
                     }
                     // Any meaning of a module symbol is always accessible via an `import` type
-                    return Some(P::new_scratch(SymbolAccessibilityResult {
+                    return Some(self.db.record(SymbolAccessibilityResult {
                         accessibility: SymbolAccessibility::Accessible,
                         ..Default::default()
                     }));
@@ -892,7 +913,7 @@ impl Checker {
         }
 
         if early_module_bail {
-            return Some(P::new_scratch(SymbolAccessibilityResult {
+            return Some(self.db.record(SymbolAccessibilityResult {
                 accessibility: SymbolAccessibility::Accessible,
                 ..Default::default()
             }));
@@ -908,7 +929,7 @@ impl Checker {
                     SymbolFormatFlags::AllowAnyNodeKind,
                 );
             }
-            return Some(P::new_scratch(SymbolAccessibilityResult {
+            return Some(self.db.record(SymbolAccessibilityResult {
                 accessibility: SymbolAccessibility::NotAccessible,
                 error_symbol_name: self.symbol_to_string_ex(
                     initial_symbol,
@@ -925,7 +946,9 @@ impl Checker {
 }
 
 // symbolaccessibility.go:105
-pub(crate) fn has_non_global_augmentation_external_module_symbol(declaration: P<Node>) -> bool {
+pub(crate) fn has_non_global_augmentation_external_module_symbol<'db>(
+    declaration: P<'db, Node<'db>>,
+) -> bool {
     ast::is_module_with_string_literal_name(declaration)
         || (declaration.kind() == Kind::SourceFile
             && ast::is_external_or_common_js_module(declaration.as_source_file_p()))
@@ -940,15 +963,15 @@ pub(crate) fn get_qualified_left_meaning(right_meaning: SymbolFlags) -> SymbolFl
     SymbolFlags::Namespace
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // symbolaccessibility.go:117
     fn get_with_alternative_containers(
         &mut self,
-        container: P<Symbol>,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        container: P<'db, Symbol<'db>>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
-    ) -> Vec<P<Symbol>> {
+    ) -> Vec<P<'db, Symbol<'db>>> {
         let container_declarations = container.declarations().to_vec();
         let mut additional_containers = Vec::new();
         additional_containers.extend(container_declarations.iter().filter_map(|&d| {
@@ -984,7 +1007,7 @@ impl Checker {
         }
         // we potentially have a symbol which is a member of the instance side of something - look for a variable in scope with the container's type
         // which may be acting like a namespace (eg, `Symbol` acts like a namespace when looking up `Symbol.toStringTag`)
-        let mut variable_matches: Vec<P<Symbol>> = Vec::new();
+        let mut variable_matches: Vec<P<'db, Symbol<'db>>> = Vec::new();
         if (meaning == SymbolFlags::Value && !container.flags().intersects(left_meaning))
             && container.flags().intersects(SymbolFlags::Type)
             && self.get_declared_type_of_symbol(container).flags().intersects(TypeFlags::Object)
@@ -1020,9 +1043,9 @@ impl Checker {
     // symbolaccessibility.go:168
     fn get_alternative_containing_modules(
         &mut self,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
-    ) -> Vec<P<Symbol>> {
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
+    ) -> Vec<P<'db, Symbol<'db>>> {
         let Some(enclosing_declaration) = enclosing_declaration else {
             return Vec::new();
         };
@@ -1034,7 +1057,7 @@ impl Checker {
         if let Some(existing) = existing {
             return existing.to_vec();
         }
-        let mut results: Vec<P<Symbol>> = Vec::new();
+        let mut results: Vec<P<'db, Symbol<'db>>> = Vec::new();
         if !containing_file.imports().is_empty() {
             // Each specifier is resolved at the same enclosing declaration. Its mode can depend on
             // that node (including a resolution-mode override), so share it only within this scan.
@@ -1056,7 +1079,7 @@ impl Checker {
             if !results.is_empty() {
                 self.symbol_container_links[links]
                     .extended_containers_by_file
-                    .insert(id, alloc_slice(&results));
+                    .insert(id, alloc_slice(self.db, &results));
                 return results;
             }
         }
@@ -1095,16 +1118,18 @@ impl Checker {
                 Some(sym)
             }));
         }
-        self.symbol_container_links[links].extended_containers.set(Some(alloc_slice(&results)));
+        self.symbol_container_links[links]
+            .extended_containers
+            .set(Some(alloc_slice(self.db, &results)));
         results
     }
 
     // symbolaccessibility.go:226
     fn get_variable_declaration_of_object_literal(
         &mut self,
-        symbol: P<Symbol>,
+        symbol: P<'db, Symbol<'db>>,
         meaning: SymbolFlags,
-    ) -> Option<P<Symbol>> {
+    ) -> Option<P<'db, Symbol<'db>>> {
         // If we're trying to reference some object literal in, eg `var a = { x: 1 }`, the symbol for the literal, `__object`, is distinct
         // from the symbol of the declaration it is being assigned to. Since we can use the declaration to refer to the literal, however,
         // we'd like to make that connection here - potentially causing us to paint the declaration's visibility, and therefore the literal.
@@ -1132,15 +1157,18 @@ impl Checker {
 }
 
 // symbolaccessibility.go:249
-fn has_external_module_symbol(declaration: P<Node>) -> bool {
+fn has_external_module_symbol<'db>(declaration: P<'db, Node<'db>>) -> bool {
     ast::is_ambient_module(declaration)
         || (declaration.kind() == Kind::SourceFile
             && ast::is_external_or_common_js_module(declaration.as_source_file_p()))
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // symbolaccessibility.go:253
-    fn get_external_module_container(&mut self, declaration: P<Node>) -> Option<P<Symbol>> {
+    fn get_external_module_container(
+        &mut self,
+        declaration: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         let node = ast::find_ancestor(Some(declaration), has_external_module_symbol)?;
         self.get_symbol_of_declaration(node)
     }
@@ -1148,9 +1176,9 @@ impl Checker {
     // symbolaccessibility.go:261
     pub(crate) fn get_file_symbol_if_file_symbol_export_equals_container(
         &mut self,
-        d: P<Node>,
-        container: P<Symbol>,
-    ) -> Option<P<Symbol>> {
+        d: P<'db, Node<'db>>,
+        container: P<'db, Symbol<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         let file_symbol = self.get_external_module_container(d)?;
         let exports = file_symbol.exports()?;
         let exported = exports.lookup(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS)?;
@@ -1167,10 +1195,10 @@ impl Checker {
     // symbolaccessibility.go:280
     pub(crate) fn get_containers_of_symbol(
         &mut self,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
-    ) -> Vec<P<Symbol>> {
+    ) -> Vec<P<'db, Symbol<'db>>> {
         let container = self.get_parent_of_symbol(symbol);
         // Type parameters end up in the `members` lists but are not externally visible
         if let Some(container) = container
@@ -1183,7 +1211,7 @@ impl Checker {
                 meaning,
             );
         }
-        let mut candidates: Vec<P<Symbol>> = Vec::new();
+        let mut candidates: Vec<P<'db, Symbol<'db>>> = Vec::new();
         let declarations = symbol.declarations().to_vec();
         for d in declarations {
             if !ast::is_ambient_module(d)
@@ -1251,8 +1279,8 @@ impl Checker {
             return Vec::new();
         }
 
-        let mut best_containers: Vec<P<Symbol>> = Vec::new();
-        let mut alternative_containers: Vec<P<Symbol>> = Vec::new();
+        let mut best_containers: Vec<P<'db, Symbol<'db>>> = Vec::new();
+        let mut alternative_containers: Vec<P<'db, Symbol<'db>>> = Vec::new();
         for container in candidates {
             if self.get_alias_for_symbol_in_container(container, symbol).is_none() {
                 continue;
@@ -1276,9 +1304,9 @@ impl Checker {
     // symbolaccessibility.go:342
     pub(crate) fn get_alias_for_symbol_in_container(
         &mut self,
-        container: P<Symbol>,
-        symbol: P<Symbol>,
-    ) -> Option<P<Symbol>> {
+        container: P<'db, Symbol<'db>>,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         if Some(container) == self.get_parent_of_symbol(symbol) {
             // fast path, `symbol` is either already the alias or isn't aliased
             return Some(symbol);
@@ -1300,7 +1328,7 @@ impl Checker {
         {
             return Some(quick);
         }
-        let mut candidates: Vec<P<Symbol>> = Vec::new();
+        let mut candidates: Vec<P<'db, Symbol<'db>>> = Vec::new();
         if let Some(exports) = exports
             && !self.exports_by_target(exports, symbol, &mut candidates)
         {
@@ -1331,7 +1359,10 @@ impl Checker {
     // summarize them); summarized ones are pure to ask and are answered from the index. `symbol`'s own target is
     // computed up front, so this is only used when that has no side effects either (not an alias with an unresolved
     // target), and not while an alias resolution is in progress (None: the caller runs the loop).
-    fn modules_exporting(&mut self, symbol: P<Symbol>) -> Option<Vec<P<Symbol>>> {
+    fn modules_exporting(
+        &mut self,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> Option<Vec<P<'db, Symbol<'db>>>> {
         if self.alias_cache_blockers != 0 {
             return None;
         }
@@ -1415,18 +1446,18 @@ impl Checker {
     // types print alike is printed again from each type's declaration (`get_type_names_for_error_display`), which
     // does. Without the exception that answer, which is cached for the symbol, would lose the leaf. Reading the leaf
     // is safe: the thread that runs its rules frees it only after them.
-    fn is_unreadable_check_leaf(&self, file: P<SourceFile>) -> bool {
+    fn is_unreadable_check_leaf(&self, file: P<'db, SourceFile<'db>>) -> bool {
         file.is_check_leaf() && self.checking_file != Some(file) && self.readable_leaf != Some(file)
     }
 
     /// tsrs-only: the check leaf whose tree this checker may read until the next call (`readable_leaf`): the linter
     /// sets it around a leaf's rules and frees the leaf after them.
-    pub fn set_readable_leaf(&mut self, file: Option<P<SourceFile>>) {
+    pub fn set_readable_leaf(&mut self, file: Option<P<'db, SourceFile<'db>>>) {
         self.readable_leaf = file;
     }
 
     // See modules_exporting; true when module `i` (symbol `sym`) is summarized.
-    fn summarize_module_exports(&mut self, i: u32, sym: P<Symbol>) -> bool {
+    fn summarize_module_exports(&mut self, i: u32, sym: P<'db, Symbol<'db>>) -> bool {
         if self.alias_cache_blockers != 0
             || !sym.flags().intersects(SymbolFlags::Module)
             || sym.flags().intersects(SymbolFlags::LateBindingContainer)
@@ -1442,7 +1473,7 @@ impl Checker {
         if index.len != table.len() {
             return false;
         }
-        let mut targets: Vec<P<Symbol>> = index.targets().collect();
+        let mut targets: Vec<P<'db, Symbol<'db>>> = index.targets().collect();
         if let Some(export_equals) =
             sym.exports().and_then(|exports| exports.lookup(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS))
         {
@@ -1474,9 +1505,9 @@ impl Checker {
     // read alias targets that are cached by then, as the loop's repeats do.
     fn exports_by_target(
         &mut self,
-        exports: P<SymbolTable>,
-        symbol: P<Symbol>,
-        candidates: &mut Vec<P<Symbol>>,
+        exports: P<'db, SymbolTable<'db>>,
+        symbol: P<'db, Symbol<'db>>,
+        candidates: &mut Vec<P<'db, Symbol<'db>>>,
     ) -> bool {
         if self.alias_cache_blockers != 0 {
             return false;
@@ -1491,7 +1522,8 @@ impl Checker {
             self.get_symbol_target_for_alias_lookup(symbol)
         } else {
             let entries = exports.entries();
-            let mut pairs: Vec<(P<Symbol>, P<Symbol>)> = Vec::with_capacity(entries.len());
+            let mut pairs: Vec<(P<'db, Symbol<'db>>, P<'db, Symbol<'db>>)> =
+                Vec::with_capacity(entries.len());
             let mut target = None;
             for (name, exported) in entries {
                 if !is_identifier_export_name(name) {
@@ -1516,7 +1548,10 @@ impl Checker {
     }
 
     // One side of get_symbol_if_same_reference.
-    fn get_symbol_target_for_alias_lookup(&mut self, s: P<Symbol>) -> P<Symbol> {
+    fn get_symbol_target_for_alias_lookup(
+        &mut self,
+        s: P<'db, Symbol<'db>>,
+    ) -> P<'db, Symbol<'db>> {
         let m = self.get_merged_symbol(s);
         let r = self.resolve_symbol(m);
         self.get_merged_symbol(r)
@@ -1525,11 +1560,11 @@ impl Checker {
     // symbolaccessibility.go:373
     pub(crate) fn get_accessible_symbol_chain(
         &mut self,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
         use_only_external_aliasing: bool,
-    ) -> Vec<P<Symbol>> {
+    ) -> Vec<P<'db, Symbol<'db>>> {
         self.get_accessible_symbol_chain_ex(&AccessibleSymbolChainContext {
             symbol: Some(symbol),
             enclosing_declaration,
@@ -1542,11 +1577,11 @@ impl Checker {
     // symbolaccessibility.go:382
     pub fn get_accessible_symbol_chain_exported(
         &mut self,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
         use_only_external_aliasing: bool,
-    ) -> Vec<P<Symbol>> {
+    ) -> Vec<P<'db, Symbol<'db>>> {
         self.get_accessible_symbol_chain(
             symbol,
             enclosing_declaration,
@@ -1571,12 +1606,12 @@ pub const ST_KIND_RESOLVED_EXPORTS: SymbolTableID = 4 << ST_KIND_SHIFT; // resol
 pub const ST_KIND_MASK: SymbolTableID = !((1 << ST_KIND_SHIFT) - 1);
 
 // symbolaccessibility.go:417
-fn symbol_table_id_from_locals(node: P<Node>) -> SymbolTableID {
+fn symbol_table_id_from_locals<'db>(node: P<'db, Node<'db>>) -> SymbolTableID {
     ST_KIND_LOCALS | ast::get_node_id(node).0
 }
 
 // symbolaccessibility.go:421
-fn symbol_table_id_from_exports(sym: P<Symbol>) -> SymbolTableID {
+fn symbol_table_id_from_exports<'db>(sym: P<'db, Symbol<'db>>) -> SymbolTableID {
     ST_KIND_EXPORTS | ast::get_symbol_id(sym).0
 }
 
@@ -1585,12 +1620,12 @@ fn symbol_table_id_from_exports(sym: P<Symbol>) -> SymbolTableID {
 // and late-bound members). This is distinct from symbolTableIDFromExports to prevent
 // cache collisions with raw sym.Exports tables passed by someSymbolTableInScope.
 // symbolaccessibility.go:429
-fn symbol_table_id_from_resolved_exports(sym: P<Symbol>) -> SymbolTableID {
+fn symbol_table_id_from_resolved_exports<'db>(sym: P<'db, Symbol<'db>>) -> SymbolTableID {
     ST_KIND_RESOLVED_EXPORTS | ast::get_symbol_id(sym).0
 }
 
 // symbolaccessibility.go:433
-fn symbol_table_id_from_members(sym: P<Symbol>) -> SymbolTableID {
+fn symbol_table_id_from_members<'db>(sym: P<'db, Symbol<'db>>) -> SymbolTableID {
     ST_KIND_MEMBERS | ast::get_symbol_id(sym).0
 }
 
@@ -1599,12 +1634,12 @@ fn symbol_table_id_from_globals() -> SymbolTableID {
     ST_KIND_GLOBALS
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // symbolaccessibility.go:441
     fn get_accessible_symbol_chain_ex(
         &mut self,
-        ctx: &AccessibleSymbolChainContext,
-    ) -> Vec<P<Symbol>> {
+        ctx: &AccessibleSymbolChainContext<'db>,
+    ) -> Vec<P<'db, Symbol<'db>>> {
         let Some(symbol) = ctx.symbol else {
             return Vec::new();
         };
@@ -1612,7 +1647,7 @@ impl Checker {
             return Vec::new();
         }
         // Go from enclosingDeclaration to the first scope we check, so the cache is keyed off the scope and thus shared more
-        let mut first_relevant_location: Option<P<Node>> = None;
+        let mut first_relevant_location: Option<P<'db, Node<'db>>> = None;
         self.some_symbol_table_in_scope(ctx.enclosing_declaration, |_, _, _, _, _, node| {
             first_relevant_location = node;
             true
@@ -1629,7 +1664,7 @@ impl Checker {
             return existing.to_vec();
         }
 
-        let mut result: Vec<P<Symbol>> = Vec::new();
+        let mut result: Vec<P<'db, Symbol<'db>>> = Vec::new();
 
         self.some_symbol_table_in_scope(
             ctx.enclosing_declaration,
@@ -1650,7 +1685,7 @@ impl Checker {
         );
         self.symbol_container_links[links]
             .accessible_chain_cache
-            .insert(link_key, alloc_slice(&result));
+            .insert(link_key, alloc_slice(self.db, &result));
         // A location in a file's emit scratch region (a synthesized node) dies with it; its handle may then name a
         // new node, so the entry is forgotten when the file's transform ends (`forget_scratch_keyed_caches`).
         if let Some(location) = first_relevant_location
@@ -1668,12 +1703,12 @@ impl Checker {
     // symbolaccessibility.go:481
     fn get_accessible_symbol_chain_from_symbol_table(
         &mut self,
-        ctx: &AccessibleSymbolChainContext,
-        t: Option<P<SymbolTable>>,
+        ctx: &AccessibleSymbolChainContext<'db>,
+        t: Option<P<'db, SymbolTable<'db>>>,
         table_id: SymbolTableID,
         ignore_qualification: bool,
         is_local_name_lookup: bool,
-    ) -> Vec<P<Symbol>> {
+    ) -> Vec<P<'db, Symbol<'db>>> {
         let sym_id = ast::get_symbol_id(ctx.symbol.unwrap());
         {
             let mut visited_symbol_tables_map = ctx.visited_symbol_tables_map.borrow_mut();
@@ -1698,9 +1733,9 @@ impl Checker {
     // symbolaccessibility.go:505
     fn get_symbol_table_aliases(
         &mut self,
-        symbols: Option<P<SymbolTable>>,
+        symbols: Option<P<'db, SymbolTable<'db>>>,
         table_id: SymbolTableID,
-    ) -> Vec<P<Symbol>> {
+    ) -> Vec<P<'db, Symbol<'db>>> {
         let kind = table_id & ST_KIND_MASK;
         // Members tables never contain alias symbols; skip entirely.
         if kind == ST_KIND_MEMBERS {
@@ -1713,7 +1748,7 @@ impl Checker {
         {
             return aliases.to_vec();
         }
-        let mut aliases: Vec<P<Symbol>> = Vec::new();
+        let mut aliases: Vec<P<'db, Symbol<'db>>> = Vec::new();
         if let Some(symbols) = symbols {
             aliases.extend(
                 symbols
@@ -1723,7 +1758,7 @@ impl Checker {
             );
         }
         if kind == ST_KIND_GLOBALS || kind == ST_KIND_EXPORTS || kind == ST_KIND_RESOLVED_EXPORTS {
-            self.symbol_table_alias_cache.insert(table_id, alloc_slice(&aliases));
+            self.symbol_table_alias_cache.insert(table_id, alloc_slice(self.db, &aliases));
         }
         aliases
     }
@@ -1731,12 +1766,12 @@ impl Checker {
     // symbolaccessibility.go:535
     fn try_symbol_table(
         &mut self,
-        ctx: &AccessibleSymbolChainContext,
-        symbols: Option<P<SymbolTable>>,
+        ctx: &AccessibleSymbolChainContext<'db>,
+        symbols: Option<P<'db, SymbolTable<'db>>>,
         table_id: SymbolTableID,
         ignore_qualification: bool,
         is_local_name_lookup: bool,
-    ) -> Vec<P<Symbol>> {
+    ) -> Vec<P<'db, Symbol<'db>>> {
         let ctx_symbol = ctx.symbol.unwrap();
         let is_globals = table_id == ST_KIND_GLOBALS;
         // If symbol is directly available by its name in the symbol table
@@ -1747,7 +1782,7 @@ impl Checker {
             return vec![ctx_symbol];
         }
 
-        let mut candidate_chains: Vec<Vec<P<Symbol>>> = Vec::new();
+        let mut candidate_chains: Vec<Vec<P<'db, Symbol<'db>>>> = Vec::new();
 
         // Check for ExportSymbol by direct name lookup rather than discovering it during
         // the alias iteration below (where it would never match, since only alias-flagged
@@ -1813,8 +1848,8 @@ impl Checker {
     // symbolaccessibility.go:595
     pub(crate) fn compare_symbol_chains_worker(
         &mut self,
-        a: &[P<Symbol>],
-        b: &[P<Symbol>],
+        a: &[P<'db, Symbol<'db>>],
+        b: &[P<'db, Symbol<'db>>],
     ) -> std::cmp::Ordering {
         let chain_len = a.len().cmp(&b.len());
         if chain_len != std::cmp::Ordering::Equal {
@@ -1834,7 +1869,7 @@ impl Checker {
 }
 
 // symbolaccessibility.go:612
-fn is_umd_export_symbol(symbol: Option<P<Symbol>>) -> bool {
+fn is_umd_export_symbol<'db>(symbol: Option<P<'db, Symbol<'db>>>) -> bool {
     symbol.is_some_and(|symbol| {
         let declarations = symbol.declarations();
         !declarations.is_empty() && ast::is_namespace_export_declaration(declarations[0])
@@ -1842,19 +1877,19 @@ fn is_umd_export_symbol(symbol: Option<P<Symbol>>) -> bool {
 }
 
 // symbolaccessibility.go:616
-fn is_namespace_reexport_declaration(node: P<Node>) -> bool {
+fn is_namespace_reexport_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_namespace_export(node) && node.parent().unwrap().module_specifier().is_some()
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // symbolaccessibility.go:620
     fn get_candidate_list_for_symbol(
         &mut self,
-        ctx: &AccessibleSymbolChainContext,
-        symbol_from_symbol_table: P<Symbol>,
-        resolved_imported_symbol: P<Symbol>,
+        ctx: &AccessibleSymbolChainContext<'db>,
+        symbol_from_symbol_table: P<'db, Symbol<'db>>,
+        resolved_imported_symbol: P<'db, Symbol<'db>>,
         ignore_qualification: bool,
-    ) -> Vec<P<Symbol>> {
+    ) -> Vec<P<'db, Symbol<'db>>> {
         if self.is_accessible(
             ctx,
             symbol_from_symbol_table,
@@ -1895,9 +1930,9 @@ impl Checker {
     // symbolaccessibility.go:647
     fn is_accessible(
         &mut self,
-        ctx: &AccessibleSymbolChainContext,
-        symbol_from_symbol_table: P<Symbol>,
-        resolved_alias_symbol: Option<P<Symbol>>,
+        ctx: &AccessibleSymbolChainContext<'db>,
+        symbol_from_symbol_table: P<'db, Symbol<'db>>,
+        resolved_alias_symbol: Option<P<'db, Symbol<'db>>>,
         ignore_qualification: bool,
     ) -> bool {
         let mut like_symbols = false;
@@ -1950,8 +1985,8 @@ impl Checker {
     // symbolaccessibility.go:677
     fn can_qualify_symbol(
         &mut self,
-        ctx: &AccessibleSymbolChainContext,
-        symbol_from_symbol_table: P<Symbol>,
+        ctx: &AccessibleSymbolChainContext<'db>,
+        symbol_from_symbol_table: P<'db, Symbol<'db>>,
         meaning: SymbolFlags,
     ) -> bool {
         // If the symbol is equivalent and doesn't need further qualification, this symbol is accessible
@@ -1971,8 +2006,8 @@ impl Checker {
     // symbolaccessibility.go:688
     pub(crate) fn needs_qualification(
         &mut self,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
     ) -> bool {
         let mut qualify = false;
@@ -2017,7 +2052,7 @@ impl Checker {
 }
 
 // symbolaccessibility.go:728
-fn is_property_or_method_declaration_symbol(symbol: P<Symbol>) -> bool {
+fn is_property_or_method_declaration_symbol<'db>(symbol: P<'db, Symbol<'db>>) -> bool {
     let declarations = symbol.declarations();
     if !declarations.is_empty() {
         if declarations.iter().any(|declaration| {
@@ -2036,18 +2071,18 @@ fn is_property_or_method_declaration_symbol(symbol: P<Symbol>) -> bool {
     false
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // symbolaccessibility.go:746
     fn some_symbol_table_in_scope(
         &mut self,
-        enclosing_declaration: Option<P<Node>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         mut callback: impl FnMut(
-            &mut Checker,
-            Option<P<SymbolTable>>,
+            &mut Checker<'db>,
+            Option<P<'db, SymbolTable<'db>>>,
             SymbolTableID,
             bool,
             bool,
-            Option<P<Node>>,
+            Option<P<'db, Node<'db>>>,
         ) -> bool,
     ) -> bool {
         let mut location = enclosing_declaration;
@@ -2097,7 +2132,7 @@ impl Checker {
                     // The below is used to lookup type parameters within a class or interface, as they are added to the class/interface locals
                     // These can never be latebound, so the symbol's raw members are sufficient. `getMembersOfNode` cannot be used, as it would
                     // trigger resolving late-bound names, which we may already be in the process of doing while we're here!
-                    let mut table: Option<P<SymbolTable>> = None;
+                    let mut table: Option<P<'db, SymbolTable<'db>>> = None;
                     let sym = self.get_symbol_of_declaration(loc).unwrap();
                     // TODO: Should this filtered table be cached in some way?
                     if let Some(members) = sym.members() {
@@ -2107,9 +2142,9 @@ impl Checker {
                                 .intersects(SymbolFlags::Type & !SymbolFlags::Assignment)
                             {
                                 if table.is_none() {
-                                    table = Some(SymbolTable::new());
+                                    table = Some(SymbolTable::new(self.db));
                                 }
-                                table.unwrap().set(key, member_symbol);
+                                table.unwrap().set(self.db, key, member_symbol);
                             }
                         }
                     }
@@ -2161,7 +2196,10 @@ impl Checker {
     // bindAnonymousDeclaration and aren't stored in any container's locals, so this
     // synthesized table lets someSymbolTableInScope expose them during accessibility checks.
     // symbolaccessibility.go:810
-    fn get_class_expression_name_table(&mut self, location: P<Node>) -> Option<P<SymbolTable>> {
+    fn get_class_expression_name_table(
+        &mut self,
+        location: P<'db, Node<'db>>,
+    ) -> Option<P<'db, SymbolTable<'db>>> {
         let node_id = ast::get_node_id(location);
         if let Some(&table) = self.class_expression_name_tables.get(&node_id) {
             return Some(table);
@@ -2171,8 +2209,8 @@ impl Checker {
         if name_text.is_empty() || class_symbol.is_none() {
             return None;
         }
-        let table = SymbolTable::new();
-        table.set(name_text, class_symbol.unwrap());
+        let table = SymbolTable::new(self.db);
+        table.set(self.db, name_text, class_symbol.unwrap());
         self.class_expression_name_tables.insert(node_id, table);
         Some(table)
     }
@@ -2188,11 +2226,11 @@ impl Checker {
     // symbolaccessibility.go:839
     pub(crate) fn is_symbol_accessible(
         &mut self,
-        symbol: Option<P<Symbol>>,
-        enclosing_declaration: Option<P<Node>>,
+        symbol: Option<P<'db, Symbol<'db>>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
         should_compute_aliases_to_make_visible: bool,
-    ) -> SymbolAccessibilityResult {
+    ) -> SymbolAccessibilityResult<'db> {
         self.is_symbol_accessible_worker(
             symbol,
             enclosing_declaration,
@@ -2205,12 +2243,12 @@ impl Checker {
     // symbolaccessibility.go:843
     fn is_symbol_accessible_worker(
         &mut self,
-        symbol: Option<P<Symbol>>,
-        enclosing_declaration: Option<P<Node>>,
+        symbol: Option<P<'db, Symbol<'db>>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
         should_compute_aliases_to_make_visible: bool,
         allow_modules: bool,
-    ) -> SymbolAccessibilityResult {
+    ) -> SymbolAccessibilityResult<'db> {
         if let (Some(symbol), Some(enclosing)) = (symbol, enclosing_declaration) {
             let result = self.is_any_symbol_accessible(
                 &[symbol],
@@ -2278,10 +2316,10 @@ impl Checker {
 //   type SymbolTrackerImpl (symboltracker.go:8)
 
 // symboltracker.go:14
-pub(crate) fn new_symbol_tracker_impl(
-    context: std::rc::Weak<NodeBuilderContext>,
-    tracker: Option<Rc<dyn SymbolTracker>>,
-) -> Rc<SymbolTrackerImpl> {
+pub(crate) fn new_symbol_tracker_impl<'db>(
+    context: std::rc::Weak<NodeBuilderContext<'db>>,
+    tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+) -> Rc<SymbolTrackerImpl<'db>> {
     let mut tracker = tracker;
     while let Some(t) = tracker.as_ref().and_then(|t| t.as_symbol_tracker_impl()) {
         tracker = t.inner.as_ref().map(Rc::clone);
@@ -2290,13 +2328,13 @@ pub(crate) fn new_symbol_tracker_impl(
     Rc::new(SymbolTrackerImpl { context, inner: tracker, disable_track_symbol: Cell::new(false) })
 }
 
-impl SymbolTrackerImpl {
+impl<'db> SymbolTrackerImpl<'db> {
     // symboltracker.go:28
     pub(crate) fn track_symbol(
         &self,
-        c: &mut Checker,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
     ) -> bool {
         if !self.disable_track_symbol.get() {
@@ -2382,9 +2420,9 @@ impl SymbolTrackerImpl {
     // symboltracker.go:90
     pub(crate) fn report_nonlocal_augmentation(
         &self,
-        containing_file: P<SourceFile>,
-        parent_symbol: P<Symbol>,
-        augmenting_symbol: P<Symbol>,
+        containing_file: P<'db, SourceFile<'db>>,
+        parent_symbol: P<'db, Symbol<'db>>,
+        augmenting_symbol: P<'db, Symbol<'db>>,
     ) {
         self.on_diagnostic_reported();
         let Some(inner) = &self.inner else {
@@ -2412,7 +2450,7 @@ impl SymbolTrackerImpl {
     }
 
     // symboltracker.go:110
-    pub(crate) fn report_inference_fallback(&self, c: &mut Checker, node: P<Node>) {
+    pub(crate) fn report_inference_fallback(&self, c: &mut Checker<'db>, node: P<'db, Node<'db>>) {
         let Some(inner) = &self.inner else {
             return;
         };
@@ -2420,7 +2458,7 @@ impl SymbolTrackerImpl {
     }
 
     // symboltracker.go:117
-    pub(crate) fn push_error_fallback_node(&self, node: Option<P<Node>>) {
+    pub(crate) fn push_error_fallback_node(&self, node: Option<P<'db, Node<'db>>>) {
         let Some(inner) = &self.inner else {
             return;
         };
@@ -2438,24 +2476,24 @@ impl SymbolTrackerImpl {
 
 /// tsrs-only: which external modules export what (`Checker::modules_exporting`).
 #[derive(Default)]
-pub struct ModuleExportIndex {
+pub struct ModuleExportIndex<'db> {
     started: bool,
     /// Program file indices of the external modules not summarized yet, in program order.
     pending: Vec<u32>,
     /// Merged resolved target -> the summarized modules (file indices) with an entry resolving to it: the head of a
     /// list in `files` (most recent first; usually one module, so no `Vec` per target).
-    by_target: FxHashMap<P<Symbol>, u32>,
+    by_target: FxHashMap<P<'db, Symbol<'db>>, u32>,
     /// List nodes of `by_target`: (file index, next node or `u32::MAX`).
     files: Vec<(u32, u32)>,
     /// Summarized module symbol -> its file index.
-    by_symbol: FxHashMap<P<Symbol>, u32>,
+    by_symbol: FxHashMap<P<'db, Symbol<'db>>, u32>,
 }
 
-impl ModuleExportIndex {
+impl<'db> ModuleExportIndex<'db> {
     const END: u32 = u32::MAX;
 
     /// The summarized modules with an entry resolving to `target`, most recently added first.
-    fn files_with_target(&self, target: P<Symbol>) -> impl Iterator<Item = u32> + '_ {
+    fn files_with_target(&self, target: P<'db, Symbol<'db>>) -> impl Iterator<Item = u32> + '_ {
         let mut next = self.by_target.get(&target).copied().unwrap_or(Self::END);
         std::iter::from_fn(move || {
             let (file, after) = *self.files.get(next as usize)?;
@@ -2466,7 +2504,7 @@ impl ModuleExportIndex {
 
     /// Records that module `file` has an entry resolving to `target` (once per consecutive repeat, like the `Vec`
     /// it replaces: `if files.last() != Some(&i) { files.push(i) }`).
-    fn add_file_with_target(&mut self, target: P<Symbol>, file: u32) {
+    fn add_file_with_target(&mut self, target: P<'db, Symbol<'db>>, file: u32) {
         let node = u32::try_from(self.files.len()).expect("module export index too large");
         match self.by_target.entry(target) {
             Entry::Occupied(mut head) => {
@@ -2491,19 +2529,25 @@ impl ModuleExportIndex {
     clippy::too_long_first_doc_paragraph,
     reason = "Public for the integration tests; the comment keeps its upstream wording."
 )]
-pub struct ExportsByTarget {
+pub struct ExportsByTarget<'db> {
     len: usize,
-    entries: Box<[(P<Symbol>, P<Symbol>)]>,
+    entries: Box<[(P<'db, Symbol<'db>>, P<'db, Symbol<'db>>)]>,
 }
 
-impl ExportsByTarget {
-    fn new(len: usize, mut pairs: Vec<(P<Symbol>, P<Symbol>)>) -> ExportsByTarget {
+impl<'db> ExportsByTarget<'db> {
+    fn new(
+        len: usize,
+        mut pairs: Vec<(P<'db, Symbol<'db>>, P<'db, Symbol<'db>>)>,
+    ) -> ExportsByTarget<'db> {
         pairs.sort_by_key(|&(target, _)| target.key());
         ExportsByTarget { len, entries: pairs.into_boxed_slice() }
     }
 
     /// The table's entries whose target is `target`, in table order.
-    fn candidates(&self, target: P<Symbol>) -> impl Iterator<Item = P<Symbol>> + '_ {
+    fn candidates(
+        &self,
+        target: P<'db, Symbol<'db>>,
+    ) -> impl Iterator<Item = P<'db, Symbol<'db>>> + '_ {
         let key = target.key();
         let start = self.entries.partition_point(|&(t, _)| t.key() < key);
         self.entries[start..]
@@ -2513,7 +2557,7 @@ impl ExportsByTarget {
     }
 
     /// Every distinct target once.
-    fn targets(&self) -> impl Iterator<Item = P<Symbol>> + '_ {
+    fn targets(&self) -> impl Iterator<Item = P<'db, Symbol<'db>>> + '_ {
         self.entries
             .iter()
             .enumerate()

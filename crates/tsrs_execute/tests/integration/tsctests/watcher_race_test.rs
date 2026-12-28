@@ -14,14 +14,21 @@ use super::watch_shallow_test::{Watch, command_line, new_sys};
 const PROJECT: &str = "/home/src/workspaces/project";
 const UPDATE: EventKind = EventKind::UPDATE;
 
-fn watch(files: &[(&str, &str)], args: &[&str]) -> Watch {
+fn watch<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    files: &[(&str, &str)],
+    args: &[&str],
+) -> Watch<'db> {
     let sys = new_sys(PROJECT, files);
-    Watch { sys, watcher: command_line(sys, args).1.expect("a watcher") }
+    Watch { sys, watcher: command_line(db, sys, args).1.expect("a watcher") }
 }
 
 // watcher_race_test.go:357
 #[test]
 fn build_watch_stops_when_context_is_cancelled() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let sys = new_sys(
         PROJECT,
         &[
@@ -36,6 +43,7 @@ fn build_watch_stops_when_context_is_cancelled() {
     cancel.call();
     let mut baseline = String::new();
     let watcher = execute_command_with_context(
+        db,
         &ctx,
         sys,
         &mut baseline,
@@ -48,6 +56,9 @@ fn build_watch_stops_when_context_is_cancelled() {
 // watcher_race_test.go:375
 #[test]
 fn watcher_starts_from_existing_build_info() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let sys = new_sys(
         PROJECT,
         &[
@@ -58,13 +69,13 @@ fn watcher_starts_from_existing_build_info() {
             ),
         ],
     );
-    let (status, _) = command_line(sys, &["-p", "tsconfig.json", "--pretty", "false"]);
+    let (status, _) = command_line(db, sys, &["-p", "tsconfig.json", "--pretty", "false"]);
     assert_eq!(status, "ExitStatus:: Success");
     assert!(
         sys.fs_from_file_map().file_exists("/home/src/workspaces/project/tsconfig.tsbuildinfo")
     );
     sys.clear_output();
-    let (status, watcher) = command_line(sys, &["--watch", "--noEmit", "--pretty", "false"]);
+    let (status, watcher) = command_line(db, sys, &["--watch", "--noEmit", "--pretty", "false"]);
     assert_eq!(status, "ExitStatus:: Success");
     assert!(watcher.is_some());
 }
@@ -72,7 +83,11 @@ fn watcher_starts_from_existing_build_info() {
 // watcher_race_test.go:400
 #[test]
 fn watcher_rebuilds_when_jsx_import_source_pragma_changes() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let mut w = watch(
+        db,
         &[
             (
                 "/home/src/workspaces/project/index.tsx",
@@ -106,7 +121,11 @@ fn watcher_rebuilds_when_jsx_import_source_pragma_changes() {
 // program again.
 #[test]
 fn watcher_update_program_fast_path() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let mut w = watch(
+        db,
         &[
             ("/home/src/workspaces/project/a.ts", "export const a: number = 1;"),
             (
@@ -205,7 +224,10 @@ const UNRESOLVED_DEPENDENCY: [(&str, &str); 2] = [
 // finds a dependency created while events were dropped.
 #[test]
 fn watcher_overflow_forces_full_rebuild() {
-    let mut w = watch(&UNRESOLVED_DEPENDENCY, &["--watch", "--pretty", "false"]);
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let mut w = watch(db, &UNRESOLVED_DEPENDENCY, &["--watch", "--pretty", "false"]);
     assert!(
         !w.exists("/home/src/workspaces/project/out/dep.js"),
         "dep.js should not exist while ./dep is unresolved"
@@ -229,7 +251,10 @@ fn watcher_overflow_forces_full_rebuild() {
 // program again.
 #[test]
 fn watcher_non_source_dependency_forces_full_rebuild() {
-    let mut w = watch(&UNRESOLVED_DEPENDENCY, &["--watch", "--pretty", "false"]);
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let mut w = watch(db, &UNRESOLVED_DEPENDENCY, &["--watch", "--pretty", "false"]);
     assert!(
         !w.exists("/home/src/workspaces/project/out/dep.js"),
         "dep.js should not exist while ./dep is unresolved"

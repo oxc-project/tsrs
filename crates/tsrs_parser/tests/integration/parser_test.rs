@@ -4,8 +4,9 @@ use tsrs_core::{P, ScriptKind, get_script_kind_from_file_name, tspath};
 
 use tsrs_parser::parse_source_file;
 
-fn parse(source: &str) -> P<SourceFile> {
+fn parse<'db>(db: tsrs_ast::Db<'db>, source: &str) -> P<'db, SourceFile<'db>> {
     parse_source_file(
+        db,
         SourceFileParseOptions { file_name: "/a.ts".to_string(), ..Default::default() },
         source,
         ScriptKind::TS,
@@ -14,8 +15,10 @@ fn parse(source: &str) -> P<SourceFile> {
 
 #[test]
 fn source_and_escaped_identifiers_keep_their_spans_and_context() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let source = r"async function f() { /*lead*/ f; \u0066  ; }";
-    let file = parse(source);
+    let file = parse(db, source);
     assert_eq!(file.diagnostics(), []);
     let function = file.statements().nodes()[0];
     let statements = function.body().unwrap().as_block().statements.nodes();
@@ -33,7 +36,9 @@ fn source_and_escaped_identifiers_keep_their_spans_and_context() {
 
 #[test]
 fn jsdoc_parameter_tag_has_type_annotation_node() {
-    let file = parse("/** @param {{ value: number }} options */\nfunction take(options) {}");
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let file = parse(db, "/** @param {{ value: number }} options */\nfunction take(options) {}");
     let function = file.statements().nodes()[0];
     let jsdoc = function.jsdoc(Some(file.get()));
     let tags = jsdoc[0].as_jsdoc().tags().unwrap();
@@ -45,6 +50,8 @@ fn jsdoc_parameter_tag_has_type_annotation_node() {
 
 #[test]
 fn test_jsdoc_augments_heritage() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     for (name, expression, tag_name, augments) in [
         ("identifier", "A", "A", true),
         ("dotted name", "ns.A", "ns.A", true),
@@ -60,6 +67,7 @@ fn test_jsdoc_augments_heritage() {
         let source =
             format!("/** @extends {{{tag_name}<string>}} */\nclass B extends {expression} {{}}");
         let file = parse_source_file(
+            db,
             SourceFileParseOptions { file_name: "/index.js".to_string(), ..Default::default() },
             &source,
             ScriptKind::JS,
@@ -111,13 +119,15 @@ fn test_jsdoc_augments_heritage() {
 
 #[test]
 fn test_parse_static_source_phase_import() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     for (source, phase, binding) in [
         ("import source a from './a.wasm';", Kind::SourceKeyword, "a"),
         ("import source from from './a.js';", Kind::SourceKeyword, "from"),
         ("import source from './a.js';", Kind::Unknown, "source"),
         ("import s\\u006furce from './a.js';", Kind::Unknown, "source"),
     ] {
-        let file = parse(source);
+        let file = parse(db, source);
         assert!(file.diagnostics().is_empty(), "{source}");
         let statements = file.statements().nodes();
         assert_eq!(statements.len(), 1, "{source}");
@@ -132,13 +142,15 @@ fn test_parse_static_source_phase_import() {
 
 #[test]
 fn test_parse_invalid_static_source_phase_import_shape() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     for (source, has_name, has_named_bindings) in [
         ("import source './a.js';", false, false),
         ("import source * as a from './a.js';", false, true),
         ("import source { a } from './a.js';", false, true),
         ("import source a, { b } from './a.js';", true, true),
     ] {
-        let file = parse(source);
+        let file = parse(db, source);
         assert!(file.diagnostics().is_empty(), "{source}");
         let import = file.statements().nodes()[0].as_import_declaration();
         let clause_node = import.import_clause().unwrap();
@@ -151,7 +163,9 @@ fn test_parse_invalid_static_source_phase_import_shape() {
 
 #[test]
 fn test_parse_source_as_import_equals_binding() {
-    let file = parse("import source = require('./a.js');");
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let file = parse(db, "import source = require('./a.js');");
     assert_eq!(file.diagnostics().len(), 0);
     let statement = file.statements().nodes()[0];
     assert_eq!(statement.kind(), Kind::ImportEqualsDeclaration);
@@ -160,7 +174,9 @@ fn test_parse_source_as_import_equals_binding() {
 
 #[test]
 fn test_parse_dynamic_source_phase_import() {
-    let file = parse("import.source('./a.wasm', { with: { type: 'webassembly' } });");
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let file = parse(db, "import.source('./a.wasm', { with: { type: 'webassembly' } });");
     assert_eq!(file.diagnostics().len(), 0);
     let statement = file.statements().nodes()[0];
     let call = statement.as_expression_statement().expression();
@@ -176,11 +192,13 @@ fn test_parse_dynamic_source_phase_import() {
 // parser_test.go: TestParseEscapedDynamicImportPhase
 #[test]
 fn test_parse_escaped_dynamic_import_phase() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     for (source, phase_name) in [
         ("import.d\\u0065fer(\"./a.js\");", "defer"),
         ("import.s\\u006furce(\"./a.wasm\");", "source"),
     ] {
-        let file = parse(source);
+        let file = parse(db, source);
         assert_eq!(file.diagnostics().len(), 1, "{phase_name}");
         assert_eq!(
             file.diagnostics()[0].code(),
@@ -207,6 +225,8 @@ fn test_parse_escaped_dynamic_import_phase() {
 // parser_test.go: TestJSDocInlineLinksInOptionalTypePositions
 #[test]
 fn test_jsdoc_inline_links_in_optional_type_positions() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     for tag in ["throws", "returns", "param value"] {
         for (name, kind) in [
             ("link", Kind::JSDocLink),
@@ -214,6 +234,7 @@ fn test_jsdoc_inline_links_in_optional_type_positions() {
             ("linkplain", Kind::JSDocLinkPlain),
         ] {
             let file = parse_source_file(
+                db,
                 SourceFileParseOptions {
                     file_name: "/index.ts".to_string(),
                     path: tspath::Path::from("/index.ts"),
@@ -245,8 +266,11 @@ fn test_jsdoc_inline_links_in_optional_type_positions() {
 // parser_test.go: TestJSDocTypesInOptionalTypePositions
 #[test]
 fn test_jsdoc_types_in_optional_type_positions() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     for tag in ["throws", "returns", "param value"] {
         let file = parse_source_file(
+            db,
             SourceFileParseOptions {
                 file_name: "/index.ts".to_string(),
                 path: tspath::Path::from("/index.ts"),
@@ -272,6 +296,8 @@ fn test_jsdoc_types_in_optional_type_positions() {
 // parser_test.go: TestCommonJSModuleIndicator
 #[test]
 fn test_common_js_module_indicator() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     for (file_name, source, expected) in [
         ("/a.js", r#"const x = require("x");"#, true),
         ("/a.js", "module.exports = {};", true),
@@ -316,7 +342,7 @@ fn test_common_js_module_indicator() {
             file_name,
             &[tspath::EXTENSION_CJS, tspath::EXTENSION_MJS],
         );
-        let file = parse_source_file(opts, source, get_script_kind_from_file_name(file_name));
+        let file = parse_source_file(db, opts, source, get_script_kind_from_file_name(file_name));
         assert_eq!(file.common_js_module_indicator().is_some(), expected, "{file_name} {source}");
     }
 }

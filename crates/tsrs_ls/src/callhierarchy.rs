@@ -30,14 +30,14 @@ use crate::symbols::get_symbol_kind_from_node;
 
 // Go's `resolveCallHierarchyDeclaration` returns `any`: nil, a `*ast.Node` or a `[]*ast.Node`.
 // callhierarchy.go:23 (CallHierarchyDeclaration)
-pub enum CallHierarchyDeclarations {
-    Node(P<Node>),
-    Nodes(Vec<P<Node>>),
+pub enum CallHierarchyDeclarations<'db> {
+    Node(P<'db, Node<'db>>),
+    Nodes(Vec<P<'db, Node<'db>>>),
 }
 
 // Indictates whether a node is named function or class expression.
 // callhierarchy.go:26
-fn is_named_expression(node: Option<P<Node>>) -> bool {
+fn is_named_expression<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
     let Some(node) = node else {
         return false;
     };
@@ -49,7 +49,7 @@ fn is_named_expression(node: Option<P<Node>>) -> bool {
 }
 
 // callhierarchy.go:37
-fn is_variable_like(node: Option<P<Node>>) -> bool {
+fn is_variable_like<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
     let Some(node) = node else {
         return false;
     };
@@ -58,7 +58,7 @@ fn is_variable_like(node: Option<P<Node>>) -> bool {
 
 // Indicates whether a node is a function, arrow, or class expression assigned to a constant variable or class property.
 // callhierarchy.go:45
-fn is_assigned_expression(node: Option<P<Node>>) -> bool {
+fn is_assigned_expression<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
     let Some(node) = node else {
         return false;
     };
@@ -94,7 +94,7 @@ fn is_assigned_expression(node: Option<P<Node>>) -> bool {
 //
 // See `resolveCallHierarchyDeclaration` for the specific rules.
 // callhierarchy.go:75
-fn is_possible_call_hierarchy_declaration(node: Option<P<Node>>) -> bool {
+fn is_possible_call_hierarchy_declaration<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
     let Some(node) = node else {
         return false;
     };
@@ -115,7 +115,7 @@ fn is_possible_call_hierarchy_declaration(node: Option<P<Node>>) -> bool {
 //
 // See `resolveCallHierarchyDeclaration` for the specific rules.
 // callhierarchy.go:95
-fn is_valid_call_hierarchy_declaration(node: Option<P<Node>>) -> bool {
+fn is_valid_call_hierarchy_declaration<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
     let Some(node) = node else {
         return false;
     };
@@ -141,7 +141,9 @@ fn is_valid_call_hierarchy_declaration(node: Option<P<Node>>) -> bool {
 
 // Gets the node that can be used as a reference to a call hierarchy declaration.
 // callhierarchy.go:120
-fn get_call_hierarchy_declaration_reference_node(node: Option<P<Node>>) -> Option<P<Node>> {
+fn get_call_hierarchy_declaration_reference_node<'db>(
+    node: Option<P<'db, Node<'db>>>,
+) -> Option<P<'db, Node<'db>>> {
     let node = node?;
 
     if ast::is_source_file(node) {
@@ -170,7 +172,10 @@ fn get_call_hierarchy_declaration_reference_node(node: Option<P<Node>>) -> Optio
 
 // Gets the symbol for a call hierarchy declaration.
 // callhierarchy.go:149
-fn get_symbol_of_call_hierarchy_declaration(c: &mut Checker, node: P<Node>) -> Option<P<Symbol>> {
+fn get_symbol_of_call_hierarchy_declaration<'db>(
+    c: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Symbol<'db>>> {
     if ast::is_class_static_block_declaration(node) {
         return None;
     }
@@ -180,7 +185,10 @@ fn get_symbol_of_call_hierarchy_declaration(c: &mut Checker, node: P<Node>) -> O
 
 // Gets the text and range for the name of a call hierarchy declaration.
 // callhierarchy.go:161
-fn get_call_hierarchy_item_name(program: &Program, node: P<Node>) -> (String, u32, u32) {
+fn get_call_hierarchy_item_name<'db>(
+    program: &Program<'db>,
+    node: P<'db, Node<'db>>,
+) -> (String, u32, u32) {
     if ast::is_source_file(node) {
         let source_file = node.as_source_file();
         return (tspath::get_base_file_name(source_file.original_file_name()), 0, 0);
@@ -219,7 +227,7 @@ fn get_call_hierarchy_item_name(program: &Program, node: P<Node>) -> (String, u3
         );
         let end = pos + 6; // "static".length
         let mut c = program.get_type_checker_for_file(&Context::background(), source_file);
-        let c: &mut Checker = &mut c;
+        let c: &mut Checker<'db> = &mut c;
         let symbol = c.get_symbol_at_location_exported(node.parent().unwrap());
         let mut prefix = String::new();
         if let Some(symbol) = symbol {
@@ -273,11 +281,11 @@ fn get_call_hierarchy_item_name(program: &Program, node: P<Node>) -> (String, u3
 }
 
 // callhierarchy.go:221
-fn get_text_of_call_hierarchy_name(
-    program: &Program,
-    source_node: P<Node>,
-    name: P<Node>,
-    print_node: P<Node>,
+fn get_text_of_call_hierarchy_name<'db>(
+    program: &Program<'db>,
+    source_node: P<'db, Node<'db>>,
+    name: P<'db, Node<'db>>,
+    print_node: P<'db, Node<'db>>,
 ) -> String {
     if ast::is_identifier(name) || ast::is_string_or_numeric_literal_like(name) {
         return name.text().to_string();
@@ -294,7 +302,7 @@ fn get_text_of_call_hierarchy_name(
             &Context::background(),
             ast::get_source_file_of_node(source_node).unwrap(),
         );
-        let c: &mut Checker = &mut c;
+        let c: &mut Checker<'db> = &mut c;
         let symbol = c.get_symbol_at_location_exported(name);
         if let Some(symbol) = symbol {
             let text = c.symbol_to_string_exported(symbol);
@@ -307,6 +315,7 @@ fn get_text_of_call_hierarchy_name(
     let source_file = ast::get_source_file_of_node(source_node).unwrap();
     let (mut writer, put_writer) = printer::get_single_line_string_writer();
     let mut p = printer::new_printer(
+        program.db,
         printer::PrinterOptions { remove_comments: true, ..Default::default() },
         printer::PrintHandlers::default(),
         None,
@@ -318,7 +327,10 @@ fn get_text_of_call_hierarchy_name(
 }
 
 // callhierarchy.go:250
-fn get_call_hierarchy_item_container_name(program: &Program, node: P<Node>) -> String {
+fn get_call_hierarchy_item_container_name<'db>(
+    program: &Program<'db>,
+    node: P<'db, Node<'db>>,
+) -> String {
     if is_assigned_expression(Some(node)) {
         let parent = node.parent().unwrap();
         let parent_parent = parent.parent().unwrap();
@@ -385,7 +397,7 @@ fn get_call_hierarchy_item_container_name(program: &Program, node: P<Node>) -> S
 }
 
 // callhierarchy.go:298
-fn move_range_past_modifiers(node: P<Node>) -> TextRange {
+fn move_range_past_modifiers<'db>(node: P<'db, Node<'db>>) -> TextRange {
     if let Some(modifiers) = node.modifiers()
         && let Some(&last_mod) = modifiers.nodes().last()
     {
@@ -396,7 +408,10 @@ fn move_range_past_modifiers(node: P<Node>) -> TextRange {
 
 // Finds the implementation of a function-like declaration, if one exists.
 // callhierarchy.go:307
-fn find_implementation(c: &mut Checker, node: Option<P<Node>>) -> Option<P<Node>> {
+fn find_implementation<'db>(
+    c: &mut Checker<'db>,
+    node: Option<P<'db, Node<'db>>>,
+) -> Option<P<'db, Node<'db>>> {
     let node = node?;
 
     if !ast::is_function_like_declaration(Some(node)) {
@@ -427,7 +442,10 @@ fn find_implementation(c: &mut Checker, node: Option<P<Node>>) -> Option<P<Node>
 
 // Go returns nil when there is no symbol (or no declarations) and a nil slice when none is valid; both are `None`.
 // callhierarchy.go:337
-fn find_all_initial_declarations(c: &mut Checker, node: P<Node>) -> Option<Vec<P<Node>>> {
+fn find_all_initial_declarations<'db>(
+    c: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> Option<Vec<P<'db, Node<'db>>>> {
     #[derive(Clone)]
     struct DeclKey {
         file: String,
@@ -460,8 +478,8 @@ fn find_all_initial_declarations(c: &mut Checker, node: P<Node>) -> Option<Vec<P
         keys[a].pos.cmp(&keys[b].pos)
     });
 
-    let mut declarations: Vec<P<Node>> = Vec::new();
-    let mut last_decl: Option<P<Node>> = None;
+    let mut declarations: Vec<P<'db, Node<'db>>> = Vec::new();
+    let mut last_decl: Option<P<'db, Node<'db>>> = None;
 
     for i in indices {
         let decl = symbol_declarations[i];
@@ -485,10 +503,10 @@ fn find_all_initial_declarations(c: &mut Checker, node: P<Node>) -> Option<Vec<P
 
 // Find the implementation or the first declaration for a call hierarchy declaration.
 // callhierarchy.go:388
-fn find_implementation_or_all_initial_declarations(
-    c: &mut Checker,
-    node: P<Node>,
-) -> CallHierarchyDeclarations {
+fn find_implementation_or_all_initial_declarations<'db>(
+    c: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> CallHierarchyDeclarations<'db> {
     if ast::is_class_static_block_declaration(node) {
         return CallHierarchyDeclarations::Node(node);
     }
@@ -511,10 +529,10 @@ fn find_implementation_or_all_initial_declarations(
 
 // Resolves the call hierarchy declaration for a node.
 // callhierarchy.go:410
-pub fn resolve_call_hierarchy_declaration(
-    program: &Program,
-    location: P<Node>,
-) -> Option<CallHierarchyDeclarations> {
+pub fn resolve_call_hierarchy_declaration<'db>(
+    program: &Program<'db>,
+    location: P<'db, Node<'db>>,
+) -> Option<CallHierarchyDeclarations<'db>> {
     // A call hierarchy item must refer to either a SourceFile, Module Declaration, Class Static Block, or something intrinsically callable that has a name:
     // - Class Declarations
     // - Class Expressions (with a name)
@@ -530,7 +548,7 @@ pub fn resolve_call_hierarchy_declaration(
     // its containing `CallHierarchyItem` is a containing function or SourceFile that matches the above list.
 
     let mut c = program.get_type_checker(&Context::background());
-    let c: &mut Checker = &mut c;
+    let c: &mut Checker<'db> = &mut c;
 
     let mut following_symbol = false;
     let mut location = location;
@@ -611,13 +629,13 @@ pub fn resolve_call_hierarchy_declaration(
     }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // Creates a `CallHierarchyItem` for a call hierarchy declaration.
     // callhierarchy.go:501
     fn create_call_hierarchy_item(
         &self,
-        program: &Program,
-        node: P<Node>,
+        program: &Program<'db>,
+        node: P<'db, Node<'db>>,
     ) -> Option<lsproto::CallHierarchyItem> {
         let source_file = ast::get_source_file_of_node(node).unwrap();
         let (name_text, name_pos, name_end) = get_call_hierarchy_item_name(program, node);
@@ -729,14 +747,14 @@ pub fn get_containing_workspace_folder<'a>(
 }
 
 // callhierarchy.go:572
-struct CallSite {
-    declaration: P<Node>,
+struct CallSite<'db> {
+    declaration: P<'db, Node<'db>>,
     text_range: TextRange,
-    source_file: P<Node>,
+    source_file: P<'db, Node<'db>>,
 }
 
 // callhierarchy.go:539
-fn convert_entry_to_call_site(entry: &ReferenceEntry) -> Option<CallSite> {
+fn convert_entry_to_call_site<'db>(entry: &ReferenceEntry<'db>) -> Option<CallSite<'db>> {
     if entry.kind != EntryKind::Node {
         return None;
     }
@@ -773,16 +791,16 @@ fn convert_entry_to_call_site(entry: &ReferenceEntry) -> Option<CallSite> {
 }
 
 // callhierarchy.go:568
-fn get_call_site_group_key(site: &CallSite) -> NodeId {
+fn get_call_site_group_key(site: &CallSite<'_>) -> NodeId {
     ast::get_node_id(site.declaration)
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // callhierarchy.go:572
     fn convert_call_site_group_to_incoming_call(
         &self,
-        program: &Program,
-        entries: &[CallSite],
+        program: &Program<'db>,
+        entries: &[CallSite<'db>],
     ) -> Option<lsproto::CallHierarchyIncomingCall> {
         let mut from_ranges: Vec<lsproto::Range> = Vec::with_capacity(entries.len());
         from_ranges.extend(entries.iter().filter_map(|entry| {
@@ -808,26 +826,26 @@ impl LanguageService {
 
 // Go caches the source file, URI and position with `sync.Once`s; the searches of other projects read them on their threads.
 // callhierarchy.go:593
-pub struct IncomingEntry<'a> {
-    ls: &'a LanguageService,
-    node: P<Node>,
+pub struct IncomingEntry<'db, 'a> {
+    ls: &'a LanguageService<'db>,
+    node: P<'db, Node<'db>>,
 
-    source_file: OnceLock<P<SourceFile>>,
+    source_file: OnceLock<P<'db, SourceFile<'db>>>,
 
     document_uri: OnceLock<lsproto::DocumentUri>,
 
     position: OnceLock<lsproto::Position>,
 }
 
-impl IncomingEntry<'_> {
+impl<'db> IncomingEntry<'db, '_> {
     // callhierarchy.go:609
-    fn get_source_file(&self) -> P<SourceFile> {
+    fn get_source_file(&self) -> P<'db, SourceFile<'db>> {
         *self.source_file.get_or_init(|| ast::get_source_file_of_node(self.node).unwrap())
     }
 }
 
 // callhierarchy.go:616
-impl lsproto::HasTextDocumentURI for IncomingEntry<'_> {
+impl lsproto::HasTextDocumentURI for IncomingEntry<'_, '_> {
     fn text_document_uri(&self) -> &lsproto::DocumentUri {
         self.document_uri.get_or_init(|| {
             lsconv::file_name_to_document_uri(self.get_source_file().original_file_name())
@@ -836,7 +854,7 @@ impl lsproto::HasTextDocumentURI for IncomingEntry<'_> {
 }
 
 // callhierarchy.go:623
-impl lsproto::HasTextDocumentPosition for IncomingEntry<'_> {
+impl lsproto::HasTextDocumentPosition for IncomingEntry<'_, '_> {
     fn text_document_position(&self) -> lsproto::Position {
         *self.position.get_or_init(|| {
             let start = scanner::get_token_pos_of_node(
@@ -850,15 +868,15 @@ impl lsproto::HasTextDocumentPosition for IncomingEntry<'_> {
     }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // Gets the call sites that call into the provided call hierarchy declaration.
     // callhierarchy.go:632
     fn get_incoming_calls(
         &self,
         ctx: &Context,
-        _program: &Program,
-        declaration: P<Node>,
-        orchestrator: Option<&dyn CrossProjectOrchestrator>,
+        program: &Program<'db>,
+        declaration: P<'db, Node<'db>>,
+        orchestrator: Option<&dyn CrossProjectOrchestrator<'db>>,
     ) -> Result<lsproto::CallHierarchyIncomingCallsResponse, lsproto::Error> {
         // Source files and modules have no incoming calls.
         if ast::is_source_file(declaration)
@@ -893,6 +911,7 @@ impl LanguageService {
         };
 
         let mut result = self.handle_cross_project(
+            program.db,
             ctx,
             &incoming_entry,
             orchestrator,
@@ -929,8 +948,8 @@ impl LanguageService {
     fn symbol_and_entries_to_incoming_calls(
         &self,
         _ctx: &Context,
-        _params: &IncomingEntry,
-        data: &SymbolAndEntriesData,
+        _params: &IncomingEntry<'db, '_>,
+        data: &SymbolAndEntriesData<'db>,
         _options: SymbolEntryTransformOptions,
     ) -> Result<lsproto::CallHierarchyIncomingCallsResponse, lsproto::Error> {
         let program = self.get_program();
@@ -941,14 +960,14 @@ impl LanguageService {
                 .flat_map(|symbol_and_entry| symbol_and_entry.references.iter().cloned()),
         );
 
-        let mut call_sites: Vec<CallSite> = Vec::new();
+        let mut call_sites: Vec<CallSite<'db>> = Vec::new();
         call_sites.extend(ref_entries.iter().filter_map(|entry| convert_entry_to_call_site(entry)));
 
         if call_sites.is_empty() {
             return Ok(lsproto::CallHierarchyIncomingCallsOrNull::default());
         }
 
-        let mut grouped: OrderedMap<NodeId, Vec<CallSite>> = OrderedMap::default();
+        let mut grouped: OrderedMap<NodeId, Vec<CallSite<'db>>> = OrderedMap::default();
         for site in call_sites {
             let key = get_call_site_group_key(&site);
             grouped.entry(key).or_default().push(site);
@@ -965,15 +984,15 @@ impl LanguageService {
 }
 
 // callhierarchy.go:711
-struct CallSiteCollector<'a> {
-    program: &'a Program,
-    call_sites: Vec<CallSite>,
+struct CallSiteCollector<'db, 'a> {
+    program: &'a Program<'db>,
+    call_sites: Vec<CallSite<'db>>,
 }
 
-impl CallSiteCollector<'_> {
+impl<'db> CallSiteCollector<'db, '_> {
     // callhierarchy.go:716
-    fn record_call_site(&mut self, node: P<Node>) {
-        let target: Option<P<Node>> = if ast::is_tagged_template_expression(node) {
+    fn record_call_site(&mut self, node: P<'db, Node<'db>>) {
+        let target: Option<P<'db, Node<'db>>> = if ast::is_tagged_template_expression(node) {
             Some(node.as_tagged_template_expression().tag)
         } else if ast::is_jsx_opening_element(node) || ast::is_jsx_self_closing_element(node) {
             Some(node.tag_name())
@@ -1026,7 +1045,7 @@ impl CallSiteCollector<'_> {
     }
 
     // callhierarchy.go:769
-    fn collect(&mut self, node: Option<P<Node>>) {
+    fn collect(&mut self, node: Option<P<'db, Node<'db>>>) {
         let Some(node) = node else {
             return;
         };
@@ -1128,7 +1147,11 @@ impl CallSiteCollector<'_> {
 }
 
 // callhierarchy.go:869
-fn collect_call_sites(program: &Program, c: &mut Checker, node: P<Node>) -> Vec<CallSite> {
+fn collect_call_sites<'db>(
+    program: &Program<'db>,
+    c: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> Vec<CallSite<'db>> {
     let mut collector = CallSiteCollector { program, call_sites: Vec::new() };
 
     match node.kind() {
@@ -1212,12 +1235,12 @@ fn collect_call_sites(program: &Program, c: &mut Checker, node: P<Node>) -> Vec<
     collector.call_sites
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // callhierarchy.go:942
     fn convert_call_site_group_to_outgoing_call(
         &self,
-        program: &Program,
-        entries: &[CallSite],
+        program: &Program<'db>,
+        entries: &[CallSite<'db>],
     ) -> Option<lsproto::CallHierarchyOutgoingCall> {
         let mut from_ranges: Vec<lsproto::Range> = Vec::with_capacity(entries.len());
         from_ranges.extend(entries.iter().filter_map(|entry| {
@@ -1245,8 +1268,8 @@ impl LanguageService {
     // callhierarchy.go:964
     fn get_outgoing_calls(
         &self,
-        program: &Program,
-        declaration: P<Node>,
+        program: &Program<'db>,
+        declaration: P<'db, Node<'db>>,
     ) -> Vec<lsproto::CallHierarchyOutgoingCall> {
         if declaration.flags().intersects(NodeFlags::Ambient)
             || ast::is_method_signature_declaration(declaration)
@@ -1255,7 +1278,7 @@ impl LanguageService {
         }
 
         let mut c = program.get_type_checker(&Context::background());
-        let c: &mut Checker = &mut c;
+        let c: &mut Checker<'db> = &mut c;
 
         let call_sites = collect_call_sites(program, c, declaration);
 
@@ -1263,7 +1286,7 @@ impl LanguageService {
             return Vec::new();
         }
 
-        let mut grouped: OrderedMap<NodeId, Vec<CallSite>> = OrderedMap::default();
+        let mut grouped: OrderedMap<NodeId, Vec<CallSite<'db>>> = OrderedMap::default();
         for site in call_sites {
             let key = get_call_site_group_key(&site);
             grouped.entry(key).or_default().push(site);
@@ -1324,7 +1347,7 @@ impl LanguageService {
         &self,
         ctx: &Context,
         item: &lsproto::CallHierarchyItem,
-        orchestrator: Option<&dyn CrossProjectOrchestrator>,
+        orchestrator: Option<&dyn CrossProjectOrchestrator<'db>>,
     ) -> Result<lsproto::CallHierarchyIncomingCallsResponse, lsproto::Error> {
         let program = self.get_program();
         let file_name = item.uri.file_name();
@@ -1416,18 +1439,18 @@ impl LanguageService {
     // callhierarchy.go:1105
     fn call_hierarchy_declarations(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         position: lsproto::Position,
-        program: &Program,
+        program: &Program<'db>,
         allow_source_file: bool,
-    ) -> Vec<P<Node>> {
+    ) -> Vec<P<'db, Node<'db>>> {
         let positions = self.converters.from_lsp_position_for_source_file(
             file,
             position,
             Feature::CallHierarchy,
         );
-        let mut declarations: Vec<P<Node>> = Vec::new();
-        let mut seen: FxHashSet<P<Node>> = FxHashSet::default();
+        let mut declarations: Vec<P<'db, Node<'db>>> = Vec::new();
+        let mut seen: FxHashSet<P<'db, Node<'db>>> = FxHashSet::default();
         for mapped in positions {
             if !mapped.fidelity.is_single_segment() {
                 continue;

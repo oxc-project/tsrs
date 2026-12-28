@@ -20,7 +20,7 @@ use crate::signaturehelp::get_required_tuple_element_count;
 use crate::spanmap::Feature;
 use crate::utilities::get_leading_comment_ranges_of_node;
 
-impl LanguageService {
+impl LanguageService<'_> {
     // inlay_hints.go:24
     #[expect(
         clippy::unnecessary_wraps,
@@ -67,20 +67,20 @@ impl LanguageService {
 }
 
 // inlay_hints.go:60
-struct InlayHintState<'a> {
+struct InlayHintState<'db, 'a> {
     ctx: &'a Context,
     span: TextRange,
     preferences: &'a InlayHintsPreferences,
     quote_preference: QuotePreference,
-    file: P<SourceFile>,
-    checker: &'a mut Checker,
+    file: P<'db, SourceFile<'db>>,
+    checker: &'a mut Checker<'db>,
     converters: &'a Converters,
     result: Vec<lsproto::InlayHint>,
 }
 
-impl InlayHintState<'_> {
+impl<'db> InlayHintState<'db, '_> {
     // inlay_hints.go:71
-    fn visit(&mut self, node: P<Node>) -> bool {
+    fn visit(&mut self, node: P<'db, Node<'db>>) -> bool {
         if node.end() == node.pos() || node.flags().intersects(ast::NodeFlags::Reparsed) {
             return false;
         }
@@ -141,7 +141,7 @@ impl InlayHintState<'_> {
 
     // FunctionDeclaration | MethodDeclaration | GetAccessor | FunctionExpression | ArrowFunction
     // inlay_hints.go:116
-    fn visit_function_declaration_like_for_return_type(&mut self, decl: P<Node>) {
+    fn visit_function_declaration_like_for_return_type(&mut self, decl: P<'db, Node<'db>>) {
         if ast::is_arrow_function(decl)
             && astnav::find_child_of_kind(decl, Kind::OpenParenToken, self.file).is_none()
         {
@@ -175,7 +175,7 @@ impl InlayHintState<'_> {
     }
 
     // inlay_hints.go:150
-    fn visit_call_or_new_expression(&mut self, expr: P<Node>) {
+    fn visit_call_or_new_expression(&mut self, expr: P<'db, Node<'db>>) {
         let args = expr.arguments();
         if args.is_empty() {
             return;
@@ -266,7 +266,7 @@ impl InlayHintState<'_> {
     }
 
     // inlay_hints.go:227
-    fn visit_enum_member(&mut self, member: P<Node>) {
+    fn visit_enum_member(&mut self, member: P<'db, Node<'db>>) {
         if member.initializer().is_some() {
             return;
         }
@@ -280,7 +280,7 @@ impl InlayHintState<'_> {
     }
 
     // inlay_hints.go:238
-    fn visit_variable_like_declaration(&mut self, decl: P<Node>) {
+    fn visit_variable_like_declaration(&mut self, decl: P<'db, Node<'db>>) {
         let missing_initializer_without_specific_property_type = decl.initializer().is_none()
             && (!ast::is_property_declaration(decl)
                 || self.checker.get_type_at_location(decl).flags().intersects(TypeFlags::Any));
@@ -322,7 +322,7 @@ impl InlayHintState<'_> {
     }
 
     // inlay_hints.go:274
-    fn visit_function_like_for_parameter_type(&mut self, node: P<Node>) {
+    fn visit_function_like_for_parameter_type(&mut self, node: P<'db, Node<'db>>) {
         let signature = self.checker.get_signature_from_declaration_exported(node);
 
         let mut pos = 0;
@@ -343,7 +343,11 @@ impl InlayHintState<'_> {
     }
 
     // inlay_hints.go:298
-    fn add_parameter_type_hint(&mut self, node: P<Node>, symbol: Option<P<Symbol>>) {
+    fn add_parameter_type_hint(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        symbol: Option<P<'db, Symbol<'db>>>,
+    ) {
         let type_annotation = node.type_node();
         let Some(symbol) = symbol.filter(|_| type_annotation.is_none()) else {
             return;
@@ -365,7 +369,7 @@ impl InlayHintState<'_> {
     // inlay_hints.go:316
     fn get_parameter_declaration_type_hints(
         &mut self,
-        symbol: P<Symbol>,
+        symbol: P<'db, Symbol<'db>>,
     ) -> Option<lsproto::StringOrInlayHintLabelParts> {
         let value_declaration =
             symbol.value_declaration().filter(|d| ast::is_parameter_declaration(*d))?;
@@ -380,7 +384,10 @@ impl InlayHintState<'_> {
     }
 
     // inlay_hints.go:330
-    fn type_to_inlay_hint_parts(&mut self, t: P<Type>) -> lsproto::StringOrInlayHintLabelParts {
+    fn type_to_inlay_hint_parts(
+        &mut self,
+        t: P<'db, Type<'db>>,
+    ) -> lsproto::StringOrInlayHintLabelParts {
         let flags = Flags::IgnoreErrors
             | Flags::AllowUniqueESSymbolType
             | Flags::UseAliasDefinedOutsideCurrentScope;
@@ -403,7 +410,7 @@ impl InlayHintState<'_> {
     // inlay_hints.go:342
     fn type_predicate_to_inlay_hint_parts(
         &mut self,
-        type_predicate: P<TypePredicate>,
+        type_predicate: P<'db, TypePredicate<'db>>,
     ) -> lsproto::StringOrInlayHintLabelParts {
         let flags = Flags::IgnoreErrors
             | Flags::AllowUniqueESSymbolType
@@ -476,7 +483,7 @@ impl InlayHintState<'_> {
     fn add_parameter_hints(
         &mut self,
         text: &str,
-        parameter: P<Node>,
+        parameter: P<'db, Node<'db>>,
         position: u32,
         is_first_variadic_argument: bool,
     ) {
@@ -521,7 +528,7 @@ fn should_show_literal_parameter_name_hints_only(preferences: &InlayHintsPrefere
 
 // node is FunctionDeclaration | ArrowFunction | FunctionExpression | MethodDeclaration | GetAccessor
 // inlay_hints.go:418
-fn is_signature_supporting_return_annotation(node: P<Node>) -> bool {
+fn is_signature_supporting_return_annotation<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_arrow_function(node)
         || ast::is_function_expression(node)
         || ast::is_function_declaration(node)
@@ -530,7 +537,7 @@ fn is_signature_supporting_return_annotation(node: P<Node>) -> bool {
 }
 
 // inlay_hints.go:423
-fn is_hintable_declaration(node: P<Node>) -> bool {
+fn is_hintable_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     if (ast::is_part_of_parameter_declaration(node)
         || ast::is_variable_declaration(node) && ast::is_var_const(node))
         && node.initializer().is_some()
@@ -545,7 +552,7 @@ fn is_hintable_declaration(node: P<Node>) -> bool {
 }
 
 // inlay_hints.go:433
-fn is_hintable_literal(node: P<Node>) -> bool {
+fn is_hintable_literal<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::PrefixUnaryExpression => {
             let operand = node.as_prefix_unary_expression().operand;
@@ -569,14 +576,14 @@ fn is_hintable_literal(node: P<Node>) -> bool {
 }
 
 // inlay_hints.go:448
-fn is_module_reference_type(t: P<Type>) -> bool {
+fn is_module_reference_type<'db>(t: P<'db, Type<'db>>) -> bool {
     t.symbol().is_some_and(|symbol| symbol.flags().intersects(SymbolFlags::Module))
 }
 
 // The closures of getInlayHintLabelParts share `parts`.
-struct LabelPartsBuilder<'a, 'b> {
-    state: &'a InlayHintState<'b>,
-    id_to_symbol: &'a FxHashMap<P<Node>, P<Symbol>>,
+struct LabelPartsBuilder<'db, 'a, 'b> {
+    state: &'a InlayHintState<'db, 'b>,
+    id_to_symbol: &'a FxHashMap<P<'db, Node<'db>>, P<'db, Symbol<'db>>>,
     parts: Vec<lsproto::InlayHintLabelPart>,
 }
 
@@ -584,8 +591,8 @@ fn part(value: impl Into<String>) -> lsproto::InlayHintLabelPart {
     lsproto::InlayHintLabelPart { value: value.into(), ..Default::default() }
 }
 
-impl LabelPartsBuilder<'_, '_> {
-    fn visit_for_display_parts(&mut self, node: Option<P<Node>>) {
+impl<'db> LabelPartsBuilder<'db, '_, '_> {
+    fn visit_for_display_parts(&mut self, node: Option<P<'db, Node<'db>>>) {
         let Some(node) = node else {
             return;
         };
@@ -604,7 +611,7 @@ impl LabelPartsBuilder<'_, '_> {
         match node.kind() {
             Kind::Identifier => {
                 let identifier_text = node.text();
-                let mut name: Option<P<Node>> = None;
+                let mut name: Option<P<'db, Node<'db>>> = None;
                 if let Some(symbol) = self.id_to_symbol.get(&node)
                     && !symbol.declarations().is_empty()
                 {
@@ -945,7 +952,7 @@ impl LabelPartsBuilder<'_, '_> {
         }
     }
 
-    fn visit_display_part_list(&mut self, nodes: &[P<Node>], separator: &str) {
+    fn visit_display_part_list(&mut self, nodes: &[P<'db, Node<'db>>], separator: &str) {
         for (i, &n) in nodes.iter().enumerate() {
             if i > 0 {
                 self.parts.push(part(separator));
@@ -954,7 +961,7 @@ impl LabelPartsBuilder<'_, '_> {
         }
     }
 
-    fn visit_parameters_and_type_parameters(&mut self, node: P<Node>) {
+    fn visit_parameters_and_type_parameters(&mut self, node: P<'db, Node<'db>>) {
         if !node.type_parameters().is_empty() {
             self.parts.push(part("<"));
             self.visit_display_part_list(node.type_parameters(), ", ");
@@ -966,12 +973,12 @@ impl LabelPartsBuilder<'_, '_> {
     }
 }
 
-impl InlayHintState<'_> {
+impl<'db> InlayHintState<'db, '_> {
     // inlay_hints.go:453
     fn get_inlay_hint_label_parts(
         &self,
-        node: P<Node>,
-        id_to_symbol: &FxHashMap<P<Node>, P<Symbol>>,
+        node: P<'db, Node<'db>>,
+        id_to_symbol: &FxHashMap<P<'db, Node<'db>>, P<'db, Symbol<'db>>>,
     ) -> Vec<lsproto::InlayHintLabelPart> {
         let mut b = LabelPartsBuilder { state: self, id_to_symbol, parts: Vec::new() };
         b.visit_for_display_parts(Some(node));
@@ -979,7 +986,11 @@ impl InlayHintState<'_> {
     }
 
     // inlay_hints.go:799
-    fn get_node_display_part(&self, text: &str, node: P<Node>) -> lsproto::InlayHintLabelPart {
+    fn get_node_display_part(
+        &self,
+        text: &str,
+        node: P<'db, Node<'db>>,
+    ) -> lsproto::InlayHintLabelPart {
         let file = ast::get_source_file_of_node(node).unwrap();
         let pos = astnav::get_start_of_node(node, file, false /*includeJSDoc*/);
         let end = node.end().expect_source("inlay-hint targets have source positions");
@@ -1002,7 +1013,7 @@ impl InlayHintState<'_> {
     }
 
     // inlay_hints.go:816
-    fn get_literal_text(&self, node: P<Node>) -> String {
+    fn get_literal_text(&self, node: P<'db, Node<'db>>) -> String {
         match node.kind() {
             Kind::StringLiteral => {
                 if self.quote_preference == QuotePreference::Single {
@@ -1035,22 +1046,22 @@ impl InlayHintState<'_> {
 }
 
 // inlay_hints.go:840
-struct ParameterInfo {
-    parameter: P<Node>,
+struct ParameterInfo<'db> {
+    parameter: P<'db, Node<'db>>,
     name: String,
     is_rest_parameter: bool,
 }
 
-impl InlayHintState<'_> {
+impl<'db> InlayHintState<'db, '_> {
     // inlay_hints.go:846
     fn get_parameter_identifier_info_at_position(
         &mut self,
-        signature: P<Signature>,
+        signature: P<'db, Signature<'db>>,
         pos: usize,
         argument_count: Option<usize>,
         offset_from_end: Option<usize>,
         uncertain_tuple_spread: bool,
-    ) -> Option<ParameterInfo> {
+    ) -> Option<ParameterInfo<'db>> {
         let parameters = signature.parameters();
         let param_count = parameters.len() - usize::from(signature.has_rest_parameter());
         if pos < param_count {
@@ -1067,8 +1078,8 @@ impl InlayHintState<'_> {
             });
         }
 
-        let mut rest_parameter: Option<P<Symbol>> = None;
-        let mut rest_id: Option<P<Node>> = None;
+        let mut rest_parameter: Option<P<'db, Symbol<'db>>> = None;
+        let mut rest_id: Option<P<'db, Node<'db>>> = None;
         if param_count < parameters.len() {
             rest_parameter = Some(parameters[param_count]);
             rest_id = get_parameter_declaration_identifier(parameters[param_count]);
@@ -1166,7 +1177,9 @@ impl InlayHintState<'_> {
 }
 
 // inlay_hints.go:948
-fn get_parameter_declaration_identifier(symbol: P<Symbol>) -> Option<P<Node>> {
+fn get_parameter_declaration_identifier<'db>(
+    symbol: P<'db, Symbol<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let value_declaration = symbol.value_declaration()?;
     if ast::is_parameter_declaration(value_declaration)
         && ast::is_identifier(value_declaration.name().unwrap())
@@ -1177,8 +1190,8 @@ fn get_parameter_declaration_identifier(symbol: P<Symbol>) -> Option<P<Node>> {
 }
 
 // inlay_hints.go:955
-fn identifier_or_access_expression_postfix_matches_parameter_name(
-    expr: P<Node>,
+fn identifier_or_access_expression_postfix_matches_parameter_name<'db>(
+    expr: P<'db, Node<'db>>,
     parameter_name: &str,
 ) -> bool {
     if ast::is_identifier(expr) {
@@ -1190,9 +1203,13 @@ fn identifier_or_access_expression_postfix_matches_parameter_name(
     false
 }
 
-impl InlayHintState<'_> {
+impl<'db> InlayHintState<'db, '_> {
     // inlay_hints.go:965
-    fn leading_comments_contains_parameter_name(&self, node: P<Node>, name: &str) -> bool {
+    fn leading_comments_contains_parameter_name(
+        &self,
+        node: P<'db, Node<'db>>,
+        name: &str,
+    ) -> bool {
         if !scanner::is_identifier_text(name, self.file.language_variant.get()) {
             return false;
         }
@@ -1212,7 +1229,7 @@ impl InlayHintState<'_> {
     }
 
     // inlay_hints.go:984
-    fn get_type_annotation_position(&self, decl: P<Node>) -> u32 {
+    fn get_type_annotation_position(&self, decl: P<'db, Node<'db>>) -> u32 {
         if let Some(close_paren_token) =
             astnav::find_child_of_kind(decl, Kind::CloseParenToken, self.file)
         {

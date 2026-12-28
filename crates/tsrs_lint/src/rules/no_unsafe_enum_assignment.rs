@@ -62,18 +62,20 @@ impl MessageId {
 
 /// Go `enumTypeChecker` plus the rule's `checked` set; a rule instance lives for one file.
 #[derive(Default)]
-pub struct NoUnsafeEnumAssignment {
-    generic_types: FxHashMap<P<Type>, bool>,
-    mismatches: FxHashMap<(P<Type>, P<Type>), bool>,
-    aligned_targets: FxHashMap<(P<Type>, P<Type>), bool>,
-    checked: FxHashSet<P<Node>>,
+pub struct NoUnsafeEnumAssignment<'db> {
+    generic_types: FxHashMap<P<'db, Type<'db>>, bool>,
+    mismatches: FxHashMap<(P<'db, Type<'db>>, P<'db, Type<'db>>), bool>,
+    checked: FxHashSet<P<'db, Node<'db>>>,
 }
 
-fn constraint(checker: &mut Checker, t: P<Type>) -> P<Type> {
+fn constraint<'db>(checker: &mut Checker<'db>, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
     checker.get_base_constraint_of_type(t).unwrap_or(t)
 }
 
-fn type_arguments(checker: &mut Checker, t: P<Type>) -> &'static [P<Type>] {
+fn type_arguments<'db>(
+    checker: &mut Checker<'db>,
+    t: P<'db, Type<'db>>,
+) -> &'db [P<'db, Type<'db>>] {
     if t.flags().intersects(TypeFlags::Object)
         && t.object_flags().intersects(ObjectFlags::Reference)
     {
@@ -83,13 +85,17 @@ fn type_arguments(checker: &mut Checker, t: P<Type>) -> &'static [P<Type>] {
     }
 }
 
-fn primitive_like(t: P<Type>, flags: TypeFlags) -> bool {
+fn primitive_like<'db>(t: P<'db, Type<'db>>, flags: TypeFlags) -> bool {
     union_type_parts(&t)
         .iter()
         .all(|part| intersection_type_parts(part).iter().any(|part| part.flags().intersects(flags)))
 }
 
-fn direct_mismatch(checker: &mut Checker, sender: P<Type>, receiver: P<Type>) -> bool {
+fn direct_mismatch<'db>(
+    checker: &mut Checker<'db>,
+    sender: P<'db, Type<'db>>,
+    receiver: P<'db, Type<'db>>,
+) -> bool {
     let receiver_enums = utils::get_enum_types(checker, receiver);
     let mut non_enums = Vec::new();
     let mut number_enum = false;
@@ -125,13 +131,13 @@ fn direct_mismatch(checker: &mut Checker, sender: P<Type>, receiver: P<Type>) ->
 }
 
 /// The quoted enum names reachable from `types`, sorted and joined by ", ".
-fn describe(checker: &mut Checker, types: &[P<Type>]) -> String {
-    fn visit(
-        checker: &mut Checker,
-        t: P<Type>,
+fn describe<'db>(checker: &mut Checker<'db>, types: &[P<'db, Type<'db>>]) -> String {
+    fn visit<'db>(
+        checker: &mut Checker<'db>,
+        t: P<'db, Type<'db>>,
         depth: u32,
         names: &mut FxHashSet<String>,
-        visited: &mut FxHashMap<P<Type>, u32>,
+        visited: &mut FxHashMap<P<'db, Type<'db>>, u32>,
     ) {
         if depth > MAXIMUM_TYPE_COMPARISON_DEPTH {
             return;
@@ -165,7 +171,10 @@ fn describe(checker: &mut Checker, types: &[P<Type>]) -> String {
     names.join(", ")
 }
 
-fn mapped_key_constraint_types(checker: &mut Checker, declaration: P<Node>) -> Vec<P<Type>> {
+fn mapped_key_constraint_types<'db>(
+    checker: &mut Checker<'db>,
+    declaration: P<'db, Node<'db>>,
+) -> Vec<P<'db, Type<'db>>> {
     if !matches!(
         declaration.kind(),
         Kind::GetAccessor
@@ -226,16 +235,16 @@ fn mapped_key_constraint_types(checker: &mut Checker, declaration: P<Node>) -> V
 }
 
 /// Go `functionSignature`.
-struct FunctionSignature {
-    parameters: Vec<P<Type>>,
-    rest: Vec<P<Type>>,
+struct FunctionSignature<'db> {
+    parameters: Vec<P<'db, Type<'db>>>,
+    rest: Vec<P<'db, Type<'db>>>,
     rest_index: usize,
     index: usize,
     consumed: bool,
 }
 
-impl FunctionSignature {
-    fn new(checker: &mut Checker, node: P<Node>) -> Self {
+impl<'db> FunctionSignature<'db> {
+    fn new(checker: &mut Checker<'db>, node: P<'db, Node<'db>>) -> Self {
         let signature = checker.get_resolved_signature(node, None, CheckMode::Normal);
         let mut result = Self {
             parameters: Vec::new(),
@@ -269,7 +278,7 @@ impl FunctionSignature {
         result
     }
 
-    fn next(&mut self) -> Option<P<Type>> {
+    fn next(&mut self) -> Option<P<'db, Type<'db>>> {
         let index = self.index;
         self.index += 1;
         if index < self.parameters.len() && !self.consumed {
@@ -285,7 +294,12 @@ impl FunctionSignature {
     }
 }
 
-fn report(context: &mut RuleContext<'_>, node: P<Node>, id: MessageId, types: &[P<Type>]) {
+fn report<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    id: MessageId,
+    types: &[P<'db, Type<'db>>],
+) {
     let names = describe(context.checker, types);
     let node = ast::skip_parentheses(node);
     let mut range = trim_node_range(context.source_file, node);
@@ -295,7 +309,11 @@ fn report(context: &mut RuleContext<'_>, node: P<Node>, id: MessageId, types: &[
     context.report_range(range, id.message(&names));
 }
 
-fn check_mutation(context: &mut RuleContext<'_>, target: P<Node>, reporting: P<Node>) {
+fn check_mutation<'db>(
+    context: &mut RuleContext<'db, '_>,
+    target: P<'db, Node<'db>>,
+    reporting: P<'db, Node<'db>>,
+) {
     let t = context.checker.get_type_at_location(target);
     let constrained = constraint(context.checker, t);
     if !utils::get_enum_types(context.checker, constrained).is_empty() {
@@ -303,7 +321,7 @@ fn check_mutation(context: &mut RuleContext<'_>, target: P<Node>, reporting: P<N
     }
 }
 
-fn parent_function(node: P<Node>) -> Option<P<Node>> {
+fn parent_function<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     let mut current = node.parent();
     while let Some(node) = current {
         if ast::is_function_like_declaration(node) {
@@ -314,108 +332,16 @@ fn parent_function(node: P<Node>) -> Option<P<Node>> {
     None
 }
 
-/// Go `alignmentWalk`.
-struct AlignmentWalk {
-    sender_parameters: &'static [P<Type>],
-    receiver_parameters: &'static [P<Type>],
-    visited: FxHashSet<(P<Type>, P<Type>)>,
-    matched: Vec<bool>,
-    conflict: bool,
-}
-
-impl AlignmentWalk {
-    fn members(&mut self, checker: &mut Checker, sender: P<Type>, receiver: P<Type>, depth: u32) {
-        for &receiver_property in checker.get_properties_of_type(receiver) {
-            if let Some(sender_property) =
-                checker.get_property_of_type(sender, receiver_property.name())
-            {
-                let sender_type = checker.get_type_of_symbol(sender_property);
-                let receiver_type = checker.get_type_of_symbol(receiver_property);
-                self.types(checker, sender_type, receiver_type, depth + 1);
-            }
-        }
-        let sender_element = checker.get_number_index_type(sender);
-        let receiver_element = checker.get_number_index_type(receiver);
-        if let (Some(sender_element), Some(receiver_element)) = (sender_element, receiver_element) {
-            self.types(checker, sender_element, receiver_element, depth + 1);
-        }
-    }
-
-    fn types(&mut self, checker: &mut Checker, sender: P<Type>, receiver: P<Type>, depth: u32) {
-        if self.conflict || depth > MAXIMUM_TYPE_COMPARISON_DEPTH {
-            return;
-        }
-        let sender_index = self.sender_parameters.iter().position(|&t| t == sender);
-        let receiver_index = self.receiver_parameters.iter().position(|&t| t == receiver);
-        match (sender_index, receiver_index) {
-            (None, None) => {}
-            (Some(sender_index), Some(receiver_index)) if sender_index == receiver_index => {
-                self.matched[receiver_index] = true;
-                return;
-            }
-            _ => {
-                self.conflict = true;
-                return;
-            }
-        }
-        if !self.visited.insert((sender, receiver)) {
-            return;
-        }
-        for parts in [union_type_parts, intersection_type_parts] {
-            let sender_parts = parts(&sender);
-            let receiver_parts = parts(&receiver);
-            if sender_parts.len() > 1 || receiver_parts.len() > 1 {
-                if sender_parts.len() == receiver_parts.len() {
-                    for (&sender_part, &receiver_part) in sender_parts.iter().zip(receiver_parts) {
-                        self.types(checker, sender_part, receiver_part, depth);
-                    }
-                }
-                return;
-            }
-        }
-        if !sender.flags().intersects(TypeFlags::Object)
-            || !receiver.flags().intersects(TypeFlags::Object)
-        {
-            return;
-        }
-        if sender.object_flags().intersects(ObjectFlags::Reference)
-            && receiver.object_flags().intersects(ObjectFlags::Reference)
-        {
-            if sender.target() == receiver.target() {
-                let sender_arguments = checker.get_type_arguments(sender);
-                let receiver_arguments = checker.get_type_arguments(receiver);
-                for (&argument, &receiver_argument) in
-                    sender_arguments.iter().zip(receiver_arguments)
-                {
-                    self.types(checker, argument, receiver_argument, depth + 1);
-                }
-            }
-            return;
-        }
-        let sender_signatures = checker.get_signatures_of_type(sender, SignatureKind::Call);
-        let receiver_signatures = checker.get_signatures_of_type(receiver, SignatureKind::Call);
-        if sender_signatures.len() == receiver_signatures.len() {
-            for (&sender_signature, &receiver_signature) in
-                sender_signatures.iter().zip(receiver_signatures)
-            {
-                for (&sender_parameter, &receiver_parameter) in
-                    sender_signature.parameters().iter().zip(receiver_signature.parameters())
-                {
-                    let sender_type = checker.get_type_of_symbol(sender_parameter);
-                    let receiver_type = checker.get_type_of_symbol(receiver_parameter);
-                    self.types(checker, sender_type, receiver_type, depth + 1);
-                }
-                let sender_type = checker.get_return_type_of_signature(sender_signature);
-                let receiver_type = checker.get_return_type_of_signature(receiver_signature);
-                self.types(checker, sender_type, receiver_type, depth + 1);
-            }
-        }
-        self.members(checker, sender, receiver, depth);
+fn literal_member_name<'db>(t: P<'db, Type<'db>>) -> Option<String> {
+    match t.as_literal_type().value()? {
+        LiteralValue::String(value) => Some(value.to_string()),
+        LiteralValue::Number(value) => Some(value.to_string()),
+        LiteralValue::Boolean(_) | LiteralValue::BigInt(_) => None,
     }
 }
 
-impl NoUnsafeEnumAssignment {
-    fn is_generic(&mut self, checker: &mut Checker, t: P<Type>) -> bool {
+impl<'db> NoUnsafeEnumAssignment<'db> {
+    fn is_generic(&mut self, checker: &mut Checker<'db>, t: P<'db, Type<'db>>) -> bool {
         if let Some(&generic) = self.generic_types.get(&t) {
             return generic;
         }
@@ -437,41 +363,12 @@ impl NoUnsafeEnumAssignment {
         generic
     }
 
-    /// Whether the type arguments of instances of two generic types can be compared by position.
-    ///
-    /// For different generic types, the declared members are walked side by side: every type
-    /// parameter of the receiver must meet the type parameter at the same position in the sender,
-    /// and no type parameter may meet one at another position or another type.
-    fn type_arguments_aligned(
+    fn mismatch(
         &mut self,
-        checker: &mut Checker,
-        sender_target: P<Type>,
-        receiver_target: P<Type>,
+        checker: &mut Checker<'db>,
+        sender: P<'db, Type<'db>>,
+        receiver: P<'db, Type<'db>>,
     ) -> bool {
-        if sender_target == receiver_target {
-            return true;
-        }
-        if let Some(&aligned) = self.aligned_targets.get(&(sender_target, receiver_target)) {
-            return aligned;
-        }
-        let sender_parameters = sender_target.as_interface_type().type_parameters();
-        let receiver_parameters = receiver_target.as_interface_type().type_parameters();
-        let mut walk = AlignmentWalk {
-            sender_parameters,
-            receiver_parameters,
-            visited: FxHashSet::default(),
-            matched: vec![false; receiver_parameters.len()],
-            conflict: false,
-        };
-        walk.members(checker, sender_target, receiver_target, 0);
-        let aligned = !walk.conflict
-            && sender_parameters.len() == receiver_parameters.len()
-            && !walk.matched.contains(&false);
-        self.aligned_targets.insert((sender_target, receiver_target), aligned);
-        aligned
-    }
-
-    fn mismatch(&mut self, checker: &mut Checker, sender: P<Type>, receiver: P<Type>) -> bool {
         if let Some(&mismatch) = self.mismatches.get(&(sender, receiver)) {
             return mismatch;
         }
@@ -483,10 +380,10 @@ impl NoUnsafeEnumAssignment {
 
     fn deep_mismatch(
         &mut self,
-        checker: &mut Checker,
-        sender: P<Type>,
-        receiver: P<Type>,
-        visited: &mut FxHashMap<(P<Type>, P<Type>, bool), u32>,
+        checker: &mut Checker<'db>,
+        sender: P<'db, Type<'db>>,
+        receiver: P<'db, Type<'db>>,
+        visited: &mut FxHashMap<(P<'db, Type<'db>>, P<'db, Type<'db>>, bool), u32>,
         depth: u32,
         within_generic_members: bool,
     ) -> bool {
@@ -585,7 +482,7 @@ impl NoUnsafeEnumAssignment {
         false
     }
 
-    fn mark_checked(&mut self, node: P<Node>) {
+    fn mark_checked(&mut self, node: P<'db, Node<'db>>) {
         let node = ast::skip_parentheses(node);
         self.checked.insert(node);
         match node.kind() {
@@ -627,9 +524,13 @@ impl NoUnsafeEnumAssignment {
     }
 
     /// `(a & b)`, `(a | b)`, `(a ^ b)` and `~a` whose operands are all safe for `receiver`.
-    fn safe_bitwise(checker: &mut Checker, node: P<Node>, receiver: P<Type>) -> bool {
+    fn safe_bitwise(
+        checker: &mut Checker<'db>,
+        node: P<'db, Node<'db>>,
+        receiver: P<'db, Type<'db>>,
+    ) -> bool {
         let node = ast::skip_parentheses(node);
-        let safe_operand = |checker: &mut Checker, operand: P<Node>| {
+        let safe_operand = |checker: &mut Checker<'db>, operand: P<'db, Node<'db>>| {
             Self::safe_bitwise(checker, operand, receiver) || {
                 let operand_type = checker.get_type_at_location(operand);
                 !direct_mismatch(checker, operand_type, receiver)
@@ -654,10 +555,10 @@ impl NoUnsafeEnumAssignment {
 
     fn unsafe_assignment(
         &mut self,
-        checker: &mut Checker,
-        sender_node: P<Node>,
-        receiver: P<Type>,
-        sender: Option<P<Type>>,
+        checker: &mut Checker<'db>,
+        sender_node: P<'db, Node<'db>>,
+        receiver: P<'db, Type<'db>>,
+        sender: Option<P<'db, Type<'db>>>,
     ) -> bool {
         let sender = sender.unwrap_or_else(|| checker.get_type_at_location(sender_node));
         self.mismatch(checker, sender, receiver)
@@ -666,12 +567,12 @@ impl NoUnsafeEnumAssignment {
 
     fn check_assignment(
         &mut self,
-        context: &mut RuleContext<'_>,
-        receiver: P<Type>,
-        sender: P<Node>,
-        reporting: P<Node>,
+        context: &mut RuleContext<'db, '_>,
+        receiver: P<'db, Type<'db>>,
+        sender: P<'db, Node<'db>>,
+        reporting: P<'db, Node<'db>>,
         id: MessageId,
-        sender_type: Option<P<Type>>,
+        sender_type: Option<P<'db, Type<'db>>>,
     ) {
         let sender = ast::skip_parentheses(sender);
         if matches!(sender.kind(), Kind::ArrayLiteralExpression | Kind::ObjectLiteralExpression)
@@ -685,9 +586,9 @@ impl NoUnsafeEnumAssignment {
 
     fn check_arguments(
         &mut self,
-        context: &mut RuleContext<'_>,
-        node: P<Node>,
-        arguments: &[P<Node>],
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+        arguments: &[P<'db, Node<'db>>],
         tagged: bool,
     ) {
         let mut signature = FunctionSignature::new(context.checker, node);
@@ -735,7 +636,12 @@ impl NoUnsafeEnumAssignment {
         }
     }
 
-    fn check_return(&mut self, context: &mut RuleContext<'_>, sender: P<Node>, reporting: P<Node>) {
+    fn check_return(
+        &mut self,
+        context: &mut RuleContext<'db, '_>,
+        sender: P<'db, Node<'db>>,
+        reporting: P<'db, Node<'db>>,
+    ) {
         let Some(function) = parent_function(sender) else {
             return;
         };
@@ -760,10 +666,10 @@ impl NoUnsafeEnumAssignment {
 
     fn check_contextual(
         &mut self,
-        context: &mut RuleContext<'_>,
-        receiver_node: P<Node>,
-        sender: P<Node>,
-        reporting: P<Node>,
+        context: &mut RuleContext<'db, '_>,
+        receiver_node: P<'db, Node<'db>>,
+        sender: P<'db, Node<'db>>,
+        reporting: P<'db, Node<'db>>,
     ) {
         if let Some(receiver) =
             context.checker.get_contextual_type(receiver_node, ContextFlags::None)
@@ -779,7 +685,11 @@ impl NoUnsafeEnumAssignment {
         }
     }
 
-    fn check_property_declaration(&mut self, context: &mut RuleContext<'_>, node: P<Node>) {
+    fn check_property_declaration(
+        &mut self,
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+    ) {
         let Some(initializer) = node.initializer() else {
             return;
         };
@@ -828,7 +738,11 @@ impl NoUnsafeEnumAssignment {
         self.check_assignment(context, receiver, initializer, node, MessageId::Assignment, None);
     }
 
-    fn check_element_access(&mut self, context: &mut RuleContext<'_>, node: P<Node>) {
+    fn check_element_access(
+        &mut self,
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+    ) {
         let expression = node.as_element_access_expression();
         let Some(symbol) = context.checker.get_symbol_at_location_exported(expression.expression)
         else {
@@ -854,7 +768,7 @@ impl NoUnsafeEnumAssignment {
     }
 }
 
-impl Rule for NoUnsafeEnumAssignment {
+impl<'db> Rule<'db> for NoUnsafeEnumAssignment<'db> {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -883,7 +797,12 @@ impl Rule for NoUnsafeEnumAssignment {
         )
     }
 
-    fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(
+        &mut self,
+        listener: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         match listener {
             Listener::ExpressionEnter(Kind::ArrayLiteralExpression) => {
                 if self.checked.contains(&node) {

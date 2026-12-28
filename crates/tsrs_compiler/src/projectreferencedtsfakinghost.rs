@@ -9,16 +9,16 @@ use tsrs_vfs::{Entries, FS, FileInfo, cachedvfs};
 
 use crate::projectreferencefilemapper::ProjectReferenceFileMapper;
 
-struct ProjectReferenceDtsFakingHost {
+struct ProjectReferenceDtsFakingHost<'db> {
     current_directory: String,
-    fs: cachedvfs::FS<ProjectReferenceDtsFakingVfs>,
+    fs: cachedvfs::FS<ProjectReferenceDtsFakingVfs<'db>>,
 }
 
 // projectreferencedtsfakinghost.go:22
-pub(crate) fn new_project_reference_dts_faking_host(
-    host: Arc<dyn ResolutionHost>,
-    references: Arc<ProjectReferenceFileMapper>,
-) -> Arc<dyn ResolutionHost> {
+pub(crate) fn new_project_reference_dts_faking_host<'db>(
+    host: Arc<dyn ResolutionHost<'db> + 'db>,
+    references: Arc<ProjectReferenceFileMapper<'db>>,
+) -> Arc<dyn ResolutionHost<'db> + 'db> {
     // Create a new host that will fake the dts files
     Arc::new(ProjectReferenceDtsFakingHost {
         current_directory: host.get_current_directory().to_string(),
@@ -30,7 +30,7 @@ pub(crate) fn new_project_reference_dts_faking_host(
     })
 }
 
-impl ResolutionHost for ProjectReferenceDtsFakingHost {
+impl<'db> ResolutionHost<'db> for ProjectReferenceDtsFakingHost<'db> {
     // projectreferencedtsfakinghost.go:35
     fn fs(&self) -> &dyn FS {
         &self.fs
@@ -42,13 +42,13 @@ impl ResolutionHost for ProjectReferenceDtsFakingHost {
     }
 }
 
-pub struct ProjectReferenceDtsFakingVfs {
-    pub host: Arc<dyn ResolutionHost>,
-    pub project_reference_file_mapper: Arc<ProjectReferenceFileMapper>,
+pub struct ProjectReferenceDtsFakingVfs<'db> {
+    pub host: Arc<dyn ResolutionHost<'db> + 'db>,
+    pub project_reference_file_mapper: Arc<ProjectReferenceFileMapper<'db>>,
     pub known_symlinks: KnownSymlinks,
 }
 
-impl FS for ProjectReferenceDtsFakingVfs {
+impl FS for ProjectReferenceDtsFakingVfs<'_> {
     // projectreferencedtsfakinghost.go:53
     fn use_case_sensitive_file_names(&self) -> bool {
         self.host.fs().use_case_sensitive_file_names()
@@ -120,7 +120,7 @@ impl FS for ProjectReferenceDtsFakingVfs {
     }
 }
 
-impl ProjectReferenceDtsFakingVfs {
+impl ProjectReferenceDtsFakingVfs<'_> {
     // projectreferencedtsfakinghost.go:123
     fn to_path(&self, path: &str) -> Path {
         tspath::to_path(

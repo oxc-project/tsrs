@@ -38,14 +38,14 @@ impl MessageId {
     }
 }
 
-fn can_be_undefined(ty: P<Type>) -> bool {
+fn can_be_undefined<'db>(ty: P<'db, Type<'db>>) -> bool {
     ty.flags().intersects(TypeFlags::Any | TypeFlags::Unknown)
         || utils::union_type_parts(&ty)
             .iter()
             .any(|part| part.flags().intersects(TypeFlags::Undefined))
 }
 
-fn property_name(mut node: P<Node>) -> Option<&'static str> {
+fn property_name<'db>(mut node: P<'db, Node<'db>>) -> Option<&'db str> {
     if node.kind() == Kind::ComputedPropertyName {
         node = node.as_computed_property_name().expression;
     }
@@ -59,7 +59,11 @@ fn property_name(mut node: P<Node>) -> Option<&'static str> {
     }
 }
 
-fn array_element_type(context: &mut RuleContext<'_>, ty: P<Type>, index: usize) -> Option<P<Type>> {
+fn array_element_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    ty: P<'db, Type<'db>>,
+    index: usize,
+) -> Option<P<'db, Type<'db>>> {
     if ty.is_tuple_type()
         && let Some(&argument) = context.checker.get_type_arguments(ty).get(index)
     {
@@ -68,7 +72,7 @@ fn array_element_type(context: &mut RuleContext<'_>, ty: P<Type>, index: usize) 
     context.checker.get_number_index_type(ty)
 }
 
-fn property_in_all_branches(expression: P<Node>, name: &str) -> bool {
+fn property_in_all_branches<'db>(expression: P<'db, Node<'db>>, name: &str) -> bool {
     let expression = ast::skip_parentheses(expression);
     match expression.kind() {
         Kind::ObjectLiteralExpression => expression.properties().iter().any(|property| {
@@ -84,7 +88,10 @@ fn property_in_all_branches(expression: P<Node>, name: &str) -> bool {
     }
 }
 
-fn binding_element_type(context: &mut RuleContext<'_>, element: P<Node>) -> Option<P<Type>> {
+fn binding_element_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    element: P<'db, Node<'db>>,
+) -> Option<P<'db, Type<'db>>> {
     if element.kind() != Kind::BindingElement {
         return None;
     }
@@ -113,7 +120,10 @@ fn binding_element_type(context: &mut RuleContext<'_>, element: P<Node>) -> Opti
     }
 }
 
-fn pattern_source_type(context: &mut RuleContext<'_>, pattern: P<Node>) -> Option<P<Type>> {
+fn pattern_source_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    pattern: P<'db, Node<'db>>,
+) -> Option<P<'db, Type<'db>>> {
     let parent = pattern.parent()?;
     match parent.kind() {
         Kind::VariableDeclaration if parent.initializer().is_some() => {
@@ -148,24 +158,13 @@ fn pattern_source_type(context: &mut RuleContext<'_>, pattern: P<Node>) -> Optio
     }
 }
 
-fn default_initializer(node: P<Node>) -> Option<P<Node>> {
-    match node.kind() {
-        Kind::ShorthandPropertyAssignment => {
-            node.as_shorthand_property_assignment().object_assignment_initializer()
-        }
-        Kind::BinaryExpression => {
-            ast::is_assignment_expression(node, true).then(|| node.as_binary_expression().right())
-        }
-        _ => node.initializer(),
-    }
-}
-
-fn remove_default(node: P<Node>) -> Fix {
-    let target = match node.kind() {
-        Kind::Parameter => node.type_node().or_else(|| node.name()),
-        Kind::BindingElement | Kind::ShorthandPropertyAssignment => node.name(),
-        Kind::BinaryExpression => Some(node.as_binary_expression().left),
-        _ => None,
+fn remove_default<'db>(node: P<'db, Node<'db>>) -> Fix {
+    let target = if node.kind() == Kind::Parameter {
+        node.type_node().or_else(|| node.name())
+    } else if node.kind() == Kind::BindingElement {
+        node.name()
+    } else {
+        None
     };
     Fix {
         range: Range {
@@ -178,7 +177,7 @@ fn remove_default(node: P<Node>) -> Fix {
     }
 }
 
-fn simple_type(ty: P<Type>) -> bool {
+fn simple_type<'db>(ty: P<'db, Type<'db>>) -> bool {
     !ty.flags().intersects(TypeFlags::Union | TypeFlags::Intersection)
         && (ty.flags().intersects(
             TypeFlags::StringLike
@@ -189,7 +188,12 @@ fn simple_type(ty: P<Type>) -> bool {
         ) || ty.symbol().is_some_and(|symbol| !symbol.name().is_empty()))
 }
 
-fn report_default(context: &mut RuleContext<'_>, node: P<Node>, assignment: &str, ty: P<Type>) {
+fn report_default<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    assignment: &str,
+    ty: P<'db, Type<'db>>,
+) {
     let Some(initializer) = node.initializer() else {
         return;
     };
@@ -224,9 +228,9 @@ fn report_default(context: &mut RuleContext<'_>, node: P<Node>, assignment: &str
     context.report_diagnostic(diagnostic);
 }
 
-fn report_undefined(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
+fn report_undefined<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
     assignment: &str,
     optional: bool,
 ) {
@@ -259,7 +263,7 @@ fn report_undefined(
     );
 }
 
-fn check_function_parameter(context: &mut RuleContext<'_>, node: P<Node>) {
+fn check_function_parameter<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
     let Some(parent) = node
         .parent()
         .filter(|parent| matches!(parent.kind(), Kind::ArrowFunction | Kind::FunctionExpression))
@@ -300,8 +304,8 @@ fn check_function_parameter(context: &mut RuleContext<'_>, node: P<Node>) {
     }
 }
 
-fn check_assignment(context: &mut RuleContext<'_>, node: P<Node>) {
-    let Some(initializer) = default_initializer(node) else {
+fn check_assignment<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
+    let Some(initializer) = node.initializer() else {
         return;
     };
     let initializer = ast::skip_parentheses(initializer);
@@ -374,8 +378,8 @@ fn check_assignment(context: &mut RuleContext<'_>, node: P<Node>) {
     }
 }
 
-impl Rule for NoUselessDefaultAssignment {
-    fn initialize(&mut self, context: &mut RuleContext<'_>) {
+impl<'db> Rule<'db> for NoUselessDefaultAssignment {
+    fn initialize(&mut self, context: &mut RuleContext<'db, '_>) {
         let options = context.program.options();
         if !options.get_strict_option_value(options.strict_null_checks) {
             context.report_range(
@@ -393,7 +397,7 @@ impl Rule for NoUselessDefaultAssignment {
                 )
         )
     }
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         check_assignment(context, node);
     }
 }

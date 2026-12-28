@@ -31,33 +31,33 @@ pub const SIGNATURE_HELP_RETRIGGER_CHARACTERS: [&str; 1] = [")"];
 
 // signaturehelp.go:29
 #[derive(Clone, Copy)]
-pub struct CallInvocation {
-    pub(crate) node: P<Node>,
+pub struct CallInvocation<'db> {
+    pub(crate) node: P<'db, Node<'db>>,
 }
 
 // signaturehelp.go:33
 #[derive(Clone, Copy)]
-pub struct TypeArgsInvocation {
-    called: P<Node>,
+pub struct TypeArgsInvocation<'db> {
+    called: P<'db, Node<'db>>,
 }
 
 // signaturehelp.go:37
 #[derive(Clone, Copy)]
-pub struct ContextualInvocation {
-    signature: P<Signature>,
-    node: P<Node>, // Just for enclosingDeclaration for printing types
-    symbol: P<Symbol>,
+pub struct ContextualInvocation<'db> {
+    signature: P<'db, Signature<'db>>,
+    node: P<'db, Node<'db>>, // Just for enclosingDeclaration for printing types
+    symbol: P<'db, Symbol<'db>>,
 }
 
 // signaturehelp.go:43
 #[derive(Clone, Copy, Default)]
-pub struct Invocation {
-    pub(crate) call_invocation: Option<CallInvocation>,
-    type_args_invocation: Option<TypeArgsInvocation>,
-    contextual_invocation: Option<ContextualInvocation>,
+pub struct Invocation<'db> {
+    pub(crate) call_invocation: Option<CallInvocation<'db>>,
+    type_args_invocation: Option<TypeArgsInvocation<'db>>,
+    contextual_invocation: Option<ContextualInvocation<'db>>,
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // signaturehelp.go:49
     pub fn provide_signature_help(
         &self,
@@ -99,8 +99,8 @@ impl LanguageService {
         &self,
         ctx: &Context,
         position: u32,
-        program: &Program,
-        source_file: P<SourceFile>,
+        program: &Program<'db>,
+        source_file: P<'db, SourceFile<'db>>,
         context: Option<&lsproto::SignatureHelpContext>,
     ) -> Option<lsproto::SignatureHelp> {
         #[derive(Clone, Copy, PartialEq, Eq)]
@@ -112,7 +112,7 @@ impl LanguageService {
         }
 
         let mut checker_handle = program.get_type_checker_for_file(ctx, source_file);
-        let type_checker: &mut Checker = &mut checker_handle;
+        let type_checker: &mut Checker<'db> = &mut checker_handle;
 
         // Decide whether to show signature help
         // We are at the beginning of the file
@@ -222,12 +222,12 @@ impl LanguageService {
 }
 
 // signaturehelp.go:169
-fn create_type_help_items(
+fn create_type_help_items<'db>(
     ctx: &Context,
-    symbol: P<Symbol>,
-    argument_info: &ArgumentListInfo,
-    source_file: P<SourceFile>,
-    c: &mut Checker,
+    symbol: P<'db, Symbol<'db>>,
+    argument_info: &ArgumentListInfo<'db>,
+    source_file: P<'db, SourceFile<'db>>,
+    c: &mut Checker<'db>,
 ) -> Option<lsproto::SignatureHelp> {
     let type_parameters =
         c.get_local_type_parameters_of_class_or_interface_or_type_alias_exported(symbol);
@@ -280,16 +280,17 @@ fn create_type_help_items(
 }
 
 // signaturehelp.go:211
-fn get_type_help_item(
-    symbol: P<Symbol>,
-    type_parameter: &[P<Type>],
-    enclosing_declaration: P<Node>,
-    source_file: P<SourceFile>,
-    c: &mut Checker,
+fn get_type_help_item<'db>(
+    symbol: P<'db, Symbol<'db>>,
+    type_parameter: &[P<'db, Type<'db>>],
+    enclosing_declaration: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    c: &mut Checker<'db>,
 ) -> SignatureInformationBuilder {
-    let emit_context = printer::new_emit_context();
+    let emit_context = printer::new_emit_context(source_file.db);
     let builder = checker::new_node_builder(c, std::rc::Rc::clone(&emit_context));
     let mut printer = printer::new_printer(
+        source_file.db,
         PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
         printer::PrintHandlers::default(),
         Some(emit_context),
@@ -330,7 +331,7 @@ fn get_type_help_item(
     }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // createJSSignatureHelpItems is a fallback for JavaScript files when normal signature help
     // doesn't produce results. It searches all source files for declarations with matching names
     // that have call signatures.
@@ -338,9 +339,9 @@ impl LanguageService {
     fn create_js_signature_help_items(
         &self,
         ctx: &Context,
-        argument_info: &ArgumentListInfo,
-        program: &Program,
-        c: &mut Checker,
+        argument_info: &ArgumentListInfo<'db>,
+        program: &Program<'db>,
+        c: &mut Checker<'db>,
     ) -> Option<lsproto::SignatureHelp> {
         if argument_info.invocation.contextual_invocation.is_some() {
             return None;
@@ -373,19 +374,19 @@ impl LanguageService {
     fn find_signature_help_from_named_declarations(
         &self,
         ctx: &Context,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
         name: &str,
-        argument_info: &ArgumentListInfo,
-        c: &mut Checker,
+        argument_info: &ArgumentListInfo<'db>,
+        c: &mut Checker<'db>,
     ) -> Option<lsproto::SignatureHelp> {
-        fn visit(
-            l: &LanguageService,
+        fn visit<'db>(
+            l: &LanguageService<'db>,
             ctx: &Context,
-            node: P<Node>,
-            source_file: P<SourceFile>,
+            node: P<'db, Node<'db>>,
+            source_file: P<'db, SourceFile<'db>>,
             name: &str,
-            argument_info: &ArgumentListInfo,
-            c: &mut Checker,
+            argument_info: &ArgumentListInfo<'db>,
+            c: &mut Checker<'db>,
             result: &mut Option<lsproto::SignatureHelp>,
         ) -> bool {
             if result.is_some() {
@@ -425,11 +426,11 @@ impl LanguageService {
     fn create_signature_help_items(
         &self,
         ctx: &Context,
-        candidates: &[P<Signature>],
-        resolved_signature: Option<P<Signature>>,
-        argument_info: &ArgumentListInfo,
-        source_file: P<SourceFile>,
-        c: &mut Checker,
+        candidates: &[P<'db, Signature<'db>>],
+        resolved_signature: Option<P<'db, Signature<'db>>>,
+        argument_info: &ArgumentListInfo<'db>,
+        source_file: P<'db, SourceFile<'db>>,
+        c: &mut Checker<'db>,
         use_full_prefix: bool,
     ) -> Option<lsproto::SignatureHelp> {
         let caps = lsproto::get_client_capabilities(ctx);
@@ -441,7 +442,7 @@ impl LanguageService {
         // Go checks the enclosing declaration for nil; every invocation kind has a node.
         let enclosing_declaration =
             get_enclosing_declaration_from_invocation(&argument_info.invocation);
-        let mut call_target_symbol: Option<P<Symbol>>;
+        let mut call_target_symbol: Option<P<'db, Symbol<'db>>>;
         if let Some(contextual_invocation) = argument_info.invocation.contextual_invocation {
             call_target_symbol = Some(contextual_invocation.symbol);
         } else {
@@ -623,17 +624,17 @@ impl LanguageService {
     // signaturehelp.go:449
     fn get_signature_help_item(
         &self,
-        candidate: P<Signature>,
+        candidate: P<'db, Signature<'db>>,
         is_type_parameter_list: bool,
         call_target_symbol: &str,
-        call_target_sym: Option<P<Symbol>>,
-        enclosing_declaration: P<Node>,
-        source_file: P<SourceFile>,
-        c: &mut Checker,
+        call_target_sym: Option<P<'db, Symbol<'db>>>,
+        enclosing_declaration: P<'db, Node<'db>>,
+        source_file: P<'db, SourceFile<'db>>,
+        c: &mut Checker<'db>,
         doc_format: &lsproto::MarkupKind,
         vs_capability: bool,
     ) -> Vec<SignatureInformationBuilder> {
-        let emit_context = printer::new_emit_context();
+        let emit_context = printer::new_emit_context(source_file.db);
         let infos = if is_type_parameter_list {
             Self::item_info_for_type_parameters(
                 candidate,
@@ -705,13 +706,13 @@ impl LanguageService {
 }
 
 // signaturehelp.go:488
-fn return_type_to_display_parts(
-    candidate_signature: P<Signature>,
-    c: &mut Checker,
-    enclosing_declaration: P<Node>,
-    source_file: P<SourceFile>,
+fn return_type_to_display_parts<'db>(
+    candidate_signature: P<'db, Signature<'db>>,
+    c: &mut Checker<'db>,
+    enclosing_declaration: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
     vs_capability: bool,
-    emit_context: std::rc::Rc<printer::EmitContext>,
+    emit_context: std::rc::Rc<printer::EmitContext<'db>>,
 ) -> DisplayPartsWriter {
     let mut dpw = new_display_parts_writer(vs_capability);
 
@@ -731,6 +732,7 @@ fn return_type_to_display_parts(
         );
         if let Some(type_node) = type_node {
             let mut p = printer::new_printer(
+                c.db,
                 PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
                 printer::PrintHandlers::default(),
                 Some(emit_context),
@@ -746,29 +748,31 @@ fn return_type_to_display_parts(
     dpw
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // signaturehelp.go:513
     fn item_info_for_type_parameters(
-        candidate_signature: P<Signature>,
-        c: &mut Checker,
-        enclosing_declaration: P<Node>,
-        source_file: P<SourceFile>,
+        candidate_signature: P<'db, Signature<'db>>,
+        c: &mut Checker<'db>,
+        enclosing_declaration: P<'db, Node<'db>>,
+        source_file: P<'db, SourceFile<'db>>,
         _doc_format: &lsproto::MarkupKind,
         vs_capability: bool,
-        emit_context: std::rc::Rc<printer::EmitContext>,
+        emit_context: std::rc::Rc<printer::EmitContext<'db>>,
     ) -> Vec<SignatureHelpItemInfo> {
         let builder = checker::new_node_builder(c, std::rc::Rc::clone(&emit_context));
         let mut p = printer::new_printer(
+            c.db,
             PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
             printer::PrintHandlers::default(),
             Some(emit_context),
         );
 
-        let type_parameters: &[P<Type>] = if let Some(target) = candidate_signature.target() {
-            target.type_parameters()
-        } else {
-            candidate_signature.type_parameters()
-        };
+        let type_parameters: &[P<'db, Type<'db>>] =
+            if let Some(target) = candidate_signature.target() {
+                target.type_parameters()
+            } else {
+                candidate_signature.type_parameters()
+            };
         let mut signature_help_type_parameters: Vec<SignatureHelpParameter> =
             Vec::with_capacity(type_parameters.len());
         signature_help_type_parameters.extend(type_parameters.iter().map(|&type_parameter| {
@@ -844,16 +848,17 @@ impl LanguageService {
     // signaturehelp.go:588
     fn item_info_for_parameters(
         &self,
-        candidate_signature: P<Signature>,
-        c: &mut Checker,
-        enclosing_declaratipn: P<Node>,
-        source_file: P<SourceFile>,
+        candidate_signature: P<'db, Signature<'db>>,
+        c: &mut Checker<'db>,
+        enclosing_declaratipn: P<'db, Node<'db>>,
+        source_file: P<'db, SourceFile<'db>>,
         doc_format: &lsproto::MarkupKind,
         vs_capability: bool,
-        emit_context: std::rc::Rc<printer::EmitContext>,
+        emit_context: std::rc::Rc<printer::EmitContext<'db>>,
     ) -> Vec<SignatureHelpItemInfo> {
         let builder = checker::new_node_builder(c, std::rc::Rc::clone(&emit_context));
         let mut p = printer::new_printer(
+            c.db,
             PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
             printer::PrintHandlers::default(),
             Some(emit_context),
@@ -901,7 +906,7 @@ impl LanguageService {
         }
 
         let lists_len = lists.len();
-        let is_variadic = |c: &mut Checker, parameter_list: &[P<Symbol>]| -> bool {
+        let is_variadic = |c: &mut Checker<'db>, parameter_list: &[P<'db, Symbol<'db>>]| -> bool {
             if !c.has_effective_rest_parameter_exported(candidate_signature) {
                 return false;
             }
@@ -968,14 +973,14 @@ const SIGNATURE_HELP_NODE_BUILDER_FLAGS: Flags = Flags::OmitParameterModifiers
     .union(Flags::IgnoreErrors)
     .union(Flags::UseAliasDefinedOutsideCurrentScope);
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // createSignatureHelpParameterFromLabel creates a signatureHelpParameter from a pre-computed label string.
     // signaturehelp.go:669
     fn create_signature_help_parameter_from_label(
         &self,
-        parameter: P<Symbol>,
+        parameter: P<'db, Symbol<'db>>,
         label: &str,
-        c: &mut Checker,
+        c: &mut Checker<'db>,
         doc_format: &lsproto::MarkupKind,
     ) -> SignatureHelpParameter {
         let is_rest = parameter.check_flags().intersects(CheckFlags::RestParameter);
@@ -1015,13 +1020,13 @@ impl LanguageService {
 }
 
 // signaturehelp.go:699
-fn create_signature_help_parameter_for_type_parameter(
-    t: P<Type>,
-    source_file: P<SourceFile>,
-    enclosing_declaration: P<Node>,
-    builder: &checker::NodeBuilder,
-    c: &mut Checker,
-    p: &mut Printer,
+fn create_signature_help_parameter_for_type_parameter<'db>(
+    t: P<'db, Type<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    enclosing_declaration: P<'db, Node<'db>>,
+    builder: &checker::NodeBuilder<'db>,
+    c: &mut Checker<'db>,
+    p: &mut Printer<'db>,
 ) -> SignatureHelpParameter {
     let node = builder
         .type_parameter_to_declaration(
@@ -1077,7 +1082,9 @@ struct SignatureHelpParameter {
 }
 
 // signaturehelp.go:740
-fn get_enclosing_declaration_from_invocation(invocation: &Invocation) -> P<Node> {
+fn get_enclosing_declaration_from_invocation<'db>(
+    invocation: &Invocation<'db>,
+) -> P<'db, Node<'db>> {
     if let Some(call_invocation) = invocation.call_invocation {
         call_invocation.node
     } else if let Some(type_args_invocation) = invocation.type_args_invocation {
@@ -1088,7 +1095,7 @@ fn get_enclosing_declaration_from_invocation(invocation: &Invocation) -> P<Node>
 }
 
 // signaturehelp.go:750
-fn get_expression_from_invocation(argument_info: &ArgumentListInfo) -> P<Node> {
+fn get_expression_from_invocation<'db>(argument_info: &ArgumentListInfo<'db>) -> P<'db, Node<'db>> {
     if let Some(call_invocation) = argument_info.invocation.call_invocation {
         return ast::get_invoked_expression(call_invocation.node);
     }
@@ -1096,25 +1103,25 @@ fn get_expression_from_invocation(argument_info: &ArgumentListInfo) -> P<Node> {
 }
 
 // signaturehelp.go:757
-struct CandidateInfo {
-    candidates: Vec<P<Signature>>,
-    resolved_signature: Option<P<Signature>>,
+struct CandidateInfo<'db> {
+    candidates: Vec<P<'db, Signature<'db>>>,
+    resolved_signature: Option<P<'db, Signature<'db>>>,
 }
 
 // signaturehelp.go:762
-struct CandidateOrTypeInfo {
-    candidate_info: Option<CandidateInfo>,
-    type_info: Option<P<Symbol>>,
+struct CandidateOrTypeInfo<'db> {
+    candidate_info: Option<CandidateInfo<'db>>,
+    type_info: Option<P<'db, Symbol<'db>>>,
 }
 
 // signaturehelp.go:767
-fn get_candidate_or_type_info(
-    info: &ArgumentListInfo,
-    c: &mut Checker,
-    source_file: P<SourceFile>,
-    starting_token: P<Node>,
+fn get_candidate_or_type_info<'db>(
+    info: &ArgumentListInfo<'db>,
+    c: &mut Checker<'db>,
+    source_file: P<'db, SourceFile<'db>>,
+    starting_token: P<'db, Node<'db>>,
     only_use_syntactic_owners: bool,
-) -> Option<CandidateOrTypeInfo> {
+) -> Option<CandidateOrTypeInfo<'db>> {
     if let Some(call_invocation) = info.invocation.call_invocation {
         if only_use_syntactic_owners
             && !is_syntactic_owner(starting_token, call_invocation.node, source_file)
@@ -1179,7 +1186,11 @@ fn get_candidate_or_type_info(
 }
 
 // signaturehelp.go:828
-fn is_syntactic_owner(starting_token: P<Node>, node: P<Node>, source_file: P<SourceFile>) -> bool {
+fn is_syntactic_owner<'db>(
+    starting_token: P<'db, Node<'db>>,
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> bool {
     if !ast::is_call_or_new_expression(node) {
         return false;
     }
@@ -1194,10 +1205,10 @@ fn is_syntactic_owner(starting_token: P<Node>, node: P<Node>, source_file: P<Sou
 }
 
 // signaturehelp.go:843
-fn contains_preceding_token(
-    starting_token: P<Node>,
-    source_file: P<SourceFile>,
-    container: P<Node>,
+fn contains_preceding_token<'db>(
+    starting_token: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    container: P<'db, Node<'db>>,
 ) -> bool {
     let pos = starting_token.pos().expect_source("parsed tokens have source positions");
     // There's a possibility that `startingToken.parent` contains only `startingToken` and
@@ -1222,14 +1233,14 @@ fn contains_preceding_token(
 }
 
 // signaturehelp.go:861
-fn get_containing_argument_info(
-    node: P<Node>,
-    source_file: P<SourceFile>,
-    checker: &mut Checker,
+fn get_containing_argument_info<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    checker: &mut Checker<'db>,
     is_manually_invoked: bool,
     position: u32,
-) -> Option<ArgumentListInfo> {
-    let mut first_argument_info: Option<ArgumentListInfo> = None;
+) -> Option<ArgumentListInfo<'db>> {
+    let mut first_argument_info: Option<ArgumentListInfo<'db>> = None;
     let mut n = node;
     while !ast::is_source_file(n) && (is_manually_invoked || !ast::is_block(n)) {
         // If the node is not a subspan of its parent, this is a big problem.
@@ -1284,12 +1295,12 @@ fn get_containing_argument_info(
 }
 
 // signaturehelp.go:904
-fn get_immediately_containing_argument_or_contextual_parameter_info(
-    node: P<Node>,
+fn get_immediately_containing_argument_or_contextual_parameter_info<'db>(
+    node: P<'db, Node<'db>>,
     position: u32,
-    source_file: P<SourceFile>,
-    checker: &mut Checker,
-) -> Option<ArgumentListInfo> {
+    source_file: P<'db, SourceFile<'db>>,
+    checker: &mut Checker<'db>,
+) -> Option<ArgumentListInfo<'db>> {
     let result = try_get_parameter_info(node, source_file, checker);
     if result.is_none() {
         return get_immediately_containing_argument_info(node, position, source_file, checker);
@@ -1299,9 +1310,9 @@ fn get_immediately_containing_argument_or_contextual_parameter_info(
 
 // signaturehelp.go:912
 #[derive(Clone, Copy)]
-pub struct ArgumentListInfo {
+pub struct ArgumentListInfo<'db> {
     pub(crate) is_type_parameter_list: bool,
-    pub(crate) invocation: Invocation,
+    pub(crate) invocation: Invocation<'db>,
     arguments_span: TextRange,
     pub(crate) argument_index: usize,
     // argumentCount is the *apparent* number of arguments.
@@ -1311,12 +1322,12 @@ pub struct ArgumentListInfo {
 // Returns relevant information for the argument list and the current argument if we are
 // in the argument of an invocation; returns undefined otherwise.
 // signaturehelp.go:923
-pub fn get_immediately_containing_argument_info(
-    node: P<Node>,
+pub fn get_immediately_containing_argument_info<'db>(
+    node: P<'db, Node<'db>>,
     position: u32,
-    source_file: P<SourceFile>,
-    c: &mut Checker,
-) -> Option<ArgumentListInfo> {
+    source_file: P<'db, SourceFile<'db>>,
+    c: &mut Checker<'db>,
+) -> Option<ArgumentListInfo<'db>> {
     let parent = node.parent().unwrap();
     if ast::is_call_or_new_expression(parent) {
         // There are 3 cases to handle:
@@ -1452,11 +1463,11 @@ pub fn get_immediately_containing_argument_info(
 // spanIndex is either the index for a given template span.
 // This does not give appropriate results for a NoSubstitutionTemplateLiteral
 // signaturehelp.go:1029
-fn get_argument_index_for_template_piece(
+fn get_argument_index_for_template_piece<'db>(
     span_index: usize,
-    node: P<Node>,
+    node: P<'db, Node<'db>>,
     position: u32,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> usize {
     // Because the TemplateStringsArray is the first argument, we have to offset each substitution expression by 1.
     // There are three cases we can encounter:
@@ -1483,7 +1494,7 @@ fn get_argument_index_for_template_piece(
 }
 
 // signaturehelp.go:1051
-fn get_adjusted_node(node: P<Node>) -> Option<P<Node>> {
+fn get_adjusted_node<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     match node.kind() {
         Kind::OpenParenToken | Kind::CommaToken => Some(node),
         _ => ast::find_ancestor(node.parent(), |n| {
@@ -1501,15 +1512,15 @@ fn get_adjusted_node(node: P<Node>) -> Option<P<Node>> {
 }
 
 // signaturehelp.go:1067
-struct ContextualSignatureLocationInfo {
-    contextual_type: P<Type>,
+struct ContextualSignatureLocationInfo<'db> {
+    contextual_type: P<'db, Type<'db>>,
     argument_index: usize,
     argument_count: usize,
     arguments_span: TextRange,
 }
 
 // signaturehelp.go:1081
-fn get_spread_element_count(node: P<Node>, c: &mut Checker) -> usize {
+fn get_spread_element_count<'db>(node: P<'db, Node<'db>>, c: &mut Checker<'db>) -> usize {
     let spread_type = c.get_type_at_location(node.expression().unwrap());
     if checker::is_tuple_type_exported(spread_type) {
         let target = spread_type.target().unwrap();
@@ -1520,7 +1531,7 @@ fn get_spread_element_count(node: P<Node>, c: &mut Checker) -> usize {
 }
 
 // signaturehelp.go:1093
-pub fn get_required_tuple_element_count(tuple_type: &TupleType) -> usize {
+pub fn get_required_tuple_element_count(tuple_type: &TupleType<'_>) -> usize {
     let fixed_length = tuple_type.fixed_length();
     let first_optional_index = tuple_type.element_infos()[..fixed_length]
         .iter()
@@ -1529,11 +1540,11 @@ pub fn get_required_tuple_element_count(tuple_type: &TupleType) -> usize {
 }
 
 // signaturehelp.go:1098
-fn get_argument_index(
-    node: P<Node>,
-    arguments: Option<P<NodeList>>,
-    source_file: P<SourceFile>,
-    c: &mut Checker,
+fn get_argument_index<'db>(
+    node: P<'db, Node<'db>>,
+    arguments: Option<P<'db, NodeList<'db>>>,
+    source_file: P<'db, SourceFile<'db>>,
+    c: &mut Checker<'db>,
 ) -> usize {
     get_argument_index_or_count(
         &get_token_from_node_list(arguments, node.parent(), source_file),
@@ -1543,11 +1554,11 @@ fn get_argument_index(
 }
 
 // signaturehelp.go:1102
-fn get_argument_count(
-    node: P<Node>,
-    arguments: Option<P<NodeList>>,
-    source_file: P<SourceFile>,
-    c: &mut Checker,
+fn get_argument_count<'db>(
+    node: P<'db, Node<'db>>,
+    arguments: Option<P<'db, NodeList<'db>>>,
+    source_file: P<'db, SourceFile<'db>>,
+    c: &mut Checker<'db>,
 ) -> usize {
     get_argument_index_or_count(
         &get_token_from_node_list(arguments, node.parent(), source_file),
@@ -1557,10 +1568,10 @@ fn get_argument_count(
 }
 
 // signaturehelp.go:1106
-fn get_argument_index_or_count(
-    arguments: &[P<Node>],
-    node: Option<P<Node>>,
-    c: &mut Checker,
+fn get_argument_index_or_count<'db>(
+    arguments: &[P<'db, Node<'db>>],
+    node: Option<P<'db, Node<'db>>>,
+    c: &mut Checker<'db>,
 ) -> usize {
     let mut argument_index = 0;
     let mut skip_comma = false;
@@ -1604,19 +1615,19 @@ fn get_argument_index_or_count(
 }
 
 // signaturehelp.go:1148
-struct ArgumentOrParameterListInfo {
-    list: Option<P<NodeList>>,
+struct ArgumentOrParameterListInfo<'db> {
+    list: Option<P<'db, NodeList<'db>>>,
     argument_index: usize,
     argument_count: usize,
     arguments_span: TextRange,
 }
 
 // signaturehelp.go:1155
-fn get_argument_or_parameter_list_info(
-    node: P<Node>,
-    source_file: P<SourceFile>,
-    c: &mut Checker,
-) -> Option<ArgumentOrParameterListInfo> {
+fn get_argument_or_parameter_list_info<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    c: &mut Checker<'db>,
+) -> Option<ArgumentOrParameterListInfo<'db>> {
     let info = get_argument_or_parameter_list_and_index(node, source_file, c)?;
     let list = info.list;
     let argument_index = info.argument_index;
@@ -1626,10 +1637,10 @@ fn get_argument_or_parameter_list_info(
 }
 
 // signaturehelp.go:1172
-fn get_applicable_span_for_arguments(
-    argument_list: Option<P<NodeList>>,
-    node: Option<P<Node>>,
-    source_file: P<SourceFile>,
+fn get_applicable_span_for_arguments<'db>(
+    argument_list: Option<P<'db, NodeList<'db>>>,
+    node: Option<P<'db, Node<'db>>>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> TextRange {
     // We use full start and skip trivia on the end because we want to include trivia on
     // both sides. For example,
@@ -1678,17 +1689,17 @@ fn ensure_minimum_span_size(start: u32, end: u32) -> u32 {
 }
 
 // signaturehelp.go:1211
-struct ArgumentOrParameterListAndIndex {
-    list: Option<P<NodeList>>,
+struct ArgumentOrParameterListAndIndex<'db> {
+    list: Option<P<'db, NodeList<'db>>>,
     argument_index: usize,
 }
 
 // signaturehelp.go:1216
-fn get_argument_or_parameter_list_and_index(
-    node: P<Node>,
-    source_file: P<SourceFile>,
-    c: &mut Checker,
-) -> Option<ArgumentOrParameterListAndIndex> {
+fn get_argument_or_parameter_list_and_index<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    c: &mut Checker<'db>,
+) -> Option<ArgumentOrParameterListAndIndex<'db>> {
     if node.kind() == Kind::LessThanToken || node.kind() == Kind::OpenParenToken {
         // Find the list that starts right *after* the < or ( token.
         // If the user has just opened a list, consider this item 0.
@@ -1711,10 +1722,10 @@ fn get_argument_or_parameter_list_and_index(
 }
 
 // signaturehelp.go:1244
-fn get_child_list_that_starts_with_opener_token(
-    parent: P<Node>,
-    opener_token: P<Node>,
-) -> Option<P<NodeList>> {
+fn get_child_list_that_starts_with_opener_token<'db>(
+    parent: P<'db, Node<'db>>,
+    opener_token: P<'db, Node<'db>>,
+) -> Option<P<'db, NodeList<'db>>> {
     if (ast::is_call_expression(parent)) || (ast::is_new_expression(parent)) {
         if opener_token.kind() == Kind::LessThanToken {
             return parent.type_argument_list();
@@ -1725,11 +1736,11 @@ fn get_child_list_that_starts_with_opener_token(
 }
 
 // signaturehelp.go:1261
-fn try_get_parameter_info(
-    starting_token: P<Node>,
-    source_file: P<SourceFile>,
-    c: &mut Checker,
-) -> Option<ArgumentListInfo> {
+fn try_get_parameter_info<'db>(
+    starting_token: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    c: &mut Checker<'db>,
+) -> Option<ArgumentListInfo<'db>> {
     let node = get_adjusted_node(starting_token)?;
     let info = get_contextual_signature_location_info(node, source_file, c)?;
 
@@ -1766,7 +1777,7 @@ fn try_get_parameter_info(
 }
 
 // signaturehelp.go:1302
-fn choose_better_symbol(s: P<Symbol>) -> P<Symbol> {
+fn choose_better_symbol<'db>(s: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
     if s.name() == ast::INTERNAL_SYMBOL_NAME_TYPE
         && let Some(result) = s.declarations().iter().find_map(|&d| {
             if ast::is_function_type_node(d) && ast::can_have_symbol(d.parent().unwrap()) {
@@ -1783,11 +1794,11 @@ fn choose_better_symbol(s: P<Symbol>) -> P<Symbol> {
 }
 
 // signaturehelp.go:1313
-fn get_contextual_signature_location_info(
-    node: P<Node>,
-    source_file: P<SourceFile>,
-    c: &mut Checker,
-) -> Option<ContextualSignatureLocationInfo> {
+fn get_contextual_signature_location_info<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    c: &mut Checker<'db>,
+) -> Option<ContextualSignatureLocationInfo<'db>> {
     let parent = node.parent().unwrap();
     match parent.kind() {
         Kind::ParenthesizedExpression
@@ -1841,7 +1852,7 @@ fn get_contextual_signature_location_info(
 }
 
 // signaturehelp.go:1361
-fn get_highest_binary(b: P<Node>) -> P<Node> {
+fn get_highest_binary<'db>(b: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     let parent = b.parent().unwrap();
     if ast::is_binary_expression(parent) {
         return get_highest_binary(parent);
@@ -1850,7 +1861,7 @@ fn get_highest_binary(b: P<Node>) -> P<Node> {
 }
 
 // signaturehelp.go:1368
-fn count_binary_expression_parameters(b: P<Node>) -> usize {
+fn count_binary_expression_parameters<'db>(b: P<'db, Node<'db>>) -> usize {
     let left = b.as_binary_expression().left;
     if ast::is_binary_expression(left) {
         return count_binary_expression_parameters(left) + 1;
@@ -1859,11 +1870,11 @@ fn count_binary_expression_parameters(b: P<Node>) -> usize {
 }
 
 // signaturehelp.go:1375
-fn get_token_from_node_list(
-    node_list: Option<P<NodeList>>,
-    node_list_parent: Option<P<Node>>,
-    source_file: P<SourceFile>,
-) -> Vec<P<Node>> {
+fn get_token_from_node_list<'db>(
+    node_list: Option<P<'db, NodeList<'db>>>,
+    node_list_parent: Option<P<'db, Node<'db>>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
     let (Some(node_list), Some(node_list_parent)) = (node_list, node_list_parent) else {
         return Vec::new();
     };
@@ -1902,11 +1913,11 @@ fn get_token_from_node_list(
 }
 
 // signaturehelp.go:1399
-fn get_argument_list_info_for_template(
-    tag_expression: P<Node>,
+fn get_argument_list_info_for_template<'db>(
+    tag_expression: P<'db, Node<'db>>,
     argument_index: usize,
-    source_file: P<SourceFile>,
-) -> ArgumentListInfo {
+    source_file: P<'db, SourceFile<'db>>,
+) -> ArgumentListInfo<'db> {
     // argumentCount is either 1 or (numSpans + 1) to account for the template strings array argument.
     let template = tag_expression.as_tagged_template_expression().template;
     let mut argument_count = 1;
@@ -1929,9 +1940,9 @@ fn get_argument_list_info_for_template(
 }
 
 // signaturehelp.go:1417
-fn get_applicable_range_for_tagged_template(
-    tagged_template: P<Node>,
-    source_file: P<SourceFile>,
+fn get_applicable_range_for_tagged_template<'db>(
+    tagged_template: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> TextRange {
     let template = tagged_template.as_tagged_template_expression().template;
     let applicable_span_start = scanner::get_token_pos_of_node(template, source_file, false);

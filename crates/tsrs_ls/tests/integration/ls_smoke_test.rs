@@ -6,7 +6,6 @@
 use std::sync::Arc;
 
 use tsrs_compiler::{CompilerHost, ProgramOptions, new_compiler_host, new_program};
-use tsrs_core::P;
 use tsrs_core::context::Context;
 use tsrs_lsproto as lsproto;
 use tsrs_tsoptions::{self as tsoptions, ParseConfigHost};
@@ -80,16 +79,24 @@ impl ParseConfigHost for ParseConfigHostImpl {
     }
 }
 
-fn setup(files: &[(&str, &str)]) -> (LanguageService, Context) {
-    setup_with(files, false)
+fn setup<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    files: &[(&str, &str)],
+) -> (LanguageService<'db>, Context) {
+    setup_with(db, files, false)
 }
 
-fn setup_with(files: &[(&str, &str)], vs: bool) -> (LanguageService, Context) {
+fn setup_with<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    files: &[(&str, &str)],
+    vs: bool,
+) -> (LanguageService<'db>, Context) {
     let fs: Arc<dyn FS> =
         Arc::new(bundled::wrap_fs(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true)));
     let config_host: &'static ParseConfigHostImpl =
         Box::leak(Box::new(ParseConfigHostImpl { fs: std::sync::Arc::clone(&fs) }));
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
+        db,
         "/tsconfig.json",
         None,
         None,
@@ -97,11 +104,19 @@ fn setup_with(files: &[(&str, &str)], vs: bool) -> (LanguageService, Context) {
         None,
     );
     assert_eq!(diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
-    let host: Arc<dyn CompilerHost> =
-        new_compiler_host("/", std::sync::Arc::clone(&fs), &bundled::lib_path(), None, None, None);
+    let host: Arc<dyn CompilerHost> = new_compiler_host(
+        db,
+        "/",
+        std::sync::Arc::clone(&fs),
+        &bundled::lib_path(),
+        None,
+        None,
+        None,
+    );
     let program = new_program(
+        db,
         &tsrs_compiler::Context::default(),
-        ProgramOptions::new(P::new(config.unwrap()), host),
+        ProgramOptions::new(db.store_config(config.unwrap()), host),
     )
     .unwrap();
     let fs_for_lines = std::sync::Arc::clone(&fs);
@@ -190,11 +205,14 @@ fn json<T: lsproto::Json>(v: &T) -> String {
 // (target/scratch/lscore/drive.mjs), with the project directory replaced by `/`.
 #[test]
 fn hover_definition_diagnostics() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         ("/tsconfig.json", r#"{"compilerOptions":{"strict":true},"files":["index.ts"]}"#),
         ("/index.ts", INDEX),
     ];
-    let (ls, ctx) = setup(&files);
+    let (ls, ctx) = setup(db, &files);
     let uri = lsconv::file_name_to_document_uri("/index.ts");
     let hover = |marker: &str| {
         let params = lsproto::HoverParams {
@@ -202,7 +220,7 @@ fn hover_definition_diagnostics() {
             position: position_of(INDEX, marker),
             ..Default::default()
         };
-        json(&ls.provide_hover(&ctx, &params).unwrap())
+        json(&ls.provide_hover(db, &ctx, &params).unwrap())
     };
 
     assert_eq!(
@@ -262,15 +280,19 @@ for (let i = 0; i < 1; i++) { this; }
 // Expected responses recorded from `tsgo-ref --lsp -stdio` (target/scratch/lscore/drive.mjs, proj2).
 #[test]
 fn hover_jsdoc_aliases_overloads() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         ("/tsconfig.json", r#"{"compilerOptions":{"strict":true},"files":["index.ts"]}"#),
         ("/index.ts", INDEX2),
     ];
-    let (ls, ctx) = setup(&files);
+    let (ls, ctx) = setup(db, &files);
     let uri = lsconv::file_name_to_document_uri("/index.ts");
     assert_eq!(
         json(
             &ls.provide_hover(
+                db,
                 &ctx,
                 &lsproto::HoverParams {
                     text_document: lsproto::TextDocumentIdentifier { uri: uri.clone() },
@@ -287,6 +309,7 @@ fn hover_jsdoc_aliases_overloads() {
     assert_eq!(
         json(
             &ls.provide_hover(
+                db,
                 &ctx,
                 &lsproto::HoverParams {
                     text_document: lsproto::TextDocumentIdentifier { uri: uri.clone() },
@@ -303,6 +326,7 @@ fn hover_jsdoc_aliases_overloads() {
     assert_eq!(
         json(
             &ls.provide_hover(
+                db,
                 &ctx,
                 &lsproto::HoverParams {
                     text_document: lsproto::TextDocumentIdentifier { uri: uri.clone() },
@@ -319,6 +343,7 @@ fn hover_jsdoc_aliases_overloads() {
     assert_eq!(
         json(
             &ls.provide_hover(
+                db,
                 &ctx,
                 &lsproto::HoverParams {
                     text_document: lsproto::TextDocumentIdentifier { uri: uri.clone() },
@@ -335,6 +360,7 @@ fn hover_jsdoc_aliases_overloads() {
     assert_eq!(
         json(
             &ls.provide_hover(
+                db,
                 &ctx,
                 &lsproto::HoverParams {
                     text_document: lsproto::TextDocumentIdentifier { uri: uri.clone() },
@@ -351,6 +377,7 @@ fn hover_jsdoc_aliases_overloads() {
     assert_eq!(
         json(
             &ls.provide_hover(
+                db,
                 &ctx,
                 &lsproto::HoverParams {
                     text_document: lsproto::TextDocumentIdentifier { uri: uri.clone() },
@@ -367,6 +394,7 @@ fn hover_jsdoc_aliases_overloads() {
     assert_eq!(
         json(
             &ls.provide_hover(
+                db,
                 &ctx,
                 &lsproto::HoverParams {
                     text_document: lsproto::TextDocumentIdentifier { uri: uri.clone() },
@@ -383,6 +411,7 @@ fn hover_jsdoc_aliases_overloads() {
     assert_eq!(
         json(
             &ls.provide_hover(
+                db,
                 &ctx,
                 &lsproto::HoverParams {
                     text_document: lsproto::TextDocumentIdentifier { uri: uri.clone() },
@@ -399,6 +428,7 @@ fn hover_jsdoc_aliases_overloads() {
     assert_eq!(
         json(
             &ls.provide_hover(
+                db,
                 &ctx,
                 &lsproto::HoverParams {
                     text_document: lsproto::TextDocumentIdentifier { uri: uri.clone() },
@@ -415,6 +445,7 @@ fn hover_jsdoc_aliases_overloads() {
     assert_eq!(
         json(
             &ls.provide_hover(
+                db,
                 &ctx,
                 &lsproto::HoverParams {
                     text_document: lsproto::TextDocumentIdentifier { uri: uri.clone() },
@@ -431,6 +462,7 @@ fn hover_jsdoc_aliases_overloads() {
     assert_eq!(
         json(
             &ls.provide_hover(
+                db,
                 &ctx,
                 &lsproto::HoverParams {
                     text_document: lsproto::TextDocumentIdentifier { uri: uri.clone() },
@@ -447,6 +479,7 @@ fn hover_jsdoc_aliases_overloads() {
     assert_eq!(
         json(
             &ls.provide_hover(
+                db,
                 &ctx,
                 &lsproto::HoverParams {
                     text_document: lsproto::TextDocumentIdentifier { uri: uri.clone() },
@@ -463,6 +496,7 @@ fn hover_jsdoc_aliases_overloads() {
     assert_eq!(
         json(
             &ls.provide_hover(
+                db,
                 &ctx,
                 &lsproto::HoverParams {
                     text_document: lsproto::TextDocumentIdentifier { uri: uri.clone() },
@@ -499,15 +533,19 @@ fn hover_jsdoc_aliases_overloads() {
 // Visual Studio client: classified runs and `_vs_rawContent`, recorded from tsgo-ref (drive_vs.py).
 #[test]
 fn hover_visual_studio_raw_content() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         ("/tsconfig.json", r#"{"compilerOptions":{"strict":true},"files":["index.ts"]}"#),
         ("/index.ts", INDEX),
     ];
-    let (ls, ctx) = setup_with(&files, true);
+    let (ls, ctx) = setup_with(db, &files, true);
     let uri = lsconv::file_name_to_document_uri("/index.ts");
     assert_eq!(
         json(
             &ls.provide_hover(
+                db,
                 &ctx,
                 &lsproto::HoverParams {
                     text_document: lsproto::TextDocumentIdentifier { uri: uri.clone() },
@@ -524,6 +562,7 @@ fn hover_visual_studio_raw_content() {
     assert_eq!(
         json(
             &ls.provide_hover(
+                db,
                 &ctx,
                 &lsproto::HoverParams {
                     text_document: lsproto::TextDocumentIdentifier { uri },
@@ -547,6 +586,10 @@ fn hover_visual_studio_raw_content() {
 fn jsdoc_this_parameter() {
     const A: &str =
         "const m = 1;\nm;\n/** @this {string} */\nfunction f() { return this.length; }\n";
+
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         (
             "/tsconfig.json",
@@ -554,7 +597,7 @@ fn jsdoc_this_parameter() {
         ),
         ("/a.js", A),
     ];
-    let (ls, ctx) = setup(&files);
+    let (ls, ctx) = setup(db, &files);
     let uri = lsconv::file_name_to_document_uri("/a.js");
     assert_eq!(
         json(&ls.provide_document_highlights(&ctx, &uri, position_of(A, "m;")).unwrap()),
@@ -578,8 +621,12 @@ fn jsdoc_this_parameter() {
 #[test]
 fn ecma_line_separators() {
     const A: &str = "// #region foo\u{2028}let a = 1;\n// #endregion\u{2028}let b = 2;\n/**\u{2029}function f(x) {}\n";
+
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [("/tsconfig.json", r#"{"files":["a.ts"]}"#), ("/a.ts", A)];
-    let (ls, _) = setup(&files);
+    let (ls, _) = setup(db, &files);
     let mut caps = lsproto::ResolvedClientCapabilities::default();
     caps.text_document.folding_range.folding_range.collapsed_text = true;
     let ctx = lsproto::with_client_capabilities(&Context::background(), Arc::new(caps));
@@ -598,12 +645,15 @@ fn ecma_line_separators() {
 // tokens recorded from `tsgo-ref --lsp -stdio`.
 #[test]
 fn semantic_tokens_property_of_lazily_resolved_interface() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let text = "interface A<T> { (x: string): A<T>; not: A<T>; foo(): void }\ndeclare function expect<T>(x: T): A<T>;\nexpect(1).not.foo();\n";
     let files = [
         ("/tsconfig.json", r#"{"compilerOptions":{"strict":true},"files":["index.ts"]}"#),
         ("/index.ts", text),
     ];
-    let (ls, ctx) = setup(&files);
+    let (ls, ctx) = setup(db, &files);
     let uri = lsconv::file_name_to_document_uri("/index.ts");
     assert_eq!(
         json(&ls.provide_semantic_tokens(&ctx, &uri).unwrap()),

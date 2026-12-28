@@ -32,7 +32,9 @@ fn mode_value(m: ResolutionMode) -> Value {
 }
 
 /// Go `newResolvedTypeReferenceDirectiveResponse`.
-pub fn type_ref_response(r: Option<tsrs_core::P<ResolvedTypeReferenceDirective>>) -> Value {
+pub fn type_ref_response<'db>(
+    r: Option<tsrs_core::P<'db, ResolvedTypeReferenceDirective<'db>>>,
+) -> Value {
     let Some(r) = r.filter(|r| r.is_resolved()) else {
         return Value::Null;
     };
@@ -45,13 +47,13 @@ pub fn type_ref_response(r: Option<tsrs_core::P<ResolvedTypeReferenceDirective>>
         .build()
 }
 
-impl Session {
+impl<'db> Session<'db> {
     fn program_for(
         &self,
         p: Params,
     ) -> ApiResult<(
-        std::sync::Arc<crate::session::SnapshotData>,
-        std::sync::Arc<tsrs_compiler::Program>,
+        std::sync::Arc<crate::session::SnapshotData<'db>>,
+        std::sync::Arc<tsrs_compiler::Program<'db>>,
     )> {
         let sd = self.snapshot_data(p.u64("snapshot")?)?;
         let program = sd.get_program(ProjectHandle(p.u64("project")?))?;

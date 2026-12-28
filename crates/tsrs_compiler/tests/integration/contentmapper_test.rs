@@ -24,8 +24,13 @@ use tsrs_compiler::{
     CompilerHost, Context, Program, ProgramOptions, new_compiler_host, new_program,
 };
 
-type TransformFn =
-    dyn Fn(&str, &str) -> Result<TransformResultFiles, contentmapper::Error> + Send + Sync;
+type TransformFn = dyn for<'db> Fn(
+        tsrs_ast::Db<'db>,
+        &str,
+        &str,
+    ) -> Result<TransformResultFiles<'db>, contentmapper::Error>
+    + Send
+    + Sync;
 
 // contentmapper_test.go:22
 struct FakeContentMapperHost {
@@ -51,17 +56,22 @@ impl contentmapper::Project for FakeContentMapperHost {
     fn close(&self) -> Result<(), contentmapper::Error> {
         Ok(())
     }
-    fn transform(
+    fn transform<'db>(
         &self,
+        db: tsrs_ast::Db<'db>,
         _mapper: &Mapper,
         request: Request<'_>,
-    ) -> Result<TransformResultFiles, contentmapper::Error> {
-        (self.transform)(request.file_name, request.content)
+    ) -> Result<TransformResultFiles<'db>, contentmapper::Error> {
+        (self.transform)(db, request.file_name, request.content)
     }
 }
 
 fn fake_host(
-    transform: impl Fn(&str, &str) -> Result<TransformResultFiles, contentmapper::Error>
+    transform: impl for<'db> Fn(
+        tsrs_ast::Db<'db>,
+        &str,
+        &str,
+    ) -> Result<TransformResultFiles<'db>, contentmapper::Error>
     + Send
     + Sync
     + 'static,
@@ -79,12 +89,14 @@ fn options(module: ModuleKind, module_resolution: ModuleResolutionKind) -> Compi
 }
 
 // contentmapper_test.go:37
-fn new_content_mapper_program(
+fn new_content_mapper_program<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     content_mapper_project: Arc<dyn contentmapper::Project>,
     files: &[(&str, &str)],
     root_files: &[&str],
-) -> Option<std::sync::Arc<Program>> {
+) -> Option<std::sync::Arc<Program<'db>>> {
     new_content_mapper_program_with_options(
+        db,
         content_mapper_project,
         files,
         root_files,
@@ -93,13 +105,15 @@ fn new_content_mapper_program(
 }
 
 // contentmapper_test.go:45 (None is Go's t.Skip when the bundled files are not embedded.)
-fn new_content_mapper_program_with_options(
+fn new_content_mapper_program_with_options<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     content_mapper_project: Arc<dyn contentmapper::Project>,
     files: &[(&str, &str)],
     root_files: &[&str],
     options: CompilerOptions,
-) -> Option<std::sync::Arc<Program>> {
+) -> Option<std::sync::Arc<Program<'db>>> {
     new_content_mapper_program_with_output_extensions(
+        db,
         content_mapper_project,
         files,
         root_files,
@@ -108,13 +122,14 @@ fn new_content_mapper_program_with_options(
     )
 }
 
-fn new_content_mapper_program_with_output_extensions(
+fn new_content_mapper_program_with_output_extensions<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     content_mapper_project: Arc<dyn contentmapper::Project>,
     files: &[(&str, &str)],
     root_files: &[&str],
     options: CompilerOptions,
     output_extensions: &[(&str, &str)],
-) -> Option<std::sync::Arc<Program>> {
+) -> Option<std::sync::Arc<Program<'db>>> {
     if !bundled::EMBEDDED {
         return None;
     }
@@ -124,7 +139,7 @@ fn new_content_mapper_program_with_output_extensions(
     )));
 
     let mut config: ParsedCommandLine = new_parsed_command_line(
-        P::new(options),
+        P::new_owned(db, options),
         root_files.iter().map(std::string::ToString::to_string).collect(),
         Vec::new(),
         tsrs_core::tspath::ComparePathsOptions::default(),
@@ -150,8 +165,9 @@ fn new_content_mapper_program_with_output_extensions(
     }]
     .into();
     let mut opts = ProgramOptions::new(
-        P::new(config),
+        db.store_config(config),
         new_compiler_host(
+            db,
             "/src",
             fs,
             &bundled::lib_path(),
@@ -162,14 +178,14 @@ fn new_content_mapper_program_with_output_extensions(
     );
     // Load files on the calling goroutine for deterministic diagnostics ordering.
     opts.single_threaded = Tristate::True;
-    Some(new_program(&tsrs_compiler::Context::default(), opts).unwrap())
+    Some(new_program(db, &tsrs_compiler::Context::default(), opts).unwrap())
 }
 
-fn result(
+fn result<'db>(
     text: &str,
     virtual_extension: &str,
     mappings: Arc<tsrs_spanmap::SpanMap>,
-) -> TransformResultFiles {
+) -> TransformResultFiles<'db> {
     TransformResultFiles {
         text: text.to_string(),
         virtual_extension: virtual_extension.to_string(),
@@ -182,8 +198,12 @@ fn result(
 // though `.vue` itself implies none.
 #[test]
 fn test_content_mapper_virtual_extension_sets_implied_node_format() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let Some(program) = new_content_mapper_program_with_output_extensions(
-        fake_host(|_, _| Ok(result("export {};", ".mts", tsrs_spanmap::new(&[])))),
+        db,
+        fake_host(|_db, _, _| Ok(result("export {};", ".mts", tsrs_spanmap::new(&[])))),
         &[("/src/Component.vue", "<template />")],
         &["/src/Component.vue"],
         options(ModuleKind::NODE_NEXT, ModuleResolutionKind::NODE_NEXT),
@@ -213,6 +233,9 @@ fn test_content_mapper_virtual_extension_determines_module_format() {
         expected_format: ModuleKind,
         expected_diagnostic: i32,
     }
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let tests = [
         Case {
             name: "cts",
@@ -238,7 +261,8 @@ fn test_content_mapper_virtual_extension_determines_module_format() {
         let physical_file_name = format!("/src/physical{}", tt.virtual_extension);
         let virtual_extension = tt.virtual_extension;
         let Some(program) = new_content_mapper_program_with_output_extensions(
-            fake_host(move |_, content| {
+            db,
+            fake_host(move |_db, _, content| {
                 Ok(result(content, virtual_extension, tsrs_spanmap::new(&[])))
             }),
             &[
@@ -324,7 +348,7 @@ fn test_content_mapper_virtual_extension_determines_module_format() {
     }
 }
 
-fn is_module_format_mismatch(diagnostic: P<Diagnostic>) -> bool {
+fn is_module_format_mismatch<'db>(diagnostic: P<'db, Diagnostic<'db>>) -> bool {
     diagnostic.code()
         == diagnostics::THE_CONTENT_MAPPER_0_RETURNED_VIRTUAL_EXTENSION_1_WHOSE_MODULE_FORMAT_DOES_NOT_MATCH_DECLARATION_OUTPUT_2.code()
 }
@@ -334,6 +358,9 @@ fn is_module_format_mismatch(diagnostic: P<Diagnostic>) -> bool {
 // file gets a syntactic diagnostic.
 #[test]
 fn test_content_mapper_declaration_module_format() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let cases: [(&str, &str, bool); 10] = [
         (".cjs", "Component.d.cts", false),
         (".cts", "Component.d.cts", false),
@@ -372,7 +399,8 @@ fn test_content_mapper_declaration_module_format() {
                         let source_package_json = format!(r#"{{"type":"{package_type}"}}"#);
                         let output_package_json = format!(r#"{{"type":"{output_package_type}"}}"#);
                         let Some(program) = new_content_mapper_program_with_output_extensions(
-                            fake_host(move |_, _| {
+                            db,
+                            fake_host(move |_db, _, _| {
                                 Ok(result(
                                     "export const value = 1;",
                                     virtual_extension,
@@ -446,10 +474,14 @@ fn test_content_mapper_declaration_module_format() {
 // against one.
 #[test]
 fn test_content_mapper_declaration_module_format_skips_json() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for package_type in ["module", "commonjs"] {
         let source_package_json = format!(r#"{{"type":"{package_type}"}}"#);
         let Some(program) = new_content_mapper_program_with_options(
-            fake_host(|_, _| Ok(result(r#"{"value":1}"#, ".json", tsrs_spanmap::new(&[])))),
+            db,
+            fake_host(|_db, _, _| Ok(result(r#"{"value":1}"#, ".json", tsrs_spanmap::new(&[])))),
             &[("/src/package.json", &source_package_json), ("/src/Component.vue", "<template />")],
             &["/src/Component.vue"],
             CompilerOptions {
@@ -484,11 +516,15 @@ fn test_content_mapper_declaration_module_format_skips_json() {
 // format of `.ts` names, so a `.cts` virtual file under a `"type": "module"` output is a mismatch.
 #[test]
 fn test_content_mapper_declaration_module_format_without_node_resolution() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for module_resolution in [ModuleResolutionKind::BUNDLER, ModuleResolutionKind::NODE10] {
         for virtual_extension in [".ts", ".mts", ".cts"] {
             let name = format!("{module_resolution:?}/{virtual_extension}");
             let Some(program) = new_content_mapper_program_with_options(
-                fake_host(move |_, _| {
+                db,
+                fake_host(move |_db, _, _| {
                     Ok(result("export const value = 1;", virtual_extension, tsrs_spanmap::new(&[])))
                 }),
                 &[
@@ -521,11 +557,11 @@ fn test_content_mapper_declaration_module_format_without_node_resolution() {
 }
 
 // contentmapper_test.go:316
-struct MissingContentMappedCompilerHost {
-    inner: Arc<dyn CompilerHost>,
+struct MissingContentMappedCompilerHost<'db> {
+    inner: Arc<dyn CompilerHost<'db> + 'db>,
 }
 
-impl CompilerHost for MissingContentMappedCompilerHost {
+impl<'db> CompilerHost<'db> for MissingContentMappedCompilerHost<'db> {
     fn fs(&self) -> &dyn FS {
         self.inner.fs()
     }
@@ -538,7 +574,7 @@ impl CompilerHost for MissingContentMappedCompilerHost {
     fn trace(&self, msg: &'static tsrs_diagnostics::Message, args: &[&dyn std::fmt::Display]) {
         self.inner.trace(msg, args);
     }
-    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<SourceFile>> {
+    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<'db, SourceFile<'db>>> {
         self.inner.get_source_file(opts)
     }
     // contentmapper_test.go:320
@@ -546,7 +582,7 @@ impl CompilerHost for MissingContentMappedCompilerHost {
         &self,
         _parse_options: SourceFileParseOptions,
         _mapper: &Mapper,
-    ) -> Result<contentmapper::SourceFiles, contentmapper::Error> {
+    ) -> Result<contentmapper::SourceFiles<'db>, contentmapper::Error> {
         Ok(contentmapper::SourceFiles::default())
     }
     fn content_mapper_project(&self) -> Option<Arc<dyn contentmapper::Project>> {
@@ -556,7 +592,7 @@ impl CompilerHost for MissingContentMappedCompilerHost {
         &self,
         file_name: &str,
         path: Path,
-    ) -> Option<P<ParsedCommandLine>> {
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
         self.inner.get_resolved_project_reference(file_name, path)
     }
 }
@@ -564,12 +600,15 @@ impl CompilerHost for MissingContentMappedCompilerHost {
 // contentmapper_test.go:324. A content-mapped file the host cannot produce stays out of the program.
 #[test]
 fn test_content_mapper_missing_source_file() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(
         [("/src/Component.vue", "export {};")],
         true, /*useCaseSensitiveFileNames*/
     ));
     let mut config = new_parsed_command_line(
-        P::new(CompilerOptions { no_lib: Tristate::True, ..Default::default() }),
+        P::new_owned(db, CompilerOptions { no_lib: Tristate::True, ..Default::default() }),
         vec!["/src/Component.vue".to_string()],
         Vec::new(),
         tsrs_core::tspath::ComparePathsOptions::default(),
@@ -589,11 +628,12 @@ fn test_content_mapper_missing_source_file() {
     }]
     .into();
     let program = new_program(
+        db,
         &tsrs_compiler::Context::default(),
         ProgramOptions::new(
-            P::new(config),
+            db.store_config(config),
             Arc::new(MissingContentMappedCompilerHost {
-                inner: new_compiler_host("/", fs, "/", None, None, None),
+                inner: new_compiler_host(db, "/", fs, "/", None, None, None),
             }),
         ),
     )
@@ -605,12 +645,16 @@ fn test_content_mapper_missing_source_file() {
 // source directory of all program files (`/` here), so `/shared/Component.vue` declares into `/dist/shared`.
 #[test]
 fn test_content_mapper_declaration_module_format_uses_emit_root() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for virtual_extension in [".ts", ".mts"] {
         for output_package_type in ["module", "commonjs"] {
             let name = format!("{virtual_extension}/{output_package_type}");
             let output_package_json = format!(r#"{{"type":"{output_package_type}"}}"#);
             let Some(program) = new_content_mapper_program_with_options(
-                fake_host(move |_, _| {
+                db,
+                fake_host(move |_db, _, _| {
                     Ok(result("export const value = 1;", virtual_extension, tsrs_spanmap::new(&[])))
                 }),
                 &[
@@ -657,11 +701,15 @@ fn test_content_mapper_declaration_module_format_uses_emit_root() {
 // `expect` directive that suppressed nothing in the file reports the mapper's unused-directive diagnostic.
 #[test]
 fn test_content_mapper_directives_preserve_incremental_globals() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for policy in [MappedDiagnosticDirectivePolicy::Ignore, MappedDiagnosticDirectivePolicy::Expect]
     {
         const TEXT: &str = "export function values() { function* generator() { yield 1; } }";
         let Some(program) = new_content_mapper_program_with_options(
-            fake_host(move |_, content| {
+            db,
+            fake_host(move |_db, _, content| {
                 // The virtual source is unchanged; the directive covers the entire file, including offset zero.
                 let len =
                     u32::try_from(content.len()).expect("test content fits in a source position");
@@ -723,7 +771,7 @@ fn test_content_mapper_directives_preserve_incremental_globals() {
 }
 
 fn supplemental_host() -> Arc<dyn contentmapper::Project> {
-    fake_host(|_, _| {
+    fake_host(|_db, _, _| {
         Ok(TransformResultFiles {
             supplemental: vec![MappedResult {
                 text: "export {};".to_string(),
@@ -743,7 +791,7 @@ fn composite_options() -> CompilerOptions {
     }
 }
 
-fn is_unlisted_file_diagnostic(diagnostic: P<Diagnostic>) -> bool {
+fn is_unlisted_file_diagnostic<'db>(diagnostic: P<'db, Diagnostic<'db>>) -> bool {
     diagnostic.code()
         == diagnostics::FILE_0_IS_NOT_LISTED_WITHIN_THE_FILE_LIST_OF_PROJECT_1_PROJECTS_MUST_LIST_ALL_FILES_OR_USE_AN_INCLUDE_PATTERN.code()
 }
@@ -752,7 +800,11 @@ fn is_unlisted_file_diagnostic(diagnostic: P<Diagnostic>) -> bool {
 // supplemental output is part of that root and must not be reported as an unlisted file.
 #[test]
 fn test_composite_project_content_mapper_supplemental_roots_listed_canonical_root() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let Some(program) = new_content_mapper_program_with_options(
+        db,
         supplemental_host(),
         &[("/src/Component.vue", "<template />")],
         &["/src/Component.vue"],
@@ -774,7 +826,11 @@ fn test_composite_project_content_mapper_supplemental_roots_listed_canonical_roo
 // listed, and neither is its supplemental output: both are reported.
 #[test]
 fn test_composite_project_content_mapper_supplemental_roots_imported_canonical_file() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let Some(program) = new_content_mapper_program_with_options(
+        db,
         supplemental_host(),
         &[
             ("/src/index.ts", r#"import "./Component.vue";"#),
@@ -794,7 +850,7 @@ fn test_composite_project_content_mapper_supplemental_roots_imported_canonical_f
 }
 
 // contentmapper_test.go:200
-fn collect_content_mapper_diagnostics(program: &Program) -> Vec<P<Diagnostic>> {
+fn collect_content_mapper_diagnostics<'db>(program: &Program<'db>) -> Vec<P<'db, Diagnostic<'db>>> {
     let ctx = Context::default();
     let mut all = program.get_syntactic_diagnostics(&ctx, None);
     all.extend(program.get_semantic_diagnostics(&ctx, None));
@@ -808,8 +864,12 @@ fn collect_content_mapper_diagnostics(program: &Program) -> Vec<P<Diagnostic>> {
 fn test_content_mapper_invalid_mappings() {
     const TRANSFORMED: &str = "export const x = 1;\n";
     const ORIGINAL: &str = "<template>x</template>\n";
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let Some(program) = new_content_mapper_program(
-        fake_host(|_, _| {
+        db,
+        fake_host(|_db, _, _| {
             let mappings = tsrs_spanmap::new(&[
                 Segment {
                     virtual_start: 0,
@@ -847,8 +907,12 @@ fn test_content_mapper_invalid_mappings() {
 // mapped file, not a failure stub.
 #[test]
 fn test_content_mapper_source_file_state_successful_synthesized_empty_file() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let Some(program) = new_content_mapper_program(
-        fake_host(|_, _| Ok(result("export {};", ".ts", tsrs_spanmap::new(&[])))),
+        db,
+        fake_host(|_db, _, _| Ok(result("export {};", ".ts", tsrs_spanmap::new(&[])))),
         &[("/src/empty.vue", "")],
         &["/src/empty.vue"],
     ) else {
@@ -864,8 +928,12 @@ fn test_content_mapper_source_file_state_successful_synthesized_empty_file() {
 // original text and the mapper's identity.
 #[test]
 fn test_content_mapper_source_file_state_failed_transform() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let Some(program) = new_content_mapper_program(
-        fake_host(|_, _| Err(contentmapper::Error::Other("failed".to_string()))),
+        db,
+        fake_host(|_db, _, _| Err(contentmapper::Error::Other("failed".to_string()))),
         &[("/src/fail.vue", "original")],
         &["/src/fail.vue"],
     ) else {
@@ -881,8 +949,12 @@ fn test_content_mapper_source_file_state_failed_transform() {
 // with its own message in the failure's chain, not as a generic transform failure.
 #[test]
 fn test_content_mapper_source_file_state_project_error_is_localized() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let Some(program) = new_content_mapper_program(
-        fake_host(|_, _| {
+        db,
+        fake_host(|_db, _, _| {
             Err(contentmapper::new_transform_error(
                 TransformErrorKind::Project,
                 Some(ProjectError { kind: ProjectErrorKind::MalformedResponse }.into()),
@@ -937,8 +1009,12 @@ fn test_content_mapper_project_error_diagnostics() {
 // and declarations, and passes custom extensions to the dynamic-import helper.
 #[test]
 fn content_mapper_output_extensions_rewrite_emit_and_declarations() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let Some(program) = new_content_mapper_program_with_output_extensions(
-        fake_host(|_, _| {
+        db,
+        fake_host(|_db, _, _| {
             Ok(result(
                 "export interface CardProps { title: string }\nexport const Card = (props: CardProps) => props.title;\n",
                 ".ts",
@@ -993,8 +1069,12 @@ fn content_mapper_output_extensions_rewrite_emit_and_declarations() {
 // Go's output-path collision check includes external output files, even when the mapped source has no JS emit.
 #[test]
 fn content_mapper_output_extension_collision_is_reported() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let Some(program) = new_content_mapper_program_with_output_extensions(
-        fake_host(|_, _| Ok(result("export const Card = 1;", ".ts", tsrs_spanmap::new(&[])))),
+        db,
+        fake_host(|_db, _, _| Ok(result("export const Card = 1;", ".ts", tsrs_spanmap::new(&[])))),
         &[("/src/Card.vue", "<template />"), ("/src/Card.ts", "export const Card = 2;")],
         &["/src/Card.vue", "/src/Card.ts"],
         options(ModuleKind::ES_NEXT, ModuleResolutionKind::BUNDLER),
@@ -1016,8 +1096,12 @@ fn content_mapper_output_extension_collision_is_reported() {
 // A path ending in a mapped extension can resolve to a directory; rewriting that specifier would change the target.
 #[test]
 fn content_mapper_output_extension_unsafe_directory_rewrite_is_reported() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let Some(program) = new_content_mapper_program_with_output_extensions(
-        fake_host(|_, _| Ok(result("export {};", ".ts", tsrs_spanmap::new(&[])))),
+        db,
+        fake_host(|_db, _, _| Ok(result("export {};", ".ts", tsrs_spanmap::new(&[])))),
         &[
             ("/src/components.vue/index.ts", "export const directory = 1;"),
             (
@@ -1077,16 +1161,17 @@ fn include_mapper(
 
 // Go `tsoptions.NewParsedCommandLine(options, rootFiles, nil, baseDirectory, CaseSensitive)` with its content mappers
 // replaced, and `compiler.NewProgram` over `compiler.NewCompilerHost(fs, "/", nil, nil, host)` single-threaded.
-fn include_program(
+fn include_program<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     fs: &Arc<dyn FS>,
     options: CompilerOptions,
     root_files: &[&str],
     base_directory: &str,
     mappers: Vec<Mapper>,
     host: Option<Arc<dyn contentmapper::Project>>,
-) -> std::sync::Arc<Program> {
+) -> std::sync::Arc<Program<'db>> {
     let mut config = new_parsed_command_line(
-        P::new(options),
+        P::new_owned(db, options),
         root_files.iter().map(ToString::to_string).collect(),
         Vec::new(),
         tsrs_core::tspath::ComparePathsOptions {
@@ -1096,24 +1181,27 @@ fn include_program(
     );
     config.parsed_config.content_mappers = mappers.into();
     let mut opts = ProgramOptions::new(
-        P::new(config),
-        new_compiler_host(base_directory, Arc::clone(fs), "/", None, None, host),
+        db.store_config(config),
+        new_compiler_host(db, base_directory, Arc::clone(fs), "/", None, None, host),
     );
     opts.single_threaded = Tristate::True;
-    new_program(&tsrs_compiler::Context::default(), opts).unwrap()
+    new_program(db, &tsrs_compiler::Context::default(), opts).unwrap()
 }
 
 fn verbatim_host() -> Arc<dyn contentmapper::Project> {
-    fake_host(|_, content| Ok(result(content, ".ts", tsrs_spanmap::new(&[]))))
+    fake_host(|_db, _, content| Ok(result(content, ".ts", tsrs_spanmap::new(&[]))))
 }
 
-fn emit_to_fs(program: &Program) {
+fn emit_to_fs(program: &Program<'_>) {
     program.emit(&Context::default(), &tsrs_compiler::EmitOptions::default());
 }
 
 // contentmapper_test.go:76 (Go compares the *Mapper pointers; here the elements of the command line's list.)
 #[test]
 fn test_content_mapper_symlinked_package() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let logical: &[&str] = &["node_modules/@scope/lib"];
     let real: &[&str] = &["packages/lib"];
     let logical_then_real: &[&str] = &["node_modules/@scope/lib", "packages/lib"];
@@ -1168,6 +1256,7 @@ fn test_content_mapper_symlinked_package() {
             }
         }
         let program = include_program(
+            db,
             &fs,
             CompilerOptions {
                 no_lib: Tristate::True,
@@ -1179,7 +1268,7 @@ fn test_content_mapper_symlinked_package() {
             &["/project/main.ts", data_path],
             "/project",
             mappers,
-            Some(fake_host(|_, _| {
+            Some(fake_host(|_db, _, _| {
                 Ok(result("export const value = 1;", ".ts", tsrs_spanmap::new(&[])))
             })),
         );
@@ -1211,6 +1300,9 @@ fn test_content_mapper_symlinked_package() {
 // contentmapper_test.go:150
 #[test]
 fn test_content_mapper_symlinked_package_declaration_fallback() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     // The include matches only the symlink path, but the package import loads the realpath,
     // so resolution must fall back to the declaration file.
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(
@@ -1235,6 +1327,7 @@ fn test_content_mapper_symlinked_package_declaration_fallback() {
         true,
     ));
     let program = include_program(
+        db,
         &fs,
         CompilerOptions {
             no_lib: Tristate::True,
@@ -1252,7 +1345,7 @@ fn test_content_mapper_symlinked_package_declaration_fallback() {
             Some(include(&["node_modules/@scope/lib"])),
             &[],
         )],
-        Some(fake_host(|file_name, _| panic!("unexpected transform of {file_name}"))),
+        Some(fake_host(|_db, file_name, _| panic!("unexpected transform of {file_name}"))),
     );
     assert!(program.get_source_file("/project/packages/lib/data.d.vue.ts").is_some());
     assert!(program.get_source_file("/project/packages/lib/data.vue").is_none());
@@ -1264,6 +1357,9 @@ fn test_content_mapper_symlinked_package_declaration_fallback() {
 // contentmapper_test.go:142
 #[test]
 fn test_content_mapper_relative_symlinked_directory() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     // Root discovery and the relative import must both retain src/linked rather than its realpath.
     for filtered in [false, true] {
         let config_text = format!(
@@ -1301,6 +1397,7 @@ fn test_content_mapper_relative_symlinked_directory() {
             current_directory: "/".to_string(),
         };
         let (config, errors) = tsrs_tsoptions::get_parsed_command_line_of_config_file(
+            db,
             "/project/tsconfig.json",
             Some(&CompilerOptions { run_external_code: Tristate::True, ..Default::default() }),
             None,
@@ -1312,20 +1409,21 @@ fn test_content_mapper_relative_symlinked_directory() {
         assert_eq!(config.errors.len(), 0, "filtered={filtered}: {:?}", config.errors);
         assert!(config.file_names().iter().any(|f| f == "/project/src/linked/data.vue"));
         let mut opts = ProgramOptions::new(
-            P::new(config),
+            db.store_config(config),
             new_compiler_host(
+                db,
                 "/project",
                 Arc::clone(&fs),
                 "/",
                 None,
                 None,
-                Some(fake_host(|_, _| {
+                Some(fake_host(|_db, _, _| {
                     Ok(result("export const value = 1;", ".ts", tsrs_spanmap::new(&[])))
                 })),
             ),
         );
         opts.single_threaded = Tristate::True;
-        let program = new_program(&tsrs_compiler::Context::default(), opts).unwrap();
+        let program = new_program(db, &tsrs_compiler::Context::default(), opts).unwrap();
         assert_eq!(program.source_files().len(), 2, "filtered={filtered}");
         assert_eq!(program.duplicate_source_files().len(), 0, "filtered={filtered}");
         assert!(program.get_source_file("/project/shared/data.vue").is_none());
@@ -1343,6 +1441,9 @@ fn test_content_mapper_relative_symlinked_directory() {
 // contentmapper_test.go:188
 #[test]
 fn test_content_mapper_dynamic_rewrite_validation() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let filtered: &[&str] = &["**/*.toml"];
     let empty: &[&str] = &[];
     for (name, include_specs, output, disabled, rewrite, want_errors) in [
@@ -1374,6 +1475,7 @@ fn test_content_mapper_dynamic_rewrite_validation() {
         let output_extensions: &[(&str, &str)] =
             if output.is_empty() { &[] } else { &[(".toml", output)] };
         let program = include_program(
+            db,
             &fs,
             CompilerOptions {
                 no_lib: Tristate::True,
@@ -1416,6 +1518,9 @@ fn test_content_mapper_dynamic_rewrite_validation() {
 // contentmapper_test.go:243
 #[test]
 fn test_content_mapper_runtime_rewrites() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for module_kind in [ModuleKind::PRESERVE, ModuleKind::ES_NEXT, ModuleKind::COMMON_JS] {
         for fallback in [false, true] {
             let name =
@@ -1454,6 +1559,7 @@ fn test_content_mapper_runtime_rewrites() {
                 ));
             }
             let program = include_program(
+                db,
                 &fs,
                 CompilerOptions {
                     no_lib: Tristate::True,
@@ -1489,6 +1595,9 @@ fn test_content_mapper_runtime_rewrites() {
 // contentmapper_test.go:300
 #[test]
 fn test_content_mapper_overlapping_extension_declaration_round_trip() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(
         [
             ("/project/special/widget.part.toml", "export const special = 1;"),
@@ -1509,6 +1618,7 @@ fn test_content_mapper_overlapping_extension_declaration_round_trip() {
         ]
     };
     let program = include_program(
+        db,
         &fs,
         CompilerOptions {
             no_lib: Tristate::True,
@@ -1539,6 +1649,7 @@ fn test_content_mapper_overlapping_extension_declaration_round_trip() {
     )
     .unwrap();
     let consumer = include_program(
+        db,
         &fs,
         CompilerOptions {
             no_lib: Tristate::True,
@@ -1566,6 +1677,9 @@ fn test_content_mapper_overlapping_extension_declaration_round_trip() {
 // contentmapper_test.go:346
 #[test]
 fn test_content_mapper_excluded_resolution() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let native: Option<Vec<String>> = Some(vec![".native".to_string(), String::new()]);
     for (name, target, include_specs, root_dirs, suffixes, mapped) in [
         (
@@ -1606,6 +1720,7 @@ fn test_content_mapper_excluded_resolution() {
         }
         let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files, true));
         let program = include_program(
+            db,
             &fs,
             CompilerOptions {
                 no_lib: Tristate::True,
@@ -1620,7 +1735,7 @@ fn test_content_mapper_excluded_resolution() {
             &["/project/src/main.ts"],
             "/project",
             vec![include_mapper("mapper", "", &[".vue"], Some(include(include_specs)), &[])],
-            Some(fake_host(move |file_name, _| {
+            Some(fake_host(move |_db, file_name, _| {
                 assert!(mapped, "{name}: unexpected transform of {file_name}");
                 assert_eq!(file_name, target, "{name}");
                 Ok(result("export {};", ".ts", tsrs_spanmap::new(&[])))
@@ -1643,6 +1758,9 @@ fn test_content_mapper_excluded_resolution() {
 // contentmapper_test.go:405
 #[test]
 fn test_content_mapper_literal_rewrite_validation() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let src_generated = || Some(vec!["/project/src".to_string(), "/project/generated".to_string()]);
     let native = || Some(vec![".native".to_string(), String::new()]);
     for (name, target, output, include_specs, root_dirs, module_suffixes, conflict, rewrite) in [
@@ -1745,6 +1863,7 @@ fn test_content_mapper_literal_rewrite_validation() {
                     true,
                 ));
                 let program = include_program(
+                    db,
                     &fs,
                     CompilerOptions {
                         no_lib: Tristate::True,

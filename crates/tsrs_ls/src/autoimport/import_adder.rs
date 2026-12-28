@@ -23,15 +23,15 @@ use crate::lsutil::{self, FormatCodeSettings, UserPreferences};
 pub(crate) use tsrs_checker::IdentifierSymbols as IdToSymbol;
 
 // import_adder.go:24
-pub trait ImportAdder {
+pub trait ImportAdder<'db> {
     fn has_fixes(&self) -> bool;
     fn add_import_from_exported_symbol(
         &mut self,
-        checker: &mut Checker,
-        symbol: P<Symbol>,
+        checker: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
         is_valid_type_only_use_site: bool,
     );
-    fn add_import_fix(&mut self, fix: &Fix);
+    fn add_import_fix(&mut self, fix: &Fix<'db>);
     fn edits(&mut self) -> Vec<lsproto::TextEdit>;
 }
 
@@ -61,31 +61,31 @@ fn new_imports_key(module_specifier: &str, top_level_type_only: bool) -> String 
 }
 
 // import_adder.go:52
-struct ImportAdderImpl {
+struct ImportAdderImpl<'db> {
     // Context
     ctx: Context,
-    view: View,
+    view: View<'db>,
     format_options: FormatCodeSettings,
     converters: Arc<Converters>,
     preferences: UserPreferences,
 
     // State
-    add_to_namespace: Vec<Fix>, // Namespace fixes don't conflict, so just build a list
-    import_type: Vec<Fix>,      // JSDoc type import fixes
+    add_to_namespace: Vec<Fix<'db>>, // Namespace fixes don't conflict, so just build a list
+    import_type: Vec<Fix<'db>>,      // JSDoc type import fixes
     // Go maps (random iteration order); insertion order here.
-    add_to_existing: OrderedMap<P<Node>, AddToExistingState>, // importClauseOrBindingPattern -> default or named bindings
+    add_to_existing: OrderedMap<P<'db, Node<'db>>, AddToExistingState>, // importClauseOrBindingPattern -> default or named bindings
     new_imports: OrderedMap<String, ImportsCollection>, // module specifier + type only -> imports
                                                         // !!! removeExisting, verbatimImports?
 }
 
 // import_adder.go:70
-pub fn new_import_adder(
+pub fn new_import_adder<'db>(
     ctx: &Context,
-    view: View,
+    view: View<'db>,
     format_options: FormatCodeSettings,
     converters: Arc<Converters>,
     preferences: UserPreferences,
-) -> Box<dyn ImportAdder> {
+) -> Box<dyn ImportAdder<'db> + 'db> {
     Box::new(ImportAdderImpl {
         ctx: ctx.clone(),
         view,
@@ -99,7 +99,7 @@ pub fn new_import_adder(
     })
 }
 
-impl ImportAdder for ImportAdderImpl {
+impl<'db> ImportAdder<'db> for ImportAdderImpl<'db> {
     // import_adder.go:93
     fn has_fixes(&self) -> bool {
         !self.add_to_namespace.is_empty()
@@ -112,8 +112,8 @@ impl ImportAdder for ImportAdderImpl {
     // !!! referenceImport
     fn add_import_from_exported_symbol(
         &mut self,
-        checker: &mut Checker,
-        exported_symbol: P<Symbol>,
+        checker: &mut Checker<'db>,
+        exported_symbol: P<'db, Symbol<'db>>,
         is_valid_type_only_use_site: bool,
     ) {
         let skipped = checker.skip_alias(exported_symbol);
@@ -136,7 +136,7 @@ impl ImportAdder for ImportAdderImpl {
     // import_adder.go:181
     // AddImportFix adds a fix to the import adder, accumulating it with other fixes
     // so that multiple imports from the same module are coalesced into a single import statement.
-    fn add_import_fix(&mut self, fix: &Fix) {
+    fn add_import_fix(&mut self, fix: &Fix<'db>) {
         let symbol_name = fix.name.clone();
         let compiler_options = self.view.program.options();
 
@@ -293,8 +293,10 @@ impl ImportAdder for ImportAdderImpl {
 
     // import_adder.go:118
     fn edits(&mut self) -> Vec<lsproto::TextEdit> {
+        let db = self.view.program.db;
         // !!! organize imports?
         let mut tracker = change::new_tracker(
+            db,
             &self.ctx,
             &self.view.program.options(),
             self.format_options.clone(),
@@ -319,12 +321,13 @@ impl ImportAdder for ImportAdderImpl {
             );
         }
 
-        let mut new_declarations: Vec<P<Node>> = Vec::new();
+        let mut new_declarations: Vec<P<'db, Node<'db>>> = Vec::new();
         new_declarations.extend(self.new_imports.iter().flat_map(|(key, new_import)| {
             let module_specifier = &key[2..]; // From `${0 | 1}|${moduleSpecifier}` format
 
             if new_import.use_require {
                 get_new_requires(
+                    db,
                     &tracker,
                     module_specifier,
                     quote_preference,
@@ -335,6 +338,7 @@ impl ImportAdder for ImportAdderImpl {
                 )
             } else {
                 get_new_imports(
+                    db,
                     &tracker,
                     module_specifier,
                     quote_preference,
@@ -390,7 +394,7 @@ fn reduce_add_as_type_only_values(
     prev_value
 }
 
-impl ImportAdderImpl {
+impl<'db> ImportAdderImpl<'db> {
     // import_adder.go:332
     fn get_new_import_entry(
         &mut self,
@@ -424,8 +428,8 @@ impl ImportAdderImpl {
     // import_adder.go:374
     fn get_all_exports_for_symbol(
         &self,
-        checker: &mut Checker,
-        symbol: P<Symbol>,
+        checker: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
     ) -> Vec<Arc<Export>> {
         if let Some(export) = symbol_to_export(symbol, checker) {
             return self.view.search_by_export_id(&export.export_id);
@@ -436,12 +440,12 @@ impl ImportAdderImpl {
     // import_adder.go:490
     fn get_import_fix_for_symbol(
         &self,
-        checker: &mut Checker,
+        checker: &mut Checker<'db>,
         exports: &[Arc<Export>],
         is_valid_type_only_use_site: bool,
-    ) -> Option<Fix> {
+    ) -> Option<Fix<'db>> {
         let view = &self.view;
-        let mut fixes: Vec<Arc<Fix>> = exports
+        let mut fixes: Vec<Arc<Fix<'db>>> = exports
             .iter()
             .flat_map(|export| {
                 view.get_fixes(
@@ -459,12 +463,12 @@ impl ImportAdderImpl {
 }
 
 // import_adder.go:382
-pub(crate) fn type_to_auto_importable_type_node(
-    c: &mut Checker,
-    import_adder: Option<&mut (dyn ImportAdder + 'static)>,
-    t: P<Type>,
-    context_node: P<Node>, // !!! flags
-) -> Option<P<Node>> {
+pub(crate) fn type_to_auto_importable_type_node<'db>(
+    c: &mut Checker<'db>,
+    import_adder: Option<&mut (dyn ImportAdder<'db> + 'db)>,
+    t: P<'db, Type<'db>>,
+    context_node: P<'db, Node<'db>>, // !!! flags
+) -> Option<P<'db, Node<'db>>> {
     let id_to_symbol = IdToSymbol::default();
     let type_node = c.type_to_type_node(t, Some(context_node), Flags::None, Some(&id_to_symbol))?;
     Some(type_node_to_auto_importable_type_node(c, type_node, import_adder, &id_to_symbol))
@@ -473,14 +477,14 @@ pub(crate) fn type_to_auto_importable_type_node(
 // import_adder.go:398
 // TypeNodeToAutoImportableTypeNode converts import type references in a type node to
 // simple type references and registers needed imports with the import adder.
-fn type_node_to_auto_importable_type_node(
-    checker: &mut Checker,
-    mut type_node: P<Node>,
-    import_adder: Option<&mut (dyn ImportAdder + 'static)>,
-    id_to_symbol: &IdToSymbol,
-) -> P<Node> {
+fn type_node_to_auto_importable_type_node<'db>(
+    checker: &mut Checker<'db>,
+    mut type_node: P<'db, Node<'db>>,
+    import_adder: Option<&mut (dyn ImportAdder<'db> + 'db)>,
+    id_to_symbol: &IdToSymbol<'db>,
+) -> P<'db, Node<'db>> {
     let (reference_type_node, importable_symbols) =
-        try_get_auto_importable_reference_from_type_node(Some(type_node), id_to_symbol);
+        try_get_auto_importable_reference_from_type_node(checker.db, Some(type_node), id_to_symbol);
     if let Some(reference_type_node) = reference_type_node {
         if let Some(import_adder) = import_adder {
             import_symbols(checker, import_adder, &importable_symbols);
@@ -493,10 +497,10 @@ fn type_node_to_auto_importable_type_node(
 }
 
 // import_adder.go:415
-fn import_symbols(
-    checker: &mut Checker,
-    import_adder: &mut dyn ImportAdder,
-    symbols: &[P<Symbol>],
+fn import_symbols<'db>(
+    checker: &mut Checker<'db>,
+    import_adder: &mut dyn ImportAdder<'db>,
+    symbols: &[P<'db, Symbol<'db>>],
 ) {
     for &symbol in symbols {
         import_adder
@@ -511,12 +515,13 @@ fn import_symbols(
 // TryGetAutoImportableReferenceFromTypeNode converts import type references in a type node
 // to simple type references and returns the transformed type node and the symbols that need
 // to be imported.
-pub(crate) fn try_get_auto_importable_reference_from_type_node(
-    import_type_node: Option<P<Node>>,
-    id_to_symbol: &IdToSymbol,
-) -> (Option<P<Node>>, Vec<P<Symbol>>) {
+pub(crate) fn try_get_auto_importable_reference_from_type_node<'db>(
+    db: tsrs_ast::Db<'db>,
+    import_type_node: Option<P<'db, Node<'db>>>,
+    id_to_symbol: &IdToSymbol<'db>,
+) -> (Option<P<'db, Node<'db>>>, Vec<P<'db, Symbol<'db>>>) {
     let mut visitor = ImportTypeVisitor {
-        factory: NodeFactory::new(NodeFactoryHooks::default()),
+        factory: NodeFactory::new(db, NodeFactoryHooks::default()),
         id_to_symbol: &id_to_symbol.borrow(),
         symbols: Vec::new(),
     };
@@ -525,24 +530,28 @@ pub(crate) fn try_get_auto_importable_reference_from_type_node(
     (type_node, visitor.symbols)
 }
 
-struct ImportTypeVisitor<'a> {
-    factory: NodeFactory,
-    id_to_symbol: &'a FxHashMap<P<Node>, P<Symbol>>,
-    symbols: Vec<P<Symbol>>,
+struct ImportTypeVisitor<'db, 'a> {
+    factory: NodeFactory<'db>,
+    id_to_symbol: &'a FxHashMap<P<'db, Node<'db>>, P<'db, Symbol<'db>>>,
+    symbols: Vec<P<'db, Symbol<'db>>>,
 }
 
-impl<'a> ChildVisitor for ImportTypeVisitor<'a> {
-    fn factory(&self) -> &NodeFactory {
+impl<'db, 'a> ChildVisitor<'db> for ImportTypeVisitor<'db, 'a> {
+    fn factory(&self) -> &NodeFactory<'db> {
         &self.factory
     }
 
-    fn callback(&self) -> Option<impl Fn(&mut Self, P<Node>) -> Option<P<Node>> + use<'a>> {
+    fn callback(
+        &self,
+    ) -> Option<impl Fn(&mut Self, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> + use<'db, 'a>>
+    {
         Some(Self::visit)
     }
 }
 
-impl ImportTypeVisitor<'_> {
-    fn visit(&mut self, node: P<Node>) -> Option<P<Node>> {
+impl<'db> ImportTypeVisitor<'db, '_> {
+    fn visit(&mut self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
+        let db = self.factory.db;
         if ast::is_literal_import_type_node(node) && node.as_import_type_node().qualifier.is_some()
         {
             let import_type_node = node.as_import_type_node();
@@ -563,7 +572,7 @@ impl ImportTypeVisitor<'_> {
                 replace_first_identifier_of_entity_name(
                     &self.factory,
                     qualifier_node,
-                    self.factory.new_identifier(tsrs_core::alloc_str(&name)),
+                    self.factory.new_identifier(tsrs_core::alloc_str(db, &name)),
                 )
             };
             self.symbols.push(symbol);
@@ -577,7 +586,10 @@ impl ImportTypeVisitor<'_> {
 // import_adder.go:465
 // If a type checker and multiple files are available, consider using `forEachNameOfDefaultExport`
 // instead, which searches for names of re-exported defaults/namespaces in target files.
-fn get_name_for_exported_symbol(symbol: P<Symbol>, prefer_capitalized: bool) -> String {
+fn get_name_for_exported_symbol<'db>(
+    symbol: P<'db, Symbol<'db>>,
+    prefer_capitalized: bool,
+) -> String {
     if symbol.name() == ast::INTERNAL_SYMBOL_NAME_EXPORT_EQUALS
         || symbol.name() == ast::INTERNAL_SYMBOL_NAME_DEFAULT
     {
@@ -602,11 +614,11 @@ fn get_name_for_exported_symbol(symbol: P<Symbol>, prefer_capitalized: bool) -> 
 }
 
 // import_adder.go:481
-fn replace_first_identifier_of_entity_name(
-    factory: &NodeFactory,
-    name: P<Node>,
-    new_identifier: P<Node>,
-) -> P<Node> {
+fn replace_first_identifier_of_entity_name<'db>(
+    factory: &NodeFactory<'db>,
+    name: P<'db, Node<'db>>,
+    new_identifier: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     if name.kind() == ast::Kind::Identifier {
         return new_identifier;
     }

@@ -507,26 +507,28 @@ impl Registry {
     // Memory regions (not in Go, where the GC collects an update's garbage): everything the update allocates in
     // the arena (module and alias resolvers, the extraction checkers' types and symbols, resolution caches) goes
     // to a scratch region freed before this returns. Directories share owned package.json entries.
-    pub fn clone_registry(
+    pub fn clone_registry<'db>(
         &self,
+        db: tsrs_checker::CheckerDb<'db>,
         ctx: &Context,
         change: &RegistryChange,
-        host: Arc<dyn RegistryCloneHost>,
+        host: Arc<dyn RegistryCloneHost<'db> + 'db>,
         logger: LogTree,
     ) -> Arc<Registry> {
         let scratch = Region::new(SCRATCH_REGION_FIRST_CHUNK);
         let scratch_scope = scratch.enter();
-        let registry = self.clone_registry_in_scratch(ctx, change, host, logger);
+        let registry = self.clone_registry_in_scratch(db, ctx, change, host, logger);
         drop(scratch_scope);
         drop(scratch);
         registry
     }
 
-    fn clone_registry_in_scratch(
+    fn clone_registry_in_scratch<'db>(
         &self,
+        db: tsrs_checker::CheckerDb<'db>,
         ctx: &Context,
         change: &RegistryChange,
-        host: Arc<dyn RegistryCloneHost>,
+        host: Arc<dyn RegistryCloneHost<'db> + 'db>,
         logger: LogTree,
     ) -> Arc<Registry> {
         let start = Instant::now();
@@ -554,7 +556,7 @@ impl Registry {
         builder.update_bucket_and_directory_existence(change, &logger);
         builder.mark_buckets_dirty(change, &logger);
         if !change.requested_file.is_empty() {
-            builder.update_indexes(ctx, change, &logger);
+            builder.update_indexes(db, ctx, change, &logger);
         }
         if !logger.is_nil() {
             logger.logf(format_args!("Built autoimport registry in {:?}", start.elapsed()));
@@ -652,15 +654,18 @@ pub struct RegistryChange {
 }
 
 // registry.go:514 (Go embeds module.ResolutionHost and repeats its FS(); `ResolutionHost::fs` covers both)
-pub trait RegistryCloneHost: ResolutionHost {
+pub trait RegistryCloneHost<'db>: ResolutionHost<'db> {
     fn shared_fs(&self) -> Arc<dyn tsrs_vfs::FS>;
     fn get_default_project(
         &self,
         path: &Path,
-    ) -> (Option<ProjectID>, Option<std::sync::Arc<Program>>);
-    fn get_program_for_project(&self, project_id: &ProjectID) -> Option<std::sync::Arc<Program>>;
+    ) -> (Option<ProjectID>, Option<std::sync::Arc<Program<'db>>>);
+    fn get_program_for_project(
+        &self,
+        project_id: &ProjectID,
+    ) -> Option<std::sync::Arc<Program<'db>>>;
     fn get_package_json(&self, file_name: &str) -> Arc<InfoCacheEntry>;
-    fn get_source_file(&self, file_name: &str, path: &Path) -> Option<P<SourceFile>>;
+    fn get_source_file(&self, file_name: &str, path: &Path) -> Option<P<'db, SourceFile<'db>>>;
     fn dispose(&self);
 }
 
@@ -669,8 +674,8 @@ type EntrypointsBuilder =
     dirty::MapBuilder<Path, Vec<Arc<ResolvedEntrypoint>>, Vec<Arc<ResolvedEntrypoint>>>;
 
 // registry.go:524
-struct RegistryBuilder<'r> {
-    host: Arc<dyn RegistryCloneHost>,
+struct RegistryBuilder<'db, 'r> {
+    host: Arc<dyn RegistryCloneHost<'db> + 'db>,
     base: &'r Registry,
 
     user_preferences: UserPreferences,
@@ -687,10 +692,10 @@ struct RegistryBuilder<'r> {
 }
 
 // registry.go:539
-fn new_registry_builder(
-    registry: &Registry,
-    host: Arc<dyn RegistryCloneHost>,
-) -> RegistryBuilder<'_> {
+fn new_registry_builder<'db, 's>(
+    registry: &'s Registry,
+    host: Arc<dyn RegistryCloneHost<'db> + 'db>,
+) -> RegistryBuilder<'db, 's> {
     RegistryBuilder {
         host,
         base: registry,
@@ -724,7 +729,7 @@ struct NodeModulesBucketTask {
     discovered: Vec<Arc<DiscoveredPackage>>,
 }
 
-impl RegistryBuilder<'_> {
+impl<'db> RegistryBuilder<'db, '_> {
     // registry.go:555
     fn build(&self) -> Registry {
         let directories = self.directories.finalize().0;
@@ -834,7 +839,7 @@ impl RegistryBuilder<'_> {
         }
 
         let host = Arc::clone(&self.host);
-        let update_directory = |b: &mut RegistryBuilder,
+        let update_directory = |b: &mut RegistryBuilder<'db, '_>,
                                 dir_path: &Path,
                                 dir_name: &str,
                                 package_json_changed: bool| {
@@ -984,70 +989,73 @@ impl RegistryBuilder<'_> {
             true
         });
 
-        let mut mark_files_dirty = |b: &mut RegistryBuilder, uris: Vec<&lsproto::DocumentUri>| {
-            if clean_node_modules_buckets.is_empty() && clean_project_buckets.is_empty() {
-                return;
-            }
-            for uri in uris {
-                let path = (b.base.to_path)(&uri.file_name());
-                if !clean_node_modules_buckets.is_empty() {
-                    // For node_modules, mark the bucket dirty if anything changes in the directory.
-                    // The path could be either a symlink path (containing /node_modules/) or a realpath
-                    // (for symlinked project references). Both are recorded in Paths for granular updates.
-                    if let Some(node_modules_index) = path.find("/node_modules/") {
-                        let dir_path = Path::from(&path[..node_modules_index]);
-                        if clean_node_modules_buckets.contains(&dir_path) {
-                            let entry = b.node_modules.get(&dir_path).unwrap();
-                            // Look up the package name for granular updates
-                            let package_name = entry
-                                .value()
-                                .unwrap()
-                                .paths
-                                .get(&path)
-                                .cloned()
-                                .unwrap_or_default();
-                            entry.change(|bucket| bucket.mark_node_modules_dirty(&package_name));
-                            if entry.value().unwrap().state.multiple_files_dirty {
-                                clean_node_modules_buckets.remove(&dir_path);
-                            }
-                        }
-                    } else {
-                        // Check if this path (possibly a realpath of a workspace package) is in any bucket's Paths.
-                        // This handles local workspace packages where the realpath doesn't contain /node_modules/.
-                        let bucket_dir_paths: Vec<Path> =
-                            clean_node_modules_buckets.iter().cloned().collect();
-                        for bucket_dir_path in bucket_dir_paths {
-                            let entry = b.node_modules.get(&bucket_dir_path).unwrap();
-                            let package_name = entry.value().unwrap().paths.get(&path).cloned();
-                            if let Some(package_name) = package_name {
-                                // Use the package name for granular updates
+        let mut mark_files_dirty =
+            |b: &mut RegistryBuilder<'db, '_>, uris: Vec<&lsproto::DocumentUri>| {
+                if clean_node_modules_buckets.is_empty() && clean_project_buckets.is_empty() {
+                    return;
+                }
+                for uri in uris {
+                    let path = (b.base.to_path)(&uri.file_name());
+                    if !clean_node_modules_buckets.is_empty() {
+                        // For node_modules, mark the bucket dirty if anything changes in the directory.
+                        // The path could be either a symlink path (containing /node_modules/) or a realpath
+                        // (for symlinked project references). Both are recorded in Paths for granular updates.
+                        if let Some(node_modules_index) = path.find("/node_modules/") {
+                            let dir_path = Path::from(&path[..node_modules_index]);
+                            if clean_node_modules_buckets.contains(&dir_path) {
+                                let entry = b.node_modules.get(&dir_path).unwrap();
+                                // Look up the package name for granular updates
+                                let package_name = entry
+                                    .value()
+                                    .unwrap()
+                                    .paths
+                                    .get(&path)
+                                    .cloned()
+                                    .unwrap_or_default();
                                 entry
                                     .change(|bucket| bucket.mark_node_modules_dirty(&package_name));
                                 if entry.value().unwrap().state.multiple_files_dirty {
-                                    clean_node_modules_buckets.remove(&bucket_dir_path);
+                                    clean_node_modules_buckets.remove(&dir_path);
+                                }
+                            }
+                        } else {
+                            // Check if this path (possibly a realpath of a workspace package) is in any bucket's Paths.
+                            // This handles local workspace packages where the realpath doesn't contain /node_modules/.
+                            let bucket_dir_paths: Vec<Path> =
+                                clean_node_modules_buckets.iter().cloned().collect();
+                            for bucket_dir_path in bucket_dir_paths {
+                                let entry = b.node_modules.get(&bucket_dir_path).unwrap();
+                                let package_name = entry.value().unwrap().paths.get(&path).cloned();
+                                if let Some(package_name) = package_name {
+                                    // Use the package name for granular updates
+                                    entry.change(|bucket| {
+                                        bucket.mark_node_modules_dirty(&package_name);
+                                    });
+                                    if entry.value().unwrap().state.multiple_files_dirty {
+                                        clean_node_modules_buckets.remove(&bucket_dir_path);
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                // For projects, mark the bucket dirty if the bucket contains the file directly.
-                // Any other significant change, like a created failed lookup location, is
-                // handled by newProgramStructure.
-                let project_dir_paths: Vec<ProjectID> =
-                    clean_project_buckets.iter().cloned().collect();
-                for project_dir_path in project_dir_paths {
-                    let entry = b.projects.get(&project_dir_path).unwrap();
-                    if entry.value().unwrap().paths.contains_key(&path) {
-                        // Project buckets don't use package-based granular updates
-                        entry.change(|bucket| bucket.mark_project_file_dirty(&path));
-                        if entry.value().unwrap().state.multiple_files_dirty {
-                            clean_project_buckets.remove(&project_dir_path);
+                    // For projects, mark the bucket dirty if the bucket contains the file directly.
+                    // Any other significant change, like a created failed lookup location, is
+                    // handled by newProgramStructure.
+                    let project_dir_paths: Vec<ProjectID> =
+                        clean_project_buckets.iter().cloned().collect();
+                    for project_dir_path in project_dir_paths {
+                        let entry = b.projects.get(&project_dir_path).unwrap();
+                        if entry.value().unwrap().paths.contains_key(&path) {
+                            // Project buckets don't use package-based granular updates
+                            entry.change(|bucket| bucket.mark_project_file_dirty(&path));
+                            if entry.value().unwrap().state.multiple_files_dirty {
+                                clean_project_buckets.remove(&project_dir_path);
+                            }
                         }
                     }
                 }
-            }
-        };
+            };
 
         mark_files_dirty(self, change.created.keys().iter().collect());
         mark_files_dirty(self, change.deleted.keys().iter().collect());
@@ -1055,7 +1063,13 @@ impl RegistryBuilder<'_> {
     }
 
     // registry.go:781
-    fn update_indexes(&mut self, ctx: &Context, change: &RegistryChange, logger: &LogTree) {
+    fn update_indexes(
+        &mut self,
+        db: tsrs_checker::CheckerDb<'db>,
+        ctx: &Context,
+        change: &RegistryChange,
+        logger: &LogTree,
+    ) {
         let (project_id, _) = self.host.get_default_project(&change.requested_file);
         let Some(project_id) = project_id else {
             return;
@@ -1243,6 +1257,7 @@ impl RegistryBuilder<'_> {
             }
         }
         self.extract_packages(
+            db,
             ctx,
             extractions,
             &project_reference_outputs,
@@ -1270,6 +1285,7 @@ impl RegistryBuilder<'_> {
             });
         }
         self.extract_packages(
+            db,
             ctx,
             extractions,
             &project_reference_outputs,
@@ -1351,6 +1367,7 @@ impl RegistryBuilder<'_> {
                     (self.base.to_path)(program.get_current_directory()),
                 );
                 self.build_project_bucket(
+                    db,
                     ctx,
                     &mut br,
                     &project_id,
@@ -1397,7 +1414,8 @@ impl RegistryBuilder<'_> {
             let Some(targets) = &br.possible_failed_ambient_module_lookup_targets else {
                 continue;
             };
-            let mut root_files: FxHashMap<String, Option<P<SourceFile>>> = FxHashMap::default();
+            let mut root_files: FxHashMap<String, Option<P<'db, SourceFile<'db>>>> =
+                FxHashMap::default();
             let mut root_file_order: Vec<String> = Vec::new();
             let targets: Vec<String> = targets.keys().iter().cloned().collect();
             for target in targets {
@@ -1414,14 +1432,20 @@ impl RegistryBuilder<'_> {
                 }
             }
             if !root_files.is_empty() {
-                let module_resolver = Arc::new(module::new_resolver(ResolverOptions::with_host(
-                    module::ResolverHost::Shared(Arc::<dyn RegistryCloneHost>::clone(&self.host)),
-                    tsrs_core::empty_compiler_options(),
-                )));
+                let module_resolver = Arc::new(module::new_resolver(
+                    db,
+                    ResolverOptions::with_host(
+                        module::ResolverHost::Shared(
+                            Arc::<dyn RegistryCloneHost<'db> + 'db>::clone(&self.host),
+                        ),
+                        tsrs_core::empty_compiler_options(),
+                    ),
+                ));
                 // Go collects `maps.Values(rootFiles)` (random order, nil files included; the checker skips nothing).
-                let files: Vec<P<SourceFile>> =
+                let files: Vec<P<'db, SourceFile<'db>>> =
                     root_file_order.iter().filter_map(|f| root_files[f]).collect();
                 let alias_resolver = new_alias_resolver(
+                    db,
                     files,
                     FxHashMap::default(),
                     Arc::clone(&self.host),
@@ -1432,8 +1456,10 @@ impl RegistryBuilder<'_> {
                     }),
                 );
                 let alias_resolver = Arc::new(alias_resolver);
-                let mut ch =
-                    tsrs_checker::new_checker(Arc::<AliasResolver>::clone(&alias_resolver));
+                let mut ch = tsrs_checker::new_checker(
+                    db,
+                    Arc::<AliasResolver<'db>>::clone(&alias_resolver),
+                );
                 let sources = br.possible_failed_ambient_module_lookup_sources.to_map();
                 let bucket = br.bucket.as_mut().unwrap();
                 let mut index = bucket.index.as_ref().map_or_default(|i| (**i).clone());
@@ -1482,7 +1508,7 @@ impl RegistryBuilder<'_> {
 }
 
 // registry.go:1131
-fn has_new_non_node_modules_files(program: &Program, bucket: &RegistryBucket) -> bool {
+fn has_new_non_node_modules_files(program: &Program<'_>, bucket: &RegistryBucket) -> bool {
     if bucket.state.new_program_structure != NewProgramStructure::DifferentFileNames {
         return false;
     }
@@ -1501,7 +1527,7 @@ fn has_new_non_node_modules_files(program: &Program, bucket: &RegistryBucket) ->
 }
 
 // registry.go:1146
-fn is_ignored_file(program: &Program, file: P<SourceFile>) -> bool {
+fn is_ignored_file<'db>(program: &Program<'db>, file: P<'db, SourceFile<'db>>) -> bool {
     program.is_source_file_default_library(file.path())
         || program.is_global_typings_file(file.file_name())
 }
@@ -1617,10 +1643,11 @@ impl BucketBuildResult {
     }
 }
 
-impl RegistryBuilder<'_> {
+impl<'db> RegistryBuilder<'db, '_> {
     // registry.go:1229
     fn build_project_bucket(
         &self,
+        db: tsrs_checker::CheckerDb<'db>,
         ctx: &Context,
         result: &mut BucketBuildResult,
         project_id: &ProjectID,
@@ -1637,10 +1664,10 @@ impl RegistryBuilder<'_> {
             self.host.fs().use_case_sensitive_file_names(),
         );
         result.bucket = Some(RegistryBucket::default());
-        let module_resolver = module::new_resolver(ResolverOptions::new(
-            self.host.as_ref(),
-            tsrs_core::empty_compiler_options(),
-        ));
+        let module_resolver = module::new_resolver(
+            db,
+            ResolverOptions::new(self.host.as_ref(), tsrs_core::empty_compiler_options()),
+        );
         let program = self.host.get_program_for_project(project_id).unwrap();
         let project_root_path = (self.base.to_path)(program.get_current_directory());
         let symlink_cache = Some(program.get_symlink_cache());
@@ -1668,7 +1695,7 @@ impl RegistryBuilder<'_> {
                 continue;
             }
             if ctx.err().is_none() {
-                let checker = pool.get_checker();
+                let checker = pool.get_checker(db);
                 let mut extractor = new_export_extractor(
                     "",
                     checker,
@@ -1830,7 +1857,7 @@ struct PackageExtractionResult {
     skipped_entrypoints_count: usize,
 }
 
-impl RegistryBuilder<'_> {
+impl<'db> RegistryBuilder<'db, '_> {
     // registry.go:1392
     // discoverBucketPackages resolves the package.json and realpath for each package name
     // in a node_modules directory. This is the discovery phase of the three-phase extraction pipeline.
@@ -1901,6 +1928,7 @@ impl RegistryBuilder<'_> {
     // builder keeps until the update is done, since the extraction results point into it.
     fn extract_packages(
         &mut self,
+        db: tsrs_checker::CheckerDb<'db>,
         ctx: &Context,
         extractions: Vec<PackageExtraction>,
         project_reference_outputs: &FxHashMap<Path, String>,
@@ -1916,6 +1944,7 @@ impl RegistryBuilder<'_> {
                     return (extraction.realpath, None);
                 }
                 let result = Self::extract_package(
+                    db,
                     Arc::clone(host),
                     base,
                     ctx,
@@ -1949,7 +1978,8 @@ impl RegistryBuilder<'_> {
     // This runs once per unique realpath during the extraction phase.
     // Returns nil if the package has no extractable entrypoints.
     fn extract_package(
-        host: Arc<dyn RegistryCloneHost>,
+        db: tsrs_checker::CheckerDb<'db>,
+        host: Arc<dyn RegistryCloneHost<'db> + 'db>,
         base: &Registry,
         ctx: &Context,
         package_json: impl Into<Option<Arc<InfoCacheEntry>>>,
@@ -1964,8 +1994,9 @@ impl RegistryBuilder<'_> {
         }
         let (to_realpath, to_symlink) =
             get_package_realpath_funcs(host.shared_fs(), &package_json.package_directory);
-        let resolver = Arc::new(get_module_resolver(host.as_ref(), Arc::clone(&to_realpath)));
+        let resolver = Arc::new(get_module_resolver(db, host.as_ref(), Arc::clone(&to_realpath)));
         let mut package_entrypoints = resolver.get_entrypoints_from_package_json_info(
+            db,
             &package_json,
             package_name,
             enable_directory_search,
@@ -2034,7 +2065,7 @@ impl RegistryBuilder<'_> {
         }
         // Go gets and binds each entrypoint file on a goroutine; here they run on the parse workers. Each parsed file
         // allocates in its own region (the parse cache's), so no worker allocates in this update's scratch region.
-        let root_files: Vec<P<SourceFile>> = tsrs_compiler::worker_pool().install(|| {
+        let root_files: Vec<P<'db, SourceFile<'db>>> = tsrs_compiler::worker_pool().install(|| {
             root_file_names
                 .par_iter()
                 .filter_map(|(realpath_file_name, realpath_path)| {
@@ -2048,12 +2079,13 @@ impl RegistryBuilder<'_> {
         let on_failed_targets = Arc::clone(&failed_targets);
         let on_failed_sources = Arc::clone(&failed_sources);
         let alias_resolver = new_alias_resolver(
+            db,
             root_files,
             symlinks,
             host,
             Arc::clone(&resolver),
             Arc::clone(&base.to_path),
-            Box::new(move |source: P<SourceFile>, module_name: &str| {
+            Box::new(move |source: P<'db, SourceFile<'db>>, module_name: &str| {
                 on_failed_targets.lock().unwrap().add(module_name.to_string());
                 on_failed_sources.lock().unwrap().entry(source.path().clone()).or_insert_with(
                     || {
@@ -2067,7 +2099,8 @@ impl RegistryBuilder<'_> {
         );
         let alias_resolver = Arc::new(alias_resolver);
 
-        let mut ch = tsrs_checker::new_checker(Arc::<AliasResolver>::clone(&alias_resolver));
+        let mut ch =
+            tsrs_checker::new_checker(db, Arc::<AliasResolver<'db>>::clone(&alias_resolver));
         let mut extractor = new_export_extractor(
             package_name,
             &mut ch,
@@ -2195,7 +2228,7 @@ fn install_extractions(
     result
 }
 
-impl RegistryBuilder<'_> {
+impl RegistryBuilder<'_, '_> {
     // registry.go:1627
     fn build_node_modules_bucket(
         &self,

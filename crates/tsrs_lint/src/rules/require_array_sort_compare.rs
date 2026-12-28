@@ -39,12 +39,12 @@ impl RequireArraySortCompare {
     }
 }
 
-impl Rule for RequireArraySortCompare {
+impl<'db> Rule<'db> for RequireArraySortCompare {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::CallExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let expression = node.as_call_expression();
         if !expression.arguments.nodes().is_empty() {
             return;

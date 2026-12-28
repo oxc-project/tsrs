@@ -10,7 +10,7 @@ use tsrs_compiler::{
     Context, ProgramOptions, get_diagnostics_of_any_program, new_cached_fs_compiler_host,
     new_program,
 };
-use tsrs_core::{P, Tristate, tspath};
+use tsrs_core::{Tristate, tspath};
 use tsrs_tsoptions::{self as tsoptions, ParseConfigHost};
 use tsrs_vfs::{FS, bundled::embed as bundled, osvfs};
 
@@ -40,6 +40,8 @@ pub struct DumpArgs {
 }
 
 pub fn run(args: &DumpArgs) {
+    let config = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config);
     let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(osvfs::fs()));
     let cwd = tspath::normalize_path(&std::env::current_dir().unwrap().to_string_lossy());
     let mut config_path = tspath::get_normalized_absolute_path(&args.project, &cwd);
@@ -47,6 +49,7 @@ pub fn run(args: &DumpArgs) {
         config_path = tspath::combine_paths(&config_path, &["tsconfig.json"]);
     }
     let (config, errs) = tsoptions::get_parsed_command_line_of_config_file(
+        db,
         &config_path,
         Some(&tsrs_core::CompilerOptions::default()),
         None,
@@ -58,10 +61,10 @@ pub fn run(args: &DumpArgs) {
         std::process::exit(1);
     }
     let compiler_host =
-        new_cached_fs_compiler_host(&cwd, fs, &bundled::lib_path(), None, None, None);
-    let mut opts = ProgramOptions::new(P::new(config.unwrap()), compiler_host);
+        new_cached_fs_compiler_host(db, &cwd, fs, &bundled::lib_path(), None, None, None);
+    let mut opts = ProgramOptions::new(db.store_config(config.unwrap()), compiler_host);
     opts.single_threaded = Tristate::True;
-    let program = new_program(&Context::default(), opts)
+    let program = new_program(db, &Context::default(), opts)
         .expect("a program without cancellation is always created");
     let diags = get_diagnostics_of_any_program(
         &Context::default(),

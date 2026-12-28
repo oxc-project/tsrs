@@ -1,0 +1,91 @@
+//! File records borrow their graph. Ordinary node payloads and list headers
+//! need no destructor. In shared graphs their overlay state can own buffers,
+//! so the feature also adds those types to the graph's destructor list.
+
+use crate::{ast, diagnostic, flow, generated, lazylist, symbol};
+use tsrs_core::P;
+use tsrs_core::arena::{GraphArena, RecordArena, RecordWriter};
+
+pub type Db<'db> = &'db FileStorage<'db>;
+
+type Source<'db> = ast::NodeAlloc<'db, ast::SourceFile<'db>>;
+type Owned<'db> = (
+    (Source<'db>, symbol::SymbolTable<'db>),
+    (diagnostic::Diagnostic<'db>, (lazylist::LazyNodeList<'db>, ast::PatternAmbientModule<'db>)),
+);
+type Shared<'db> = tsrs_core::shared_graph!(
+    storage(
+        ((ast::NodeList<'db>, ast::IndirectNodeList<'db>), symbol::SymbolTables<'db>),
+        (
+            (symbol::SymbolWithData<'db>, symbol::SymbolBlock<'db, ()>),
+            (flow::FlowNode<'db>, flow::FlowList<'db>)
+        ),
+    )
+);
+pub type FileStorage<'db> = GraphArena<(Owned<'db>, (generated::NodeBlocks<'db>, Shared<'db>))>;
+
+#[inline]
+pub fn source(db: Db<'_>) -> RecordWriter<'_, Source<'_>> {
+    db.writer().split().0.split().0.split().0
+}
+
+tsrs_core::shared_graph!(items
+    #[inline]
+    pub fn nodes(db:Db<'_>)->RecordWriter<'_,generated::NodeBlocks<'_>>{
+        db.writer().split().1.split().0
+    }
+    #[inline]
+    pub fn symbols(db:Db<'_>)->RecordWriter<'_,(symbol::SymbolWithData<'_>,symbol::SymbolBlock<'_,()>)>{
+        db.writer().split().1.split().1.split().1.split().0
+    }
+);
+
+pub trait FileRecord<'db>: Send + Sized + 'db {
+    fn store(self, db: Db<'db>, local: Option<&'db RecordArena>) -> P<'db, Self>;
+}
+#[inline]
+pub fn store<'db, T: FileRecord<'db>>(db: Db<'db>, value: T) -> P<'db, T> {
+    value.store(db, None)
+}
+#[inline]
+pub fn store_local<'db, T: FileRecord<'db>>(
+    db: Db<'db>,
+    local: &'db RecordArena,
+    value: T,
+) -> P<'db, T> {
+    value.store(db, Some(local))
+}
+
+macro_rules! owned {
+    ($ty:ty, $($step:tt)+) => {
+        impl<'db> FileRecord<'db> for $ty {
+            #[inline]
+            fn store(self, db: Db<'db>, _: Option<&'db RecordArena>)->P<'db,Self> {
+                db.writer().split().0$(.split().$step)+.alloc(self)
+            }
+        }
+    };
+}
+owned!(symbol::SymbolTable<'db>,0 1);
+owned!(diagnostic::Diagnostic<'db>,1 0);
+owned!(lazylist::LazyNodeList<'db>,1 1 0);
+owned!(ast::PatternAmbientModule<'db>,1 1 1);
+
+macro_rules! shared {
+    ($ty:ty, $($step:tt)+) => {
+        impl<'db> FileRecord<'db> for $ty {
+            #[inline]
+            fn store(self, db: Db<'db>, local: Option<&'db RecordArena>)->P<'db,Self> {
+                tsrs_core::shared_graph!({
+                    let _=local;
+                    db.writer().split().1.split().1$(.split().$step)+.alloc(self)
+                },local.unwrap_or_else(||db.local()).alloc_dropless(self))
+            }
+        }
+    };
+}
+shared!(ast::NodeList<'db>,0 0 0);
+shared!(ast::IndirectNodeList<'db>,0 0 1);
+shared!(symbol::SymbolTables<'db>,0 1);
+shared!(flow::FlowNode<'db>,1 1 0);
+shared!(flow::FlowList<'db>,1 1 1);

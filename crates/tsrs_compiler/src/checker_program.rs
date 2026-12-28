@@ -11,16 +11,16 @@ use tsrs_tsoptions::{ParsedCommandLine, SourceOutputAndProjectReference};
 
 use crate::program::Program;
 
-impl tsrs_checker::Program for Program {
-    fn shared_results(&self) -> Option<&tsrs_checker::SharedResults> {
+impl<'db> tsrs_checker::Program<'db> for Program<'db> {
+    fn shared_results(&self) -> Option<&tsrs_checker::SharedResults<'db>> {
         Some(&self.shared_results)
     }
 
-    fn options(&self) -> P<CompilerOptions> {
+    fn options(&self) -> P<'db, CompilerOptions> {
         Program::options(self)
     }
 
-    fn source_files(&self) -> &[P<SourceFile>] {
+    fn source_files(&self) -> &[P<'db, SourceFile<'db>>] {
         Program::source_files(self)
     }
 
@@ -36,40 +36,45 @@ impl tsrs_checker::Program for Program {
         Program::file_exists(self, file_name)
     }
 
-    fn get_source_file(&self, file_name: &str) -> Option<P<SourceFile>> {
+    fn get_source_file(&self, file_name: &str) -> Option<P<'db, SourceFile<'db>>> {
         Program::get_source_file(self, file_name)
     }
 
-    fn get_source_file_for_resolved_module(&self, file_name: &str) -> Option<P<SourceFile>> {
+    fn get_source_file_for_resolved_module(
+        &self,
+        file_name: &str,
+    ) -> Option<P<'db, SourceFile<'db>>> {
         Program::get_source_file_for_resolved_module(self, file_name)
     }
 
-    fn get_emit_module_format_of_file(&self, source_file: P<SourceFile>) -> ModuleKind {
+    fn get_emit_module_format_of_file(&self, source_file: P<'db, SourceFile<'db>>) -> ModuleKind {
         Program::get_emit_module_format_of_file(self, source_file)
     }
 
     fn get_emit_syntax_for_usage_location(
         &self,
-        source_file: P<SourceFile>,
-        usage_location: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        usage_location: P<'db, Node<'db>>,
     ) -> ResolutionMode {
         Program::get_emit_syntax_for_usage_location(self, source_file, usage_location)
     }
 
-    fn get_implied_node_format_for_emit(&self, source_file: P<SourceFile>) -> ModuleKind {
+    fn get_implied_node_format_for_emit(&self, source_file: P<'db, SourceFile<'db>>) -> ModuleKind {
         Program::get_implied_node_format_for_emit(self, source_file)
     }
 
     fn get_resolved_module(
         &self,
-        current_source_file: P<SourceFile>,
+        current_source_file: P<'db, SourceFile<'db>>,
         module_reference: &str,
         mode: ResolutionMode,
-    ) -> Option<P<ResolvedModule>> {
+    ) -> Option<P<'db, ResolvedModule<'db>>> {
         Program::get_resolved_module(self, current_source_file, module_reference, mode)
     }
 
-    fn get_resolved_modules(&self) -> &FxHashMap<Path, ModeAwareCache<P<ResolvedModule>>> {
+    fn get_resolved_modules(
+        &self,
+    ) -> &FxHashMap<Path, ModeAwareCache<'db, P<'db, ResolvedModule<'db>>>> {
         Program::get_resolved_modules(self)
     }
 
@@ -81,15 +86,19 @@ impl tsrs_checker::Program for Program {
         Program::get_source_file_meta_data(self, path).clone()
     }
 
-    fn get_jsx_runtime_import_specifier(&self, path: &Path) -> (String, Option<P<Node>>) {
+    fn get_jsx_runtime_import_specifier(&self, path: &Path) -> (String, Option<P<'db, Node<'db>>>) {
         Program::get_jsx_runtime_import_specifier(self, path)
     }
 
-    fn get_import_helpers_import_specifier(&self, path: &Path) -> Option<P<Node>> {
+    fn get_import_helpers_import_specifier(&self, path: &Path) -> Option<P<'db, Node<'db>>> {
         Program::get_import_helpers_import_specifier(self, path)
     }
 
-    fn source_file_may_be_emitted(&self, source_file: P<SourceFile>, force_dts_emit: bool) -> bool {
+    fn source_file_may_be_emitted(
+        &self,
+        source_file: P<'db, SourceFile<'db>>,
+        force_dts_emit: bool,
+    ) -> bool {
         Program::source_file_may_be_emitted(self, source_file, force_dts_emit)
     }
 
@@ -100,18 +109,21 @@ impl tsrs_checker::Program for Program {
     fn get_project_reference_from_output_dts(
         &self,
         path: &Path,
-    ) -> Option<P<SourceOutputAndProjectReference>> {
+    ) -> Option<P<'db, SourceOutputAndProjectReference<'db>>> {
         Program::get_project_reference_from_output_dts(self, path)
     }
 
     fn get_project_reference_from_source(
         &self,
         path: &Path,
-    ) -> Option<P<SourceOutputAndProjectReference>> {
+    ) -> Option<P<'db, SourceOutputAndProjectReference<'db>>> {
         Program::get_project_reference_from_source(self, path)
     }
 
-    fn get_redirect_for_resolution(&self, file: P<SourceFile>) -> Option<P<ParsedCommandLine>> {
+    fn get_redirect_for_resolution(
+        &self,
+        file: P<'db, SourceFile<'db>>,
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
         Program::get_redirect_for_resolution(self, file)
     }
 
@@ -127,25 +139,28 @@ impl tsrs_checker::Program for Program {
         Program::get_current_directory(self).to_string()
     }
 
-    fn get_default_resolution_mode_for_file(&self, file: P<SourceFile>) -> ResolutionMode {
+    fn get_default_resolution_mode_for_file(
+        &self,
+        file: P<'db, SourceFile<'db>>,
+    ) -> ResolutionMode {
         Program::get_default_resolution_mode_for_file(self, file)
     }
 
     fn get_mode_for_usage_location(
         &self,
-        file: P<SourceFile>,
-        module_specifier: P<Node>,
+        file: P<'db, SourceFile<'db>>,
+        module_specifier: P<'db, Node<'db>>,
     ) -> ResolutionMode {
         Program::get_mode_for_usage_location(self, file, module_specifier)
     }
 
     fn as_module_specifier_generation_host(
         &self,
-    ) -> &dyn tsrs_modulespecifiers::ModuleSpecifierGenerationHost {
+    ) -> &dyn tsrs_modulespecifiers::ModuleSpecifierGenerationHost<'db> {
         self
     }
 
-    fn tsgo_default_check_slot(&self, file: P<SourceFile>) -> Option<(u32, u32)> {
+    fn tsgo_default_check_slot(&self, file: P<'db, SourceFile<'db>>) -> Option<(u32, u32)> {
         let owner = self.owner()?;
         if !owner.uses_canonical_diagnostics() {
             return None;
@@ -156,7 +171,7 @@ impl tsrs_checker::Program for Program {
             .copied()
     }
 
-    fn diagnostics_slot(&self, file: P<SourceFile>) -> Option<(u32, bool)> {
+    fn diagnostics_slot(&self, file: P<'db, SourceFile<'db>>) -> Option<(u32, bool)> {
         if self.skip_type_checking(file, false) {
             return None;
         }
@@ -166,7 +181,7 @@ impl tsrs_checker::Program for Program {
             .map(|(i, collected)| (i as u32, collected))
     }
 
-    fn hidden_by_ts_ignore(&self, diagnostic: P<Diagnostic>) -> bool {
+    fn hidden_by_ts_ignore(&self, diagnostic: P<'db, Diagnostic<'db>>) -> bool {
         diagnostic.file().is_some_and(|file| self.ts_ignore_hides(file, diagnostic))
     }
 }
@@ -174,7 +189,7 @@ impl tsrs_checker::Program for Program {
 // Go `*compiler.Program` satisfies `modulespecifiers.ModuleSpecifierGenerationHost` structurally (its supertrait
 // `OutputPathsHost` is implemented in program.rs); the node builder reaches it through
 // `checker::Program::as_module_specifier_generation_host`.
-impl tsrs_modulespecifiers::ModuleSpecifierGenerationHost for Program {
+impl<'db> tsrs_modulespecifiers::ModuleSpecifierGenerationHost<'db> for Program<'db> {
     fn get_symlink_cache(&self) -> &KnownSymlinks {
         Program::get_symlink_cache(self)
     }
@@ -186,7 +201,7 @@ impl tsrs_modulespecifiers::ModuleSpecifierGenerationHost for Program {
     fn get_project_reference_from_source(
         &self,
         path: &Path,
-    ) -> Option<P<tsrs_tsoptions::SourceOutputAndProjectReference>> {
+    ) -> Option<P<'db, tsrs_tsoptions::SourceOutputAndProjectReference<'db>>> {
         Program::get_project_reference_from_source(self, path)
     }
 
@@ -194,7 +209,10 @@ impl tsrs_modulespecifiers::ModuleSpecifierGenerationHost for Program {
         Program::get_redirect_targets(self, path).to_vec()
     }
 
-    fn get_source_of_project_reference_if_output_included(&self, file: P<SourceFile>) -> String {
+    fn get_source_of_project_reference_if_output_included(
+        &self,
+        file: P<'db, SourceFile<'db>>,
+    ) -> String {
         Program::get_source_of_project_reference_if_output_included(
             self,
             file.file_name(),
@@ -217,22 +235,25 @@ impl tsrs_modulespecifiers::ModuleSpecifierGenerationHost for Program {
         Program::get_package_json_info(self, pkg_json_path)
     }
 
-    fn get_default_resolution_mode_for_file(&self, file: P<SourceFile>) -> ResolutionMode {
+    fn get_default_resolution_mode_for_file(
+        &self,
+        file: P<'db, SourceFile<'db>>,
+    ) -> ResolutionMode {
         Program::get_default_resolution_mode_for_file(self, file)
     }
 
     fn get_resolved_module_from_module_specifier(
         &self,
-        file: P<SourceFile>,
-        module_specifier: P<Node>,
-    ) -> Option<P<ResolvedModule>> {
+        file: P<'db, SourceFile<'db>>,
+        module_specifier: P<'db, Node<'db>>,
+    ) -> Option<P<'db, ResolvedModule<'db>>> {
         Program::get_resolved_module_from_module_specifier(self, file, module_specifier)
     }
 
     fn get_mode_for_usage_location(
         &self,
-        file: P<SourceFile>,
-        module_specifier: P<Node>,
+        file: P<'db, SourceFile<'db>>,
+        module_specifier: P<'db, Node<'db>>,
     ) -> ResolutionMode {
         Program::get_mode_for_usage_location(self, file, module_specifier)
     }

@@ -5,7 +5,9 @@ use crate::*;
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_use_strict_transformer(opts: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_use_strict_transformer<'db>(
+    opts: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let tx = Rc::new(UseStrictTransformer {
         base: Transformer::default(),
         compiler_options: opts.compiler_options,
@@ -15,15 +17,15 @@ pub fn new_use_strict_transformer(opts: &TransformOptions) -> Option<Transformer
 }
 
 // usestrict.go:17
-struct UseStrictTransformer {
-    base: Transformer,
-    compiler_options: P<CompilerOptions>,
-    get_emit_module_format_of_file: Rc<dyn Fn(P<SourceFile>) -> ModuleKind>,
+struct UseStrictTransformer<'db> {
+    base: Transformer<'db>,
+    compiler_options: P<'db, CompilerOptions>,
+    get_emit_module_format_of_file: Rc<dyn Fn(P<'db, SourceFile<'db>>) -> ModuleKind + 'db>,
 }
 
-impl UseStrictTransformer {
+impl<'db> UseStrictTransformer<'db> {
     // usestrict.go:23
-    fn visit(&self, node: P<Node>) -> P<Node> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if node.kind() != Kind::SourceFile {
             return node;
         }
@@ -31,7 +33,7 @@ impl UseStrictTransformer {
     }
 
     // usestrict.go:30
-    fn visit_source_file(&self, node: P<SourceFile>) -> P<Node> {
+    fn visit_source_file(&self, node: P<'db, SourceFile<'db>>) -> P<'db, Node<'db>> {
         if node.script_kind.get() == tsrs_core::ScriptKind::JSON {
             return node.as_node();
         }

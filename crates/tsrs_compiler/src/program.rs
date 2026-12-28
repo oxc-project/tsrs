@@ -36,24 +36,25 @@ use crate::fileloader::{
 use crate::host::CompilerHost;
 use crate::includeprocessor::IncludeProcessor;
 use crate::processing_diagnostic::{IncludeExplainingDiagnostic, ProcessingDiagnostic};
-use crate::programregions::FileOwners;
 use tsrs_core::collections::Set;
 use tsrs_module::ResolutionHost;
 use tsrs_module::symlinks::{self, KnownSymlinks};
 use tsrs_tsoptions::SourceOutputAndProjectReference;
 
-pub type CreateModuleResolver =
-    Arc<dyn Fn(ResolverOptions<'static>) -> Box<dyn Resolver> + Send + Sync>;
+pub type CreateModuleResolver<'db> =
+    Arc<dyn Fn(ResolverOptions<'db, 'db>) -> Box<dyn Resolver<'db> + 'db> + Send + Sync + 'db>;
 
 // Go `ProgramFactories.CreateCheckerPool func(*Program) CheckerPool`.
-pub type CreateCheckerPool = Arc<dyn Fn(&Program) -> Box<dyn CheckerPool> + Send + Sync>;
+pub type CreateCheckerPool<'db> =
+    Arc<dyn Fn(&Program<'db>) -> Box<dyn CheckerPool<'db> + 'db> + Send + Sync + 'db>;
 
 // Go `ProgramFactories.AssignCheckers func(files []*ast.SourceFile) []int`.
-pub type AssignCheckers = Arc<dyn Fn(&[P<SourceFile>]) -> Vec<usize> + Send + Sync>;
+pub type AssignCheckers<'db> =
+    Arc<dyn Fn(&[P<'db, SourceFile<'db>>]) -> Vec<usize> + Send + Sync + 'db>;
 
 // Go `ProgramOptions` (= ProgramConfig + ProgramHosts + ProgramFactories, flattened; tracing is not ported).
-pub struct ProgramOptions {
-    pub(crate) config: P<ParsedCommandLine>,
+pub struct ProgramOptions<'db> {
+    pub(crate) config: P<'db, ParsedCommandLine<'db>>,
     config_regions: Option<Arc<[tsrs_core::arena::Region]>>,
     pub use_source_of_project_reference: bool,
     pub single_threaded: Tristate,
@@ -62,12 +63,12 @@ pub struct ProgramOptions {
     // SkipModuleResolution avoids all module and type reference resolution while
     // still collecting import metadata needed for emit.
     pub skip_module_resolution: bool,
-    pub(crate) host: Arc<dyn CompilerHost>,
-    pub create_checker_pool: Option<CreateCheckerPool>,
-    pub create_module_resolver: Option<CreateModuleResolver>,
+    pub(crate) host: Arc<dyn CompilerHost<'db> + 'db>,
+    pub create_checker_pool: Option<CreateCheckerPool<'db>>,
+    pub create_module_resolver: Option<CreateModuleResolver<'db>>,
     // AssignCheckers, for testing, returns the index of the checker for each
     // file of the program, in place of the usual checker count and assignment.
-    pub assign_checkers: Option<AssignCheckers>,
+    pub assign_checkers: Option<AssignCheckers<'db>>,
     /// tsrs-only: whether the type-check pass frees the tree of each leaf file once it is checked (fileregions.rs;
     /// the CLI's `--noEmit` check, with file regions on). Nothing may read a leaf's tree after the pass.
     pub leaf_files: crate::fileregions::LeafMode,
@@ -119,11 +120,14 @@ pub struct ProgramOptions {
     pub parallel_pool_drop: bool,
 }
 
-impl ProgramOptions {
-    pub fn new(config: P<ParsedCommandLine>, host: Arc<dyn CompilerHost>) -> ProgramOptions {
+impl<'db> ProgramOptions<'db> {
+    pub fn new(
+        config: P<'db, ParsedCommandLine<'db>>,
+        host: Arc<dyn CompilerHost<'db> + 'db>,
+    ) -> ProgramOptions<'db> {
         ProgramOptions {
             config,
-            config_regions: crate::programregions::config_regions(config),
+            config_regions: None,
             use_source_of_project_reference: false,
             single_threaded: Tristate::Unknown,
             typings_location: String::new(),
@@ -163,11 +167,11 @@ impl ProgramOptions {
 
     // Go `ProgramOptions{ProgramConfig: config, Host: host, CreateCheckerPool: ..., CreateModuleResolver: ...}`.
     fn from_config(
-        config: ProgramConfig,
-        host: Arc<dyn CompilerHost>,
-        create_checker_pool: Option<CreateCheckerPool>,
-        create_module_resolver: Option<CreateModuleResolver>,
-    ) -> ProgramOptions {
+        config: ProgramConfig<'db>,
+        host: Arc<dyn CompilerHost<'db> + 'db>,
+        create_checker_pool: Option<CreateCheckerPool<'db>>,
+        create_module_resolver: Option<CreateModuleResolver<'db>>,
+    ) -> ProgramOptions<'db> {
         ProgramOptions {
             config: config.config,
             config_regions: config.config_regions,
@@ -196,7 +200,7 @@ impl ProgramOptions {
         }
     }
 
-    pub(crate) fn program_config(&self) -> ProgramConfig {
+    pub(crate) fn program_config(&self) -> ProgramConfig<'db> {
         ProgramConfig {
             config: self.config,
             config_regions: self.config_regions.clone(),
@@ -214,8 +218,8 @@ impl ProgramOptions {
 }
 
 #[derive(Clone)]
-pub struct ProgramConfig {
-    pub(crate) config: P<ParsedCommandLine>,
+pub struct ProgramConfig<'db> {
+    pub(crate) config: P<'db, ParsedCommandLine<'db>>,
     pub(crate) config_regions: Option<Arc<[tsrs_core::arena::Region]>>,
     use_source_of_project_reference: bool,
     single_threaded: Tristate,
@@ -228,7 +232,7 @@ pub struct ProgramConfig {
     pub(crate) suggestions: bool,
 }
 
-impl ProgramConfig {
+impl ProgramConfig<'_> {
     // program.go:64
     pub(crate) fn can_use_project_reference_source(&self) -> bool {
         self.use_source_of_project_reference
@@ -251,30 +255,30 @@ pub struct PackageNamesInfo {
 // Go `checkerPool CheckerPool` + `compilerCheckerPool *checkerPool`: the built-in pool is set only when
 // `CreateCheckerPool` was not provided; it enables grouped parallel iteration, non-exclusive access for emit,
 // and direct global diagnostics collection.
-enum ProgramCheckerPool {
-    Compiler(Box<CheckerPoolImpl>),
-    External(Box<dyn CheckerPool>),
+enum ProgramCheckerPool<'db> {
+    Compiler(Box<CheckerPoolImpl<'db>>),
+    External(Box<dyn CheckerPool<'db> + 'db>),
 }
 
-pub struct Program {
+pub struct Program<'db> {
     // The pools must be dropped before their inputs. Only the public program owns its pool.
-    checker_pool: OnceLock<ProgramCheckerPool>,
-    checker_host: OnceLock<Arc<Program>>,
-    owner: OnceLock<std::sync::Weak<Program>>,
-    data: Arc<ProgramData>,
+    checker_pool: OnceLock<ProgramCheckerPool<'db>>,
+    checker_host: OnceLock<Arc<Program<'db>>>,
+    owner: OnceLock<std::sync::Weak<Program<'db>>>,
+    data: Arc<ProgramData<'db>>,
 }
 
 /// One version of a source file in the program's immutable file list.
 /// The ordinal is meaningful only in that list. Replacing a file when
 /// reusing a program preserves its ordinal but changes its node ID.
 #[derive(Clone, Copy)]
-pub struct ProgramSource<'program> {
-    program: &'program Program,
+pub struct ProgramSource<'db, 'program> {
+    program: &'program Program<'db>,
     index: usize,
 }
 
-impl<'program> ProgramSource<'program> {
-    pub fn index_in(self, program: &Program) -> Option<usize> {
+impl<'db, 'program> ProgramSource<'db, 'program> {
+    pub fn index_in(self, program: &Program<'db>) -> Option<usize> {
         Arc::ptr_eq(&self.program.data, &program.data).then_some(self.index)
     }
 
@@ -288,23 +292,24 @@ impl<'program> ProgramSource<'program> {
 }
 
 /// Compiler state shared with checkers. It has no owning link to the checker pool.
-pub struct ProgramData {
-    pub(crate) shared_results: tsrs_checker::SharedResults,
-    pub(crate) opts: ProgramConfig,
-    host: Arc<dyn CompilerHost>,
-    resolution_host: Arc<dyn ResolutionHost>,
-    pub resolution_data: Arc<module::ResolutionData>,
-    pub(crate) include_processor: IncludeProcessor,
+pub struct ProgramData<'db> {
+    pub db: crate::ProgramDb<'db>,
+    pub(crate) shared_results: tsrs_checker::SharedResults<'db>,
+    pub(crate) opts: ProgramConfig<'db>,
+    host: Arc<dyn CompilerHost<'db> + 'db>,
+    resolution_host: Arc<dyn ResolutionHost<'db> + 'db>,
+    pub resolution_data: Arc<module::ResolutionData<'db>>,
+    pub(crate) include_processor: IncludeProcessor<'db>,
     module_resolution_error: Option<String>,
 
     pub(crate) compare_paths_options: ComparePathsOptions,
 
     // Go's embedded `processedFiles`: `files` and `filesByPath` are per program (ReuseProgram replaces one file);
     // the rest is shared by the programs ReuseProgram derives from this one, as Go's shallow struct copy shares it.
-    pub(crate) files: Box<[P<SourceFile>]>,
-    pub(crate) files_by_path: FxHashMap<Path, P<SourceFile>>,
-    processed: Arc<ProcessedFiles>,
-    processing_diagnostics: Mutex<Vec<ProcessingDiagnostic>>,
+    pub(crate) files: Box<[P<'db, SourceFile<'db>>]>,
+    pub(crate) files_by_path: FxHashMap<Path, P<'db, SourceFile<'db>>>,
+    processed: Arc<ProcessedFiles<'db>>,
+    processing_diagnostics: Mutex<Vec<ProcessingDiagnostic<'db>>>,
 
     // Go: sourceFilesByNodeIDOnce + sourceFilesByNodeID.
     source_files_by_node_id: OnceLock<FxHashMap<ast::NodeId, u32>>,
@@ -313,11 +318,12 @@ pub struct ProgramData {
 
     common_source_directory: OnceLock<String>,
 
-    declaration_diagnostic_cache: Mutex<FxHashMap<P<SourceFile>, Vec<P<Diagnostic>>>>,
+    declaration_diagnostic_cache:
+        Mutex<FxHashMap<P<'db, SourceFile<'db>>, Vec<P<'db, Diagnostic<'db>>>>>,
 
-    program_diagnostics: Vec<P<Diagnostic>>,
+    program_diagnostics: Vec<P<'db, Diagnostic<'db>>>,
     has_emit_blocking_diagnostics: FxHashSet<Path>,
-    content_mapper_option_diagnostics: Vec<P<Diagnostic>>,
+    content_mapper_option_diagnostics: Vec<P<'db, Diagnostic<'db>>>,
 
     // Cached unresolved imports for ATA
     unresolved_imports: OnceLock<Arc<Set<String>>>,
@@ -342,9 +348,9 @@ pub struct ProgramData {
     pub(crate) all_files_bound: OnceLock<()>,
     pub(crate) js_emit_const_enum_names: OnceLock<FxHashSet<&'static str>>,
     // tsrs-only: the files that can be leaves and that another file refers to (`fileregions::prepare`).
-    pub(crate) leaf_referred: OnceLock<rustc_hash::FxHashSet<P<SourceFile>>>,
+    pub(crate) leaf_referred: OnceLock<rustc_hash::FxHashSet<P<'db, SourceFile<'db>>>>,
     // tsrs-only: `checkerpool::tsgo_default_check_slots`, built on first use.
-    pub(crate) tsgo_check_slots: OnceLock<FxHashMap<P<SourceFile>, (u32, u32)>>,
+    pub(crate) tsgo_check_slots: OnceLock<FxHashMap<P<'db, SourceFile<'db>>, (u32, u32)>>,
     // tsrs-only: the import graph those slots are computed from (`checkerpool::get_import_adjacency`), which a program
     // made by `reuse_program` takes over: it has the same files at the same indices with the same imports.
     pub tsgo_import_adjacency: OnceLock<Arc<[Vec<usize>]>>,
@@ -364,37 +370,33 @@ pub struct ProgramData {
     // tsrs-only: the file loader's synthetic imports of the files `reuse_program` replaced since the full build
     // (parented to the full build's versions), to the ones made for this program's versions
     // (`replace_synthetic_imports`).
-    replaced_synthetic_imports: FxHashMap<P<Node>, P<Node>>,
+    replaced_synthetic_imports: FxHashMap<P<'db, Node<'db>>, P<'db, Node<'db>>>,
     // Keep the predecessor identity for `is_reuse_of` without retaining any old program data.
-    reused_from: std::sync::Weak<Program>,
-    // Keep the version's resolution data and parsed files alive until its last
-    // checker host releases this data. The full build's owner is on ProcessedFiles.
-    _own_region: Option<tsrs_core::arena::Region>,
-    file_owners: FileOwners,
+    reused_from: std::sync::Weak<Program<'db>>,
 }
 
-impl std::ops::Deref for Program {
-    type Target = ProgramData;
-    fn deref(&self) -> &ProgramData {
+impl<'db> std::ops::Deref for Program<'db> {
+    type Target = ProgramData<'db>;
+    fn deref(&self) -> &ProgramData<'db> {
         &self.data
     }
 }
 
-impl Program {
-    fn data_mut(&mut self) -> &mut ProgramData {
+impl<'db> Program<'db> {
+    fn data_mut(&mut self) -> &mut ProgramData<'db> {
         Arc::get_mut(&mut self.data).expect("program data already shared")
     }
 }
 
-impl std::ops::Deref for ProgramData {
-    type Target = ProcessedFiles;
-    fn deref(&self) -> &ProcessedFiles {
+impl<'db> std::ops::Deref for ProgramData<'db> {
+    type Target = ProcessedFiles<'db>;
+    fn deref(&self) -> &ProcessedFiles<'db> {
         &self.processed
     }
 }
 
-impl Program {
-    fn unpublished(data: ProgramData) -> Self {
+impl<'db> Program<'db> {
+    fn unpublished(data: ProgramData<'db>) -> Self {
         Self {
             data: Arc::new(data),
             checker_pool: OnceLock::new(),
@@ -424,7 +426,7 @@ impl Program {
     }
 
     /// All checkers for this program see the same compiler state without retaining their own pool.
-    pub fn checker_host(&self) -> Arc<dyn tsrs_checker::Program> {
+    pub fn checker_host(&self) -> Arc<dyn tsrs_checker::Program<'db> + 'db> {
         Arc::clone(self.checker_host.get_or_init(|| {
             Arc::new(Program {
                 data: Arc::clone(&self.data),
@@ -432,7 +434,7 @@ impl Program {
                 checker_pool: OnceLock::new(),
                 checker_host: OnceLock::new(),
             })
-        })) as Arc<dyn tsrs_checker::Program>
+        })) as Arc<dyn tsrs_checker::Program<'db> + 'db>
     }
 
     pub fn uses_canonical_diagnostics(&self) -> bool {
@@ -478,7 +480,7 @@ impl Program {
         }
     }
 
-    fn new_resolver(&self) -> module::DefaultResolver<'_> {
+    fn new_resolver(&self) -> module::DefaultResolver<'db, '_> {
         module::ResolutionData::new_resolver(
             Arc::clone(&self.resolution_data),
             self.resolution_host.as_ref(),
@@ -509,7 +511,7 @@ impl Program {
     pub(crate) fn get_project_reference_from_source(
         &self,
         path: &Path,
-    ) -> Option<P<SourceOutputAndProjectReference>> {
+    ) -> Option<P<'db, SourceOutputAndProjectReference<'db>>> {
         self.project_reference_file_mapper.get_project_reference_from_source(path)
     }
 
@@ -522,15 +524,15 @@ impl Program {
     pub(crate) fn get_project_reference_from_output_dts(
         &self,
         path: &Path,
-    ) -> Option<P<SourceOutputAndProjectReference>> {
+    ) -> Option<P<'db, SourceOutputAndProjectReference<'db>>> {
         self.project_reference_file_mapper.get_project_reference_from_output_dts(path)
     }
 
     // program.go:226
     pub(crate) fn get_redirect_for_resolution(
         &self,
-        file: P<SourceFile>,
-    ) -> Option<P<ParsedCommandLine>> {
+        file: P<'db, SourceFile<'db>>,
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
         let source = file.canonical_source_file().unwrap_or(file);
         self.project_reference_file_mapper
             .get_redirect_parsed_command_line_for_resolution(file.file_name(), source.path())
@@ -543,14 +545,19 @@ impl Program {
     }
 
     // program.go:235
-    pub fn get_resolved_project_references(&self) -> Vec<Option<P<ParsedCommandLine>>> {
+    pub fn get_resolved_project_references(&self) -> Vec<Option<P<'db, ParsedCommandLine<'db>>>> {
         self.project_reference_file_mapper.get_resolved_project_references()
     }
 
     // program.go:239
     pub fn range_resolved_project_reference(
         &self,
-        f: impl FnMut(&Path, Option<P<ParsedCommandLine>>, P<ParsedCommandLine>, usize) -> bool,
+        f: impl FnMut(
+            &Path,
+            Option<P<'db, ParsedCommandLine<'db>>>,
+            P<'db, ParsedCommandLine<'db>>,
+            usize,
+        ) -> bool,
     ) -> bool {
         self.project_reference_file_mapper.range_resolved_project_reference(f)
     }
@@ -567,8 +574,13 @@ impl Program {
     // program.go:243
     pub fn range_resolved_project_reference_in_child_config(
         &self,
-        child_config: Option<P<ParsedCommandLine>>,
-        f: impl FnMut(&Path, Option<P<ParsedCommandLine>>, P<ParsedCommandLine>, usize) -> bool,
+        child_config: Option<P<'db, ParsedCommandLine<'db>>>,
+        f: impl FnMut(
+            &Path,
+            Option<P<'db, ParsedCommandLine<'db>>>,
+            P<'db, ParsedCommandLine<'db>>,
+            usize,
+        ) -> bool,
     ) -> bool {
         self.project_reference_file_mapper
             .range_resolved_project_reference_in_child_config(child_config, f)
@@ -593,9 +605,9 @@ impl Program {
     /** This should have similar behavior to 'processSourceFile' without diagnostics or mutation. */
     pub fn get_source_file_from_reference(
         &self,
-        origin: P<SourceFile>,
-        ref_: P<FileReference>,
-    ) -> Option<P<SourceFile>> {
+        origin: P<'db, SourceFile<'db>>,
+        ref_: P<'db, FileReference>,
+    ) -> Option<P<'db, SourceFile<'db>>> {
         let file_name =
             tspath::resolve_file(&tspath::get_directory_path(origin.file_name()), &ref_.file_name);
         let supported_extensions_base = tsoptions::get_supported_extensions(
@@ -732,7 +744,11 @@ pub fn load_pool(files: usize) -> &'static rayon::ThreadPool {
 // program.go:317
 // NewProgram stops loading new source files when ctx is cancelled.
 // An in-progress file read, parse, or module resolution must finish first.
-pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<Arc<Program>, ContextError> {
+pub fn new_program<'db>(
+    db: crate::ProgramDb<'db>,
+    ctx: &Context,
+    opts: ProgramOptions<'db>,
+) -> Result<Arc<Program<'db>>, ContextError> {
     if let Some(err) = ctx.err() {
         return Err(err);
     }
@@ -742,15 +758,15 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<Arc<Program>, 
             .default_if_unknown(opts.config.compiler_options().unwrap().single_threaded)
             .is_true();
     let (mut processed, resolution_data, module_resolution_error) =
-        process_all_program_files(ctx, &opts, single_threaded)?;
+        process_all_program_files(db, ctx, &opts, single_threaded)?;
     let processing_diagnostics =
         std::mem::take(&mut processed.file_include_data.processing_diagnostics);
     let files = std::mem::take(&mut processed.files);
     let files_by_path = std::mem::take(&mut processed.files_by_path);
     processed.base_region = tsrs_core::arena::current_region();
-    let file_owners = FileOwners::new(&files, processed.base_region.as_ref());
     let host = Arc::clone(&opts.host);
     let mut p = Program::unpublished(ProgramData {
+        db,
         shared_results: tsrs_checker::SharedResults::default(),
         opts: opts.program_config(),
         // Go's NewProgram compares paths with the host's case sensitivity (`caseSensitivity`), which has no current
@@ -797,8 +813,6 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<Arc<Program>, 
         parallel_pool_drop: opts.parallel_pool_drop,
         replaced_synthetic_imports: FxHashMap::default(),
         reused_from: std::sync::Weak::new(),
-        _own_region: None,
-        file_owners,
     });
     // Complete option verification before publishing the shared state.
     tsrs_core::phases::time(p.options().diagnostics_enabled(), "Program: verify options", || {
@@ -814,7 +828,7 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<Arc<Program>, 
     Ok(p)
 }
 
-impl Program {
+impl<'db> Program<'db> {
     // program.go:343
     // Return an updated program for which it is known that only the file with the given path has changed.
     // In addition to a new program, return a boolean indicating whether the data of the old program was reused.
@@ -827,10 +841,10 @@ impl Program {
         &self,
         ctx: &Context,
         changed_file_path: &Path,
-        new_host: Arc<dyn CompilerHost>,
-        create_checker_pool: Option<CreateCheckerPool>,
-        create_module_resolver: Option<CreateModuleResolver>,
-    ) -> (Result<Arc<Program>, ContextError>, Option<P<SourceFile>>, bool) {
+        new_host: Arc<dyn CompilerHost<'db> + 'db>,
+        create_checker_pool: Option<CreateCheckerPool<'db>>,
+        create_module_resolver: Option<CreateModuleResolver<'db>>,
+    ) -> (Result<Arc<Program<'db>>, ContextError>, Option<P<'db, SourceFile<'db>>>, bool) {
         if let Some(err) = ctx.err() {
             return (Err(err), None, false);
         }
@@ -852,7 +866,7 @@ impl Program {
             opts.canonical_diagnostics = self.canonical_diagnostics;
             opts.build_checkers = self.build_checkers;
             opts.work_stealing = self.work_stealing;
-            (new_program(ctx, opts), new_file, false)
+            (new_program(self.db, ctx, opts), new_file, false)
         }
     }
 
@@ -866,14 +880,14 @@ impl Program {
     pub fn reuse_program(
         &self,
         changed_file_path: &Path,
-        new_host: Arc<dyn CompilerHost>,
-        create_checker_pool: Option<CreateCheckerPool>,
-        _create_module_resolver: Option<CreateModuleResolver>,
-    ) -> (Option<Arc<Program>>, Option<P<SourceFile>>, bool) {
+        new_host: Arc<dyn CompilerHost<'db> + 'db>,
+        create_checker_pool: Option<CreateCheckerPool<'db>>,
+        _create_module_resolver: Option<CreateModuleResolver<'db>>,
+    ) -> (Option<Arc<Program<'db>>>, Option<P<'db, SourceFile<'db>>>, bool) {
         let old_file = self.files_by_path[changed_file_path];
         let new_file;
-        let mut old_supplemental_files: &[P<SourceFile>] = &[];
-        let mut new_supplemental_files: Vec<P<SourceFile>> = Vec::new();
+        let mut old_supplemental_files: &[P<'db, SourceFile<'db>>] = &[];
+        let mut new_supplemental_files: Vec<P<'db, SourceFile<'db>>> = Vec::new();
         if old_file.content_mapper().is_empty() {
             new_file = new_host.get_source_file(old_file.parse_options().clone());
         } else {
@@ -934,14 +948,9 @@ impl Program {
             return result;
         }
         // TODO: reverify compiler options when config has changed?
-        let own_region = tsrs_core::arena::current_region().or_else(|| {
-            self.checker_regions.then(|| tsrs_core::arena::Region::new_scratch(64 << 10))
-        });
-        let resolution_data = {
-            let _scope = own_region.as_ref().map(tsrs_core::arena::Region::enter);
-            self.resolution_data.clone_data()
-        };
+        let resolution_data = self.resolution_data.clone_data(self.db);
         let mut result = Program::unpublished(ProgramData {
+            db: self.db,
             shared_results: tsrs_checker::SharedResults::default(),
             opts: self.opts.clone(),
             resolution_host: if self.project_reference_file_mapper.needs_dts_host() {
@@ -988,8 +997,6 @@ impl Program {
             parallel_pool_drop: self.parallel_pool_drop,
             replaced_synthetic_imports: self.replaced_synthetic_imports.clone(),
             reused_from: self.downgrade(),
-            _own_region: own_region,
-            file_owners: self.file_owners.clone(),
         });
         try_reuse(&result.unresolved_imports, &self.unresolved_imports);
         try_reuse(&result.tsgo_import_adjacency, &self.tsgo_import_adjacency);
@@ -998,13 +1005,13 @@ impl Program {
         let index =
             result.files.iter().position(|file| file.path() == new_file_some.path()).unwrap();
         let data = result.data_mut();
-        data.file_owners.replace(&mut data.files, index, new_file_some);
+        data.files[index] = new_file_some;
         data.files_by_path.insert(new_file_some.path().clone(), new_file_some);
         for (i, &old_supplemental) in old_supplemental_files.iter().enumerate() {
             let new_supplemental = new_supplemental_files[i];
             let supplemental_index =
                 data.files.iter().position(|&file| file == old_supplemental).unwrap();
-            data.file_owners.replace(&mut data.files, supplemental_index, new_supplemental);
+            data.files[supplemental_index] = new_supplemental;
             data.files_by_path.insert(new_supplemental.path().clone(), new_supplemental);
         }
         result.replace_synthetic_imports(new_file_some, &new_supplemental_files);
@@ -1016,13 +1023,13 @@ impl Program {
     /// tsrs-only: whether `reuse_program` made this program from `other`: the files of `other` but one (and its
     /// supplemental files), reparsed with the same imports, references, module augmentation and ambient module names,
     /// and the module resolution of `other`. Only meaningful while `other` is alive.
-    pub fn is_reuse_of(&self, other: &Program) -> bool {
+    pub fn is_reuse_of(&self, other: &Program<'db>) -> bool {
         self.reused_from.ptr_eq(&other.downgrade())
     }
 
     // This program's node for the file loader's synthetic import `import` (Go reads its maps, which
     // `replace_synthetic_imports` updated).
-    pub(crate) fn synthetic_import(&self, import: P<Node>) -> P<Node> {
+    pub(crate) fn synthetic_import(&self, import: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.replaced_synthetic_imports.get(&import).copied().unwrap_or(import)
     }
 
@@ -1030,9 +1037,9 @@ impl Program {
     // `previous`: the pool of the program this one reuses (`reuse_program`), whose file assignment it may take over.
     fn init_checker_pool(
         &self,
-        create: Option<CreateCheckerPool>,
-        assign: Option<&AssignCheckers>,
-        previous: Option<&CheckerPoolImpl>,
+        create: Option<CreateCheckerPool<'db>>,
+        assign: Option<&AssignCheckers<'db>>,
+        previous: Option<&CheckerPoolImpl<'db>>,
     ) {
         assert!(
             self.finished_processing,
@@ -1052,7 +1059,7 @@ impl Program {
 
     // program.go:458
     // GetCheckerPool returns the checker pool associated with this program.
-    fn get_checker_pool(&self) -> &dyn CheckerPool {
+    fn get_checker_pool(&self) -> &dyn CheckerPool<'db> {
         match self.checker_pool.get().unwrap() {
             ProgramCheckerPool::Compiler(pool) => pool.as_ref(),
             ProgramCheckerPool::External(pool) => &**pool,
@@ -1060,7 +1067,7 @@ impl Program {
     }
 
     // Go `p.compilerCheckerPool` (nil when the program was created with `CreateCheckerPool`).
-    pub fn compiler_checker_pool(&self) -> Option<&CheckerPoolImpl> {
+    pub fn compiler_checker_pool(&self) -> Option<&CheckerPoolImpl<'db>> {
         match self.checker_pool.get() {
             Some(ProgramCheckerPool::Compiler(pool)) => Some(pool),
             _ => None,
@@ -1068,15 +1075,15 @@ impl Program {
     }
 
     // The built-in pool, for the CLI's statistics; panics on a program with an external pool.
-    pub fn pool(&self) -> &CheckerPoolImpl {
+    pub fn pool(&self) -> &CheckerPoolImpl<'db> {
         self.compiler_checker_pool().expect("program uses an external checker pool")
     }
 
     // program.go:462
     fn can_replace_file_in_program(
         &self,
-        file1: P<SourceFile>,
-        file2: Option<P<SourceFile>>,
+        file1: P<'db, SourceFile<'db>>,
+        file2: Option<P<'db, SourceFile<'db>>>,
     ) -> bool {
         let Some(file2) = file2 else {
             return false;
@@ -1118,7 +1125,11 @@ impl Program {
     // hasSameSyntheticImports reports whether newFile needs the same synthetic tslib and JSX runtime imports
     // that oldFile was loaded with. Their resolutions don't depend on file contents, so a program can be reused
     // across the edit when they match.
-    fn has_same_synthetic_imports(&self, old_file: P<SourceFile>, new_file: P<SourceFile>) -> bool {
+    fn has_same_synthetic_imports(
+        &self,
+        old_file: P<'db, SourceFile<'db>>,
+        new_file: P<'db, SourceFile<'db>>,
+    ) -> bool {
         if self.import_helpers_import_specifiers.contains_key(old_file.path())
             != self.needs_import_helpers_import_specifier(new_file)
         {
@@ -1139,10 +1150,10 @@ impl Program {
     // the getters and include reasons read through: the same nodes come back.)
     fn replace_synthetic_imports(
         &mut self,
-        new_file: P<SourceFile>,
-        new_supplemental_files: &[P<SourceFile>],
+        new_file: P<'db, SourceFile<'db>>,
+        new_supplemental_files: &[P<'db, SourceFile<'db>>],
     ) {
-        let factory = NodeFactory::default();
+        let factory = NodeFactory::fresh(self.db);
         let processed = Arc::clone(&self.processed);
         for &file in std::iter::once(&new_file).chain(new_supplemental_files) {
             // In the file's memory: the nodes live as long as their parent.
@@ -1161,7 +1172,7 @@ impl Program {
     }
 
     // program.go:480
-    fn needs_import_helpers_import_specifier(&self, file: P<SourceFile>) -> bool {
+    fn needs_import_helpers_import_specifier(&self, file: P<'db, SourceFile<'db>>) -> bool {
         let redirect = self.get_redirect_for_resolution(file);
         let redirect = redirect
             .as_deref()
@@ -1181,7 +1192,7 @@ impl Program {
     }
 
     // program.go:494
-    fn jsx_runtime_import_specifier(&self, file: P<SourceFile>) -> String {
+    fn jsx_runtime_import_specifier(&self, file: P<'db, SourceFile<'db>>) -> String {
         if !ast::is_source_file_js(file) && file.script_kind.get() != ScriptKind::TSX {
             return String::new();
         }
@@ -1200,7 +1211,7 @@ impl Program {
     }
 
     // program.go:519
-    pub fn source_files(&self) -> &[P<SourceFile>] {
+    pub fn source_files(&self) -> &[P<'db, SourceFile<'db>>] {
         &self.files
     }
 
@@ -1210,14 +1221,14 @@ impl Program {
     }
 
     // program.go:521
-    pub fn options(&self) -> P<CompilerOptions> {
+    pub fn options(&self) -> P<'db, CompilerOptions> {
         self.opts.config.compiler_options().unwrap()
     }
 
     // GetContentMapper returns the content mapper that produced the given source file, or nil if the
     // file was not produced by a content mapper.
     // program.go:578
-    pub fn get_content_mapper(&self, file: P<SourceFile>) -> Option<&tsoptions::Mapper> {
+    pub fn get_content_mapper(&self, file: P<'db, SourceFile<'db>>) -> Option<&tsoptions::Mapper> {
         if file.content_mapper().is_empty() {
             return None;
         }
@@ -1241,17 +1252,17 @@ impl Program {
     }
 
     // program.go:537
-    pub fn command_line(&self) -> P<ParsedCommandLine> {
+    pub fn command_line(&self) -> P<'db, ParsedCommandLine<'db>> {
         self.opts.config
     }
 
     // program.go:538
-    pub fn host(&self) -> &Arc<dyn CompilerHost> {
+    pub fn host(&self) -> &Arc<dyn CompilerHost<'db> + 'db> {
         &self.host
     }
 
     // program.go:540
-    pub fn get_config_file_parsing_diagnostics(&self) -> Vec<P<Diagnostic>> {
+    pub fn get_config_file_parsing_diagnostics(&self) -> Vec<P<'db, Diagnostic<'db>>> {
         self.opts.config.get_config_file_parsing_diagnostics()
     }
 
@@ -1275,7 +1286,10 @@ impl Program {
     }
 
     // program.go:563
-    fn extract_unresolved_imports_from_source_file(&self, file: P<SourceFile>) -> Vec<String> {
+    fn extract_unresolved_imports_from_source_file(
+        &self,
+        file: P<'db, SourceFile<'db>>,
+    ) -> Vec<String> {
         let mut unresolved_imports = Vec::new();
 
         if let Some(resolved_modules) = self.resolved_modules.get(file.path()) {
@@ -1303,11 +1317,11 @@ impl Program {
 
     pub(crate) fn processing_diagnostics(
         &self,
-    ) -> std::sync::MutexGuard<'_, Vec<ProcessingDiagnostic>> {
+    ) -> std::sync::MutexGuard<'_, Vec<ProcessingDiagnostic<'db>>> {
         self.processing_diagnostics.lock().unwrap()
     }
 
-    fn add_processing_diagnostic(&self, d: ProcessingDiagnostic) {
+    fn add_processing_diagnostic(&self, d: ProcessingDiagnostic<'db>) {
         self.processing_diagnostics.lock().unwrap().push(d);
     }
 
@@ -1331,7 +1345,7 @@ impl Program {
         if self.all_files_bound.get().is_some() {
             return;
         }
-        let unbound: Vec<P<SourceFile>> =
+        let unbound: Vec<P<'db, SourceFile<'db>>> =
             self.files.iter().copied().filter(|f| !f.is_bound()).collect();
         if unbound.is_empty() {
             let _ = self.all_files_bound.set(());
@@ -1365,7 +1379,7 @@ impl Program {
 
     // program.go:598
     // Return the type checker associated with the program.
-    pub fn get_type_checker(&self, ctx: &Context) -> CheckerHandle<'_> {
+    pub fn get_type_checker(&self, ctx: &Context) -> CheckerHandle<'db, '_> {
         if let Some(pool) = self.compiler_checker_pool() {
             return pool.get_checker_non_exclusive();
         }
@@ -1373,7 +1387,7 @@ impl Program {
     }
 
     // program.go:605
-    pub fn for_each_checker_parallel(&self, cb: impl Fn(usize, &mut Checker) + Sync) {
+    pub fn for_each_checker_parallel(&self, cb: impl Fn(usize, &mut Checker<'db>) + Sync) {
         if let Some(pool) = self.compiler_checker_pool() {
             pool.for_each_checker_parallel(cb);
         }
@@ -1392,8 +1406,8 @@ impl Program {
     pub fn for_each_checker_group(
         &self,
         ctx: &Context,
-        files: &[P<SourceFile>],
-        cb: impl Fn(&mut tsrs_checker::PooledChecker, usize, P<SourceFile>) + Sync,
+        files: &[P<'db, SourceFile<'db>>],
+        cb: impl Fn(&mut tsrs_checker::PooledChecker<'db>, usize, P<'db, SourceFile<'db>>) + Sync,
     ) -> bool {
         let Some(pool) = self.compiler_checker_pool() else {
             return false;
@@ -1446,8 +1460,8 @@ impl Program {
     pub fn get_type_checker_for_file(
         &self,
         ctx: &Context,
-        file: P<SourceFile>,
-    ) -> CheckerHandle<'_> {
+        file: P<'db, SourceFile<'db>>,
+    ) -> CheckerHandle<'db, '_> {
         if let Some(pool) = self.compiler_checker_pool() {
             return pool.get_checker_for_file_non_exclusive(file);
         }
@@ -1460,8 +1474,8 @@ impl Program {
     pub fn get_type_checker_for_file_exclusive(
         &self,
         ctx: &Context,
-        file: P<SourceFile>,
-    ) -> CheckerHandle<'_> {
+        file: P<'db, SourceFile<'db>>,
+    ) -> CheckerHandle<'db, '_> {
         if let Some(pool) = self.compiler_checker_pool() {
             return pool.get_checker_for_file_exclusive(file);
         }
@@ -1470,10 +1484,10 @@ impl Program {
 
     pub fn get_resolved_module(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         module_reference: &str,
         mode: ResolutionMode,
-    ) -> Option<P<ResolvedModule>> {
+    ) -> Option<P<'db, ResolvedModule<'db>>> {
         self.get_resolved_module_by_path(file.path(), module_reference, mode)
     }
 
@@ -1482,16 +1496,16 @@ impl Program {
         path: &Path,
         module_reference: &str,
         mode: ResolutionMode,
-    ) -> Option<P<ResolvedModule>> {
+    ) -> Option<P<'db, ResolvedModule<'db>>> {
         let resolutions = self.resolved_modules.get(path)?;
         tsrs_module::mode_aware_cache_get(resolutions, module_reference, mode).copied()
     }
 
     pub fn get_resolved_module_from_module_specifier(
         &self,
-        file: P<SourceFile>,
-        module_specifier: P<Node>,
-    ) -> Option<P<ResolvedModule>> {
+        file: P<'db, SourceFile<'db>>,
+        module_specifier: P<'db, Node<'db>>,
+    ) -> Option<P<'db, ResolvedModule<'db>>> {
         assert!(
             ast::is_string_literal_like(module_specifier),
             "moduleSpecifier must be a StringLiteralLike"
@@ -1503,7 +1517,9 @@ impl Program {
         self.get_resolved_module(file, module_specifier.text(), mode)
     }
 
-    pub fn get_resolved_modules(&self) -> &FxHashMap<Path, ModeAwareCache<P<ResolvedModule>>> {
+    pub fn get_resolved_modules(
+        &self,
+    ) -> &FxHashMap<Path, ModeAwareCache<'db, P<'db, ResolvedModule<'db>>>> {
         &self.resolved_modules
     }
 
@@ -1539,10 +1555,10 @@ impl Program {
     fn collect_diagnostics(
         &self,
         ctx: &Context,
-        source_file: Option<P<SourceFile>>,
+        source_file: Option<P<'db, SourceFile<'db>>>,
         concurrent: bool,
-        collect: impl Fn(&Context, P<SourceFile>) -> Vec<P<Diagnostic>> + Sync,
-    ) -> Vec<P<Diagnostic>> {
+        collect: impl Fn(&Context, P<'db, SourceFile<'db>>) -> Vec<P<'db, Diagnostic<'db>>> + Sync,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         let result = if let Some(file) = source_file {
             crate::fileregions::assert_not_freed(self, file);
             collect(ctx, file)
@@ -1558,15 +1574,16 @@ impl Program {
     fn collect_diagnostics_from_files(
         &self,
         ctx: &Context,
-        source_files: &[P<SourceFile>],
+        source_files: &[P<'db, SourceFile<'db>>],
         concurrent: bool,
-        collect: &(impl Fn(&Context, P<SourceFile>) -> Vec<P<Diagnostic>> + Sync),
-    ) -> Vec<Vec<P<Diagnostic>>> {
-        let collect =
-            |f: P<SourceFile>| if ctx.is_canceled() { Vec::new() } else { collect(ctx, f) };
+        collect: &(impl Fn(&Context, P<'db, SourceFile<'db>>) -> Vec<P<'db, Diagnostic<'db>>> + Sync),
+    ) -> Vec<Vec<P<'db, Diagnostic<'db>>>> {
+        let collect = |f: P<'db, SourceFile<'db>>| {
+            if ctx.is_canceled() { Vec::new() } else { collect(ctx, f) }
+        };
         if !concurrent || self.single_threaded() {
             // Go's single-threaded work group runs the queued files last first.
-            let mut diagnostics: Vec<Vec<P<Diagnostic>>> =
+            let mut diagnostics: Vec<Vec<P<'db, Diagnostic<'db>>>> =
                 source_files.iter().rev().map(|&f| collect(f)).collect();
             diagnostics.reverse();
             diagnostics
@@ -1584,9 +1601,14 @@ impl Program {
     fn collect_checker_diagnostics(
         &self,
         ctx: &Context,
-        source_file: Option<P<SourceFile>>,
-        collect: impl Fn(&Context, &mut Checker, P<SourceFile>) -> Vec<P<Diagnostic>> + Sync,
-    ) -> Vec<P<Diagnostic>> {
+        source_file: Option<P<'db, SourceFile<'db>>>,
+        collect: impl Fn(
+            &Context,
+            &mut Checker<'db>,
+            P<'db, SourceFile<'db>>,
+        ) -> Vec<P<'db, Diagnostic<'db>>>
+        + Sync,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         if ctx.is_canceled() {
             return Vec::new();
         }
@@ -1613,9 +1635,16 @@ impl Program {
     fn collect_checker_diagnostics_from_files(
         &self,
         ctx: &Context,
-        source_files: &[P<SourceFile>],
-        collect: &(impl Fn(&Context, &mut Checker, P<SourceFile>) -> Vec<P<Diagnostic>> + Sync),
-    ) -> Vec<Vec<P<Diagnostic>>> {
+        source_files: &[P<'db, SourceFile<'db>>],
+        collect: &(
+             impl Fn(
+            &Context,
+            &mut Checker<'db>,
+            P<'db, SourceFile<'db>>,
+        ) -> Vec<P<'db, Diagnostic<'db>>>
+             + Sync
+         ),
+    ) -> Vec<Vec<P<'db, Diagnostic<'db>>>> {
         self.collect_checker_diagnostics_from_files_ex(ctx, source_files, false, collect)
     }
 
@@ -1623,9 +1652,9 @@ impl Program {
     fn collect_checker_diagnostics_from_files_ex<T: Default + Send>(
         &self,
         ctx: &Context,
-        source_files: &[P<SourceFile>],
+        source_files: &[P<'db, SourceFile<'db>>],
         allow_steal: bool,
-        collect: &(impl Fn(&Context, &mut Checker, P<SourceFile>) -> T + Sync),
+        collect: &(impl Fn(&Context, &mut Checker<'db>, P<'db, SourceFile<'db>>) -> T + Sync),
     ) -> Vec<T> {
         let diagnostics: Vec<Mutex<T>> =
             source_files.iter().map(|_| Mutex::new(T::default())).collect();
@@ -1641,7 +1670,7 @@ impl Program {
                 },
             );
         } else {
-            let run = |i: usize, file: P<SourceFile>| {
+            let run = |i: usize, file: P<'db, SourceFile<'db>>| {
                 if ctx.is_canceled() || self.skip_type_checking(file, false) {
                     return;
                 }
@@ -1668,10 +1697,10 @@ impl Program {
     pub fn get_syntactic_diagnostics(
         &self,
         ctx: &Context,
-        source_file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>> {
+        source_file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         self.collect_diagnostics(ctx, source_file, false /*concurrent*/, |_, file| {
-            let mut diags: Vec<P<Diagnostic>> = file.diagnostics().to_vec();
+            let mut diags: Vec<P<'db, Diagnostic<'db>>> = file.diagnostics().to_vec();
             diags.extend_from_slice(file.js_diagnostics());
             if let Some(diagnostic) = self.get_content_mapper_module_format_diagnostic(file) {
                 diags.push(diagnostic);
@@ -1691,8 +1720,8 @@ impl Program {
     // program.go:827
     fn get_content_mapper_module_format_diagnostic(
         &self,
-        file: P<SourceFile>,
-    ) -> Option<P<Diagnostic>> {
+        file: P<'db, SourceFile<'db>>,
+    ) -> Option<P<'db, Diagnostic<'db>>> {
         if file.is_content_mapper_failure_stub()
             || file.is_content_mapper_supplemental()
             || ast::is_json_source_file(file)
@@ -1716,7 +1745,7 @@ impl Program {
         {
             return None;
         }
-        Some(new_diagnostic(
+        Some(new_diagnostic(self.db,
             Some(file),
             TextRange::new(0, 0),
             &diagnostics::THE_CONTENT_MAPPER_0_RETURNED_VIRTUAL_EXTENSION_1_WHOSE_MODULE_FORMAT_DOES_NOT_MATCH_DECLARATION_OUTPUT_2,
@@ -1747,8 +1776,8 @@ impl Program {
     pub fn get_bind_diagnostics(
         &self,
         ctx: &Context,
-        source_file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>> {
+        source_file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         if ctx.is_canceled() {
             return Vec::new();
         }
@@ -1765,9 +1794,9 @@ impl Program {
     pub fn get_semantic_diagnostics(
         &self,
         ctx: &Context,
-        source_file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>> {
-        let collect = |ctx: &Context, c: &mut Checker, file: P<SourceFile>| {
+        source_file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
+        let collect = |ctx: &Context, c: &mut Checker<'db>, file: P<'db, SourceFile<'db>>| {
             self.get_semantic_diagnostics_with_checker(ctx, c, file)
         };
         match source_file {
@@ -1798,8 +1827,8 @@ impl Program {
     pub fn get_semantic_diagnostics_for_incremental(
         &self,
         ctx: &Context,
-        source_files: &[P<SourceFile>],
-    ) -> FxHashMap<P<SourceFile>, Vec<P<Diagnostic>>> {
+        source_files: &[P<'db, SourceFile<'db>>],
+    ) -> FxHashMap<P<'db, SourceFile<'db>>, Vec<P<'db, Diagnostic<'db>>>> {
         // Only the noEmit CLI opts in. The builder has already captured versions, references and
         // signatures and finished the affected-file walk before this pass. A cold run passes every
         // file; a warm run passes the files without stored diagnostics, and a leaf among the others
@@ -1825,15 +1854,15 @@ impl Program {
     pub fn get_suggestion_diagnostics(
         &self,
         ctx: &Context,
-        source_file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>> {
+        source_file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         self.collect_checker_diagnostics(ctx, source_file, |ctx, c, file| {
             self.get_suggestion_diagnostics_with_checker(ctx, c, file)
         })
     }
 
     // program.go:827
-    pub fn get_program_diagnostics(&self) -> Vec<P<Diagnostic>> {
+    pub fn get_program_diagnostics(&self) -> Vec<P<'db, Diagnostic<'db>>> {
         let mut all = self.program_diagnostics.clone();
         all.extend_from_slice(&self.content_mapper_diagnostics);
         all.extend_from_slice(&self.content_mapper_option_diagnostics);
@@ -1844,9 +1873,9 @@ impl Program {
     }
 
     // program.go:896
-    pub fn get_options_diagnostics(&self) -> Vec<P<Diagnostic>> {
-        let mut config_files: FxHashMap<Path, P<SourceFile>> = FxHashMap::default();
-        let mut add_config = |config: Option<P<ParsedCommandLine>>| {
+    pub fn get_options_diagnostics(&self) -> Vec<P<'db, Diagnostic<'db>>> {
+        let mut config_files: FxHashMap<Path, P<'db, SourceFile<'db>>> = FxHashMap::default();
+        let mut add_config = |config: Option<P<'db, ParsedCommandLine<'db>>>| {
             if let Some(config_file) = config.and_then(|config| config.config_file) {
                 config_files
                     .insert(config_file.source_file.path().clone(), config_file.source_file);
@@ -1857,7 +1886,7 @@ impl Program {
             add_config(config);
             true
         });
-        let mut result: Vec<P<Diagnostic>> = self
+        let mut result: Vec<P<'db, Diagnostic<'db>>> = self
             .get_program_diagnostics()
             .into_iter()
             .filter(|d| d.file().is_none_or(|file| config_files.contains_key(file.path())))
@@ -1909,6 +1938,7 @@ impl Program {
                     &diagnostic.path,
                 );
                 ast::new_external_diagnostic(
+                    self.db,
                     file,
                     loc,
                     &diagnostic.source,
@@ -1922,8 +1952,8 @@ impl Program {
 
     pub fn get_include_processor_diagnostics(
         &self,
-        source_file: P<SourceFile>,
-    ) -> Vec<P<Diagnostic>> {
+        source_file: P<'db, SourceFile<'db>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         if self.skip_type_checking(source_file, false) {
             return Vec::new();
         }
@@ -1937,7 +1967,11 @@ impl Program {
         filtered
     }
 
-    pub fn skip_type_checking(&self, source_file: P<SourceFile>, ignore_no_check: bool) -> bool {
+    pub fn skip_type_checking(
+        &self,
+        source_file: P<'db, SourceFile<'db>>,
+        ignore_no_check: bool,
+    ) -> bool {
         (!ignore_no_check && self.options().no_check.is_true())
             || self.options().skip_lib_check.is_true() && source_file.is_declaration_file.get()
             || self.options().skip_default_lib_check.is_true()
@@ -1946,7 +1980,7 @@ impl Program {
             || !self.can_include_bind_and_check_diagnostics(source_file)
     }
 
-    fn can_include_bind_and_check_diagnostics(&self, source_file: P<SourceFile>) -> bool {
+    fn can_include_bind_and_check_diagnostics(&self, source_file: P<'db, SourceFile<'db>>) -> bool {
         if let Some(directive) = source_file.check_js_directive()
             && !directive.enabled
         {
@@ -1971,20 +2005,21 @@ impl Program {
     }
 
     fn verify_compiler_options(&mut self) {
+        let db = self.db;
         let options = self.options();
 
         let source_file = self.opts.config.config_file.as_ref().map(|c| c.source_file);
         let config_file_path = source_file.map_or_default(|f| f.file_name().to_string());
 
-        let compiler_options_property_syntax: Option<P<Node>> =
+        let compiler_options_property_syntax: Option<P<'db, Node<'db>>> =
             tsoptions::for_each_ts_config_prop_array(source_file, "compilerOptions", Some);
 
-        let compiler_options_object_literal_syntax: Option<P<Node>> =
+        let compiler_options_object_literal_syntax: Option<P<'db, Node<'db>>> =
             compiler_options_property_syntax
                 .and_then(|p| p.initializer())
                 .filter(|init| ast::is_object_literal_expression(*init));
 
-        let mut diags: Vec<P<Diagnostic>> = Vec::new();
+        let mut diags: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
 
         macro_rules! create_option_diagnostic_in_object_literal_syntax {
             ($object_literal:expr_2021, $on_key:expr_2021, $key1:expr_2021, $key2:expr_2021, $message:expr_2021, $args:expr_2021) => {{
@@ -2015,7 +2050,9 @@ impl Program {
         }
 
         let create_compiler_options_diagnostic =
-            |diags: &mut Vec<P<Diagnostic>>, message: &'static Message, args: &[&dyn Display]| {
+            |diags: &mut Vec<P<'db, Diagnostic<'db>>>,
+             message: &'static Message,
+             args: &[&dyn Display]| {
                 let diag = if let Some(compiler_options_property) = compiler_options_property_syntax
                 {
                     tsoptions::create_diagnostic_for_node_in_source_file(
@@ -2025,7 +2062,7 @@ impl Program {
                         args,
                     )
                 } else {
-                    new_compiler_diagnostic(message, args)
+                    new_compiler_diagnostic(db, message, args)
                 };
                 diags.push(diag);
                 diag
@@ -2090,7 +2127,7 @@ impl Program {
                     )
                 };
                 if !use_instead.is_empty() {
-                    diag.add_message_chain(new_compiler_diagnostic(&diagnostics::USE_0_INSTEAD, &[&use_instead]));
+                    diag.add_message_chain(new_compiler_diagnostic(diag.db,&diagnostics::USE_0_INSTEAD, &[&use_instead]));
                 }
             }};
         }
@@ -2271,13 +2308,13 @@ impl Program {
             }
         }
 
-        let paths_object_literals: Vec<P<Node>> = {
+        let paths_object_literals: Vec<P<'db, Node<'db>>> = {
             // forEachOptionPathsSyntax visits every "paths" property; collect their object literal initializers.
             let mut result = Vec::new();
             tsoptions::for_each_property_assignment(
                 compiler_options_object_literal_syntax,
                 "paths",
-                |path_prop: P<Node>| -> Option<P<Diagnostic>> {
+                |path_prop: P<'db, Node<'db>>| -> Option<P<'db, Diagnostic<'db>>> {
                     result.push(path_prop);
                     None
                 },
@@ -2287,7 +2324,7 @@ impl Program {
         };
 
         let create_diagnostic_for_option_paths =
-            |diags: &mut Vec<P<Diagnostic>>,
+            |diags: &mut Vec<P<'db, Diagnostic<'db>>>,
              on_key: bool,
              key: &str,
              message: &'static Message,
@@ -2299,7 +2336,7 @@ impl Program {
                         let d = tsoptions::for_each_property_assignment(
                             Some(initializer),
                             key,
-                            |property: P<Node>| {
+                            |property: P<'db, Node<'db>>| {
                                 Some(tsoptions::create_diagnostic_for_node_in_source_file(
                                     source_file.unwrap(),
                                     if on_key {
@@ -2326,7 +2363,7 @@ impl Program {
             };
 
         let create_diagnostic_for_option_path_key_value =
-            |diags: &mut Vec<P<Diagnostic>>,
+            |diags: &mut Vec<P<'db, Diagnostic<'db>>>,
              key: &str,
              value_index: usize,
              message: &'static Message,
@@ -2338,7 +2375,7 @@ impl Program {
                         let d = tsoptions::for_each_property_assignment(
                             Some(initializer),
                             key,
-                            |key_props: P<Node>| {
+                            |key_props: P<'db, Node<'db>>| {
                                 let initializer = key_props.initializer().unwrap();
                                 if ast::is_array_literal_expression(initializer) {
                                     let elements = initializer.elements();
@@ -2583,7 +2620,7 @@ impl Program {
                     &diagnostics::THE_COMMON_SOURCE_DIRECTORY_OF_0_IS_1_THE_ROOT_DIR_SETTING_MUST_BE_EXPLICITLY_SET_TO_THIS_OR_ANOTHER_PATH_TO_ADJUST_YOUR_OUTPUT_S_FILE_LAYOUT,
                     &[&base, &relative]
                 );
-                diag.add_message_chain(new_compiler_diagnostic(&diagnostics::VISIT_HTTPS_COLON_SLASH_SLASHAKA_MS_SLASHTS6_FOR_MIGRATION_INFORMATION, &[]));
+                diag.add_message_chain(new_compiler_diagnostic(db, &diagnostics::VISIT_HTTPS_COLON_SLASH_SLASHAKA_MS_SLASHTS6_FOR_MIGRATION_INFORMATION, &[]));
             }
         }
 
@@ -2631,7 +2668,7 @@ impl Program {
                     options.jsx.string()
                 );
             }
-            if tsrs_parser::parse_isolated_entity_name(&options.jsx_factory).is_none() {
+            if tsrs_parser::parse_isolated_entity_name(db, &options.jsx_factory).is_none() {
                 create_option_value_diagnostic!(
                     "jsxFactory",
                     &diagnostics::INVALID_VALUE_FOR_JSX_FACTORY_0_IS_NOT_A_VALID_IDENTIFIER_OR_QUALIFIED_NAME,
@@ -2666,7 +2703,8 @@ impl Program {
                     options.jsx.string()
                 );
             }
-            if tsrs_parser::parse_isolated_entity_name(&options.jsx_fragment_factory).is_none() {
+            if tsrs_parser::parse_isolated_entity_name(db, &options.jsx_fragment_factory).is_none()
+            {
                 create_option_value_diagnostic!(
                     "jsxFragmentFactory",
                     &diagnostics::INVALID_VALUE_FOR_JSX_FRAGMENT_FACTORY_0_IS_NOT_A_VALID_IDENTIFIER_OR_QUALIFIED_NAME,
@@ -2782,7 +2820,7 @@ impl Program {
         if !options.no_emit.is_true() && !options.suppress_output_path_check.is_true() {
             let mut emit_files_seen: FxHashSet<String> = FxHashSet::default();
             let mut emit_file_names: Vec<String> = Vec::new();
-            let external_output_source_files: Vec<P<SourceFile>> = self
+            let external_output_source_files: Vec<P<'db, SourceFile<'db>>> = self
                 .source_files()
                 .iter()
                 .copied()
@@ -2818,12 +2856,13 @@ impl Program {
                 // Report error if the output overwrites input file
                 if self.files_by_path().contains_key(&emit_file_path) {
                     let diag = new_compiler_diagnostic(
+                        db,
                         &diagnostics::CANNOT_WRITE_FILE_0_BECAUSE_IT_WOULD_OVERWRITE_INPUT_FILE,
                         &[emit_file_name],
                     );
                     if config_file_path.is_empty() {
                         // The program is from either an inferred project or an external project
-                        diag.add_message_chain(new_compiler_diagnostic(
+                        diag.add_message_chain(new_compiler_diagnostic(db,
                             &diagnostics::ADDING_A_TSCONFIG_JSON_FILE_WILL_HELP_ORGANIZE_PROJECTS_THAT_CONTAIN_BOTH_TYPE_SCRIPT_AND_JAVA_SCRIPT_FILES_LEARN_MORE_AT_HTTPS_COLON_SLASH_SLASHAKA_MS_SLASHTSCONFIG,
                             &[],
                         ));
@@ -2842,7 +2881,7 @@ impl Program {
                     // Already seen the same emit file - report error
                     self.block_emitting_of_file(
                         emit_file_name,
-                        new_compiler_diagnostic(&diagnostics::CANNOT_WRITE_FILE_0_BECAUSE_IT_WOULD_BE_OVERWRITTEN_BY_MULTIPLE_INPUT_FILES, &[emit_file_name]),
+                        new_compiler_diagnostic(db, &diagnostics::CANNOT_WRITE_FILE_0_BECAUSE_IT_WOULD_BE_OVERWRITTEN_BY_MULTIPLE_INPUT_FILES, &[emit_file_name]),
                     );
                 }
             }
@@ -2851,10 +2890,10 @@ impl Program {
 
     fn get_source_files_to_emit(
         &self,
-        target_source_files: Option<&[P<SourceFile>]>,
+        target_source_files: Option<&[P<'db, SourceFile<'db>>]>,
         force_dts_emit: bool,
         force_js_emit: bool,
-    ) -> Vec<P<SourceFile>> {
+    ) -> Vec<P<'db, SourceFile<'db>>> {
         crate::emitter::get_source_files_to_emit(
             self,
             target_source_files,
@@ -2863,7 +2902,7 @@ impl Program {
         )
     }
 
-    fn block_emitting_of_file(&mut self, emit_file_name: &str, diag: P<Diagnostic>) {
+    fn block_emitting_of_file(&mut self, emit_file_name: &str, diag: P<'db, Diagnostic<'db>>) {
         let path = self.to_path(emit_file_name);
         self.data_mut().has_emit_blocking_diagnostics.insert(path);
         self.data_mut().program_diagnostics.push(diag);
@@ -2883,13 +2922,13 @@ impl Program {
         let mut program_diagnostics = Vec::new();
         let mut emit_blocking = Vec::new();
         let mut create_diagnostic_for_reference =
-            |config: P<ParsedCommandLine>,
+            |config: P<'db, ParsedCommandLine<'db>>,
              index: usize,
              message: &'static Message,
              args: &[&dyn Display]| {
                 let diag =
                     tsoptions::create_diagnostic_at_reference_syntax(&config, index, message, args)
-                        .unwrap_or_else(|| new_compiler_diagnostic(message, args));
+                        .unwrap_or_else(|| new_compiler_diagnostic(self.db, message, args));
                 program_diagnostics.push(diag);
             };
 
@@ -2930,11 +2969,11 @@ impl Program {
     }
 
     // program.go:1463
-    pub fn get_global_diagnostics(&self, ctx: &Context) -> Vec<P<Diagnostic>> {
+    pub fn get_global_diagnostics(&self, ctx: &Context) -> Vec<P<'db, Diagnostic<'db>>> {
         self.collect_globals(ctx, false)
     }
 
-    fn collect_globals(&self, ctx: &Context, globals_only: bool) -> Vec<P<Diagnostic>> {
+    fn collect_globals(&self, ctx: &Context, globals_only: bool) -> Vec<P<'db, Diagnostic<'db>>> {
         if self.files.is_empty() || ctx.is_canceled() {
             return Vec::new();
         }
@@ -2960,14 +2999,15 @@ impl Program {
     pub fn get_declaration_diagnostics(
         &self,
         ctx: &Context,
-        source_file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>> {
+        source_file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         let result = match (source_file, self.compiler_checker_pool()) {
             (Some(file), _) => self.get_declaration_diagnostics_for_file(ctx, None, file),
             (None, Some(pool)) => {
-                let last_first: Vec<P<SourceFile>> = self.files.iter().rev().copied().collect();
+                let last_first: Vec<P<'db, SourceFile<'db>>> =
+                    self.files.iter().rev().copied().collect();
                 let count = last_first.len();
-                let diagnostics: Vec<Mutex<Vec<P<Diagnostic>>>> =
+                let diagnostics: Vec<Mutex<Vec<P<'db, Diagnostic<'db>>>>> =
                     self.files.iter().map(|_| Mutex::new(Vec::new())).collect();
                 pool.for_each_checker_group_do(
                     ctx,
@@ -2985,7 +3025,7 @@ impl Program {
                     ctx,
                     &self.files,
                     true, /*concurrent*/
-                    &|ctx: &Context, file: P<SourceFile>| {
+                    &|ctx: &Context, file: P<'db, SourceFile<'db>>| {
                         self.get_declaration_diagnostics_for_file(ctx, None, file)
                     },
                 )
@@ -3001,9 +3041,9 @@ impl Program {
     pub fn get_declaration_diagnostics_with_checker(
         &self,
         ctx: &Context,
-        c: &mut tsrs_checker::PooledChecker,
-        source_file: P<SourceFile>,
-    ) -> Vec<P<Diagnostic>> {
+        c: &mut tsrs_checker::PooledChecker<'db>,
+        source_file: P<'db, SourceFile<'db>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         filter_and_sort_diagnostics(&self.get_declaration_diagnostics_for_file(
             ctx,
             Some(c),
@@ -3016,9 +3056,9 @@ impl Program {
     fn get_declaration_diagnostics_for_file(
         &self,
         ctx: &Context,
-        c: Option<&mut tsrs_checker::PooledChecker>,
-        source_file: P<SourceFile>,
-    ) -> Vec<P<Diagnostic>> {
+        c: Option<&mut tsrs_checker::PooledChecker<'db>>,
+        source_file: P<'db, SourceFile<'db>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         crate::fileregions::assert_not_freed(self, source_file);
         if source_file.is_declaration_file.get() {
             return Vec::new();
@@ -3040,7 +3080,7 @@ impl Program {
         let region = tsrs_core::arena::Region::new_scratch(64 << 10);
         let diagnostics = {
             let _scratch = region.enter_scratch();
-            let emit_context = tsrs_printer::new_scratch_emit_context();
+            let emit_context = tsrs_printer::new_emit_context(self.db);
             let emit_resolver = c.new_emit_resolver(emit_context);
             let host = crate::emithost::new_emit_host(self, std::rc::Rc::clone(&emit_resolver));
             emit_resolver
@@ -3064,9 +3104,9 @@ impl Program {
     pub fn get_semantic_diagnostics_with_checker(
         &self,
         ctx: &Context,
-        c: &mut Checker,
-        source_file: P<SourceFile>,
-    ) -> Vec<P<Diagnostic>> {
+        c: &mut Checker<'db>,
+        source_file: P<'db, SourceFile<'db>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         self.semantic_diagnostics_from(
             source_file,
             self.get_bind_and_check_diagnostics_with_checker(
@@ -3081,9 +3121,9 @@ impl Program {
     // The rest of `get_semantic_diagnostics_with_checker`, from the file's bind and check diagnostics.
     fn semantic_diagnostics_from(
         &self,
-        source_file: P<SourceFile>,
-        bind_and_check: Vec<P<Diagnostic>>,
-    ) -> Vec<P<Diagnostic>> {
+        source_file: P<'db, SourceFile<'db>>,
+        bind_and_check: Vec<P<'db, Diagnostic<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         let mut result = filter_no_emit_semantic_diagnostics(bind_and_check, &self.options());
         result.extend(self.get_include_processor_diagnostics(source_file));
         result
@@ -3096,10 +3136,10 @@ impl Program {
     fn get_bind_and_check_diagnostics_with_checker(
         &self,
         ctx: &Context,
-        file_checker: &mut Checker,
-        source_file: P<SourceFile>,
+        file_checker: &mut Checker<'db>,
+        source_file: P<'db, SourceFile<'db>>,
         include_deferred_globals: bool,
-    ) -> Vec<P<Diagnostic>> {
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         let Some(diags) = self.raw_bind_and_check_diagnostics(
             ctx,
             file_checker,
@@ -3114,10 +3154,10 @@ impl Program {
     fn raw_bind_and_check_diagnostics(
         &self,
         ctx: &Context,
-        file_checker: &mut Checker,
-        source_file: P<SourceFile>,
+        file_checker: &mut Checker<'db>,
+        source_file: P<'db, SourceFile<'db>>,
         include_deferred_globals: bool,
-    ) -> Option<Vec<P<Diagnostic>>> {
+    ) -> Option<Vec<P<'db, Diagnostic<'db>>>> {
         if self.skip_type_checking(source_file, false) {
             return None;
         }
@@ -3127,7 +3167,7 @@ impl Program {
         }
 
         // Checker creation forces binding, so bind diagnostics will be populated.
-        let mut diags: Vec<P<Diagnostic>> = source_file.bind_diagnostics().to_vec();
+        let mut diags: Vec<P<'db, Diagnostic<'db>>> = source_file.bind_diagnostics().to_vec();
         diags.extend(file_checker.get_diagnostics_exported(ctx, source_file));
 
         if include_deferred_globals {
@@ -3150,9 +3190,9 @@ impl Program {
     // file's bind and checker diagnostics.
     fn filter_bind_and_check_diagnostics(
         &self,
-        source_file: P<SourceFile>,
-        mut diags: Vec<P<Diagnostic>>,
-    ) -> Vec<P<Diagnostic>> {
+        source_file: P<'db, SourceFile<'db>>,
+        mut diags: Vec<P<'db, Diagnostic<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         let compiler_options = self.options();
         let is_plain_js = ast::is_plain_js_file(Some(source_file), compiler_options.check_js);
         if is_plain_js {
@@ -3177,6 +3217,7 @@ impl Program {
                 // remain are unused and thus errors.
                 if directive.kind == CommentDirectiveKind::ExpectError {
                     Some(new_diagnostic(
+                        self.db,
                         Some(source_file),
                         directive.loc,
                         &diagnostics::UNUSED_TS_EXPECT_ERROR_DIRECTIVE,
@@ -3196,12 +3237,12 @@ impl Program {
     fn collect_semantic_diagnostics(
         &self,
         ctx: &Context,
-        files: &[P<SourceFile>],
+        files: &[P<'db, SourceFile<'db>>],
         incremental: bool,
         free_leaves: bool,
-    ) -> Vec<Vec<P<Diagnostic>>> {
+    ) -> Vec<Vec<P<'db, Diagnostic<'db>>>> {
         let pool = self.compiler_checker_pool();
-        let collect = |ctx: &Context, c: &mut Checker, file: P<SourceFile>| {
+        let collect = |ctx: &Context, c: &mut Checker<'db>, file: P<'db, SourceFile<'db>>| {
             let leaf = free_leaves && file.is_check_leaf();
             if !leaf
                 && c.imports_shared_results()
@@ -3274,9 +3315,9 @@ impl Program {
     fn get_suggestion_diagnostics_with_checker(
         &self,
         ctx: &Context,
-        file_checker: &mut Checker,
-        source_file: P<SourceFile>,
-    ) -> Vec<P<Diagnostic>> {
+        file_checker: &mut Checker<'db>,
+        source_file: P<'db, SourceFile<'db>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         if self.skip_type_checking(source_file, false) {
             return Vec::new();
         }
@@ -3284,7 +3325,11 @@ impl Program {
     }
 
     // An ignored report cannot affect output. An expected one can still prevent TS2578.
-    pub(crate) fn ts_ignore_hides(&self, file: P<SourceFile>, diagnostic: P<Diagnostic>) -> bool {
+    pub(crate) fn ts_ignore_hides(
+        &self,
+        file: P<'db, SourceFile<'db>>,
+        diagnostic: P<'db, Diagnostic<'db>>,
+    ) -> bool {
         let directives = file.comment_directives();
         if directives.is_empty() || ast::is_plain_js_file(Some(file), self.options().check_js) {
             return false;
@@ -3323,9 +3368,9 @@ impl Program {
     }
 
     fn get_diagnostics_with_preceding_directives(
-        source_file: P<SourceFile>,
-        diags: Vec<P<Diagnostic>>,
-    ) -> (Vec<P<Diagnostic>>, Option<FxHashMap<usize, ast::CommentDirective>>) {
+        source_file: P<'db, SourceFile<'db>>,
+        diags: Vec<P<'db, Diagnostic<'db>>>,
+    ) -> (Vec<P<'db, Diagnostic<'db>>>, Option<FxHashMap<usize, ast::CommentDirective>>) {
         let comment_directives = source_file.comment_directives();
         if comment_directives.is_empty() {
             return (diags, None);
@@ -3420,7 +3465,10 @@ impl Program {
     }
 
     // tsrs-only: a counter of the checkers the type-check pass retired (checkerpool.rs `RetiredCheckers`).
-    fn retired_checkers(&self, f: impl Fn(&crate::checkerpool::RetiredCheckers) -> u64) -> usize {
+    fn retired_checkers(
+        &self,
+        f: impl Fn(&crate::checkerpool::RetiredCheckers<'db>) -> u64,
+    ) -> usize {
         self.compiler_checker_pool().map_or(0, |pool| f(&pool.retired().lock().unwrap()) as usize)
     }
 
@@ -3432,7 +3480,10 @@ impl Program {
         self.source_file_meta_datas.get(path).unwrap_or(&DEFAULT)
     }
 
-    pub fn get_emit_module_format_of_file(&self, source_file: P<SourceFile>) -> ModuleKind {
+    pub fn get_emit_module_format_of_file(
+        &self,
+        source_file: P<'db, SourceFile<'db>>,
+    ) -> ModuleKind {
         ast::get_emit_module_format_of_file_worker(
             get_module_format_file_name(&source_file),
             &self
@@ -3444,8 +3495,8 @@ impl Program {
 
     pub fn get_emit_syntax_for_usage_location(
         &self,
-        source_file: P<SourceFile>,
-        location: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        location: P<'db, Node<'db>>,
     ) -> ResolutionMode {
         get_emit_syntax_for_usage_location_worker(
             get_module_format_file_name(&source_file),
@@ -3457,7 +3508,10 @@ impl Program {
         )
     }
 
-    pub fn get_implied_node_format_for_emit(&self, source_file: P<SourceFile>) -> ResolutionMode {
+    pub fn get_implied_node_format_for_emit(
+        &self,
+        source_file: P<'db, SourceFile<'db>>,
+    ) -> ResolutionMode {
         ast::get_implied_node_format_for_emit_worker(
             get_module_format_file_name(&source_file),
             self.project_reference_file_mapper
@@ -3469,8 +3523,8 @@ impl Program {
 
     pub fn get_mode_for_usage_location(
         &self,
-        source_file: P<SourceFile>,
-        location: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        location: P<'db, Node<'db>>,
     ) -> ResolutionMode {
         get_mode_for_usage_location(
             get_module_format_file_name(&source_file),
@@ -3486,7 +3540,7 @@ impl Program {
 
     pub fn get_mode_for_resolution_at_index(
         &self,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
         index: usize,
     ) -> ResolutionMode {
         let imports = source_file.imports();
@@ -3508,7 +3562,7 @@ impl Program {
 
     pub fn get_default_resolution_mode_for_file(
         &self,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
     ) -> ResolutionMode {
         get_default_resolution_mode_for_file(
             get_module_format_file_name(&source_file),
@@ -3534,7 +3588,7 @@ impl Program {
         )
     }
 
-    pub fn get_default_lib_file(&self, path: &Path) -> Option<P<LibFile>> {
+    pub fn get_default_lib_file(&self, path: &Path) -> Option<P<'db, LibFile>> {
         self.lib_files.get(path).copied()
     }
 
@@ -3614,7 +3668,7 @@ impl Program {
         )
     }
 
-    pub fn get_source_file(&self, filename: &str) -> Option<P<SourceFile>> {
+    pub fn get_source_file(&self, filename: &str) -> Option<P<'db, SourceFile<'db>>> {
         let path = self.to_path(filename);
         self.get_source_file_by_path(&path)
     }
@@ -3622,7 +3676,7 @@ impl Program {
     pub(crate) fn get_source_file_for_resolved_module(
         &self,
         file_name: &str,
-    ) -> Option<P<SourceFile>> {
+    ) -> Option<P<'db, SourceFile<'db>>> {
         let file = self.get_source_file(file_name);
         if file.is_none() {
             let filename = self.get_parse_file_redirect(file_name);
@@ -3633,28 +3687,31 @@ impl Program {
         file
     }
 
-    pub fn files_by_path(&self) -> &FxHashMap<Path, P<SourceFile>> {
+    pub fn files_by_path(&self) -> &FxHashMap<Path, P<'db, SourceFile<'db>>> {
         &self.files_by_path
     }
 
-    pub fn get_source_file_by_path(&self, path: &Path) -> Option<P<SourceFile>> {
+    pub fn get_source_file_by_path(&self, path: &Path) -> Option<P<'db, SourceFile<'db>>> {
         self.files_by_path.get(path).copied()
     }
 
-    pub(crate) fn get_source_file_by_path_str(&self, path: &str) -> Option<P<SourceFile>> {
+    pub(crate) fn get_source_file_by_path_str(
+        &self,
+        path: &str,
+    ) -> Option<P<'db, SourceFile<'db>>> {
         self.files_by_path.get(path).copied()
     }
 
     /// Resolve a root ID against the source versions owned by this program.
     /// One-shot trees that can be freed during checking have no lasting slot.
-    pub fn source_file_by_node_id(&self, id: ast::NodeId) -> Option<ProgramSource<'_>> {
+    pub fn source_file_by_node_id(&self, id: ast::NodeId) -> Option<ProgramSource<'db, '_>> {
         // program.go:2137. Preserve file order when assigning the lazy IDs.
         let indices = self.source_files_by_node_id.get_or_init(|| {
             let mut map =
                 FxHashMap::with_capacity_and_hasher(self.files.len(), rustc_hash::FxBuildHasher);
             for (i, file) in self.files.iter().enumerate() {
                 let index = u32::try_from(i).expect("file index exceeds uint32");
-                map.insert(ast::get_node_id(file.as_node()), index);
+                map.insert(file.api_node_id(), index);
             }
             map
         });
@@ -3663,7 +3720,7 @@ impl Program {
     }
 
     // program.go:2103
-    pub fn has_same_file_names(&self, other: &Program) -> bool {
+    pub fn has_same_file_names(&self, other: &Program<'db>) -> bool {
         // checks for casing differences on case-insensitive file systems
         self.files_by_path.len() == other.files_by_path.len()
             && self.files_by_path.iter().all(|(path, a)| {
@@ -3676,12 +3733,12 @@ impl Program {
     }
 
     // program.go:2112
-    pub fn get_source_files(&self) -> &[P<SourceFile>] {
+    pub fn get_source_files(&self) -> &[P<'db, SourceFile<'db>>] {
         &self.files
     }
 
     // Testing only
-    pub fn get_include_reasons(&self) -> &FxHashMap<Path, Vec<P<FileIncludeReason>>> {
+    pub fn get_include_reasons(&self) -> &FxHashMap<Path, Vec<P<'db, FileIncludeReason<'db>>>> {
         &self.file_include_data.file_include_reasons
     }
 
@@ -3714,7 +3771,7 @@ impl Program {
                     .file_include_data
                     .file_include_reasons
                     .get(path)
-                    .map_or(&[] as &[P<FileIncludeReason>], std::vec::Vec::as_slice)
+                    .map_or(&[] as &[P<'db, FileIncludeReason<'db>>], std::vec::Vec::as_slice)
                 {
                     if ctx.is_canceled() {
                         return false;
@@ -3781,16 +3838,19 @@ impl Program {
         }
     }
 
-    pub fn get_lib_file_from_reference(&self, ref_: P<FileReference>) -> Option<P<SourceFile>> {
+    pub fn get_lib_file_from_reference(
+        &self,
+        ref_: P<'db, FileReference>,
+    ) -> Option<P<'db, SourceFile<'db>>> {
         let path = tsoptions::get_lib_file_name(&ref_.file_name)?;
         self.files_by_path.get(&Path::from(path)).copied()
     }
 
     pub fn get_resolved_type_reference_directive_from_type_reference_directive(
         &self,
-        type_ref: P<FileReference>,
-        source_file: P<SourceFile>,
-    ) -> Option<P<ResolvedTypeReferenceDirective>> {
+        type_ref: P<'db, FileReference>,
+        source_file: P<'db, SourceFile<'db>>,
+    ) -> Option<P<'db, ResolvedTypeReferenceDirective<'db>>> {
         self.get_resolved_type_reference_directive(
             source_file,
             &type_ref.file_name,
@@ -3800,10 +3860,10 @@ impl Program {
 
     pub fn get_resolved_type_reference_directive(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         type_directive_name: &str,
         mode: ResolutionMode,
-    ) -> Option<P<ResolvedTypeReferenceDirective>> {
+    ) -> Option<P<'db, ResolvedTypeReferenceDirective<'db>>> {
         let resolutions = self.type_resolutions_in_file.get(file.path())?;
         resolutions
             .iter()
@@ -3813,14 +3873,14 @@ impl Program {
 
     pub fn get_resolved_type_reference_directives(
         &self,
-    ) -> &FxHashMap<Path, ModeAwareCache<P<ResolvedTypeReferenceDirective>>> {
+    ) -> &FxHashMap<Path, ModeAwareCache<'db, P<'db, ResolvedTypeReferenceDirective<'db>>>> {
         &self.type_resolutions_in_file
     }
 
     fn get_mode_for_type_reference_directive_in_file(
         &self,
-        ref_: P<FileReference>,
-        source_file: P<SourceFile>,
+        ref_: P<'db, FileReference>,
+        source_file: P<'db, SourceFile<'db>>,
     ) -> ResolutionMode {
         if ref_.resolution_mode != ModuleKind::NONE {
             return ref_.resolution_mode;
@@ -3828,11 +3888,14 @@ impl Program {
         self.get_default_resolution_mode_for_file(source_file)
     }
 
-    pub fn is_source_file_from_external_library(&self, file: P<SourceFile>) -> bool {
+    pub fn is_source_file_from_external_library(&self, file: P<'db, SourceFile<'db>>) -> bool {
         self.source_files_found_searching_node_modules.contains(file.path())
     }
 
-    pub fn get_jsx_runtime_import_specifier(&self, path: &Path) -> (String, Option<P<Node>>) {
+    pub fn get_jsx_runtime_import_specifier(
+        &self,
+        path: &Path,
+    ) -> (String, Option<P<'db, Node<'db>>>) {
         match self.jsx_runtime_import_specifiers.get(path) {
             Some(result) => {
                 (result.module_reference.clone(), Some(self.synthetic_import(result.specifier)))
@@ -3841,13 +3904,13 @@ impl Program {
         }
     }
 
-    pub fn get_import_helpers_import_specifier(&self, path: &Path) -> Option<P<Node>> {
+    pub fn get_import_helpers_import_specifier(&self, path: &Path) -> Option<P<'db, Node<'db>>> {
         self.import_helpers_import_specifiers.get(path).map(|&s| self.synthetic_import(s))
     }
 
     pub fn source_file_may_be_emitted(
         &self,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
         force_dts_emit: bool,
     ) -> bool {
         source_file_may_be_emitted(source_file, self, force_dts_emit, false)
@@ -3955,7 +4018,7 @@ impl Program {
         })
     }
 
-    pub fn is_lib_file(&self, source_file: P<SourceFile>) -> bool {
+    pub fn is_lib_file(&self, source_file: P<'db, SourceFile<'db>>) -> bool {
         self.lib_files.contains_key(source_file.path())
     }
 
@@ -4033,6 +4096,7 @@ impl Program {
 
                     if let Some(package_resolution) = resolver
                         .resolve_package_directory(
+                            self.db,
                             dep,
                             &package_json_name,
                             ModuleKind::COMMON_JS,
@@ -4059,8 +4123,8 @@ impl Program {
 
     fn for_each_resolved_module(
         &self,
-        callback: &mut dyn FnMut(&ResolvedModule, &str, ResolutionMode, &Path),
-        file: Option<P<SourceFile>>,
+        callback: &mut dyn FnMut(&ResolvedModule<'db>, &str, ResolutionMode, &Path),
+        file: Option<P<'db, SourceFile<'db>>>,
     ) {
         for_each_resolution(
             &self.resolved_modules,
@@ -4073,8 +4137,8 @@ impl Program {
 
     fn for_each_resolved_type_reference_directive(
         &self,
-        callback: &mut dyn FnMut(&ResolvedTypeReferenceDirective, &str, ResolutionMode, &Path),
-        file: Option<P<SourceFile>>,
+        callback: &mut dyn FnMut(&ResolvedTypeReferenceDirective<'db>, &str, ResolutionMode, &Path),
+        file: Option<P<'db, SourceFile<'db>>>,
     ) {
         for_each_resolution(
             &self.type_resolutions_in_file,
@@ -4090,10 +4154,10 @@ impl Program {
     clippy::iter_over_hash_type,
     reason = "the one caller (KnownSymlinks::set_symlinks_from_resolutions) records file-system symlinks, which come out the same in any order"
 )]
-fn for_each_resolution<T>(
-    resolution_cache: &FxHashMap<Path, ModeAwareCache<P<T>>>,
+fn for_each_resolution<'db, T>(
+    resolution_cache: &FxHashMap<Path, ModeAwareCache<'db, P<'db, T>>>,
     mut callback: impl FnMut(&T, &str, ResolutionMode, &Path),
-    file: Option<P<SourceFile>>,
+    file: Option<P<'db, SourceFile<'db>>>,
 ) {
     if let Some(file) = file {
         if let Some(resolutions) = resolution_cache.get(file.path()) {
@@ -4123,17 +4187,17 @@ fn equal_func<T: Copy>(a: &[T], b: &[T], mut eq: impl FnMut(T, T) -> bool) -> bo
 }
 
 // program.go:503
-fn equal_module_specifiers(n1: P<Node>, n2: P<Node>) -> bool {
+fn equal_module_specifiers<'db>(n1: P<'db, Node<'db>>, n2: P<'db, Node<'db>>) -> bool {
     n1.kind() == n2.kind() && (!ast::is_string_literal(n1) || n1.text() == n2.text())
 }
 
 // program.go:507
-fn equal_module_augmentation_names(n1: P<Node>, n2: P<Node>) -> bool {
+fn equal_module_augmentation_names<'db>(n1: P<'db, Node<'db>>, n2: P<'db, Node<'db>>) -> bool {
     n1.kind() == n2.kind() && n1.text() == n2.text()
 }
 
 // program.go:511
-fn equal_file_references(f1: P<FileReference>, f2: P<FileReference>) -> bool {
+fn equal_file_references<'db>(f1: P<'db, FileReference>, f2: P<'db, FileReference>) -> bool {
     f1.file_name == f2.file_name
         && f1.resolution_mode == f2.resolution_mode
         && f1.preserve == f2.preserve
@@ -4152,8 +4216,10 @@ fn equal_check_js_directives(
 }
 
 // program.go:716
-fn filter_and_sort_diagnostics(diags: &[P<Diagnostic>]) -> Vec<P<Diagnostic>> {
-    let filtered: Vec<P<Diagnostic>> = diags
+fn filter_and_sort_diagnostics<'db>(
+    diags: &[P<'db, Diagnostic<'db>>],
+) -> Vec<P<'db, Diagnostic<'db>>> {
+    let filtered: Vec<P<'db, Diagnostic<'db>>> = diags
         .iter()
         .copied()
         .filter(|diag| {
@@ -4175,16 +4241,16 @@ fn filter_and_sort_diagnostics(diags: &[P<Diagnostic>]) -> Vec<P<Diagnostic>> {
 }
 
 // program.go:1551
-fn apply_content_mapper_diagnostic_directives(
-    source_file: P<SourceFile>,
-    diags: Vec<P<Diagnostic>>,
-) -> Vec<P<Diagnostic>> {
+fn apply_content_mapper_diagnostic_directives<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    diags: Vec<P<'db, Diagnostic<'db>>>,
+) -> Vec<P<'db, Diagnostic<'db>>> {
     let directives = source_file.diagnostic_directives();
     if directives.is_empty() {
         return diags;
     }
     let mut used = vec![false; directives.len()];
-    let mut mark_used = |diag: P<Diagnostic>| -> bool {
+    let mut mark_used = |diag: P<'db, Diagnostic<'db>>| -> bool {
         if diag.file() != Some(source_file) || !diag.source().is_empty() {
             return false;
         }
@@ -4202,11 +4268,12 @@ fn apply_content_mapper_diagnostic_directives(
             false
         })
     };
-    let mut filtered: Vec<P<Diagnostic>> =
+    let mut filtered: Vec<P<'db, Diagnostic<'db>>> =
         diags.into_iter().filter(|&diag| !mark_used(diag)).collect();
     filtered.extend(directives.iter().enumerate().filter_map(|(i, directive)| {
         if directive.policy == ast::MappedDiagnosticDirectivePolicy::Expect && !used[i] {
             Some(ast::new_external_diagnostic(
+                source_file.db,
                 Some(source_file),
                 directive.original_range,
                 &directive.source,
@@ -4224,13 +4291,17 @@ fn apply_content_mapper_diagnostic_directives(
 // getAdditionalJSSyntacticDiagnostics produces option-dependent syntactic diagnostics for JS files
 // that aren't covered by the parser or the checker. The checker handles these for checked files,
 // but doesn't run on unchecked JS files (no checkJs/ts-check).
-fn get_additional_js_syntactic_diagnostics(
-    file: P<SourceFile>,
+fn get_additional_js_syntactic_diagnostics<'db>(
+    file: P<'db, SourceFile<'db>>,
     options: &CompilerOptions,
-) -> Vec<P<Diagnostic>> {
+) -> Vec<P<'db, Diagnostic<'db>>> {
     // Parameter decorators are only valid with experimentalDecorators. Without it,
     // the checker would report this, but the checker doesn't run on unchecked JS files.
-    fn walk(node: P<Node>, file: P<SourceFile>, diags: &mut Vec<P<Diagnostic>>) -> bool {
+    fn walk<'db>(
+        node: P<'db, Node<'db>>,
+        file: P<'db, SourceFile<'db>>,
+        diags: &mut Vec<P<'db, Diagnostic<'db>>>,
+    ) -> bool {
         if !node.subtree_facts().intersects(ast::SubtreeFacts::ContainsDecorators) {
             return false;
         }
@@ -4240,6 +4311,7 @@ fn get_additional_js_syntactic_diagnostics(
                 node.modifier_nodes().iter().copied().find(|n| ast::is_decorator(*n))
         {
             diags.push(new_diagnostic(
+                file.db,
                 Some(file),
                 decorator.loc(),
                 &diagnostics::DECORATORS_ARE_NOT_VALID_HERE,
@@ -4258,10 +4330,10 @@ fn get_additional_js_syntactic_diagnostics(
     diags
 }
 
-pub fn filter_no_emit_semantic_diagnostics(
-    diagnostics: Vec<P<Diagnostic>>,
+pub fn filter_no_emit_semantic_diagnostics<'db>(
+    diagnostics: Vec<P<'db, Diagnostic<'db>>>,
     options: &CompilerOptions,
-) -> Vec<P<Diagnostic>> {
+) -> Vec<P<'db, Diagnostic<'db>>> {
     if !options.no_emit.is_true() {
         return diagnostics;
     }
@@ -4294,7 +4366,9 @@ fn is_comment_or_blank_line(text: &str, pos: usize) -> bool {
         || pos + 1 < text.len() && text[pos] == b'/' && text[pos + 1] == b'/'
 }
 
-pub fn sort_and_deduplicate_diagnostics(diagnostics: &[P<Diagnostic>]) -> Vec<P<Diagnostic>> {
+pub fn sort_and_deduplicate_diagnostics<'db>(
+    diagnostics: &[P<'db, Diagnostic<'db>>],
+) -> Vec<P<'db, Diagnostic<'db>>> {
     let mut diagnostics = diagnostics.to_vec();
     // Go's slices.SortFunc is not stable; equal diagnostics are merged below, so stability does not matter.
     diagnostics.sort_by(|a, b| compare_diagnostics(*a, *b));
@@ -4303,7 +4377,9 @@ pub fn sort_and_deduplicate_diagnostics(diagnostics: &[P<Diagnostic>]) -> Vec<P<
 
 // Remove duplicate diagnostics and, for sequences of diagnostics that differ only by related information,
 // create a single diagnostic with sorted and deduplicated related information.
-fn compact_and_merge_related_infos(diagnostics: Vec<P<Diagnostic>>) -> Vec<P<Diagnostic>> {
+fn compact_and_merge_related_infos<'db>(
+    diagnostics: Vec<P<'db, Diagnostic<'db>>>,
+) -> Vec<P<'db, Diagnostic<'db>>> {
     if diagnostics.len() < 2 {
         return diagnostics;
     }
@@ -4316,7 +4392,7 @@ fn compact_and_merge_related_infos(diagnostics: Vec<P<Diagnostic>>) -> Vec<P<Dia
             .take_while(|&index| equal_diagnostics_no_related_info(d, diagnostics[index]))
             .count();
         if n > 1 {
-            let mut related_infos: Vec<P<Diagnostic>> = Vec::new();
+            let mut related_infos: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
             let mut any = false;
             for k in 0..n {
                 let r = diagnostics[i + k].related_information();
@@ -4340,42 +4416,47 @@ fn compact_and_merge_related_infos(diagnostics: Vec<P<Diagnostic>>) -> Vec<P<Dia
 // GetDiagnosticsOfAnyProgram collects config, syntactic, program, global and semantic diagnostics
 // in tsc's order, stopping at the first phase that produced diagnostics.
 // program.go:2018
-pub fn get_diagnostics_of_any_program(
+pub fn get_diagnostics_of_any_program<'db>(
     ctx: &Context,
-    program: &Program,
-    files: Option<&[P<SourceFile>]>,
+    program: &Program<'db>,
+    files: Option<&[P<'db, SourceFile<'db>>]>,
     skip_no_emit_check_for_dts_diagnostics: bool,
-    get_bind_diagnostics: &mut dyn FnMut(&Context, Option<P<SourceFile>>) -> Vec<P<Diagnostic>>,
-    get_semantic_diagnostics: &mut dyn FnMut(&Context, Option<P<SourceFile>>) -> Vec<P<Diagnostic>>,
-) -> Vec<P<Diagnostic>> {
+    get_bind_diagnostics: &mut dyn FnMut(
+        &Context,
+        Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>>,
+    get_semantic_diagnostics: &mut dyn FnMut(
+        &Context,
+        Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>>,
+) -> Vec<P<'db, Diagnostic<'db>>> {
     if ctx.is_canceled() {
         return Vec::new();
     }
     let mut all_diagnostics = program.get_config_file_parsing_diagnostics();
     let config_file_parsing_diagnostics_length = all_diagnostics.len();
 
-    let append_diagnostics_for_all_files = |diagnostics: &mut Vec<P<Diagnostic>>,
-                                            get_diagnostics: &mut dyn FnMut(
-        &Context,
-        Option<P<SourceFile>>,
-    ) -> Vec<
-        P<Diagnostic>,
-    >| {
-        if ctx.is_canceled() {
-            return;
-        }
-        match files {
-            None => diagnostics.extend(get_diagnostics(ctx, None)),
-            Some(files) => {
-                for &file in files {
-                    if ctx.is_canceled() {
-                        break;
+    let append_diagnostics_for_all_files =
+        |diagnostics: &mut Vec<P<'db, Diagnostic<'db>>>,
+         get_diagnostics: &mut dyn FnMut(
+            &Context,
+            Option<P<'db, SourceFile<'db>>>,
+        ) -> Vec<P<'db, Diagnostic<'db>>>| {
+            if ctx.is_canceled() {
+                return;
+            }
+            match files {
+                None => diagnostics.extend(get_diagnostics(ctx, None)),
+                Some(files) => {
+                    for &file in files {
+                        if ctx.is_canceled() {
+                            break;
+                        }
+                        diagnostics.extend(get_diagnostics(ctx, Some(file)));
                     }
-                    diagnostics.extend(get_diagnostics(ctx, Some(file)));
                 }
             }
-        }
-    };
+        };
 
     let mut syntactic_diagnostics = Vec::new();
     let start = tsrs_core::phases::Timer::new(program.options().diagnostics_enabled());
@@ -4552,7 +4633,7 @@ fn plain_js_errors() -> &'static FxHashSet<i32> {
     })
 }
 
-impl tsoptions::outputpaths::OutputPathsHost for Program {
+impl tsoptions::outputpaths::OutputPathsHost for Program<'_> {
     fn common_source_directory(&self) -> String {
         Program::common_source_directory(self).to_string()
     }

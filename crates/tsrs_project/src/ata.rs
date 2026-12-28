@@ -7,15 +7,15 @@ use tsrs_core::collections::Set;
 use tsrs_core::{CompilerOptions, P, TypeAcquisition};
 
 #[derive(Clone, Debug, Default)]
-pub struct TypingsInfo {
+pub struct TypingsInfo<'db> {
     pub(crate) type_acquisition: Option<TypeAcquisition>,
-    pub(crate) compiler_options: Option<P<CompilerOptions>>,
+    pub(crate) compiler_options: Option<P<'db, CompilerOptions>>,
     pub(crate) unresolved_imports: Option<Arc<Set<String>>>,
 }
 
-impl TypingsInfo {
+impl<'db> TypingsInfo<'db> {
     // ata.go:27
-    pub(crate) fn equals(&self, other: &TypingsInfo) -> bool {
+    pub(crate) fn equals(&self, other: &TypingsInfo<'db>) -> bool {
         TypeAcquisition::equals(self.type_acquisition.as_ref(), other.type_acquisition.as_ref())
             && self.compiler_options.unwrap().get_allow_js()
                 == other.compiler_options.unwrap().get_allow_js()

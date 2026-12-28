@@ -33,10 +33,10 @@ use crate::util::{
 };
 
 #[derive(Clone, Debug, Default)]
-pub struct Resolved {
+pub struct Resolved<'db> {
     path: String,
     extension: String,
-    package_id: PackageId,
+    package_id: PackageId<'db>,
     original_path: String,
     resolved_using_ts_extension: bool,
     resolved_using_extra_extensions: bool,
@@ -49,7 +49,7 @@ trait ResolvedExt {
     fn is_resolved(&self) -> bool;
 }
 
-impl ResolvedExt for Option<Resolved> {
+impl ResolvedExt for Option<Resolved<'_>> {
     fn should_continue_searching(&self) -> bool {
         self.is_none()
     }
@@ -59,7 +59,7 @@ impl ResolvedExt for Option<Resolved> {
     }
 }
 
-fn continue_searching() -> Option<Resolved> {
+fn continue_searching<'db>() -> Option<Resolved<'db>> {
     None
 }
 
@@ -67,7 +67,7 @@ fn continue_searching() -> Option<Resolved> {
     clippy::unnecessary_wraps,
     reason = "Some(unresolved) stops module resolution; None from continue_searching means try the next loader."
 )]
-fn unresolved() -> Option<Resolved> {
+fn unresolved<'db>() -> Option<Resolved<'db>> {
     Some(Resolved::default())
 }
 
@@ -224,8 +224,8 @@ fn dynamic_directory_candidate(candidate: &str) -> String {
     }
 }
 
-type ResolutionKindSpecificLoader<'l, 'r> =
-    &'l mut dyn FnMut(&mut ResolutionState<'r>, Extensions, &str) -> Option<Resolved>;
+type ResolutionKindSpecificLoader<'db, 'l, 'r> =
+    &'l mut dyn FnMut(&mut ResolutionState<'db, 'r>, Extensions, &str) -> Option<Resolved<'db>>;
 
 #[derive(Default)]
 pub struct Tracer {
@@ -268,10 +268,10 @@ macro_rules! trace {
     };
 }
 
-struct ResolutionState<'r> {
+struct ResolutionState<'db, 'r> {
     content_mapper_extensions: std::borrow::Cow<'r, [String]>,
     content_mapper_file_matcher: Option<&'r dyn ContentMapperFileMatcher>,
-    resolver: &'r DefaultResolver<'r>,
+    resolver: &'r DefaultResolver<'db, 'r>,
     tracer: Option<Tracer>,
 
     // request fields
@@ -287,7 +287,7 @@ struct ResolutionState<'r> {
     // read-only, and building it per resolution was four heap allocations each.
     conditions: Option<std::sync::Arc<[String]>>,
     extensions: Extensions,
-    compiler_options: P<CompilerOptions>,
+    compiler_options: P<'db, CompilerOptions>,
     resolve_package_directory_only: bool,
 
     // state fields
@@ -297,7 +297,7 @@ struct ResolutionState<'r> {
     // is suppressed so the checker does not attempt to extract a TS extension from the original specifier.
     candidate_ending_is_from_config: bool,
     resolved_package_directory: bool,
-    diagnostics: Vec<P<Diagnostic>>,
+    diagnostics: Vec<P<'db, Diagnostic<'db>>>,
     // Set when the result depended on the program's config file or output directories (an `exports` or `imports`
     // target outside node_modules, which outDir can map back to the sources), which `module_resolution_inputs_key`
     // leaves out: such a resolution is not shared with other programs.
@@ -307,16 +307,16 @@ struct ResolutionState<'r> {
     unclaimed_candidate: String,
 }
 
-fn new_resolution_state<'r>(
+fn new_resolution_state<'db, 'r>(
     name: &str,
     containing_directory: &str,
     is_type_reference_directive: bool,
     resolution_mode: ResolutionMode,
-    compiler_options: P<CompilerOptions>,
-    redirected_reference: Option<&'r dyn ResolvedProjectReference>,
-    resolver: &'r DefaultResolver<'r>,
+    compiler_options: P<'db, CompilerOptions>,
+    redirected_reference: Option<&'r dyn ResolvedProjectReference<'db>>,
+    resolver: &'r DefaultResolver<'db, 'r>,
     trace_builder: Option<Tracer>,
-) -> ResolutionState<'r> {
+) -> ResolutionState<'db, 'r> {
     let mut state = ResolutionState {
         content_mapper_extensions: std::borrow::Cow::Borrowed(&resolver.extra_extensions),
         content_mapper_file_matcher: resolver.content_mapper_file_matcher.as_deref(),
@@ -381,10 +381,10 @@ fn new_resolution_state<'r>(
     state
 }
 
-pub fn get_compiler_options_with_redirect(
-    compiler_options: P<CompilerOptions>,
-    redirected_reference: Option<&dyn ResolvedProjectReference>,
-) -> P<CompilerOptions> {
+pub fn get_compiler_options_with_redirect<'db>(
+    compiler_options: P<'db, CompilerOptions>,
+    redirected_reference: Option<&dyn ResolvedProjectReference<'db>>,
+) -> P<'db, CompilerOptions> {
     let Some(redirected_reference) = redirected_reference else {
         return compiler_options;
     };
@@ -395,20 +395,20 @@ pub fn get_compiler_options_with_redirect(
 }
 
 // Config parsing can borrow a stack host. A resolver that outlives the caller owns a share of its host.
-pub struct DefaultResolver<'h> {
-    pub(crate) resolution_data: Arc<ResolutionData>,
-    host: ResolverHost<'h>,
+pub struct DefaultResolver<'db, 'h> {
+    pub(crate) resolution_data: Arc<ResolutionData<'db>>,
+    host: ResolverHost<'db, 'h>,
     // reportDiagnostic: DiagnosticReporter
-    pub module_resolution_cache: ModuleResolutionCache,
-    resolved_paths: Option<Box<SyncSet<&'static str>>>,
+    pub module_resolution_cache: ModuleResolutionCache<'db>,
+    resolved_paths: Option<Box<SyncSet<&'db str>>>,
     // Consulted after `module_resolution_cache` misses, and given a copy of each new resolution.
-    shared_module_resolution_cache: Option<Arc<SharedModuleResolutionCache>>,
-    pub type_ref_directive_resolution_cache: TypeRefDirectiveResolutionCache,
+    shared_module_resolution_cache: Option<Arc<SharedModuleResolutionCache<'db>>>,
+    pub type_ref_directive_resolution_cache: TypeRefDirectiveResolutionCache<'db>,
 
     // Cached representations for `core.CompilerOptions.paths`, keyed by the
     // path mappings themselves. This does not handle other path patterns such
     // as `typesVersions`.
-    pub parsed_patterns_for_paths: ParsedPatternsCache,
+    pub parsed_patterns_for_paths: ParsedPatternsCache<'db>,
 
     // `get_conditions` per (options, resolution mode), shared by the resolutions that use it.
     conditions_cache: SyncMap<(usize, ResolutionMode), std::sync::Arc<[String]>>,
@@ -423,13 +423,13 @@ pub struct MappedProjectSources {
 /// A short-lived resolver can borrow a stack host. Resolvers handed to a worker or
 /// retained by an API context share ownership of the host for their entire lifetime.
 #[derive(Clone)]
-pub enum ResolverHost<'h> {
-    Borrowed(&'h dyn ResolutionHost),
-    Shared(Arc<dyn ResolutionHost>),
+pub enum ResolverHost<'db, 'h> {
+    Borrowed(&'h dyn ResolutionHost<'db>),
+    Shared(Arc<dyn ResolutionHost<'db> + 'db>),
 }
 
-impl<'h> std::ops::Deref for ResolverHost<'h> {
-    type Target = dyn ResolutionHost + 'h;
+impl<'db, 'h> std::ops::Deref for ResolverHost<'db, 'h> {
+    type Target = dyn ResolutionHost<'db> + 'h;
 
     fn deref(&self) -> &Self::Target {
         match self {
@@ -439,9 +439,9 @@ impl<'h> std::ops::Deref for ResolverHost<'h> {
     }
 }
 
-pub struct ResolverOptions<'h> {
-    pub host: ResolverHost<'h>,
-    pub compiler_options: P<CompilerOptions>,
+pub struct ResolverOptions<'db, 'h> {
+    pub host: ResolverHost<'db, 'h>,
+    pub compiler_options: P<'db, CompilerOptions>,
     pub typings_location: String,
     pub project_name: String,
     pub extra_extensions: Vec<String>,
@@ -450,18 +450,21 @@ pub struct ResolverOptions<'h> {
     pub content_mapper_file_matcher: Option<Arc<dyn ContentMapperFileMatcher>>,
     pub package_json_cache: Option<Arc<InfoCache>>,
     /// Resolutions shared with other programs whose `module_resolution_inputs_key` matches.
-    pub shared_module_resolution_cache: Option<Arc<SharedModuleResolutionCache>>,
+    pub shared_module_resolution_cache: Option<Arc<SharedModuleResolutionCache<'db>>>,
 }
 
-impl<'h> ResolverOptions<'h> {
+impl<'db, 'h> ResolverOptions<'db, 'h> {
     pub fn new(
-        host: &'h dyn ResolutionHost,
-        compiler_options: P<CompilerOptions>,
-    ) -> ResolverOptions<'h> {
+        host: &'h dyn ResolutionHost<'db>,
+        compiler_options: P<'db, CompilerOptions>,
+    ) -> ResolverOptions<'db, 'h> {
         Self::with_host(ResolverHost::Borrowed(host), compiler_options)
     }
 
-    pub fn with_host(host: ResolverHost<'h>, compiler_options: P<CompilerOptions>) -> Self {
+    pub fn with_host(
+        host: ResolverHost<'db, 'h>,
+        compiler_options: P<'db, CompilerOptions>,
+    ) -> Self {
         ResolverOptions {
             host,
             compiler_options,
@@ -476,15 +479,19 @@ impl<'h> ResolverOptions<'h> {
     }
 }
 
-pub fn new_resolver(opts: ResolverOptions<'_>) -> DefaultResolver<'_> {
+pub fn new_resolver<'db, 's>(
+    db: tsrs_ast::Db<'db>,
+    opts: ResolverOptions<'db, 's>,
+) -> DefaultResolver<'db, 's> {
     let host = opts.host.clone();
     let shared_module_resolution_cache = opts.shared_module_resolution_cache.clone();
-    let mut resolver = DefaultResolver::new_from_resolution_data(new_resolution_data(opts), host);
+    let mut resolver =
+        DefaultResolver::new_from_resolution_data(new_resolution_data(db, opts), host);
     resolver.shared_module_resolution_cache = shared_module_resolution_cache;
     resolver
 }
 
-impl<'h> DefaultResolver<'h> {
+impl<'db, 'h> DefaultResolver<'db, 'h> {
     /// The file loader drops this index with the resolver. Only the path bytes live
     /// on in the loader arenas alongside the independent resolution records.
     #[must_use]
@@ -495,9 +502,9 @@ impl<'h> DefaultResolver<'h> {
 
     // Go's `(*ResolutionData).NewResolver`.
     pub(crate) fn new_from_resolution_data(
-        d: Arc<ResolutionData>,
-        host: ResolverHost<'h>,
-    ) -> DefaultResolver<'h> {
+        d: Arc<ResolutionData<'db>>,
+        host: ResolverHost<'db, 'h>,
+    ) -> DefaultResolver<'db, 'h> {
         DefaultResolver {
             resolution_data: d,
             host,
@@ -515,7 +522,7 @@ impl<'h> DefaultResolver<'h> {
     /// change.
     fn conditions(
         &self,
-        options: P<CompilerOptions>,
+        options: P<'db, CompilerOptions>,
         resolution_mode: ResolutionMode,
     ) -> std::sync::Arc<[String]> {
         let key = (options.addr(), resolution_mode);
@@ -526,7 +533,7 @@ impl<'h> DefaultResolver<'h> {
         self.conditions_cache.load_or_store(key, conditions).0
     }
 
-    pub fn get_resolution_data(&self) -> Arc<ResolutionData> {
+    pub fn get_resolution_data(&self) -> Arc<ResolutionData<'db>> {
         Arc::clone(&self.resolution_data)
     }
 
@@ -545,7 +552,7 @@ impl<'h> DefaultResolver<'h> {
 impl Tracer {
     fn trace_resolution_using_project_reference(
         &mut self,
-        redirected_reference: Option<&dyn ResolvedProjectReference>,
+        redirected_reference: Option<&dyn ResolvedProjectReference<'_>>,
     ) {
         if let Some(redirected_reference) = redirected_reference
             && redirected_reference.compiler_options().is_some()
@@ -558,14 +565,15 @@ impl Tracer {
     }
 }
 
-impl DefaultResolver<'_> {
+impl<'db> DefaultResolver<'db, '_> {
     fn resolve_type_reference_directive(
         &self,
+        db: tsrs_ast::Db<'db>,
         type_reference_directive_name: &str,
         containing_file: &str,
         resolution_mode: ResolutionMode,
-        redirected_reference: Option<&dyn ResolvedProjectReference>,
-    ) -> (P<ResolvedTypeReferenceDirective>, Vec<DiagAndArgs>) {
+        redirected_reference: Option<&dyn ResolvedProjectReference<'db>>,
+    ) -> (P<'db, ResolvedTypeReferenceDirective<'db>>, Vec<DiagAndArgs>) {
         let containing_directory = tspath::get_directory_path(containing_file);
         let mut trace_builder = self.new_trace_builder();
 
@@ -610,11 +618,15 @@ impl DefaultResolver<'_> {
             self,
             trace_builder,
         );
-        let result = P::new(state.resolve_type_reference_directive(
-            &type_roots,
-            from_config,
-            from_inferred_types_containing_file,
-        ));
+        let result = P::new(
+            db,
+            state.resolve_type_reference_directive(
+                db,
+                &type_roots,
+                from_config,
+                from_inferred_types_containing_file,
+            ),
+        );
         let mut trace_builder = state.tracer.take();
 
         if let Some(t) = trace_builder.as_mut() {
@@ -632,12 +644,14 @@ impl DefaultResolver<'_> {
     )]
     pub fn resolve_module_name(
         &self,
+        db: tsrs_ast::Db<'db>,
         module_name: &str,
         containing_file: &str,
         resolution_mode: ResolutionMode,
-        redirected_reference: Option<&dyn ResolvedProjectReference>,
-    ) -> Result<(P<ResolvedModule>, Vec<DiagAndArgs>), String> {
+        redirected_reference: Option<&dyn ResolvedProjectReference<'db>>,
+    ) -> Result<(P<'db, ResolvedModule<'db>>, Vec<DiagAndArgs>), String> {
         let (result, trace) = self.resolve_module_name_worker(
+            db,
             module_name,
             containing_file,
             &tspath::get_directory_path_cow(containing_file),
@@ -653,11 +667,13 @@ impl DefaultResolver<'_> {
     )]
     fn resolve_module_name_from_directory(
         &self,
+        db: tsrs_ast::Db<'db>,
         module_name: &str,
         containing_directory: &str,
         resolution_mode: ResolutionMode,
-    ) -> Result<(P<ResolvedModule>, Vec<DiagAndArgs>), String> {
+    ) -> Result<(P<'db, ResolvedModule<'db>>, Vec<DiagAndArgs>), String> {
         let (result, trace) = self.resolve_module_name_worker(
+            db,
             module_name,
             containing_directory,
             containing_directory,
@@ -670,12 +686,13 @@ impl DefaultResolver<'_> {
     // Go's unexported `resolveModuleName` (renamed to avoid clashing with the exported method).
     fn resolve_module_name_worker(
         &self,
+        db: tsrs_ast::Db<'db>,
         module_name: &str,
         containing_file: &str,
         containing_directory: &str,
         resolution_mode: ResolutionMode,
-        redirected_reference: Option<&dyn ResolvedProjectReference>,
-    ) -> (P<ResolvedModule>, Vec<DiagAndArgs>) {
+        redirected_reference: Option<&dyn ResolvedProjectReference<'db>>,
+    ) -> (P<'db, ResolvedModule<'db>>, Vec<DiagAndArgs>) {
         let mut trace_builder = self.new_trace_builder();
 
         // Look the cache up by the arguments: a hit allocates nothing (the owned key is built on a miss, below).
@@ -729,7 +746,7 @@ impl DefaultResolver<'_> {
             );
         }
 
-        let mut result: ResolvedModuleBuilder;
+        let mut result: ResolvedModuleBuilder<'db>;
         let read_project_layout;
         match module_resolution {
             ModuleResolutionKind::NODE16
@@ -745,10 +762,10 @@ impl DefaultResolver<'_> {
                     self,
                     trace_builder,
                 );
-                result = state.resolve_node_like();
+                result = state.resolve_node_like(db);
                 if !result.is_resolved() && !state.unclaimed_candidate.is_empty() {
                     result.unclaimed_content_mapper_file =
-                        tsrs_core::alloc_str(&state.unclaimed_candidate);
+                        tsrs_core::alloc_str(db, &state.unclaimed_candidate);
                 }
                 trace_builder = state.tracer.take();
                 read_project_layout = state.read_project_layout;
@@ -775,16 +792,18 @@ impl DefaultResolver<'_> {
         }
 
         let final_result = P::new(
+            db,
             self.try_resolve_from_typings_location(
+                db,
                 module_name,
                 containing_directory,
                 result,
                 &mut trace_builder,
             )
-            .finish(),
+            .finish(db),
         );
         if !read_project_layout && let Some(shared) = &self.shared_module_resolution_cache {
-            shared.store(cache_key.clone(), &final_result);
+            shared.store(db, cache_key.clone(), &final_result);
         }
         self.module_resolution_cache.set(cache_key, final_result);
 
@@ -793,11 +812,12 @@ impl DefaultResolver<'_> {
 
     pub fn resolve_package_directory(
         &self,
+        db: tsrs_ast::Db<'db>,
         module_name: &str,
         containing_file: &str,
         resolution_mode: ResolutionMode,
-        redirected_reference: Option<&dyn ResolvedProjectReference>,
-    ) -> Option<P<ResolvedModule>> {
+        redirected_reference: Option<&dyn ResolvedProjectReference<'db>>,
+    ) -> Option<P<'db, ResolvedModule<'db>>> {
         let compiler_options =
             get_compiler_options_with_redirect(self.compiler_options, redirected_reference);
         let containing_directory = tspath::get_directory_path(containing_file);
@@ -820,33 +840,41 @@ impl DefaultResolver<'_> {
                 let (original_path, resolved_path) =
                     state.get_original_and_resolved_file_name(&package_directory);
                 return Some(P::new(
+                    db,
                     state
-                        .create_resolved_module_handling_symlink(Some(Resolved {
-                            path: resolved_path,
-                            original_path,
-                            ..Default::default()
-                        }))
-                        .finish(),
+                        .create_resolved_module_handling_symlink(
+                            db,
+                            Some(Resolved {
+                                path: resolved_path,
+                                original_path,
+                                ..Default::default()
+                            }),
+                        )
+                        .finish(db),
                 ));
             }
             return None;
         }
         state.resolve_package_directory_only = true;
-        let result =
-            state.load_module_from_nearest_node_modules_directory(false /*typesScopeOnly*/);
+        let result = state
+            .load_module_from_nearest_node_modules_directory(db, false /*typesScopeOnly*/);
         if result.as_ref().is_some_and(|r| !r.path.is_empty()) {
-            return Some(P::new(state.create_resolved_module_handling_symlink(result).finish()));
+            return Some(P::new(
+                db,
+                state.create_resolved_module_handling_symlink(db, result).finish(db),
+            ));
         }
         None
     }
 
     fn try_resolve_from_typings_location(
         &self,
+        db: tsrs_ast::Db<'db>,
         module_name: &str,
         containing_directory: &str,
-        original_result: ResolvedModuleBuilder,
+        original_result: ResolvedModuleBuilder<'db>,
         trace_builder: &mut Option<Tracer>,
-    ) -> ResolvedModuleBuilder {
+    ) -> ResolvedModuleBuilder<'db> {
         if self.typings_location.is_empty()
             || tspath::is_external_module_name_relative(module_name)
             || (!original_result.resolved_file_name.is_empty()
@@ -876,6 +904,7 @@ impl DefaultResolver<'_> {
             self.typings_location
         );
         let global_resolved = state.load_module_from_immediate_node_modules_directory(
+            db,
             Extensions::Declaration,
             &self.typings_location,
             false,
@@ -884,15 +913,20 @@ impl DefaultResolver<'_> {
             *trace_builder = state.tracer.take();
             return original_result;
         }
-        let mut result = state.create_resolved_module(global_resolved, true);
+        let mut result = state.create_resolved_module(db, global_resolved, true);
         *trace_builder = state.tracer.take();
         let mut diags = original_result.resolution_diagnostics.to_vec();
         diags.extend_from_slice(result.resolution_diagnostics);
-        result.resolution_diagnostics = tsrs_core::alloc_vec(diags);
+        result.resolution_diagnostics = tsrs_core::alloc_vec(db, diags);
         result
     }
 
-    fn resolve_config(&self, module_name: &str, containing_file: &str) -> ResolvedModuleBuilder {
+    fn resolve_config(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        module_name: &str,
+        containing_file: &str,
+    ) -> ResolvedModuleBuilder<'db> {
         let containing_directory = tspath::get_directory_path(containing_file);
         let mut state = new_resolution_state(
             module_name,
@@ -906,20 +940,21 @@ impl DefaultResolver<'_> {
         );
         state.is_config_lookup = true;
         state.extensions = Extensions::Json;
-        state.resolve_node_like()
+        state.resolve_node_like(db)
     }
 }
 
-impl Resolver for DefaultResolver<'_> {
+impl<'db> Resolver<'db> for DefaultResolver<'db, '_> {
     fn resolve_module_name(
         &self,
         module_name: &str,
         containing_file: &str,
         resolution_mode: ResolutionMode,
-        redirected_reference: Option<&dyn ResolvedProjectReference>,
-    ) -> Result<(P<ResolvedModule>, Vec<DiagAndArgs>), String> {
+        redirected_reference: Option<&dyn ResolvedProjectReference<'db>>,
+    ) -> Result<(P<'db, ResolvedModule<'db>>, Vec<DiagAndArgs>), String> {
         DefaultResolver::resolve_module_name(
             self,
+            self.resolution_data.db,
             module_name,
             containing_file,
             resolution_mode,
@@ -932,9 +967,10 @@ impl Resolver for DefaultResolver<'_> {
         module_name: &str,
         containing_directory: &str,
         resolution_mode: ResolutionMode,
-    ) -> Result<(P<ResolvedModule>, Vec<DiagAndArgs>), String> {
+    ) -> Result<(P<'db, ResolvedModule<'db>>, Vec<DiagAndArgs>), String> {
         DefaultResolver::resolve_module_name_from_directory(
             self,
+            self.resolution_data.db,
             module_name,
             containing_directory,
             resolution_mode,
@@ -946,10 +982,11 @@ impl Resolver for DefaultResolver<'_> {
         type_reference_directive_name: &str,
         containing_file: &str,
         resolution_mode: ResolutionMode,
-        redirected_reference: Option<&dyn ResolvedProjectReference>,
-    ) -> (P<ResolvedTypeReferenceDirective>, Vec<DiagAndArgs>) {
+        redirected_reference: Option<&dyn ResolvedProjectReference<'db>>,
+    ) -> (P<'db, ResolvedTypeReferenceDirective<'db>>, Vec<DiagAndArgs>) {
         DefaultResolver::resolve_type_reference_directive(
             self,
+            self.resolution_data.db,
             type_reference_directive_name,
             containing_file,
             resolution_mode,
@@ -957,7 +994,7 @@ impl Resolver for DefaultResolver<'_> {
         )
     }
 
-    fn get_resolution_data(&self) -> Arc<ResolutionData> {
+    fn get_resolution_data(&self) -> Arc<ResolutionData<'db>> {
         Arc::clone(&self.resolution_data)
     }
 }
@@ -966,7 +1003,7 @@ impl Tracer {
     fn trace_type_reference_directive_result(
         &mut self,
         type_reference_directive_name: &str,
-        result: &ResolvedTypeReferenceDirective,
+        result: &ResolvedTypeReferenceDirective<'_>,
     ) {
         if !result.is_resolved() {
             self.write(
@@ -987,12 +1024,12 @@ impl Tracer {
     }
 }
 
-impl<'r> ResolutionState<'r> {
+impl<'db, 'r> ResolutionState<'db, 'r> {
     // Go's `&resolutionState{compilerOptions: ..., resolver: r}` literals.
     fn bare(
-        resolver: &'r DefaultResolver<'r>,
-        compiler_options: P<CompilerOptions>,
-    ) -> ResolutionState<'r> {
+        resolver: &'r DefaultResolver<'db, 'r>,
+        compiler_options: P<'db, CompilerOptions>,
+    ) -> ResolutionState<'db, 'r> {
         ResolutionState {
             content_mapper_extensions: std::borrow::Cow::Borrowed(&resolver.extra_extensions),
             content_mapper_file_matcher: resolver.content_mapper_file_matcher.as_deref(),
@@ -1034,10 +1071,11 @@ impl<'r> ResolutionState<'r> {
 
     fn resolve_type_reference_directive(
         &mut self,
+        db: tsrs_ast::Db<'db>,
         type_roots: &[String],
         from_config: bool,
         from_inferred_types_containing_file: bool,
-    ) -> ResolvedTypeReferenceDirective {
+    ) -> ResolvedTypeReferenceDirective<'db> {
         // Primary lookup
         if type_roots.is_empty() {
             trace!(
@@ -1070,21 +1108,24 @@ impl<'r> ResolutionState<'r> {
                         if !package_directory.is_empty() {
                             let info = self.get_package_json_info(&package_directory);
                             resolved.package_id =
-                                self.get_package_id(&resolved.path, info.as_deref());
+                                self.get_package_id(db, &resolved.path, info.as_deref());
                         }
                         return self.create_resolved_type_reference_directive(
+                            db,
                             resolved_from_file,
                             true, /*primary*/
                         );
                     }
                 }
                 let resolved_from_directory = self.load_node_module_from_directory(
+                    db,
                     Extensions::Declaration,
                     candidate.as_directory_path(),
                     true, /*considerPackageJson*/
                 );
                 if !resolved_from_directory.should_continue_searching() {
                     return self.create_resolved_type_reference_directive(
+                        db,
                         resolved_from_directory,
                         true, /*primary*/
                     );
@@ -1107,18 +1148,20 @@ impl<'r> ResolutionState<'r> {
                 let candidate =
                     normalize_path_for_cjs_resolution(&self.containing_directory, &self.name);
                 resolved = self.node_load_module_by_relative_name(
+                    db,
                     Extensions::Declaration,
                     &candidate,
                     true, /*considerPackageJson*/
                 );
             } else {
-                resolved = self
-                    .load_module_from_nearest_node_modules_directory(false /*typesScopeOnly*/);
+                resolved = self.load_module_from_nearest_node_modules_directory(
+                    db, false, /*typesScopeOnly*/
+                );
             }
         } else {
             trace!(self.tracer, diagnostics::RESOLVING_TYPE_REFERENCE_DIRECTIVE_FOR_PROGRAM_THAT_SPECIFIES_CUSTOM_TYPE_ROOTS_SKIPPING_LOOKUP_IN_NODE_MODULES_FOLDER);
         }
-        self.create_resolved_type_reference_directive(resolved, false /*primary*/)
+        self.create_resolved_type_reference_directive(db, resolved, false /*primary*/)
     }
 
     // resolver.go:659
@@ -1144,7 +1187,7 @@ impl<'r> ResolutionState<'r> {
     // resolveFromTypeRoot tries to resolve a module name from the configured typeRoots.
     // This is used as a fallback after node_modules resolution fails, for declaration file lookups.
     // Returns nil if typeRoots is not configured or if no matching module is found in any typeRoot directory.
-    fn resolve_from_type_root(&mut self) -> Option<Resolved> {
+    fn resolve_from_type_root(&mut self, db: tsrs_ast::Db<'db>) -> Option<Resolved<'db>> {
         let compiler_options = self.compiler_options;
         let type_roots = compiler_options.type_roots.as_ref()?;
         for type_root in type_roots {
@@ -1165,12 +1208,14 @@ impl<'r> ResolutionState<'r> {
                     let package_directory = node_module_package_root_for_file(&resolved.path);
                     if !package_directory.is_empty() {
                         let info = self.get_package_json_info(&package_directory);
-                        resolved.package_id = self.get_package_id(&resolved.path, info.as_deref());
+                        resolved.package_id =
+                            self.get_package_id(db, &resolved.path, info.as_deref());
                     }
                     return resolved_from_file;
                 }
             }
             let resolved = self.load_node_module_from_directory(
+                db,
                 Extensions::Declaration,
                 candidate.as_directory_path(),
                 true, /*considerPackageJson*/
@@ -1196,7 +1241,7 @@ impl<'r> ResolutionState<'r> {
         )
     }
 
-    fn resolve_node_like(&mut self) -> ResolvedModuleBuilder {
+    fn resolve_node_like(&mut self, db: tsrs_ast::Db<'db>) -> ResolvedModuleBuilder<'db> {
         if let Some(t) = self.tracer.as_mut() {
             let conditions = self
                 .conditions
@@ -1218,7 +1263,7 @@ impl<'r> ResolutionState<'r> {
                 );
             }
         }
-        let mut result = self.resolve_node_like_worker();
+        let mut result = self.resolve_node_like_worker(db);
         if self.resolved_package_directory
             && !self.is_config_lookup
             && self.features.intersects(NodeResolutionFeatures::Exports)
@@ -1236,7 +1281,7 @@ impl<'r> ResolutionState<'r> {
             self.features &= !NodeResolutionFeatures::Exports;
             self.extensions &= Extensions::TypeScript | Extensions::Declaration;
             let diagnostics_count = self.diagnostics.len();
-            let diagnostic_result = self.resolve_node_like_worker();
+            let diagnostic_result = self.resolve_node_like_worker(db);
             if diagnostic_result.is_resolved() && diagnostic_result.is_external_library_import {
                 result.alternate_result = diagnostic_result.resolved_file_name;
             }
@@ -1245,37 +1290,37 @@ impl<'r> ResolutionState<'r> {
         result
     }
 
-    fn resolve_node_like_worker(&mut self) -> ResolvedModuleBuilder {
-        let resolved = self.try_load_module_using_optional_resolution_settings();
+    fn resolve_node_like_worker(&mut self, db: tsrs_ast::Db<'db>) -> ResolvedModuleBuilder<'db> {
+        let resolved = self.try_load_module_using_optional_resolution_settings(db);
         if !resolved.should_continue_searching() {
-            return self.create_resolved_module_handling_symlink(resolved);
+            return self.create_resolved_module_handling_symlink(db, resolved);
         }
 
         if tspath::is_external_module_name_relative(&self.name) {
             let candidate =
                 normalize_path_for_cjs_resolution(&self.containing_directory, &self.name);
             let resolved =
-                self.node_load_module_by_relative_name(self.extensions, &candidate, true);
+                self.node_load_module_by_relative_name(db, self.extensions, &candidate, true);
             let is_external_library_import =
                 resolved.as_ref().is_some_and(|r| r.path.contains("/node_modules/"));
-            return self.create_resolved_module(resolved, is_external_library_import);
+            return self.create_resolved_module(db, resolved, is_external_library_import);
         }
 
         if self.features.intersects(NodeResolutionFeatures::Imports) && self.name.starts_with('#') {
-            let resolved = self.load_module_from_imports();
+            let resolved = self.load_module_from_imports(db);
             if !resolved.should_continue_searching() {
-                return self.create_resolved_module_handling_symlink(resolved);
+                return self.create_resolved_module_handling_symlink(db, resolved);
             }
         }
         if self.features.intersects(NodeResolutionFeatures::SelfName) {
-            let resolved = self.load_module_from_self_name_reference();
+            let resolved = self.load_module_from_self_name_reference(db);
             if !resolved.should_continue_searching() {
-                return self.create_resolved_module_handling_symlink(resolved);
+                return self.create_resolved_module_handling_symlink(db, resolved);
             }
         }
         if self.name.contains(':') {
             trace!(self.tracer, diagnostics::SKIPPING_MODULE_0_THAT_LOOKS_LIKE_AN_ABSOLUTE_URI_TARGET_FILE_TYPES_COLON_1, self.name, self.extensions);
-            return self.create_resolved_module(None, false);
+            return self.create_resolved_module(db, None, false);
         }
         trace!(
             self.tracer,
@@ -1284,20 +1329,23 @@ impl<'r> ResolutionState<'r> {
             self.extensions
         );
         let resolved =
-            self.load_module_from_nearest_node_modules_directory(false /*typesScopeOnly*/);
+            self.load_module_from_nearest_node_modules_directory(db, false /*typesScopeOnly*/);
         if !resolved.should_continue_searching() {
-            return self.create_resolved_module_handling_symlink(resolved);
+            return self.create_resolved_module_handling_symlink(db, resolved);
         }
         if self.extensions.intersects(Extensions::Declaration) {
-            let resolved = self.resolve_from_type_root();
+            let resolved = self.resolve_from_type_root(db);
             if !resolved.should_continue_searching() {
-                return self.create_resolved_module_handling_symlink(resolved);
+                return self.create_resolved_module_handling_symlink(db, resolved);
             }
         }
-        self.create_resolved_module(None, false)
+        self.create_resolved_module(db, None, false)
     }
 
-    fn load_module_from_self_name_reference(&mut self) -> Option<Resolved> {
+    fn load_module_from_self_name_reference(
+        &mut self,
+        db: tsrs_ast::Db<'db>,
+    ) -> Option<Resolved<'db>> {
         let directory_path = tspath::get_normalized_absolute_path(
             &self.containing_directory,
             self.current_directory(),
@@ -1341,20 +1389,20 @@ impl<'r> ResolutionState<'r> {
         if self.compiler_options.get_allow_js()
             && !self.containing_directory.contains("/node_modules/")
         {
-            return self.load_module_from_exports(scope, self.extensions, &subpath);
+            return self.load_module_from_exports(db, scope, self.extensions, &subpath);
         }
         let priority_extensions =
             self.extensions & (Extensions::TypeScript | Extensions::Declaration);
         let secondary_extensions =
             self.extensions & !(Extensions::TypeScript | Extensions::Declaration);
-        let resolved = self.load_module_from_exports(scope, priority_extensions, &subpath);
+        let resolved = self.load_module_from_exports(db, scope, priority_extensions, &subpath);
         if !resolved.should_continue_searching() {
             return resolved;
         }
-        self.load_module_from_exports(scope, secondary_extensions, &subpath)
+        self.load_module_from_exports(db, scope, secondary_extensions, &subpath)
     }
 
-    fn load_module_from_imports(&mut self) -> Option<Resolved> {
+    fn load_module_from_imports(&mut self, db: tsrs_ast::Db<'db>) -> Option<Resolved<'db>> {
         if self.name == "#"
             || (self.name.starts_with("#/")
                 && !self.features.intersects(NodeResolutionFeatures::ImportsPatternRoot))
@@ -1391,6 +1439,7 @@ impl<'r> ResolutionState<'r> {
 
         let name = self.name.clone();
         let result = self.load_module_from_exports_or_imports(
+            db,
             self.extensions,
             &name,
             contents.imports.as_object(),
@@ -1412,10 +1461,11 @@ impl<'r> ResolutionState<'r> {
 
     fn load_module_from_exports(
         &mut self,
+        db: tsrs_ast::Db<'db>,
         package_info: Option<&InfoCacheEntry>,
         ext: Extensions,
         subpath: &str,
-    ) -> Option<Resolved> {
+    ) -> Option<Resolved<'db>> {
         // !!! This is ported exactly, but the falsy check seems wrong
         if !package_info.exists()
             || package_info.unwrap().contents.as_deref().unwrap().exports.is_falsy()
@@ -1443,6 +1493,7 @@ impl<'r> ResolutionState<'r> {
                 && main_export.type_() != JSONValueType::NotPresent
             {
                 return self.load_module_from_target_export_or_import(
+                    db,
                     ext,
                     subpath,
                     package_info,
@@ -1455,6 +1506,7 @@ impl<'r> ResolutionState<'r> {
             }
         } else if exports.type_() == JSONValueType::Object && exports.is_subpaths() {
             let result = self.load_module_from_exports_or_imports(
+                db,
                 ext,
                 subpath,
                 exports.as_object(),
@@ -1477,17 +1529,19 @@ impl<'r> ResolutionState<'r> {
 
     fn load_module_from_exports_or_imports(
         &mut self,
+        db: tsrs_ast::Db<'db>,
         extensions: Extensions,
         module_name: &str,
         lookup_table: &OrderedMap<String, packagejson::ExportsOrImports>,
         scope: &InfoCacheEntry,
         is_imports: bool,
-    ) -> Option<Resolved> {
+    ) -> Option<Resolved<'db>> {
         if !module_name.ends_with('/')
             && !module_name.contains('*')
             && let Some(target) = lookup_table.get(module_name)
         {
             return self.load_module_from_target_export_or_import(
+                db,
                 extensions,
                 module_name,
                 scope,
@@ -1515,6 +1569,7 @@ impl<'r> ResolutionState<'r> {
             {
                 let target = &lookup_table[potential_target];
                 return Some(self.load_module_from_target_export_or_import(
+                    db,
                     extensions,
                     module_name,
                     scope,
@@ -1530,6 +1585,7 @@ impl<'r> ResolutionState<'r> {
                 let target = &lookup_table[potential_target];
                 let subpath = &module_name[potential_target.len() - 1..];
                 return Some(self.load_module_from_target_export_or_import(
+                    db,
                     extensions,
                     module_name,
                     scope,
@@ -1542,6 +1598,7 @@ impl<'r> ResolutionState<'r> {
             } else if let Some(subpath) = module_name.strip_prefix(potential_target) {
                 let target = &lookup_table[potential_target];
                 return Some(self.load_module_from_target_export_or_import(
+                    db,
                     extensions,
                     module_name,
                     scope,
@@ -1563,6 +1620,7 @@ impl<'r> ResolutionState<'r> {
 
     fn load_module_from_target_export_or_import(
         &mut self,
+        db: tsrs_ast::Db<'db>,
         extensions: Extensions,
         module_name: &str,
         scope: &InfoCacheEntry,
@@ -1571,7 +1629,7 @@ impl<'r> ResolutionState<'r> {
         subpath: &str,
         is_pattern: bool,
         key: &str,
-    ) -> Option<Resolved> {
+    ) -> Option<Resolved<'db>> {
         match target.type_() {
             JSONValueType::String => {
                 let target_string = target.as_string();
@@ -1613,7 +1671,7 @@ impl<'r> ResolutionState<'r> {
                             &mut self.containing_directory_has_trailing_separator,
                             true,
                         );
-                        let result = self.resolve_node_like();
+                        let result = self.resolve_node_like(db);
                         self.name = name;
                         self.containing_directory = containing_directory;
                         self.containing_directory_has_trailing_separator =
@@ -1673,13 +1731,14 @@ impl<'r> ResolutionState<'r> {
                     tspath::has_trailing_directory_separator(&target_path),
                 );
                 let mut input_link = self.try_load_input_file_for_path(
+                    db,
                     &final_path,
                     subpath,
                     &tspath::combine_paths(&scope.package_directory, &["package.json"]),
                     is_imports,
                 );
                 if let Some(link) = input_link.as_mut() {
-                    link.package_id = self.get_package_id(&link.path, Some(scope));
+                    link.package_id = self.get_package_id(db, &link.path, Some(scope));
                     return input_link;
                 }
                 let mut result = self.load_file_name_from_package_json_field(
@@ -1688,7 +1747,7 @@ impl<'r> ResolutionState<'r> {
                     target_string,
                 );
                 if let Some(r) = result.as_mut() {
-                    r.package_id = self.get_package_id(&r.path, Some(scope));
+                    r.package_id = self.get_package_id(db, &r.path, Some(scope));
                     return result;
                 }
                 continue_searching()
@@ -1704,6 +1763,7 @@ impl<'r> ResolutionState<'r> {
                             condition
                         );
                         let result = self.load_module_from_target_export_or_import(
+                            db,
                             extensions,
                             module_name,
                             scope,
@@ -1743,6 +1803,7 @@ impl<'r> ResolutionState<'r> {
                 }
                 if let Some(result) = target.as_array().iter().find_map(|elem| {
                     let result = self.load_module_from_target_export_or_import(
+                        db,
                         extensions,
                         module_name,
                         scope,
@@ -1791,11 +1852,12 @@ impl<'r> ResolutionState<'r> {
 
     fn try_load_input_file_for_path(
         &mut self,
+        db: tsrs_ast::Db<'db>,
         final_path: &str,
         entry: &str,
         package_path: &str,
         is_imports: bool,
-    ) -> Option<Resolved> {
+    ) -> Option<Resolved<'db>> {
         if resolution_candidate_from_normalized(final_path).directory_only {
             return continue_searching();
         }
@@ -1831,6 +1893,7 @@ impl<'r> ResolutionState<'r> {
                 // replace empty string with `.` - the reverse of the operation done when entries are built - so main entrypoint errors don't look weird
                 let entry_arg = if entry.is_empty() { "." } else { entry };
                 let diagnostic = tsrs_ast::new_diagnostic(
+                    db,
                     None,
                     TextRange::default(),
                     if is_imports {
@@ -1930,8 +1993,9 @@ impl<'r> ResolutionState<'r> {
 
     fn load_module_from_nearest_node_modules_directory(
         &mut self,
+        db: tsrs_ast::Db<'db>,
         types_scope_only: bool,
-    ) -> Option<Resolved> {
+    ) -> Option<Resolved<'db>> {
         let mode = if self.esm_mode || self.condition_matches("import") {
             ModuleKind::ES_NEXT
         } else {
@@ -1951,6 +2015,7 @@ impl<'r> ResolutionState<'r> {
         if !priority_extensions.is_empty() {
             trace!(self.tracer, diagnostics::SEARCHING_ALL_ANCESTOR_NODE_MODULES_DIRECTORIES_FOR_PREFERRED_EXTENSIONS_COLON_0, priority_extensions);
             let result = self.load_module_from_nearest_node_modules_directory_worker(
+                db,
                 priority_extensions,
                 mode,
                 types_scope_only,
@@ -1963,6 +2028,7 @@ impl<'r> ResolutionState<'r> {
         if !secondary_extensions.is_empty() && !types_scope_only {
             trace!(self.tracer, diagnostics::SEARCHING_ALL_ANCESTOR_NODE_MODULES_DIRECTORIES_FOR_FALLBACK_EXTENSIONS_COLON_0, secondary_extensions);
             return self.load_module_from_nearest_node_modules_directory_worker(
+                db,
                 secondary_extensions,
                 mode,
                 types_scope_only,
@@ -1973,15 +2039,17 @@ impl<'r> ResolutionState<'r> {
 
     fn load_module_from_nearest_node_modules_directory_worker(
         &mut self,
+        db: tsrs_ast::Db<'db>,
         ext: Extensions,
         _mode: ResolutionMode,
         types_scope_only: bool,
-    ) -> Option<Resolved> {
+    ) -> Option<Resolved<'db>> {
         let containing_directory = self.containing_directory.clone();
         tspath::for_each_ancestor_directory(&containing_directory, |directory| {
             // !!! stop at global cache
             if &*tspath::get_base_file_name_cow(directory) != "node_modules" {
                 return self.load_module_from_immediate_node_modules_directory(
+                    db,
                     ext,
                     directory,
                     types_scope_only,
@@ -1993,10 +2061,11 @@ impl<'r> ResolutionState<'r> {
 
     fn load_module_from_immediate_node_modules_directory(
         &mut self,
+        db: tsrs_ast::Db<'db>,
         extensions: Extensions,
         directory: &str,
         types_scope_only: bool,
-    ) -> Option<Resolved> {
+    ) -> Option<Resolved<'db>> {
         let node_modules_folder = tspath::combine_paths(directory, &["node_modules"]);
         if !self.fs().directory_exists(&node_modules_folder) {
             trace!(
@@ -2010,6 +2079,7 @@ impl<'r> ResolutionState<'r> {
         if !types_scope_only {
             let name = self.name.clone();
             let package_result = self.load_module_from_specific_node_modules_directory(
+                db,
                 extensions,
                 &name,
                 &node_modules_folder,
@@ -2032,6 +2102,7 @@ impl<'r> ResolutionState<'r> {
             let name = self.name.clone();
             let mangled = self.mangle_scoped_package_name(&name);
             return self.load_module_from_specific_node_modules_directory(
+                db,
                 Extensions::Declaration,
                 &mangled,
                 &node_modules_at_types,
@@ -2043,10 +2114,11 @@ impl<'r> ResolutionState<'r> {
 
     fn load_module_from_specific_node_modules_directory(
         &mut self,
+        db: tsrs_ast::Db<'db>,
         ext: Extensions,
         module_name: &str,
         node_modules_directory: &str,
-    ) -> Option<Resolved> {
+    ) -> Option<Resolved<'db>> {
         // Strip any trailing directory separator so that imports like `pkg/` and `pkg`
         // produce identical `candidate` and `packageDirectory` strings. Otherwise the
         // `package.json` info cache (which is keyed by normalized path but stores the
@@ -2101,39 +2173,41 @@ impl<'r> ResolutionState<'r> {
                 }
 
                 let mut from_directory = self.load_node_module_from_directory_worker(
+                    db,
                     ext,
                     &candidate_directory,
                     package_info.as_deref(),
                 );
                 if let Some(d) = from_directory.as_mut() {
-                    d.package_id = self.get_package_id(&d.path, package_info.as_deref());
+                    d.package_id = self.get_package_id(db, &d.path, package_info.as_deref());
                     return from_directory;
                 }
             }
         }
 
-        let loader = |r: &mut ResolutionState<'r>,
+        let loader = |r: &mut ResolutionState<'db, 'r>,
                       extensions: Extensions,
                       candidate: &str,
                       package_info: Option<&InfoCacheEntry>|
-         -> Option<Resolved> {
+         -> Option<Resolved<'db>> {
             // Go `candidate.AsDirectoryPath()`: the path without the trailing separator of a directory-only candidate.
             let loader_candidate_directory =
                 dynamic_directory_candidate(&resolution_candidate_from_normalized(candidate).path);
             if !rest.is_empty() || !r.esm_mode {
                 let mut from_file = r.load_module_from_file(extensions, candidate);
                 if let Some(f) = from_file.as_mut() {
-                    f.package_id = r.get_package_id(&f.path, package_info);
+                    f.package_id = r.get_package_id(db, &f.path, package_info);
                     return from_file;
                 }
             }
             let mut from_directory = r.load_node_module_from_directory_worker(
+                db,
                 extensions,
                 &loader_candidate_directory,
                 package_info,
             );
             if let Some(d) = from_directory.as_mut() {
-                d.package_id = r.get_package_id(&d.path, package_info);
+                d.package_id = r.get_package_id(db, &d.path, package_info);
                 return from_directory;
             }
             if rest.is_empty()
@@ -2151,7 +2225,7 @@ impl<'r> ResolutionState<'r> {
                     &tspath::combine_paths(&loader_candidate_directory, &["index.js"]),
                 );
                 if let Some(i) = index_result.as_mut() {
-                    i.package_id = r.get_package_id(&i.path, package_info);
+                    i.package_id = r.get_package_id(db, &i.path, package_info);
                     return index_result;
                 }
             }
@@ -2176,6 +2250,7 @@ impl<'r> ResolutionState<'r> {
                 // *Well, weirdly enough a top-level `"exports": null` does NOT block fallback resolution.
                 // https://github.com/microsoft/TypeScript/pull/49327
                 return self.load_module_from_exports(
+                    db,
                     package_info,
                     ext,
                     &tspath::combine_paths(".", &[&rest]),
@@ -2214,8 +2289,9 @@ impl<'r> ResolutionState<'r> {
 
     fn create_resolved_module_handling_symlink(
         &mut self,
-        mut resolved: Option<Resolved>,
-    ) -> ResolvedModuleBuilder {
+        db: tsrs_ast::Db<'db>,
+        mut resolved: Option<Resolved<'db>>,
+    ) -> ResolvedModuleBuilder<'db> {
         let is_external_library_import =
             resolved.as_ref().is_some_and(|r| r.path.contains("/node_modules/"));
         if is_external_library_import
@@ -2230,30 +2306,31 @@ impl<'r> ResolutionState<'r> {
                 r.original_path = original_path;
             }
         }
-        self.create_resolved_module(resolved, is_external_library_import)
+        self.create_resolved_module(db, resolved, is_external_library_import)
     }
 
     fn create_resolved_module(
         &self,
-        resolved: Option<Resolved>,
+        db: tsrs_ast::Db<'db>,
+        resolved: Option<Resolved<'db>>,
         is_external_library_import: bool,
-    ) -> ResolvedModuleBuilder {
+    ) -> ResolvedModuleBuilder<'db> {
         let mut resolved_module = ResolvedModuleBuilder {
-            resolution_diagnostics: tsrs_core::alloc_slice(&self.diagnostics),
+            resolution_diagnostics: tsrs_core::alloc_slice(db, &self.diagnostics),
             ..Default::default()
         };
 
         if let Some(resolved) = resolved {
             resolved_module.resolved_file_name = match &self.resolver.resolved_paths {
-                Some(paths) => paths.intern(&resolved.path),
-                None => alloc_string(&resolved.path),
+                Some(paths) => paths.intern(db, &resolved.path),
+                None => alloc_string(db, &resolved.path),
             };
-            resolved_module.original_path = alloc_string(&resolved.original_path);
+            resolved_module.original_path = alloc_string(db, &resolved.original_path);
             resolved_module.is_external_library_import = is_external_library_import;
             resolved_module.resolved_using_ts_extension = resolved.resolved_using_ts_extension;
             resolved_module.resolved_using_extra_extensions =
                 resolved.resolved_using_extra_extensions;
-            resolved_module.extension = static_extension(&resolved.extension);
+            resolved_module.extension = static_extension(db, &resolved.extension);
             resolved_module.package_id = resolved.package_id;
         }
         resolved_module
@@ -2261,11 +2338,12 @@ impl<'r> ResolutionState<'r> {
 
     fn create_resolved_type_reference_directive(
         &mut self,
-        resolved: Option<Resolved>,
+        db: tsrs_ast::Db<'db>,
+        resolved: Option<Resolved<'db>>,
         primary: bool,
-    ) -> ResolvedTypeReferenceDirective {
+    ) -> ResolvedTypeReferenceDirective<'db> {
         let mut resolved_type_reference_directive = ResolvedTypeReferenceDirective {
-            resolution_diagnostics: tsrs_core::alloc_slice(&self.diagnostics),
+            resolution_diagnostics: tsrs_core::alloc_slice(db, &self.diagnostics),
             ..Default::default()
         };
 
@@ -2275,7 +2353,7 @@ impl<'r> ResolutionState<'r> {
                 tspath::extension_is_ts(&resolved.extension),
                 "expected a TypeScript file extension"
             );
-            resolved_type_reference_directive.resolved_file_name = alloc_string(&resolved.path);
+            resolved_type_reference_directive.resolved_file_name = alloc_string(db, &resolved.path);
             resolved_type_reference_directive.primary = primary;
             resolved_type_reference_directive.package_id = resolved.package_id;
             resolved_type_reference_directive.is_external_library_import =
@@ -2286,8 +2364,9 @@ impl<'r> ResolutionState<'r> {
                     self.get_original_and_resolved_file_name(&resolved.path);
                 if !original_path.is_empty() {
                     resolved_type_reference_directive.resolved_file_name =
-                        alloc_string(&resolved_file_name);
-                    resolved_type_reference_directive.original_path = alloc_string(&original_path);
+                        alloc_string(db, &resolved_file_name);
+                    resolved_type_reference_directive.original_path =
+                        alloc_string(db, &original_path);
                 }
             }
         }
@@ -2308,25 +2387,31 @@ impl<'r> ResolutionState<'r> {
         (file_name.to_string(), resolved_file_name)
     }
 
-    fn try_load_module_using_optional_resolution_settings(&mut self) -> Option<Resolved> {
-        let resolved = self.try_load_module_using_paths_if_eligible();
+    fn try_load_module_using_optional_resolution_settings(
+        &mut self,
+        db: tsrs_ast::Db<'db>,
+    ) -> Option<Resolved<'db>> {
+        let resolved = self.try_load_module_using_paths_if_eligible(db);
         if !resolved.should_continue_searching() {
             return resolved;
         }
 
         if tspath::is_external_module_name_relative(&self.name) {
-            self.try_load_module_using_root_dirs()
+            self.try_load_module_using_root_dirs(db)
         } else {
             // No more tryLoadModuleUsingBaseUrl.
             continue_searching()
         }
     }
 
-    fn get_parsed_patterns_for_paths(&self) -> P<ParsedPatterns> {
-        self.resolver.get_parsed_patterns_for_paths(self.compiler_options.get())
+    fn get_parsed_patterns_for_paths(&self, db: tsrs_ast::Db<'db>) -> P<'db, ParsedPatterns> {
+        self.resolver.get_parsed_patterns_for_paths(db, self.compiler_options.get())
     }
 
-    fn try_load_module_using_paths_if_eligible(&mut self) -> Option<Resolved> {
+    fn try_load_module_using_paths_if_eligible(
+        &mut self,
+        db: tsrs_ast::Db<'db>,
+    ) -> Option<Resolved<'db>> {
         let compiler_options = self.compiler_options;
         if compiler_options.paths.as_ref().is_some_and(|p| !p.is_empty())
             && !tspath::path_is_relative(&self.name)
@@ -2336,7 +2421,7 @@ impl<'r> ResolutionState<'r> {
             return continue_searching();
         }
         let base_directory = compiler_options.get_paths_base_path(self.current_directory());
-        let path_patterns = self.get_parsed_patterns_for_paths();
+        let path_patterns = self.get_parsed_patterns_for_paths(db);
         let name = self.name.clone();
         self.try_load_module_using_paths(
             self.extensions,
@@ -2346,7 +2431,7 @@ impl<'r> ResolutionState<'r> {
             &path_patterns,
             &mut |r, extensions, candidate| {
                 r.node_load_module_by_relative_name(
-                    extensions, candidate, true, /*considerPackageJson*/
+                    db, extensions, candidate, true, /*considerPackageJson*/
                 )
             },
         )
@@ -2359,8 +2444,8 @@ impl<'r> ResolutionState<'r> {
         containing_directory: &str,
         paths: &OrderedMap<String, impl PathSubstitutions>,
         path_patterns: &ParsedPatterns,
-        loader: ResolutionKindSpecificLoader<'_, 'r>,
-    ) -> Option<Resolved> {
+        loader: ResolutionKindSpecificLoader<'db, '_, 'r>,
+    ) -> Option<Resolved<'db>> {
         let matched_pattern = match_pattern_or_exact(path_patterns, module_name);
         if matched_pattern.is_valid() {
             let matched_star = matched_pattern.matched_text(module_name);
@@ -2413,7 +2498,7 @@ impl<'r> ResolutionState<'r> {
         continue_searching()
     }
 
-    fn try_load_module_using_root_dirs(&mut self) -> Option<Resolved> {
+    fn try_load_module_using_root_dirs(&mut self, db: tsrs_ast::Db<'db>) -> Option<Resolved<'db>> {
         let compiler_options = self.compiler_options;
         let root_dirs: &[String] = compiler_options.root_dirs.as_deref().unwrap_or(&[]);
         if root_dirs.is_empty() {
@@ -2479,7 +2564,7 @@ impl<'r> ResolutionState<'r> {
             );
             let loader = |r: &mut Self, extensions: Extensions, candidate: &str| {
                 r.node_load_module_by_relative_name(
-                    extensions, candidate, true, /*considerPackageJson*/
+                    db, extensions, candidate, true, /*considerPackageJson*/
                 )
             };
             let extensions = self.extensions;
@@ -2538,10 +2623,11 @@ impl<'r> ResolutionState<'r> {
 
     fn node_load_module_by_relative_name(
         &mut self,
+        db: tsrs_ast::Db<'db>,
         extensions: Extensions,
         candidate: &str,
         consider_package_json: bool,
-    ) -> Option<Resolved> {
+    ) -> Option<Resolved<'db>> {
         trace!(self.tracer, diagnostics::LOADING_MODULE_AS_FILE_SLASH_FOLDER_CANDIDATE_MODULE_LOCATION_0_TARGET_FILE_TYPES_COLON_1, candidate, extensions);
         if !tspath::has_trailing_directory_separator(candidate) {
             let parent_of_candidate = tspath::get_directory_path(candidate);
@@ -2559,7 +2645,8 @@ impl<'r> ResolutionState<'r> {
                     let package_directory = node_module_package_root_for_file(&resolved.path);
                     if !package_directory.is_empty() {
                         let info = self.get_package_json_info(&package_directory);
-                        resolved.package_id = self.get_package_id(&resolved.path, info.as_deref());
+                        resolved.package_id =
+                            self.get_package_id(db, &resolved.path, info.as_deref());
                     }
                 }
                 return resolved_from_file;
@@ -2579,6 +2666,7 @@ impl<'r> ResolutionState<'r> {
         // could have been redirected by `./foo/pkg/package.json` to an arbitrary location!
         if !self.esm_mode {
             return self.load_node_module_from_directory(
+                db,
                 extensions,
                 &directory_candidate,
                 consider_package_json,
@@ -2591,7 +2679,7 @@ impl<'r> ResolutionState<'r> {
         &mut self,
         extensions: Extensions,
         candidate: &str,
-    ) -> Option<Resolved> {
+    ) -> Option<Resolved<'db>> {
         // ./foo.js -> ./foo.ts
         let resolved_by_replacing_extension =
             self.load_module_from_file_no_implicit_extensions(extensions, candidate);
@@ -2617,7 +2705,7 @@ impl<'r> ResolutionState<'r> {
         &mut self,
         extensions: Extensions,
         candidate: &str,
-    ) -> Option<Resolved> {
+    ) -> Option<Resolved<'db>> {
         // Go splits the extension from `candidate.path`, which has no trailing separator. The trace prints the
         // candidate with its separator.
         let path = resolution_candidate_from_normalized(candidate).path;
@@ -2667,7 +2755,7 @@ impl<'r> ResolutionState<'r> {
         directory: &str,
         extensions: Extensions,
         original_extension: &str,
-    ) -> Option<Resolved> {
+    ) -> Option<Resolved<'db>> {
         if !directory.is_empty() && !self.fs().directory_exists(directory) {
             return continue_searching();
         }
@@ -2909,7 +2997,7 @@ impl<'r> ResolutionState<'r> {
         extension: &str,
         extensionless: &str,
         resolved_using_ts_extension: bool,
-    ) -> Option<Resolved> {
+    ) -> Option<Resolved<'db>> {
         let path = with_path_buffer(PathBuffer::Extension, |file_name| {
             file_name.push_str(extensionless);
             file_name.push_str(extension);
@@ -3003,7 +3091,7 @@ impl<'r> ResolutionState<'r> {
         false
     }
 
-    fn try_mapped_project_reference_source(&mut self, path: &str) -> Option<Resolved> {
+    fn try_mapped_project_reference_source(&mut self, path: &str) -> Option<Resolved<'db>> {
         let extensions: Vec<_> =
             self.resolver.all_content_mapper_extensions.iter().map(String::as_str).collect();
         let extension = tspath::get_longest_extension_from_path(path, &extensions, false);
@@ -3081,24 +3169,31 @@ impl<'r> ResolutionState<'r> {
 
     fn load_node_module_from_directory(
         &mut self,
+        db: tsrs_ast::Db<'db>,
         extensions: Extensions,
         candidate: &str,
         consider_package_json: bool,
-    ) -> Option<Resolved> {
+    ) -> Option<Resolved<'db>> {
         let mut package_info = None;
         if consider_package_json {
             package_info = self.get_package_json_info(candidate);
         }
 
-        self.load_node_module_from_directory_worker(extensions, candidate, package_info.as_deref())
+        self.load_node_module_from_directory_worker(
+            db,
+            extensions,
+            candidate,
+            package_info.as_deref(),
+        )
     }
 
     fn load_node_module_from_directory_worker(
         &mut self,
+        db: tsrs_ast::Db<'db>,
         ext: Extensions,
         candidate: &str,
         package_info: Option<&InfoCacheEntry>,
-    ) -> Option<Resolved> {
+    ) -> Option<Resolved<'db>> {
         let mut package_file = String::new();
         let mut version_paths = None;
         if let Some(info) = package_info
@@ -3123,7 +3218,7 @@ impl<'r> ResolutionState<'r> {
                       extensions: Extensions,
                       candidate: &str,
                       package_file: &str|
-         -> Option<Resolved> {
+         -> Option<Resolved<'db>> {
             let from_file =
                 r.load_file_name_from_package_json_field(extensions, candidate, package_file);
             if !from_file.should_continue_searching() {
@@ -3147,6 +3242,7 @@ impl<'r> ResolutionState<'r> {
                 r.esm_mode = false;
             }
             let result = r.node_load_module_by_relative_name(
+                db,
                 expanded_extensions,
                 candidate,
                 false, /*considerPackageJson*/
@@ -3240,7 +3336,7 @@ impl<'r> ResolutionState<'r> {
         extensions: Extensions,
         candidate: &str,
         package_json_value: &str,
-    ) -> Option<Resolved> {
+    ) -> Option<Resolved<'db>> {
         if resolution_candidate_from_normalized(candidate).directory_only {
             return continue_searching();
         }
@@ -3400,9 +3496,10 @@ impl<'r> ResolutionState<'r> {
 
     fn get_package_id(
         &mut self,
+        db: tsrs_ast::Db<'db>,
         resolved_file_name: &str,
         package_info: Option<&InfoCacheEntry>,
-    ) -> PackageId {
+    ) -> PackageId<'db> {
         if package_info.exists() {
             let package_info = package_info.unwrap();
             let package_json_content = package_info.contents.as_deref().unwrap();
@@ -3413,13 +3510,14 @@ impl<'r> ResolutionState<'r> {
                 if let Some(relative) =
                     relative_to_directory(resolved_file_name, &package_info.package_directory)
                 {
-                    sub_module_name = tsrs_core::alloc_str(relative);
+                    sub_module_name = tsrs_core::alloc_str(db, relative);
                 }
                 return PackageId {
-                    name: alloc_string(name),
-                    version: alloc_string(version),
+                    name: alloc_string(db, name),
+                    version: alloc_string(db, version),
                     sub_module_name,
                     peer_dependencies: alloc_string(
+                        db,
                         &self.read_package_json_peer_dependencies(package_info),
                     ),
                 };
@@ -3636,12 +3734,13 @@ pub struct ParsedPatterns {
     prefix_lengths: Vec<usize>,
 }
 
-impl DefaultResolver<'_> {
+impl<'db> DefaultResolver<'db, '_> {
     pub fn get_parsed_patterns_for_paths(
         &self,
+        db: tsrs_ast::Db<'db>,
         compiler_options: &CompilerOptions,
-    ) -> P<ParsedPatterns> {
-        self.parsed_patterns_for_paths.get(compiler_options.paths.as_deref())
+    ) -> P<'db, ParsedPatterns> {
+        self.parsed_patterns_for_paths.get(db, compiler_options.paths.as_deref())
     }
 }
 
@@ -3780,19 +3879,26 @@ fn extension_is_ok(extensions: Extensions, extension: &str) -> bool {
         || (extensions.intersects(Extensions::Json) && extension == tspath::EXTENSION_JSON)
 }
 
-pub fn resolve_config(
+pub fn resolve_config<'db>(
+    db: tsrs_ast::Db<'db>,
     module_name: &str,
     containing_file: &str,
-    host: &dyn ResolutionHost,
-) -> P<ResolvedModule> {
-    let resolver = new_resolver(ResolverOptions::new(
-        host,
-        P::new(CompilerOptions {
-            module_resolution: ModuleResolutionKind::NODE_NEXT,
-            ..Default::default()
-        }),
-    ));
-    P::new(resolver.resolve_config(module_name, containing_file).finish())
+    host: &dyn ResolutionHost<'db>,
+) -> P<'db, ResolvedModule<'db>> {
+    let resolver = new_resolver(
+        db,
+        ResolverOptions::new(
+            host,
+            P::new_owned(
+                db,
+                CompilerOptions {
+                    module_resolution: ModuleResolutionKind::NODE_NEXT,
+                    ..Default::default()
+                },
+            ),
+        ),
+    );
+    P::new(db, resolver.resolve_config(db, module_name, containing_file).finish(db))
 }
 
 pub fn get_automatic_type_directive_names(
@@ -3858,15 +3964,15 @@ pub fn get_automatic_type_directive_names(
     tsrs_core::deduplicate(&result).into_owned()
 }
 
-fn alloc_string(s: &str) -> &'static str {
+fn alloc_string<'db>(db: tsrs_ast::Db<'db>, s: &str) -> &'db str {
     if s.is_empty() {
         return "";
     }
-    tsrs_core::alloc_str(s)
+    tsrs_core::alloc_str(db, s)
 }
 
 // Extensions are nearly always one of the well-known constants; avoid leaking a copy for those.
-fn static_extension(extension: &str) -> &'static str {
+fn static_extension<'db>(db: tsrs_ast::Db<'db>, extension: &str) -> &'db str {
     const KNOWN: &[&str] = &[
         tspath::EXTENSION_TS,
         tspath::EXTENSION_TSX,
@@ -3884,7 +3990,7 @@ fn static_extension(extension: &str) -> &'static str {
     if let Some(result) = KNOWN.iter().copied().find(|known| *known == extension) {
         return result;
     }
-    alloc_string(extension)
+    alloc_string(db, extension)
 }
 
 // resolver.go:2126
@@ -3928,10 +4034,11 @@ impl ResolvedEntrypoint {
     }
 }
 
-impl DefaultResolver<'_> {
+impl<'db> DefaultResolver<'db, '_> {
     // resolver.go:2161
     pub fn get_entrypoints_from_package_json_info(
         &self,
+        db: tsrs_ast::Db<'db>,
         package_json: &InfoCacheEntry,
         package_name: &str,
         enable_directory_search: bool,
@@ -3958,6 +4065,7 @@ impl DefaultResolver<'_> {
 
         let mut result: Vec<ResolvedEntrypoint> = Vec::new();
         let main_resolution = state.load_node_module_from_directory_worker(
+            db,
             extensions,
             &package_json.package_directory,
             Some(package_json),
@@ -4051,7 +4159,7 @@ impl DefaultResolver<'_> {
     }
 }
 
-impl ResolutionState<'_> {
+impl ResolutionState<'_, '_> {
     // resolver.go:2237
     fn load_entrypoints_from_export_map(
         &mut self,

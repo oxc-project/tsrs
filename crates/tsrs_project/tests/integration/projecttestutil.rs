@@ -239,24 +239,28 @@ pub fn default_session_options() -> SessionOptions {
 }
 
 // projecttestutil.go:225
-pub fn setup(files: &[(&str, &str)]) -> (Arc<Session>, SessionUtils) {
-    setup_with_options(files, None)
+pub fn setup<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    files: &[(&str, &str)],
+) -> (Arc<Session<'db>>, SessionUtils) {
+    setup_with_options(db, files, None)
 }
 
 // projecttestutil.go:265
-pub fn setup_with_options(
+pub fn setup_with_options<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     files: &[(&str, &str)],
     options: Option<SessionOptions>,
-) -> (Arc<Session>, SessionUtils) {
+) -> (Arc<Session<'db>>, SessionUtils) {
     let (init, session_utils) = get_session_init_options(files, options);
-    (new_session(&init), session_utils)
+    (new_session(db, &init), session_utils)
 }
 
 // projecttestutil.go:285
-pub fn get_session_init_options(
+pub fn get_session_init_options<'db>(
     files: &[(&str, &str)],
     options: Option<SessionOptions>,
-) -> (SessionInit, SessionUtils) {
+) -> (SessionInit<'db>, SessionUtils) {
     let fs_from_file_map = Arc::new(vfstest::from_map(
         files.iter().map(|(k, v)| match v.strip_prefix("symlink:") {
             Some(target) => (k.to_string(), vfstest::symlink(target)),

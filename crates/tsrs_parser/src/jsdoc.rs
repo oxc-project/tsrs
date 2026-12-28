@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::cell::Cell;
 
 use bitflags::bitflags;
 use tsrs_ast::{self as ast, DiagnosticExt, Kind, Node, NodeFlags, NodeList, SourceFile};
@@ -20,24 +19,19 @@ pub fn init() {
     INIT.call_once(|| ast::set_parse_jsdoc_for_node(parse_jsdoc_for_node));
 }
 
-thread_local! {
-    // tsrs-only: the parser behind `parse_jsdoc_for_node`, one per thread, taken for the call and put back recycled
-    // after it (a re-entrant call, if one ever happens, builds its own). Go builds a parser per call; here that was a
-    // scanner, a factory with two `Rc` counters and fresh JSDoc scratch buffers for every node whose JSDoc the
-    // checker asks for (notes/perf-jsdoc-parser.md).
-    static LAZY_JSDOC_PARSER: Cell<Option<Box<Parser>>> = const { Cell::new(None) };
-}
-
 // parseJSDocForNode lazily parses JSDoc for a node in a TS file.
 // Called on first access to Node.JSDoc() for non-JS source files.
-fn parse_jsdoc_for_node(source_file: &SourceFile, node: P<Node>) -> &'static [P<Node>] {
-    let mut p = LAZY_JSDOC_PARSER.with(Cell::take).unwrap_or_else(|| Box::new(new_parser()));
+fn parse_jsdoc_for_node<'db>(
+    source_file: &SourceFile<'db>,
+    node: P<'db, Node<'db>>,
+) -> &'db [P<'db, Node<'db>>] {
+    let mut p = Box::new(new_parser(source_file.db));
     p.initialize_text_state(source_file.text(), source_file.script_kind());
     p.identifier_source = source_file.identifier_source.get();
     let start = p.parse_jsdoc_comments(node);
-    let jsdoc = alloc_slice(&p.node_stack[start..]);
+    let jsdoc = alloc_slice(source_file.db, &p.node_stack[start..]);
     p.recycle();
-    LAZY_JSDOC_PARSER.with(|cell| cell.set(Some(p)));
+
     jsdoc
 }
 
@@ -58,20 +52,24 @@ bitflags! {
     }
 }
 
-impl Parser {
+impl<'db> Parser<'db> {
     #[inline]
     pub(crate) fn with_jsdoc(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         info: JsdocScannerInfo,
-    ) -> &'static [P<Node>] {
+    ) -> &'db [P<'db, Node<'db>>] {
         if !info.intersects(JsdocScannerInfo::HasJSDoc) {
             return &[];
         }
         self.with_jsdoc_worker(node, info)
     }
 
-    fn with_jsdoc_worker(&mut self, node: P<Node>, info: JsdocScannerInfo) -> &'static [P<Node>] {
+    fn with_jsdoc_worker(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        info: JsdocScannerInfo,
+    ) -> &'db [P<'db, Node<'db>>] {
         // For TS/TSX files, defer JSDoc parsing to first access, unless the comment
         // contains @see/@link (needed for unused-identifier checks).
         // @deprecated is detected via cheap text scan to set PossiblyContainsDeprecatedTag;
@@ -98,7 +96,7 @@ impl Parser {
                 self.has_deprecated_tag = false;
                 node.set_flags(node.flags() | NodeFlags::PossiblyContainsDeprecatedTag);
             }
-            let jsdoc = alloc_slice(&self.node_stack[start..]);
+            let jsdoc = alloc_slice(self.factory.db, &self.node_stack[start..]);
             self.node_stack.truncate(start);
             if self.is_java_script() {
                 self.reparse_tags(node, jsdoc);
@@ -112,7 +110,7 @@ impl Parser {
     /// Parses the `JSDoc` comments before `node` (parent set) onto `node_stack` and returns the index of the first; the
     /// caller copies `node_stack[start..]` out and truncates it. The comment ranges go through
     /// `jsdoc_comment_ranges_space`; Go collects both lists in fresh slices.
-    fn parse_jsdoc_comments(&mut self, node: P<Node>) -> usize {
+    fn parse_jsdoc_comments(&mut self, node: P<'db, Node<'db>>) -> usize {
         let mut ranges = std::mem::take(&mut self.jsdoc_comment_ranges_space);
         append_jsdoc_comment_ranges(&mut ranges, node, self.source_text);
         let start = self.node_stack.len();
@@ -130,7 +128,7 @@ impl Parser {
         start
     }
 
-    fn parse_jsdoc_type_expression(&mut self, may_omit_braces: bool) -> P<Node> {
+    fn parse_jsdoc_type_expression(&mut self, may_omit_braces: bool) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let has_brace = if may_omit_braces {
             self.parse_optional(Kind::OpenBraceToken)
@@ -149,7 +147,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_jsdoc_name_reference(&mut self) -> P<Node> {
+    fn parse_jsdoc_name_reference(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let has_brace = self.parse_optional(Kind::OpenBraceToken);
         let entity_name = self.parse_jsdoc_link_name();
@@ -165,11 +163,11 @@ impl Parser {
 
     fn parse_jsdoc_comment(
         &mut self,
-        _parent: P<Node>,
+        _parent: P<'db, Node<'db>>,
         start: u32,
         end: u32,
         full_start: u32,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         // Check for /** (JSDoc opening part)
         if !is_jsdoc_like_text(&self.source_text[start as usize..]) {
             // TODO: This should be a panic, unless parseSingleJSDocComment is calling this (not ported yet)
@@ -231,24 +229,25 @@ impl Parser {
         end: u32,
         full_start: u32,
         indent: u32,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let mut indent = indent;
         // Initially we can parse out a tag.  We also have seen a starting asterisk.
         // This is so that /** * @type */ doesn't parse.
-        let mut tags: Vec<P<Node>> = std::mem::take(&mut self.jsdoc_tags_space);
+        let mut tags: Vec<P<'db, Node<'db>>> = std::mem::take(&mut self.jsdoc_tags_space);
         let mut tags_pos = None;
         let mut tags_end = 0;
         let mut state = JsdocState::SawAsterisk;
         let mut backtick_count = 0;
         let mut in_fenced_code_block = false;
-        let mut comment_parts: Vec<P<Node>> = std::mem::take(&mut self.jsdoc_comment_parts_space);
-        let mut comments: Vec<&'static str> = std::mem::take(&mut self.jsdoc_comments_space);
+        let mut comment_parts: Vec<P<'db, Node<'db>>> =
+            std::mem::take(&mut self.jsdoc_comment_parts_space);
+        let mut comments: Vec<&'db str> = std::mem::take(&mut self.jsdoc_comments_space);
         let mut comments_pos = None;
         let mut link_end = start;
         let mut margin = None;
         macro_rules! push_comment {
             ($text:expr_2021) => {{
-                let text: &'static str = $text;
+                let text: &'db str = $text;
                 if margin.is_none() {
                     margin = Some(indent);
                 }
@@ -338,8 +337,11 @@ impl Parser {
                         } else {
                             whitespace_len.saturating_sub(indent - margin)
                         };
-                        comments
-                            .push(slice_jsdoc_indentation(whitespace, existing_indent as usize));
+                        comments.push(slice_jsdoc_indentation(
+                            self.factory.db,
+                            whitespace,
+                            existing_indent as usize,
+                        ));
                     }
                     indent += whitespace_len;
                 }
@@ -376,7 +378,9 @@ impl Parser {
                             if link_end == start {
                                 remove_leading_newlines(&mut comments);
                             }
-                            let text = self.factory.new_jsdoc_text(alloc_slice(&comments));
+                            let text = self
+                                .factory
+                                .new_jsdoc_text(alloc_slice(self.factory.db, &comments));
                             let jsdoc_text = self.finish_node_with_end(text, link_end, comment_end);
                             comment_parts.push(jsdoc_text);
                             comment_parts.push(link);
@@ -414,7 +418,7 @@ impl Parser {
         if !comments.is_empty() {
             let last = comments.len() - 1;
             comments[last] = comments[last].trim_end();
-            let text = self.factory.new_jsdoc_text(alloc_slice(&comments));
+            let text = self.factory.new_jsdoc_text(alloc_slice(self.factory.db, &comments));
             let jsdoc_text = self.finish_node_with_end(text, link_end, comments_pos);
             comment_parts.push(jsdoc_text);
         }
@@ -499,7 +503,7 @@ impl Parser {
         }
     }
 
-    fn parse_tag(&mut self, tags: &[P<Node>], margin: u32) -> P<Node> {
+    fn parse_tag(&mut self, tags: &[P<'db, Node<'db>>], margin: u32) -> P<'db, Node<'db>> {
         assert!(self.token == Kind::AtToken, "should be called only at the start of a tag");
         let start = self.scanner.token_start();
         self.next_token_jsdoc();
@@ -586,15 +590,18 @@ impl Parser {
         end: u32,
         margin: u32,
         indent_text: &str,
-    ) -> Option<P<NodeList>> {
+    ) -> Option<P<'db, NodeList<'db>>> {
         let mut margin = margin;
         // some tags, like typedef and callback, have already parsed their comments earlier
         if indent_text.is_empty() {
             margin += end - pos;
         }
-        let mut initial_margin: &'static str = "";
+        let mut initial_margin: &'db str = "";
         if margin < indent_text.len() as u32 {
-            initial_margin = alloc_str(slice_jsdoc_indentation(indent_text, margin as usize));
+            initial_margin = alloc_str(
+                self.factory.db,
+                slice_jsdoc_indentation(self.factory.db, indent_text, margin as usize),
+            );
         }
         self.parse_tag_comments(margin, Some(initial_margin))
     }
@@ -602,12 +609,13 @@ impl Parser {
     fn parse_tag_comments(
         &mut self,
         indent: u32,
-        initial_margin: Option<&'static str>,
-    ) -> Option<P<NodeList>> {
+        initial_margin: Option<&'db str>,
+    ) -> Option<P<'db, NodeList<'db>>> {
         let mut indent = indent;
         let comments_pos = self.node_pos();
-        let mut comments: Vec<&'static str> = std::mem::take(&mut self.jsdoc_tag_comments_space);
-        let mut parts: Vec<P<Node>> = std::mem::take(&mut self.jsdoc_tag_comments_parts_space);
+        let mut comments: Vec<&'db str> = std::mem::take(&mut self.jsdoc_tag_comments_space);
+        let mut parts: Vec<P<'db, Node<'db>>> =
+            std::mem::take(&mut self.jsdoc_tag_comments_parts_space);
         let mut link_end = None;
         let mut state = JsdocState::BeginningOfLine;
         let mut backtick_count = 0;
@@ -615,7 +623,7 @@ impl Parser {
         let mut margin = None;
         macro_rules! push_comment {
             ($text:expr_2021) => {{
-                let text: &'static str = $text;
+                let text: &'db str = $text;
                 if margin.is_none() {
                     margin = Some(indent);
                 }
@@ -677,6 +685,7 @@ impl Parser {
                     if let Some(margin) = margin.filter(|&margin| indent + whitespace_len > margin)
                     {
                         comments.push(slice_jsdoc_indentation(
+                            self.factory.db,
                             whitespace,
                             margin.saturating_sub(indent) as usize,
                         ));
@@ -699,7 +708,9 @@ impl Parser {
                         let link = self.parse_jsdoc_link(link_start);
                         if let Some(link) = link {
                             let comment_start = link_end.unwrap_or(comments_pos);
-                            let text = self.factory.new_jsdoc_text(alloc_slice(&comments));
+                            let text = self
+                                .factory
+                                .new_jsdoc_text(alloc_slice(self.factory.db, &comments));
                             let text = self.finish_node_with_end(text, comment_start, comment_end);
                             parts.push(text);
                             parts.push(link);
@@ -764,7 +775,7 @@ impl Parser {
         remove_trailing_whitespace(&mut comments);
         if !comments.is_empty() {
             let comment_start = link_end.unwrap_or(comments_pos);
-            let text = self.factory.new_jsdoc_text(alloc_slice(&comments));
+            let text = self.factory.new_jsdoc_text(alloc_slice(self.factory.db, &comments));
             let text = self.finish_node(text, comment_start);
             parts.push(text);
         }
@@ -782,7 +793,7 @@ impl Parser {
         result
     }
 
-    fn parse_jsdoc_link(&mut self, start: u32) -> Option<P<Node>> {
+    fn parse_jsdoc_link(&mut self, start: u32) -> Option<P<'db, Node<'db>>> {
         let state = self.mark();
         let Some(link_type) = self.parse_jsdoc_link_prefix() else {
             self.rewind(state);
@@ -792,7 +803,7 @@ impl Parser {
         // start at token after link, then skip any whitespace
         self.skip_whitespace();
         let name = self.parse_jsdoc_link_name();
-        let mut link_text: Vec<&'static str> = std::mem::take(&mut self.jsdoc_link_text_space);
+        let mut link_text: Vec<&'db str> = std::mem::take(&mut self.jsdoc_link_text_space);
         while self.token != Kind::CloseBraceToken
             && self.token != Kind::NewLineTrivia
             && self.token != Kind::EndOfFile
@@ -800,7 +811,7 @@ impl Parser {
             link_text.push(self.scanner.token_text());
             self.next_token_jsdoc(); // Couldn't this be nextTokenCommentJSDoc?
         }
-        let text = alloc_slice(&link_text);
+        let text = alloc_slice(self.factory.db, &link_text);
         link_text.clear();
         self.jsdoc_link_text_space = link_text;
         let create = match link_type {
@@ -812,7 +823,7 @@ impl Parser {
         Some(self.finish_node_with_end(create, start, end))
     }
 
-    fn parse_jsdoc_link_name(&mut self) -> Option<P<Node>> {
+    fn parse_jsdoc_link_name(&mut self) -> Option<P<'db, Node<'db>>> {
         if token_is_identifier_or_keyword(self.token) {
             let pos = self.node_pos();
             let mut name = self.parse_identifier_name();
@@ -838,7 +849,7 @@ impl Parser {
         None
     }
 
-    fn parse_jsdoc_link_prefix(&mut self) -> Option<&'static str> {
+    fn parse_jsdoc_link_prefix(&mut self) -> Option<&'db str> {
         self.skip_whitespace_or_asterisk();
         if self.token == Kind::OpenBraceToken
             && self.next_token_jsdoc() == Kind::AtToken
@@ -855,17 +866,17 @@ impl Parser {
     fn parse_unknown_tag(
         &mut self,
         start: u32,
-        tag_name: P<Node>,
+        tag_name: P<'db, Node<'db>>,
         indent: u32,
         indent_text: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let comments = self.parse_trailing_tag_comments(start, pos, indent, indent_text);
         let node = self.factory.new_jsdoc_unknown_tag(tag_name, comments);
         self.finish_node(node, start)
     }
 
-    fn try_parse_type_expression(&mut self) -> Option<P<Node>> {
+    fn try_parse_type_expression(&mut self) -> Option<P<'db, Node<'db>>> {
         self.skip_whitespace_or_asterisk();
         // An inline link starts the tag's description, not a type annotation.
         if self.token == Kind::OpenBraceToken
@@ -880,7 +891,7 @@ impl Parser {
     fn parse_bracket_name_in_property_and_param_tag(
         &mut self,
         target: PropertyLikeParse,
-    ) -> (P<Node>, bool) {
+    ) -> (P<'db, Node<'db>>, bool) {
         // Looking for something like '[foo]', 'foo', '[foo.bar]' or 'foo.bar'
         let is_bracketed = self.parse_optional_jsdoc(Kind::OpenBracketToken);
         if is_bracketed {
@@ -912,10 +923,10 @@ impl Parser {
     fn parse_parameter_or_property_tag(
         &mut self,
         start: u32,
-        tag_name: P<Node>,
+        tag_name: P<'db, Node<'db>>,
         target: PropertyLikeParse,
         indent: u32,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let mut type_expression = self.try_parse_type_expression();
         let mut is_name_first = type_expression.is_none();
         self.skip_whitespace_or_asterisk();
@@ -955,11 +966,11 @@ impl Parser {
 
     fn parse_nested_type_literal(
         &mut self,
-        type_expression: Option<P<Node>>,
-        name: P<Node>,
+        type_expression: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
         target: PropertyLikeParse,
         indent: u32,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         if let Some(type_expression) = type_expression
             && is_object_or_object_array_type_reference(type_expression.type_node().unwrap())
         {
@@ -988,7 +999,7 @@ impl Parser {
             }
             if self.node_stack.len() > children_start {
                 let is_array_type = type_expression.type_node().unwrap().kind() == Kind::ArrayType;
-                let children = alloc_slice(&self.node_stack[children_start..]);
+                let children = alloc_slice(self.factory.db, &self.node_stack[children_start..]);
                 self.node_stack.truncate(children_start);
                 let literal = self.factory.new_jsdoc_type_literal(children, is_array_type);
                 let literal = self.finish_node(literal, pos);
@@ -1001,12 +1012,12 @@ impl Parser {
 
     fn parse_return_tag(
         &mut self,
-        previous_tags: &[P<Node>],
+        previous_tags: &[P<'db, Node<'db>>],
         start: u32,
-        tag_name: P<Node>,
+        tag_name: P<'db, Node<'db>>,
         indent: u32,
         indent_text: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         if previous_tags.iter().any(|t| ast::is_jsdoc_return_tag(*t)) {
             let end = self.scanner.token_start();
             self.parse_error_at(
@@ -1026,12 +1037,12 @@ impl Parser {
 
     fn parse_type_tag(
         &mut self,
-        previous_tags: &[P<Node>],
+        previous_tags: &[P<'db, Node<'db>>],
         start: u32,
-        tag_name: P<Node>,
+        tag_name: P<'db, Node<'db>>,
         indent: Option<u32>,
         indent_text: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         if previous_tags.iter().any(|t| ast::is_jsdoc_type_tag(*t)) {
             let end = self.scanner.token_start();
             self.parse_error_at(
@@ -1055,10 +1066,10 @@ impl Parser {
     fn parse_see_tag(
         &mut self,
         start: u32,
-        tag_name: P<Node>,
+        tag_name: P<'db, Node<'db>>,
         indent: u32,
         indent_text: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let has_name_reference = self.is_identifier()
             && !self.source_text[self.scanner.token_end() as usize..].starts_with("://")
             || self.token == Kind::OpenBraceToken
@@ -1076,10 +1087,10 @@ impl Parser {
     fn parse_implements_tag(
         &mut self,
         start: u32,
-        tag_name: P<Node>,
+        tag_name: P<'db, Node<'db>>,
         margin: u32,
         indent_text: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let class_name = self.parse_jsdoc_heritage_type_reference();
         let pos = self.node_pos();
         let comments = self.parse_trailing_tag_comments(start, pos, margin, indent_text);
@@ -1090,10 +1101,10 @@ impl Parser {
     fn parse_augments_tag(
         &mut self,
         start: u32,
-        tag_name: P<Node>,
+        tag_name: P<'db, Node<'db>>,
         margin: u32,
         indent_text: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let class_name = self.parse_jsdoc_heritage_type_reference();
         let pos = self.node_pos();
         let comments = self.parse_trailing_tag_comments(start, pos, margin, indent_text);
@@ -1104,10 +1115,10 @@ impl Parser {
     fn parse_satisfies_tag(
         &mut self,
         start: u32,
-        tag_name: P<Node>,
+        tag_name: P<'db, Node<'db>>,
         margin: u32,
         indent_text: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let type_expression = self.parse_jsdoc_type_expression(false);
         let pos = self.node_pos();
         let comments = self.parse_trailing_tag_comments(start, pos, margin, indent_text);
@@ -1118,10 +1129,10 @@ impl Parser {
     fn parse_throws_tag(
         &mut self,
         start: u32,
-        tag_name: P<Node>,
+        tag_name: P<'db, Node<'db>>,
         margin: u32,
         indent_text: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let type_expression = self.try_parse_type_expression();
         let pos = self.node_pos();
         let comment = self.parse_trailing_tag_comments(start, pos, margin, indent_text);
@@ -1132,10 +1143,10 @@ impl Parser {
     fn parse_import_tag(
         &mut self,
         start: u32,
-        tag_name: P<Node>,
+        tag_name: P<'db, Node<'db>>,
         margin: u32,
         indent_text: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let after_import_tag_pos = self.scanner.token_full_start();
 
         let mut identifier = None;
@@ -1164,7 +1175,7 @@ impl Parser {
         self.finish_node(node, start)
     }
 
-    fn parse_jsdoc_heritage_type_reference(&mut self) -> P<Node> {
+    fn parse_jsdoc_heritage_type_reference(&mut self) -> P<'db, Node<'db>> {
         let used_brace = self.parse_optional(Kind::OpenBraceToken);
         let pos = self.node_pos();
         let mut type_name =
@@ -1189,11 +1200,15 @@ impl Parser {
     fn parse_simple_tag(
         &mut self,
         start: u32,
-        create_tag: impl FnOnce(&mut Parser, P<Node>, Option<P<NodeList>>) -> P<Node>,
-        tag_name: P<Node>,
+        create_tag: impl FnOnce(
+            &mut Parser<'db>,
+            P<'db, Node<'db>>,
+            Option<P<'db, NodeList<'db>>>,
+        ) -> P<'db, Node<'db>>,
+        tag_name: P<'db, Node<'db>>,
         margin: u32,
         indent_text: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let comments = self.parse_trailing_tag_comments(start, pos, margin, indent_text);
         let node = create_tag(self, tag_name, comments);
@@ -1203,10 +1218,10 @@ impl Parser {
     fn parse_this_tag(
         &mut self,
         start: u32,
-        tag_name: P<Node>,
+        tag_name: P<'db, Node<'db>>,
         margin: u32,
         indent_text: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let type_expression = self.parse_jsdoc_type_expression(true);
         self.skip_whitespace();
         let pos = self.node_pos();
@@ -1215,7 +1230,7 @@ impl Parser {
         self.finish_node(result, start)
     }
 
-    fn parse_jsdoc_type_name_with_namespace(&mut self, nested: bool) -> Option<P<Node>> {
+    fn parse_jsdoc_type_name_with_namespace(&mut self, nested: bool) -> Option<P<'db, Node<'db>>> {
         let start = self.scanner.token_start();
         if !token_is_identifier_or_keyword(self.token) {
             return None;
@@ -1247,10 +1262,10 @@ impl Parser {
     fn parse_typedef_tag(
         &mut self,
         start: u32,
-        tag_name: P<Node>,
+        tag_name: P<'db, Node<'db>>,
         indent: u32,
         indent_text: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let mut type_expression = self.try_parse_type_expression();
         self.skip_whitespace_or_asterisk();
         let mut full_name = self.parse_jsdoc_type_name_with_namespace(false /*nested*/);
@@ -1268,7 +1283,7 @@ impl Parser {
                 type_expression.unwrap().type_node().unwrap(),
             )
         {
-            let mut child_type_tag: Option<P<Node>> = None;
+            let mut child_type_tag: Option<P<'db, Node<'db>>> = None;
             let property_tags_start = self.node_stack.len();
             loop {
                 let state = self.mark();
@@ -1296,6 +1311,7 @@ impl Parser {
                             );
                             if let Some(last_error) = last_error {
                                 let related = ast::new_diagnostic(
+                                    self.factory.db,
                                     None,
                                     TextRange::new(0, 0),
                                     &diagnostics::THE_TAG_WAS_FIRST_SPECIFIED_HERE,
@@ -1311,7 +1327,8 @@ impl Parser {
             if has_children {
                 let is_array_type = type_expression
                     .is_some_and(|t| t.type_node().unwrap().kind() == Kind::ArrayType);
-                let jsdoc_property_tags = alloc_slice(&self.node_stack[property_tags_start..]);
+                let jsdoc_property_tags =
+                    alloc_slice(self.factory.db, &self.node_stack[property_tags_start..]);
                 self.node_stack.truncate(property_tags_start);
                 let first_pos = jsdoc_property_tags
                     .first()
@@ -1366,7 +1383,7 @@ impl Parser {
         typedef_tag
     }
 
-    fn parse_callback_tag_parameters(&mut self, indent: u32) -> P<NodeList> {
+    fn parse_callback_tag_parameters(&mut self, indent: u32) -> P<'db, NodeList<'db>> {
         let parameters_start = self.node_stack.len();
         let pos = self.node_pos();
         loop {
@@ -1394,7 +1411,7 @@ impl Parser {
         self.finish_node_list(parameters_start, TextRange::new(pos, end))
     }
 
-    fn parse_jsdoc_signature(&mut self, start: u32, indent: u32) -> P<Node> {
+    fn parse_jsdoc_signature(&mut self, start: u32, indent: u32) -> P<'db, Node<'db>> {
         let parameters = self.parse_callback_tag_parameters(indent);
         let mut return_tag = None;
         let state = self.mark();
@@ -1414,10 +1431,10 @@ impl Parser {
     fn parse_callback_tag(
         &mut self,
         start: u32,
-        tag_name: P<Node>,
+        tag_name: P<'db, Node<'db>>,
         indent: u32,
         indent_text: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let mut full_name = self.parse_jsdoc_type_name_with_namespace(false /*nested*/);
         if full_name.is_none() {
             full_name =
@@ -1444,10 +1461,10 @@ impl Parser {
     fn parse_overload_tag(
         &mut self,
         start: u32,
-        tag_name: P<Node>,
+        tag_name: P<'db, Node<'db>>,
         indent: u32,
         indent_text: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.skip_whitespace();
         let mut comment = self.parse_tag_comments(indent, None);
         let type_expression = self.parse_jsdoc_signature(start, indent);
@@ -1464,7 +1481,7 @@ impl Parser {
         self.finish_node_with_end(node, start, end)
     }
 
-    fn parse_child_property_tag(&mut self, indent: u32) -> Option<P<Node>> {
+    fn parse_child_property_tag(&mut self, indent: u32) -> Option<P<'db, Node<'db>>> {
         self.parse_child_parameter_or_property_tag(PropertyLikeParse::Property, indent, None)
     }
 
@@ -1472,8 +1489,8 @@ impl Parser {
         &mut self,
         target: PropertyLikeParse,
         indent: u32,
-        name: Option<P<Node>>,
-    ) -> Option<P<Node>> {
+        name: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let mut can_parse_tag = true;
         let mut seen_asterisk = false;
         loop {
@@ -1518,7 +1535,11 @@ impl Parser {
         }
     }
 
-    fn try_parse_child_tag(&mut self, target: PropertyLikeParse, indent: u32) -> Option<P<Node>> {
+    fn try_parse_child_tag(
+        &mut self,
+        target: PropertyLikeParse,
+        indent: u32,
+    ) -> Option<P<'db, Node<'db>>> {
         assert!(self.token == Kind::AtToken, "should only be called when at @");
         let start = self.scanner.token_full_start();
         self.next_token_jsdoc();
@@ -1552,7 +1573,7 @@ impl Parser {
         Some(self.parse_parameter_or_property_tag(start, tag_name, target, indent))
     }
 
-    fn parse_template_tag_type_parameter(&mut self) -> Option<P<Node>> {
+    fn parse_template_tag_type_parameter(&mut self) -> Option<P<'db, Node<'db>>> {
         let type_parameter_pos = self.node_pos();
         let is_bracketed = self.parse_optional_jsdoc(Kind::OpenBracketToken);
         if is_bracketed {
@@ -1587,7 +1608,7 @@ impl Parser {
         Some(self.finish_node(node, type_parameter_pos))
     }
 
-    fn parse_template_tag_type_parameters(&mut self) -> P<NodeList> {
+    fn parse_template_tag_type_parameters(&mut self) -> P<'db, NodeList<'db>> {
         let start = self.node_stack.len();
         loop {
             // do-while loop
@@ -1608,10 +1629,10 @@ impl Parser {
     fn parse_template_tag(
         &mut self,
         start: u32,
-        tag_name: P<Node>,
+        tag_name: P<'db, Node<'db>>,
         indent: u32,
         indent_text: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         // The template tag looks like one of the following:
         //   @template T,U,V
         //   @template {Constraint} T
@@ -1643,7 +1664,10 @@ impl Parser {
         false
     }
 
-    fn parse_jsdoc_entity_name(&mut self, diagnostic_message: Option<&'static Message>) -> P<Node> {
+    fn parse_jsdoc_entity_name(
+        &mut self,
+        diagnostic_message: Option<&'static Message>,
+    ) -> P<'db, Node<'db>> {
         let mut entity = self.parse_jsdoc_identifier_name(diagnostic_message);
         if self.parse_optional(Kind::OpenBracketToken) {
             self.parse_expected(Kind::CloseBracketToken);
@@ -1666,7 +1690,7 @@ impl Parser {
     fn parse_jsdoc_identifier_name(
         &mut self,
         diagnostic_message: Option<&'static Message>,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         if !token_is_identifier_or_keyword(self.token) {
             if let Some(diagnostic_message) = diagnostic_message {
                 self.parse_error_at_current_token(diagnostic_message, &[]);
@@ -1690,14 +1714,18 @@ impl Parser {
     }
 }
 
-fn slice_jsdoc_indentation(text: &str, start: usize) -> &str {
+fn slice_jsdoc_indentation<'a>(
+    db: &'a tsrs_ast::FileStorage<'_>,
+    text: &'a str,
+    start: usize,
+) -> &'a str {
     match stringutil::slice_go_text(text, start, text.len()) {
         Cow::Borrowed(suffix) => suffix,
-        Cow::Owned(suffix) => alloc_str(&suffix),
+        Cow::Owned(suffix) => alloc_str(db, &suffix),
     }
 }
 
-fn remove_leading_newlines(comments: &mut Vec<&'static str>) {
+fn remove_leading_newlines(comments: &mut Vec<&str>) {
     let mut i = 0;
     i += (i..comments.len())
         .take_while(|&i| comments[i].trim_start_matches(['\r', '\n']).is_empty())
@@ -1709,7 +1737,7 @@ fn trim_end(s: &str) -> &str {
     s.trim_end_matches(|c: char| stringutil::is_white_space_like(c as u32))
 }
 
-fn remove_trailing_whitespace(comments: &mut Vec<&'static str>) {
+fn remove_trailing_whitespace(comments: &mut Vec<&str>) {
     let mut end = comments.len();
     for (i, element) in comments.iter_mut().enumerate().rev() {
         let trimmed = trim_end(element);
@@ -1727,7 +1755,7 @@ fn is_jsdoc_link_tag(kind: &str) -> bool {
     kind == "link" || kind == "linkcode" || kind == "linkplain"
 }
 
-fn is_object_or_object_array_type_reference(node: P<Node>) -> bool {
+fn is_object_or_object_array_type_reference<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::ObjectKeyword => true,
         Kind::ArrayType => {
@@ -1745,7 +1773,7 @@ fn is_object_or_object_array_type_reference(node: P<Node>) -> bool {
     }
 }
 
-fn texts_equal(a: P<Node>, b: P<Node>) -> bool {
+fn texts_equal<'db>(a: P<'db, Node<'db>>, b: P<'db, Node<'db>>) -> bool {
     let mut a = a;
     let mut b = b;
     while !ast::is_identifier(a) || !ast::is_identifier(b) {

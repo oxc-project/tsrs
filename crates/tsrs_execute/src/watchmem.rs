@@ -26,11 +26,11 @@ pub struct FileRegions(Mutex<FxHashMap<usize, Region>>);
 impl FileRegions {
     /// Runs `parse` (a compiler host's `get_source_file`) with a fresh region as the allocation target. `size` is the
     /// file's size on disk, for the region's first chunk.
-    pub(crate) fn parse(
+    pub(crate) fn parse<'db>(
         &self,
         size: usize,
-        parse: impl FnOnce() -> Option<P<SourceFile>>,
-    ) -> Option<P<SourceFile>> {
+        parse: impl FnOnce() -> Option<P<'db, SourceFile<'db>>>,
+    ) -> Option<P<'db, SourceFile<'db>>> {
         // Large slabs: the file is kept for the session or the build, while the programs whose loader parsed it on
         // this thread are freed long before. In the standard slabs their regions use, it would keep those slabs resident.
         let region = Region::new_in_large_slabs(first_chunk(size));
@@ -48,11 +48,11 @@ impl FileRegions {
 
     /// `parse` with a fresh region, for a content-mapped file: its canonical and supplemental files share the region,
     /// which is freed once none of them is reachable.
-    pub(crate) fn parse_content_mapped(
+    pub(crate) fn parse_content_mapped<'db>(
         &self,
         size: usize,
-        parse: impl FnOnce() -> Result<SourceFiles, contentmapper::Error>,
-    ) -> Result<SourceFiles, contentmapper::Error> {
+        parse: impl FnOnce() -> Result<SourceFiles<'db>, contentmapper::Error>,
+    ) -> Result<SourceFiles<'db>, contentmapper::Error> {
         let region = Region::new(first_chunk(size));
         let files = {
             let _scope = region.enter();
@@ -136,43 +136,68 @@ fn first_chunk(text_len: usize) -> usize {
     text_len.saturating_mul(10).saturating_add(4 << 10).min(64 << 20)
 }
 
-type FreeJob = Box<dyn FnOnce() + Send>;
+type FreeJob<'db> = Box<dyn FnOnce() + Send + 'db>;
+type Worker<'db> = mpsc::Sender<Option<FreeJob<'db>>>;
 
-/// Runs the frees of a watch session on one thread, in the order they were queued: a file region is freed only after
-/// the programs that were replaced before it was found unreachable (they may refer to it). Freeing a large program's
-/// checker regions takes a while (~150 ms on a 9k-file project) and nothing waits for it. A `tsc -b` that is not a
-/// watch session queues completed programs here from `Orchestrator::build_or_clean_project`. The test
-/// harness frees in place, for deterministic runs, and so does a build without threads (WebAssembly). The thread starts
-/// with the first queued free, so a build that frees nothing (an API build, which creates one with its orchestrator)
-/// starts none: in the WebAssembly module, which cannot spawn threads, `-b` panicked creating it.
-pub struct Freer {
-    in_place: bool,
-    tx: std::sync::OnceLock<Mutex<mpsc::Sender<FreeJob>>>,
+struct StopWorkers<'db>(Vec<Worker<'db>>);
+impl Drop for StopWorkers<'_> {
+    fn drop(&mut self) {
+        for tx in &self.0 {
+            let _ = tx.send(None);
+        }
+    }
+}
+
+pub struct Freer<'db> {
+    free: Option<Worker<'db>>,
+    signatures: Option<Worker<'db>>,
     bounded_pending: Arc<AtomicUsize>,
 }
 
-impl Freer {
-    pub(crate) fn new(in_place: bool) -> Freer {
-        Freer {
-            in_place: in_place || tsrs_core::NO_THREADS,
-            tx: std::sync::OnceLock::new(),
-            bounded_pending: Arc::new(AtomicUsize::new(0)),
-        }
+impl<'db> Freer<'db> {
+    pub(crate) fn inline() -> Self {
+        Self { free: None, signatures: None, bounded_pending: Arc::default() }
     }
 
-    fn sender(&self) -> &Mutex<mpsc::Sender<FreeJob>> {
-        self.tx.get_or_init(|| {
-            let (tx, rx) = mpsc::channel::<FreeJob>();
-            std::thread::Builder::new()
-                .name("tsrs-free-program".to_string())
-                .spawn(move || {
-                    for job in rx {
-                        job();
-                    }
-                })
-                .expect("failed to spawn a thread");
-            Mutex::new(tx)
+    // Workers only see borrows from the enclosing build. End both queues
+    // before joining, even if a cancelled job holds a sender.
+    pub(crate) fn with_workers<R>(in_place: bool, watch: bool, f: impl FnOnce(Self) -> R) -> R {
+        if in_place || tsrs_core::NO_THREADS {
+            return f(Self::inline());
+        }
+        std::thread::scope(|scope| {
+            let mut guard = StopWorkers(Vec::new());
+            let mut launch = |name: &str| {
+                let (tx, rx) = mpsc::channel::<Option<FreeJob<'db>>>();
+                std::thread::Builder::new()
+                    .name(name.to_string())
+                    .spawn_scoped(scope, move || {
+                        while let Ok(Some(job)) = rx.recv() {
+                            job();
+                        }
+                    })
+                    .expect("failed to start a build worker");
+                guard.0.push(tx.clone());
+                tx
+            };
+            let free = Some(launch("tsrs-free-program"));
+            let signatures = watch.then(|| launch("tsrs-signatures"));
+            f(Self { free, signatures, bounded_pending: Arc::default() })
         })
+    }
+
+    pub(crate) fn signatures(&self, job: impl FnOnce() + Send + 'db) -> mpsc::Receiver<()> {
+        let (done, rx) = mpsc::channel();
+        let run = move || {
+            job();
+            let _ = done.send(());
+        };
+        if let Some(tx) = &self.signatures {
+            tx.send(Some(Box::new(run))).expect("the signature worker ended");
+        } else {
+            run();
+        }
+        rx
     }
 
     /// tsrs-only: once the frees queued so far are done, after each cycle (and the first build):
@@ -193,20 +218,19 @@ impl Freer {
         });
     }
 
-    pub(crate) fn run(&self, job: impl FnOnce() + Send + 'static) {
-        if self.in_place {
+    pub(crate) fn run(&self, job: impl FnOnce() + Send + 'db) {
+        if let Some(tx) = &self.free {
+            tx.send(Some(Box::new(job))).expect("the free thread ended");
+        } else {
             job();
-            return;
         }
-        // The thread only ends when the sender is dropped, with the session.
-        self.sender().lock().unwrap().send(Box::new(job)).expect("the free thread ended");
     }
 
     // Ordinary CLI builds only: their completed programs can be freed independently. Watch-mode jobs must stay in
     // FIFO order, so they use `run`. Once the free thread falls behind, builders free their own programs instead of
     // retaining an unbounded number of programs in its queue.
-    pub(crate) fn run_bounded(&self, max_pending: usize, job: impl FnOnce() + Send + 'static) {
-        if self.in_place
+    pub(crate) fn run_bounded(&self, max_pending: usize, job: impl FnOnce() + Send + 'db) {
+        if self.free.is_none()
             || self
                 .bounded_pending
                 .try_update(Ordering::SeqCst, Ordering::SeqCst, |pending| {

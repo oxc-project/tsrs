@@ -9,7 +9,7 @@ use std::time::Duration;
 use tsrs_ast::MappedDiagnosticDirectivePolicy;
 use tsrs_core::context::Context;
 use tsrs_core::json::{self, Value};
-use tsrs_core::{CompilerOptions, JsxEmit, Locale, P, ScriptTarget, Tristate, tspath};
+use tsrs_core::{CompilerOptions, JsxEmit, Locale, ScriptTarget, Tristate, tspath};
 use tsrs_ipc::{self as ipc, Closer, Conn, Handler, Protocol, ReadWriteCloser};
 use tsrs_spanmap::{Feature, Fidelity, Kind, Segment};
 use tsrs_tsoptions::gojson::compiler_options_to_go_json;
@@ -54,8 +54,8 @@ fn request<'a>(file_name: &'a str, content: &'a str) -> Request<'a> {
     Request { file_name, content }
 }
 
-fn compiler_options(options: CompilerOptions) -> P<CompilerOptions> {
-    P::new(options)
+fn compiler_options(options: CompilerOptions) -> Arc<CompilerOptions> {
+    Arc::new(options)
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -445,10 +445,12 @@ impl Closer for CountingReadWriteCloser {
 // host_test.go:279
 #[test]
 fn test_runner_transform() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let r = new_host(&Context::background(), fake_spawner(None), Locale::DEFAULT);
 
     let mapper = &new_mapper("", &[".vue"], "vue", "1.0.0", &["vue-mapper"]);
-    let result = r.transform(mapper, request("/a.vue", "export const x = 1;")).unwrap();
+    let result = r.transform(db, mapper, request("/a.vue", "export const x = 1;")).unwrap();
     assert_eq!(result.text, "export const x = 1;");
     assert_eq!(result.virtual_extension, ".ts");
     assert!(result.mappings.is_some());
@@ -461,6 +463,8 @@ fn test_runner_transform() {
 // host_test.go:295
 #[test]
 fn test_host_logging() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let logs = Arc::new(Mutex::new(Vec::<String>::new()));
     let logger = {
         let logs = Arc::clone(&logs);
@@ -481,7 +485,7 @@ fn test_host_logging() {
         HostOptions { logger: Some(logger) },
     );
     let mapper = &new_mapper("configured", &[".vue"], "resolved", "1.0.0", &["mapper"]);
-    host.transform(mapper, request("/a.vue", "export const x = 1;")).unwrap();
+    host.transform(db, mapper, request("/a.vue", "export const x = 1;")).unwrap();
 
     let joined = lock(&logs).join("\n");
     assert!(
@@ -503,6 +507,8 @@ fn test_host_logging() {
 // host_test.go:325 (Go's io.Discard is None.)
 #[test]
 fn test_host_discards_stderr_without_logging() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let spawner = Arc::new(SpawnerFunc(
         |command: &[String], dir: &str, stderr: Option<Box<dyn Write + Send>>| {
             assert!(stderr.is_none());
@@ -511,7 +517,7 @@ fn test_host_discards_stderr_without_logging() {
     ));
     let host = new_host(&Context::background(), spawner, Locale::DEFAULT);
     let mapper = &new_mapper("configured", &[".vue"], "resolved", "1.0.0", &["mapper"]);
-    host.transform(mapper, request("/a.vue", "export const x = 1;")).unwrap();
+    host.transform(db, mapper, request("/a.vue", "export const x = 1;")).unwrap();
     host.close().unwrap();
 }
 
@@ -520,6 +526,8 @@ fn test_host_discards_stderr_without_logging() {
 // host_test.go:356
 #[test]
 fn test_runner_transform_response_validation() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let mapper = &new_mapper("", &[".vue"], "mapper", "", &["mapper"]);
 
     // malformed result fails the request
@@ -530,7 +538,7 @@ fn test_runner_transform_response_validation() {
         })))),
         Locale::DEFAULT,
     );
-    host.transform(mapper, request("/a.vue", "a")).unwrap_err();
+    assert!(host.transform(db, mapper, request("/a.vue", "a")).is_err());
     host.close().unwrap();
 }
 
@@ -568,6 +576,8 @@ fn raw_result_spawner(result: impl Fn(&str) -> String + Send + Sync + 'static) -
 // the same responses at the pinned commit.
 #[test]
 fn test_runner_transform_reads_integers_from_their_literals() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let directives = |directives: &str| {
         format!(
             r#""mappings":[[0,1,0,1,0]],"diagnosticDirectives":{{"unusedExpectDirectiveDiagnostics":[],"directives":[{directives}]}}"#
@@ -662,7 +672,7 @@ fn test_runner_transform_reads_integers_from_their_literals() {
             }),
             Locale::DEFAULT,
         );
-        let result = host.transform(mapper, request("/a.vue", "x"));
+        let result = host.transform(db, mapper, request("/a.vue", "x"));
         match want {
             Ok(tuple) => {
                 let result = result.unwrap_or_else(|err| panic!("{body}: {err}"));
@@ -720,6 +730,8 @@ impl Write for SharedWriter {
 // host_test.go:372
 #[test]
 fn test_host_closes_process_when_read_loop_fails() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let (closed_tx, closed) = mpsc::channel();
     let closed_tx = Mutex::new(closed_tx);
     let spawner =
@@ -753,7 +765,7 @@ fn test_host_closes_process_when_read_loop_fails() {
         }));
     let host = new_host(&Context::background(), spawner, Locale::DEFAULT);
     let mapper = &new_mapper("", &[], "mapper", "", &["mapper"]);
-    assert!(host.transform(mapper, request("/a.vue", "")).is_err());
+    assert!(host.transform(db, mapper, request("/a.vue", "")).is_err());
     // Go waits without a deadline in a synctest bubble, which reports a deadlock rather than slowness; the long
     // deadline only keeps a regression from hanging the test.
     closed
@@ -786,6 +798,8 @@ impl Closer for ExitOnCloseReadWriteCloser {
 // `test_done`. The test takes the initialize timeout, ten seconds, where Go's runs on synctest's fake clock.)
 #[test]
 fn test_host_reports_initialization_timeout_before_closing_process() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let (test_done, done) = mpsc::channel::<()>();
     let done = Arc::new(Mutex::new(done));
     let spawner =
@@ -806,7 +820,7 @@ fn test_host_reports_initialization_timeout_before_closing_process() {
         }));
     let host = new_host(&Context::background(), spawner, Locale::DEFAULT);
     let mapper = &new_mapper("", &[], "mapper", "", &["mapper"]);
-    let err = host.transform(mapper, request("/a.vue", "")).unwrap_err();
+    let err = host.transform(db, mapper, request("/a.vue", "")).unwrap_err();
     let initialize_error =
         err.as_initialize_error().unwrap_or_else(|| panic!("expected InitializeError, got {err}"));
     assert_eq!(initialize_error.kind, InitializeErrorKind::NoResponse);
@@ -834,6 +848,8 @@ impl Closer for ExitedReadWriteCloser {
 // host_test.go:424
 #[test]
 fn test_host_reports_process_exit_before_initialization() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let spawner =
         Arc::new(SpawnerFunc(|_: &[String], _: &str, _: Option<Box<dyn Write + Send>>| {
             let (client, server) = ipc::pipe().map_err(|err| err.to_string())?;
@@ -844,7 +860,7 @@ fn test_host_reports_process_exit_before_initialization() {
         }));
     let host = new_host(&Context::background(), spawner, Locale::DEFAULT);
     let mapper = &new_mapper("", &[], "mapper", "", &["mapper"]);
-    let err = host.transform(mapper, request("/a.vue", "")).unwrap_err();
+    let err = host.transform(db, mapper, request("/a.vue", "")).unwrap_err();
     let initialize_error =
         err.as_initialize_error().unwrap_or_else(|| panic!("expected InitializeError, got {err}"));
     assert_eq!(initialize_error.kind, InitializeErrorKind::ProcessExit);
@@ -855,6 +871,8 @@ fn test_host_reports_process_exit_before_initialization() {
 // host_test.go:476
 #[test]
 fn test_runner_transform_diagnostic_directives() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let mapper = &new_mapper("", &[".vue"], "mapper", "", &["mapper"]);
     let transform = |output: MappedOutput| -> Result<TransformResultFiles, Error> {
         let host = new_host(
@@ -865,7 +883,7 @@ fn test_runner_transform_diagnostic_directives() {
             })))),
             Locale::DEFAULT,
         );
-        let result = host.transform(mapper, request("/a.vue", "directive\nsource"));
+        let result = host.transform(db, mapper, request("/a.vue", "directive\nsource"));
         host.close().unwrap();
         result
     };
@@ -1076,6 +1094,8 @@ fn test_mapped_diagnostic_directive_json() {
 // host_test.go:686
 #[test]
 fn test_runner_transform_supplemental_outputs() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let host = new_host(
         &Context::background(),
         fake_spawner(Some(Arc::new(response_mapper(|_| {
@@ -1116,7 +1136,7 @@ fn test_runner_transform_supplemental_outputs() {
         Locale::DEFAULT,
     );
     let mapper = &new_mapper("", &[".vue"], "mapper", "", &["mapper"]);
-    let result = host.transform(mapper, request("/component.vue", "component")).unwrap();
+    let result = host.transform(db, mapper, request("/component.vue", "component")).unwrap();
     assert_eq!(result.supplemental.len(), 2);
     assert_eq!(result.supplemental[0].text, "declare const first: string;");
     assert_eq!(result.supplemental[0].virtual_extension, ".ts");
@@ -1134,6 +1154,8 @@ fn test_runner_transform_supplemental_outputs() {
 // host_test.go:717
 #[test]
 fn test_runner_transform_invalid_supplemental_diagnostic_directive() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let host = new_host(
         &Context::background(),
         fake_spawner(Some(Arc::new(response_mapper(|_| {
@@ -1164,7 +1186,7 @@ fn test_runner_transform_invalid_supplemental_diagnostic_directive() {
         Locale::DEFAULT,
     );
     let mapper = &new_mapper("", &[".vue"], "mapper", "", &["mapper"]);
-    let err = host.transform(mapper, request("/component.vue", "component")).unwrap_err();
+    let err = host.transform(db, mapper, request("/component.vue", "component")).unwrap_err();
     let directive_error = err.as_diagnostic_directive_error().unwrap_or_else(|| panic!("{err}"));
     assert_eq!(directive_error.kind, DiagnosticDirectiveErrorKind::ExpectMissingUnusedDiagnostic);
     assert_eq!(directive_error.index, 0);
@@ -1175,6 +1197,8 @@ fn test_runner_transform_invalid_supplemental_diagnostic_directive() {
 // host_test.go:743
 #[test]
 fn test_runner_transform_span_map_tuples() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     for supplemental in [false, true] {
         let output = MappedOutput {
             text: "abcde".to_string(),
@@ -1204,7 +1228,7 @@ fn test_runner_transform_span_map_tuples() {
             Locale::DEFAULT,
         );
         let mapper = &new_mapper("", &[], "mapper", "", &["mapper"]);
-        let err = host.transform(mapper, request("/a.vue", "abcde")).unwrap_err();
+        let err = host.transform(db, mapper, request("/a.vue", "abcde")).unwrap_err();
         assert!(
             err.to_string().contains("span map segment 0: expected 5 or 6 values, got 4"),
             "supplemental={supplemental}: {err}"
@@ -1216,6 +1240,8 @@ fn test_runner_transform_span_map_tuples() {
 // host_test.go:772
 #[test]
 fn test_runner_rejects_invalid_virtual_extension() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     for supplemental in [false, true] {
         for extension in ["", ".coffee"] {
             let host = new_host(
@@ -1247,7 +1273,8 @@ fn test_runner_rejects_invalid_virtual_extension() {
                 Locale::DEFAULT,
             );
             let mapper = &new_mapper("", &[".vue"], "mapper", "", &["mapper"]);
-            let err = host.transform(mapper, request("/component.vue", "component")).unwrap_err();
+            let err =
+                host.transform(db, mapper, request("/component.vue", "component")).unwrap_err();
             assert!(
                 err.to_string().contains("invalid virtual extension"),
                 "supplemental={supplemental}/{extension}: {err}"
@@ -1260,6 +1287,8 @@ fn test_runner_rejects_invalid_virtual_extension() {
 // host_test.go:799
 #[test]
 fn test_runner_position_encodings() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     for encoding in [PositionEncoding::UTF8, PositionEncoding::UTF16] {
         let r = new_host(
             &Context::background(),
@@ -1270,7 +1299,7 @@ fn test_runner_position_encodings() {
             Locale::DEFAULT,
         );
         let mapper = &new_mapper("", &[], &encoding.0, "", &["mapper"]);
-        let result = r.transform(mapper, request("/a.vue", "éx")).unwrap();
+        let result = r.transform(db, mapper, request("/a.vue", "éx")).unwrap();
         let mappings = result.mappings.unwrap();
         let segments = mappings.segments();
         assert_eq!(segments.len(), 2);
@@ -1297,6 +1326,8 @@ fn test_runner_position_encodings() {
 // host_test.go:834
 #[test]
 fn test_runner_rejects_unsupported_position_encoding() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let encoding = PositionEncoding(std::borrow::Cow::Borrowed("utf-32"));
     let r = new_host(
         &Context::background(),
@@ -1304,7 +1335,7 @@ fn test_runner_rejects_unsupported_position_encoding() {
         Locale::DEFAULT,
     );
     let mapper = &new_mapper("", &[], "invalid", "", &["mapper"]);
-    let err = r.transform(mapper, request("/a.vue", "x")).unwrap_err();
+    let err = r.transform(db, mapper, request("/a.vue", "x")).unwrap_err();
     assert!(err.to_string().contains("unsupported position encoding"), "{err}");
     r.close().unwrap();
 }
@@ -1312,6 +1343,8 @@ fn test_runner_rejects_unsupported_position_encoding() {
 // host_test.go:843
 #[test]
 fn test_runner_rejects_invalid_diagnostic_source() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     for source in ["", " ", "ts", "TS", "d.ts", "json", "typescript", "TypeScript", "tsc", "TSC"] {
         let handler =
             UnicodeMapper { encoding: PositionEncoding::UTF8, source: Some(source.to_string()) };
@@ -1321,7 +1354,7 @@ fn test_runner_rejects_invalid_diagnostic_source() {
             Locale::DEFAULT,
         );
         let mapper = &new_mapper("", &[], "invalid", "", &["mapper"]);
-        let err = r.transform(mapper, request("/a.vue", "x")).unwrap_err().to_string();
+        let err = r.transform(db, mapper, request("/a.vue", "x")).unwrap_err().to_string();
         if source.trim().is_empty() {
             assert!(err.contains("diagnostic source must not be empty"), "{source:?}: {err}");
         } else {
@@ -1334,6 +1367,8 @@ fn test_runner_rejects_invalid_diagnostic_source() {
 // host_test.go:862
 #[test]
 fn test_runner_rejects_positions_inside_unicode_characters() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     for (encoding, content) in [(PositionEncoding::UTF8, "é"), (PositionEncoding::UTF16, "😀")] {
         let r = new_host(
             &Context::background(),
@@ -1341,7 +1376,7 @@ fn test_runner_rejects_positions_inside_unicode_characters() {
             Locale::DEFAULT,
         );
         let mapper = &new_mapper("", &[], &encoding.0, "", &["mapper"]);
-        let err = r.transform(mapper, request("/a.vue", content)).unwrap_err();
+        let err = r.transform(db, mapper, request("/a.vue", content)).unwrap_err();
         assert!(err.to_string().contains("splits a Unicode code point"), "{encoding}: {err}");
         r.close().unwrap();
     }
@@ -1350,6 +1385,8 @@ fn test_runner_rejects_positions_inside_unicode_characters() {
 // host_test.go:882
 #[test]
 fn test_runner_consolidates_by_identity() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let spawner = fake_spawner(None);
     let r =
         new_host(&Context::background(), Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
@@ -1369,7 +1406,7 @@ fn test_runner_consolidates_by_identity() {
         .unwrap();
 
     for i in [0, 1, 0, 2] {
-        project.transform(&mappers[i], request("/x", "y")).unwrap();
+        project.transform(db, &mappers[i], request("/x", "y")).unwrap();
     }
     assert_eq!(spawner.spawns.load(SeqCst), 2, "expected one process per identity");
     project.close().unwrap();
@@ -1378,6 +1415,8 @@ fn test_runner_consolidates_by_identity() {
 
 #[test]
 fn option_diagnostic_keeps_the_original_mapper_after_close() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let mapper_process = RecordingMapper {
         option_diagnostics: vec![OptionDiagnosticResult {
             code: 42,
@@ -1398,7 +1437,7 @@ fn option_diagnostic_keeps_the_original_mapper_after_close() {
     let weak_mappers = Arc::downgrade(&mappers);
     let project =
         host.project(ProjectSpec { mappers: Arc::clone(&mappers), ..Default::default() }).unwrap();
-    project.transform(&mappers[1], request("/x", "y")).unwrap();
+    project.transform(db, &mappers[1], request("/x", "y")).unwrap();
     let diagnostics = project.diagnostics();
     assert_eq!(diagnostics.len(), 1);
     assert!(std::ptr::eq(std::ptr::from_ref(&mappers[1]), diagnostics[0].mapper()));
@@ -1413,6 +1452,8 @@ fn option_diagnostic_keeps_the_original_mapper_after_close() {
 
 #[test]
 fn project_handles_release_on_unwind() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let spawner = fake_spawner(None);
     let host =
         new_host(&Context::background(), Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
@@ -1428,7 +1469,7 @@ fn project_handles_release_on_unwind() {
     drop(second);
     {
         let list = weak_mappers.upgrade().unwrap();
-        clone.transform(&list[0], request("/x", "y")).unwrap();
+        clone.transform(db, &list[0], request("/x", "y")).unwrap();
     }
     assert_eq!(spawner.closes.load(SeqCst), 0);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
@@ -1444,6 +1485,8 @@ fn project_handles_release_on_unwind() {
 // host_test.go:902
 #[test]
 fn test_runner_lease_lifecycle() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let spawner = fake_spawner(None);
     let r =
         new_host(&Context::background(), Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
@@ -1456,7 +1499,7 @@ fn test_runner_lease_lifecycle() {
     let release_vue_b = r.acquire(&[vue_b]);
     let release_svelte = r.acquire(&[svelte]);
     for mapper in [vue_a, svelte] {
-        r.transform(mapper, request("/x", "y")).unwrap();
+        r.transform(db, mapper, request("/x", "y")).unwrap();
     }
     assert_eq!(spawner.spawns.load(SeqCst), 2);
 
@@ -1469,7 +1512,7 @@ fn test_runner_lease_lifecycle() {
     assert_eq!(spawner.closes.load(SeqCst), 2, "final vue owner should close once");
 
     let release_new = r.acquire(&[vue_a]);
-    r.transform(vue_a, request("/x", "y")).unwrap();
+    r.transform(db, vue_a, request("/x", "y")).unwrap();
     assert_eq!(spawner.spawns.load(SeqCst), 3, "reacquiring should spawn a fresh process lazily");
     release_new();
     assert_eq!(spawner.closes.load(SeqCst), 3);
@@ -1649,6 +1692,8 @@ fn project_mapper(
 // host_test.go:1041
 #[test]
 fn test_project_lifecycle() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let mapper_process = Arc::new(RecordingMapper { dynamic_config: true, ..Default::default() });
     let spawner = fake_spawner(Some(Arc::clone(&mapper_process) as Arc<dyn TestMapper>));
     let host =
@@ -1673,7 +1718,7 @@ fn test_project_lifecycle() {
     let dynamic_a_options = compiler_options(tsrs_core::CompilerOptions::default());
     let project = |config_file_name: &str,
                    mappers: Arc<[Mapper]>,
-                   compiler_options: Option<P<CompilerOptions>>| {
+                   compiler_options: Option<Arc<CompilerOptions>>| {
         host.project(ProjectSpec {
             config_file_name: config_file_name.to_string(),
             mappers,
@@ -1681,11 +1726,15 @@ fn test_project_lifecycle() {
         })
         .unwrap()
     };
-    let project_a = project("/repo/a/tsconfig.json", Arc::clone(&mappers), Some(dynamic_a_options));
+    let project_a = project(
+        "/repo/a/tsconfig.json",
+        Arc::clone(&mappers),
+        Some(Arc::clone(&dynamic_a_options)),
+    );
     let project_a_reversed = project(
         "/repo/reversed/tsconfig.json",
         Arc::from([mappers[1].clone(), mappers[0].clone()]),
-        Some(dynamic_a_options),
+        Some(Arc::clone(&dynamic_a_options)),
     );
     let project_different_options = project(
         "/repo/options/tsconfig.json",
@@ -1697,8 +1746,11 @@ fn test_project_lifecycle() {
         Arc::from([mappers[0].clone()]),
         Some(compiler_options(tsrs_core::CompilerOptions::default())),
     );
-    let project_a_again =
-        project("/repo/a/tsconfig.json", Arc::clone(&mappers), Some(dynamic_a_options));
+    let project_a_again = project(
+        "/repo/a/tsconfig.json",
+        Arc::clone(&mappers),
+        Some(Arc::clone(&dynamic_a_options)),
+    );
     assert_eq!(
         spawner.spawns.load(SeqCst),
         0,
@@ -1720,7 +1772,7 @@ fn test_project_lifecycle() {
     assert_eq!(project_a_watched_files.len(), 1);
     assert_eq!(project_b_watched_files.len(), 1);
 
-    project_a.transform(&mappers[1], request("/repo/a/file.ext", "x")).unwrap();
+    project_a.transform(db, &mappers[1], request("/repo/a/file.ext", "x")).unwrap();
     {
         let state = lock(&mapper_process.mu);
         assert!(state.project_handles[..2].contains(&state.transform_handle));
@@ -1748,6 +1800,8 @@ fn test_project_lifecycle() {
 // host_test.go:1146
 #[test]
 fn test_project_methods_after_host_close() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let mapper_process = Arc::new(RecordingMapper { dynamic_config: true, ..Default::default() });
     let host =
         new_host(&Context::background(), fake_spawner(Some(mapper_process)), Locale::DEFAULT);
@@ -1760,7 +1814,7 @@ fn test_project_methods_after_host_close() {
             compiler_options: Some(compiler_options(tsrs_core::CompilerOptions::default())),
         })
         .unwrap();
-    project.transform(&mappers[0], request("/repo/file.ext", "x")).unwrap();
+    project.transform(db, &mappers[0], request("/repo/file.ext", "x")).unwrap();
     let identity = project.identity(&Mapper::default()).unwrap();
     assert_eq!(identity, "");
     host.close().unwrap();
@@ -1775,7 +1829,7 @@ fn test_project_methods_after_host_close() {
     let watched_files = project.watched_files().unwrap();
     assert_eq!(watched_files.len(), 0);
     assert_eq!(project.diagnostics().len(), 0);
-    let err = project.transform(&mappers[0], request("/repo/file.ext", "x")).unwrap_err();
+    let err = project.transform(db, &mappers[0], request("/repo/file.ext", "x")).unwrap_err();
     assert!(err.to_string().contains("content mapper project is closed"), "{err}");
     let _ = project.close();
 }
@@ -1803,7 +1857,14 @@ fn test_host_close_cancels_pending_requests() {
         let definition = new_mapper("", &[], "mapper", "", &["mapper"]);
         let transform_done = {
             let host = Arc::clone(&host);
-            thread::spawn(move || host.transform(&definition, request("/a.vue", "x")).map(|_| ()))
+            thread::spawn(move || {
+                host.transform(
+                    &tsrs_ast::FileStorage::new(8192),
+                    &definition,
+                    request("/a.vue", "x"),
+                )
+                .map(|_| ())
+            })
         };
         let _ = started.recv();
 
@@ -1854,8 +1915,14 @@ fn test_host_context_cancel_cancels_pending_requests() {
         {
             let host = Arc::clone(&host);
             thread::spawn(move || {
-                let _ = transform_done_tx
-                    .send(host.transform(&definition, request("/a.vue", "x")).map(|_| ()));
+                let _ = transform_done_tx.send(
+                    host.transform(
+                        &tsrs_ast::FileStorage::new(8192),
+                        &definition,
+                        request("/a.vue", "x"),
+                    )
+                    .map(|_| ()),
+                );
             });
         }
         let _ = started.recv();
@@ -1886,6 +1953,8 @@ fn project_error_kind(
     mapper_process: RecordingMapper,
     project_mapper_: Mapper,
 ) -> ProjectErrorKind {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let host = new_host(
         &Context::background(),
         fake_spawner(Some(Arc::new(mapper_process))),
@@ -1899,7 +1968,7 @@ fn project_error_kind(
             compiler_options: Some(compiler_options(tsrs_core::CompilerOptions::default())),
         })
         .unwrap();
-    let err = project.transform(&mappers[0], request("/repo/file.ext", "x")).unwrap_err();
+    let err = project.transform(db, &mappers[0], request("/repo/file.ext", "x")).unwrap_err();
     let transform_error =
         err.as_transform_error().unwrap_or_else(|| panic!("expected TransformError, got {err}"));
     let project_error = Error::Transform(transform_error.clone())
@@ -1973,6 +2042,8 @@ fn test_static_mapper_rejects_dynamic_project_response_fields() {
 // host_test.go:1312
 #[test]
 fn test_project_rejects_invalid_option_diagnostic_path() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let mapper_process = RecordingMapper {
         option_diagnostics: vec![OptionDiagnosticResult {
             path: vec![Value::Null],
@@ -1995,7 +2066,7 @@ fn test_project_rejects_invalid_option_diagnostic_path() {
             ..Default::default()
         })
         .unwrap();
-    let err = project.transform(&mappers[0], request("/repo/file.ext", "x")).unwrap_err();
+    let err = project.transform(db, &mappers[0], request("/repo/file.ext", "x")).unwrap_err();
     let transform_error =
         err.as_transform_error().unwrap_or_else(|| panic!("expected TransformError, got {err}"));
     let project_error =
@@ -2008,6 +2079,8 @@ fn test_project_rejects_invalid_option_diagnostic_path() {
 // host_test.go:1336 (Go `locale.Parse("cs-CZ")`: tsrs ports English only and keeps a locale's tag.)
 #[test]
 fn test_runner_forwards_project_options() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let mapper = Arc::new(RecordingMapper::default());
     let diagnostic_locale = Locale("cs-CZ".to_string());
     let r = new_host(
@@ -2027,11 +2100,11 @@ fn test_runner_forwards_project_options() {
     let project = r
         .project(ProjectSpec {
             mappers: Arc::clone(&mappers),
-            compiler_options: Some(options),
+            compiler_options: Some(Arc::clone(&options)),
             ..Default::default()
         })
         .unwrap();
-    project.transform(&mappers[0], request("/a.vue", "x")).unwrap();
+    project.transform(db, &mappers[0], request("/a.vue", "x")).unwrap();
 
     let want = json::marshal(&compiler_options_to_go_json(&options)).unwrap();
     {
@@ -2049,6 +2122,8 @@ fn test_runner_forwards_project_options() {
 // host_test.go:1368
 #[test]
 fn test_host_set_locale_restarts_mapper() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let mapper = Arc::new(RecordingMapper::default());
     let spawner = fake_spawner(Some(Arc::clone(&mapper) as Arc<dyn TestMapper>));
     let r =
@@ -2057,13 +2132,13 @@ fn test_host_set_locale_restarts_mapper() {
     let definition = new_mapper("", &[], "vue", "1.0.0", &["vue-mapper"]);
     let release = r.acquire(&[&definition]);
 
-    r.transform(&definition, request("/a.vue", "x")).unwrap();
+    r.transform(db, &definition, request("/a.vue", "x")).unwrap();
     assert_eq!(spawner.spawns.load(SeqCst), 1);
 
     r.set_locale(Locale("fr".to_string()));
     assert_eq!(spawner.closes.load(SeqCst), 1);
 
-    r.transform(&definition, request("/a.vue", "x")).unwrap();
+    r.transform(db, &definition, request("/a.vue", "x")).unwrap();
     assert_eq!(spawner.spawns.load(SeqCst), 2);
     assert_eq!(lock(&mapper.mu).received_locale, "fr");
     release();
@@ -2088,7 +2163,10 @@ fn test_host_set_locale_waits_for_transform() {
 
     let transform_done = {
         let r = Arc::clone(&r);
-        thread::spawn(move || r.transform(&definition, request("/a.vue", "x")).map(|_| ()))
+        thread::spawn(move || {
+            r.transform(&tsrs_ast::FileStorage::new(8192), &definition, request("/a.vue", "x"))
+                .map(|_| ())
+        })
     };
     let _ = started.recv();
 

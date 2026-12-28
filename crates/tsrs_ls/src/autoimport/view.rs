@@ -19,29 +19,29 @@ use super::util::add_package_json_dependencies;
 use crate::lsutil;
 
 // view.go:21
-pub struct View {
+pub struct View<'db> {
     registry: Option<Arc<Registry>>,
-    pub(crate) importing_file: P<SourceFile>,
+    pub(crate) importing_file: P<'db, SourceFile<'db>>,
     pub(crate) importing_file_path: Path,
-    pub(crate) program: Arc<Program>,
+    pub(crate) program: Arc<Program<'db>>,
     pub(crate) preferences: modulespecifiers::UserPreferences,
     project_id: ProjectID,
 
     allowed_endings: OnceCell<Vec<ModuleSpecifierEnding>>,
     pub(crate) conditions: Set<String>,
     pub(crate) should_use_uri_style_node_core_modules: Tristate,
-    existing_imports: OnceCell<FxHashMap<ModuleID, Vec<ExistingImport>>>,
+    existing_imports: OnceCell<FxHashMap<ModuleID, Vec<ExistingImport<'db>>>>,
     should_use_require_for_fixes: OnceCell<bool>,
 }
 
 // view.go:37
-pub fn new_view(
+pub fn new_view<'db>(
     registry: Option<Arc<Registry>>,
-    importing_file: P<SourceFile>,
+    importing_file: P<'db, SourceFile<'db>>,
     project_id: ProjectID,
-    program: &Program,
+    program: &Program<'db>,
     preferences: modulespecifiers::UserPreferences,
-) -> View {
+) -> View<'db> {
     let mut importing_file_path = importing_file.path().clone();
     if let Some(canonical) = importing_file.canonical_source_file() {
         importing_file_path = canonical.path().clone();
@@ -67,7 +67,7 @@ pub fn new_view(
     }
 }
 
-impl View {
+impl<'db> View<'db> {
     pub(crate) fn registry(&self) -> &Registry {
         // Go dereferences the registry pointer; a view without a registry is never searched.
         self.registry.as_deref().expect("nil registry")
@@ -199,12 +199,12 @@ impl View {
     // view.go:180
     pub(crate) fn get_completions(
         &self,
-        checker: &mut Checker,
+        checker: &mut Checker<'db>,
         prefix: &str,
         position: lsproto::Position,
         for_jsx: bool,
         is_type_only_location: bool,
-    ) -> Vec<FixAndExport> {
+    ) -> Vec<FixAndExport<'db>> {
         #[derive(Clone, PartialEq, Eq, Hash)]
         struct ExportGroupKey {
             target: ExportID,
@@ -277,12 +277,13 @@ impl View {
             grouped.entry(key).or_default().push(e);
         }
 
-        let mut fixes: Vec<FixAndExport> = Vec::new();
-        let compare_fixes =
-            |a: &FixAndExport, b: &FixAndExport| self.compare_fixes_for_ranking(&a.fix, &b.fix);
+        let mut fixes: Vec<FixAndExport<'db>> = Vec::new();
+        let compare_fixes = |a: &FixAndExport<'db>, b: &FixAndExport<'db>| {
+            self.compare_fixes_for_ranking(&a.fix, &b.fix)
+        };
 
         for exps in grouped.values() {
-            let mut fixes_for_group: Vec<FixAndExport> = Vec::with_capacity(exps.len());
+            let mut fixes_for_group: Vec<FixAndExport<'db>> = Vec::with_capacity(exps.len());
             fixes_for_group.extend(exps.iter().flat_map(|e| {
                 self.get_fixes(checker, e, for_jsx, is_type_only_location, Some(position))
                     .into_iter()
@@ -304,7 +305,7 @@ impl View {
 
     pub(crate) fn existing_imports_cell(
         &self,
-    ) -> &OnceCell<FxHashMap<ModuleID, Vec<ExistingImport>>> {
+    ) -> &OnceCell<FxHashMap<ModuleID, Vec<ExistingImport<'db>>>> {
         &self.existing_imports
     }
 
@@ -323,7 +324,7 @@ pub enum QueryKind {
 
 // view.go:175
 #[derive(Clone)]
-pub struct FixAndExport {
-    pub(crate) fix: Arc<Fix>,
+pub struct FixAndExport<'db> {
+    pub(crate) fix: Arc<Fix<'db>>,
     pub(crate) export: Arc<Export>,
 }

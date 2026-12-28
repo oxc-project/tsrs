@@ -2,7 +2,6 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use tsrs_compiler::{CompilerHost, ProgramOptions, new_compiler_host, new_program};
-use tsrs_core::P;
 use tsrs_core::context::Context;
 use tsrs_lsproto as lsproto;
 use tsrs_tsoptions::{self as tsoptions, ParseConfigHost};
@@ -91,6 +90,9 @@ impl ParseConfigHost for ParseConfigHostImpl {
 fn test_implementations_worklist_does_not_blow_up() {
     const K: usize = 40;
 
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let measure = |k: usize| -> (usize, usize) {
         let mut b = String::new();
         b.push_str("interface I { m(): void; }\n");
@@ -113,6 +115,7 @@ fn test_implementations_worklist_does_not_blow_up() {
         let config_host: &'static ParseConfigHostImpl =
             Box::leak(Box::new(ParseConfigHostImpl { fs: std::sync::Arc::clone(&fs) }));
         let (parsed, errors) = tsoptions::get_parsed_command_line_of_config_file(
+            db,
             "/tsconfig.json",
             None,
             None,
@@ -121,6 +124,7 @@ fn test_implementations_worklist_does_not_blow_up() {
         );
         assert_eq!(errors.len(), 0);
         let host: Arc<dyn CompilerHost> = new_compiler_host(
+            db,
             "/",
             std::sync::Arc::clone(&fs),
             &bundled::lib_path(),
@@ -129,8 +133,9 @@ fn test_implementations_worklist_does_not_blow_up() {
             None,
         );
         let program = new_program(
+            db,
             &tsrs_compiler::Context::default(),
-            ProgramOptions::new(P::new(parsed.unwrap()), host),
+            ProgramOptions::new(db.store_config(parsed.unwrap()), host),
         )
         .unwrap();
         program.bind_source_files();

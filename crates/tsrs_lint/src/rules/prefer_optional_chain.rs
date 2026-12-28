@@ -61,16 +61,16 @@ impl OperandType {
     }
 }
 #[derive(Clone, Copy)]
-struct Operand {
+struct Operand<'db> {
     typ: OperandType,
-    node: P<Node>,
-    compared_expr: Option<P<Node>>,
+    node: P<'db, Node<'db>>,
+    compared_expr: Option<P<'db, Node<'db>>>,
 }
-impl Operand {
-    fn new(typ: OperandType, node: P<Node>, compared_expr: P<Node>) -> Self {
+impl<'db> Operand<'db> {
+    fn new(typ: OperandType, node: P<'db, Node<'db>>, compared_expr: P<'db, Node<'db>>) -> Self {
         Self { typ, node, compared_expr: Some(compared_expr) }
     }
-    fn invalid(node: P<Node>) -> Self {
+    fn invalid(node: P<'db, Node<'db>>) -> Self {
         Self { typ: Invalid, node, compared_expr: None }
     }
 }
@@ -82,12 +82,12 @@ enum NodeComparisonResult {
     Invalid,
 }
 #[derive(Clone, Copy)]
-struct BinaryParts {
+struct BinaryParts<'db> {
     operator: Kind,
-    left: P<Node>,
-    right: P<Node>,
+    left: P<'db, Node<'db>>,
+    right: P<'db, Node<'db>>,
 }
-fn unwrap_binary(node: P<Node>) -> Option<BinaryParts> {
+fn unwrap_binary<'db>(node: P<'db, Node<'db>>) -> Option<BinaryParts<'db>> {
     let node = ast::skip_parentheses(node);
     if node.kind() != Kind::BinaryExpression {
         return None;
@@ -99,19 +99,19 @@ fn unwrap_binary(node: P<Node>) -> Option<BinaryParts> {
         right: ast::skip_parentheses(bin.right()),
     })
 }
-fn is_null(node: P<Node>) -> bool {
+fn is_null<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::NullKeyword
 }
-fn is_undefined_identifier(node: P<Node>) -> bool {
+fn is_undefined_identifier<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::Identifier && node.text() == "undefined"
 }
-fn is_undefined(node: P<Node>) -> bool {
+fn is_undefined<'db>(node: P<'db, Node<'db>>) -> bool {
     is_undefined_identifier(node) || node.kind() == Kind::VoidExpression
 }
-fn is_nullish(node: P<Node>) -> bool {
+fn is_nullish<'db>(node: P<'db, Node<'db>>) -> bool {
     is_null(node) || is_undefined(node)
 }
-fn is_access(node: P<Node>) -> bool {
+fn is_access<'db>(node: P<'db, Node<'db>>) -> bool {
     matches!(
         node.kind(),
         Kind::PropertyAccessExpression | Kind::ElementAccessExpression | Kind::CallExpression
@@ -120,17 +120,17 @@ fn is_access(node: P<Node>) -> bool {
 fn is_and(operator: Kind) -> bool {
     operator == Kind::AmpersandAmpersandToken
 }
-fn is_comparison_against(op: Operand, predicate: fn(P<Node>) -> bool) -> bool {
+fn is_comparison_against<'db>(op: Operand<'db>, predicate: fn(P<'db, Node<'db>>) -> bool) -> bool {
     op.typ == Comparison
         && unwrap_binary(op.node).is_some_and(|bin| {
             matches!(bin.operator, Kind::EqualsEqualsToken | Kind::EqualsEqualsEqualsToken)
                 && (predicate(bin.left) || predicate(bin.right))
         })
 }
-fn is_nullish_comparison(op: Operand) -> bool {
+fn is_nullish_comparison(op: Operand<'_>) -> bool {
     is_comparison_against(op, is_nullish)
 }
-fn is_strict_null_check_for_or_chain(op: Operand) -> bool {
+fn is_strict_null_check_for_or_chain(op: Operand<'_>) -> bool {
     matches!(op.typ, StrictEqualNull | NotStrictEqualNull)
         || op.typ == Comparison
             && unwrap_binary(op.node).is_some_and(|bin| {
@@ -138,7 +138,7 @@ fn is_strict_null_check_for_or_chain(op: Operand) -> bool {
                     && (is_null(bin.left) || is_null(bin.right))
             })
 }
-fn is_strict_undefined_check_for_or_chain(op: Operand) -> bool {
+fn is_strict_undefined_check_for_or_chain(op: Operand<'_>) -> bool {
     matches!(op.typ, StrictEqualUndef | NotStrictEqualUndef | TypeofCheck)
         || op.typ == Comparison
             && unwrap_binary(op.node).is_some_and(|bin| {
@@ -146,10 +146,10 @@ fn is_strict_undefined_check_for_or_chain(op: Operand) -> bool {
                     && (is_undefined(bin.left) || is_undefined(bin.right))
             })
 }
-fn is_or_chain_nullish_check(op: Operand) -> bool {
+fn is_or_chain_nullish_check(op: Operand<'_>) -> bool {
     matches!(op.typ, StrictEqualNull | StrictEqualUndef | EqualNull) || is_nullish_comparison(op)
 }
-fn is_nullish_check_operand(op: Operand) -> bool {
+fn is_nullish_check_operand(op: Operand<'_>) -> bool {
     matches!(
         op.typ,
         NotStrictEqualNull
@@ -166,7 +166,7 @@ fn is_nullish_check_operand(op: Operand) -> bool {
                 || is_undefined_identifier(bin.right)
         })
 }
-fn is_non_nullish_trailing_comparison(op: Operand) -> bool {
+fn is_non_nullish_trailing_comparison(op: Operand<'_>) -> bool {
     op.typ == Comparison && !is_nullish_comparison(op)
 }
 #[derive(Default)]
@@ -186,7 +186,7 @@ impl NullishCheckAnalysis {
         self.has_only_null_check() || self.has_only_undefined_check()
     }
 }
-fn analyze_nullish_checks(chain: &[Operand], or_chain_mode: bool) -> NullishCheckAnalysis {
+fn analyze_nullish_checks(chain: &[Operand<'_>], or_chain_mode: bool) -> NullishCheckAnalysis {
     let mut a = NullishCheckAnalysis::default();
     for op in chain {
         match op.typ {
@@ -212,16 +212,16 @@ fn analyze_nullish_checks(chain: &[Operand], or_chain_mode: bool) -> NullishChec
     }
     a
 }
-fn unwrap_for_comparison(mut n: P<Node>) -> P<Node> {
+fn unwrap_for_comparison<'db>(mut n: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     while matches!(n.kind(), Kind::ParenthesizedExpression | Kind::NonNullExpression) {
         n = n.expression().unwrap();
     }
     n
 }
-fn equal_node_lists(a: &[P<Node>], b: &[P<Node>]) -> bool {
+fn equal_node_lists<'db>(a: &[P<'db, Node<'db>>], b: &[P<'db, Node<'db>>]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| are_nodes_structurally_equal(a, b))
 }
-fn are_nodes_structurally_equal(a: P<Node>, b: P<Node>) -> bool {
+fn are_nodes_structurally_equal<'db>(a: P<'db, Node<'db>>, b: P<'db, Node<'db>>) -> bool {
     let a = unwrap_for_comparison(a);
     let b = unwrap_for_comparison(b);
     if a.kind() != b.kind() {
@@ -327,7 +327,7 @@ fn are_nodes_structurally_equal(a: P<Node>, b: P<Node>) -> bool {
         _ => false,
     }
 }
-fn is_node_prefix_of(shorter: P<Node>, longer: P<Node>) -> bool {
+fn is_node_prefix_of<'db>(shorter: P<'db, Node<'db>>, longer: P<'db, Node<'db>>) -> bool {
     let shorter = unwrap_for_comparison(shorter);
     let longer = unwrap_for_comparison(longer);
     if are_nodes_structurally_equal(shorter, longer) {
@@ -344,7 +344,7 @@ fn is_node_prefix_of(shorter: P<Node>, longer: P<Node>) -> bool {
     }
     false
 }
-fn is_inside_jsx(mut node: Option<P<Node>>) -> bool {
+fn is_inside_jsx<'db>(mut node: Option<P<'db, Node<'db>>>) -> bool {
     while let Some(n) = node {
         if ast::is_function_like_declaration(n) {
             return false;
@@ -366,7 +366,7 @@ fn is_inside_jsx(mut node: Option<P<Node>>) -> bool {
     }
     false
 }
-fn get_base_identifier(mut node: P<Node>) -> P<Node> {
+fn get_base_identifier<'db>(mut node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     while matches!(
         node.kind(),
         Kind::PropertyAccessExpression
@@ -380,7 +380,7 @@ fn get_base_identifier(mut node: P<Node>) -> P<Node> {
     }
     node
 }
-fn has_side_effects(node: P<Node>) -> bool {
+fn has_side_effects<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::PrefixUnaryExpression
             if matches!(
@@ -421,8 +421,8 @@ impl ChainPart {
     }
 }
 #[derive(Clone, Default)]
-struct TypeInfo {
-    parts: Vec<P<Type>>,
+struct TypeInfo<'db> {
+    parts: Vec<P<'db, Type<'db>>>,
     has_null: bool,
     has_undefined: bool,
     has_void: bool,
@@ -437,7 +437,7 @@ struct TypeInfo {
     has_number_like: bool,
     has_string_like: bool,
 }
-impl TypeInfo {
+impl TypeInfo<'_> {
     fn is_nullish(&self) -> bool {
         self.has_null || self.has_undefined || self.has_any || self.has_unknown
     }
@@ -465,18 +465,18 @@ struct Options {
     require_nullish: bool,
 }
 #[derive(Default)]
-struct State {
+struct State<'db> {
     seen_ranges: FxHashSet<(u32, u32)>,
-    type_cache: FxHashMap<P<Node>, TypeInfo>,
-    flatten_cache: FxHashMap<P<Node>, Vec<ChainPart>>,
-    call_sig_cache: FxHashMap<P<Node>, Vec<(String, String)>>,
-    optional_chain_cache: FxHashMap<P<Node>, bool>,
+    type_cache: FxHashMap<P<'db, Node<'db>>, TypeInfo<'db>>,
+    flatten_cache: FxHashMap<P<'db, Node<'db>>, Vec<ChainPart>>,
+    call_sig_cache: FxHashMap<P<'db, Node<'db>>, Vec<(String, String)>>,
+    optional_chain_cache: FxHashMap<P<'db, Node<'db>>, bool>,
 }
-pub struct PreferOptionalChain {
+pub struct PreferOptionalChain<'db> {
     opts: Options,
-    state: State,
+    state: State<'db>,
 }
-impl PreferOptionalChain {
+impl PreferOptionalChain<'_> {
     pub fn new(options: &Value) -> Result<Self, String> {
         let object = match options {
             Value::Null => None,
@@ -506,11 +506,11 @@ impl PreferOptionalChain {
         })
     }
 }
-impl Rule for PreferOptionalChain {
+impl<'db> Rule<'db> for PreferOptionalChain<'db> {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::BinaryExpression)
     }
-    fn visit(&mut self, _: Listener, node: P<Node>, ctx: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, ctx: &mut RuleContext<'db, '_>) {
         let operator = node.as_binary_expression().operator_token.kind();
         if matches!(
             operator,
@@ -521,23 +521,23 @@ impl Rule for PreferOptionalChain {
         }
     }
 }
-struct ChainProcessor<'a, 'b> {
-    ctx: &'a mut RuleContext<'b>,
+struct ChainProcessor<'db, 'a, 'b> {
+    ctx: &'a mut RuleContext<'db, 'b>,
     opts: &'a Options,
-    state: &'a mut State,
+    state: &'a mut State<'db>,
 }
-impl ChainProcessor<'_, '_> {
-    fn get_node_range(&self, node: P<Node>) -> Range {
+impl<'db> ChainProcessor<'db, '_, '_> {
+    fn get_node_range(&self, node: P<'db, Node<'db>>) -> Range {
         trim_node_range(self.ctx.source_file, node)
     }
     fn source(&self, start: u32, end: u32) -> &str {
         &self.ctx.source_file.text()[start as usize..end as usize]
     }
-    fn get_node_text(&self, node: P<Node>) -> &str {
+    fn get_node_text(&self, node: P<'db, Node<'db>>) -> &str {
         let r = self.get_node_range(node);
         self.source(r.pos, r.end)
     }
-    fn get_type_info(&mut self, node: P<Node>) -> TypeInfo {
+    fn get_type_info(&mut self, node: P<'db, Node<'db>>) -> TypeInfo<'db> {
         if let Some(info) = self.state.type_cache.get(&node) {
             return info.clone();
         }
@@ -563,8 +563,12 @@ impl ChainProcessor<'_, '_> {
         self.state.type_cache.insert(node, info.clone());
         info
     }
-    fn extract_call_signatures(&mut self, node: P<Node>) -> Vec<(String, String)> {
-        fn visit(p: &ChainProcessor<'_, '_>, n: P<Node>, out: &mut Vec<(String, String)>) {
+    fn extract_call_signatures(&mut self, node: P<'db, Node<'db>>) -> Vec<(String, String)> {
+        fn visit<'db>(
+            p: &ChainProcessor<'db, '_, '_>,
+            n: P<'db, Node<'db>>,
+            out: &mut Vec<(String, String)>,
+        ) {
             match n.kind() {
                 Kind::CallExpression => {
                     let expr = n.expression().unwrap();
@@ -593,7 +597,7 @@ impl ChainProcessor<'_, '_> {
     }
     fn report_chain_with_fixes(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         fixes: Vec<Fix>,
         use_suggestion: bool,
         valid_utf8: bool,
@@ -612,7 +616,7 @@ impl ChainProcessor<'_, '_> {
             self.ctx.report_node_with_fixes(node, message(false), || fixes);
         }
     }
-    fn is_invalid_or_chain_starting_operand(op: Operand) -> bool {
+    fn is_invalid_or_chain_starting_operand(op: Operand<'db>) -> bool {
         if op.typ != Comparison {
             return false;
         }
@@ -638,8 +642,8 @@ impl ChainProcessor<'_, '_> {
     }
     fn should_allow_call_chain_extension(
         &self,
-        prev: Operand,
-        current: Operand,
+        prev: Operand<'db>,
+        current: Operand<'db>,
         operator: Kind,
     ) -> bool {
         self.opts.unsafe_fixes
@@ -651,9 +655,9 @@ impl ChainProcessor<'_, '_> {
             }
     }
     fn try_extend_through_call_expression(
-        last: P<Node>,
-        current: Operand,
-        first: Option<P<Node>>,
+        last: P<'db, Node<'db>>,
+        current: Operand<'db>,
+        first: Option<P<'db, Node<'db>>>,
         operator: Kind,
     ) -> NodeComparisonResult {
         if !matches!(ast::skip_parentheses(last).kind(), Kind::CallExpression | Kind::NewExpression)
@@ -681,7 +685,11 @@ impl ChainProcessor<'_, '_> {
             NodeComparisonResult::Invalid
         }
     }
-    fn compare_nodes(&mut self, left: P<Node>, right: P<Node>) -> NodeComparisonResult {
+    fn compare_nodes(
+        &mut self,
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+    ) -> NodeComparisonResult {
         use NodeComparisonResult as C;
         if has_side_effects(left) || has_side_effects(right) {
             return C::Invalid;
@@ -738,23 +746,23 @@ impl ChainProcessor<'_, '_> {
             C::Invalid
         }
     }
-    fn includes_nullish(&mut self, node: P<Node>) -> bool {
+    fn includes_nullish(&mut self, node: P<'db, Node<'db>>) -> bool {
         self.get_type_info(node).is_nullish()
     }
-    fn includes_explicit_nullish(&mut self, node: P<Node>) -> bool {
+    fn includes_explicit_nullish(&mut self, node: P<'db, Node<'db>>) -> bool {
         self.get_type_info(node).has_explicit_nullish()
     }
-    fn type_is_any_or_unknown(&mut self, node: P<Node>) -> bool {
+    fn type_is_any_or_unknown(&mut self, node: P<'db, Node<'db>>) -> bool {
         let i = self.get_type_info(node);
         !i.parts.is_empty()
             && i.parts.iter().all(|p| p.flags().intersects(TypeFlags::Any | TypeFlags::Unknown))
     }
-    fn would_change_return_type(&mut self, node: P<Node>) -> bool {
+    fn would_change_return_type(&mut self, node: P<'db, Node<'db>>) -> bool {
         let i = self.get_type_info(node);
         (i.has_bool_literal || i.has_num_literal || i.has_str_literal || i.has_big_int_literal)
             && !i.has_explicit_nullish()
     }
-    fn has_falsy_literal_type(&mut self, node: P<Node>) -> bool {
+    fn has_falsy_literal_type(&mut self, node: P<'db, Node<'db>>) -> bool {
         self.get_type_info(node).parts.iter().any(|union_part| {
             crate::utils::intersection_type_parts(union_part).iter().any(|part| {
                 if !part.flags().intersects(
@@ -775,7 +783,7 @@ impl ChainProcessor<'_, '_> {
             })
         })
     }
-    fn is_or_chain_comparison_safe(op: Operand) -> bool {
+    fn is_or_chain_comparison_safe(op: Operand<'db>) -> bool {
         if op.typ != Comparison {
             return true;
         }
@@ -820,7 +828,7 @@ impl ChainProcessor<'_, '_> {
             _ => true,
         }
     }
-    fn should_skip_by_type(&mut self, node: P<Node>) -> bool {
+    fn should_skip_by_type(&mut self, node: P<'db, Node<'db>>) -> bool {
         let i = self.get_type_info(node);
         if self.opts.require_nullish && i.has_explicit_nullish() {
             return false;
@@ -832,10 +840,10 @@ impl ChainProcessor<'_, '_> {
             || i.has_string_like && !self.opts.check_string
             || i.has_unknown && !self.opts.check_unknown
     }
-    fn flatten_for_fix(&mut self, node: P<Node>) -> Vec<ChainPart> {
-        fn visit(
-            p: &ChainProcessor<'_, '_>,
-            n: P<Node>,
+    fn flatten_for_fix(&mut self, node: P<'db, Node<'db>>) -> Vec<ChainPart> {
+        fn visit<'db>(
+            p: &ChainProcessor<'db, '_, '_>,
+            n: P<'db, Node<'db>>,
             parent_non_null: bool,
             parts: &mut Vec<ChainPart>,
         ) {
@@ -990,7 +998,7 @@ impl ChainProcessor<'_, '_> {
             Err(error) => (String::from_utf8_lossy(error.as_bytes()).into_owned(), false),
         }
     }
-    fn contains_optional_chain(&mut self, n: P<Node>) -> bool {
+    fn contains_optional_chain(&mut self, n: P<'db, Node<'db>>) -> bool {
         if let Some(&result) = self.state.optional_chain_cache.get(&n) {
             return result;
         }
@@ -1017,13 +1025,13 @@ impl ChainProcessor<'_, '_> {
         self.state.optional_chain_cache.insert(n, result);
         result
     }
-    fn all_subsequent_have_optional_chaining(&mut self, chain: &[Operand]) -> bool {
+    fn all_subsequent_have_optional_chaining(&mut self, chain: &[Operand<'db>]) -> bool {
         chain
             .iter()
             .skip(1)
             .all(|op| op.compared_expr.is_none_or(|n| self.contains_optional_chain(n)))
     }
-    fn is_global_reference(&mut self, node: P<Node>) -> bool {
+    fn is_global_reference(&mut self, node: P<'db, Node<'db>>) -> bool {
         if !ast::is_identifier(node) {
             return false;
         }
@@ -1036,7 +1044,7 @@ impl ChainProcessor<'_, '_> {
                 && ast::find_ancestor(declaration, ast::is_global_scope_augmentation).is_none()
         })
     }
-    fn parse_operand(&mut self, node: P<Node>, operator: Kind) -> Operand {
+    fn parse_operand(&mut self, node: P<'db, Node<'db>>, operator: Kind) -> Operand<'db> {
         let and = is_and(operator);
         let unwrapped = unwrap_for_comparison(node);
         if unwrapped.kind() == Kind::ThisKeyword {
@@ -1077,7 +1085,7 @@ impl ChainProcessor<'_, '_> {
         if unwrapped.kind() == Kind::BinaryExpression {
             let bin = unwrapped.as_binary_expression();
             let op = bin.operator_token.kind();
-            let is_guard_value = |value: P<Node>| {
+            let is_guard_value = |value: P<'db, Node<'db>>| {
                 is_null(value)
                     || is_undefined_identifier(value)
                     || value.kind() == Kind::StringLiteral
@@ -1185,7 +1193,12 @@ impl ChainProcessor<'_, '_> {
         }
         Operand::new(Plain, node, unwrapped)
     }
-    fn collect_operands(&mut self, node: P<Node>, operator: Kind, out: &mut Vec<P<Node>>) {
+    fn collect_operands(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        operator: Kind,
+        out: &mut Vec<P<'db, Node<'db>>>,
+    ) {
         let n = ast::skip_parentheses(node);
         if n.kind() == Kind::BinaryExpression
             && n.as_binary_expression().operator_token.kind() == operator
@@ -1199,7 +1212,7 @@ impl ChainProcessor<'_, '_> {
             out.push(node);
         }
     }
-    fn validate_chain(&mut self, chain: &[Operand], operator: Kind) -> bool {
+    fn validate_chain(&mut self, chain: &[Operand<'db>], operator: Kind) -> bool {
         if chain.len() < 2 {
             return false;
         }
@@ -1224,7 +1237,7 @@ impl ChainProcessor<'_, '_> {
         }
         !self.should_skip_for_require_nullish(chain, operator)
     }
-    fn should_skip_for_require_nullish(&mut self, chain: &[Operand], operator: Kind) -> bool {
+    fn should_skip_for_require_nullish(&mut self, chain: &[Operand<'db>], operator: Kind) -> bool {
         if !self.opts.require_nullish {
             return false;
         }
@@ -1244,7 +1257,7 @@ impl ChainProcessor<'_, '_> {
         }
         true
     }
-    fn process_chain(&mut self, node: P<Node>, operator: Kind) {
+    fn process_chain(&mut self, node: P<'db, Node<'db>>, operator: Kind) {
         if matches!(operator, Kind::BarBarToken | Kind::QuestionQuestionToken) {
             self.handle_empty_object_pattern(node);
         }
@@ -1307,10 +1320,10 @@ impl ChainProcessor<'_, '_> {
             }
         }
     }
-    fn build_and_chains(&mut self, operands: &[Operand]) -> Vec<Vec<Operand>> {
+    fn build_and_chains(&mut self, operands: &[Operand<'db>]) -> Vec<Vec<Operand<'db>>> {
         use NodeComparisonResult as C;
         let mut all = Vec::new();
-        let mut current: Vec<Operand> = Vec::new();
+        let mut current: Vec<Operand<'db>> = Vec::new();
         let mut last = None;
         let mut last_check = Invalid;
         let mut complete = false;
@@ -1442,9 +1455,9 @@ impl ChainProcessor<'_, '_> {
         }
         all
     }
-    fn build_or_chains(&mut self, operands: &[Operand]) -> Vec<Vec<Operand>> {
+    fn build_or_chains(&mut self, operands: &[Operand<'db>]) -> Vec<Vec<Operand<'db>>> {
         use NodeComparisonResult as C;
-        let mut chain: Vec<Operand> = Vec::new();
+        let mut chain: Vec<Operand<'db>> = Vec::new();
         let mut last = None;
         for (index, &op) in operands.iter().enumerate() {
             if !matches!(
@@ -1521,7 +1534,7 @@ impl ChainProcessor<'_, '_> {
         }
         if chain.len() < 2 { Vec::new() } else { vec![chain] }
     }
-    fn should_stop_at_strict_nullish_check(&mut self, prev: Operand) -> bool {
+    fn should_stop_at_strict_nullish_check(&mut self, prev: Operand<'db>) -> bool {
         if !prev.typ.is_strict_nullish_check() || prev.compared_expr.is_none() {
             return false;
         }
@@ -1545,7 +1558,12 @@ impl ChainProcessor<'_, '_> {
             mismatched || incomplete && !self.opts.unsafe_fixes
         }
     }
-    fn try_merge_complementary_pair(&mut self, a: Operand, b: Operand, operator: Kind) -> bool {
+    fn try_merge_complementary_pair(
+        &mut self,
+        a: Operand<'db>,
+        b: Operand<'db>,
+        operator: Kind,
+    ) -> bool {
         let (Some(ae), Some(be)) = (a.compared_expr, b.compared_expr) else {
             return false;
         };
@@ -1560,7 +1578,7 @@ impl ChainProcessor<'_, '_> {
                 || a.typ == StrictEqualUndef && b.typ == StrictEqualNull
         }
     }
-    fn validate_and_chain_for_reporting(&mut self, chain: &[Operand]) -> Vec<Operand> {
+    fn validate_and_chain_for_reporting(&mut self, chain: &[Operand<'db>]) -> Vec<Operand<'db>> {
         let first = chain[0];
         if first.typ == Plain
             && first.compared_expr.is_some_and(|n| self.contains_optional_chain(n))
@@ -1634,7 +1652,7 @@ impl ChainProcessor<'_, '_> {
         }
         chain.to_vec()
     }
-    fn has_incomplete_nullish_check(&mut self, chain: &[Operand]) -> bool {
+    fn has_incomplete_nullish_check(&mut self, chain: &[Operand<'db>]) -> bool {
         let mut guards = chain;
         if chain.len() >= 2 {
             let last = chain[chain.len() - 1];
@@ -1677,7 +1695,11 @@ impl ChainProcessor<'_, '_> {
             && !strict_complete
             && a.has_incomplete_check()
     }
-    fn is_unsafe_trailing_comparison(&mut self, chain: &[Operand], last: Operand) -> bool {
+    fn is_unsafe_trailing_comparison(
+        &mut self,
+        chain: &[Operand<'db>],
+        last: Operand<'db>,
+    ) -> bool {
         let mut trailing = last.typ == Comparison;
         if !trailing
             && chain.len() >= 2
@@ -1709,7 +1731,11 @@ impl ChainProcessor<'_, '_> {
         }
         false
     }
-    fn is_safe_trailing_comparison_value(&mut self, operator: Kind, value: P<Node>) -> bool {
+    fn is_safe_trailing_comparison_value(
+        &mut self,
+        operator: Kind,
+        value: P<'db, Node<'db>>,
+    ) -> bool {
         let ty = crate::utils::get_constrained_type_at_location(self.ctx.checker, value);
         let parts = crate::utils::union_type_parts(&ty);
         let maybe_undefined = TypeFlags::Any
@@ -1737,7 +1763,7 @@ impl ChainProcessor<'_, '_> {
             _ => true,
         }
     }
-    fn validate_or_chain_nullish_checks(&mut self, chain: &[Operand]) -> Vec<Operand> {
+    fn validate_or_chain_nullish_checks(&mut self, chain: &[Operand<'db>]) -> Vec<Operand<'db>> {
         if self.opts.unsafe_fixes {
             return chain.to_vec();
         }
@@ -1842,7 +1868,10 @@ impl ChainProcessor<'_, '_> {
         }
         chain.to_vec()
     }
-    fn has_unsafe_strict_nullish_guard_with_negated_access(&mut self, chain: &[Operand]) -> bool {
+    fn has_unsafe_strict_nullish_guard_with_negated_access(
+        &mut self,
+        chain: &[Operand<'db>],
+    ) -> bool {
         for (i, guard) in chain.iter().enumerate().take(chain.len() - 1) {
             let Some(expr) = guard.compared_expr else {
                 continue;
@@ -1872,7 +1901,7 @@ impl ChainProcessor<'_, '_> {
         }
         false
     }
-    fn validate_or_chain_for_reporting(&mut self, chain: &[Operand]) -> Vec<Operand> {
+    fn validate_or_chain_for_reporting(&mut self, chain: &[Operand<'db>]) -> Vec<Operand<'db>> {
         if !chain.iter().any(|o| o.typ != Plain)
             || self.should_skip_or_chain_optimal_checks(chain)
             || self.all_operands_check_same_expression(chain)
@@ -2023,7 +2052,7 @@ impl ChainProcessor<'_, '_> {
         }
         chain
     }
-    fn all_operands_check_same_expression(&mut self, chain: &[Operand]) -> bool {
+    fn all_operands_check_same_expression(&mut self, chain: &[Operand<'db>]) -> bool {
         if chain.len() < 2 {
             return false;
         }
@@ -2033,7 +2062,7 @@ impl ChainProcessor<'_, '_> {
             first.len() == parts.len() && first.iter().zip(&parts).all(|(a, b)| a.text == b.text)
         })
     }
-    fn should_skip_optimal_strict_checks(&mut self, chain: &[Operand]) -> bool {
+    fn should_skip_optimal_strict_checks(&mut self, chain: &[Operand<'db>]) -> bool {
         if chain.len() < 2 || !self.all_subsequent_have_optional_chaining(chain) {
             return false;
         }
@@ -2052,7 +2081,7 @@ impl ChainProcessor<'_, '_> {
         has_nullish
             && self.get_type_info(chain[0].compared_expr.unwrap()).has_both_null_and_undefined()
     }
-    fn should_skip_or_chain_optimal_checks(&mut self, chain: &[Operand]) -> bool {
+    fn should_skip_or_chain_optimal_checks(&mut self, chain: &[Operand<'db>]) -> bool {
         if chain.len() < 2
             || !self.all_subsequent_have_optional_chaining(chain)
             || chain[0].typ != StrictEqualNull
@@ -2066,7 +2095,7 @@ impl ChainProcessor<'_, '_> {
     }
     fn has_shorter_undefined_check_before_strict_null_comparison(
         &mut self,
-        chain: &[Operand],
+        chain: &[Operand<'db>],
     ) -> bool {
         if chain.len() < 2 {
             return false;
@@ -2083,9 +2112,9 @@ impl ChainProcessor<'_, '_> {
     }
     fn generate_and_chain_fix_and_report(
         &mut self,
-        node: P<Node>,
-        chain: &[Operand],
-        operand_nodes: &[P<Node>],
+        node: P<'db, Node<'db>>,
+        chain: &[Operand<'db>],
+        operand_nodes: &[P<'db, Node<'db>>],
     ) {
         let mut endpoint = None;
         let mut trailing_comparison = false;
@@ -2392,9 +2421,9 @@ impl ChainProcessor<'_, '_> {
     }
     fn generate_or_chain_fix_and_report(
         &mut self,
-        node: P<Node>,
-        chain: &[Operand],
-        operand_nodes: &[P<Node>],
+        node: P<'db, Node<'db>>,
+        chain: &[Operand<'db>],
+        operand_nodes: &[P<'db, Node<'db>>],
     ) {
         let trailing_comparison = chain.last().unwrap().typ.is_comparison_or_null_check();
         let mut trailing_plain = String::new();
@@ -2564,7 +2593,7 @@ impl ChainProcessor<'_, '_> {
             valid_utf8,
         );
     }
-    fn handle_empty_object_pattern(&mut self, node: P<Node>) {
+    fn handle_empty_object_pattern(&mut self, node: P<'db, Node<'db>>) {
         let bin = node.as_binary_expression();
         let right = bin.right();
         let object = if right.kind() == Kind::ObjectLiteralExpression {
@@ -2668,7 +2697,7 @@ fn are_nullish_checks_consistent(a: OperandType, b: OperandType) -> bool {
     }
     an && bn || au && bu
 }
-fn is_split_strict_equals_pattern(chain: &[Operand]) -> bool {
+fn is_split_strict_equals_pattern(chain: &[Operand<'_>]) -> bool {
     if chain.len() != 2 {
         return false;
     }

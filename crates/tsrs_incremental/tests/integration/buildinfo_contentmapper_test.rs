@@ -17,15 +17,18 @@ use tsrs_incremental::{
 };
 
 // buildinfo_contentmapper_test.go:16
-fn config_with_mappers(mappers: Vec<Mapper>) -> P<ParsedCommandLine> {
+fn config_with_mappers(
+    db: tsrs_compiler::ProgramDb<'_>,
+    mappers: Vec<Mapper>,
+) -> P<'_, ParsedCommandLine<'_>> {
     let mut config = new_parsed_command_line(
-        P::new(CompilerOptions::default()),
+        P::new_owned(db, CompilerOptions::default()),
         Vec::new(),
         Vec::new(),
         tsrs_core::tspath::ComparePathsOptions::default(),
     );
     config.parsed_config.content_mappers = mappers.into();
-    P::new(config)
+    db.store_config(config)
 }
 
 // buildinfo_contentmapper_test.go:52
@@ -33,8 +36,8 @@ struct FakeBuildInfoReader {
     build_info: BuildInfo,
 }
 
-impl BuildInfoReader for FakeBuildInfoReader {
-    fn read_build_info(&self, _config: &ParsedCommandLine) -> Option<BuildInfo> {
+impl<'db> BuildInfoReader<'db> for FakeBuildInfoReader {
+    fn read_build_info(&self, _config: &ParsedCommandLine<'db>) -> Option<BuildInfo> {
         Some(self.build_info.clone())
     }
 }
@@ -64,11 +67,12 @@ impl contentmapper::Project for FakeContentMapperProject {
     fn diagnostics(&self) -> Vec<OptionDiagnostic> {
         Vec::new()
     }
-    fn transform(
+    fn transform<'db>(
         &self,
+        _db: tsrs_ast::Db<'db>,
         _mapper: &Mapper,
         _request: Request<'_>,
-    ) -> Result<TransformResultFiles, contentmapper::Error> {
+    ) -> Result<TransformResultFiles<'db>, contentmapper::Error> {
         Ok(TransformResultFiles::default())
     }
     fn close(&self) -> Result<(), contentmapper::Error> {
@@ -94,9 +98,12 @@ fn mapper(package: &str, name: &str, version: &str, dynamic_config: bool) -> Map
     }
 }
 
-fn host_with(project: Arc<dyn contentmapper::Project>) -> Arc<dyn tsrs_compiler::CompilerHost> {
+fn host_with<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    project: Arc<dyn contentmapper::Project>,
+) -> Arc<dyn tsrs_compiler::CompilerHost<'db> + 'db> {
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(std::iter::empty::<(&str, &str)>(), true));
-    tsrs_compiler::new_compiler_host("/", fs, "", None, None, Some(project))
+    tsrs_compiler::new_compiler_host(db, "/", fs, "", None, None, Some(project))
 }
 
 // tsrs: written by this build, as Go's fixtures are by the current version, so only the mapper identities decide.
@@ -116,7 +123,10 @@ fn incremental_build_info(content_mapper_identities: &[&str]) -> BuildInfo {
 // configuration identity included); a change in it discards the old program.
 #[test]
 fn test_dynamic_content_mapper_identities() {
-    let config = config_with_mappers(vec![mapper("dynamic", "dynamic", "1.0.0", true)]);
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let config = config_with_mappers(db, vec![mapper("dynamic", "dynamic", "1.0.0", true)]);
     let project = Arc::new(FakeContentMapperProject {
         identities: vec!["dynamic@1.0.0:opaque".to_string()],
         err: None,
@@ -125,8 +135,8 @@ fn test_dynamic_content_mapper_identities() {
     assert_eq!(identities, Some(project.identities.clone()));
 
     let build_info = incremental_build_info(&["dynamic@1.0.0:old"]);
-    let host = host_with(project);
-    let program = read_build_info_program(config, &FakeBuildInfoReader { build_info }, &*host);
+    let host = host_with(db, project);
+    let program = read_build_info_program(db, config, &FakeBuildInfoReader { build_info }, &*host);
     assert!(
         program.is_none(),
         "expected opaque mapper identity changes to discard the old program"
@@ -134,7 +144,7 @@ fn test_dynamic_content_mapper_identities() {
 
     // tsrs: the same build info with the current identity keeps the old program, unless this build names no commit.
     let build_info = incremental_build_info(&["dynamic@1.0.0:opaque"]);
-    let program = read_build_info_program(config, &FakeBuildInfoReader { build_info }, &*host);
+    let program = read_build_info_program(db, config, &FakeBuildInfoReader { build_info }, &*host);
     assert_eq!(
         program.is_some(),
         reuses_own_build_info(),
@@ -159,17 +169,20 @@ fn test_content_mapper_identity_error() {
 // buildinfo_contentmapper_test.go:109
 #[test]
 fn test_read_build_info_program_content_mapper_identity_mismatch() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     // An otherwise-valid, incremental build info whose recorded mapper identity differs from the current
     // project cannot be reused: the old program is discarded (nil) so the project is rebuilt.
     let build_info = incremental_build_info(&["vue@1.0.0"]);
-    let config = config_with_mappers(vec![mapper("vue", "vue", "2.0.0", false)]);
+    let config = config_with_mappers(db, vec![mapper("vue", "vue", "2.0.0", false)]);
     let project = Arc::new(FakeContentMapperProject {
         identities: vec!["vue@2.0.0:current".to_string()],
         err: None,
     });
-    let host = host_with(project);
+    let host = host_with(db, project);
 
-    let program = read_build_info_program(config, &FakeBuildInfoReader { build_info }, &*host);
+    let program = read_build_info_program(db, config, &FakeBuildInfoReader { build_info }, &*host);
     assert!(
         program.is_none(),
         "expected the old program to be discarded when the mapper identity changed"
@@ -177,7 +190,7 @@ fn test_read_build_info_program_content_mapper_identity_mismatch() {
 
     // tsrs: the same build info with the current identity keeps the old program, unless this build names no commit.
     let build_info = incremental_build_info(&["vue@2.0.0:current"]);
-    let program = read_build_info_program(config, &FakeBuildInfoReader { build_info }, &*host);
+    let program = read_build_info_program(db, config, &FakeBuildInfoReader { build_info }, &*host);
     assert_eq!(
         program.is_some(),
         reuses_own_build_info(),

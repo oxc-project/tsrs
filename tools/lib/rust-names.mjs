@@ -39,9 +39,9 @@ export function rustSurface(source, rows) {
     }
     if (stack.length) throw new Error("Unclosed generated Rust body");
     const scopes = [];
-    for (const m of masked.matchAll(/^(?:pub(?:\([^)]*\))? )?(?:struct|enum) (\w+)[^{;\n]*\{|^impl ([^{\n]+)\{/gm)) {
+    for (const m of masked.matchAll(/^(?:pub(?:\([^)]*\))? )?(?:struct|enum) (\w+)[^{;\n]*\{|^impl(?:<[^>]+>)? ([^{\n]+)\{/gm)) {
         const start = m.index + m[0].length - 1;
-        const owner = m[1] ?? m[2].trim().split(" for ").at(-1);
+        const owner = m[1] ?? m[2].trim().split(" for ").at(-1).split("<")[0];
         scopes.push({ start, end: ends.get(start), owner });
     }
     const edits = [], found = new Set();
@@ -87,5 +87,5 @@ export function rustSurface(source, rows) {
     if (missing.length) throw new Error(`Stale generated declaration policy: ${missing.join(", ")}`);
     for (const edit of edits.sort((a, b) => b.start - a.start))
         source = source.slice(0, edit.start) + edit.text + source.slice(edit.end);
-    return source.replace(/^impl \w+ \{\s*\}\n/gm, "").replace(/\n(?:[ \t]*\n){2,}/g, "\n\n");
+    return source.replace(/^impl(?:<[^>]+>)? \w+(?:<[^>]+>)? \{\s*\}\n/gm, "").replace(/\n(?:[ \t]*\n){2,}/g, "\n\n");
 }

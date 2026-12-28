@@ -3,41 +3,45 @@ use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 
-impl Checker {
+impl<'db> Checker<'db> {
     // services.go:17
     pub fn get_symbols_in_scope_exported(
         &mut self,
-        location: P<Node>,
+        location: P<'db, Node<'db>>,
         meaning: SymbolFlags,
-    ) -> Vec<P<Symbol>> {
+    ) -> Vec<P<'db, Symbol<'db>>> {
         self.get_symbols_in_scope(location, meaning)
     }
 
     // services.go:21
-    fn get_symbols_in_scope(&mut self, location: P<Node>, meaning: SymbolFlags) -> Vec<P<Symbol>> {
+    fn get_symbols_in_scope(
+        &mut self,
+        location: P<'db, Node<'db>>,
+        meaning: SymbolFlags,
+    ) -> Vec<P<'db, Symbol<'db>>> {
         if location.flags().intersects(NodeFlags::InWithStatement) {
             // We cannot answer semantic questions within a with block, do not proceed any further
             return Vec::new();
         }
 
-        let symbols = SymbolTable::new();
+        let symbols = SymbolTable::new(self.db);
         let mut is_static_symbol = false;
 
         // Copy the given symbol into symbol tables if the symbol has the given meaning
         // and it doesn't already exists in the symbol table.
-        let copy_symbol = |symbol: P<Symbol>, meaning: SymbolFlags| {
+        let copy_symbol = |symbol: P<'db, Symbol<'db>>, meaning: SymbolFlags| {
             if symbol.combined_local_and_export_symbol_flags().intersects(meaning) {
                 let id = symbol.name();
                 // We will copy all symbol regardless of its reserved name because
                 // symbolsToArray will check whether the key is a reserved name and
                 // it will not copy symbol with reserved name to the array
                 if !symbols.has(id) {
-                    symbols.set(id, symbol);
+                    symbols.set(self.db, id, symbol);
                 }
             }
         };
 
-        let copy_symbols = |source: Option<P<SymbolTable>>, meaning: SymbolFlags| {
+        let copy_symbols = |source: Option<P<'db, SymbolTable<'db>>>, meaning: SymbolFlags| {
             if !meaning.is_empty()
                 && let Some(source) = source
             {
@@ -48,7 +52,7 @@ impl Checker {
         };
 
         let copy_locally_visible_export_symbols =
-            |source: Option<P<SymbolTable>>, meaning: SymbolFlags| {
+            |source: Option<P<'db, SymbolTable<'db>>>, meaning: SymbolFlags| {
                 if !meaning.is_empty()
                     && let Some(source) = source
                 {
@@ -66,7 +70,7 @@ impl Checker {
 
         // populateSymbols
         let mut location = Some(location);
-        let mut last_location: Option<P<Node>> = None;
+        let mut last_location: Option<P<'db, Node<'db>>> = None;
         while let Some(loc) = location {
             if ast::is_module_declaration(loc)
                 && loc.as_module_declaration().attributes.is_some()
@@ -143,20 +147,23 @@ impl Checker {
     }
 
     // services.go:132
-    pub fn get_exports_of_module_exported(&mut self, symbol: P<Symbol>) -> Vec<P<Symbol>> {
+    pub fn get_exports_of_module_exported(
+        &mut self,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> Vec<P<'db, Symbol<'db>>> {
         symbols_to_array(Some(self.get_exports_of_module(symbol)))
     }
 
     // services.go:161
-    pub fn is_optional_parameter_exported(&mut self, node: P<Node>) -> bool {
+    pub fn is_optional_parameter_exported(&mut self, node: P<'db, Node<'db>>) -> bool {
         self.is_optional_parameter(node)
     }
 
     // services.go:165
     pub fn get_type_arguments_for_resolved_signature(
         &mut self,
-        signature: P<Signature>,
-    ) -> Vec<P<Type>> {
+        signature: P<'db, Signature<'db>>,
+    ) -> Vec<P<'db, Type<'db>>> {
         if signature.mapper.get().is_none() {
             return Vec::new();
         }
@@ -167,14 +174,14 @@ impl Checker {
     // services.go:173
     pub fn is_valid_property_access_exported(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         property_name: &str,
     ) -> bool {
         self.is_valid_property_access(node, property_name)
     }
 
     // services.go:181
-    fn is_valid_property_access(&mut self, node: P<Node>, property_name: &str) -> bool {
+    fn is_valid_property_access(&mut self, node: P<'db, Node<'db>>, property_name: &str) -> bool {
         match node.kind() {
             Kind::PropertyAccessExpression => {
                 let expression = node.expression().unwrap();
@@ -213,10 +220,10 @@ impl Checker {
     // services.go:181
     fn is_valid_property_access_with_type(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         is_super: bool,
         property_name: &str,
-        t: P<Type>,
+        t: P<'db, Type<'db>>,
     ) -> bool {
         // Short-circuiting for improved performance.
         if is_type_any(Some(t)) {
@@ -243,9 +250,9 @@ impl Checker {
     // property: the accessed property's symbol.
     pub fn is_valid_property_access_for_completions_exported(
         &mut self,
-        node: P<Node>,
-        t: P<Type>,
-        property: P<Symbol>,
+        node: P<'db, Node<'db>>,
+        t: P<'db, Type<'db>>,
+        property: P<'db, Symbol<'db>>,
     ) -> bool {
         self.is_property_accessible(
             node,
@@ -259,13 +266,16 @@ impl Checker {
     }
 
     // services.go:210
-    pub fn get_all_possible_properties_of_types(&mut self, types: &[P<Type>]) -> Vec<P<Symbol>> {
+    pub fn get_all_possible_properties_of_types(
+        &mut self,
+        types: &[P<'db, Type<'db>>],
+    ) -> Vec<P<'db, Symbol<'db>>> {
         let union_type = self.get_union_type(types);
         if !union_type.flags().intersects(TypeFlags::Union) {
             return self.get_augmented_properties_of_type(union_type);
         }
 
-        let props = SymbolTable::new();
+        let props = SymbolTable::new(self.db);
         for &member_type in types {
             let augmented_props = self.get_augmented_properties_of_type(member_type);
             for p in augmented_props {
@@ -276,7 +286,7 @@ impl Checker {
                     );
                     // May be undefined if the property is private
                     if let Some(prop) = prop {
-                        props.cache_property(key, prop);
+                        props.cache_property(self.db, key, prop);
                     }
                 }
             }
@@ -285,56 +295,62 @@ impl Checker {
     }
 
     // services.go:232
-    pub fn is_unknown_symbol(&self, symbol: P<Symbol>) -> bool {
+    pub fn is_unknown_symbol(&self, symbol: P<'db, Symbol<'db>>) -> bool {
         symbol == self.unknown_symbol
     }
 
     // services.go:236
-    pub fn is_undefined_symbol(&self, symbol: P<Symbol>) -> bool {
+    pub fn is_undefined_symbol(&self, symbol: P<'db, Symbol<'db>>) -> bool {
         symbol == self.undefined_symbol
     }
 
     // services.go:240
-    pub fn is_arguments_symbol(&self, symbol: P<Symbol>) -> bool {
+    pub fn is_arguments_symbol(&self, symbol: P<'db, Symbol<'db>>) -> bool {
         symbol == self.arguments_symbol
     }
 
     // services.go:245
     // Originally from services.ts
-    pub fn get_non_optional_type(&mut self, t: P<Type>) -> P<Type> {
+    pub fn get_non_optional_type(&mut self, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
         self.remove_optional_type_marker(t)
     }
 
     // services.go:249
-    pub fn get_string_index_type(&mut self, t: P<Type>) -> Option<P<Type>> {
+    pub fn get_string_index_type(&mut self, t: P<'db, Type<'db>>) -> Option<P<'db, Type<'db>>> {
         self.get_index_type_of_type(t, self.string_type)
     }
 
     // services.go:253
-    pub fn get_number_index_type(&mut self, t: P<Type>) -> Option<P<Type>> {
+    pub fn get_number_index_type(&mut self, t: P<'db, Type<'db>>) -> Option<P<'db, Type<'db>>> {
         self.get_index_type_of_type(t, self.number_type)
     }
 
     // services.go:257
-    pub fn get_element_type_of_array_type_exported(&mut self, t: P<Type>) -> Option<P<Type>> {
+    pub fn get_element_type_of_array_type_exported(
+        &mut self,
+        t: P<'db, Type<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         self.get_element_type_of_array_type(t)
     }
 
     // services.go:261
-    pub fn get_call_signatures(&mut self, t: P<Type>) -> &'static [P<Signature>] {
+    pub fn get_call_signatures(&mut self, t: P<'db, Type<'db>>) -> &'db [P<'db, Signature<'db>>] {
         self.get_signatures_of_type(t, SignatureKind::Call)
     }
 
     // services.go:269
-    pub fn get_apparent_properties(&mut self, t: P<Type>) -> Vec<P<Symbol>> {
+    pub fn get_apparent_properties(&mut self, t: P<'db, Type<'db>>) -> Vec<P<'db, Symbol<'db>>> {
         self.get_augmented_properties_of_type(t)
     }
 
     // services.go:273
-    fn get_augmented_properties_of_type(&mut self, t: P<Type>) -> Vec<P<Symbol>> {
+    fn get_augmented_properties_of_type(
+        &mut self,
+        t: P<'db, Type<'db>>,
+    ) -> Vec<P<'db, Symbol<'db>>> {
         let t = self.get_apparent_type(t);
         let props = self.get_properties_of_type(t);
-        let props_by_name = create_symbol_table(props);
+        let props_by_name = create_symbol_table(self.db, props);
         let mut function_type = None;
         if !self.get_signatures_of_type(t, SignatureKind::Call).is_empty() {
             function_type = Some(self.global_callable_function_type);
@@ -342,11 +358,11 @@ impl Checker {
             function_type = Some(self.global_newable_function_type);
         }
 
-        let props_by_name = props_by_name.unwrap_or_else(SymbolTable::new);
+        let props_by_name = props_by_name.unwrap_or_else(|| SymbolTable::new(self.db));
         if let Some(function_type) = function_type {
             for &p in self.get_properties_of_type(function_type) {
                 if !props_by_name.has(p.name()) {
-                    props_by_name.set(p.name(), p);
+                    props_by_name.set(self.db, p.name(), p);
                 }
             }
         }
@@ -357,8 +373,8 @@ impl Checker {
     pub fn try_get_member_in_module_exports_and_properties(
         &mut self,
         member_name: &str,
-        module_symbol: P<Symbol>,
-    ) -> Option<P<Symbol>> {
+        module_symbol: P<'db, Symbol<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         let symbol = self.try_get_member_in_module_exports(member_name, module_symbol);
         if symbol.is_some() {
             return symbol;
@@ -381,8 +397,8 @@ impl Checker {
     pub fn try_get_member_in_module_exports(
         &mut self,
         member_name: &str,
-        module_symbol: P<Symbol>,
-    ) -> Option<P<Symbol>> {
+        module_symbol: P<'db, Symbol<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         let symbol_table = self.get_exports_of_module(module_symbol);
         symbol_table.lookup(member_name)
     }
@@ -390,7 +406,7 @@ impl Checker {
     // services.go:319
     fn should_treat_properties_of_external_module_as_exports(
         &self,
-        resolved_external_module_type: P<Type>,
+        resolved_external_module_type: P<'db, Type<'db>>,
     ) -> bool {
         !resolved_external_module_type.flags().intersects(TypeFlags::Primitive)
             || resolved_external_module_type.object_flags().intersects(ObjectFlags::Class)
@@ -402,9 +418,9 @@ impl Checker {
     // services.go:327
     pub fn get_contextual_type_exported(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         if context_flags.intersects(ContextFlags::IgnoreNodeInferences) {
             return self.run_with_inference_blocked_from_source_node(node, |c| {
                 c.get_contextual_type(node, context_flags)
@@ -416,8 +432,8 @@ impl Checker {
     // services.go:334
     fn run_with_inference_blocked_from_source_node<T>(
         &mut self,
-        node: P<Node>,
-        f: impl FnOnce(&mut Checker) -> T,
+        node: P<'db, Node<'db>>,
+        f: impl FnOnce(&mut Checker<'db>) -> T,
     ) -> T {
         let containing_call = ast::find_ancestor(node, ast::is_call_like_expression);
         if containing_call.is_some() {
@@ -441,28 +457,32 @@ impl Checker {
 }
 
 // services.go:355
-pub fn get_resolved_signature_for_signature_help(
-    node: P<Node>,
+pub fn get_resolved_signature_for_signature_help<'db>(
+    node: P<'db, Node<'db>>,
     argument_count: usize,
-    c: &mut Checker,
-) -> (Option<P<Signature>>, Vec<P<Signature>>) {
+    c: &mut Checker<'db>,
+) -> (Option<P<'db, Signature<'db>>>, Vec<P<'db, Signature<'db>>>) {
     c.run_without_resolved_signature_caching(node, |c| {
         c.get_resolved_signature_worker(node, CheckMode::IsForSignatureHelp, argument_count)
     })
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // services.go:367
     fn run_without_resolved_signature_caching<T>(
         &mut self,
-        node: P<Node>,
-        f: impl FnOnce(&mut Checker) -> T,
+        node: P<'db, Node<'db>>,
+        f: impl FnOnce(&mut Checker<'db>) -> T,
     ) -> T {
         let mut ancestor_node =
             ast::find_ancestor(node, ast::is_call_like_or_function_like_expression);
         if ancestor_node.is_some() {
-            let mut cached_resolved_signatures: Vec<(P<Node>, Option<P<Signature>>)> = Vec::new();
-            let mut cached_types: Vec<(P<Symbol>, Option<P<Type>>)> = Vec::new();
+            let mut cached_resolved_signatures: Vec<(
+                P<'db, Node<'db>>,
+                Option<P<'db, Signature<'db>>>,
+            )> = Vec::new();
+            let mut cached_types: Vec<(P<'db, Symbol<'db>>, Option<P<'db, Type<'db>>>)> =
+                Vec::new();
             while let Some(an) = ancestor_node {
                 let signature_links = self.signature_links.get(an);
                 cached_resolved_signatures.push((an, signature_links.resolved_signature.get()));
@@ -490,7 +510,7 @@ impl Checker {
     }
 
     // services.go:396
-    pub fn skip_alias(&mut self, symbol: P<Symbol>) -> P<Symbol> {
+    pub fn skip_alias(&mut self, symbol: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
         if symbol.flags().intersects(SymbolFlags::Alias) {
             return self.get_aliased_symbol(symbol);
         }
@@ -498,7 +518,7 @@ impl Checker {
     }
 
     // services.go:403
-    pub fn get_root_symbols(&mut self, symbol: P<Symbol>) -> Vec<P<Symbol>> {
+    pub fn get_root_symbols(&mut self, symbol: P<'db, Symbol<'db>>) -> Vec<P<'db, Symbol<'db>>> {
         let roots = self.get_immediate_root_symbols(symbol);
         if roots.is_empty() {
             return vec![symbol];
@@ -509,7 +529,10 @@ impl Checker {
     }
 
     // services.go:415
-    pub fn get_mapped_type_symbol_of_property(&self, symbol: P<Symbol>) -> Option<P<Symbol>> {
+    pub fn get_mapped_type_symbol_of_property(
+        &self,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         if let Some(value_links) = self.value_symbol_links.try_get(symbol) {
             return value_links.containing_type().unwrap().symbol();
         }
@@ -517,7 +540,10 @@ impl Checker {
     }
 
     // services.go:422
-    fn get_immediate_root_symbols(&mut self, symbol: P<Symbol>) -> Vec<P<Symbol>> {
+    fn get_immediate_root_symbols(
+        &mut self,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> Vec<P<'db, Symbol<'db>>> {
         if symbol.check_flags().intersects(CheckFlags::Synthetic) {
             let types =
                 self.value_symbol_links.get(symbol).containing_type().unwrap().types().to_vec();
@@ -547,7 +573,7 @@ impl Checker {
     }
 
     // services.go:453
-    fn try_get_target(&self, symbol: P<Symbol>) -> Option<P<Symbol>> {
+    fn try_get_target(&self, symbol: P<'db, Symbol<'db>>) -> Option<P<'db, Symbol<'db>>> {
         let mut target = None;
         let mut next = Some(symbol);
         loop {
@@ -567,12 +593,18 @@ impl Checker {
     }
 
     // services.go:472
-    pub fn get_export_symbol_of_symbol(&mut self, symbol: P<Symbol>) -> P<Symbol> {
+    pub fn get_export_symbol_of_symbol(
+        &mut self,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> P<'db, Symbol<'db>> {
         self.get_merged_symbol(symbol.export_symbol().unwrap_or(symbol))
     }
 
     // services.go:476
-    pub fn get_export_specifier_local_target_symbol(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+    pub fn get_export_specifier_local_target_symbol(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         // node should be ExportSpecifier | Identifier
         match node.kind() {
             Kind::ExportSpecifier => {
@@ -620,8 +652,8 @@ impl Checker {
     // services.go:495
     pub fn get_shorthand_assignment_value_symbol(
         &mut self,
-        location: Option<P<Node>>,
-    ) -> Option<P<Symbol>> {
+        location: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         if let Some(location) = location
             && location.kind() == Kind::ShorthandPropertyAssignment
         {
@@ -645,9 +677,9 @@ impl Checker {
      */
     pub fn get_symbols_of_parameter_property_declaration(
         &mut self,
-        parameter: P<Node>, /*ParameterPropertyDeclaration*/
+        parameter: P<'db, Node<'db>>, /*ParameterPropertyDeclaration*/
         parameter_name: &str,
-    ) -> (P<Symbol>, P<Symbol>) {
+    ) -> (P<'db, Symbol<'db>>, P<'db, Symbol<'db>>) {
         let constructor_declaration = parameter.parent().unwrap();
         let class_declaration = parameter.parent().unwrap().parent().unwrap();
 
@@ -671,8 +703,8 @@ impl Checker {
     // This is primarily used for organizing imports to determine which imports can be removed.
     pub fn is_declaration_used(
         &mut self,
-        source_file: P<SourceFile>,
-        identifier: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        identifier: P<'db, Node<'db>>,
         jsx_elements_present: bool,
         jsx_mode_needs_explicit_import: bool,
     ) -> bool {
@@ -701,9 +733,9 @@ impl Checker {
     // This is used as a quick check for whether a symbol is used at all in a file.
     fn is_symbol_referenced_in_file(
         &mut self,
-        source_file: P<SourceFile>,
-        definition: P<Node>,
-        symbol: P<Symbol>,
+        source_file: P<'db, SourceFile<'db>>,
+        definition: P<'db, Node<'db>>,
+        symbol: P<'db, Symbol<'db>>,
     ) -> bool {
         let identifier_text = definition.text();
         astnav::get_possible_symbol_reference_nodes(
@@ -749,9 +781,9 @@ impl Checker {
     // GetReferencesToSymbolInFile returns all identifier nodes in the file that reference the given symbol.
     pub fn get_references_to_symbol_in_file(
         &mut self,
-        source_file: P<SourceFile>,
-        symbol: P<Symbol>,
-    ) -> Vec<P<Node>> {
+        source_file: P<'db, SourceFile<'db>>,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         let identifier_text = symbol.name();
         let mut result = Vec::new();
         result.extend(
@@ -799,10 +831,10 @@ impl Checker {
     // services.go:624
     fn get_local_symbol_for_export_specifier(
         &mut self,
-        reference_location: P<Node>,
-        reference_symbol: Option<P<Symbol>>,
-        export_specifier: P<Node>,
-    ) -> Option<P<Symbol>> {
+        reference_location: P<'db, Node<'db>>,
+        reference_symbol: Option<P<'db, Symbol<'db>>>,
+        export_specifier: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         if is_export_specifier_alias(reference_location, export_specifier)
             && let Some(symbol) = self.get_export_specifier_local_target_symbol(export_specifier)
         {
@@ -813,7 +845,10 @@ impl Checker {
 }
 
 // services.go:633
-pub fn is_export_specifier_alias(reference_location: P<Node>, export_specifier: P<Node>) -> bool {
+pub fn is_export_specifier_alias<'db>(
+    reference_location: P<'db, Node<'db>>,
+    export_specifier: P<'db, Node<'db>>,
+) -> bool {
     assert!(
         export_specifier.property_name() == Some(reference_location)
             || export_specifier.name() == Some(reference_location),
@@ -830,9 +865,12 @@ pub fn is_export_specifier_alias(reference_location: P<Node>, export_specifier: 
     }
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // services.go:700
-    pub fn get_type_argument_constraint_exported(&mut self, node: P<Node>) -> Option<P<Type>> {
+    pub fn get_type_argument_constraint_exported(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         if !ast::is_type_node(node) {
             return None;
         }
@@ -841,7 +879,10 @@ impl Checker {
 
     // services.go:708
     // getUninstantiatedSignatures gets generic signatures from the function's/constructor's type.
-    fn get_uninstantiated_signatures(&mut self, node: P<Node>) -> &'static [P<Signature>] {
+    fn get_uninstantiated_signatures(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> &'db [P<'db, Signature<'db>>] {
         match node.kind() {
             Kind::CallExpression | Kind::Decorator => {
                 let t = self.get_type_of_expression(node.expression().unwrap());
@@ -869,9 +910,9 @@ impl Checker {
     // services.go:727
     fn get_type_parameter_constraint_for_position_across_signatures(
         &mut self,
-        signatures: &[P<Signature>],
+        signatures: &[P<'db, Signature<'db>>],
         position: usize,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let mut relevant_constraints = Vec::new();
         relevant_constraints.extend(signatures.iter().filter_map(|signature| {
             if position >= signature.type_parameters().len() {
@@ -885,7 +926,10 @@ impl Checker {
     }
 
     // services.go:742
-    fn get_type_argument_constraint(&mut self, node: P<Node>) -> Option<P<Type>> {
+    fn get_type_argument_constraint(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         let mut type_argument_position = None;
         let parent = node.parent().unwrap();
         if ast::has_type_arguments(parent) {
@@ -966,8 +1010,9 @@ impl Checker {
                     return Some(self.instantiate_type(
                         constraint,
                         Some(new_type_mapper(
-                            alloc_vec(type_parameters),
-                            alloc_vec(type_arguments),
+                            self.db,
+                            alloc_vec(self.db, type_parameters),
+                            alloc_vec(self.db, type_arguments),
                         )),
                     ));
                 }
@@ -979,8 +1024,8 @@ impl Checker {
     // services.go:816
     pub fn is_type_invalid_due_to_union_discriminant(
         &mut self,
-        contextual_type: P<Type>,
-        obj: P<Node>,
+        contextual_type: P<'db, Type<'db>>,
+        obj: P<'db, Node<'db>>,
     ) -> bool {
         let properties = obj.properties();
         properties.iter().any(|&property| {
@@ -1020,8 +1065,8 @@ impl Checker {
     // Unlike `getExportsOfModule`, this includes properties of an `export =` value.
     pub fn get_exports_and_properties_of_module(
         &mut self,
-        module_symbol: P<Symbol>,
-    ) -> Vec<P<Symbol>> {
+        module_symbol: P<'db, Symbol<'db>>,
+    ) -> Vec<P<'db, Symbol<'db>>> {
         let mut exports = self.get_exports_of_module_as_array(module_symbol);
         let export_equals =
             self.resolve_external_module_symbol(module_symbol, false /*dontResolveAlias*/);
@@ -1035,13 +1080,19 @@ impl Checker {
     }
 
     // services.go:853
-    fn get_exports_of_module_as_array(&mut self, module_symbol: P<Symbol>) -> Vec<P<Symbol>> {
+    fn get_exports_of_module_as_array(
+        &mut self,
+        module_symbol: P<'db, Symbol<'db>>,
+    ) -> Vec<P<'db, Symbol<'db>>> {
         symbols_to_array(Some(self.get_exports_of_module(module_symbol)))
     }
 
     // services.go:858
     // Returns all the properties of the Jsx.IntrinsicElements interface.
-    pub fn get_jsx_intrinsic_tag_names_at(&mut self, location: P<Node>) -> &'static [P<Symbol>] {
+    pub fn get_jsx_intrinsic_tag_names_at(
+        &mut self,
+        location: P<'db, Node<'db>>,
+    ) -> &'db [P<'db, Symbol<'db>>] {
         let intrinsics = self.get_jsx_type(JSX_NAMES.intrinsic_elements, location);
         self.get_properties_of_type_exported(intrinsics)
     }
@@ -1049,8 +1100,8 @@ impl Checker {
     // services.go:866
     pub fn get_contextual_type_for_jsx_attribute_exported(
         &mut self,
-        attribute: P<Node>,
-    ) -> Option<P<Type>> {
+        attribute: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         self.get_contextual_type_for_jsx_attribute(attribute, ContextFlags::None)
     }
 
@@ -1097,7 +1148,7 @@ impl Checker {
     }
 
     // services.go:870
-    pub fn get_constant_value(&mut self, node: P<Node>) -> Option<LiteralValue> {
+    pub fn get_constant_value(&mut self, node: P<'db, Node<'db>>) -> Option<LiteralValue<'db>> {
         if node.kind() == Kind::EnumMember {
             return self.get_enum_member_value(node).value;
         }
@@ -1133,10 +1184,10 @@ impl Checker {
     // services.go:899
     fn get_resolved_signature_worker(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         check_mode: CheckMode,
         argument_count: usize,
-    ) -> (Option<P<Signature>>, Vec<P<Signature>>) {
+    ) -> (Option<P<'db, Signature<'db>>>, Vec<P<'db, Signature<'db>>>) {
         // Go: printer.NewEmitContext().ParseNode(node). A fresh EmitContext has no original-node links, so ParseNode
         // returns the node itself when it is a parse tree node and nil otherwise.
         let parsed_node = if ast::is_parse_tree_node(node) { Some(node) } else { None };
@@ -1157,9 +1208,9 @@ impl Checker {
     // services.go:911
     pub fn get_candidate_signatures_for_string_literal_completions(
         &mut self,
-        call: P<Node>,
-        editing_argument: P<Node>,
-    ) -> Vec<P<Signature>> {
+        call: P<'db, Node<'db>>,
+        editing_argument: P<'db, Node<'db>>,
+    ) -> Vec<P<'db, Signature<'db>>> {
         // first, get candidates when inference is blocked from the source node.
         let mut candidates =
             self.run_with_inference_blocked_from_source_node(editing_argument, |c| {
@@ -1167,7 +1218,8 @@ impl Checker {
                     c.get_resolved_signature_worker(call, CheckMode::Normal, 0);
                 blocked_inference_candidates
             });
-        let candidates_set: FxHashSet<P<Signature>> = candidates.iter().copied().collect();
+        let candidates_set: FxHashSet<P<'db, Signature<'db>>> =
+            candidates.iter().copied().collect();
 
         // next, get candidates where the source node is considered for inference.
         let other_candidates = self.run_without_resolved_signature_caching(editing_argument, |c| {
@@ -1185,12 +1237,20 @@ impl Checker {
 
     // services.go:936
     // GetTypeAtPosition returns the type of a parameter at a given index in a signature.
-    pub fn get_type_at_position_exported(&mut self, s: P<Signature>, pos: usize) -> P<Type> {
+    pub fn get_type_at_position_exported(
+        &mut self,
+        s: P<'db, Signature<'db>>,
+        pos: usize,
+    ) -> P<'db, Type<'db>> {
         self.get_type_at_position(s, pos)
     }
 
     // services.go:940
-    pub fn get_type_parameter_at_position(&mut self, s: P<Signature>, pos: usize) -> P<Type> {
+    pub fn get_type_parameter_at_position(
+        &mut self,
+        s: P<'db, Signature<'db>>,
+        pos: usize,
+    ) -> P<'db, Type<'db>> {
         let t = self.get_type_at_position(s, pos);
         if t.is_index() && is_this_type_parameter(t.as_index_type().target().unwrap()) {
             let constraint = self.get_base_constraint_of_type(t.as_index_type().target().unwrap());
@@ -1206,10 +1266,10 @@ impl Checker {
     // in an array with the given contextual type.
     pub fn get_contextual_type_for_array_literal_at_position(
         &mut self,
-        contextual_array_type: Option<P<Type>>,
-        array_literal: P<Node>,
+        contextual_array_type: Option<P<'db, Type<'db>>>,
+        array_literal: P<'db, Node<'db>>,
         position: u32,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         contextual_array_type?;
         let (mut first_spread_index, mut last_spread_index) = (None, None);
         let mut element_index = 0;
@@ -1265,9 +1325,12 @@ pub fn is_known_generic_type_name(name: &str) -> bool {
     KNOWN_GENERIC_TYPE_NAMES.contains(&name)
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // services.go:1009
-    pub fn get_first_type_argument_from_known_type(&mut self, t: P<Type>) -> Option<P<Type>> {
+    pub fn get_first_type_argument_from_known_type(
+        &mut self,
+        t: P<'db, Type<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         if t.object_flags().intersects(ObjectFlags::Reference)
             && let Some(t_symbol) = t.symbol()
             && is_known_generic_type_name(t_symbol.name())
@@ -1293,10 +1356,10 @@ impl Checker {
     // Gets all symbols for one property. Does not get symbols for every property.
     pub fn get_property_symbols_from_contextual_type(
         &mut self,
-        node: P<Node>,
-        contextual_type: P<Type>,
+        node: P<'db, Node<'db>>,
+        contextual_type: P<'db, Type<'db>>,
         union_symbol_ok: bool,
-    ) -> Vec<P<Symbol>> {
+    ) -> Vec<P<'db, Symbol<'db>>> {
         let name = ast::get_text_of_property_name(node.name().unwrap());
         if name.is_empty() {
             return Vec::new();
@@ -1312,7 +1375,7 @@ impl Checker {
         if ast::is_object_literal_expression(parent) || ast::is_jsx_attributes(parent) {
             filtered_types.retain(|&t| !self.is_type_invalid_due_to_union_discriminant(t, parent));
         }
-        let discriminated_property_symbols: Vec<P<Symbol>> =
+        let discriminated_property_symbols: Vec<P<'db, Symbol<'db>>> =
             filtered_types.iter().filter_map(|&t| self.get_property_of_type(t, &name)).collect();
         if union_symbol_ok
             && (discriminated_property_symbols.is_empty()
@@ -1346,8 +1409,8 @@ impl Checker {
     //	[a] = [ property1, property2 ]
     pub fn get_property_symbol_of_destructuring_assignment(
         &mut self,
-        location: P<Node>,
-    ) -> Option<P<Symbol>> {
+        location: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         let grandparent = location.parent().unwrap().parent();
         if ast::is_array_literal_or_object_literal_destructuring_pattern(grandparent) {
             // Get the type of the object or array literal and then look for property of given name in the type
@@ -1370,12 +1433,18 @@ impl Checker {
     //
     //	[a] = [ some array ...]
     // services.go:1043
-    pub fn get_type_of_assignment_pattern_exported(&mut self, expr: P<Node>) -> Option<P<Type>> {
+    pub fn get_type_of_assignment_pattern_exported(
+        &mut self,
+        expr: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         self.get_type_of_assignment_pattern(expr)
     }
 
     // services.go:1047
-    pub(crate) fn get_type_of_assignment_pattern(&mut self, expr: P<Node>) -> Option<P<Type>> {
+    pub(crate) fn get_type_of_assignment_pattern(
+        &mut self,
+        expr: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         let parent = expr.parent().unwrap();
         // If this is from "for of"
         //     for ( { a } of elems) {
@@ -1438,13 +1507,19 @@ impl Checker {
     }
 
     // services.go:1120
-    pub fn get_signature_from_declaration_exported(&mut self, node: P<Node>) -> P<Signature> {
+    pub fn get_signature_from_declaration_exported(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Signature<'db>> {
         self.get_signature_from_declaration(node)
     }
 
     // services.go:1125
     // IsLibSymbolForHoverVerbosity returns true if a symbol is declared in a lib file.
-    pub(crate) fn is_lib_symbol_for_hover_verbosity(&self, symbol: Option<P<Symbol>>) -> bool {
+    pub(crate) fn is_lib_symbol_for_hover_verbosity(
+        &self,
+        symbol: Option<P<'db, Symbol<'db>>>,
+    ) -> bool {
         let Some(symbol) = symbol else {
             return false;
         };
@@ -1464,7 +1539,7 @@ impl Checker {
     // services.go:1140
     // IsLibTypeForHoverVerbosity returns true if a type is declared in a lib file.
     // Don't expand types like Array or Promise, instead treating them as opaque.
-    pub fn is_lib_type_for_hover_verbosity(&self, t: P<Type>) -> bool {
+    pub fn is_lib_type_for_hover_verbosity(&self, t: P<'db, Type<'db>>) -> bool {
         let symbol = if t.object_flags().intersects(ObjectFlags::Reference) {
             t.target().unwrap().symbol()
         } else {

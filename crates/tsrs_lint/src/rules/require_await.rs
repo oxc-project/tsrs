@@ -31,11 +31,14 @@ struct ScopeInfo {
     upper: Option<Box<ScopeInfo>>,
 }
 
-fn is_method_like(node: P<Node>) -> bool {
+fn is_method_like<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_method_or_accessor(node) || ast::is_constructor_declaration(node)
 }
 
-fn previous_sibling_is_method_like(list: Option<P<NodeList>>, node: P<Node>) -> bool {
+fn previous_sibling_is_method_like<'db>(
+    list: Option<P<'db, NodeList<'db>>>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let Some(list) = list else {
         return false;
     };
@@ -45,7 +48,10 @@ fn previous_sibling_is_method_like(list: Option<P<NodeList>>, node: P<Node>) -> 
         .is_some_and(|i| i > 0 && is_method_like(list.nodes()[i - 1]))
 }
 
-fn needs_preceding_semicolon(source_file: P<SourceFile>, node: P<Node>) -> bool {
+fn needs_preceding_semicolon<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let pos = scanner::get_token_pos_of_node(node, source_file, false) as usize;
     // Pinned tsgolint's ASI check treats trailing comment bytes as preceding syntax.
     let text = source_file.text().as_bytes();
@@ -78,7 +84,7 @@ fn needs_preceding_semicolon(source_file: P<SourceFile>, node: P<Node>) -> bool 
     true
 }
 
-fn is_type_reference_named(type_ref: &ast::TypeReferenceNode, name: &str) -> bool {
+fn is_type_reference_named(type_ref: &ast::TypeReferenceNode<'_>, name: &str) -> bool {
     let tn = type_ref.type_name;
     if tn.kind() == Kind::Identifier {
         return tn.text() == name;
@@ -92,10 +98,10 @@ fn is_type_reference_named(type_ref: &ast::TypeReferenceNode, name: &str) -> boo
         && qualified_name.left.text() == "globalThis"
 }
 
-fn build_remove_async_fixes(
-    source_file: P<SourceFile>,
-    node: P<Node>,
-    async_token: P<Node>,
+fn build_remove_async_fixes<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+    async_token: P<'db, Node<'db>>,
     is_generator: bool,
 ) -> Vec<Fix> {
     let mut fixes = Vec::with_capacity(3);
@@ -152,7 +158,7 @@ fn build_remove_async_fixes(
     fixes
 }
 
-fn is_at_start_of_expression_statement(node: P<Node>) -> bool {
+fn is_at_start_of_expression_statement<'db>(node: P<'db, Node<'db>>) -> bool {
     let start = node.pos();
     let mut ancestor = node.parent();
     while let Some(a) = ancestor.filter(|a| a.pos() == start) {
@@ -169,8 +175,8 @@ pub struct RequireAwait {
     current_scope: Option<Box<ScopeInfo>>,
 }
 
-impl RequireAwait {
-    fn enter_function(&mut self, node: P<Node>) {
+impl<'db> RequireAwait {
+    fn enter_function(&mut self, node: P<'db, Node<'db>>) {
         let function_flags = if node.body().is_some_and(|body| {
             body.kind() != Kind::Block || !body.as_block().statements.nodes().is_empty()
         }) {
@@ -186,7 +192,7 @@ impl RequireAwait {
         }));
     }
 
-    fn exit_function(&mut self, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn exit_function(&mut self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let scope = self.current_scope.take().expect("function scope");
         let is_async = scope.function_flags.intersects(FunctionFlags::Async);
         let is_gen = scope.function_flags.intersects(FunctionFlags::Generator);
@@ -223,7 +229,7 @@ impl RequireAwait {
         }
     }
 
-    fn on_arrow_function(&mut self, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn on_arrow_function(&mut self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         self.enter_function(node);
         if !self.current_scope.as_ref().unwrap().function_flags.intersects(FunctionFlags::Async) {
             return;
@@ -238,7 +244,7 @@ impl RequireAwait {
         }
     }
 
-    fn on_yield_expression(&mut self, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn on_yield_expression(&mut self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let Some(scope) = &mut self.current_scope else {
             return;
         };
@@ -267,7 +273,7 @@ impl RequireAwait {
         }
     }
 
-    fn on_return_statement(&mut self, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn on_return_statement(&mut self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let Some(scope) = &self.current_scope else {
             return;
         };
@@ -283,7 +289,7 @@ impl RequireAwait {
     }
 }
 
-impl Rule for RequireAwait {
+impl<'db> Rule<'db> for RequireAwait {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -312,7 +318,12 @@ impl Rule for RequireAwait {
         )
     }
 
-    fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(
+        &mut self,
+        listener: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         match listener {
             Listener::Exit(_) => self.exit_function(node, context),
             Listener::Enter(Kind::ArrowFunction) => self.on_arrow_function(node, context),

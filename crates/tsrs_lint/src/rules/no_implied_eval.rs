@@ -13,7 +13,7 @@ const EVAL_LIKE_FUNCTIONS: [&str; 4] = ["execScript", "setImmediate", "setInterv
 
 pub struct NoImpliedEval;
 
-fn get_callee_name(node: P<Node>) -> &'static str {
+fn get_callee_name<'db>(node: P<'db, Node<'db>>) -> &'db str {
     if node.kind() == Kind::Identifier {
         return node.text();
     }
@@ -37,7 +37,7 @@ fn get_callee_name(node: P<Node>) -> &'static str {
     ""
 }
 
-fn is_function_type(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn is_function_type<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> bool {
     let t = context.checker.get_type_at_location(node);
     if t.symbol().is_some_and(|symbol| {
         symbol.flags().intersects(SymbolFlags::Function | SymbolFlags::Method)
@@ -50,14 +50,14 @@ fn is_function_type(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
     !context.checker.get_signatures_of_type(t, SignatureKind::Call).is_empty()
 }
 
-fn is_bind(mut node: P<Node>) -> bool {
+fn is_bind<'db>(mut node: P<'db, Node<'db>>) -> bool {
     if node.kind() == Kind::PropertyAccessExpression {
         node = node.as_property_access_expression().name();
     }
     node.kind() == Kind::Identifier && node.text() == "bind"
 }
 
-fn is_function(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn is_function<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> bool {
     if ast::is_function_like(node) {
         return true;
     }
@@ -70,24 +70,13 @@ fn is_function(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
     is_function_type(context, node)
 }
 
-// Upstream only resolves lexical references, so a timer reached through a member access is always
-// treated as global.
-fn is_local_function(context: &mut RuleContext<'_>, callee: P<Node>) -> bool {
-    callee.kind() == Kind::Identifier
-        && context.checker.get_symbol_at_location_exported(callee).is_some_and(|symbol| {
-            symbol.declarations().iter().any(|&declaration| {
-                ast::get_source_file_of_node(declaration) == Some(context.source_file)
-            })
-        })
-}
-
-impl Rule for NoImpliedEval {
+impl<'db> Rule<'db> for NoImpliedEval {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::CallExpression | Kind::NewExpression))
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
-        let callee = ast::skip_parentheses(node.expression().unwrap());
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+        let callee = node.expression().unwrap();
         let name = get_callee_name(callee);
         if name.is_empty() {
             return;

@@ -74,7 +74,7 @@ impl DisplayPartsWriter {
     }
 }
 
-impl EmitTextWriter for DisplayPartsWriter {
+impl<'db> EmitTextWriter<'db> for DisplayPartsWriter {
     // displaypartswriter.go:64
     fn string(&self) -> String {
         self.builder.clone()
@@ -205,7 +205,7 @@ impl EmitTextWriter for DisplayPartsWriter {
     }
 
     // displaypartswriter.go:157
-    fn write_symbol(&mut self, text: &str, symbol: P<Symbol>) {
+    fn write_symbol(&mut self, text: &str, symbol: P<'db, Symbol<'db>>) {
         let classification = classification_for_symbol(Some(symbol));
         self.add_run(classification, text);
     }
@@ -219,7 +219,9 @@ impl EmitTextWriter for DisplayPartsWriter {
 // classificationForSymbol determines the Roslyn classification type name based on a symbol's flags.
 // Matches the Strada translation chain: displayPartKind() → GetClassificationName().
 // displaypartswriter.go:168
-fn classification_for_symbol(symbol: Option<P<Symbol>>) -> lsproto::ClassificationTypeName {
+fn classification_for_symbol<'db>(
+    symbol: Option<P<'db, Symbol<'db>>>,
+) -> lsproto::ClassificationTypeName {
     let Some(symbol) = symbol else {
         return lsproto::ClassificationTypeName::TEXT;
     };
@@ -259,7 +261,7 @@ fn classification_for_symbol(symbol: Option<P<Symbol>>) -> lsproto::Classificati
 
 // isFirstDeclarationOfSymbolParameter checks if the symbol's first declaration is a parameter.
 // displaypartswriter.go:211
-fn is_first_declaration_of_symbol_parameter(symbol: P<Symbol>) -> bool {
+fn is_first_declaration_of_symbol_parameter<'db>(symbol: P<'db, Symbol<'db>>) -> bool {
     let declarations = symbol.declarations();
     if declarations.is_empty() {
         return false;

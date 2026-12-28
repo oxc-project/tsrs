@@ -17,8 +17,8 @@ use crate::parser_1::{
 use crate::types::ParseFlags;
 use crate::utilities::{is_keyword_or_punctuation, token_is_identifier_or_keyword};
 
-impl Parser {
-    pub(crate) fn parse_assignment_expression_or_higher(&mut self) -> P<Node> {
+impl<'db> Parser<'db> {
+    pub(crate) fn parse_assignment_expression_or_higher(&mut self) -> P<'db, Node<'db>> {
         self.parse_assignment_expression_or_higher_worker(
             true, /*allowReturnTypeInArrowFunction*/
         )
@@ -27,7 +27,7 @@ impl Parser {
     fn parse_assignment_expression_or_higher_worker(
         &mut self,
         allow_return_type_in_arrow_function: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         //  AssignmentExpression[in,yield]:
         //      1) ConditionalExpression[?in,?yield]
         //      2) LeftHandSideExpression = AssignmentExpression[?in,?yield]
@@ -134,7 +134,7 @@ impl Parser {
         false
     }
 
-    fn parse_yield_expression(&mut self) -> P<Node> {
+    fn parse_yield_expression(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         // YieldExpression[In] :
         //      yield
@@ -320,7 +320,7 @@ impl Parser {
     fn try_parse_parenthesized_arrow_function_expression(
         &mut self,
         allow_return_type_in_arrow_function: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         // Keep the speculative snapshot in the worker, including standalone `=>` for error recovery.
         if !matches!(
             self.token,
@@ -340,7 +340,7 @@ impl Parser {
     fn try_parse_parenthesized_arrow_function_expression_worker(
         &mut self,
         allow_return_type_in_arrow_function: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let tristate = self.is_parenthesized_arrow_function_expression();
         if tristate == Tristate::False {
             // It's definitely not a parenthesized arrow function expression.
@@ -370,7 +370,7 @@ impl Parser {
         &mut self,
         allow_ambiguity: bool,
         allow_return_type_in_arrow_function: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         let modifiers = self.parse_modifiers_for_arrow_function();
@@ -384,7 +384,7 @@ impl Parser {
         // And think that "(b =>" was actually a parenthesized arrow function with a missing
         // close paren.
         let type_parameters = self.parse_type_parameters();
-        let parameters: P<NodeList>;
+        let parameters: P<'db, NodeList<'db>>;
         if self.parse_expected(Kind::OpenParenToken) {
             if allow_ambiguity {
                 parameters =
@@ -489,7 +489,7 @@ impl Parser {
         Some(result)
     }
 
-    fn parse_modifiers_for_arrow_function(&mut self) -> Option<P<ModifierList>> {
+    fn parse_modifiers_for_arrow_function(&mut self) -> Option<P<'db, ModifierList<'db>>> {
         if self.token == Kind::AsyncKeyword {
             let pos = self.node_pos();
             self.next_token();
@@ -504,7 +504,7 @@ impl Parser {
         &mut self,
         is_async: bool,
         allow_return_type_in_arrow_function: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         if self.token == Kind::OpenBraceToken {
             return self.parse_function_block(
                 if is_async { ParseFlags::Await } else { ParseFlags::None },
@@ -558,7 +558,7 @@ impl Parser {
     fn parse_possible_parenthesized_arrow_function_expression(
         &mut self,
         allow_return_type_in_arrow_function: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let token_pos = self.scanner.token_start();
         if self.not_parenthesized_arrow.contains(&token_pos) {
             return None;
@@ -576,7 +576,7 @@ impl Parser {
     fn try_parse_async_simple_arrow_function_expression(
         &mut self,
         allow_return_type_in_arrow_function: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         // We do a check here so that we won't be doing unnecessarily call to "lookAhead"
         if self.token == Kind::AsyncKeyword
             && self.look_ahead(Parser::next_is_un_parenthesized_async_arrow_function)
@@ -620,11 +620,11 @@ impl Parser {
     fn parse_simple_arrow_function_expression(
         &mut self,
         pos: u32,
-        identifier: P<Node>,
+        identifier: P<'db, Node<'db>>,
         allow_return_type_in_arrow_function: bool,
         jsdoc: JsdocScannerInfo,
-        async_modifier: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        async_modifier: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         assert!(
             self.token == Kind::EqualsGreaterThanToken,
             "parseSimpleArrowFunctionExpression should only have been called if we had a =>"
@@ -662,10 +662,10 @@ impl Parser {
 
     fn parse_conditional_expression_rest(
         &mut self,
-        left_operand: P<Node>,
+        left_operand: P<'db, Node<'db>>,
         pos: u32,
         allow_return_type_in_arrow_function: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         // Note: we are passed in an expression which was produced from parseBinaryExpressionOrHigher.
         let Some(question_token) = self.parse_optional_token(Kind::QuestionToken) else {
             return left_operand;
@@ -694,7 +694,10 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_binary_expression_or_higher(&mut self, precedence: OperatorPrecedence) -> P<Node> {
+    fn parse_binary_expression_or_higher(
+        &mut self,
+        precedence: OperatorPrecedence,
+    ) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let left_operand = self.parse_unary_expression_or_higher();
         self.parse_binary_expression_rest(precedence, left_operand, pos)
@@ -703,9 +706,9 @@ impl Parser {
     fn parse_binary_expression_rest(
         &mut self,
         precedence: OperatorPrecedence,
-        left_operand: P<Node>,
+        left_operand: P<'db, Node<'db>>,
         pos: u32,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let mut left_operand = left_operand;
         let mut last_operand = left_operand;
         loop {
@@ -808,7 +811,11 @@ impl Parser {
         left_operand
     }
 
-    fn make_satisfies_expression(&mut self, expression: P<Node>, type_node: P<Node>) -> P<Node> {
+    fn make_satisfies_expression(
+        &mut self,
+        expression: P<'db, Node<'db>>,
+        type_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let node = self.factory.new_satisfies_expression(expression, type_node);
         let node = self.finish_node(
             node,
@@ -817,7 +824,11 @@ impl Parser {
         self.check_js_syntax(node)
     }
 
-    fn make_as_expression(&mut self, left: P<Node>, right: P<Node>) -> P<Node> {
+    fn make_as_expression(
+        &mut self,
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let node = self.factory.new_as_expression(left, right);
         let node =
             self.finish_node(node, left.pos().expect_source("parsed nodes have source positions"));
@@ -826,11 +837,11 @@ impl Parser {
 
     pub(crate) fn make_binary_expression(
         &mut self,
-        left: P<Node>,
-        operator_token: P<Node>,
-        right: P<Node>,
+        left: P<'db, Node<'db>>,
+        operator_token: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
         pos: u32,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let node = self.factory.new_binary_expression(
             None, /*modifiers*/
             left,
@@ -843,7 +854,7 @@ impl Parser {
     }
 
     #[inline]
-    pub(crate) fn parse_unary_expression_or_higher(&mut self) -> P<Node> {
+    pub(crate) fn parse_unary_expression_or_higher(&mut self) -> P<'db, Node<'db>> {
         // ES7 UpdateExpression:
         //      1) LeftHandSideExpression[?Yield]
         //      2) LeftHandSideExpression[?Yield][no LineTerminator here]++
@@ -885,7 +896,7 @@ impl Parser {
     #[cold]
     fn report_invalid_exponentiation_left_operand(
         &mut self,
-        expression: P<Node>,
+        expression: P<'db, Node<'db>>,
         unary_operator: Kind,
     ) {
         let pos = scanner::skip_trivia(
@@ -922,7 +933,7 @@ impl Parser {
         reason = "Measured on the Compiler, VS Code, and t3code parser corpora after outlining update operators"
     )]
     #[inline(always)]
-    fn parse_update_expression(&mut self) -> P<Node> {
+    fn parse_update_expression(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         if self.token == Kind::PlusPlusToken || self.token == Kind::MinusMinusToken {
             return self.parse_prefix_update_expression(pos);
@@ -948,7 +959,7 @@ impl Parser {
     }
 
     #[inline(never)]
-    fn parse_prefix_update_expression(&mut self, pos: u32) -> P<Node> {
+    fn parse_prefix_update_expression(&mut self, pos: u32) -> P<'db, Node<'db>> {
         let operator = self.token;
         self.next_token();
         let operand = self.parse_left_hand_side_expression_or_higher();
@@ -957,7 +968,11 @@ impl Parser {
     }
 
     #[inline(never)]
-    fn parse_postfix_update_expression(&mut self, pos: u32, expression: P<Node>) -> P<Node> {
+    fn parse_postfix_update_expression(
+        &mut self,
+        pos: u32,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let operator = self.token;
         self.next_token();
         let node = self.factory.new_postfix_unary_expression(expression, operator);
@@ -968,17 +983,17 @@ impl Parser {
         &mut self,
         in_expression_context: bool,
         top_invalid_node_position: Option<u32>,
-        opening_tag: Option<P<Node>>,
+        opening_tag: Option<P<'db, Node<'db>>>,
         must_be_unary: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let opening = self
             .parse_jsx_opening_or_self_closing_element_or_opening_fragment(in_expression_context);
-        let mut result: P<Node>;
+        let mut result: P<'db, Node<'db>>;
         match opening.kind() {
             Kind::JsxOpeningElement => {
                 let mut children = self.parse_jsx_children(opening);
-                let closing_element: P<Node>;
+                let closing_element: P<'db, Node<'db>>;
                 let last_child = children.nodes().last().copied();
                 if let Some(last_child) = last_child.filter(|last_child| {
                     last_child.kind() == Kind::JsxElement
@@ -1129,7 +1144,7 @@ impl Parser {
         result
     }
 
-    fn parse_jsx_children(&mut self, opening_tag: P<Node>) -> P<NodeList> {
+    fn parse_jsx_children(&mut self, opening_tag: P<'db, Node<'db>>) -> P<'db, NodeList<'db>> {
         let pos = self.node_pos();
         let save_parsing_contexts = self.parsing_contexts;
         self.parsing_contexts |= 1 << (ParsingContext::JsxChildren as u32);
@@ -1161,7 +1176,11 @@ impl Parser {
         self.finish_node_list(start, TextRange::new(pos, end))
     }
 
-    fn parse_jsx_child(&mut self, opening_tag: P<Node>, token: Kind) -> Option<P<Node>> {
+    fn parse_jsx_child(
+        &mut self,
+        opening_tag: P<'db, Node<'db>>,
+        token: Kind,
+    ) -> Option<P<'db, Node<'db>>> {
         match token {
             Kind::EndOfFile => {
                 // If we hit EOF, issue the error at the tag that lacks the closing element
@@ -1213,7 +1232,7 @@ impl Parser {
         }
     }
 
-    fn parse_jsx_text(&mut self) -> P<Node> {
+    fn parse_jsx_text(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let text = self.scanner.token_value();
         let result = self.factory.new_jsx_text(text, self.token == Kind::JsxTextAllWhiteSpaces);
@@ -1221,13 +1240,13 @@ impl Parser {
         self.finish_node(result, pos)
     }
 
-    fn parse_jsx_expression(&mut self, in_expression_context: bool) -> Option<P<Node>> {
+    fn parse_jsx_expression(&mut self, in_expression_context: bool) -> Option<P<'db, Node<'db>>> {
         let pos = self.node_pos();
         if !self.parse_expected(Kind::OpenBraceToken) {
             return None;
         }
-        let mut dot_dot_dot_token: Option<P<Node>> = None;
-        let mut expression: Option<P<Node>> = None;
+        let mut dot_dot_dot_token: Option<P<'db, Node<'db>>> = None;
+        let mut expression: Option<P<'db, Node<'db>>> = None;
         if self.token != Kind::CloseBraceToken {
             if !in_expression_context {
                 dot_dot_dot_token = self.parse_optional_token(Kind::DotDotDotToken);
@@ -1264,7 +1283,11 @@ impl Parser {
         self.token
     }
 
-    fn parse_jsx_closing_element(&mut self, open: P<Node>, in_expression_context: bool) -> P<Node> {
+    fn parse_jsx_closing_element(
+        &mut self,
+        open: P<'db, Node<'db>>,
+        in_expression_context: bool,
+    ) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.parse_expected(Kind::LessThanSlashToken);
         let tag_name = self.parse_jsx_element_name();
@@ -1287,7 +1310,7 @@ impl Parser {
     fn parse_jsx_opening_or_self_closing_element_or_opening_fragment(
         &mut self,
         in_expression_context: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.parse_expected(Kind::LessThanToken);
         if self.token == Kind::GreaterThanToken {
@@ -1297,7 +1320,7 @@ impl Parser {
             return self.finish_node(node, pos);
         }
         let tag_name = self.parse_jsx_element_name();
-        let mut type_arguments: Option<P<NodeList>> = None;
+        let mut type_arguments: Option<P<'db, NodeList<'db>>> = None;
         if !self.context_flags.intersects(NodeFlags::JavaScriptFile) {
             type_arguments = self.parse_type_arguments();
         }
@@ -1323,7 +1346,7 @@ impl Parser {
         self.finish_node(result, pos)
     }
 
-    fn parse_jsx_element_name(&mut self) -> P<Node> {
+    fn parse_jsx_element_name(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         // JsxElement can have name in the form of
         //      propertyAccessExpression
@@ -1352,7 +1375,7 @@ impl Parser {
         expression
     }
 
-    fn parse_jsx_tag_name(&mut self) -> P<Node> {
+    fn parse_jsx_tag_name(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.scan_jsx_identifier();
         let is_this = self.token == Kind::ThisKeyword;
@@ -1370,7 +1393,7 @@ impl Parser {
         tag_name
     }
 
-    fn parse_jsx_identifier_name(&mut self) -> P<Node> {
+    fn parse_jsx_identifier_name(&mut self) -> P<'db, Node<'db>> {
         if self.token == Kind::PrivateIdentifier {
             // '#' is not a valid JSX identifier character. Consume the private identifier and produce a missing
             // identifier, as parseRightSideOfDot does for `<a.#b />`.
@@ -1381,7 +1404,7 @@ impl Parser {
         self.parse_identifier_name_error_on_unicode_escape_sequence()
     }
 
-    fn parse_jsx_attributes(&mut self) -> P<Node> {
+    fn parse_jsx_attributes(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let properties =
             self.parse_list(ParsingContext::JsxAttributes, Parser::parse_jsx_attribute);
@@ -1389,7 +1412,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_jsx_attribute(&mut self) -> P<Node> {
+    fn parse_jsx_attribute(&mut self) -> P<'db, Node<'db>> {
         if self.token == Kind::OpenBraceToken {
             return self.parse_jsx_spread_attribute();
         }
@@ -1400,7 +1423,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_jsx_spread_attribute(&mut self) -> P<Node> {
+    fn parse_jsx_spread_attribute(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.parse_expected(Kind::OpenBraceToken);
         self.parse_expected(Kind::DotDotDotToken);
@@ -1410,7 +1433,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_jsx_attribute_name(&mut self) -> P<Node> {
+    fn parse_jsx_attribute_name(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.scan_jsx_identifier();
         let attr_name = self.parse_jsx_identifier_name();
@@ -1423,7 +1446,7 @@ impl Parser {
         attr_name
     }
 
-    fn parse_jsx_attribute_value(&mut self) -> Option<P<Node>> {
+    fn parse_jsx_attribute_value(&mut self) -> Option<P<'db, Node<'db>>> {
         if self.token == Kind::EqualsToken {
             if self.scan_jsx_attribute_value() == Kind::StringLiteral {
                 return Some(self.parse_literal_expression());
@@ -1443,7 +1466,7 @@ impl Parser {
         None
     }
 
-    fn parse_jsx_closing_fragment(&mut self, in_expression_context: bool) -> P<Node> {
+    fn parse_jsx_closing_fragment(&mut self, in_expression_context: bool) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.parse_expected(Kind::LessThanSlashToken);
         if self.parse_expected_with_diagnostic(
@@ -1462,7 +1485,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_simple_unary_expression(&mut self) -> P<Node> {
+    fn parse_simple_unary_expression(&mut self) -> P<'db, Node<'db>> {
         let token = self.token;
         match token {
             Kind::PlusToken | Kind::MinusToken | Kind::TildeToken | Kind::ExclamationToken => {
@@ -1489,7 +1512,7 @@ impl Parser {
         }
     }
 
-    pub(crate) fn parse_prefix_unary_expression(&mut self) -> P<Node> {
+    pub(crate) fn parse_prefix_unary_expression(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let operator = self.token;
         self.next_token();
@@ -1498,7 +1521,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_delete_expression(&mut self) -> P<Node> {
+    fn parse_delete_expression(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.next_token();
         let expression = self.parse_simple_unary_expression();
@@ -1506,7 +1529,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_type_of_expression(&mut self) -> P<Node> {
+    fn parse_type_of_expression(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.next_token();
         let expression = self.parse_simple_unary_expression();
@@ -1514,7 +1537,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_void_expression(&mut self) -> P<Node> {
+    fn parse_void_expression(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.next_token();
         let expression = self.parse_simple_unary_expression();
@@ -1534,7 +1557,7 @@ impl Parser {
         false
     }
 
-    fn parse_await_expression(&mut self) -> P<Node> {
+    fn parse_await_expression(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.next_token();
         let expression = self.parse_simple_unary_expression();
@@ -1542,7 +1565,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_type_assertion(&mut self) -> P<Node> {
+    fn parse_type_assertion(&mut self) -> P<'db, Node<'db>> {
         assert!(
             self.language_variant != LanguageVariant::JSX,
             "Type assertions should never be parsed in JSX; they should be parsed as comparisons or JSX elements/fragments."
@@ -1557,7 +1580,7 @@ impl Parser {
     }
 
     #[inline]
-    pub(crate) fn parse_left_hand_side_expression_or_higher(&mut self) -> P<Node> {
+    pub(crate) fn parse_left_hand_side_expression_or_higher(&mut self) -> P<'db, Node<'db>> {
         // Original Ecma:
         // LeftHandSideExpression: See 11.2
         //      NewExpression
@@ -1604,8 +1627,8 @@ impl Parser {
     }
 
     #[inline(never)]
-    fn parse_import_expression(&mut self, pos: u32) -> P<Node> {
-        let expression: P<Node>;
+    fn parse_import_expression(&mut self, pos: u32) -> P<'db, Node<'db>> {
+        let expression: P<'db, Node<'db>>;
         if self.look_ahead(Parser::next_token_is_open_paren_or_less_than) {
             // We don't want to eagerly consume all import keyword as import call expression so we look ahead to find "("
             // For example:
@@ -1638,7 +1661,7 @@ impl Parser {
         self.next_token() == Kind::DotToken
     }
 
-    fn parse_import_meta_property_name(&mut self) -> P<Node> {
+    fn parse_import_meta_property_name(&mut self) -> P<'db, Node<'db>> {
         if matches!(self.token, Kind::DeferKeyword | Kind::SourceKeyword)
             && self.current_import_phase_modifier() == Kind::Unknown
         {
@@ -1650,7 +1673,7 @@ impl Parser {
         self.parse_identifier_name()
     }
 
-    fn parse_super_expression(&mut self) -> P<Node> {
+    fn parse_super_expression(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let mut expression = self.parse_keyword_expression();
         if self.token == Kind::LessThanToken {
@@ -1726,7 +1749,7 @@ impl Parser {
     }
 
     #[inline]
-    fn try_parse_type_arguments_in_expression(&mut self) -> Option<P<NodeList>> {
+    fn try_parse_type_arguments_in_expression(&mut self) -> Option<P<'db, NodeList<'db>>> {
         // TypeArguments must not be parsed in JavaScript files to avoid ambiguity with binary operators.
         // Check the cheap preconditions before saving the parser state: unless the current token is `<`
         // (or `<<`, which reScanLessThanToken would split), there is nothing to speculatively parse and
@@ -1739,7 +1762,7 @@ impl Parser {
         self.try_parse_type_arguments_in_expression_worker()
     }
 
-    fn try_parse_type_arguments_in_expression_worker(&mut self) -> Option<P<NodeList>> {
+    fn try_parse_type_arguments_in_expression_worker(&mut self) -> Option<P<'db, NodeList<'db>>> {
         let state = self.mark();
         if self.re_scan_less_than_token() == Kind::LessThanToken {
             self.next_token();
@@ -1785,7 +1808,7 @@ impl Parser {
             || !self.is_start_of_expression()
     }
 
-    fn parse_member_expression_or_higher(&mut self) -> P<Node> {
+    fn parse_member_expression_or_higher(&mut self) -> P<'db, Node<'db>> {
         // Note: to make our lives simpler, we decompose the NewExpression productions and
         // place ObjectCreationExpression and FunctionExpression into PrimaryExpression.
         // like so:
@@ -1842,9 +1865,9 @@ impl Parser {
     pub(crate) fn parse_member_expression_rest(
         &mut self,
         pos: u32,
-        expression: P<Node>,
+        expression: P<'db, Node<'db>>,
         allow_optional_chain: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         // Every other token leaves the expression unchanged without scanning or allocating. Keep that
         // return outside the worker's frame, which also contains node construction and error recovery.
         if !self.is_start_of_member_expression_rest() {
@@ -1872,12 +1895,12 @@ impl Parser {
     fn parse_member_expression_rest_worker(
         &mut self,
         pos: u32,
-        expression: P<Node>,
+        expression: P<'db, Node<'db>>,
         allow_optional_chain: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let mut expression = expression;
         loop {
-            let mut question_dot_token: Option<P<Node>> = None;
+            let mut question_dot_token: Option<P<'db, Node<'db>>> = None;
             let is_property_access;
             if allow_optional_chain && self.is_start_of_optional_property_or_element_access_chain()
             {
@@ -1968,9 +1991,9 @@ impl Parser {
     fn parse_property_access_expression_rest(
         &mut self,
         pos: u32,
-        expression: P<Node>,
-        question_dot_token: Option<P<Node>>,
-    ) -> P<Node> {
+        expression: P<'db, Node<'db>>,
+        question_dot_token: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let name = self.parse_right_side_of_dot(
             true, /*allowIdentifierNames*/
             true, /*allowPrivateIdentifiers*/
@@ -2012,7 +2035,7 @@ impl Parser {
     }
 
     #[inline]
-    fn try_reparse_optional_chain(node: P<Node>) -> bool {
+    fn try_reparse_optional_chain(node: P<'db, Node<'db>>) -> bool {
         if node.flags().intersects(NodeFlags::OptionalChain) {
             return true;
         }
@@ -2021,7 +2044,7 @@ impl Parser {
             && Self::try_reparse_optional_chain_in_non_null_expression(node)
     }
 
-    fn try_reparse_optional_chain_in_non_null_expression(node: P<Node>) -> bool {
+    fn try_reparse_optional_chain_in_non_null_expression(node: P<'db, Node<'db>>) -> bool {
         {
             let mut expr = node.expression().unwrap();
             while ast::is_non_null_expression(expr)
@@ -2045,9 +2068,9 @@ impl Parser {
     fn parse_element_access_expression_rest(
         &mut self,
         pos: u32,
-        expression: P<Node>,
-        question_dot_token: Option<P<Node>>,
-    ) -> P<Node> {
+        expression: P<'db, Node<'db>>,
+        question_dot_token: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let mut argument_expression = self.create_missing_identifier();
         if self.token == Kind::CloseBracketToken {
             let node_pos = self.node_pos();
@@ -2073,7 +2096,11 @@ impl Parser {
     }
 
     #[inline]
-    pub(crate) fn parse_call_expression_rest(&mut self, pos: u32, expression: P<Node>) -> P<Node> {
+    pub(crate) fn parse_call_expression_rest(
+        &mut self,
+        pos: u32,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         if self.token != Kind::OpenParenToken && !self.is_start_of_member_expression_rest() {
             return expression;
         }
@@ -2081,12 +2108,16 @@ impl Parser {
     }
 
     #[inline(never)]
-    fn parse_call_expression_rest_worker(&mut self, pos: u32, expression: P<Node>) -> P<Node> {
+    fn parse_call_expression_rest_worker(
+        &mut self,
+        pos: u32,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let mut expression = expression;
         loop {
             expression = self
                 .parse_member_expression_rest(pos, expression, true /*allowOptionalChain*/);
-            let mut type_arguments: Option<P<NodeList>> = None;
+            let mut type_arguments: Option<P<'db, NodeList<'db>>> = None;
             let question_dot_token = self.parse_optional_token(Kind::QuestionDotToken);
             if question_dot_token.is_some() {
                 type_arguments = self.try_parse_type_arguments_in_expression();
@@ -2146,7 +2177,7 @@ impl Parser {
         expression
     }
 
-    fn parse_argument_list(&mut self) -> P<NodeList> {
+    fn parse_argument_list(&mut self) -> P<'db, NodeList<'db>> {
         self.parse_expected(Kind::OpenParenToken);
         let result = self
             .parse_delimited_list(
@@ -2158,7 +2189,7 @@ impl Parser {
         result
     }
 
-    fn parse_argument_expression(&mut self) -> P<Node> {
+    fn parse_argument_expression(&mut self) -> P<'db, Node<'db>> {
         self.do_in_context(
             NodeFlags::DisallowInContext | NodeFlags::DecoratorContext,
             false,
@@ -2166,7 +2197,7 @@ impl Parser {
         )
     }
 
-    fn parse_argument_or_array_literal_element(&mut self) -> P<Node> {
+    fn parse_argument_or_array_literal_element(&mut self) -> P<'db, Node<'db>> {
         match self.token {
             Kind::DotDotDotToken => return self.parse_spread_element(),
             Kind::CommaToken => {
@@ -2179,7 +2210,7 @@ impl Parser {
         self.parse_assignment_expression_or_higher()
     }
 
-    fn parse_spread_element(&mut self) -> P<Node> {
+    fn parse_spread_element(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.parse_expected(Kind::DotDotDotToken);
         let expression = self.parse_assignment_expression_or_higher();
@@ -2190,11 +2221,11 @@ impl Parser {
     fn parse_tagged_template_rest(
         &mut self,
         pos: u32,
-        tag: P<Node>,
-        question_dot_token: Option<P<Node>>,
-        type_arguments: Option<P<NodeList>>,
-    ) -> P<Node> {
-        let template: P<Node> = if self.token == Kind::NoSubstitutionTemplateLiteral {
+        tag: P<'db, Node<'db>>,
+        question_dot_token: Option<P<'db, Node<'db>>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
+        let template: P<'db, Node<'db>> = if self.token == Kind::NoSubstitutionTemplateLiteral {
             self.re_scan_template_token(true /*isTaggedTemplate*/);
             self.parse_literal_expression()
         } else {
@@ -2213,7 +2244,7 @@ impl Parser {
         self.check_js_syntax(node)
     }
 
-    fn parse_template_expression(&mut self, is_tagged_template: bool) -> P<Node> {
+    fn parse_template_expression(&mut self, is_tagged_template: bool) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let head = self.parse_template_head(is_tagged_template);
         let spans = self.parse_template_spans(is_tagged_template);
@@ -2221,7 +2252,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_template_spans(&mut self, is_tagged_template: bool) -> P<NodeList> {
+    fn parse_template_spans(&mut self, is_tagged_template: bool) -> P<'db, NodeList<'db>> {
         let pos = self.node_pos();
         let start = self.node_stack.len();
         loop {
@@ -2235,7 +2266,7 @@ impl Parser {
         self.finish_node_list(start, TextRange::new(pos, end))
     }
 
-    fn parse_template_span(&mut self, is_tagged_template: bool) -> P<Node> {
+    fn parse_template_span(&mut self, is_tagged_template: bool) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let expression = self.parse_expression_allow_in();
         let literal = self.parse_literal_of_template_span(is_tagged_template);
@@ -2245,7 +2276,7 @@ impl Parser {
 
     // Identifiers avoid the larger frame needed by the other primary expressions.
     #[inline]
-    fn parse_primary_expression(&mut self) -> P<Node> {
+    fn parse_primary_expression(&mut self) -> P<'db, Node<'db>> {
         if self.token == Kind::Identifier {
             return self
                 .parse_identifier_with_diagnostic(Some(&diagnostics::EXPRESSION_EXPECTED), None);
@@ -2254,7 +2285,7 @@ impl Parser {
     }
 
     #[inline(never)]
-    fn parse_primary_expression_worker(&mut self) -> P<Node> {
+    fn parse_primary_expression_worker(&mut self) -> P<'db, Node<'db>> {
         let token = self.token;
         match token {
             Kind::NoSubstitutionTemplateLiteral
@@ -2304,7 +2335,7 @@ impl Parser {
         self.parse_identifier_with_diagnostic(Some(&diagnostics::EXPRESSION_EXPECTED), None)
     }
 
-    fn parse_parenthesized_expression(&mut self) -> P<Node> {
+    fn parse_parenthesized_expression(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::OpenParenToken);
@@ -2316,7 +2347,7 @@ impl Parser {
         result
     }
 
-    pub(crate) fn parse_array_literal_expression(&mut self) -> P<Node> {
+    pub(crate) fn parse_array_literal_expression(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let open_bracket_position = self.scanner.token_start();
         let open_bracket_parsed = self.parse_expected(Kind::OpenBracketToken);
@@ -2337,7 +2368,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    pub(crate) fn parse_object_literal_expression(&mut self) -> P<Node> {
+    pub(crate) fn parse_object_literal_expression(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let open_brace_position = self.scanner.token_start();
         let open_brace_parsed = self.parse_expected(Kind::OpenBraceToken);
@@ -2358,7 +2389,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_object_literal_element(&mut self) -> P<Node> {
+    fn parse_object_literal_element(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         if self.parse_optional(Kind::DotDotDotToken) {
@@ -2422,9 +2453,9 @@ impl Parser {
 
         let is_shorthand_property_assignment =
             token_is_identifier && self.token != Kind::ColonToken;
-        let node: P<Node> = if is_shorthand_property_assignment {
+        let node: P<'db, Node<'db>> = if is_shorthand_property_assignment {
             let equals_token = self.parse_optional_token(Kind::EqualsToken);
-            let mut initializer: Option<P<Node>> = None;
+            let mut initializer: Option<P<'db, Node<'db>>> = None;
             if equals_token.is_some() {
                 initializer = Some(self.do_in_context(
                     NodeFlags::DisallowInContext,
@@ -2460,7 +2491,7 @@ impl Parser {
         node
     }
 
-    fn parse_function_expression(&mut self) -> P<Node> {
+    fn parse_function_expression(&mut self) -> P<'db, Node<'db>> {
         // GeneratorExpression:
         //      function* BindingIdentifier [Yield][opt](FormalParameters[Yield]){ GeneratorBody }
         //
@@ -2519,14 +2550,14 @@ impl Parser {
         result
     }
 
-    fn parse_optional_binding_identifier(&mut self) -> Option<P<Node>> {
+    fn parse_optional_binding_identifier(&mut self) -> Option<P<'db, Node<'db>>> {
         if self.is_binding_identifier() {
             return Some(self.parse_binding_identifier());
         }
         None
     }
 
-    fn parse_decorated_expression(&mut self) -> P<Node> {
+    fn parse_decorated_expression(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         let modifiers = self.parse_modifiers_ex(
@@ -2548,9 +2579,9 @@ impl Parser {
     }
 
     fn unparse_expression_with_type_arguments(
-        expression: Option<P<Node>>,
-        type_arguments: Option<P<NodeList>>,
-        result: P<Node>,
+        expression: Option<P<'db, Node<'db>>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+        result: P<'db, Node<'db>>,
     ) {
         // force overwrite the `.Parent` of the expression and type arguments to erase the fact that they may have originally been parsed as an ExpressionWithTypeArguments and be parented to such
         if let Some(expression) = expression {
@@ -2563,7 +2594,7 @@ impl Parser {
         }
     }
 
-    fn parse_new_expression_or_new_dot_target(&mut self) -> P<Node> {
+    fn parse_new_expression_or_new_dot_target(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.parse_expected(Kind::NewKeyword);
         if self.parse_optional(Kind::DotToken) {
@@ -2578,7 +2609,7 @@ impl Parser {
             primary,
             false, /*allowOptionalChain*/
         );
-        let mut type_arguments: Option<P<NodeList>> = None;
+        let mut type_arguments: Option<P<'db, NodeList<'db>>> = None;
         // Absorb type arguments into NewExpression when preceding expression is ExpressionWithTypeArguments
         if expression.kind() == Kind::ExpressionWithTypeArguments {
             type_arguments = expression.type_argument_list();
@@ -2595,7 +2626,7 @@ impl Parser {
                 &[&text],
             );
         }
-        let mut argument_list: Option<P<NodeList>> = None;
+        let mut argument_list: Option<P<'db, NodeList<'db>>> = None;
         if self.token == Kind::OpenParenToken {
             argument_list = Some(self.parse_argument_list());
         }
@@ -2606,14 +2637,14 @@ impl Parser {
         result
     }
 
-    pub(crate) fn parse_keyword_expression(&mut self) -> P<Node> {
+    pub(crate) fn parse_keyword_expression(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let result = self.factory.new_keyword_expression(self.token);
         self.next_token();
         self.finish_leaf_node(result, pos)
     }
 
-    pub(crate) fn parse_literal_expression(&mut self) -> P<Node> {
+    pub(crate) fn parse_literal_expression(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let text = self.scanner.token_value();
         let token_flags = self.scanner.token_flags();
@@ -2633,7 +2664,9 @@ impl Parser {
         self.finish_leaf_node(result, pos)
     }
 
-    pub(crate) fn parse_identifier_name_error_on_unicode_escape_sequence(&mut self) -> P<Node> {
+    pub(crate) fn parse_identifier_name_error_on_unicode_escape_sequence(
+        &mut self,
+    ) -> P<'db, Node<'db>> {
         if self.scanner.has_unicode_escape() || self.scanner.has_extended_unicode_escape() {
             self.parse_error_at_current_token(
                 &diagnostics::UNICODE_ESCAPE_SEQUENCE_CANNOT_APPEAR_HERE,
@@ -2643,14 +2676,14 @@ impl Parser {
         self.create_identifier(token_is_identifier_or_keyword(self.token))
     }
 
-    pub(crate) fn parse_binding_identifier(&mut self) -> P<Node> {
+    pub(crate) fn parse_binding_identifier(&mut self) -> P<'db, Node<'db>> {
         self.parse_binding_identifier_with_diagnostic(None)
     }
 
     pub(crate) fn parse_binding_identifier_with_diagnostic(
         &mut self,
         private_identifier_diagnostic_message: Option<&'static Message>,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let save_has_await_identifier = self.statement_has_await_identifier;
         let is_binding_identifier = self.is_binding_identifier();
         let id = self.create_identifier_with_diagnostic(
@@ -2662,14 +2695,14 @@ impl Parser {
         id
     }
 
-    pub(crate) fn parse_identifier_name(&mut self) -> P<Node> {
+    pub(crate) fn parse_identifier_name(&mut self) -> P<'db, Node<'db>> {
         self.parse_identifier_name_with_diagnostic(None)
     }
 
     pub(crate) fn parse_identifier_name_with_diagnostic(
         &mut self,
         diagnostic_message: Option<&'static Message>,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.create_identifier_with_diagnostic(
             token_is_identifier_or_keyword(self.token),
             diagnostic_message,
@@ -2677,7 +2710,7 @@ impl Parser {
         )
     }
 
-    pub(crate) fn parse_identifier(&mut self) -> P<Node> {
+    pub(crate) fn parse_identifier(&mut self) -> P<'db, Node<'db>> {
         self.parse_identifier_with_diagnostic(None, None)
     }
 
@@ -2685,7 +2718,7 @@ impl Parser {
         &mut self,
         diagnostic_message: Option<&'static Message>,
         private_identifier_diagnostic_message: Option<&'static Message>,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let is_identifier = self.is_identifier();
         self.create_identifier_with_diagnostic(
             is_identifier,
@@ -2694,7 +2727,7 @@ impl Parser {
         )
     }
 
-    pub(crate) fn create_identifier(&mut self, is_identifier: bool) -> P<Node> {
+    pub(crate) fn create_identifier(&mut self, is_identifier: bool) -> P<'db, Node<'db>> {
         self.create_identifier_with_diagnostic(is_identifier, None, None)
     }
 
@@ -2703,7 +2736,7 @@ impl Parser {
         is_identifier: bool,
         diagnostic_message: Option<&'static Message>,
         private_identifier_diagnostic_message: Option<&'static Message>,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         if is_identifier {
             let pos = if self.scanner.has_preceding_jsdoc_leading_asterisks() {
                 self.scanner.token_start()
@@ -2728,7 +2761,7 @@ impl Parser {
         &mut self,
         diagnostic_message: Option<&'static Message>,
         private_identifier_diagnostic_message: Option<&'static Message>,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         if self.token == Kind::PrivateIdentifier {
             if let Some(private_identifier_diagnostic_message) =
                 private_identifier_diagnostic_message
@@ -2776,21 +2809,29 @@ impl Parser {
         self.create_missing_identifier()
     }
 
-    pub(crate) fn new_node_list(&self, loc: TextRange, nodes: &[P<Node>]) -> P<NodeList> {
+    pub(crate) fn new_node_list(
+        &self,
+        loc: TextRange,
+        nodes: &[P<'db, Node<'db>>],
+    ) -> P<'db, NodeList<'db>> {
         self.factory.new_node_list_at(loc, nodes)
     }
 
-    pub(crate) fn new_modifier_list(&self, loc: TextRange, nodes: &[P<Node>]) -> P<ModifierList> {
+    pub(crate) fn new_modifier_list(
+        &self,
+        loc: TextRange,
+        nodes: &[P<'db, Node<'db>>],
+    ) -> P<'db, ModifierList<'db>> {
         self.factory.new_modifier_list_at(loc, nodes)
     }
 
-    pub(crate) fn finish_node(&mut self, node: P<Node>, pos: u32) -> P<Node> {
+    pub(crate) fn finish_node(&mut self, node: P<'db, Node<'db>>, pos: u32) -> P<'db, Node<'db>> {
         let end = self.node_pos();
         self.finish_node_with_end(node, pos, end)
     }
 
     #[inline]
-    fn finish_node_flags(&mut self, node: P<Node>) {
+    fn finish_node_flags(&mut self, node: P<'db, Node<'db>>) {
         let mut flags = self.context_flags;
         if self.has_parse_error {
             flags |= NodeFlags::ThisNodeHasError;
@@ -2801,15 +2842,20 @@ impl Parser {
         }
     }
 
-    pub(crate) fn finish_node_with_end(&mut self, node: P<Node>, pos: u32, end: u32) -> P<Node> {
+    pub(crate) fn finish_node_with_end(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        pos: u32,
+        end: u32,
+    ) -> P<'db, Node<'db>> {
         node.set_loc(TextRange::new(pos, end));
         self.finish_node_flags(node);
         Self::override_parent_in_immediate_children(node);
         node
     }
 
-    pub(crate) fn override_parent_in_immediate_children(node: P<Node>) {
-        node.for_each_child_static(&mut |n: P<Node>| {
+    pub(crate) fn override_parent_in_immediate_children(node: P<'db, Node<'db>>) {
+        node.for_each_child_static(&mut |n: P<'db, Node<'db>>| {
             n.set_parent(Some(node));
             false
         });
@@ -3483,7 +3529,7 @@ impl Parser {
         &mut self,
         flags: NodeFlags,
         value: bool,
-        f: impl FnOnce(&mut Parser) -> T,
+        f: impl FnOnce(&mut Parser<'db>) -> T,
     ) -> T {
         let save_context_flags = self.context_flags;
         self.set_context_flags(flags, value);
@@ -3522,11 +3568,11 @@ impl Parser {
         )
     }
 
-    pub(crate) fn process_pragmas_into_fields(&mut self, context: P<ast::SourceFile>) {
+    pub(crate) fn process_pragmas_into_fields(&mut self, context: P<'db, ast::SourceFile<'db>>) {
         let mut check_js_directive: Option<ast::CheckJsDirective> = None;
-        let mut referenced_files: Vec<P<ast::FileReference>> = Vec::new();
-        let mut type_reference_directives: Vec<P<ast::FileReference>> = Vec::new();
-        let mut lib_reference_directives: Vec<P<ast::FileReference>> = Vec::new();
+        let mut referenced_files: Vec<P<'db, ast::FileReference>> = Vec::new();
+        let mut type_reference_directives: Vec<P<'db, ast::FileReference>> = Vec::new();
+        let mut lib_reference_directives: Vec<P<'db, ast::FileReference>> = Vec::new();
         // context.AmdDependencies = nil
         for pragma in context.pragmas() {
             match &*pragma.name {
@@ -3554,26 +3600,35 @@ impl Parser {
                                     .expect_source("pragma ranges have source positions"),
                             );
                         }
-                        type_reference_directives.push(P::new(ast::FileReference {
-                            text_range: types.text_range,
-                            file_name: types.value.clone(),
-                            resolution_mode: parsed,
-                            preserve: preserve.is_some_and(|preserve| preserve.value == "true"),
-                        }));
+                        type_reference_directives.push(P::new_owned(
+                            self.factory.db,
+                            ast::FileReference {
+                                text_range: types.text_range,
+                                file_name: types.value.clone(),
+                                resolution_mode: parsed,
+                                preserve: preserve.is_some_and(|preserve| preserve.value == "true"),
+                            },
+                        ));
                     } else if let Some(lib) = lib {
-                        lib_reference_directives.push(P::new(ast::FileReference {
-                            text_range: lib.text_range,
-                            file_name: lib.value.clone(),
-                            resolution_mode: tsrs_core::ResolutionMode::default(),
-                            preserve: preserve.is_some_and(|preserve| preserve.value == "true"),
-                        }));
+                        lib_reference_directives.push(P::new_owned(
+                            self.factory.db,
+                            ast::FileReference {
+                                text_range: lib.text_range,
+                                file_name: lib.value.clone(),
+                                resolution_mode: tsrs_core::ResolutionMode::default(),
+                                preserve: preserve.is_some_and(|preserve| preserve.value == "true"),
+                            },
+                        ));
                     } else if let Some(path) = path {
-                        referenced_files.push(P::new(ast::FileReference {
-                            text_range: path.text_range,
-                            file_name: path.value.clone(),
-                            resolution_mode: tsrs_core::ResolutionMode::default(),
-                            preserve: preserve.is_some_and(|preserve| preserve.value == "true"),
-                        }));
+                        referenced_files.push(P::new_owned(
+                            self.factory.db,
+                            ast::FileReference {
+                                text_range: path.text_range,
+                                file_name: path.value.clone(),
+                                resolution_mode: tsrs_core::ResolutionMode::default(),
+                                preserve: preserve.is_some_and(|preserve| preserve.value == "true"),
+                            },
+                        ));
                     } else {
                         self.parse_error_at_range(
                             pragma.comment_range.text_range,
@@ -3644,10 +3699,10 @@ impl Parser {
             ),
             loc.end().expect_source("parsed ranges have source positions"),
         );
-        self.js_diagnostics.push(ast::new_diagnostic(None, range, message, args));
+        self.js_diagnostics.push(ast::new_diagnostic(self.factory.db, None, range, message, args));
     }
 
-    fn check_js_decorator_syntax(&mut self, node: P<Node>) {
+    fn check_js_decorator_syntax(&mut self, node: P<'db, Node<'db>>) {
         let modifiers = node.modifier_nodes();
         if modifiers.is_empty() {
             return;
@@ -3686,7 +3741,7 @@ impl Parser {
                     .map(|index| index + export_index);
                 if let Some(trailing_decorator_index) = trailing_decorator_index {
                     let trailing = modifiers[trailing_decorator_index];
-                    let diag = ast::new_diagnostic(
+                    let diag = ast::new_diagnostic(self.factory.db,
                                     None,
                                     TextRange::new(
                                         scanner::skip_trivia(
@@ -3700,6 +3755,7 @@ impl Parser {
                                 );
                     let decorator = modifiers[decorator_index];
                     diag.add_related_info(ast::new_diagnostic(
+                        self.factory.db,
                         None,
                         TextRange::new(
                             scanner::skip_trivia(
@@ -3724,7 +3780,7 @@ impl Parser {
     }
 
     #[inline]
-    pub(crate) fn check_js_syntax(&mut self, node: P<Node>) -> P<Node> {
+    pub(crate) fn check_js_syntax(&mut self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if !node.flags().intersects(NodeFlags::JavaScriptFile)
             || node.flags().intersects(NodeFlags::JSDoc | NodeFlags::Reparsed)
         {
@@ -3733,7 +3789,7 @@ impl Parser {
         self.check_js_syntax_worker(node)
     }
 
-    fn check_js_syntax_worker(&mut self, node: P<Node>) -> P<Node> {
+    fn check_js_syntax_worker(&mut self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         match node.kind() {
             Kind::Parameter
             | Kind::PropertyDeclaration
@@ -3955,7 +4011,7 @@ impl Parser {
 }
 
 // If true, we should abort parsing an error function.
-fn type_has_arrow_function_blocking_parse_error(node: P<Node>) -> bool {
+fn type_has_arrow_function_blocking_parse_error<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::TypeReference => ast::node_is_missing(Some(node.as_type_reference_node().type_name)),
         Kind::FunctionType | Kind::ConstructorType => {
@@ -3990,10 +4046,10 @@ pub fn is_reserved_word(token: Kind) -> bool {
     Kind::FIRST_RESERVED_WORD <= token && token <= Kind::LAST_RESERVED_WORD
 }
 
-pub fn attach_file_to_diagnostics(
-    diagnostics: &[P<ast::Diagnostic>],
-    file: P<ast::SourceFile>,
-) -> Vec<P<ast::Diagnostic>> {
+pub fn attach_file_to_diagnostics<'db>(
+    diagnostics: &[P<'db, ast::Diagnostic<'db>>],
+    file: P<'db, ast::SourceFile<'db>>,
+) -> Vec<P<'db, ast::Diagnostic<'db>>> {
     for d in diagnostics {
         d.set_file(Some(file));
         for r in d.related_information() {
@@ -4003,7 +4059,7 @@ pub fn attach_file_to_diagnostics(
     diagnostics.to_vec()
 }
 
-pub fn get_comment_pragmas(_f: &mut ast::NodeFactory, source_text: &str) -> Vec<ast::Pragma> {
+pub fn get_comment_pragmas(_f: &mut ast::NodeFactory<'_>, source_text: &str) -> Vec<ast::Pragma> {
     let mut pragmas = Vec::new();
     pragmas.extend(scanner::get_leading_comment_ranges(source_text, 0).flat_map(|comment_range| {
         let comment = &source_text[comment_range.pos() as usize..comment_range.end() as usize];
@@ -4202,6 +4258,9 @@ fn extract_quoted_string(text: &str, pos: usize) -> Option<&str> {
 }
 
 // core.FindIndex
-fn find_index(nodes: &[P<Node>], mut f: impl FnMut(P<Node>) -> bool) -> Option<usize> {
+fn find_index<'db>(
+    nodes: &[P<'db, Node<'db>>],
+    mut f: impl FnMut(P<'db, Node<'db>>) -> bool,
+) -> Option<usize> {
     nodes.iter().position(|&n| f(n))
 }

@@ -8,8 +8,12 @@ use tsrs_transformers::is_original_node_single_line;
 
 #[test]
 fn a_synthesized_original_node_is_single_line() {
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
     let file_name = "/a.ts";
     let file = tsrs_parser::parse_source_file(
+        db,
         SourceFileParseOptions {
             file_name: file_name.to_string(),
             path: Path::new(file_name.to_string()),
@@ -19,7 +23,7 @@ fn a_synthesized_original_node_is_single_line() {
         "const a = 1;\nconst b = 2;\n",
         get_script_kind_from_file_name(file_name),
     );
-    let emit_context = tsrs_printer::new_emit_context();
+    let emit_context = tsrs_printer::new_emit_context(db);
     // A node a transformer made and placed in the file: it has no original and no source position.
     let node: P<tsrs_ast::Node> = emit_context.factory.new_identifier("x");
     node.set_parent(Some(file.as_node()));

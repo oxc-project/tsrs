@@ -5,7 +5,6 @@
 use std::sync::Arc;
 
 use tsrs_compiler::{Context, ProgramOptions, new_compiler_host};
-use tsrs_core::P;
 use tsrs_core::tspath::Path;
 use tsrs_incremental::emit::{EmitOptions, ProgramLike};
 use tsrs_incremental::{
@@ -29,10 +28,14 @@ impl ParseConfigHost for ConfigHost {
 }
 
 // affectedfileshandler_internal_test.go:18
-fn build_test_program(fs: &Arc<dyn FS>) -> Arc<Program> {
-    let host = new_compiler_host("/", Arc::clone(fs), &bundled::lib_path(), None, None, None);
+fn build_test_program<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    fs: &Arc<dyn FS>,
+) -> Arc<Program<'db>> {
+    let host = new_compiler_host(db, "/", Arc::clone(fs), &bundled::lib_path(), None, None, None);
     let config_host = ConfigHost { fs: Arc::clone(fs) };
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
+        db,
         "/tsconfig.json",
         None,
         None,
@@ -40,10 +43,12 @@ fn build_test_program(fs: &Arc<dyn FS>) -> Arc<Program> {
         None,
     );
     assert_eq!(diagnostics.len(), 0);
-    let config = P::new(config.unwrap());
-    let old = read_build_info_program(config, &*new_build_info_reader(Arc::clone(&host)), &*host);
+    let config = db.store_config(config.unwrap());
+    let old =
+        read_build_info_program(db, config, &*new_build_info_reader(Arc::clone(&host)), &*host);
     new_program(
         tsrs_compiler::new_program(
+            db,
             &tsrs_compiler::Context::default(),
             ProgramOptions::new(config, Arc::clone(&host)),
         )
@@ -57,8 +62,11 @@ fn build_test_program(fs: &Arc<dyn FS>) -> Arc<Program> {
 
 // affectedfileshandler_internal_test.go:27
 fn build_and_emit_test_program(fs: &Arc<dyn FS>) {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let ctx = Context::default();
-    let program = build_test_program(fs);
+    let program = build_test_program(db, fs);
     assert_eq!(program.get_semantic_diagnostics(&ctx, None).len(), 0);
     assert_eq!(program.emit(&ctx, EmitOptions::default()).unwrap().diagnostics.len(), 0);
 }
@@ -72,6 +80,9 @@ fn test_fs(files: &[(&str, &str)]) -> Arc<dyn FS> {
 // still count as a changed file whose signature changed: its global declarations make every file affected.
 #[test]
 fn update_shape_signature_cached_result() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     if !bundled::EMBEDDED {
         return;
     }
@@ -95,7 +106,7 @@ fn update_shape_signature_cached_result() {
 
     fs.write_file("/a.ts", r#"export const a = "changed";"#).unwrap();
     fs.append_file("/b.ts", "\n// edit\n").unwrap();
-    let program = build_test_program(&fs);
+    let program = build_test_program(db, &fs);
     assert_eq!(program.snapshot.changed_files_set.size(), 2);
     let ctx = Context::default();
     assert_eq!(program.get_semantic_diagnostics(&ctx, None).len(), 0);
@@ -120,6 +131,10 @@ fn update_shape_signature_cached_result() {
 #[test]
 fn collect_files_affected_by_changed_default_library() {
     const LIB_PATH: &str = "/node_modules/@typescript/lib-dom/index.d.ts";
+
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     if !bundled::EMBEDDED {
         return;
     }
@@ -134,7 +149,7 @@ fn collect_files_affected_by_changed_default_library() {
     build_and_emit_test_program(&fs);
 
     fs.write_file(LIB_PATH, "interface DOMInterface { value: number; }").unwrap();
-    let program = build_test_program(&fs);
+    let program = build_test_program(db, &fs);
     let lib = program.get_program().get_source_file(LIB_PATH).unwrap();
     assert!(program.get_program().is_source_file_default_library(lib.path()));
     assert_eq!(program.snapshot.changed_files_set.size(), 1);

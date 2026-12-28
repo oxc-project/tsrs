@@ -30,7 +30,7 @@ impl MessageId {
     }
 }
 
-fn is_rethrown_error(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn is_rethrown_error<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> bool {
     if node.kind() != Kind::Identifier {
         return false;
     }
@@ -110,12 +110,12 @@ impl OnlyThrowError {
     }
 }
 
-impl Rule for OnlyThrowError {
+impl<'db> Rule<'db> for OnlyThrowError {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::ThrowStatement)
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let expression = node.expression().expect("throw expression");
         let t = context.checker.get_type_at_location(expression);
         if type_matches_some_specifier(t, &self.allow, context.program) {

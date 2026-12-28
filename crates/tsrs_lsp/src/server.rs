@@ -36,7 +36,7 @@ use crate::stack_sanitizer::sanitize_stack_trace;
 use crate::workerpool;
 
 // server.go:42
-pub struct ServerOptions {
+pub struct ServerOptions<'db> {
     pub in_: Box<dyn Reader>,
     pub out: Box<dyn Writer>,
     pub err: Box<dyn Write + Send>,
@@ -45,7 +45,7 @@ pub struct ServerOptions {
     pub fs: Option<Arc<dyn FS>>,
     pub default_library_path: String,
     pub typings_location: String,
-    pub parse_cache: Option<Arc<project::ParseCache>>,
+    pub parse_cache: Option<Arc<project::ParseCache<'db>>>,
     pub npm_install: Option<NpmInstallFunc>,
     // Spawn launches a child process, returning its stdio as an io.ReadWriteCloser (Read is its stdout,
     // Write is its stdin). It is nil when the host cannot spawn processes. Currently used for content mappers.
@@ -69,7 +69,10 @@ pub type SpawnFunc = Arc<
 >;
 
 // server.go:60
-pub fn new_server(opts: ServerOptions) -> Arc<Server> {
+pub fn new_server<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    opts: ServerOptions<'db>,
+) -> Arc<Server<'db>> {
     assert!(!opts.cwd.is_empty(), "Cwd is required");
 
     let output = Arc::new(ClientOutput {
@@ -80,6 +83,8 @@ pub fn new_server(opts: ServerOptions) -> Arc<Server> {
         outgoing_queue: new_dynamic_queue(),
     });
     Arc::new(Server {
+        db,
+        handlers: handlers(),
         r: Mutex::new(Some(opts.in_)),
         w: Mutex::new(opts.out),
         logger: Arc::new(new_logger(Arc::downgrade(&output))),
@@ -288,7 +293,7 @@ impl ClientOutput {
     }
 }
 
-impl std::ops::Deref for Server {
+impl std::ops::Deref for Server<'_> {
     type Target = ClientOutput;
     fn deref(&self) -> &Self::Target {
         &self.output
@@ -296,7 +301,9 @@ impl std::ops::Deref for Server {
 }
 
 // server.go:171 (Go's watcherID field is never used)
-pub struct Server {
+pub struct Server<'db> {
+    db: tsrs_compiler::ProgramDb<'db>,
+    handlers: HandlerMap<'db>,
     output: Arc<ClientOutput>,
     r: Mutex<Option<Box<dyn Reader>>>,
     w: Mutex<Box<dyn Writer>>,
@@ -344,12 +351,12 @@ pub struct Server {
     // Used by tests to wait for full initialization. (A context canceled when it is "closed".)
     init_complete: (Context, CancelFunc),
 
-    session: OnceLock<Arc<project::Session>>,
+    session: OnceLock<Arc<project::Session<'db>>>,
 
     // !!! temporary; remove when we have `handleDidChangeConfiguration`/implicit project config support
-    compiler_options_for_inferred_projects: Mutex<Option<P<CompilerOptions>>>,
+    compiler_options_for_inferred_projects: Mutex<Option<P<'db, CompilerOptions>>>,
     // parseCache can be passed in so separate tests can share ASTs
-    parse_cache: Option<Arc<project::ParseCache>>,
+    parse_cache: Option<Arc<project::ParseCache<'db>>>,
 
     npm_install: Option<NpmInstallFunc>,
     spawn: Option<SpawnFunc>,
@@ -362,12 +369,12 @@ pub struct Server {
     flake_logging: OnceLock<lsproto::DiagnosticFlakeLogLevel>,
 
     // apiSessions holds active API sessions keyed by their ID
-    pub api_sessions: Mutex<FxHashMap<String, Arc<ApiSessionState>>>,
+    pub api_sessions: Mutex<FxHashMap<String, Arc<ApiSessionState<'db>>>>,
 }
 
 // server.go:256
-pub struct ApiSessionState {
-    session: Arc<tsrs_api::Session>,
+pub struct ApiSessionState<'db> {
+    session: Arc<tsrs_api::Session<'db>>,
     // Go keeps the transport; a thread blocked in accept is woken through its path (`wake_api_transport`).
     transport_path: std::path::PathBuf,
     cancel: CancelFunc,
@@ -383,7 +390,7 @@ struct ApiSessionConnection {
     stopped: bool,
 }
 
-impl ApiSessionState {
+impl ApiSessionState<'_> {
     // server.go:267
     fn attach_connection(&self, connection: Arc<dyn Fn() + Send + Sync>) -> bool {
         let mut inner = self.mu.lock().unwrap();
@@ -476,9 +483,9 @@ impl ResponseChan {
 static DEFAULT_CLIENT_CAPABILITIES: LazyLock<Arc<lsproto::ResolvedClientCapabilities>> =
     LazyLock::new(|| Arc::new(lsproto::ResolvedClientCapabilities::default()));
 
-type AsyncWorkImpl = Box<dyn FnOnce() -> Result<(), Error> + Send>;
+type AsyncWorkImpl<'db> = Box<dyn FnOnce() -> Result<(), Error> + Send + 'db>;
 
-impl Server {
+impl<'db> Server<'db> {
     // Go `s.clientCapabilities` (zero until initialize).
     fn client_capabilities(&self) -> &lsproto::ResolvedClientCapabilities {
         match self.client_capabilities.get() {
@@ -508,11 +515,11 @@ impl Server {
     }
 
     // server.go:255
-    pub fn session(&self) -> &Arc<project::Session> {
+    pub fn session(&self) -> &Arc<project::Session<'db>> {
         self.session.get().expect("the session is created by the initialized notification")
     }
 
-    pub fn set_session_for_test(&self, session: Arc<project::Session>) {
+    pub fn set_session_for_test(&self, session: Arc<project::Session<'db>>) {
         let _ = self.session.set(session);
     }
 
@@ -1379,31 +1386,36 @@ impl Server {
     pub fn run(self: &Arc<Self>, ctx: &Context) -> Result<(), Error> {
         let (g, ctx) = ErrGroup::with_context(ctx);
         let _ = self.background_ctx.set(ctx.clone());
-        {
-            let s = Arc::clone(self);
-            let ctx = ctx.clone();
-            g.go("lsp-dispatch", move || s.dispatch_loop(&ctx));
-        }
-        {
-            let s = Arc::clone(self);
-            let ctx = ctx.clone();
-            g.go("lsp-write", move || s.write_loop(&ctx));
-        }
-
-        // Don't run readLoop in the group, as it blocks on stdin read and cannot be cancelled.
-        // (Go's group member that waits for ctx.Done() or the read loop's error is folded into the read
-        // thread: it reports its error to the group when it returns.)
-        {
-            let s = Arc::clone(self);
-            let ctx = ctx.clone();
-            let g = g.clone();
-            spawn_server_thread("lsp-read", move || {
-                let result = s.read_loop(&ctx);
-                g.record(result);
-            });
-        }
-
-        if let Some(err) = g.wait()
+        // The input can block after cancellation. Only the reader and the message
+        // channel cross into the detached thread.
+        let mut reader = self.r.lock().unwrap().take().expect("readLoop started twice");
+        let (input, messages) = std::sync::mpsc::sync_channel(2);
+        let wake = input.clone();
+        let _wake = ctx.after_func(move || {
+            let _ = wake.try_send(None);
+        });
+        spawn_server_thread("lsp-read", move || {
+            loop {
+                let (msg, err) = reader.read();
+                let done = err.as_ref().is_some_and(|e| {
+                    !e.is_code(ErrorCode::INVALID_REQUEST) && !e.is_code(ErrorCode::INVALID_PARAMS)
+                });
+                if input.send(Some((msg, err))).is_err() || done {
+                    break;
+                }
+            }
+        });
+        let error = std::thread::scope(|scope| {
+            let dispatch = g.go(scope, "lsp-dispatch", || self.dispatch_loop(&ctx));
+            let write = g.go(scope, "lsp-write", || self.write_loop(&ctx));
+            let read = g.go(scope, "lsp-input", || self.read_loop(&ctx, messages));
+            let _ = dispatch.join();
+            let _ = write.join();
+            g.inner.cancel.call();
+            let _ = read.join();
+            g.inner.first.lock().unwrap().clone()
+        });
+        if let Some(err) = error
             && !err.is_eof()
             && ctx.err().is_some()
         {
@@ -1413,15 +1425,20 @@ impl Server {
     }
 
     // server.go:883
-    fn read_loop(self: &Arc<Self>, ctx: &Context) -> Result<(), Error> {
-        let Some(mut reader) = self.r.lock().unwrap().take() else {
-            panic!("readLoop started twice");
-        };
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the input thread takes exclusive ownership of the receiver"
+    )]
+    fn read_loop(
+        self: &Arc<Self>,
+        ctx: &Context,
+        messages: std::sync::mpsc::Receiver<Option<(Option<Message>, Option<Error>)>>,
+    ) -> Result<(), Error> {
         loop {
             if let Some(err) = ctx.err() {
                 return Err(err.into());
             }
-            let (msg, err) = reader.read();
+            let Ok(Some((msg, err))) = messages.recv() else { return Ok(()) };
             if let Some(err) = err {
                 if err.is_code(ErrorCode::INVALID_REQUEST) || err.is_code(ErrorCode::INVALID_PARAMS)
                 {
@@ -1525,16 +1542,21 @@ impl Server {
                     let s = Arc::clone(self);
                     let lsp_exit = lsp_exit.clone();
                     let request_ctx = request_ctx.clone();
-                    workerpool::go(move || {
-                        let lease = project::enter_checker_data_lease(&request_ctx);
-                        let result = do_async_work();
-                        drop(lease);
-                        drop(request_ctx);
-                        if let Err(ls_error) = result {
-                            s.handle_error(req.id.as_ref(), ls_error, &lsp_exit);
-                        }
-                        s.remove_request(req.id.as_ref(), cancel.as_ref());
-                    });
+                    self.db
+                        .workers
+                        .spawn("lsp-request", move || {
+                            workerpool::run_or_exit(move || {
+                                let lease = project::enter_checker_data_lease(&request_ctx);
+                                let result = do_async_work();
+                                drop(lease);
+                                drop(request_ctx);
+                                if let Err(ls_error) = result {
+                                    s.handle_error(req.id.as_ref(), ls_error, &lsp_exit);
+                                }
+                                s.remove_request(req.id.as_ref(), cancel.as_ref());
+                            });
+                        })
+                        .expect("start request worker");
                 }
                 Ok(None) => {
                     self.remove_request(req.id.as_ref(), cancel.as_ref());
@@ -1673,10 +1695,10 @@ impl Server {
         self: &Arc<Self>,
         ctx: &Context,
         req: &Arc<RequestMessage>,
-    ) -> Result<Option<AsyncWorkImpl>, Error> {
+    ) -> Result<Option<AsyncWorkImpl<'db>>, Error> {
         let ctx = lsproto::with_client_capabilities(ctx, self.client_capabilities_arc());
 
-        if let Some(handler) = handlers().0.get(&req.method) {
+        if let Some(handler) = self.handlers.0.get(&req.method) {
             let start = Instant::now();
             let result = handler(self, &ctx, req);
             let id_str = match &req.id {
@@ -1777,13 +1799,16 @@ impl Server {
         ctx: &Context,
         uri: &lsproto::DocumentUri,
         _req: &RequestMessage,
-    ) -> Result<(Arc<LanguageService>, Arc<dyn tsrs_ls::CrossProjectOrchestrator>), Error> {
+    ) -> Result<
+        (Arc<LanguageService<'db>>, Arc<dyn tsrs_ls::CrossProjectOrchestrator<'db> + 'db>),
+        Error,
+    > {
         let (default_project, default_ls, all_projects) =
-            self.session().get_language_service_and_projects_for_file(ctx, uri)?;
-        let orchestrator: Arc<dyn tsrs_ls::CrossProjectOrchestrator> =
+            self.session().get_language_service_and_projects_for_file(self.db, ctx, uri)?;
+        let orchestrator: Arc<dyn tsrs_ls::CrossProjectOrchestrator<'db> + 'db> =
             Arc::new(CrossProjectOrchestratorImpl {
                 server: Arc::clone(self),
-                default_project: Arc::<project::Project>::clone(default_project.arc()),
+                default_project: Arc::<project::Project<'db>>::clone(default_project.arc()),
                 all_projects,
                 project_lookup_cache: Mutex::new(project::session::ProjectLookupCache::default()),
             });
@@ -2057,14 +2082,16 @@ impl Server {
             self.watch_enabled.store(true, Ordering::SeqCst);
             let s = Arc::downgrade(self);
             let background_ctx = self.background_ctx();
-            let on_changes: lspwatcher::OnChanges =
-                Arc::new(move |changes: Vec<lsproto::FileEvent>| {
-                    if let Some(s) = s.upgrade()
-                        && let Some(session) = s.session.get()
-                    {
-                        session.did_change_watched_files(&background_ctx, &changes);
-                    }
-                });
+            let events = self.db.workers.service(move |changes: Vec<lsproto::FileEvent>| {
+                if let Some(s) = s.upgrade()
+                    && let Some(session) = s.session.get()
+                {
+                    session.did_change_watched_files(s.db, &background_ctx, &changes);
+                }
+            });
+            let on_changes: lspwatcher::OnChanges = Arc::new(move |changes| {
+                let _ = events.call(changes);
+            });
             let logger: Arc<dyn logging::Logger> = self.logger_arc();
             let _ = self.builtin_watcher.set(lspwatcher::new(
                 self.fs.clone().expect("FS is required"),
@@ -2128,39 +2155,42 @@ impl Server {
         self.telemetry_enabled.store(enable_telemetry, Ordering::SeqCst);
 
         // tsrs-only: the session refers to the server weakly (`SessionClient`), as the logger does.
-        let client: Arc<dyn project::Client> = Arc::new(SessionClient(Arc::downgrade(self)));
+        let client: Arc<dyn project::Client + 'db> = Arc::new(SessionClient(Arc::downgrade(self)));
         let logger: Arc<dyn logging::Logger> = self.logger_arc();
-        let npm_executor: Arc<dyn project::NpmExecutor> =
+        let npm_executor: Arc<dyn project::NpmExecutor + 'db> =
             Arc::new(SessionClient(Arc::downgrade(self)));
-        let session = project::new_session(&project::SessionInit {
-            background_ctx: lsproto::with_client_capabilities(
-                &self.background_ctx(),
-                self.client_capabilities_arc(),
-            ),
-            options: Arc::new(project::SessionOptions {
-                current_directory: cwd,
-                default_library_path: self.default_library_path.clone(),
-                typings_location: self.typings_location.clone(),
-                position_encoding: self.position_encoding(),
-                watch_enabled: self.watch_enabled.load(Ordering::SeqCst),
-                logging_enabled: true,
-                telemetry_enabled: enable_telemetry,
-                debounce_delay: Duration::from_millis(500),
-                push_diagnostics_enabled: !disable_push_diagnostics,
-                run_external_code,
-                initial_workspace_roots: Some(workspace_roots),
-                initial_workspace_folders: workspace_folders,
-                ..Default::default()
-            }),
-            fs: self.fs.clone().expect("FS is required"),
-            logger: Some(logger),
-            client: Some(client),
-            npm_executor: Some(npm_executor),
-            spawner: self.content_mapper_spawner(),
-            content_mapper_logger: Some(self.content_mapper_logger()),
-            parse_cache: self.parse_cache.clone(),
-            content_mapped_parse_cache: None,
-        });
+        let session = project::new_session(
+            self.db,
+            &project::SessionInit {
+                background_ctx: lsproto::with_client_capabilities(
+                    &self.background_ctx(),
+                    self.client_capabilities_arc(),
+                ),
+                options: Arc::new(project::SessionOptions {
+                    current_directory: cwd,
+                    default_library_path: self.default_library_path.clone(),
+                    typings_location: self.typings_location.clone(),
+                    position_encoding: self.position_encoding(),
+                    watch_enabled: self.watch_enabled.load(Ordering::SeqCst),
+                    logging_enabled: true,
+                    telemetry_enabled: enable_telemetry,
+                    debounce_delay: Duration::from_millis(500),
+                    push_diagnostics_enabled: !disable_push_diagnostics,
+                    run_external_code,
+                    initial_workspace_roots: Some(workspace_roots),
+                    initial_workspace_folders: workspace_folders,
+                    ..Default::default()
+                }),
+                fs: self.fs.clone().expect("FS is required"),
+                logger: Some(logger),
+                client: Some(client),
+                npm_executor: Some(npm_executor),
+                spawner: self.content_mapper_spawner(),
+                content_mapper_logger: Some(self.content_mapper_logger()),
+                parse_cache: self.parse_cache.clone(),
+                content_mapped_parse_cache: None,
+            },
+        );
         let _ = self.session.set(Arc::clone(&session));
 
         let user_preferences = self.request_configuration(ctx)?;
@@ -2200,7 +2230,7 @@ impl Server {
         // derived from 'js/ts.implicitProjectConfig.*'.
         let options = *self.compiler_options_for_inferred_projects.lock().unwrap();
         if options.is_some() {
-            session.did_change_compiler_options_for_inferred_projects(ctx, options);
+            session.did_change_compiler_options_for_inferred_projects(self.db, ctx, options);
         }
 
         session.start_performance_telemetry();
@@ -2267,7 +2297,7 @@ impl Server {
     ) -> Result<(), Error> {
         check_uri(&params.text_document.uri)?;
         let doc = params.text_document;
-        self.session().did_open_file(ctx, doc.uri, doc.version, doc.text, doc.language_id);
+        self.session().did_open_file(self.db, ctx, doc.uri, doc.version, doc.text, doc.language_id);
         Ok(())
     }
 
@@ -2279,6 +2309,7 @@ impl Server {
     ) -> Result<(), Error> {
         check_uri(&params.text_document.uri)?;
         self.session().did_change_file(
+            self.db,
             ctx,
             params.text_document.uri,
             params.text_document.version,
@@ -2294,7 +2325,7 @@ impl Server {
         params: lsproto::DidSaveTextDocumentParams,
     ) -> Result<(), Error> {
         check_uri(&params.text_document.uri)?;
-        self.session().did_save_file(ctx, params.text_document.uri);
+        self.session().did_save_file(self.db, ctx, params.text_document.uri);
         Ok(())
     }
 
@@ -2305,7 +2336,7 @@ impl Server {
         params: lsproto::DidCloseTextDocumentParams,
     ) -> Result<(), Error> {
         check_uri(&params.text_document.uri)?;
-        self.session().did_close_file(ctx, params.text_document.uri);
+        self.session().did_close_file(self.db, ctx, params.text_document.uri);
         Ok(())
     }
 
@@ -2331,10 +2362,10 @@ impl Server {
                 "ignored {} watched file event(s) with an invalid URI",
                 params.changes.len() - changes.len()
             ));
-            self.session().did_change_watched_files(ctx, &changes);
+            self.session().did_change_watched_files(self.db, ctx, &changes);
             return Ok(());
         }
-        self.session().did_change_watched_files(ctx, &params.changes);
+        self.session().did_change_watched_files(self.db, ctx, &params.changes);
         Ok(())
     }
 
@@ -2378,7 +2409,7 @@ impl Server {
     fn handle_document_diagnostic(
         self: &Arc<Self>,
         ctx: &Context,
-        language_service: &Arc<LanguageService>,
+        language_service: &Arc<LanguageService<'db>>,
         params: &lsproto::DocumentDiagnosticParams,
     ) -> Result<lsproto::DocumentDiagnosticResponse, Error> {
         let ctx = context::with_checker_lifetime(ctx, context::CheckerLifetime::Diagnostics);
@@ -2441,17 +2472,13 @@ impl Server {
     }
 
     // server.go:1907
-    #[expect(
-        clippy::unused_self,
-        reason = "Registered LSP handlers share a Server receiver so the dispatcher can call them uniformly."
-    )]
     fn handle_hover(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::HoverParams,
     ) -> Result<lsproto::HoverResponse, Error> {
-        ls.provide_hover(ctx, params)
+        ls.provide_hover(self.db, ctx, params)
     }
 
     // server.go:1911
@@ -2462,7 +2489,7 @@ impl Server {
     fn handle_prepare_rename(
         self: &Arc<Self>,
         ctx: &Context,
-        language_service: &Arc<LanguageService>,
+        language_service: &Arc<LanguageService<'db>>,
         params: &lsproto::PrepareRenameParams,
     ) -> Result<lsproto::PrepareRenameResponse, Error> {
         let info = language_service.get_rename_info(
@@ -2541,7 +2568,7 @@ impl Server {
             );
         }
 
-        default_ls.provide_rename(ctx, params, Some(&*orchestrator))
+        default_ls.provide_rename(self.db, ctx, params, Some(&*orchestrator))
     }
 
     // server.go:1961
@@ -2584,8 +2611,9 @@ impl Server {
             return Ok(lsproto::WillRenameFilesResponse::default());
         }
 
-        let services =
-            self.session().get_language_services_for_documents_loading_project_tree(ctx, &uris);
+        let services = self
+            .session()
+            .get_language_services_for_documents_loading_project_tree(self.db, ctx, &uris);
 
         // Go maps (random iteration order).
         let mut seen_edits: rustc_hash::FxHashMap<(lsproto::DocumentUri, lsproto::Range), String> =
@@ -2601,7 +2629,7 @@ impl Server {
         let renames: Vec<(lsproto::DocumentUri, lsproto::DocumentUri)> =
             params.files.iter().map(|file| (file.old_uri.clone(), file.new_uri.clone())).collect();
         for language_service in &services {
-            let changes = language_service.get_edits_for_file_renames(ctx, &renames);
+            let changes = language_service.get_edits_for_file_renames(self.db, ctx, &renames);
             for change in changes {
                 if let Some(rename_file) = &change.rename_file {
                     if !seen_renames.get(&rename_file.old_uri).copied().unwrap_or(false) {
@@ -2697,7 +2725,7 @@ impl Server {
     fn handle_signature_help(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::SignatureHelpParams,
     ) -> Result<lsproto::SignatureHelpResponse, Error> {
         ls.provide_signature_help(
@@ -2716,7 +2744,7 @@ impl Server {
     fn handle_folding_range(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::FoldingRangeParams,
     ) -> Result<lsproto::FoldingRangeResponse, Error> {
         ls.provide_folding_range(ctx, &params.text_document.uri)
@@ -2730,7 +2758,7 @@ impl Server {
     fn handle_vs_on_auto_insert(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::VSOnAutoInsertParams,
     ) -> Result<lsproto::VSOnAutoInsertResponse, Error> {
         ls.provide_on_auto_insert(ctx, params)
@@ -2744,7 +2772,7 @@ impl Server {
     fn handle_linked_editing_range(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::LinkedEditingRangeParams,
     ) -> Result<lsproto::LinkedEditingRangeResponse, Error> {
         ls.provide_linked_editing_range(ctx, params)
@@ -2758,7 +2786,7 @@ impl Server {
     fn handle_definition(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::DefinitionParams,
     ) -> Result<lsproto::DefinitionResponse, Error> {
         ls.provide_definition(ctx, &params.text_document.uri, params.position)
@@ -2772,7 +2800,7 @@ impl Server {
     fn handle_source_definition(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::TextDocumentPositionParams,
     ) -> Result<lsproto::CustomTextDocumentSourceDefinitionResponse, Error> {
         let resp = ls.provide_source_definition(ctx, &params.text_document.uri, params.position)?;
@@ -2787,7 +2815,7 @@ impl Server {
     fn handle_type_definition(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::TypeDefinitionParams,
     ) -> Result<lsproto::TypeDefinitionResponse, Error> {
         ls.provide_type_definition(ctx, &params.text_document.uri, params.position)
@@ -2801,7 +2829,7 @@ impl Server {
     fn handle_completion(
         self: &Arc<Self>,
         ctx: &Context,
-        language_service: &Arc<LanguageService>,
+        language_service: &Arc<LanguageService<'db>>,
         params: &lsproto::CompletionParams,
     ) -> Result<lsproto::CompletionResponse, Error> {
         language_service.provide_completion(
@@ -2823,7 +2851,7 @@ impl Server {
             return Err(Error::new("completion item data is nil"));
         };
         let uri = completion_item_file_name_to_document_uri(&data.file_name)?;
-        let language_service = self.session().get_language_service(ctx, &uri)?;
+        let language_service = self.session().get_language_service(self.db, ctx, &uri)?;
         // `defer s.recover(reqMsg)`: Go answers the recovered panic with an internal error and then sends the nil
         // result; here the handler returns an error instead of a second (null) result.
         match recover_scope(|| language_service.resolve_completion_item(ctx, params, Some(&data))) {
@@ -2843,7 +2871,7 @@ impl Server {
     fn handle_document_format(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::DocumentFormattingParams,
     ) -> Result<lsproto::DocumentFormattingResponse, Error> {
         ls.provide_format_document(ctx, &params.text_document.uri, params.options)
@@ -2857,7 +2885,7 @@ impl Server {
     fn handle_document_range_format(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::DocumentRangeFormattingParams,
     ) -> Result<lsproto::DocumentRangeFormattingResponse, Error> {
         ls.provide_format_document_range(
@@ -2876,7 +2904,7 @@ impl Server {
     fn handle_document_on_type_format(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::DocumentOnTypeFormattingParams,
     ) -> Result<lsproto::DocumentOnTypeFormattingResponse, Error> {
         ls.provide_format_document_on_type(
@@ -2898,7 +2926,8 @@ impl Server {
         let mut resp = lsproto::WorkspaceSymbolResponse::default();
         let mut ls_err: Option<Error> = None;
         let mut provide_symbols =
-            |snapshot: &Arc<project::Snapshot>, programs: Vec<Arc<tsrs_compiler::Program>>| {
+            |snapshot: &Arc<project::Snapshot<'db>>,
+             programs: Vec<Arc<tsrs_compiler::Program<'db>>>| {
                 let _ = self.with_recover(req_msg, || {
                     match tsrs_ls::provide_workspace_symbols(
                         ctx,
@@ -2918,7 +2947,7 @@ impl Server {
                 == lsutil::WorkspaceSymbolsScope::CURRENT_PROJECT
         {
             let uri = text_document.uri.clone();
-            self.session().with_snapshot_for_document(ctx, &uri, |snapshot| {
+            self.session().with_snapshot_for_document(self.db, ctx, &uri, |snapshot| {
                 // Go maps `ls.Project.GetProgram` (a nil program is dereferenced by ProvideWorkspaceSymbols).
                 let programs = snapshot
                     .get_language_service_projects_containing_file(&uri)
@@ -2928,7 +2957,7 @@ impl Server {
                 provide_symbols(snapshot, programs);
             });
         } else {
-            self.session().with_snapshot_loading_project_tree(ctx, None, |snapshot| {
+            self.session().with_snapshot_loading_project_tree(self.db, ctx, None, |snapshot| {
                 let programs = snapshot
                     .project_collection
                     .language_service_projects()
@@ -2952,7 +2981,7 @@ impl Server {
     fn handle_document_symbol(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::DocumentSymbolParams,
     ) -> Result<lsproto::DocumentSymbolResponse, Error> {
         ls.provide_document_symbols(ctx, &params.text_document.uri)
@@ -2966,7 +2995,7 @@ impl Server {
     fn handle_document_highlight(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::DocumentHighlightParams,
     ) -> Result<lsproto::DocumentHighlightResponse, Error> {
         ls.provide_document_highlights(ctx, &params.text_document.uri, params.position)
@@ -2980,7 +3009,7 @@ impl Server {
     fn handle_multi_document_highlight(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::MultiDocumentHighlightParams,
     ) -> Result<lsproto::CustomMultiDocumentHighlightResponse, Error> {
         ls.provide_multi_document_highlights(
@@ -2999,7 +3028,7 @@ impl Server {
     fn handle_selection_range(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::SelectionRangeParams,
     ) -> Result<lsproto::SelectionRangeResponse, Error> {
         ls.provide_selection_ranges(ctx, params)
@@ -3013,7 +3042,7 @@ impl Server {
     fn handle_code_action(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::CodeActionParams,
     ) -> Result<lsproto::CodeActionResponse, Error> {
         ls.provide_code_actions(ctx, params)
@@ -3027,7 +3056,7 @@ impl Server {
     fn handle_inlay_hint(
         self: &Arc<Self>,
         ctx: &Context,
-        language_service: &Arc<LanguageService>,
+        language_service: &Arc<LanguageService<'db>>,
         params: &lsproto::InlayHintParams,
     ) -> Result<lsproto::InlayHintResponse, Error> {
         language_service.provide_inlay_hint(ctx, params)
@@ -3041,7 +3070,7 @@ impl Server {
     fn handle_code_lens(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::CodeLensParams,
     ) -> Result<lsproto::CodeLensResponse, Error> {
         ls.provide_code_lenses(ctx, &params.text_document.uri)
@@ -3082,6 +3111,7 @@ impl Server {
         let mut resolved: Result<lsproto::CodeLens, Error> = Ok(lsproto::CodeLens::default());
         let _ = self.with_recover(req_msg, || {
             resolved = default_ls.resolve_code_lens(
+                self.db,
                 ctx,
                 code_lens,
                 self.initialization_options().code_lens_show_locations_command_name.as_ref(),
@@ -3100,7 +3130,7 @@ impl Server {
     fn handle_prepare_call_hierarchy(
         self: &Arc<Self>,
         ctx: &Context,
-        language_service: &Arc<LanguageService>,
+        language_service: &Arc<LanguageService<'db>>,
         params: &lsproto::CallHierarchyPrepareParams,
     ) -> Result<lsproto::CallHierarchyPrepareResponse, Error> {
         language_service.provide_prepare_call_hierarchy(
@@ -3134,7 +3164,8 @@ impl Server {
         _req: &RequestMessage,
     ) -> Result<lsproto::CallHierarchyOutgoingCallsResponse, Error> {
         check_uri(&params.item.uri)?;
-        let language_service = self.session().get_language_service(ctx, &params.item.uri)?;
+        let language_service =
+            self.session().get_language_service(self.db, ctx, &params.item.uri)?;
         language_service.provide_call_hierarchy_outgoing_calls(ctx, &params.item)
     }
 
@@ -3146,7 +3177,7 @@ impl Server {
     fn handle_semantic_tokens_full(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::SemanticTokensParams,
     ) -> Result<lsproto::SemanticTokensResponse, Error> {
         ls.provide_semantic_tokens(ctx, &params.text_document.uri)
@@ -3160,7 +3191,7 @@ impl Server {
     fn handle_semantic_tokens_range(
         self: &Arc<Self>,
         ctx: &Context,
-        ls: &Arc<LanguageService>,
+        ls: &Arc<LanguageService<'db>>,
         params: &lsproto::SemanticTokensRangeParams,
     ) -> Result<lsproto::SemanticTokensRangeResponse, Error> {
         ls.provide_semantic_tokens_range(ctx, &params.text_document.uri, params.range)
@@ -3200,9 +3231,11 @@ impl Server {
         // request then fails before the session is registered.)
         let s = Arc::clone(self);
         let thread_state = Arc::clone(&state);
-        std::thread::Builder::new()
-            .name(format!("{} connection", api_session.id()))
-            .spawn(move || s.run_api_session(&thread_state, transport, &api_ctx, &close_done))
+        self.db
+            .workers
+            .spawn(&format!("{} connection", api_session.id()), move || {
+                s.run_api_session(&thread_state, transport, &api_ctx, &close_done);
+            })
             .map_err(|err| Error::new(format!("failed to start API session: {err}")))?;
 
         api_sessions.insert(api_session.id().to_string(), state);
@@ -3213,7 +3246,7 @@ impl Server {
     // server.go:2365 (the goroutine started by handleInitializeAPISession)
     fn run_api_session(
         &self,
-        state: &ApiSessionState,
+        state: &ApiSessionState<'db>,
         transport: api_transport::PipeListener,
         api_ctx: &Context,
         close_done: &CancelFunc,
@@ -3264,7 +3297,7 @@ impl Server {
         let result = recover_scope(|| {
             let conn = api_transport::Connection::new(
                 rwc,
-                Arc::new(SessionHandler(Arc::clone(api_session))),
+                Arc::new(SessionHandler::new(Arc::clone(api_session))),
                 options,
                 None,
             );
@@ -3303,7 +3336,7 @@ impl Server {
 
     // server.go:2421
     pub fn close_api_sessions(&self) {
-        let api_sessions: Vec<Arc<ApiSessionState>> =
+        let api_sessions: Vec<Arc<ApiSessionState<'db>>> =
             self.api_sessions.lock().unwrap().drain().map(|(_, state)| state).collect();
         for state in api_sessions {
             state.stop();
@@ -3315,11 +3348,11 @@ impl Server {
     pub fn set_compiler_options_for_inferred_projects(
         &self,
         ctx: &Context,
-        options: Option<P<CompilerOptions>>,
+        options: Option<P<'db, CompilerOptions>>,
     ) {
         *self.compiler_options_for_inferred_projects.lock().unwrap() = options;
         if let Some(session) = self.session.get() {
-            session.did_change_compiler_options_for_inferred_projects(ctx, options);
+            session.did_change_compiler_options_for_inferred_projects(self.db, ctx, options);
         }
     }
 
@@ -3403,7 +3436,7 @@ impl Server {
         let uri = &params.text_document.uri;
         check_uri(uri)?;
         let (default_project, _, _) =
-            self.session().get_language_service_and_projects_for_file(ctx, uri)?;
+            self.session().get_language_service_and_projects_for_file(self.db, ctx, uri)?;
         let mut config_file_path = String::new();
         if default_project.kind == project::Kind::Configured {
             config_file_path = default_project.config_file_name().to_string();
@@ -3420,7 +3453,7 @@ impl Server {
     ) -> Result<lsproto::CustomSetContentMapperContributionsResponse, Error> {
         let contributions = parse_content_mapper_contributions(&params.contributions)?;
         let documents = params.open_documents.iter().map(|document| document.uri.clone()).collect();
-        self.session().set_content_mapper_contributions(ctx, contributions, documents);
+        self.session().set_content_mapper_contributions(self.db, ctx, contributions, documents);
         Ok(lsproto::Null)
     }
 }
@@ -3758,248 +3791,247 @@ fn content_mapper_fallback_response(
 // handlerMap maps LSP method to a handler function. The handler function executes any work that must be done synchronously
 // before other requests/notifications can be processed, and returns any additional work as a function to be executed
 // asynchronously after the synchronous work is complete.
-type HandlerFunc = Box<
-    dyn Fn(&Arc<Server>, &Context, &Arc<RequestMessage>) -> Result<Option<AsyncWorkImpl>, Error>
+type HandlerFunc<'db> = Box<
+    dyn Fn(
+            &Arc<Server<'db>>,
+            &Context,
+            &Arc<RequestMessage>,
+        ) -> Result<Option<AsyncWorkImpl<'db>>, Error>
         + Send
-        + Sync,
+        + Sync
+        + 'db,
 >;
 
-struct HandlerMap(FxHashMap<Method, HandlerFunc>);
+struct HandlerMap<'db>(FxHashMap<Method, HandlerFunc<'db>>);
 
 // server.go:1229
-fn handlers() -> &'static HandlerMap {
-    static HANDLERS: OnceLock<HandlerMap> = OnceLock::new();
-    HANDLERS.get_or_init(|| {
-        let mut handlers = HandlerMap(FxHashMap::default());
+fn handlers<'db>() -> HandlerMap<'db> {
+    let mut handlers = HandlerMap(FxHashMap::default());
 
-        handlers.register_request_handler(lsproto::INITIALIZE_INFO, Server::handle_initialize);
-        handlers
-            .register_notification_handler(lsproto::INITIALIZED_INFO, Server::handle_initialized);
-        handlers.register_request_handler(lsproto::SHUTDOWN_INFO, Server::handle_shutdown);
-        handlers.register_notification_handler(lsproto::EXIT_INFO, Server::handle_exit);
+    handlers.register_request_handler(lsproto::INITIALIZE_INFO, Server::handle_initialize);
+    handlers.register_notification_handler(lsproto::INITIALIZED_INFO, Server::handle_initialized);
+    handlers.register_request_handler(lsproto::SHUTDOWN_INFO, Server::handle_shutdown);
+    handlers.register_notification_handler(lsproto::EXIT_INFO, Server::handle_exit);
 
-        handlers.register_notification_handler(
-            lsproto::WORKSPACE_DID_CHANGE_CONFIGURATION_INFO,
-            |s, ctx, params| s.handle_did_change_workspace_configuration(ctx, &params),
-        );
-        handlers.register_notification_handler(
-            lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
-            Server::handle_did_open,
-        );
-        handlers.register_notification_handler(
-            lsproto::TEXT_DOCUMENT_DID_CHANGE_INFO,
-            Server::handle_did_change,
-        );
-        handlers.register_notification_handler(
-            lsproto::TEXT_DOCUMENT_DID_SAVE_INFO,
-            Server::handle_did_save,
-        );
-        handlers.register_notification_handler(
-            lsproto::TEXT_DOCUMENT_DID_CLOSE_INFO,
-            Server::handle_did_close,
-        );
-        handlers.register_notification_handler(
-            lsproto::WORKSPACE_DID_CHANGE_WATCHED_FILES_INFO,
-            |s, ctx, params| s.handle_did_change_watched_files(ctx, &params),
-        );
-        handlers.register_notification_handler(lsproto::SET_TRACE_INFO, Server::handle_set_trace);
-        handlers.register_notification_handler(
-            lsproto::CUSTOM_SET_LOG_VERBOSITY_INFO,
-            Server::handle_set_log_verbosity,
-        );
-        handlers.register_request_handler(
-            lsproto::WORKSPACE_WILL_RENAME_FILES_INFO,
-            |s, ctx, params, req| s.handle_will_rename_files(ctx, &params, req),
-        );
+    handlers.register_notification_handler(
+        lsproto::WORKSPACE_DID_CHANGE_CONFIGURATION_INFO,
+        |s, ctx, params| s.handle_did_change_workspace_configuration(ctx, &params),
+    );
+    handlers.register_notification_handler(
+        lsproto::TEXT_DOCUMENT_DID_OPEN_INFO,
+        Server::handle_did_open,
+    );
+    handlers.register_notification_handler(
+        lsproto::TEXT_DOCUMENT_DID_CHANGE_INFO,
+        Server::handle_did_change,
+    );
+    handlers.register_notification_handler(
+        lsproto::TEXT_DOCUMENT_DID_SAVE_INFO,
+        Server::handle_did_save,
+    );
+    handlers.register_notification_handler(
+        lsproto::TEXT_DOCUMENT_DID_CLOSE_INFO,
+        Server::handle_did_close,
+    );
+    handlers.register_notification_handler(
+        lsproto::WORKSPACE_DID_CHANGE_WATCHED_FILES_INFO,
+        |s, ctx, params| s.handle_did_change_watched_files(ctx, &params),
+    );
+    handlers.register_notification_handler(lsproto::SET_TRACE_INFO, Server::handle_set_trace);
+    handlers.register_notification_handler(
+        lsproto::CUSTOM_SET_LOG_VERBOSITY_INFO,
+        Server::handle_set_log_verbosity,
+    );
+    handlers.register_request_handler(
+        lsproto::WORKSPACE_WILL_RENAME_FILES_INFO,
+        |s, ctx, params, req| s.handle_will_rename_files(ctx, &params, req),
+    );
 
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_DIAGNOSTIC_INFO,
-            Server::handle_document_diagnostic,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_HOVER_INFO,
-            Server::handle_hover,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_DEFINITION_INFO,
-            Server::handle_definition,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::CUSTOM_TEXT_DOCUMENT_SOURCE_DEFINITION_INFO,
-            Server::handle_source_definition,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_TYPE_DEFINITION_INFO,
-            Server::handle_type_definition,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_SIGNATURE_HELP_INFO,
-            Server::handle_signature_help,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_FORMATTING_INFO,
-            Server::handle_document_format,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_RANGE_FORMATTING_INFO,
-            Server::handle_document_range_format,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_ON_TYPE_FORMATTING_INFO,
-            Server::handle_document_on_type_format,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_DOCUMENT_SYMBOL_INFO,
-            Server::handle_document_symbol,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT_INFO,
-            Server::handle_document_highlight,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::CUSTOM_TEXT_DOCUMENT_MULTI_DOCUMENT_HIGHLIGHT_INFO,
-            Server::handle_multi_document_highlight,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_SELECTION_RANGE_INFO,
-            Server::handle_selection_range,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_INLAY_HINT_INFO,
-            Server::handle_inlay_hint,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_CODE_LENS_INFO,
-            Server::handle_code_lens,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_CODE_ACTION_INFO,
-            Server::handle_code_action,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY_INFO,
-            Server::handle_prepare_call_hierarchy,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_FOLDING_RANGE_INFO,
-            Server::handle_folding_range,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_PREPARE_RENAME_INFO,
-            Server::handle_prepare_rename,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_LINKED_EDITING_RANGE_INFO,
-            Server::handle_linked_editing_range,
-        );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_DIAGNOSTIC_INFO,
+        Server::handle_document_diagnostic,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_HOVER_INFO,
+        Server::handle_hover,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_DEFINITION_INFO,
+        Server::handle_definition,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::CUSTOM_TEXT_DOCUMENT_SOURCE_DEFINITION_INFO,
+        Server::handle_source_definition,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_TYPE_DEFINITION_INFO,
+        Server::handle_type_definition,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_SIGNATURE_HELP_INFO,
+        Server::handle_signature_help,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_FORMATTING_INFO,
+        Server::handle_document_format,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_RANGE_FORMATTING_INFO,
+        Server::handle_document_range_format,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_ON_TYPE_FORMATTING_INFO,
+        Server::handle_document_on_type_format,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_DOCUMENT_SYMBOL_INFO,
+        Server::handle_document_symbol,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_DOCUMENT_HIGHLIGHT_INFO,
+        Server::handle_document_highlight,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::CUSTOM_TEXT_DOCUMENT_MULTI_DOCUMENT_HIGHLIGHT_INFO,
+        Server::handle_multi_document_highlight,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_SELECTION_RANGE_INFO,
+        Server::handle_selection_range,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_INLAY_HINT_INFO,
+        Server::handle_inlay_hint,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_CODE_LENS_INFO,
+        Server::handle_code_lens,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_CODE_ACTION_INFO,
+        Server::handle_code_action,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_PREPARE_CALL_HIERARCHY_INFO,
+        Server::handle_prepare_call_hierarchy,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_FOLDING_RANGE_INFO,
+        Server::handle_folding_range,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_PREPARE_RENAME_INFO,
+        Server::handle_prepare_rename,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_LINKED_EDITING_RANGE_INFO,
+        Server::handle_linked_editing_range,
+    );
 
-        handlers.register_language_service_with_auto_imports_request_handler(
-            lsproto::TEXT_DOCUMENT_COMPLETION_INFO,
-            Server::handle_completion,
-        );
-        handlers.register_language_service_with_auto_imports_request_handler(
-            lsproto::TEXT_DOCUMENT_CODE_ACTION_INFO,
-            Server::handle_code_action,
-        );
+    handlers.register_language_service_with_auto_imports_request_handler(
+        lsproto::TEXT_DOCUMENT_COMPLETION_INFO,
+        Server::handle_completion,
+    );
+    handlers.register_language_service_with_auto_imports_request_handler(
+        lsproto::TEXT_DOCUMENT_CODE_ACTION_INFO,
+        Server::handle_code_action,
+    );
 
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_VS_ON_AUTO_INSERT_INFO,
-            Server::handle_vs_on_auto_insert,
-        );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_VS_ON_AUTO_INSERT_INFO,
+        Server::handle_vs_on_auto_insert,
+    );
 
-        handlers.register_multi_project_reference_request_handler(
-            lsproto::TEXT_DOCUMENT_REFERENCES_INFO,
-            |ls, ctx, params, orchestrator| {
-                ls.provide_references(ctx, &params, Some(&*orchestrator))
-            },
-        );
-        handlers.register_multi_project_reference_request_handler(
-            lsproto::TEXT_DOCUMENT_VS_REFERENCES_INFO,
-            |ls, ctx, params, orchestrator| {
-                ls.provide_vs_references(ctx, &params, Some(&*orchestrator))
-            },
-        );
-        handlers
-            .register_request_handler(lsproto::TEXT_DOCUMENT_RENAME_INFO, |s, ctx, params, req| {
-                s.handle_rename(ctx, &params, req)
-            });
-        handlers.register_multi_project_reference_request_handler(
-            lsproto::TEXT_DOCUMENT_IMPLEMENTATION_INFO,
-            |ls, ctx, params, orchestrator| {
-                ls.provide_implementations(ctx, &params, Some(&*orchestrator))
-            },
-        );
+    handlers.register_multi_project_reference_request_handler(
+        lsproto::TEXT_DOCUMENT_REFERENCES_INFO,
+        |ls, ctx, params, orchestrator| {
+            ls.provide_references(ls.get_program().db, ctx, &params, Some(&*orchestrator))
+        },
+    );
+    handlers.register_multi_project_reference_request_handler(
+        lsproto::TEXT_DOCUMENT_VS_REFERENCES_INFO,
+        |ls, ctx, params, orchestrator| {
+            ls.provide_vs_references(ls.get_program().db, ctx, &params, Some(&*orchestrator))
+        },
+    );
+    handlers.register_request_handler(lsproto::TEXT_DOCUMENT_RENAME_INFO, |s, ctx, params, req| {
+        s.handle_rename(ctx, &params, req)
+    });
+    handlers.register_multi_project_reference_request_handler(
+        lsproto::TEXT_DOCUMENT_IMPLEMENTATION_INFO,
+        |ls, ctx, params, orchestrator| {
+            ls.provide_implementations(ls.get_program().db, ctx, &params, Some(&*orchestrator))
+        },
+    );
 
-        handlers.register_request_handler(
-            lsproto::CALL_HIERARCHY_INCOMING_CALLS_INFO,
-            |s, ctx, params, req| s.handle_call_hierarchy_incoming_calls(ctx, &params, req),
-        );
-        handlers.register_request_handler(
-            lsproto::CALL_HIERARCHY_OUTGOING_CALLS_INFO,
-            |s, ctx, params, req| s.handle_call_hierarchy_outgoing_calls(ctx, &params, req),
-        );
+    handlers.register_request_handler(
+        lsproto::CALL_HIERARCHY_INCOMING_CALLS_INFO,
+        |s, ctx, params, req| s.handle_call_hierarchy_incoming_calls(ctx, &params, req),
+    );
+    handlers.register_request_handler(
+        lsproto::CALL_HIERARCHY_OUTGOING_CALLS_INFO,
+        |s, ctx, params, req| s.handle_call_hierarchy_outgoing_calls(ctx, &params, req),
+    );
 
-        handlers.register_request_handler(lsproto::WORKSPACE_SYMBOL_INFO, |s, ctx, params, req| {
-            s.handle_workspace_symbol(ctx, &params, req)
+    handlers.register_request_handler(lsproto::WORKSPACE_SYMBOL_INFO, |s, ctx, params, req| {
+        s.handle_workspace_symbol(ctx, &params, req)
+    });
+    handlers.register_request_handler(
+        lsproto::COMPLETION_ITEM_RESOLVE_INFO,
+        Server::handle_completion_item_resolve,
+    );
+    handlers.register_request_handler(
+        lsproto::CODE_LENS_RESOLVE_INFO,
+        Server::handle_code_lens_resolve,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL_INFO,
+        Server::handle_semantic_tokens_full,
+    );
+    handlers.register_language_service_document_request_handler(
+        lsproto::TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE_INFO,
+        Server::handle_semantic_tokens_range,
+    );
+
+    // Developer/debugging commands
+    handlers.register_request_handler(lsproto::CUSTOM_RUN_GC_INFO, Server::handle_run_gc);
+    handlers
+        .register_request_handler(lsproto::CUSTOM_SAVE_HEAP_PROFILE_INFO, |s, ctx, params, req| {
+            s.handle_save_heap_profile(ctx, &params, req)
         });
-        handlers.register_request_handler(
-            lsproto::COMPLETION_ITEM_RESOLVE_INFO,
-            Server::handle_completion_item_resolve,
-        );
-        handlers.register_request_handler(
-            lsproto::CODE_LENS_RESOLVE_INFO,
-            Server::handle_code_lens_resolve,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL_INFO,
-            Server::handle_semantic_tokens_full,
-        );
-        handlers.register_language_service_document_request_handler(
-            lsproto::TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE_INFO,
-            Server::handle_semantic_tokens_range,
-        );
+    handlers.register_request_handler(
+        lsproto::CUSTOM_SAVE_ALLOC_PROFILE_INFO,
+        |s, ctx, params, req| s.handle_save_alloc_profile(ctx, &params, req),
+    );
+    handlers
+        .register_request_handler(lsproto::CUSTOM_START_CPU_PROFILE_INFO, |s, ctx, params, req| {
+            s.handle_start_cpu_profile(ctx, &params, req)
+        });
+    handlers.register_request_handler(
+        lsproto::CUSTOM_STOP_CPU_PROFILE_INFO,
+        Server::handle_stop_cpu_profile,
+    );
 
-        // Developer/debugging commands
-        handlers.register_request_handler(lsproto::CUSTOM_RUN_GC_INFO, Server::handle_run_gc);
-        handlers.register_request_handler(
-            lsproto::CUSTOM_SAVE_HEAP_PROFILE_INFO,
-            |s, ctx, params, req| s.handle_save_heap_profile(ctx, &params, req),
-        );
-        handlers.register_request_handler(
-            lsproto::CUSTOM_SAVE_ALLOC_PROFILE_INFO,
-            |s, ctx, params, req| s.handle_save_alloc_profile(ctx, &params, req),
-        );
-        handlers.register_request_handler(
-            lsproto::CUSTOM_START_CPU_PROFILE_INFO,
-            |s, ctx, params, req| s.handle_start_cpu_profile(ctx, &params, req),
-        );
-        handlers.register_request_handler(
-            lsproto::CUSTOM_STOP_CPU_PROFILE_INFO,
-            Server::handle_stop_cpu_profile,
-        );
-
-        handlers.register_request_handler(
-            lsproto::CUSTOM_INITIALIZE_API_SESSION_INFO,
-            |s, ctx, params, req| s.handle_initialize_api_session(ctx, &params, req),
-        );
-        handlers
-            .register_request_handler(lsproto::CUSTOM_PROJECT_INFO_INFO, |s, ctx, params, req| {
-                s.handle_project_info(ctx, &params, req)
-            });
-        handlers.register_request_handler(
-            lsproto::CUSTOM_SET_CONTENT_MAPPER_CONTRIBUTIONS_INFO,
-            |s, ctx, params, req| s.handle_set_content_mapper_contributions(ctx, &params, req),
-        );
-        handlers
-    })
+    handlers.register_request_handler(
+        lsproto::CUSTOM_INITIALIZE_API_SESSION_INFO,
+        |s, ctx, params, req| s.handle_initialize_api_session(ctx, &params, req),
+    );
+    handlers.register_request_handler(lsproto::CUSTOM_PROJECT_INFO_INFO, |s, ctx, params, req| {
+        s.handle_project_info(ctx, &params, req)
+    });
+    handlers.register_request_handler(
+        lsproto::CUSTOM_SET_CONTENT_MAPPER_CONTRIBUTIONS_INFO,
+        |s, ctx, params, req| s.handle_set_content_mapper_contributions(ctx, &params, req),
+    );
+    handlers
 }
 
-impl HandlerMap {
+impl<'db> HandlerMap<'db> {
     // server.go:1300
     fn register_notification_handler<Req: Json + Default + 'static>(
         &mut self,
         info: lsproto::NotificationInfo<Req>,
-        f: fn(&Arc<Server>, &Context, Req) -> Result<(), Error>,
+        f: fn(&Arc<Server<'db>>, &Context, Req) -> Result<(), Error>,
     ) {
         self.0.insert(
             info.method,
@@ -4022,7 +4054,7 @@ impl HandlerMap {
     fn register_request_handler<Req: Json + Default + 'static, Resp: Json + 'static>(
         &mut self,
         info: lsproto::RequestInfo<Req, Resp>,
-        f: fn(&Arc<Server>, &Context, Req, &RequestMessage) -> Result<Resp, Error>,
+        f: fn(&Arc<Server<'db>>, &Context, Req, &RequestMessage) -> Result<Resp, Error>,
     ) {
         self.0.insert(
             info.method,
@@ -4046,7 +4078,7 @@ impl HandlerMap {
     fn register_language_service_document_request_handler<Req, Resp>(
         &mut self,
         info: lsproto::RequestInfo<Req, Resp>,
-        f: fn(&Arc<Server>, &Context, &Arc<LanguageService>, &Req) -> Result<Resp, Error>,
+        f: fn(&Arc<Server<'db>>, &Context, &Arc<LanguageService<'db>>, &Req) -> Result<Resp, Error>,
     ) where
         Req: Json + Default + lsproto::HasTextDocumentURI + Send + 'static,
         Resp: Json + 'static,
@@ -4060,7 +4092,7 @@ impl HandlerMap {
                 }
                 let params = req.unmarshal_params::<Req>()?;
                 check_uri(params.text_document_uri())?;
-                let ls = s.session().get_language_service(ctx, params.text_document_uri())?;
+                let ls = s.session().get_language_service(s.db, ctx, params.text_document_uri())?;
                 let (s, ctx, req) = (Arc::clone(s), ctx.clone(), Arc::clone(req));
                 Ok(Some(Box::new(move || {
                     s.with_recover(&req, || {
@@ -4083,7 +4115,7 @@ impl HandlerMap {
     fn register_language_service_with_auto_imports_request_handler<Req, Resp>(
         &mut self,
         info: lsproto::RequestInfo<Req, Resp>,
-        f: fn(&Arc<Server>, &Context, &Arc<LanguageService>, &Req) -> Result<Resp, Error>,
+        f: fn(&Arc<Server<'db>>, &Context, &Arc<LanguageService<'db>>, &Req) -> Result<Resp, Error>,
     ) where
         Req: Json + Default + lsproto::HasTextDocumentURI + Send + 'static,
         Resp: Json + 'static,
@@ -4098,14 +4130,14 @@ impl HandlerMap {
                 let params = req.unmarshal_params::<Req>()?;
                 check_uri(params.text_document_uri())?;
                 let uri = params.text_document_uri().clone();
-                s.session().with_language_service_and_snapshot(ctx, &uri, |language_service, snapshot| {
+                s.session().with_language_service_and_snapshot(s.db,ctx, &uri, |language_service, snapshot| {
                     let (s, ctx, req) = (Arc::clone(s), ctx.clone(), Arc::clone(req));
                     Ok(Some(Box::new(move || {
                         s.with_recover(&req, || {
                             let mut language_service = language_service;
                             let mut resp = f(&s, &ctx, &language_service, &params);
                             if matches!(&resp, Err(err) if tsrs_ls::is_err_needs_auto_imports(err)) {
-                                language_service = s.session().get_language_service_with_auto_imports(&ctx, &snapshot, params.text_document_uri())?;
+                                language_service = s.session().get_language_service_with_auto_imports(s.db,&ctx, &snapshot, params.text_document_uri())?;
                                 if let Some(err) = ctx.err() {
                                     return Err(err.into());
                                 }
@@ -4120,7 +4152,7 @@ impl HandlerMap {
                             }
                             s.send_result(req.id.as_ref(), &resp)
                         })
-                    }) as project::AsyncWork))
+                    }) as project::AsyncWork<'db>))
                 })
             }),
         );
@@ -4131,10 +4163,10 @@ impl HandlerMap {
         &mut self,
         info: lsproto::RequestInfo<Req, Resp>,
         f: fn(
-            &LanguageService,
+            &LanguageService<'db>,
             &Context,
             Req,
-            Arc<dyn tsrs_ls::CrossProjectOrchestrator>,
+            Arc<dyn tsrs_ls::CrossProjectOrchestrator<'db> + 'db>,
         ) -> Result<Resp, Error>,
     ) where
         Req: Json + Default + lsproto::HasTextDocumentPosition + Send + 'static,
@@ -4203,21 +4235,21 @@ pub fn completion_item_file_name_to_document_uri(
 }
 
 // server.go:1431 (Go's req field is never read)
-struct CrossProjectOrchestratorImpl {
-    server: Arc<Server>,
-    default_project: Arc<dyn tsrs_ls::Project>,
-    all_projects: Vec<Arc<dyn tsrs_ls::Project>>,
-    project_lookup_cache: Mutex<project::session::ProjectLookupCache>,
+struct CrossProjectOrchestratorImpl<'db> {
+    server: Arc<Server<'db>>,
+    default_project: Arc<dyn tsrs_ls::Project<'db> + 'db>,
+    all_projects: Vec<Arc<dyn tsrs_ls::Project<'db> + 'db>>,
+    project_lookup_cache: Mutex<project::session::ProjectLookupCache<'db>>,
 }
 
-impl tsrs_ls::CrossProjectOrchestrator for CrossProjectOrchestratorImpl {
+impl<'db> tsrs_ls::CrossProjectOrchestrator<'db> for CrossProjectOrchestratorImpl<'db> {
     // server.go:1440
-    fn get_default_project(&self) -> Arc<dyn tsrs_ls::Project> {
+    fn get_default_project(&self) -> Arc<dyn tsrs_ls::Project<'db> + 'db> {
         Arc::clone(&self.default_project)
     }
 
     // server.go:1444
-    fn get_all_projects_for_initial_request(&self) -> Vec<Arc<dyn tsrs_ls::Project>> {
+    fn get_all_projects_for_initial_request(&self) -> Vec<Arc<dyn tsrs_ls::Project<'db> + 'db>> {
         self.all_projects.clone()
     }
 
@@ -4225,14 +4257,19 @@ impl tsrs_ls::CrossProjectOrchestrator for CrossProjectOrchestratorImpl {
     fn get_language_service_for_project_with_file(
         &self,
         ctx: &Context,
-        p: &Arc<dyn tsrs_ls::Project>,
+        p: &Arc<dyn tsrs_ls::Project<'db> + 'db>,
         uri: &lsproto::DocumentUri,
-    ) -> Option<Arc<LanguageService>> {
+    ) -> Option<Arc<LanguageService<'db>>> {
         // Go type-asserts `p.(*project.Project)`; `ls::Project` has no downcast, so the project is found by its
         // id in the current snapshot (the session looks it up by id in a fresh snapshot either way).
         let snapshot = self.server.session().snapshot();
         let project = snapshot.project_collection.get_project(&project::ID(p.id()))?;
-        self.server.session().get_language_service_for_project_with_file(ctx, &project, uri)
+        self.server.session().get_language_service_for_project_with_file(
+            self.server.db,
+            ctx,
+            &project,
+            uri,
+        )
     }
 
     // server.go:1452
@@ -4240,8 +4277,9 @@ impl tsrs_ls::CrossProjectOrchestrator for CrossProjectOrchestratorImpl {
         &self,
         ctx: &Context,
         uri: &lsproto::DocumentUri,
-    ) -> Result<Vec<Arc<dyn tsrs_ls::Project>>, Error> {
+    ) -> Result<Vec<Arc<dyn tsrs_ls::Project<'db> + 'db>>, Error> {
         Ok(self.server.session().get_projects_for_file_cached(
+            self.server.db,
             ctx,
             uri,
             &mut self.project_lookup_cache.lock().unwrap(),
@@ -4254,9 +4292,10 @@ impl tsrs_ls::CrossProjectOrchestrator for CrossProjectOrchestratorImpl {
         &self,
         ctx: &Context,
         requested_project_trees: &Set<Path>,
-    ) -> Box<dyn Iterator<Item = Arc<dyn tsrs_ls::Project>> + '_> {
+    ) -> Box<dyn Iterator<Item = Arc<dyn tsrs_ls::Project<'db> + 'db>> + '_> {
         let mut projects = Vec::new();
         self.server.session().with_snapshot_loading_project_tree(
+            self.server.db,
             ctx,
             Some(requested_project_trees.clone()),
             |snapshot| {
@@ -4265,7 +4304,7 @@ impl tsrs_ls::CrossProjectOrchestrator for CrossProjectOrchestratorImpl {
                         .project_collection
                         .language_service_projects()
                         .into_iter()
-                        .map(|p| Arc::clone(p.arc()) as Arc<dyn tsrs_ls::Project>),
+                        .map(|p| Arc::clone(p.arc()) as Arc<dyn tsrs_ls::Project<'db> + 'db>),
                 );
             },
         );
@@ -4308,7 +4347,7 @@ fn generate_diagnostic_diff_string(
 }
 
 // server.go:99: `_ project.Client = (*Server)(nil)`.
-impl project::Client for Server {
+impl project::Client for Server<'_> {
     fn watch_files(
         &self,
         ctx: &Context,
@@ -4376,7 +4415,7 @@ impl project::Client for Server {
 }
 
 // server.go:98: `_ ata.NpmExecutor = (*Server)(nil)`.
-impl project::NpmExecutor for Server {
+impl project::NpmExecutor for Server<'_> {
     // server.go:2371
     // NpmInstall implements ata.NpmExecutor
     fn npm_install(&self, cwd: &str, args: &[String]) -> Result<Vec<u8>, String> {
@@ -4387,7 +4426,7 @@ impl project::NpmExecutor for Server {
     }
 }
 
-impl Server {
+impl Server<'_> {
     // server.go:2448
     // contentMapperSpawner adapts the server's spawn callback to a content mapper spawner, or returns nil when
     // the server cannot spawn processes.
@@ -4426,15 +4465,15 @@ impl Server {
 // tsrs-only: the session's `project::Client` and `project::NpmExecutor`. Go's session holds the `*Server` and the GC
 // collects the cycle; here the server owns the session, so the session refers to the server weakly and dropping the
 // last `Arc<Server>` frees the session with its snapshots and programs. Once the server is gone, calls do nothing.
-struct SessionClient(Weak<Server>);
+struct SessionClient<'db>(Weak<Server<'db>>);
 
-impl SessionClient {
-    fn with<R>(&self, gone: R, f: impl FnOnce(&Server) -> R) -> R {
+impl<'db> SessionClient<'db> {
+    fn with<R>(&self, gone: R, f: impl FnOnce(&Server<'db>) -> R) -> R {
         self.0.upgrade().map_or(gone, |s| f(&s))
     }
 }
 
-impl project::Client for SessionClient {
+impl project::Client for SessionClient<'_> {
     fn watch_files(
         &self,
         ctx: &Context,
@@ -4501,7 +4540,7 @@ impl project::Client for SessionClient {
     }
 }
 
-impl project::NpmExecutor for SessionClient {
+impl project::NpmExecutor for SessionClient<'_> {
     fn npm_install(&self, cwd: &str, args: &[String]) -> Result<Vec<u8>, String> {
         self.with(Err("the language server is closed".to_string()), |s| {
             project::NpmExecutor::npm_install(s, cwd, args)
@@ -4519,22 +4558,12 @@ struct ErrGroup {
 struct ErrGroupInner {
     first: Mutex<Option<Error>>,
     cancel: CancelFunc,
-    handles: Mutex<Vec<JoinHandle<()>>>,
 }
 
 impl ErrGroup {
     fn with_context(ctx: &Context) -> (ErrGroup, Context) {
         let (ctx, cancel) = ctx.with_cancel();
-        (
-            ErrGroup {
-                inner: Arc::new(ErrGroupInner {
-                    first: Mutex::new(None),
-                    cancel,
-                    handles: Mutex::new(Vec::new()),
-                }),
-            },
-            ctx,
-        )
+        (ErrGroup { inner: Arc::new(ErrGroupInner { first: Mutex::new(None), cancel }) }, ctx)
     }
 
     fn record(&self, result: Result<(), Error>) {
@@ -4548,19 +4577,18 @@ impl ErrGroup {
         }
     }
 
-    fn go(&self, name: &str, f: impl FnOnce() -> Result<(), Error> + Send + 'static) {
+    fn go<'scope, 'env>(
+        &self,
+        scope: &'scope std::thread::Scope<'scope, 'env>,
+        name: &str,
+        f: impl FnOnce() -> Result<(), Error> + Send + 'scope,
+    ) -> std::thread::ScopedJoinHandle<'scope, ()> {
         let g = self.clone();
-        let handle = spawn_server_thread(name, move || g.record(f()));
-        self.inner.handles.lock().unwrap().push(handle);
-    }
-
-    fn wait(&self) -> Option<Error> {
-        let handles = std::mem::take(&mut *self.inner.handles.lock().unwrap());
-        for handle in handles {
-            let _ = handle.join();
-        }
-        self.inner.cancel.call();
-        self.inner.first.lock().unwrap().clone()
+        std::thread::Builder::new()
+            .name(name.to_string())
+            .stack_size(workerpool::WORKER_STACK_SIZE)
+            .spawn_scoped(scope, move || workerpool::run_or_exit(move || g.record(f())))
+            .expect("start server thread")
     }
 }
 

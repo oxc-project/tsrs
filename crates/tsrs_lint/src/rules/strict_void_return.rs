@@ -35,7 +35,10 @@ impl MessageId {
     }
 }
 
-fn is_void_returning_function_type(context: &mut RuleContext<'_>, t: P<Type>) -> bool {
+fn is_void_returning_function_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    t: P<'db, Type<'db>>,
+) -> bool {
     let mut return_types = Vec::new();
     for &part in union_type_parts(&t) {
         for &signature in context.checker.get_signatures_of_type(part, SignatureKind::Call) {
@@ -50,7 +53,7 @@ fn is_void_returning_function_type(context: &mut RuleContext<'_>, t: P<Type>) ->
         })
 }
 
-fn is_nullish_or_any(t: P<Type>) -> bool {
+fn is_nullish_or_any<'db>(t: P<'db, Type<'db>>) -> bool {
     t.flags().intersects(
         TypeFlags::VoidLike
             | TypeFlags::Undefined
@@ -60,7 +63,10 @@ fn is_nullish_or_any(t: P<Type>) -> bool {
     )
 }
 
-fn get_member_name(context: &mut RuleContext<'_>, name: Option<P<Node>>) -> String {
+fn get_member_name<'db>(
+    context: &mut RuleContext<'db, '_>,
+    name: Option<P<'db, Node<'db>>>,
+) -> String {
     let Some(name) = name else {
         return String::new();
     };
@@ -89,7 +95,10 @@ fn get_member_name(context: &mut RuleContext<'_>, name: Option<P<Node>>) -> Stri
     }
 }
 
-fn get_base_member_types(context: &mut RuleContext<'_>, member: P<Node>) -> Vec<P<Type>> {
+fn get_base_member_types<'db>(
+    context: &mut RuleContext<'db, '_>,
+    member: P<'db, Node<'db>>,
+) -> Vec<P<'db, Type<'db>>> {
     let Some(clauses) = member.parent().and_then(get_heritage_clauses) else {
         return Vec::new();
     };
@@ -137,13 +146,17 @@ impl StrictVoidReturn {
         Ok(Self { allowed_return_type_flags })
     }
 
-    fn is_allowed_type(&self, t: P<Type>) -> bool {
+    fn is_allowed_type<'db>(&self, t: P<'db, Type<'db>>) -> bool {
         union_type_parts(&t)
             .iter()
             .all(|part| part.flags().intersects(self.allowed_return_type_flags))
     }
 
-    fn report_if_non_void_function(&self, context: &mut RuleContext<'_>, function: P<Node>) {
+    fn report_if_non_void_function<'db>(
+        &self,
+        context: &mut RuleContext<'db, '_>,
+        function: P<'db, Node<'db>>,
+    ) {
         let actual_type = context.checker.get_type_at_location(function);
         let actual_type = context.checker.get_apparent_type(actual_type);
         if context.checker.get_signatures_of_type(actual_type, SignatureKind::Call).iter().all(
@@ -182,7 +195,12 @@ impl StrictVoidReturn {
         self.visit_returns(context, function, function);
     }
 
-    fn visit_returns(&self, context: &mut RuleContext<'_>, node: P<Node>, function: P<Node>) {
+    fn visit_returns<'db>(
+        &self,
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+        function: P<'db, Node<'db>>,
+    ) {
         if node != function && ast::is_function_like(node) {
             return;
         }
@@ -200,7 +218,11 @@ impl StrictVoidReturn {
         });
     }
 
-    fn check_expression_node(&self, context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+    fn check_expression_node<'db>(
+        &self,
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         if let Some(expected) = context.checker.get_contextual_type(node, ContextFlags::None)
             && is_void_returning_function_type(context, expected)
         {
@@ -210,7 +232,11 @@ impl StrictVoidReturn {
         false
     }
 
-    fn check_function_call_node(&self, context: &mut RuleContext<'_>, call: P<Node>) {
+    fn check_function_call_node<'db>(
+        &self,
+        context: &mut RuleContext<'db, '_>,
+        call: P<'db, Node<'db>>,
+    ) {
         let callee = call.expression().expect("call expression");
         let function_type = context.checker.get_type_at_location(callee);
         let mut signatures = Vec::new();
@@ -263,7 +289,11 @@ impl StrictVoidReturn {
         }
     }
 
-    fn check_object_method_node(&self, context: &mut RuleContext<'_>, method: P<Node>) {
+    fn check_object_method_node<'db>(
+        &self,
+        context: &mut RuleContext<'db, '_>,
+        method: P<'db, Node<'db>>,
+    ) {
         if method.name().is_some_and(|name| name.kind() == Kind::ComputedPropertyName) {
             return;
         }
@@ -289,7 +319,11 @@ impl StrictVoidReturn {
         }
     }
 
-    fn check_class_method_node(&self, context: &mut RuleContext<'_>, method: P<Node>) {
+    fn check_class_method_node<'db>(
+        &self,
+        context: &mut RuleContext<'db, '_>,
+        method: P<'db, Node<'db>>,
+    ) {
         if method.body().is_none() {
             return;
         }
@@ -301,7 +335,11 @@ impl StrictVoidReturn {
         }
     }
 
-    fn check_class_property_node(&self, context: &mut RuleContext<'_>, property: P<Node>) {
+    fn check_class_property_node<'db>(
+        &self,
+        context: &mut RuleContext<'db, '_>,
+        property: P<'db, Node<'db>>,
+    ) {
         for base in get_base_member_types(context, property) {
             if is_void_returning_function_type(context, base)
                 && let Some(initializer) = property.initializer()
@@ -316,7 +354,7 @@ impl StrictVoidReturn {
     }
 }
 
-impl Rule for StrictVoidReturn {
+impl<'db> Rule<'db> for StrictVoidReturn {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -337,7 +375,7 @@ impl Rule for StrictVoidReturn {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         match node.kind() {
             Kind::ArrayLiteralExpression => {
                 for &element in node.elements() {

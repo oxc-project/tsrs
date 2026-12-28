@@ -20,21 +20,22 @@ use crate::tsc::ExtendedConfigCache;
 
 pub type MTimeCache = Arc<SyncMap<Path, Option<SystemTime>>>;
 
-pub struct HostImpl {
-    pub(crate) orchestrator: Weak<Orchestrator>,
+pub struct HostImpl<'db> {
+    pub db: tsrs_compiler::ProgramDb<'db>,
+    pub(crate) orchestrator: Weak<Orchestrator<'db>>,
     pub(crate) compare_paths_options: tspath::ComparePathsOptions,
     pub(crate) frees_built_programs: bool,
-    pub(crate) host: Arc<dyn CompilerHost>,
+    pub(crate) host: Arc<dyn CompilerHost<'db> + 'db>,
     // The caching filesystem under `host` (Go `o.host.host.FS().(*cachedvfs.FS)`), cleared by `resetCaches`.
     pub(crate) cached_fs: Arc<tsrs_vfs::cachedvfs::FS<Arc<dyn tsrs_vfs::FS>>>,
 
     // Caches that last only for build cycle and then cleared out
-    pub(crate) extended_config_cache: Mutex<Arc<ExtendedConfigCache>>,
-    pub(crate) source_files: ParseCache<SourceFileParseOptions, Option<P<SourceFile>>>,
+    pub(crate) extended_config_cache: Mutex<Arc<ExtendedConfigCache<'db>>>,
+    pub(crate) source_files: ParseCache<SourceFileParseOptions, Option<P<'db, SourceFile<'db>>>>,
     pub(crate) config_times: Mutex<FxHashMap<Path, Duration>>,
 
     // caches that stay as long as they are needed
-    pub(crate) resolved_references: ParseCache<Path, Option<P<ParsedCommandLine>>>,
+    pub(crate) resolved_references: ParseCache<Path, Option<P<'db, ParsedCommandLine<'db>>>>,
     // Read by every builder for every input and output; written only when a build or watch cycle starts over.
     pub(crate) m_times: RwLock<MTimeCache>,
 
@@ -43,7 +44,10 @@ pub struct HostImpl {
     // (`get_watch_source_file`).
     pub(crate) watch_source_files: Option<
         Mutex<
-            FxHashMap<SourceFileParseOptions, (P<SourceFile>, Option<std::time::SystemTime>, u64)>,
+            FxHashMap<
+                SourceFileParseOptions,
+                (P<'db, SourceFile<'db>>, Option<std::time::SystemTime>, u64),
+            >,
         >,
     >,
     // tsrs-only, watch mode: how many times the builds wrote each file (`note_watch_write`).
@@ -55,7 +59,7 @@ pub struct HostImpl {
     pub(crate) watch_config_regions: crate::watchmem::ConfigRegions,
 }
 
-impl HostImpl {
+impl<'db> HostImpl<'db> {
     // tsrs-only: Go's watch mode reparses every file each cycle (`resetCaches` drops the parse cache, which keeps only
     // declaration and JSON files within a cycle). A watch session here keeps every parsed file and reuses it while the
     // file's text is unchanged, as the non-build watcher does (watcher.rs `watchCompilerHost`): the same text and
@@ -69,10 +73,13 @@ impl HostImpl {
     fn get_watch_source_file(
         &self,
         cache: &Mutex<
-            FxHashMap<SourceFileParseOptions, (P<SourceFile>, Option<std::time::SystemTime>, u64)>,
+            FxHashMap<
+                SourceFileParseOptions,
+                (P<'db, SourceFile<'db>>, Option<std::time::SystemTime>, u64),
+            >,
         >,
         opts: SourceFileParseOptions,
-    ) -> Option<P<SourceFile>> {
+    ) -> Option<P<'db, SourceFile<'db>>> {
         let cached = cache.lock().unwrap().get(&opts).copied();
         // A bundled lib is text in the binary.
         if let Some((file, _, _)) = cached
@@ -138,7 +145,7 @@ impl HostImpl {
         )
     }
 
-    fn o(&self) -> Arc<Orchestrator> {
+    fn o(&self) -> Arc<Orchestrator<'db>> {
         self.orchestrator.upgrade().expect("orchestrator no longer available")
     }
 
@@ -190,7 +197,7 @@ impl HostImpl {
     }
 }
 
-impl ParseConfigHost for HostImpl {
+impl ParseConfigHost for HostImpl<'_> {
     fn fs(&self) -> &dyn FS {
         self.host.fs()
     }
@@ -200,7 +207,7 @@ impl ParseConfigHost for HostImpl {
     }
 }
 
-impl CompilerHost for HostImpl {
+impl<'db> CompilerHost<'db> for HostImpl<'db> {
     fn fs(&self) -> &dyn FS {
         self.host.fs()
     }
@@ -220,7 +227,7 @@ impl CompilerHost for HostImpl {
     }
 
     // host.go:55
-    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<SourceFile>> {
+    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<'db, SourceFile<'db>>> {
         if let Some(cache) = &self.watch_source_files {
             return self.get_watch_source_file(cache, opts);
         }
@@ -254,7 +261,7 @@ impl CompilerHost for HostImpl {
         &self,
         _parse_options: SourceFileParseOptions,
         _mapper: &tsrs_contentmapper::Mapper,
-    ) -> Result<tsrs_contentmapper::SourceFiles, tsrs_contentmapper::Error> {
+    ) -> Result<tsrs_contentmapper::SourceFiles<'db>, tsrs_contentmapper::Error> {
         Err(tsrs_contentmapper::Error::ProjectUnavailable)
     }
 
@@ -270,7 +277,7 @@ impl CompilerHost for HostImpl {
         &self,
         file_name: &str,
         path: Path,
-    ) -> Option<P<ParsedCommandLine>> {
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
         self.resolved_references.load_or_store(
             &path,
             |path| {
@@ -290,6 +297,7 @@ impl CompilerHost for HostImpl {
                 };
                 let extended_config_cache = self.extended_config_cache.lock().unwrap().clone();
                 let (command_line, _) = tsoptions::get_parsed_command_line_of_config_file_path(
+                    self.db,
                     file_name,
                     path.clone(),
                     Some(&o.opts.command.compiler_options),
@@ -299,27 +307,16 @@ impl CompilerHost for HostImpl {
                 );
                 let config_time = config_start.elapsed();
                 self.config_times.lock().unwrap().insert(path.clone(), config_time);
-                if self.watch_source_files.is_none() {
-                    return command_line.map(P::new);
-                }
-                // tsrs-only (Go's GC): freed once an edit of the config replaced it
-                // (`Orchestrator::free_unreachable_watch_data`).
-                command_line.map(|config| {
-                    let (config, region) = crate::watchmem::parsed_config_in_region(config);
-                    if let Some(region) = region {
-                        self.watch_config_regions.insert(path.clone(), config, region);
-                    }
-                    config
-                })
+                command_line.map(|value| self.db.store_config(value))
             },
             true, /* allowZero */
         )
     }
 }
 
-impl BuildInfoReader for HostImpl {
+impl<'db> BuildInfoReader<'db> for HostImpl<'db> {
     // host.go:99
-    fn read_build_info(&self, config: &ParsedCommandLine) -> Option<BuildInfo> {
+    fn read_build_info(&self, config: &ParsedCommandLine<'db>) -> Option<BuildInfo> {
         let o = self.o();
         let config_path = o.to_path(config.config_name());
         let task = o.get_task(&config_path);
@@ -330,9 +327,9 @@ impl BuildInfoReader for HostImpl {
 }
 
 // `incremental.Host` over the orchestrator's host (Go passes `orchestrator.host` itself).
-pub struct IncrementalHost(pub(crate) Arc<HostImpl>);
+pub struct IncrementalHost<'db>(pub(crate) Arc<HostImpl<'db>>);
 
-impl tsrs_incremental::Host for IncrementalHost {
+impl tsrs_incremental::Host for IncrementalHost<'_> {
     fn fs(&self) -> &dyn FS {
         self.0.host.fs()
     }

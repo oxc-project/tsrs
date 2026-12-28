@@ -29,10 +29,10 @@ use crate::harnessutil::HarnessOptions;
 // differ. TS_CHECK_ORDER_FUZZ_SEED=s runs only seed s.
 
 #[derive(Clone, Copy)]
-pub(crate) struct FuzzQuery {
-    file: P<SourceFile>,
-    node: Option<P<Node>>, // None to get the diagnostics of file
-    index: usize,          // of node in fuzz_nodes(file)
+pub(crate) struct FuzzQuery<'db> {
+    file: P<'db, SourceFile<'db>>,
+    node: Option<P<'db, Node<'db>>>, // None to get the diagnostics of file
+    index: usize,                    // of node in fuzz_nodes(file)
     kind: FuzzQueryKind,
 }
 
@@ -82,7 +82,7 @@ impl FuzzQueryKind {
     }
 }
 
-impl std::fmt::Display for FuzzQuery {
+impl std::fmt::Display for FuzzQuery<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.kind {
             FuzzQueryKind::Diagnostics => {
@@ -159,9 +159,10 @@ fn go_test_name(test_name: &str) -> String {
 }
 
 // checkorderfuzz.go:101 fuzzCheckOrder
-pub(crate) fn fuzz_check_order(
-    host: &Arc<dyn CompilerHost>,
-    config: P<ParsedCommandLine>,
+pub(crate) fn fuzz_check_order<'db>(
+    db: crate::compile::TestDb<'db>,
+    host: &Arc<dyn CompilerHost<'db> + 'db>,
+    config: P<'db, ParsedCommandLine<'db>>,
     harness_options: &HarnessOptions,
 ) {
     // Go `strconv.Atoi`, whose error leaves n at 0.
@@ -177,7 +178,7 @@ pub(crate) fn fuzz_check_order(
     let mut options = (*config.compiler_options().unwrap()).clone();
     options.trace_resolution = Tristate::False;
     let mut fuzz_config = tsoptions::new_parsed_command_line(
-        P::new(options),
+        P::new_owned(db, options),
         config.file_names().to_vec(),
         config.project_references().to_vec(),
         ComparePathsOptions {
@@ -188,10 +189,10 @@ pub(crate) fn fuzz_check_order(
     fuzz_config.parsed_config.content_mappers = Arc::clone(&config.parsed_config.content_mappers);
     fuzz_config.config_file = config.config_file;
     fuzz_config.errors.clone_from(&config.errors);
-    let fuzz_config = P::new(fuzz_config);
+    let fuzz_config = db.store_config(fuzz_config);
 
     let ctx = &compiler::Context::default();
-    let expected = fuzz_run(ctx, host, fuzz_config, None, &[]);
+    let expected = fuzz_run(db, ctx, host, fuzz_config, None, &[]);
     let mut seeds: Vec<u64> = (0..n as u64).collect();
     if let Ok(s) = std::env::var("TS_CHECK_ORDER_FUZZ_SEED")
         && !s.is_empty()
@@ -210,11 +211,11 @@ pub(crate) fn fuzz_check_order(
         let mut rng = Rand::new_pcg(seed, stream);
         // The queries name nodes of this program, which lives until the seed's last trial.
         let query_program =
-            create_program_with_checkers(Arc::clone(host), fuzz_config, None, false);
+            create_program_with_checkers(db, Arc::clone(host), fuzz_config, None, false);
         let mut queries = fuzz_queries(query_program.as_ref(), &mut rng);
         let assign = fuzz_assign_checkers(&mut rng);
-        let diverges = |queries: &[FuzzQuery]| {
-            !fuzz_diff(&expected, &fuzz_run(ctx, host, fuzz_config, assign.clone(), queries))
+        let diverges = |queries: &[FuzzQuery<'db>]| {
+            !fuzz_diff(&expected, &fuzz_run(db, ctx, host, fuzz_config, assign.clone(), queries))
                 .is_empty()
         };
         if !diverges(&queries) {
@@ -225,7 +226,8 @@ pub(crate) fn fuzz_check_order(
             write!(b, "check order fuzzing with TS_CHECK_ORDER_FUZZ_SEED={seed} changed results");
         if let Some(assign) = &assign {
             b.push_str(" with files checked by checkers:\n");
-            let owner = create_program_with_checkers(Arc::clone(host), fuzz_config, None, false);
+            let owner =
+                create_program_with_checkers(db, Arc::clone(host), fuzz_config, None, false);
             let program = owner.program();
             let files = program.get_source_files();
             for (i, c) in assign(files).into_iter().enumerate() {
@@ -246,14 +248,14 @@ pub(crate) fn fuzz_check_order(
             }
         }
         b.push_str("results in program order (-) and after the queries (+):\n");
-        b.push_str(&fuzz_diff(&expected, &fuzz_run(ctx, host, fuzz_config, assign, &queries)));
+        b.push_str(&fuzz_diff(&expected, &fuzz_run(db, ctx, host, fuzz_config, assign, &queries)));
         test_error(b);
     }
 }
 
 // fuzzQueries returns the queries for one seed: a random selection of every
 // possible query, often only a few so that the first query matters.
-fn fuzz_queries(program: &dyn ProgramLike, rng: &mut Rand) -> Vec<FuzzQuery> {
+fn fuzz_queries<'db>(program: &dyn ProgramLike<'db>, rng: &mut Rand) -> Vec<FuzzQuery<'db>> {
     let mut queries = Vec::new();
     for file in fuzz_checked_files(program) {
         queries.push(FuzzQuery { file, node: None, index: 0, kind: FuzzQueryKind::Diagnostics });
@@ -288,10 +290,10 @@ fn fuzz_queries(program: &dyn ProgramLike, rng: &mut Rand) -> Vec<FuzzQuery> {
 
 // fuzzMinimize returns a 1-minimal sublist of queries for which diverges
 // still holds (Zeller's ddmin).
-fn fuzz_minimize(
-    mut queries: Vec<FuzzQuery>,
-    diverges: &dyn Fn(&[FuzzQuery]) -> bool,
-) -> Vec<FuzzQuery> {
+fn fuzz_minimize<'db>(
+    mut queries: Vec<FuzzQuery<'db>>,
+    diverges: &dyn Fn(&[FuzzQuery<'db>]) -> bool,
+) -> Vec<FuzzQuery<'db>> {
     let mut n = 2;
     while queries.len() >= 2 {
         let chunk = queries.len().div_ceil(n);
@@ -318,7 +320,7 @@ fn fuzz_minimize(
     queries
 }
 
-fn fuzz_checked_files(program: &dyn ProgramLike) -> Vec<P<SourceFile>> {
+fn fuzz_checked_files<'db>(program: &dyn ProgramLike<'db>) -> Vec<P<'db, SourceFile<'db>>> {
     let mut files = Vec::new();
     files.extend(
         program
@@ -331,8 +333,8 @@ fn fuzz_checked_files(program: &dyn ProgramLike) -> Vec<P<SourceFile>> {
 }
 
 // fuzzNodes returns the nodes of file that queryNodes queries.
-pub(crate) fn fuzz_nodes(file: P<SourceFile>) -> Vec<P<Node>> {
-    fn visit(n: P<Node>, nodes: &mut Vec<P<Node>>) -> bool {
+pub(crate) fn fuzz_nodes<'db>(file: P<'db, SourceFile<'db>>) -> Vec<P<'db, Node<'db>>> {
+    fn visit<'db>(n: P<'db, Node<'db>>, nodes: &mut Vec<P<'db, Node<'db>>>) -> bool {
         if !n.flags().intersects(NodeFlags::Reparsed)
             && (ast::is_expression_node(n)
                 || n.kind() == Kind::Identifier
@@ -349,12 +351,12 @@ pub(crate) fn fuzz_nodes(file: P<SourceFile>) -> Vec<P<Node>> {
     nodes
 }
 
-fn fuzz_has_type(node: P<Node>) -> bool {
+fn fuzz_has_type<'db>(node: P<'db, Node<'db>>) -> bool {
     !ast::is_omitted_expression(node)
 }
 
 // fuzzNodeQueryKinds returns the kinds of query that apply to node.
-fn fuzz_node_query_kinds(node: P<Node>) -> Vec<FuzzQueryKind> {
+fn fuzz_node_query_kinds<'db>(node: P<'db, Node<'db>>) -> Vec<FuzzQueryKind> {
     let mut kinds = fuzz_basic_query_kinds(node);
     if ast::is_identifier(node) {
         kinds.extend([FuzzQueryKind::TypeOfSymbol, FuzzQueryKind::DerivedTypes]);
@@ -367,7 +369,7 @@ fn fuzz_node_query_kinds(node: P<Node>) -> Vec<FuzzQueryKind> {
 
 // fuzzBasicQueryKinds returns the kinds of query that apply to node that
 // the typesfirst check order asks of every node.
-pub(crate) fn fuzz_basic_query_kinds(node: P<Node>) -> Vec<FuzzQueryKind> {
+pub(crate) fn fuzz_basic_query_kinds<'db>(node: P<'db, Node<'db>>) -> Vec<FuzzQueryKind> {
     let mut kinds = Vec::with_capacity(8);
     if fuzz_has_type(node) {
         kinds.push(FuzzQueryKind::Type);
@@ -389,11 +391,19 @@ static FUZZ_SYMBOL_IDS: LazyLock<Regex> =
 
 // fuzzQueryResult answers a query of a node, returning its result as text,
 // or "" if it has none.
-pub(crate) fn fuzz_query_result(c: &mut Checker, node: P<Node>, kind: FuzzQueryKind) -> String {
+pub(crate) fn fuzz_query_result<'db>(
+    c: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+    kind: FuzzQueryKind,
+) -> String {
     FUZZ_SYMBOL_IDS.replace_all(&fuzz_query_result_with_ids(c, node, kind), "$1").into_owned()
 }
 
-fn fuzz_query_result_with_ids(c: &mut Checker, node: P<Node>, kind: FuzzQueryKind) -> String {
+fn fuzz_query_result_with_ids<'db>(
+    c: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+    kind: FuzzQueryKind,
+) -> String {
     match kind {
         FuzzQueryKind::Type => {
             let t = c.get_type_at_location(node);
@@ -455,7 +465,7 @@ fn fuzz_query_result_with_ids(c: &mut Checker, node: P<Node>, kind: FuzzQueryKin
 
 // fuzzMembers returns the properties, signatures and base types of the type
 // of a declaration name, the first few of each.
-fn fuzz_members(c: &mut Checker, node: P<Node>) -> String {
+fn fuzz_members<'db>(c: &mut Checker<'db>, node: P<'db, Node<'db>>) -> String {
     const LIMIT: usize = 12;
     let mut b = String::new();
     let t = c.get_type_at_location(node);
@@ -495,13 +505,13 @@ fn fuzz_members(c: &mut Checker, node: P<Node>) -> String {
 // fuzzAssignCheckers returns, for half of the seeds, a random assignment of
 // files to up to four checkers, so that results cannot depend on which
 // files share a checker.
-fn fuzz_assign_checkers(rng: &mut Rand) -> Option<AssignCheckers> {
+fn fuzz_assign_checkers<'db>(rng: &mut Rand) -> Option<AssignCheckers<'db>> {
     if rng.int_n(2) == 0 {
         return None;
     }
     let count = 2 + rng.int_n(3);
     let seed = rng.uint64();
-    Some(Arc::new(move |files: &[P<SourceFile>]| {
+    Some(Arc::new(move |files: &[P<'db, SourceFile<'db>>]| {
         let mut r = Rand::new_pcg(seed, 0);
         let mut associations = vec![0; files.len()];
         for association in &mut associations {
@@ -513,19 +523,20 @@ fn fuzz_assign_checkers(rng: &mut Rand) -> Option<AssignCheckers> {
 
 // fuzzRun answers queries, given in the files of the program that
 // fuzzQueries was given, in a fresh program, then returns its results.
-fn fuzz_run(
+fn fuzz_run<'db>(
+    db: crate::compile::TestDb<'db>,
     ctx: &compiler::Context,
-    host: &Arc<dyn CompilerHost>,
-    config: P<ParsedCommandLine>,
-    assign: Option<AssignCheckers>,
-    queries: &[FuzzQuery],
+    host: &Arc<dyn CompilerHost<'db> + 'db>,
+    config: P<'db, ParsedCommandLine<'db>>,
+    assign: Option<AssignCheckers<'db>>,
+    queries: &[FuzzQuery<'db>],
 ) -> FuzzResult {
-    let owner = create_program_with_checkers(Arc::clone(host), config, assign, true);
+    let owner = create_program_with_checkers(db, Arc::clone(host), config, assign, true);
     let program = owner.as_ref();
     let files = fuzz_checked_files(program);
     // Queries name nodes of another program over the same files, so find
     // the same nodes here by their index.
-    let mut nodes_by_file: FxHashMap<String, Vec<P<Node>>> = FxHashMap::default();
+    let mut nodes_by_file: FxHashMap<String, Vec<P<'db, Node<'db>>>> = FxHashMap::default();
     for &file in &files {
         nodes_by_file.insert(file.file_name().to_string(), fuzz_nodes(file));
     }
@@ -538,7 +549,7 @@ fn fuzz_run(
                 continue;
             }
             FuzzQueryKind::Emit => {
-                let discard: compiler::WriteFile<'_> = &fuzz_discard_output;
+                let discard: compiler::WriteFile<'db, '_> = &fuzz_discard_output;
                 program.emit(
                     ctx,
                     compiler::EmitOptions {
@@ -579,8 +590,8 @@ fn fuzz_run(
         result.push(b);
     }
     let emitted = Mutex::new(Vec::new());
-    let write_file: compiler::WriteFile<'_> =
-        &|file_name: &str, text: &str, _: &mut compiler::WriteFileData| {
+    let write_file: compiler::WriteFile<'db, '_> =
+        &|file_name: &str, text: &str, _: &mut compiler::WriteFileData<'db>| {
             emitted.lock().unwrap().push(format!("emit of {file_name}:\n{text}"));
             Ok(())
         };
@@ -633,11 +644,15 @@ fn fuzz_run(
 }
 
 #[expect(clippy::unnecessary_wraps, reason = "the signature is the emit WriteFile callback's")]
-fn fuzz_discard_output(_: &str, _: &str, _: &mut compiler::WriteFileData) -> Result<(), String> {
+fn fuzz_discard_output(
+    _: &str,
+    _: &str,
+    _: &mut compiler::WriteFileData<'_>,
+) -> Result<(), String> {
     Ok(())
 }
 
-fn fuzz_format_diagnostic(b: &mut String, d: P<Diagnostic>, indent: &str) {
+fn fuzz_format_diagnostic<'db>(b: &mut String, d: P<'db, Diagnostic<'db>>, indent: &str) {
     b.push_str(indent);
     if let Some(file) = d.file() {
         let (line, character) =

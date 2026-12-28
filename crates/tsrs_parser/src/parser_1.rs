@@ -84,9 +84,9 @@ impl ParsingContext {
 /// Bit set of `1 << ParsingContext`.
 pub type ParsingContexts = u32;
 
-pub struct JSDocInfo {
-    pub(crate) parent: P<Node>,
-    pub(crate) js_docs: &'static [P<Node>],
+pub struct JSDocInfo<'db> {
+    pub(crate) parent: P<'db, Node<'db>>,
+    pub(crate) js_docs: &'db [P<'db, Node<'db>>],
 }
 
 bitflags! {
@@ -98,18 +98,18 @@ bitflags! {
     }
 }
 
-pub struct Parser {
-    pub(crate) scanner: Scanner<'static>,
-    pub(crate) factory: NodeFactory,
+pub struct Parser<'db> {
+    pub(crate) scanner: Scanner<'db>,
+    pub(crate) factory: NodeFactory<'db>,
 
     opts: SourceFileParseOptions,
-    pub(crate) source_text: &'static str,
+    pub(crate) source_text: &'db str,
 
     script_kind: ScriptKind,
     pub(crate) language_variant: LanguageVariant,
-    pub(crate) diagnostics: Vec<P<Diagnostic>>,
-    pub(crate) js_diagnostics: Vec<P<Diagnostic>>,
-    pub(crate) jsdoc_diagnostics: Vec<P<Diagnostic>>,
+    pub(crate) diagnostics: Vec<P<'db, Diagnostic<'db>>>,
+    pub(crate) js_diagnostics: Vec<P<'db, Diagnostic<'db>>>,
+    pub(crate) jsdoc_diagnostics: Vec<P<'db, Diagnostic<'db>>>,
 
     pub(crate) token: Kind,
     pub(crate) source_flags: NodeFlags,
@@ -123,67 +123,50 @@ pub struct Parser {
     // Go counts attempted identifiers and declarations even when their trees are discarded.
     pub(crate) discarded_nodes: usize,
     pub(crate) discarded_texts: usize,
-    pub(crate) identifier_source: ast::IdentifierSource,
+    pub(crate) identifier_source: ast::IdentifierSource<'db>,
     pub(crate) not_parenthesized_arrow: FxHashSet<u32>,
-    pub(crate) jsdoc_infos: Vec<JSDocInfo>,
+    pub(crate) jsdoc_infos: Vec<JSDocInfo<'db>>,
     possible_await_spans: Vec<usize>,
-    pub(crate) jsdoc_comments_space: Vec<&'static str>,
-    pub(crate) jsdoc_tag_comments_space: Vec<&'static str>,
-    pub(crate) jsdoc_tag_comments_parts_space: Vec<P<Node>>,
+    pub(crate) jsdoc_comments_space: Vec<&'db str>,
+    pub(crate) jsdoc_tag_comments_space: Vec<&'db str>,
+    pub(crate) jsdoc_tag_comments_parts_space: Vec<P<'db, Node<'db>>>,
     // tsrs-only: the per-node comment ranges, the tags and comment parts of one JSDoc comment and the text of one
     // `{@link}`, kept between comments like the three above (notes/perf-jsdoc-parser.md). Nested lists inside a tag
     // (typedef and callback children, template type parameters) build on `node_stack`.
     pub(crate) jsdoc_comment_ranges_space: Vec<CommentRange>,
-    pub(crate) jsdoc_tags_space: Vec<P<Node>>,
-    pub(crate) jsdoc_comment_parts_space: Vec<P<Node>>,
-    pub(crate) jsdoc_link_text_space: Vec<&'static str>,
-    pub(crate) reparse_list: Vec<P<Node>>,
+    pub(crate) jsdoc_tags_space: Vec<P<'db, Node<'db>>>,
+    pub(crate) jsdoc_comment_parts_space: Vec<P<'db, Node<'db>>>,
+    pub(crate) jsdoc_link_text_space: Vec<&'db str>,
+    pub(crate) reparse_list: Vec<P<'db, Node<'db>>>,
 
-    pub(crate) reparsed_clones: Vec<P<Node>>,
+    pub(crate) reparsed_clones: Vec<P<'db, Node<'db>>>,
     // tsrs-only: the deep-clone visitor behind `add_deep_clone_reparse`, built on the file's first JSDoc clone and
     // reused for the rest (notes/perf-reparse-cloner.md).
-    pub(crate) reparse_cloner: Option<ast::deepclone::ReparseCloner>,
+    pub(crate) reparse_cloner: Option<ast::deepclone::ReparseCloner<'db>>,
 
-    common_js_module_indicator: Option<P<Node>>,
+    common_js_module_indicator: Option<P<'db, Node<'db>>>,
     jsdoc_has_common_js_construct: bool,
 
     // tsrs-only: member lists of this declaration file are parsed lazily (`enable_lazy_dts`, tsrs_ast `lazylist`),
     // and the records of the lazy lists so far.
     lazy_budget: usize,
-    lazy_scratch: Option<Box<MemberProbeBatch>>,
-    lazy_lists: Vec<P<tsrs_ast::lazylist::LazyNodeList>>,
+    probes: Option<(tsrs_core::arena::GraphBuffer, usize)>,
+    lazy_lists: Vec<P<'db, tsrs_ast::lazylist::LazyNodeList<'db>>>,
 
     // Go builds node lists in `make([]*ast.Node, 0, 16)` slices that escape analysis keeps on the goroutine stack,
     // and clones the finished list into the node slice arena. The port builds every list on this one stack
     // instead (a nested list pushes above its parent's elements and pops them before returning), so building a
     // list costs no heap allocation; `finish_node_list` copies the elements into the arena.
-    pub(crate) node_stack: Vec<P<Node>>,
+    pub(crate) node_stack: Vec<P<'db, Node<'db>>>,
 }
 
-// Only the factory counters and an empty stack are reused between probes.
-// The scanner, diagnostics and other parser state always start fresh.
-struct MemberProbeBatch {
-    factory: NodeFactory,
-    stack: Vec<P<Node>>,
-    region: tsrs_core::arena::Region,
+pub fn new_parser(db: tsrs_ast::Db<'_>) -> Parser<'_> {
+    new_parser_with(NodeFactory::fresh(db))
 }
 
-// Cooked tokens can become AST fields. Use the same allocation target as the nodes.
-struct ParserTokens;
-
-impl scanner::TokenAllocator for ParserTokens {
-    fn copy(&self, value: &str) -> &str {
-        alloc_str(value)
-    }
-}
-
-pub fn new_parser() -> Parser {
-    new_parser_with(NodeFactory::default())
-}
-
-fn new_parser_with(factory: NodeFactory) -> Parser {
+fn new_parser_with(factory: NodeFactory<'_>) -> Parser<'_> {
     Parser {
-        scanner: Scanner::new(&ParserTokens),
+        scanner: Scanner::new(factory.db),
         factory,
         opts: SourceFileParseOptions::default(),
         source_text: "",
@@ -219,13 +202,13 @@ fn new_parser_with(factory: NodeFactory) -> Parser {
         common_js_module_indicator: None,
         jsdoc_has_common_js_construct: false,
         lazy_budget: 0,
-        lazy_scratch: None,
+        probes: None,
         lazy_lists: Vec::new(),
         node_stack: Vec::new(),
     }
 }
 
-impl Parser {
+impl Parser<'_> {
     /// tsrs-only: puts this parser back into `new_parser`'s state, keeping its factory handle (the two shared
     /// counters) and the `JSDoc` scratch buffers, for the per-thread parser behind `parse_jsdoc_for_node`
     /// (notes/perf-jsdoc-parser.md). Everything else starts fresh, so nothing of the previous file is
@@ -249,55 +232,37 @@ impl Parser {
 pub static VIABLE_KEYWORD_SUGGESTIONS: LazyLock<Vec<&'static str>> =
     LazyLock::new(scanner::get_viable_keyword_suggestions);
 
-pub fn parse_source_file(
+pub fn parse_source_file<'db>(
+    db: tsrs_ast::Db<'db>,
     opts: SourceFileParseOptions,
     source_text: &str,
     script_kind: ScriptKind,
-) -> P<SourceFile> {
+) -> P<'db, SourceFile<'db>> {
     // A public parse returns a complete file. Keep its tree together with
     // the descriptor, source bytes and diagnostics across scratch release.
     let _outer = tsrs_core::arena::escape_scratch();
-    parse_source_file_static(opts, alloc_str(source_text), script_kind)
+    parse_source_file_static(db, opts, alloc_str(db, source_text), script_kind)
 }
 
-/// Moves the input into permanent storage outside regions.
-///
-/// Inside a region the source bytes are copied into the file's storage and released with it.
-/// File handles and derived slices must not outlive that region.
+/// Adopts the source buffer into the file graph without copying it.
 pub fn parse_source_file_owned(
+    db: tsrs_ast::Db<'_>,
     opts: SourceFileParseOptions,
     source_text: String,
     script_kind: ScriptKind,
-) -> P<SourceFile> {
-    // Select the file owner before deciding whether it can own the bytes.
-    let _outer = tsrs_core::arena::escape_scratch();
-    parse_source_file_static(opts, retain_source_text(source_text), script_kind)
+) -> P<'_, SourceFile<'_>> {
+    parse_source_file_static(db, opts, db.local().alloc_string(source_text), script_kind)
 }
 
-// The caller selects the header's allocation target. Permanent thread
-// storage can adopt the input buffer without copying it.
-fn retain_source_text(source_text: String) -> &'static str {
-    if tsrs_core::arena::current_region().is_some() {
-        alloc_str(&source_text)
-    } else {
-        source_text.leak()
-    }
-}
-
-/// Keeps source text alive after a per-file arena region is released.
-///
-/// Keep the text with the source header. A checker can release the tree
-/// while the program still needs both for its diagnostic report.
-pub fn parse_source_file_keep_text(
+/// Borrows the source buffer from the caller so it can outlive the parsed tree.
+/// The caller retains the source for diagnostics after checking a leaf.
+pub fn parse_source_file_keep_text<'db>(
+    db: tsrs_ast::Db<'db>,
     opts: SourceFileParseOptions,
-    source_text: String,
+    source_text: &'db str,
     script_kind: ScriptKind,
-) -> P<SourceFile> {
-    let text = {
-        let _outer = tsrs_core::arena::escape_scratch();
-        retain_source_text(source_text)
-    };
-    let file = parse_source_file_static(opts, text, script_kind);
+) -> P<'db, SourceFile<'db>> {
+    let file = parse_source_file_static(db, opts, source_text, script_kind);
     // The original owner may retire the tree even if another program
     // later adopts the header with a different region registry or leaf policy.
     if tsrs_core::arena::scratch_active() {
@@ -307,26 +272,28 @@ pub fn parse_source_file_keep_text(
 }
 
 /// Embedded text outlives the file and can be borrowed directly in every region.
-pub fn parse_source_file_embedded(
+pub fn parse_source_file_embedded<'db>(
+    db: tsrs_ast::Db<'db>,
     opts: SourceFileParseOptions,
-    source_text: &'static str,
+    source_text: &'db str,
     script_kind: ScriptKind,
-) -> P<SourceFile> {
+) -> P<'db, SourceFile<'db>> {
     let _outer = tsrs_core::arena::escape_scratch();
-    parse_source_file_static(opts, source_text, script_kind)
+    parse_source_file_static(db, opts, source_text, script_kind)
 }
 
-fn parse_source_file_static(
+fn parse_source_file_static<'db>(
+    db: tsrs_ast::Db<'db>,
     opts: SourceFileParseOptions,
-    source_text: &'static str,
+    source_text: &'db str,
     script_kind: ScriptKind,
-) -> P<SourceFile> {
+) -> P<'db, SourceFile<'db>> {
     crate::jsdoc::init();
-    let mut p = new_parser();
+    let mut p = new_parser(db);
     p.initialize_state_static(opts, source_text, script_kind);
     p.identifier_source = {
         let _outer = tsrs_core::arena::escape_scratch();
-        ast::IdentifierSource::new(source_text)
+        ast::IdentifierSource::new(db, source_text)
     };
     p.next_token();
     if p.script_kind == ScriptKind::JSON {
@@ -335,15 +302,15 @@ fn parse_source_file_static(
     p.parse_source_file_worker()
 }
 
-impl Parser {
+impl<'db> Parser<'db> {
     pub(crate) fn is_java_script(&self) -> bool {
         self.script_kind == ScriptKind::JS || self.script_kind == ScriptKind::JSX
     }
 
-    fn parse_json_text(&mut self) -> P<SourceFile> {
+    fn parse_json_text(&mut self) -> P<'db, SourceFile<'db>> {
         let pos = self.node_pos();
-        let statements: P<NodeList>;
-        let eof: P<Node>;
+        let statements: P<'db, NodeList<'db>>;
+        let eof: P<'db, Node<'db>>;
 
         if self.token == Kind::EndOfFile {
             let end = self.node_pos();
@@ -351,10 +318,10 @@ impl Parser {
             eof = self.parse_token_node();
         } else {
             // Go keeps a single expression until a second one shows up ([]*ast.Expression | *ast.Expression).
-            let mut expressions: Vec<P<Node>> = Vec::new();
+            let mut expressions: Vec<P<'db, Node<'db>>> = Vec::new();
 
             while self.token != Kind::EndOfFile {
-                let expression: P<Node> = match self.token {
+                let expression: P<'db, Node<'db>> = match self.token {
                     Kind::OpenBracketToken => self.parse_array_literal_expression(),
                     Kind::TrueKeyword | Kind::FalseKeyword | Kind::NullKeyword => {
                         self.parse_token_node()
@@ -421,7 +388,7 @@ impl Parser {
     }
 }
 
-pub fn get_error_span_for_node(source_text: &str, node: P<Node>) -> TextRange {
+pub fn get_error_span_for_node<'db>(source_text: &str, node: P<'db, Node<'db>>) -> TextRange {
     let mut pos = node.pos().expect_source("parsed nodes have source positions");
     if !ast::node_is_missing(Some(node)) {
         pos = scanner::skip_trivia(source_text, pos);
@@ -429,11 +396,11 @@ pub fn get_error_span_for_node(source_text: &str, node: P<Node>) -> TextRange {
     new_text_range(pos, node.end().expect_source("parsed nodes have source positions"))
 }
 
-impl Parser {
+impl<'db> Parser<'db> {
     fn validate_json_value(
         &mut self,
-        source_file: P<SourceFile>,
-        value_expression: Option<P<Node>>,
+        source_file: P<'db, SourceFile<'db>>,
+        value_expression: Option<P<'db, Node<'db>>>,
     ) {
         let Some(value_expression) = value_expression else {
             return;
@@ -445,6 +412,7 @@ impl Parser {
             Kind::StringLiteral => {
                 if !is_double_quoted_string(value_expression) {
                     self.diagnostics.push(ast::new_diagnostic(
+                        self.factory.db,
                         Some(source_file),
                         get_error_span_for_node(self.source_text, value_expression),
                         &diagnostics::STRING_LITERAL_WITH_DOUBLE_QUOTES_EXPECTED,
@@ -474,7 +442,7 @@ impl Parser {
             }
             _ => {}
         }
-        self.diagnostics.push(ast::new_diagnostic(
+        self.diagnostics.push(ast::new_diagnostic(self.factory.db,
             Some(source_file),
             get_error_span_for_node(self.source_text, value_expression),
             &diagnostics::PROPERTY_VALUE_CAN_ONLY_BE_STRING_LITERAL_NUMERIC_LITERAL_TRUE_FALSE_NULL_OBJECT_LITERAL_OR_ARRAY_LITERAL,
@@ -483,18 +451,23 @@ impl Parser {
     }
 }
 
-pub fn is_double_quoted_string(node: P<Node>) -> bool {
+pub fn is_double_quoted_string<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_string_literal(node)
         && !node.as_string_literal().token_flags().intersects(TokenFlags::SingleQuote)
 }
 
-impl Parser {
+impl<'db> Parser<'db> {
     // validateJsonObjectLiteral validates properties of a JSON object literal.
-    fn validate_json_object_literal(&mut self, source_file: P<SourceFile>, node: P<Node>) {
+    fn validate_json_object_literal(
+        &mut self,
+        source_file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
+    ) {
         for element in node.as_object_literal_expression().properties().nodes() {
             let element = *element;
             if element.kind() != Kind::PropertyAssignment {
                 self.diagnostics.push(ast::new_diagnostic(
+                    self.factory.db,
                     Some(source_file),
                     get_error_span_for_node(self.source_text, element),
                     &diagnostics::PROPERTY_ASSIGNMENT_EXPECTED,
@@ -506,6 +479,7 @@ impl Parser {
                 && !is_double_quoted_string(name)
             {
                 self.diagnostics.push(ast::new_diagnostic(
+                    self.factory.db,
                     Some(source_file),
                     get_error_span_for_node(self.source_text, name),
                     &diagnostics::STRING_LITERAL_WITH_DOUBLE_QUOTES_EXPECTED,
@@ -520,29 +494,32 @@ impl Parser {
     }
 }
 
-pub fn parse_isolated_entity_name(text: &str) -> Option<P<Node>> {
-    let mut p = new_parser();
+pub fn parse_isolated_entity_name<'db>(
+    db: tsrs_ast::Db<'db>,
+    text: &str,
+) -> Option<P<'db, Node<'db>>> {
+    let mut p = new_parser(db);
     p.initialize_state(SourceFileParseOptions::default(), text, ScriptKind::JS);
     p.next_token();
     let entity_name = p.parse_entity_name(true, false, None);
     if p.token == Kind::EndOfFile && p.diagnostics.is_empty() { Some(entity_name) } else { None }
 }
 
-impl Parser {
+impl<'db> Parser<'db> {
     fn initialize_state(
         &mut self,
         opts: SourceFileParseOptions,
         source_text: &str,
         script_kind: ScriptKind,
     ) {
-        self.initialize_state_static(opts, alloc_str(source_text), script_kind);
+        self.initialize_state_static(opts, alloc_str(self.factory.db, source_text), script_kind);
     }
 
     /// `initialize_state` for text that already lives in the arena (Go shares the string; no copy).
     fn initialize_state_static(
         &mut self,
         opts: SourceFileParseOptions,
-        source_text: &'static str,
+        source_text: &'db str,
         script_kind: ScriptKind,
     ) {
         assert!(
@@ -556,11 +533,7 @@ impl Parser {
 
     /// `initialize_state_static` without the parse options, which only `parse_source_file_worker` reads: the lazy
     /// `JSDoc` parser (`parse_jsdoc_for_node`) parses the comments of an already parsed file.
-    pub(crate) fn initialize_text_state(
-        &mut self,
-        source_text: &'static str,
-        script_kind: ScriptKind,
-    ) {
+    pub(crate) fn initialize_text_state(&mut self, source_text: &'db str, script_kind: ScriptKind) {
         self.scanner.reset();
         self.source_text = source_text;
         self.identifier_source = ast::IdentifierSource::default();
@@ -612,7 +585,7 @@ impl Parser {
         end: u32,
         message: &'static Message,
         args: &[&dyn Display],
-    ) -> Option<P<Diagnostic>> {
+    ) -> Option<P<'db, Diagnostic<'db>>> {
         self.parse_error_at_range(new_text_range(pos, end), message, args)
     }
 
@@ -621,7 +594,7 @@ impl Parser {
         &mut self,
         message: &'static Message,
         args: &[&dyn Display],
-    ) -> Option<P<Diagnostic>> {
+    ) -> Option<P<'db, Diagnostic<'db>>> {
         let loc = self.scanner.token_range();
         self.parse_error_at_range(loc, message, args)
     }
@@ -632,13 +605,13 @@ impl Parser {
         loc: TextRange,
         message: &'static Message,
         args: &[&dyn Display],
-    ) -> Option<P<Diagnostic>> {
+    ) -> Option<P<'db, Diagnostic<'db>>> {
         // Don't report another error if it would just be at the same location as the last error
         let mut result = None;
         if self.diagnostics.is_empty()
             || self.diagnostics[self.diagnostics.len() - 1].pos() != loc.source_pos()
         {
-            let diagnostic = ast::new_diagnostic(None, loc, message, args);
+            let diagnostic = ast::new_diagnostic(self.factory.db, None, loc, message, args);
             self.diagnostics.push(diagnostic);
             result = Some(diagnostic);
         }
@@ -648,8 +621,8 @@ impl Parser {
 }
 
 #[derive(Clone, Copy)]
-pub struct ParserState {
-    scanner_state: ScannerState<'static>,
+pub struct ParserState<'db> {
+    scanner_state: ScannerState<'db>,
     context_flags: NodeFlags,
     diagnostics_len: usize,
     js_diagnostics_len: usize,
@@ -658,12 +631,12 @@ pub struct ParserState {
     lazy_lists_len: usize,
     statement_has_await_identifier: bool,
     has_parse_error: bool,
-    common_js_module_indicator: Option<P<Node>>,
+    common_js_module_indicator: Option<P<'db, Node<'db>>>,
     jsdoc_has_common_js_construct: bool,
 }
 
-impl Parser {
-    pub(crate) fn mark(&self) -> ParserState {
+impl<'db> Parser<'db> {
+    pub(crate) fn mark(&self) -> ParserState<'db> {
         ParserState {
             scanner_state: self.scanner.mark(),
             context_flags: self.context_flags,
@@ -681,7 +654,7 @@ impl Parser {
 
     // Restore the same scanner and output state as Go. A speculative
     // diagnostic or reparse entry can still refer to the file's allocations.
-    pub(crate) fn rewind(&mut self, state: ParserState) {
+    pub(crate) fn rewind(&mut self, state: ParserState<'db>) {
         self.scanner.rewind(state.scanner_state);
         self.token = self.scanner.token();
         self.context_flags = state.context_flags;
@@ -698,7 +671,7 @@ impl Parser {
 
     // Keep speculative scanner snapshots and rollback bookkeeping out of callers' common-path frames.
     #[inline(never)]
-    pub(crate) fn look_ahead(&mut self, callback: fn(&mut Parser) -> bool) -> bool {
+    pub(crate) fn look_ahead(&mut self, callback: fn(&mut Parser<'db>) -> bool) -> bool {
         let state = self.mark();
         let result = callback(self);
         self.rewind(state);
@@ -767,7 +740,7 @@ impl Parser {
         info
     }
 
-    fn parse_source_file_worker(&mut self) -> P<SourceFile> {
+    fn parse_source_file_worker(&mut self) -> P<'db, SourceFile<'db>> {
         let is_declaration_file = tspath::is_declaration_file_name(&self.opts.file_name);
         if is_declaration_file {
             self.context_flags |= NodeFlags::Ambient;
@@ -824,7 +797,7 @@ impl Parser {
         result
     }
 
-    fn finish_source_file(&mut self, result: P<SourceFile>, is_declaration_file: bool) {
+    fn finish_source_file(&mut self, result: P<'db, SourceFile<'db>>, is_declaration_file: bool) {
         result.set_source_comments(
             get_comment_pragmas(&mut self.factory, self.source_text),
             self.scanner.comment_directives(),
@@ -868,7 +841,10 @@ impl Parser {
     // (a require call, or an assignment or Object.defineProperty on exports or module.exports).
     // The binder binds the same constructs as CommonJS exports. Nodes parsed within JSDoc are
     // only bound if reparsed, so for those we just note that the final tree needs checking.
-    pub(crate) fn check_common_js_module_indicator(&mut self, node: P<Node>) -> P<Node> {
+    pub(crate) fn check_common_js_module_indicator(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         if self.common_js_module_indicator.is_none()
             && node.flags().intersects(NodeFlags::JavaScriptFile)
             && is_common_js_module_indicator(node)
@@ -883,8 +859,8 @@ impl Parser {
     }
 }
 
-fn find_common_js_module_indicator(node: P<Node>) -> Option<P<Node>> {
-    fn visit(n: P<Node>, found: &mut Option<P<Node>>) -> bool {
+fn find_common_js_module_indicator<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
+    fn visit<'db>(n: P<'db, Node<'db>>, found: &mut Option<P<'db, Node<'db>>>) -> bool {
         if is_common_js_module_indicator(n) {
             *found = Some(n);
             return true;
@@ -896,7 +872,7 @@ fn find_common_js_module_indicator(node: P<Node>) -> Option<P<Node>> {
     found
 }
 
-fn is_common_js_module_indicator(node: P<Node>) -> bool {
+fn is_common_js_module_indicator<'db>(node: P<'db, Node<'db>>) -> bool {
     match ast::get_assignment_declaration_kind(node) {
         ast::JSDeclarationKind::ModuleExports
         | ast::JSDeclarationKind::ExportsProperty
@@ -906,8 +882,8 @@ fn is_common_js_module_indicator(node: P<Node>) -> bool {
     ast::is_require_call(node, false /*requireStringLiteralLikeArgument*/)
 }
 
-impl Parser {
-    fn create_jsdoc_cache(&self) -> FxHashMap<P<Node>, &'static [P<Node>]> {
+impl<'db> Parser<'db> {
+    fn create_jsdoc_cache(&self) -> FxHashMap<P<'db, Node<'db>>, &'db [P<'db, Node<'db>>]> {
         if self.jsdoc_infos.is_empty() {
             return FxHashMap::default();
         }
@@ -917,7 +893,7 @@ impl Parser {
         result
     }
 
-    fn parse_toplevel_statement(&mut self, i: usize) -> P<Node> {
+    fn parse_toplevel_statement(&mut self, i: usize) -> P<'db, Node<'db>> {
         self.statement_has_await_identifier = false;
         // The source list just accepted this token through is_start_of_statement.
         // For export that already proved is_start_of_declaration. An import
@@ -947,13 +923,16 @@ impl Parser {
         statement
     }
 
-    fn reparse_top_level_await(&mut self, source_file: P<SourceFile>) -> P<Node> {
+    fn reparse_top_level_await(
+        &mut self,
+        source_file: P<'db, SourceFile<'db>>,
+    ) -> P<'db, Node<'db>> {
         assert!(
             self.possible_await_spans.len() % 2 != 1,
             "possibleAwaitSpans malformed: odd number of indices, not paired into spans."
         );
-        let source_statements: &'static [P<Node>] = source_file.statements.nodes();
-        let mut statements: Vec<P<Node>> = Vec::new();
+        let source_statements: &'db [P<'db, Node<'db>>] = source_file.statements.nodes();
+        let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
         let saved_parse_diagnostics = std::mem::take(&mut self.diagnostics);
 
         let mut after_await_statement = 0;
@@ -1066,8 +1045,8 @@ impl Parser {
     fn parse_list_index(
         &mut self,
         kind: ParsingContext,
-        parse_element: impl FnMut(&mut Parser, usize) -> P<Node>,
-    ) -> Vec<P<Node>> {
+        parse_element: impl FnMut(&mut Parser<'db>, usize) -> P<'db, Node<'db>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         let start = self.parse_list_index_on_stack(kind, parse_element);
         self.node_stack.split_off(start)
     }
@@ -1076,7 +1055,7 @@ impl Parser {
     fn parse_list_index_on_stack(
         &mut self,
         kind: ParsingContext,
-        mut parse_element: impl FnMut(&mut Parser, usize) -> P<Node>,
+        mut parse_element: impl FnMut(&mut Parser<'db>, usize) -> P<'db, Node<'db>>,
     ) -> usize {
         let save_parsing_contexts = self.parsing_contexts;
         self.parsing_contexts |= 1 << kind as u32;
@@ -1120,13 +1099,13 @@ impl Parser {
     pub(crate) fn parse_member_list(
         &mut self,
         kind: ParsingContext,
-        parse_element: fn(&mut Parser) -> P<Node>,
-    ) -> P<NodeList> {
+        parse_element: fn(&mut Parser<'db>) -> P<'db, Node<'db>>,
+    ) -> P<'db, NodeList<'db>> {
         if self.lazy_budget != 0
             && !self.has_parse_error
             && !self.context_flags.intersects(NodeFlags::JSDoc)
             && !matches!(self.token, Kind::CloseBraceToken | Kind::EndOfFile)
-            && let Some(end) = self.probe_member_list(kind, parse_element)
+            && let Some(end) = self.probe_member_list(kind)
         {
             let pos = self.node_pos();
             // Scan the closing brace in the file scanner. Never import a token
@@ -1134,13 +1113,16 @@ impl Parser {
             self.scanner.reset_token_state(end);
             self.next_token();
             debug_assert_eq!(self.token, Kind::CloseBraceToken);
-            let record = P::new(tsrs_ast::lazylist::LazyNodeList::new(
-                pos,
-                end,
-                kind as u8,
-                self.context_flags,
-                self.parsing_contexts,
-            ));
+            let record = tsrs_ast::store(
+                self.factory.db,
+                tsrs_ast::lazylist::LazyNodeList::new(
+                    pos,
+                    end,
+                    kind as u8,
+                    self.context_flags,
+                    self.parsing_contexts,
+                ),
+            );
             self.lazy_lists.push(record);
             return self.factory.new_lazy_node_list(new_text_range(pos, end), record);
         }
@@ -1151,25 +1133,18 @@ impl Parser {
     /// flags and counts cross back into the file parser. A failed probe leaves
     /// diagnostics and recovery to the ordinary parse, including nested lists.
     #[inline(never)]
-    fn probe_member_list(
-        &mut self,
-        kind: ParsingContext,
-        parse_element: fn(&mut Parser) -> P<Node>,
-    ) -> Option<u32> {
+    fn probe_member_list(&mut self, kind: ParsingContext) -> Option<u32> {
         let pos = self.node_pos();
-        let batch = self.lazy_scratch.get_or_insert_with(|| {
-            let size = self.source_text.len().min(LAZY_LIST_MAX_TEXT as usize);
-            Box::new(MemberProbeBatch {
-                factory: NodeFactory::default(),
-                stack: Vec::new(),
-                region: tsrs_core::arena::Region::new_scratch_batch(size),
-            })
+        let (buffer, count) = self.probes.get_or_insert_with(|| {
+            (
+                tsrs_core::arena::GraphBuffer::new(
+                    self.source_text.len().min(LAZY_LIST_MAX_TEXT as usize),
+                ),
+                0,
+            )
         });
-        let _scope = batch.region.enter();
-        let mut p = new_parser_with(batch.factory.clone());
-        let nodes = p.factory.node_count();
-        let texts = p.factory.text_count();
-        p.node_stack = std::mem::take(&mut batch.stack);
+        let storage = buffer.graph();
+        let mut p = new_parser(&storage);
         p.initialize_text_state(self.source_text, self.script_kind);
         p.identifier_source = self.identifier_source;
         p.scanner.reset_token_state(pos);
@@ -1190,7 +1165,11 @@ impl Parser {
                 break false;
             }
             let before = p.node_pos();
-            let member = parse_element(&mut p);
+            let member = match kind {
+                ParsingContext::ClassMembers => p.parse_class_element(),
+                ParsingContext::TypeMembers => p.parse_type_member(),
+                _ => unreachable!(),
+            };
             if p.node_pos() <= before
                 || p.node_pos() - pos > LAZY_LIST_MAX_TEXT
                 || p.has_parse_error
@@ -1211,27 +1190,23 @@ impl Parser {
             }
         };
         let end = p.node_pos();
-        // Include rejected work in the rotation threshold. The scope retains
-        // the region until the local parser and every temporary node are gone.
-        if p.factory.node_count() >= 1_536 {
-            self.lazy_scratch = None;
-        } else {
-            debug_assert_eq!(p.node_stack, []);
-            batch.stack = std::mem::take(&mut p.node_stack);
+        *count += p.factory.node_count();
+        if *count >= 1536 {
+            self.probes = None;
         }
         if !clean {
             self.lazy_budget = self.lazy_budget.saturating_sub((end - pos).max(1) as usize);
             return None;
         }
-        self.discarded_nodes += p.factory.node_count() - nodes + p.discarded_nodes;
-        self.discarded_texts += p.factory.text_count() - texts + p.discarded_texts;
+        self.discarded_nodes += p.factory.node_count() + p.discarded_nodes;
+        self.discarded_texts += p.factory.text_count() + p.discarded_texts;
         self.identifier_count += p.identifier_count;
         self.statement_has_await_identifier = p.statement_has_await_identifier;
         Some(end)
     }
 
     /// The owner node of a member list that may be lazy, right after it is created.
-    pub(crate) fn set_lazy_owner(members: P<NodeList>, owner: P<Node>) {
+    pub(crate) fn set_lazy_owner(members: P<'db, NodeList<'db>>, owner: P<'db, Node<'db>>) {
         if let Some(record) = members.lazy_record() {
             record.set_owner(owner);
         }
@@ -1240,8 +1215,8 @@ impl Parser {
     pub(crate) fn parse_list(
         &mut self,
         kind: ParsingContext,
-        mut parse_element: impl FnMut(&mut Parser) -> P<Node>,
-    ) -> P<NodeList> {
+        mut parse_element: impl FnMut(&mut Parser<'db>) -> P<'db, Node<'db>>,
+    ) -> P<'db, NodeList<'db>> {
         let pos = self.node_pos();
         let start = self.parse_list_index_on_stack(kind, |p, _| parse_element(p));
         let end = self.node_pos();
@@ -1249,18 +1224,22 @@ impl Parser {
     }
 
     /// Moves the elements above `start` off `node_stack` into a new arena node list.
-    pub(crate) fn finish_node_list(&mut self, start: usize, loc: TextRange) -> P<NodeList> {
+    pub(crate) fn finish_node_list(
+        &mut self,
+        start: usize,
+        loc: TextRange,
+    ) -> P<'db, NodeList<'db>> {
         let list = self.new_node_list(loc, &self.node_stack[start..]);
         self.node_stack.truncate(start);
         list
     }
 
     // Return a non-nil (but possibly empty) slice if parsing was successful, or nil if parseElement returned nil
-    pub(crate) fn parse_delimited_list<R: Into<Option<P<Node>>>>(
+    pub(crate) fn parse_delimited_list<R: Into<Option<P<'db, Node<'db>>>>>(
         &mut self,
         kind: ParsingContext,
-        mut parse_element: impl FnMut(&mut Parser) -> R,
-    ) -> Option<P<NodeList>> {
+        mut parse_element: impl FnMut(&mut Parser<'db>) -> R,
+    ) -> Option<P<'db, NodeList<'db>>> {
         let pos = self.node_pos();
         let save_parsing_contexts = self.parsing_contexts;
         self.parsing_contexts |= 1 << kind as u32;
@@ -1268,7 +1247,7 @@ impl Parser {
         loop {
             if self.is_list_element(kind, false /*inErrorRecovery*/) {
                 let start_pos = self.node_pos();
-                let element: Option<P<Node>> = parse_element(self).into();
+                let element: Option<P<'db, Node<'db>>> = parse_element(self).into();
                 let Some(element) = element else {
                     self.parsing_contexts = save_parsing_contexts;
                     self.node_stack.truncate(start);
@@ -1328,13 +1307,13 @@ impl Parser {
 
     // Return a non-nil (but possibly empty) NodeList if parsing was successful, a missing NodeList if the opening
     // token wasn't found, or nil if parseElement returned nil.
-    pub(crate) fn parse_bracketed_list<R: Into<Option<P<Node>>>>(
+    pub(crate) fn parse_bracketed_list<R: Into<Option<P<'db, Node<'db>>>>>(
         &mut self,
         kind: ParsingContext,
-        parse_element: impl FnMut(&mut Parser) -> R,
+        parse_element: impl FnMut(&mut Parser<'db>) -> R,
         opening: Kind,
         closing: Kind,
-    ) -> Option<P<NodeList>> {
+    ) -> Option<P<'db, NodeList<'db>>> {
         if self.parse_expected(opening) {
             let result = self.parse_delimited_list(kind, parse_element);
             self.parse_expected(closing);
@@ -1343,12 +1322,12 @@ impl Parser {
         Some(self.create_missing_list())
     }
 
-    pub(crate) fn parse_empty_node_list(&self) -> P<NodeList> {
+    pub(crate) fn parse_empty_node_list(&self) -> P<'db, NodeList<'db>> {
         let pos = self.node_pos();
         self.new_node_list(new_text_range(pos, pos), &[])
     }
 
-    pub(crate) fn create_missing_list(&self) -> P<NodeList> {
+    pub(crate) fn create_missing_list(&self) -> P<'db, NodeList<'db>> {
         let pos = self.node_pos();
         self.factory.new_missing_node_list(new_text_range(pos, pos))
     }
@@ -1759,6 +1738,7 @@ impl Parser {
         }
         if let Some(last_error) = last_error {
             let related = ast::new_diagnostic(
+                self.factory.db,
                 None,
                 new_text_range(open_position, open_position),
                 &diagnostics::THE_PARSER_EXPECTED_TO_FIND_A_1_TO_MATCH_THE_0_TOKEN_HERE,
@@ -1814,7 +1794,7 @@ impl Parser {
         false
     }
 
-    pub(crate) fn parse_token_node(&mut self) -> P<Node> {
+    pub(crate) fn parse_token_node(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let kind = self.token;
         self.next_token();
@@ -1822,7 +1802,7 @@ impl Parser {
         self.finish_leaf_node(token, pos)
     }
 
-    pub(crate) fn parse_expected_token(&mut self, kind: Kind) -> P<Node> {
+    pub(crate) fn parse_expected_token(&mut self, kind: Kind) -> P<'db, Node<'db>> {
         if let Some(token) = self.parse_optional_token(kind) {
             token
         } else {
@@ -1836,14 +1816,14 @@ impl Parser {
         }
     }
 
-    pub(crate) fn parse_optional_token(&mut self, kind: Kind) -> Option<P<Node>> {
+    pub(crate) fn parse_optional_token(&mut self, kind: Kind) -> Option<P<'db, Node<'db>>> {
         if self.token == kind {
             return Some(self.parse_token_node());
         }
         None
     }
 
-    pub(crate) fn parse_expected_token_jsdoc(&mut self, kind: Kind) -> P<Node> {
+    pub(crate) fn parse_expected_token_jsdoc(&mut self, kind: Kind) -> P<'db, Node<'db>> {
         if let Some(optional) = self.parse_optional_token_jsdoc(kind) {
             optional
         } else {
@@ -1858,27 +1838,14 @@ impl Parser {
         }
     }
 
-    fn parse_optional_token_jsdoc(&mut self, kind: Kind) -> Option<P<Node>> {
+    fn parse_optional_token_jsdoc(&mut self, kind: Kind) -> Option<P<'db, Node<'db>>> {
         if self.token == kind {
             return Some(self.parse_token_node());
         }
         None
     }
 
-    /// `parse_statement` for an element of a statement list. `is_list_element` has just accepted the current token,
-    /// and it accepts `export` only when `is_start_of_declaration` holds, so that lookahead is not repeated.
-    fn parse_statement_list_element(&mut self) -> P<Node> {
-        if self.token == Kind::ExportKeyword {
-            if cfg!(debug_assertions) {
-                let is_declaration = self.is_start_of_declaration();
-                assert!(is_declaration, "`export` was not checked by is_list_element");
-            }
-            return self.parse_declaration();
-        }
-        self.parse_statement()
-    }
-
-    fn parse_statement(&mut self) -> P<Node> {
+    fn parse_statement(&mut self) -> P<'db, Node<'db>> {
         let token = self.token;
         match token {
             Kind::SemicolonToken => return self.parse_empty_statement(),
@@ -1963,7 +1930,7 @@ impl Parser {
         self.parse_expression_or_labeled_statement()
     }
 
-    fn parse_declaration(&mut self) -> P<Node> {
+    fn parse_declaration(&mut self) -> P<'db, Node<'db>> {
         // `parseListElement` attempted to get the reused node at this position,
         // but the ambient context flag was not yet set, so the node appeared
         // not reusable in that context.
@@ -1999,8 +1966,8 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         match self.token {
             Kind::VarKeyword | Kind::LetKeyword | Kind::ConstKeyword | Kind::UsingKeyword => {
                 return self.parse_variable_statement(pos, jsdoc, modifiers);
@@ -2050,11 +2017,11 @@ impl Parser {
     }
 }
 
-pub fn is_declare_modifier(modifier: P<Node>) -> bool {
+pub fn is_declare_modifier<'db>(modifier: P<'db, Node<'db>>) -> bool {
     modifier.kind() == Kind::DeclareKeyword
 }
 
-impl Parser {
+impl<'db> Parser<'db> {
     fn is_let_declaration(&mut self) -> bool {
         // In ES6 'let' always starts a lexical declaration if followed by an identifier or {
         // or [.
@@ -2072,7 +2039,7 @@ impl Parser {
         &mut self,
         ignore_missing_open_brace: bool,
         diagnostic_message: Option<&'static Message>,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         let open_brace_position = self.scanner.token_start();
@@ -2108,7 +2075,7 @@ impl Parser {
         result
     }
 
-    fn parse_empty_statement(&mut self) -> P<Node> {
+    fn parse_empty_statement(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::SemicolonToken);
@@ -2118,7 +2085,7 @@ impl Parser {
         result
     }
 
-    fn parse_if_statement(&mut self) -> P<Node> {
+    fn parse_if_statement(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::IfKeyword);
@@ -2142,7 +2109,7 @@ impl Parser {
         result
     }
 
-    fn parse_do_statement(&mut self) -> P<Node> {
+    fn parse_do_statement(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::DoKeyword);
@@ -2168,7 +2135,7 @@ impl Parser {
         result
     }
 
-    fn parse_while_statement(&mut self) -> P<Node> {
+    fn parse_while_statement(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::WhileKeyword);
@@ -2188,13 +2155,13 @@ impl Parser {
         result
     }
 
-    fn parse_for_or_for_in_or_for_of_statement(&mut self) -> P<Node> {
+    fn parse_for_or_for_in_or_for_of_statement(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::ForKeyword);
         let await_token = self.parse_optional_token(Kind::AwaitKeyword);
         self.parse_expected(Kind::OpenParenToken);
-        let mut initializer: Option<P<Node>> = None;
+        let mut initializer: Option<P<'db, Node<'db>>> = None;
         if self.token != Kind::SemicolonToken {
             if self.token == Kind::VarKeyword
                 || self.token == Kind::LetKeyword
@@ -2211,7 +2178,8 @@ impl Parser {
             }
         }
 
-        let result: P<Node> = if await_token.is_some() && self.parse_expected(Kind::OfKeyword)
+        let result: P<'db, Node<'db>> = if await_token.is_some()
+            && self.parse_expected(Kind::OfKeyword)
             || await_token.is_none() && self.parse_optional(Kind::OfKeyword)
         {
             let expression = self.do_in_context(
@@ -2259,7 +2227,7 @@ impl Parser {
         result
     }
 
-    fn parse_break_statement(&mut self) -> P<Node> {
+    fn parse_break_statement(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::BreakKeyword);
@@ -2271,7 +2239,7 @@ impl Parser {
         result
     }
 
-    fn parse_continue_statement(&mut self) -> P<Node> {
+    fn parse_continue_statement(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::ContinueKeyword);
@@ -2283,14 +2251,14 @@ impl Parser {
         result
     }
 
-    fn parse_identifier_unless_at_semicolon(&mut self) -> Option<P<Node>> {
+    fn parse_identifier_unless_at_semicolon(&mut self) -> Option<P<'db, Node<'db>>> {
         if !self.can_parse_semicolon() {
             return Some(self.parse_identifier());
         }
         None
     }
 
-    fn parse_return_statement(&mut self) -> P<Node> {
+    fn parse_return_statement(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::ReturnKeyword);
@@ -2305,7 +2273,7 @@ impl Parser {
         result
     }
 
-    fn parse_with_statement(&mut self) -> P<Node> {
+    fn parse_with_statement(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::WithKeyword);
@@ -2326,7 +2294,7 @@ impl Parser {
         result
     }
 
-    fn parse_case_clause(&mut self) -> P<Node> {
+    fn parse_case_clause(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::CaseKeyword);
@@ -2342,7 +2310,7 @@ impl Parser {
         result
     }
 
-    fn parse_default_clause(&mut self) -> P<Node> {
+    fn parse_default_clause(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::DefaultKeyword);
@@ -2357,14 +2325,14 @@ impl Parser {
         result
     }
 
-    fn parse_case_or_default_clause(&mut self) -> P<Node> {
+    fn parse_case_or_default_clause(&mut self) -> P<'db, Node<'db>> {
         if self.token == Kind::CaseKeyword {
             return self.parse_case_clause();
         }
         self.parse_default_clause()
     }
 
-    fn parse_case_block(&mut self) -> P<Node> {
+    fn parse_case_block(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::OpenBraceToken);
@@ -2377,7 +2345,7 @@ impl Parser {
         result
     }
 
-    fn parse_switch_statement(&mut self) -> P<Node> {
+    fn parse_switch_statement(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::SwitchKeyword);
@@ -2391,7 +2359,7 @@ impl Parser {
         result
     }
 
-    fn parse_throw_statement(&mut self) -> P<Node> {
+    fn parse_throw_statement(&mut self) -> P<'db, Node<'db>> {
         // ThrowStatement[Yield] :
         //      throw [no LineTerminator here]Expression[In, ?Yield];
         let pos = self.node_pos();
@@ -2417,7 +2385,7 @@ impl Parser {
     }
 
     // TODO: Review for error recovery
-    fn parse_try_statement(&mut self) -> P<Node> {
+    fn parse_try_statement(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::TryKeyword);
@@ -2443,7 +2411,7 @@ impl Parser {
         result
     }
 
-    fn parse_catch_clause(&mut self) -> P<Node> {
+    fn parse_catch_clause(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.parse_expected(Kind::CatchKeyword);
         let mut variable_declaration = None;
@@ -2456,7 +2424,7 @@ impl Parser {
         self.finish_node(result, pos)
     }
 
-    fn parse_debugger_statement(&mut self) -> P<Node> {
+    fn parse_debugger_statement(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_expected(Kind::DebuggerKeyword);
@@ -2467,7 +2435,7 @@ impl Parser {
         result
     }
 
-    fn parse_expression_or_labeled_statement(&mut self) -> P<Node> {
+    fn parse_expression_or_labeled_statement(&mut self) -> P<'db, Node<'db>> {
         // Avoiding having to do the lookahead for a labeled statement by just trying to parse
         // out an expression, seeing if it is identifier and then seeing if it is followed by
         // a colon.
@@ -2500,8 +2468,8 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let declaration_list =
             self.parse_variable_declaration_list(false /*inForStatementInitializer*/);
         self.parse_semicolon();
@@ -2512,7 +2480,10 @@ impl Parser {
         result
     }
 
-    fn parse_variable_declaration_list(&mut self, in_for_statement_initializer: bool) -> P<Node> {
+    fn parse_variable_declaration_list(
+        &mut self,
+        in_for_statement_initializer: bool,
+    ) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let mut flags = NodeFlags::None;
         match self.token {
@@ -2538,7 +2509,7 @@ impl Parser {
         // So we need to look ahead to determine if 'of' should be treated as a keyword in
         // this context.
         // The checker will then give an error that there is an empty declaration list.
-        let declarations: P<NodeList>;
+        let declarations: P<'db, NodeList<'db>>;
         if self.token == Kind::OfKeyword
             && self.look_ahead(Parser::next_is_identifier_and_close_paren)
         {
@@ -2546,11 +2517,12 @@ impl Parser {
         } else {
             let save_context_flags = self.context_flags;
             self.set_context_flags(NodeFlags::DisallowInContext, in_for_statement_initializer);
-            let parse_element: fn(&mut Parser) -> P<Node> = if in_for_statement_initializer {
-                Parser::parse_variable_declaration
-            } else {
-                Parser::parse_variable_declaration_allow_exclamation
-            };
+            let parse_element: fn(&mut Parser<'db>) -> P<'db, Node<'db>> =
+                if in_for_statement_initializer {
+                    Parser::parse_variable_declaration
+                } else {
+                    Parser::parse_variable_declaration_allow_exclamation
+                };
             declarations = self
                 .parse_delimited_list(ParsingContext::VariableDeclarations, parse_element)
                 .unwrap();
@@ -2569,15 +2541,15 @@ impl Parser {
         self.is_identifier()
     }
 
-    fn parse_variable_declaration(&mut self) -> P<Node> {
+    fn parse_variable_declaration(&mut self) -> P<'db, Node<'db>> {
         self.parse_variable_declaration_worker(false /*allowExclamation*/)
     }
 
-    fn parse_variable_declaration_allow_exclamation(&mut self) -> P<Node> {
+    fn parse_variable_declaration_allow_exclamation(&mut self) -> P<'db, Node<'db>> {
         self.parse_variable_declaration_worker(true /*allowExclamation*/)
     }
 
-    fn parse_variable_declaration_worker(&mut self, allow_exclamation: bool) -> P<Node> {
+    fn parse_variable_declaration_worker(&mut self, allow_exclamation: bool) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         let name = self.parse_identifier_or_pattern_with_diagnostic(Some(
@@ -2604,14 +2576,14 @@ impl Parser {
         result
     }
 
-    pub(crate) fn parse_identifier_or_pattern(&mut self) -> P<Node> {
+    pub(crate) fn parse_identifier_or_pattern(&mut self) -> P<'db, Node<'db>> {
         self.parse_identifier_or_pattern_with_diagnostic(None)
     }
 
     pub(crate) fn parse_identifier_or_pattern_with_diagnostic(
         &mut self,
         private_identifier_diagnostic_message: Option<&'static Message>,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         if self.token == Kind::OpenBracketToken {
             return self.parse_array_binding_pattern();
         }
@@ -2621,7 +2593,7 @@ impl Parser {
         self.parse_binding_identifier_with_diagnostic(private_identifier_diagnostic_message)
     }
 
-    fn parse_array_binding_pattern(&mut self) -> P<Node> {
+    fn parse_array_binding_pattern(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.parse_expected(Kind::OpenBracketToken);
         let save_context_flags = self.context_flags;
@@ -2638,7 +2610,7 @@ impl Parser {
         self.finish_node(result, pos)
     }
 
-    fn parse_array_binding_element(&mut self) -> P<Node> {
+    fn parse_array_binding_element(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let mut dot_dot_dot_token = None;
         let mut name = None;
@@ -2658,7 +2630,7 @@ impl Parser {
         self.finish_node(result, pos)
     }
 
-    fn parse_object_binding_pattern(&mut self) -> P<Node> {
+    fn parse_object_binding_pattern(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.parse_expected(Kind::OpenBraceToken);
         let save_context_flags = self.context_flags;
@@ -2675,7 +2647,7 @@ impl Parser {
         self.finish_node(result, pos)
     }
 
-    fn parse_object_binding_element(&mut self) -> P<Node> {
+    fn parse_object_binding_element(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let dot_dot_dot_token = self.parse_optional_token(Kind::DotDotDotToken);
         let token_is_identifier = self.is_binding_identifier();
@@ -2694,14 +2666,14 @@ impl Parser {
         self.finish_node(result, pos)
     }
 
-    pub(crate) fn parse_initializer(&mut self) -> Option<P<Node>> {
+    pub(crate) fn parse_initializer(&mut self) -> Option<P<'db, Node<'db>>> {
         if self.parse_optional(Kind::EqualsToken) {
             return Some(self.parse_assignment_expression_or_higher());
         }
         None
     }
 
-    pub(crate) fn parse_type_annotation(&mut self) -> Option<P<Node>> {
+    pub(crate) fn parse_type_annotation(&mut self) -> Option<P<'db, Node<'db>>> {
         if self.parse_optional(Kind::ColonToken) {
             return Some(self.parse_type());
         }
@@ -2712,8 +2684,8 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.parse_expected(Kind::FunctionKeyword);
         let asterisk_token = self.parse_optional_token(Kind::AsteriskToken);
         // We don't parse the name here in await context, instead we will report a grammar error in the checker.
@@ -2765,12 +2737,12 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.parse_class_declaration_or_expression(pos, jsdoc, modifiers, Kind::ClassDeclaration)
     }
 
-    pub(crate) fn parse_class_expression(&mut self) -> P<Node> {
+    pub(crate) fn parse_class_expression(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         self.parse_class_declaration_or_expression(
@@ -2785,9 +2757,9 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
         kind: Kind,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let save_context_flags = self.context_flags;
         let save_has_await_identifier = self.statement_has_await_identifier;
         self.parse_expected(Kind::ClassKeyword);
@@ -2805,7 +2777,7 @@ impl Parser {
             self.set_context_flags(NodeFlags::AwaitContext, true /*value*/);
         }
         let heritage_clauses = self.parse_heritage_clauses(false /*isInterface*/);
-        let members: P<NodeList>;
+        let members: P<'db, NodeList<'db>>;
         if self.parse_expected(Kind::OpenBraceToken) {
             // ClassTail[Yield,Await] : (Modified) See 14.5
             //      ClassHeritage[?Yield,?Await]opt { ClassBody[?Yield,?Await]opt }
@@ -2857,7 +2829,7 @@ impl Parser {
         result
     }
 
-    fn parse_name_of_class_declaration_or_expression(&mut self) -> Option<P<Node>> {
+    fn parse_name_of_class_declaration_or_expression(&mut self) -> Option<P<'db, Node<'db>>> {
         // implements is a future reserved word so
         // 'class implements' might mean either
         // - class expression with omitted name, 'implements' starts heritage clause
@@ -2879,16 +2851,16 @@ impl Parser {
     }
 }
 
-pub fn is_export_modifier(modifier: P<Node>) -> bool {
+pub fn is_export_modifier<'db>(modifier: P<'db, Node<'db>>) -> bool {
     modifier.kind() == Kind::ExportKeyword
 }
 
-pub fn is_async_modifier(modifier: P<Node>) -> bool {
+pub fn is_async_modifier<'db>(modifier: P<'db, Node<'db>>) -> bool {
     modifier.kind() == Kind::AsyncKeyword
 }
 
-impl Parser {
-    fn parse_heritage_clauses(&mut self, is_interface: bool) -> Option<P<NodeList>> {
+impl<'db> Parser<'db> {
+    fn parse_heritage_clauses(&mut self, is_interface: bool) -> Option<P<'db, NodeList<'db>>> {
         // ClassTail[Yield,Await] : (Modified) See 14.5
         //      ClassHeritage[?Yield,?Await]opt { ClassBody[?Yield,?Await]opt }
         if self.is_heritage_clause() {
@@ -2899,11 +2871,11 @@ impl Parser {
         None
     }
 
-    fn parse_heritage_clause(&mut self, is_interface: bool) -> P<Node> {
+    fn parse_heritage_clause(&mut self, is_interface: bool) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let kind = self.token;
         self.next_token();
-        let mut parse_element: fn(&mut Parser) -> P<Node> =
+        let mut parse_element: fn(&mut Parser<'db>) -> P<'db, Node<'db>> =
             Parser::parse_expression_with_type_arguments;
         if is_type_heritage_clause(is_interface, kind) {
             parse_element = Parser::parse_type_heritage_clause_element;
@@ -2922,8 +2894,8 @@ pub fn is_type_heritage_clause(is_interface: bool, token: Kind) -> bool {
         || !is_interface && token == Kind::ImplementsKeyword
 }
 
-impl Parser {
-    fn parse_type_heritage_clause_element(&mut self) -> P<Node> {
+impl<'db> Parser<'db> {
+    fn parse_type_heritage_clause_element(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let node = self.parse_expression_with_type_arguments();
         let expression_with_type_arguments = node.as_expression_with_type_arguments();
@@ -2941,7 +2913,7 @@ impl Parser {
     }
 }
 
-pub fn is_valid_heritage_type_reference_expression(node: P<Node>) -> bool {
+pub fn is_valid_heritage_type_reference_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     if ast::is_identifier(node) {
         return ast::node_is_present(Some(node));
     }
@@ -2951,8 +2923,11 @@ pub fn is_valid_heritage_type_reference_expression(node: P<Node>) -> bool {
         && is_valid_heritage_type_reference_expression(node.expression().unwrap())
 }
 
-impl Parser {
-    fn convert_entity_name_expression_to_entity_name(&mut self, node: P<Node>) -> P<Node> {
+impl<'db> Parser<'db> {
+    fn convert_entity_name_expression_to_entity_name(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         if ast::is_identifier(node) {
             return node;
         }
@@ -2966,7 +2941,7 @@ impl Parser {
         )
     }
 
-    fn parse_expression_with_type_arguments(&mut self) -> P<Node> {
+    fn parse_expression_with_type_arguments(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let expression = self.parse_left_hand_side_expression_or_higher();
         if ast::is_expression_with_type_arguments(expression) {
@@ -2977,7 +2952,7 @@ impl Parser {
         self.finish_node(result, pos)
     }
 
-    fn parse_class_element(&mut self) -> P<Node> {
+    fn parse_class_element(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         if self.token == Kind::SemicolonToken {
@@ -3063,8 +3038,8 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.parse_expected_token(Kind::StaticKeyword);
         let body = self.parse_class_static_block_body();
         let result = self.factory.new_class_static_block_declaration(modifiers, body);
@@ -3073,7 +3048,7 @@ impl Parser {
         result
     }
 
-    fn parse_class_static_block_body(&mut self) -> P<Node> {
+    fn parse_class_static_block_body(&mut self) -> P<'db, Node<'db>> {
         let save_context_flags = self.context_flags;
         self.set_context_flags(NodeFlags::YieldContext, false);
         self.set_context_flags(NodeFlags::AwaitContext, true);
@@ -3087,8 +3062,8 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> Option<P<Node>> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let state = self.mark();
         if self.token == Kind::ConstructorKeyword
             || self.token == Kind::StringLiteral
@@ -3128,8 +3103,8 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let asterisk_token = self.parse_optional_token(Kind::AsteriskToken);
         let name = self.parse_property_name();
         // Note: this is not legal as per the grammar.  But we allow it in the parser and
@@ -3156,12 +3131,12 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-        asterisk_token: Option<P<Node>>,
-        name: P<Node>,
-        question_token: Option<P<Node>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        asterisk_token: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
+        question_token: Option<P<'db, Node<'db>>>,
         diagnostic_message: Option<&'static Message>,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let signature_flags =
             (if asterisk_token.is_some() { ParseFlags::Yield } else { ParseFlags::None })
                 | (if modifier_list_has_async(modifiers) {
@@ -3191,19 +3166,19 @@ impl Parser {
     }
 }
 
-pub fn modifier_list_has_async(modifiers: Option<P<ModifierList>>) -> bool {
+pub fn modifier_list_has_async<'db>(modifiers: Option<P<'db, ModifierList<'db>>>) -> bool {
     modifiers.is_some_and(|modifiers| modifiers.nodes().iter().any(|m| is_async_modifier(*m)))
 }
 
-impl Parser {
+impl<'db> Parser<'db> {
     fn parse_property_declaration(
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        question_token: Option<P<Node>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        question_token: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let mut postfix_token = question_token;
         if postfix_token.is_none() && !self.has_preceding_line_break() {
             postfix_token = self.parse_optional_token(Kind::ExclamationToken);
@@ -3230,9 +3205,9 @@ impl Parser {
 
     fn parse_semicolon_after_property_name(
         &mut self,
-        name: P<Node>,
-        type_node: Option<P<Node>>,
-        initializer: Option<P<Node>>,
+        name: P<'db, Node<'db>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        initializer: Option<P<'db, Node<'db>>>,
     ) {
         if self.token == Kind::AtToken && !self.has_preceding_line_break() {
             self.parse_error_at_current_token(&diagnostics::DECORATORS_MUST_PRECEDE_THE_NAME_AND_ALL_KEYWORDS_OF_PROPERTY_DECLARATIONS, &[]);
@@ -3273,7 +3248,7 @@ impl Parser {
         self.parse_error_for_missing_semicolon_after(name);
     }
 
-    fn parse_error_for_missing_semicolon_after(&mut self, node: P<Node>) {
+    fn parse_error_for_missing_semicolon_after(&mut self, node: P<'db, Node<'db>>) {
         // Tagged template literals are sometimes used in places where only simple strings are allowed, i.e.:
         //   module `M1` {
         //   ^^^^^^^^^^^ This block is parsed as a template literal like module`M1`.
@@ -3389,7 +3364,7 @@ pub fn get_space_suggestion(expression_text: &str) -> String {
     String::new()
 }
 
-impl Parser {
+impl<'db> Parser<'db> {
     fn parse_error_for_invalid_name(
         &mut self,
         name_diagnostic: &'static Message,
@@ -3411,8 +3386,8 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.parse_expected(Kind::InterfaceKeyword);
         let name = self.parse_identifier();
         let type_parameters = self.parse_type_parameters();
@@ -3436,8 +3411,8 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.parse_expected(Kind::TypeKeyword);
         if self.has_preceding_line_break() {
             self.parse_error_at_current_token(&diagnostics::LINE_BREAK_NOT_PERMITTED_HERE, &[]);
@@ -3472,7 +3447,7 @@ impl Parser {
     // In a non-ambient declaration, the grammar allows uninitialized members only in a
     // ConstantEnumMemberSection, which starts at the beginning of an enum declaration
     // or any time an integer literal initializer is encountered.
-    fn parse_enum_member(&mut self) -> P<Node> {
+    fn parse_enum_member(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         let name = self.parse_property_name();
@@ -3488,12 +3463,12 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let save_has_await_identifier = self.statement_has_await_identifier;
         self.parse_expected(Kind::EnumKeyword);
         let name = self.parse_identifier();
-        let members: P<NodeList>;
+        let members: P<'db, NodeList<'db>>;
         if self.parse_expected(Kind::OpenBraceToken) {
             let save_context_flags = self.context_flags;
             self.set_context_flags(NodeFlags::YieldContext | NodeFlags::AwaitContext, false);
@@ -3517,8 +3492,8 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let mut keyword = Kind::ModuleKeyword;
         if self.token == Kind::GlobalKeyword {
             // global augmentation
@@ -3541,9 +3516,9 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
-        let name: P<Node>;
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
+        let name: P<'db, Node<'db>>;
         let mut keyword = Kind::ModuleKeyword;
         let save_has_await_identifier = self.statement_has_await_identifier;
         if self.token == Kind::GlobalKeyword {
@@ -3572,9 +3547,9 @@ impl Parser {
         result
     }
 
-    fn parse_module_block(&mut self) -> P<Node> {
+    fn parse_module_block(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
-        let statements: P<NodeList>;
+        let statements: P<'db, NodeList<'db>>;
         if self.parse_expected(Kind::OpenBraceToken) {
             statements = self
                 .parse_list(ParsingContext::BlockStatements, Parser::parse_statement_list_element);
@@ -3590,14 +3565,14 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
         nested: bool,
         keyword: Kind,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let save_has_await_identifier = self.statement_has_await_identifier;
         let name = if nested { self.parse_identifier_name() } else { self.parse_identifier() };
 
-        let body: P<Node> = if self.parse_optional(Kind::DotToken) {
+        let body: P<'db, Node<'db>> = if self.parse_optional(Kind::DotToken) {
             let implicit_export = self.factory.new_modifier(Kind::ExportKeyword);
             let node_pos = self.node_pos();
             implicit_export.set_loc(new_text_range(node_pos, node_pos));
@@ -3628,8 +3603,8 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.parse_expected(Kind::ImportKeyword);
         let after_import_pos = self.node_pos();
         // We don't parse the identifier here in await context, instead we will report a grammar error in the checker.
@@ -3733,10 +3708,10 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-        identifier: P<Node>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        identifier: P<'db, Node<'db>>,
         is_type_only: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.parse_expected(Kind::EqualsToken);
         let module_reference = self.parse_module_reference();
         self.parse_semicolon();
@@ -3751,7 +3726,7 @@ impl Parser {
         result
     }
 
-    fn parse_module_reference(&mut self) -> P<Node> {
+    fn parse_module_reference(&mut self) -> P<'db, Node<'db>> {
         if self.token == Kind::RequireKeyword && self.look_ahead(Parser::next_token_is_open_paren) {
             return self.parse_external_module_reference();
         }
@@ -3762,7 +3737,7 @@ impl Parser {
         )
     }
 
-    fn parse_external_module_reference(&mut self) -> P<Node> {
+    fn parse_external_module_reference(&mut self) -> P<'db, Node<'db>> {
         let save_has_await_identifier = self.statement_has_await_identifier;
         let pos = self.node_pos();
         self.parse_expected(Kind::RequireKeyword);
@@ -3775,7 +3750,7 @@ impl Parser {
         result
     }
 
-    pub(crate) fn parse_module_specifier(&mut self) -> P<Node> {
+    pub(crate) fn parse_module_specifier(&mut self) -> P<'db, Node<'db>> {
         if self.token == Kind::StringLiteral {
             return self.parse_literal_expression();
         }
@@ -3787,11 +3762,11 @@ impl Parser {
 
     pub(crate) fn try_parse_import_clause(
         &mut self,
-        identifier: Option<P<Node>>,
+        identifier: Option<P<'db, Node<'db>>>,
         pos: u32,
         phase_modifier: Kind,
         skip_jsdoc_leading_asterisks: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         // ImportDeclaration:
         //  import ImportClause from ModuleSpecifier ;
         //  import ModuleSpecifier;
@@ -3817,11 +3792,11 @@ impl Parser {
 
     fn parse_import_clause(
         &mut self,
-        identifier: Option<P<Node>>,
+        identifier: Option<P<'db, Node<'db>>>,
         pos: u32,
         phase_modifier: Kind,
         skip_jsdoc_leading_asterisks: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         // ImportClause:
         //  ImportedDefaultBinding
         //  NameSpaceImport
@@ -3874,12 +3849,12 @@ pub fn enable_lazy_dts() {
 
 /// Parses a lazy member list again from its recorded position and context (`probe_member_list`): the same
 /// parser code from the same scanner position, so the same nodes; their parent is set to the owner.
-fn reparse_lazy_list(
-    record: &tsrs_ast::lazylist::LazyNodeList,
-    file: P<SourceFile>,
-) -> &'static [P<Node>] {
+fn reparse_lazy_list<'db>(
+    record: &tsrs_ast::lazylist::LazyNodeList<'db>,
+    file: P<'db, SourceFile<'db>>,
+) -> &'db [P<'db, Node<'db>>] {
     crate::jsdoc::init();
-    let mut p = new_parser();
+    let mut p = new_parser(file.db);
     p.initialize_state_static(file.parse_options().clone(), file.text(), file.script_kind());
     p.identifier_source = file.identifier_source.get();
     p.scanner.reset_token_state(record.pos);
@@ -3914,8 +3889,8 @@ fn reparse_lazy_list(
 /// the enclosing containers), `infer` (declares its type parameter in the enclosing conditional type),
 /// bodies, initializers, decorators, `async`, and expressions that make flow nodes or flow effects; import
 /// types and calls (the file's imports are collected from the tree when the file is parsed).
-fn lazy_list_blocked(nodes: &[P<Node>]) -> bool {
-    fn blocked(n: P<Node>) -> bool {
+fn lazy_list_blocked<'db>(nodes: &[P<'db, Node<'db>>]) -> bool {
+    fn blocked<'db>(n: P<'db, Node<'db>>) -> bool {
         let hit = match n.kind() {
             Kind::ThisKeyword
             | Kind::ThisType

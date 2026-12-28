@@ -10,11 +10,69 @@ use tsrs_api_transport as transport;
 use crate::handler::{ApiError, ApiResult, ClientConn, Handler as _};
 use crate::session::Session;
 
+type Reply = Result<transport::Response, transport::ApiError>;
+struct Invocation {
+    cx: transport::RequestContext,
+    scope: Option<transport::RequestScope>,
+    method: String,
+    params: Vec<u8>,
+    notification: bool,
+}
+
 /// Serves a session's requests on a transport connection and closes the session when the connection is
 /// dropped (contract: `crates/tsrs_api_transport/README.md`).
-pub struct SessionHandler(pub Arc<Session>);
-
+pub struct SessionHandler(tsrs_core::scoped::Endpoint<Invocation, Reply>);
+impl SessionHandler {
+    pub fn new(session: Arc<Session<'_>>) -> Self {
+        let workers = session.snapshot_host.db.workers.clone();
+        Self::scoped(&workers, ScopedHandler(session))
+    }
+    pub fn scoped<'db>(
+        workers: &tsrs_core::scoped::Workers<'db>,
+        handler: impl transport::Handler + 'db,
+    ) -> Self {
+        Self(workers.service(move |req: Invocation| {
+            let run = || {
+                if req.notification {
+                    handler.handle_notification(&req.cx, &req.method, &req.params);
+                    Ok(transport::Response::null())
+                } else {
+                    handler.handle_request(&req.cx, &req.method, &req.params)
+                }
+            };
+            if let Some(scope) = &req.scope { scope.enter(run) } else { run() }
+        }))
+    }
+    fn invoke(
+        &self,
+        cx: &transport::RequestContext,
+        method: &str,
+        params: &[u8],
+        notification: bool,
+    ) -> Reply {
+        self.0
+            .call(Invocation {
+                cx: cx.clone(),
+                scope: transport::RequestScope::current(),
+                method: method.to_string(),
+                params: params.to_vec(),
+                notification,
+            })
+            .map_err(|_| transport::ApiError::internal("session request stopped"))?
+    }
+}
 impl transport::Handler for SessionHandler {
+    fn handle_request(&self, cx: &transport::RequestContext, method: &str, params: &[u8]) -> Reply {
+        self.invoke(cx, method, params, false)
+    }
+    fn handle_notification(&self, cx: &transport::RequestContext, method: &str, params: &[u8]) {
+        let _ = self.invoke(cx, method, params, true);
+    }
+}
+
+struct ScopedHandler<'db>(Arc<Session<'db>>);
+
+impl transport::Handler for ScopedHandler<'_> {
     fn handle_request(
         &self,
         cx: &transport::RequestContext,
@@ -47,7 +105,7 @@ impl transport::Handler for SessionHandler {
     }
 }
 
-impl Drop for SessionHandler {
+impl Drop for ScopedHandler<'_> {
     fn drop(&mut self) {
         self.0.close();
     }

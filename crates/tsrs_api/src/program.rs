@@ -20,15 +20,15 @@ use crate::wire::{DocumentIdentifier, Obj, Params, b, s, strings};
 
 /// Go `NewDiagnosticResponses`: a nil slice, which encoding/json/v2 writes as `[]` (the TS type is
 /// nullable, but the pinned server never sends `null` here).
-fn nullable_diagnostics(diags: &[P<Diagnostic>]) -> Value {
+fn nullable_diagnostics<'db>(diags: &[P<'db, Diagnostic<'db>>]) -> Value {
     diagnostic_responses(diags)
 }
 
 /// Go `resolveOptionalSourceFile` for a present identifier.
-pub fn resolve_source_file(
-    program: &Program,
+pub fn resolve_source_file<'db>(
+    program: &Program<'db>,
     file: &DocumentIdentifier,
-) -> ApiResult<P<SourceFile>> {
+) -> ApiResult<P<'db, SourceFile<'db>>> {
     program
         .get_source_file(&file.to_file_name(program.get_current_directory()))
         .ok_or_else(|| ApiError::client(format!("source file not found: {file}")))
@@ -43,11 +43,12 @@ pub enum DiagnosticKind {
     Declaration,
 }
 
-impl Session {
+impl<'db> Session<'db> {
     fn program_of(
         &self,
         p: Params,
-    ) -> ApiResult<(std::sync::Arc<crate::session::SnapshotData>, std::sync::Arc<Program>)> {
+    ) -> ApiResult<(std::sync::Arc<crate::session::SnapshotData<'db>>, std::sync::Arc<Program<'db>>)>
+    {
         let sd = self.snapshot_data(p.u64("snapshot")?)?;
         let program = sd.get_program(ProjectHandle(p.u64("project")?))?;
         Ok((sd, program))
@@ -61,7 +62,7 @@ impl Session {
     ) -> ApiResult<Value> {
         let (_sd, program) = self.program_of(p)?;
         let ctx = with_checker_lifetime(&Context::background(), CheckerLifetime::Diagnostics);
-        let get = |file: Option<P<SourceFile>>| -> Vec<P<Diagnostic>> {
+        let get = |file: Option<P<'db, SourceFile<'db>>>| -> Vec<P<'db, Diagnostic<'db>>> {
             match kind {
                 DiagnosticKind::Syntactic => program.get_syntactic_diagnostics(&ctx, file),
                 DiagnosticKind::Bind => program.get_bind_diagnostics(&ctx, file),
@@ -102,7 +103,7 @@ impl Session {
         let ctx = with_checker_lifetime(&Context::background(), CheckerLifetime::Diagnostics);
         // Force a full semantic pass so the external checker pool accumulates global diagnostics.
         program.get_semantic_diagnostics(&ctx, None);
-        let diags: Vec<P<Diagnostic>> =
+        let diags: Vec<P<'db, Diagnostic<'db>>> =
             proj.get_project_diagnostics(&ctx).into_iter().filter(|d| d.file().is_none()).collect();
         Ok(nullable_diagnostics(&diags))
     }
@@ -131,7 +132,7 @@ impl Session {
             Mutex::new(rustc_hash::FxHashMap::default());
         let fs = self.base_fs();
         let write =
-            |file_name: &str, text: &str, _data: &mut WriteFileData| -> Result<(), String> {
+            |file_name: &str, text: &str, _data: &mut WriteFileData<'db>| -> Result<(), String> {
                 if capture {
                     outputs.lock().unwrap().insert(file_name.to_string(), text.to_string());
                     Ok(())
@@ -196,7 +197,11 @@ impl Session {
 }
 
 /// Go `emitProgram`: `Program::emit` gives no result only for a cancelled context.
-fn emit_program(ctx: &Context, program: &Program, options: &EmitOptions) -> ApiResult<EmitResult> {
+fn emit_program<'db>(
+    ctx: &Context,
+    program: &Program<'db>,
+    options: &EmitOptions<'db, '_>,
+) -> ApiResult<EmitResult<'db>> {
     if let Some(result) = program.emit(ctx, options) {
         return Ok(result);
     }
@@ -207,20 +212,21 @@ fn emit_program(ctx: &Context, program: &Program, options: &EmitOptions) -> ApiR
 }
 
 /// Go `emitToOutput`: captures outputs in memory, sorted by file name.
-fn emit_to_output(
-    program: &Program,
-    targets: Option<Vec<P<SourceFile>>>,
+fn emit_to_output<'db>(
+    program: &Program<'db>,
+    targets: Option<Vec<P<'db, SourceFile<'db>>>>,
     emit_only: EmitOnly,
     force_emit: bool,
 ) -> ApiResult<Value> {
     let outputs: Mutex<Vec<(String, String, Option<String>)>> = Mutex::new(Vec::new());
-    let write = |file_name: &str, text: &str, data: &mut WriteFileData| -> Result<(), String> {
-        let source = data.source_file.map(|f| f.file_name().to_string());
-        outputs.lock().unwrap().push((file_name.to_string(), text.to_string(), source));
-        Ok(())
-    };
+    let write =
+        |file_name: &str, text: &str, data: &mut WriteFileData<'db>| -> Result<(), String> {
+            let source = data.source_file.map(|f| f.file_name().to_string());
+            outputs.lock().unwrap().push((file_name.to_string(), text.to_string(), source));
+            Ok(())
+        };
     let ctx = crate::session::request_context();
-    let result: EmitResult = emit_program(
+    let result: EmitResult<'db> = emit_program(
         &ctx,
         program,
         &EmitOptions {
@@ -250,7 +256,7 @@ fn emit_to_output(
         .build())
 }
 
-impl Session {
+impl Session<'_> {
     /// Go `handleGetConfigFileNames` (`[]` when the program has no tsconfig).
     pub(crate) fn handle_get_config_file_names(&self, p: Params) -> ApiResult<Value> {
         let (_sd, program) = self.program_of(p)?;

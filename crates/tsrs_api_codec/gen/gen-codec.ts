@@ -208,7 +208,7 @@ function genGetNodeDataType() {
         else if (info.dataType === "extended") extendedKinds.push(...kinds);
     }
     w("/// Go `getNodeDataType`.");
-    w("pub fn node_data_type(node: P<Node>) -> u32 {");
+    w("pub fn node_data_type<'db>(node: P<'db, Node<'db>>) -> u32 {");
     w("    match node.kind() {");
     w(`        ${stringKinds.join("\n        | ")} => NODE_DATA_TYPE_STRING,`);
     w(`        ${extendedKinds.join("\n        | ")} => NODE_DATA_TYPE_EXTENDED_DATA,`);
@@ -221,7 +221,7 @@ function genGetNodeDataType() {
 function genGetChildrenPropertyMask() {
     w("/// Go `getChildrenPropertyMask`: one bit per encoded child property, in member order (the visitor order too,");
     w("/// except for `JSDocParameterTag` and `JSDocPropertyTag`, whose visitor order depends on `IsNameFirst`).");
-    w("pub fn children_property_mask(node: P<Node>) -> u8 {");
+    w("pub fn children_property_mask<'db>(node: P<'db, Node<'db>>) -> u8 {");
     w("    match node.kind() {");
     for (const node of api.nodes()) {
         const info = analyzeNode(node);
@@ -250,7 +250,7 @@ function genGetChildrenPropertyMask() {
 
 function genGetNodeCommonData() {
     w("/// Go `getNodeCommonData`: the 6 bits at 24..30 of the node data word.");
-    w("pub fn node_common_data(node: P<Node>) -> Result<u32, EncodeError> {");
+    w("pub fn node_common_data<'db>(node: P<'db, Node<'db>>) -> Result<u32, EncodeError> {");
     w("    Ok(match node.kind() {");
     for (const node of api.nodes()) {
         const info = analyzeNode(node);
@@ -293,7 +293,7 @@ function genGetNodeCommonData() {
 
 function genRecordNodeStrings() {
     w("/// Go `recordNodeStrings`.");
-    w("pub fn record_node_strings(node: P<Node>, strs: &mut StringTable) -> u32 {");
+    w("pub fn record_node_strings<'db>(node: P<'db, Node<'db>>, strs: &mut StringTable) -> u32 {");
     w("    match node.kind() {");
     const patternsByAccess = new Map<string, string[]>();
     for (const node of api.nodes()) {
@@ -316,7 +316,7 @@ function genRecordNodeStrings() {
 
 function genRecordExtendedData() {
     w("/// Go `recordExtendedData`: dispatches to the hand-written `record_extended_data_*` functions.");
-    w("pub fn record_extended_data(node: P<Node>, cx: &mut EncodeContext) -> Result<u32, EncodeError> {");
+    w("pub fn record_extended_data<'db>(node: P<'db, Node<'db>>, cx: &mut EncodeContext) -> Result<u32, EncodeError> {");
     w("    let offset = cx.extended_data.len() as u32;");
     w("    match node.kind() {");
     for (const node of api.nodes()) {
@@ -385,10 +385,10 @@ function argFor(m: MemberInfo, vars: Map<MemberInfo, string>): string {
 }
 
 function genCreateStringNode() {
-    w("impl Decoder<'_> {");
+    w("impl<'db> Decoder<'db, '_> {");
     w("    /// Go `createStringNode`.");
-    w("    pub(crate) fn create_string_node(&self, kind: Kind, data: u32, common_data: u32) -> Result<P<Node>, DecodeError> {");
-    w("        let text = self.get_string(data & NODE_DATA_STRING_INDEX_MASK)?;");
+    w("    pub(crate) fn create_string_node(&self, db: tsrs_ast::Db<'db>, kind: Kind, data: u32, common_data: u32) -> Result<P<'db, Node<'db>>, DecodeError> {");
+    w("        let text = self.get_string(db, data & NODE_DATA_STRING_INDEX_MASK)?;");
     w("        let f = &self.factory;");
     w("        let _ = common_data;");
     w("        Ok(match kind {");
@@ -398,7 +398,7 @@ function genCreateStringNode() {
         const pre: string[] = [];
         const vars = commonDataDecode(node, info, pre);
         const args = info.factoryMembers.map(m => {
-            if (m === info.textMember) return m.listKind === "raw" ? "alloc_slice(&[text])" : "text";
+            if (m === info.textMember) return m.listKind === "raw" ? "alloc_slice(db, &[text])" : "text";
             if (isEncodedChild(m)) return "absent()?"; // Go passes nil for the children of string nodes
             return argFor(m, vars);
         });
@@ -415,12 +415,12 @@ function genCreateStringNode() {
 
 function genCreateExtendedNode() {
     w("    /// Go `createExtendedNode`: dispatches to the hand-written `decode_extended_data_*` functions.");
-    w("    pub(crate) fn create_extended_node(&self, kind: Kind, data: u32, child_indices: &[usize], common_data: u32) -> Result<P<Node>, DecodeError> {");
+    w("    pub(crate) fn create_extended_node(&self, db: tsrs_ast::Db<'db>, kind: Kind, data: u32, child_indices: &[usize], common_data: u32) -> Result<P<'db, Node<'db>>, DecodeError> {");
     w("        match kind {");
     for (const node of api.nodes()) {
         const info = analyzeNode(node);
         if (info.dataType !== "extended") continue;
-        w(`            ${kindPat(node)} => self.decode_extended_data_${snake(node.name)}(data, child_indices, common_data),`);
+        w(`            ${kindPat(node)} => self.decode_extended_data_${snake(node.name)}(db, data, child_indices, common_data),`);
     }
     w("            k => Err(DecodeError::UnexpectedKind(k)),");
     w("        }");
@@ -446,7 +446,7 @@ function genCreateChildrenNode() {
     }
 
     w("    /// Go `createChildrenNode`.");
-    w("    pub(crate) fn create_children_node(&self, kind: Kind, data: u32, child_indices: &[usize], common_data: u32) -> Result<P<Node>, DecodeError> {");
+    w("    pub(crate) fn create_children_node(&self, db: tsrs_ast::Db<'db>, kind: Kind, data: u32, child_indices: &[usize], common_data: u32) -> Result<P<'db, Node<'db>>, DecodeError> {");
     w("        let mask = (data & NODE_DATA_CHILD_MASK) as u8;");
     w("        let _ = (mask, common_data);");
     w("        let f = self.factory.clone();");
@@ -465,7 +465,7 @@ function genCreateChildrenNode() {
             const cp = info.childProps[0];
             const ct = childType(cp);
             const v = ident(cp.goParamName());
-            if (ct === "rawNodeList") pre.push(`let ${v} = self.raw_node_list(child_indices)?;`);
+            if (ct === "rawNodeList") pre.push(`let ${v} = self.raw_node_list(db, child_indices)?;`);
             else if (ct === "nodeList") pre.push(hasCommonData ? `let ${v} = from_list(self.list_at(child_indices.first().copied().unwrap_or(0)))?;` : `let ${v} = from_list(self.single_node_list_child(child_indices))?;`);
             else if (ct === "modifierList") pre.push(`let ${v} = self.modifier_list_at(child_indices.first().copied().unwrap_or(0));`);
             else pre.push(`let ${v} = from_node(self.single_child(child_indices))?;`);

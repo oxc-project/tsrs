@@ -51,8 +51,8 @@ pub enum BuildKind {
     Program,
 }
 
-pub struct UpstreamTask {
-    pub task: Arc<BuildTask>,
+pub struct UpstreamTask<'db> {
+    pub task: Arc<BuildTask<'db>>,
     pub ref_index: usize,
 }
 
@@ -67,13 +67,13 @@ pub struct BuildInfoEntry {
     dts_time: Option<Option<SystemTime>>,
 }
 
-pub struct TaskResult {
+pub struct TaskResult<'db> {
     pub(crate) builder: Arc<Mutex<String>>,
-    pub(crate) report_status: Option<DiagnosticReporter<'static>>,
-    pub(crate) diagnostic_reporter: Option<DiagnosticReporter<'static>>,
+    pub(crate) report_status: Option<DiagnosticReporter<'db, 'db>>,
+    pub(crate) diagnostic_reporter: Option<DiagnosticReporter<'db, 'db>>,
     exit_status: ExitStatus,
     statistics: Option<Statistics>,
-    pub(crate) program: Option<Arc<tsrs_incremental::Program>>,
+    pub(crate) program: Option<Arc<tsrs_incremental::Program<'db>>>,
     // tsrs-only: what the program's file loader allocated, freed with the program
     // (`Orchestrator::frees_built_programs`).
     pub(crate) program_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
@@ -82,8 +82,8 @@ pub struct TaskResult {
     files_to_delete: Vec<String>,
 }
 
-impl TaskResult {
-    pub(crate) fn new(builder: Arc<Mutex<String>>) -> TaskResult {
+impl<'db> TaskResult<'db> {
+    pub(crate) fn new(builder: Arc<Mutex<String>>) -> TaskResult<'db> {
         TaskResult {
             builder,
             report_status: None,
@@ -142,23 +142,23 @@ impl CloseSignal {
     }
 }
 
-pub struct BuildTask {
+pub struct BuildTask<'db> {
     pub config: String,
-    pub(crate) resolved: Mutex<Option<P<ParsedCommandLine>>>,
-    pub up_stream: Mutex<Vec<UpstreamTask>>,
+    pub(crate) resolved: Mutex<Option<P<'db, ParsedCommandLine<'db>>>>,
+    pub up_stream: Mutex<Vec<UpstreamTask<'db>>>,
     // Upstream edges form the acyclic build order. Watch notifications follow weak reverse edges.
-    pub(crate) down_stream: Mutex<Vec<Weak<BuildTask>>>,
+    pub(crate) down_stream: Mutex<Vec<Weak<BuildTask<'db>>>>,
     status: Mutex<Option<UpToDateStatus>>,
-    pub(crate) done: CloseSignal,
+    pub(crate) done: Arc<CloseSignal>,
 
     // task reporting
-    pub(crate) result: Mutex<Option<TaskResult>>,
+    pub(crate) result: Mutex<Option<TaskResult<'db>>>,
     pub(crate) built: CloseSignal, // closed when result is ready to be reported
 
     build_info_entry: Mutex<Option<BuildInfoEntry>>,
     package_jsons: Mutex<Vec<String>>,
 
-    errors: Mutex<Vec<P<Diagnostic>>>,
+    errors: Mutex<Vec<P<'db, Diagnostic<'db>>>>,
     pub(crate) pending: AtomicBool,
     is_initial_cycle: AtomicBool,
     // Go `dirty`: the config changed since the task was created (API rebuilds and watch mode).
@@ -171,10 +171,10 @@ pub struct BuildTask {
 
     // tsrs-only, watch mode: what the task's last full build allocated beside its program, which the programs
     // `reuse_program` made since share (`replace_watch_program`).
-    watch_full_build: Mutex<Option<WatchFullBuild>>,
+    watch_full_build: Mutex<Option<WatchFullBuild<'db>>>,
     // tsrs-only, watch mode: the incremental program of the task's last build, the old state of its next build
     // (`old_watch_state`). Its snapshot owns the diagnostic region.
-    watch_incremental: Mutex<Option<Arc<tsrs_incremental::Program>>>,
+    watch_incremental: Mutex<Option<Arc<tsrs_incremental::Program<'db>>>>,
     // tsrs-only, watch mode: the changed paths that made the task's inputs out of date this cycle, or None when
     // something else did (`single_changed_file`).
     watch_changes: Mutex<Option<Vec<(Path, tsrs_fswatch::EventKind)>>>,
@@ -190,24 +190,28 @@ pub struct BuildTask {
 // made from it share (`BuildTask::replace_watch_program`): the regions of what its file loader
 // allocated (resolutions, include reasons, the processed-file data), and its files, which the processed-file data refers
 // to (`BuildTask::add_live_watch_files`).
-struct WatchFullBuild {
+struct WatchFullBuild<'db> {
     regions: Arc<tsrs_compiler::ProgramRegions>,
-    files: Vec<P<tsrs_ast::SourceFile>>,
+    files: Vec<P<'db, tsrs_ast::SourceFile<'db>>>,
 }
 
-fn diag(message: &'static Message, args: &[&dyn std::fmt::Display]) -> P<Diagnostic> {
-    new_compiler_diagnostic(message, args)
+fn diag<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    message: &'static Message,
+    args: &[&dyn std::fmt::Display],
+) -> P<'db, Diagnostic<'db>> {
+    new_compiler_diagnostic(db, message, args)
 }
 
-impl BuildTask {
-    pub fn new(config: String, is_initial_cycle: bool) -> BuildTask {
+impl<'db> BuildTask<'db> {
+    pub fn new(config: String, is_initial_cycle: bool) -> BuildTask<'db> {
         BuildTask {
             config,
             resolved: Mutex::new(None),
             up_stream: Mutex::new(Vec::new()),
             down_stream: Mutex::new(Vec::new()),
             status: Mutex::new(None),
-            done: CloseSignal::default(),
+            done: Arc::default(),
             result: Mutex::new(None),
             built: CloseSignal::default(),
             build_info_entry: Mutex::new(None),
@@ -230,7 +234,8 @@ impl BuildTask {
     // buildtask.go:82
     fn get_content_mapper_project(
         &self,
-        orchestrator: &Orchestrator,
+        db: tsrs_compiler::ProgramDb<'db>,
+        orchestrator: &Orchestrator<'db>,
     ) -> (Option<Arc<dyn tsrs_contentmapper::Project>>, Option<tsrs_contentmapper::Error>) {
         let project = self
             .content_mapper_project
@@ -244,7 +249,9 @@ impl BuildTask {
                 content_mapper_host.project(tsrs_contentmapper::ProjectSpec {
                     config_file_name: resolved.config_name().to_string(),
                     mappers: resolved.shared_content_mappers(),
-                    compiler_options: resolved.compiler_options(),
+                    compiler_options: resolved
+                        .compiler_options()
+                        .map(|options| db.mapper_options(options)),
                 })
             })
             .clone();
@@ -274,7 +281,7 @@ impl BuildTask {
     }
 
     // buildtask.go:96
-    pub(crate) fn refresh_content_mapper_project(&self, _orchestrator: &Orchestrator) {
+    pub(crate) fn refresh_content_mapper_project(&self, _orchestrator: &Orchestrator<'db>) {
         if let Some(Some(project)) = self.content_mapper_project.get() {
             *self.content_mapper_project_err.lock().unwrap() = project.refresh().err();
         }
@@ -295,7 +302,7 @@ impl BuildTask {
     }
 
     // buildtask.go:837
-    pub(crate) fn reset_config(&self, orchestrator: &Orchestrator, path: &Path) {
+    pub(crate) fn reset_config(&self, orchestrator: &Orchestrator<'db>, path: &Path) {
         self.dirty.store(true, Ordering::SeqCst);
         orchestrator.host().resolved_references.delete(path);
     }
@@ -309,11 +316,11 @@ impl BuildTask {
         *self.build_info_entry.lock().unwrap() = entry;
     }
 
-    pub(crate) fn resolved_opt(&self) -> Option<P<ParsedCommandLine>> {
+    pub(crate) fn resolved_opt(&self) -> Option<P<'db, ParsedCommandLine<'db>>> {
         *self.resolved.lock().unwrap()
     }
 
-    fn resolved(&self) -> P<ParsedCommandLine> {
+    fn resolved(&self) -> P<'db, ParsedCommandLine<'db>> {
         self.resolved_opt().unwrap()
     }
 
@@ -325,7 +332,7 @@ impl BuildTask {
         *self.status.lock().unwrap() = Some(status);
     }
 
-    fn report_status(&self, d: P<Diagnostic>) {
+    fn report_status(&self, d: P<'db, Diagnostic<'db>>) {
         let result = self.result.lock().unwrap();
         (result.as_ref().unwrap().report_status.as_ref().unwrap())(d);
     }
@@ -335,8 +342,8 @@ impl BuildTask {
     }
 
     // buildtask.go:104
-    fn wait_on_upstream(&self, ctx: &Context, orchestrator: &Orchestrator) {
-        let upstream: Vec<Arc<BuildTask>> =
+    fn wait_on_upstream(&self, ctx: &Context, orchestrator: &Orchestrator<'db>) {
+        let upstream: Vec<Arc<BuildTask<'db>>> =
             self.up_stream.lock().unwrap().iter().map(|u| Arc::clone(&u.task)).collect();
         for task in upstream {
             assert!(
@@ -357,7 +364,7 @@ impl BuildTask {
     }
 
     // buildtask.go:121
-    fn report_diagnostic(&self, err: P<Diagnostic>) {
+    fn report_diagnostic(&self, err: P<'db, Diagnostic<'db>>) {
         self.errors.lock().unwrap().push(err);
         let result = self.result.lock().unwrap();
         (result.as_ref().unwrap().diagnostic_reporter.as_ref().unwrap())(err);
@@ -366,9 +373,9 @@ impl BuildTask {
     // buildtask.go:126
     pub(crate) fn report(
         &self,
-        orchestrator: &Orchestrator,
+        orchestrator: &Orchestrator<'db>,
         _config_path: &Path,
-        build_result: &mut OrchestratorResult,
+        build_result: &mut OrchestratorResult<'db>,
         summary: &mut ErrorSummary,
     ) {
         let errors = self.errors.lock().unwrap();
@@ -406,13 +413,25 @@ impl BuildTask {
     }
 
     // buildtask.go:152
-    pub(crate) fn build_project(&self, ctx: &Context, orchestrator: &Orchestrator, path: &Path) {
+    pub(crate) fn build_project(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        ctx: &Context,
+        orchestrator: &Orchestrator<'db>,
+        path: &Path,
+    ) {
         // Go defers unblockDownstream: a cancelled build releases its downstream tasks too.
-        self.build_project_worker(ctx, orchestrator, path);
+        self.build_project_worker(db, ctx, orchestrator, path);
         self.unblock_downstream();
     }
 
-    fn build_project_worker(&self, ctx: &Context, orchestrator: &Orchestrator, path: &Path) {
+    fn build_project_worker(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        ctx: &Context,
+        orchestrator: &Orchestrator<'db>,
+        path: &Path,
+    ) {
         // Wait on upstream tasks to complete
         self.wait_on_upstream(ctx, orchestrator);
         if ctx.is_canceled() {
@@ -423,13 +442,13 @@ impl BuildTask {
         // before downstream tasks are released.
         let _region = orchestrator.enter_api_region();
         if self.pending.load(Ordering::SeqCst) {
-            let Some(status) = self.get_up_to_date_status(ctx, orchestrator, path) else {
+            let Some(status) = self.get_up_to_date_status(db, ctx, orchestrator, path) else {
                 self.set_exit_status(ExitStatus::Cancelled);
                 return;
             };
             self.set_status(status);
-            self.report_up_to_date_status(orchestrator);
-            let handled = self.handle_status_that_doesnt_require_build(ctx, orchestrator);
+            self.report_up_to_date_status(db, orchestrator);
+            let handled = self.handle_status_that_doesnt_require_build(db, ctx, orchestrator);
             if ctx.is_canceled() {
                 self.set_exit_status(ExitStatus::Cancelled);
                 return;
@@ -449,13 +468,13 @@ impl BuildTask {
                     &resolved.compiler_options().unwrap(),
                     resolved.file_names().len(),
                 );
-                self.compile_and_emit(ctx, orchestrator, path);
+                self.compile_and_emit(db, ctx, orchestrator, path);
                 if !ctx.is_canceled() {
                     self.update_downstream(orchestrator, path);
                 }
             }
         } else if !self.errors.lock().unwrap().is_empty() {
-            self.report_up_to_date_status(orchestrator);
+            self.report_up_to_date_status(db, orchestrator);
             let errors = self.errors.lock().unwrap().clone();
             let result = self.result.lock().unwrap();
             for err in errors {
@@ -466,7 +485,7 @@ impl BuildTask {
     }
 
     // buildtask.go:184
-    fn update_downstream(&self, orchestrator: &Orchestrator, path: &Path) {
+    fn update_downstream(&self, orchestrator: &Orchestrator<'db>, path: &Path) {
         if self.is_initial_cycle.load(Ordering::SeqCst) {
             return;
         }
@@ -538,11 +557,11 @@ impl BuildTask {
     }
 
     // tsrs-only: the program of the task's last build in watch mode.
-    pub(crate) fn watch_program(&self) -> Option<Arc<tsrs_compiler::Program>> {
+    pub(crate) fn watch_program(&self) -> Option<Arc<tsrs_compiler::Program<'db>>> {
         self.watch_incremental.lock().unwrap().as_ref()?.program.clone()
     }
 
-    pub(crate) fn watch_incremental_program(&self) -> Option<Arc<tsrs_incremental::Program>> {
+    pub(crate) fn watch_incremental_program(&self) -> Option<Arc<tsrs_incremental::Program<'db>>> {
         self.watch_incremental.lock().unwrap().clone()
     }
 
@@ -550,8 +569,8 @@ impl BuildTask {
     // successful version and its diagnostics available for the next cycle.
     fn replace_watch_program(
         &self,
-        orchestrator: &Orchestrator,
-        incremental: Arc<tsrs_incremental::Program>,
+        orchestrator: &Orchestrator<'db>,
+        incremental: Arc<tsrs_incremental::Program<'db>>,
         full_build_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
     ) {
         let old_full_build = full_build_regions.and_then(|regions| {
@@ -617,9 +636,9 @@ impl BuildTask {
     // build info read checks that their identities did not change.
     fn old_watch_state(
         &self,
-        orchestrator: &Orchestrator,
-        kept: &tsrs_incremental::Program,
-    ) -> Option<Arc<tsrs_compiler::Program>> {
+        orchestrator: &Orchestrator<'db>,
+        kept: &tsrs_incremental::Program<'db>,
+    ) -> Option<Arc<tsrs_compiler::Program<'db>>> {
         if orchestrator.opts.command.build_options.force.is_true()
             || !self.resolved().content_mappers().is_empty()
         {
@@ -632,12 +651,12 @@ impl BuildTask {
     // allows it: building the program again resolved and bound every file (130 ms of the 380 ms cycle above).
     fn reuse_watch_program(
         &self,
-        orchestrator: &Orchestrator,
-        previous: &tsrs_compiler::Program,
-        compiler_host: &Arc<dyn tsrs_compiler::CompilerHost>,
+        orchestrator: &Orchestrator<'db>,
+        previous: &tsrs_compiler::Program<'db>,
+        compiler_host: &Arc<dyn tsrs_compiler::CompilerHost<'db> + 'db>,
         changes: Option<&[(Path, tsrs_fswatch::EventKind)]>,
         unbuilt: Option<&FxHashMap<Path, tsrs_fswatch::EventKind>>,
-    ) -> Option<Arc<tsrs_compiler::Program>> {
+    ) -> Option<Arc<tsrs_compiler::Program<'db>>> {
         let changed =
             self.single_changed_file(orchestrator, previous, &**compiler_host, changes?, unbuilt?)?;
         // The config of a referenced project was read again since `previous` was built (`reset_config`, or a new file
@@ -672,9 +691,9 @@ impl BuildTask {
     // reused only if it still has the tree `previous` has (it was read again: `get_watch_source_file`).
     fn single_changed_file(
         &self,
-        orchestrator: &Orchestrator,
-        previous: &tsrs_compiler::Program,
-        compiler_host: &dyn tsrs_compiler::CompilerHost,
+        orchestrator: &Orchestrator<'db>,
+        previous: &tsrs_compiler::Program<'db>,
+        compiler_host: &dyn tsrs_compiler::CompilerHost<'db>,
         changes: &[(Path, tsrs_fswatch::EventKind)],
         unbuilt: &FxHashMap<Path, tsrs_fswatch::EventKind>,
     ) -> Option<Path> {
@@ -775,7 +794,7 @@ impl BuildTask {
     // buildtask.go:821
     pub(crate) fn update_watch(
         &self,
-        orchestrator: &Orchestrator,
+        orchestrator: &Orchestrator<'db>,
         old_cache: &super::host::MTimeCache,
     ) {
         if self.resolved_opt().is_some() && self.can_update_js_dts_output_timestamps() {
@@ -786,11 +805,18 @@ impl BuildTask {
     }
 
     // buildtask.go:225
-    fn compile_and_emit(&self, ctx: &Context, orchestrator: &Orchestrator, path: &Path) {
+    fn compile_and_emit(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        ctx: &Context,
+        orchestrator: &Orchestrator<'db>,
+        path: &Path,
+    ) {
         self.errors.lock().unwrap().clear();
         let build_options = &orchestrator.opts.command.build_options;
         if build_options.verbose.is_true() {
             self.report_status(diag(
+                db,
                 &diagnostics::BUILDING_PROJECT_0,
                 &[&orchestrator.relative_file_name(&self.config)],
             ));
@@ -806,24 +832,25 @@ impl BuildTask {
             sys,
             self.resolved().compiler_options().unwrap().diagnostics_enabled(),
         );
-        let (content_mapper_project, err) = self.get_content_mapper_project(orchestrator);
+        let (content_mapper_project, err) = self.get_content_mapper_project(db, orchestrator);
         if let Some(err) = err {
-            self.report_diagnostic(tsrs_compiler::content_mapper_project_diagnostic(&err));
+            self.report_diagnostic(tsrs_compiler::content_mapper_project_diagnostic(db, &err));
             self.set_status(UpToDateStatus::new(UpToDateStatusType::BuildErrors));
             self.set_exit_status(ExitStatus::DiagnosticsPresentOutputsSkipped);
             return;
         }
         let builder = Arc::clone(&self.result.lock().unwrap().as_ref().unwrap().builder);
         let trace_builder = Arc::clone(&builder);
-        let compiler_host: Arc<dyn tsrs_compiler::CompilerHost> = Arc::new(CompilerHostImpl {
-            host: Arc::clone(&orchestrator.host),
-            trace: tsc::get_trace_with_writer_from_sys(
-                Arc::new(move |t: &str| trace_builder.lock().unwrap().push_str(t)),
-                false,
-                orchestrator.opts.testing,
-            ),
-            content_mapper_project,
-        });
+        let compiler_host: Arc<dyn tsrs_compiler::CompilerHost<'db> + 'db> =
+            Arc::new(CompilerHostImpl {
+                host: Arc::clone(&orchestrator.host),
+                trace: tsc::get_trace_with_writer_from_sys(
+                    Arc::new(move |t: &str| trace_builder.lock().unwrap().push_str(t)),
+                    false,
+                    orchestrator.opts.testing,
+                ),
+                content_mapper_project,
+            });
         let watch = orchestrator.opts.command.compiler_options.watch.is_true();
         let kept = watch.then(|| self.watch_incremental_program()).flatten();
         let previous = kept.as_deref().and_then(|kept| self.old_watch_state(orchestrator, kept));
@@ -832,6 +859,7 @@ impl BuildTask {
             old_program = match previous {
                 Some(_) => kept,
                 None => tsrs_incremental::read_build_info_program(
+                    db,
                     self.resolved(),
                     host,
                     &*compiler_host,
@@ -878,7 +906,7 @@ impl BuildTask {
                 }
                 // With --fast, each project's checkers are sized for a machine that several projects share.
                 program_options.build_checkers = orchestrator.fast_build_sizing();
-                new_program(ctx, program_options)
+                new_program(db, ctx, program_options)
             },
             Ok,
         );
@@ -924,13 +952,13 @@ impl BuildTask {
         }
 
         let this = self;
-        let report_diagnostic: tsc::DiagnosticReporter =
+        let report_diagnostic: tsc::DiagnosticReporter<'db, '_> =
             Box::new(move |d| this.report_diagnostic(d));
         let report_error_summary = tsc::quiet_diagnostics_reporter();
         let writer_builder = builder;
         let writer = move |t: &str| writer_builder.lock().unwrap().push_str(t);
         // Called from the checker threads: BuildTask and Orchestrator are Sync (Mutex/atomic state).
-        let write_file = move |file_name: &str, text: &str, data: &mut WriteFileData| {
+        let write_file = move |file_name: &str, text: &str, data: &mut WriteFileData<'db>| {
             this.write_file(orchestrator, file_name, text, data)
         };
         // Go passes `orchestrator.host.mTimes` (the map pointer). Take the Arc here: a guard created inside the call's
@@ -971,6 +999,7 @@ impl BuildTask {
         {
             // Update time stamps for rest of the outputs
             self.update_time_stamps(
+                db,
                 ctx,
                 orchestrator,
                 &emitted_files,
@@ -1002,8 +1031,9 @@ impl BuildTask {
     // buildtask.go:330
     fn handle_status_that_doesnt_require_build(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
-        orchestrator: &Orchestrator,
+        orchestrator: &Orchestrator<'db>,
     ) -> bool {
         if ctx.is_canceled() {
             return true;
@@ -1014,6 +1044,7 @@ impl BuildTask {
             UpToDateStatusType::UpToDate => {
                 if build_options.dry.is_true() {
                     self.report_status(diag(
+                        db,
                         &diagnostics::PROJECT_0_IS_UP_TO_DATE,
                         &[&self.config],
                     ));
@@ -1023,7 +1054,7 @@ impl BuildTask {
             UpToDateStatusType::UpstreamErrors => {
                 let upstream_status = status.upstream_errors();
                 if build_options.verbose.is_true() {
-                    self.report_status(diag(
+                    self.report_status(diag(db,
                         if upstream_status.ref_has_upstream_errors {
                             &diagnostics::SKIPPING_BUILD_OF_PROJECT_0_BECAUSE_ITS_DEPENDENCY_1_WAS_NOT_BUILT
                         } else {
@@ -1036,7 +1067,7 @@ impl BuildTask {
             }
             UpToDateStatusType::Solution => return true,
             UpToDateStatusType::ConfigFileNotFound => {
-                self.report_diagnostic(diag(&diagnostics::FILE_0_NOT_FOUND, &[&self.config]));
+                self.report_diagnostic(diag(db, &diagnostics::FILE_0_NOT_FOUND, &[&self.config]));
                 return true;
             }
             _ => {}
@@ -1046,6 +1077,7 @@ impl BuildTask {
         if status.is_pseudo_build() {
             if build_options.dry.is_true() {
                 self.report_status(diag(
+                    db,
                     &diagnostics::A_NON_DRY_BUILD_WOULD_UPDATE_TIMESTAMPS_FOR_OUTPUT_OF_PROJECT_0,
                     &[&self.config],
                 ));
@@ -1054,6 +1086,7 @@ impl BuildTask {
             }
 
             self.update_time_stamps(
+                db,
                 ctx,
                 orchestrator,
                 &[],
@@ -1069,6 +1102,7 @@ impl BuildTask {
 
         if build_options.dry.is_true() {
             self.report_status(diag(
+                db,
                 &diagnostics::A_NON_DRY_BUILD_WOULD_BUILD_PROJECT_0,
                 &[&self.config],
             ));
@@ -1082,14 +1116,15 @@ impl BuildTask {
     // Returns None when ctx is cancelled; the caller must check before adopting the status.
     fn get_up_to_date_status(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
-        orchestrator: &Orchestrator,
+        orchestrator: &Orchestrator<'db>,
         config_path: &Path,
     ) -> Option<UpToDateStatus> {
         if ctx.is_canceled() {
             return None;
         }
-        let status = self.get_up_to_date_status_worker(ctx, orchestrator, config_path);
+        let status = self.get_up_to_date_status_worker(db, ctx, orchestrator, config_path);
         if ctx.is_canceled() { None } else { Some(status) }
     }
 
@@ -1097,8 +1132,9 @@ impl BuildTask {
     // dropped by the wrapper above.
     fn get_up_to_date_status_worker(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
-        orchestrator: &Orchestrator,
+        orchestrator: &Orchestrator<'db>,
         config_path: &Path,
     ) -> UpToDateStatus {
         macro_rules! cancelled {
@@ -1184,7 +1220,7 @@ impl BuildTask {
         }
 
         // If a configured content mapper's identity has changed, files it produced may be stale.
-        let (content_mapper_project, err) = self.get_content_mapper_project(orchestrator);
+        let (content_mapper_project, err) = self.get_content_mapper_project(db, orchestrator);
         cancelled!();
         let (content_mapper_identities, identity_err) =
             match tsrs_incremental::content_mapper_identities(content_mapper_project.as_deref()) {
@@ -1603,7 +1639,11 @@ impl BuildTask {
     }
 
     // buildtask.go:611
-    fn report_up_to_date_status(&self, orchestrator: &Orchestrator) {
+    fn report_up_to_date_status(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        orchestrator: &Orchestrator<'db>,
+    ) {
         if !orchestrator.opts.command.build_options.verbose.is_true() {
             return;
         }
@@ -1612,11 +1652,11 @@ impl BuildTask {
         let status = self.status();
         match status.kind {
             UpToDateStatusType::ConfigFileNotFound => {
-                self.report_status(diag(&diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_CONFIG_FILE_DOES_NOT_EXIST, &[&config]));
+                self.report_status(diag(db, &diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_CONFIG_FILE_DOES_NOT_EXIST, &[&config]));
             }
             UpToDateStatusType::UpstreamErrors => {
                 let upstream_status = status.upstream_errors();
-                self.report_status(diag(
+                self.report_status(diag(db,
                     if upstream_status.ref_has_upstream_errors {
                         &diagnostics::PROJECT_0_CAN_T_BE_BUILT_BECAUSE_ITS_DEPENDENCY_1_WAS_NOT_BUILT
                     } else {
@@ -1625,70 +1665,70 @@ impl BuildTask {
                     &[&config, &rel(&upstream_status.ref_)],
                 ));
             }
-            UpToDateStatusType::BuildErrors => self.report_status(diag(&diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_IT_HAS_ERRORS, &[&config])),
+            UpToDateStatusType::BuildErrors => self.report_status(diag(db, &diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_IT_HAS_ERRORS, &[&config])),
             UpToDateStatusType::UpToDate => {
                 // This is to ensure skipping verbose log for projects that were built,
                 // and then some other package changed but this package doesnt need update
                 if let Some(input_output_file_and_time) = status.input_output_file_and_time() {
-                    self.report_status(diag(
+                    self.report_status(diag(db,
                         &diagnostics::PROJECT_0_IS_UP_TO_DATE_BECAUSE_NEWEST_INPUT_1_IS_OLDER_THAN_OUTPUT_2,
                         &[&config, &rel(&input_output_file_and_time.input.file), &rel(&input_output_file_and_time.output.file)],
                     ));
                 }
             }
             UpToDateStatusType::UpToDateWithUpstreamTypes => {
-                self.report_status(diag(&diagnostics::PROJECT_0_IS_UP_TO_DATE_WITH_D_TS_FILES_FROM_ITS_DEPENDENCIES, &[&config]));
+                self.report_status(diag(db, &diagnostics::PROJECT_0_IS_UP_TO_DATE_WITH_D_TS_FILES_FROM_ITS_DEPENDENCIES, &[&config]));
             }
-            UpToDateStatusType::UpToDateWithInputFileText => self.report_status(diag(
+            UpToDateStatusType::UpToDateWithInputFileText => self.report_status(diag(db,
                 &diagnostics::PROJECT_0_IS_UP_TO_DATE_BUT_NEEDS_TO_UPDATE_TIMESTAMPS_OF_OUTPUT_FILES_THAT_ARE_OLDER_THAN_INPUT_FILES,
                 &[&config],
             )),
-            UpToDateStatusType::InputFileMissing => self.report_status(diag(
+            UpToDateStatusType::InputFileMissing => self.report_status(diag(db,
                 &diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_INPUT_1_DOES_NOT_EXIST,
                 &[&config, &rel(status.data_string())],
             )),
-            UpToDateStatusType::OutputMissing => self.report_status(diag(
+            UpToDateStatusType::OutputMissing => self.report_status(diag(db,
                 &diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_OUTPUT_FILE_1_DOES_NOT_EXIST,
                 &[&config, &rel(status.data_string())],
             )),
             UpToDateStatusType::InputFileNewer => {
                 let input_output = status.input_output_name().unwrap();
-                self.report_status(diag(
+                self.report_status(diag(db,
                     &diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_OUTPUT_1_IS_OLDER_THAN_INPUT_2,
                     &[&config, &rel(&input_output.output), &rel(&input_output.input)],
                 ));
             }
-            UpToDateStatusType::OutOfDateBuildInfoWithPendingEmit => self.report_status(diag(
+            UpToDateStatusType::OutOfDateBuildInfoWithPendingEmit => self.report_status(diag(db,
                 &diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_BUILDINFO_FILE_1_INDICATES_THAT_SOME_OF_THE_CHANGES_WERE_NOT_EMITTED,
                 &[&config, &rel(status.data_string())],
             )),
-            UpToDateStatusType::OutOfDateBuildInfoWithErrors => self.report_status(diag(
+            UpToDateStatusType::OutOfDateBuildInfoWithErrors => self.report_status(diag(db,
                 &diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_BUILDINFO_FILE_1_INDICATES_THAT_PROGRAM_NEEDS_TO_REPORT_ERRORS,
                 &[&config, &rel(status.data_string())],
             )),
-            UpToDateStatusType::OutOfDateOptions => self.report_status(diag(
+            UpToDateStatusType::OutOfDateOptions => self.report_status(diag(db,
                 &diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_BUILDINFO_FILE_1_INDICATES_THERE_IS_CHANGE_IN_COMPILER_OPTIONS,
                 &[&config, &rel(status.data_string())],
             )),
             UpToDateStatusType::OutOfDateRoots => {
                 let input_output = status.input_output_name().unwrap();
-                self.report_status(diag(
+                self.report_status(diag(db,
                     &diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_BUILDINFO_FILE_1_INDICATES_THAT_FILE_2_WAS_ROOT_FILE_OF_COMPILATION_BUT_NOT_ANY_MORE,
                     &[&config, &rel(&input_output.output), &rel(&input_output.input)],
                 ));
             }
             UpToDateStatusType::TsVersionOutputOfDate => {
                 if matches!(status.data, StatusData::NamesNoCommit) {
-                    self.report_status(diag(&TSRS_VERSION_NAMES_NO_COMMIT, &[&config, &TSRS_VERSION]));
+                    self.report_status(diag(db, &TSRS_VERSION_NAMES_NO_COMMIT, &[&config, &TSRS_VERSION]));
                 } else {
                     let (written, current) = status.versions();
-                    self.report_status(diag(
+                    self.report_status(diag(db,
                         &diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_OUTPUT_FOR_IT_WAS_GENERATED_WITH_VERSION_1_THAT_DIFFERS_WITH_CURRENT_VERSION_2,
                         &[&config, &rel(written), &current],
                     ));
                 }
             }
-            UpToDateStatusType::ForceBuild => self.report_status(diag(&diagnostics::PROJECT_0_IS_BEING_FORCIBLY_REBUILT, &[&config])),
+            UpToDateStatusType::ForceBuild => self.report_status(diag(db, &diagnostics::PROJECT_0_IS_BEING_FORCIBLY_REBUILT, &[&config])),
             UpToDateStatusType::Solution => {
                 // Does not need to report status
             }
@@ -1704,8 +1744,9 @@ impl BuildTask {
     // buildtask.go:862
     fn update_time_stamps(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
-        orchestrator: &Orchestrator,
+        orchestrator: &Orchestrator<'db>,
         emitted_files: &[String],
         verbose_message: &'static Message,
     ) {
@@ -1725,6 +1766,7 @@ impl BuildTask {
                 && orchestrator.opts.command.build_options.verbose.is_true()
             {
                 self.report_status(diag(
+                    db,
                     verbose_message,
                     &[&orchestrator.relative_file_name(&self.config)],
                 ));
@@ -1758,13 +1800,19 @@ impl BuildTask {
     }
 
     // buildtask.go:906
-    pub(crate) fn clean_project(&self, ctx: &Context, orchestrator: &Orchestrator, _path: &Path) {
+    pub(crate) fn clean_project(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        ctx: &Context,
+        orchestrator: &Orchestrator<'db>,
+        _path: &Path,
+    ) {
         if ctx.is_canceled() {
             self.set_exit_status(ExitStatus::Cancelled);
             return;
         }
         let Some(resolved) = self.resolved_opt() else {
-            self.report_diagnostic(diag(&diagnostics::FILE_0_NOT_FOUND, &[&self.config]));
+            self.report_diagnostic(diag(db, &diagnostics::FILE_0_NOT_FOUND, &[&self.config]));
             self.set_exit_status(ExitStatus::DiagnosticsPresentOutputsSkipped);
             return;
         };
@@ -1775,9 +1823,15 @@ impl BuildTask {
             if ctx.is_canceled() {
                 break;
             }
-            self.clean_project_output(ctx, orchestrator, &output_file, &inputs);
+            self.clean_project_output(db, ctx, orchestrator, &output_file, &inputs);
         }
-        self.clean_project_output(ctx, orchestrator, &resolved.get_build_info_file_name(), &inputs);
+        self.clean_project_output(
+            db,
+            ctx,
+            orchestrator,
+            &resolved.get_build_info_file_name(),
+            &inputs,
+        );
         if ctx.is_canceled() {
             self.set_exit_status(ExitStatus::Cancelled);
         }
@@ -1786,8 +1840,9 @@ impl BuildTask {
     // buildtask.go:932
     fn clean_project_output(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
-        orchestrator: &Orchestrator,
+        orchestrator: &Orchestrator<'db>,
         output_file: &str,
         inputs: &Set<Path>,
     ) {
@@ -1814,6 +1869,7 @@ impl BuildTask {
                     .push(output_file.to_string());
             } else if fs.remove(output_file).is_err() {
                 self.report_diagnostic(diag(
+                    db,
                     &diagnostics::FAILED_TO_DELETE_FILE_0,
                     &[&output_file],
                 ));
@@ -1824,7 +1880,7 @@ impl BuildTask {
     // buildtask.go:833
     pub(crate) fn load_or_store_build_info(
         &self,
-        orchestrator: &Orchestrator,
+        orchestrator: &Orchestrator<'db>,
         _config_path: &Path,
         build_info_file_name: &str,
     ) -> (Option<Arc<BuildInfo>>, Option<SystemTime>) {
@@ -1854,7 +1910,7 @@ impl BuildTask {
     // buildtask.go:852
     fn on_build_info_emit(
         &self,
-        orchestrator: &Orchestrator,
+        orchestrator: &Orchestrator<'db>,
         build_info_file_name: &str,
         build_info: Arc<BuildInfo>,
         has_changed_dts_file: bool,
@@ -1875,7 +1931,7 @@ impl BuildTask {
     }
 
     // buildtask.go:870
-    fn has_conflicting_build_info(&self, upstream: &BuildTask) -> bool {
+    fn has_conflicting_build_info(&self, upstream: &BuildTask<'db>) -> bool {
         let a = self.build_info_entry.lock().unwrap();
         let b = upstream.build_info_entry.lock().unwrap();
         if let (Some(a), Some(b)) = (a.as_ref(), b.as_ref()) {
@@ -1885,7 +1941,10 @@ impl BuildTask {
     }
 
     // buildtask.go:877
-    fn get_latest_changed_dts_m_time(&self, orchestrator: &Orchestrator) -> Option<SystemTime> {
+    fn get_latest_changed_dts_m_time(
+        &self,
+        orchestrator: &Orchestrator<'db>,
+    ) -> Option<SystemTime> {
         let mut entry = self.build_info_entry.lock().unwrap();
         let entry = entry.as_mut().unwrap();
         if let Some(dts_time) = entry.dts_time {
@@ -1900,7 +1959,7 @@ impl BuildTask {
     }
 
     // buildtask.go:893
-    fn store_output_time_stamp(&self, orchestrator: &Orchestrator) -> bool {
+    fn store_output_time_stamp(&self, orchestrator: &Orchestrator<'db>) -> bool {
         orchestrator.opts.command.compiler_options.watch.is_true()
             && !self.resolved().compiler_options().unwrap().is_incremental()
     }
@@ -1908,10 +1967,10 @@ impl BuildTask {
     // buildtask.go:897
     fn write_file(
         &self,
-        orchestrator: &Orchestrator,
+        orchestrator: &Orchestrator<'db>,
         file_name: &str,
         text: &str,
-        data: &WriteFileData,
+        data: &WriteFileData<'db>,
     ) -> Result<(), String> {
         let host = orchestrator.host();
         let err = tsrs_compiler::CompilerHost::fs(host).write_file(file_name, text);

@@ -10,12 +10,12 @@ use crate::utils::{get_constrained_type_at_location, get_for_statement_head_loc,
 
 pub struct NoForInArray;
 
-impl Rule for NoForInArray {
+impl<'db> Rule<'db> for NoForInArray {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::ForInStatement)
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let t = get_constrained_type_at_location(
             context.checker,
             node.as_for_in_or_of_statement().expression,

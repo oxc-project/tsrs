@@ -5,21 +5,21 @@ use tsrs_scanner as scanner;
 
 use crate::parser_1::{JSDocInfo, Parser, ParsingContext};
 
-impl Parser {
-    fn finish_reparsed_node(&self, node: P<Node>, location_node: P<Node>) {
+impl<'db> Parser<'db> {
+    fn finish_reparsed_node(&self, node: P<'db, Node<'db>>, location_node: P<'db, Node<'db>>) {
         node.set_flags(self.context_flags | NodeFlags::Reparsed);
         node.set_loc(location_node.loc());
         Self::override_parent_in_immediate_children(node);
     }
 
-    fn finish_mutated_node(&mut self, node: P<Node>) {
+    fn finish_mutated_node(&mut self, node: P<'db, Node<'db>>) {
         Self::override_parent_in_immediate_children(node);
         // Wrapping an assignment's right side can make it a CommonJS export assignment.
         self.check_common_js_module_indicator(node);
     }
 
     // The file's reparse cloner, built on first use.
-    fn reparse_cloner(&mut self) -> &mut ast::deepclone::ReparseCloner {
+    fn reparse_cloner(&mut self) -> &mut ast::deepclone::ReparseCloner<'db> {
         let factory = &self.factory;
         self.reparse_cloner.get_or_insert_with(|| factory.reparse_cloner())
     }
@@ -27,7 +27,10 @@ impl Parser {
     // Deep-clone the given node and add the clone to the reparsed clone list. The list is used by ast.GetReparsedNodeForNode
     // to locate reparsed clones of JSDoc nodes. Since the binder attaches symbols to reparsed nodes and not to JSDoc nodes, we
     // need the mapping when obtaining symbols and types from JSDoc nodes.
-    fn add_deep_clone_reparse(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn add_deep_clone_reparse(
+        &mut self,
+        node: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let clone = self.reparse_cloner().clone_node(node);
         if let Some(clone) = clone {
             self.reparsed_clones.push(clone);
@@ -35,14 +38,21 @@ impl Parser {
         clone
     }
 
-    fn add_transformed_reparse(&mut self, new_node: P<Node>, old: P<Node>) -> P<Node> {
+    fn add_transformed_reparse(
+        &mut self,
+        new_node: P<'db, Node<'db>>,
+        old: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.finish_reparsed_node(new_node, old);
         new_node.set_flags(new_node.flags() | NodeFlags::ReparserTransformedLiteral);
         self.reparsed_clones.push(new_node);
         new_node
     }
 
-    fn check_non_identifier_name(&mut self, name: Option<P<Node>>) -> Option<P<Node>> {
+    fn check_non_identifier_name(
+        &mut self,
+        name: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         // Handles the case of anonymous functions
         let name = name?;
         if ast::is_identifier(name) && !scanner::is_valid_identifier(name.as_identifier().text()) {
@@ -59,7 +69,7 @@ impl Parser {
 
     // Hosted tags find a host and add their children to the correct location under the host.
     // Unhosted tags add synthetic nodes to the reparse list.
-    pub(crate) fn reparse_tags(&mut self, parent: P<Node>, js_doc: &[P<Node>]) {
+    pub(crate) fn reparse_tags(&mut self, parent: P<'db, Node<'db>>, js_doc: &[P<'db, Node<'db>>]) {
         for &j in js_doc {
             let is_last = j == js_doc[js_doc.len() - 1];
             let Some(tags) = j.as_jsdoc().tags else {
@@ -74,7 +84,12 @@ impl Parser {
         }
     }
 
-    fn reparse_unhosted(&mut self, tag: P<Node>, parent: P<Node>, js_doc: P<Node>) {
+    fn reparse_unhosted(
+        &mut self,
+        tag: P<'db, Node<'db>>,
+        parent: P<'db, Node<'db>>,
+        js_doc: P<'db, Node<'db>>,
+    ) {
         match tag.kind() {
             Kind::JSDocTypedefTag => {
                 let Some(type_expression) = tag.type_expression() else {
@@ -102,7 +117,7 @@ impl Parser {
                 };
                 type_alias.as_type_alias_declaration().type_.set(t);
                 self.finish_reparsed_node(type_alias, tag);
-                self.jsdoc_infos.push(JSDocInfo { parent: type_alias, js_docs: alloc_slice(&[js_doc]) });
+                self.jsdoc_infos.push(JSDocInfo { parent: type_alias, js_docs: alloc_slice(self.factory.db, &[js_doc]) });
                 type_alias.set_flags(type_alias.flags() | NodeFlags::HasJSDoc);
                 let result = self.wrap_in_jsdoc_namespace(full_name, type_alias, false /*nested*/);
                 self.reparse_list.push(result);
@@ -124,7 +139,7 @@ impl Parser {
                 let type_parameters = self.gather_type_parameters(js_doc, true /*typedefOrCallback*/);
                 type_alias.as_type_alias_declaration().type_parameters.set(type_parameters);
                 self.finish_reparsed_node(type_alias, tag);
-                self.jsdoc_infos.push(JSDocInfo { parent: type_alias, js_docs: alloc_slice(&[js_doc]) });
+                self.jsdoc_infos.push(JSDocInfo { parent: type_alias, js_docs: alloc_slice(self.factory.db, &[js_doc]) });
                 type_alias.set_flags(type_alias.flags() | NodeFlags::HasJSDoc);
                 let result = self.wrap_in_jsdoc_namespace(full_name, type_alias, false /*nested*/);
                 self.reparse_list.push(result);
@@ -166,12 +181,12 @@ impl Parser {
 
     fn reparse_jsdoc_signature(
         &mut self,
-        js_signature: P<Node>,
-        fun: P<Node>,
-        js_doc: P<Node>,
-        tag: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        js_signature: P<'db, Node<'db>>,
+        fun: P<'db, Node<'db>>,
+        js_doc: P<'db, Node<'db>>,
+        tag: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let cloned_modifiers = self.reparse_cloner().clone_modifiers(modifiers);
         let signature = match fun.kind() {
             Kind::FunctionDeclaration => {
@@ -223,7 +238,7 @@ impl Parser {
                 self.gather_type_parameters(js_doc, false /*typedefOrCallback*/);
             signature.function_like_data().unwrap().type_parameters.set(type_parameters);
         }
-        let mut parameters: Vec<P<Node>> = Vec::new();
+        let mut parameters: Vec<P<'db, Node<'db>>> = Vec::new();
         for (pi, &param) in
             js_signature.as_jsdoc_signature().parameters().nodes().iter().enumerate()
         {
@@ -287,7 +302,8 @@ impl Parser {
                         result.push('_');
                         result.push_str(&pi.to_string());
                     }
-                    let identifier = self.factory.new_identifier(alloc_str(&result));
+                    let identifier =
+                        self.factory.new_identifier(alloc_str(self.factory.db, &result));
                     name = self.add_transformed_reparse(identifier, name);
                 } else {
                     name = self.add_deep_clone_reparse(Some(name)).unwrap();
@@ -326,12 +342,15 @@ impl Parser {
         signature
     }
 
-    fn reparse_jsdoc_type_literal(&mut self, t: Option<P<Node>>) -> Option<P<Node>> {
+    fn reparse_jsdoc_type_literal(
+        &mut self,
+        t: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let t = t?;
         if t.kind() == Kind::JSDocTypeLiteral {
             let jstypeliteral = t.as_jsdoc_type_literal();
             let is_array_type = jstypeliteral.is_array_type;
-            let mut properties: Vec<P<Node>> = Vec::new();
+            let mut properties: Vec<P<'db, Node<'db>>> = Vec::new();
             for &prop in jstypeliteral.jsdoc_property_tags {
                 if prop.kind() != Kind::JSDocPropertyTag && prop.kind() != Kind::JSDocParameterTag {
                     continue;
@@ -380,9 +399,9 @@ impl Parser {
         self.add_deep_clone_reparse(Some(t))
     }
 
-    fn reparse_jsdoc_comment(&mut self, node: P<Node>, tag: P<Node>) {
+    fn reparse_jsdoc_comment(&mut self, node: P<'db, Node<'db>>, tag: P<'db, Node<'db>>) {
         if let Some(comment) = tag.comment_list() {
-            let cloned: Vec<P<Node>> = comment
+            let cloned: Vec<P<'db, Node<'db>>> = comment
                 .nodes()
                 .iter()
                 .map(|&n| self.reparse_cloner().clone_node(Some(n)).unwrap())
@@ -392,17 +411,20 @@ impl Parser {
             let prop_jsdoc = self.factory.new_jsdoc(new_comment, None);
             self.finish_reparsed_node(prop_jsdoc, tag);
             prop_jsdoc.set_parent(Some(node));
-            self.jsdoc_infos.push(JSDocInfo { parent: node, js_docs: alloc_slice(&[prop_jsdoc]) });
+            self.jsdoc_infos.push(JSDocInfo {
+                parent: node,
+                js_docs: alloc_slice(self.factory.db, &[prop_jsdoc]),
+            });
             node.set_flags(node.flags() | NodeFlags::HasJSDoc);
         }
     }
 
     fn gather_type_parameters(
         &mut self,
-        j: P<Node>,
+        j: P<'db, Node<'db>>,
         typedef_or_callback: bool,
-    ) -> Option<P<NodeList>> {
-        let mut type_parameters: Vec<P<Node>> = Vec::new();
+    ) -> Option<P<'db, NodeList<'db>>> {
+        let mut type_parameters: Vec<P<'db, Node<'db>>> = Vec::new();
         let mut pos = None;
         let mut end_pos = None;
         for &tag in j.as_jsdoc().tags.unwrap().nodes() {
@@ -458,7 +480,12 @@ impl Parser {
         }
     }
 
-    fn reparse_hosted(&mut self, tag: P<Node>, parent: P<Node>, js_doc: P<Node>) {
+    fn reparse_hosted(
+        &mut self,
+        tag: P<'db, Node<'db>>,
+        parent: P<'db, Node<'db>>,
+        js_doc: P<'db, Node<'db>>,
+    ) {
         let mut parent = parent;
         match tag.kind() {
             Kind::JSDocTypeTag => {
@@ -713,7 +740,8 @@ impl Parser {
                         }
                         self.finish_reparsed_node(this_param, tag.tag_name());
 
-                        let mut new_params: Vec<P<Node>> = Vec::with_capacity(params.len() + 1);
+                        let mut new_params: Vec<P<'db, Node<'db>>> =
+                            Vec::with_capacity(params.len() + 1);
                         new_params.push(this_param);
                         new_params.extend_from_slice(params);
 
@@ -770,7 +798,7 @@ impl Parser {
                     let modifier = self.factory.new_modifier(keyword);
                     modifier.set_loc(tag.loc());
                     modifier.set_flags(self.context_flags | NodeFlags::Reparsed);
-                    let nodes: Vec<P<Node>>;
+                    let nodes: Vec<P<'db, Node<'db>>>;
                     let loc;
                     match parent.modifiers() {
                         None => {
@@ -862,8 +890,12 @@ impl Parser {
         }
     }
 
-    fn set_reparsed_type_arguments(&mut self, target: P<Node>, source: P<NodeList>) {
-        let type_arguments: Vec<P<Node>> = source
+    fn set_reparsed_type_arguments(
+        &mut self,
+        target: P<'db, Node<'db>>,
+        source: P<'db, NodeList<'db>>,
+    ) {
+        let type_arguments: Vec<P<'db, Node<'db>>> = source
             .nodes()
             .iter()
             .map(|&argument| self.add_deep_clone_reparse(Some(argument)).unwrap())
@@ -873,7 +905,7 @@ impl Parser {
         self.finish_mutated_node(target);
     }
 
-    fn make_question_if_optional(&self, parameter: P<Node>) -> Option<P<Node>> {
+    fn make_question_if_optional(&self, parameter: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let data = parameter.as_jsdoc_parameter_or_property_tag();
         let mut question_token = None;
         if data.is_bracketed
@@ -889,7 +921,12 @@ impl Parser {
         question_token
     }
 
-    fn make_new_cast(&mut self, t: P<Node>, e: P<Node>, is_assertion: bool) -> P<Node> {
+    fn make_new_cast(
+        &mut self,
+        t: P<'db, Node<'db>>,
+        e: P<'db, Node<'db>>,
+        is_assertion: bool,
+    ) -> P<'db, Node<'db>> {
         let assert = if is_assertion {
             self.factory.new_as_expression(e, t)
         } else {
@@ -903,7 +940,10 @@ impl Parser {
         assert
     }
 
-    fn create_export_modifier(&self, location_node: P<Node>) -> P<ModifierList> {
+    fn create_export_modifier(
+        &self,
+        location_node: P<'db, Node<'db>>,
+    ) -> P<'db, ModifierList<'db>> {
         let export_modifier = self.factory.new_modifier(Kind::ExportKeyword);
         export_modifier.set_loc(location_node.loc());
         export_modifier.set_flags(self.context_flags | NodeFlags::Reparsed);
@@ -913,7 +953,9 @@ impl Parser {
     // getInnermostNameOfJSDocNamespace returns the innermost identifier from a
     // JSDoc namespace chain (ModuleDeclaration). For a simple identifier, it returns
     // the identifier itself. For "A.B.C", it returns the identifier "C".
-    fn get_innermost_name_of_jsdoc_namespace(full_name: Option<P<Node>>) -> Option<P<Node>> {
+    fn get_innermost_name_of_jsdoc_namespace(
+        full_name: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let mut full_name = full_name?;
         while full_name.kind() == Kind::ModuleDeclaration {
             let Some(body) = full_name.body() else {
@@ -934,10 +976,10 @@ impl Parser {
     // statement as-is.
     fn wrap_in_jsdoc_namespace(
         &mut self,
-        full_name: Option<P<Node>>,
-        statement: P<Node>,
+        full_name: Option<P<'db, Node<'db>>>,
+        statement: P<'db, Node<'db>>,
         nested: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let Some(full_name) = full_name.filter(|n| ast::is_module_declaration(*n)) else {
             return statement;
         };
@@ -970,7 +1012,7 @@ impl Parser {
 
 // isSameEntityName reports whether an entity name expression, such as a.b,
 // spells the same name as an entity name.
-fn is_same_entity_name(expression: P<Node>, name: P<Node>) -> bool {
+fn is_same_entity_name<'db>(expression: P<'db, Node<'db>>, name: P<'db, Node<'db>>) -> bool {
     if ast::is_identifier(expression) && ast::is_identifier(name) {
         return expression.text() == name.text();
     }
@@ -984,11 +1026,11 @@ fn is_same_entity_name(expression: P<Node>, name: P<Node>) -> bool {
     false
 }
 
-fn find_matching_parameter(
-    fun: P<Node>,
-    parameter_tag: P<Node>,
-    js_doc: P<Node>,
-) -> Option<P<Node>> {
+fn find_matching_parameter<'db>(
+    fun: P<'db, Node<'db>>,
+    parameter_tag: P<'db, Node<'db>>,
+    js_doc: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let mut tag_index = None;
     let mut param_count = 0;
     for &tag in js_doc.as_jsdoc().tags.unwrap().nodes() {
@@ -1022,7 +1064,7 @@ fn find_matching_parameter(
     None
 }
 
-fn skip_satisfies_expressions(node: Option<P<Node>>) -> Option<P<Node>> {
+fn skip_satisfies_expressions<'db>(node: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
     let mut node = node;
     while let Some(n) = node {
         if n.kind() != Kind::SatisfiesExpression {
@@ -1033,7 +1075,7 @@ fn skip_satisfies_expressions(node: Option<P<Node>>) -> Option<P<Node>> {
     node
 }
 
-fn get_function_like_host(host: P<Node>) -> Option<P<Node>> {
+fn get_function_like_host<'db>(host: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     let mut fun = Some(host);
     match host.kind() {
         Kind::VariableStatement => {

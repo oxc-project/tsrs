@@ -26,26 +26,26 @@ pub trait LoadArgs {
     type Args<'a>;
 }
 
-pub struct OwnerCache<K: Hash + Eq, V, A: LoadArgs> {
+pub struct OwnerCache<'db, K: Hash + Eq, V, A: LoadArgs> {
     pub entries: SyncMap<K, Arc<OwnerCacheEntry<V>>>,
 
-    is_expired: Option<Box<dyn for<'a> Fn(&K, &V, &A::Args<'a>) -> bool + Send + Sync>>,
-    is_compatible: Option<Box<dyn Fn(&V, &V) -> bool + Send + Sync>>,
-    parse: Box<dyn for<'a> Fn(&K, &A::Args<'a>) -> V + Send + Sync>,
+    is_expired: Option<Box<dyn for<'a> Fn(&K, &V, &A::Args<'a>) -> bool + Send + Sync + 'db>>,
+    is_compatible: Option<Box<dyn Fn(&V, &V) -> bool + Send + Sync + 'db>>,
+    parse: Box<dyn for<'a> Fn(&K, &A::Args<'a>) -> V + Send + Sync + 'db>,
 }
 
 // ownercache.go:28
 // Not in Go: `is_compatible(stored, parsed)` says whether a load that parsed `parsed` may return `stored`, a live,
 // unexpired value another load stored while it parsed. Without it, any such value is returned.
-pub fn new_owner_cache<K: Hash + Eq, V, A: LoadArgs>(
-    parse: impl for<'a> Fn(&K, &A::Args<'a>) -> V + Send + Sync + 'static,
-    is_expired: Option<Box<dyn for<'a> Fn(&K, &V, &A::Args<'a>) -> bool + Send + Sync>>,
-    is_compatible: Option<Box<dyn Fn(&V, &V) -> bool + Send + Sync>>,
-) -> OwnerCache<K, V, A> {
+pub fn new_owner_cache<'db, K: Hash + Eq, V, A: LoadArgs>(
+    parse: impl for<'a> Fn(&K, &A::Args<'a>) -> V + Send + Sync + 'db,
+    is_expired: Option<Box<dyn for<'a> Fn(&K, &V, &A::Args<'a>) -> bool + Send + Sync + 'db>>,
+    is_compatible: Option<Box<dyn Fn(&V, &V) -> bool + Send + Sync + 'db>>,
+) -> OwnerCache<'db, K, V, A> {
     OwnerCache { entries: SyncMap::default(), is_expired, is_compatible, parse: Box::new(parse) }
 }
 
-impl<K: Hash + Eq + Clone, V: Clone, A: LoadArgs> OwnerCache<K, V, A> {
+impl<K: Hash + Eq + Clone, V: Clone, A: LoadArgs> OwnerCache<'_, K, V, A> {
     // ownercache.go:38 (microsoft/TypeScript#65302)
     // A live, unexpired entry is returned under its lock. Otherwise the value is parsed with no lock held, since an
     // extended config's parse loads the configs it extends and two parses that enter a circular `extends` chain at
@@ -174,7 +174,7 @@ impl<K: Hash + Eq + Clone, V: Clone, A: LoadArgs> OwnerCache<K, V, A> {
 
 // Go needs `V comparable` for `ParseAndAcquire`'s `entry.value == stale`, a pointer comparison; the Rust cache stores
 // `Arc`s, so the comparison is `Arc::ptr_eq`.
-impl<K: Hash + Eq + Clone, T, A: LoadArgs> OwnerCache<K, Arc<T>, A> {
+impl<K: Hash + Eq + Clone, T, A: LoadArgs> OwnerCache<'_, K, Arc<T>, A> {
     // ownercache.go:87 (microsoft/TypeScript#65304)
     // ParseAndAcquire parses the entry again without holding its lock and
     // stores the result with `owner` as an owner, unless another load stored a

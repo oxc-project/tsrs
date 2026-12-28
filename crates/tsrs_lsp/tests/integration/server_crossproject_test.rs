@@ -51,8 +51,13 @@ fn rename_includes_late_projects_of_each_merged_declaration() {
 }
 
 // Initializes a server on `files` and opens `/home/projects/<file>` for each of `open`.
-fn start(files: &[(&str, &str)], open: &[&str]) -> (Arc<LSPClient>, CloseClient) {
+fn start<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    files: &[(&str, &str)],
+    open: &[&str],
+) -> (Arc<LSPClient<'db>>, CloseClient) {
     let (client, close_client) = new_lsp_client(
+        db,
         test_server_options("/home/projects", files),
         Some(acknowledge_registrations()),
     );
@@ -120,26 +125,28 @@ fn find_shared(client: &LSPClient, rename: bool) -> Vec<(String, lsproto::Range)
 }
 
 fn check_merged_declarations(rename: bool) {
-    let (client, close_client) = start(FILES, &["p0/index.ts"]);
-    let actual = find_shared(&client, rename);
-    close_client.close().unwrap();
-    let expected = [
-        ("a/a.ts", 0, 10),
-        ("b/b.ts", 0, 10),
-        ("p0/index.ts", 2, 11),
-        ("p1/index.ts", 2, 11),
-        ("q/index.ts", 1, 11),
-    ]
-    .map(|(file, line, character)| {
-        (
-            format!("file:///home/projects/{file}"),
-            lsproto::Range {
-                start: lsproto::Position { line, character },
-                end: lsproto::Position { line, character: character + 6 },
-            },
-        )
+    tsrs_compiler::with_session(|db| {
+        let (client, close_client) = start(db, FILES, &["p0/index.ts"]);
+        let actual = find_shared(&client, rename);
+        close_client.close().unwrap();
+        let expected = [
+            ("a/a.ts", 0, 10),
+            ("b/b.ts", 0, 10),
+            ("p0/index.ts", 2, 11),
+            ("p1/index.ts", 2, 11),
+            ("q/index.ts", 1, 11),
+        ]
+        .map(|(file, line, character)| {
+            (
+                format!("file:///home/projects/{file}"),
+                lsproto::Range {
+                    start: lsproto::Position { line, character },
+                    end: lsproto::Position { line, character: character + 6 },
+                },
+            )
+        });
+        assert_eq!(actual, expected);
     });
-    assert_eq!(actual, expected);
 }
 
 // #1115: the default project of a file that several projects include directly is found by a breadth-first search,
@@ -147,63 +154,67 @@ fn check_merged_declarations(rename: bool) {
 // each location it finds, so the project versions (programs, checkers) each edit replaced were never freed.
 #[test]
 fn searches_between_edits_release_the_project_versions_an_edit_replaces() {
-    // b.ts is also a root of a second project, so its default project takes the search.
-    let mut files = FILES.to_vec();
-    files[0].1 = r#"{"files":[],"references":[{"path":"a"},{"path":"b"},{"path":"bt"},{"path":"p0"},{"path":"p1"},{"path":"q"}]}"#;
-    files.push((
+    tsrs_compiler::with_session(|db| {
+        // b.ts is also a root of a second project, so its default project takes the search.
+        let mut files = FILES.to_vec();
+        files[0].1 = r#"{"files":[],"references":[{"path":"a"},{"path":"b"},{"path":"bt"},{"path":"p0"},{"path":"p1"},{"path":"q"}]}"#;
+        files.push((
         "/home/projects/bt/tsconfig.json",
         r#"{"compilerOptions":{"composite":true,"declaration":true,"noLib":true,"outDir":"dist"},"files":["../b/b.ts"]}"#,
     ));
-    let (client, close_client) = start(&files, &["p0/index.ts", "b/b.ts"]);
-    let session = Arc::clone(client.server.session());
-    // Loads every project tree, bt's too.
-    let mut params = lsproto::WorkspaceSymbolParams::default();
-    params.query = "Shared".to_string();
-    let (msg, _) = client.send_request(lsproto::WORKSPACE_SYMBOL_INFO, params);
-    assert!(msg.error.is_none(), "{:?}", msg.error);
-    let b_uri = lsproto::DocumentUri::from("file:///home/projects/b/b.ts");
-    let mut b_text = FILES[4].1.to_string();
-    let first = find_shared(&client, false);
-    assert!(first.iter().any(|(uri, _)| uri.ends_with("/b/b.ts")), "{first:?}");
-    let mut replaced: Vec<Weak<tsrs_project::Project>> = Vec::new();
-    for version in 2..5 {
-        assert_eq!(find_shared(&client, false), first);
-        assert_eq!(find_shared(&client, true), first);
-        replaced.extend(
-            session
-                .snapshot()
-                .project_collection
-                .projects()
-                .iter()
-                .map(|p| Arc::downgrade(p.arc())),
-        );
-        writeln!(b_text, "// edit {version}").unwrap();
-        client.send_notification(
-            lsproto::TEXT_DOCUMENT_DID_CHANGE_INFO,
-            lsproto::DidChangeTextDocumentParams {
-                text_document: lsproto::VersionedTextDocumentIdentifier {
-                    uri: b_uri.clone(),
-                    version,
+        let (client, close_client) = start(db, &files, &["p0/index.ts", "b/b.ts"]);
+        let session = Arc::clone(client.server.session());
+        // Loads every project tree, bt's too.
+        let mut params = lsproto::WorkspaceSymbolParams::default();
+        params.query = "Shared".to_string();
+        let (msg, _) = client.send_request(lsproto::WORKSPACE_SYMBOL_INFO, params);
+        assert!(msg.error.is_none(), "{:?}", msg.error);
+        let b_uri = lsproto::DocumentUri::from("file:///home/projects/b/b.ts");
+        let mut b_text = FILES[4].1.to_string();
+        let first = find_shared(&client, false);
+        assert!(first.iter().any(|(uri, _)| uri.ends_with("/b/b.ts")), "{first:?}");
+        let mut replaced: Vec<Weak<tsrs_project::Project>> = Vec::new();
+        for version in 2..5 {
+            assert_eq!(find_shared(&client, false), first);
+            assert_eq!(find_shared(&client, true), first);
+            replaced.extend(
+                session
+                    .snapshot()
+                    .project_collection
+                    .projects()
+                    .iter()
+                    .map(|p| Arc::downgrade(p.arc())),
+            );
+            writeln!(b_text, "// edit {version}").unwrap();
+            client.send_notification(
+                lsproto::TEXT_DOCUMENT_DID_CHANGE_INFO,
+                lsproto::DidChangeTextDocumentParams {
+                    text_document: lsproto::VersionedTextDocumentIdentifier {
+                        uri: b_uri.clone(),
+                        version,
+                    },
+                    content_changes: vec![
+                        lsproto::TextDocumentContentChangePartialOrWholeDocument {
+                            whole_document: Some(lsproto::TextDocumentContentChangeWholeDocument {
+                                text: b_text.clone(),
+                            }),
+                            ..Default::default()
+                        },
+                    ],
                 },
-                content_changes: vec![lsproto::TextDocumentContentChangePartialOrWholeDocument {
-                    whole_document: Some(lsproto::TextDocumentContentChangeWholeDocument {
-                        text: b_text.clone(),
-                    }),
-                    ..Default::default()
-                }],
-            },
-        );
-    }
-    assert_eq!(find_shared(&client, false), first);
-    session.wait_for_background_tasks();
+            );
+        }
+        assert_eq!(find_shared(&client, false), first);
+        session.wait_for_background_tasks();
 
-    let current = session.snapshot().project_collection.projects();
-    let retained: Vec<String> = replaced
-        .iter()
-        .filter_map(Weak::upgrade)
-        .filter(|project| !current.iter().any(|c| Arc::ptr_eq(c.arc(), project)))
-        .map(|project| tsrs_ls::Project::id(&*project))
-        .collect();
-    close_client.close().unwrap();
-    assert!(retained.is_empty(), "replaced project versions still alive: {retained:?}");
+        let current = session.snapshot().project_collection.projects();
+        let retained: Vec<String> = replaced
+            .iter()
+            .filter_map(Weak::upgrade)
+            .filter(|project| !current.iter().any(|c| Arc::ptr_eq(c.arc(), project)))
+            .map(|project| tsrs_ls::Project::id(&*project))
+            .collect();
+        close_client.close().unwrap();
+        assert!(retained.is_empty(), "replaced project versions still alive: {retained:?}");
+    });
 }

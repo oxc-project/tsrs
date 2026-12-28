@@ -13,12 +13,12 @@ use crate::lsutil::{self, FormatCodeSettings};
 use crate::spanmap::{self, Feature};
 use crate::utilities::{get_leading_comment_ranges_of_node, is_in_comment};
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // format.go:19 (Go returns a nil slice when a change does not map exactly; callers take its address, so the
     // response always carries a list.)
     fn to_ls_proto_text_edits(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         changes: &[TextChange],
     ) -> Vec<lsproto::TextEdit> {
         let mut result = Vec::with_capacity(changes.len());
@@ -80,13 +80,13 @@ impl LanguageService {
     fn get_formatting_edits_for_mapped_range(
         &self,
         ctx: &Context,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         options: &FormatCodeSettings,
         original_range: TextRange,
     ) -> Vec<lsproto::TextEdit> {
         let mut projections = vec![file];
         projections.extend_from_slice(file.supplemental_source_files());
-        let mut candidates: Vec<MappedFormattingRange> = Vec::new();
+        let mut candidates: Vec<MappedFormattingRange<'db>> = Vec::new();
         for &projection in &projections {
             let Some(span_map) = crate::lsconv::Script::span_map(&projection) else {
                 continue;
@@ -174,8 +174,8 @@ impl LanguageService {
 
 // format.go:107
 #[derive(Clone, Copy)]
-struct MappedFormattingRange {
-    projection: P<SourceFile>,
+struct MappedFormattingRange<'db> {
+    projection: P<'db, SourceFile<'db>>,
     segment: spanmap::Segment,
     original_range: TextRange,
 }
@@ -198,9 +198,9 @@ struct MappedFormattingRange {
 // Fully covered candidates have no suffix and are discarded. The segment itself is retained so callers can
 // translate a trimmed original range to the corresponding offset in its virtual projection.
 // format.go:130
-fn non_overlapping_formatting_ranges(
-    candidates: &[MappedFormattingRange],
-) -> Vec<MappedFormattingRange> {
+fn non_overlapping_formatting_ranges<'db>(
+    candidates: &[MappedFormattingRange<'db>],
+) -> Vec<MappedFormattingRange<'db>> {
     let mut candidates = candidates.to_vec();
     // Go `slices.SortStableFunc`.
     candidates.sort_by(|a, b| {
@@ -210,7 +210,7 @@ fn non_overlapping_formatting_ranges(
             .then_with(|| b.original_range.end().cmp(&a.original_range.end()))
     });
 
-    let mut result: Vec<MappedFormattingRange> = Vec::with_capacity(candidates.len());
+    let mut result: Vec<MappedFormattingRange<'db>> = Vec::with_capacity(candidates.len());
     for mut candidate in candidates {
         if let Some(last) = result.last() {
             candidate.original_range = candidate
@@ -224,7 +224,7 @@ fn non_overlapping_formatting_ranges(
     result
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // format.go:157
     #[expect(
         clippy::unnecessary_wraps,
@@ -300,7 +300,7 @@ impl LanguageService {
     // format.go:210 (Go's ctx carries the settings: format::FormatContext)
     fn get_formatting_edits_for_range(
         _ctx: &Context,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         options: &FormatCodeSettings,
         r: TextRange,
     ) -> Vec<TextChange> {
@@ -320,7 +320,7 @@ impl LanguageService {
     // format.go:220
     fn get_formatting_edits_for_document(
         _ctx: &Context,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         options: &FormatCodeSettings,
     ) -> Vec<TextChange> {
         let ctx = format::with_format_code_settings(
@@ -334,7 +334,7 @@ impl LanguageService {
     // format.go:229
     fn get_formatting_edits_after_keystroke(
         _ctx: &Context,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         options: &FormatCodeSettings,
         position: u32,
         key: &str,
@@ -364,11 +364,11 @@ impl LanguageService {
 // It is the caller's responsibility to call `astnav.GetTokenAtPosition` to compute a default `tokenAtPosition`,
 // or `astnav.FindPrecedingToken` to compute a default `precedingToken`.
 // format.go:257
-pub fn get_range_of_enclosing_comment(
-    file: P<SourceFile>,
+pub fn get_range_of_enclosing_comment<'db>(
+    file: P<'db, SourceFile<'db>>,
     position: u32,
-    preceding_token: Option<P<Node>>,
-    mut token_at_position: P<Node>,
+    preceding_token: Option<P<'db, Node<'db>>>,
+    mut token_at_position: P<'db, Node<'db>>,
 ) -> Option<CommentRange> {
     let jsdoc = ast::find_ancestor(token_at_position, |n| n.is_jsdoc());
     if let Some(jsdoc) = jsdoc {

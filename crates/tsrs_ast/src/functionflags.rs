@@ -19,7 +19,7 @@ use crate::ast::Node;
 use crate::kind::Kind;
 use crate::modifierflags::ModifierFlags;
 
-pub fn get_function_flags(node: Option<P<Node>>) -> FunctionFlags {
+pub fn get_function_flags<'db>(node: Option<P<'db, Node<'db>>>) -> FunctionFlags {
     let Some(node) = node else {
         return FunctionFlags::Invalid;
     };

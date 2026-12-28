@@ -15,12 +15,12 @@ use crate::astnav;
 use crate::lsutil::FormatCodeSettings;
 
 // context.go:11
-pub(crate) struct FormattingContext {
+pub(crate) struct FormattingContext<'db> {
     pub(crate) current_token_span: TextRangeWithKind,
     pub(crate) next_token_span: TextRangeWithKind,
-    context_node: Option<P<Node>>,
-    pub(crate) current_token_parent: Option<P<Node>>,
-    pub(crate) next_token_parent: Option<P<Node>>,
+    context_node: Option<P<'db, Node<'db>>>,
+    pub(crate) current_token_parent: Option<P<'db, Node<'db>>>,
+    pub(crate) next_token_parent: Option<P<'db, Node<'db>>>,
 
     context_node_all_on_same_line: Cell<Tristate>,
     next_node_all_on_same_line: Cell<Tristate>,
@@ -28,17 +28,17 @@ pub(crate) struct FormattingContext {
     context_node_block_is_on_one_line: Cell<Tristate>,
     next_node_block_is_on_one_line: Cell<Tristate>,
 
-    pub(crate) source_file: P<SourceFile>,
+    pub(crate) source_file: P<'db, SourceFile<'db>>,
     pub(crate) formatting_request_kind: FormatRequestKind,
     pub(crate) options: Rc<FormatCodeSettings>,
 }
 
 // context.go:29
-pub(crate) fn new_formatting_context(
-    file: P<SourceFile>,
+pub(crate) fn new_formatting_context<'db>(
+    file: P<'db, SourceFile<'db>>,
     kind: FormatRequestKind,
     options: Rc<FormatCodeSettings>,
-) -> FormattingContext {
+) -> FormattingContext<'db> {
     FormattingContext {
         current_token_span: TextRangeWithKind::default(),
         next_token_span: TextRangeWithKind::default(),
@@ -56,17 +56,17 @@ pub(crate) fn new_formatting_context(
     }
 }
 
-impl FormattingContext {
+impl<'db> FormattingContext<'db> {
     // Go reads these fields directly; they are set by update_context before any rule predicate runs.
-    pub(crate) fn context_node(&self) -> P<Node> {
+    pub(crate) fn context_node(&self) -> P<'db, Node<'db>> {
         self.context_node.unwrap()
     }
 
-    pub(crate) fn current_token_parent(&self) -> P<Node> {
+    pub(crate) fn current_token_parent(&self) -> P<'db, Node<'db>> {
         self.current_token_parent.unwrap()
     }
 
-    pub(crate) fn next_token_parent(&self) -> P<Node> {
+    pub(crate) fn next_token_parent(&self) -> P<'db, Node<'db>> {
         self.next_token_parent.unwrap()
     }
 
@@ -74,10 +74,10 @@ impl FormattingContext {
     pub(crate) fn update_context(
         &mut self,
         cur: TextRangeWithKind,
-        cur_parent: Option<P<Node>>,
+        cur_parent: Option<P<'db, Node<'db>>>,
         next: TextRangeWithKind,
-        next_parent: Option<P<Node>>,
-        common_parent: Option<P<Node>>,
+        next_parent: Option<P<'db, Node<'db>>>,
+        common_parent: Option<P<'db, Node<'db>>>,
     ) {
         assert!(cur_parent.is_some(), "nil current range node parent in update context");
         assert!(next_parent.is_some(), "nil next range node parent in update context");
@@ -105,12 +105,12 @@ impl FormattingContext {
     }
 
     // context.go:69
-    fn node_is_on_one_line(&self, node: P<Node>) -> Tristate {
+    fn node_is_on_one_line(&self, node: P<'db, Node<'db>>) -> Tristate {
         self.range_is_on_one_line(with_token_start(node, self.source_file))
     }
 
     // context.go:78
-    fn block_is_on_one_line(&self, node: P<Node>) -> Tristate {
+    fn block_is_on_one_line(&self, node: P<'db, Node<'db>>) -> Tristate {
         let open_brace = astnav::find_child_of_kind(node, Kind::OpenBraceToken, self.source_file);
         let close_brace = astnav::find_child_of_kind(node, Kind::CloseBraceToken, self.source_file);
         if let (Some(open_brace), Some(close_brace)) = (open_brace, close_brace) {
@@ -171,7 +171,10 @@ impl FormattingContext {
 }
 
 // context.go:73
-pub(crate) fn with_token_start(loc: P<Node>, file: P<SourceFile>) -> TextRange {
+pub(crate) fn with_token_start<'db>(
+    loc: P<'db, Node<'db>>,
+    file: P<'db, SourceFile<'db>>,
+) -> TextRange {
     let start_pos = scanner::get_token_pos_of_node(loc, file, false);
     TextRange::new(start_pos, loc.end().expect_source("parsed nodes have source positions"))
 }

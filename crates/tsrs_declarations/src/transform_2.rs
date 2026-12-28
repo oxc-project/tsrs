@@ -2,26 +2,31 @@ use crate::*;
 
 // transform.go lines 1340–2327.
 
-fn optimistic() -> printer::AutoGenerateOptions {
+fn optimistic<'db>() -> printer::AutoGenerateOptions<'db> {
     printer::AutoGenerateOptions {
         flags: printer::GeneratedIdentifierFlags::Optimistic,
         ..Default::default()
     }
 }
 
-impl DeclarationTransformer {
+impl<'db> DeclarationTransformer<'db> {
     // transform.go:1350
     pub(crate) fn transform_common_js_export(
         &self,
-        input: P<Node>,
-        name: P<Node>,
-    ) -> Option<P<Node>> {
-        let res = self.transform_common_js_export_worker(input, name)?;
-        Some(self.wrap_in_cjs_export_namespace(res))
+        input: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
+        let res = self.transform_common_js_export_worker(self.base.factory().db, input, name)?;
+        Some(self.wrap_in_cjs_export_namespace(self.base.factory().db, res))
     }
 
     // transform.go:1358
-    fn transform_common_js_export_worker(&self, input: P<Node>, name: P<Node>) -> Option<P<Node>> {
+    fn transform_common_js_export_worker(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        input: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let f = self.factory();
         let mut name_text = "";
         if ast::is_identifier(name) || ast::is_string_literal(name) {
@@ -58,7 +63,7 @@ impl DeclarationTransformer {
                     self.tracker.watched_class_symbol.set(rhs.symbol());
                     self.tracker.class_symbol_tracked.set(false);
 
-                    let result = (|| -> P<Node> {
+                    let result = (|| -> P<'db, Node<'db>> {
                         // Serialize class members using the class expression name, which
                         // triggers TrackSymbol for any self-referential member types.
                         let class_name = f.new_identifier(class_expr_name.text());
@@ -122,11 +127,10 @@ impl DeclarationTransformer {
                             );
                             self.remove_all_comments(export_decl);
 
-                            return f.new_syntax_list(alloc_vec(vec![
-                                ns_decl,
-                                import_decl,
-                                export_decl,
-                            ]));
+                            return f.new_syntax_list(alloc_vec(
+                                db,
+                                vec![ns_decl, import_decl, export_decl],
+                            ));
                         }
 
                         // No isolation needed: names match and no self-references.
@@ -181,7 +185,7 @@ impl DeclarationTransformer {
                             None,
                         );
                     self.remove_all_comments(export_decl);
-                    return Some(f.new_syntax_list(alloc_vec(vec![class_decl, export_decl])));
+                    return Some(f.new_syntax_list(alloc_vec(db, vec![class_decl, export_decl])));
                 }
                 return Some(class_decl);
             }
@@ -192,8 +196,8 @@ impl DeclarationTransformer {
                 // const _default: Type; export default _default;
                 let new_id = f.new_unique_name_ex("_default", optimistic());
                 *self.state.diagnostic_context.borrow_mut() = custom_diagnostic_context(Rc::new(
-                    move |_: &SymbolAccessibilityResult| {
-                        Some(P::new(SymbolAccessibilityDiagnostic {
+                    move |_: &SymbolAccessibilityResult<'db>| {
+                        Some(P::new(db, SymbolAccessibilityDiagnostic {
                         diagnostic_message: &diagnostics::DEFAULT_EXPORT_OF_THE_MODULE_HAS_OR_IS_USING_PRIVATE_NAME_0,
                         error_node: Some(input),
                         type_name: None,
@@ -221,7 +225,7 @@ impl DeclarationTransformer {
                 // Remove comments from the export declaration and copy them onto the synthetic _default declaration
                 self.preserve_js_doc(statement, input);
                 self.remove_all_comments(assignment);
-                return Some(f.new_syntax_list(alloc_vec(vec![statement, assignment])));
+                return Some(f.new_syntax_list(alloc_vec(db, vec![statement, assignment])));
             } else if self.resolver.get_referenced_value_declaration(name) == Some(input)
                 || self.resolver.get_referenced_value_declaration(name).is_none()
             {
@@ -251,8 +255,8 @@ impl DeclarationTransformer {
         // const _exported: Type; export {_exported as "name"};
         let new_id = f.new_unique_name_ex("_exported", optimistic());
         *self.state.diagnostic_context.borrow_mut() =
-            custom_diagnostic_context(Rc::new(move |_: &SymbolAccessibilityResult| {
-                Some(P::new(SymbolAccessibilityDiagnostic {
+            custom_diagnostic_context(Rc::new(move |_: &SymbolAccessibilityResult<'db>| {
+                Some(P::new(db, SymbolAccessibilityDiagnostic {
                     diagnostic_message:
                         &diagnostics::DEFAULT_EXPORT_OF_THE_MODULE_HAS_OR_IS_USING_PRIVATE_NAME_0,
                     error_node: Some(input),
@@ -287,21 +291,25 @@ impl DeclarationTransformer {
         // Remove comments from the export declaration and copy them onto the synthetic _default declaration
         self.preserve_js_doc(statement, input);
         self.remove_all_comments(assignment);
-        Some(f.new_syntax_list(alloc_vec(vec![statement, assignment])))
+        Some(f.new_syntax_list(alloc_vec(db, vec![statement, assignment])))
     }
 
     // transform.go:1543
-    fn wrap_in_cjs_export_namespace(&self, content: P<Node>) -> P<Node> {
+    fn wrap_in_cjs_export_namespace(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        content: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let Some(cjs_export_assignment_name) = self.cjs_export_assignment_name.get() else {
             return content;
         };
         let f = self.factory();
         // Reuse the same name node so unique names resolve consistently with the class/export
         let ns_name = cjs_export_assignment_name;
-        let mut members: &'static [P<Node>] = if content.kind() == Kind::SyntaxList {
+        let mut members: &'db [P<'db, Node<'db>>] = if content.kind() == Kind::SyntaxList {
             content.as_syntax_list().children
         } else {
-            alloc_vec(vec![content])
+            alloc_vec(db, vec![content])
         };
         let mut ns_mods = Vec::new();
         if self.needs_declare.get() {
@@ -319,7 +327,7 @@ impl DeclarationTransformer {
 }
 
 // transform.go:1569
-pub fn is_common_js_alias_export(node: P<Node>) -> bool {
+pub fn is_common_js_alias_export<'db>(node: P<'db, Node<'db>>) -> bool {
     if ast::is_binary_expression(node)
         && ast::is_identifier(node.as_binary_expression().right())
         && let Some(symbol) = node.symbol()
@@ -330,17 +338,17 @@ pub fn is_common_js_alias_export(node: P<Node>) -> bool {
     false
 }
 
-impl DeclarationTransformer {
+impl<'db> DeclarationTransformer<'db> {
     // transform.go:1581
     // transformClassExpressionToDeclaration converts a class expression into a class declaration
     // for use in CJS export declarations (e.g., exports.K = class K {} or module.exports = class Thing {}).
     // This delegates to the shared buildClassMembers helper to stay in sync with transformClassDeclaration.
     pub(crate) fn transform_class_expression_to_declaration(
         &self,
-        class_expr: P<Node>,
-        class_name: P<Node>,
-        modifiers: P<ModifierList>,
-    ) -> P<Node> {
+        class_expr: P<'db, Node<'db>>,
+        class_name: P<'db, Node<'db>>,
+        modifiers: P<'db, ModifierList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let previous_enclosing_declaration = self.enclosing_declaration.get();
         self.enclosing_declaration.set(Some(class_expr));
         let previous_in_class_expression_declaration = self.in_class_expression_declaration.get();
@@ -351,8 +359,11 @@ impl DeclarationTransformer {
             extra_members = self.collect_this_property_assignments(class_expr);
         }
         let members = self.build_class_members(class_expr, &extra_members);
-        let type_parameters =
-            self.ensure_type_params(class_expr, class_expr.as_class_expression().type_parameters());
+        let type_parameters = self.ensure_type_params(
+            self.base.factory().db,
+            class_expr,
+            class_expr.as_class_expression().type_parameters(),
+        );
         let heritage_clauses =
             self.visitor().visit_nodes(class_expr.as_class_expression().heritage_clauses());
 
@@ -372,9 +383,9 @@ impl DeclarationTransformer {
     // transform.go:1608
     pub(crate) fn rewrite_module_specifier(
         &self,
-        parent: P<Node>,
-        input: Option<P<Node>>,
-    ) -> Option<P<Node>> {
+        parent: P<'db, Node<'db>>,
+        input: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let input = input?;
         self.result_has_external_module_indicator.set(
             self.result_has_external_module_indicator.get()
@@ -404,7 +415,7 @@ impl DeclarationTransformer {
                 tspath::rewrite_extension(input.text(), rewrites, use_case_sensitive_file_names);
             if changed {
                 let result = self.factory().new_string_literal(
-                    alloc_str(&rewritten),
+                    alloc_str(self.base.factory().db, &rewritten),
                     input.as_string_literal().token_flags(),
                 );
                 self.emit_context().set_original(result, input);
@@ -416,13 +427,17 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1616
-    pub(crate) fn preserve_js_doc(&self, updated: P<Node>, original: P<Node>) {
+    pub(crate) fn preserve_js_doc(&self, updated: P<'db, Node<'db>>, original: P<'db, Node<'db>>) {
         // Copy comment range from original to updated node so JSDoc comments are preserved
         self.emit_context().assign_comment_range(updated, original);
     }
 
     // transform.go:1621
-    pub(crate) fn preserve_partial_js_doc(&self, updated: P<Node>, original: P<Node>) {
+    pub(crate) fn preserve_partial_js_doc(
+        &self,
+        updated: P<'db, Node<'db>>,
+        original: P<'db, Node<'db>>,
+    ) {
         if !original.flags().intersects(NodeFlags::Reparsed) {
             return;
         }
@@ -445,7 +460,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1637
-    pub(crate) fn remove_all_comments(&self, node: P<Node>) {
+    pub(crate) fn remove_all_comments(&self, node: P<'db, Node<'db>>) {
         self.emit_context().add_emit_flags(node, printer::EmitFlags::NoComments);
         // !!! TODO: Also remove synthetic trailing/leading comments added by transforms
         // emitNode.leadingComments = undefined;
@@ -453,8 +468,17 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1644
-    pub(crate) fn ensure_type(&self, node: P<Node>, ignore_private: bool) -> Option<P<Node>> {
-        if !ignore_private && self.omits_types_of(node) {
+    pub(crate) fn ensure_type(
+        &self,
+        node: P<'db, Node<'db>>,
+        ignore_private: bool,
+    ) -> Option<P<'db, Node<'db>>> {
+        if !ignore_private
+            && self.resolver.get_effective_declaration_flags(
+                self.emit_context().parse_node(Some(node)).unwrap(),
+                ModifierFlags::Private,
+            ) != ModifierFlags::None
+        {
             // Private nodes emit no types (except private parameter properties, whose parameter types are actually visible)
             return None;
         }
@@ -488,7 +512,7 @@ impl DeclarationTransformer {
                     self.enclosing_declaration.get(),
                     js_flags,
                     DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
-                    Rc::<SymbolTrackerImpl>::clone(&self.tracker),
+                    Rc::<SymbolTrackerImpl<'db>>::clone(&self.tracker),
                 );
                 if res.is_some() {
                     return res;
@@ -501,7 +525,7 @@ impl DeclarationTransformer {
 
         let old_error_name_node = self.state.error_name_node.get();
         self.state.error_name_node.set(node.name());
-        let mut old_diag: Option<SymbolAccessibilityDiagnosticContext> = None;
+        let mut old_diag: Option<SymbolAccessibilityDiagnosticContext<'db>> = None;
         if !self.suppress_new_diagnostic_contexts.get() {
             old_diag = Some(self.state.diagnostic_context.borrow().clone());
             if can_produce_diagnostics(node) {
@@ -519,7 +543,7 @@ impl DeclarationTransformer {
                 self.enclosing_declaration.get(),
                 flags,
                 DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
-                Rc::<SymbolTrackerImpl>::clone(&self.tracker),
+                Rc::<SymbolTrackerImpl<'db>>::clone(&self.tracker),
             )
         } else if ast::is_function_like(node) {
             self.resolver.create_return_type_of_signature_declaration(
@@ -527,7 +551,7 @@ impl DeclarationTransformer {
                 self.enclosing_declaration.get(),
                 flags,
                 DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
-                Rc::<SymbolTrackerImpl>::clone(&self.tracker),
+                Rc::<SymbolTrackerImpl<'db>>::clone(&self.tracker),
             )
         } else {
             panic!("Unhandled node kind in ensureType: {:?}", node.kind());
@@ -544,7 +568,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1708
-    pub(crate) fn should_print_with_initializer(&self, node: P<Node>) -> bool {
+    pub(crate) fn should_print_with_initializer(&self, node: P<'db, Node<'db>>) -> bool {
         can_have_literal_initializer(&self.resolver, node)
             && node.initializer().is_some()
             && self.resolver.is_literal_const_declaration(
@@ -555,17 +579,20 @@ impl DeclarationTransformer {
     // transform.go:1712
     pub(crate) fn check_entity_name_visibility(
         &self,
-        entity_name: P<Node>,
-        enclosing_declaration: Option<P<Node>>,
+        entity_name: P<'db, Node<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
     ) {
         let visibility_result =
             self.resolver.is_entity_name_visible(entity_name, enclosing_declaration);
-        self.tracker.handle_symbol_accessibility_error(&visibility_result);
+        self.tracker.handle_symbol_accessibility_error(self.base.factory().db, &visibility_result);
     }
 
     // transform.go:1718
     // Transforms the direct child of a source file into zero or more replacement statements
-    pub(crate) fn transform_top_level_declaration(&self, input: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn transform_top_level_declaration(
+        &self,
+        input: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if !self.state.late_marked_statements.borrow().is_empty() {
             // Remove duplicates of the current statement from the deferred work queue (this was done via orderedRemoveItem in strada - why? to ensure the same backing array? microop?)
             self.state.late_marked_statements.borrow_mut().retain(|&node| node != input);
@@ -614,7 +641,7 @@ impl DeclarationTransformer {
         let has_deferred_expando_assignments =
             self.deferred_expando_assignments.borrow().contains_key(&id);
         if is_expando_host || has_deferred_expando_assignments {
-            return self.create_full_expando_block(id);
+            return self.create_full_expando_block(self.base.factory().db, id);
         }
 
         let previous_enclosing_declaration = self.enclosing_declaration.get();
@@ -637,8 +664,12 @@ impl DeclarationTransformer {
             Kind::InterfaceDeclaration => Some(self.transform_interface_declaration(input)),
             Kind::FunctionDeclaration => Some(self.transform_function_declaration(input)),
             Kind::ModuleDeclaration => Some(self.transform_module_declaration(input)),
-            Kind::ClassDeclaration => Some(self.transform_class_declaration(input)),
-            Kind::VariableStatement => self.transform_variable_statement(input),
+            Kind::ClassDeclaration => {
+                Some(self.transform_class_declaration(self.base.factory().db, input))
+            }
+            Kind::VariableStatement => {
+                self.transform_variable_statement(self.base.factory().db, input)
+            }
             Kind::EnumDeclaration => Some(self.transform_enum_declaration(input)),
             // Anything left unhandled is an error, so this should be unreachable
             _ => panic!("Unhandled top-level node in declaration emit: {:?}", input.kind()),
@@ -652,7 +683,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1798
-    fn transform_type_alias_declaration(&self, input: P<Node>) -> P<Node> {
+    fn transform_type_alias_declaration(&self, input: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.needs_declare.set(false);
         let mut type_node = self.visit_fn(input.type_node());
         if type_node.is_none() {
@@ -669,7 +700,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1809
-    fn transform_interface_declaration(&self, input: P<Node>) -> P<Node> {
+    fn transform_interface_declaration(&self, input: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let decl = input.as_interface_declaration();
         self.factory().update_interface_declaration(
             input,
@@ -682,12 +713,13 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1820
-    fn transform_function_declaration(&self, input: P<Node>) -> P<Node> {
+    fn transform_function_declaration(&self, input: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if self.resolver.is_expando_function_declaration(input) {
             self.resolver.lock(|c| self.state.report_expando_function_errors(c, input));
         }
         let modifiers = self.ensure_modifiers(input);
-        let type_parameters = self.ensure_type_params(input, input.type_parameter_list());
+        let type_parameters =
+            self.ensure_type_params(self.base.factory().db, input, input.type_parameter_list());
         self.factory().update_function_declaration(
             input,
             modifiers,
@@ -702,7 +734,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1837
-    fn transform_module_declaration(&self, input: P<Node>) -> P<Node> {
+    fn transform_module_declaration(&self, input: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         // !!! TODO: module declarations are now parsed into nested module objects with export modifiers
         // It'd be good to collapse those back in the declaration output, but the AST can't represent the
         // `namespace a.b.c` shape for the printer (without using invalid identifier names).
@@ -782,7 +814,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1914
-    pub(crate) fn strip_export_modifiers(&self, statement: P<Node>) -> P<Node> {
+    pub(crate) fn strip_export_modifiers(&self, statement: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let parse_node = self.emit_context().parse_node(Some(statement));
         if ast::is_import_equals_declaration(statement)
             || parse_node.is_some_and(|parse_node| {
@@ -815,7 +847,11 @@ impl DeclarationTransformer {
     // buildClassMembers builds the member list for a class-like node (ClassDeclaration or ClassExpression).
     // It handles parameter properties, private identifiers, late-bound index signatures, and visited members.
     // Extra members (e.g., this-property assignments from JS files) can be passed via extraMembers.
-    fn build_class_members(&self, class_node: P<Node>, extra_members: &[P<Node>]) -> P<NodeList> {
+    fn build_class_members(
+        &self,
+        class_node: P<'db, Node<'db>>,
+        extra_members: &[P<'db, Node<'db>>],
+    ) -> P<'db, NodeList<'db>> {
         let f = self.factory();
         let ctor = ast::get_first_constructor_with_body(class_node);
         let mut parameter_properties = Vec::new();
@@ -870,7 +906,7 @@ impl DeclarationTransformer {
             self.enclosing_declaration.get(),
             DECLARATION_EMIT_NODE_BUILDER_FLAGS,
             DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
-            Rc::<SymbolTrackerImpl>::clone(&self.tracker),
+            Rc::<SymbolTrackerImpl<'db>>::clone(&self.tracker),
         );
 
         let mut member_nodes = Vec::with_capacity(members.nodes().len());
@@ -888,18 +924,22 @@ impl DeclarationTransformer {
     }
 
     // transform.go:1997
-    fn transform_class_declaration(&self, input: P<Node>) -> P<Node> {
+    fn transform_class_declaration(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        input: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let previous_enclosing_declaration = self.enclosing_declaration.get();
         self.enclosing_declaration.set(Some(input));
 
         self.state.error_name_node.set(input.name());
         self.tracker.push_error_fallback_node(Some(input));
 
-        let result = (|| -> P<Node> {
+        let result = (|| -> P<'db, Node<'db>> {
             let f = self.factory();
             let decl = input.as_class_declaration();
             let modifiers = self.ensure_modifiers(input);
-            let type_parameters = self.ensure_type_params(input, decl.type_parameters());
+            let type_parameters = self.ensure_type_params(db, input, decl.type_parameters());
 
             // Collect this.x property assignments from constructors and static blocks in JS files
             let mut extra_members = Vec::new();
@@ -930,8 +970,8 @@ impl DeclarationTransformer {
                     let new_id = f.new_unique_name_ex(&format!("{old_id}_base"), optimistic());
                     let type_name = decl.name();
                     *self.state.diagnostic_context.borrow_mut() = custom_diagnostic_context(
-                        Rc::new(move |_: &SymbolAccessibilityResult| {
-                            Some(P::new(SymbolAccessibilityDiagnostic {
+                        Rc::new(move |_: &SymbolAccessibilityResult<'db>| {
+                            Some(P::new(db, SymbolAccessibilityDiagnostic {
                             diagnostic_message: &diagnostics::X_EXTENDS_CLAUSE_OF_EXPORTED_CLASS_0_HAS_OR_IS_USING_PRIVATE_NAME_1,
                             error_node: Some(extends_clause),
                             type_name,
@@ -947,7 +987,7 @@ impl DeclarationTransformer {
                             Some(input),
                             DECLARATION_EMIT_NODE_BUILDER_FLAGS,
                             DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
-                            Rc::<SymbolTrackerImpl>::clone(&self.tracker),
+                            Rc::<SymbolTrackerImpl<'db>>::clone(&self.tracker),
                         ),
                         None,
                     );
@@ -985,17 +1025,20 @@ impl DeclarationTransformer {
                     }
                     let heritage_clauses = f.new_node_list(heritage_list);
 
-                    return f.new_syntax_list(alloc_vec(vec![
-                        statement,
-                        f.update_class_declaration(
-                            input,
-                            modifiers,
-                            decl.name(),
-                            type_parameters,
-                            Some(heritage_clauses),
-                            members,
-                        ),
-                    ]));
+                    return f.new_syntax_list(alloc_vec(
+                        db,
+                        vec![
+                            statement,
+                            f.update_class_declaration(
+                                input,
+                                modifiers,
+                                decl.name(),
+                                type_parameters,
+                                Some(heritage_clauses),
+                                members,
+                            ),
+                        ],
+                    ));
                 }
             }
 
@@ -1016,7 +1059,10 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2091
-    pub(crate) fn visit_this_property_assignments(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_this_property_assignments(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let mut is_static = false;
         let this_container = ast::get_this_container(node, false, false);
         let Some(this_target) = this_container.parent() else {
@@ -1105,7 +1151,7 @@ impl DeclarationTransformer {
 }
 
 // transform.go:2160
-pub fn is_class_extending_null(node: Option<P<Node>>) -> bool {
+pub fn is_class_extending_null<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
     let Some(node) = node else {
         return false;
     };
@@ -1120,11 +1166,14 @@ pub fn is_class_extending_null(node: Option<P<Node>>) -> bool {
     expr.kind() == Kind::NullKeyword
 }
 
-impl DeclarationTransformer {
+impl<'db> DeclarationTransformer<'db> {
     // transform.go:2178
     // collectThisPropertyAssignments finds `this.x = expr` assignments in constructors, methods, and static blocks
     // of JS classes and synthesizes PropertyDeclaration nodes for each unique property name.
-    fn collect_this_property_assignments(&self, class_node: P<Node>) -> Vec<P<Node>> {
+    fn collect_this_property_assignments(
+        &self,
+        class_node: P<'db, Node<'db>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         let members = class_node.class_like_data().unwrap().members();
         let mut seen = Set::new();
         // Pre-populate seen with existing direct member nodes to avoid duplicates
@@ -1149,7 +1198,11 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2201
-    fn walk_binding_pattern(&self, pattern: P<Node>, param: P<Node>) -> Vec<P<Node>> {
+    fn walk_binding_pattern(
+        &self,
+        pattern: P<'db, Node<'db>>,
+        param: P<'db, Node<'db>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         let mut elems = Vec::new();
         elems =
             pattern.as_binding_pattern().elements.nodes().iter().fold(elems, |mut elems, &elem| {
@@ -1174,7 +1227,11 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2222
-    fn transform_variable_statement(&self, input: P<Node>) -> Option<P<Node>> {
+    fn transform_variable_statement(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        input: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let f = self.factory();
         let declaration_list = input.as_variable_statement().declaration_list;
         let mut visible = false;
@@ -1188,9 +1245,9 @@ impl DeclarationTransformer {
             return None;
         }
 
-        let mut input_nodes: Vec<P<Node>> =
+        let mut input_nodes: Vec<P<'db, Node<'db>>> =
             declaration_list.as_variable_declaration_list().declarations.nodes().to_vec();
-        let mut extra_imports: Vec<P<Node>> = Vec::new();
+        let mut extra_imports: Vec<P<'db, Node<'db>>> = Vec::new();
         if self.state.current_source_file.get().unwrap().common_js_module_indicator().is_some() {
             let mut normal_declarations = Vec::new();
             let mut imports = Vec::new();
@@ -1207,7 +1264,7 @@ impl DeclarationTransformer {
                 }
             }
             input_nodes = normal_declarations;
-            extra_imports = self.visitor().visit_slice(alloc_vec(imports)).0.to_vec();
+            extra_imports = self.visitor().visit_slice(alloc_vec(db, imports)).0.to_vec();
             for n in partial_imports {
                 // match visitDeclarationSubtree's @internal and visibility checks
                 if self.should_strip_internal(Some(n))
@@ -1221,10 +1278,10 @@ impl DeclarationTransformer {
             }
         }
 
-        let (nodes, _) = self.visitor().visit_slice(alloc_vec(input_nodes));
+        let (nodes, _) = self.visitor().visit_slice(alloc_vec(db, input_nodes));
         if nodes.is_empty() {
             if !extra_imports.is_empty() {
-                return Some(f.new_syntax_list(alloc_vec(extra_imports)));
+                return Some(f.new_syntax_list(alloc_vec(db, extra_imports)));
             }
             return None;
         }
@@ -1248,13 +1305,13 @@ impl DeclarationTransformer {
         let res = f.update_variable_statement(input, modifiers, decl_list);
         if !extra_imports.is_empty() {
             extra_imports.push(res);
-            return Some(f.new_syntax_list(alloc_vec(extra_imports)));
+            return Some(f.new_syntax_list(alloc_vec(db, extra_imports)));
         }
         Some(res)
     }
 
     // transform.go:2277
-    fn transform_enum_declaration(&self, input: P<Node>) -> P<Node> {
+    fn transform_enum_declaration(&self, input: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.factory();
         let decl = input.as_enum_declaration();
         let modifiers = self.ensure_modifiers(input);
@@ -1271,7 +1328,7 @@ impl DeclarationTransformer {
                 // This will be its own compiler error instead, so don't report.
                 !ast::is_computed_property_name(m.name().unwrap())
             {
-                self.state.add_diagnostic(create_diagnostic_for_node(m, &diagnostics::ENUM_MEMBER_INITIALIZERS_MUST_BE_COMPUTABLE_WITHOUT_REFERENCES_TO_EXTERNAL_SYMBOLS_WITH_ISOLATED_DECLARATIONS, &[]));
+                self.state.add_diagnostic(create_diagnostic_for_node(self.base.factory().db, m, &diagnostics::ENUM_MEMBER_INITIALIZERS_MUST_BE_COMPUTABLE_WITHOUT_REFERENCES_TO_EXTERNAL_SYMBOLS_WITH_ISOLATED_DECLARATIONS, &[]));
             }
 
             let new_initializer = match enum_value.value {
@@ -1288,11 +1345,17 @@ impl DeclarationTransformer {
                     } else if value.is_nan() {
                         Some(f.new_identifier("NaN"))
                     } else if value.0 >= 0.0 {
-                        Some(f.new_numeric_literal(alloc_str(&value.string()), TokenFlags::None))
+                        Some(f.new_numeric_literal(
+                            alloc_str(self.base.factory().db, &value.string()),
+                            TokenFlags::None,
+                        ))
                     } else {
                         Some(f.new_prefix_unary_expression(
                             Kind::MinusToken,
-                            f.new_numeric_literal(alloc_str(&(-value).string()), TokenFlags::None),
+                            f.new_numeric_literal(
+                                alloc_str(self.base.factory().db, &(-value).string()),
+                                TokenFlags::None,
+                            ),
                         ))
                     }
                 }

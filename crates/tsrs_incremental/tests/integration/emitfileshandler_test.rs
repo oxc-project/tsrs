@@ -34,15 +34,16 @@ const FILES: [(&str, &str); 4] = [
     ("/src/c.ts", "export const c = class { private p = 1; };\n"),
 ];
 
-fn compiler_host() -> Arc<dyn CompilerHost> {
+fn compiler_host<'db>(db: tsrs_compiler::ProgramDb<'db>) -> Arc<dyn CompilerHost<'db> + 'db> {
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(FILES.iter().map(|&(k, v)| (k, v)), true));
-    new_compiler_host("/", fs, "", None, None, None)
+    new_compiler_host(db, "/", fs, "", None, None, None)
 }
 
-fn config() -> P<tsoptions::ParsedCommandLine> {
+fn config(db: tsrs_compiler::ProgramDb<'_>) -> P<'_, tsoptions::ParsedCommandLine<'_>> {
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(FILES.iter().map(|&(k, v)| (k, v)), true));
     let host: &'static ConfigHost = Box::leak(Box::new(ConfigHost { fs }));
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
+        db,
         "/src/tsconfig.json",
         None,
         None,
@@ -50,14 +51,14 @@ fn config() -> P<tsoptions::ParsedCommandLine> {
         None,
     );
     assert_eq!(diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
-    P::new(config.unwrap())
+    db.store_config(config.unwrap())
 }
 
 // Emits with `emit` and returns the written files (without the build info), sorted by name, and the codes and files
 // of the emit diagnostics.
-fn written_files(
+fn written_files<'db>(
     emit: impl FnOnce(
-        &(dyn Fn(&str, &str, &mut WriteFileData) -> Result<(), String> + Sync),
+        &(dyn Fn(&str, &str, &mut WriteFileData<'db>) -> Result<(), String> + Sync),
     ) -> Vec<(i32, String)>,
 ) -> (Vec<(String, String)>, Vec<(i32, String)>) {
     let written = Mutex::new(Vec::new());
@@ -73,7 +74,7 @@ fn written_files(
     (written, diagnostics)
 }
 
-fn codes_and_files(diagnostics: &[P<tsrs_ast::Diagnostic>]) -> Vec<(i32, String)> {
+fn codes_and_files<'db>(diagnostics: &[P<'db, tsrs_ast::Diagnostic<'db>>]) -> Vec<(i32, String)> {
     diagnostics
         .iter()
         .map(|d| (d.code(), d.file().map_or_default(|f| f.file_name().to_string())))
@@ -82,10 +83,14 @@ fn codes_and_files(diagnostics: &[P<tsrs_ast::Diagnostic>]) -> Vec<(i32, String)
 
 #[test]
 fn incremental_emit_matches_a_plain_emit_file_by_file() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let ctx = Context::default();
     let plain = new_program(
+        db,
         &tsrs_compiler::Context::default(),
-        ProgramOptions::new(config(), compiler_host()),
+        ProgramOptions::new(config(db), compiler_host(db)),
     )
     .unwrap();
     let (plain_files, plain_diagnostics) = written_files(|write_file| {
@@ -95,11 +100,12 @@ fn incremental_emit_matches_a_plain_emit_file_by_file() {
         codes_and_files(&result.diagnostics)
     });
 
-    let host = compiler_host();
+    let host = compiler_host(db);
     let incremental = tsrs_incremental::new_program(
         new_program(
+            db,
             &tsrs_compiler::Context::default(),
-            ProgramOptions::new(config(), Arc::clone(&host)),
+            ProgramOptions::new(config(db), Arc::clone(&host)),
         )
         .unwrap(),
         None,

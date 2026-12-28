@@ -20,7 +20,7 @@ use crate::lsutil::{
     self, NodeComparer, OrganizeImportsSort, OrganizeImportsTypeOrder, StringComparer,
 };
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // organizeimports.go:23
     // OrganizeImports organizes imports by:
     //  1. Removing unused imports
@@ -29,11 +29,12 @@ impl LanguageService {
     pub(crate) fn organize_imports(
         &self,
         ctx: &Context,
-        source_file: P<SourceFile>,
-        program: &Program,
+        source_file: P<'db, SourceFile<'db>>,
+        program: &Program<'db>,
         kind: &lsproto::CodeActionKind,
     ) -> OrderedMap<String, Vec<lsproto::TextEdit>> {
         let mut change_tracker = change::new_tracker(
+            source_file.db,
             ctx,
             &program.options(),
             self.format_options(),
@@ -151,7 +152,7 @@ impl LanguageService {
             }
 
             if *kind != lsproto::CodeActionKind::SOURCE_REMOVE_UNUSED_IMPORTS_TS {
-                let ambient_module_export_decls: Vec<P<Node>> = module_body
+                let ambient_module_export_decls: Vec<P<'db, Node<'db>>> = module_body
                     .statements
                     .nodes()
                     .iter()
@@ -190,15 +191,15 @@ impl OrganizeImportsComparerSettings {
 }
 
 // organizeimports.go:122
-fn organize_imports_worker(
-    old_import_decls: &[P<Node>],
+fn organize_imports_worker<'db>(
+    old_import_decls: &[P<'db, Node<'db>>],
     comparer: &OrganizeImportsComparerSettings,
     should_sort: bool,
     should_combine: bool,
     should_remove: bool,
-    source_file: P<SourceFile>,
-    program: &Program,
-    change_tracker: &mut change::Tracker,
+    source_file: P<'db, SourceFile<'db>>,
+    program: &Program<'db>,
+    change_tracker: &mut change::Tracker<'db>,
     ctx: &Context,
 ) {
     if old_import_decls.is_empty() {
@@ -219,7 +220,7 @@ fn organize_imports_worker(
         );
     }
 
-    let mut new_import_decls: Vec<P<Node>> = Vec::new();
+    let mut new_import_decls: Vec<P<'db, Node<'db>>> = Vec::new();
     if should_combine {
         let mut grouped = group_by_module_specifier(&processed_imports);
         if should_sort {
@@ -245,6 +246,7 @@ fn organize_imports_worker(
 
         new_import_decls.extend(grouped.iter().flat_map(|import_group| {
             let mut coalesced = coalesce_imports_worker(
+                source_file.db,
                 import_group,
                 comparer.module_specifier_comparer(),
                 &specifier_comparer,
@@ -312,9 +314,9 @@ fn organize_imports_worker(
 }
 
 // organizeimports.go:215
-fn group_by_module_specifier(imports: &[P<Node>]) -> Vec<Vec<P<Node>>> {
-    let mut groups: FxHashMap<&'static str, Vec<P<Node>>> = FxHashMap::default();
-    let mut order: Vec<&'static str> = Vec::new();
+fn group_by_module_specifier<'db>(imports: &[P<'db, Node<'db>>]) -> Vec<Vec<P<'db, Node<'db>>>> {
+    let mut groups: FxHashMap<&'db str, Vec<P<'db, Node<'db>>>> = FxHashMap::default();
+    let mut order: Vec<&'db str> = Vec::new();
 
     for &imp in imports {
         let specifier = lsutil::get_external_module_name(imp.module_specifier());
@@ -330,21 +332,21 @@ fn group_by_module_specifier(imports: &[P<Node>]) -> Vec<Vec<P<Node>>> {
 }
 
 // organizeimports.go:234
-fn remove_unused_imports(
-    old_imports: &[P<Node>],
-    source_file: P<SourceFile>,
-    type_checker: &mut Checker,
-    program: &Program,
-    change_tracker: &change::Tracker,
-) -> Vec<P<Node>> {
+fn remove_unused_imports<'db>(
+    old_imports: &[P<'db, Node<'db>>],
+    source_file: P<'db, SourceFile<'db>>,
+    type_checker: &mut Checker<'db>,
+    program: &Program<'db>,
+    change_tracker: &change::Tracker<'db>,
+) -> Vec<P<'db, Node<'db>>> {
     let compiler_options = program.options();
     let jsx_elements_present =
         source_file.as_node().subtree_facts().intersects(ast::SubtreeFacts::ContainsJsx);
     let jsx_mode_needs_explicit_import =
         compiler_options.jsx == JsxEmit::REACT || compiler_options.jsx == JsxEmit::REACT_NATIVE;
 
-    let factory = NodeFactory::new(NodeFactoryHooks::default());
-    let mut used_imports: Vec<P<Node>> = Vec::with_capacity(old_imports.len());
+    let factory = NodeFactory::new(source_file.db, NodeFactoryHooks::default());
+    let mut used_imports: Vec<P<'db, Node<'db>>> = Vec::with_capacity(old_imports.len());
 
     for &import_decl in old_imports {
         let Some(import_clause) = import_decl.as_import_declaration().import_clause else {
@@ -448,13 +450,13 @@ fn remove_unused_imports(
 }
 
 // organizeimports.go:322
-fn filter_used_import_specifiers(
-    elements: &[P<Node>],
-    type_checker: &mut Checker,
-    source_file: P<SourceFile>,
+fn filter_used_import_specifiers<'db>(
+    elements: &[P<'db, Node<'db>>],
+    type_checker: &mut Checker<'db>,
+    source_file: P<'db, SourceFile<'db>>,
     jsx_elements_present: bool,
     jsx_mode_needs_explicit_import: bool,
-) -> Vec<P<Node>> {
+) -> Vec<P<'db, Node<'db>>> {
     let mut result = Vec::new();
     result.extend(elements.iter().filter_map(|&elem| {
         let spec_name = elem.as_import_specifier().name();
@@ -473,9 +475,9 @@ fn filter_used_import_specifiers(
 }
 
 // organizeimports.go:337
-fn has_module_declaration_matching_specifier(
-    source_file: P<SourceFile>,
-    module_specifier: Option<P<Node>>,
+fn has_module_declaration_matching_specifier<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    module_specifier: Option<P<'db, Node<'db>>>,
 ) -> bool {
     let Some(module_specifier) = module_specifier else {
         return false;
@@ -492,7 +494,7 @@ fn has_module_declaration_matching_specifier(
 
 // organizeimports.go:353
 // getImportAttributesKey returns a key for grouping imports by their attributes.
-fn get_import_attributes_key(attributes: Option<P<Node>>) -> String {
+fn get_import_attributes_key<'db>(attributes: Option<P<'db, Node<'db>>>) -> String {
     let Some(attributes) = attributes else {
         return String::new();
     };
@@ -503,7 +505,7 @@ fn get_import_attributes_key(attributes: Option<P<Node>>) -> String {
     let _ = write!(key, "{:?}", import_attrs.token);
     key.push(' ');
 
-    let mut attr_nodes: Vec<P<Node>> = import_attrs.attributes.nodes().to_vec();
+    let mut attr_nodes: Vec<P<'db, Node<'db>>> = import_attrs.attributes.nodes().to_vec();
     goslices::sort_func(&mut attr_nodes, |a, b| {
         let a_name = a.as_import_attribute().name().unwrap().text();
         let b_name = b.as_import_attribute().name().unwrap().text();
@@ -529,15 +531,15 @@ fn get_import_attributes_key(attributes: Option<P<Node>>) -> String {
 
 // organizeimports.go:388
 // groupByNewlineContiguous groups declarations by blank lines between them.
-pub fn group_by_newline_contiguous(
-    source_file: P<SourceFile>,
-    decls: &[P<Node>],
-) -> Vec<Vec<P<Node>>> {
+pub fn group_by_newline_contiguous<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    decls: &[P<'db, Node<'db>>],
+) -> Vec<Vec<P<'db, Node<'db>>>> {
     let storage = scanner::TokenStorage::default();
     let mut s = storage.scanner("");
     s.set_skip_trivia(false); // Must not skip trivia to detect newlines
-    let mut groups: Vec<Vec<P<Node>>> = Vec::new();
-    let mut current_group: Vec<P<Node>> = Vec::new();
+    let mut groups: Vec<Vec<P<'db, Node<'db>>>> = Vec::new();
+    let mut current_group: Vec<P<'db, Node<'db>>> = Vec::new();
 
     for &decl in decls {
         if !current_group.is_empty() && is_new_group(source_file, decl, &mut s) {
@@ -554,7 +556,11 @@ pub fn group_by_newline_contiguous(
 }
 
 // organizeimports.go:409
-fn is_new_group(source_file: P<SourceFile>, decl: P<Node>, s: &mut scanner::Scanner) -> bool {
+fn is_new_group<'s, 'db: 's>(
+    source_file: P<'db, SourceFile<'db>>,
+    decl: P<'db, Node<'db>>,
+    s: &mut scanner::Scanner<'s>,
+) -> bool {
     let Some(full_start) = decl.pos().source_offset() else {
         return false;
     };
@@ -589,18 +595,20 @@ fn is_new_group(source_file: P<SourceFile>, decl: P<Node>, s: &mut scanner::Scan
 }
 
 // organizeimports.go:445
-fn coalesce_imports_worker(
-    import_decls: &[P<Node>],
+fn coalesce_imports_worker<'db>(
+    db: tsrs_ast::Db<'db>,
+    import_decls: &[P<'db, Node<'db>>],
     comparer: &dyn Fn(&str, &str) -> Ordering,
-    specifier_comparer: &NodeComparer,
-    source_file: Option<P<SourceFile>>,
-    change_tracker: &change::Tracker,
-) -> Vec<P<Node>> {
+    specifier_comparer: &NodeComparer<'db>,
+    source_file: Option<P<'db, SourceFile<'db>>>,
+    change_tracker: &change::Tracker<'db>,
+) -> Vec<P<'db, Node<'db>>> {
     if import_decls.is_empty() {
         return import_decls.to_vec();
     }
 
-    let mut import_groups_by_attributes: FxHashMap<String, Vec<P<Node>>> = FxHashMap::default();
+    let mut import_groups_by_attributes: FxHashMap<String, Vec<P<'db, Node<'db>>>> =
+        FxHashMap::default();
     let mut attribute_keys: Vec<String> = Vec::new();
 
     for &import_decl in import_decls {
@@ -611,7 +619,7 @@ fn coalesce_imports_worker(
         import_groups_by_attributes.entry(key).or_default().push(import_decl);
     }
 
-    let mut coalesced_imports: Vec<P<Node>> = Vec::new();
+    let mut coalesced_imports: Vec<P<'db, Node<'db>>> = Vec::new();
 
     for attribute_key in &attribute_keys {
         let import_group_same_attrs = &import_groups_by_attributes[attribute_key];
@@ -634,7 +642,7 @@ fn coalesce_imports_worker(
         });
         coalesced_imports.extend(source_phase_imports);
 
-        let factory = NodeFactory::new(NodeFactoryHooks::default());
+        let factory = NodeFactory::new(db, NodeFactoryHooks::default());
 
         for (i, group) in
             [categorized.regular_imports, categorized.type_only_imports].into_iter().enumerate()
@@ -731,8 +739,8 @@ fn coalesce_imports_worker(
                 continue;
             };
 
-            let mut new_default_import: Option<P<Node>> = None;
-            let mut new_import_specifiers: Vec<P<Node>> = Vec::new();
+            let mut new_default_import: Option<P<'db, Node<'db>>> = None;
+            let mut new_import_specifiers: Vec<P<'db, Node<'db>>> = Vec::new();
 
             if group.default_imports.len() == 1 {
                 new_default_import = group.default_imports[0]
@@ -755,7 +763,7 @@ fn coalesce_imports_worker(
             new_import_specifiers.extend(get_new_import_specifiers(&group.named_imports, &factory));
             new_import_specifiers.sort_by(|&a, &b| specifier_comparer(a, b));
 
-            let new_named_imports: Option<P<Node>> = if new_import_specifiers.is_empty() {
+            let new_named_imports: Option<P<'db, Node<'db>>> = if new_import_specifiers.is_empty() {
                 if new_default_import.is_some() {
                     None
                 } else {
@@ -860,22 +868,22 @@ fn coalesce_imports_worker(
 }
 
 // organizeimports.go:644
-struct CategorizedImports {
-    import_without_clause: Option<P<Node>>,
-    source_phase_imports: Vec<P<Node>>,
-    type_only_imports: ImportGroup,
-    regular_imports: ImportGroup,
+struct CategorizedImports<'db> {
+    import_without_clause: Option<P<'db, Node<'db>>>,
+    source_phase_imports: Vec<P<'db, Node<'db>>>,
+    type_only_imports: ImportGroup<'db>,
+    regular_imports: ImportGroup<'db>,
 }
 
 // organizeimports.go:650
 #[derive(Default)]
-struct ImportGroup {
-    default_imports: Vec<P<Node>>,
-    namespace_imports: Vec<P<Node>>,
-    named_imports: Vec<P<Node>>,
+struct ImportGroup<'db> {
+    default_imports: Vec<P<'db, Node<'db>>>,
+    namespace_imports: Vec<P<'db, Node<'db>>>,
+    named_imports: Vec<P<'db, Node<'db>>>,
 }
 
-impl ImportGroup {
+impl ImportGroup<'_> {
     // organizeimports.go:656
     fn is_empty(&self) -> bool {
         self.default_imports.is_empty()
@@ -885,8 +893,8 @@ impl ImportGroup {
 }
 
 // organizeimports.go:660
-fn get_categorized_imports(import_decls: &[P<Node>]) -> CategorizedImports {
-    let mut import_without_clause: Option<P<Node>> = None;
+fn get_categorized_imports<'db>(import_decls: &[P<'db, Node<'db>>]) -> CategorizedImports<'db> {
+    let mut import_without_clause: Option<P<'db, Node<'db>>> = None;
     let mut source_phase_imports = Vec::new();
     let mut type_only_imports = ImportGroup::default();
     let mut regular_imports = ImportGroup::default();
@@ -932,7 +940,10 @@ fn get_categorized_imports(import_decls: &[P<Node>]) -> CategorizedImports {
 }
 
 // organizeimports.go:700
-fn get_new_import_specifiers(named_imports: &[P<Node>], factory: &NodeFactory) -> Vec<P<Node>> {
+fn get_new_import_specifiers<'db>(
+    named_imports: &[P<'db, Node<'db>>],
+    factory: &NodeFactory<'db>,
+) -> Vec<P<'db, Node<'db>>> {
     let mut result = Vec::new();
 
     for &named_import in named_imports {
@@ -962,7 +973,9 @@ fn get_new_import_specifiers(named_imports: &[P<Node>], factory: &NodeFactory) -
 }
 
 // organizeimports.go:729
-fn try_get_named_binding_elements(named_import: P<Node>) -> Option<&'static [P<Node>]> {
+fn try_get_named_binding_elements<'db>(
+    named_import: P<'db, Node<'db>>,
+) -> Option<&'db [P<'db, Node<'db>>]> {
     if named_import.kind() != Kind::ImportDeclaration {
         return None;
     }
@@ -984,8 +997,10 @@ fn try_get_named_binding_elements(named_import: P<Node>) -> Option<&'static [P<N
 }
 
 // organizeimports.go:751
-fn get_top_level_export_groups(source_file: P<SourceFile>) -> Vec<Vec<P<Node>>> {
-    let mut top_level_export_groups: Vec<Vec<P<Node>>> = Vec::new();
+fn get_top_level_export_groups<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+) -> Vec<Vec<P<'db, Node<'db>>>> {
+    let mut top_level_export_groups: Vec<Vec<P<'db, Node<'db>>>> = Vec::new();
     let statements = source_file.statements.nodes();
     let statements_len = statements.len();
 
@@ -1028,11 +1043,11 @@ fn get_top_level_export_groups(source_file: P<SourceFile>) -> Vec<Vec<P<Node>>> 
 }
 
 // organizeimports.go:792
-fn organize_exports_worker(
-    old_export_decls: &[P<Node>],
+fn organize_exports_worker<'db>(
+    old_export_decls: &[P<'db, Node<'db>>],
     comparer: &OrganizeImportsComparerSettings,
-    source_file: P<SourceFile>,
-    change_tracker: &mut change::Tracker,
+    source_file: P<'db, SourceFile<'db>>,
+    change_tracker: &mut change::Tracker<'db>,
 ) {
     if old_export_decls.is_empty() {
         return;
@@ -1047,6 +1062,7 @@ fn organize_exports_worker(
     );
 
     let new_export_decls = coalesce_exports_worker(
+        source_file.db,
         old_export_decls,
         &specifier_comparer_func,
         comparer.module_specifier_comparer(),
@@ -1092,20 +1108,21 @@ fn organize_exports_worker(
 }
 
 // organizeimports.go:844
-fn coalesce_exports_worker(
-    export_group: &[P<Node>],
-    specifier_comparer: &NodeComparer,
+fn coalesce_exports_worker<'db>(
+    db: tsrs_ast::Db<'db>,
+    export_group: &[P<'db, Node<'db>>],
+    specifier_comparer: &NodeComparer<'db>,
     module_specifier_comparer: &dyn Fn(&str, &str) -> Ordering,
-    source_file: Option<P<SourceFile>>,
-    change_tracker: &change::Tracker,
-) -> Vec<P<Node>> {
+    source_file: Option<P<'db, SourceFile<'db>>>,
+    change_tracker: &change::Tracker<'db>,
+) -> Vec<P<'db, Node<'db>>> {
     if export_group.is_empty() {
         return export_group.to_vec();
     }
 
-    let mut exports_by_module_specifier: FxHashMap<&'static str, Vec<P<Node>>> =
+    let mut exports_by_module_specifier: FxHashMap<&'db str, Vec<P<'db, Node<'db>>>> =
         FxHashMap::default();
-    let mut module_specifier_order: Vec<&'static str> = Vec::new();
+    let mut module_specifier_order: Vec<&'db str> = Vec::new();
 
     for &export_decl in export_group {
         let export = export_decl.as_export_declaration();
@@ -1126,8 +1143,8 @@ fn coalesce_exports_worker(
         module_specifier_comparer(a, b)
     });
 
-    let mut coalesced_exports: Vec<P<Node>> = Vec::new();
-    let factory = NodeFactory::new(NodeFactoryHooks::default());
+    let mut coalesced_exports: Vec<P<'db, Node<'db>>> = Vec::new();
+    let factory = NodeFactory::new(db, NodeFactoryHooks::default());
 
     for module_specifier in &module_specifier_order {
         let group = &exports_by_module_specifier[module_specifier];
@@ -1143,7 +1160,7 @@ fn coalesce_exports_worker(
                 continue;
             }
 
-            let mut new_export_specifiers: Vec<P<Node>> = Vec::new();
+            let mut new_export_specifiers: Vec<P<'db, Node<'db>>> = Vec::new();
             new_export_specifiers.extend(
                 sub_group
                     .iter()
@@ -1169,7 +1186,7 @@ fn coalesce_exports_worker(
             let export_decl_node = sub_group[0];
             let export_decl = export_decl_node.as_export_declaration();
 
-            let mut updated_export_clause: Option<P<Node>> = None;
+            let mut updated_export_clause: Option<P<'db, Node<'db>>> = None;
             if let Some(export_clause) = export_decl.export_clause {
                 if export_clause.kind() == Kind::NamedExports {
                     let sorted_list = factory.new_node_list(new_export_specifiers);
@@ -1203,15 +1220,15 @@ fn coalesce_exports_worker(
 }
 
 // organizeimports.go:928
-struct CategorizedExports {
-    export_without_clause: Option<P<Node>>,
-    named_exports: Vec<P<Node>>,
-    type_only_exports: Vec<P<Node>>,
+struct CategorizedExports<'db> {
+    export_without_clause: Option<P<'db, Node<'db>>>,
+    named_exports: Vec<P<'db, Node<'db>>>,
+    type_only_exports: Vec<P<'db, Node<'db>>>,
 }
 
 // organizeimports.go:934
-fn get_categorized_exports(export_group: &[P<Node>]) -> CategorizedExports {
-    let mut export_without_clause: Option<P<Node>> = None;
+fn get_categorized_exports<'db>(export_group: &[P<'db, Node<'db>>]) -> CategorizedExports<'db> {
+    let mut export_without_clause: Option<P<'db, Node<'db>>> = None;
     let mut named_exports = Vec::new();
     let mut type_only_exports = Vec::new();
 

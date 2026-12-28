@@ -15,29 +15,29 @@ fn is_message(message: Option<&'static Message>, target: &'static Message) -> bo
 }
 
 // Go's instantiateType returns nil for a nil type.
-fn instantiate_type_or_nil(
-    c: &mut Checker,
-    t: Option<P<Type>>,
-    m: Option<P<TypeMapper>>,
-) -> Option<P<Type>> {
+fn instantiate_type_or_nil<'db>(
+    c: &mut Checker<'db>,
+    t: Option<P<'db, Type<'db>>>,
+    m: Option<P<'db, TypeMapper<'db>>>,
+) -> Option<P<'db, Type<'db>>> {
     t.map(|t| c.instantiate_type(t, m))
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // relater.go:2599
-    pub(crate) fn get_relater(&mut self, relation: Relation) -> P<Relater> {
+    pub(crate) fn get_relater(&mut self, relation: Relation) -> P<'db, Relater<'db>> {
         // Pool by relation so the comparer and all its callbacks read an
         // immutable kind, even during recursive checks.
         let head = &mut self.free_relater[relation as usize];
         let Some(r) = *head else {
-            return Relater::alloc(relation);
+            return Relater::alloc(self.db, relation);
         };
         *head = r.next.get();
         r
     }
 
     // relater.go:2608
-    pub(crate) fn put_relater(&mut self, r: P<Relater>) {
+    pub(crate) fn put_relater(&mut self, r: P<'db, Relater<'db>>) {
         // The outermost recursive comparison unwinds both paths and
         // drains pending keys even on failure or an inconclusive result.
         debug_assert!({
@@ -97,19 +97,20 @@ impl MaybeStack {
     }
 }
 
-impl Relater {
+impl<'db> Relater<'db> {
     // Go `r.c.isSimpleTypeRelatedTo(source, target, r.relation, core.IfElse(reportErrors, r.reportError, nil))`
     fn is_simple_type_related_to_reporting(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         report_errors: bool,
     ) -> bool {
         let relation = self.relation;
-        let mut reporter = |c: &mut Checker, message: &'static Message, args: &[&dyn Display]| {
-            self.report_error(c, message, args);
-        };
+        let mut reporter =
+            |c: &mut Checker<'db>, message: &'static Message, args: &[&dyn Display]| {
+                self.report_error(c, message, args);
+            };
         c.is_simple_type_related_to(
             source,
             target,
@@ -119,7 +120,12 @@ impl Relater {
     }
 
     // relater.go:2621
-    fn is_related_to_simple(&self, c: &mut Checker, source: P<Type>, target: P<Type>) -> Ternary {
+    fn is_related_to_simple(
+        &self,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
+    ) -> Ternary {
         self.is_related_to_ex(
             c,
             source,
@@ -134,9 +140,9 @@ impl Relater {
     // relater.go:2629
     fn is_related_to(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         recursion_flags: RecursionFlags,
         report_errors: bool,
     ) -> Ternary {
@@ -154,9 +160,9 @@ impl Relater {
     // relater.go:2633
     pub(crate) fn is_related_to_ex(
         &self,
-        c: &mut Checker,
-        original_source: P<Type>,
-        original_target: P<Type>,
+        c: &mut Checker<'db>,
+        original_source: P<'db, Type<'db>>,
+        original_target: P<'db, Type<'db>>,
         recursion_flags: RecursionFlags,
         report_errors: bool,
         head_message: Option<&'static Message>,
@@ -262,7 +268,7 @@ impl Relater {
             && target.flags().intersects(TypeFlags::Union)
         {
             let types = target.types();
-            let mut candidate: Option<P<Type>> = None;
+            let mut candidate: Option<P<'db, Type<'db>>> = None;
             if types.len() == 2 && types[0].flags().intersects(TypeFlags::Nullable) {
                 candidate = Some(types[1]);
             } else if types.len() == 3
@@ -413,9 +419,9 @@ impl Relater {
     // relater.go:2747
     fn has_excess_properties(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         report_errors: bool,
     ) -> bool {
         if !is_excess_property_check_target(target)
@@ -434,7 +440,7 @@ impl Relater {
         }
         let mut reduced_target = target;
         // Go nil is the empty Vec (Distributed() only returns nil for never, never an empty slice otherwise)
-        let mut check_types: Vec<P<Type>> = Vec::new();
+        let mut check_types: Vec<P<'db, Type<'db>>> = Vec::new();
         if target.flags().intersects(TypeFlags::Union) {
             reduced_target = match c.find_matching_discriminant_type(source, target, |c, s, t| {
                 self.is_related_to_simple(c, s, t)
@@ -495,7 +501,7 @@ impl Relater {
                             }
                         } else {
                             // use the property's value declaration if the property is assigned inside the literal itself
-                            let mut object_literal_declaration: Option<P<Node>> = None;
+                            let mut object_literal_declaration: Option<P<'db, Node<'db>>> = None;
                             if let Some(symbol) = source.symbol() {
                                 object_literal_declaration = symbol.declarations().first().copied();
                             }
@@ -560,16 +566,24 @@ impl Relater {
     }
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // relater.go:2829
-    fn get_type_of_property_in_types(&mut self, types: &[P<Type>], name: &str) -> P<Type> {
-        let mut prop_types: Vec<P<Type>> = Vec::new();
+    fn get_type_of_property_in_types(
+        &mut self,
+        types: &[P<'db, Type<'db>>],
+        name: &str,
+    ) -> P<'db, Type<'db>> {
+        let mut prop_types: Vec<P<'db, Type<'db>>> = Vec::new();
         prop_types.extend(types.iter().map(|&t| self.get_type_of_property_in_type(t, name)));
         self.get_union_type(&prop_types)
     }
 
     // relater.go:2837
-    fn get_type_of_property_in_type(&mut self, t: P<Type>, name: &str) -> P<Type> {
+    fn get_type_of_property_in_type(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        name: &str,
+    ) -> P<'db, Type<'db>> {
         let t = self.get_apparent_type(t);
         let prop = if t.flags().intersects(TypeFlags::UnionOrIntersection) {
             self.get_property_of_union_or_intersection_type(t, name, false)
@@ -589,21 +603,31 @@ impl Checker {
 
 // relater.go:2855
 // container is nil-able (Go only dereferences it after checking prop.ValueDeclaration).
-pub fn should_check_as_excess_property(prop: P<Symbol>, container: Option<P<Symbol>>) -> bool {
+pub fn should_check_as_excess_property<'db>(
+    prop: P<'db, Symbol<'db>>,
+    container: Option<P<'db, Symbol<'db>>>,
+) -> bool {
     prop.value_declaration().is_some()
         && container.unwrap().value_declaration().is_some()
         && prop.value_declaration().unwrap().parent() == container.unwrap().value_declaration()
 }
 
 // relater.go:2859
-pub fn is_ignored_jsx_property(source: P<Type>, source_prop: P<Symbol>) -> bool {
+pub fn is_ignored_jsx_property<'db>(
+    source: P<'db, Type<'db>>,
+    source_prop: P<'db, Symbol<'db>>,
+) -> bool {
     source.object_flags().intersects(ObjectFlags::JsxAttributes)
         && is_hyphenated_jsx_name(source_prop.name())
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // relater.go:2863
-    pub(crate) fn is_type_subset_of(&mut self, source: P<Type>, target: P<Type>) -> bool {
+    pub(crate) fn is_type_subset_of(
+        &mut self,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
+    ) -> bool {
         source == target
             || source.flags().intersects(TypeFlags::Never)
             || target.flags().intersects(TypeFlags::Union)
@@ -611,7 +635,11 @@ impl Checker {
     }
 
     // relater.go:2867
-    fn is_type_subset_of_union(&mut self, source: P<Type>, target: P<Type>) -> bool {
+    fn is_type_subset_of_union(
+        &mut self,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
+    ) -> bool {
         if source.flags().intersects(TypeFlags::Union) {
             let (source_types, mut target_types) = (source.types(), target.types());
             if source_types.len() > target_types.len() {
@@ -652,13 +680,13 @@ impl Checker {
     }
 }
 
-impl Relater {
+impl<'db> Relater<'db> {
     // relater.go:2882
     fn union_or_intersection_related_to(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
@@ -738,7 +766,7 @@ impl Relater {
         {
             let source_types = source.types();
             let mut changed = false;
-            let mut constraints: Vec<P<Type>> = Vec::with_capacity(source_types.len());
+            let mut constraints: Vec<P<'db, Type<'db>>> = Vec::with_capacity(source_types.len());
             constraints.extend(source_types.iter().map(|&t| {
                 let mapped = if t.flags().intersects(TypeFlags::Instantiable) {
                     let constraint = c.get_base_constraint_of_type(t);
@@ -796,9 +824,9 @@ impl Relater {
     // relater.go:2951
     fn some_type_related_to_type(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
@@ -830,9 +858,9 @@ impl Relater {
     // relater.go:2965
     fn each_type_related_to_type(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
@@ -841,7 +869,7 @@ impl Relater {
         // We strip `undefined` from the target if the `source` trivially doesn't contain it for our correspondence-checking fastpath
         // since `undefined` is frequently added by optionality and would otherwise spoil a potentially useful correspondence
         let stripped_target = Self::get_undefined_stripped_target_if_needed(c, source, target);
-        let mut stripped_types: &[P<Type>] = &[];
+        let mut stripped_types: &[P<'db, Type<'db>>] = &[];
         if stripped_target.flags().intersects(TypeFlags::Union) {
             stripped_types = stripped_target.types();
         }
@@ -911,10 +939,10 @@ impl Relater {
 
     // relater.go:2997
     fn get_undefined_stripped_target_if_needed(
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
-    ) -> P<Type> {
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         if source.flags().intersects(TypeFlags::Union)
             && target.flags().intersects(TypeFlags::Union)
             && !source.types()[0].flags().intersects(TypeFlags::Undefined)
@@ -936,9 +964,9 @@ impl Relater {
     )]
     fn type_related_to_some_type(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
@@ -1039,9 +1067,9 @@ impl Relater {
     )]
     fn type_related_to_some_type_worker(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         report_errors: bool,
         intersection_state: IntersectionState,
         outcome: &mut (u8, u8, u32),
@@ -1072,7 +1100,7 @@ impl Relater {
                 } else {
                     source.as_literal_type().regular_type()
                 };
-                let mut primitive: Option<P<Type>> = None;
+                let mut primitive: Option<P<'db, Type<'db>>> = None;
                 if source.flags().intersects(TypeFlags::StringLiteral) {
                     primitive = Some(c.string_type);
                 } else if source.flags().intersects(TypeFlags::NumberLiteral) {
@@ -1216,9 +1244,9 @@ impl Relater {
     // relater.go:3063
     fn type_related_to_each_type(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
@@ -1249,9 +1277,9 @@ impl Relater {
     // relater.go:3076
     fn each_type_related_to_some_type(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
     ) -> Ternary {
         let mut result = Ternary::TRUE;
         let source_types = source.types();
@@ -1283,9 +1311,9 @@ impl Relater {
     // relater.go:3094
     fn recursive_type_related_to(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         report_errors: bool,
         intersection_state: IntersectionState,
         recursion_flags: RecursionFlags,
@@ -1475,7 +1503,7 @@ impl Relater {
     // relater.go:3201
     fn reset_maybe_stack(
         &self,
-        c: &mut Checker,
+        c: &mut Checker<'db>,
         stack: &mut MaybeStack,
         maybe_start: usize,
         propagating_variance_flags: RelationComparisonResult,
@@ -1500,12 +1528,12 @@ impl Relater {
     }
 
     // relater.go:3212
-    fn get_error_state(&self, _c: &mut Checker) -> ErrorState {
+    fn get_error_state(&self, _c: &mut Checker<'db>) -> ErrorState<'db> {
         ErrorState { error_chain: self.error_chain.get(), related_head: self.related_head.get() }
     }
 
     // relater.go:3219
-    fn restore_error_state(&self, _c: &mut Checker, e: ErrorState) {
+    fn restore_error_state(&self, _c: &mut Checker<'db>, e: ErrorState<'db>) {
         self.error_chain.set(e.error_chain);
         self.related_head.set(e.related_head);
     }
@@ -1521,9 +1549,9 @@ impl Relater {
     )]
     fn structured_type_related_to(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
@@ -1565,9 +1593,9 @@ impl Relater {
 
     fn structured_type_related_to_body(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
@@ -1598,12 +1626,12 @@ impl Relater {
                     || source.flags().intersects(TypeFlags::TypeParameter)
                         && target.flags().intersects(TypeFlags::Union))
             {
-                let source_types: &[P<Type>] = if source.flags().intersects(TypeFlags::Intersection)
-                {
-                    source.types()
-                } else {
-                    std::slice::from_ref(&source)
-                };
+                let source_types: &[P<'db, Type<'db>>] =
+                    if source.flags().intersects(TypeFlags::Intersection) {
+                        source.types()
+                    } else {
+                        std::slice::from_ref(&source)
+                    };
                 let constraint = c.get_effective_constraint_of_intersection(
                     source_types,
                     target.flags().intersects(TypeFlags::Union),
@@ -1691,9 +1719,9 @@ impl Relater {
 
     // relater.go:3286
     fn is_source_intersection_needing_extra_check(
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
     ) -> bool {
         source.flags().intersects(TypeFlags::Intersection)
             && c.get_apparent_type(source).flags().intersects(TypeFlags::StructuredType)
@@ -1707,15 +1735,15 @@ impl Relater {
     // reports whether the returned Ternary is final; otherwise a structural comparison should follow.
     fn relate_variances(
         &self,
-        c: &mut Checker,
-        source_type_arguments: &[P<Type>],
-        target_type_arguments: &[P<Type>],
+        c: &mut Checker<'db>,
+        source_type_arguments: &[P<'db, Type<'db>>],
+        target_type_arguments: &[P<'db, Type<'db>>],
         variances: &[VarianceFlags],
         report_errors: bool,
         intersection_state: IntersectionState,
-        save_error_state: ErrorState,
+        save_error_state: ErrorState<'db>,
         variance_check_failed: &mut bool,
-        original_error_chain: &mut Option<P<ErrorChain>>,
+        original_error_chain: &mut Option<P<'db, ErrorChain<'db>>>,
     ) -> (Ternary, bool) {
         let result = self.type_arguments_related_to(
             c,
@@ -1776,16 +1804,16 @@ impl Relater {
     // relater.go:3293
     fn structured_type_related_to_worker(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
         let mut source = source;
         let mut result: Ternary;
         let mut variance_check_failed = false;
-        let mut original_error_chain: Option<P<ErrorChain>> = None;
+        let mut original_error_chain: Option<P<'db, ErrorChain<'db>>> = None;
         let save_error_state = self.get_error_state(c);
         if self.relation == Relation::Identity {
             // We've already checked that source.flags and target.flags are identical
@@ -2388,7 +2416,7 @@ impl Relater {
                     let source_keys = c.get_index_type_ex(source, IndexFlags::NoIndexSignatures);
                     let include_optional =
                         modifiers.intersects(MappedTypeModifiers::IncludeOptional);
-                    let mut filtered_by_applicability: Option<P<Type>> = None;
+                    let mut filtered_by_applicability: Option<P<'db, Type<'db>>> = None;
                     if include_optional {
                         filtered_by_applicability =
                             c.intersect_types(Some(target_keys), Some(source_keys));
@@ -2597,10 +2625,11 @@ impl Relater {
                 let target_conditional = t.as_conditional_type();
                 let source_params = source_conditional.root.unwrap().infer_type_parameters.get();
                 let mut source_extends = source_conditional.extends_type.unwrap();
-                let mut mapper: Option<P<TypeMapper>> = None;
+                let mut mapper: Option<P<'db, TypeMapper<'db>>> = None;
                 if !source_params.is_empty() {
                     // If the source has infer type parameters, we instantiate them in the context of the target
                     let ctx = checker::Checker::new_inference_context(
+                        c.db,
                         source_params,
                         None, /*signature*/
                         InferenceFlags::None,
@@ -2613,8 +2642,8 @@ impl Relater {
                         InferencePriority::NO_CONSTRAINTS | InferencePriority::ALWAYS_STRICT,
                         false,
                     );
-                    source_extends = c.instantiate_type(source_extends, ctx.mapper());
-                    mapper = ctx.mapper();
+                    source_extends = c.instantiate_type(source_extends, ctx.mapper(c.db));
+                    mapper = ctx.mapper(c.db);
                 }
                 if c.is_type_identical_to(source_extends, target_conditional.extends_type.unwrap())
                     && (self.is_related_to(
@@ -2936,9 +2965,9 @@ impl Relater {
     // relater.go:3935
     fn type_arguments_related_to(
         &self,
-        c: &mut Checker,
-        sources: &[P<Type>],
-        targets: &[P<Type>],
+        c: &mut Checker<'db>,
+        sources: &[P<'db, Type<'db>>],
+        targets: &[P<'db, Type<'db>>],
         variances: &[VarianceFlags],
         report_errors: bool,
         intersection_state: IntersectionState,
@@ -3068,9 +3097,9 @@ impl Relater {
     // relater.go:4004
     fn mapped_type_related_to(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         report_errors: bool,
     ) -> Ternary {
         let modifiers_related = self.relation == Relation::Comparable
@@ -3099,7 +3128,8 @@ impl Relater {
             if result != Ternary::FALSE {
                 let source_type_parameter = c.get_type_parameter_from_mapped_type(source);
                 let target_type_parameter = c.get_type_parameter_from_mapped_type(target);
-                let mapper = new_simple_type_mapper(source_type_parameter, target_type_parameter);
+                let mapper =
+                    new_simple_type_mapper(c.db, source_type_parameter, target_type_parameter);
                 let source_name_type = c.get_name_type_from_mapped_type(source);
                 let source_name_type = instantiate_type_or_nil(c, source_name_type, Some(mapper));
                 let target_name_type = c.get_name_type_from_mapped_type(target);
@@ -3125,9 +3155,9 @@ impl Relater {
     // relater.go:4021
     fn type_related_to_discriminated_type(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
     ) -> Ternary {
         // 1. Generate the combinations of discriminant properties & types 'source' can satisfy.
         //    a. If the number of combinations is above a set limit, the comparison is too complex.
@@ -3159,7 +3189,7 @@ impl Relater {
             }
         }
         // Compute the set of types for each discriminant property.
-        let mut source_discriminant_types: Vec<Vec<P<Type>>> =
+        let mut source_discriminant_types: Vec<Vec<P<'db, Type<'db>>>> =
             vec![Vec::new(); source_properties_filtered.len()];
         let mut excluded_properties: Set<String> = Set::new();
         for (i, &source_property) in source_properties_filtered.iter().enumerate() {
@@ -3168,9 +3198,11 @@ impl Relater {
             excluded_properties.add(source_property.name().to_string());
         }
         // Build the cartesian product
-        let mut discriminant_combinations: Vec<Vec<P<Type>>> = Vec::with_capacity(num_combinations);
+        let mut discriminant_combinations: Vec<Vec<P<'db, Type<'db>>>> =
+            Vec::with_capacity(num_combinations);
         for i in 0..num_combinations {
-            let mut combination: Vec<Option<P<Type>>> = vec![None; source_discriminant_types.len()];
+            let mut combination: Vec<Option<P<'db, Type<'db>>>> =
+                vec![None; source_discriminant_types.len()];
             let mut n = i;
             for (j, element) in source_discriminant_types.iter().enumerate().rev() {
                 let source_types = element;
@@ -3182,7 +3214,7 @@ impl Relater {
         }
         // Match each combination of the cartesian product of discriminant properties to one or more
         // constituents of 'target'. If any combination does not have a match then 'source' is not relatable.
-        let mut matching_types: Vec<P<Type>> = Vec::new();
+        let mut matching_types: Vec<P<'db, Type<'db>>> = Vec::new();
         for combination in &discriminant_combinations {
             let mut has_match = false;
             'outer: for &t in target.types() {
@@ -3286,9 +3318,9 @@ impl Relater {
     // relater.go:4132
     fn properties_related_to(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         report_errors: bool,
         excluded_properties: &Set<String>,
         optionals_only: bool,
@@ -3505,16 +3537,16 @@ impl Relater {
     )]
     fn properties_related_to_rest(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         report_errors: bool,
         excluded_properties: &Set<String>,
         optionals_only: bool,
         intersection_state: IntersectionState,
         require_optional_properties: bool,
-        unmatched_property: Option<P<Symbol>>,
-        found: &[Option<Option<P<Symbol>>>],
+        unmatched_property: Option<P<'db, Symbol<'db>>>,
+        found: &[Option<Option<P<'db, Symbol<'db>>>>],
     ) -> Ternary {
         let mut result = Ternary::TRUE;
         if let Some(unmatched_property) = unmatched_property {
@@ -3726,12 +3758,15 @@ impl Relater {
     // relater.go:4302
     fn property_related_to(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
-        source_prop: P<Symbol>,
-        target_prop: P<Symbol>,
-        get_type_of_source_property: impl FnMut(&mut Checker, P<Symbol>) -> P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
+        source_prop: P<'db, Symbol<'db>>,
+        target_prop: P<'db, Symbol<'db>>,
+        get_type_of_source_property: impl FnMut(
+            &mut Checker<'db>,
+            P<'db, Symbol<'db>>,
+        ) -> P<'db, Type<'db>>,
         report_errors: bool,
         intersection_state: IntersectionState,
         skip_optional: bool,
@@ -3866,10 +3901,13 @@ impl Relater {
     // relater.go:4366
     fn is_property_symbol_type_related(
         &self,
-        c: &mut Checker,
-        source_prop: P<Symbol>,
-        target_prop: P<Symbol>,
-        mut get_type_of_source_property: impl FnMut(&mut Checker, P<Symbol>) -> P<Type>,
+        c: &mut Checker<'db>,
+        source_prop: P<'db, Symbol<'db>>,
+        target_prop: P<'db, Symbol<'db>>,
+        mut get_type_of_source_property: impl FnMut(
+            &mut Checker<'db>,
+            P<'db, Symbol<'db>>,
+        ) -> P<'db, Type<'db>>,
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
@@ -3901,10 +3939,10 @@ impl Relater {
     // relater.go:4377
     fn report_unmatched_property(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
-        unmatched_property: P<Symbol>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
+        unmatched_property: P<'db, Symbol<'db>>,
         require_optional_properties: bool,
     ) {
         // give specific error in case where private names have the same description
@@ -3941,6 +3979,7 @@ impl Relater {
             let first_declaration = unmatched_property.declarations().first().copied();
             if let Some(first_declaration) = first_declaration {
                 let diagnostic = create_diagnostic_for_node(
+                    c.db,
                     Some(first_declaration),
                     &diagnostics::X_0_IS_DECLARED_HERE,
                     &[&prop_name],
@@ -3973,9 +4012,9 @@ impl Relater {
     // relater.go:4411
     fn try_elaborate_array_like_errors(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         report_errors: bool,
     ) -> bool {
         /*
@@ -4013,9 +4052,9 @@ impl Relater {
     // relater.go:4440
     fn try_elaborate_errors_for_primitives_and_objects(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
     ) {
         if (source == c.global_string_type && target == c.string_type)
             || (source == c.global_number_type && target == c.number_type)
@@ -4031,9 +4070,9 @@ impl Relater {
     // relater.go:4449
     fn properties_identical_to(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         excluded_properties: &Set<String>,
     ) -> Ternary {
         if !source.flags().intersects(TypeFlags::Object)
@@ -4072,9 +4111,9 @@ impl Relater {
     // relater.go:4473
     fn signatures_related_to(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         kind: SignatureKind,
         report_errors: bool,
         intersection_state: IntersectionState,
@@ -4198,9 +4237,9 @@ impl Relater {
     // relater.go:4550
     fn constructor_visibilities_are_compatible(
         &self,
-        c: &mut Checker,
-        source_signature: P<Signature>,
-        target_signature: P<Signature>,
+        c: &mut Checker<'db>,
+        source_signature: P<'db, Signature<'db>>,
+        target_signature: P<'db, Signature<'db>>,
         report_errors: bool,
     ) -> bool {
         let (Some(source_declaration), Some(target_declaration)) =
@@ -4242,9 +4281,9 @@ impl Relater {
     // relater.go:4575
     fn signature_related_to(
         &self,
-        c: &mut Checker,
-        source: P<Signature>,
-        target: P<Signature>,
+        c: &mut Checker<'db>,
+        source: P<'db, Signature<'db>>,
+        target: P<'db, Signature<'db>>,
         erase: bool,
         report_errors: bool,
         intersection_state: IntersectionState,
@@ -4262,9 +4301,10 @@ impl Relater {
             target = c.get_erased_signature(target);
         }
         let is_related_to_worker = self.comparer(intersection_state);
-        let mut reporter = |c: &mut Checker, message: &'static Message, args: &[&dyn Display]| {
-            self.report_error(c, message, args);
-        };
+        let mut reporter =
+            |c: &mut Checker<'db>, message: &'static Message, args: &[&dyn Display]| {
+                self.report_error(c, message, args);
+            };
         c.compare_signatures_related(
             source,
             target,
@@ -4279,9 +4319,9 @@ impl Relater {
     // relater.go:4593
     fn signatures_identical_to(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         kind: SignatureKind,
     ) -> Ternary {
         let source_signatures = c.get_signatures_of_type(source, kind);
@@ -4310,9 +4350,9 @@ impl Relater {
     // relater.go:4610
     fn index_signatures_related_to(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         source_is_primitive: bool,
         report_errors: bool,
         intersection_state: IntersectionState,
@@ -4364,9 +4404,9 @@ impl Relater {
     // relater.go:4635
     fn type_related_to_index_info(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target_info: P<IndexInfo>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target_info: P<'db, IndexInfo<'db>>,
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
@@ -4409,13 +4449,13 @@ impl Relater {
     }
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // Return true if the type was inferred from
     //   - an object literal, object type literal, enum type, or a value module and has no call or construct signatures, or
     //   - a JS expando object literal or a rest type, or
     //   - a reverse mapped type with a source for which one of the above is true.
     // relater.go:4656
-    pub(crate) fn is_object_type_with_inferable_index(&mut self, t: P<Type>) -> bool {
+    pub(crate) fn is_object_type_with_inferable_index(&mut self, t: P<'db, Type<'db>>) -> bool {
         if t.flags().intersects(TypeFlags::Intersection) {
             if t.types().iter().any(|&t| !self.is_object_type_with_inferable_index(t)) {
                 return false;
@@ -4438,13 +4478,13 @@ impl Checker {
     }
 }
 
-impl Relater {
+impl<'db> Relater<'db> {
     // relater.go:4666
     fn members_related_to_index_info(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target_info: P<IndexInfo>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target_info: P<'db, IndexInfo<'db>>,
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
@@ -4527,9 +4567,9 @@ impl Relater {
     // relater.go:4710
     fn index_info_related_to(
         &self,
-        c: &mut Checker,
-        source_info: P<IndexInfo>,
-        target_info: P<IndexInfo>,
+        c: &mut Checker<'db>,
+        source_info: P<'db, IndexInfo<'db>>,
+        target_info: P<'db, IndexInfo<'db>>,
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
@@ -4566,9 +4606,9 @@ impl Relater {
     // relater.go:4722
     fn index_signatures_identical_to(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
     ) -> Ternary {
         let source_infos = c.get_index_infos_of_type(source);
         let target_infos = c.get_index_infos_of_type(target);
@@ -4600,11 +4640,11 @@ impl Relater {
     // relater.go:4737
     fn report_error_results(
         &self,
-        c: &mut Checker,
-        original_source: P<Type>,
-        original_target: P<Type>,
-        source: P<Type>,
-        target: P<Type>,
+        c: &mut Checker<'db>,
+        original_source: P<'db, Type<'db>>,
+        original_target: P<'db, Type<'db>>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
         head_message: Option<&'static Message>,
     ) {
         let mut source = source;
@@ -4652,7 +4692,7 @@ impl Relater {
             && original_target.object_flags_lazy().intersects(ObjectFlags::IsNeverIntersection)
         {
             let mut message = &diagnostics::THE_INTERSECTION_0_WAS_REDUCED_TO_NEVER_BECAUSE_PROPERTY_1_HAS_CONFLICTING_TYPES_IN_SOME_CONSTITUENTS;
-            let mut prop: Option<P<Symbol>> = None;
+            let mut prop: Option<P<'db, Symbol<'db>>> = None;
             if let Some(p) = c
                 .get_properties_of_union_or_intersection_type(original_target)
                 .iter()
@@ -4687,13 +4727,16 @@ impl Relater {
             && c.get_constraint_of_type(source).is_none()
         {
             let synthetic_param = c.clone_type_parameter(source);
-            let constraint =
-                c.instantiate_type(target, Some(new_simple_type_mapper(source, synthetic_param)));
+            let constraint = c.instantiate_type(
+                target,
+                Some(new_simple_type_mapper(c.db, source, synthetic_param)),
+            );
             synthetic_param.as_type_parameter().constraint.set(Some(constraint));
             if c.has_non_circular_base_constraint(synthetic_param) {
                 let target_constraint_string = c.type_to_string_exported(target);
                 let first_declaration = source.symbol().unwrap().declarations()[0];
                 let diagnostic = new_diagnostic_for_node(
+                    c.db,
                     Some(first_declaration),
                     Some(&diagnostics::THIS_TYPE_PARAMETER_MIGHT_NEED_AN_EXTENDS_0_CONSTRAINT),
                     &[&target_constraint_string],
@@ -4706,10 +4749,10 @@ impl Relater {
     // relater.go:4783
     fn report_relation_error(
         &self,
-        c: &mut Checker,
+        c: &mut Checker<'db>,
         message: Option<&'static Message>,
-        source: P<Type>,
-        target: P<Type>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
     ) {
         let (source_type, target_type) = c.get_type_names_for_error_display(source, target);
         let mut generalized_source = source;
@@ -4826,7 +4869,7 @@ impl Relater {
     }
 
     // relater.go:4864
-    fn report_error(&self, c: &mut Checker, message: &'static Message, args: &[&dyn Display]) {
+    fn report_error(&self, c: &mut Checker<'db>, message: &'static Message, args: &[&dyn Display]) {
         let mut message = message;
         let mut args = diagnostics::stringify_args(args);
         if std::ptr::eq(message, &raw const diagnostics::TYPES_OF_PROPERTY_0_ARE_INCOMPATIBLE) {
@@ -4886,7 +4929,7 @@ impl Relater {
                 return;
             }
         }
-        self.error_chain.set(Some(P::new(ErrorChain {
+        self.error_chain.set(Some(c.db.record(ErrorChain {
             next: self.error_chain.get(),
             message,
             args,
@@ -4918,9 +4961,9 @@ pub fn add_to_dotted_name(head: &str, tail: &str) -> String {
     prefix.to_string() + &head + "." + suffix
 }
 
-impl Relater {
+impl<'db> Relater<'db> {
     // relater.go:4934
-    fn get_chain_message(&self, _c: &mut Checker, index: usize) -> Option<&'static Message> {
+    fn get_chain_message(&self, _c: &mut Checker<'db>, index: usize) -> Option<&'static Message> {
         let mut index = index;
         let mut e = self.error_chain.get();
         loop {
@@ -4937,7 +4980,7 @@ impl Relater {
     // given arguments (where nil acts as a wildcard).
     // relater.go:4950
     // args: &[&dyn Display] -> &[Option<&str>] (Go passes nil as a wildcard; stored chain args are strings).
-    fn chain_args_match(&self, _c: &mut Checker, args: &[Option<&str>]) -> bool {
+    fn chain_args_match(&self, _c: &mut Checker<'db>, args: &[Option<&str>]) -> bool {
         let chain = self.error_chain.get().unwrap();
         !args.iter().enumerate().any(|(i, a)| {
             if let Some(a) = a
@@ -4973,7 +5016,7 @@ pub fn is_conversion_or_interface_implementation_message(message: &'static Messa
 }
 
 // relater.go:4976
-pub fn chain_depth(chain: Option<P<ErrorChain>>) -> usize {
+pub fn chain_depth<'db>(chain: Option<P<'db, ErrorChain<'db>>>) -> usize {
     let mut chain = chain;
     let mut depth = 0;
     while let Some(c) = chain {
@@ -4983,7 +5026,7 @@ pub fn chain_depth(chain: Option<P<ErrorChain>>) -> usize {
     depth
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // An object type S is considered to be derived from an object type T if
     // S is a union type and every constituent of S is derived from T,
     // T is a union type and S is derived from at least one constituent of T, or
@@ -4995,7 +5038,11 @@ impl Checker {
     // Note that this check ignores type parameters and only considers the
     // inheritance hierarchy.
     // relater.go:4995
-    pub(crate) fn is_type_derived_from(&mut self, source: P<Type>, target: P<Type>) -> bool {
+    pub(crate) fn is_type_derived_from(
+        &mut self,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
+    ) -> bool {
         if source.flags().intersects(TypeFlags::Union) {
             !(source
                 .as_union_type()
@@ -5035,7 +5082,7 @@ impl Checker {
     }
 
     // relater.go:5026
-    fn is_distribution_dependent(&mut self, root: P<ConditionalRoot>) -> bool {
+    fn is_distribution_dependent(&mut self, root: P<'db, ConditionalRoot<'db>>) -> bool {
         let check_type = root.check_type.unwrap();
         let node = root.node.as_ref().unwrap().as_conditional_type_node();
         root.is_distributive
@@ -5044,7 +5091,7 @@ impl Checker {
     }
 }
 
-impl Relater {
+impl<'db> Relater<'db> {
     // relater.go:5030
     #[expect(
         clippy::unused_self,
@@ -5052,9 +5099,9 @@ impl Relater {
     )]
     fn trace_unions_or_intersections_too_large(
         &self,
-        _c: &mut Checker,
-        _source: P<Type>,
-        _target: P<Type>,
+        _c: &mut Checker<'db>,
+        _source: P<'db, Type<'db>>,
+        _target: P<'db, Type<'db>>,
     ) {
         // Only reports to the tracer, which is not ported.
     }

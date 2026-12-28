@@ -50,18 +50,19 @@ pub fn check_baseline(failures: &mut Vec<String>, subfolder: &str, name: &str, a
     }
 }
 
-struct TestCommandLineParser {
+struct TestCommandLineParser<'db> {
     file_names: Vec<String>,
     options: OrderedMap<String, CompilerOptionsValue>,
-    errors: Vec<P<Diagnostic>>,
+    errors: Vec<P<'db, Diagnostic<'db>>>,
 }
 
-fn parse_command_line_test_worker(
+fn parse_command_line_test_worker<'db>(
+    db: tsrs_tsoptions::ConfigDb<'db>,
     decls: &[&'static CommandLineOption],
     command_line: &[String],
     fs: Option<&dyn FS>,
     current_directory: &str,
-) -> TestCommandLineParser {
+) -> TestCommandLineParser<'db> {
     let diagnostics = (!decls.is_empty()).then(|| get_parse_command_line_worker_diagnostics(decls));
     let mut parser = CommandLineParser {
         current_directory: current_directory.to_string(),
@@ -76,7 +77,7 @@ fn parse_command_line_test_worker(
     };
 
     parser.options_map = get_name_map_from_list(parser.options_declarations());
-    parser.parse_strings(command_line, fs);
+    parser.parse_strings(db, command_line, fs);
     TestCommandLineParser {
         file_names: parser.file_names,
         options: parser.options,
@@ -148,9 +149,12 @@ fn assert_parse_result(
     command_line: &[String],
     opt_decls: &[&'static CommandLineOption],
 ) {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let test_name = format!("{scenario_kind}/{name}");
     let cwd = std::env::temp_dir();
     let parsed = parse_command_line_test_worker(
+        db,
         opt_decls,
         command_line,
         Some(tsrs_vfs::osvfs::fs()),
@@ -169,6 +173,8 @@ fn assert_parse_result(
 }
 
 fn assert_build_parse_result(failures: &mut Vec<String>, name: &str, command_line: &[String]) {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let test_name = format!("parseBuildOptions/{name}");
     let testdata = repo_root().join("ts-ref/tsc/testdata");
     let host = new_vfs_parse_config_host(
@@ -176,7 +182,7 @@ fn assert_build_parse_result(failures: &mut Vec<String>, name: &str, command_lin
         &tspath::normalize_slashes(&testdata.to_string_lossy()),
         true,
     );
-    let parsed = parse_build_command_line(command_line, &host);
+    let parsed = parse_build_command_line(db, command_line, &host);
 
     let new_baseline_projects = parsed.projects.join(",");
     let o = json::marshal(&build_options_to_json(&parsed.build_options)).unwrap();
@@ -291,6 +297,8 @@ fn test_command_line_parse_result() {
 
 #[test]
 fn test_removed_watch_options() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let host = new_vfs_parse_config_host(&[], "/project", true);
     for option in [
         "watchInterval",
@@ -302,10 +310,10 @@ fn test_removed_watch_options() {
         "excludeFiles",
     ] {
         let command_line = args(&["--watch", &format!("--{option}")]);
-        let parsed = parse_command_line(&command_line, &host);
+        let parsed = parse_command_line(db, &command_line, &host);
         assert!(parsed.compiler_options().unwrap().watch.is_true());
         assert_eq!(parsed.errors.len(), 1);
-        let build = parse_build_command_line(&command_line, &host);
+        let build = parse_build_command_line(db, &command_line, &host);
         assert!(build.compiler_options.watch.is_true());
         assert_eq!(build.errors.len(), 1);
         let output = format!(
@@ -326,23 +334,32 @@ fn test_removed_watch_options() {
 
 #[test]
 fn test_response_file_does_not_panic() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     // Passing `@` with an empty or relative filename should not panic.
     // It should produce a diagnostic error instead.
     let cwd = tspath::normalize_slashes(&std::env::temp_dir().to_string_lossy());
     let parsed =
-        parse_command_line_test_worker(&[], &args(&["@"]), Some(tsrs_vfs::osvfs::fs()), &cwd);
+        parse_command_line_test_worker(db, &[], &args(&["@"]), Some(tsrs_vfs::osvfs::fs()), &cwd);
     assert!(!parsed.errors.is_empty(), "expected an error for empty response file name");
-    let parsed =
-        parse_command_line_test_worker(&[], &args(&["@blah"]), Some(tsrs_vfs::osvfs::fs()), &cwd);
+    let parsed = parse_command_line_test_worker(
+        db,
+        &[],
+        &args(&["@blah"]),
+        Some(tsrs_vfs::osvfs::fs()),
+        &cwd,
+    );
     assert!(!parsed.errors.is_empty(), "expected an error for non-existent response file");
 }
 
 #[test]
 fn test_response_file_parsing() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     for value in ["", "true", "false", "null"] {
         let text = format!("--runExternalCode {value} --strict");
         let host = new_vfs_parse_config_host(&[("/project/args.txt", &text)], "/project", true);
-        let parsed = parse_command_line(&args(&["@args.txt"]), &host);
+        let parsed = parse_command_line(db, &args(&["@args.txt"]), &host);
         assert_eq!(parsed.errors.len(), 1);
         assert_eq!(parsed.errors[0].code(), 6266);
         assert!(parsed.compiler_options().unwrap().strict.is_true());
@@ -354,7 +371,7 @@ fn test_response_file_parsing() {
         "/project",
         true,
     );
-    let parsed = parse_command_line(&args(&["@args.txt"]), &host);
+    let parsed = parse_command_line(db, &args(&["@args.txt"]), &host);
     assert_eq!(parsed.errors.len(), 0);
     assert!(parsed.compiler_options().unwrap().strict.is_true());
     assert_eq!(parsed.compiler_options().unwrap().out_dir, "/project/dist");
@@ -372,7 +389,7 @@ fn test_response_file_parsing() {
         "/project",
         true,
     );
-    let parsed = parse_command_line(&args(&["@args.txt"]), &host);
+    let parsed = parse_command_line(db, &args(&["@args.txt"]), &host);
     assert_eq!(parsed.errors.len(), 1);
     assert_eq!(parsed.errors[0].code(), diagnostics::NETWORK_PATH_0_IS_NOT_SUPPORTED.code());
     assert_eq!(parsed.compiler_options().unwrap().pprof_dir, "");
@@ -387,7 +404,7 @@ fn test_response_file_parsing() {
         "/project",
         true,
     );
-    let parsed = parse_command_line(&args(&["@a.txt"]), &host);
+    let parsed = parse_command_line(db, &args(&["@a.txt"]), &host);
     assert_eq!(parsed.errors.len(), 0);
     assert!(parsed.compiler_options().unwrap().strict.is_true());
     assert_eq!(parsed.compiler_options().unwrap().out_dir, "/project/dist");
@@ -395,9 +412,11 @@ fn test_response_file_parsing() {
 
 #[test]
 fn test_parse_command_line_type_roots_relative_path() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let host =
         new_vfs_parse_config_host(&[("/home/project/bug.ts", "let x = 1;")], "/home/project", true);
-    let cmd_line = parse_command_line(&args(&["--typeRoots", "t", "bug.ts"]), &host);
+    let cmd_line = parse_command_line(db, &args(&["--typeRoots", "t", "bug.ts"]), &host);
     let options = cmd_line.compiler_options().unwrap();
     let type_roots = options.type_roots.as_ref().expect("typeRoots should not be nil");
     assert_eq!(type_roots.len(), 1);

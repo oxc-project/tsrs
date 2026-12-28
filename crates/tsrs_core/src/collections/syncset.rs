@@ -52,10 +52,10 @@ impl<T: Hash + Eq + Clone> SyncSet<T> {
     }
 }
 
-impl SyncSet<&'static str> {
+impl<'db> SyncSet<&'db str> {
     /// Copies each spelling once into the inserting thread's arena. All participating
     /// arenas must outlive the set and every use of its strings.
-    pub fn intern(&self, text: &str) -> &'static str {
-        self.m.intern(text)
+    pub fn intern(&self, db: &'db crate::arena::GraphArena<impl Sized>, text: &str) -> &'db str {
+        self.m.intern(db, text)
     }
 }

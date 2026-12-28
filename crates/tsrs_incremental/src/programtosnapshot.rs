@@ -17,11 +17,11 @@ use crate::snapshot::{
 };
 
 // programtosnapshot.go:16
-pub fn program_to_snapshot(
-    program: &CompilerProgram,
-    old_program: Option<&Program>,
+pub fn program_to_snapshot<'db>(
+    program: &CompilerProgram<'db>,
+    old_program: Option<&Program<'db>>,
     hash_with_text: bool,
-) -> Arc<Snapshot> {
+) -> Arc<Snapshot<'db>> {
     if let Some(old_program) = old_program
         && old_program.compiler_program().is_some_and(|p| std::ptr::eq(p, program))
     {
@@ -56,21 +56,21 @@ pub fn program_to_snapshot(
 }
 
 // What computeProgramFileChanges' per-file function stores into the snapshot besides the file info and references.
-struct FileChange {
+struct FileChange<'db> {
     add_to_change_set: bool,
     // The old state had the file affecting the global scope and the new program does not (handle_global_scope_change).
     global_scope_lost: bool,
-    emit_diagnostics: Option<DiagnosticsCache>,
-    semantic_diagnostics: Option<DiagnosticsCache>,
+    emit_diagnostics: Option<DiagnosticsCache<'db>>,
+    semantic_diagnostics: Option<DiagnosticsCache<'db>>,
     emit_signature: Option<EmitSignature>,
     // tsrs-only: the file changed and its old or new text declares an interface, or the old text is unknown.
     declares_interface_before_or_after: bool,
 }
 
-struct ToProgramSnapshot<'a> {
-    program: &'a CompilerProgram,
-    old_program: Option<&'a Program>,
-    snapshot: &'a Snapshot,
+struct ToProgramSnapshot<'db, 'a> {
+    program: &'a CompilerProgram<'db>,
+    old_program: Option<&'a Program<'db>>,
+    snapshot: &'a Snapshot<'db>,
     global_file_removed: bool,
     // Files of the old state that the new program does not have (compute_program_file_changes).
     has_deleted_files: bool,
@@ -92,7 +92,10 @@ fn for_each_deleted_file(
 }
 
 // programtosnapshot.go:225
-pub fn global_file_order_changed(old_snapshot: &Snapshot, new_snapshot: &Snapshot) -> bool {
+pub fn global_file_order_changed<'db>(
+    old_snapshot: &Snapshot<'db>,
+    new_snapshot: &Snapshot<'db>,
+) -> bool {
     // tsrs-only: the same program order has the same files affecting the global scope in the same order, the answer
     // below; a watch cycle that keeps the file list skips the file info lookups.
     if old_snapshot.file_order == new_snapshot.file_order {
@@ -123,7 +126,7 @@ pub fn global_file_order_changed(old_snapshot: &Snapshot, new_snapshot: &Snapsho
     false
 }
 
-impl ToProgramSnapshot<'_> {
+impl<'db> ToProgramSnapshot<'db, '_> {
     // programtosnapshot.go:50
     fn reuse_from_old_program(&self) {
         if let Some(old_program) = self.old_program {
@@ -225,7 +228,7 @@ impl ToProgramSnapshot<'_> {
         // references. The module resolution is the old program's, and the reparsed file has the same imports, module
         // augmentation and ambient module names: every module symbol has the same declaring files. Looking up the
         // imports of every file again took 11 ms of a 50 ms one-file watch cycle on a 9.4k-file project.
-        let keeps_references = |file: P<SourceFile>| {
+        let keeps_references = |file: P<'db, SourceFile<'db>>| {
             old_compiler_program.is_some_and(|old_program| {
                 self.program.is_reuse_of(old_program)
                     && old_program.get_source_file_by_path(file.path()) == Some(file)
@@ -244,9 +247,9 @@ impl ToProgramSnapshot<'_> {
         // programtosnapshot.go:91: Go queues the per-file work on a work group and lets each function store into the
         // snapshot's sync maps. Here the per-file work runs on the program's worker pool and only reads shared state;
         // its results are stored in file order afterwards, so the maps are filled in the same order as a sequential run.
-        let compute = |file: P<SourceFile>,
-                       checker_references: Option<CheckerReferences>|
-         -> (FileInfo, Option<std::sync::Arc<RefSet>>, FileChange) {
+        let compute = |file: P<'db, SourceFile<'db>>,
+                       checker_references: Option<CheckerReferences<'db>>|
+         -> (FileInfo, Option<std::sync::Arc<RefSet>>, FileChange<'db>) {
             // programtosnapshot.go:94
             let old_file_info = old.and_then(|old| old.file_infos.load(file.path()));
             let version = match reused_version(old_compiler_program, old_file_info.as_ref(), file) {
@@ -394,7 +397,7 @@ impl ToProgramSnapshot<'_> {
                 change,
             )
         };
-        let results: Vec<(FileInfo, Option<std::sync::Arc<RefSet>>, FileChange)> =
+        let results: Vec<(FileInfo, Option<std::sync::Arc<RefSet>>, FileChange<'db>)> =
             if self.program.single_threaded() {
                 files.iter().map(|&file| compute(file, None)).collect()
             } else {
@@ -402,31 +405,24 @@ impl ToProgramSnapshot<'_> {
                 // The checker lookups first, one task per checker that holds its checker for all of its files (in file
                 // order) instead of 18 workers taking turns on 4 checker locks per file; then the rest of the per-file
                 // work on the worker pool. Without a pool of its own the program locks per file.
-                let checker_references: Vec<std::sync::OnceLock<CheckerReferences>> =
+                let checker_references: Vec<std::sync::OnceLock<CheckerReferences<'db>>> =
                     files.iter().map(|_| std::sync::OnceLock::new()).collect();
-                let looked_up: Vec<usize> = (0..files.len())
-                    .filter(|&i| !keeps_references(files[i]) && needs_checker_references(files[i]))
-                    .collect();
-                let looked_up_files: Vec<P<SourceFile>> =
+                let looked_up: Vec<usize> =
+                    (0..files.len()).filter(|&i| !keeps_references(files[i])).collect();
+                let looked_up_files: Vec<P<'db, SourceFile<'db>>> =
                     looked_up.iter().map(|&i| files[i]).collect();
-                let batched = if looked_up_files.is_empty() {
-                    true
-                } else {
-                    self.program.for_each_checker_group(
-                        &tsrs_compiler::Context::default(),
-                        &looked_up_files,
-                        |checker, j, file| {
-                            let _ = checker_references[looked_up[j]].set(checker_references_of(
-                                file,
-                                checker,
-                                &ambient_module_files_by_checker,
-                                include_ambient_references,
-                                &empty_ambient_module_files,
-                            ));
-                        },
-                    )
-                };
-                let checker_references: Vec<Option<CheckerReferences>> = checker_references
+                let batched = self.program.for_each_checker_group(
+                    &tsrs_compiler::Context::default(),
+                    &looked_up_files,
+                    |checker, j, file| {
+                        let _ = checker_references[looked_up[j]].set(checker_references_of(
+                            file,
+                            checker,
+                            &ambient_module_files_by_checker,
+                        ));
+                    },
+                );
+                let checker_references: Vec<Option<CheckerReferences<'db>>> = checker_references
                     .into_iter()
                     .map(|r| if batched { r.into_inner() } else { None })
                     .collect();
@@ -636,17 +632,17 @@ impl ToProgramSnapshot<'_> {
     }
 }
 
-fn contains_interface_declaration(file: P<SourceFile>) -> bool {
-    fn in_node(node: P<Node>) -> bool {
+fn contains_interface_declaration<'db>(file: P<'db, SourceFile<'db>>) -> bool {
+    fn in_node<'db>(node: P<'db, Node<'db>>) -> bool {
         ast::is_interface_declaration(node) || node.for_each_child(&mut in_node)
     }
-    fn in_statements(statements: &[P<Node>]) -> bool {
+    fn in_statements<'db>(statements: &[P<'db, Node<'db>>]) -> bool {
         statements.iter().any(|&statement| {
             ast::is_interface_declaration(statement)
                 || ast::is_module_declaration(statement) && in_module_body(statement)
         })
     }
-    fn in_module_body(module: P<Node>) -> bool {
+    fn in_module_body<'db>(module: P<'db, Node<'db>>) -> bool {
         match module.as_module_declaration().body() {
             Some(body) if ast::is_module_block(body) => in_statements(body.statements()),
             Some(body) if ast::is_module_declaration(body) => in_module_body(body),
@@ -663,7 +659,7 @@ fn contains_interface_declaration(file: P<SourceFile>) -> bool {
 }
 
 // programtosnapshot.go:235
-pub fn file_affects_global_scope(file: P<SourceFile>) -> bool {
+pub fn file_affects_global_scope<'db>(file: P<'db, SourceFile<'db>>) -> bool {
     tsrs_binder::bind_source_file(file);
     // if file contains anything that augments to global scope we need to build them as if
     // they are global files as well as module
@@ -688,10 +684,10 @@ pub fn file_affects_global_scope(file: P<SourceFile>) -> bool {
 
 // Collects the declaring files; referenced_files_of turns them into paths after releasing the checker.
 // programtosnapshot.go:259
-fn add_referenced_files_from_symbol(
-    file: P<SourceFile>,
-    referenced_files: &mut Vec<P<SourceFile>>,
-    symbol: Option<P<Symbol>>,
+fn add_referenced_files_from_symbol<'db>(
+    file: P<'db, SourceFile<'db>>,
+    referenced_files: &mut Vec<P<'db, SourceFile<'db>>>,
+    symbol: Option<P<'db, Symbol<'db>>>,
 ) {
     let Some(symbol) = symbol else { return };
     for &declaration in symbol.declarations() {
@@ -707,11 +703,11 @@ fn add_referenced_files_from_symbol(
 
 // Get the module source file and all augmenting files from the import name node from file
 // programtosnapshot.go:275
-fn add_referenced_files_from_import_literal(
-    file: P<SourceFile>,
-    referenced_files: &mut Vec<P<SourceFile>>,
-    checker: &mut Checker,
-    import_name: P<Node>,
+fn add_referenced_files_from_import_literal<'db>(
+    file: P<'db, SourceFile<'db>>,
+    referenced_files: &mut Vec<P<'db, SourceFile<'db>>>,
+    checker: &mut Checker<'db>,
+    import_name: P<'db, Node<'db>>,
 ) {
     let symbol = checker.get_symbol_at_location_exported(import_name);
     add_referenced_files_from_symbol(file, referenced_files, symbol);
@@ -719,7 +715,7 @@ fn add_referenced_files_from_import_literal(
 
 // Gets the path to reference file from file name, it could be resolvedPath if present otherwise path
 // programtosnapshot.go:281 (addReferencedFileFromFileName, returning the path it adds)
-fn referenced_file_path_from_file_name(program: &CompilerProgram, file_name: &str) -> Path {
+fn referenced_file_path_from_file_name(program: &CompilerProgram<'_>, file_name: &str) -> Path {
     let redirect = program.get_parse_file_redirect(file_name);
     if redirect.is_empty() {
         tspath::to_path(
@@ -738,32 +734,30 @@ fn referenced_file_path_from_file_name(program: &CompilerProgram, file_name: &st
 
 // The files declaring each checker's ambient modules (in order, as a set, and the set of their paths that every
 // reference set built from the program shares), keyed by the checker's address; the checkers outlive the loop.
-type AmbientModuleFiles = std::sync::Arc<(
-    Vec<P<SourceFile>>,
-    rustc_hash::FxHashSet<P<SourceFile>>,
+type AmbientModuleFiles<'db> = std::sync::Arc<(
+    Vec<P<'db, SourceFile<'db>>>,
+    rustc_hash::FxHashSet<P<'db, SourceFile<'db>>>,
     std::sync::Arc<Set<Path>>,
 )>;
-type AmbientModuleFilesByChecker =
-    std::sync::Mutex<rustc_hash::FxHashMap<usize, AmbientModuleFiles>>;
+type AmbientModuleFilesByChecker<'db> =
+    std::sync::Mutex<rustc_hash::FxHashMap<usize, AmbientModuleFiles<'db>>>;
 
 // The part of getReferencedFiles that needs the file's checker: the files declaring the symbols of the file's imports
 // and module augmentations, and the files declaring the checker's ambient modules (the file itself included;
 // referenced_files_of leaves it out).
-struct CheckerReferences {
-    import_files: Vec<P<SourceFile>>,
-    augmentation_files: Vec<P<SourceFile>>,
-    ambient_module_files: AmbientModuleFiles,
+struct CheckerReferences<'db> {
+    import_files: Vec<P<'db, SourceFile<'db>>>,
+    augmentation_files: Vec<P<'db, SourceFile<'db>>>,
+    ambient_module_files: AmbientModuleFiles<'db>,
 }
 
-fn checker_references_of(
-    file: P<SourceFile>,
-    checker: &mut Checker,
-    ambient_module_files_by_checker: &AmbientModuleFilesByChecker,
-    include_ambient_references: bool,
-    empty_ambient_module_files: &AmbientModuleFiles,
-) -> CheckerReferences {
-    let mut import_files: Vec<P<SourceFile>> = Vec::new();
-    let mut augmentation_files: Vec<P<SourceFile>> = Vec::new();
+fn checker_references_of<'db>(
+    file: P<'db, SourceFile<'db>>,
+    checker: &mut Checker<'db>,
+    ambient_module_files_by_checker: &AmbientModuleFilesByChecker<'db>,
+) -> CheckerReferences<'db> {
+    let mut import_files: Vec<P<'db, SourceFile<'db>>> = Vec::new();
+    let mut augmentation_files: Vec<P<'db, SourceFile<'db>>> = Vec::new();
     for &import_name in file.imports() {
         add_referenced_files_from_import_literal(file, &mut import_files, checker, import_name);
     }
@@ -779,36 +773,30 @@ fn checker_references_of(
             module_name,
         );
     }
-    let ambient_module_files = if include_ambient_references {
-        // From ambient modules. A checker's ambient modules and their declarations are fixed once it is initialized,
-        // so their declaring files are collected once per checker and only filtered per file.
-        let key = std::ptr::from_ref::<Checker>(&*checker) as usize;
-        let declaring_files = ambient_module_files_by_checker.lock().unwrap().get(&key).cloned();
-        declaring_files.unwrap_or_else(|| {
-            let mut declaring_files = Vec::new();
-            let mut seen: rustc_hash::FxHashSet<P<SourceFile>> = rustc_hash::FxHashSet::default();
-            declaring_files.extend(
-                checker
-                    .get_ambient_modules()
-                    .into_iter()
-                    .flat_map(|ambient_module| ambient_module.declarations().iter().copied())
-                    .filter_map(ast::get_source_file_of_node)
-                    .filter(|&file| seen.insert(file)),
-            );
-            let mut paths = Set::default();
-            paths.m.reserve(declaring_files.len());
-            paths.m.extend(declaring_files.iter().map(|f| f.path().clone()));
-            let declaring_files =
-                std::sync::Arc::new((declaring_files, seen, std::sync::Arc::new(paths)));
-            ambient_module_files_by_checker
-                .lock()
-                .unwrap()
-                .insert(key, Arc::clone(&declaring_files));
-            declaring_files
-        })
-    } else {
-        Arc::clone(empty_ambient_module_files)
-    };
+    // From ambient modules. A checker's ambient modules and their declarations are fixed once it is initialized,
+    // so their declaring files are collected once per checker and only filtered per file.
+    let key = std::ptr::from_ref::<Checker<'db>>(&*checker) as usize;
+    let declaring_files = ambient_module_files_by_checker.lock().unwrap().get(&key).cloned();
+    let ambient_module_files = declaring_files.unwrap_or_else(|| {
+        let mut declaring_files = Vec::new();
+        let mut seen: rustc_hash::FxHashSet<P<'db, SourceFile<'db>>> =
+            rustc_hash::FxHashSet::default();
+        declaring_files.extend(
+            checker
+                .get_ambient_modules()
+                .into_iter()
+                .flat_map(|ambient_module| ambient_module.declarations().iter().copied())
+                .filter_map(ast::get_source_file_of_node)
+                .filter(|&file| seen.insert(file)),
+        );
+        let mut paths = Set::default();
+        paths.m.reserve(declaring_files.len());
+        paths.m.extend(declaring_files.iter().map(|f| f.path().clone()));
+        let declaring_files =
+            std::sync::Arc::new((declaring_files, seen, std::sync::Arc::new(paths)));
+        ambient_module_files_by_checker.lock().unwrap().insert(key, Arc::clone(&declaring_files));
+        declaring_files
+    });
     CheckerReferences { import_files, augmentation_files, ambient_module_files }
 }
 
@@ -821,10 +809,10 @@ fn checker_references_of(
 // When the file's old reference set (`old`) has exactly these paths, the old set is returned instead of a new one:
 // an unchanged file then allocates nothing (on the 38k-file codebase every file references the ~390 files declaring
 // ambient modules, ~15 M paths in all).
-fn referenced_files_of(
-    program: &CompilerProgram,
-    file: P<SourceFile>,
-    checker_references: CheckerReferences,
+fn referenced_files_of<'db>(
+    program: &CompilerProgram<'db>,
+    file: P<'db, SourceFile<'db>>,
+    checker_references: CheckerReferences<'db>,
     old: Option<&std::sync::Arc<RefSet>>,
     shared_ambient_paths: &SharedAmbientPaths,
 ) -> Option<std::sync::Arc<RefSet>> {
@@ -949,10 +937,10 @@ impl SharedAmbientPaths {
 // program made by `reuse_program` shares all of them but one): the same text, so the same hash. Hashing the text of
 // every file again took a quarter of a one-file watch cycle's CPU on a 9.4k-file project.
 // The watch frees the old compiler program only after the new program's snapshot is built (watcher.rs `install_program`).
-fn reused_version(
-    old_program: Option<&CompilerProgram>,
+fn reused_version<'db>(
+    old_program: Option<&CompilerProgram<'db>>,
     old_file_info: Option<&FileInfo>,
-    file: P<SourceFile>,
+    file: P<'db, SourceFile<'db>>,
 ) -> Option<String> {
     let old_file = old_program?.get_source_file_by_path(file.path())?;
     (old_file == file).then(|| old_file_info.map(|info| info.version.clone())).flatten()
@@ -960,9 +948,9 @@ fn reused_version(
 
 // Whether `program` has the files of `old_program`, by path and in the same order, and the old state had one file
 // info per file: no file of the old state is missing from the new program. A program made by `reuse_program` does.
-fn same_file_paths(
-    old_program: &CompilerProgram,
-    program: &CompilerProgram,
+fn same_file_paths<'db>(
+    old_program: &CompilerProgram<'db>,
+    program: &CompilerProgram<'db>,
     old_file_info_count: usize,
 ) -> bool {
     let old_files = old_program.get_source_files();
@@ -974,20 +962,20 @@ fn same_file_paths(
 
 // Whether `old` is exactly the set referenced_files_of would build: as large as the number of distinct paths, and
 // containing each of them. Distinct program files have distinct paths, and the ambient module files are distinct.
-fn references_equal(
-    program: &CompilerProgram,
-    file: P<SourceFile>,
-    import_files: &[P<SourceFile>],
-    augmentation_files: &[P<SourceFile>],
-    ambient_files: &[P<SourceFile>],
-    ambient_file_set: &rustc_hash::FxHashSet<P<SourceFile>>,
+fn references_equal<'db>(
+    program: &CompilerProgram<'db>,
+    file: P<'db, SourceFile<'db>>,
+    import_files: &[P<'db, SourceFile<'db>>],
+    augmentation_files: &[P<'db, SourceFile<'db>>],
+    ambient_files: &[P<'db, SourceFile<'db>>],
+    ambient_file_set: &rustc_hash::FxHashSet<P<'db, SourceFile<'db>>>,
     file_name_paths: &[Path],
     old: &RefSet,
 ) -> bool {
     let file_is_ambient = ambient_file_set.contains(&file);
-    let in_ambient = |f: P<SourceFile>| f != file && ambient_file_set.contains(&f);
+    let in_ambient = |f: P<'db, SourceFile<'db>>| f != file && ambient_file_set.contains(&f);
     // Imported and augmenting files that are not also ambient module files, without repeats.
-    let mut other_files: Vec<P<SourceFile>> = Vec::new();
+    let mut other_files: Vec<P<'db, SourceFile<'db>>> = Vec::new();
     for &f in import_files.iter().chain(augmentation_files) {
         if !in_ambient(f) && !other_files.contains(&f) {
             other_files.push(f);
@@ -995,7 +983,7 @@ fn references_equal(
     }
     let mut count = ambient_files.len() - usize::from(file_is_ambient) + other_files.len();
     for (i, path) in file_name_paths.iter().enumerate() {
-        let is_program_file_path = |f: P<SourceFile>| f.path() == path;
+        let is_program_file_path = |f: P<'db, SourceFile<'db>>| f.path() == path;
         let names_counted_file = program.get_source_file_by_path(path).is_some_and(|f| {
             is_program_file_path(f) && (in_ambient(f) || other_files.contains(&f))
         });
@@ -1016,11 +1004,11 @@ fn references_equal(
 // stale program state (e.g., resolved module alternate results, package.json scope).
 // This function recomputes those chains using the current program's state.
 // programtosnapshot.go:339
-fn repopulate_diagnostics_of_file(
-    diags: &DiagnosticsCache,
-    p: &CompilerProgram,
-    file: P<SourceFile>,
-) -> DiagnosticsCache {
+fn repopulate_diagnostics_of_file<'db>(
+    diags: &DiagnosticsCache<'db>,
+    p: &CompilerProgram<'db>,
+    file: P<'db, SourceFile<'db>>,
+) -> DiagnosticsCache<'db> {
     if let Some(diagnostics) = diags.diagnostics() {
         let Some(repopulated) = repopulate_diagnostics_list(&diagnostics, p, file) else {
             return Arc::clone(diags);
@@ -1034,11 +1022,11 @@ fn repopulate_diagnostics_of_file(
 // repopulateDiagnosticsList repopulates diagnostic chains in a list of diagnostics.
 // Returns nil if no diagnostics needed repopulation (i.e., no changes were made).
 // programtosnapshot.go:353
-fn repopulate_diagnostics_list(
-    diags: &[P<Diagnostic>],
-    p: &CompilerProgram,
-    file: P<SourceFile>,
-) -> Option<Vec<P<Diagnostic>>> {
+fn repopulate_diagnostics_list<'db>(
+    diags: &[P<'db, Diagnostic<'db>>],
+    p: &CompilerProgram<'db>,
+    file: P<'db, SourceFile<'db>>,
+) -> Option<Vec<P<'db, Diagnostic<'db>>>> {
     let mut changed = false;
     let mut result = Vec::with_capacity(diags.len());
     result = diags.iter().fold(result, |mut result, &d| {
@@ -1063,11 +1051,11 @@ fn repopulate_diagnostics_list(
 // repopulateDiagnosticMessageChain repopulates chains that have repopulate info.
 // Returns nil if no changes were made.
 // programtosnapshot.go:375
-fn repopulate_diagnostic_message_chain(
-    chain: &[P<Diagnostic>],
-    p: &CompilerProgram,
-    file: P<SourceFile>,
-) -> Option<Vec<P<Diagnostic>>> {
+fn repopulate_diagnostic_message_chain<'db>(
+    chain: &[P<'db, Diagnostic<'db>>],
+    p: &CompilerProgram<'db>,
+    file: P<'db, SourceFile<'db>>,
+) -> Option<Vec<P<'db, Diagnostic<'db>>>> {
     if chain.is_empty() {
         return None;
     }
@@ -1092,7 +1080,7 @@ fn repopulate_diagnostic_message_chain(
             b.message_chain.extend(
                 c.message_chain().iter().map(|&nested| ast_diag_to_build_info_diag(nested)),
             );
-            result.push(repopulate_diagnostic_chain(&b, p, Some(file)));
+            result.push(repopulate_diagnostic_chain(file.db, &b, p, Some(file)));
             changed = true;
         } else {
             // Check nested chains
@@ -1114,7 +1102,7 @@ fn repopulate_diagnostic_message_chain(
 }
 
 // programtosnapshot.go:420
-fn ast_diag_to_build_info_diag(d: P<Diagnostic>) -> BuildInfoDiagnosticWithFileName {
+fn ast_diag_to_build_info_diag<'db>(d: P<'db, Diagnostic<'db>>) -> BuildInfoDiagnosticWithFileName {
     let mut b = BuildInfoDiagnosticWithFileName {
         pos: d.pos().unwrap_or(0),
         end: d.end().unwrap_or(0),

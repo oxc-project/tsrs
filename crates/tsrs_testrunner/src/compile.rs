@@ -2,10 +2,10 @@
 // (test_case_parser.go), and CompileFiles/SetOptionsFromTestConfig (harnessutil.go). Every compilation runs Go's
 // compileFilesWithHost, pre-/post-emit programs and emit included (emit_harness), whichever baselines are compared.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::Mutex;
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::{
@@ -29,17 +29,25 @@ use crate::options::{parse_test_ts_config, test_compiler_options, unsupported_re
 use crate::test_case_parser;
 use crate::tsbaseline;
 
-thread_local! {
-    // harnessutil sourceFileCache: parsed library files are shared across the tests a worker runs.
-    static SOURCE_FILE_CACHE: RefCell<FxHashMap<(String, String, bool, bool, String), P<SourceFile>>> = RefCell::new(FxHashMap::default());
+pub struct Batch<'db> {
+    pub storage: tsrs_compiler::ProgramStorage<'db>,
+    pub cache: Mutex<FxHashMap<(String, String, bool, bool, String), P<'db, SourceFile<'db>>>>,
 }
+impl<'db> std::ops::Deref for Batch<'db> {
+    type Target = tsrs_compiler::ProgramStorage<'db>;
+    fn deref(&self) -> &Self::Target {
+        &self.storage
+    }
+}
+pub(crate) type TestDb<'db> = &'db Batch<'db>;
 
 // cachedCompilerHost
-struct CachedCompilerHost {
-    inner: Arc<dyn CompilerHost>,
+struct CachedCompilerHost<'db> {
+    db: TestDb<'db>,
+    inner: Arc<dyn CompilerHost<'db> + 'db>,
 }
 
-impl CompilerHost for CachedCompilerHost {
+impl<'db> CompilerHost<'db> for CachedCompilerHost<'db> {
     fn fs(&self) -> &dyn FS {
         self.inner.fs()
     }
@@ -52,7 +60,8 @@ impl CompilerHost for CachedCompilerHost {
     fn trace(&self, msg: &'static tsrs_diagnostics::Message, args: &[&dyn std::fmt::Display]) {
         self.inner.trace(msg, args);
     }
-    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<SourceFile>> {
+    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<'db, SourceFile<'db>>> {
+        let db = self.db;
         let text = self.fs().read_file(&opts.file_name)?;
         let script_kind = tsrs_core::get_script_kind_from_file_name(&opts.file_name);
         assert!(
@@ -69,7 +78,7 @@ impl CompilerHost for CachedCompilerHost {
         if !tspath::contains_path(self.default_library_path(), &opts.file_name, &compare)
             && !tspath::contains_path(TEST_LIB_FOLDER, &opts.file_name, &compare)
         {
-            return Some(tsrs_parser::parse_source_file(opts, &text, script_kind));
+            return Some(tsrs_parser::parse_source_file(db, opts, &text, script_kind));
         }
 
         let key = (
@@ -79,18 +88,18 @@ impl CompilerHost for CachedCompilerHost {
             opts.external_module_indicator_options.force,
             format!("{script_kind:?}{text}"),
         );
-        if let Some(cached) = SOURCE_FILE_CACHE.with(|c| c.borrow().get(&key).copied()) {
+        if let Some(cached) = db.cache.lock().unwrap().get(&key).copied() {
             return Some(cached);
         }
-        let source_file = tsrs_parser::parse_source_file(opts, &text, script_kind);
-        SOURCE_FILE_CACHE.with(|c| c.borrow_mut().insert(key, source_file));
+        let source_file = tsrs_parser::parse_source_file(db, opts, &text, script_kind);
+        db.cache.lock().unwrap().insert(key, source_file);
         Some(source_file)
     }
     fn get_content_mapped_source_files(
         &self,
         parse_options: SourceFileParseOptions,
         mapper: &tsrs_contentmapper::Mapper,
-    ) -> Result<tsrs_contentmapper::SourceFiles, tsrs_contentmapper::Error> {
+    ) -> Result<tsrs_contentmapper::SourceFiles<'db>, tsrs_contentmapper::Error> {
         self.inner.get_content_mapped_source_files(parse_options, mapper)
     }
     fn content_mapper_project(&self) -> Option<Arc<dyn tsrs_contentmapper::Project>> {
@@ -100,7 +109,7 @@ impl CompilerHost for CachedCompilerHost {
         &self,
         file_name: &str,
         path: Path,
-    ) -> Option<P<ParsedCommandLine>> {
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
         self.inner.get_resolved_project_reference(file_name, path)
     }
 }
@@ -130,20 +139,20 @@ fn test_lib_folder_map() -> Vec<(String, String)> {
     out
 }
 
-enum Compiled {
-    Result(Box<CompilationResult>),
+enum Compiled<'db> {
+    Result(Box<CompilationResult<'db>>),
     Unsupported(String),
 }
 
-pub(crate) struct CompilationResult {
-    pub(crate) diagnostics: Vec<P<Diagnostic>>,
-    options: P<CompilerOptions>,
-    pub(crate) program: Arc<compiler::Program>,
+pub(crate) struct CompilationResult<'db> {
+    pub(crate) diagnostics: Vec<P<'db, Diagnostic<'db>>>,
+    options: P<'db, CompilerOptions>,
+    pub(crate) program: Arc<compiler::Program<'db>>,
     harness_options: HarnessOptions,
-    pub(crate) host: Arc<dyn CompilerHost>,
-    pub(crate) tsconfig: Option<P<ParsedCommandLine>>,
+    pub(crate) host: Arc<dyn CompilerHost<'db> + 'db>,
+    pub(crate) tsconfig: Option<P<'db, ParsedCommandLine<'db>>>,
     // The emit outputs (docs/EMIT.md section 8).
-    pub(crate) emit: Option<crate::emit_harness::EmitOutputs>,
+    pub(crate) emit: Option<crate::emit_harness::EmitOutputs<'db>>,
 }
 
 /// Dev metric for the option sweep (docs/EMIT.md section 13, wave E12): `TSRS_TEST_DTS_ONLY=1` with
@@ -167,15 +176,17 @@ struct Recompiler<'a> {
     symlinks: &'a BTreeMap<String, String>,
 }
 
-impl crate::emit_harness::Recompile for Recompiler<'_> {
+impl<'db> crate::emit_harness::Recompile<'db> for Recompiler<'_> {
     fn compile(
         &self,
+        db: crate::compile::TestDb<'db>,
         input_files: &[TestFile],
         other_files: &[TestFile],
         options: CompilerOptions,
-        tsconfig: Option<P<ParsedCommandLine>>,
-    ) -> CompilationResult {
+        tsconfig: Option<P<'db, ParsedCommandLine<'db>>>,
+    ) -> CompilationResult<'db> {
         compile_files_ex(
+            db,
             input_files,
             other_files,
             self.harness_options,
@@ -187,16 +198,17 @@ impl crate::emit_harness::Recompile for Recompiler<'_> {
     }
 }
 
-fn compile_files(
+fn compile_files<'db>(
+    db: crate::compile::TestDb<'db>,
     input_files: &[TestFile],
     other_files: &[TestFile],
     test_config: Option<&TestConfiguration>,
-    tsconfig: Option<P<ParsedCommandLine>>,
+    tsconfig: Option<P<'db, ParsedCommandLine<'db>>>,
     current_directory: &str,
     symlinks: &BTreeMap<String, String>,
-) -> Result<Compiled, String> {
+) -> Result<Compiled<'db>, String> {
     let (mut compiler_options, harness_options) =
-        test_compiler_options(test_config, tsconfig, current_directory)?;
+        test_compiler_options(db, test_config, tsconfig, current_directory)?;
     if dts_only_mode() && js_baselines() {
         if compiler_options.get_emit_declarations() {
             compiler_options.emit_declaration_only = Tristate::True;
@@ -209,6 +221,7 @@ fn compile_files(
     }
 
     let result = compile_files_ex(
+        db,
         input_files,
         other_files,
         &harness_options,
@@ -220,15 +233,16 @@ fn compile_files(
     Ok(Compiled::Result(Box::new(result)))
 }
 
-fn compile_files_ex(
+fn compile_files_ex<'db>(
+    db: crate::compile::TestDb<'db>,
     input_files: &[TestFile],
     other_files: &[TestFile],
     harness_options: &HarnessOptions,
     mut compiler_options: CompilerOptions,
     current_directory: &str,
     symlinks: &BTreeMap<String, String>,
-    tsconfig: Option<P<ParsedCommandLine>>,
-) -> CompilationResult {
+    tsconfig: Option<P<'db, ParsedCommandLine<'db>>>,
+) -> CompilationResult<'db> {
     // tsrs-only: the scheduling sweep overrides upstream's program concurrency without changing the fixture.
     if let Some(count) = crate::test_checkers() {
         compiler_options.checkers = Some(count);
@@ -313,7 +327,7 @@ fn compile_files_ex(
         .filter(|directory| !directory.is_empty())
         .unwrap_or_else(|| current_directory.to_string());
     let mut config = tsoptions::new_parsed_command_line(
-        P::new(compiler_options),
+        P::new_owned(db, compiler_options),
         program_file_names,
         tsconfig.map_or_default(|config| config.project_references().to_vec()),
         ComparePathsOptions {
@@ -326,7 +340,7 @@ fn compile_files_ex(
     }
     config.config_file = config_file;
     config.errors = errors;
-    let config = P::new(config);
+    let config = db.store_config(config);
 
     let mapper_host = (config.compiler_options().unwrap().run_external_code.is_true()
         && !config.content_mappers().is_empty())
@@ -341,10 +355,11 @@ fn compile_files_ex(
         host.project(tsrs_contentmapper::ProjectSpec {
             config_file_name: config.config_name().to_string(),
             mappers: config.shared_content_mappers(),
-            compiler_options: config.compiler_options(),
+            compiler_options: config.compiler_options().map(|options| db.mapper_options(options)),
         })
     });
     let inner = compiler::new_compiler_host(
+        db,
         current_directory,
         fs,
         &bundled::lib_path(),
@@ -352,12 +367,13 @@ fn compile_files_ex(
         None,
         project.clone(),
     );
-    let host: Arc<dyn CompilerHost> = Arc::new(CachedCompilerHost { inner });
+    let host: Arc<dyn CompilerHost<'db> + 'db> = Arc::new(CachedCompilerHost { db, inner });
     let (diagnostics, program, emit_result) = crate::emit_harness::compile_files_with_host_emit(
+        db,
         &host,
         config,
         harness_options,
-        &create_program_like,
+        &|host, config| create_program_like(db, host, config),
     );
     let options = program.options();
     let emit =
@@ -371,7 +387,7 @@ fn compile_files_ex(
         tsconfig,
         emit: Some(emit),
     };
-    checkorderfuzz::fuzz_check_order(&host, config, harness_options);
+    checkorderfuzz::fuzz_check_order(db, &host, config, harness_options);
     if let Some(project) = project {
         project.close().expect("close test mapper project");
     }
@@ -382,12 +398,15 @@ fn compile_files_ex(
 }
 
 // harnessutil.go:1131 testBuildInfoReader: reads the build info as if this compiler had written it.
-struct TestBuildInfoReader {
-    inner: Box<dyn tsrs_incremental::BuildInfoReader>,
+struct TestBuildInfoReader<'db> {
+    inner: Box<dyn tsrs_incremental::BuildInfoReader<'db> + 'db>,
 }
 
-impl tsrs_incremental::BuildInfoReader for TestBuildInfoReader {
-    fn read_build_info(&self, config: &ParsedCommandLine) -> Option<tsrs_incremental::BuildInfo> {
+impl<'db> tsrs_incremental::BuildInfoReader<'db> for TestBuildInfoReader<'db> {
+    fn read_build_info(
+        &self,
+        config: &ParsedCommandLine<'db>,
+    ) -> Option<tsrs_incremental::BuildInfo> {
         let mut r = self.inner.read_build_info(config)?;
         r.version = tsrs_core::version().to_string();
         r.tsrs_version = tsrs_incremental::TSRS_VERSION.to_string();
@@ -396,28 +415,30 @@ impl tsrs_incremental::BuildInfoReader for TestBuildInfoReader {
 }
 
 // harnessutil.go:1148 (createProgram), used by the emit harness.
-fn create_program_like(
-    host: Arc<dyn CompilerHost>,
-    config: P<ParsedCommandLine>,
-) -> Arc<dyn compiler::ProgramLike> {
-    create_program_with_checkers(host, config, None, false)
+fn create_program_like<'db>(
+    db: crate::compile::TestDb<'db>,
+    host: Arc<dyn CompilerHost<'db> + 'db>,
+    config: P<'db, ParsedCommandLine<'db>>,
+) -> Arc<dyn compiler::ProgramLike<'db> + 'db> {
+    create_program_with_checkers(db, host, config, None, false)
 }
 
 // harnessutil.go:1153 (createProgramWithCheckers): an `incremental` program is wrapped in `incremental.NewProgram`
 // like Go's. tsrs-only: `checker_regions` puts each checker in a region of its own, which freeing the program gives
 // back (`ProgramOptions::checker_regions`; the check order fuzzing frees each trial's program).
-pub(crate) fn create_program_with_checkers(
-    host: Arc<dyn CompilerHost>,
-    config: P<ParsedCommandLine>,
-    assign_checkers: Option<compiler::AssignCheckers>,
+pub(crate) fn create_program_with_checkers<'db>(
+    db: crate::compile::TestDb<'db>,
+    host: Arc<dyn CompilerHost<'db> + 'db>,
+    config: P<'db, ParsedCommandLine<'db>>,
+    assign_checkers: Option<compiler::AssignCheckers<'db>>,
     checker_regions: bool,
-) -> Arc<dyn compiler::ProgramLike> {
-    let program = create_program(Arc::clone(&host), config, assign_checkers, checker_regions);
+) -> Arc<dyn compiler::ProgramLike<'db> + 'db> {
+    let program = create_program(db, Arc::clone(&host), config, assign_checkers, checker_regions);
     if config.compiler_options().unwrap().incremental.is_true() {
         let reader = TestBuildInfoReader {
             inner: tsrs_incremental::new_build_info_reader(Arc::clone(&host)),
         };
-        let old_program = tsrs_incremental::read_build_info_program(config, &reader, &*host);
+        let old_program = tsrs_incremental::read_build_info_program(db, config, &reader, &*host);
         let incremental_program = tsrs_incremental::new_program(
             program,
             old_program,
@@ -431,38 +452,42 @@ pub(crate) fn create_program_with_checkers(
 }
 
 // harnessutil.go:1153 (createProgramWithCheckers) without the incremental wrapper.
-fn create_program(
-    host: Arc<dyn CompilerHost>,
-    config: P<ParsedCommandLine>,
-    assign_checkers: Option<compiler::AssignCheckers>,
+fn create_program<'db>(
+    db: crate::compile::TestDb<'db>,
+    host: Arc<dyn CompilerHost<'db> + 'db>,
+    config: P<'db, ParsedCommandLine<'db>>,
+    assign_checkers: Option<compiler::AssignCheckers<'db>>,
     checker_regions: bool,
-) -> Arc<compiler::Program> {
+) -> Arc<compiler::Program<'db>> {
     let mut opts = compiler::ProgramOptions::new(config, host);
     if program_is_single_threaded() {
         opts.single_threaded = Tristate::True;
     }
     opts.assign_checkers = assign_checkers;
     opts.checker_regions = checker_regions;
-    compiler::new_program(&compiler::Context::default(), opts)
+    compiler::new_program(db, &compiler::Context::default(), opts)
         .expect("a program without cancellation is always created")
 }
 
 // How the harness makes a program: createProgram (an `incremental` program is wrapped in the emit harness, see
 // `create_program_like`).
-pub(crate) type CreateProgram =
-    dyn Fn(Arc<dyn CompilerHost>, P<ParsedCommandLine>) -> Arc<dyn compiler::ProgramLike>;
+pub(crate) type CreateProgram<'db> = dyn Fn(
+        Arc<dyn CompilerHost<'db> + 'db>,
+        P<'db, ParsedCommandLine<'db>>,
+    ) -> Arc<dyn compiler::ProgramLike<'db> + 'db>
+    + 'db;
 
 // harnessutil.go:740
 // getCheckerDiagnostics returns the semantic and global diagnostics of
 // program, querying the checker in the given order.
-pub(crate) fn get_checker_diagnostics(
+pub(crate) fn get_checker_diagnostics<'db>(
     ctx: &compiler::Context,
-    host: &Arc<dyn CompilerHost>,
-    config: P<ParsedCommandLine>,
-    program: &dyn compiler::ProgramLike,
+    host: &Arc<dyn CompilerHost<'db> + 'db>,
+    config: P<'db, ParsedCommandLine<'db>>,
+    program: &dyn compiler::ProgramLike<'db>,
     order: &str,
-    create_program: &CreateProgram,
-) -> Vec<P<Diagnostic>> {
+    create_program: &CreateProgram<'db>,
+) -> Vec<P<'db, Diagnostic<'db>>> {
     let mut files = Vec::new();
     files.extend(
         program
@@ -513,14 +538,14 @@ pub(crate) fn get_checker_diagnostics(
 // emitInOrder emits program, querying the checker in the given order: each
 // file emitted separately, in reverse or in a program of its own, or after
 // querying every node of every file in reverse.
-pub(crate) fn emit_in_order(
+pub(crate) fn emit_in_order<'db>(
     ctx: &compiler::Context,
-    host: &Arc<dyn CompilerHost>,
-    config: P<ParsedCommandLine>,
-    program: &dyn compiler::ProgramLike,
+    host: &Arc<dyn CompilerHost<'db> + 'db>,
+    config: P<'db, ParsedCommandLine<'db>>,
+    program: &dyn compiler::ProgramLike<'db>,
     order: &str,
-    create_program: &CreateProgram,
-) -> compiler::EmitResult {
+    create_program: &CreateProgram<'db>,
+) -> compiler::EmitResult<'db> {
     let options = program.options();
     // Go `Emit` returns nil only on cancellation.
     if order.is_empty()
@@ -555,7 +580,7 @@ pub(crate) fn emit_in_order(
         return program.emit(ctx, compiler::EmitOptions::default()).unwrap_or_default();
     }
     let mut result = compiler::EmitResult::default();
-    let mut emit_file = |p: &dyn compiler::ProgramLike, file: P<SourceFile>| {
+    let mut emit_file = |p: &dyn compiler::ProgramLike<'db>, file: P<'db, SourceFile<'db>>| {
         let r = p
             .emit(
                 ctx,
@@ -592,8 +617,8 @@ pub(crate) fn emit_in_order(
 }
 
 // harnessutil.go:835
-fn query_nodes(c: &mut tsrs_checker::Checker, file: P<SourceFile>) {
-    fn visit(n: P<Node>, nodes: &mut Vec<P<Node>>) -> bool {
+fn query_nodes<'db>(c: &mut tsrs_checker::Checker<'db>, file: P<'db, SourceFile<'db>>) {
+    fn visit<'db>(n: P<'db, Node<'db>>, nodes: &mut Vec<P<'db, Node<'db>>>) -> bool {
         if !n.flags().intersects(NodeFlags::Reparsed) {
             nodes.push(n);
         }
@@ -617,10 +642,10 @@ fn query_nodes(c: &mut tsrs_checker::Checker, file: P<SourceFile>) {
 // makeEditorRequests asks for signature help at every argument of each of
 // files, its inlay hints, then hover over every name, innermost and last
 // first.
-fn make_editor_requests(
+fn make_editor_requests<'db>(
     ctx: &compiler::Context,
-    program: &dyn compiler::ProgramLike,
-    files: &[P<SourceFile>],
+    program: &dyn compiler::ProgramLike<'db>,
+    files: &[P<'db, SourceFile<'db>>],
 ) {
     let lang = checkorderfuzz_ls::fuzz_language_service(program.program());
     for &file in files.iter().rev() {
@@ -650,7 +675,7 @@ fn make_editor_requests(
 }
 
 // compiler_runner.go runSingleConfigTest: the skips, then the test with the errors it reports (Go `t.Error`).
-pub(crate) fn run(item: &TestItem, table: &OptionTable) -> Outcome {
+pub(crate) fn run(db: crate::compile::TestDb<'_>, item: &TestItem, table: &OptionTable) -> Outcome {
     let basename = tspath::get_base_file_name(&item.path);
     if programs_have_several_checkers()
         && let Some(msg) = compiler_runner::concurrent_skipped_test(&basename)
@@ -661,13 +686,17 @@ pub(crate) fn run(item: &TestItem, table: &OptionTable) -> Outcome {
     let test_name =
         if item.config.is_empty() { basename } else { format!("{basename} {}", item.config) };
     checkorderfuzz::begin_test(test_name);
-    let outcome = run_single_config_test(item, table);
+    let outcome = run_single_config_test(db, item, table);
     let errors = checkorderfuzz::end_test();
     if errors.is_empty() { outcome } else { Outcome::Error(errors.join("\n")) }
 }
 
 // newCompilerTest + verifyDiagnostics
-fn run_single_config_test(item: &TestItem, table: &OptionTable) -> Outcome {
+fn run_single_config_test(
+    db: crate::compile::TestDb<'_>,
+    item: &TestItem,
+    table: &OptionTable,
+) -> Outcome {
     let content = compiler_runner::read_test_file(&item.path);
     let named_configuration =
         match compiler_runner::find_configuration(&content, table, &item.config) {
@@ -677,7 +706,7 @@ fn run_single_config_test(item: &TestItem, table: &OptionTable) -> Outcome {
     let payload = test_case_parser::make_units_from_test(&content, &item.path);
     let mut harness_config: TestConfiguration =
         named_configuration.map_or_default(|config| config.config);
-    let ts_config = parse_test_ts_config(&payload, &harness_config);
+    let ts_config = parse_test_ts_config(db, &payload, &harness_config);
 
     let split = compiler_runner::split_units(
         &payload,
@@ -692,6 +721,7 @@ fn run_single_config_test(item: &TestItem, table: &OptionTable) -> Outcome {
     } = split;
 
     let result = match compile_files(
+        db,
         &to_be_compiled,
         &other_files,
         Some(&harness_config),
@@ -751,6 +781,7 @@ fn run_single_config_test(item: &TestItem, table: &OptionTable) -> Outcome {
         .collect();
     let errors = tsbaseline::do_error_baseline(&files, &diags, result.options.pretty.is_true());
     let js = verify_javascript_output(
+        db,
         item,
         &result,
         &ts_config_files,
@@ -778,9 +809,10 @@ const SKIPPED_EMIT_TESTS: [&str; 8] = [
 
 // compiler_runner.go:440 (verifyJavaScriptOutput). `None`: no `.js` baseline for this test (not requested, no
 // non-declaration files, or a skipped emit test); a panic while building it is `Err` (Go RecoverAndFail).
-fn verify_javascript_output(
+fn verify_javascript_output<'db>(
+    db: crate::compile::TestDb<'db>,
     item: &TestItem,
-    result: &CompilationResult,
+    result: &CompilationResult<'db>,
     ts_config_files: &[TestFile],
     to_be_compiled: &[TestFile],
     other_files: &[TestFile],
@@ -832,6 +864,7 @@ fn verify_javascript_output(
     };
     let run = std::panic::AssertUnwindSafe(|| {
         crate::emit_harness::do_js_emit_baseline(
+            db,
             &header,
             &result.options,
             result,
@@ -851,7 +884,7 @@ fn verify_javascript_output(
 // verifyTypesAndSymbols (compiler_runner.go), on the post-emit program as in Go.
 fn verify_types_and_symbols(
     item: &TestItem,
-    result: &CompilationResult,
+    result: &CompilationResult<'_>,
     to_be_compiled: &[TestFile],
     other_files: &[TestFile],
 ) -> Option<compiler_runner::TypesAndSymbols> {
@@ -881,7 +914,9 @@ fn verify_types_and_symbols(
 }
 
 // compiler_runner.go:468 (verifySourceMapOutput) and :485 (verifySourceMapRecord). A panic or `t.Fatal` is `Err`.
-fn verify_source_maps(result: &CompilationResult) -> Option<compiler_runner::SourceMapBaselines> {
+fn verify_source_maps(
+    result: &CompilationResult<'_>,
+) -> Option<compiler_runner::SourceMapBaselines> {
     let want = crate::extra_baselines();
     if want & (crate::EXTRA_JSMAP | crate::EXTRA_SOURCEMAP) == 0 {
         return None;
@@ -956,12 +991,15 @@ fn verify_source_maps(result: &CompilationResult) -> Option<compiler_runner::Sou
     Some(compiler_runner::SourceMapBaselines { js_map, sourcemap })
 }
 
-pub(crate) fn convert_diagnostics(diagnostics: &[P<Diagnostic>]) -> Vec<Diag> {
-    let mut files: FxHashMap<P<SourceFile>, Rc<FileLike>> = FxHashMap::default();
+pub(crate) fn convert_diagnostics<'db>(diagnostics: &[P<'db, Diagnostic<'db>>]) -> Vec<Diag> {
+    let mut files: FxHashMap<P<'db, SourceFile<'db>>, Rc<FileLike>> = FxHashMap::default();
     diagnostics.iter().map(|d| convert(*d, &mut files)).collect()
 }
 
-fn convert(d: P<Diagnostic>, files: &mut FxHashMap<P<SourceFile>, Rc<FileLike>>) -> Diag {
+fn convert<'db>(
+    d: P<'db, Diagnostic<'db>>,
+    files: &mut FxHashMap<P<'db, SourceFile<'db>>, Rc<FileLike>>,
+) -> Diag {
     let file = d.file().map(|f| {
         if !f.content_mapper().is_empty()
             && let Some(mapped) = compiler::diagnosticwriter::diagnostic_file(d)

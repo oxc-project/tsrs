@@ -9,7 +9,7 @@ use tsrs_core::{P, jsnum};
 use crate::protocol::Range;
 use crate::rule::{RuleContext, trim_node_range};
 
-pub fn get_await_token_removal_range(source_file: P<SourceFile>, pos: u32) -> Range {
+pub fn get_await_token_removal_range<'db>(source_file: P<'db, SourceFile<'db>>, pos: u32) -> Range {
     let range = tsrs_scanner::get_range_of_token_at_position(source_file, pos);
     Range {
         pos: range.source_pos().unwrap(),
@@ -21,9 +21,9 @@ pub fn get_await_token_removal_range(source_file: P<SourceFile>, pos: u32) -> Ra
     }
 }
 
-pub fn is_start_of_expression_statement_needing_parentheses(
-    source_file: P<SourceFile>,
-    node: P<Node>,
+pub fn is_start_of_expression_statement_needing_parentheses<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
     first_token: Kind,
 ) -> bool {
     if !matches!(first_token, Kind::OpenBraceToken | Kind::ClassKeyword | Kind::FunctionKeyword) {
@@ -43,9 +43,9 @@ pub fn is_start_of_expression_statement_needing_parentheses(
     false
 }
 
-pub fn is_start_of_arrow_function_body_needing_parentheses(
-    source_file: P<SourceFile>,
-    mut node: P<Node>,
+pub fn is_start_of_arrow_function_body_needing_parentheses<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    mut node: P<'db, Node<'db>>,
     first_token: Kind,
 ) -> bool {
     if first_token != Kind::OpenBraceToken {
@@ -124,7 +124,10 @@ pub enum MemberNameType {
     Expression,
 }
 
-pub fn get_name_from_member(file: P<SourceFile>, member: P<Node>) -> (String, MemberNameType) {
+pub fn get_name_from_member<'db>(
+    file: P<'db, SourceFile<'db>>,
+    member: P<'db, Node<'db>>,
+) -> (String, MemberNameType) {
     match member.kind() {
         Kind::Identifier => return (member.text().into(), MemberNameType::Normal),
         Kind::PrivateIdentifier => return (member.text().into(), MemberNameType::Private),
@@ -144,50 +147,10 @@ pub fn get_name_from_member(file: P<SourceFile>, member: P<Node>) -> (String, Me
     (file.text()[range.pos as usize..range.end as usize].into(), MemberNameType::Expression)
 }
 
-pub fn get_function_head_loc(source_file: P<SourceFile>, node: P<Node>) -> Range {
-    let mut head = node;
-    if matches!(node.kind(), Kind::ArrowFunction | Kind::FunctionExpression) {
-        let property = ast::walk_up_parenthesized_expressions(node.parent()).filter(|&parent| {
-            (parent.kind() == Kind::PropertyAssignment
-                || parent.kind() == Kind::PropertyDeclaration
-                    && !ast::has_accessor_modifier(parent))
-                && parent
-                    .initializer()
-                    .is_some_and(|initializer| ast::skip_parentheses(initializer) == node)
-        });
-        if let Some(property) = property {
-            head = property;
-        } else if node.kind() == Kind::ArrowFunction
-            && let Some(arrow) = node.as_arrow_function().equals_greater_than_token
-        {
-            return trim_node_range(source_file, arrow);
-        }
-    }
-    if node.parameter_list().is_none() {
-        return trim_node_range(source_file, node);
-    }
-    let end = get_params_start(source_file, node);
-    // ESTree keeps decorators and `export default` outside the function node.
-    let mut start = tsrs_scanner::get_token_pos_of_node(head, source_file, false);
-    if let Some(modifiers) = head.modifiers() {
-        for modifier in modifiers.nodes() {
-            if !matches!(
-                modifier.kind(),
-                Kind::Decorator | Kind::ExportKeyword | Kind::DefaultKeyword
-            ) {
-                break;
-            }
-            start = tsrs_scanner::skip_trivia(
-                source_file.text(),
-                modifier.end().expect_source("parsed modifier"),
-            );
-        }
-    }
-    if end < start { trim_node_range(source_file, node) } else { Range { pos: start, end } }
-}
-
-fn get_params_start(source_file: P<SourceFile>, node: P<Node>) -> u32 {
-    let params = node.parameter_list().unwrap();
+pub fn get_function_head_loc<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+) -> crate::protocol::Range {
     if node.kind() == Kind::ArrowFunction
         && params.nodes().len() == 1
         && node.type_parameter_list().is_none()
@@ -207,32 +170,11 @@ fn get_params_start(source_file: P<SourceFile>, node: P<Node>) -> u32 {
     params.loc.get().source_pos().unwrap() - 1
 }
 
-pub fn union_type_parts(t: &P<Type>) -> &[P<Type>] {
+pub fn union_type_parts<'db, 'a>(t: &'a P<'db, Type<'db>>) -> &'a [P<'db, Type<'db>>] {
     if t.flags().intersects(TypeFlags::Union) { t.types() } else { std::slice::from_ref(t) }
 }
 
-/// Visits the union members of `t`'s reduced apparent type. Stops and returns false once `visit` does.
-///
-/// A type parameter constrained to a union of function types is so visited one member at a time. The signatures of the
-/// union itself would combine its members' signatures, which intersects their callback parameters and can create
-/// exponentially many types.
-pub fn visit_function_type_parts(
-    context: &mut RuleContext<'_>,
-    t: P<Type>,
-    visit: &mut impl FnMut(&mut RuleContext<'_>, P<Type>) -> bool,
-) -> bool {
-    let t = context.checker.get_reduced_apparent_type(t);
-    if t.flags().intersects(TypeFlags::Union) {
-        return t
-            .as_union_type()
-            .types()
-            .iter()
-            .all(|&part| visit_function_type_parts(context, part, visit));
-    }
-    visit(context, t)
-}
-
-pub fn intersection_type_parts(t: &P<Type>) -> &[P<Type>] {
+pub fn intersection_type_parts<'db, 'a>(t: &'a P<'db, Type<'db>>) -> &'a [P<'db, Type<'db>>] {
     if t.flags().intersects(TypeFlags::Intersection) { t.types() } else { std::slice::from_ref(t) }
 }
 
@@ -243,7 +185,11 @@ pub enum TypeAwaitable {
     May,
 }
 
-pub fn needs_to_be_awaited(checker: &mut Checker, node: P<Node>, t: P<Type>) -> TypeAwaitable {
+pub fn needs_to_be_awaited<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+    t: P<'db, Type<'db>>,
+) -> TypeAwaitable {
     let is_parameter = t.flags().intersects(TypeFlags::TypeParameter);
     let constraint = if is_parameter { checker.get_base_constraint_of_type(t) } else { Some(t) };
     let Some(constraint) = constraint else {
@@ -259,12 +205,19 @@ pub fn needs_to_be_awaited(checker: &mut Checker, node: P<Node>, t: P<Type>) -> 
     }
 }
 
-pub fn get_constrained_type_at_location(checker: &mut Checker, node: P<Node>) -> P<Type> {
+pub fn get_constrained_type_at_location<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> P<'db, Type<'db>> {
     let t = checker.get_type_at_location(node);
     checker.get_base_constraint_of_type(t).unwrap_or(t)
 }
 
-pub fn is_callback(checker: &mut Checker, parameter: P<Symbol>, node: P<Node>) -> bool {
+pub fn is_callback<'db>(
+    checker: &mut Checker<'db>,
+    parameter: P<'db, Symbol<'db>>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let Some(t) = checker.get_type_of_symbol_at_location(parameter, Some(node)) else {
         return false;
     };
@@ -283,7 +236,11 @@ pub fn is_callback(checker: &mut Checker, parameter: P<Symbol>, node: P<Node>) -
         .any(|&part| !checker.get_signatures_of_type(part, SignatureKind::Call).is_empty())
 }
 
-pub fn is_thenable_type(checker: &mut Checker, node: P<Node>, t: P<Type>) -> bool {
+pub fn is_thenable_type<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+    t: P<'db, Type<'db>>,
+) -> bool {
     let apparent = checker.get_apparent_type(t);
     for &part in union_type_parts(&apparent) {
         let Some(then) = checker.get_property_of_type(part, "then") else {
@@ -305,16 +262,19 @@ pub fn is_thenable_type(checker: &mut Checker, node: P<Node>, t: P<Type>) -> boo
     false
 }
 
-pub fn get_well_known_symbol_property_of_type(
-    checker: &mut Checker,
-    t: P<Type>,
+pub fn get_well_known_symbol_property_of_type<'db>(
+    checker: &mut Checker<'db>,
+    t: P<'db, Type<'db>>,
     name: &str,
-) -> Option<P<Symbol>> {
+) -> Option<P<'db, Symbol<'db>>> {
     let name = checker.get_property_name_for_known_symbol_name(name);
     checker.get_property_of_type(t, &name)
 }
 
-pub fn is_source_file_default_library(program: &Program, file: P<SourceFile>) -> bool {
+pub fn is_source_file_default_library<'db>(
+    program: &Program<'db>,
+    file: P<'db, SourceFile<'db>>,
+) -> bool {
     if !file.is_declaration_file() {
         return false;
     }
@@ -350,17 +310,20 @@ pub fn is_source_file_default_library(program: &Program, file: P<SourceFile>) ->
     })
 }
 
-pub fn is_symbol_from_default_library(program: &Program, symbol: P<Symbol>) -> bool {
+pub fn is_symbol_from_default_library<'db>(
+    program: &Program<'db>,
+    symbol: P<'db, Symbol<'db>>,
+) -> bool {
     symbol.declarations().iter().any(|&declaration| {
         ast::get_source_file_of_node(declaration)
             .is_some_and(|file| is_source_file_default_library(program, file))
     })
 }
 
-pub fn is_builtin_symbol_like(
-    program: &Program,
-    checker: &mut Checker,
-    t: P<Type>,
+pub fn is_builtin_symbol_like<'db>(
+    program: &Program<'db>,
+    checker: &mut Checker<'db>,
+    t: P<'db, Type<'db>>,
     names: &[&str],
 ) -> bool {
     is_builtin_symbol_like_recurser(checker, t, &mut |_, subtype| {
@@ -372,7 +335,11 @@ pub fn is_builtin_symbol_like(
     })
 }
 
-pub fn is_any_builtin_symbol_like(program: &Program, checker: &mut Checker, t: P<Type>) -> bool {
+pub fn is_any_builtin_symbol_like<'db>(
+    program: &Program<'db>,
+    checker: &mut Checker<'db>,
+    t: P<'db, Type<'db>>,
+) -> bool {
     is_builtin_symbol_like_recurser(checker, t, &mut |_, subtype| {
         let Some(symbol) = subtype.symbol() else {
             return Some(false);
@@ -381,7 +348,11 @@ pub fn is_any_builtin_symbol_like(program: &Program, checker: &mut Checker, t: P
     })
 }
 
-pub fn is_readonly_error_like(program: &Program, checker: &mut Checker, t: P<Type>) -> bool {
+pub fn is_readonly_error_like<'db>(
+    program: &Program<'db>,
+    checker: &mut Checker<'db>,
+    t: P<'db, Type<'db>>,
+) -> bool {
     is_builtin_symbol_like_recurser(checker, t, &mut |checker, subtype| {
         let Some(alias) = subtype.alias() else {
             return Some(false);
@@ -401,10 +372,10 @@ pub fn is_readonly_error_like(program: &Program, checker: &mut Checker, t: P<Typ
     })
 }
 
-fn is_builtin_symbol_like_recurser(
-    checker: &mut Checker,
-    t: P<Type>,
-    predicate: &mut impl FnMut(&mut Checker, P<Type>) -> Option<bool>,
+fn is_builtin_symbol_like_recurser<'db>(
+    checker: &mut Checker<'db>,
+    t: P<'db, Type<'db>>,
+    predicate: &mut impl FnMut(&mut Checker<'db>, P<'db, Type<'db>>) -> Option<bool>,
 ) -> bool {
     if t.flags().intersects(TypeFlags::Intersection) {
         return t
@@ -439,7 +410,10 @@ fn is_builtin_symbol_like_recurser(
     false
 }
 
-pub fn get_type_name(checker: &mut Checker, t: P<Type>) -> std::borrow::Cow<'static, str> {
+pub fn get_type_name<'db>(
+    checker: &mut Checker<'db>,
+    t: P<'db, Type<'db>>,
+) -> std::borrow::Cow<'static, str> {
     if t.flags().intersects(TypeFlags::StringLike) {
         return std::borrow::Cow::Borrowed("string");
     }
@@ -462,10 +436,10 @@ pub fn get_type_name(checker: &mut Checker, t: P<Type>) -> std::borrow::Cow<'sta
     std::borrow::Cow::Owned(checker.type_to_string_exported(t))
 }
 
-pub fn matches_type_or_base_type(
-    checker: &mut Checker,
-    t: P<Type>,
-    predicate: &mut impl FnMut(&mut Checker, P<Type>) -> bool,
+pub fn matches_type_or_base_type<'db>(
+    checker: &mut Checker<'db>,
+    t: P<'db, Type<'db>>,
+    predicate: &mut impl FnMut(&mut Checker<'db>, P<'db, Type<'db>>) -> bool,
 ) -> bool {
     if predicate(checker, t) {
         return true;
@@ -485,7 +459,10 @@ pub fn matches_type_or_base_type(
             .any(|&base| matches_type_or_base_type(checker, base, predicate))
 }
 
-pub fn type_recurser(t: P<Type>, predicate: &mut impl FnMut(P<Type>) -> bool) -> bool {
+pub fn type_recurser<'db>(
+    t: P<'db, Type<'db>>,
+    predicate: &mut impl FnMut(P<'db, Type<'db>>) -> bool,
+) -> bool {
     if t.flags().intersects(TypeFlags::UnionOrIntersection) {
         t.types().iter().any(|&part| type_recurser(part, predicate))
     } else {
@@ -493,7 +470,10 @@ pub fn type_recurser(t: P<Type>, predicate: &mut impl FnMut(P<Type>) -> bool) ->
     }
 }
 
-pub fn get_for_statement_head_loc(file: P<SourceFile>, node: P<Node>) -> crate::protocol::Range {
+pub fn get_for_statement_head_loc<'db>(
+    file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+) -> crate::protocol::Range {
     let statement = if node.kind() == Kind::ForStatement {
         node.as_for_statement().statement()
     } else {
@@ -504,7 +484,10 @@ pub fn get_for_statement_head_loc(file: P<SourceFile>, node: P<Node>) -> crate::
     range
 }
 
-pub fn is_array_method_call_with_predicate(checker: &mut Checker, node: P<Node>) -> bool {
+pub fn is_array_method_call_with_predicate<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let callee = node.as_call_expression().expression;
     if !ast::is_access_expression(callee) {
         return false;
@@ -520,7 +503,7 @@ pub fn is_array_method_call_with_predicate(checker: &mut Checker, node: P<Node>)
     type_recurser(t, &mut |t| checker.is_array_or_tuple_type(t))
 }
 
-pub fn get_heritage_clauses(node: P<Node>) -> Option<P<ast::NodeList>> {
+pub fn get_heritage_clauses<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, ast::NodeList<'db>>> {
     match node.kind() {
         Kind::ClassDeclaration => node.as_class_declaration().heritage_clauses(),
         Kind::ClassExpression => node.as_class_expression().heritage_clauses(),
@@ -529,11 +512,14 @@ pub fn get_heritage_clauses(node: P<Node>) -> Option<P<ast::NodeList>> {
     }
 }
 
-pub fn is_rest_parameter_declaration(node: P<Node>) -> bool {
+pub fn is_rest_parameter_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::Parameter && node.as_parameter_declaration().dot_dot_dot_token().is_some()
 }
 
-pub fn has_comments_in_range(file: P<SourceFile>, range: crate::protocol::Range) -> bool {
+pub fn has_comments_in_range<'db>(
+    file: P<'db, SourceFile<'db>>,
+    range: crate::protocol::Range,
+) -> bool {
     tsrs_scanner::get_trailing_comment_ranges(file.text(), range.pos)
         .take_while(|comment| comment.pos() < range.end)
         .chain(
@@ -560,7 +546,7 @@ pub fn is_str_white_space(character: char) -> bool {
     )
 }
 
-pub fn is_strong_precedence_node(node: P<Node>) -> bool {
+pub fn is_strong_precedence_node<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_literal_kind(node.kind())
         || matches!(
             node.kind(),
@@ -581,23 +567,23 @@ pub fn is_strong_precedence_node(node: P<Node>) -> bool {
         )
 }
 
-pub fn is_intrinsic_error_type(ty: P<Type>) -> bool {
+pub fn is_intrinsic_error_type<'db>(ty: P<'db, Type<'db>>) -> bool {
     ty.flags().intersects(TypeFlags::Intrinsic)
         && ty.as_intrinsic_type().intrinsic_name() == "error"
 }
 
-pub fn is_unsafe_assignment(
-    sender: P<Type>,
-    receiver: P<Type>,
-    checker: &mut Checker,
-    sender_node: Option<P<Node>>,
-) -> Option<(P<Type>, P<Type>)> {
-    fn visit(
-        sender: P<Type>,
-        receiver: P<Type>,
-        checker: &mut Checker,
-        sender_node: Option<P<Node>>,
-        visited: &mut rustc_hash::FxHashSet<(P<Type>, P<Type>)>,
+pub fn is_unsafe_assignment<'db>(
+    sender: P<'db, Type<'db>>,
+    receiver: P<'db, Type<'db>>,
+    checker: &mut Checker<'db>,
+    sender_node: Option<P<'db, Node<'db>>>,
+) -> Option<(P<'db, Type<'db>>, P<'db, Type<'db>>)> {
+    fn visit<'db>(
+        sender: P<'db, Type<'db>>,
+        receiver: P<'db, Type<'db>>,
+        checker: &mut Checker<'db>,
+        sender_node: Option<P<'db, Node<'db>>>,
+        visited: &mut rustc_hash::FxHashSet<(P<'db, Type<'db>>, P<'db, Type<'db>>)>,
     ) -> bool {
         if sender.flags().intersects(TypeFlags::Any) {
             if receiver.flags().intersects(TypeFlags::Unknown) {
@@ -640,7 +626,10 @@ pub fn is_unsafe_assignment(
         .then_some((receiver, sender))
 }
 
-pub fn get_contextual_type(checker: &mut Checker, node: P<Node>) -> Option<P<Type>> {
+pub fn get_contextual_type<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Type<'db>>> {
     let parent = node.parent()?;
     match parent.kind() {
         Kind::CallExpression | Kind::NewExpression => {
@@ -675,7 +664,10 @@ pub fn get_contextual_type(checker: &mut Checker, node: P<Node>) -> Option<P<Typ
 ///
 /// The variable must have a single declaration in the same file, bind a plain identifier, and be
 /// either `const` or never written after its initializer.
-pub fn get_constant_variable_initializer(checker: &mut Checker, node: P<Node>) -> Option<P<Node>> {
+pub fn get_constant_variable_initializer<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     if !ast::is_identifier(node) {
         return None;
     }
@@ -699,10 +691,10 @@ pub fn get_constant_variable_initializer(checker: &mut Checker, node: P<Node>) -
     .then_some(initializer)
 }
 
-fn has_write_reference(
-    checker: &mut Checker,
-    node: P<Node>,
-    symbol: P<Symbol>,
+fn has_write_reference<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+    symbol: P<'db, Symbol<'db>>,
     name: &str,
 ) -> bool {
     node.for_each_child(&mut |child| {
@@ -725,13 +717,19 @@ fn has_write_reference(
 ///
 /// It supports literals, templates, `+`, unary `+`/`-`, type assertions and constant variables,
 /// which covers the forms used as static property keys.
-pub fn get_static_string_value(checker: &mut Checker, node: P<Node>) -> Option<String> {
+pub fn get_static_string_value<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> Option<String> {
     get_static_primitive(checker, node, &mut Vec::new()).map(StaticPrimitive::into_string)
 }
 
 /// Ports typescript-eslint's `getStaticMemberAccessValue` for property and element access
 /// expressions.
-pub fn get_static_member_access_value(checker: &mut Checker, node: P<Node>) -> Option<String> {
+pub fn get_static_member_access_value<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> Option<String> {
     match node.kind() {
         Kind::PropertyAccessExpression => Some(node.name().unwrap().text().to_owned()),
         Kind::ElementAccessExpression => get_static_string_value(
@@ -763,10 +761,10 @@ impl StaticPrimitive {
     }
 }
 
-fn get_static_primitive(
-    checker: &mut Checker,
-    node: P<Node>,
-    seen: &mut Vec<P<Node>>,
+fn get_static_primitive<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+    seen: &mut Vec<P<'db, Node<'db>>>,
 ) -> Option<StaticPrimitive> {
     let node = ast::skip_outer_expressions(node, ast::OuterExpressionKinds::All);
     match node.kind() {
@@ -824,7 +822,7 @@ fn get_static_primitive(
     }
 }
 
-pub fn get_this_expression(mut node: P<Node>) -> Option<P<Node>> {
+pub fn get_this_expression<'db>(mut node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     loop {
         node = ast::skip_parentheses(node);
         match node.kind() {
@@ -837,7 +835,7 @@ pub fn get_this_expression(mut node: P<Node>) -> Option<P<Node>> {
     }
 }
 
-pub fn get_enum_literals(ty: P<Type>) -> Vec<P<Type>> {
+pub fn get_enum_literals<'db>(ty: P<'db, Type<'db>>) -> Vec<P<'db, Type<'db>>> {
     union_type_parts(&ty)
         .iter()
         .copied()
@@ -845,7 +843,10 @@ pub fn get_enum_literals(ty: P<Type>) -> Vec<P<Type>> {
         .collect()
 }
 
-pub fn get_enum_types(checker: &mut Checker, ty: P<Type>) -> Vec<P<Type>> {
+pub fn get_enum_types<'db>(
+    checker: &mut Checker<'db>,
+    ty: P<'db, Type<'db>>,
+) -> Vec<P<'db, Type<'db>>> {
     get_enum_literals(ty)
         .into_iter()
         .map(|ty| {
@@ -871,16 +872,16 @@ pub enum DiscriminatedAnyType {
     Safe,
 }
 
-pub fn discriminate_any_type(
-    checker: &mut Checker,
-    ty: P<Type>,
-    node: P<Node>,
+pub fn discriminate_any_type<'db>(
+    checker: &mut Checker<'db>,
+    ty: P<'db, Type<'db>>,
+    node: P<'db, Node<'db>>,
 ) -> DiscriminatedAnyType {
-    fn worker(
-        checker: &mut Checker,
-        ty: P<Type>,
-        node: P<Node>,
-        visited: &mut rustc_hash::FxHashSet<P<Type>>,
+    fn worker<'db>(
+        checker: &mut Checker<'db>,
+        ty: P<'db, Type<'db>>,
+        node: P<'db, Node<'db>>,
+        visited: &mut rustc_hash::FxHashSet<P<'db, Type<'db>>>,
     ) -> DiscriminatedAnyType {
         if !visited.insert(ty) {
             return DiscriminatedAnyType::Safe;
@@ -910,10 +911,10 @@ pub fn discriminate_any_type(
     worker(checker, ty, node, &mut rustc_hash::FxHashSet::default())
 }
 
-pub fn collect_all_call_signatures(
-    checker: &mut Checker,
-    ty: P<Type>,
-) -> Vec<P<tsrs_checker::Signature>> {
+pub fn collect_all_call_signatures<'db>(
+    checker: &mut Checker<'db>,
+    ty: P<'db, Type<'db>>,
+) -> Vec<P<'db, tsrs_checker::Signature<'db>>> {
     if ty.flags().intersects(TypeFlags::Union) {
         let mut signatures = Vec::new();
         for &part in ty.types() {

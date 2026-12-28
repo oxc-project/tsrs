@@ -90,17 +90,17 @@ use tsrs_printer::{PrintHandlers, PrinterOptions, new_printer};
 
 /// Print metadata is indexed by nodes in exactly one decoded tree. Keep the
 /// context private, and release it before reclaiming the backing storage.
-pub struct DecodedPrint {
-    context: std::rc::Rc<EmitContext>,
-    decoded: DecodedNode,
+pub struct DecodedPrint<'db> {
+    context: std::rc::Rc<EmitContext<'db>>,
+    decoded: DecodedNode<'db>,
 }
 
-impl DecodedPrint {
-    pub fn new(decoded: DecodedNode) -> Self {
-        Self { context: new_emit_context(), decoded }
+impl<'db> DecodedPrint<'db> {
+    pub fn new(db: tsrs_ast::Db<'db>, decoded: DecodedNode<'db>) -> Self {
+        Self { context: new_emit_context(db), decoded }
     }
 
-    pub fn tree(&self) -> &DecodedNode {
+    pub fn tree(&self) -> &DecodedNode<'db> {
         &self.decoded
     }
 
@@ -143,24 +143,31 @@ impl DecodedPrint {
     }
 
     /// Print with originals from a live program.
-    pub fn print(self, options: PrinterOptions, originals: &OrderedMap<i64, P<Node>>) -> String {
-        self.print_with(options, originals.iter().map(|(&index, &node)| (index, node)))
+    pub fn print(
+        self,
+        db: tsrs_ast::Db<'db>,
+        options: PrinterOptions,
+        originals: &OrderedMap<i64, P<'db, Node<'db>>>,
+    ) -> String {
+        self.print_with(db, options, originals.iter().map(|(&index, &node)| (index, node)))
     }
 
     /// Keep the original nodes borrowed for the entire print. Only the printer
     /// context sees the handles, and it is consumed before this call returns.
     pub fn print_originals(
         self,
+        db: tsrs_ast::Db<'db>,
         options: PrinterOptions,
-        originals: &[(i64, crate::OriginalNode<'_>)],
+        originals: &[(i64, crate::OriginalNode<'db, '_>)],
     ) -> String {
-        self.print_with(options, originals.iter().map(|&(index, node)| (index, node.raw())))
+        self.print_with(db, options, originals.iter().map(|&(index, node)| (index, node.raw())))
     }
 
     fn print_with(
         self,
+        db: tsrs_ast::Db<'db>,
         options: PrinterOptions,
-        originals: impl Iterator<Item = (i64, P<Node>)>,
+        originals: impl Iterator<Item = (i64, P<'db, Node<'db>>)>,
     ) -> String {
         let _scope = self.decoded.region.enter();
         for (index, original) in originals {
@@ -173,16 +180,16 @@ impl DecodedPrint {
         }
         let root = self.decoded.root().node;
         let file = is_source_file(root).then(|| root.as_source_file_p());
-        new_printer(options, PrintHandlers::default(), Some(self.context)).emit(root, file)
+        new_printer(db, options, PrintHandlers::default(), Some(self.context)).emit(root, file)
     }
 }
 
 #[cfg(feature = "insertion")]
-impl DecodedNode {
+impl<'db> DecodedNode<'db> {
     /// Format inside the tree owner and return only the owned edit result.
     pub fn format_for_insertion(
         &self,
-        target: P<SourceFile>,
+        target: P<'db, SourceFile<'db>>,
         pos: u32,
         format_options: tsrs_ls::lsutil::FormatCodeSettings,
     ) -> String {
@@ -194,7 +201,8 @@ impl DecodedNode {
         {
             let _scope = self.region.enter();
             let node = self.root().node;
-            let factory = tsrs_ast::new_node_factory(tsrs_ast::NodeFactoryHooks::default());
+            let factory =
+                tsrs_ast::new_node_factory(target.db, tsrs_ast::NodeFactoryHooks::default());
             let (text, node_with_pos) = tsrs_printer::print_and_position_node(
                 &factory,
                 node,
@@ -240,51 +248,51 @@ impl DecodedNode {
 
 /// Fully validated decoded records. The wire index is local to this owner.
 /// The arena, graph handles and printer context never cross the codec boundary.
-pub struct DecodedNode {
-    nodes: Vec<Option<P<Node>>>,
-    indices: std::cell::OnceCell<rustc_hash::FxHashMap<P<Node>, usize>>,
+pub struct DecodedNode<'db> {
+    nodes: Vec<Option<P<'db, Node<'db>>>>,
+    indices: std::cell::OnceCell<rustc_hash::FxHashMap<P<'db, Node<'db>>, usize>>,
     region: Region,
 }
 
 /// A projection of a decoded record. Child access preserves the tree borrow,
 /// including when a child is obtained through a visitor.
 #[derive(Clone, Copy)]
-pub struct DecodedView<'tree> {
-    tree: &'tree DecodedNode,
-    node: P<Node>,
+pub struct DecodedView<'db, 'tree> {
+    tree: &'tree DecodedNode<'db>,
+    node: P<'db, Node<'db>>,
 }
 
-impl DecodedNode {
-    fn view(&self, node: P<Node>) -> DecodedView<'_> {
+impl<'db> DecodedNode<'db> {
+    fn view(&self, node: P<'db, Node<'db>>) -> DecodedView<'db, '_> {
         DecodedView { tree: self, node }
     }
 
-    pub fn root(&self) -> DecodedView<'_> {
+    pub fn root(&self) -> DecodedView<'db, '_> {
         self.view(self.nodes[1].expect("validated root"))
     }
 
     /// Missing records and lists have no node.
-    pub fn node(&self, index: usize) -> Option<DecodedView<'_>> {
+    pub fn node(&self, index: usize) -> Option<DecodedView<'db, '_>> {
         self.nodes.get(index)?.map(|node| self.view(node))
     }
 
-    pub fn reencode(&self) -> Result<Vec<u8>, crate::EncodeError> {
+    pub fn reencode(&self, db: tsrs_ast::Db<'db>) -> Result<Vec<u8>, crate::EncodeError> {
         let _scope = self.region.enter();
         let root = self.root().node;
         let file = is_source_file(root).then(|| root.as_source_file());
-        crate::encoder::encode_bytes(root, file)
+        crate::encoder::encode_bytes(db, root, file)
     }
 
-    pub fn print(&self, options: tsrs_printer::PrinterOptions) -> String {
+    pub fn print(&self, db: tsrs_ast::Db<'db>, options: tsrs_printer::PrinterOptions) -> String {
         let _scope = self.region.enter();
         let root = self.root().node;
         let file = is_source_file(root).then(|| root.as_source_file_p());
-        tsrs_printer::new_printer(options, tsrs_printer::PrintHandlers::default(), None)
+        tsrs_printer::new_printer(db, options, tsrs_printer::PrintHandlers::default(), None)
             .emit(root, file)
     }
 }
 
-impl<'tree> DecodedView<'tree> {
+impl<'db, 'tree> DecodedView<'db, 'tree> {
     pub fn kind(self) -> Kind {
         self.node.kind()
     }
@@ -321,7 +329,7 @@ impl<'tree> DecodedView<'tree> {
         self.node.for_each_child(&mut |node| visitor(self.tree.view(node)))
     }
 
-    fn list(self, nodes: &'tree [P<Node>]) -> impl ExactSizeIterator<Item = Self> {
+    fn list(self, nodes: &'tree [P<'db, Node<'db>>]) -> impl ExactSizeIterator<Item = Self> {
         nodes.iter().map(move |&node| self.tree.view(node))
     }
 
@@ -389,7 +397,7 @@ impl<'tree> DecodedView<'tree> {
         self.list(self.node.as_syntax_list().children())
     }
 
-    fn file(self) -> &'tree SourceFile {
+    fn file(self) -> &'tree SourceFile<'db> {
         // Borrow the handle in the owning table. The usual root access
         // does not need to initialize the reverse index.
         let index = if self.tree.nodes[1] == Some(self.node) {
@@ -429,38 +437,44 @@ impl<'tree> DecodedView<'tree> {
 
 /// Construct the complete record table before exposing any node to the caller.
 /// Failed decodes release the partial tree without invoking client code.
-pub fn decode_nodes(data: &[u8]) -> Result<DecodedNode, DecodeError> {
+pub fn decode_nodes<'db>(
+    db: tsrs_ast::Db<'db>,
+    data: &[u8],
+) -> Result<DecodedNode<'db>, DecodeError> {
     let region = Region::new(data.len().saturating_mul(4).clamp(4096, 64 << 20));
     let nodes = {
         let _scope = region.enter();
-        let mut decoder = Decoder::new(data, NodeFactory::default())?;
-        decoder.decode()?;
+        let mut decoder = Decoder::new(data, NodeFactory::fresh(db))?;
+        decoder.decode(db)?;
         decoder.nodes
     };
     Ok(DecodedNode { nodes, indices: std::cell::OnceCell::new(), region })
 }
 
 /// Go `DecodeSourceFile`.
-pub fn decode_source_file(data: &[u8]) -> Result<DecodedNode, DecodeError> {
-    let decoded = decode_nodes(data)?;
+pub fn decode_source_file<'db>(
+    db: tsrs_ast::Db<'db>,
+    data: &[u8],
+) -> Result<DecodedNode<'db>, DecodeError> {
+    let decoded = decode_nodes(db, data)?;
     if decoded.root().kind() != Kind::SourceFile {
         return Err(DecodeError::UnexpectedKind(decoded.root().kind()));
     }
     Ok(decoded)
 }
 
-pub(crate) struct Decoder<'a> {
+pub(crate) struct Decoder<'db, 'a> {
     raw: &'a [u8],
     str_table: u32,
     str_data: u32,
     ext_data: u32,
     node_off: u32,
     node_count: usize,
-    pub(crate) factory: NodeFactory,
+    pub(crate) factory: NodeFactory<'db>,
     /// The string data section (`strData..extData`).
     all_string_data: &'a [u8],
-    nodes: Vec<Option<P<Node>>>,
-    lists: Vec<Option<P<NodeList>>>,
+    nodes: Vec<Option<P<'db, Node<'db>>>>,
+    lists: Vec<Option<P<'db, NodeList<'db>>>>,
     is_list: Vec<bool>,
 }
 
@@ -477,8 +491,8 @@ pub fn kind_from_u32(value: u32) -> Option<Kind> {
     if value < Kind::Count as u32 { Some(Kind::from_i16(value as i16)) } else { None }
 }
 
-impl<'a> Decoder<'a> {
-    fn new(data: &'a [u8], factory: NodeFactory) -> Result<Decoder<'a>, DecodeError> {
+impl<'db, 'a> Decoder<'db, 'a> {
+    fn new(data: &'a [u8], factory: NodeFactory<'db>) -> Result<Decoder<'db, 'a>, DecodeError> {
         if data.len() < HEADER_SIZE {
             return Err(DecodeError::TooShort(data.len()));
         }
@@ -535,12 +549,16 @@ impl<'a> Decoder<'a> {
         Ok(read_le32(self.raw, at).unwrap())
     }
 
-    pub(crate) fn get_string(&self, idx: u32) -> Result<&'static str, DecodeError> {
-        Ok(alloc_str(&self.string_at(idx, false)?))
+    pub(crate) fn get_string(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        idx: u32,
+    ) -> Result<&'db str, DecodeError> {
+        Ok(alloc_str(db, &self.string_at(idx, false)?))
     }
 
-    fn cooked_string(&self, idx: u32) -> Result<&'static str, DecodeError> {
-        Ok(alloc_str(&self.string_at(idx, true)?))
+    fn cooked_string(&self, db: tsrs_ast::Db<'db>, idx: u32) -> Result<&'db str, DecodeError> {
+        Ok(alloc_str(db, &self.string_at(idx, true)?))
     }
 
     // String and template values may contain lone surrogates. Raw text, file
@@ -615,7 +633,7 @@ impl<'a> Decoder<'a> {
         Ok(out)
     }
 
-    fn decode(&mut self) -> Result<(), DecodeError> {
+    fn decode(&mut self, db: tsrs_ast::Db<'db>) -> Result<(), DecodeError> {
         if self.node_count < 2 {
             return Err(DecodeError::NoNodes);
         }
@@ -644,7 +662,7 @@ impl<'a> Decoder<'a> {
             let trailing_comma = end == u32::MAX - 1;
             let loc = TextRange::from_text_pos(text_pos(pos), text_pos(end));
             if kind == SYNTAX_KIND_NODE_LIST {
-                let nodes: Vec<P<Node>> =
+                let nodes: Vec<P<'db, Node<'db>>> =
                     child_indices.iter().filter_map(|&ci| self.nodes[ci]).collect();
                 if trailing_comma && let Some(last) = nodes.last() {
                     last.mark_trailing_comma();
@@ -656,7 +674,7 @@ impl<'a> Decoder<'a> {
                 continue;
             }
             let k = kind_from_u32(kind).ok_or(DecodeError::InvalidKind(kind))?;
-            let node = self.create_node(k, data, &child_indices).map_err(|e| match e {
+            let node = self.create_node(db, k, data, &child_indices).map_err(|e| match e {
                 DecodeError::InvalidTree(s) => {
                     DecodeError::InvalidTree(format!("at node {i} ({k:?}): {s}"))
                 }
@@ -678,18 +696,19 @@ impl<'a> Decoder<'a> {
 
     fn create_node(
         &self,
+        db: tsrs_ast::Db<'db>,
         kind: Kind,
         data: u32,
         child_indices: &[usize],
-    ) -> Result<P<Node>, DecodeError> {
+    ) -> Result<P<'db, Node<'db>>, DecodeError> {
         let common_data = (data >> 24) & 0x3f;
         match data & NODE_DATA_TYPE_MASK {
-            NODE_DATA_TYPE_STRING => self.create_string_node(kind, data, common_data),
+            NODE_DATA_TYPE_STRING => self.create_string_node(db, kind, data, common_data),
             NODE_DATA_TYPE_EXTENDED_DATA => {
-                self.create_extended_node(kind, data, child_indices, common_data)
+                self.create_extended_node(db, kind, data, child_indices, common_data)
             }
             NODE_DATA_TYPE_CHILDREN => {
-                self.create_children_node(kind, data, child_indices, common_data)
+                self.create_children_node(db, kind, data, child_indices, common_data)
             }
             _ => Err(DecodeError::InvalidTree(format!("reserved node data type for {kind:?}"))),
         }
@@ -697,26 +716,29 @@ impl<'a> Decoder<'a> {
 
     // ── child accessors used by the generated factories ──
 
-    pub(crate) fn node_at_opt(&self, ci: usize) -> Option<P<Node>> {
+    pub(crate) fn node_at_opt(&self, ci: usize) -> Option<P<'db, Node<'db>>> {
         if ci == 0 { None } else { self.nodes[ci] }
     }
 
-    pub(crate) fn list_at(&self, ci: usize) -> Option<P<NodeList>> {
+    pub(crate) fn list_at(&self, ci: usize) -> Option<P<'db, NodeList<'db>>> {
         if ci == 0 { None } else { self.lists[ci] }
     }
 
-    pub(crate) fn modifier_list_at(&self, ci: usize) -> Option<P<ModifierList>> {
+    pub(crate) fn modifier_list_at(&self, ci: usize) -> Option<P<'db, ModifierList<'db>>> {
         let list = self.list_at(ci)?;
         let mods = self.factory.new_modifier_list_from_slice(list.nodes());
         mods.list.loc.set(list.loc());
         Some(mods)
     }
 
-    pub(crate) fn single_child(&self, child_indices: &[usize]) -> Option<P<Node>> {
+    pub(crate) fn single_child(&self, child_indices: &[usize]) -> Option<P<'db, Node<'db>>> {
         self.nodes[*child_indices.first()?]
     }
 
-    pub(crate) fn single_node_list_child(&self, child_indices: &[usize]) -> Option<P<NodeList>> {
+    pub(crate) fn single_node_list_child(
+        &self,
+        child_indices: &[usize],
+    ) -> Option<P<'db, NodeList<'db>>> {
         self.lists[*child_indices.first()?]
     }
 
@@ -724,29 +746,31 @@ impl<'a> Decoder<'a> {
     /// appends a missing one as nil; it is a decode error here, as for other required children.
     pub(crate) fn raw_node_list(
         &self,
+        db: tsrs_ast::Db<'db>,
         child_indices: &[usize],
-    ) -> Result<&'static [P<Node>], DecodeError> {
+    ) -> Result<&'db [P<'db, Node<'db>>], DecodeError> {
         let nodes = child_indices
             .iter()
             .map(|&ci| from_node(self.nodes[ci]))
-            .collect::<Result<Vec<P<Node>>, DecodeError>>()?;
-        Ok(alloc_slice(&nodes))
+            .collect::<Result<Vec<P<'db, Node<'db>>>, DecodeError>>()?;
+        Ok(alloc_slice(db, &nodes))
     }
 
     // ── hand-written extended data (Go decodeExtendedData_*) ──
 
     pub(crate) fn decode_extended_data_source_file(
         &self,
+        db: tsrs_ast::Db<'db>,
         data: u32,
         child_indices: &[usize],
         _: u32,
-    ) -> Result<P<Node>, DecodeError> {
+    ) -> Result<P<'db, Node<'db>>, DecodeError> {
         let off = data & NODE_DATA_STRING_INDEX_MASK;
         let text = self.string_at(self.read_ext(off, 0)?, false)?;
         let text_has_lone_surrogates = matches!(text, std::borrow::Cow::Owned(_));
-        let text = alloc_str(&text);
-        let file_name = self.get_string(self.read_ext(off, 4)?)?;
-        let path = self.get_string(self.read_ext(off, 8)?)?;
+        let text = alloc_str(db, &text);
+        let file_name = self.get_string(db, self.read_ext(off, 4)?)?;
+        let path = self.get_string(db, self.read_ext(off, 8)?)?;
         let language_variant = match self.read_ext(off, 12)? {
             0 => LanguageVariant::Standard,
             1 => LanguageVariant::JSX,
@@ -803,105 +827,115 @@ impl<'a> Decoder<'a> {
 
     fn ext_text_raw_flags(
         &self,
+        db: tsrs_ast::Db<'db>,
         data: u32,
-    ) -> Result<(&'static str, &'static str, TokenFlags), DecodeError> {
+    ) -> Result<(&'db str, &'db str, TokenFlags), DecodeError> {
         let off = data & NODE_DATA_STRING_INDEX_MASK;
         Ok((
-            self.cooked_string(self.read_ext(off, 0)?)?,
-            self.get_string(self.read_ext(off, 4)?)?,
+            self.cooked_string(db, self.read_ext(off, 0)?)?,
+            self.get_string(db, self.read_ext(off, 4)?)?,
             TokenFlags::from_bits_retain(self.read_ext(off, 8)?),
         ))
     }
 
     fn ext_text_flags(
         &self,
+        db: tsrs_ast::Db<'db>,
         data: u32,
         cooked: bool,
-    ) -> Result<(&'static str, TokenFlags), DecodeError> {
+    ) -> Result<(&'db str, TokenFlags), DecodeError> {
         let off = data & NODE_DATA_STRING_INDEX_MASK;
         Ok((
-            alloc_str(&self.string_at(self.read_ext(off, 0)?, cooked)?),
+            alloc_str(db, &self.string_at(self.read_ext(off, 0)?, cooked)?),
             TokenFlags::from_bits_retain(self.read_ext(off, 4)?),
         ))
     }
 
     pub(crate) fn decode_extended_data_template_head(
         &self,
+        db: tsrs_ast::Db<'db>,
         data: u32,
         _: &[usize],
         _: u32,
-    ) -> Result<P<Node>, DecodeError> {
-        let (t, r, f) = self.ext_text_raw_flags(data)?;
+    ) -> Result<P<'db, Node<'db>>, DecodeError> {
+        let (t, r, f) = self.ext_text_raw_flags(db, data)?;
         Ok(self.factory.new_template_head(t, r, f))
     }
 
     pub(crate) fn decode_extended_data_template_middle(
         &self,
+        db: tsrs_ast::Db<'db>,
         data: u32,
         _: &[usize],
         _: u32,
-    ) -> Result<P<Node>, DecodeError> {
-        let (t, r, f) = self.ext_text_raw_flags(data)?;
+    ) -> Result<P<'db, Node<'db>>, DecodeError> {
+        let (t, r, f) = self.ext_text_raw_flags(db, data)?;
         Ok(self.factory.new_template_middle(t, r, f))
     }
 
     pub(crate) fn decode_extended_data_template_tail(
         &self,
+        db: tsrs_ast::Db<'db>,
         data: u32,
         _: &[usize],
         _: u32,
-    ) -> Result<P<Node>, DecodeError> {
-        let (t, r, f) = self.ext_text_raw_flags(data)?;
+    ) -> Result<P<'db, Node<'db>>, DecodeError> {
+        let (t, r, f) = self.ext_text_raw_flags(db, data)?;
         Ok(self.factory.new_template_tail(t, r, f))
     }
 
     pub(crate) fn decode_extended_data_string_literal(
         &self,
+        db: tsrs_ast::Db<'db>,
         data: u32,
         _: &[usize],
         _: u32,
-    ) -> Result<P<Node>, DecodeError> {
-        let (t, f) = self.ext_text_flags(data, true)?;
+    ) -> Result<P<'db, Node<'db>>, DecodeError> {
+        let (t, f) = self.ext_text_flags(db, data, true)?;
         Ok(self.factory.new_string_literal(t, f))
     }
 
     pub(crate) fn decode_extended_data_numeric_literal(
         &self,
+        db: tsrs_ast::Db<'db>,
         data: u32,
         _: &[usize],
         _: u32,
-    ) -> Result<P<Node>, DecodeError> {
-        let (t, f) = self.ext_text_flags(data, false)?;
+    ) -> Result<P<'db, Node<'db>>, DecodeError> {
+        let (t, f) = self.ext_text_flags(db, data, false)?;
         Ok(self.factory.new_numeric_literal(t, f))
     }
 
     pub(crate) fn decode_extended_data_big_int_literal(
         &self,
+        db: tsrs_ast::Db<'db>,
         data: u32,
         _: &[usize],
         _: u32,
-    ) -> Result<P<Node>, DecodeError> {
-        let (t, f) = self.ext_text_flags(data, false)?;
+    ) -> Result<P<'db, Node<'db>>, DecodeError> {
+        let (t, f) = self.ext_text_flags(db, data, false)?;
         Ok(self.factory.new_big_int_literal(t, f))
     }
 
     pub(crate) fn decode_extended_data_regular_expression_literal(
         &self,
+        db: tsrs_ast::Db<'db>,
         data: u32,
         _: &[usize],
         _: u32,
-    ) -> Result<P<Node>, DecodeError> {
-        let (t, f) = self.ext_text_flags(data, false)?;
+    ) -> Result<P<'db, Node<'db>>, DecodeError> {
+        let (t, f) = self.ext_text_flags(db, data, false)?;
         Ok(self.factory.new_regular_expression_literal(t, f))
     }
 
     pub(crate) fn decode_extended_data_no_substitution_template_literal(
         &self,
+        db: tsrs_ast::Db<'db>,
         data: u32,
         _: &[usize],
         _: u32,
-    ) -> Result<P<Node>, DecodeError> {
-        let (t, f) = self.ext_text_flags(data, true)?;
+    ) -> Result<P<'db, Node<'db>>, DecodeError> {
+        let (t, f) = self.ext_text_flags(db, data, true)?;
         Ok(self.factory.new_no_substitution_template_literal(t, f))
     }
 }
@@ -938,21 +972,23 @@ impl<T> FromChild<T> for Option<T> {
         Ok(v)
     }
 }
-impl FromChild<P<Node>> for P<Node> {
-    fn from_child(v: Option<P<Node>>) -> Result<Self, DecodeError> {
+impl<'db> FromChild<P<'db, Node<'db>>> for P<'db, Node<'db>> {
+    fn from_child(v: Option<P<'db, Node<'db>>>) -> Result<Self, DecodeError> {
         v.ok_or(DecodeError::MissingChild)
     }
 }
-impl FromChild<P<NodeList>> for P<NodeList> {
-    fn from_child(v: Option<P<NodeList>>) -> Result<Self, DecodeError> {
+impl<'db> FromChild<P<'db, NodeList<'db>>> for P<'db, NodeList<'db>> {
+    fn from_child(v: Option<P<'db, NodeList<'db>>>) -> Result<Self, DecodeError> {
         v.ok_or(DecodeError::MissingChild)
     }
 }
-pub(crate) fn from_node<R: FromChild<P<Node>>>(v: Option<P<Node>>) -> Result<R, DecodeError> {
+pub(crate) fn from_node<'db, R: FromChild<P<'db, Node<'db>>>>(
+    v: Option<P<'db, Node<'db>>>,
+) -> Result<R, DecodeError> {
     R::from_child(v)
 }
-pub(crate) fn from_list<R: FromChild<P<NodeList>>>(
-    v: Option<P<NodeList>>,
+pub(crate) fn from_list<'db, R: FromChild<P<'db, NodeList<'db>>>>(
+    v: Option<P<'db, NodeList<'db>>>,
 ) -> Result<R, DecodeError> {
     R::from_child(v)
 }
@@ -976,12 +1012,12 @@ impl<T> Absent for &'static [T] {
         Ok(&[])
     }
 }
-impl Absent for P<Node> {
+impl<'db> Absent for P<'db, Node<'db>> {
     fn absent() -> Result<Self, DecodeError> {
         Err(DecodeError::MissingChild)
     }
 }
-impl Absent for P<NodeList> {
+impl<'db> Absent for P<'db, NodeList<'db>> {
     fn absent() -> Result<Self, DecodeError> {
         Err(DecodeError::MissingChild)
     }

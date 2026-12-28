@@ -22,16 +22,16 @@ pub enum LexicalEntryKind {
 // esdecorator.go:59
 // lexicalEntry represents a single entry in the lexical scope stack used to track
 // nested class declarations and their state during transformation.
-struct LexicalEntry {
+struct LexicalEntry<'db> {
     kind: LexicalEntryKind,
-    class_info_data: Option<Rc<ClassInfo>>,
-    saved_pending_expressions: Option<Vec<P<Node>>>,
-    class_this_data: Option<P<Node>>,
-    class_super_data: Option<P<Node>>,
+    class_info_data: Option<Rc<ClassInfo<'db>>>,
+    saved_pending_expressions: Option<Vec<P<'db, Node<'db>>>>,
+    class_this_data: Option<P<'db, Node<'db>>>,
+    class_super_data: Option<P<'db, Node<'db>>>,
     depth: u32,
 }
 
-impl LexicalEntry {
+impl LexicalEntry<'_> {
     fn new(kind: LexicalEntryKind) -> Self {
         Self {
             kind,
@@ -47,61 +47,63 @@ impl LexicalEntry {
 // esdecorator.go:70
 // memberInfo stores decoration-related data for a single class element.
 #[derive(Default)]
-pub struct MemberInfo {
-    pub(crate) member_decorators_name: Cell<Option<P<Node>>>, // used in class definition step 4.a
-    pub(crate) member_initializers_name: Cell<Option<P<Node>>>, // used in class definition step 12 and constructor evaluation step 2.a
-    pub(crate) member_extra_initializers_name: Cell<Option<P<Node>>>, // used in class definition step 12 and constructor evaluation step 2.b
-    pub(crate) member_descriptor_name: Cell<Option<P<Node>>>,
+pub struct MemberInfo<'db> {
+    pub(crate) member_decorators_name: Cell<Option<P<'db, Node<'db>>>>, // used in class definition step 4.a
+    pub(crate) member_initializers_name: Cell<Option<P<'db, Node<'db>>>>, // used in class definition step 12 and constructor evaluation step 2.a
+    pub(crate) member_extra_initializers_name: Cell<Option<P<'db, Node<'db>>>>, // used in class definition step 12 and constructor evaluation step 2.b
+    pub(crate) member_descriptor_name: Cell<Option<P<'db, Node<'db>>>>,
 }
 
 // esdecorator.go:78
 // classInfo stores all transformation data for a single decorated class.
-pub(crate) struct ClassInfo {
-    class_decorators_name: Cell<Option<P<Node>>>, // used in class definition step 2
-    class_descriptor_name: Cell<Option<P<Node>>>, // used in class definition step 10
-    class_extra_initializers_name: Cell<Option<P<Node>>>, // used in class definition step 13
-    pub(crate) class_this: Cell<Option<P<Node>>>, // `_classThis`, if needed.
-    class_super: Cell<Option<P<Node>>>,           // `_classSuper`, if needed.
-    pub(crate) metadata_reference: Cell<Option<P<Node>>>,
-    pub(crate) member_infos: RefCell<OrderedMap<P<Node>, Rc<MemberInfo>>>, // used in class definition step 4.a, 12, and constructor evaluation
-    pub(crate) instance_method_extra_initializers_name: Cell<Option<P<Node>>>, // used in constructor evaluation step 1
-    pub(crate) static_method_extra_initializers_name: Cell<Option<P<Node>>>, // used in class definition step 11
-    pub(crate) static_non_field_decoration_statements: RefCell<Vec<P<Node>>>,
-    pub(crate) non_static_non_field_decoration_statements: RefCell<Vec<P<Node>>>,
-    pub(crate) static_field_decoration_statements: RefCell<Vec<P<Node>>>,
-    pub(crate) non_static_field_decoration_statements: RefCell<Vec<P<Node>>>,
+pub(crate) struct ClassInfo<'db> {
+    class_decorators_name: Cell<Option<P<'db, Node<'db>>>>, // used in class definition step 2
+    class_descriptor_name: Cell<Option<P<'db, Node<'db>>>>, // used in class definition step 10
+    class_extra_initializers_name: Cell<Option<P<'db, Node<'db>>>>, // used in class definition step 13
+    pub(crate) class_this: Cell<Option<P<'db, Node<'db>>>>,         // `_classThis`, if needed.
+    class_super: Cell<Option<P<'db, Node<'db>>>>,                   // `_classSuper`, if needed.
+    pub(crate) metadata_reference: Cell<Option<P<'db, Node<'db>>>>,
+    pub(crate) member_infos: RefCell<OrderedMap<P<'db, Node<'db>>, Rc<MemberInfo<'db>>>>, // used in class definition step 4.a, 12, and constructor evaluation
+    pub(crate) instance_method_extra_initializers_name: Cell<Option<P<'db, Node<'db>>>>, // used in constructor evaluation step 1
+    pub(crate) static_method_extra_initializers_name: Cell<Option<P<'db, Node<'db>>>>, // used in class definition step 11
+    pub(crate) static_non_field_decoration_statements: RefCell<Vec<P<'db, Node<'db>>>>,
+    pub(crate) non_static_non_field_decoration_statements: RefCell<Vec<P<'db, Node<'db>>>>,
+    pub(crate) static_field_decoration_statements: RefCell<Vec<P<'db, Node<'db>>>>,
+    pub(crate) non_static_field_decoration_statements: RefCell<Vec<P<'db, Node<'db>>>>,
     pub(crate) has_static_initializers: Cell<bool>,
     has_non_ambient_instance_fields: Cell<bool>,
     has_static_private_class_elements: Cell<bool>,
-    pub(crate) pending_static_initializers: RefCell<Vec<P<Node>>>,
-    pub(crate) pending_instance_initializers: RefCell<Vec<P<Node>>>,
+    pub(crate) pending_static_initializers: RefCell<Vec<P<'db, Node<'db>>>>,
+    pub(crate) pending_instance_initializers: RefCell<Vec<P<'db, Node<'db>>>>,
 }
 
 // esdecorator.go:100
-pub(crate) struct EsDecoratorTransformer {
-    pub(crate) base: Transformer,
-    scopes: RefCell<Vec<LexicalEntry>>,
-    pub(crate) class_this: Cell<Option<P<Node>>>,
-    pub(crate) class_super: Cell<Option<P<Node>>>,
-    pub(crate) pending_expressions: RefCell<Option<Vec<P<Node>>>>,
-    outer_this: Cell<Option<P<Node>>>,
+pub(crate) struct EsDecoratorTransformer<'db> {
+    pub(crate) base: Transformer<'db>,
+    scopes: RefCell<Vec<LexicalEntry<'db>>>,
+    pub(crate) class_this: Cell<Option<P<'db, Node<'db>>>>,
+    pub(crate) class_super: Cell<Option<P<'db, Node<'db>>>>,
+    pub(crate) pending_expressions: RefCell<Option<Vec<P<'db, Node<'db>>>>>,
+    outer_this: Cell<Option<P<'db, Node<'db>>>>,
     should_transform_private_static_elements_in_file: Cell<bool>,
-    outer_this_visitor: OnceCell<NodeVisitor>,
-    pub(crate) discarded_visitor: OnceCell<NodeVisitor>,
-    pub(crate) modifier_visitor: OnceCell<NodeVisitor>,
-    export_stripping_modifier_visitor: OnceCell<NodeVisitor>,
-    class_element_visitor: OnceCell<NodeVisitor>,
-    non_constructor_class_element_visitor: OnceCell<NodeVisitor>,
-    constructor_class_element_visitor: OnceCell<NodeVisitor>,
-    pub(crate) array_assignment_visitor: OnceCell<NodeVisitor>,
-    pub(crate) object_assignment_visitor: OnceCell<NodeVisitor>,
-    pub(crate) static_only_modifier_visitor: OnceCell<NodeVisitor>,
-    pub(crate) async_only_modifier_visitor: OnceCell<NodeVisitor>,
-    pub(crate) accessor_stripping_modifier_visitor: OnceCell<NodeVisitor>,
+    outer_this_visitor: OnceCell<NodeVisitor<'db>>,
+    pub(crate) discarded_visitor: OnceCell<NodeVisitor<'db>>,
+    pub(crate) modifier_visitor: OnceCell<NodeVisitor<'db>>,
+    export_stripping_modifier_visitor: OnceCell<NodeVisitor<'db>>,
+    class_element_visitor: OnceCell<NodeVisitor<'db>>,
+    non_constructor_class_element_visitor: OnceCell<NodeVisitor<'db>>,
+    constructor_class_element_visitor: OnceCell<NodeVisitor<'db>>,
+    pub(crate) array_assignment_visitor: OnceCell<NodeVisitor<'db>>,
+    pub(crate) object_assignment_visitor: OnceCell<NodeVisitor<'db>>,
+    pub(crate) static_only_modifier_visitor: OnceCell<NodeVisitor<'db>>,
+    pub(crate) async_only_modifier_visitor: OnceCell<NodeVisitor<'db>>,
+    pub(crate) accessor_stripping_modifier_visitor: OnceCell<NodeVisitor<'db>>,
 }
 
 // esdecorator.go:124
-pub(crate) fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<TransformerHandle> {
+pub(crate) fn new_es_decorator_transformer<'db>(
+    opts: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     // When experimentalDecorators is set, the legacy decorator transformer handles all
     // decorators. When targeting ESNext with useDefineForClassFields, there's nothing to
     // transform. In either case every node would be returned unchanged, so skip entirely.
@@ -135,9 +137,10 @@ pub(crate) fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<Tr
     let result =
         tx.base.new_transformer(&tx, EsDecoratorTransformer::visit, Rc::clone(&opts.context));
     let ec = tx.base.emit_context();
-    let mk = |f: fn(&EsDecoratorTransformer, P<Node>) -> Option<P<Node>>| {
-        ec.new_node_visitor(weak_visit(&tx, f))
-    };
+    let mk =
+        |f: fn(&EsDecoratorTransformer<'db>, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>>| {
+            ec.new_node_visitor(weak_visit(&tx, f))
+        };
     let _ = tx.outer_this_visitor.set(mk(EsDecoratorTransformer::outer_this_visit));
     let _ = tx.discarded_visitor.set(mk(EsDecoratorTransformer::discarded_value_visit));
     let _ = tx.modifier_visitor.set(mk(EsDecoratorTransformer::modifier_visitor_visit));
@@ -156,28 +159,28 @@ pub(crate) fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<Tr
     let _ = tx
         .object_assignment_visitor
         .set(mk(EsDecoratorTransformer::visit_object_assignment_element));
-    let _ = tx.static_only_modifier_visitor.set(ec.get().new_node_visitor(Rc::new(
-        |_: &mut NodeVisitor, node: P<Node>| {
+    let _ = tx.static_only_modifier_visitor.set(ec.new_node_visitor(Rc::new(
+        |_: &mut NodeVisitor<'db>, node: P<'db, Node<'db>>| {
             if node.kind() == Kind::StaticKeyword { Some(node) } else { None }
         },
     )));
-    let _ = tx.async_only_modifier_visitor.set(ec.get().new_node_visitor(Rc::new(
-        |_: &mut NodeVisitor, node: P<Node>| {
+    let _ = tx.async_only_modifier_visitor.set(ec.new_node_visitor(Rc::new(
+        |_: &mut NodeVisitor<'db>, node: P<'db, Node<'db>>| {
             if node.kind() == Kind::AsyncKeyword { Some(node) } else { None }
         },
     )));
-    let _ = tx.accessor_stripping_modifier_visitor.set(ec.get().new_node_visitor(Rc::new(
-        |_: &mut NodeVisitor, node: P<Node>| {
+    let _ = tx.accessor_stripping_modifier_visitor.set(ec.new_node_visitor(Rc::new(
+        |_: &mut NodeVisitor<'db>, node: P<'db, Node<'db>>| {
             if node.kind() == Kind::AccessorKeyword { None } else { Some(node) }
         },
     )));
     Some(result)
 }
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // The name of a class element is evaluated outside its class. Go
     // follows three links to recover the enclosing element in that case.
-    fn active_scope(scopes: &[LexicalEntry]) -> Option<&LexicalEntry> {
+    fn active_scope<'a>(scopes: &'a [LexicalEntry<'db>]) -> Option<&'a LexicalEntry<'db>> {
         let top = scopes.last()?;
         match top.kind {
             LexicalEntryKind::Name => scopes
@@ -192,7 +195,7 @@ impl EsDecoratorTransformer {
 
     // Visitors can reenter the transformer. Take an owning copy before
     // visiting children so that the stack is always free to grow.
-    pub(crate) fn current_class_info(&self) -> Option<Rc<ClassInfo>> {
+    pub(crate) fn current_class_info(&self) -> Option<Rc<ClassInfo<'db>>> {
         Self::active_scope(&self.scopes.borrow())?.class_info_data.clone()
     }
 
@@ -204,7 +207,7 @@ impl EsDecoratorTransformer {
         self.class_super.set(active.and_then(|s| s.class_super_data));
     }
 
-    fn pop_scope(&self, kind: LexicalEntryKind) -> LexicalEntry {
+    fn pop_scope(&self, kind: LexicalEntryKind) -> LexicalEntry<'db> {
         let entry = self.scopes.borrow_mut().pop().expect("empty decorator scope stack");
         assert_eq!(entry.kind, kind);
         self.update_state();
@@ -212,7 +215,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:189
-    fn enter_class(&self, ci: Option<Rc<ClassInfo>>) {
+    fn enter_class(&self, ci: Option<Rc<ClassInfo<'db>>>) {
         let mut entry = LexicalEntry::new(LexicalEntryKind::Class);
         entry.class_info_data = ci;
         entry.saved_pending_expressions = self.pending_expressions.take();
@@ -227,7 +230,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:207
-    pub(crate) fn enter_class_element(&self, node: P<Node>) {
+    pub(crate) fn enter_class_element(&self, node: P<'db, Node<'db>>) {
         let mut entry = LexicalEntry::new(LexicalEntryKind::ClassElement);
         {
             let mut scopes = self.scopes.borrow_mut();
@@ -296,7 +299,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:271
-    fn visit_source_file(&self, node: P<Node>) -> P<Node> {
+    fn visit_source_file(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.scopes.borrow_mut().clear();
         self.should_transform_private_static_elements_in_file.set(false);
         let visited = self.base.visitor().visit_each_child(Some(node)).unwrap();
@@ -310,7 +313,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:283
-    fn outer_this_visit(&self, n: P<Node>) -> Option<P<Node>> {
+    fn outer_this_visit(&self, n: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if !n.subtree_facts().intersects(SubtreeFacts::ContainsLexicalThis)
             && n.kind() != Kind::ThisKeyword
         {
@@ -332,7 +335,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:298
-    fn should_visit_node(&self, node: P<Node>) -> bool {
+    fn should_visit_node(&self, node: P<'db, Node<'db>>) -> bool {
         node.subtree_facts().intersects(SubtreeFacts::ContainsDecorators)
             || (self.class_this.get().is_some()
                 && node.subtree_facts().intersects(SubtreeFacts::ContainsLexicalThis))
@@ -342,9 +345,9 @@ impl EsDecoratorTransformer {
     }
 }
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // esdecorator.go:304
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if node.kind() == Kind::SourceFile {
             return Some(self.visit_source_file(node));
         }
@@ -404,7 +407,7 @@ impl EsDecoratorTransformer {
         clippy::unused_self,
         reason = "Node visitor callbacks share the transformer receiver used by the visitor factory."
     )]
-    fn modifier_visitor_visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn modifier_visitor_visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if node.kind() == Kind::Decorator {
             return None;
         }
@@ -412,7 +415,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:376
-    fn class_element_visitor_visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn class_element_visitor_visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         match node.kind() {
             Kind::Constructor => self.visit_constructor_declaration(node),
             Kind::MethodDeclaration => self.visit_method_declaration(node),
@@ -425,7 +428,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:395
-    fn discarded_value_visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn discarded_value_visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         match node.kind() {
             Kind::PrefixUnaryExpression | Kind::PostfixUnaryExpression => {
                 Some(self.visit_pre_or_postfix_unary_expression(node, true /*discarded*/))
@@ -442,7 +445,10 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:410
-    fn non_constructor_class_element_visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn non_constructor_class_element_visit(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if ast::is_constructor_declaration(node) {
             return Some(node); // skip constructors in pass 1
         }
@@ -450,7 +456,10 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:417
-    fn constructor_class_element_visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn constructor_class_element_visit(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if ast::is_constructor_declaration(node) {
             return self.class_element_visitor_visit(node);
         }
@@ -458,7 +467,10 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:424
-    fn export_stripping_modifier_visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn export_stripping_modifier_visit(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if node.kind() == Kind::ExportKeyword {
             return None;
         }
@@ -467,7 +479,7 @@ impl EsDecoratorTransformer {
 }
 
 // esdecorator.go:431
-fn get_helper_variable_name(ec: &EmitContext, node: P<Node>) -> String {
+fn get_helper_variable_name<'db>(ec: &EmitContext<'db>, node: P<'db, Node<'db>>) -> String {
     let name = node.name();
     let mut declaration_name: String = if let Some(name) =
         name.filter(|n| ast::is_identifier(*n) && !is_generated_identifier(ec, *n))
@@ -504,9 +516,13 @@ fn get_helper_variable_name(ec: &EmitContext, node: P<Node>) -> String {
     format!("_{declaration_name}")
 }
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // esdecorator.go:464
-    pub(crate) fn create_helper_variable(&self, node: P<Node>, suffix: &str) -> P<Node> {
+    pub(crate) fn create_helper_variable(
+        &self,
+        node: P<'db, Node<'db>>,
+        suffix: &str,
+    ) -> P<'db, Node<'db>> {
         self.base.factory().new_unique_name_ex(
             &format!("{}_{}", get_helper_variable_name(&self.base.emit_context(), node), suffix),
             printer::AutoGenerateOptions {
@@ -518,7 +534,11 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:471
-    fn create_let(&self, name: P<Node>, initializer: Option<P<Node>>) -> P<Node> {
+    fn create_let(
+        &self,
+        name: P<'db, Node<'db>>,
+        initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.base.factory();
         f.new_variable_statement(
             None,
@@ -530,9 +550,9 @@ impl EsDecoratorTransformer {
     }
 }
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // esdecorator.go:483
-    fn create_class_info(&self, node: P<Node>) -> Rc<ClassInfo> {
+    fn create_class_info(&self, node: P<'db, Node<'db>>) -> Rc<ClassInfo<'db>> {
         let f = self.base.factory();
         let ec = self.base.emit_context();
         let file_level = printer::AutoGenerateOptions {
@@ -667,9 +687,9 @@ impl EsDecoratorTransformer {
     }
 }
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // esdecorator.go:577
-    fn transform_class_like(&self, node: P<Node>) -> P<Node> {
+    fn transform_class_like(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.base.factory();
         let ec = self.base.emit_context();
         let file_level = printer::AutoGenerateOptions {
@@ -696,11 +716,11 @@ impl EsDecoratorTransformer {
 
         let class_reference = f.get_local_name_ex(node, printer::AssignedNameOptions::default());
         let ci = self.create_class_info(node);
-        let mut class_definition_statements: Vec<P<Node>> = Vec::new();
-        let mut leading_block_statements: Vec<P<Node>> = Vec::new();
-        let mut trailing_block_statements: Vec<P<Node>> = Vec::new();
-        let mut synthetic_constructor: Option<P<Node>> = None;
-        let mut heritage_clauses: Option<P<NodeList>> = None;
+        let mut class_definition_statements: Vec<P<'db, Node<'db>>> = Vec::new();
+        let mut leading_block_statements: Vec<P<'db, Node<'db>>> = Vec::new();
+        let mut trailing_block_statements: Vec<P<'db, Node<'db>>> = Vec::new();
+        let mut synthetic_constructor: Option<P<'db, Node<'db>>> = None;
+        let mut heritage_clauses: Option<P<'db, NodeList<'db>>> = None;
         let mut should_transform_private_static_elements_in_class = false;
 
         // 1. Class decorators are evaluated outside the private name scope of the class.
@@ -743,14 +763,14 @@ impl EsDecoratorTransformer {
 
         // 2. ClassHeritage clause is evaluated outside of the private name scope of the class.
         let extends_clause = ast::get_heritage_clause(node, Kind::ExtendsKeyword);
-        let mut extends_element: Option<P<Node>> = None;
+        let mut extends_element: Option<P<'db, Node<'db>>> = None;
         if let Some(extends_clause) = extends_clause {
             let types = extends_clause.as_heritage_clause().types();
             if !types.nodes().is_empty() {
                 extends_element = Some(types.nodes()[0]);
             }
         }
-        let mut extends_expression: Option<P<Node>> = None;
+        let mut extends_expression: Option<P<'db, Node<'db>>> = None;
         if let Some(extends_element) = extends_element {
             extends_expression = self
                 .base
@@ -872,7 +892,7 @@ impl EsDecoratorTransformer {
                     .kind()
                         != Kind::NullKeyword
                 });
-                let mut constructor_statements: Vec<P<Node>> = Vec::new();
+                let mut constructor_statements: Vec<P<'db, Node<'db>>> = Vec::new();
                 if is_derived_class {
                     let spread_arguments = f.new_spread_element(f.new_identifier("arguments"));
                     let super_call = f.new_call_expression(
@@ -1012,7 +1032,7 @@ impl EsDecoratorTransformer {
 
         // 11. Static extra initializers
         // 12. Static fields are initialized
-        let pending_static: Vec<P<Node>> =
+        let pending_static: Vec<P<'db, Node<'db>>> =
             std::mem::take(&mut *ci.pending_static_initializers.borrow_mut());
         if !pending_static.is_empty() {
             trailing_block_statements.extend(pending_static.into_iter().map(|initializer| {
@@ -1050,7 +1070,7 @@ impl EsDecoratorTransformer {
         }
 
         // prepare a leading `static {}` block, if necessary
-        let mut leading_static_block: Option<P<Node>> = None;
+        let mut leading_static_block: Option<P<'db, Node<'db>>> = None;
         if !leading_block_statements.is_empty() {
             leading_static_block = Some(f.new_class_static_block_declaration(
                 None,
@@ -1068,7 +1088,7 @@ impl EsDecoratorTransformer {
         }
 
         // prepare a trailing `static {}` block, if necessary
-        let mut trailing_static_block: Option<P<Node>> = None;
+        let mut trailing_static_block: Option<P<'db, Node<'db>>> = None;
         if !trailing_block_statements.is_empty() {
             trailing_static_block = Some(f.new_class_static_block_declaration(
                 None,
@@ -1083,7 +1103,7 @@ impl EsDecoratorTransformer {
             || trailing_static_block.is_some()
         {
             let nodes = members.nodes();
-            let mut new_members: Vec<P<Node>> = Vec::with_capacity(nodes.len() + 3);
+            let mut new_members: Vec<P<'db, Node<'db>>> = Vec::with_capacity(nodes.len() + 3);
 
             // Find the existing NamedEvaluation helper block index
             let existing_named_evaluation_helper_block_index =
@@ -1118,7 +1138,7 @@ impl EsDecoratorTransformer {
 
         let lexical_environment = ec.end_variable_environment();
 
-        let mut class_expression: P<Node>;
+        let mut class_expression: P<'db, Node<'db>>;
         if class_decorators.is_empty() {
             // produces:
             //   return <classExpression>;
@@ -1169,17 +1189,21 @@ impl EsDecoratorTransformer {
     }
 }
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // esdecorator.go:993
     // Generates let declarations for member decorator info variables, filtered by static/non-static.
-    fn emit_member_info_declarations(&self, ci: &ClassInfo, is_static: bool) -> Vec<P<Node>> {
+    fn emit_member_info_declarations(
+        &self,
+        ci: &ClassInfo<'db>,
+        is_static: bool,
+    ) -> Vec<P<'db, Node<'db>>> {
         let f = self.base.factory();
-        let mut stmts: Vec<P<Node>> = Vec::new();
+        let mut stmts: Vec<P<'db, Node<'db>>> = Vec::new();
         #[expect(
             clippy::needless_collect,
             reason = "release the member-info borrow before constructing declarations, as in the original traversal"
         )]
-        let entries: Vec<(P<Node>, Rc<MemberInfo>)> =
+        let entries: Vec<(P<'db, Node<'db>>, Rc<MemberInfo<'db>>)> =
             ci.member_infos.borrow().iter().map(|(k, v)| (*k, Rc::clone(v))).collect();
         stmts = entries.into_iter().fold(stmts, |mut stmts, (member, mi)| {
             if ast::is_static(member) != is_static {
@@ -1209,18 +1233,18 @@ impl EsDecoratorTransformer {
 }
 
 // esdecorator.go:1014
-pub(crate) fn is_decorated_class_like(node: P<Node>) -> bool {
+pub(crate) fn is_decorated_class_like<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::class_or_constructor_parameter_is_decorated(false, node)
         || ast::child_is_decorated(false, node, None)
 }
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // esdecorator.go:1019
-    fn visit_class_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_class_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let f = self.base.factory();
         let ec = self.base.emit_context();
         if is_decorated_class_like(node) {
-            let mut statements: Vec<P<Node>> = Vec::new();
+            let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
 
             let mut original_class = ec.most_original(Some(node)).unwrap();
             if !ast::is_class_like(original_class) {
@@ -1341,7 +1365,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:1107
-    fn visit_class_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_class_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if is_decorated_class_like(node) {
             let iife = self.transform_class_like(node);
             self.base.emit_context().set_original(iife, node);
@@ -1367,7 +1391,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:1122
-    fn prepare_constructor(&self, ci: &ClassInfo) -> Vec<P<Node>> {
+    fn prepare_constructor(&self, ci: &ClassInfo<'db>) -> Vec<P<'db, Node<'db>>> {
         // Decorated instance members can add "extra" initializers to the instance. If a class contains any instance
         // fields, we'll inject the `__runInitializers()` call for these extra initializers into the initializer of
         // the first class member that will be initialized. However, if the class does not contain any fields that
@@ -1381,17 +1405,17 @@ impl EsDecoratorTransformer {
     }
 }
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // esdecorator.go:1138
     fn transform_constructor_body_worker(
         &self,
-        mut statements_out: Vec<P<Node>>,
-        statements_in: &[P<Node>],
+        mut statements_out: Vec<P<'db, Node<'db>>>,
+        statements_in: &[P<'db, Node<'db>>],
         statement_offset: usize,
         super_path: &[usize],
         super_path_depth: usize,
-        initializer_statements: &[P<Node>],
-    ) -> Vec<P<Node>> {
+        initializer_statements: &[P<'db, Node<'db>>],
+    ) -> Vec<P<'db, Node<'db>>> {
         let f = self.base.factory();
         let super_statement_index = super_path[super_path_depth];
         // Visit statements before super
@@ -1451,28 +1475,29 @@ impl EsDecoratorTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_constructor_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_constructor_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let f = self.base.factory();
         self.enter_class_element(node);
         let modifiers =
             self.modifier_visitor.get().unwrap().clone().visit_modifiers(node.modifiers());
         let parameters = self.base.visitor().visit_nodes(node.parameter_list());
 
-        let mut body: Option<P<Node>> = None;
+        let mut body: Option<P<'db, Node<'db>>> = None;
         let ctor_body = node.body();
         if let (Some(ctor_body), Some(ci)) = (ctor_body, self.current_class_info()) {
             // If there are instance extra initializers we need to add them to the body along with any
             // field initializers
             let initializer_statements = self.prepare_constructor(&ci);
             if !initializer_statements.is_empty() {
-                let mut stmts: Vec<P<Node>> = Vec::new();
+                let mut stmts: Vec<P<'db, Node<'db>>> = Vec::new();
                 let (prologue, rest) = f.split_standard_prologue(ctor_body.statements());
                 stmts.extend_from_slice(prologue);
 
                 let super_statement_indices = find_super_statement_index_path(rest, 0);
                 if super_statement_indices.is_empty() {
                     stmts.extend(initializer_statements);
-                    let (visited, _) = self.base.visitor().visit_slice(alloc_slice(rest));
+                    let (visited, _) =
+                        self.base.visitor().visit_slice(alloc_slice(self.base.factory().db, rest));
                     stmts.extend_from_slice(visited);
                 } else {
                     stmts = self.transform_constructor_body_worker(
@@ -1500,7 +1525,11 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:1222
-    pub(crate) fn finish_class_element(&self, updated: P<Node>, original: P<Node>) -> P<Node> {
+    pub(crate) fn finish_class_element(
+        &self,
+        updated: P<'db, Node<'db>>,
+        original: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         if updated != original {
             // While we emit the source map for the node after skipping decorators and modifiers,
             // we need to emit the comments for the original range.

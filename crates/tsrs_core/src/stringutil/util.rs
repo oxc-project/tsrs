@@ -46,8 +46,8 @@ pub fn is_line_break(ch: Rune) -> bool {
     //     Code Unit Value     Name                    Formal Name
     //     \u000A              Line Feed               <LF>
     //     \u000D              Carriage Return         <CR>
-    //                    Line separator          <LS>
-    //                    Paragraph separator     <PS>
+    //               Line separator          <LS>
+    //               Paragraph separator     <PS>
     // Only the characters in Table 3 are treated as line terminators. Other new line or line
     // breaking characters are treated as white space but not as line terminators.
     matches!(
@@ -304,17 +304,27 @@ pub fn slice_go_text(text: &str, start: usize, end: usize) -> Cow<'_, str> {
 /// `slice_go_text` for text that lives as long as the arena. The hot callers (every token's text) get one branch to a
 /// cold function, without the `String` and its drop.
 #[inline]
-pub fn slice_go_text_static(text: &'static str, start: usize, end: usize) -> &'static str {
+pub fn slice_go_text_static<'db>(
+    db: &'db crate::arena::GraphArena<impl Sized>,
+    text: &'db str,
+    start: usize,
+    end: usize,
+) -> &'db str {
     match text.get(start..end) {
         Some(slice) => slice,
-        None => alloc_slice_inside_character(text, start, end),
+        None => alloc_slice_inside_character(db, text, start, end),
     }
 }
 
 #[cold]
 #[inline(never)]
-fn alloc_slice_inside_character(text: &str, start: usize, end: usize) -> &'static str {
-    crate::alloc_str(&slice_inside_character(&text.as_bytes()[start..end]))
+fn alloc_slice_inside_character<'db>(
+    db: &'db crate::arena::GraphArena<impl Sized>,
+    text: &str,
+    start: usize,
+    end: usize,
+) -> &'db str {
+    crate::alloc_str(db, &slice_inside_character(&text.as_bytes()[start..end]))
 }
 
 #[cold]

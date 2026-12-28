@@ -55,7 +55,7 @@ impl SelectionRangeBuilder {
     }
 }
 
-impl LanguageService {
+impl LanguageService<'_> {
     // selectionranges.go:48
     #[expect(
         clippy::unnecessary_wraps,
@@ -90,11 +90,11 @@ impl LanguageService {
 }
 
 // selectionranges.go:68
-fn get_selection_children(
-    factory: &NodeFactory,
-    node: P<Node>,
-    source_file: P<SourceFile>,
-) -> Vec<P<Node>> {
+fn get_selection_children<'db>(
+    factory: &NodeFactory<'db>,
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
     if !ast::is_mapped_type_node(node) {
         return get_children_from_non_jsdoc_node(node, source_file);
     }
@@ -148,13 +148,13 @@ fn get_selection_children(
 }
 
 // selectionranges.go:114
-fn group_children(
-    factory: &NodeFactory,
-    children: &[P<Node>],
-    group_on: impl Fn(P<Node>) -> bool,
-) -> Vec<P<Node>> {
+fn group_children<'db>(
+    factory: &NodeFactory<'db>,
+    children: &[P<'db, Node<'db>>],
+    group_on: impl Fn(P<'db, Node<'db>>) -> bool,
+) -> Vec<P<'db, Node<'db>>> {
     let mut result = Vec::new();
-    let mut group: Vec<P<Node>> = Vec::new();
+    let mut group: Vec<P<'db, Node<'db>>> = Vec::new();
     for &child in children {
         if group_on(child) {
             group.push(child);
@@ -173,12 +173,12 @@ fn group_children(
 }
 
 // selectionranges.go:134
-fn split_children(
-    factory: &NodeFactory,
-    children: &[P<Node>],
-    pivot_on: impl Fn(P<Node>) -> bool,
+fn split_children<'db>(
+    factory: &NodeFactory<'db>,
+    children: &[P<'db, Node<'db>>],
+    pivot_on: impl Fn(P<'db, Node<'db>>) -> bool,
     separate_trailing_semicolon: bool,
-) -> Vec<P<Node>> {
+) -> Vec<P<'db, Node<'db>>> {
     if children.len() < 2 {
         return children.to_vec();
     }
@@ -213,23 +213,26 @@ fn split_children(
 }
 
 // selectionranges.go:181
-fn create_syntax_list(factory: &NodeFactory, children: &[P<Node>]) -> P<Node> {
-    let list = factory.new_syntax_list(alloc_slice(children));
+fn create_syntax_list<'db>(
+    factory: &NodeFactory<'db>,
+    children: &[P<'db, Node<'db>>],
+) -> P<'db, Node<'db>> {
+    let list = factory.new_syntax_list(alloc_slice(factory.db, children));
     list.set_loc(TextRange::from_text_pos(children[0].pos(), children[children.len() - 1].end()));
     list
 }
 
 // The closures of getSmartSelectionRange share `ranges` and `lastRange`.
-struct SmartSelection<'a> {
-    l: &'a LanguageService,
-    source_file: P<SourceFile>,
+struct SmartSelection<'db, 'a> {
+    l: &'a LanguageService<'db>,
+    source_file: P<'db, SourceFile<'db>>,
     pos: u32,
     ranges: SelectionRangeBuilder,
     last_range: lsproto::Range,
 }
 
-impl SmartSelection<'_> {
-    fn node_contains_position(&self, node: Option<P<Node>>) -> bool {
+impl<'db> SmartSelection<'db, '_> {
+    fn node_contains_position(&self, node: Option<P<'db, Node<'db>>>) -> bool {
         let Some(node) = node else {
             return false;
         };
@@ -239,7 +242,7 @@ impl SmartSelection<'_> {
         start <= self.pos && self.pos < end
     }
 
-    fn position_should_snap_to_node(&self, node: P<Node>) -> bool {
+    fn position_should_snap_to_node(&self, node: P<'db, Node<'db>>) -> bool {
         let node_end = node.end().expect_source("parsed nodes have source positions");
         if self.pos < node_end {
             return true;
@@ -303,7 +306,7 @@ impl SmartSelection<'_> {
 }
 
 // selectionranges.go:187 (shouldSkipNode)
-fn should_skip_node(node: P<Node>, parent: Option<P<Node>>) -> bool {
+fn should_skip_node<'db>(node: P<'db, Node<'db>>, parent: Option<P<'db, Node<'db>>>) -> bool {
     if ast::is_block(node) {
         return true;
     }
@@ -332,12 +335,12 @@ fn should_skip_node(node: P<Node>, parent: Option<P<Node>>) -> bool {
 }
 
 // selectionranges.go:186
-fn get_smart_selection_range(
-    l: &LanguageService,
-    source_file: P<SourceFile>,
+fn get_smart_selection_range<'db>(
+    l: &LanguageService<'db>,
+    source_file: P<'db, SourceFile<'db>>,
     pos: u32,
 ) -> Option<lsproto::SelectionRange> {
-    let factory = NodeFactory::default();
+    let factory = NodeFactory::fresh(source_file.db);
     // Traversal discovers ranges from broadest to most specific, so retain the newest ranges nearest to the cursor
     let mut s = SmartSelection {
         l,
@@ -358,10 +361,12 @@ fn get_smart_selection_range(
 
     let mut current = Some(source_file.as_node());
     while let Some(cur) = current {
-        let mut next: Option<P<Node>> = None;
+        let mut next: Option<P<'db, Node<'db>>> = None;
         let parent = cur;
 
-        let visit = |s: &mut SmartSelection, next: &mut Option<P<Node>>, node: P<Node>| {
+        let visit = |s: &mut SmartSelection<'db, '_>,
+                     next: &mut Option<P<'db, Node<'db>>>,
+                     node: P<'db, Node<'db>>| {
             if next.is_some() {
                 return;
             }
@@ -426,7 +431,7 @@ fn get_smart_selection_range(
                     if ast::is_mapped_type_node(node) {
                         let mut selection_parent = node;
                         loop {
-                            let mut selection_child: Option<P<Node>> = None;
+                            let mut selection_child: Option<P<'db, Node<'db>>> = None;
                             for child in
                                 get_selection_children(&factory, selection_parent, source_file)
                             {
@@ -479,7 +484,7 @@ fn get_smart_selection_range(
             visit(&mut s, &mut next, jsdoc);
         }
 
-        for child in collect_visited_children(cur) {
+        for child in collect_visited_children(source_file.db, cur) {
             match child {
                 VisitedChild::Node(node) => visit(&mut s, &mut next, node),
                 VisitedChild::Nodes(nodes) => {

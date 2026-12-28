@@ -264,15 +264,21 @@ fn test_errors_are_buffered_in_report_order() {
 
 #[test]
 fn test_is_jsdoc_type_expression_or_child() {
-    use tsrs_ast::{NodeFactory, NodeFlags};
-    let f = NodeFactory::default();
-    let with = |n: tsrs_core::P<tsrs_ast::Node>,
-                flags: NodeFlags,
-                parent: Option<tsrs_core::P<tsrs_ast::Node>>| {
+    fn with<'db>(
+        n: tsrs_core::P<'db, tsrs_ast::Node<'db>>,
+        flags: NodeFlags,
+        parent: Option<tsrs_core::P<'db, tsrs_ast::Node<'db>>>,
+    ) -> tsrs_core::P<'db, tsrs_ast::Node<'db>> {
         n.set_flags(flags);
         n.set_parent(parent);
         n
-    };
+    }
+
+    use tsrs_ast::{NodeFactory, NodeFlags};
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let f = NodeFactory::fresh(db);
+
     let name = f.new_identifier("T");
     let js_doc_type = with(f.new_type_reference_node(name, None), NodeFlags::JSDoc, None);
     let js_doc_type_child = with(f.new_identifier("a"), NodeFlags::JSDoc, Some(js_doc_type));
@@ -319,8 +325,10 @@ fn test_is_jsdoc_type_expression_or_child() {
 #[test]
 fn test_get_text_of_node_from_jsdoc_type_preserves_asterisk_type() {
     use tsrs_ast::{NodeFactory, NodeFlags};
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let source_text = ["", " * *"].join("\n");
-    let f = NodeFactory::default();
+    let f = NodeFactory::fresh(db);
     let node = f.new_jsdoc_all_type();
     node.set_flags(NodeFlags::JSDoc);
     node.set_loc(tsrs_core::TextRange::new(0, u32::try_from(source_text.len()).unwrap()));

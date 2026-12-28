@@ -1,5 +1,4 @@
 use crate::*;
-use std::cell::OnceCell;
 use std::rc::Rc;
 use tsrs_ast as ast;
 use tsrs_ast::*;
@@ -10,31 +9,31 @@ use tsrs_ast::*;
 
 // Keep the previous context on the call stack, including while a diagnostic
 // recursively prints a type. Cancellation unwinds through the same restoration.
-struct BuilderScope<'a> {
-    builder: &'a NodeBuilderImpl,
-    previous: Option<Rc<NodeBuilderContext>>,
+struct BuilderScope<'db, 'a> {
+    builder: &'a NodeBuilderImpl<'db>,
+    previous: Option<Rc<NodeBuilderContext<'db>>>,
 }
 
-impl Drop for BuilderScope<'_> {
+impl Drop for BuilderScope<'_, '_> {
     fn drop(&mut self) {
         self.builder.ctx.replace(self.previous.take());
     }
 }
 
-impl NodeBuilder {
+impl<'db> NodeBuilder<'db> {
     // nodebuilder.go:29
-    pub(crate) fn emit_context(&self) -> Rc<EmitContext> {
+    pub(crate) fn emit_context(&self) -> Rc<EmitContext<'db>> {
         Rc::clone(&self.impl_.e)
     }
 
     // nodebuilder.go:33
     fn enter_context(
         &self,
-        enclosing_declaration: Option<P<Node>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<Rc<dyn SymbolTracker>>,
-    ) -> BuilderScope<'_> {
+        tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+    ) -> BuilderScope<'db, '_> {
         let mut verbosity_level = None;
         let mut max_truncation_length = 0;
         if let Some(verbosity) = self.verbosity.get() {
@@ -71,7 +70,7 @@ impl NodeBuilder {
     }
 
     // nodebuilder.go:84
-    fn exit_context(&self, result: Option<P<Node>>) -> Option<P<Node>> {
+    fn exit_context(&self, result: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
         self.propagate_verbosity_out();
         self.exit_context_check();
         let encountered_error = self.impl_.ctx().encountered_error.get();
@@ -82,7 +81,7 @@ impl NodeBuilder {
     }
 
     // nodebuilder.go:94
-    fn exit_context_slice(&self, result: Vec<P<Node>>) -> Vec<P<Node>> {
+    fn exit_context_slice(&self, result: Vec<P<'db, Node<'db>>>) -> Vec<P<'db, Node<'db>>> {
         self.propagate_verbosity_out();
         self.exit_context_check();
         let encountered_error = self.impl_.ctx().encountered_error.get();
@@ -104,13 +103,13 @@ impl NodeBuilder {
     // nodebuilder.go:111
     pub fn index_info_to_index_signature_declaration(
         &self,
-        c: &mut Checker,
-        info: P<IndexInfo>,
-        enclosing_declaration: Option<P<Node>>,
+        c: &mut Checker<'db>,
+        info: P<'db, IndexInfo<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<Rc<dyn SymbolTracker>>,
-    ) -> Option<P<Node>> {
+        tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.index_info_to_index_signature_declaration_helper(c, info, None);
         self.exit_context(Some(result))
@@ -120,13 +119,13 @@ impl NodeBuilder {
     // nodebuilder.go:117
     pub(crate) fn serialize_return_type_for_signature(
         &self,
-        c: &mut Checker,
-        signature_declaration: P<Node>,
-        enclosing_declaration: Option<P<Node>>,
+        c: &mut Checker<'db>,
+        signature_declaration: P<'db, Node<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<Rc<dyn SymbolTracker>>,
-    ) -> Option<P<Node>> {
+        tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let signature = c.get_signature_from_declaration(signature_declaration);
         let (_, mut cleanup) = self.impl_.enter_signature_scope(c, signature);
@@ -138,13 +137,13 @@ impl NodeBuilder {
     // nodebuilder.go:126
     pub(crate) fn serialize_type_parameters_for_signature(
         &self,
-        c: &mut Checker,
-        signature_declaration: P<Node>,
-        enclosing_declaration: Option<P<Node>>,
+        c: &mut Checker<'db>,
+        signature_declaration: P<'db, Node<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<Rc<dyn SymbolTracker>>,
-    ) -> Vec<P<Node>> {
+        tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         let _scope =
             self.enter_context(enclosing_declaration, flags, internal_flags, tracker.clone());
         let symbol = c.get_symbol_of_declaration(signature_declaration);
@@ -163,14 +162,14 @@ impl NodeBuilder {
     // nodebuilder.go:134
     pub(crate) fn serialize_type_for_declaration(
         &self,
-        c: &mut Checker,
-        declaration: P<Node>,
-        symbol: Option<P<Symbol>>,
-        enclosing_declaration: Option<P<Node>>,
+        c: &mut Checker<'db>,
+        declaration: P<'db, Node<'db>>,
+        symbol: Option<P<'db, Symbol<'db>>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<Rc<dyn SymbolTracker>>,
-    ) -> Option<P<Node>> {
+        tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result =
             self.impl_.serialize_type_for_declaration(c, Some(declaration), None, symbol, true);
@@ -182,13 +181,13 @@ impl NodeBuilder {
     // nodebuilder.go:140
     pub(crate) fn serialize_type_for_expression(
         &self,
-        c: &mut Checker,
-        expr: P<Node>,
-        enclosing_declaration: Option<P<Node>>,
+        c: &mut Checker<'db>,
+        expr: P<'db, Node<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<Rc<dyn SymbolTracker>>,
-    ) -> Option<P<Node>> {
+        tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.serialize_type_for_expression(c, expr);
         self.exit_context(result)
@@ -198,14 +197,14 @@ impl NodeBuilder {
     // nodebuilder.go:146
     pub fn signature_to_signature_declaration(
         &self,
-        c: &mut Checker,
-        signature: P<Signature>,
+        c: &mut Checker<'db>,
+        signature: P<'db, Signature<'db>>,
         kind: Kind,
-        enclosing_declaration: Option<P<Node>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<Rc<dyn SymbolTracker>>,
-    ) -> Option<P<Node>> {
+        tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.signature_to_signature_declaration_helper(c, signature, kind, None);
         self.exit_context(Some(result))
@@ -215,10 +214,10 @@ impl NodeBuilder {
     // nodebuilder.go:152
     pub(crate) fn expand_symbol_for_hover(
         &self,
-        c: &mut Checker,
-        symbol: P<Symbol>,
+        c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
         meaning: SymbolFlags,
-    ) -> Vec<P<Node>> {
+    ) -> Vec<P<'db, Node<'db>>> {
         let _scope = self.enter_context(
             None,
             Flags::IgnoreErrors
@@ -272,13 +271,13 @@ impl NodeBuilder {
 }
 
 // nodebuilder.go:188
-pub fn simplify_class_declaration(
-    f: &NodeFactory,
-    class_decl: P<Node>,
-    symbol: P<Symbol>,
-) -> P<Node> {
+pub fn simplify_class_declaration<'db>(
+    f: &NodeFactory<'db>,
+    class_decl: P<'db, Node<'db>>,
+    symbol: P<'db, Symbol<'db>>,
+) -> P<'db, Node<'db>> {
     let mut class_decl = class_decl;
-    let class_declarations: Vec<P<Node>> =
+    let class_declarations: Vec<P<'db, Node<'db>>> =
         symbol.declarations().iter().copied().filter(|&d| ast::is_class_like(d)).collect();
     let original_class_decl =
         if class_declarations.is_empty() { class_decl } else { class_declarations[0] };
@@ -306,13 +305,13 @@ pub fn simplify_class_declaration(
 }
 
 // nodebuilder.go:212
-pub fn simplify_modifiers(
-    f: &NodeFactory,
-    new_decl: P<Node>,
-    mut is_decl_kind: impl FnMut(P<Node>) -> bool,
-    symbol: P<Symbol>,
-) -> P<Node> {
-    let decls: Vec<P<Node>> =
+pub fn simplify_modifiers<'db>(
+    f: &NodeFactory<'db>,
+    new_decl: P<'db, Node<'db>>,
+    mut is_decl_kind: impl FnMut(P<'db, Node<'db>>) -> bool,
+    symbol: P<'db, Symbol<'db>>,
+) -> P<'db, Node<'db>> {
+    let decls: Vec<P<'db, Node<'db>>> =
         symbol.declarations().iter().copied().filter(|&d| is_decl_kind(d)).collect();
     let decl_with_modifiers = if decls.is_empty() { new_decl } else { decls[0] };
     let modifiers =
@@ -326,19 +325,19 @@ pub fn simplify_modifiers(
     )
 }
 
-impl NodeBuilder {
+impl<'db> NodeBuilder<'db> {
     // SymbolToEntityName implements NodeBuilderInterface.
     // nodebuilder.go:225
     pub(crate) fn symbol_to_entity_name(
         &self,
-        c: &mut Checker,
-        symbol: P<Symbol>,
+        c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
         meaning: SymbolFlags,
-        enclosing_declaration: Option<P<Node>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<Rc<dyn SymbolTracker>>,
-    ) -> Option<P<Node>> {
+        tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.symbol_to_name(c, symbol, meaning, false);
         self.exit_context(Some(result))
@@ -348,14 +347,14 @@ impl NodeBuilder {
     // nodebuilder.go:231
     pub(crate) fn symbol_to_expression(
         &self,
-        c: &mut Checker,
-        symbol: P<Symbol>,
+        c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
         meaning: SymbolFlags,
-        enclosing_declaration: Option<P<Node>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<Rc<dyn SymbolTracker>>,
-    ) -> Option<P<Node>> {
+        tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.symbol_to_expression(c, symbol, meaning);
         self.exit_context(Some(result))
@@ -365,14 +364,14 @@ impl NodeBuilder {
     // nodebuilder.go:237
     pub(crate) fn symbol_to_node(
         &self,
-        c: &mut Checker,
-        symbol: P<Symbol>,
+        c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
         meaning: SymbolFlags,
-        enclosing_declaration: Option<P<Node>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<Rc<dyn SymbolTracker>>,
-    ) -> Option<P<Node>> {
+        tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.symbol_to_node(c, symbol, meaning);
         self.exit_context(Some(result))
@@ -382,13 +381,13 @@ impl NodeBuilder {
     // nodebuilder.go:243
     pub fn symbol_to_parameter_declaration(
         &self,
-        c: &mut Checker,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<Rc<dyn SymbolTracker>>,
-    ) -> Option<P<Node>> {
+        tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         // Go has a value receiver here (the copy's ctxStack is pushed/popped); the net effect on the shared impl ctx is
         // the same as with a pointer receiver.
         let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
@@ -400,13 +399,13 @@ impl NodeBuilder {
     // nodebuilder.go:249
     pub(crate) fn symbol_to_type_parameter_declarations(
         &self,
-        c: &mut Checker,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<Rc<dyn SymbolTracker>>,
-    ) -> Vec<P<Node>> {
+        tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.symbol_to_type_parameter_declarations(c, symbol);
         self.exit_context_slice(result)
@@ -416,13 +415,13 @@ impl NodeBuilder {
     // nodebuilder.go:255
     pub fn type_parameter_to_declaration(
         &self,
-        c: &mut Checker,
-        parameter: P<Type>,
-        enclosing_declaration: Option<P<Node>>,
+        c: &mut Checker<'db>,
+        parameter: P<'db, Type<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<Rc<dyn SymbolTracker>>,
-    ) -> Option<P<Node>> {
+        tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.type_parameter_to_declaration(c, parameter);
         self.exit_context(Some(result))
@@ -432,13 +431,13 @@ impl NodeBuilder {
     // nodebuilder.go:261
     pub(crate) fn type_predicate_to_type_predicate_node(
         &self,
-        c: &mut Checker,
-        predicate: P<TypePredicate>,
-        enclosing_declaration: Option<P<Node>>,
+        c: &mut Checker<'db>,
+        predicate: P<'db, TypePredicate<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<Rc<dyn SymbolTracker>>,
-    ) -> Option<P<Node>> {
+        tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.type_predicate_to_type_predicate_node(c, predicate);
         self.exit_context(Some(result))
@@ -448,13 +447,13 @@ impl NodeBuilder {
     // nodebuilder.go:267
     pub fn type_to_type_node(
         &self,
-        c: &mut Checker,
-        typ: P<Type>,
-        enclosing_declaration: Option<P<Node>>,
+        c: &mut Checker<'db>,
+        typ: P<'db, Type<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<Rc<dyn SymbolTracker>>,
-    ) -> Option<P<Node>> {
+        tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.type_to_type_node(c, Some(typ));
         self.exit_context(result)
@@ -463,13 +462,13 @@ impl NodeBuilder {
     // nodebuilder.go:272
     pub(crate) fn try_js_type_node_to_type_node(
         &self,
-        c: &mut Checker,
-        node: P<Node>,
-        enclosing_declaration: Option<P<Node>>,
+        c: &mut Checker<'db>,
+        node: P<'db, Node<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<Rc<dyn SymbolTracker>>,
-    ) -> Option<P<Node>> {
+        tracker: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.try_js_type_node_to_type_node(c, node);
         self.exit_context(result)
@@ -477,43 +476,31 @@ impl NodeBuilder {
 }
 
 // nodebuilder.go:279
-pub fn new_node_builder(ch: &Checker, e: Rc<EmitContext>) -> Rc<NodeBuilder> {
+pub fn new_node_builder<'db>(ch: &Checker<'db>, e: Rc<EmitContext<'db>>) -> Rc<NodeBuilder<'db>> {
     new_node_builder_ex(ch, e, None /*idToSymbol*/)
 }
 
 // nodebuilder.go:283
-pub fn new_node_builder_ex(
-    ch: &Checker,
-    e: Rc<EmitContext>,
-    id_to_symbol: Option<&IdentifierSymbols>,
-) -> Rc<NodeBuilder> {
+pub fn new_node_builder_ex<'db>(
+    ch: &Checker<'db>,
+    e: Rc<EmitContext<'db>>,
+    id_to_symbol: Option<&IdentifierSymbols<'db>>,
+) -> Rc<NodeBuilder<'db>> {
     // Hover reads identifier bindings even when the caller did not supply a map.
     let id_to_symbol = id_to_symbol.cloned().unwrap_or_default();
     new_node_builder_with_symbol_map(ch, e, Some(id_to_symbol))
 }
 
-pub fn new_node_builder_with_symbol_map(
-    ch: &Checker,
-    e: Rc<EmitContext>,
-    id_to_symbol: Option<IdentifierSymbols>,
-) -> Rc<NodeBuilder> {
+pub fn new_node_builder_with_symbol_map<'db>(
+    ch: &Checker<'db>,
+    e: Rc<EmitContext<'db>>,
+    id_to_symbol: Option<IdentifierSymbols<'db>>,
+) -> Rc<NodeBuilder<'db>> {
     let impl_ = new_node_builder_impl(ch, e, id_to_symbol);
     Rc::new(NodeBuilder { impl_, verbosity: Cell::new(None) })
 }
 
-// Keep the factory hooks and visitor closures local to the printing thread.
-// Each caller holds its own Rc through nested prints that switch checkers.
-struct PrintCache {
-    owner: u32,
-    builder: OnceCell<Rc<NodeBuilder>>,
-    resolver: OnceCell<Rc<EmitResolver>>,
-}
-
-thread_local! {
-    static PRINT_CACHE: RefCell<Option<PrintCache>> = const { RefCell::new(None) };
-}
-
-impl NodeBuilder {
+impl NodeBuilder<'_> {
     pub(crate) fn release(&self) {
         self.impl_.e.factory.release_arenas();
         if self.impl_.ctx.borrow().is_none() {
@@ -522,37 +509,23 @@ impl NodeBuilder {
     }
 }
 
-impl Checker {
-    fn with_print_cache<T>(&self, f: impl FnOnce(&PrintCache) -> T) -> T {
-        PRINT_CACHE.with_borrow_mut(|slot| {
-            let owner = self.owner_id();
-            if slot.as_ref().is_none_or(|cache| cache.owner != owner) {
-                *slot =
-                    Some(PrintCache { owner, builder: OnceCell::new(), resolver: OnceCell::new() });
-            }
-            f(slot.as_ref().unwrap())
-        })
-    }
-
-    pub(crate) fn get_emit_resolver(&self) -> Rc<EmitResolver> {
-        self.with_print_cache(|cache| {
-            Rc::clone(cache.resolver.get_or_init(|| self.new_emit_resolver(new_emit_context())))
-        })
+impl<'db> Checker<'db> {
+    // Builders and visitor closures stay on the printing thread.
+    pub(crate) fn get_emit_resolver(&self) -> Rc<EmitResolver<'db>> {
+        self.new_emit_resolver(new_emit_context(self.db))
     }
 
     // nodebuilder.go:288
-    pub(crate) fn get_node_builder(&self) -> Rc<NodeBuilder> {
-        self.with_print_cache(|cache| {
-            Rc::clone(cache.builder.get_or_init(|| new_node_builder(self, new_emit_context())))
-        })
+    pub(crate) fn get_node_builder(&self) -> Rc<NodeBuilder<'db>> {
+        new_node_builder(self, new_emit_context(self.db))
     }
 
     // nodebuilder.go:299
     pub(crate) fn get_node_builder_ex(
         &self,
-        id_to_symbol: Option<&IdentifierSymbols>,
-    ) -> Rc<NodeBuilder> {
+        id_to_symbol: Option<&IdentifierSymbols<'db>>,
+    ) -> Rc<NodeBuilder<'db>> {
         // Explicit symbol maps are local to a single request.
-        new_node_builder_ex(self, new_emit_context(), id_to_symbol)
+        new_node_builder_ex(self, new_emit_context(self.db), id_to_symbol)
     }
 }

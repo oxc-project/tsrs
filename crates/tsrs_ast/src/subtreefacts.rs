@@ -81,17 +81,19 @@ fn if_else(cond: bool, a: SubtreeFacts, b: SubtreeFacts) -> SubtreeFacts {
     if cond { a } else { b }
 }
 
-fn propagate_eraseable_syntax_list_subtree_facts(
-    children: impl Into<Option<P<NodeList>>>,
+fn propagate_eraseable_syntax_list_subtree_facts<'db>(
+    children: impl Into<Option<P<'db, NodeList<'db>>>>,
 ) -> SubtreeFacts {
     if_else(children.into().is_some(), SubtreeFacts::ContainsTypeScript, NONE)
 }
 
-fn propagate_eraseable_syntax_subtree_facts(child: impl Into<Option<P<Node>>>) -> SubtreeFacts {
+fn propagate_eraseable_syntax_subtree_facts<'db>(
+    child: impl Into<Option<P<'db, Node<'db>>>>,
+) -> SubtreeFacts {
     if_else(child.into().is_some(), SubtreeFacts::ContainsTypeScript, NONE)
 }
 
-fn propagate_object_binding_element_subtree_facts(child: P<Node>) -> SubtreeFacts {
+fn propagate_object_binding_element_subtree_facts<'db>(child: P<'db, Node<'db>>) -> SubtreeFacts {
     let mut facts = propagate_subtree_facts(child);
     if facts.intersects(SubtreeFacts::ContainsRestOrSpread) {
         facts &= !SubtreeFacts::ContainsRestOrSpread;
@@ -101,20 +103,20 @@ fn propagate_object_binding_element_subtree_facts(child: P<Node>) -> SubtreeFact
     facts
 }
 
-fn propagate_binding_element_subtree_facts(child: P<Node>) -> SubtreeFacts {
+fn propagate_binding_element_subtree_facts<'db>(child: P<'db, Node<'db>>) -> SubtreeFacts {
     propagate_subtree_facts(child) & !SubtreeFacts::ContainsRestOrSpread
 }
 
-fn propagate_subtree_facts(child: impl Into<Option<P<Node>>>) -> SubtreeFacts {
+fn propagate_subtree_facts<'db>(child: impl Into<Option<P<'db, Node<'db>>>>) -> SubtreeFacts {
     match child.into() {
         None => NONE,
         Some(child) => child.propagate_subtree_facts(),
     }
 }
 
-fn propagate_node_list_subtree_facts(
-    children: impl Into<Option<P<NodeList>>>,
-    propagate: fn(P<Node>) -> SubtreeFacts,
+fn propagate_node_list_subtree_facts<'db>(
+    children: impl Into<Option<P<'db, NodeList<'db>>>>,
+    propagate: fn(P<'db, Node<'db>>) -> SubtreeFacts,
 ) -> SubtreeFacts {
     let Some(children) = children.into() else {
         return NONE;
@@ -128,7 +130,9 @@ fn propagate_node_list_subtree_facts(
     facts
 }
 
-fn propagate_modifier_list_subtree_facts(children: Option<P<ModifierList>>) -> SubtreeFacts {
+fn propagate_modifier_list_subtree_facts<'db>(
+    children: Option<P<'db, ModifierList<'db>>>,
+) -> SubtreeFacts {
     match children {
         None => NONE,
         Some(children) => {
@@ -143,11 +147,11 @@ fn propagate_modifier_list_subtree_facts(children: Option<P<ModifierList>>) -> S
     }
 }
 
-fn has_ambient_modifier(modifiers: Option<P<ModifierList>>) -> bool {
+fn has_ambient_modifier<'db>(modifiers: Option<P<'db, ModifierList<'db>>>) -> bool {
     modifiers.is_some_and(|m| m.modifier_flags.intersects(ModifierFlags::Ambient))
 }
 
-fn prop(child: P<Node>) -> SubtreeFacts {
+fn prop<'db>(child: P<'db, Node<'db>>) -> SubtreeFacts {
     propagate_subtree_facts(child)
 }
 
@@ -196,13 +200,13 @@ pub fn with_subtree_facts_cache<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 
-impl Node {
+impl<'db> Node<'db> {
     pub fn subtree_facts(&self) -> SubtreeFacts {
         SUBTREE_FACTS_CACHE.with(|c| {
             if !c.enabled.get() {
                 return self.compute_subtree_facts() & !SubtreeFacts::ExclusionsNode;
             }
-            let key = std::ptr::from_ref::<Node>(self) as usize;
+            let key = std::ptr::from_ref::<Node<'db>>(self) as usize;
             if let Some(&facts) = c.facts.borrow().get(&key) {
                 return facts;
             }
@@ -895,7 +899,7 @@ impl Node {
     }
 }
 
-pub fn contains_object_rest_or_spread(node: P<Node>) -> bool {
+pub fn contains_object_rest_or_spread<'db>(node: P<'db, Node<'db>>) -> bool {
     if node.subtree_facts().intersects(SubtreeFacts::ContainsObjectRestOrSpread) {
         return true;
     }

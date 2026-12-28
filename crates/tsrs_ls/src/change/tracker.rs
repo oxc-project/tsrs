@@ -70,38 +70,38 @@ pub enum TrackerEditKind {
 
 // tracker.go:67
 #[derive(Clone, Debug)]
-pub struct TrackerEdit {
+pub struct TrackerEdit<'db> {
     pub(crate) kind: TrackerEditKind,
     pub(crate) text_range: TextRange,
 
     pub(crate) new_text: String, // kind == text
 
-    pub(crate) node: Option<P<Node>>, // single
-    pub(crate) nodes: Vec<P<Node>>,   // multiple
+    pub(crate) node: Option<P<'db, Node<'db>>>, // single
+    pub(crate) nodes: Vec<P<'db, Node<'db>>>,   // multiple
     pub(crate) options: NodeOptions,
 }
 
 // tracker.go:78
-pub struct NodesInsertedAtStartState {
-    node: P<Node>,
-    source_file: P<SourceFile>,
+pub struct NodesInsertedAtStartState<'db> {
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
 }
 
 // tracker.go:83
-pub struct Tracker {
+pub struct Tracker<'db> {
     // initialized with
     pub(crate) format_settings: FormatCodeSettings,
     pub(crate) new_line: String,
     pub(crate) converters: Arc<Converters>,
     pub(crate) ctx: Context,
-    pub(crate) emit_context: std::rc::Rc<EmitContext>,
+    pub(crate) emit_context: std::rc::Rc<EmitContext<'db>>,
 
-    pub(crate) node_factory: NodeFactory,
+    pub(crate) node_factory: NodeFactory<'db>,
 
     // Go `collections.MultiMap` (random iteration order; the edits are sorted per file afterwards).
-    pub(crate) changes: OrderedMap<P<SourceFile>, Vec<TrackerEdit>>,
-    deleted_nodes: Vec<DeletedNode>,
-    nodes_with_insertions_at_start: OrderedMap<P<Node>, NodesInsertedAtStartState>,
+    pub(crate) changes: OrderedMap<P<'db, SourceFile<'db>>, Vec<TrackerEdit<'db>>>,
+    deleted_nodes: Vec<DeletedNode<'db>>,
+    nodes_with_insertions_at_start: OrderedMap<P<'db, Node<'db>>, NodesInsertedAtStartState<'db>>,
 
     // unmappableFiles collects the files for which an edit could not be represented within a single
     // verbatim span of the original text. GetChanges drops their edits so a partial, corrupting change is
@@ -109,28 +109,29 @@ pub struct Tracker {
     pub(crate) unmappable_files: FxHashSet<String>,
 }
 
-impl std::ops::Deref for Tracker {
-    type Target = NodeFactory;
-    fn deref(&self) -> &NodeFactory {
+impl<'db> std::ops::Deref for Tracker<'db> {
+    type Target = NodeFactory<'db>;
+    fn deref(&self) -> &NodeFactory<'db> {
         &self.node_factory
     }
 }
 
 // tracker.go:107
 #[derive(Clone, Copy)]
-pub struct DeletedNode {
-    source_file: P<SourceFile>,
-    node: P<Node>,
+pub struct DeletedNode<'db> {
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
 }
 
 // tracker.go:112
-pub(crate) fn new_tracker(
+pub(crate) fn new_tracker<'db>(
+    db: tsrs_ast::Db<'db>,
     ctx: &Context,
     compiler_options: &CompilerOptions,
     format_options: FormatCodeSettings,
     converters: Arc<Converters>,
-) -> Tracker {
-    let emit_context = printer::new_emit_context();
+) -> Tracker<'db> {
+    let emit_context = printer::new_emit_context(db);
     let new_line = compiler_options.new_line.get_new_line_character().to_string();
     let ctx = with_format_code_settings(ctx, format_options.clone(), &new_line); // !!! formatSettings in context?
     Tracker {
@@ -162,8 +163,8 @@ pub(crate) fn format_context(ctx: &Context) -> format::FormatContext {
     ctx.value::<format::FormatContext>().cloned().unwrap_or_default()
 }
 
-impl Tracker {
-    fn add_change(&mut self, source_file: P<SourceFile>, edit: TrackerEdit) {
+impl<'db> Tracker<'db> {
+    fn add_change(&mut self, source_file: P<'db, SourceFile<'db>>, edit: TrackerEdit<'db>) {
         self.changes.entry(source_file).or_default().push(edit);
     }
 
@@ -207,7 +208,7 @@ impl Tracker {
     )]
     fn from_lsp_edit_range(
         &mut self,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
         lsproto_range: lsproto::Range,
     ) -> TextRange {
         let spans = self.converters.from_lsp_range_for_source_file(
@@ -242,7 +243,7 @@ impl Tracker {
     )]
     pub(crate) fn to_lsp_edit_range(
         &mut self,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
         text_range: TextRange,
     ) -> lsproto::Range {
         let (r, fidelity) = self.converters.to_lsp_range(&source_file, text_range);
@@ -258,9 +259,9 @@ impl Tracker {
     // tracker.go:183
     pub(crate) fn replace_node(
         &mut self,
-        source_file: P<SourceFile>,
-        old_node: P<Node>,
-        new_node: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        old_node: P<'db, Node<'db>>,
+        new_node: P<'db, Node<'db>>,
         options: Option<NodeOptions>,
     ) {
         let options = options.unwrap_or_else(|| {
@@ -284,9 +285,9 @@ impl Tracker {
     // tracker.go:194
     pub(crate) fn replace_node_with_nodes(
         &mut self,
-        source_file: P<SourceFile>,
-        old_node: P<Node>,
-        new_nodes: Vec<P<Node>>,
+        source_file: P<'db, SourceFile<'db>>,
+        old_node: P<'db, Node<'db>>,
+        new_nodes: Vec<P<'db, Node<'db>>>,
         options: Option<NodeOptions>,
     ) {
         let options = options.unwrap_or_else(|| NodeOptions {
@@ -308,9 +309,9 @@ impl Tracker {
     // ReplaceRange replaces textRange in sourceFile with newNode.
     fn replace_range(
         &mut self,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
         text_range: TextRange,
-        new_node: P<Node>,
+        new_node: P<'db, Node<'db>>,
         options: NodeOptions,
     ) {
         self.add_change(
@@ -331,7 +332,7 @@ impl Tracker {
     // original document; text may be placed at any exact projection because it does not need formatting context.
     pub(crate) fn replace_range_with_text(
         &mut self,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
         lsproto_range: lsproto::Range,
         text: &str,
     ) {
@@ -344,7 +345,7 @@ impl Tracker {
     // maps the range back to the original document and drops the file if the edit cannot be represented there.
     pub(crate) fn replace_text_range_with_text(
         &mut self,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
         text_range: TextRange,
         text: &str,
     ) {
@@ -365,9 +366,9 @@ impl Tracker {
     // ReplaceRangeWithNodes replaces textRange in sourceFile with newNodes.
     fn replace_range_with_nodes(
         &mut self,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
         text_range: TextRange,
-        new_nodes: Vec<P<Node>>,
+        new_nodes: Vec<P<'db, Node<'db>>>,
         options: NodeOptions,
     ) {
         if new_nodes.len() == 1 {
@@ -389,7 +390,7 @@ impl Tracker {
 
     // tracker.go:231
     // insertTextAt inserts text at an offset in sourceFile.
-    fn insert_text_at(&mut self, source_file: P<SourceFile>, pos: u32, text: &str) {
+    fn insert_text_at(&mut self, source_file: P<'db, SourceFile<'db>>, pos: u32, text: &str) {
         self.replace_text_range_with_text(source_file, TextRange::new(pos, pos), text);
     }
 
@@ -397,7 +398,7 @@ impl Tracker {
     // InsertText inserts text at an LSP position.
     pub(crate) fn insert_text(
         &mut self,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
         pos: lsproto::Position,
         text: &str,
     ) {
@@ -407,9 +408,9 @@ impl Tracker {
     // tracker.go:240
     pub(crate) fn insert_node_at(
         &mut self,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
         pos: u32,
-        new_node: P<Node>,
+        new_node: P<'db, Node<'db>>,
         options: NodeOptions,
     ) {
         self.replace_range(source_file, TextRange::new(pos, pos), new_node, options);
@@ -418,9 +419,9 @@ impl Tracker {
     // tracker.go:244
     fn insert_nodes_at(
         &mut self,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
         pos: u32,
-        new_nodes: Vec<P<Node>>,
+        new_nodes: Vec<P<'db, Node<'db>>>,
         options: NodeOptions,
     ) {
         self.replace_range_with_nodes(source_file, TextRange::new(pos, pos), new_nodes, options);
@@ -429,9 +430,9 @@ impl Tracker {
     // tracker.go:248
     pub(crate) fn insert_node_after(
         &mut self,
-        source_file: P<SourceFile>,
-        after: P<Node>,
-        new_node: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        after: P<'db, Node<'db>>,
+        new_node: P<'db, Node<'db>>,
     ) {
         let end_position = self.end_pos_for_insert_node_after(source_file, after, new_node);
         let options = self.get_insert_node_after_options(source_file, after);
@@ -441,9 +442,9 @@ impl Tracker {
     // tracker.go:253
     pub(crate) fn insert_nodes_after(
         &mut self,
-        source_file: P<SourceFile>,
-        after: P<Node>,
-        new_nodes: Vec<P<Node>>,
+        source_file: P<'db, SourceFile<'db>>,
+        after: P<'db, Node<'db>>,
+        new_nodes: Vec<P<'db, Node<'db>>>,
     ) {
         let end_position = self.end_pos_for_insert_node_after(source_file, after, new_nodes[0]);
         let options = self.get_insert_node_after_options(source_file, after);
@@ -453,9 +454,9 @@ impl Tracker {
     // tracker.go:258
     pub(crate) fn insert_node_before(
         &mut self,
-        source_file: P<SourceFile>,
-        before: P<Node>,
-        new_node: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        before: P<'db, Node<'db>>,
+        new_node: P<'db, Node<'db>>,
         blank_line_between: bool,
         leading_trivia_option: LeadingTriviaOption,
     ) {
@@ -471,11 +472,11 @@ impl Tracker {
     // Returns true if successful.
     pub(crate) fn try_insert_type_annotation(
         &mut self,
-        source_file: P<SourceFile>,
-        node: P<Node>,
-        type_node: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
+        type_node: P<'db, Node<'db>>,
     ) -> bool {
-        let end_node: Option<P<Node>> = if ast::is_function_like(Some(node)) {
+        let end_node: Option<P<'db, Node<'db>>> = if ast::is_function_like(Some(node)) {
             let mut e = astnav::find_child_of_kind(node, Kind::CloseParenToken, source_file);
             if e.is_none() {
                 if !ast::is_arrow_function(node) {
@@ -519,8 +520,8 @@ impl Tracker {
     // This is a no-op if the arrow function already has parens.
     pub(crate) fn parenthesize_arrow_parameters(
         &mut self,
-        source_file: P<SourceFile>,
-        arrow_func: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        arrow_func: P<'db, Node<'db>>,
     ) {
         if astnav::find_child_of_kind(arrow_func, Kind::CloseParenToken, source_file).is_some() {
             return;
@@ -544,9 +545,9 @@ impl Tracker {
     // InsertModifierBefore inserts a modifier token (like 'type') before a node with a trailing space.
     pub(crate) fn insert_modifier_before(
         &mut self,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
         modifier: Kind,
-        before: P<Node>,
+        before: P<'db, Node<'db>>,
     ) {
         let pos = astnav::get_start_of_node(before, source_file, false);
         let token = self.new_token(modifier);
@@ -563,13 +564,17 @@ impl Tracker {
     // tracker.go:330
     // Delete queues a node for deletion with smart handling of list items, imports, etc.
     // The actual deletion happens in finishDeleteDeclarations during GetChanges.
-    pub(crate) fn delete(&mut self, source_file: P<SourceFile>, node: P<Node>) {
+    pub(crate) fn delete(&mut self, source_file: P<'db, SourceFile<'db>>, node: P<'db, Node<'db>>) {
         self.deleted_nodes.push(DeletedNode { source_file, node });
     }
 
     // tracker.go:335
     // DeleteRange deletes a text range from the source file.
-    pub(crate) fn delete_range(&mut self, source_file: P<SourceFile>, text_range: TextRange) {
+    pub(crate) fn delete_range(
+        &mut self,
+        source_file: P<'db, SourceFile<'db>>,
+        text_range: TextRange,
+    ) {
         self.replace_text_range_with_text(source_file, text_range, "");
     }
 
@@ -581,9 +586,9 @@ impl Tracker {
     // DeleteNodeRange deletes a range of nodes with specified trivia options.
     pub(crate) fn delete_node_range(
         &mut self,
-        source_file: P<SourceFile>,
-        start_node: P<Node>,
-        end_node: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        start_node: P<'db, Node<'db>>,
+        end_node: P<'db, Node<'db>>,
         leading_trivia: LeadingTriviaOption,
         trailing_trivia: TrailingTriviaOption,
     ) {
@@ -601,7 +606,7 @@ impl Tracker {
     // finishDeleteDeclarations processes all queued deletions with smart handling for lists and trailing commas.
     fn finish_delete_declarations(&mut self) {
         // Go map (random iteration order); the edits are sorted afterwards.
-        let mut deleted_nodes_in_lists: OrderedMap<P<Node>, bool> = OrderedMap::default();
+        let mut deleted_nodes_in_lists: OrderedMap<P<'db, Node<'db>>, bool> = OrderedMap::default();
 
         let deleted_nodes = self.deleted_nodes.clone();
         for deleted in &deleted_nodes {
@@ -624,7 +629,7 @@ impl Tracker {
         }
 
         // Handle trailing commas for last elements in lists
-        let nodes: Vec<P<Node>> = deleted_nodes_in_lists.keys().copied().collect();
+        let nodes: Vec<P<'db, Node<'db>>> = deleted_nodes_in_lists.keys().copied().collect();
         for node in nodes {
             let source_file = ast::get_source_file_of_node(node).unwrap();
             let Some(list) = format::get_containing_list(node, source_file) else {
@@ -654,9 +659,9 @@ impl Tracker {
     // tracker.go:397
     fn end_pos_for_insert_node_after(
         &mut self,
-        source_file: P<SourceFile>,
-        after: P<Node>,
-        new_node: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        after: P<'db, Node<'db>>,
+        new_node: P<'db, Node<'db>>,
     ) -> u32 {
         let after_end = after.end().expect_source("parsed nodes have source positions");
         if need_semicolon_between(after, new_node)
@@ -686,10 +691,10 @@ impl Tracker {
      */
     pub(crate) fn insert_node_in_list_after(
         &mut self,
-        source_file: P<SourceFile>,
-        after: P<Node>,
-        new_node: P<Node>,
-        containing_list: Option<P<NodeList>>,
+        source_file: P<'db, SourceFile<'db>>,
+        after: P<'db, Node<'db>>,
+        new_node: P<'db, Node<'db>>,
+        containing_list: Option<P<'db, NodeList<'db>>>,
     ) {
         let containing_list =
             containing_list.or_else(|| format::get_containing_list(after, source_file));
@@ -859,14 +864,14 @@ impl Tracker {
     // InsertImportSpecifierAtIndex inserts a new import specifier at the specified index in a NamedImports list
     pub(crate) fn insert_import_specifier_at_index(
         &mut self,
-        source_file: P<SourceFile>,
-        new_specifier: P<Node>,
-        named_imports: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        new_specifier: P<'db, Node<'db>>,
+        named_imports: P<'db, Node<'db>>,
         index: usize,
     ) {
         let elements = named_imports.as_named_imports().elements.nodes();
 
-        let mut prev_specifier: Option<P<Node>> = None;
+        let mut prev_specifier: Option<P<'db, Node<'db>>> = None;
         if index > 0 && index - 1 < elements.len() {
             prev_specifier = Some(elements[index - 1]);
         }
@@ -895,8 +900,8 @@ impl Tracker {
     // tracker.go:543
     pub(crate) fn insert_at_top_of_file(
         &mut self,
-        source_file: P<SourceFile>,
-        insert: &[P<Node>],
+        source_file: P<'db, SourceFile<'db>>,
+        insert: &[P<'db, Node<'db>>],
         blank_line_between: bool,
     ) {
         if insert.is_empty() {
@@ -941,9 +946,9 @@ impl Tracker {
     // tracker.go:582
     pub(crate) fn insert_member_at_start(
         &mut self,
-        source_file: P<SourceFile>,
-        node: P<Node>,
-        new_element: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
+        new_element: P<'db, Node<'db>>,
     ) {
         self.insert_node_at_start_worker(source_file, node, new_element);
     }
@@ -951,9 +956,9 @@ impl Tracker {
     // tracker.go:586
     fn insert_node_at_start_worker(
         &mut self,
-        source_file: P<SourceFile>,
-        node: P<Node>,
-        new_element: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
+        new_element: P<'db, Node<'db>>,
     ) {
         let indentation = self
             .try_compute_indentation_from_existing_members(source_file, node)
@@ -975,8 +980,8 @@ impl Tracker {
     // tracker.go:600
     fn try_compute_indentation_for_new_member(
         &self,
-        source_file: P<SourceFile>,
-        node: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
     ) -> i32 {
         let node_start = astnav::get_start_of_node(node, source_file, false);
         let line_start = format::get_line_start_position_for_position(node_start, source_file);
@@ -997,8 +1002,8 @@ impl Tracker {
     // tracker.go:616
     fn try_compute_indentation_from_existing_members(
         &self,
-        source_file: P<SourceFile>,
-        node: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
     ) -> Option<i32> {
         let members = get_members_or_properties(node)?;
 
@@ -1043,8 +1048,8 @@ impl Tracker {
     // tracker.go:661
     fn get_insert_node_after_options(
         &self,
-        source_file: P<SourceFile>,
-        node: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
     ) -> NodeOptions {
         let new_line_char = self.new_line.clone();
         let mut options = match node.kind() {
@@ -1088,8 +1093,8 @@ impl Tracker {
     // tracker.go:694
     fn get_options_for_insert_node_before(
         &self,
-        before: P<Node>,
-        inserted: P<Node>,
+        before: P<'db, Node<'db>>,
+        inserted: P<'db, Node<'db>>,
         blank_line_between: bool,
     ) -> NodeOptions {
         if ast::is_statement(before) || ast::is_class_or_type_element(before) {
@@ -1132,8 +1137,8 @@ impl Tracker {
     // tracker.go:723
     fn get_insert_node_at_start_insert_options(
         &mut self,
-        source_file: P<SourceFile>,
-        node: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
         indentation: i32,
     ) -> NodeOptions {
         let has_previous_insertion = match self.nodes_with_insertions_at_start.entry(node) {
@@ -1171,7 +1176,7 @@ impl Tracker {
 
     // tracker.go:758
     fn finish_nodes_with_insertions_at_start(&mut self) {
-        let states: Vec<(P<Node>, P<SourceFile>)> =
+        let states: Vec<(P<'db, Node<'db>>, P<'db, SourceFile<'db>>)> =
             self.nodes_with_insertions_at_start.values().map(|s| (s.node, s.source_file)).collect();
         for (node, source_file) in states {
             let Some(open_brace) =
@@ -1208,7 +1213,7 @@ impl Tracker {
 }
 
 // tracker.go:788
-fn get_members_or_properties(node: P<Node>) -> Option<P<NodeList>> {
+fn get_members_or_properties<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, NodeList<'db>>> {
     if ast::is_object_literal_expression(node) {
         return Some(node.property_list());
     }
@@ -1216,12 +1221,15 @@ fn get_members_or_properties(node: P<Node>) -> Option<P<NodeList>> {
 }
 
 // tracker.go:795
-fn range_contains_range_exclusive(outer: P<Node>, inner: P<Node>) -> bool {
+fn range_contains_range_exclusive<'db>(outer: P<'db, Node<'db>>, inner: P<'db, Node<'db>>) -> bool {
     outer.pos() < inner.pos() && inner.end() < outer.end()
 }
 
 // tracker.go:799
-pub(crate) fn is_separator(node: P<Node>, candidate: Option<P<Node>>) -> bool {
+pub(crate) fn is_separator<'db>(
+    node: P<'db, Node<'db>>,
+    candidate: Option<P<'db, Node<'db>>>,
+) -> bool {
     let Some(candidate) = candidate else {
         return false;
     };

@@ -62,25 +62,26 @@ fn seed_requires_exclusive_scratch_ownership() {
 #[cfg(feature = "shared-graph")]
 #[test]
 fn seed_excludes_adjacent_allocations() {
-    use tsrs_core::P;
     use tsrs_core::arena::Region;
-    use tsrs_core::sharedgraph::{OvExact, Overlay, enter_overlay, freeze, frozen};
+    use tsrs_core::sharedgraph::{
+        OvExact, Overlay, enter_overlay, frozen, publish_seed, set_seed_thread,
+    };
 
     if !crate::isolated::in_child("frozen_test::seed_excludes_adjacent_allocations") {
         return;
     }
     let seed = Region::new_scratch(4096);
-    let alloc = |region: &Region, value| {
-        let _scope = region.enter();
-        P::new(OvExact::new(value))
-    };
-    let first = alloc(&seed, 1u32);
+    set_seed_thread(true);
+    let first = seed.allocator().alloc(OvExact::new(1u32));
+    set_seed_thread(false);
+    publish_seed();
     seed.trim();
     // The next region can begin in the same 4 KiB page as the trimmed chunk.
     let other = Region::new_scratch(4096);
-    let adjacent = alloc(&other, 2);
-    let last = alloc(&seed, 3);
-    freeze(seed);
+    let adjacent = other.allocator().alloc(OvExact::new(2u32));
+    set_seed_thread(true);
+    let last = seed.allocator().alloc(OvExact::new(3u32));
+    publish_seed();
     assert!(frozen(first.get()));
     assert!(!frozen(adjacent.get()));
     assert!(frozen(last.get()));
@@ -99,9 +100,9 @@ fn seed_excludes_adjacent_allocations() {
 fn one_seed_wins_and_the_other_runs_destructors() {
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::{Barrier, mpsc};
-    use tsrs_core::P;
+
     use tsrs_core::arena::Region;
-    use tsrs_core::sharedgraph::{OvExact, freeze, frozen};
+    use tsrs_core::sharedgraph::{OvExact, freeze};
 
     struct ReportOnDrop(u32, mpsc::Sender<u32>);
     impl Drop for ReportOnDrop {
@@ -121,8 +122,9 @@ fn one_seed_wins_and_the_other_runs_destructors() {
             let _scope = seed.enter();
             // A rejected candidate must release its values normally. The
             // winner must keep them alive after its publishing thread exits.
-            let _ = P::new(ReportOnDrop(id, sent.clone()));
-            P::new(OvExact::new(id))
+            let _ = seed.allocator().alloc(ReportOnDrop(id, sent.clone()));
+            let cell = seed.allocator().alloc(OvExact::new(id));
+            (cell.addr(), cell.get().get())
         };
         barrier.wait();
         catch_unwind(AssertUnwindSafe(|| freeze(seed))).ok().map(|()| field)
@@ -134,10 +136,10 @@ fn one_seed_wins_and_the_other_runs_destructors() {
     });
     let mut winners = winners.into_iter().flatten();
     let winner = winners.next().unwrap();
-    let winner = winner.get();
+    let (address, winner) = winner;
     assert!(winners.next().is_none());
-    assert!(frozen(winner));
-    assert_ne!(received.try_recv().unwrap(), winner.get());
+    assert!(tsrs_core::sharedgraph::is_frozen_addr(address));
+    assert_ne!(received.try_recv().unwrap(), winner);
     assert!(received.try_recv().is_err());
 }
 
@@ -145,10 +147,10 @@ fn one_seed_wins_and_the_other_runs_destructors() {
 #[test]
 fn typed_overlays_follow_checker_scopes() {
     use std::panic::{AssertUnwindSafe, catch_unwind};
-    use tsrs_core::P;
+
     use tsrs_core::sharedgraph::{
-        OvCell, OvExact, Overlay, current_id_word, enter_overlay, freeze, leave_overlay,
-        set_id_word_frozen,
+        OvCell, OvExact, Overlay, current_id_word, enter_overlay, leave_overlay, publish_seed,
+        set_id_word_frozen, set_seed_thread,
     };
 
     // The payload includes padding and a reference, and is larger than two words.
@@ -162,19 +164,24 @@ fn typed_overlays_follow_checker_scopes() {
     }
     let seed = Value(1, "seed", 10);
     let changed = Value(2, "owned by the first checker", 11);
-    // The seed region stays frozen for the lifetime of this child process.
+    // The region owns the cells across all the overlay scopes.
+    set_seed_thread(true);
     let region = tsrs_core::arena::Region::new_scratch(1 << 20);
     let direct = {
         let _scope = region.enter();
-        P::new((SharedCell::new(3u32), FrozenCell::new(vec![4u32])))
+        region.allocator().alloc((SharedCell::new(3u32), FrozenCell::new(vec![4u32])))
     };
     let cells = {
         let _scope = region.enter();
-        P::new((OvExact::new(seed), OvCell::<u32>::default(), OwnedCell::new(7u32)))
+        region.allocator().alloc((
+            OvExact::new(seed),
+            OvCell::<u32>::default(),
+            OwnedCell::new(7u32),
+        ))
     };
     let cells = cells.get();
     let addr = std::ptr::from_ref(cells).addr();
-    freeze(region);
+    publish_seed();
     // Acquiring a read guard must stay legal after publication. No direct
     // write (including a swap) may change the value seen by another fork.
     let direct = direct.get();

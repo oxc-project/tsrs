@@ -13,12 +13,12 @@ use crate::spanmap::Fidelity;
 // getAllDiagnostics collects all diagnostics for a file: syntactic, semantic,
 // suggestion, and (when declarations are emitted) declaration diagnostics.
 // diagnostics.go:18
-pub fn get_all_diagnostics(
+pub fn get_all_diagnostics<'db>(
     ctx: &Context,
-    program: &Program,
-    file: P<SourceFile>,
-) -> Vec<P<Diagnostic>> {
-    let mut diags: Vec<P<Diagnostic>> = Vec::new();
+    program: &Program<'db>,
+    file: P<'db, SourceFile<'db>>,
+) -> Vec<P<'db, Diagnostic<'db>>> {
+    let mut diags: Vec<P<'db, Diagnostic<'db>>> = Vec::new();
     let mut files = vec![file];
     files.extend_from_slice(file.supplemental_source_files());
     for source_file in files {
@@ -32,7 +32,7 @@ pub fn get_all_diagnostics(
     diags
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // diagnostics.go:32
     #[expect(
         clippy::unnecessary_wraps,
@@ -75,7 +75,7 @@ impl LanguageService {
     fn to_lsp_diagnostics(
         &self,
         ctx: &Context,
-        diagnostics: &[&[P<Diagnostic>]],
+        diagnostics: &[&[P<'db, Diagnostic<'db>>]],
     ) -> Vec<lsproto::Diagnostic> {
         let report_style_checks_as_warnings =
             self.user_preferences().report_style_checks_as_warnings.is_true();
@@ -90,8 +90,10 @@ impl LanguageService {
         // in the original file. Collect them per file and surface them through a single aggregate at the top
         // of the file (with the real messages as related information) rather than dropping them or scattering
         // them at position 0.
-        let mut synthesized_by_file: OrderedMap<P<SourceFile>, Vec<P<Diagnostic>>> =
-            OrderedMap::default();
+        let mut synthesized_by_file: OrderedMap<
+            P<'db, SourceFile<'db>>,
+            Vec<P<'db, Diagnostic<'db>>>,
+        > = OrderedMap::default();
         for diag_slice in diagnostics {
             for &diag in *diag_slice {
                 if is_synthesized_content_mapped_diagnostic(diag) {
@@ -123,7 +125,7 @@ impl LanguageService {
 // file whose location lies entirely in synthesized virtual code with no counterpart in the original
 // file, and so has no meaningful position to report against the original file.
 // diagnostics.go:84
-fn is_synthesized_content_mapped_diagnostic(diag: P<Diagnostic>) -> bool {
+fn is_synthesized_content_mapped_diagnostic<'db>(diag: P<'db, Diagnostic<'db>>) -> bool {
     let Some(file) = diag.file() else {
         return false;
     };
@@ -143,11 +145,11 @@ fn is_synthesized_content_mapped_diagnostic(diag: P<Diagnostic>) -> bool {
 // attached as related information so their messages are surfaced rather than silently dropped. (A later
 // change will point the related locations at a read-only view of the file's virtual TypeScript.)
 // diagnostics.go:97
-fn aggregate_synthesized_diagnostics(
-    file: P<SourceFile>,
-    diags: &[P<Diagnostic>],
-) -> P<Diagnostic> {
-    let aggregate = ast::new_diagnostic(
+fn aggregate_synthesized_diagnostics<'db>(
+    file: P<'db, SourceFile<'db>>,
+    diags: &[P<'db, Diagnostic<'db>>],
+) -> P<'db, Diagnostic<'db>> {
+    let aggregate = ast::new_diagnostic(file.db,
         Some(file),
         TextRange::new(0, 0),
         &diagnostics::VIRTUAL_CODE_PRODUCED_BY_THE_CONTENT_MAPPER_0_HAS_PROBLEMS_WITH_NO_CORRESPONDING_LOCATION_IN_THIS_FILE,
@@ -159,7 +161,7 @@ fn aggregate_synthesized_diagnostics(
 }
 
 // diagnostics.go:109
-fn worst_category(diags: &[P<Diagnostic>]) -> Category {
+fn worst_category<'db>(diags: &[P<'db, Diagnostic<'db>>]) -> Category {
     let mut worst = diags[0].category();
     for diag in diags {
         match diag.category() {

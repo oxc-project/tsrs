@@ -43,10 +43,10 @@ impl MessageId {
     }
 }
 
-struct ScopeInfo {
+struct ScopeInfo<'db> {
     has_async: bool,
-    owning_func: P<Node>,
-    parent: Option<Box<ScopeInfo>>,
+    owning_func: P<'db, Node<'db>>,
+    parent: Option<Box<ScopeInfo<'db>>>,
 }
 
 enum ContainingTryStatementBlock {
@@ -92,12 +92,12 @@ fn get_whether_to_await(
     }
 }
 
-pub struct ReturnAwait {
+pub struct ReturnAwait<'db> {
     options: ReturnAwaitOptions,
-    scope: Option<Box<ScopeInfo>>,
+    scope: Option<Box<ScopeInfo<'db>>>,
 }
 
-impl ReturnAwait {
+impl<'db> ReturnAwait<'db> {
     pub fn new(options: &Value) -> Result<Self, String> {
         let options = match options {
             Value::Null => ReturnAwaitOptions::InTryCatch,
@@ -115,7 +115,7 @@ impl ReturnAwait {
         Ok(Self { options, scope: None })
     }
 
-    fn enter_function(&mut self, node: P<Node>) {
+    fn enter_function(&mut self, node: P<'db, Node<'db>>) {
         self.scope = Some(Box::new(ScopeInfo {
             has_async: ast::has_syntactic_modifier(node, ModifierFlags::Async),
             owning_func: node,
@@ -127,7 +127,7 @@ impl ReturnAwait {
         self.scope = self.scope.take().expect("entered function scope").parent;
     }
 
-    fn affects_explicit_resource_management(&self, node: P<Node>) -> bool {
+    fn affects_explicit_resource_management(&self, node: P<'db, Node<'db>>) -> bool {
         let scope = self.scope.as_ref().expect("async function scope");
         if scope.owning_func.body().is_none_or(|body| body.kind() != Kind::Block) {
             return false;
@@ -157,7 +157,7 @@ impl ReturnAwait {
         false
     }
 
-    fn test(&self, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn test(&self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let is_await = node.kind() == Kind::AwaitExpression;
         let child = if is_await { node.expression().unwrap() } else { node };
         let t = context.checker.get_type_at_location(child);
@@ -195,7 +195,11 @@ impl ReturnAwait {
         }
     }
 
-    fn test_each_possibly_returned_node(&self, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn test_each_possibly_returned_node(
+        &self,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         let node = ast::skip_parentheses(node);
         if node.kind() == Kind::ConditionalExpression {
             let expression = node.as_conditional_expression();
@@ -207,7 +211,9 @@ impl ReturnAwait {
     }
 }
 
-fn find_containing_try_statement(node: P<Node>) -> Option<(ContainingTryStatementBlock, P<Node>)> {
+fn find_containing_try_statement<'db>(
+    node: P<'db, Node<'db>>,
+) -> Option<(ContainingTryStatementBlock, P<'db, Node<'db>>)> {
     let mut child = node;
     let mut ancestor = node.parent();
     while let Some(current) = ancestor {
@@ -234,7 +240,7 @@ fn find_containing_try_statement(node: P<Node>) -> Option<(ContainingTryStatemen
     None
 }
 
-fn affects_explicit_error_handling(mut node: P<Node>) -> bool {
+fn affects_explicit_error_handling<'db>(mut node: P<'db, Node<'db>>) -> bool {
     loop {
         let Some((block, statement)) = find_containing_try_statement(node) else {
             return false;
@@ -252,7 +258,7 @@ fn affects_explicit_error_handling(mut node: P<Node>) -> bool {
     }
 }
 
-fn remove_await_fix(node: P<Node>, context: &RuleContext<'_>) -> Vec<Fix> {
+fn remove_await_fix<'db>(node: P<'db, Node<'db>>, context: &RuleContext<'db, '_>) -> Vec<Fix> {
     let range = utils::get_await_token_removal_range(
         context.source_file,
         node.pos().expect_source("parsed await expression"),
@@ -277,7 +283,7 @@ fn remove_await_fix(node: P<Node>, context: &RuleContext<'_>) -> Vec<Fix> {
     fixes
 }
 
-fn insert_await_fix(node: P<Node>, context: &RuleContext<'_>) -> Vec<Fix> {
+fn insert_await_fix<'db>(node: P<'db, Node<'db>>, context: &RuleContext<'db, '_>) -> Vec<Fix> {
     let range = trim_node_range(context.source_file, node);
     let is_high_precedence = ast::get_expression_precedence(node)
         > ast::get_operator_precedence(
@@ -295,7 +301,7 @@ fn insert_await_fix(node: P<Node>, context: &RuleContext<'_>) -> Vec<Fix> {
     fixes
 }
 
-impl Rule for ReturnAwait {
+impl<'db> Rule<'db> for ReturnAwait<'db> {
     fn listens_to(&self, listener: Listener) -> bool {
         match listener {
             Listener::Enter(Kind::ReturnStatement) => true,
@@ -313,7 +319,12 @@ impl Rule for ReturnAwait {
         }
     }
 
-    fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(
+        &mut self,
+        listener: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         match listener {
             Listener::Enter(Kind::ReturnStatement) => {
                 if self.scope.as_ref().is_some_and(|scope| scope.has_async)

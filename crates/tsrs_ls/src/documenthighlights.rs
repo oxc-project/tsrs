@@ -15,7 +15,7 @@ use crate::lsutil;
 use crate::spanmap::Feature;
 use crate::utilities::get_children_from_non_jsdoc_node;
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // documenthighlights.go:20
     pub fn provide_document_highlights(
         &self,
@@ -105,8 +105,8 @@ impl LanguageService {
         ctx: &Context,
         document_uri: &lsproto::DocumentUri,
         position: u32,
-        program: &Program,
-        source_file: P<SourceFile>,
+        program: &Program<'db>,
+        source_file: P<'db, SourceFile<'db>>,
         files_to_search: &[lsproto::DocumentUri],
     ) -> lsproto::MultiDocumentHighlightsOrNull {
         let node = astnav::get_touching_property_name(source_file, position);
@@ -116,8 +116,8 @@ impl LanguageService {
             && (parent.kind() == Kind::JsxClosingElement
                 || (parent.kind() == Kind::JsxOpeningElement && parent.tag_name() == node))
         {
-            let mut opening_element: Option<P<Node>> = None;
-            let mut closing_element: Option<P<Node>> = None;
+            let mut opening_element: Option<P<'db, Node<'db>>> = None;
+            let mut closing_element: Option<P<'db, Node<'db>>> = None;
             let grandparent = parent.parent().unwrap();
             if ast::is_jsx_element(grandparent) {
                 opening_element = Some(grandparent.as_jsx_element().opening_element);
@@ -155,7 +155,7 @@ impl LanguageService {
         }
 
         // Resolve the source files to search, deduplicating by file name.
-        let mut source_files: Vec<P<SourceFile>> = Vec::new();
+        let mut source_files: Vec<P<'db, SourceFile<'db>>> = Vec::new();
         let mut seen_files: Set<String> = new_set_with_size_hint(files_to_search.len());
         source_files.extend(files_to_search.iter().filter_map(|uri| {
             let file_name = uri.file_name();
@@ -220,15 +220,15 @@ fn combine_multi_document_highlights(
     lsproto::MultiDocumentHighlightsOrNull { multi_document_highlights: Some(combined_documents) }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // documenthighlights.go:139
     fn get_semantic_document_highlights(
         &self,
         ctx: &Context,
         position: u32,
-        node: P<Node>,
-        program: &Program,
-        source_files: &[P<SourceFile>],
+        node: P<'db, Node<'db>>,
+        program: &Program<'db>,
+        source_files: &[P<'db, SourceFile<'db>>],
     ) -> Vec<lsproto::MultiDocumentHighlight> {
         let options = RefOptions { use_: ReferenceUse::None, ..Default::default() };
         let reference_entries = self.get_referenced_symbols_for_node(
@@ -271,7 +271,7 @@ impl LanguageService {
     // documenthighlights.go:171
     fn to_document_highlight(
         &self,
-        entry: &ReferenceEntry,
+        entry: &ReferenceEntry<'db>,
     ) -> (String, Option<lsproto::DocumentHighlight>) {
         let entry = self.resolve_entry(entry);
         let file_name = entry.source_file.get().unwrap().original_file_name().to_string();
@@ -302,8 +302,8 @@ impl LanguageService {
     // documenthighlights.go:200
     fn get_syntactic_document_highlights(
         &self,
-        node: P<Node>,
-        source_file: P<SourceFile>,
+        node: P<'db, Node<'db>>,
+        source_file: P<'db, SourceFile<'db>>,
     ) -> Vec<lsproto::DocumentHighlight> {
         let parent = node.parent();
         match node.kind() {
@@ -410,10 +410,13 @@ impl LanguageService {
     // documenthighlights.go:252
     fn use_parent(
         &self,
-        node: P<Node>,
-        node_test: &dyn Fn(P<Node>) -> bool,
-        get_nodes: &mut dyn FnMut(P<Node>, P<SourceFile>) -> Vec<P<Node>>,
-        source_file: P<SourceFile>,
+        node: P<'db, Node<'db>>,
+        node_test: &dyn Fn(P<'db, Node<'db>>) -> bool,
+        get_nodes: &mut dyn FnMut(
+            P<'db, Node<'db>>,
+            P<'db, SourceFile<'db>>,
+        ) -> Vec<P<'db, Node<'db>>>,
+        source_file: P<'db, SourceFile<'db>>,
     ) -> Vec<lsproto::DocumentHighlight> {
         if node_test(node) {
             return self.highlight_spans(&get_nodes(node, source_file), source_file);
@@ -425,8 +428,8 @@ impl LanguageService {
     // documenthighlights.go:259
     fn highlight_spans(
         &self,
-        nodes: &[P<Node>],
-        source_file: P<SourceFile>,
+        nodes: &[P<'db, Node<'db>>],
+        source_file: P<'db, SourceFile<'db>>,
     ) -> Vec<lsproto::DocumentHighlight> {
         if nodes.is_empty() {
             return Vec::new();
@@ -451,16 +454,16 @@ impl LanguageService {
     // documenthighlights.go:275
     fn get_from_all_declarations(
         &self,
-        node_test: &dyn Fn(P<Node>) -> bool,
+        node_test: &dyn Fn(P<'db, Node<'db>>) -> bool,
         keywords: &[Kind],
-        node: P<Node>,
-        source_file: P<SourceFile>,
+        node: P<'db, Node<'db>>,
+        source_file: P<'db, SourceFile<'db>>,
     ) -> Vec<lsproto::DocumentHighlight> {
         self.use_parent(
             node.parent().unwrap(),
             node_test,
             &mut |decl, _sf| {
-                let mut symbol_decls: Vec<P<Node>> = Vec::new();
+                let mut symbol_decls: Vec<P<'db, Node<'db>>> = Vec::new();
                 if ast::can_have_symbol(decl)
                     && let Some(symbol) = decl.symbol()
                 {
@@ -482,8 +485,8 @@ impl LanguageService {
     // documenthighlights.go:299
     fn get_if_else_occurrences(
         &self,
-        if_statement: P<Node>, /*IfStatement*/
-        source_file: P<SourceFile>,
+        if_statement: P<'db, Node<'db>>, /*IfStatement*/
+        source_file: P<'db, SourceFile<'db>>,
     ) -> Vec<lsproto::DocumentHighlight> {
         let keywords = get_if_else_keywords(if_statement, source_file);
         let kind = lsproto::DocumentHighlightKind::READ;
@@ -548,10 +551,10 @@ impl LanguageService {
 }
 
 // documenthighlights.go:340
-fn get_if_else_keywords(
-    if_statement: P<Node>, /*IfStatement*/
-    source_file: P<SourceFile>,
-) -> Vec<P<Node>> {
+fn get_if_else_keywords<'db>(
+    if_statement: P<'db, Node<'db>>, /*IfStatement*/
+    source_file: P<'db, SourceFile<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
     let mut if_statement = if_statement;
     // We may be at an if statement like those in the range below:
     //
@@ -571,7 +574,7 @@ fn get_if_else_keywords(
         if_statement = parenting_if;
     }
 
-    let mut keywords: Vec<P<Node>> = Vec::new();
+    let mut keywords: Vec<P<'db, Node<'db>>> = Vec::new();
 
     // Traverse back down through the else branches, aggregating if/else keywords of if-statements.
     loop {
@@ -600,16 +603,19 @@ fn get_if_else_keywords(
 }
 
 // documenthighlights.go:383
-fn get_return_occurrences(node: P<Node>, source_file: P<SourceFile>) -> Vec<P<Node>> {
+fn get_return_occurrences<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
     let Some(func_node) = ast::find_ancestor(node.parent(), |n| ast::is_function_like(Some(n)))
     else {
         return Vec::new();
     };
 
-    let mut keywords: Vec<P<Node>> = Vec::new();
+    let mut keywords: Vec<P<'db, Node<'db>>> = Vec::new();
     let body = func_node.body();
     if let Some(body) = body {
-        ast::for_each_return_statement(body, |ret: P<Node>| {
+        ast::for_each_return_statement(body, |ret: P<'db, Node<'db>>| {
             let keyword = astnav::find_child_of_kind(ret, Kind::ReturnKeyword, source_file);
             if let Some(keyword) = keyword {
                 keywords.push(keyword);
@@ -627,7 +633,10 @@ fn get_return_occurrences(node: P<Node>, source_file: P<SourceFile>) -> Vec<P<No
 }
 
 // documenthighlights.go:412
-fn aggregate_owned_throw_statements(node: P<Node>, source_file: P<SourceFile>) -> Vec<P<Node>> {
+fn aggregate_owned_throw_statements<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
     if ast::is_throw_statement(node) {
         return vec![node];
     }
@@ -638,7 +647,7 @@ fn aggregate_owned_throw_statements(node: P<Node>, source_file: P<SourceFile>) -
         let catch_clause = statement.catch_clause;
         let finally_block = statement.finally_block;
 
-        let mut result: Vec<P<Node>>;
+        let mut result: Vec<P<'db, Node<'db>>>;
         if let Some(catch_clause) = catch_clause {
             result = aggregate_owned_throw_statements(catch_clause, source_file);
         } else {
@@ -657,10 +666,10 @@ fn aggregate_owned_throw_statements(node: P<Node>, source_file: P<SourceFile>) -
 }
 
 // documenthighlights.go:441
-fn flat_map_children<T>(
-    node: P<Node>,
-    source_file: P<SourceFile>,
-    cb: fn(P<Node>, P<SourceFile>) -> Vec<T>,
+fn flat_map_children<'db, T>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    cb: fn(P<'db, Node<'db>>, P<'db, SourceFile<'db>>) -> Vec<T>,
 ) -> Vec<T> {
     let mut result: Vec<T> = Vec::new();
 
@@ -673,12 +682,15 @@ fn flat_map_children<T>(
 }
 
 // documenthighlights.go:454
-fn get_throw_occurrences(node: P<Node>, source_file: P<SourceFile>) -> Vec<P<Node>> {
+fn get_throw_occurrences<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
     let Some(owner) = get_throw_statement_owner(node) else {
         return Vec::new();
     };
 
-    let mut keywords: Vec<P<Node>> = Vec::new();
+    let mut keywords: Vec<P<'db, Node<'db>>> = Vec::new();
 
     // Aggregate all throw statements "owned" by this owner.
     let throw_statements = aggregate_owned_throw_statements(owner, source_file);
@@ -691,7 +703,7 @@ fn get_throw_occurrences(node: P<Node>, source_file: P<SourceFile>) -> Vec<P<Nod
     // If the "owner" is a function, then we equate 'return' and 'throw' statements in their
     // ability to "jump out" of the function, and include occurrences for both
     if ast::is_function_block(owner) {
-        ast::for_each_return_statement(owner, |ret: P<Node>| {
+        ast::for_each_return_statement(owner, |ret: P<'db, Node<'db>>| {
             let keyword = astnav::find_child_of_kind(ret, Kind::ReturnKeyword, source_file);
             if let Some(keyword) = keyword {
                 keywords.push(keyword);
@@ -707,7 +719,7 @@ fn get_throw_occurrences(node: P<Node>, source_file: P<SourceFile>) -> Vec<P<Nod
 // nearest ancestor that is a try-block (whose try statement has a catch clause),
 // function-block, or source file.
 // documenthighlights.go:489
-fn get_throw_statement_owner(throw_statement: P<Node>) -> Option<P<Node>> {
+fn get_throw_statement_owner<'db>(throw_statement: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     let mut child = throw_statement;
     while let Some(parent) = child.parent() {
         if ast::is_function_block(parent) || parent.kind() == Kind::SourceFile {
@@ -729,10 +741,13 @@ fn get_throw_statement_owner(throw_statement: P<Node>) -> Option<P<Node>> {
 }
 
 // documenthighlights.go:512
-fn get_try_catch_finally_occurrences(node: P<Node>, source_file: P<SourceFile>) -> Vec<P<Node>> {
+fn get_try_catch_finally_occurrences<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
     let try_statement = node.as_try_statement();
 
-    let mut keywords: Vec<P<Node>> = Vec::new();
+    let mut keywords: Vec<P<'db, Node<'db>>> = Vec::new();
     let token = lsutil::get_first_token(node, source_file);
     if let Some(token) = token
         && token.kind() == Kind::TryKeyword
@@ -757,10 +772,13 @@ fn get_try_catch_finally_occurrences(node: P<Node>, source_file: P<SourceFile>) 
 }
 
 // documenthighlights.go:536
-fn get_switch_case_default_occurrences(node: P<Node>, source_file: P<SourceFile>) -> Vec<P<Node>> {
+fn get_switch_case_default_occurrences<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
     let switch_statement = node.as_switch_statement();
 
-    let mut keywords: Vec<P<Node>> = Vec::new();
+    let mut keywords: Vec<P<'db, Node<'db>>> = Vec::new();
     let token = lsutil::get_first_token(node, source_file).unwrap();
     if token.kind() == Kind::SwitchKeyword {
         keywords.push(token);
@@ -790,10 +808,10 @@ fn get_switch_case_default_occurrences(node: P<Node>, source_file: P<SourceFile>
 }
 
 // documenthighlights.go:563
-fn aggregate_all_break_and_continue_statements(
-    node: P<Node>,
-    source_file: P<SourceFile>,
-) -> Vec<P<Node>> {
+fn aggregate_all_break_and_continue_statements<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
     if ast::is_break_or_continue_statement(node) {
         return vec![node];
     }
@@ -804,7 +822,10 @@ fn aggregate_all_break_and_continue_statements(
 }
 
 // documenthighlights.go:573
-fn owns_break_or_continue_statement(owner: P<Node>, statement: P<Node>) -> bool {
+fn owns_break_or_continue_statement<'db>(
+    owner: P<'db, Node<'db>>,
+    statement: P<'db, Node<'db>>,
+) -> bool {
     let Some(actual_owner) = get_break_or_continue_owner(statement) else {
         return false;
     };
@@ -812,9 +833,9 @@ fn owns_break_or_continue_statement(owner: P<Node>, statement: P<Node>) -> bool 
 }
 
 // documenthighlights.go:581
-fn get_break_or_continue_owner(statement: P<Node>) -> Option<P<Node>> {
+fn get_break_or_continue_owner<'db>(statement: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     ast::find_ancestor_or_quit(Some(statement), |node| {
-        let labeled_or_owner = |node: P<Node>| -> FindAncestorResult {
+        let labeled_or_owner = |node: P<'db, Node<'db>>| -> FindAncestorResult {
             // If the statement is labeled, check if the node is labeled by the statement's label.
             match statement.label() {
                 None => FindAncestorResult::True,
@@ -848,7 +869,7 @@ fn get_break_or_continue_owner(statement: P<Node>) -> Option<P<Node>> {
 // Whether or not a 'node' is preceded by a label of the given string.
 // Note: 'node' cannot be a SourceFile.
 // documenthighlights.go:611
-fn is_labeled_by(node: P<Node>, label_name: &str) -> bool {
+fn is_labeled_by<'db>(node: P<'db, Node<'db>>, label_name: &str) -> bool {
     ast::find_ancestor_or_quit(node.parent(), |owner| {
         if !ast::is_labeled_statement(owner) {
             return FindAncestorResult::Quit;
@@ -862,10 +883,10 @@ fn is_labeled_by(node: P<Node>, label_name: &str) -> bool {
 }
 
 // documenthighlights.go:623
-fn get_break_or_continue_statement_occurrences(
-    node: P<Node>,
-    source_file: P<SourceFile>,
-) -> Vec<P<Node>> {
+fn get_break_or_continue_statement_occurrences<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
     if let Some(owner) = get_break_or_continue_owner(node) {
         match owner.kind() {
             Kind::ForStatement
@@ -885,8 +906,11 @@ fn get_break_or_continue_statement_occurrences(
 }
 
 // documenthighlights.go:635
-fn get_loop_break_continue_occurrences(node: P<Node>, source_file: P<SourceFile>) -> Vec<P<Node>> {
-    let mut keywords: Vec<P<Node>> = Vec::new();
+fn get_loop_break_continue_occurrences<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
+    let mut keywords: Vec<P<'db, Node<'db>>> = Vec::new();
 
     let token = lsutil::get_first_token(node, source_file).unwrap();
     if token.kind() == Kind::ForKeyword
@@ -921,12 +945,15 @@ fn get_loop_break_continue_occurrences(node: P<Node>, source_file: P<SourceFile>
 }
 
 // documenthighlights.go:663
-fn get_async_and_await_occurrences(node: P<Node>, source_file: P<SourceFile>) -> Vec<P<Node>> {
+fn get_async_and_await_occurrences<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
     let Some(fun) = ast::get_containing_function(node) else {
         return Vec::new();
     };
 
-    let mut keywords: Vec<P<Node>> = Vec::new();
+    let mut keywords: Vec<P<'db, Node<'db>>> = Vec::new();
 
     keywords.extend(fun.modifier_nodes().iter().filter_map(|&modifier| {
         if modifier.kind() == Kind::AsyncKeyword { Some(modifier) } else { None }
@@ -948,13 +975,16 @@ fn get_async_and_await_occurrences(node: P<Node>, source_file: P<SourceFile>) ->
 }
 
 // documenthighlights.go:692
-fn get_yield_occurrences(node: P<Node>, source_file: P<SourceFile>) -> Vec<P<Node>> {
+fn get_yield_occurrences<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
     let Some(parent_func) = ast::find_ancestor(node.parent(), |n| ast::is_function_like(Some(n)))
     else {
         return Vec::new();
     };
 
-    let mut keywords: Vec<P<Node>> = Vec::new();
+    let mut keywords: Vec<P<'db, Node<'db>>> = Vec::new();
 
     parent_func.for_each_child(&mut |child| {
         traverse_without_crossing_function(child, source_file, &mut |child| {
@@ -976,10 +1006,10 @@ fn get_yield_occurrences(node: P<Node>, source_file: P<SourceFile>) -> Vec<P<Nod
     clippy::only_used_in_recursion,
     reason = "The pinned Go function also carries these parameters through recursion without otherwise reading them."
 )]
-fn traverse_without_crossing_function(
-    node: P<Node>,
-    source_file: P<SourceFile>,
-    cb: &mut dyn FnMut(P<Node>),
+fn traverse_without_crossing_function<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    cb: &mut dyn FnMut(P<'db, Node<'db>>),
 ) {
     cb(node);
     if !ast::is_function_like(Some(node))
@@ -997,12 +1027,12 @@ fn traverse_without_crossing_function(
 }
 
 // documenthighlights.go:725
-fn get_modifier_occurrences(
+fn get_modifier_occurrences<'db>(
     kind: Kind,
-    node: P<Node>,
-    _source_file: P<SourceFile>,
-) -> Vec<P<Node>> {
-    let mut result: Vec<P<Node>> = Vec::new();
+    node: P<'db, Node<'db>>,
+    _source_file: P<'db, SourceFile<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
+    let mut result: Vec<P<'db, Node<'db>>> = Vec::new();
 
     let nodes_to_search = get_nodes_to_search_for_modifier(node, ast::modifier_to_flag(kind));
     result.extend(nodes_to_search.into_iter().filter_map(|node| find_modifier(node, kind)));
@@ -1010,11 +1040,11 @@ fn get_modifier_occurrences(
 }
 
 // documenthighlights.go:738
-fn get_nodes_to_search_for_modifier(
-    declaration: P<Node>,
+fn get_nodes_to_search_for_modifier<'db>(
+    declaration: P<'db, Node<'db>>,
     modifier_flag: ModifierFlags,
-) -> Vec<P<Node>> {
-    let mut result: Vec<P<Node>> = Vec::new();
+) -> Vec<P<'db, Node<'db>>> {
+    let mut result: Vec<P<'db, Node<'db>>> = Vec::new();
 
     let Some(container) = declaration.parent() else {
         return Vec::new();
@@ -1058,7 +1088,7 @@ fn get_nodes_to_search_for_modifier(
             if modifier_flag
                 .intersects(ModifierFlags::AccessibilityModifier | ModifierFlags::Readonly)
             {
-                let mut constructor: Option<P<Node>> = None;
+                let mut constructor: Option<P<'db, Node<'db>>> = None;
 
                 if let Some(member) = nodes.iter().find_map(|&member| {
                     if ast::is_constructor_declaration(member) { Some(member) } else { None }
@@ -1081,6 +1111,6 @@ fn get_nodes_to_search_for_modifier(
 }
 
 // documenthighlights.go:789
-fn find_modifier(node: P<Node>, kind: Kind) -> Option<P<Node>> {
+fn find_modifier<'db>(node: P<'db, Node<'db>>, kind: Kind) -> Option<P<'db, Node<'db>>> {
     node.modifier_nodes().iter().copied().find(|modifier| modifier.kind() == kind)
 }

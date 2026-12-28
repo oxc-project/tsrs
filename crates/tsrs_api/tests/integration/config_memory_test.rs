@@ -16,22 +16,24 @@ fn repeated_config_parsing_reclaims_memory() {
     for i in 0..50 {
         dir.write(&format!("src/f{i}.ts"), "export {};\n");
     }
-    let s = session(&dir.dir(), false);
-    let n: usize =
-        std::env::var("TSRS_API_STRESS").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
-    let req = format!("{{\"file\":{}}}", quote(&cfg));
-    let first = call(&s, "parseConfigFile", &req);
-    // Warm both request paths before measuring their steady-state memory growth.
-    for _ in 0..10 {
-        assert_eq!(call(&s, "parseConfigFile", &req), first);
-        call(&s, "readConfigFile", &req);
-    }
-    let before = rss_kib();
-    for _ in 0..n {
-        assert_eq!(call(&s, "parseConfigFile", &req), first);
-        call(&s, "readConfigFile", &req);
-    }
-    let grown = rss_kib().saturating_sub(before);
-    eprintln!("parseConfigFile+readConfigFile x{n}: rss grew {grown} KiB");
-    assert!(grown < (n as u64) * 8, "rss grew {grown} KiB over {n} iterations");
+    tsrs_compiler::with_session(|db| {
+        let s = server(db, &dir.dir(), false);
+        let n: usize =
+            std::env::var("TSRS_API_STRESS").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
+        let req = format!("{{\"file\":{}}}", quote(&cfg));
+        let first = call(&s, "parseConfigFile", &req);
+        // Warm both request paths before measuring their steady-state memory growth.
+        for _ in 0..10 {
+            assert_eq!(call(&s, "parseConfigFile", &req), first);
+            call(&s, "readConfigFile", &req);
+        }
+        let before = rss_kib();
+        for _ in 0..n {
+            assert_eq!(call(&s, "parseConfigFile", &req), first);
+            call(&s, "readConfigFile", &req);
+        }
+        let grown = rss_kib().saturating_sub(before);
+        eprintln!("parseConfigFile+readConfigFile x{n}: rss grew {grown} KiB");
+        assert!(grown < (n as u64) * 8, "rss grew {grown} KiB over {n} iterations");
+    });
 }

@@ -15,7 +15,7 @@ use crate::types::{
     ResolvedModuleBuilder, ResolvedProjectReference, ResolvedTypeReferenceDirective,
 };
 
-pub type ModeAwareCache<T> = HashMap<ModeAwareCacheKey, T, FxBuildHasher>;
+pub type ModeAwareCache<'db, T> = HashMap<ModeAwareCacheKey<'db>, T, FxBuildHasher>;
 
 #[derive(Hash)]
 struct ModeAwareCacheLookup<'a> {
@@ -23,15 +23,15 @@ struct ModeAwareCacheLookup<'a> {
     mode: ResolutionMode,
 }
 
-impl Equivalent<ModeAwareCacheKey> for ModeAwareCacheLookup<'_> {
-    fn equivalent(&self, key: &ModeAwareCacheKey) -> bool {
+impl<'db> Equivalent<ModeAwareCacheKey<'db>> for ModeAwareCacheLookup<'_> {
+    fn equivalent(&self, key: &ModeAwareCacheKey<'db>) -> bool {
         self.name == key.name() && self.mode == key.mode
     }
 }
 
 /// Looks up a mode-aware cache without allocating or requiring a static name.
 pub fn mode_aware_cache_get<'a, T>(
-    cache: &'a ModeAwareCache<T>,
+    cache: &'a ModeAwareCache<'_, T>,
     name: &str,
     mode: ResolutionMode,
 ) -> Option<&'a T> {
@@ -99,11 +99,11 @@ impl<'a> std::borrow::Borrow<dyn ModuleResolutionKey + 'a> for ModuleResolutionC
 }
 
 #[derive(Default)]
-pub struct ModuleResolutionCache {
-    cache: SyncMap<ModuleResolutionCacheKey, P<ResolvedModule>>,
+pub struct ModuleResolutionCache<'db> {
+    cache: SyncMap<ModuleResolutionCacheKey, P<'db, ResolvedModule<'db>>>,
 }
 
-impl ModuleResolutionCache {
+impl<'db> ModuleResolutionCache<'db> {
     pub fn size(&self) -> usize {
         self.cache.size()
     }
@@ -115,12 +115,12 @@ impl ModuleResolutionCache {
         module_name: &str,
         resolution_mode: ResolutionMode,
         redirect_config_name: &str,
-    ) -> Option<P<ResolvedModule>> {
+    ) -> Option<P<'db, ResolvedModule<'db>>> {
         let key = (containing_directory, module_name, resolution_mode, redirect_config_name);
         self.cache.load(&key as &dyn ModuleResolutionKey)
     }
 
-    pub(crate) fn set(&self, key: ModuleResolutionCacheKey, value: P<ResolvedModule>) {
+    pub(crate) fn set(&self, key: ModuleResolutionCacheKey, value: P<'db, ResolvedModule<'db>>) {
         self.cache.load_or_store(key, value);
     }
 }
@@ -131,12 +131,12 @@ impl ModuleResolutionCache {
 /// program's own cache lives in its loader regions and goes with it; entries here are copied into a region of this
 /// cache's own, so they outlive the program that resolved them and are freed with the cache.
 #[derive(Default)]
-pub struct SharedModuleResolutionCache {
-    cache: ModuleResolutionCache,
+pub struct SharedModuleResolutionCache<'db> {
+    cache: ModuleResolutionCache<'db>,
     entries_region: OnceLock<tsrs_core::arena::Region>,
 }
 
-impl SharedModuleResolutionCache {
+impl<'db> SharedModuleResolutionCache<'db> {
     pub fn size(&self) -> usize {
         self.cache.size()
     }
@@ -147,7 +147,7 @@ impl SharedModuleResolutionCache {
         module_name: &str,
         resolution_mode: ResolutionMode,
         redirect_config_name: &str,
-    ) -> Option<P<ResolvedModule>> {
+    ) -> Option<P<'db, ResolvedModule<'db>>> {
         self.cache.get_parts(
             containing_directory,
             module_name,
@@ -158,7 +158,12 @@ impl SharedModuleResolutionCache {
 
     /// Stores a copy of `resolved` in this cache's region. A resolution with diagnostics is not shared: its
     /// diagnostics point into the resolving program's regions.
-    pub(crate) fn store(&self, key: ModuleResolutionCacheKey, resolved: &ResolvedModule) {
+    pub(crate) fn store(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        key: ModuleResolutionCacheKey,
+        resolved: &ResolvedModule<'db>,
+    ) {
         if !resolved.resolution_diagnostics.is_empty() {
             return;
         }
@@ -167,8 +172,9 @@ impl SharedModuleResolutionCache {
             .get_or_init(|| tsrs_core::arena::Region::new_small_long_lived(16 << 10));
         // Entered only to copy the entry, never while resolving or reading files.
         let _scope = region.enter();
-        let copy = |s: &'static str| if s.is_empty() { "" } else { tsrs_core::alloc_str(s) };
+        let copy = |s: &'db str| if s.is_empty() { "" } else { tsrs_core::alloc_str(db, s) };
         let entry = P::new(
+            db,
             ResolvedModuleBuilder {
                 resolution_diagnostics: &[],
                 resolved_file_name: copy(resolved.resolved_file_name),
@@ -187,7 +193,7 @@ impl SharedModuleResolutionCache {
                 alternate_result: copy(resolved.alternate_result),
                 unclaimed_content_mapper_file: copy(resolved.unclaimed_content_mapper_file),
             }
-            .finish(),
+            .finish(db),
         );
         self.cache.set(key, entry);
     }
@@ -203,7 +209,7 @@ impl SharedModuleResolutionCache {
 /// change the host): the caller keys them, with `disableSourceOfProjectReferenceRedirect`. The host's current directory
 /// counts only through the `paths` base it can supply: resolution otherwise uses it to make an absolute containing
 /// directory absolute again and to compare absolute paths.
-pub fn module_resolution_inputs_key(opts: &ResolverOptions<'_>) -> String {
+pub fn module_resolution_inputs_key(opts: &ResolverOptions<'_, '_>) -> String {
     let o = &*opts.compiler_options;
     let current_directory = opts.host.get_current_directory();
     format!(
@@ -262,11 +268,11 @@ pub struct TypeRefDirectiveResolutionCacheKey {
 }
 
 #[derive(Default)]
-pub struct TypeRefDirectiveResolutionCache {
-    cache: SyncMap<TypeRefDirectiveResolutionCacheKey, P<ResolvedTypeReferenceDirective>>,
+pub struct TypeRefDirectiveResolutionCache<'db> {
+    cache: SyncMap<TypeRefDirectiveResolutionCacheKey, P<'db, ResolvedTypeReferenceDirective<'db>>>,
 }
 
-impl TypeRefDirectiveResolutionCache {
+impl<'db> TypeRefDirectiveResolutionCache<'db> {
     pub fn size(&self) -> usize {
         self.cache.size()
     }
@@ -274,14 +280,14 @@ impl TypeRefDirectiveResolutionCache {
     pub(crate) fn get(
         &self,
         key: &TypeRefDirectiveResolutionCacheKey,
-    ) -> Option<P<ResolvedTypeReferenceDirective>> {
+    ) -> Option<P<'db, ResolvedTypeReferenceDirective<'db>>> {
         self.cache.load(key)
     }
 
     pub(crate) fn set(
         &self,
         key: TypeRefDirectiveResolutionCacheKey,
-        value: P<ResolvedTypeReferenceDirective>,
+        value: P<'db, ResolvedTypeReferenceDirective<'db>>,
     ) {
         self.cache.store(key, value);
     }
@@ -289,30 +295,34 @@ impl TypeRefDirectiveResolutionCache {
 
 // Keyed by the identity (address) of the path mappings, like Go's pointer key.
 #[derive(Default)]
-pub struct ParsedPatternsCache {
-    cache: SyncMap<usize, P<ParsedPatterns>>,
+pub struct ParsedPatternsCache<'db> {
+    cache: SyncMap<usize, P<'db, ParsedPatterns>>,
 }
 
-impl ParsedPatternsCache {
+impl<'db> ParsedPatternsCache<'db> {
     pub fn size(&self) -> usize {
         self.cache.size()
     }
 
     pub(crate) fn get<V>(
         &self,
+        db: tsrs_ast::Db<'db>,
         path_mappings: Option<&OrderedMap<String, V>>,
-    ) -> P<ParsedPatterns> {
+    ) -> P<'db, ParsedPatterns> {
         let key =
             path_mappings.map_or(0, |m| std::ptr::from_ref::<OrderedMap<String, V>>(m) as usize);
         match self.cache.load(&key) {
             Some(patterns) => patterns,
-            None => self.cache.load_or_store(key, P::new(try_parse_patterns(path_mappings))).0,
+            None => {
+                self.cache.load_or_store(key, P::new_owned(db, try_parse_patterns(path_mappings))).0
+            }
         }
     }
 }
 
-pub struct ResolutionData {
-    pub(crate) compiler_options: P<CompilerOptions>,
+pub struct ResolutionData<'db> {
+    pub db: tsrs_ast::Db<'db>,
+    pub(crate) compiler_options: P<'db, CompilerOptions>,
     pub(crate) typings_location: String,
     pub(crate) project_name: String,
     pub(crate) extra_extensions: Vec<String>,
@@ -323,7 +333,10 @@ pub struct ResolutionData {
     pub(crate) package_json_info_cache: Arc<InfoCache>,
 }
 
-pub(crate) fn new_resolution_data(opts: ResolverOptions<'_>) -> Arc<ResolutionData> {
+pub(crate) fn new_resolution_data<'db>(
+    db: tsrs_ast::Db<'db>,
+    opts: ResolverOptions<'db, '_>,
+) -> Arc<ResolutionData<'db>> {
     let package_json_info_cache = match opts.package_json_cache {
         Some(cache) => cache,
         None => Arc::new(packagejson::new_info_cache(
@@ -340,6 +353,7 @@ pub(crate) fn new_resolution_data(opts: ResolverOptions<'_>) -> Arc<ResolutionDa
         }
     }
     Arc::new(ResolutionData {
+        db,
         all_content_mapper_extensions,
         mapped_project_sources: opts.mapped_project_sources,
         compiler_options: opts.compiler_options,
@@ -351,10 +365,11 @@ pub(crate) fn new_resolution_data(opts: ResolverOptions<'_>) -> Arc<ResolutionDa
     })
 }
 
-impl ResolutionData {
+impl<'db> ResolutionData<'db> {
     // Clone copies the package-json cache table without copying its entries.
-    pub fn clone_data(&self) -> Arc<ResolutionData> {
+    pub fn clone_data(&self, db: tsrs_ast::Db<'db>) -> Arc<ResolutionData<'db>> {
         Arc::new(ResolutionData {
+            db,
             compiler_options: self.compiler_options,
             typings_location: self.typings_location.clone(),
             project_name: self.project_name.clone(),
@@ -370,25 +385,32 @@ impl ResolutionData {
         self.package_json_info_cache.range(f);
     }
 
-    pub fn new_resolver(data: Arc<Self>, host: &dyn ResolutionHost) -> DefaultResolver<'_> {
+    pub fn new_resolver<'s>(
+        data: Arc<Self>,
+        host: &'s dyn ResolutionHost<'db>,
+    ) -> DefaultResolver<'db, 's> {
         DefaultResolver::new_from_resolution_data(data, crate::ResolverHost::Borrowed(host))
     }
 }
 
-pub(crate) fn get_redirect_config_name(redirect: Option<&dyn ResolvedProjectReference>) -> String {
+pub(crate) fn get_redirect_config_name(
+    redirect: Option<&dyn ResolvedProjectReference<'_>>,
+) -> String {
     redirect_config_name(redirect).to_string()
 }
 
-pub(crate) fn redirect_config_name(redirect: Option<&dyn ResolvedProjectReference>) -> &str {
+pub(crate) fn redirect_config_name<'s>(
+    redirect: Option<&'s dyn ResolvedProjectReference<'_>>,
+) -> &'s str {
     match redirect {
         None => "",
         Some(redirect) => redirect.config_name(),
     }
 }
 
-impl Deref for DefaultResolver<'_> {
-    type Target = ResolutionData;
-    fn deref(&self) -> &ResolutionData {
+impl<'db> Deref for DefaultResolver<'db, '_> {
+    type Target = ResolutionData<'db>;
+    fn deref(&self) -> &ResolutionData<'db> {
         &self.resolution_data
     }
 }

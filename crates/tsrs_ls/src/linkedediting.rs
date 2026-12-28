@@ -12,7 +12,7 @@ use crate::spanmap::Feature;
 // linkedediting.go:16
 const JSX_TAG_WORD_PATTERN: &str = "[a-zA-Z0-9:\\-\\._$]*";
 
-impl LanguageService {
+impl LanguageService<'_> {
     // linkedediting.go:18
     #[expect(
         clippy::unnecessary_wraps,

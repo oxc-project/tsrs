@@ -9,19 +9,21 @@ use tsrs_api_codec::*;
 use tsrs_ast::*;
 
 fn roundtrip(name: &str, bytes: &[u8], what: &str) -> Result<(), String> {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let suffix = if what == "js client" { ".client" } else { "" };
     let go_err = crate_dir().join(format!("tests/golden/reencode/{name}{suffix}.goreencoded.err"));
     if let Ok(go_err) = std::fs::read_to_string(go_err) {
         // The pinned Go decoder fails on this input; the Rust decoder must fail the same way.
-        let rust = decode_source_file(bytes).err().map(|e| e.to_string());
+        let rust = decode_source_file(db, bytes).err().map(|e| e.to_string());
         return if rust.as_deref() == Some(go_err.trim().trim_start_matches("panic: ")) {
             Ok(())
         } else {
             Err(format!("{name} ({what}): go failed with {go_err:?}, rust {rust:?}"))
         };
     }
-    let decoded =
-        decode_source_file(bytes).map_err(|e| format!("{name} ({what}): decode failed: {e}"))?;
+    let decoded = decode_source_file(db, bytes)
+        .map_err(|e| format!("{name} ({what}): decode failed: {e}"))?;
     let sf = decoded.root();
     assert_eq!(sf.file_name(), format!("/fixtures/{name}"), "{name}");
     assert_eq!(sf.path(), format!("/fixtures/{name}").as_str(), "{name}");
@@ -37,7 +39,7 @@ fn roundtrip(name: &str, bytes: &[u8], what: &str) -> Result<(), String> {
     assert_eq!(sf.script_kind(), expected_kind, "{name}: scriptKind");
     // Like gen/goprobe: the decoded file is its own source file, so re-encoding maps its (UTF-8) positions back to
     // the wire's UTF-16 offsets.
-    let re = decoded.reencode().map_err(|e| format!("{name}: re-encode failed: {e}"))?;
+    let re = decoded.reencode(db).map_err(|e| format!("{name}: re-encode failed: {e}"))?;
     if let Some(d) = diff_lines(&structural(bytes, false), &structural(&re, false)) {
         return Err(format!("{name} ({what}): {d}"));
     }
@@ -70,7 +72,9 @@ fn decode_js_client_encodings() {
 
 #[test]
 fn decoded_tree_shape() {
-    let decoded = decode_source_file(&golden("basic.ts")).unwrap();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let decoded = decode_source_file(db, &golden("basic.ts")).unwrap();
     let sf = decoded.root();
     let stmts = sf.statements().collect::<Vec<_>>();
     assert_eq!(
@@ -113,17 +117,19 @@ fn a_source_file_path_must_be_rooted_and_normalized() {
 /// offsets. A subtree encoding has no text to map through and keeps them.
 #[test]
 fn decode_maps_source_file_positions_to_utf8() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let text = "const café = \"😀\";\nlet b = 1;\n";
-    let (_region, file) = parse_like_server("unicode.ts", text);
+    let file = parse_like_server(db, "unicode.ts", text);
     let parsed = file.statements.nodes()[1];
     let (encoded, _) = encode_source_file(file.get()).unwrap();
-    let decoded = decode_source_file(&encoded).unwrap();
+    let decoded = decode_source_file(db, &encoded).unwrap();
     let statement = decoded.root().statements().nth(1).unwrap();
     assert_eq!(statement.loc(), parsed.loc());
     assert_eq!(decoded.root().end(), file.as_node().end());
 
-    let (encoded, _) = encode_node(parsed, Some(file.get())).unwrap();
-    let decoded = decode_nodes(&encoded).unwrap();
+    let (encoded, _) = encode_node(db, parsed, Some(file.get())).unwrap();
+    let decoded = decode_nodes(db, &encoded).unwrap();
     let utf16 = |pos: tsrs_core::TextPos| {
         text[..pos.source_offset().unwrap() as usize].encode_utf16().count() as u32
     };
@@ -135,14 +141,16 @@ fn decode_maps_source_file_positions_to_utf8() {
 
 #[test]
 fn a_literal_escape_lookalike_and_an_unpaired_surrogate_round_trip_separately() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let text = "\"\u{FDD0}\u{FDE0}\u{FDE0}\"; \"\\uD800\";";
-    let (_region, file) = parse_like_server("unicode.ts", text);
+    let file = parse_like_server(db, "unicode.ts", text);
     let (bytes, _) = encode_source_file(file.get()).unwrap();
     let data = rd(&bytes, HEADER_OFFSET_STRING_DATA) as usize;
     let nodes = rd(&bytes, HEADER_OFFSET_NODES) as usize;
     assert_eq!(&bytes[data..data + text.len()], text.as_bytes());
     assert_eq!(rd(&bytes, nodes + NODE_SIZE + NODE_OFFSET_END), text.encode_utf16().count() as u32);
-    let decoded = decode_source_file(&bytes).unwrap();
+    let decoded = decode_source_file(db, &bytes).unwrap();
     let source = decoded.root();
     let statements = source.statements().collect::<Vec<_>>();
     let first = statements[0].expression().unwrap().text();
@@ -158,18 +166,20 @@ fn a_literal_escape_lookalike_and_an_unpaired_surrogate_round_trip_separately() 
 
 #[test]
 fn client_source_with_a_raw_wtf8_surrogate_preserves_the_wire_text_and_positions() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let text = "\"�\"; b;";
-    let (_region, file) = parse_like_server("client.ts", text);
+    let file = parse_like_server(db, "client.ts", text);
     let (mut bytes, _) = encode_source_file(file.get()).unwrap();
     let data = rd(&bytes, HEADER_OFFSET_STRING_DATA) as usize;
     bytes[data + 1..data + 4].copy_from_slice(&[0xED, 0xA0, 0x80]);
-    let decoded = decode_source_file(&bytes).unwrap();
+    let decoded = decode_source_file(db, &bytes).unwrap();
     let source = decoded.root();
     assert_eq!(source.utf8_to_utf16(source.source_text().len() as u32), 7);
-    let encoded = decoded.reencode().unwrap();
+    let encoded = decoded.reencode(db).unwrap();
     let start = rd(&encoded, HEADER_OFFSET_STRING_DATA) as usize;
     assert_eq!(&encoded[start..start + text.len()], &bytes[data..data + text.len()]);
-    let roundtrip = decode_source_file(&encoded).unwrap();
+    let roundtrip = decode_source_file(db, &encoded).unwrap();
     assert_eq!(
         source.statements().nth(1).unwrap().loc(),
         roundtrip.root().statements().nth(1).unwrap().loc()
@@ -179,7 +189,9 @@ fn client_source_with_a_raw_wtf8_surrogate_preserves_the_wire_text_and_positions
 /// Go `TestDecodeSourceFile_SynthesizedRanges`: positions with the sign bit set decode as synthesized ranges.
 #[test]
 fn decode_synthesized_ranges() {
-    let (_region, file) = parse_like_server("test.ts", "foo();");
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let file = parse_like_server(db, "test.ts", "foo();");
     let (mut buf, _) = encode_source_file(file.get()).unwrap();
     let nodes_offset =
         u32::from_le_bytes(buf[HEADER_OFFSET_NODES..HEADER_OFFSET_NODES + 4].try_into().unwrap())
@@ -190,7 +202,7 @@ fn decode_synthesized_ranges() {
         put_u32(&mut buf, offset + NODE_OFFSET_END, u32::MAX);
         offset += NODE_SIZE;
     }
-    let decoded = decode_source_file(&buf).unwrap();
+    let decoded = decode_source_file(db, &buf).unwrap();
     let sf = decoded.root();
 
     let synthesized = tsrs_core::TextRange::synthetic();
@@ -202,10 +214,11 @@ fn decode_synthesized_ranges() {
 
 #[test]
 fn decode_source_phase_import() {
-    let (_region, file) =
-        parse_like_server("source-phase.ts", "import source a from \"./a.wasm\";");
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let file = parse_like_server(db, "source-phase.ts", "import source a from \"./a.wasm\";");
     let (encoded, _) = encode_source_file(file.get()).unwrap();
-    let decoded = decode_source_file(&encoded).unwrap();
+    let decoded = decode_source_file(db, &encoded).unwrap();
     let clause = decoded.root().statements().next().unwrap().import_clause().unwrap();
     assert_eq!(clause.phase_modifier(), Kind::SourceKeyword);
     assert_eq!(clause.name().unwrap().text(), "a");
@@ -213,26 +226,30 @@ fn decode_source_phase_import() {
 
 #[test]
 fn decode_non_source_file_node() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     // A subtree encoding (Go EncodeNode / client encodeNode): the root keeps its own kind.
-    let (_region, file) =
-        parse_like_server("x.ts", "type T = { a: string; b?: number[] } | `x${1}`;");
+    let file = parse_like_server(db, "x.ts", "type T = { a: string; b?: number[] } | `x${1}`;");
     let alias = file.statements.nodes()[0];
     let ty = alias.as_type_alias_declaration().type_().unwrap();
-    let (bytes, table) = encode_node(ty, Some(file.get())).unwrap();
+    let (bytes, table) = encode_node(db, ty, Some(file.get())).unwrap();
     assert_eq!(&bytes[4..24], &[0u8; 20], "non-SourceFile encodings have no hash or parse options");
     assert!(table.node(1).unwrap().is(tsrs_ast::get_node_id(ty)));
-    let decoded = decode_nodes(&bytes).unwrap();
+    let decoded = decode_nodes(db, &bytes).unwrap();
     assert_eq!(decoded.root().kind(), Kind::UnionType);
-    let re = decoded.reencode().unwrap();
+    let re = decoded.reencode(db).unwrap();
     assert_eq!(structural(&bytes, true), structural(&re, true));
-    assert!(decode_source_file(&bytes).is_err());
+    assert!(decode_source_file(db, &bytes).is_err());
 }
 
 /// Go `TestDecodeNodes_JSDocParameterTag`: a `@param` tag with the type first and one with the name first encode
 /// their children in member order, so each decodes with its name and type expression in the right properties.
 #[test]
 fn decode_nodes_jsdoc_parameter_tag() {
-    let (_region, file) = parse_like_server(
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let file = parse_like_server(
+        db,
         "test.ts",
         "/**\n * @param {string} a\n * @param b {number}\n */\nfunction f(a, b) {}",
     );
@@ -241,8 +258,8 @@ fn decode_nodes_jsdoc_parameter_tag() {
     assert_eq!(tags.len(), 2);
 
     for (i, &tag) in tags.iter().enumerate() {
-        let (bytes, _) = encode_node(tag, Some(file.get())).unwrap();
-        let decoded = decode_nodes(&bytes).unwrap();
+        let (bytes, _) = encode_node(db, tag, Some(file.get())).unwrap();
+        let decoded = decode_nodes(db, &bytes).unwrap();
 
         let original = tag.as_jsdoc_parameter_or_property_tag();
         let param = decoded.root();
@@ -263,9 +280,11 @@ fn decode_nodes_jsdoc_parameter_tag() {
 #[test]
 fn decode_nodes_raw_node_lists() {
     const NAMES: [&str; 2] = ["a", "b"];
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let region = tsrs_core::arena::Region::new(1 << 12);
     let _scope = region.enter();
-    let f = NodeFactory::default();
+    let f = NodeFactory::fresh(db);
     for kind in [Kind::SyntaxList, Kind::JSDocTypeLiteral] {
         for count in 0..=NAMES.len() {
             let children: Vec<_> = NAMES[..count]
@@ -283,14 +302,14 @@ fn decode_nodes_raw_node_lists() {
                     }
                 })
                 .collect();
-            let children = tsrs_core::alloc_slice(&children);
+            let children = tsrs_core::alloc_slice(db, &children);
             let node = if kind == Kind::SyntaxList {
                 f.new_syntax_list(children)
             } else {
                 f.new_jsdoc_type_literal(children, true)
             };
-            let (buf, _) = encode_node(node, None).unwrap();
-            let decoded = decode_nodes(&buf).unwrap();
+            let (buf, _) = encode_node(db, node, None).unwrap();
+            let decoded = decode_nodes(db, &buf).unwrap();
             let root = decoded.root();
             let texts: Vec<&str> = if kind == Kind::SyntaxList {
                 root.syntax_list_children().map(DecodedView::text).collect()
@@ -299,7 +318,7 @@ fn decode_nodes_raw_node_lists() {
                 root.jsdoc_property_tags().map(|child| child.name().unwrap().text()).collect()
             };
             assert_eq!(texts, NAMES[..count], "{kind:?} with {count} children");
-            let reencoded = decoded.reencode().unwrap();
+            let reencoded = decoded.reencode(db).unwrap();
             assert_eq!(reencoded, buf, "{kind:?} with {count} children");
         }
     }
@@ -307,14 +326,16 @@ fn decode_nodes_raw_node_lists() {
 
 #[test]
 fn decode_rejects_malformed_input_without_panicking() {
-    assert!(matches!(decode_nodes(&[]), Err(DecodeError::TooShort(0))));
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    assert!(matches!(decode_nodes(db, &[]), Err(DecodeError::TooShort(0))));
     let good = golden("complex.ts");
     let mut bad_version = good.clone();
     bad_version[3] = 8;
-    assert!(matches!(decode_nodes(&bad_version), Err(DecodeError::UnsupportedVersion(8))));
+    assert!(matches!(decode_nodes(db, &bad_version), Err(DecodeError::UnsupportedVersion(8))));
     let mut bad_offsets = good;
     bad_offsets[40..44].copy_from_slice(&u32::MAX.to_le_bytes());
-    assert!(matches!(decode_nodes(&bad_offsets), Err(DecodeError::InvalidHeader(_))));
+    assert!(matches!(decode_nodes(db, &bad_offsets), Err(DecodeError::InvalidHeader(_))));
 
     // Every truncation and a deterministic set of byte/word corruptions: the decoder must return (Ok or Err),
     // never panic or loop.
@@ -353,7 +374,9 @@ fn decode_rejects_malformed_input_without_panicking() {
         );
         for input in inputs {
             cases += 1;
-            let r = std::panic::catch_unwind(|| decode_nodes(&input).map(|d| d.root().kind()));
+            let r = std::panic::catch_unwind(|| {
+                decode_nodes(&tsrs_ast::FileStorage::new(8192), &input).map(|d| d.root().kind())
+            });
             match r {
                 Ok(Ok(_)) => {}
                 Ok(Err(_)) => errors += 1,
@@ -373,21 +396,23 @@ fn put_u32(b: &mut [u8], o: usize, v: u32) {
 /// section (not just past the buffer) is rejected.
 #[test]
 fn decode_nodes_rejects_invalid_string_offsets() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let region = tsrs_core::arena::Region::new(1 << 12);
     let _scope = region.enter();
-    let factory = NodeFactory::default();
+    let factory = NodeFactory::fresh(db);
     for (name, start, end) in [
         ("reversed", 1, 0),
         ("past string data", 0, 2),
         ("past buffer", 0, u32::MAX),
         ("start past buffer", u32::MAX, u32::MAX),
     ] {
-        let (mut buf, _) = encode_node(factory.new_identifier("x"), None).unwrap();
+        let (mut buf, _) = encode_node(db, factory.new_identifier("x"), None).unwrap();
         let offset = rd(&buf, HEADER_OFFSET_STRING_OFFSETS) as usize;
         put_u32(&mut buf, offset, start);
         put_u32(&mut buf, offset + 4, end);
 
-        let err = decode_nodes(&buf).err().map_or_default(|e| e.to_string());
+        let err = decode_nodes(db, &buf).err().map_or_default(|e| e.to_string());
         assert!(err.contains("invalid string offsets"), "{name}: {err:?}");
     }
 }
@@ -396,11 +421,13 @@ fn decode_nodes_rejects_invalid_string_offsets() {
 /// string field of its extended data) is checked against the string offsets section.
 #[test]
 fn decode_nodes_rejects_invalid_string_indices() {
-    let (_file_region, source_file) = parse_like_server("test.ts", "");
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let source_file = parse_like_server(db, "test.ts", "");
     let source_file = source_file.get();
     let region = tsrs_core::arena::Region::new(1 << 12);
     let _scope = region.enter();
-    let f = NodeFactory::default();
+    let f = NodeFactory::fresh(db);
     let tests = [
         ("identifier", f.new_identifier("x"), 1),
         ("string literal", f.new_string_literal("x", TokenFlags::None), 1),
@@ -415,7 +442,7 @@ fn decode_nodes_rejects_invalid_string_indices() {
     ];
     for (name, node, strings) in tests {
         for i in 0..strings {
-            let (mut buf, _) = encode_node(node, Some(source_file)).unwrap();
+            let (mut buf, _) = encode_node(db, node, Some(source_file)).unwrap();
             let nodes = rd(&buf, HEADER_OFFSET_NODES) as usize;
             let data_offset = nodes + NODE_SIZE + NODE_OFFSET_DATA;
             let data = rd(&buf, data_offset);
@@ -428,7 +455,7 @@ fn decode_nodes_rejects_invalid_string_indices() {
                 put_u32(&mut buf, ext_offset + i * 4, u32::MAX);
             }
 
-            let err = decode_nodes(&buf).err().map_or_default(|e| e.to_string());
+            let err = decode_nodes(db, &buf).err().map_or_default(|e| e.to_string());
             assert!(err.contains("invalid string index"), "{name} string {i}: {err:?}");
         }
     }
@@ -441,6 +468,8 @@ fn decode_nodes_rejects_invalid_string_indices() {
 /// 0xFFFFFFFF back).
 #[test]
 fn decode_reencode_matches_pinned_go() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let dir = crate_dir().join("tests/golden/reencode");
     let (mut identical, mut both_failed, mut failures) = (0, 0, Vec::new());
     let mut names: Vec<String> = std::fs::read_dir(&dir)
@@ -464,9 +493,9 @@ fn decode_reencode_matches_pinned_go() {
         .find(|p| p.exists())
         .unwrap();
         let input = std::fs::read(input_path).unwrap();
-        let rust = decode_nodes(&input)
+        let rust = decode_nodes(db, &input)
             .map_err(|e| e.to_string())
-            .and_then(|d| d.reencode().map_err(|e| e.to_string()));
+            .and_then(|d| d.reencode(db).map_err(|e| e.to_string()));
         match (go, rust) {
             (Ok(go), Ok(rust)) => match first_difference(&go, &rust) {
                 None => identical += 1,
@@ -494,11 +523,12 @@ fn decode_reencode_matches_pinned_go() {
 #[test]
 fn decoded_visitors_run_in_the_callers_allocation_scope() {
     use tsrs_core::arena::{Region, current_region};
+    let db = &tsrs_ast::FileStorage::new(8192);
 
     let caller = Region::new(4096);
     let _scope = caller.enter();
     let value = {
-        let tree = decode_source_file(&golden("basic.ts")).unwrap();
+        let tree = decode_source_file(db, &golden("basic.ts")).unwrap();
         assert!(tree.node(0).is_none());
         assert!(tree.node(usize::MAX).is_none());
         let mut value = None;
@@ -506,13 +536,13 @@ fn decoded_visitors_run_in_the_callers_allocation_scope() {
             assert!(current_region().unwrap().ptr_eq(&caller));
             let index = child.index().unwrap();
             assert_eq!(tree.node(index).unwrap().loc(), child.loc());
-            value = Some(tsrs_core::P::new(String::from("kept by caller")));
+            value = Some(tsrs_core::P::new_owned(db, String::from("kept by caller")));
             true
         }));
         value.unwrap()
     };
     assert_eq!(value.as_str(), "kept by caller");
     assert!(current_region().unwrap().ptr_eq(&caller));
-    assert!(decode_nodes(&[]).is_err());
+    assert!(decode_nodes(db, &[]).is_err());
     assert!(current_region().unwrap().ptr_eq(&caller));
 }

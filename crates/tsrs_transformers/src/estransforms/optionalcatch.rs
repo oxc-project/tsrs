@@ -1,21 +1,21 @@
 use crate::*;
 
 // optionalcatch.go:8
-struct OptionalCatchTransformer {
-    base: Transformer,
+struct OptionalCatchTransformer<'db> {
+    base: Transformer<'db>,
 }
 
-impl OptionalCatchTransformer {
-    fn factory(&self) -> &printer::NodeFactory {
+impl<'db> OptionalCatchTransformer<'db> {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor {
+    fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
     // optionalcatch.go:12
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if !node.subtree_facts().intersects(SubtreeFacts::ContainsMissingCatchClauseVariable) {
             return Some(node);
         }
@@ -26,7 +26,7 @@ impl OptionalCatchTransformer {
     }
 
     // optionalcatch.go:24
-    fn visit_catch_clause(&self, node: P<Node>) -> P<Node> {
+    fn visit_catch_clause(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let c = node.as_catch_clause();
         if c.variable_declaration.is_none() {
             let f = self.factory();
@@ -45,7 +45,9 @@ impl OptionalCatchTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_optional_catch_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_optional_catch_transformer<'db>(
+    opt: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let tx = Rc::new(OptionalCatchTransformer { base: Transformer::default() });
     Some(tx.base.new_transformer(&tx, OptionalCatchTransformer::visit, Rc::clone(&opt.context)))
 }

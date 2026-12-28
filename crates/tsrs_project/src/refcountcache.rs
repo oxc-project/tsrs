@@ -1,24 +1,22 @@
 use std::hash::Hash;
 use std::sync::{Arc, Mutex};
 
-use tsrs_core::arena::Region;
 use tsrs_core::collections::SyncMap;
 
-struct RefCountCacheEntry<V> {
-    mu: Mutex<RefCountCacheEntryState<V>>,
+struct RefCountCacheEntry<V, G> {
+    mu: Mutex<RefCountCacheEntryState<V, G>>,
 }
 
-// A parsed file or mapped bundle never loses its region during an eviction
-// race. The last Arc to the entry drops the region with the value.
-struct CachedParse<V> {
+// Cloning a cache entry during a racing revival also retains its registration.
+struct CachedParse<V, G> {
     value: V,
-    region: Region,
+    registration: G,
     // Only populated if a racing revival replaces an already acquired parse.
-    _replaced: Option<Box<CachedParse<V>>>,
+    _replaced: Option<Box<CachedParse<V, G>>>,
 }
 
-struct RefCountCacheEntryState<V> {
-    parsed: Option<CachedParse<V>>,
+struct RefCountCacheEntryState<V, G> {
+    parsed: Option<CachedParse<V, G>>,
     ref_count: usize,
 }
 
@@ -29,22 +27,24 @@ pub struct RefCountCacheOptions {
     pub disable_deletion: bool,
 }
 
-pub struct RefCountCache<K: Hash + Eq, V, AcquireArgs> {
+pub struct RefCountCache<'db, K: Hash + Eq, V, AcquireArgs, G = ()> {
     options: RefCountCacheOptions,
-    entries: SyncMap<K, Arc<RefCountCacheEntry<V>>>,
+    entries: SyncMap<K, Arc<RefCountCacheEntry<V, G>>>,
 
-    parse: Box<dyn Fn(&K, AcquireArgs) -> (V, Region) + Send + Sync>,
+    parse: Box<dyn Fn(&K, AcquireArgs) -> (V, G) + Send + Sync + 'db>,
 }
 
 // refcountcache.go:28
-pub(crate) fn new_ref_count_cache<K: Hash + Eq, V, AcquireArgs>(
+pub(crate) fn new_ref_count_cache<'db, K: Hash + Eq, V, AcquireArgs, G>(
     options: RefCountCacheOptions,
-    parse: impl Fn(&K, AcquireArgs) -> (V, Region) + Send + Sync + 'static,
-) -> RefCountCache<K, V, AcquireArgs> {
+    parse: impl Fn(&K, AcquireArgs) -> (V, G) + Send + Sync + 'db,
+) -> RefCountCache<'db, K, V, AcquireArgs, G> {
     RefCountCache { options, entries: SyncMap::default(), parse: Box::new(parse) }
 }
 
-impl<K: Hash + Eq + Clone, V: Clone, AcquireArgs> RefCountCache<K, V, AcquireArgs> {
+impl<K: Hash + Eq + Clone, V: Clone, AcquireArgs, G: Clone>
+    RefCountCache<'_, K, V, AcquireArgs, G>
+{
     // refcountcache.go:44
     // Acquire retrieves or creates a cache entry for the given identity and hash.
     // If an entry exists with matching identity and hash, its refcount is incremented
@@ -56,8 +56,9 @@ impl<K: Hash + Eq + Clone, V: Clone, AcquireArgs> RefCountCache<K, V, AcquireArg
         self.load_or_store_new_locked_entry(identity, |entry, loaded| {
             if !loaded {
                 // New entry - parse the value
-                let (value, region) = (self.parse)(identity, acquire_args);
-                entry.parsed = Some(CachedParse { value: value.clone(), region, _replaced: None });
+                let (value, registration) = (self.parse)(identity, acquire_args);
+                entry.parsed =
+                    Some(CachedParse { value: value.clone(), registration, _replaced: None });
                 return value;
             }
             entry.parsed.as_ref().unwrap().value.clone()
@@ -95,7 +96,7 @@ impl<K: Hash + Eq + Clone, V: Clone, AcquireArgs> RefCountCache<K, V, AcquireArg
     pub(crate) fn acquire_or_error<E>(
         &self,
         identity: &K,
-        produce: impl FnOnce() -> Result<(V, Region), E>,
+        produce: impl FnOnce() -> Result<(V, G), E>,
     ) -> Result<V, E> {
         self.load_or_store_new_locked_entry(identity, |entry, loaded| {
             if loaded {
@@ -108,9 +109,9 @@ impl<K: Hash + Eq + Clone, V: Clone, AcquireArgs> RefCountCache<K, V, AcquireArg
                     self.entries.delete(identity);
                     Err(err)
                 }
-                Ok((value, region)) => {
+                Ok((value, registration)) => {
                     entry.parsed =
-                        Some(CachedParse { value: value.clone(), region, _replaced: None });
+                        Some(CachedParse { value: value.clone(), registration, _replaced: None });
                     Ok(value)
                 }
             }
@@ -133,7 +134,7 @@ impl<K: Hash + Eq + Clone, V: Clone, AcquireArgs> RefCountCache<K, V, AcquireArg
             self.load_or_store_new_locked_entry(identity, |new_entry, _| {
                 new_entry.parsed = Some(CachedParse {
                     value: parsed.value.clone(),
-                    region: parsed.region.clone(),
+                    registration: parsed.registration.clone(),
                     _replaced: new_entry.parsed.take().map(Box::new),
                 });
             });
@@ -167,7 +168,7 @@ impl<K: Hash + Eq + Clone, V: Clone, AcquireArgs> RefCountCache<K, V, AcquireArg
     fn load_or_store_new_locked_entry<R>(
         &self,
         key: &K,
-        f: impl FnOnce(&mut RefCountCacheEntryState<V>, bool) -> R,
+        f: impl FnOnce(&mut RefCountCacheEntryState<V, G>, bool) -> R,
     ) -> R {
         loop {
             let entry = Arc::new(RefCountCacheEntry {

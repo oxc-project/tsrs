@@ -1,8 +1,8 @@
 use super::*;
 
-impl CommonJSModuleTransformer {
+impl<'db> CommonJSModuleTransformer<'db> {
     // commonjsmodule.go:1340
-    pub(crate) fn visit_for_statement(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_for_statement(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let n = node.as_for_statement();
         self.factory().update_for_statement(
             node,
@@ -16,7 +16,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1350
-    pub(crate) fn visit_for_in_or_of_statement(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_for_in_or_of_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let n = node.as_for_in_or_of_statement();
         self.factory().update_for_in_or_of_statement(
             node,
@@ -31,13 +34,19 @@ impl CommonJSModuleTransformer {
 
     // Visits an expression statement whose value will be discarded at runtime.
     // commonjsmodule.go:1361
-    pub(crate) fn visit_expression_statement(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_expression_statement(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.discarded_value_visitor().visit_each_child(Some(node))
     }
 
     // Visits a `void` expression whose value will be discarded at runtime.
     // commonjsmodule.go:1366
-    pub(crate) fn visit_void_expression(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_void_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.discarded_value_visitor().visit_each_child(Some(node))
     }
 
@@ -45,9 +54,9 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:1371
     pub(crate) fn visit_parenthesized_expression(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         result_is_discarded: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let mut v =
             if result_is_discarded { self.discarded_value_visitor() } else { self.visitor() };
         let expression = v.visit_node(node.expression()).unwrap();
@@ -58,9 +67,9 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:1377
     pub(crate) fn visit_partially_emitted_expression(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         result_is_discarded: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let mut v =
             if result_is_discarded { self.discarded_value_visitor() } else { self.visitor() };
         let expression = v.visit_node(node.expression()).unwrap();
@@ -72,9 +81,9 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:1384
     pub(crate) fn visit_binary_expression(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         result_is_discarded: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         if ast::is_destructuring_assignment(node) {
             return self.visit_destructuring_assignment(node, result_is_discarded);
         }
@@ -91,7 +100,7 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1400
-    fn visit_assignment_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_assignment_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         // When we see an assignment expression whose left-hand side is an exported symbol,
         // we should ensure all exports of that symbol are updated with the correct value.
         //
@@ -131,14 +140,17 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:1425
     pub(crate) fn visit_destructuring_assignment(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         value_is_discarded: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         if self.destructuring_needs_flattening(node.as_binary_expression().left) {
-            let callback = |name: P<Node>, value: P<Node>, location: Option<&TextRange>| {
+            let callback = |name: P<'db, Node<'db>>,
+                            value: P<'db, Node<'db>>,
+                            location: Option<&TextRange>| {
                 self.create_all_export_expressions(name, value, location)
             };
             return flatten_destructuring_assignment(
+                self.base.factory().db,
                 &self.base,
                 node,
                 !value_is_discarded, /*needsValue*/
@@ -152,7 +164,7 @@ impl CommonJSModuleTransformer {
     // destructuringNeedsFlattening checks whether a destructuring assignment target contains any
     // exported identifiers that need to be flattened into individual export assignments.
     // commonjsmodule.go:1440
-    fn destructuring_needs_flattening(&self, node: P<Node>) -> bool {
+    fn destructuring_needs_flattening(&self, node: P<'db, Node<'db>>) -> bool {
         if ast::is_object_literal_expression(node) {
             if let Some(result) = node.properties().iter().find_map(|&elem| {
                 match elem.kind() {
@@ -225,10 +237,10 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:1500
     fn create_all_export_expressions(
         &self,
-        name: P<Node>,
-        value: P<Node>,
+        name: P<'db, Node<'db>>,
+        value: P<'db, Node<'db>>,
         location: Option<&TextRange>,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let emit_context = self.emit_context();
         let exported_names = self.get_exports(name);
@@ -291,8 +303,9 @@ impl CommonJSModuleTransformer {
     // (e.g., `export let x` or `export function f()`), as opposed to being re-exported via
     // `export { x }` for a locally-declared variable.
     // commonjsmodule.go:1550
-    fn is_direct_export(&self, name: P<Node>) -> bool {
+    fn is_direct_export(&self, name: P<'db, Node<'db>>) -> bool {
         let export_container = self.resolver.get_referenced_export_container(
+            self.base.factory().db,
             self.emit_context().most_original(Some(name)).unwrap(),
             false, /*prefixLocals*/
         );
@@ -300,7 +313,7 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1555
-    pub(crate) fn visit_assignment_property(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_assignment_property(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let mut v = self.visitor();
         self.factory().update_property_assignment(
             node,
@@ -313,7 +326,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1566
-    pub(crate) fn visit_shorthand_assignment_property(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_shorthand_assignment_property(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let n = node.as_shorthand_property_assignment();
         let mut target = self.visit_destructuring_assignment_target_no_stack(node.name().unwrap());
@@ -351,7 +367,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1608
-    pub(crate) fn visit_assignment_rest_property(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_assignment_rest_property(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.factory().update_spread_assignment(
             node,
             self.visit_destructuring_assignment_target(node.expression().unwrap()),
@@ -359,7 +378,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1615
-    pub(crate) fn visit_assignment_rest_element(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_assignment_rest_element(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.factory().update_spread_element(
             node,
             self.visit_destructuring_assignment_target(node.expression().unwrap()),
@@ -371,7 +393,10 @@ impl CommonJSModuleTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    pub(crate) fn visit_assignment_element(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_assignment_element(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if ast::is_binary_expression(node) {
             let n = node.as_binary_expression();
             if n.operator_token.kind() == Kind::EqualsToken {
@@ -392,7 +417,7 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1640
-    fn visit_destructuring_assignment_target(&self, node: P<Node>) -> P<Node> {
+    fn visit_destructuring_assignment_target(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let grandparent_node = self.push_node(node);
         let result = match node.kind() {
             Kind::ObjectLiteralExpression | Kind::ArrayLiteralExpression => {
@@ -405,7 +430,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1653
-    fn visit_destructuring_assignment_target_no_stack(&self, node: P<Node>) -> P<Node> {
+    fn visit_destructuring_assignment_target_no_stack(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let emit_context = self.emit_context();
         if ast::is_identifier(node)
             && (!is_generated_identifier(&emit_context, node)
@@ -480,7 +508,11 @@ impl CommonJSModuleTransformer {
 
     // Visits a comma expression whose left-hand value is always discard, and whose right-hand value may be discarded at runtime.
     // commonjsmodule.go:1702
-    fn visit_comma_expression(&self, node: P<Node>, result_is_discarded: bool) -> P<Node> {
+    fn visit_comma_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+        result_is_discarded: bool,
+    ) -> P<'db, Node<'db>> {
         let n = node.as_binary_expression();
         let left = self.discarded_value_visitor().visit_node(Some(n.left)).unwrap();
         let mut v =
@@ -500,9 +532,9 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:1709
     pub(crate) fn visit_prefix_unary_expression(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         _result_is_discarded: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         // When we see a prefix increment expression whose operand is an exported
         // symbol, we should ensure all exports of that symbol are updated with the correct
         // value.
@@ -554,9 +586,9 @@ impl CommonJSModuleTransformer {
     // commonjsmodule.go:1746
     pub(crate) fn visit_postfix_unary_expression(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         result_is_discarded: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         // When we see a postfix increment expression whose operand is an exported
         // symbol, we should ensure all exports of that symbol are updated with the correct
         // value.
@@ -599,7 +631,7 @@ impl CommonJSModuleTransformer {
                 //   `y` will hold the value of `x` before the increment.
 
                 let f = self.factory();
-                let mut temp: Option<P<Node>> = None;
+                let mut temp: Option<P<'db, Node<'db>>> = None;
                 let mut expression = f.update_postfix_unary_expression(
                     node,
                     self.visitor().visit_node(Some(n.operand)).unwrap(),
@@ -645,7 +677,7 @@ impl CommonJSModuleTransformer {
     // Visits a call expression that might reference an imported symbol and thus require an indirect call, or that might
     // be an `import()` or `require()` call that may need to be rewritten.
     // commonjsmodule.go:1826
-    pub(crate) fn visit_call_expression(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_call_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let mut needs_rewrite = false;
         if self.compiler_options.rewrite_relative_import_extensions.is_true()
             && (!self.compiler_options.disable_dynamic_import_extension_rewriting.is_true()
@@ -703,7 +735,11 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1872
-    fn visit_import_call_expression(&self, node: P<Node>, rewrite_or_shim: bool) -> P<Node> {
+    fn visit_import_call_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+        rewrite_or_shim: bool,
+    ) -> P<'db, Node<'db>> {
         if self.module_kind == ModuleKind::NONE && self.language_version >= ScriptTarget::ES2020 {
             return self.visitor().visit_each_child(Some(node)).unwrap();
         }
@@ -729,6 +765,7 @@ impl CommonJSModuleTransformer {
             let first_argument = first_argument.unwrap();
             if ast::is_string_literal_like(first_argument) {
                 rewrite_module_specifier(
+                    self.base.factory().db,
                     &self.emit_context(),
                     Some(first_argument),
                     &self.compiler_options,
@@ -752,7 +789,10 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1898
-    fn create_import_call_expression_common_js(&self, arg: Option<P<Node>>) -> P<Node> {
+    fn create_import_call_expression_common_js(
+        &self,
+        arg: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         // import(x)
         // emit as
         // Promise.resolve(`${x}`).then((s) => require(s)) /*CommonJS Require*/
@@ -765,7 +805,7 @@ impl CommonJSModuleTransformer {
         let need_sync_eval =
             arg.is_some_and(|arg| !super::utilities::is_simple_inlineable_expression(arg));
 
-        let mut promise_resolve_arguments: Vec<P<Node>> = Vec::new();
+        let mut promise_resolve_arguments: Vec<P<'db, Node<'db>>> = Vec::new();
         if need_sync_eval {
             promise_resolve_arguments = vec![f.new_template_expression(
                 f.new_template_head("", "", TokenFlags::None),
@@ -788,7 +828,7 @@ impl CommonJSModuleTransformer {
             NodeFlags::None,
         );
 
-        let mut require_arguments: Vec<P<Node>> = Vec::new();
+        let mut require_arguments: Vec<P<'db, Node<'db>>> = Vec::new();
         if need_sync_eval {
             require_arguments = vec![f.new_identifier("s")];
         } else if let Some(arg) = arg {
@@ -803,7 +843,7 @@ impl CommonJSModuleTransformer {
             NodeFlags::None,
         ));
 
-        let mut parameters: Vec<P<Node>> = Vec::new();
+        let mut parameters: Vec<P<'db, Node<'db>>> = Vec::new();
         if need_sync_eval {
             parameters = vec![f.new_parameter_declaration(
                 None, /*modifiers*/
@@ -840,7 +880,7 @@ impl CommonJSModuleTransformer {
     }
 
     // commonjsmodule.go:1993
-    fn shim_or_rewrite_import_or_require_call(&self, node: P<Node>) -> P<Node> {
+    fn shim_or_rewrite_import_or_require_call(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.factory();
         let n = node.as_call_expression();
         let mut v = self.visitor();
@@ -851,6 +891,7 @@ impl CommonJSModuleTransformer {
             let first_argument_changed;
             if ast::is_string_literal_like(first_argument) {
                 let rewritten = rewrite_module_specifier(
+                    self.base.factory().db,
                     &self.emit_context(),
                     Some(first_argument),
                     &self.compiler_options,
@@ -893,7 +934,10 @@ impl CommonJSModuleTransformer {
 
     // Visits a tagged template expression that might reference an imported symbol and thus require an indirect call.
     // commonjsmodule.go:2030
-    pub(crate) fn visit_tagged_template_expression(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_tagged_template_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let n = node.as_tagged_template_expression();
         if ast::is_identifier(n.tag) {
             // given:
@@ -924,7 +968,10 @@ impl CommonJSModuleTransformer {
 
     // Visits a shorthand property assignment that might reference an imported or exported symbol.
     // commonjsmodule.go:2058
-    pub(crate) fn visit_shorthand_property_assignment(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_shorthand_property_assignment(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let n = node.as_shorthand_property_assignment();
         let name = node.name().unwrap();
@@ -962,7 +1009,7 @@ impl CommonJSModuleTransformer {
 
     // Visits an identifier that, if it is in an expression position, might reference an imported or exported symbol.
     // commonjsmodule.go:2089
-    pub(crate) fn visit_identifier(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_identifier(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if is_identifier_reference(node, self.parent_node.get().unwrap()) {
             return self.visit_expression_identifier(node);
         }
@@ -971,7 +1018,7 @@ impl CommonJSModuleTransformer {
 
     // Visits an identifier in an expression position that might reference an imported or exported symbol.
     // commonjsmodule.go:2097
-    pub(crate) fn visit_expression_identifier(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_expression_identifier(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let emit_context = self.emit_context();
         let info = emit_context.get_auto_generate_info(Some(node));
         if info.is_none_or(|info| info.flags.has_allow_name_substitution())
@@ -981,9 +1028,11 @@ impl CommonJSModuleTransformer {
         {
             let f = self.factory();
             let original = emit_context.most_original(Some(node)).unwrap();
-            let export_container = self
-                .resolver
-                .get_referenced_export_container(original, is_export_name(&emit_context, node));
+            let export_container = self.resolver.get_referenced_export_container(
+                self.base.factory().db,
+                original,
+                is_export_name(&emit_context, node),
+            );
             if export_container.is_some_and(ast::is_source_file) {
                 let reference = f.new_property_access_expression(
                     f.new_identifier("exports"),
@@ -996,7 +1045,8 @@ impl CommonJSModuleTransformer {
                 return reference;
             }
 
-            let import_declaration = self.resolver.get_referenced_import_declaration(original);
+            let import_declaration =
+                self.resolver.get_referenced_import_declaration(self.base.factory().db, original);
             if let Some(import_declaration) = import_declaration {
                 if ast::is_import_clause(import_declaration) {
                     let reference = f.new_property_access_expression(
@@ -1044,22 +1094,23 @@ impl CommonJSModuleTransformer {
 
     // Gets the exported names of an identifier, if it is exported.
     // commonjsmodule.go:2156
-    fn get_exports(&self, name: P<Node>) -> Vec<P<Node>> {
+    fn get_exports(&self, name: P<'db, Node<'db>>) -> Vec<P<'db, Node<'db>>> {
         let emit_context = self.emit_context();
         let info = self.module_info();
         if !is_generated_identifier(&emit_context, name) {
             let original = emit_context.most_original(Some(name)).unwrap();
             if let Some(import_declaration) =
-                self.resolver.get_referenced_import_declaration(original)
+                self.resolver.get_referenced_import_declaration(self.base.factory().db, original)
             {
                 return info.exported_bindings.get(&import_declaration).to_vec();
             }
 
             // An exported namespace or enum may merge with an ambient declaration, which won't show up in .js emit, so
             // we analyze all value exports of a symbol.
-            let mut bindings_set: FxHashSet<P<Node>> = FxHashSet::default();
-            let mut bindings: Vec<P<Node>> = Vec::new();
-            let declarations = self.resolver.get_referenced_value_declarations(original);
+            let mut bindings_set: FxHashSet<P<'db, Node<'db>>> = FxHashSet::default();
+            let mut bindings: Vec<P<'db, Node<'db>>> = Vec::new();
+            let declarations =
+                self.resolver.get_referenced_value_declarations(self.base.factory().db, original);
             for declaration in declarations {
                 bindings.extend(info.exported_bindings.get(&declaration).iter().filter_map(
                     |&binding| {

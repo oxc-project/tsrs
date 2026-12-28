@@ -214,6 +214,7 @@ pub fn tsoptions_option_table() -> OptionTable {
 }
 
 fn get_option_value(
+    db: crate::compile::TestDb<'_>,
     option: &'static CommandLineOption,
     value: &str,
     cwd: &str,
@@ -257,7 +258,7 @@ fn get_option_value(
             }
         }
         CommandLineOptionKind::List | CommandLineOptionKind::ListOrElement => {
-            let (list_val, errors) = tsoptions::parse_list_type_option(option, value);
+            let (list_val, errors) = tsoptions::parse_list_type_option(db, option, value);
             if option.elements().is_some_and(|e| e.is_file_path) {
                 return Ok(CompilerOptionsValue::Array(
                     list_val
@@ -324,6 +325,7 @@ fn parse_harness_option(
 }
 
 fn set_options_from_test_config(
+    db: crate::compile::TestDb<'_>,
     test_config: &TestConfiguration,
     compiler_options: &mut CompilerOptions,
     harness_options: &mut HarnessOptions,
@@ -334,7 +336,7 @@ fn set_options_from_test_config(
             continue;
         }
         if let Some(command_line_option) = get_command_line_option(name) {
-            let parsed_value = get_option_value(command_line_option, value, current_directory)?;
+            let parsed_value = get_option_value(db, command_line_option, value, current_directory)?;
             let errors = tsoptions::parse_compiler_options(
                 command_line_option.name,
                 &parsed_value,
@@ -349,7 +351,7 @@ fn set_options_from_test_config(
             continue;
         }
         if let Some(harness_option) = get_harness_option(name) {
-            let parsed_value = get_option_value(harness_option, value, current_directory)?;
+            let parsed_value = get_option_value(db, harness_option, value, current_directory)?;
             parse_harness_option(harness_option.name, &parsed_value, harness_options)?;
             continue;
         }
@@ -398,10 +400,11 @@ fn new_vfs_parse_config_host_with_symlinks(
 }
 
 // The tsconfig half of makeUnitsFromTest.
-pub fn parse_test_ts_config(
+pub fn parse_test_ts_config<'db>(
+    db: crate::compile::TestDb<'db>,
     content: &test_case_parser::TestCaseContent,
     configuration: &TestConfiguration,
-) -> Option<P<ParsedCommandLine>> {
+) -> Option<P<'db, ParsedCommandLine<'db>>> {
     let data = content.ts_config_file_unit_data.as_ref()?;
     let current_directory = &content.current_directory;
     // unit tests always list files explicitly
@@ -423,18 +426,20 @@ pub fn parse_test_ts_config(
     let config_file_name = tspath::get_normalized_absolute_path(&data.name, current_directory);
     let path = tspath::to_path(&data.name, current_directory, true);
     let config_json = tsrs_parser::parse_source_file(
+        db,
         SourceFileParseOptions { file_name: config_file_name.clone(), path, ..Default::default() },
         &data.content,
         ScriptKind::JSON,
     );
-    let ts_config_source_file = tsoptions::TsConfigSourceFile::new(config_json);
+    let ts_config_source_file = tsoptions::TsConfigSourceFile::new(db, config_json);
     let config_dir = tspath::get_directory_path(&config_file_name);
     let existing_options = configuration
         .get("runexternalcode")
         .or_else(|| content.global_options.get("runexternalcode"))
         .is_some_and(|value| value == "true")
         .then(|| CompilerOptions { run_external_code: Tristate::True, ..Default::default() });
-    Some(P::new(tsoptions::parse_json_source_file_config_file_content(
+    Some(db.store_config(tsoptions::parse_json_source_file_config_file_content(
+        db,
         ts_config_source_file,
         &parse_config_host,
         &config_dir,
@@ -448,9 +453,10 @@ pub fn parse_test_ts_config(
 
 // The option setup of harnessutil.CompileFiles: tsconfig options (if any), the test defaults, then the
 // test configuration.
-pub fn test_compiler_options(
+pub fn test_compiler_options<'db>(
+    db: crate::compile::TestDb<'db>,
     test_config: Option<&TestConfiguration>,
-    tsconfig: Option<P<ParsedCommandLine>>,
+    tsconfig: Option<P<'db, ParsedCommandLine<'db>>>,
     current_directory: &str,
 ) -> Result<(CompilerOptions, HarnessOptions), String> {
     let mut compiler_options: CompilerOptions =
@@ -472,6 +478,7 @@ pub fn test_compiler_options(
     // Parse harness and compiler options from the test configuration
     if let Some(test_config) = test_config {
         set_options_from_test_config(
+            db,
             test_config,
             &mut compiler_options,
             &mut harness_options,

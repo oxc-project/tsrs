@@ -35,6 +35,8 @@ fn mapped(text: &str, virtual_extension: &str) -> MappedResult {
 // transform_test.go:14
 #[test]
 fn test_parse_result_supplemental_file_extensions() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let mappings = tsrs_spanmap::new(&[]);
     let result = TransformResultFiles {
         virtual_extension: ".ts".to_string(),
@@ -46,7 +48,7 @@ fn test_parse_result_supplemental_file_extensions() {
         ..Default::default()
     };
     let files =
-        parse_result(parse_options(), "", &mapper(&[".astro"]), "transform-identity", result)
+        parse_result(db, parse_options(), "", &mapper(&[".astro"]), "transform-identity", result)
             .unwrap();
     let canonical = files.canonical.unwrap();
     assert_eq!(canonical.content_mapper_transform_identity(), "transform-identity");
@@ -77,7 +79,10 @@ fn test_parse_result_supplemental_file_extensions() {
 // transform_test.go:66
 #[test]
 fn test_parse_result_allows_supplemental_modules() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let files = parse_result(
+        db,
         parse_options(),
         "",
         &mapper(&[".astro"]),
@@ -97,7 +102,10 @@ fn test_parse_result_allows_supplemental_modules() {
 // transform_test.go:89
 #[test]
 fn test_parse_result_does_not_leak_canonical_module_forcing_to_supplementals() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let files = parse_result(
+        db,
         parse_options(),
         "",
         &mapper(&[]),

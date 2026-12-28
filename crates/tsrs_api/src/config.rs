@@ -85,7 +85,7 @@ fn json_to_options_value(v: &Value) -> CompilerOptionsValue {
 }
 
 /// Go `NewConfigFileResponse`.
-pub(crate) fn config_file_response(parsed: &ParsedCommandLine) -> Value {
+pub(crate) fn config_file_response(parsed: &ParsedCommandLine<'_>) -> Value {
     let mut compile_on_save = parsed.compile_on_save;
     if compile_on_save.is_none()
         && let CompilerOptionsValue::Object(raw) = &parsed.raw
@@ -352,7 +352,7 @@ fn build_info_file_name(
     )
 }
 
-impl Session {
+impl Session<'_> {
     pub(crate) fn handle_get_effective_type_roots(&self, p: Params) -> ApiResult<Value> {
         let options = crate::raw_options::compiler_options_from_json(p.get("compilerOptions"))?;
         let roots = effective_type_roots(&options, self.current_directory())
@@ -373,19 +373,29 @@ impl Session {
         Ok(Value::String(path))
     }
 
-    pub(crate) fn handle_parse_command_line(&self, p: Params) -> ApiResult<Value> {
+    pub(crate) fn handle_parse_command_line(
+        &self,
+        db: tsrs_tsoptions::ConfigDb<'_>,
+        p: Params,
+    ) -> ApiResult<Value> {
         let command_line = p.strings("commandLine")?;
         Ok(config_file_response(&tsrs_tsoptions::parse_command_line(
+            db,
             &command_line,
             &self.parse_config_host,
         )))
     }
 
-    pub(crate) fn handle_read_config_file(&self, p: Params) -> ApiResult<Value> {
+    pub(crate) fn handle_read_config_file(
+        &self,
+        db: tsrs_tsoptions::ConfigDb<'_>,
+        p: Params,
+    ) -> ApiResult<Value> {
         let file = p.document("file")?;
         let config_file_name = file.to_absolute_file_name(self.current_directory());
         let Some(content) = self.base_fs().read_file(&config_file_name) else {
             let diag = tsrs_ast::new_compiler_diagnostic(
+                db,
                 &tsrs_diagnostics::CANNOT_READ_FILE_0,
                 &[&config_file_name],
             );
@@ -395,6 +405,7 @@ impl Session {
                 .build());
         };
         let (config, errors) = tsrs_tsoptions::parse_config_file_text_to_json(
+            db,
             &config_file_name,
             self.to_path(&config_file_name),
             &content,
@@ -405,11 +416,16 @@ impl Session {
             .build())
     }
 
-    pub(crate) fn handle_parse_config_file_text_to_json(&self, p: Params) -> ApiResult<Value> {
+    pub(crate) fn handle_parse_config_file_text_to_json(
+        &self,
+        db: tsrs_tsoptions::ConfigDb<'_>,
+        p: Params,
+    ) -> ApiResult<Value> {
         let json_text = p.str("jsonText")?;
         let file_name = to_rooted_file_path(p.str("fileName")?, self.current_directory())
             .map_err(|value| ApiError::internal(format!("panic: {value}")))?;
         let (config, errors) = tsrs_tsoptions::parse_config_file_text_to_json(
+            db,
             &file_name,
             self.to_path(&file_name),
             json_text,
@@ -420,7 +436,11 @@ impl Session {
             .build())
     }
 
-    pub(crate) fn handle_parse_json_config_file_content(&self, p: Params) -> ApiResult<Value> {
+    pub(crate) fn handle_parse_json_config_file_content(
+        &self,
+        db: tsrs_tsoptions::ConfigDb<'_>,
+        p: Params,
+    ) -> ApiResult<Value> {
         let has_dir = p.has("configDirectory");
         let has_name = p.has("configFileName");
         if has_dir == has_name {
@@ -436,6 +456,7 @@ impl Session {
             (tspath::get_directory_path(&name), name)
         };
         let parsed = tsrs_tsoptions::parse_json_config_file_content(
+            db,
             json_to_options_value(p.get("json")),
             &self.parse_config_host,
             &base_path,
@@ -447,7 +468,11 @@ impl Session {
         Ok(config_file_response(&parsed))
     }
 
-    pub(crate) fn handle_parse_config_file(&self, p: Params) -> ApiResult<Value> {
+    pub(crate) fn handle_parse_config_file(
+        &self,
+        db: tsrs_tsoptions::ConfigDb<'_>,
+        p: Params,
+    ) -> ApiResult<Value> {
         let file = p.document("file")?;
         let config_file_name = file.to_absolute_file_name(self.current_directory());
         let Some(content) = self.base_fs().read_file(&config_file_name) else {
@@ -455,11 +480,13 @@ impl Session {
         };
         let config_dir = tspath::get_directory_path(&config_file_name);
         let source = tsrs_tsoptions::new_tsconfig_source_file_from_file_path(
+            db,
             &config_file_name,
             self.to_path(&config_file_name),
             &content,
         );
         let parsed = tsrs_tsoptions::parse_json_source_file_config_file_content(
+            db,
             source,
             &self.parse_config_host,
             &config_dir,

@@ -17,7 +17,7 @@ struct Host {
     cwd: String,
 }
 
-impl ResolutionHost for Host {
+impl ResolutionHost<'_> for Host {
     fn fs(&self) -> &dyn FS {
         &*self.fs
     }
@@ -114,6 +114,8 @@ fn format_trace(d: &DiagAndArgs) -> String {
 }
 
 fn run(scenario: &Json) -> Vec<(String, String, String)> {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let mut files: Vec<(String, vfstest::MapFile)> = Vec::new();
     if let Some(Json::Object(members)) = get(scenario, "files") {
         files.extend(members.iter().map(|(path, value)| match value {
@@ -158,8 +160,8 @@ fn run(scenario: &Json) -> Vec<(String, String, String)> {
         }));
         options.paths = Some(std::sync::Arc::new(paths));
     }
-    let options = P::new(options);
-    let resolver = new_resolver(ResolverOptions::new(host, options));
+    let options = P::new_owned(db, options);
+    let resolver = new_resolver(db, ResolverOptions::new(host, options));
     let expected_results = match get(scenario, "expected").and_then(|e| get(e, "results")) {
         Some(Json::Array(results)) => results.clone(),
         _ => Vec::new(),
@@ -177,7 +179,7 @@ fn run(scenario: &Json) -> Vec<(String, String, String)> {
         let mut actual: Vec<(&str, String)> = Vec::new();
         let traces;
         if kind == "module" {
-            let (m, t) = resolver.resolve_module_name(&name, &file, mode, None).unwrap();
+            let (m, t) = resolver.resolve_module_name(db, &name, &file, mode, None).unwrap();
             traces = t;
             actual.push(("resolvedFileName", m.resolved_file_name.to_string()));
             actual.push(("originalPath", m.original_path.to_string()));

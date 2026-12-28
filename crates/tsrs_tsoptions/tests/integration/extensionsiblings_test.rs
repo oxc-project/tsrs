@@ -81,6 +81,8 @@ fn run_get_file_names(
     allow_js: bool,
     insensitive: bool,
 ) -> (Vec<String>, Vec<String>) {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     let use_case_sensitive_file_names = !insensitive;
     let mut contents: Vec<(String, &str)> = Vec::new();
     let mut seen = rustc_hash::FxHashSet::default();
@@ -102,6 +104,7 @@ fn run_get_file_names(
     compiler_options.insert("allowJs".to_string(), CompilerOptionsValue::Bool(allow_js));
     json.insert("compilerOptions".to_string(), CompilerOptionsValue::Object(compiler_options));
     let parsed = parse_json_config_file_content(
+        db,
         CompilerOptionsValue::Object(json),
         &host,
         "/p",

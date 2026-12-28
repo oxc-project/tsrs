@@ -164,8 +164,8 @@ pub struct ForceEmitPaths {
     pub declaration_map: bool,
 }
 
-pub fn get_output_paths_for(
-    source_file: P<SourceFile>,
+pub fn get_output_paths_for<'db>(
+    source_file: P<'db, SourceFile<'db>>,
     options: &CompilerOptions,
     host: &dyn OutputPathsHost,
     force: ForceEmitPaths,
@@ -213,12 +213,12 @@ pub fn get_output_paths_for(
     paths
 }
 
-pub fn for_each_emitted_file(
+pub fn for_each_emitted_file<'db>(
     host: &dyn OutputPathsHost,
     options: &CompilerOptions,
-    mut action: impl FnMut(&OutputPaths, P<SourceFile>) -> bool,
-    source_files: &[P<SourceFile>],
-    external_output_source_files: &[P<SourceFile>],
+    mut action: impl FnMut(&OutputPaths, P<'db, SourceFile<'db>>) -> bool,
+    source_files: &[P<'db, SourceFile<'db>>],
+    external_output_source_files: &[P<'db, SourceFile<'db>>],
     force_dts_emit: bool,
 ) -> bool {
     let mut seen = rustc_hash::FxHashSet::default();

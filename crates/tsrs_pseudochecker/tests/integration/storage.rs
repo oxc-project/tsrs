@@ -1,10 +1,12 @@
 use tsrs_ast::{Kind, NodeFactory};
 use tsrs_core::{arena::Region, ptr::allocated_here};
-use tsrs_pseudochecker::{PSEUDO_TYPE_UNDEFINED, PseudoTypeKind, new_pseudo_checker};
+use tsrs_pseudochecker::{PseudoTypeKind, new_pseudo_checker, pseudo_type_undefined};
 
 #[test]
 fn nested_types_and_their_lists_survive_an_unrelated_emit_scope() {
-    let factory = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let factory = NodeFactory::fresh(db);
     let annotation = factory.new_keyword_type_node(Kind::NumberKeyword);
     let node = factory.new_variable_declaration(
         factory.new_identifier("value"),
@@ -17,7 +19,7 @@ fn nested_types_and_their_lists_survive_an_unrelated_emit_scope() {
         let scratch = Region::new_scratch(4096);
         let _entered = scratch.enter_scratch();
         let direct = checker.get_type_of_declaration(node).unwrap();
-        let union = checker.new_pseudo_type_union(&[direct, *PSEUDO_TYPE_UNDEFINED]);
+        let union = checker.new_pseudo_type_union(&[direct, pseudo_type_undefined()]);
         assert!(!allocated_here(direct));
         assert!(!allocated_here(union));
         union
@@ -31,7 +33,7 @@ fn nested_types_and_their_lists_survive_an_unrelated_emit_scope() {
 #[test]
 fn unions_keep_the_shorter_lived_input_borrow() {
     let outer = new_pseudo_checker(false);
-    let first = outer.new_pseudo_type_union(&[*PSEUDO_TYPE_UNDEFINED]);
+    let first = outer.new_pseudo_type_union(&[pseudo_type_undefined()]);
     {
         let inner = new_pseudo_checker(true);
         let second = inner.new_pseudo_type_union(&[first]);

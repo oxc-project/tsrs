@@ -15,7 +15,29 @@
 mod graph;
 #[cfg(not(compressed_ptrs))]
 pub(crate) mod origins;
+pub type Db<'db> = &'db GraphArena;
+pub static PROCESS: GraphArena = GraphArena::new(65536);
 pub use graph::{GraphArena, GraphBuffer};
+
+/// Select a storage strategy consistently across crates under feature unification.
+#[macro_export]
+#[cfg(feature = "shared-graph")]
+macro_rules! shared_graph {
+    (items $($item:item)*) => {$($item)*};
+    (storage $t:ty) => {$t};
+    ($on:expr,$plain:expr) => {$on};
+}
+#[macro_export]
+#[cfg(not(feature = "shared-graph"))]
+macro_rules! shared_graph {
+    (items $($item:item)*) => {};
+    (storage $t:ty) => {
+        ()
+    };
+    ($on:expr,$plain:expr) => {
+        $plain
+    };
+}
 
 use std::alloc::Layout;
 use std::cell::{Cell, OnceCell, RefCell};
@@ -82,6 +104,8 @@ impl<'a, T> Allocation<'a, T> {
 }
 
 pub struct Arena {
+    #[cfg(feature = "shared-graph")]
+    seed: OnceCell<Arc<crate::sharedgraph::ranges::Owner>>,
     /// Bump finger in the current chunk (allocation moves it down towards `start`; in a region, up towards `end`).
     ptr: Cell<*mut u8>,
     /// Regions bump upwards: the allocator that hands out a chunk writes its first word (mimalloc's free list), so
@@ -301,6 +325,8 @@ impl Arena {
         large_slabs: bool,
     ) -> Arena {
         let a = Arena {
+            #[cfg(feature = "shared-graph")]
+            seed: OnceCell::new(),
             ptr: Cell::new(std::ptr::null_mut()),
             up: is_region,
             start: Cell::new(std::ptr::null_mut()),
@@ -336,7 +362,16 @@ impl Arena {
     #[inline]
     pub(crate) fn alloc_layout(&self, layout: Layout) -> NonNull<u8> {
         if self.up {
-            return self.alloc_layout_up(layout);
+            let ptr = self.alloc_layout_up(layout);
+            #[cfg(feature = "shared-graph")]
+            if crate::sharedgraph::on_seed_thread() {
+                crate::sharedgraph::ranges::observe(
+                    self.seed.get_or_init(Default::default),
+                    ptr.addr().get(),
+                    ptr.addr().get() + layout.size(),
+                );
+            }
+            return ptr;
         }
         let ptr = self.ptr.get();
         let new = ptr.addr().wrapping_sub(layout.size()) & !(layout.align() - 1);
@@ -386,7 +421,16 @@ impl Arena {
         };
         self.new_chunk(next.max(need));
         if self.up {
-            return self.alloc_layout_up(layout);
+            let ptr = self.alloc_layout_up(layout);
+            #[cfg(feature = "shared-graph")]
+            if crate::sharedgraph::on_seed_thread() {
+                crate::sharedgraph::ranges::observe(
+                    self.seed.get_or_init(Default::default),
+                    ptr.addr().get(),
+                    ptr.addr().get() + layout.size(),
+                );
+            }
+            return ptr;
         }
         let ptr = self.ptr.get();
         let new = (ptr.addr() - layout.size()) & !(layout.align() - 1);
@@ -1138,10 +1182,14 @@ impl<T> RecordArena<T> {
     }
 
     #[inline]
-    pub(crate) fn alloc_ref_dropless<U>(&self, value: U) -> &U {
+    pub fn alloc_vec_dropless<U: Send>(&self, items: Vec<U>) -> &[U] {
+        const { assert!(!std::mem::needs_drop::<U>()) };
+        if items.is_empty() { &[] } else { self.storage.arena.write_records(items) }
+    }
+    #[inline]
+    pub fn alloc_ref_dropless<U>(&self, value: U) -> &U {
         self.storage.arena.allocate_dropless(value).get()
     }
-
     /// The record can borrow other values, but cannot run code during teardown.
     /// This includes records containing cells that do not implement Copy.
     #[inline]
@@ -1177,7 +1225,7 @@ pub struct RecordWriter<'arena, T> {
 
 impl<'arena, T: Send> RecordWriter<'arena, T> {
     #[inline]
-    pub(crate) fn alloc_ref(&self, value: T) -> &'arena T {
+    pub fn alloc_ref(&self, value: T) -> &'arena T {
         self.arena.write_record(value).get()
     }
 
@@ -1259,10 +1307,9 @@ impl WeakRegion {
     }
 }
 
-fn scratch_batch_size(first_chunk: usize) -> usize {
+pub(crate) fn scratch_batch_size(first_chunk: usize) -> usize {
     if cfg!(compressed_ptrs) && !poison_mode() { first_chunk.max(SLAB_SIZE) } else { first_chunk }
 }
-
 impl Region {
     /// Borrow this region for allocation. Handles remain usable after the
     /// guard is dropped, for as long as the region stays borrowed.
@@ -1949,6 +1996,8 @@ pub(crate) fn scratch_arena() -> *const Arena {
 
 impl Drop for RegionInner {
     fn drop(&mut self) {
+        #[cfg(feature = "shared-graph")]
+        drop(self.arena.seed.take());
         // Keep the backing storage if a cleanup callback unwinds before it
         // removes external references, or if poison mode forbids all reuse.
         let slabs = std::mem::ManuallyDrop::new(std::mem::take(self.arena.slabs.get_mut()));

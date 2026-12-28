@@ -12,7 +12,7 @@ pub enum IndentStyle {
 }
 
 impl IndentStyle {
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str<'db>(self) -> &'db str {
         match self {
             IndentStyle::Unset => "",
             IndentStyle::None => "none",
@@ -46,7 +46,7 @@ pub enum SemicolonPreference {
 }
 
 impl SemicolonPreference {
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str<'db>(self) -> &'db str {
         match self {
             SemicolonPreference::None => "",
             SemicolonPreference::Ignore => "ignore",

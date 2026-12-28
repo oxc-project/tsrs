@@ -8,12 +8,12 @@ use crate::protocol::{Fix, Range, RuleMessage};
 use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
 
 #[derive(Default)]
-pub struct NoUnnecessaryQualifier {
-    namespaces_in_scope: Vec<P<Node>>,
-    current_failed_namespace_expression: Option<P<Node>>,
+pub struct NoUnnecessaryQualifier<'db> {
+    namespaces_in_scope: Vec<P<'db, Node<'db>>>,
+    current_failed_namespace_expression: Option<P<'db, Node<'db>>>,
 }
 
-fn is_entity_name_expression(node: P<Node>) -> bool {
+fn is_entity_name_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::Identifier => true,
         Kind::PropertyAccessExpression => {
@@ -23,11 +23,11 @@ fn is_entity_name_expression(node: P<Node>) -> bool {
     }
 }
 
-impl NoUnnecessaryQualifier {
+impl<'db> NoUnnecessaryQualifier<'db> {
     fn symbol_is_namespace_in_scope(
         &self,
-        context: &mut RuleContext<'_>,
-        mut symbol: P<Symbol>,
+        context: &mut RuleContext<'db, '_>,
+        symbol: P<'db, Symbol<'db>>,
     ) -> bool {
         // `export var x; export { x }` merges into one symbol whose alias target is itself, and two
         // files can form a longer cycle, so stop at the first alias that has been visited.
@@ -49,9 +49,9 @@ impl NoUnnecessaryQualifier {
 
     fn qualifier_is_unnecessary(
         &self,
-        context: &mut RuleContext<'_>,
-        qualifier: P<Node>,
-        name: P<Node>,
+        context: &mut RuleContext<'db, '_>,
+        qualifier: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
     ) -> bool {
         let Some(namespace) = context.checker.get_symbol_at_location_exported(qualifier) else {
             return false;
@@ -78,10 +78,10 @@ impl NoUnnecessaryQualifier {
 
     fn visit_namespace_access(
         &mut self,
-        context: &mut RuleContext<'_>,
-        node: P<Node>,
-        qualifier: P<Node>,
-        name: P<Node>,
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+        qualifier: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
     ) {
         if self.current_failed_namespace_expression.is_some()
             || !self.qualifier_is_unnecessary(context, qualifier, name)
@@ -113,7 +113,7 @@ impl NoUnnecessaryQualifier {
     }
 }
 
-impl Rule for NoUnnecessaryQualifier {
+impl<'db> Rule<'db> for NoUnnecessaryQualifier<'db> {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -131,7 +131,12 @@ impl Rule for NoUnnecessaryQualifier {
         )
     }
 
-    fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(
+        &mut self,
+        listener: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         match listener {
             Listener::Enter(Kind::EnumDeclaration) => self.namespaces_in_scope.push(node),
             Listener::Exit(Kind::EnumDeclaration) => {

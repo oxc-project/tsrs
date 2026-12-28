@@ -128,7 +128,7 @@ pub struct RequestContext {
 
 /// The API session. Implementations must be thread-safe: the async connection runs each request on
 /// its own thread (ipc.AsyncConn spawns a goroutine per request).
-pub trait Handler: Send + Sync + 'static {
+pub trait Handler: Send + Sync {
     /// `params` is the raw request payload: JSON text, or empty when the client sent no params (JSON-RPC
     /// `params` omitted / `MessagePack` empty bin). Return `Response::Binary` only for raw binary results
     /// (source-file responses when binary responses are enabled, and `echo`).

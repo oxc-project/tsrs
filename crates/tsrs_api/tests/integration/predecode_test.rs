@@ -83,103 +83,105 @@ fn compiler_options_fields_match_go() {
 /// Decode errors of core.CompilerOptions params, as the pinned Go server reports them.
 #[test]
 fn compiler_options_decode_errors_match_go() {
-    let dir = crate::common::TempDir::new("optdecode");
-    let s = crate::common::session(&dir.dir(), false);
-    let prefix = "api: invalid request: failed to unmarshal *api.CompilerOptionsParams: json: ";
-    for (options, error) in [
-        (
-            r#"{"module":"nodenext"}"#,
-            r#"cannot unmarshal JSON string into Go core.ModuleKind within "/compilerOptions/module""#,
-        ),
-        (
-            r#"{"target":true}"#,
-            r#"cannot unmarshal JSON boolean into Go core.ScriptTarget within "/compilerOptions/target""#,
-        ),
-        (
-            r#"{"target":"y","module":"x"}"#,
-            r#"cannot unmarshal JSON string into Go core.ScriptTarget within "/compilerOptions/target""#,
-        ),
-        (
-            r#"{"module":1.5}"#,
-            r#"cannot unmarshal JSON number 1.5 into Go core.ModuleKind within "/compilerOptions/module": invalid syntax"#,
-        ),
-        (
-            r#"{"module":2147483648}"#,
-            r#"cannot unmarshal JSON number 2147483648 into Go core.ModuleKind within "/compilerOptions/module": value out of range"#,
-        ),
-        (
-            r#"{"maxNodeModuleJsDepth":1e+30}"#,
-            r#"cannot unmarshal JSON number 1e+30 into Go int within "/compilerOptions/maxNodeModuleJsDepth": invalid syntax"#,
-        ),
-        (
-            r#"{"checkers":"2"}"#,
-            r#"cannot unmarshal JSON string into Go int within "/compilerOptions/checkers""#,
-        ),
-        (
-            r#"{"typeRoots":"x"}"#,
-            r#"cannot unmarshal JSON string into Go []tspath.RootedDirectoryPath within "/compilerOptions/typeRoots""#,
-        ),
-        (
-            r#"{"rootDirs":[true]}"#,
-            r#"cannot unmarshal JSON boolean into Go tspath.RootedDirectoryPath within "/compilerOptions/rootDirs/0""#,
-        ),
-        (
-            r#"{"lib":[null,1]}"#,
-            r#"cannot unmarshal JSON number into Go string within "/compilerOptions/lib/1""#,
-        ),
-        (
-            r#"{"configFilePath":3}"#,
-            r#"cannot unmarshal JSON number into Go tspath.RootedFilePath within "/compilerOptions/configFilePath""#,
-        ),
-        (
-            r#"{"project":[]}"#,
-            r#"cannot unmarshal JSON array into Go tspath.RootedPath within "/compilerOptions/project""#,
-        ),
-        (
-            r#"{"mapRoot":1}"#,
-            r#"cannot unmarshal JSON number into Go tspath.SourceMapLocation within "/compilerOptions/mapRoot": JSON value must be string type"#,
-        ),
-        (
-            r#"{"paths":[]}"#,
-            r#"cannot unmarshal into Go collections.OrderedMap[string,[]string] within "/compilerOptions/paths": cannot unmarshal non-object JSON value into Map"#,
-        ),
-        (
-            r#"{"paths":{"a":"b","c":1}}"#,
-            r#"cannot unmarshal JSON string into Go []string within "/compilerOptions/paths/a""#,
-        ),
-        (
-            r#"{"paths":{"a":[1]}}"#,
-            r#"cannot unmarshal JSON number into Go string within "/compilerOptions/paths/a/0""#,
-        ),
-        (
-            r#"{"plugins":1}"#,
-            r#"cannot unmarshal JSON number into Go []core.PluginImport within "/compilerOptions/plugins""#,
-        ),
-        (
-            r#"{"plugins":[1]}"#,
-            r#"cannot unmarshal JSON number into Go core.PluginImport within "/compilerOptions/plugins/0""#,
-        ),
-        (
-            r#"{"plugins":[{"name":1}]}"#,
-            r#"cannot unmarshal JSON number into Go string within "/compilerOptions/plugins/0/name""#,
-        ),
-    ] {
-        let e = crate::common::call_err(
-            &s,
-            "getEffectiveTypeRoots",
-            &format!(r#"{{"compilerOptions":{options}}}"#),
-        );
-        assert_eq!(e, format!("{prefix}{error}"), "{options}");
-    }
-    for options in [
-        r#"{"strict":"yes","incremental":1,"Module":"x","noSuchOption":1}"#,
-        r#"{"module":null,"mapRoot":null,"paths":{"a":null,"b":[null]},"plugins":[null,{},{"name":null}]}"#,
-        r#"{"module":-1,"checkers":-1,"types":[null]}"#,
-    ] {
-        crate::common::call(
-            &s,
-            "getEffectiveTypeRoots",
-            &format!(r#"{{"compilerOptions":{options}}}"#),
-        );
-    }
+    tsrs_compiler::with_session(|db| {
+        let dir = crate::common::TempDir::new("optdecode");
+        let s = crate::common::server(db, &dir.dir(), false);
+        let prefix = "api: invalid request: failed to unmarshal *api.CompilerOptionsParams: json: ";
+        for (options, error) in [
+            (
+                r#"{"module":"nodenext"}"#,
+                r#"cannot unmarshal JSON string into Go core.ModuleKind within "/compilerOptions/module""#,
+            ),
+            (
+                r#"{"target":true}"#,
+                r#"cannot unmarshal JSON boolean into Go core.ScriptTarget within "/compilerOptions/target""#,
+            ),
+            (
+                r#"{"target":"y","module":"x"}"#,
+                r#"cannot unmarshal JSON string into Go core.ScriptTarget within "/compilerOptions/target""#,
+            ),
+            (
+                r#"{"module":1.5}"#,
+                r#"cannot unmarshal JSON number 1.5 into Go core.ModuleKind within "/compilerOptions/module": invalid syntax"#,
+            ),
+            (
+                r#"{"module":2147483648}"#,
+                r#"cannot unmarshal JSON number 2147483648 into Go core.ModuleKind within "/compilerOptions/module": value out of range"#,
+            ),
+            (
+                r#"{"maxNodeModuleJsDepth":1e+30}"#,
+                r#"cannot unmarshal JSON number 1e+30 into Go int within "/compilerOptions/maxNodeModuleJsDepth": invalid syntax"#,
+            ),
+            (
+                r#"{"checkers":"2"}"#,
+                r#"cannot unmarshal JSON string into Go int within "/compilerOptions/checkers""#,
+            ),
+            (
+                r#"{"typeRoots":"x"}"#,
+                r#"cannot unmarshal JSON string into Go []tspath.RootedDirectoryPath within "/compilerOptions/typeRoots""#,
+            ),
+            (
+                r#"{"rootDirs":[true]}"#,
+                r#"cannot unmarshal JSON boolean into Go tspath.RootedDirectoryPath within "/compilerOptions/rootDirs/0""#,
+            ),
+            (
+                r#"{"lib":[null,1]}"#,
+                r#"cannot unmarshal JSON number into Go string within "/compilerOptions/lib/1""#,
+            ),
+            (
+                r#"{"configFilePath":3}"#,
+                r#"cannot unmarshal JSON number into Go tspath.RootedFilePath within "/compilerOptions/configFilePath""#,
+            ),
+            (
+                r#"{"project":[]}"#,
+                r#"cannot unmarshal JSON array into Go tspath.RootedPath within "/compilerOptions/project""#,
+            ),
+            (
+                r#"{"mapRoot":1}"#,
+                r#"cannot unmarshal JSON number into Go tspath.SourceMapLocation within "/compilerOptions/mapRoot": JSON value must be string type"#,
+            ),
+            (
+                r#"{"paths":[]}"#,
+                r#"cannot unmarshal into Go collections.OrderedMap[string,[]string] within "/compilerOptions/paths": cannot unmarshal non-object JSON value into Map"#,
+            ),
+            (
+                r#"{"paths":{"a":"b","c":1}}"#,
+                r#"cannot unmarshal JSON string into Go []string within "/compilerOptions/paths/a""#,
+            ),
+            (
+                r#"{"paths":{"a":[1]}}"#,
+                r#"cannot unmarshal JSON number into Go string within "/compilerOptions/paths/a/0""#,
+            ),
+            (
+                r#"{"plugins":1}"#,
+                r#"cannot unmarshal JSON number into Go []core.PluginImport within "/compilerOptions/plugins""#,
+            ),
+            (
+                r#"{"plugins":[1]}"#,
+                r#"cannot unmarshal JSON number into Go core.PluginImport within "/compilerOptions/plugins/0""#,
+            ),
+            (
+                r#"{"plugins":[{"name":1}]}"#,
+                r#"cannot unmarshal JSON number into Go string within "/compilerOptions/plugins/0/name""#,
+            ),
+        ] {
+            let e = crate::common::call_err(
+                &s,
+                "getEffectiveTypeRoots",
+                &format!(r#"{{"compilerOptions":{options}}}"#),
+            );
+            assert_eq!(e, format!("{prefix}{error}"), "{options}");
+        }
+        for options in [
+            r#"{"strict":"yes","incremental":1,"Module":"x","noSuchOption":1}"#,
+            r#"{"module":null,"mapRoot":null,"paths":{"a":null,"b":[null]},"plugins":[null,{},{"name":null}]}"#,
+            r#"{"module":-1,"checkers":-1,"types":[null]}"#,
+        ] {
+            crate::common::call(
+                &s,
+                "getEffectiveTypeRoots",
+                &format!(r#"{{"compilerOptions":{options}}}"#),
+            );
+        }
+    });
 }

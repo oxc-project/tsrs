@@ -21,12 +21,12 @@ use crate::lsutil;
 pub type ToPathFunc = Arc<dyn Fn(&str) -> Path + Send + Sync>;
 
 // extract.go:16
-pub struct SymbolExtractor<'a> {
+pub struct SymbolExtractor<'db, 'a> {
     package_name: String,
     stats: Arc<ExtractorStats>,
 
-    local_name_resolver: NameResolver<()>,
-    checker: &'a mut Checker,
+    local_name_resolver: NameResolver<'db, ()>,
+    checker: &'a mut Checker<'db>,
     to_path: Option<ToPathFunc>,
     // realpath, if set, is used to resolve symlinks for ModuleID generation.
     // This ensures that symlinked packages use their realpath as ModuleID,
@@ -35,9 +35,9 @@ pub struct SymbolExtractor<'a> {
 }
 
 // extract.go:29
-pub struct ExportExtractor<'a> {
-    symbol_extractor: SymbolExtractor<'a>,
-    module_resolver: &'a DefaultResolver<'a>,
+pub struct ExportExtractor<'db, 'a> {
+    symbol_extractor: SymbolExtractor<'db, 'a>,
+    module_resolver: &'a DefaultResolver<'db, 'a>,
 }
 
 // extract.go:34
@@ -47,7 +47,7 @@ pub struct ExtractorStats {
     pub(crate) used_checker: AtomicUsize,
 }
 
-impl ExportExtractor<'_> {
+impl ExportExtractor<'_, '_> {
     // extract.go:39
     pub(crate) fn stats(&self) -> Arc<ExtractorStats> {
         Arc::clone(&self.symbol_extractor.stats)
@@ -63,12 +63,12 @@ pub struct CheckerLease {
 }
 
 // extract.go:58
-pub fn new_symbol_extractor<'a>(
+pub fn new_symbol_extractor<'db, 'a>(
     package_name: &str,
-    checker: &'a mut Checker,
+    checker: &'a mut Checker<'db>,
     to_path: Option<ToPathFunc>,
     realpath: Option<PathFunc>,
-) -> SymbolExtractor<'a> {
+) -> SymbolExtractor<'db, 'a> {
     SymbolExtractor {
         package_name: package_name.to_string(),
         checker,
@@ -80,28 +80,28 @@ pub fn new_symbol_extractor<'a>(
 }
 
 // extract.go:71
-pub fn new_export_extractor<'a>(
+pub fn new_export_extractor<'db, 'a>(
     package_name: &str,
-    checker: &'a mut Checker,
-    module_resolver: &'a DefaultResolver<'a>,
+    checker: &'a mut Checker<'db>,
+    module_resolver: &'a DefaultResolver<'db, 'a>,
     to_path: ToPathFunc,
     realpath: Option<PathFunc>,
-) -> ExportExtractor<'a> {
+) -> ExportExtractor<'db, 'a> {
     ExportExtractor {
         symbol_extractor: new_symbol_extractor(package_name, checker, Some(to_path), realpath),
         module_resolver,
     }
 }
 
-impl SymbolExtractor<'_> {
+impl<'db> SymbolExtractor<'db, '_> {
     // extract.go:50 (checkerLease.GetChecker)
-    fn get_checker(&mut self, lease: &mut CheckerLease) -> &mut Checker {
+    fn get_checker(&mut self, lease: &mut CheckerLease) -> &mut Checker<'db> {
         lease.used = true;
         self.checker
     }
 
     // extract.go:55 (checkerLease.TryChecker)
-    fn try_checker(&mut self, lease: &CheckerLease) -> Option<&mut Checker> {
+    fn try_checker(&mut self, lease: &CheckerLease) -> Option<&mut Checker<'db>> {
         if lease.used {
             return Some(self.checker);
         }
@@ -110,7 +110,7 @@ impl SymbolExtractor<'_> {
 
     // extract.go:79
     // getModuleID returns the ModuleID for a file, using realpath if available.
-    fn get_module_id(&self, file: P<SourceFile>) -> ModuleID {
+    fn get_module_id(&self, file: P<'db, SourceFile<'db>>) -> ModuleID {
         if let (Some(realpath), Some(to_path)) = (&self.realpath, &self.to_path) {
             let realpath = realpath(file.file_name());
             return ModuleID::File(to_path(&realpath).to_string());
@@ -121,7 +121,7 @@ impl SymbolExtractor<'_> {
     // extract.go:89
     // getModuleIDForSymbol returns the ModuleID for a module symbol, using realpath
     // normalization when available for source files.
-    fn get_module_id_for_symbol(&self, symbol: P<Symbol>) -> Option<ModuleID> {
+    fn get_module_id_for_symbol(&self, symbol: P<'db, Symbol<'db>>) -> Option<ModuleID> {
         let (module_id, file_name) = try_get_module_id_and_file_name_of_module_symbol(symbol)?;
         // If fileName is set, this is a source file that may need realpath normalization
         if !file_name.is_empty()
@@ -135,9 +135,9 @@ impl SymbolExtractor<'_> {
     }
 }
 
-impl ExportExtractor<'_> {
+impl<'db> ExportExtractor<'db, '_> {
     // extract.go:105
-    pub(crate) fn extract_from_file(&mut self, file: P<SourceFile>) -> Vec<Arc<Export>> {
+    pub(crate) fn extract_from_file(&mut self, file: P<'db, SourceFile<'db>>) -> Vec<Arc<Export>> {
         if file.symbol().is_some() {
             return self.extract_from_module(file);
         }
@@ -176,8 +176,8 @@ impl ExportExtractor<'_> {
     }
 
     // extract.go:144
-    fn extract_from_module(&mut self, file: P<SourceFile>) -> Vec<Arc<Export>> {
-        let module_augmentations: Vec<P<Node>> = file
+    fn extract_from_module(&mut self, file: P<'db, SourceFile<'db>>) -> Vec<Arc<Export>> {
+        let module_augmentations: Vec<P<'db, Node<'db>>> = file
             .module_augmentations()
             .iter()
             .filter_map(|&name| {
@@ -222,7 +222,13 @@ impl ExportExtractor<'_> {
             if tspath::is_external_module_name_relative(name) {
                 let resolved = self
                     .module_resolver
-                    .resolve_module_name(name, file.file_name(), ModuleKind::COMMON_JS, None)
+                    .resolve_module_name(
+                        file.db,
+                        name,
+                        file.file_name(),
+                        ModuleKind::COMMON_JS,
+                        None,
+                    )
                     .unwrap()
                     .0;
                 if resolved.is_resolved() {
@@ -263,8 +269,8 @@ impl ExportExtractor<'_> {
     // extract.go:179
     fn extract_from_module_declaration(
         &mut self,
-        decl: P<Node>,
-        file: P<SourceFile>,
+        decl: P<'db, Node<'db>>,
+        file: P<'db, SourceFile<'db>>,
         module_id: &ModuleID,
         module_file_name: &str,
         exports: &mut Vec<Arc<Export>>,
@@ -285,19 +291,22 @@ impl ExportExtractor<'_> {
 }
 
 // extract.go:136
-fn is_non_pattern_ambient_module_declaration(file: P<SourceFile>, decl: P<Node>) -> bool {
+fn is_non_pattern_ambient_module_declaration<'db>(
+    file: P<'db, SourceFile<'db>>,
+    decl: P<'db, Node<'db>>,
+) -> bool {
     !(file.pattern_ambient_modules().iter().any(|module| Some(module.symbol) == decl.symbol()))
 }
 
-impl SymbolExtractor<'_> {
+impl<'db> SymbolExtractor<'db, '_> {
     // extract.go:185
     pub(crate) fn extract_from_symbol(
         &mut self,
         name: &str,
-        symbol: P<Symbol>,
+        symbol: P<'db, Symbol<'db>>,
         module_id: &ModuleID,
         module_file_name: &str,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         exports: &mut Vec<Arc<Export>>,
     ) {
         if should_ignore_symbol(symbol) {
@@ -450,13 +459,13 @@ impl SymbolExtractor<'_> {
     // createExport creates an Export for the given symbol, returning the Export and the target symbol if the export is an alias.
     fn create_export(
         &mut self,
-        symbol: P<Symbol>,
+        symbol: P<'db, Symbol<'db>>,
         module_id: &ModuleID,
         module_file_name: &str,
         syntax: ExportSyntax,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         checker_lease: &mut CheckerLease,
-    ) -> (Option<Export>, Option<P<Symbol>>) {
+    ) -> (Option<Export>, Option<P<'db, Symbol<'db>>>) {
         if should_ignore_symbol(symbol) {
             return (None, None);
         }
@@ -479,11 +488,11 @@ impl SymbolExtractor<'_> {
             export.local_name = symbol.name().to_string();
         }
 
-        let mut target_symbol: Option<P<Symbol>> = None;
+        let mut target_symbol: Option<P<'db, Symbol<'db>>> = None;
         if symbol.flags().intersects(SymbolFlags::Alias) {
-            target_symbol = self.try_resolve_symbol(symbol, syntax, checker_lease);
+            target_symbol = self.try_resolve_symbol(file.db, symbol, syntax, checker_lease);
             if let Some(ts) = target_symbol {
-                let mut decl: Option<P<Node>> = None;
+                let mut decl: Option<P<'db, Node<'db>>> = None;
                 if !ts.declarations().is_empty() {
                     decl = Some(ts.declarations()[0]);
                 } else if ts.check_flags().intersects(CheckFlags::Mapped)
@@ -584,15 +593,16 @@ impl SymbolExtractor<'_> {
     // extract.go:369
     fn try_resolve_symbol(
         &mut self,
-        symbol: P<Symbol>,
+        db: tsrs_ast::Db<'db>,
+        symbol: P<'db, Symbol<'db>>,
         syntax: ExportSyntax,
         checker_lease: &mut CheckerLease,
-    ) -> Option<P<Symbol>> {
+    ) -> Option<P<'db, Symbol<'db>>> {
         if !ast::is_non_local_alias(symbol, SymbolFlags::None) {
             return Some(symbol);
         }
 
-        let mut loc: Option<P<Node>> = None;
+        let mut loc: Option<P<'db, Node<'db>>> = None;
         let mut name = "";
         let mut default_declaration = false;
         match syntax {
@@ -634,6 +644,7 @@ impl SymbolExtractor<'_> {
 
         if let Some(loc) = loc {
             let local = self.local_name_resolver.resolve(
+                db,
                 &mut (),
                 Some(loc),
                 name,
@@ -659,12 +670,12 @@ impl SymbolExtractor<'_> {
 }
 
 // extract.go:410
-fn should_ignore_symbol(symbol: P<Symbol>) -> bool {
+fn should_ignore_symbol<'db>(symbol: P<'db, Symbol<'db>>) -> bool {
     symbol.flags().intersects(SymbolFlags::Prototype)
 }
 
 // extract.go:417
-fn get_syntax(symbol: P<Symbol>) -> ExportSyntax {
+fn get_syntax<'db>(symbol: P<'db, Symbol<'db>>) -> ExportSyntax {
     if let Some(result) = symbol.declarations().iter().find_map(|&decl| {
         match decl.kind() {
             Kind::ExportSpecifier => return Some(ExportSyntax::Named),
@@ -715,8 +726,8 @@ fn is_unusable_name(name: &str) -> bool {
 // source file (closest to the export origin), falls back to the module's original
 // file name, and uses the lowercased moduleID only for ambient modules where no
 // original file name is available.
-fn file_name_for_default_export_name(
-    target_symbol: Option<P<Symbol>>,
+fn file_name_for_default_export_name<'db>(
+    target_symbol: Option<P<'db, Symbol<'db>>>,
     module_file_name: &str,
     module_id: &ModuleID,
 ) -> String {

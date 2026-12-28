@@ -22,9 +22,9 @@ use crate::*;
 // type checker; parameters of that type are `P<SourceFile>`.
 
 /// Go `CheckerShape` (implemented by the checker).
-pub trait CheckerShape {
-    fn get_symbol_at_location(&mut self, node: P<Node>) -> Option<P<Symbol>>;
-    fn get_aliased_symbol(&mut self, symbol: P<Symbol>) -> P<Symbol>;
+pub trait CheckerShape<'db> {
+    fn get_symbol_at_location(&mut self, node: P<'db, Node<'db>>) -> Option<P<'db, Symbol<'db>>>;
+    fn get_aliased_symbol(&mut self, symbol: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>>;
 }
 
 #[repr(u8)]
@@ -40,9 +40,9 @@ pub enum ResultKind {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct ModuleSpecifiersResult {
+pub struct ModuleSpecifiersResult<'db> {
     pub specifiers: Vec<String>,
-    pub ambient_module_symbol: Option<P<Symbol>>, // used to construct an import attributes node, if one is needed
+    pub ambient_module_symbol: Option<P<'db, Symbol<'db>>>, // used to construct an import attributes node, if one is needed
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -57,7 +57,7 @@ pub struct ModulePath {
 /// `CommonSourceDirectory`, `ContentMapperExtensions`, `GetCurrentDirectory` and `UseCaseSensitiveFileNames`
 /// come from the supertrait `outputpaths.OutputPathsHost` (Go passes the host to `outputpaths` functions).
 /// `ast.HasFileName` parameters are `P<SourceFile>`.
-pub trait ModuleSpecifierGenerationHost: OutputPathsHost {
+pub trait ModuleSpecifierGenerationHost<'db>: OutputPathsHost {
     // GetModuleResolutionCache() any // !!! TODO: adapt new resolution cache model
     fn get_symlink_cache(&self) -> &KnownSymlinks;
     // GetFileIncludeReasons() any // !!! TODO: adapt new resolution cache model
@@ -66,9 +66,12 @@ pub trait ModuleSpecifierGenerationHost: OutputPathsHost {
     fn get_project_reference_from_source(
         &self,
         path: &Path,
-    ) -> Option<P<SourceOutputAndProjectReference>>;
+    ) -> Option<P<'db, SourceOutputAndProjectReference<'db>>>;
     fn get_redirect_targets(&self, path: &Path) -> Vec<String>;
-    fn get_source_of_project_reference_if_output_included(&self, file: P<SourceFile>) -> String;
+    fn get_source_of_project_reference_if_output_included(
+        &self,
+        file: P<'db, SourceFile<'db>>,
+    ) -> String;
 
     fn file_exists(&self, path: &str) -> bool;
 
@@ -77,16 +80,17 @@ pub trait ModuleSpecifierGenerationHost: OutputPathsHost {
         &self,
         pkg_json_path: &str,
     ) -> Option<Arc<packagejson::InfoCacheEntry>>;
-    fn get_default_resolution_mode_for_file(&self, file: P<SourceFile>) -> ResolutionMode;
+    fn get_default_resolution_mode_for_file(&self, file: P<'db, SourceFile<'db>>)
+    -> ResolutionMode;
     fn get_resolved_module_from_module_specifier(
         &self,
-        file: P<SourceFile>,
-        module_specifier: P<Node>,
-    ) -> Option<P<ResolvedModule>>;
+        file: P<'db, SourceFile<'db>>,
+        module_specifier: P<'db, Node<'db>>,
+    ) -> Option<P<'db, ResolvedModule<'db>>>;
     fn get_mode_for_usage_location(
         &self,
-        file: P<SourceFile>,
-        module_specifier: P<Node>,
+        file: P<'db, SourceFile<'db>>,
+        module_specifier: P<'db, Node<'db>>,
     ) -> ResolutionMode;
 
     // tsrs-only: the host's memo for module names found under `options`, if it keeps one (see `ModuleNameCache`).
@@ -212,11 +216,11 @@ pub enum MatchingMode {
 /// options, so the owned captures are stored here and `get_allowed_endings_in_preferred_order(host,
 /// compiler_options, mode)` (preferences.rs) takes the other two from the caller, which always holds the same
 /// ones Go captured.
-pub(crate) struct ModuleSpecifierPreferences {
+pub(crate) struct ModuleSpecifierPreferences<'db> {
     pub(crate) relative_preference: RelativePreferenceKind,
     pub(crate) exclude_regexes: Vec<String>,
     pub(crate) prefs: UserPreferences,
-    pub(crate) importing_source_file: P<SourceFile>,
+    pub(crate) importing_source_file: P<'db, SourceFile<'db>>,
     pub(crate) old_import_specifier: String,
 }
 
@@ -254,9 +258,9 @@ pub enum NodeModulesPathParseState {
 // specifiers.go
 
 #[derive(Clone, Debug, Default)]
-pub struct AmbientModuleInfo {
+pub struct AmbientModuleInfo<'db> {
     pub(crate) name: String,
-    pub(crate) symbol: Option<P<Symbol>>,
+    pub(crate) symbol: Option<P<'db, Symbol<'db>>>,
 }
 
 #[derive(Clone, Debug, Default)]

@@ -20,12 +20,12 @@ pub use tsrs_printer::{
 // nodebuilder/types.go
 
 /// Go `nodebuilder.SymbolTracker`.
-pub trait SymbolTracker {
+pub trait SymbolTracker<'db> {
     fn track_symbol(
         &self,
-        c: &mut Checker,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
     ) -> bool;
     fn report_inaccessible_this_error(&self);
@@ -36,17 +36,17 @@ pub trait SymbolTracker {
     fn report_truncation_error(&self);
     fn report_nonlocal_augmentation(
         &self,
-        containing_file: P<SourceFile>,
-        parent_symbol: P<Symbol>,
-        augmenting_symbol: P<Symbol>,
+        containing_file: P<'db, SourceFile<'db>>,
+        parent_symbol: P<'db, Symbol<'db>>,
+        augmenting_symbol: P<'db, Symbol<'db>>,
     );
     fn report_non_serializable_property(&self, property_name: &str);
-    fn report_inference_fallback(&self, c: &mut Checker, node: P<Node>);
-    fn push_error_fallback_node(&self, node: Option<P<Node>>);
+    fn report_inference_fallback(&self, c: &mut Checker<'db>, node: P<'db, Node<'db>>);
+    fn push_error_fallback_node(&self, node: Option<P<'db, Node<'db>>>);
     fn pop_error_fallback_node(&self);
 
     /// Go's type assertion `tracker.(*SymbolTrackerImpl)` (in `NewSymbolTrackerImpl`).
-    fn as_symbol_tracker_impl(&self) -> Option<&SymbolTrackerImpl> {
+    fn as_symbol_tracker_impl(&self) -> Option<&SymbolTrackerImpl<'db>> {
         None
     }
 }
@@ -157,11 +157,11 @@ pub enum TypeReferenceSerializationKind {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct SymbolAccessibilityResult {
+pub struct SymbolAccessibilityResult<'db> {
     pub accessibility: SymbolAccessibility,
-    pub aliases_to_make_visible: Vec<P<Node>>, // aliases that need to have this symbol visible
-    pub error_symbol_name: String,             // Optional - symbol name that results in error
-    pub error_node: Option<P<Node>>,           // Optional - node that results in error
+    pub aliases_to_make_visible: Vec<P<'db, Node<'db>>>, // aliases that need to have this symbol visible
+    pub error_symbol_name: String, // Optional - symbol name that results in error
+    pub error_node: Option<P<'db, Node<'db>>>, // Optional - node that results in error
     pub error_module_name: String, // Optional - If the symbol is not visible from module, module's name
 }
 
@@ -181,9 +181,9 @@ pub struct VerbosityContext {
 /// Passed as `&accessibleSymbolChainContext`. Go copies the struct but shares the map (a reference type), and
 /// `canQualifySymbol` builds a new context around the same map, hence the `Rc<RefCell<…>>`.
 #[derive(Clone)]
-pub struct AccessibleSymbolChainContext {
-    pub(crate) symbol: Option<P<Symbol>>, // nil when canQualifySymbol recurses on a symbol without a parent
-    pub(crate) enclosing_declaration: Option<P<Node>>,
+pub struct AccessibleSymbolChainContext<'db> {
+    pub(crate) symbol: Option<P<'db, Symbol<'db>>>, // nil when canQualifySymbol recurses on a symbol without a parent
+    pub(crate) enclosing_declaration: Option<P<'db, Node<'db>>>,
     pub(crate) meaning: SymbolFlags,
     pub(crate) use_only_external_aliasing: bool,
     pub(crate) visited_symbol_tables_map:
@@ -193,18 +193,18 @@ pub struct AccessibleSymbolChainContext {
 // checker/symboltracker.go
 
 /// The context owns its tracker. The back-reference must not keep the context alive.
-pub struct SymbolTrackerImpl {
-    pub(crate) context: std::rc::Weak<NodeBuilderContext>,
-    pub(crate) inner: Option<Rc<dyn SymbolTracker>>,
+pub struct SymbolTrackerImpl<'db> {
+    pub(crate) context: std::rc::Weak<NodeBuilderContext<'db>>,
+    pub(crate) inner: Option<Rc<dyn SymbolTracker<'db> + 'db>>,
     pub(crate) disable_track_symbol: Cell<bool>,
 }
 
-impl SymbolTracker for SymbolTrackerImpl {
+impl<'db> SymbolTracker<'db> for SymbolTrackerImpl<'db> {
     fn track_symbol(
         &self,
-        c: &mut Checker,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
     ) -> bool {
         SymbolTrackerImpl::track_symbol(self, c, symbol, enclosing_declaration, meaning)
@@ -229,9 +229,9 @@ impl SymbolTracker for SymbolTrackerImpl {
     }
     fn report_nonlocal_augmentation(
         &self,
-        containing_file: P<SourceFile>,
-        parent_symbol: P<Symbol>,
-        augmenting_symbol: P<Symbol>,
+        containing_file: P<'db, SourceFile<'db>>,
+        parent_symbol: P<'db, Symbol<'db>>,
+        augmenting_symbol: P<'db, Symbol<'db>>,
     ) {
         SymbolTrackerImpl::report_nonlocal_augmentation(
             self,
@@ -243,16 +243,16 @@ impl SymbolTracker for SymbolTrackerImpl {
     fn report_non_serializable_property(&self, property_name: &str) {
         SymbolTrackerImpl::report_non_serializable_property(self, property_name);
     }
-    fn report_inference_fallback(&self, c: &mut Checker, node: P<Node>) {
+    fn report_inference_fallback(&self, c: &mut Checker<'db>, node: P<'db, Node<'db>>) {
         SymbolTrackerImpl::report_inference_fallback(self, c, node);
     }
-    fn push_error_fallback_node(&self, node: Option<P<Node>>) {
+    fn push_error_fallback_node(&self, node: Option<P<'db, Node<'db>>>) {
         SymbolTrackerImpl::push_error_fallback_node(self, node);
     }
     fn pop_error_fallback_node(&self) {
         SymbolTrackerImpl::pop_error_fallback_node(self);
     }
-    fn as_symbol_tracker_impl(&self) -> Option<&SymbolTrackerImpl> {
+    fn as_symbol_tracker_impl(&self) -> Option<&SymbolTrackerImpl<'db>> {
         Some(self)
     }
 }

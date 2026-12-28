@@ -4,9 +4,9 @@ use crate::PseudoChecker;
 use tsrs_ast::Node;
 use tsrs_core::{ArenaPtr, P, PackedSlice, arena::Region};
 
-pub type PseudoTypeRef<'a> = ArenaPtr<'a, PseudoType<'a>>;
-pub type PseudoParameterRef<'a> = ArenaPtr<'a, PseudoParameter<'a>>;
-pub type PseudoObjectElementRef<'a> = ArenaPtr<'a, PseudoObjectElement<'a>>;
+pub type PseudoTypeRef<'db, 'a> = ArenaPtr<'a, PseudoType<'db, 'a>>;
+pub type PseudoParameterRef<'db, 'a> = ArenaPtr<'a, PseudoParameter<'db, 'a>>;
+pub type PseudoObjectElementRef<'db, 'a> = ArenaPtr<'a, PseudoObjectElement<'db, 'a>>;
 
 // `PseudoType`s are skeletons of types - partially interpreted expressions and type nodes
 // composed to represent how you *should* construct a type out of them. They can be trivially
@@ -51,54 +51,62 @@ pub enum PseudoTypeKind {
 /// enum; `as_pseudo_type_x()` are Go's `AsPseudoTypeX()` casts (panic on a shape mismatch like the Go type
 /// assertion).
 #[derive(Clone, Copy)]
-pub struct PseudoType<'a> {
+pub struct PseudoType<'db, 'a> {
     pub kind: PseudoTypeKind,
-    pub data: PseudoTypeData<'a>,
+    pub data: PseudoTypeData<'db, 'a>,
 }
 
 /// Go's `pseudoTypeData` implementations. `Base` is `PseudoTypeBase` (the keyword-like kinds); `Literal` serves the
 /// three literal kinds.
 #[derive(Clone, Copy)]
-pub enum PseudoTypeData<'a> {
+pub enum PseudoTypeData<'db, 'a> {
     Base,
-    Direct(PseudoTypeDirect),
-    Inferred(PseudoTypeInferred<'a>),
-    NoResult(PseudoTypeNoResult),
-    MaybeConstLocation(PseudoTypeMaybeConstLocation<'a>),
-    Union(PseudoTypeUnion<'a>),
-    SingleCallSignature(PseudoTypeSingleCallSignature<'a>),
-    Tuple(PseudoTypeTuple<'a>),
-    ObjectLiteral(PseudoTypeObjectLiteral<'a>),
-    Literal(PseudoTypeLiteral),
+    Direct(PseudoTypeDirect<'db>),
+    Inferred(PseudoTypeInferred<'db, 'a>),
+    NoResult(PseudoTypeNoResult<'db>),
+    MaybeConstLocation(PseudoTypeMaybeConstLocation<'db, 'a>),
+    Union(PseudoTypeUnion<'db, 'a>),
+    SingleCallSignature(PseudoTypeSingleCallSignature<'db, 'a>),
+    Tuple(PseudoTypeTuple<'db, 'a>),
+    ObjectLiteral(PseudoTypeObjectLiteral<'db, 'a>),
+    Literal(PseudoTypeLiteral<'db>),
 }
 
 // Keyword records contain no source nodes. Their owner is process-wide.
-fn new_static_pseudo_type(kind: PseudoTypeKind) -> PseudoTypeRef<'static> {
+fn new_static_pseudo_type<'db>(kind: PseudoTypeKind) -> PseudoTypeRef<'db, 'db> {
     static KEYWORDS: LazyLock<Region> = LazyLock::new(|| Region::new_scratch(4096));
     KEYWORDS.allocator().alloc_copy(PseudoType { kind, data: PseudoTypeData::Base })
 }
 
-pub static PSEUDO_TYPE_UNDEFINED: LazyLock<PseudoTypeRef<'static>> =
-    LazyLock::new(|| new_static_pseudo_type(PseudoTypeKind::Undefined));
-pub(crate) static PSEUDO_TYPE_NULL: LazyLock<PseudoTypeRef<'static>> =
-    LazyLock::new(|| new_static_pseudo_type(PseudoTypeKind::Null));
+pub fn pseudo_type_undefined<'db>() -> PseudoTypeRef<'db, 'db> {
+    new_static_pseudo_type(PseudoTypeKind::Undefined)
+}
+pub fn pseudo_type_null<'db>() -> PseudoTypeRef<'db, 'db> {
+    new_static_pseudo_type(PseudoTypeKind::Null)
+}
 
-pub(crate) static PSEUDO_TYPE_STRING: LazyLock<PseudoTypeRef<'static>> =
-    LazyLock::new(|| new_static_pseudo_type(PseudoTypeKind::String));
-pub(crate) static PSEUDO_TYPE_NUMBER: LazyLock<PseudoTypeRef<'static>> =
-    LazyLock::new(|| new_static_pseudo_type(PseudoTypeKind::Number));
-pub(crate) static PSEUDO_TYPE_BIG_INT: LazyLock<PseudoTypeRef<'static>> =
-    LazyLock::new(|| new_static_pseudo_type(PseudoTypeKind::BigInt));
-pub(crate) static PSEUDO_TYPE_BOOLEAN: LazyLock<PseudoTypeRef<'static>> =
-    LazyLock::new(|| new_static_pseudo_type(PseudoTypeKind::Boolean));
-pub(crate) static PSEUDO_TYPE_FALSE: LazyLock<PseudoTypeRef<'static>> =
-    LazyLock::new(|| new_static_pseudo_type(PseudoTypeKind::False));
-pub(crate) static PSEUDO_TYPE_TRUE: LazyLock<PseudoTypeRef<'static>> =
-    LazyLock::new(|| new_static_pseudo_type(PseudoTypeKind::True));
+pub fn pseudo_type_string<'db>() -> PseudoTypeRef<'db, 'db> {
+    new_static_pseudo_type(PseudoTypeKind::String)
+}
+pub fn pseudo_type_number<'db>() -> PseudoTypeRef<'db, 'db> {
+    new_static_pseudo_type(PseudoTypeKind::Number)
+}
+pub fn pseudo_type_big_int<'db>() -> PseudoTypeRef<'db, 'db> {
+    new_static_pseudo_type(PseudoTypeKind::BigInt)
+}
+pub fn pseudo_type_boolean<'db>() -> PseudoTypeRef<'db, 'db> {
+    new_static_pseudo_type(PseudoTypeKind::Boolean)
+}
+pub fn pseudo_type_false<'db>() -> PseudoTypeRef<'db, 'db> {
+    new_static_pseudo_type(PseudoTypeKind::False)
+}
+pub fn pseudo_type_true<'db>() -> PseudoTypeRef<'db, 'db> {
+    new_static_pseudo_type(PseudoTypeKind::True)
+}
 
 macro_rules! pseudo_type_cast {
-    ($name:ident, $variant:ident, $ty:ty) => {
-        pub fn $name(&self) -> &$ty {
+    ($name:ident, $variant:ident, $ty:ident $(<$l:lifetime>)?) => {
+        pub fn $name(&self) -> &$ty<'db $(,$l)?> {
             match &self.data {
                 PseudoTypeData::$variant(d) => d,
                 _ => panic!(
@@ -110,7 +118,7 @@ macro_rules! pseudo_type_cast {
     };
 }
 
-impl<'a> PseudoType<'a> {
+impl<'db, 'a> PseudoType<'db, 'a> {
     pseudo_type_cast!(as_pseudo_type_direct, Direct, PseudoTypeDirect);
     pseudo_type_cast!(as_pseudo_type_inferred, Inferred, PseudoTypeInferred<'a>);
     pseudo_type_cast!(as_pseudo_type_no_result, NoResult, PseudoTypeNoResult);
@@ -132,8 +140,8 @@ impl<'a> PseudoType<'a> {
 
 // PseudoTypeDirect directly encodes the type referred to by a given TypeNode
 #[derive(Clone, Copy)]
-pub struct PseudoTypeDirect {
-    pub type_node: P<Node>,
+pub struct PseudoTypeDirect<'db> {
+    pub type_node: P<'db, Node<'db>>,
 }
 
 // PseudoTypeInferred directly encodes the type referred to by a given Expression
@@ -142,14 +150,14 @@ pub struct PseudoTypeDirect {
 // Specific error nodes (shorthand properties, spread assignments, etc.) are stored on the
 // ErrorNodes field, collected during pseudochecker construction.
 #[derive(Clone, Copy)]
-pub struct PseudoTypeInferred<'a> {
-    pub expression: P<Node>,
-    error_nodes: PackedSlice<'a, P<Node>>,
+pub struct PseudoTypeInferred<'db, 'a> {
+    pub expression: P<'db, Node<'db>>,
+    error_nodes: PackedSlice<'a, P<'db, Node<'db>>>,
     pub is_signature_return: bool,
 }
 
-impl<'a> PseudoTypeInferred<'a> {
-    pub fn error_nodes(&self) -> &'a [P<Node>] {
+impl<'db, 'a> PseudoTypeInferred<'db, 'a> {
+    pub fn error_nodes(&self) -> &'a [P<'db, Node<'db>>] {
         self.error_nodes.get()
     }
 }
@@ -158,8 +166,8 @@ impl<'a> PseudoTypeInferred<'a> {
 // where the type was too complex for the pseudochecker. Rather than an expression, however,
 // it is referring to the return type of a signature or declaration.
 #[derive(Clone, Copy)]
-pub struct PseudoTypeNoResult {
-    pub declaration: P<Node>,
+pub struct PseudoTypeNoResult<'db> {
+    pub declaration: P<'db, Node<'db>>,
 }
 
 // PseudoTypeMaybeConstLocation encodes the const/regular types of a location so the builder
@@ -173,59 +181,59 @@ pub struct PseudoTypeNoResult {
 // on nested results masks the need for this abstraction, but with it present it clearly highlights a shortcoming
 // of the ID infernce model and how "standalone" it can(n't) truly be without substantial restrictions on expression inference.
 #[derive(Clone, Copy)]
-pub struct PseudoTypeMaybeConstLocation<'a> {
-    pub node: P<Node>,
-    pub const_type: PseudoTypeRef<'a>,
-    pub regular_type: PseudoTypeRef<'a>,
+pub struct PseudoTypeMaybeConstLocation<'db, 'a> {
+    pub node: P<'db, Node<'db>>,
+    pub const_type: PseudoTypeRef<'db, 'a>,
+    pub regular_type: PseudoTypeRef<'db, 'a>,
 }
 
 // PseudoTypeUnion is a collection of psudotypes joined into a union
 #[derive(Clone, Copy)]
-pub struct PseudoTypeUnion<'a> {
-    types: PackedSlice<'a, PseudoTypeRef<'a>>,
+pub struct PseudoTypeUnion<'db, 'a> {
+    types: PackedSlice<'a, PseudoTypeRef<'db, 'a>>,
 }
 
-impl<'a> PseudoTypeUnion<'a> {
-    pub fn types(self) -> &'a [PseudoTypeRef<'a>] {
+impl<'db, 'a> PseudoTypeUnion<'db, 'a> {
+    pub fn types(self) -> &'a [PseudoTypeRef<'db, 'a>] {
         self.types.get()
     }
 }
 
 /// Go `PseudoParameter`, handled as `PseudoParameterRef<'a>`.
 #[derive(Clone, Copy)]
-pub struct PseudoParameter<'a> {
+pub struct PseudoParameter<'db, 'a> {
     pub rest: bool,
-    pub name: P<Node>,
+    pub name: P<'db, Node<'db>>,
     pub optional: bool,
-    pub type_: PseudoTypeRef<'a>,
+    pub type_: PseudoTypeRef<'db, 'a>,
 }
 
 // PseudoTypeSingleCallSignature represents an object type with a single call signature, like an arrow or function expression
 #[derive(Clone, Copy)]
-pub struct PseudoTypeSingleCallSignature<'a> {
-    pub signature: P<Node>,
-    parameters: PackedSlice<'a, PseudoParameterRef<'a>>,
-    type_parameters: PackedSlice<'a, P<Node>>, // TypeParameterDeclaration nodes
-    pub return_type: PseudoTypeRef<'a>,
+pub struct PseudoTypeSingleCallSignature<'db, 'a> {
+    pub signature: P<'db, Node<'db>>,
+    parameters: PackedSlice<'a, PseudoParameterRef<'db, 'a>>,
+    type_parameters: PackedSlice<'a, P<'db, Node<'db>>>, // TypeParameterDeclaration nodes
+    pub return_type: PseudoTypeRef<'db, 'a>,
 }
 
-impl<'a> PseudoTypeSingleCallSignature<'a> {
-    pub fn parameters(&self) -> &'a [PseudoParameterRef<'a>] {
+impl<'db, 'a> PseudoTypeSingleCallSignature<'db, 'a> {
+    pub fn parameters(&self) -> &'a [PseudoParameterRef<'db, 'a>] {
         self.parameters.get()
     }
-    pub fn type_parameters(&self) -> &'a [P<Node>] {
+    pub fn type_parameters(&self) -> &'a [P<'db, Node<'db>>] {
         self.type_parameters.get()
     }
 }
 
 // PseudoTypeTuple represents a tuple originaing from an `as const` array literal
 #[derive(Clone, Copy)]
-pub struct PseudoTypeTuple<'a> {
-    elements: PackedSlice<'a, PseudoTypeRef<'a>>,
+pub struct PseudoTypeTuple<'db, 'a> {
+    elements: PackedSlice<'a, PseudoTypeRef<'db, 'a>>,
 }
 
-impl<'a> PseudoTypeTuple<'a> {
-    pub fn elements(self) -> &'a [PseudoTypeRef<'a>] {
+impl<'db, 'a> PseudoTypeTuple<'db, 'a> {
+    pub fn elements(self) -> &'a [PseudoTypeRef<'db, 'a>] {
         self.elements.get()
     }
 }
@@ -233,23 +241,23 @@ impl<'a> PseudoTypeTuple<'a> {
 /// Go `PseudoObjectElement` (handled as `PseudoObjectElementRef<'a>`); Go's `data pseudoObjectElementData` is the
 /// `data` enum, `as_pseudo_object_method()` & co. are the casts.
 #[derive(Clone, Copy)]
-pub struct PseudoObjectElement<'a> {
-    pub name: P<Node>,
+pub struct PseudoObjectElement<'db, 'a> {
+    pub name: P<'db, Node<'db>>,
     pub optional: bool,
     pub kind: PseudoObjectElementKind,
-    data: PseudoObjectElementData<'a>,
+    data: PseudoObjectElementData<'db, 'a>,
 }
 
 #[derive(Clone, Copy)]
-pub enum PseudoObjectElementData<'a> {
-    Method(PseudoObjectMethod<'a>),
-    PropertyAssignment(PseudoPropertyAssignment<'a>),
-    SetAccessor(PseudoSetAccessor<'a>),
-    GetAccessor(PseudoGetAccessor<'a>),
+pub enum PseudoObjectElementData<'db, 'a> {
+    Method(PseudoObjectMethod<'db, 'a>),
+    PropertyAssignment(PseudoPropertyAssignment<'db, 'a>),
+    SetAccessor(PseudoSetAccessor<'db, 'a>),
+    GetAccessor(PseudoGetAccessor<'db, 'a>),
 }
 
-impl<'a> PseudoObjectElement<'a> {
-    pub fn signature(&self) -> Option<P<Node>> {
+impl<'db, 'a> PseudoObjectElement<'db, 'a> {
+    pub fn signature(&self) -> Option<P<'db, Node<'db>>> {
         match self.kind {
             PseudoObjectElementKind::Method => Some(self.as_pseudo_object_method().signature),
             PseudoObjectElementKind::SetAccessor => Some(self.as_pseudo_set_accessor().signature),
@@ -258,28 +266,28 @@ impl<'a> PseudoObjectElement<'a> {
         }
     }
 
-    pub fn as_pseudo_object_method(&self) -> &PseudoObjectMethod<'a> {
+    pub fn as_pseudo_object_method(&self) -> &PseudoObjectMethod<'db, 'a> {
         match &self.data {
             PseudoObjectElementData::Method(d) => d,
             _ => panic!("as_pseudo_object_method: unexpected element kind {:?}", self.kind),
         }
     }
 
-    pub fn as_pseudo_property_assignment(&self) -> &PseudoPropertyAssignment<'a> {
+    pub fn as_pseudo_property_assignment(&self) -> &PseudoPropertyAssignment<'db, 'a> {
         match &self.data {
             PseudoObjectElementData::PropertyAssignment(d) => d,
             _ => panic!("as_pseudo_property_assignment: unexpected element kind {:?}", self.kind),
         }
     }
 
-    pub fn as_pseudo_set_accessor(&self) -> &PseudoSetAccessor<'a> {
+    pub fn as_pseudo_set_accessor(&self) -> &PseudoSetAccessor<'db, 'a> {
         match &self.data {
             PseudoObjectElementData::SetAccessor(d) => d,
             _ => panic!("as_pseudo_set_accessor: unexpected element kind {:?}", self.kind),
         }
     }
 
-    pub fn as_pseudo_get_accessor(&self) -> &PseudoGetAccessor<'a> {
+    pub fn as_pseudo_get_accessor(&self) -> &PseudoGetAccessor<'db, 'a> {
         match &self.data {
             PseudoObjectElementData::GetAccessor(d) => d,
             _ => panic!("as_pseudo_get_accessor: unexpected element kind {:?}", self.kind),
@@ -297,56 +305,56 @@ pub enum PseudoObjectElementKind {
 }
 
 #[derive(Clone, Copy)]
-pub struct PseudoObjectMethod<'a> {
-    signature: P<Node>,
-    type_parameters: PackedSlice<'a, P<Node>>, // TypeParameterDeclaration nodes
-    parameters: PackedSlice<'a, PseudoParameterRef<'a>>,
-    pub return_type: PseudoTypeRef<'a>,
+pub struct PseudoObjectMethod<'db, 'a> {
+    signature: P<'db, Node<'db>>,
+    type_parameters: PackedSlice<'a, P<'db, Node<'db>>>, // TypeParameterDeclaration nodes
+    parameters: PackedSlice<'a, PseudoParameterRef<'db, 'a>>,
+    pub return_type: PseudoTypeRef<'db, 'a>,
 }
 
-impl<'a> PseudoObjectMethod<'a> {
-    pub fn type_parameters(&self) -> &'a [P<Node>] {
+impl<'db, 'a> PseudoObjectMethod<'db, 'a> {
+    pub fn type_parameters(&self) -> &'a [P<'db, Node<'db>>] {
         self.type_parameters.get()
     }
-    pub fn parameters(&self) -> &'a [PseudoParameterRef<'a>] {
+    pub fn parameters(&self) -> &'a [PseudoParameterRef<'db, 'a>] {
         self.parameters.get()
     }
 }
 
 #[derive(Clone, Copy)]
-pub struct PseudoPropertyAssignment<'a> {
+pub struct PseudoPropertyAssignment<'db, 'a> {
     pub readonly: bool,
-    pub type_: PseudoTypeRef<'a>,
+    pub type_: PseudoTypeRef<'db, 'a>,
 }
 
 #[derive(Clone, Copy)]
-pub struct PseudoSetAccessor<'a> {
-    signature: P<Node>,
-    pub parameter: PseudoParameterRef<'a>,
+pub struct PseudoSetAccessor<'db, 'a> {
+    signature: P<'db, Node<'db>>,
+    pub parameter: PseudoParameterRef<'db, 'a>,
 }
 
 #[derive(Clone, Copy)]
-pub struct PseudoGetAccessor<'a> {
-    signature: P<Node>,
-    pub type_: PseudoTypeRef<'a>,
+pub struct PseudoGetAccessor<'db, 'a> {
+    signature: P<'db, Node<'db>>,
+    pub type_: PseudoTypeRef<'db, 'a>,
 }
 
 // PseudoTypeObjectLiteral represents an object type originaing from an object literal
 #[derive(Clone, Copy)]
-pub struct PseudoTypeObjectLiteral<'a> {
-    elements: PackedSlice<'a, PseudoObjectElementRef<'a>>,
+pub struct PseudoTypeObjectLiteral<'db, 'a> {
+    elements: PackedSlice<'a, PseudoObjectElementRef<'db, 'a>>,
 }
 
-impl<'a> PseudoTypeObjectLiteral<'a> {
-    pub fn elements(self) -> &'a [PseudoObjectElementRef<'a>] {
+impl<'db, 'a> PseudoTypeObjectLiteral<'db, 'a> {
+    pub fn elements(self) -> &'a [PseudoObjectElementRef<'db, 'a>] {
         self.elements.get()
     }
 }
 
 // PseudoTypeLiteral represents a literal type
 #[derive(Clone, Copy)]
-pub struct PseudoTypeLiteral {
-    pub node: P<Node>,
+pub struct PseudoTypeLiteral<'db> {
+    pub node: P<'db, Node<'db>>,
 }
 
 impl PseudoChecker {
@@ -355,26 +363,29 @@ impl PseudoChecker {
         PackedSlice::new_in(storage, storage.alloc_slice(items))
     }
 
-    fn new_pseudo_type<'a>(
+    fn new_pseudo_type<'db, 'a>(
         &'a self,
         kind: PseudoTypeKind,
-        data: PseudoTypeData<'a>,
-    ) -> PseudoTypeRef<'a> {
+        data: PseudoTypeData<'db, 'a>,
+    ) -> PseudoTypeRef<'db, 'a> {
         self.records().alloc_copy(PseudoType { kind, data })
     }
 
-    pub(crate) fn new_pseudo_type_direct(&self, type_node: P<Node>) -> PseudoTypeRef<'_> {
+    pub(crate) fn new_pseudo_type_direct<'db>(
+        &self,
+        type_node: P<'db, Node<'db>>,
+    ) -> PseudoTypeRef<'db, '_> {
         self.new_pseudo_type(
             PseudoTypeKind::Direct,
             PseudoTypeData::Direct(PseudoTypeDirect { type_node }),
         )
     }
 
-    pub(crate) fn new_pseudo_type_inferred(
+    pub(crate) fn new_pseudo_type_inferred<'db>(
         &self,
-        expr: P<Node>,
+        expr: P<'db, Node<'db>>,
         is_signature_return: bool,
-    ) -> PseudoTypeRef<'_> {
+    ) -> PseudoTypeRef<'db, '_> {
         self.new_pseudo_type(
             PseudoTypeKind::Inferred,
             PseudoTypeData::Inferred(PseudoTypeInferred {
@@ -385,12 +396,12 @@ impl PseudoChecker {
         )
     }
 
-    pub(crate) fn new_pseudo_type_inferred_with_errors(
+    pub(crate) fn new_pseudo_type_inferred_with_errors<'db>(
         &self,
-        expr: P<Node>,
+        expr: P<'db, Node<'db>>,
         is_signature_return: bool,
-        error_nodes: &[P<Node>],
-    ) -> PseudoTypeRef<'_> {
+        error_nodes: &[P<'db, Node<'db>>],
+    ) -> PseudoTypeRef<'db, '_> {
         self.new_pseudo_type(
             PseudoTypeKind::Inferred,
             PseudoTypeData::Inferred(PseudoTypeInferred {
@@ -401,19 +412,22 @@ impl PseudoChecker {
         )
     }
 
-    pub(crate) fn new_pseudo_type_no_result(&self, decl: P<Node>) -> PseudoTypeRef<'_> {
+    pub(crate) fn new_pseudo_type_no_result<'db>(
+        &self,
+        decl: P<'db, Node<'db>>,
+    ) -> PseudoTypeRef<'db, '_> {
         self.new_pseudo_type(
             PseudoTypeKind::NoResult,
             PseudoTypeData::NoResult(PseudoTypeNoResult { declaration: decl }),
         )
     }
 
-    pub(crate) fn new_pseudo_type_maybe_const_location<'a>(
+    pub(crate) fn new_pseudo_type_maybe_const_location<'db, 'a>(
         &'a self,
-        loc: P<Node>,
-        ct: PseudoTypeRef<'a>,
-        reg: PseudoTypeRef<'a>,
-    ) -> PseudoTypeRef<'a> {
+        loc: P<'db, Node<'db>>,
+        ct: PseudoTypeRef<'db, 'a>,
+        reg: PseudoTypeRef<'db, 'a>,
+    ) -> PseudoTypeRef<'db, 'a> {
         self.new_pseudo_type(
             PseudoTypeKind::MaybeConstLocation,
             PseudoTypeData::MaybeConstLocation(PseudoTypeMaybeConstLocation {
@@ -424,20 +438,23 @@ impl PseudoChecker {
         )
     }
 
-    pub fn new_pseudo_type_union<'a>(&'a self, types: &[PseudoTypeRef<'a>]) -> PseudoTypeRef<'a> {
+    pub fn new_pseudo_type_union<'db, 'a>(
+        &'a self,
+        types: &[PseudoTypeRef<'db, 'a>],
+    ) -> PseudoTypeRef<'db, 'a> {
         self.new_pseudo_type(
             PseudoTypeKind::Union,
             PseudoTypeData::Union(PseudoTypeUnion { types: self.packed_list(types) }),
         )
     }
 
-    pub(crate) fn new_pseudo_parameter<'a>(
+    pub(crate) fn new_pseudo_parameter<'db, 'a>(
         &'a self,
         is_rest: bool,
-        name: P<Node>,
+        name: P<'db, Node<'db>>,
         is_optional: bool,
-        t: PseudoTypeRef<'a>,
-    ) -> PseudoParameterRef<'a> {
+        t: PseudoTypeRef<'db, 'a>,
+    ) -> PseudoParameterRef<'db, 'a> {
         self.records().alloc_copy(PseudoParameter {
             rest: is_rest,
             name,
@@ -446,13 +463,13 @@ impl PseudoChecker {
         })
     }
 
-    pub(crate) fn new_pseudo_type_single_call_signature<'a>(
+    pub(crate) fn new_pseudo_type_single_call_signature<'db, 'a>(
         &'a self,
-        signature: P<Node>,
-        parameters: &[PseudoParameterRef<'a>],
-        type_parameters: &[P<Node>],
-        return_type: PseudoTypeRef<'a>,
-    ) -> PseudoTypeRef<'a> {
+        signature: P<'db, Node<'db>>,
+        parameters: &[PseudoParameterRef<'db, 'a>],
+        type_parameters: &[P<'db, Node<'db>>],
+        return_type: PseudoTypeRef<'db, 'a>,
+    ) -> PseudoTypeRef<'db, 'a> {
         self.new_pseudo_type(
             PseudoTypeKind::SingleCallSignature,
             PseudoTypeData::SingleCallSignature(PseudoTypeSingleCallSignature {
@@ -464,35 +481,35 @@ impl PseudoChecker {
         )
     }
 
-    pub(crate) fn new_pseudo_type_tuple<'a>(
+    pub(crate) fn new_pseudo_type_tuple<'db, 'a>(
         &'a self,
-        elements: &[PseudoTypeRef<'a>],
-    ) -> PseudoTypeRef<'a> {
+        elements: &[PseudoTypeRef<'db, 'a>],
+    ) -> PseudoTypeRef<'db, 'a> {
         self.new_pseudo_type(
             PseudoTypeKind::Tuple,
             PseudoTypeData::Tuple(PseudoTypeTuple { elements: self.packed_list(elements) }),
         )
     }
 
-    fn new_pseudo_object_element<'a>(
+    fn new_pseudo_object_element<'db, 'a>(
         &'a self,
         kind: PseudoObjectElementKind,
-        name: P<Node>,
+        name: P<'db, Node<'db>>,
         optional: bool,
-        data: PseudoObjectElementData<'a>,
-    ) -> PseudoObjectElementRef<'a> {
+        data: PseudoObjectElementData<'db, 'a>,
+    ) -> PseudoObjectElementRef<'db, 'a> {
         self.records().alloc_copy(PseudoObjectElement { name, optional, kind, data })
     }
 
-    pub(crate) fn new_pseudo_object_method<'a>(
+    pub(crate) fn new_pseudo_object_method<'db, 'a>(
         &'a self,
-        signature: P<Node>,
-        name: P<Node>,
+        signature: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
         optional: bool,
-        type_parameters: &[P<Node>],
-        parameters: &[PseudoParameterRef<'a>],
-        return_type: PseudoTypeRef<'a>,
-    ) -> PseudoObjectElementRef<'a> {
+        type_parameters: &[P<'db, Node<'db>>],
+        parameters: &[PseudoParameterRef<'db, 'a>],
+        return_type: PseudoTypeRef<'db, 'a>,
+    ) -> PseudoObjectElementRef<'db, 'a> {
         self.new_pseudo_object_element(
             PseudoObjectElementKind::Method,
             name,
@@ -506,13 +523,13 @@ impl PseudoChecker {
         )
     }
 
-    pub(crate) fn new_pseudo_property_assignment<'a>(
+    pub(crate) fn new_pseudo_property_assignment<'db, 'a>(
         &'a self,
         readonly: bool,
-        name: P<Node>,
+        name: P<'db, Node<'db>>,
         optional: bool,
-        t: PseudoTypeRef<'a>,
-    ) -> PseudoObjectElementRef<'a> {
+        t: PseudoTypeRef<'db, 'a>,
+    ) -> PseudoObjectElementRef<'db, 'a> {
         self.new_pseudo_object_element(
             PseudoObjectElementKind::PropertyAssignment,
             name,
@@ -524,13 +541,13 @@ impl PseudoChecker {
         )
     }
 
-    pub(crate) fn new_pseudo_set_accessor<'a>(
+    pub(crate) fn new_pseudo_set_accessor<'db, 'a>(
         &'a self,
-        signature: P<Node>,
-        name: P<Node>,
+        signature: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
         optional: bool,
-        p: PseudoParameterRef<'a>,
-    ) -> PseudoObjectElementRef<'a> {
+        p: PseudoParameterRef<'db, 'a>,
+    ) -> PseudoObjectElementRef<'db, 'a> {
         self.new_pseudo_object_element(
             PseudoObjectElementKind::SetAccessor,
             name,
@@ -539,13 +556,13 @@ impl PseudoChecker {
         )
     }
 
-    pub(crate) fn new_pseudo_get_accessor<'a>(
+    pub(crate) fn new_pseudo_get_accessor<'db, 'a>(
         &'a self,
-        signature: P<Node>,
-        name: P<Node>,
+        signature: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
         optional: bool,
-        t: PseudoTypeRef<'a>,
-    ) -> PseudoObjectElementRef<'a> {
+        t: PseudoTypeRef<'db, 'a>,
+    ) -> PseudoObjectElementRef<'db, 'a> {
         self.new_pseudo_object_element(
             PseudoObjectElementKind::GetAccessor,
             name,
@@ -554,10 +571,10 @@ impl PseudoChecker {
         )
     }
 
-    pub(crate) fn new_pseudo_type_object_literal<'a>(
+    pub(crate) fn new_pseudo_type_object_literal<'db, 'a>(
         &'a self,
-        elements: &[PseudoObjectElementRef<'a>],
-    ) -> PseudoTypeRef<'a> {
+        elements: &[PseudoObjectElementRef<'db, 'a>],
+    ) -> PseudoTypeRef<'db, 'a> {
         self.new_pseudo_type(
             PseudoTypeKind::ObjectLiteral,
             PseudoTypeData::ObjectLiteral(PseudoTypeObjectLiteral {
@@ -566,21 +583,30 @@ impl PseudoChecker {
         )
     }
 
-    pub(crate) fn new_pseudo_type_string_literal(&self, node: P<Node>) -> PseudoTypeRef<'_> {
+    pub(crate) fn new_pseudo_type_string_literal<'db>(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> PseudoTypeRef<'db, '_> {
         self.new_pseudo_type(
             PseudoTypeKind::StringLiteral,
             PseudoTypeData::Literal(PseudoTypeLiteral { node }),
         )
     }
 
-    pub(crate) fn new_pseudo_type_numeric_literal(&self, node: P<Node>) -> PseudoTypeRef<'_> {
+    pub(crate) fn new_pseudo_type_numeric_literal<'db>(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> PseudoTypeRef<'db, '_> {
         self.new_pseudo_type(
             PseudoTypeKind::NumericLiteral,
             PseudoTypeData::Literal(PseudoTypeLiteral { node }),
         )
     }
 
-    pub(crate) fn new_pseudo_type_big_int_literal(&self, node: P<Node>) -> PseudoTypeRef<'_> {
+    pub(crate) fn new_pseudo_type_big_int_literal<'db>(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> PseudoTypeRef<'db, '_> {
         self.new_pseudo_type(
             PseudoTypeKind::BigIntLiteral,
             PseudoTypeData::Literal(PseudoTypeLiteral { node }),

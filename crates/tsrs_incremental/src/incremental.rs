@@ -10,18 +10,18 @@ use crate::buildinfo::{BuildInfo, content_mapper_identities};
 use crate::buildinfotosnapshot::build_info_to_snapshot;
 use crate::program::Program;
 
-pub trait BuildInfoReader {
-    fn read_build_info(&self, config: &ParsedCommandLine) -> Option<BuildInfo>;
+pub trait BuildInfoReader<'db> {
+    fn read_build_info(&self, config: &ParsedCommandLine<'db>) -> Option<BuildInfo>;
 }
 
-struct BuildInfoReaderImpl {
-    host: Arc<dyn CompilerHost>,
+struct BuildInfoReaderImpl<'db> {
+    host: Arc<dyn CompilerHost<'db> + 'db>,
     canonical_diagnostics: bool,
 }
 
-impl BuildInfoReader for BuildInfoReaderImpl {
+impl<'db> BuildInfoReader<'db> for BuildInfoReaderImpl<'db> {
     // incremental.go:19
-    fn read_build_info(&self, config: &ParsedCommandLine) -> Option<BuildInfo> {
+    fn read_build_info(&self, config: &ParsedCommandLine<'db>) -> Option<BuildInfo> {
         let build_info_file_name = config.get_build_info_file_name();
         if build_info_file_name.is_empty() {
             return None;
@@ -54,23 +54,26 @@ pub fn register_build_info_read_phases() {
     }
 }
 
-pub fn new_build_info_reader(host: Arc<dyn CompilerHost>) -> Box<dyn BuildInfoReader> {
+pub fn new_build_info_reader<'db>(
+    host: Arc<dyn CompilerHost<'db> + 'db>,
+) -> Box<dyn BuildInfoReader<'db> + 'db> {
     new_build_info_reader_with_canonical_diagnostics(host, true)
 }
 
-pub fn new_build_info_reader_with_canonical_diagnostics(
-    host: Arc<dyn CompilerHost>,
+pub fn new_build_info_reader_with_canonical_diagnostics<'db>(
+    host: Arc<dyn CompilerHost<'db> + 'db>,
     canonical_diagnostics: bool,
-) -> Box<dyn BuildInfoReader> {
+) -> Box<dyn BuildInfoReader<'db> + 'db> {
     Box::new(BuildInfoReaderImpl { host, canonical_diagnostics })
 }
 
 // incremental.go:44
-pub fn read_build_info_program(
-    config: P<ParsedCommandLine>,
-    reader: &dyn BuildInfoReader,
-    host: &dyn CompilerHost,
-) -> Option<Arc<Program>> {
+pub fn read_build_info_program<'db>(
+    db: tsrs_ast::Db<'db>,
+    config: P<'db, ParsedCommandLine<'db>>,
+    reader: &dyn BuildInfoReader<'db>,
+    host: &dyn CompilerHost<'db>,
+) -> Option<Arc<Program<'db>>> {
     // Read buildInfo file
     let build_info = reader.read_build_info(&config)?;
     if !build_info.is_valid_version() || !build_info.is_incremental() {
@@ -87,6 +90,6 @@ pub fn read_build_info_program(
     Some(Program::new_from_snapshot(tsrs_core::phases::time(
         config.compiler_options().unwrap().diagnostics_enabled(),
         "BuildInfo read: to snapshot",
-        || build_info_to_snapshot(&build_info, &config, host),
+        || build_info_to_snapshot(db, &build_info, &config, host),
     )))
 }

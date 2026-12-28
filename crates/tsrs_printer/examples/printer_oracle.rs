@@ -55,7 +55,9 @@ fn print_file(mode: &str, path: &str, flags: &str) -> Result<String, &'static st
         path: Path::new(path.to_string()),
         external_module_indicator_options: parse_flags(flags),
     };
+    let db = &tsrs_ast::FileStorage::new(65536);
     let file = tsrs_parser::parse_source_file(
+        db,
         opts,
         &text,
         tsrs_core::ensure_script_kind_from_file_name(path),
@@ -68,13 +70,13 @@ fn print_file(mode: &str, path: &str, flags: &str) -> Result<String, &'static st
         if mode.starts_with("synth") {
             return print_synthesized(&mode, file);
         }
-        let mut p = new_printer(options(&mode), PrintHandlers::default(), None);
+        let mut p = new_printer(db, options(&mode), PrintHandlers::default(), None);
         p.emit_source_file(file)
     }))
     .map_err(|_| "PANIC")
 }
 
-fn set_flags_recursive(ec: &EmitContext, node: P<Node>, flags: EmitFlags) {
+fn set_flags_recursive<'db>(ec: &EmitContext<'db>, node: P<'db, Node<'db>>, flags: EmitFlags) {
     ec.add_emit_flags(node, flags);
     node.for_each_child(&mut |child| {
         set_flags_recursive(ec, child, flags);
@@ -82,9 +84,11 @@ fn set_flags_recursive(ec: &EmitContext, node: P<Node>, flags: EmitFlags) {
     });
 }
 
-fn print_synthesized(mode: &str, file: P<SourceFile>) -> String {
-    let ec = new_emit_context();
+fn print_synthesized<'db>(mode: &str, file: P<'db, SourceFile<'db>>) -> String {
+    let db = file.db;
+    let ec = new_emit_context(db);
     let mut p = new_printer(
+        db,
         PrinterOptions { remove_comments: true, ..Default::default() },
         PrintHandlers::default(),
         Some(std::rc::Rc::clone(&ec)),

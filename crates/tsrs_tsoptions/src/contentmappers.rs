@@ -236,20 +236,28 @@ pub struct OptionPathSegment {
 // and package directory. It never executes the package. On failure it returns a diagnostic describing why
 // the mapper could not be resolved; on success the diagnostic is nil.
 // contentmappers.go:17
-pub fn resolve_content_mapper_manifest(
+pub fn resolve_content_mapper_manifest<'db>(
+    db: crate::ConfigDb<'db>,
     host: &dyn ParseConfigHost,
     containing_file: &str,
     package_name: &str,
-) -> (Manifest, String, Option<P<Diagnostic>>) {
+) -> (Manifest, String, Option<P<'db, Diagnostic<'db>>>) {
     let resolver_host = ResolverHost { host };
-    let resolver = tsrs_module::new_resolver(tsrs_module::ResolverOptions::new(
-        &resolver_host,
-        P::new(CompilerOptions {
-            module_resolution: ModuleResolutionKind::BUNDLER,
-            ..Default::default()
-        }),
-    ));
+    let resolver = tsrs_module::new_resolver(
+        db,
+        tsrs_module::ResolverOptions::new(
+            &resolver_host,
+            P::new_owned(
+                db,
+                CompilerOptions {
+                    module_resolution: ModuleResolutionKind::BUNDLER,
+                    ..Default::default()
+                },
+            ),
+        ),
+    );
     let resolved = resolver.resolve_package_directory(
+        db,
         package_name,
         containing_file,
         RESOLUTION_MODE_NONE,
@@ -260,6 +268,7 @@ pub fn resolve_content_mapper_manifest(
             Manifest::default(),
             String::new(),
             Some(new_compiler_diagnostic(
+                db,
                 &diagnostics::THE_CONTENT_MAPPER_PACKAGE_0_COULD_NOT_BE_RESOLVED,
                 &[&package_name],
             )),
@@ -274,7 +283,7 @@ pub fn resolve_content_mapper_manifest(
         return (
             Manifest::default(),
             String::new(),
-            Some(new_compiler_diagnostic(
+            Some(new_compiler_diagnostic(db,
                 &diagnostics::THE_CONTENT_MAPPER_PACKAGE_0_IS_OUTSIDE_THE_OPEN_WORKSPACE_AND_WILL_NOT_BE_LOADED,
                 &[&package_name],
             )),
@@ -288,6 +297,7 @@ pub fn resolve_content_mapper_manifest(
             Manifest::default(),
             package_directory,
             Some(new_compiler_diagnostic(
+                db,
                 &diagnostics::THE_CONTENT_MAPPER_PACKAGE_0_COULD_NOT_BE_RESOLVED,
                 &[&package_name],
             )),
@@ -298,6 +308,7 @@ pub fn resolve_content_mapper_manifest(
             Manifest::default(),
             package_directory,
             Some(new_compiler_diagnostic(
+                db,
                 &diagnostics::THE_PACKAGE_JSON_OF_THE_CONTENT_MAPPER_PACKAGE_0_COULD_NOT_BE_PARSED,
                 &[&package_name],
             )),
@@ -309,7 +320,7 @@ pub fn resolve_content_mapper_manifest(
         return (
             Manifest::default(),
             package_directory,
-            Some(new_compiler_diagnostic(
+            Some(new_compiler_diagnostic(db,
                 &diagnostics::THE_PACKAGE_JSON_OF_THE_CONTENT_MAPPER_PACKAGE_0_DOES_NOT_SPECIFY_A_NAME,
                 &[&package_name],
             )),
@@ -323,7 +334,7 @@ pub fn resolve_content_mapper_manifest(
         return (
             Manifest::default(),
             package_directory,
-            Some(new_compiler_diagnostic(
+            Some(new_compiler_diagnostic(db,
                 &diagnostics::THE_PACKAGE_JSON_OF_THE_CONTENT_MAPPER_PACKAGE_0_DOES_NOT_DECLARE_A_TYPESCRIPT_CONTENT_MAPPER_OBJECT,
                 &[&package_name],
             )),
@@ -335,7 +346,7 @@ pub fn resolve_content_mapper_manifest(
             return (
                 Manifest::default(),
                 package_directory,
-                Some(new_compiler_diagnostic(
+                Some(new_compiler_diagnostic(db,
                     &diagnostics::THE_TYPESCRIPT_CONTENT_MAPPER_EXEC_OF_THE_CONTENT_MAPPER_PACKAGE_0_MUST_BE_A_NON_EMPTY_ARRAY_OF_STRINGS,
                     &[&package_name],
                 )),
@@ -349,6 +360,7 @@ pub fn resolve_content_mapper_manifest(
             Manifest::default(),
             package_directory,
             Some(new_compiler_diagnostic(
+                db,
                 &diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1,
                 &[&"typescript.contentMapper.extensions", &"string[]"],
             )),
@@ -358,7 +370,7 @@ pub fn resolve_content_mapper_manifest(
     if cm.output_extensions.is_present() && !cm.output_extensions.is_valid() {
         return (
             Manifest::default(), package_directory,
-            Some(new_compiler_diagnostic(
+            Some(new_compiler_diagnostic(db,
                 &diagnostics::THE_TYPESCRIPT_CONTENT_MAPPER_OUTPUT_EXTENSIONS_OF_THE_CONTENT_MAPPER_PACKAGE_0_MUST_BE_AN_OBJECT_WITH_STRING_VALUES,
                 &[&package_name],
             )),
@@ -375,6 +387,7 @@ pub fn resolve_content_mapper_manifest(
                     Manifest::default(),
                     package_directory,
                     Some(new_compiler_diagnostic(
+                        db,
                         &diagnostics::CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS,
                         &[extension],
                     )),
@@ -384,7 +397,7 @@ pub fn resolve_content_mapper_manifest(
         if !is_valid_extension(source) || !is_valid_extension(target) {
             return (
                 Manifest::default(), package_directory,
-                Some(new_compiler_diagnostic(
+                Some(new_compiler_diagnostic(db,
                     &diagnostics::THE_TYPESCRIPT_CONTENT_MAPPER_OUTPUT_EXTENSIONS_OF_THE_CONTENT_MAPPER_PACKAGE_0_CONTAINS_AN_INVALID_MAPPING_FROM_1_TO_2_EXTENSIONS_MUST_BE_NON_EMPTY_AND_BEGIN_WITH_A,
                     &[&package_name, source, target],
                 )),

@@ -14,39 +14,39 @@ use crate::*;
 /// explicitly. `lock(|c| ..)` is the same borrow for code that calls a non-locking method outside a
 /// node-builder call.
 #[derive(Clone)]
-pub struct Resolver {
-    pub r: Rc<EmitResolver>,
+pub struct Resolver<'db> {
+    pub r: Rc<EmitResolver<'db>>,
 }
 
-impl Resolver {
-    pub fn new(r: Rc<EmitResolver>) -> Resolver {
+impl<'db> Resolver<'db> {
+    pub fn new(r: Rc<EmitResolver<'db>>) -> Resolver<'db> {
         Resolver { r }
     }
 
     /// Borrows the lent checker (Go: `checkerMu.Lock()` around the call).
-    pub fn lock<R>(&self, f: impl FnOnce(&mut Checker) -> R) -> R {
+    pub fn lock<R>(&self, f: impl FnOnce(&mut Checker<'db>) -> R) -> R {
         self.r.checker_slot().with(|c| f(c))
     }
 
     // Locking methods (Go exported methods that take `checkerMu`).
 
-    pub fn is_declaration_visible(&self, node: P<Node>) -> bool {
+    pub fn is_declaration_visible(&self, node: P<'db, Node<'db>>) -> bool {
         self.lock(|c| self.r.is_declaration_visible_exported(c, node))
     }
 
     pub fn is_entity_name_visible(
         &self,
-        entity_name: P<Node>,
-        enclosing_declaration: Option<P<Node>>,
-    ) -> SymbolAccessibilityResult {
+        entity_name: P<'db, Node<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
+    ) -> SymbolAccessibilityResult<'db> {
         self.lock(|c| self.r.is_entity_name_visible_exported(c, entity_name, enclosing_declaration))
     }
 
-    pub fn is_late_bound(&self, node: Option<P<Node>>) -> bool {
+    pub fn is_late_bound(&self, node: Option<P<'db, Node<'db>>>) -> bool {
         self.lock(|c| self.r.is_late_bound(c, node))
     }
 
-    pub fn is_implementation_of_overload(&self, node: P<Node>) -> bool {
+    pub fn is_implementation_of_overload(&self, node: P<'db, Node<'db>>) -> bool {
         self.lock(|c| self.r.is_implementation_of_overload(c, node))
     }
 
@@ -55,35 +55,35 @@ impl Resolver {
         self.lock(|c| tsrs_checker::shapetext::shows_implementation(c, node))
     }
 
-    pub fn is_definitely_reference_to_global_symbol_object(&self, node: P<Node>) -> bool {
+    pub fn is_definitely_reference_to_global_symbol_object(&self, node: P<'db, Node<'db>>) -> bool {
         self.lock(|c| self.r.is_definitely_reference_to_global_symbol_object(c, node))
     }
 
-    pub fn precalculate_declaration_emit_visibility(&self, file: P<SourceFile>) {
+    pub fn precalculate_declaration_emit_visibility(&self, file: P<'db, SourceFile<'db>>) {
         self.lock(|c| self.r.precalculate_declaration_emit_visibility(c, file));
     }
 
-    pub fn is_import_required_by_augmentation(&self, decl: P<Node>) -> bool {
+    pub fn is_import_required_by_augmentation(&self, decl: P<'db, Node<'db>>) -> bool {
         self.lock(|c| self.r.is_import_required_by_augmentation(c, decl))
     }
 
-    pub fn is_literal_const_declaration(&self, node: P<Node>) -> bool {
+    pub fn is_literal_const_declaration(&self, node: P<'db, Node<'db>>) -> bool {
         self.lock(|c| self.r.is_literal_const_declaration(c, node))
     }
 
-    pub fn is_expando_function_declaration(&self, node: P<Node>) -> bool {
+    pub fn is_expando_function_declaration(&self, node: P<'db, Node<'db>>) -> bool {
         self.lock(|c| self.r.is_expando_function_declaration(c, node))
     }
 
-    pub fn is_optional_parameter(&self, node: P<Node>) -> bool {
+    pub fn is_optional_parameter(&self, node: P<'db, Node<'db>>) -> bool {
         self.lock(|c| self.r.is_optional_parameter_exported(c, node))
     }
 
     pub fn requires_adding_implicit_undefined(
         &self,
-        declaration: P<Node>,
-        symbol: Option<P<Symbol>>,
-        enclosing_declaration: Option<P<Node>>,
+        declaration: P<'db, Node<'db>>,
+        symbol: Option<P<'db, Symbol<'db>>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
     ) -> bool {
         self.lock(|c| {
             self.r.requires_adding_implicit_undefined_exported(
@@ -95,33 +95,45 @@ impl Resolver {
         })
     }
 
-    pub fn get_enum_member_value(&self, node: P<Node>) -> checker::evaluator::Result {
+    pub fn get_enum_member_value(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> checker::evaluator::Result<'db> {
         self.lock(|c| self.r.get_enum_member_value(c, node))
     }
 
-    pub fn get_referenced_value_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    pub fn get_referenced_value_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.lock(|c| self.r.get_referenced_value_declaration(c, node))
     }
 
-    pub fn get_referenced_member_value_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    pub fn get_referenced_member_value_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.lock(|c| self.r.get_referenced_member_value_declaration(c, node))
     }
 
-    pub fn get_element_access_expression_name(&self, expression: P<Node>) -> String {
+    pub fn get_element_access_expression_name(&self, expression: P<'db, Node<'db>>) -> String {
         self.lock(|c| self.r.get_element_access_expression_name(c, expression))
     }
 
-    pub fn is_name_resolvable(&self, location: Option<P<Node>>, name: &str) -> bool {
+    pub fn is_name_resolvable(&self, location: Option<P<'db, Node<'db>>>, name: &str) -> bool {
         self.lock(|c| self.r.is_name_resolvable(c, location, name))
     }
 
-    pub fn is_this_property_assignment_declaration_redundant(&self, node: Option<P<Node>>) -> bool {
+    pub fn is_this_property_assignment_declaration_redundant(
+        &self,
+        node: Option<P<'db, Node<'db>>>,
+    ) -> bool {
         self.lock(|c| self.r.is_this_property_assignment_declaration_redundant(c, node))
     }
 
     pub fn get_effective_declaration_flags(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         flags: ModifierFlags,
     ) -> ModifierFlags {
         self.lock(|c| self.r.get_effective_declaration_flags(c, node, flags))
@@ -129,12 +141,12 @@ impl Resolver {
 
     pub fn create_return_type_of_signature_declaration(
         &self,
-        signature_declaration: P<Node>,
-        enclosing_declaration: Option<P<Node>>,
+        signature_declaration: P<'db, Node<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: Rc<dyn SymbolTracker>,
-    ) -> Option<P<Node>> {
+        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.lock(|c| {
             self.r.create_return_type_of_signature_declaration(
                 c,
@@ -149,12 +161,12 @@ impl Resolver {
 
     pub fn create_type_parameters_of_signature_declaration(
         &self,
-        signature_declaration: P<Node>,
-        enclosing_declaration: Option<P<Node>>,
+        signature_declaration: P<'db, Node<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: Rc<dyn SymbolTracker>,
-    ) -> Option<Vec<P<Node>>> {
+        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+    ) -> Option<Vec<P<'db, Node<'db>>>> {
         self.lock(|c| {
             self.r.create_type_parameters_of_signature_declaration(
                 c,
@@ -169,12 +181,12 @@ impl Resolver {
 
     pub fn create_type_of_declaration(
         &self,
-        declaration: P<Node>,
-        enclosing_declaration: Option<P<Node>>,
+        declaration: P<'db, Node<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: Rc<dyn SymbolTracker>,
-    ) -> Option<P<Node>> {
+        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.lock(|c| {
             self.r.create_type_of_declaration(
                 c,
@@ -189,20 +201,20 @@ impl Resolver {
 
     pub fn create_literal_const_value(
         &self,
-        node: P<Node>,
-        tracker: Rc<dyn SymbolTracker>,
-    ) -> Option<P<Node>> {
+        node: P<'db, Node<'db>>,
+        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.lock(|c| self.r.create_literal_const_value(c, node, tracker))
     }
 
     pub fn create_type_of_expression(
         &self,
-        expression: P<Node>,
-        enclosing_declaration: Option<P<Node>>,
+        expression: P<'db, Node<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: Rc<dyn SymbolTracker>,
-    ) -> Option<P<Node>> {
+        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.lock(|c| {
             self.r.create_type_of_expression(
                 c,
@@ -217,12 +229,12 @@ impl Resolver {
 
     pub fn create_late_bound_index_signatures(
         &self,
-        container: P<Node>,
-        enclosing_declaration: Option<P<Node>>,
+        container: P<'db, Node<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: Rc<dyn SymbolTracker>,
-    ) -> Vec<P<Node>> {
+        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+    ) -> Vec<P<'db, Node<'db>>> {
         self.lock(|c| {
             self.r.create_late_bound_index_signatures(
                 c,
@@ -237,12 +249,12 @@ impl Resolver {
 
     pub fn try_js_type_node_to_type_node(
         &self,
-        type_node: P<Node>,
-        enclosing_declaration: Option<P<Node>>,
+        type_node: P<'db, Node<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: Rc<dyn SymbolTracker>,
-    ) -> Option<P<Node>> {
+        tracker: Rc<dyn SymbolTracker<'db> + 'db>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.lock(|c| {
             self.r.try_js_type_node_to_type_node(
                 c,
@@ -257,50 +269,66 @@ impl Resolver {
 
     // The rest of Go's `printer.EmitResolver` (used by the script transformers).
 
-    pub(crate) fn is_referenced_alias_declaration(&self, node: P<Node>) -> bool {
+    pub(crate) fn is_referenced_alias_declaration(&self, node: P<'db, Node<'db>>) -> bool {
         self.lock(|c| self.r.is_referenced_alias_declaration(c, node))
     }
 
-    pub(crate) fn is_value_alias_declaration(&self, node: P<Node>) -> bool {
+    pub(crate) fn is_value_alias_declaration(&self, node: P<'db, Node<'db>>) -> bool {
         self.lock(|c| self.r.is_value_alias_declaration(c, node))
     }
 
-    pub(crate) fn is_top_level_value_import_equals_with_entity_name(&self, node: P<Node>) -> bool {
+    pub(crate) fn is_top_level_value_import_equals_with_entity_name(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         self.lock(|c| self.r.is_top_level_value_import_equals_with_entity_name(c, node))
     }
 
-    pub(crate) fn mark_linked_references_recursively(&self, file: P<SourceFile>) {
+    pub(crate) fn mark_linked_references_recursively(&self, file: P<'db, SourceFile<'db>>) {
         self.lock(|c| self.r.mark_linked_references_recursively(c, Some(file)));
     }
 
     pub(crate) fn get_external_module_file_from_declaration(
         &self,
-        node: P<Node>,
-    ) -> Option<P<SourceFile>> {
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, SourceFile<'db>>> {
         self.lock(|c| self.r.get_external_module_file_from_declaration(c, node))
     }
 
     pub(crate) fn get_type_reference_serialization_kind(
         &self,
-        name: P<Node>,
-        serial_scope: Option<P<Node>>,
+        name: P<'db, Node<'db>>,
+        serial_scope: Option<P<'db, Node<'db>>>,
     ) -> checker::TypeReferenceSerializationKind {
         self.lock(|c| self.r.get_type_reference_serialization_kind(c, Some(name), serial_scope))
     }
 
-    pub(crate) fn get_constant_value(&self, node: P<Node>) -> Option<checker::LiteralValue> {
+    pub(crate) fn get_constant_value(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<checker::LiteralValue<'db>> {
         self.lock(|c| self.r.get_constant_value(c, node))
     }
 
-    pub(crate) fn get_jsx_factory_entity(&self, location: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn get_jsx_factory_entity(
+        &self,
+        location: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.lock(|c| self.r.get_jsx_factory_entity(c, location))
     }
 
-    pub(crate) fn get_jsx_fragment_factory_entity(&self, location: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn get_jsx_fragment_factory_entity(
+        &self,
+        location: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.lock(|c| self.r.get_jsx_fragment_factory_entity(c, location))
     }
 
-    pub(crate) fn set_referenced_import_declaration(&self, node: P<Node>, ref_: P<Node>) {
+    pub(crate) fn set_referenced_import_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+        ref_: P<'db, Node<'db>>,
+    ) {
         self.lock(|c| self.r.set_referenced_import_declaration(c, node, ref_));
     }
 
@@ -308,17 +336,20 @@ impl Resolver {
 
     pub(crate) fn get_referenced_export_container(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         prefix_locals: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         self.lock(|c| self.r.get_referenced_export_container(c, node, prefix_locals))
     }
 
-    fn get_referenced_import_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn get_referenced_import_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.lock(|c| self.r.get_referenced_import_declaration(c, node))
     }
 
-    fn get_referenced_value_declarations(&self, node: P<Node>) -> Vec<P<Node>> {
+    fn get_referenced_value_declarations(&self, node: P<'db, Node<'db>>) -> Vec<P<'db, Node<'db>>> {
         self.lock(|c| self.r.get_referenced_value_declarations(c, node))
     }
 
@@ -326,12 +357,12 @@ impl Resolver {
 
     pub fn is_symbol_accessible(
         &self,
-        c: &mut Checker,
-        symbol: P<Symbol>,
-        enclosing_declaration: Option<P<Node>>,
+        c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
         should_compute_alias_to_mark_visible: bool,
-    ) -> SymbolAccessibilityResult {
+    ) -> SymbolAccessibilityResult<'db> {
         self.r.is_symbol_accessible(
             c,
             Some(symbol),
@@ -343,22 +374,26 @@ impl Resolver {
 
     pub fn get_referenced_value_declaration_unsafe(
         &self,
-        c: &mut Checker,
-        node: P<Node>,
-    ) -> Option<P<Node>> {
+        c: &mut Checker<'db>,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.r.get_referenced_value_declaration_unsafe(c, node)
     }
 
-    pub fn is_expando_function_declaration_unsafe(&self, c: &mut Checker, node: P<Node>) -> bool {
+    pub fn is_expando_function_declaration_unsafe(
+        &self,
+        c: &mut Checker<'db>,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         self.r.is_expando_function_declaration_unsafe(c, node)
     }
 
     pub fn requires_adding_implicit_undefined_unsafe(
         &self,
-        c: &mut Checker,
-        declaration: P<Node>,
-        symbol: Option<P<Symbol>>,
-        enclosing_declaration: Option<P<Node>>,
+        c: &mut Checker<'db>,
+        declaration: P<'db, Node<'db>>,
+        symbol: Option<P<'db, Symbol<'db>>>,
+        enclosing_declaration: Option<P<'db, Node<'db>>>,
     ) -> bool {
         self.r.requires_adding_implicit_undefined_unsafe(
             c,
@@ -370,9 +405,9 @@ impl Resolver {
 
     pub fn get_properties_of_container_function(
         &self,
-        c: &mut Checker,
-        node: Option<P<Node>>,
-    ) -> Vec<P<Symbol>> {
+        c: &mut Checker<'db>,
+        node: Option<P<'db, Node<'db>>>,
+    ) -> Vec<P<'db, Symbol<'db>>> {
         self.r.get_properties_of_container_function(c, node)
     }
 }
@@ -380,43 +415,60 @@ impl Resolver {
 /// Go `binder.ReferenceResolver` as `getScriptTransformers` picks it: the emit resolver (which embeds the
 /// interface), or a plain binder `ReferenceResolver` without hooks.
 #[derive(Clone)]
-pub enum ReferenceResolverRef {
-    Emit(Resolver),
-    Plain(P<tsrs_binder::ReferenceResolver<()>>),
+pub enum ReferenceResolverRef<'db> {
+    Emit(Resolver<'db>),
+    Plain(P<'db, tsrs_binder::ReferenceResolver<'db, ()>>),
 }
 
-impl ReferenceResolverRef {
+impl<'db> ReferenceResolverRef<'db> {
     pub(crate) fn get_referenced_export_container(
         &self,
-        node: P<Node>,
+        db: tsrs_ast::Db<'db>,
+        node: P<'db, Node<'db>>,
         prefix_locals: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         match self {
             ReferenceResolverRef::Emit(r) => r.get_referenced_export_container(node, prefix_locals),
             ReferenceResolverRef::Plain(r) => {
-                r.get_referenced_export_container(&mut (), node, prefix_locals)
+                r.get_referenced_export_container(db, &mut (), node, prefix_locals)
             }
         }
     }
 
-    pub(crate) fn get_referenced_import_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn get_referenced_import_declaration(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         match self {
             ReferenceResolverRef::Emit(r) => r.get_referenced_import_declaration(node),
-            ReferenceResolverRef::Plain(r) => r.get_referenced_import_declaration(&mut (), node),
+            ReferenceResolverRef::Plain(r) => {
+                r.get_referenced_import_declaration(db, &mut (), node)
+            }
         }
     }
 
-    pub(crate) fn get_referenced_value_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn get_referenced_value_declaration(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         match self {
             ReferenceResolverRef::Emit(r) => r.get_referenced_value_declaration(node),
-            ReferenceResolverRef::Plain(r) => r.get_referenced_value_declaration(&mut (), node),
+            ReferenceResolverRef::Plain(r) => r.get_referenced_value_declaration(db, &mut (), node),
         }
     }
 
-    pub(crate) fn get_referenced_value_declarations(&self, node: P<Node>) -> Vec<P<Node>> {
+    pub(crate) fn get_referenced_value_declarations(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        node: P<'db, Node<'db>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         match self {
             ReferenceResolverRef::Emit(r) => r.get_referenced_value_declarations(node),
-            ReferenceResolverRef::Plain(r) => r.get_referenced_value_declarations(&mut (), node),
+            ReferenceResolverRef::Plain(r) => {
+                r.get_referenced_value_declarations(db, &mut (), node)
+            }
         }
     }
 }

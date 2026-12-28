@@ -9,10 +9,10 @@ use crate::lsutil::{self, FormatCodeSettings, IndentStyle};
 use crate::utilities::get_leading_comment_ranges_of_node;
 
 // indent.go:17
-pub(crate) fn get_indentation_for_node(
-    n: P<Node>,
+pub(crate) fn get_indentation_for_node<'db>(
+    n: P<'db, Node<'db>>,
     ignore_actual_indentation_range: Option<TextRange>,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     options: &FormatCodeSettings,
 ) -> i32 {
     let (startline, startpos) = scanner::get_ecma_line_and_byte_offset_of_position(
@@ -34,9 +34,9 @@ pub(crate) fn get_indentation_for_node(
 // indent.go:24
 // GetIndentation computes the expected indentation for a position in a source file.
 // This is the Go port of SmartIndenter.getIndentation from TypeScript.
-pub fn get_indentation(
+pub fn get_indentation<'db>(
     position: u32,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     options: &FormatCodeSettings,
     assume_new_line_before_close_brace: bool,
 ) -> i32 {
@@ -152,8 +152,8 @@ pub fn get_indentation(
 }
 
 // indent.go:111
-fn get_comment_indent(
-    source_file: P<SourceFile>,
+fn get_comment_indent<'db>(
+    source_file: P<'db, SourceFile<'db>>,
     position: u32,
     options: &FormatCodeSettings,
     enclosing_comment_range: &CommentRange,
@@ -195,10 +195,10 @@ fn get_comment_indent(
 }
 
 // indent.go:144
-fn get_range_of_enclosing_comment(
-    source_file: P<SourceFile>,
+fn get_range_of_enclosing_comment<'db>(
+    source_file: P<'db, SourceFile<'db>>,
     position: u32,
-    preceding_token: Option<P<Node>>,
+    preceding_token: Option<P<'db, Node<'db>>>,
 ) -> Option<CommentRange> {
     let mut token_at_position = astnav::get_token_at_position(source_file, position);
     let jsdoc = ast::find_ancestor(token_at_position, |n| n.is_jsdoc());
@@ -244,8 +244,8 @@ fn get_range_of_enclosing_comment(
 }
 
 // indent.go:177
-fn get_block_indent(
-    source_file: P<SourceFile>,
+fn get_block_indent<'db>(
+    source_file: P<'db, SourceFile<'db>>,
     position: u32,
     options: &FormatCodeSettings,
 ) -> i32 {
@@ -265,9 +265,9 @@ fn get_block_indent(
 }
 
 // indent.go:193
-fn get_actual_indentation_for_list_item_before_comma(
-    comma_token: P<Node>,
-    source_file: P<SourceFile>,
+fn get_actual_indentation_for_list_item_before_comma<'db>(
+    comma_token: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
     options: &FormatCodeSettings,
 ) -> Option<i32> {
     // previous token is comma that separates items in list - find the previous item and try to derive indentation from it
@@ -294,11 +294,11 @@ enum NextTokenKind {
 }
 
 // indent.go:217
-fn next_token_is_curly_brace_on_same_line_as_cursor(
-    preceding_token: P<Node>,
-    current: P<Node>,
+fn next_token_is_curly_brace_on_same_line_as_cursor<'db>(
+    preceding_token: P<'db, Node<'db>>,
+    current: P<'db, Node<'db>>,
     line_at_position: usize,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> NextTokenKind {
     let Some(next_token) = astnav::find_next_token(preceding_token, current, source_file) else {
         return NextTokenKind::Unknown;
@@ -320,17 +320,17 @@ fn next_token_is_curly_brace_on_same_line_as_cursor(
 }
 
 // indent.go:238
-fn get_smart_indent(
-    source_file: P<SourceFile>,
+fn get_smart_indent<'db>(
+    source_file: P<'db, SourceFile<'db>>,
     position: u32,
-    preceding_token: P<Node>,
+    preceding_token: P<'db, Node<'db>>,
     line_at_position: usize,
     assume_new_line_before_close_brace: bool,
     options: &FormatCodeSettings,
 ) -> i32 {
     // try to find node that can contribute to indentation and includes 'position' starting from 'precedingToken'
     // if such node is found - compute initial indentation for 'position' inside this node
-    let mut previous: Option<P<Node>> = None;
+    let mut previous: Option<P<'db, Node<'db>>> = None;
     let mut current = Some(preceding_token);
 
     while let Some(cur) = current {
@@ -388,13 +388,13 @@ fn get_smart_indent(
 }
 
 // indent.go:279
-fn get_indentation_for_node_worker(
-    mut current: P<Node>,
+fn get_indentation_for_node_worker<'db>(
+    mut current: P<'db, Node<'db>>,
     mut current_start_line: usize,
     mut current_start_character: u32,
     ignore_actual_indentation_range: Option<TextRange>,
     mut indentation_delta: i32,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     is_next_child: bool,
     options: &FormatCodeSettings,
 ) -> i32 {
@@ -430,7 +430,7 @@ fn get_indentation_for_node_worker(
 
         if use_actual_indentation {
             // check if current node is a list item - if yes, take indentation from it
-            let mut first_list_child: Option<P<Node>> = None;
+            let mut first_list_child: Option<P<'db, Node<'db>>> = None;
             let container_list = get_containing_list(current, source_file);
             if let Some(container_list) = container_list {
                 first_list_child = tsrs_core::first_or_nil(container_list.nodes());
@@ -522,13 +522,13 @@ fn get_indentation_for_node_worker(
 }
 
 // indent.go:378
-fn get_actual_indentation_for_node(
-    current: P<Node>,
-    parent: P<Node>,
+fn get_actual_indentation_for_node<'db>(
+    current: P<'db, Node<'db>>,
+    parent: P<'db, Node<'db>>,
     current_line: usize,
     current_char: u32,
     parent_and_child_share_line: bool,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     options: &FormatCodeSettings,
 ) -> Option<i32> {
     // actual indentation is used for statements\declarations if one of cases below is true:
@@ -551,11 +551,11 @@ fn get_actual_indentation_for_node(
 }
 
 // indent.go:391
-fn is_argument_and_start_line_overlaps_expression_being_called(
-    parent: P<Node>,
-    child: P<Node>,
+fn is_argument_and_start_line_overlaps_expression_being_called<'db>(
+    parent: P<'db, Node<'db>>,
+    child: P<'db, Node<'db>>,
     child_start_line: usize,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> bool {
     if !(ast::is_call_expression(parent) && parent.arguments().contains(&child)) {
         return false;
@@ -571,9 +571,9 @@ fn is_argument_and_start_line_overlaps_expression_being_called(
 }
 
 // indent.go:400
-fn get_actual_indentation_for_list_item(
-    node: P<Node>,
-    source_file: P<SourceFile>,
+fn get_actual_indentation_for_list_item<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
     options: &FormatCodeSettings,
     list_indents_child: bool,
 ) -> Option<i32> {
@@ -606,9 +606,9 @@ fn get_actual_indentation_for_list_item(
 }
 
 // indent.go:427
-fn get_actual_indentation_for_list_start_line(
-    list: Option<P<NodeList>>,
-    source_file: P<SourceFile>,
+fn get_actual_indentation_for_list_start_line<'db>(
+    list: Option<P<'db, NodeList<'db>>>,
+    source_file: P<'db, SourceFile<'db>>,
     options: &FormatCodeSettings,
 ) -> Option<i32> {
     let list = list?;
@@ -620,10 +620,10 @@ fn get_actual_indentation_for_list_start_line(
 }
 
 // indent.go:435
-fn derive_actual_indentation_from_list(
-    list: P<NodeList>,
+fn derive_actual_indentation_from_list<'db>(
+    list: P<'db, NodeList<'db>>,
     index: usize,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     options: &FormatCodeSettings,
 ) -> Option<i32> {
     assert!(index < list.nodes().len());
@@ -659,10 +659,10 @@ fn derive_actual_indentation_from_list(
 }
 
 // indent.go:460
-fn find_column_for_first_non_whitespace_character_in_line(
+fn find_column_for_first_non_whitespace_character_in_line<'db>(
     line: usize,
     char: u32,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     options: &FormatCodeSettings,
 ) -> i32 {
     let line_start = scanner::get_ecma_position_of_line_and_byte_offset(source_file.get(), line, 0);
@@ -670,10 +670,10 @@ fn find_column_for_first_non_whitespace_character_in_line(
 }
 
 // indent.go:465
-pub(crate) fn find_first_non_whitespace_column(
+pub(crate) fn find_first_non_whitespace_column<'db>(
     start_pos: u32,
     end_pos: u32,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     options: &FormatCodeSettings,
 ) -> i32 {
     let (_, col) =
@@ -689,10 +689,10 @@ pub(crate) fn find_first_non_whitespace_column(
  * value of 'character' for '$' is 3
  * value of 'column' for '$' is 6 (assuming that tab size is 4)
  */
-pub(crate) fn find_first_non_whitespace_character_and_column(
+pub(crate) fn find_first_non_whitespace_character_and_column<'db>(
     start_pos: u32,
     end_pos: u32,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     options: &FormatCodeSettings,
 ) -> (u32, i32) {
     let mut column = 0;
@@ -718,11 +718,11 @@ pub(crate) fn find_first_non_whitespace_character_and_column(
 }
 
 // indent.go:500
-pub(crate) fn child_starts_on_the_same_line_with_else_in_if_statement(
-    parent: P<Node>,
-    child: P<Node>,
+pub(crate) fn child_starts_on_the_same_line_with_else_in_if_statement<'db>(
+    parent: P<'db, Node<'db>>,
+    child: P<'db, Node<'db>>,
     child_start_line: usize,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> bool {
     if parent.kind() == Kind::IfStatement && parent.as_if_statement().else_statement == Some(child)
     {
@@ -740,7 +740,10 @@ pub(crate) fn child_starts_on_the_same_line_with_else_in_if_statement(
 }
 
 // indent.go:510
-fn get_start_line_and_character_for_node(n: P<Node>, source_file: P<SourceFile>) -> (usize, u32) {
+fn get_start_line_and_character_for_node<'db>(
+    n: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> (usize, u32) {
     scanner::get_ecma_line_and_byte_offset_of_position(
         source_file.get(),
         scanner::get_token_pos_of_node(n, source_file, false),
@@ -748,7 +751,10 @@ fn get_start_line_and_character_for_node(n: P<Node>, source_file: P<SourceFile>)
 }
 
 // indent.go:514
-fn get_start_line_for_node(n: P<Node>, source_file: P<SourceFile>) -> usize {
+fn get_start_line_for_node<'db>(
+    n: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> usize {
     scanner::get_ecma_line_of_position(
         source_file.get(),
         scanner::get_token_pos_of_node(n, source_file, false),
@@ -756,7 +762,10 @@ fn get_start_line_for_node(n: P<Node>, source_file: P<SourceFile>) -> usize {
 }
 
 // indent.go:518
-pub fn get_containing_list(node: P<Node>, source_file: P<SourceFile>) -> Option<P<NodeList>> {
+pub fn get_containing_list<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Option<P<'db, NodeList<'db>>> {
     let parent = node.parent()?;
     get_list_by_range(
         scanner::get_token_pos_of_node(node, source_file, false),
@@ -767,22 +776,22 @@ pub fn get_containing_list(node: P<Node>, source_file: P<SourceFile>) -> Option<
 }
 
 // indent.go:525
-fn get_list_by_position(
+fn get_list_by_position<'db>(
     pos: u32,
-    node: Option<P<Node>>,
-    source_file: P<SourceFile>,
-) -> Option<P<NodeList>> {
+    node: Option<P<'db, Node<'db>>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Option<P<'db, NodeList<'db>>> {
     let node = node?;
     get_list_by_range(pos, pos, node, source_file)
 }
 
 // indent.go:532
-fn get_list_by_range(
+fn get_list_by_range<'db>(
     start: u32,
     end: u32,
-    node: P<Node>,
-    source_file: P<SourceFile>,
-) -> Option<P<NodeList>> {
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Option<P<'db, NodeList<'db>>> {
     let r = TextRange::new(start, end);
     match node.kind() {
         Kind::TypeReference => get_list(node.type_argument_list(), r, node, source_file),
@@ -829,12 +838,12 @@ fn get_list_by_range(
 }
 
 // indent.go:579
-fn get_list(
-    list: Option<P<NodeList>>,
+fn get_list<'db>(
+    list: Option<P<'db, NodeList<'db>>>,
     r: TextRange,
-    node: P<Node>,
-    source_file: P<SourceFile>,
-) -> Option<P<NodeList>> {
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Option<P<'db, NodeList<'db>>> {
     let list = list?;
     if r.contained_by(get_visual_list_range(node, list.loc.get(), source_file)) {
         return Some(list);
@@ -843,7 +852,11 @@ fn get_list(
 }
 
 // indent.go:589
-fn get_visual_list_range(_node: P<Node>, list: TextRange, source_file: P<SourceFile>) -> TextRange {
+fn get_visual_list_range<'db>(
+    _node: P<'db, Node<'db>>,
+    list: TextRange,
+    source_file: P<'db, SourceFile<'db>>,
+) -> TextRange {
     // In strada, this relied on the services .getChildren method, which manifested synthetic token nodes
     // _however_, the logic boils down to "find the child with the matching span and adjust its start to the
     // previous (possibly token) child's end and its end to the token start of the following element" - basically
@@ -864,10 +877,10 @@ fn get_visual_list_range(_node: P<Node>, list: TextRange, source_file: P<SourceF
 }
 
 // indent.go:613
-fn get_containing_list_or_parent_start(
-    parent: P<Node>,
-    child: P<Node>,
-    source_file: P<SourceFile>,
+fn get_containing_list_or_parent_start<'db>(
+    parent: P<'db, Node<'db>>,
+    child: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> (usize, u32) {
     let containing_list = get_containing_list(child, source_file);
     let start_pos = match containing_list {
@@ -895,11 +908,11 @@ fn is_control_flow_ending_statement(kind: Kind, parent_kind: Kind) -> bool {
  * True when the parent node should indent the given child by an explicit rule.
  * @param isNextChild If true, we are judging indent of a hypothetical child *after* this one, not the current child.
  */
-pub fn should_indent_child_node(
+pub fn should_indent_child_node<'db>(
     settings: &FormatCodeSettings,
-    parent: P<Node>,
-    child: Option<P<Node>>,
-    source_file: Option<P<SourceFile>>,
+    parent: P<'db, Node<'db>>,
+    child: Option<P<'db, Node<'db>>>,
+    source_file: Option<P<'db, SourceFile<'db>>>,
     is_next_child: bool,
 ) -> bool {
     node_will_indent_child(settings, parent, child, source_file, false)
@@ -908,11 +921,11 @@ pub fn should_indent_child_node(
 }
 
 // indent.go:646
-pub(crate) fn node_will_indent_child(
+pub(crate) fn node_will_indent_child<'db>(
     settings: &FormatCodeSettings,
-    parent: P<Node>,
-    child: Option<P<Node>>,
-    source_file: Option<P<SourceFile>>,
+    parent: P<'db, Node<'db>>,
+    child: Option<P<'db, Node<'db>>>,
+    source_file: Option<P<'db, SourceFile<'db>>>,
     indent_by_default: bool,
 ) -> bool {
     let child_kind = match child {
@@ -1078,11 +1091,11 @@ pub(crate) fn node_will_indent_child(
 // whenTrue and whenFalse children to avoid double-indenting their contents. To identify this scenario,
 // we check for the whenTrue branch beginning on the line that the condition ends, and the whenFalse
 // branch beginning on the line that the whenTrue branch ends.
-pub(crate) fn child_is_unindented_branch_of_conditional_expression(
-    parent: P<Node>,
-    child: P<Node>,
+pub(crate) fn child_is_unindented_branch_of_conditional_expression<'db>(
+    parent: P<'db, Node<'db>>,
+    child: P<'db, Node<'db>>,
     child_start_line: usize,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> bool {
     if parent.kind() == Kind::ConditionalExpression
         && (child == parent.as_conditional_expression().when_true
@@ -1122,11 +1135,11 @@ pub(crate) fn child_is_unindented_branch_of_conditional_expression(
 }
 
 // indent.go:800
-pub(crate) fn argument_starts_on_same_line_as_previous_argument(
-    parent: P<Node>,
-    child: P<Node>,
+pub(crate) fn argument_starts_on_same_line_as_previous_argument<'db>(
+    parent: P<'db, Node<'db>>,
+    child: P<'db, Node<'db>>,
     child_start_line: usize,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> bool {
     if ast::is_call_expression(parent) || ast::is_new_expression(parent) {
         if parent.arguments().is_empty() {

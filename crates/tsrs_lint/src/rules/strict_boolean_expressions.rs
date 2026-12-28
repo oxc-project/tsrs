@@ -108,12 +108,12 @@ struct StrictBooleanExpressionsOptions {
     allow_string: bool,
 }
 
-pub struct StrictBooleanExpressions {
+pub struct StrictBooleanExpressions<'db> {
     options: StrictBooleanExpressionsOptions,
-    traversed_nodes: FxHashSet<P<Node>>,
+    traversed_nodes: FxHashSet<P<'db, Node<'db>>>,
 }
 
-impl StrictBooleanExpressions {
+impl StrictBooleanExpressions<'_> {
     pub fn new(options: &Value) -> Result<Self, String> {
         let object = match options {
             Value::Null => None,
@@ -141,8 +141,8 @@ impl StrictBooleanExpressions {
     }
 }
 
-impl Rule for StrictBooleanExpressions {
-    fn initialize(&mut self, context: &mut RuleContext<'_>) {
+impl<'db> Rule<'db> for StrictBooleanExpressions<'db> {
+    fn initialize(&mut self, context: &mut RuleContext<'db, '_>) {
         let options = context.program.options();
         if !options.get_strict_option_value(options.strict_null_checks) {
             context.report_range(Range { pos: 0, end: 0 }, MessageId::NoStrictNullCheck.message());
@@ -165,7 +165,7 @@ impl Rule for StrictBooleanExpressions {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         match node.kind() {
             Kind::IfStatement | Kind::WhileStatement | Kind::DoStatement => {
                 traverse_node(
@@ -257,7 +257,10 @@ impl Rule for StrictBooleanExpressions {
     }
 }
 
-fn find_truthiness_asserted_argument(checker: &mut Checker, node: P<Node>) -> Option<P<Node>> {
+fn find_truthiness_asserted_argument<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let call = node.as_call_expression();
     let arguments = call.arguments.nodes();
     let arguments = &arguments[..arguments
@@ -283,11 +286,11 @@ fn find_truthiness_asserted_argument(checker: &mut Checker, node: P<Node>) -> Op
     None
 }
 
-fn find_truthiness_asserted_argument_in_union_signatures(
-    checker: &mut Checker,
-    union_types: &[P<Type>],
-    arguments: &[P<Node>],
-) -> Option<P<Node>> {
+fn find_truthiness_asserted_argument_in_union_signatures<'db>(
+    checker: &mut Checker<'db>,
+    union_types: &[P<'db, Type<'db>>],
+    arguments: &[P<'db, Node<'db>>],
+) -> Option<P<'db, Node<'db>>> {
     for &t in union_types {
         for &signature in checker.get_signatures_of_type(t, SignatureKind::Call) {
             let predicate = checker.get_type_predicate_of_signature_exported(signature);
@@ -301,10 +304,10 @@ fn find_truthiness_asserted_argument_in_union_signatures(
     None
 }
 
-fn find_truthiness_asserted_argument_in_predicate(
-    predicate: Option<P<TypePredicate>>,
-    arguments: &[P<Node>],
-) -> Option<P<Node>> {
+fn find_truthiness_asserted_argument_in_predicate<'db>(
+    predicate: Option<P<'db, TypePredicate<'db>>>,
+    arguments: &[P<'db, Node<'db>>],
+) -> Option<P<'db, Node<'db>>> {
     let predicate = predicate?;
     if predicate.kind() != TypePredicateKind::AssertsIdentifier || predicate.type_().is_some() {
         return None;
@@ -312,20 +315,20 @@ fn find_truthiness_asserted_argument_in_predicate(
     arguments.get(predicate.parameter_index()?).copied()
 }
 
-fn check_node(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
+fn check_node<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
     options: StrictBooleanExpressionsOptions,
 ) {
     let node_type = utils::get_constrained_type_at_location(context.checker, node);
     check_condition(context, node, utils::union_type_parts(&node_type), options);
 }
 
-fn traverse_logical_expression(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
+fn traverse_logical_expression<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
     options: StrictBooleanExpressionsOptions,
-    traversed: &mut FxHashSet<P<Node>>,
+    traversed: &mut FxHashSet<P<'db, Node<'db>>>,
     is_condition: bool,
 ) {
     let expression = node.as_binary_expression();
@@ -333,11 +336,11 @@ fn traverse_logical_expression(
     traverse_node(context, expression.right(), options, traversed, is_condition);
 }
 
-fn traverse_node(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
+fn traverse_node<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
     options: StrictBooleanExpressionsOptions,
-    traversed: &mut FxHashSet<P<Node>>,
+    traversed: &mut FxHashSet<P<'db, Node<'db>>>,
     is_condition: bool,
 ) {
     if !traversed.insert(node) {
@@ -383,7 +386,7 @@ struct TypeInfo {
     is_enum: bool,
 }
 
-fn analyze_type_parts(types: &[P<Type>]) -> TypeInfo {
+fn analyze_type_parts<'db>(types: &[P<'db, Type<'db>>]) -> TypeInfo {
     let mut info = TypeInfo::default();
     let mut variants = Vec::new();
     let mut met_not_truthy = false;
@@ -417,7 +420,7 @@ fn analyze_type_parts(types: &[P<Type>]) -> TypeInfo {
     info
 }
 
-fn analyze_type_part(t: P<Type>) -> TypeInfo {
+fn analyze_type_part<'db>(t: P<'db, Type<'db>>) -> TypeInfo {
     let mut info = TypeInfo::default();
     let flags = t.flags();
     // A primitive intersected with an object type, such as a branded primitive
@@ -490,10 +493,10 @@ fn analyze_type_part(t: P<Type>) -> TypeInfo {
     info
 }
 
-fn check_condition(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    types: &[P<Type>],
+fn check_condition<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    types: &[P<'db, Type<'db>>],
     options: StrictBooleanExpressionsOptions,
 ) {
     let info = analyze_type_parts(types);

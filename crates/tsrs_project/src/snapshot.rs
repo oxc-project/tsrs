@@ -45,8 +45,8 @@ use crate::watch::WatchedFiles;
 
 // Shared as `Arc<Snapshot>`; Go's explicit `ref`/`Deref` counts are kept (they release parse cache entries and
 // programs), the `Arc` only keeps the memory alive (docs/LSP.md "Threading model").
-pub struct Snapshot {
-    host: Arc<SnapshotHost>,
+pub struct Snapshot<'db> {
+    host: Arc<SnapshotHost<'db>>,
     pub(crate) id: u64,
     pub(crate) parent_id: u64,
     ref_count: AtomicU32,
@@ -55,11 +55,11 @@ pub struct Snapshot {
 
     // Immutable state, cloned between snapshots
     pub fs: Arc<SnapshotFS>,
-    pub project_collection: Arc<ProjectCollection>,
-    pub config_file_registry: Arc<ConfigFileRegistry>,
+    pub project_collection: Arc<ProjectCollection<'db>>,
+    pub config_file_registry: Arc<ConfigFileRegistry<'db>>,
     pub(crate) auto_imports: Option<Arc<autoimport::Registry>>,
     pub(crate) auto_imports_watch: Option<Arc<WatchedFiles<FxHashMap<Path, String>>>>,
-    compiler_options_for_inferred_projects: Option<P<CompilerOptions>>,
+    compiler_options_for_inferred_projects: Option<P<'db, CompilerOptions>>,
     inferred_project_content_mappers: Vec<Mapper>,
     pub(crate) inferred_project_content_mapper_extensions: Vec<String>,
     user_preferences: UserPreferences,
@@ -72,10 +72,10 @@ pub struct Snapshot {
     // supplied by an API update rather than the session host filesystem.
     pub(crate) file_system_override: bool,
 
-    created_programs: Vec<Option<Shared<Project>>>,
+    created_programs: Vec<Option<Shared<Project<'db>>>>,
 }
 
-impl Snapshot {
+impl Snapshot<'_> {
     // snapshot.go:62
     pub(crate) fn content_mapper_watch_state(&self) -> (Vec<String>, Arc<Set<Path>>) {
         self.content_mapper_watch_state
@@ -102,18 +102,18 @@ impl Snapshot {
     }
 }
 
-impl SnapshotHost {
+impl<'db> SnapshotHost<'db> {
     // snapshot.go:84
     pub(crate) fn new_snapshot(
         self: &Arc<Self>,
         id: u64,
         fs: Arc<SnapshotFS>,
-        config_file_registry: Arc<ConfigFileRegistry>,
-        compiler_options_for_inferred_projects: Option<P<CompilerOptions>>,
+        config_file_registry: Arc<ConfigFileRegistry<'db>>,
+        compiler_options_for_inferred_projects: Option<P<'db, CompilerOptions>>,
         user_preferences: UserPreferences,
         auto_imports: Option<Arc<autoimport::Registry>>,
         auto_imports_watch: Option<Arc<WatchedFiles<FxHashMap<Path, String>>>>,
-    ) -> Snapshot {
+    ) -> Snapshot<'db> {
         let overlays = snapshot_overlays(&fs);
         let line_map_fs = Arc::clone(&fs);
         Snapshot {
@@ -157,42 +157,42 @@ fn snapshot_overlays(fs: &SnapshotFS) -> OverlayMap {
 }
 
 // Go `ModuleResolverFactory` (API programs only).
-pub trait ModuleResolverFactory: Send + Sync {
+pub trait ModuleResolverFactory<'db>: Send + Sync {
     fn new_resolver(
         &self,
         ctx: &Context,
-        options: ResolverOptions<'static>,
-    ) -> (Box<dyn Resolver>, Box<dyn FnOnce() + Send>);
+        options: ResolverOptions<'db, 'db>,
+    ) -> (Box<dyn Resolver<'db> + 'db>, Box<dyn FnOnce() + Send + 'db>);
 }
 
-pub struct APICreateProgramRequest {
+pub struct APICreateProgramRequest<'db> {
     pub root_file_names: Vec<String>,
-    pub compiler_options: Option<P<CompilerOptions>>,
+    pub compiler_options: Option<P<'db, CompilerOptions>>,
     // Go's nil-able slice: the project's command line keeps nil apart from empty (the API omits nil references and
     // answers `[]` for empty ones).
     pub project_references: Option<Vec<ProjectReference>>,
-    pub config_file_parsing_diagnostics: Vec<P<Diagnostic>>,
-    pub module_resolver_factory: Option<Arc<dyn ModuleResolverFactory>>,
+    pub config_file_parsing_diagnostics: Vec<P<'db, Diagnostic<'db>>>,
+    pub module_resolver_factory: Option<Arc<dyn ModuleResolverFactory<'db> + 'db>>,
     pub module_resolver_id: u64,
 }
 
-pub struct APIReconfigureProgramRequest {
+pub struct APIReconfigureProgramRequest<'db> {
     pub program_id: SyntheticProjectID,
-    pub request: APICreateProgramRequest,
+    pub request: APICreateProgramRequest<'db>,
 }
 
 // API snapshot request, built by tsrs_api's standalone API server (`to_api_snapshot_request`). API sessions attached
 // to the language server are out of scope (docs/LSP.md).
 #[derive(Default)]
-pub struct APISnapshotRequest {
+pub struct APISnapshotRequest<'db> {
     pub user_preferences: Option<UserPreferences>,
     pub prepare_auto_imports: lsproto::DocumentUri,
     pub open_projects: Option<Set<String>>,
     pub close_projects: Option<Set<Path>>,
     pub open_files: Option<FxHashMap<Path, String>>,
     pub close_files: Option<Set<Path>>,
-    pub create_programs: Vec<APICreateProgramRequest>,
-    pub reconfigure_programs: Vec<APIReconfigureProgramRequest>,
+    pub create_programs: Vec<APICreateProgramRequest<'db>>,
+    pub reconfigure_programs: Vec<APIReconfigureProgramRequest<'db>>,
     pub remove_programs: Option<Set<SyntheticProjectID>>,
     pub ensure_programs: Option<Set<ID>>,
     pub ensure_all_programs: bool,
@@ -258,7 +258,7 @@ pub struct ResourceRequest {
 }
 
 #[derive(Default)]
-pub struct SnapshotChange {
+pub struct SnapshotChange<'db> {
     // Go embeds ResourceRequest.
     pub(crate) resource_request: ResourceRequest,
     pub reason: UpdateReason,
@@ -272,20 +272,20 @@ pub struct SnapshotChange {
     // compilerOptionsForInferredProjects is the compiler options to use for inferred projects.
     // It should only be set the value in the next snapshot should be changed. If nil, the
     // value from the previous snapshot will be copied to the new snapshot.
-    pub(crate) compiler_options_for_inferred_projects: Option<P<CompilerOptions>>,
+    pub(crate) compiler_options_for_inferred_projects: Option<P<'db, CompilerOptions>>,
     pub(crate) content_mapper_contributions: Option<ContentMapperContributions>,
     pub new_config: Option<UserPreferences>,
     // ataChanges contains ATA-related changes to apply to projects in the new snapshot.
-    pub ata_changes: FxHashMap<ID, Arc<ATAStateChange>>,
-    pub(crate) api_request: Option<Arc<APISnapshotRequest>>,
+    pub ata_changes: FxHashMap<ID, Arc<ATAStateChange<'db>>>,
+    pub(crate) api_request: Option<Arc<APISnapshotRequest<'db>>>,
     // cleanFileCache triggers cleaning of cached files not referenced by any open project.
     pub clean_file_cache: bool,
 }
 
 // ATAStateChange represents a change to a project's ATA state.
-pub struct ATAStateChange {
+pub struct ATAStateChange<'db> {
     // TypingsInfo is the new typings info for the project.
-    pub(crate) typings_info: Option<Arc<ata::TypingsInfo>>,
+    pub(crate) typings_info: Option<Arc<ata::TypingsInfo<'db>>>,
     // TypingsFiles is the new list of typing files for the project.
     pub(crate) typings_files: Vec<String>,
     // TypingsFilesToWatch is the new list of typing files to watch for changes.
@@ -310,14 +310,14 @@ impl Drop for LogOnPanic<'_> {
     }
 }
 
-impl Snapshot {
+impl<'db> Snapshot<'db> {
     // snapshot.go:115
     pub fn overlays(&self) -> OverlayMap {
         snapshot_overlays(&self.fs)
     }
 
     // snapshot.go:119
-    pub fn created_programs(&self) -> &[Option<Shared<Project>>] {
+    pub fn created_programs(&self) -> &[Option<Shared<Project<'db>>>] {
         &self.created_programs
     }
 
@@ -430,7 +430,7 @@ impl Snapshot {
     }
 
     // snapshot.go:201
-    pub fn get_default_project(&self, uri: &lsproto::DocumentUri) -> Option<Shared<Project>> {
+    pub fn get_default_project(&self, uri: &lsproto::DocumentUri) -> Option<Shared<Project<'db>>> {
         self.project_collection.get_default_project(&uri.path(self.use_case_sensitive_file_names()))
     }
 
@@ -440,7 +440,7 @@ impl Snapshot {
     pub fn get_language_service_projects_containing_file(
         &self,
         uri: &lsproto::DocumentUri,
-    ) -> Vec<Arc<dyn tsrs_ls::Project>> {
+    ) -> Vec<Arc<dyn tsrs_ls::Project<'db> + 'db>> {
         let file_name = uri.file_name();
         let path = (self.host.to_path)(&file_name);
         // TODO!! sheetal may be change this to handle symlinks!!
@@ -505,12 +505,13 @@ impl Snapshot {
     // snapshot.go:431
     pub(crate) fn clone_snapshot(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
-        mut change: SnapshotChange,
+        mut change: SnapshotChange<'db>,
         overlays: OverlayMap,
         session_logger: Option<&dyn Logger>,
-        client: Option<Arc<dyn Client>>,
-    ) -> Arc<Snapshot> {
+        client: Option<Arc<dyn Client + 'db>>,
+    ) -> Arc<Snapshot<'db>> {
         if let Some(api_error) = &self.api_error {
             panic!("cannot clone snapshot with API error: {}", api_error.message);
         }
@@ -725,6 +726,7 @@ impl Snapshot {
             {
                 let command_line = inferred.command_line.unwrap();
                 project_collection_builder.update_inferred_project(
+                    db,
                     command_line.file_names().to_vec(),
                     Some(options),
                     (!command_line.project_references_is_nil())
@@ -736,6 +738,7 @@ impl Snapshot {
             }
             if change.content_mapper_contributions.is_some() {
                 project_collection_builder.did_change_content_mapper_contributions(
+                    db,
                     &logger.fork("DidChangeContentMapperContributions"),
                 );
             }
@@ -748,20 +751,24 @@ impl Snapshot {
             }
 
             if !change.file_changes.is_empty() {
-                project_collection_builder
-                    .did_change_files(&change.file_changes, &logger.fork("DidChangeFiles"));
+                project_collection_builder.did_change_files(
+                    db,
+                    &change.file_changes,
+                    &logger.fork("DidChangeFiles"),
+                );
             }
 
             let mut api_error = None;
             if let Some(api_request) = &change.api_request {
                 api_error = project_collection_builder
-                    .handle_api_request(api_request, &logger.fork("HandleAPIRequest"))
+                    .handle_api_request(db, api_request, &logger.fork("HandleAPIRequest"))
                     .err();
             }
 
             if change.reason == UpdateReason::IdleCleanDiskCache {
                 let retain: Set<Path> = Set::default();
                 project_collection_builder.cleanup_configured_projects(
+                    db,
                     Some(&retain),
                     &logger.fork("cleanupConfiguredProjects"),
                 );
@@ -769,6 +776,7 @@ impl Snapshot {
 
             for uri in &change.resource_request.documents {
                 project_collection_builder.did_request_file(
+                    db,
                     uri,
                     false, /*configuredProjectsOnly*/
                     &logger.fork("DidRequestFile"),
@@ -777,6 +785,7 @@ impl Snapshot {
 
             for uri in &change.resource_request.configured_project_documents {
                 project_collection_builder.did_request_file(
+                    db,
                     uri,
                     true, /*configuredProjectsOnly*/
                     &logger.fork("DidRequestFile (optional)"),
@@ -784,12 +793,16 @@ impl Snapshot {
             }
 
             for project_id in &change.resource_request.projects {
-                project_collection_builder
-                    .did_request_project(project_id, &logger.fork("DidRequestProject"));
+                project_collection_builder.did_request_project(
+                    db,
+                    project_id,
+                    &logger.fork("DidRequestProject"),
+                );
             }
 
             if let Some(project_tree) = &change.resource_request.project_tree {
                 project_collection_builder.did_request_project_trees(
+                    db,
                     project_tree,
                     &logger.fork("DidRequestProjectTrees"),
                 );
@@ -868,7 +881,7 @@ impl Snapshot {
         }
 
         let project_collection = Arc::new(project_collection);
-        let auto_import_host: Arc<dyn autoimport::RegistryCloneHost> =
+        let auto_import_host: Arc<dyn autoimport::RegistryCloneHost<'db> + 'db> =
             Arc::new(new_auto_import_registry_clone_host(
                 Arc::clone(&project_collection),
                 Arc::clone(&store.parse_cache),
@@ -895,6 +908,7 @@ impl Snapshot {
             }
         };
         let auto_imports = old_auto_imports.clone_registry(
+            db,
             ctx,
             &autoimport::RegistryChange {
                 requested_file: prepare_auto_imports,
@@ -1104,7 +1118,7 @@ fn overlay_file_handles(overlays: &OverlayMap) -> FxHashMap<Path, Arc<dyn FileHa
 }
 
 // ls.Host
-impl tsrs_ls::Host for Snapshot {
+impl tsrs_ls::Host for Snapshot<'_> {
     // snapshot.go:270
     fn use_case_sensitive_file_names(&self) -> bool {
         self.fs.fs.use_case_sensitive_file_names()
@@ -1188,7 +1202,7 @@ impl tsrs_ls::Host for Snapshot {
     }
 }
 
-impl Snapshot {
+impl Snapshot<'_> {
     fn use_case_sensitive_file_names(&self) -> bool {
         tsrs_ls::Host::use_case_sensitive_file_names(self)
     }

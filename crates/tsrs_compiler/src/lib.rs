@@ -56,3 +56,7 @@ pub use program_emit::{
 pub use programlike::{ProgramLike, get_diagnostics_of_any_program_like};
 pub use programregions::ProgramRegions;
 pub use tsrs_checker::sitecount::dump as dump_site_counts;
+
+mod storage;
+pub use storage::{ProgramDb, ProgramStorage, with_session};
+pub use tsrs_tsoptions::ConfigStorage;

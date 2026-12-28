@@ -78,7 +78,7 @@ pub fn obj() -> Obj {
 }
 
 /// Go `literalValueToJSON`.
-pub(crate) fn literal_value_to_json(value: Option<LiteralValue>) -> Value {
+pub(crate) fn literal_value_to_json(value: Option<LiteralValue<'_>>) -> Value {
     match value {
         Some(LiteralValue::String(s)) => Value::String(js_string_for_json(s).into_owned()),
         Some(LiteralValue::Number(n)) => {

@@ -17,21 +17,21 @@ pub struct NoUnnecessaryTypeAssertion {
     types_to_ignore: Vec<String>,
 }
 
-fn pos(node: P<Node>) -> u32 {
+fn pos<'db>(node: P<'db, Node<'db>>) -> u32 {
     node.pos().expect_source("parsed assertion node")
 }
-fn end(node: P<Node>) -> u32 {
+fn end<'db>(node: P<'db, Node<'db>>) -> u32 {
     node.end().expect_source("parsed assertion node")
 }
 
 fn remove(range: Range) -> Fix {
     Fix { range, text: String::new() }
 }
-fn token_range(context: &RuleContext<'_>, at: u32) -> Range {
+fn token_range(context: &RuleContext<'_, '_>, at: u32) -> Range {
     let range = tsrs_scanner::get_range_of_token_at_position(context.source_file, at);
     Range { pos: range.source_pos().unwrap(), end: range.source_end().unwrap() }
 }
-fn is_literal(ty: P<Type>) -> bool {
+fn is_literal<'db>(ty: P<'db, Type<'db>>) -> bool {
     ty.flags().intersects(
         TypeFlags::StringLiteral
             | TypeFlags::NumberLiteral
@@ -39,13 +39,13 @@ fn is_literal(ty: P<Type>) -> bool {
             | TypeFlags::BooleanLiteral,
     )
 }
-fn is_const_assertion(node: P<Node>) -> bool {
+fn is_const_assertion<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TypeReference && {
         let name = node.as_type_reference_node().type_name;
         name.kind() == Kind::Identifier && name.text() == "const"
     }
 }
-fn conceptually_literal(node: P<Node>) -> bool {
+fn conceptually_literal<'db>(node: P<'db, Node<'db>>) -> bool {
     let node = ast::skip_parentheses(node);
     matches!(
         node.kind(),
@@ -68,28 +68,31 @@ fn conceptually_literal(node: P<Node>) -> bool {
             | Kind::TemplateExpression
     )
 }
-fn parent_through_parens(node: P<Node>) -> Option<P<Node>> {
+fn parent_through_parens<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     let mut parent = node.parent();
     while parent.is_some_and(|parent| parent.kind() == Kind::ParenthesizedExpression) {
         parent = parent.unwrap().parent();
     }
     parent
 }
-fn original_expression(node: P<Node>) -> P<Node> {
+fn original_expression<'db>(node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     let mut current = ast::skip_parentheses(node.expression().unwrap());
     while matches!(current.kind(), Kind::AsExpression | Kind::TypeAssertionExpression) {
         current = ast::skip_parentheses(current.expression().unwrap());
     }
     current
 }
-fn context_sensitive_call(node: P<Node>) -> bool {
+fn context_sensitive_call<'db>(node: P<'db, Node<'db>>) -> bool {
     matches!(
         node.kind(),
         Kind::CallExpression | Kind::NewExpression | Kind::TaggedTemplateExpression
     ) || (node.kind() == Kind::AwaitExpression
         && context_sensitive_call(ast::skip_parentheses(node.expression().unwrap())))
 }
-fn type_arguments(context: &mut RuleContext<'_>, ty: P<Type>) -> &'static [P<Type>] {
+fn type_arguments<'db>(
+    context: &mut RuleContext<'db, '_>,
+    ty: P<'db, Type<'db>>,
+) -> &'db [P<'db, Type<'db>>] {
     if let Some(alias) = ty.alias()
         && !alias.type_arguments().is_empty()
     {
@@ -100,12 +103,12 @@ fn type_arguments(context: &mut RuleContext<'_>, ty: P<Type>) -> &'static [P<Typ
     }
     context.checker.get_type_arguments(ty)
 }
-fn type_contains(
-    context: &mut RuleContext<'_>,
-    ty: P<Type>,
+fn type_contains<'db>(
+    context: &mut RuleContext<'db, '_>,
+    ty: P<'db, Type<'db>>,
     flags: TypeFlags,
-    seen: &mut FxHashSet<P<Type>>,
-    active_signatures: &mut FxHashSet<P<Signature>>,
+    seen: &mut FxHashSet<P<'db, Type<'db>>>,
+    active_signatures: &mut FxHashSet<P<'db, Signature<'db>>>,
 ) -> bool {
     if !seen.insert(ty) {
         return false;
@@ -146,15 +149,23 @@ fn type_contains(
     }
     false
 }
-fn contains_flags(context: &mut RuleContext<'_>, ty: P<Type>, flags: TypeFlags) -> bool {
+fn contains_flags<'db>(
+    context: &mut RuleContext<'db, '_>,
+    ty: P<'db, Type<'db>>,
+    flags: TypeFlags,
+) -> bool {
     type_contains(context, ty, flags, &mut FxHashSet::default(), &mut FxHashSet::default())
 }
-fn has_index_signature(context: &mut RuleContext<'_>, ty: P<Type>) -> bool {
+fn has_index_signature<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db>>) -> bool {
     utils::union_type_parts(&ty)
         .iter()
         .any(|&part| !context.checker.get_index_infos_of_type_exported(part).is_empty())
 }
-fn same_properties(context: &mut RuleContext<'_>, uncast: P<Type>, cast: P<Type>) -> bool {
+fn same_properties<'db>(
+    context: &mut RuleContext<'db, '_>,
+    uncast: P<'db, Type<'db>>,
+    cast: P<'db, Type<'db>>,
+) -> bool {
     let uncast_properties = context.checker.get_properties_of_type(uncast);
     let cast_properties = context.checker.get_properties_of_type(cast);
     if uncast_properties.len() != cast_properties.len() {
@@ -169,13 +180,17 @@ fn same_properties(context: &mut RuleContext<'_>, uncast: P<Type>, cast: P<Type>
         })
     })
 }
-fn same_arguments(context: &mut RuleContext<'_>, uncast: P<Type>, cast: P<Type>) -> bool {
+fn same_arguments<'db>(
+    context: &mut RuleContext<'db, '_>,
+    uncast: P<'db, Type<'db>>,
+    cast: P<'db, Type<'db>>,
+) -> bool {
     type_arguments(context, uncast) == type_arguments(context, cast)
 }
-fn has_undefined_constituent(ty: P<Type>) -> bool {
+fn has_undefined_constituent<'db>(ty: P<'db, Type<'db>>) -> bool {
     utils::union_type_parts(&ty).iter().any(|part| part.flags().intersects(TypeFlags::Undefined))
 }
-fn equivalent_ignoring_undefined(uncast: P<Type>, cast: P<Type>) -> bool {
+fn equivalent_ignoring_undefined<'db>(uncast: P<'db, Type<'db>>, cast: P<'db, Type<'db>>) -> bool {
     let uncast_parts: FxHashSet<_> = utils::union_type_parts(&uncast)
         .iter()
         .copied()
@@ -193,17 +208,17 @@ fn equivalent_ignoring_undefined(uncast: P<Type>, cast: P<Type>) -> bool {
     }
     uncast_parts.len() == count
 }
-fn empty_object(context: &mut RuleContext<'_>, ty: P<Type>) -> bool {
+fn empty_object<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db>>) -> bool {
     ty.flags().intersects(TypeFlags::NonPrimitive)
         || (context.checker.get_properties_of_type(ty).is_empty()
             && context.checker.get_signatures_of_type(ty, SignatureKind::Call).is_empty()
             && context.checker.get_signatures_of_type(ty, SignatureKind::Construct).is_empty()
             && context.checker.get_index_infos_of_type_exported(ty).is_empty())
 }
-fn phantom_arguments(context: &mut RuleContext<'_>, ty: P<Type>) -> bool {
+fn phantom_arguments<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db>>) -> bool {
     empty_object(context, ty) && !type_arguments(context, ty).is_empty()
 }
-fn receiver_of_write_access(node: P<Node>) -> bool {
+fn receiver_of_write_access<'db>(node: P<'db, Node<'db>>) -> bool {
     let mut current = parent_through_parens(node);
     while let Some(access) = current.filter(|&node| ast::is_access_expression(node)) {
         if ast::is_write_access(access) {
@@ -213,7 +228,7 @@ fn receiver_of_write_access(node: P<Node>) -> bool {
     }
     false
 }
-fn element_access_argument(mut node: P<Node>) -> bool {
+fn element_access_argument<'db>(mut node: P<'db, Node<'db>>) -> bool {
     let mut parent = node.parent();
     while let Some(next) = parent.filter(|parent| parent.kind() == Kind::ParenthesizedExpression) {
         node = next;
@@ -224,16 +239,16 @@ fn element_access_argument(mut node: P<Node>) -> bool {
             && parent.as_element_access_expression().argument_expression() == node
     })
 }
-fn has_enum_type(ty: P<Type>) -> bool {
+fn has_enum_type<'db>(ty: P<'db, Type<'db>>) -> bool {
     ty.flags().intersects(TypeFlags::EnumLike)
         || ty.flags().intersects(TypeFlags::Union | TypeFlags::Intersection)
             && ty.types().iter().any(|&part| has_enum_type(part))
 }
-fn constrained_to(
-    context: &mut RuleContext<'_>,
-    source: P<Type>,
-    target: P<Type>,
-    seen: &mut FxHashSet<P<Type>>,
+fn constrained_to<'db>(
+    context: &mut RuleContext<'db, '_>,
+    source: P<'db, Type<'db>>,
+    target: P<'db, Type<'db>>,
+    seen: &mut FxHashSet<P<'db, Type<'db>>>,
 ) -> bool {
     if source == target {
         return true;
@@ -250,9 +265,9 @@ fn constrained_to(
     source.flags().intersects(TypeFlags::Intersection)
         && source.types().iter().any(|&part| constrained_to(context, part, target, seen))
 }
-fn generic_inference_parameter(
-    context: &mut RuleContext<'_>,
-    call: P<Node>,
+fn generic_inference_parameter<'db>(
+    context: &mut RuleContext<'db, '_>,
+    call: P<'db, Node<'db>>,
     argument_index: usize,
     element_path: &[usize],
 ) -> bool {
@@ -286,7 +301,10 @@ fn generic_inference_parameter(
     }
     contains_flags(context, ty, TypeFlags::TypeVariable | TypeFlags::Index)
 }
-fn nested_array_generic_argument(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn nested_array_generic_argument<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let mut path = Vec::new();
     let mut child = node;
     for current in std::iter::successors(node.parent(), |node| node.parent()) {
@@ -333,7 +351,10 @@ fn nested_array_generic_argument(context: &mut RuleContext<'_>, node: P<Node>) -
     }
     false
 }
-fn property_in_inferred_callback_return(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn property_in_inferred_callback_return<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let Some(property) = parent_through_parens(node).filter(|parent| {
         parent.kind() == Kind::PropertyAssignment
             && parent.initializer().map(ast::skip_parentheses) == Some(node)
@@ -351,7 +372,10 @@ fn property_in_inferred_callback_return(context: &mut RuleContext<'_>, node: P<N
             && in_generic_context(context, node)
     })
 }
-fn destructuring_default(mut target: P<Node>, path: &[String]) -> Option<P<Node>> {
+fn destructuring_default<'db>(
+    mut target: P<'db, Node<'db>>,
+    path: &[String],
+) -> Option<P<'db, Node<'db>>> {
     for index in (0..path.len()).rev() {
         target = ast::skip_parentheses(target);
         let element = match target.kind() {
@@ -394,12 +418,12 @@ fn destructuring_default(mut target: P<Node>, path: &[String]) -> Option<P<Node>
     }
     None
 }
-fn logical_result_type(
-    context: &mut RuleContext<'_>,
+fn logical_result_type<'db>(
+    context: &mut RuleContext<'db, '_>,
     operator: Kind,
-    left: P<Type>,
-    right: P<Type>,
-) -> P<Type> {
+    left: P<'db, Type<'db>>,
+    right: P<'db, Type<'db>>,
+) -> P<'db, Type<'db>> {
     match operator {
         Kind::AmpersandAmpersandToken
             if context.checker.has_type_facts(left, TypeFacts::Truthy) =>
@@ -445,11 +469,11 @@ fn logical_result_type(
         _ => left,
     }
 }
-fn in_narrowing_assignment(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    mut uncast: P<Type>,
-    mut cast: P<Type>,
+fn in_narrowing_assignment<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    mut uncast: P<'db, Type<'db>>,
+    mut cast: P<'db, Type<'db>>,
 ) -> bool {
     let mut in_literal = false;
     let mut path: Vec<String> = Vec::new();
@@ -617,12 +641,12 @@ fn in_narrowing_assignment(
     }
     false
 }
-fn type_unchanged(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    expression: P<Node>,
-    uncast: P<Type>,
-    cast: P<Type>,
+fn type_unchanged<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    expression: P<'db, Node<'db>>,
+    uncast: P<'db, Type<'db>>,
+    cast: P<'db, Type<'db>>,
 ) -> bool {
     let expression = ast::skip_parentheses(expression);
     if uncast == cast {
@@ -714,7 +738,10 @@ fn type_unchanged(
         && (!contains_flags(context, cast, TypeFlags::TypeVariable | TypeFlags::Index)
             || contains_flags(context, uncast, TypeFlags::TypeVariable | TypeFlags::Index))
 }
-fn uncast_type(context: &mut RuleContext<'_>, node: P<Node>) -> P<Type> {
+fn uncast_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> P<'db, Type<'db>> {
     let expression = ast::skip_parentheses(node.expression().unwrap());
     if expression.kind() == Kind::CallExpression {
         let callee = ast::skip_parentheses(expression.as_call_expression().expression);
@@ -738,7 +765,7 @@ fn uncast_type(context: &mut RuleContext<'_>, node: P<Node>) -> P<Type> {
     }
     context.checker.get_type_at_location(expression)
 }
-fn argument_index(node: P<Node>) -> Option<usize> {
+fn argument_index<'db>(node: P<'db, Node<'db>>) -> Option<usize> {
     let parent = parent_through_parens(node)?;
     if !matches!(parent.kind(), Kind::CallExpression | Kind::NewExpression) {
         return None;
@@ -748,16 +775,16 @@ fn argument_index(node: P<Node>) -> Option<usize> {
         .iter()
         .position(|&argument| argument == node || ast::skip_parentheses(argument) == node)
 }
-fn has_generic_signature(context: &mut RuleContext<'_>, ty: P<Type>) -> bool {
+fn has_generic_signature<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db>>) -> bool {
     context
         .checker
         .get_signatures_of_type(ty, SignatureKind::Call)
         .iter()
         .any(|signature| !signature.type_parameters().is_empty())
 }
-fn is_generic_call_with_inferred_type_arguments(
-    context: &mut RuleContext<'_>,
-    mut expression: P<Node>,
+fn is_generic_call_with_inferred_type_arguments<'db>(
+    context: &mut RuleContext<'db, '_>,
+    mut expression: P<'db, Node<'db>>,
 ) -> bool {
     loop {
         expression = ast::skip_parentheses(expression);
@@ -791,7 +818,11 @@ fn is_generic_call_with_inferred_type_arguments(
         }
     }
 }
-fn generic_mismatch(context: &mut RuleContext<'_>, uncast: P<Type>, contextual: P<Type>) -> bool {
+fn generic_mismatch<'db>(
+    context: &mut RuleContext<'db, '_>,
+    uncast: P<'db, Type<'db>>,
+    contextual: P<'db, Type<'db>>,
+) -> bool {
     context.checker.get_properties_of_type(contextual).iter().any(|&property| {
         let contextual_type = context.checker.get_type_of_symbol_exported(property);
         if !has_generic_signature(context, contextual_type) {
@@ -805,7 +836,10 @@ fn generic_mismatch(context: &mut RuleContext<'_>, uncast: P<Type>, contextual: 
         !has_generic_signature(context, uncast_type)
     })
 }
-fn argument_to_overloaded_function(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn argument_to_overloaded_function<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let Some(index) = argument_index(node) else {
         return false;
     };
@@ -837,7 +871,7 @@ fn argument_to_overloaded_function(context: &mut RuleContext<'_>, node: P<Node>)
     }
     false
 }
-fn in_generic_context(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn in_generic_context<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> bool {
     let mut seen_function = false;
     for current in std::iter::successors(node.parent(), |current| current.parent()) {
         if current.kind() == Kind::FunctionDeclaration {
@@ -885,7 +919,7 @@ fn in_generic_context(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
     }
     false
 }
-fn skip_parent_contextual_any(node: P<Node>) -> bool {
+fn skip_parent_contextual_any<'db>(node: P<'db, Node<'db>>) -> bool {
     parent_through_parens(node).is_some_and(|parent| {
         matches!(
             parent.kind(),
@@ -897,11 +931,11 @@ fn skip_parent_contextual_any(node: P<Node>) -> bool {
         )
     })
 }
-fn property_type_shared_by_every_member(
-    context: &mut RuleContext<'_>,
-    object: P<Type>,
-    property: P<Node>,
-) -> Option<P<Type>> {
+fn property_type_shared_by_every_member<'db>(
+    context: &mut RuleContext<'db, '_>,
+    object: P<'db, Type<'db>>,
+    property: P<'db, Node<'db>>,
+) -> Option<P<'db, Type<'db>>> {
     let name = property.name().and_then(ast::try_get_text_of_property_name)?;
     let object = context.checker.get_non_nullable_type(object);
     let mut shared = None;
@@ -915,7 +949,10 @@ fn property_type_shared_by_every_member(
     }
     shared
 }
-fn problematic_property_context(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn problematic_property_context<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let Some(parent) = parent_through_parens(node).filter(|parent| {
         parent.kind() == Kind::PropertyAssignment
             && parent.initializer().map(ast::skip_parentheses) == Some(node)
@@ -954,12 +991,12 @@ fn problematic_property_context(context: &mut RuleContext<'_>, node: P<Node>) ->
             && parent.parent().is_some_and(|parent| parent.kind() == Kind::SatisfiesExpression))
     })
 }
-fn skip_contextual_fallback(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
+fn skip_contextual_fallback<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
     cast_any: bool,
-    uncast: P<Type>,
-    cast: P<Type>,
+    uncast: P<'db, Type<'db>>,
+    cast: P<'db, Type<'db>>,
 ) -> bool {
     let parent = parent_through_parens(node);
     if in_narrowing_assignment(context, node, uncast, cast) {
@@ -1008,7 +1045,7 @@ fn skip_contextual_fallback(
         && parent.is_none_or(|parent| parent.kind() != Kind::PropertyAssignment)
 }
 
-fn assertion_fixes(context: &RuleContext<'_>, node: P<Node>) -> Vec<Fix> {
+fn assertion_fixes<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> Vec<Fix> {
     if let Some(mut range) = jsdoc_assertion_range(context, node) {
         while range.end < pos(node.expression().unwrap())
             && utils::is_str_white_space(char::from(
@@ -1069,7 +1106,7 @@ fn assertion_fixes(context: &RuleContext<'_>, node: P<Node>) -> Vec<Fix> {
     }
     fixes
 }
-fn angle_range(context: &RuleContext<'_>, node: P<Node>) -> Range {
+fn angle_range<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> Range {
     let storage = tsrs_scanner::TokenStorage::default();
     let mut scanner = storage.scanner_for_source_file(&context.source_file, pos(node));
     let start = scanner.token_range().source_pos().unwrap();
@@ -1098,7 +1135,7 @@ fn unnecessary_diagnostic(range: Range) -> Diagnostic {
     }
 }
 fn report_with_fixes(
-    context: &mut RuleContext<'_>,
+    context: &mut RuleContext<'_, '_>,
     mut diagnostic: Diagnostic,
     fixes: impl FnOnce() -> Vec<Fix>,
 ) {
@@ -1107,7 +1144,10 @@ fn report_with_fixes(
     }
     context.report_diagnostic(diagnostic);
 }
-fn jsdoc_assertion_range(context: &RuleContext<'_>, node: P<Node>) -> Option<Range> {
+fn jsdoc_assertion_range<'db>(
+    context: &RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> Option<Range> {
     if !ast::is_in_js_file(node) || pos(node.type_node()?) >= pos(node.expression()?) {
         return None;
     }
@@ -1119,21 +1159,21 @@ fn jsdoc_assertion_range(context: &RuleContext<'_>, node: P<Node>) -> Option<Ran
     let (begin, end) = (before.rfind("/**")?, before.rfind("*/")?);
     (end >= begin).then_some(Range { pos: start + begin as u32, end: start + end as u32 + 2 })
 }
-fn assertion_range(context: &RuleContext<'_>, node: P<Node>) -> Range {
+fn assertion_range<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> Range {
     jsdoc_assertion_range(context, node)
         .unwrap_or_else(|| trim_node_range(context.source_file, node))
 }
-fn report_unnecessary(context: &mut RuleContext<'_>, node: P<Node>) {
+fn report_unnecessary<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
     let fixes = if context.options.fix { assertion_fixes(context, node) } else { Vec::new() };
     context.report_diagnostic(Diagnostic {
         fixes,
         ..unnecessary_diagnostic(assertion_range(context, node))
     });
 }
-fn report_double_assertion(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    contextual: Option<P<Type>>,
+fn report_double_assertion<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    contextual: Option<P<'db, Type<'db>>>,
 ) -> bool {
     let inner = ast::skip_parentheses(node.expression().unwrap());
     if !matches!(inner.kind(), Kind::AsExpression | Kind::TypeAssertionExpression) {
@@ -1180,7 +1220,10 @@ fn report_double_assertion(
     context.report_diagnostic(Diagnostic { fixes, ..diagnostic });
     true
 }
-fn possibly_used_before_assigned(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn possibly_used_before_assigned<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let declaration = context
         .checker
         .get_symbol_at_location_exported(node)
@@ -1235,7 +1278,7 @@ fn possibly_used_before_assigned(context: &mut RuleContext<'_>, node: P<Node>) -
     }
     false
 }
-fn has_nullable_type_flags(ty: P<Type>) -> bool {
+fn has_nullable_type_flags<'db>(ty: P<'db, Type<'db>>) -> bool {
     utils::union_type_parts(&ty).iter().any(|part| {
         part.flags().intersects(
             TypeFlags::Any
@@ -1247,11 +1290,11 @@ fn has_nullable_type_flags(ty: P<Type>) -> bool {
     })
 }
 
-fn nullable_for_nonnull(context: &mut RuleContext<'_>, ty: P<Type>) -> bool {
+fn nullable_for_nonnull<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db>>) -> bool {
     context.checker.is_nullable_type(ty) || has_nullable_type_flags(ty)
 }
 
-fn check_nonnull(context: &mut RuleContext<'_>, node: P<Node>) {
+fn check_nonnull<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
     let expression = ast::skip_parentheses(node.expression().unwrap());
     if parent_through_parens(node).is_some_and(|parent| ast::is_assignment_expression(parent, true))
     {
@@ -1347,7 +1390,7 @@ impl NoUnnecessaryTypeAssertion {
         Ok(Self { check_literal_const_assertions, types_to_ignore })
     }
 
-    fn check_assertion(&self, context: &mut RuleContext<'_>, node: P<Node>) {
+    fn check_assertion<'db>(&self, context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
         let type_node = ast::skip_type_parentheses(node.type_node().unwrap());
         let type_range = trim_node_range(context.source_file, type_node);
         let type_text =
@@ -1454,7 +1497,7 @@ impl NoUnnecessaryTypeAssertion {
         report_double_assertion(context, node, contextual);
     }
 }
-impl Rule for NoUnnecessaryTypeAssertion {
+impl<'db> Rule<'db> for NoUnnecessaryTypeAssertion {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -1463,7 +1506,12 @@ impl Rule for NoUnnecessaryTypeAssertion {
             )
         )
     }
-    fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(
+        &mut self,
+        listener: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         match listener {
             Listener::Enter(Kind::NonNullExpression) => check_nonnull(context, node),
             Listener::Enter(Kind::AsExpression | Kind::TypeAssertionExpression) => {

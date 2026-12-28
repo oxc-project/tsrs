@@ -42,7 +42,7 @@ impl DocumentIdentifier {
 }
 
 /// Go `NewProjectResponse`.
-fn project_response(p: &Project) -> Value {
+fn project_response(p: &Project<'_>) -> Value {
     let command_line = p.command_line.expect("project_response called with unloaded project");
     let config_file_name =
         (p.kind == tsrs_project::Kind::Configured).then(|| s(p.config_file_name().to_string()));
@@ -56,11 +56,11 @@ fn project_response(p: &Project) -> Value {
         .build()
 }
 
-fn same_project(a: &Shared<Project>, b: &Shared<Project>) -> bool {
-    std::ptr::eq::<Project>(&raw const **a, &raw const **b)
+fn same_project<'db>(a: &Shared<Project<'db>>, b: &Shared<Project<'db>>) -> bool {
+    std::ptr::eq::<Project<'db>>(&raw const **a, &raw const **b)
 }
 
-fn same_program(a: &Project, b: &Project) -> bool {
+fn same_program<'db>(a: &Project<'db>, b: &Project<'db>) -> bool {
     match (a.get_program(), b.get_program()) {
         (Some(x), Some(y)) => std::sync::Arc::ptr_eq(&x, &y),
         (None, None) => true,
@@ -69,7 +69,7 @@ fn same_program(a: &Project, b: &Project) -> bool {
 }
 
 /// Go `computeSnapshotChanges`.
-fn compute_snapshot_changes(prev: &Snapshot, next: &Snapshot) -> Value {
+fn compute_snapshot_changes<'db>(prev: &Snapshot<'db>, next: &Snapshot<'db>) -> Value {
     let prev_projects = prev.project_collection.projects_by_id();
     let next_projects = next.project_collection.projects_by_id();
     let mut removed = Vec::new();
@@ -96,7 +96,7 @@ fn compute_snapshot_changes(prev: &Snapshot, next: &Snapshot) -> Value {
                     match new_files.get(path) {
                         None => deleted_files.push(path),
                         Some(new_file)
-                            if !std::ptr::eq::<tsrs_ast::SourceFile>(
+                            if !std::ptr::eq::<tsrs_ast::SourceFile<'db>>(
                                 &raw const **old_file,
                                 &raw const **new_file,
                             ) =>
@@ -139,14 +139,14 @@ struct RequestEcho {
 }
 
 /// Go `languageServerSnapshotUpdate`.
-struct LanguageServerSnapshotUpdate {
-    request: Arc<APISnapshotRequest>,
+struct LanguageServerSnapshotUpdate<'db> {
+    request: Arc<APISnapshotRequest<'db>>,
     open_state: OpenState,
 }
 
-impl LanguageServerSnapshotUpdate {
+impl<'db> LanguageServerSnapshotUpdate<'db> {
     /// Go `languageServerSnapshotUpdate.commit`.
-    fn commit(&self, state: &mut LanguageServerState, snapshot: &Snapshot) {
+    fn commit(&self, state: &mut LanguageServerState, snapshot: &Snapshot<'db>) {
         state.open_state = self.open_state.clone();
         if let Some(remove_programs) = &self.request.remove_programs {
             #[expect(
@@ -168,13 +168,14 @@ impl LanguageServerSnapshotUpdate {
     }
 }
 
-impl Session {
+impl<'db> Session<'db> {
     fn create_programs_request(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         item: &Value,
         what: &str,
         i: usize,
-    ) -> ApiResult<APICreateProgramRequest> {
+    ) -> ApiResult<APICreateProgramRequest<'db>> {
         if matches!(item, Value::Null) {
             return Err(ApiError::client(format!("{what}[{i}] must not be null")));
         }
@@ -188,7 +189,7 @@ impl Session {
         let options = crate::raw_options::compiler_options_from_raw(p.get("compilerOptions"), cwd)?;
         let mut request = APICreateProgramRequest {
             root_file_names,
-            compiler_options: Some(P::new(options)),
+            compiler_options: Some(P::new_owned(db, options)),
             project_references: None,
             config_file_parsing_diagnostics: Vec::new(),
             module_resolver_factory: None,
@@ -217,7 +218,7 @@ impl Session {
         request.config_file_parsing_diagnostics = opts
             .array("configFileParsingDiagnostics")?
             .iter()
-            .map(diagnostic_from_response)
+            .map(|v| diagnostic_from_response(db, v))
             .collect::<ApiResult<_>>()?;
         let resolver = opts.u64("moduleResolver")?;
         if resolver != 0 {
@@ -229,7 +230,11 @@ impl Session {
     }
 
     /// Go `toAPISnapshotRequest`.
-    fn to_api_snapshot_request(&self, p: Params) -> ApiResult<(APISnapshotRequest, RequestEcho)> {
+    fn to_api_snapshot_request(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        p: Params,
+    ) -> ApiResult<(APISnapshotRequest<'db>, RequestEcho)> {
         let cwd = self.current_directory().to_string();
         let mut req = APISnapshotRequest::default();
         for d in DocumentIdentifier::parse_list(p.array("openProjects")?, "openProjects")? {
@@ -270,7 +275,7 @@ impl Session {
         req.create_programs = create
             .iter()
             .enumerate()
-            .map(|(i, item)| self.create_programs_request(item, "createPrograms", i))
+            .map(|(i, item)| self.create_programs_request(db, item, "createPrograms", i))
             .collect::<Result<_, _>>()?;
         let mut reconfigured: Set<SyntheticProjectID> = Set::new();
         for (i, item) in p.array("reconfigurePrograms")?.iter().enumerate() {
@@ -288,7 +293,7 @@ impl Session {
                 )));
             }
             reconfigured.add(program_id.clone());
-            let request = self.create_programs_request(item, "reconfigurePrograms", i)?;
+            let request = self.create_programs_request(db, item, "reconfigurePrograms", i)?;
             req.reconfigure_programs.push(APIReconfigureProgramRequest { program_id, request });
         }
         let remove = p.strings("removePrograms")?;
@@ -344,7 +349,7 @@ impl Session {
     /// Go `reconcileSnapshotOpens`.
     fn reconcile_snapshot_opens(
         &self,
-        req: &mut APISnapshotRequest,
+        req: &mut APISnapshotRequest<'db>,
         base: &OpenState,
     ) -> OpenState {
         let mut state = base.clone();
@@ -395,10 +400,11 @@ impl Session {
     /// Go `toLanguageServerSnapshotUpdate`.
     fn to_language_server_snapshot_update(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         changes: Params,
         state: &LanguageServerState,
-    ) -> ApiResult<(LanguageServerSnapshotUpdate, RequestEcho)> {
-        let (mut request, echo) = self.to_api_snapshot_request(changes)?;
+    ) -> ApiResult<(LanguageServerSnapshotUpdate<'db>, RequestEcho)> {
+        let (mut request, echo) = self.to_api_snapshot_request(db, changes)?;
         let open_state = self.reconcile_snapshot_opens(&mut request, &state.open_state);
 
         if let Some(remove_programs) = &mut request.remove_programs {
@@ -457,8 +463,8 @@ impl Session {
 
     fn snapshot_response(
         &self,
-        snapshot: &Snapshot,
-        base: Option<&Snapshot>,
+        snapshot: &Snapshot<'db>,
+        base: Option<&Snapshot<'db>>,
         echo: &RequestEcho,
     ) -> ApiResult<Value> {
         let cwd = self.current_directory();
@@ -534,7 +540,7 @@ impl Session {
         Ok(out.set("operation", operation.build()).build())
     }
 
-    fn module_resolution_error(snapshot: &Snapshot) -> ApiResult<()> {
+    fn module_resolution_error(snapshot: &Snapshot<'db>) -> ApiResult<()> {
         if let Some(result) =
             snapshot.project_collection.projects().into_iter().find_map(|project| {
                 if let Some(program) = project.get_program()
@@ -555,7 +561,7 @@ impl Session {
     /// registry can serve auto-imports for the requested file and default project.
     fn validate_prepared_auto_imports(
         &self,
-        snapshot: &Snapshot,
+        snapshot: &Snapshot<'db>,
         file: Option<&DocumentIdentifier>,
     ) -> ApiResult<()> {
         let Some(file) = file else { return Ok(()) };
@@ -580,7 +586,7 @@ impl Session {
     fn snapshot_preferences_and_auto_imports(
         &self,
         p: Params,
-        req: &mut APISnapshotRequest,
+        req: &mut APISnapshotRequest<'db>,
     ) -> ApiResult<Option<DocumentIdentifier>> {
         if let Value::Object(config) = p.get("userPreferences") {
             req.user_preferences = Some(lsutil::parse_api_user_preferences(config));
@@ -640,9 +646,11 @@ impl Session {
                 ));
             }
             // retainSnapshotData: the Arc pins the source while its entries are reapplied.
-            let source = self.snapshot_data(params.snapshot).map_err(|e| wrapped(&e.message))?;
+            let source = self
+                .with_snapshot_data(params.snapshot, |sd| sd.file_system.clone())
+                .map_err(|e| wrapped(&e.message))?;
             base = requestfs::rebase(
-                source.file_system.as_ref(),
+                source.as_ref(),
                 base.as_ref(),
                 &ScopedFs::wrap(self.fs()),
                 base_contents,
@@ -669,11 +677,15 @@ impl Session {
         Ok(Some(Arc::new(fs)))
     }
 
-    pub(crate) fn handle_create_snapshot(&self, p: Params) -> ApiResult<Value> {
+    pub(crate) fn handle_create_snapshot(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        p: Params,
+    ) -> ApiResult<Value> {
         if !matches!(p.0, Value::Null) {
             p.object()?;
         }
-        let (mut req, echo) = self.to_api_snapshot_request(p)?;
+        let (mut req, echo) = self.to_api_snapshot_request(db, p)?;
         let prepare_auto_imports = self.snapshot_preferences_and_auto_imports(p, &mut req)?;
         let open_state = self.reconcile_snapshot_opens(&mut req, &OpenState::default());
         let mut file_changes = self.to_file_change_summary(p.get("fileNotifications"))?;
@@ -694,7 +706,13 @@ impl Session {
         let root = self.snapshot_host.new_root_snapshot();
         // The root reference is released even if building a program unwinds (see `Snapshot::clone_snapshot`).
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.snapshot_host.clone_snapshot(&ctx, &root, file_changes, Some(Arc::new(req)))
+            self.snapshot_host.clone_snapshot(
+                self.snapshot_host.db,
+                &ctx,
+                &root,
+                file_changes,
+                Some(Arc::new(req)),
+            )
         }));
         root.deref();
         let result = result.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
@@ -729,7 +747,11 @@ impl Session {
         Ok(response)
     }
 
-    pub(crate) fn handle_update_snapshot(&self, p: Params) -> ApiResult<Value> {
+    pub(crate) fn handle_update_snapshot(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        p: Params,
+    ) -> ApiResult<Value> {
         p.object()?;
         let base_handle = p.u64("snapshot")?;
         // retainSnapshotData: the Arc pins the base for the duration of the update.
@@ -738,7 +760,7 @@ impl Session {
         if !matches!(changes.0, Value::Null) {
             changes.object()?;
         }
-        let (mut req, echo) = self.to_api_snapshot_request(changes)?;
+        let (mut req, echo) = self.to_api_snapshot_request(db, changes)?;
         let prepare_auto_imports = self.snapshot_preferences_and_auto_imports(changes, &mut req)?;
         let open_state = self.reconcile_snapshot_opens(&mut req, &base.open_state);
         let mut file_changes = self.to_file_change_summary(changes.get("fileNotifications"))?;
@@ -768,6 +790,7 @@ impl Session {
         }
         let ctx = tsrs_core::context::Context::background();
         let snapshot = match self.snapshot_host.clone_snapshot(
+            self.snapshot_host.db,
             &ctx,
             &base.snapshot,
             file_changes,
@@ -806,6 +829,7 @@ impl Session {
     /// Go `handleGetCurrentLanguageServerSnapshot`.
     pub(crate) fn handle_get_current_language_server_snapshot(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         p: Params,
     ) -> ApiResult<Value> {
         let Some(project_session) = &self.project_session else {
@@ -826,11 +850,16 @@ impl Session {
         if !matches!(changes.0, Value::Null) {
             changes.object()?;
         }
-        let (update, echo) = self.to_language_server_snapshot_update(changes, &state)?;
+        let (update, echo) = self.to_language_server_snapshot_update(db, changes, &state)?;
 
         let ctx = project_session.with_current_locale(&tsrs_core::context::Context::background());
         let snapshot = project_session
-            .api_update(&ctx, &FileChangeSummary::default(), Some(Arc::clone(&update.request)))
+            .api_update(
+                self.snapshot_host.db,
+                &ctx,
+                &FileChangeSummary::default(),
+                Some(Arc::clone(&update.request)),
+            )
             .map_err(|err| {
                 ApiError::client(format!(
                     "failed to update language server snapshot: {}",

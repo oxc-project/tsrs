@@ -3,9 +3,10 @@ use tsrs_core::{P, ScriptKind, arena::Region};
 
 use super::isolated::in_child;
 
-fn parse(source: &str) -> P<SourceFile> {
+fn parse<'db>(db: tsrs_ast::Db<'db>, source: &str) -> P<'db, SourceFile<'db>> {
     let _request = Region::new_scratch(4096).enter_scratch();
     tsrs_parser::parse_source_file(
+        db,
         SourceFileParseOptions { file_name: "/api.d.ts".to_string(), ..Default::default() },
         source,
         ScriptKind::TS,
@@ -14,9 +15,12 @@ fn parse(source: &str) -> P<SourceFile> {
 
 #[test]
 fn rollback_restores_diagnostics_directives_and_token_values() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     // Trying to read type arguments consumes the escaped name and the directive.
     // The missing '>' sends the parser back to read a relational expression.
     let file = parse(
+        db,
         r"left < r\u0069ght // @ts-ignore
 ;",
     );
@@ -31,6 +35,7 @@ fn rollback_restores_diagnostics_directives_and_token_values() {
     // The reference parser counts the attempted predicate identifier as well
     // as the function name and the identifier in the resulting type reference.
     let file = parse(
+        db,
         r"function f(): V\u0061lue // @ts-ignore
 ;",
     );
@@ -44,6 +49,8 @@ fn rollback_restores_diagnostics_directives_and_token_values() {
 
 #[test]
 fn lazy_probes_preserve_metadata_and_reparse_after_scratch_release() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     if !in_child("speculation::lazy_probes_preserve_metadata_and_reparse_after_scratch_release") {
         return;
     }
@@ -53,12 +60,12 @@ interface Directed { first: number; // @ts-ignore
     second: string; }
 interface Broken { bad: ; }
 "#;
-    let eager = parse(source);
+    let eager = parse(db, source);
     assert_eq!(eager.lazy_lists(), []);
     assert_eq!(eager.comment_directives().len(), 1);
     assert_eq!(eager.diagnostics().len(), 1);
     tsrs_parser::enable_lazy_dts();
-    let lazy = parse(source);
+    let lazy = parse(db, source);
     assert_eq!(lazy.node_count.get(), eager.node_count.get());
     assert_eq!(lazy.identifier_count.get(), eager.identifier_count.get());
     assert_eq!(lazy.text_count.get(), eager.text_count.get());
@@ -114,6 +121,7 @@ interface Broken { bad: ; }
 #[cfg_attr(miri, ignore = "requires a separate process to enable lazy parsing")]
 fn lazy_batches_count_only_accepted_probes_across_early_rejection() {
     use std::fmt::Write as _;
+    let db = &tsrs_ast::FileStorage::new(8192);
 
     if !in_child("speculation::lazy_batches_count_only_accepted_probes_across_early_rejection") {
         return;
@@ -127,10 +135,10 @@ fn lazy_batches_count_only_accepted_probes_across_early_rejection() {
             writeln!(source, "interface T{i} {{ z: string; a: number; }}").unwrap();
         }
     }
-    let eager = parse(&source);
+    let eager = parse(db, &source);
     assert_eq!(eager.diagnostics(), []);
     tsrs_parser::enable_lazy_dts();
-    let lazy = parse(&source);
+    let lazy = parse(db, &source);
     assert_eq!(lazy.diagnostics(), []);
     assert_eq!(lazy.lazy_lists().len(), 500);
     assert_eq!(lazy.node_count.get(), eager.node_count.get());

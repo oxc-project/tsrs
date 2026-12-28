@@ -1,10 +1,10 @@
 use super::*;
 
-struct ImportElisionTransformer {
-    base: Transformer,
-    compiler_options: P<CompilerOptions>,
-    current_source_file: Cell<Option<P<SourceFile>>>,
-    emit_resolver: Option<Resolver>,
+struct ImportElisionTransformer<'db> {
+    base: Transformer<'db>,
+    compiler_options: P<'db, CompilerOptions>,
+    current_source_file: Cell<Option<P<'db, SourceFile<'db>>>>,
+    emit_resolver: Option<Resolver<'db>>,
 }
 
 // importelision.go:17
@@ -12,7 +12,9 @@ struct ImportElisionTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_import_elision_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_import_elision_transformer<'db>(
+    opt: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let compiler_options = opt.compiler_options;
     let emit_context = Rc::clone(&opt.context);
     assert!(
@@ -28,13 +30,13 @@ pub fn new_import_elision_transformer(opt: &TransformOptions) -> Option<Transfor
     Some(tx.base.new_transformer(&tx, ImportElisionTransformer::visit, emit_context))
 }
 
-impl ImportElisionTransformer {
-    fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> ImportElisionTransformer<'db> {
+    fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
     // importelision.go:27
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if ast::is_source_file(node)
             && let Some(emit_resolver) = &self.emit_resolver
         {
@@ -109,7 +111,7 @@ impl ImportElisionTransformer {
             }
             Kind::ExportDeclaration => {
                 let n = node.as_export_declaration();
-                let mut export_clause: Option<P<Node>> = None;
+                let mut export_clause: Option<P<'db, Node<'db>>> = None;
                 if let Some(c) = n.export_clause {
                     export_clause = v.visit_node(Some(c));
                     export_clause?;
@@ -152,12 +154,12 @@ impl ImportElisionTransformer {
     }
 
     // importelision.go:124
-    fn should_emit_alias_declaration(&self, node: P<Node>) -> bool {
+    fn should_emit_alias_declaration(&self, node: P<'db, Node<'db>>) -> bool {
         ast::is_in_js_file(node) || self.is_referenced_alias_declaration(node)
     }
 
     // importelision.go:128
-    fn should_emit_import_equals_declaration(&self, node: P<Node>) -> bool {
+    fn should_emit_import_equals_declaration(&self, node: P<'db, Node<'db>>) -> bool {
         // preserve old compiler's behavior: emit import declaration (even if we do not consider them referenced) when
         // - current file is not external module
         // - import declaration is top level and target is value imported by entity name
@@ -167,7 +169,7 @@ impl ImportElisionTransformer {
     }
 
     // importelision.go:135
-    fn is_referenced_alias_declaration(&self, node: P<Node>) -> bool {
+    fn is_referenced_alias_declaration(&self, node: P<'db, Node<'db>>) -> bool {
         let Some(node) = self.emit_context().parse_node(Some(node)) else {
             return true;
         };
@@ -175,7 +177,7 @@ impl ImportElisionTransformer {
     }
 
     // importelision.go:140
-    fn is_value_alias_declaration(&self, node: P<Node>) -> bool {
+    fn is_value_alias_declaration(&self, node: P<'db, Node<'db>>) -> bool {
         let Some(node) = self.emit_context().parse_node(Some(node)) else {
             return true;
         };
@@ -183,7 +185,7 @@ impl ImportElisionTransformer {
     }
 
     // importelision.go:145
-    fn is_top_level_value_import_equals_with_entity_name(&self, node: P<Node>) -> bool {
+    fn is_top_level_value_import_equals_with_entity_name(&self, node: P<'db, Node<'db>>) -> bool {
         let Some(node) = self.emit_context().parse_node(Some(node)) else {
             return false;
         };

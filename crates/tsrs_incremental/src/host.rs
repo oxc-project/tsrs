@@ -12,11 +12,11 @@ pub trait Host {
     fn set_m_time(&self, file_name: &str, m_time: Option<SystemTime>) -> Result<(), String>;
 }
 
-struct HostImpl {
-    host: Arc<dyn CompilerHost>,
+struct HostImpl<'db> {
+    host: Arc<dyn CompilerHost<'db> + 'db>,
 }
 
-impl Host for HostImpl {
+impl Host for HostImpl<'_> {
     fn fs(&self) -> &dyn FS {
         self.host.fs()
     }
@@ -32,12 +32,14 @@ impl Host for HostImpl {
     }
 }
 
-pub fn create_host(compiler_host: Arc<dyn CompilerHost>) -> Box<dyn Host + Send + Sync> {
+pub fn create_host<'db>(
+    compiler_host: Arc<dyn CompilerHost<'db> + 'db>,
+) -> Box<dyn Host + Send + Sync + 'db> {
     Box::new(HostImpl { host: compiler_host })
 }
 
 // host.go:37
 // Go returns the zero time.Time when the file does not exist; Rust returns None.
-pub fn get_m_time(host: &dyn CompilerHost, file_name: &str) -> Option<SystemTime> {
+pub fn get_m_time(host: &dyn CompilerHost<'_>, file_name: &str) -> Option<SystemTime> {
     host.fs().stat(file_name)?.mod_time()
 }

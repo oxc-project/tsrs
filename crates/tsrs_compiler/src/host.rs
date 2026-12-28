@@ -12,12 +12,12 @@ use tsrs_vfs::FS;
 pub type TraceFn = dyn Fn(&'static Message, &[&dyn Display]) + Send + Sync;
 
 // host.go:15
-pub trait CompilerHost: Send + Sync {
+pub trait CompilerHost<'db>: Send + Sync {
     fn fs(&self) -> &dyn FS;
     fn default_library_path(&self) -> &str;
     fn get_current_directory(&self) -> &str;
     fn trace(&self, msg: &'static Message, args: &[&dyn Display]);
-    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<SourceFile>>;
+    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<'db, SourceFile<'db>>>;
     // GetContentMappedSourceFile produces the source file for a content-mapped (foreign) file by running
     // the given mapper's transform on the file's content. The caller resolves the mapper (and owns the
     // failure accounting), so implementations must use it as-is. It returns nil if the file cannot be read,
@@ -28,7 +28,7 @@ pub trait CompilerHost: Send + Sync {
         &self,
         parse_options: SourceFileParseOptions,
         mapper: &Mapper,
-    ) -> Result<contentmapper::SourceFiles, contentmapper::Error>;
+    ) -> Result<contentmapper::SourceFiles<'db>, contentmapper::Error>;
     // ContentMapperProject returns the project-scoped content mapper used by this host, or nil when the
     // command line has no content mappers. The project owns transform identity and lifecycle state.
     fn content_mapper_project(&self) -> Option<Arc<dyn Project>>;
@@ -36,29 +36,32 @@ pub trait CompilerHost: Send + Sync {
         &self,
         file_name: &str,
         path: Path,
-    ) -> Option<P<ParsedCommandLine>>;
+    ) -> Option<P<'db, ParsedCommandLine<'db>>>;
 }
 
 // host.go:35
-pub struct CompilerHostImpl {
+pub struct CompilerHostImpl<'db> {
+    db: tsrs_tsoptions::ConfigDb<'db>,
     current_directory: String,
     fs: Arc<dyn FS>,
     default_library_path: String,
-    extended_config_cache: Option<Arc<dyn ExtendedConfigCache + Send>>,
+    extended_config_cache: Option<Arc<dyn ExtendedConfigCache<'db> + Send + 'db>>,
     trace: Box<TraceFn>,
     content_mapper_project: Option<Arc<dyn Project>>,
 }
 
 // host.go:44
-pub fn new_cached_fs_compiler_host(
+pub fn new_cached_fs_compiler_host<'db>(
+    db: tsrs_tsoptions::ConfigDb<'db>,
     current_directory: &str,
     fs: Arc<dyn FS>,
     default_library_path: &str,
-    extended_config_cache: Option<Arc<dyn ExtendedConfigCache + Send>>,
+    extended_config_cache: Option<Arc<dyn ExtendedConfigCache<'db> + Send + 'db>>,
     trace: Option<Box<TraceFn>>,
     content_mapper_project: Option<Arc<dyn Project>>,
-) -> Arc<dyn CompilerHost> {
+) -> Arc<dyn CompilerHost<'db> + 'db> {
     new_compiler_host(
+        db,
         current_directory,
         Arc::new(tsrs_vfs::cachedvfs::from(fs)),
         default_library_path,
@@ -69,16 +72,18 @@ pub fn new_cached_fs_compiler_host(
 }
 
 // host.go:55
-pub fn new_compiler_host(
+pub fn new_compiler_host<'db>(
+    db: tsrs_tsoptions::ConfigDb<'db>,
     current_directory: &str,
     fs: Arc<dyn FS>,
     default_library_path: &str,
-    extended_config_cache: Option<Arc<dyn ExtendedConfigCache + Send>>,
+    extended_config_cache: Option<Arc<dyn ExtendedConfigCache<'db> + Send + 'db>>,
     trace: Option<Box<TraceFn>>,
     content_mapper_project: Option<Arc<dyn Project>>,
-) -> Arc<dyn CompilerHost> {
+) -> Arc<dyn CompilerHost<'db> + 'db> {
     let trace = trace.unwrap_or_else(|| Box::new(|_: &'static Message, _: &[&dyn Display]| {}));
     Arc::new(CompilerHostImpl {
+        db,
         current_directory: current_directory.to_string(),
         fs,
         default_library_path: default_library_path.to_string(),
@@ -90,12 +95,13 @@ pub fn new_compiler_host(
 
 // host.go:101. Shared with the build orchestrator's per-project compiler host (build/compilerHost.go:41), which
 // has the same body.
-pub fn get_content_mapped_source_files_with(
+pub fn get_content_mapped_source_files_with<'db>(
+    db: tsrs_tsoptions::ConfigDb<'db>,
     fs: &dyn FS,
     content_mapper_project: Option<&dyn Project>,
     parse_options: SourceFileParseOptions,
     mapper: &Mapper,
-) -> Result<contentmapper::SourceFiles, contentmapper::Error> {
+) -> Result<contentmapper::SourceFiles<'db>, contentmapper::Error> {
     let Some(content_mapper_project) = content_mapper_project else {
         return Err(contentmapper::Error::ProjectUnavailable);
     };
@@ -103,6 +109,7 @@ pub fn get_content_mapped_source_files_with(
         return Ok(contentmapper::SourceFiles::default());
     };
     let files = contentmapper::transform_and_parse(
+        db,
         parse_options,
         &content,
         mapper,
@@ -114,7 +121,7 @@ pub fn get_content_mapped_source_files_with(
     Ok(files)
 }
 
-impl CompilerHost for CompilerHostImpl {
+impl<'db> CompilerHost<'db> for CompilerHostImpl<'db> {
     fn fs(&self) -> &dyn FS {
         &*self.fs
     }
@@ -131,14 +138,15 @@ impl CompilerHost for CompilerHostImpl {
         (self.trace)(msg, args);
     }
 
-    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<SourceFile>> {
+    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<'db, SourceFile<'db>>> {
+        let db = self.db;
         let script_kind = ensure_script_kind_from_file_name(&opts.file_name);
         // tsrs-only: a bundled lib (`bundled:///libs/lib.*.d.ts`) is text in the binary; parse it in place instead of
         // reading a heap copy and leaking it (about 2.9 MB for a typical lib set). Same
         // bytes, same `&'static str` the identifiers point into, so nothing downstream changes.
         if let Some(text) = tsrs_vfs::bundled::embedded_file(&opts.file_name) {
             return Some(tsrs_core::festats::timed(tsrs_core::festats::Cat::Parse, || {
-                tsrs_parser::parse_source_file_embedded(opts, text, script_kind)
+                tsrs_parser::parse_source_file_embedded(db, opts, text, script_kind)
             }));
         }
         let text = tsrs_core::festats::timed(tsrs_core::festats::Cat::Read, || {
@@ -148,11 +156,11 @@ impl CompilerHost for CompilerHostImpl {
         // once the file is checked if it is one (fileregions.rs).
         if crate::fileregions::wants_region(&opts.file_name, script_kind) {
             return Some(tsrs_core::festats::timed(tsrs_core::festats::Cat::Parse, || {
-                crate::fileregions::parse(opts, text, script_kind)
+                crate::fileregions::parse(db, opts, text, script_kind)
             }));
         }
         Some(tsrs_core::festats::timed(tsrs_core::festats::Cat::Parse, || {
-            tsrs_parser::parse_source_file_owned(opts, text, script_kind)
+            tsrs_parser::parse_source_file_owned(db, opts, text, script_kind)
         }))
     }
 
@@ -161,8 +169,10 @@ impl CompilerHost for CompilerHostImpl {
         &self,
         parse_options: SourceFileParseOptions,
         mapper: &Mapper,
-    ) -> Result<contentmapper::SourceFiles, contentmapper::Error> {
+    ) -> Result<contentmapper::SourceFiles<'db>, contentmapper::Error> {
+        let db = self.db;
         get_content_mapped_source_files_with(
+            db,
             self.fs(),
             self.content_mapper_project.as_deref(),
             parse_options,
@@ -180,7 +190,8 @@ impl CompilerHost for CompilerHostImpl {
         &self,
         file_name: &str,
         path: Path,
-    ) -> Option<P<ParsedCommandLine>> {
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
+        let db = self.db;
         // Go passes the host itself as the `ParseConfigHost`; this one borrows the same file system and directory for
         // the parse call.
         let sys = ParseConfigHostImpl {
@@ -188,14 +199,15 @@ impl CompilerHost for CompilerHostImpl {
             current_directory: self.current_directory.clone(),
         };
         let (command_line, _) = tsrs_tsoptions::get_parsed_command_line_of_config_file_path(
+            db,
             file_name,
             path,
             None,
             None, /*optionsRaw*/
             &sys,
-            self.extended_config_cache.as_deref().map(|c| c as &dyn ExtendedConfigCache),
+            self.extended_config_cache.as_deref().map(|c| c as &dyn ExtendedConfigCache<'db>),
         );
-        command_line.map(P::new)
+        command_line.map(|value| db.store_config(value))
     }
 }
 

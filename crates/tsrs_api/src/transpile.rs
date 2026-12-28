@@ -1,8 +1,7 @@
 // Port of tsc/internal/transpile (transpile.go, fs.go) plus session.go handleTranspile /
 // handleTranspileFromFile / transpileOutput.
 //
-// Memory: each call builds its one-file program inside a scratch `Region` that is freed (with the program)
-// before returning; only owned strings / JSON values leave the region.
+// Each call owns a one-file program. Only strings and JSON leave the call.
 
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
@@ -106,12 +105,12 @@ impl FS for TranspileFS {
 
 struct TranspileOutput {
     output_text: String,
-    /// Already serialized (the diagnostics themselves live in the freed scratch region).
+    /// Serialize diagnostics while their program is still borrowed.
     diagnostics: Vec<Value>,
     source_map_text: String,
 }
 
-/// Go `transpileWorker` in a scratch region (see the module comment).
+/// Go `transpileWorker`.
 fn transpile(
     input: &str,
     base: Option<&CompilerOptions>,
@@ -119,16 +118,13 @@ fn transpile(
     report_diagnostics: bool,
     declaration: bool,
 ) -> ApiResult<TranspileOutput> {
-    let region = tsrs_core::arena::Region::new(1 << 20);
-    let result = {
-        let _scope = region.enter();
-        transpile_in_current_region(input, base, file_name, report_diagnostics, declaration)
-    };
-    drop(region);
-    result
+    let config = tsrs_compiler::ConfigStorage::new();
+    let storage = tsrs_compiler::ProgramStorage::new(&config);
+    transpile_program(&storage, input, base, file_name, report_diagnostics, declaration)
 }
 
-fn transpile_in_current_region(
+fn transpile_program<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     input: &str,
     base: Option<&CompilerOptions>,
     file_name: &str,
@@ -186,6 +182,7 @@ fn transpile_in_current_region(
     }
     let fs = Arc::new(TranspileFS { files, unexpected: Mutex::new(None) });
     let host = tsrs_compiler::new_compiler_host(
+        db,
         INPUT_DIRECTORY,
         Arc::<TranspileFS>::clone(&fs),
         LIB_DIRECTORY,
@@ -194,19 +191,19 @@ fn transpile_in_current_region(
         None,
     );
     let config = tsrs_tsoptions::new_parsed_command_line(
-        P::new(opts),
+        P::new_owned(db, opts),
         vec![input_file_name.clone()],
         Vec::new(),
         tspath::ComparePathsOptions::default(),
     );
-    let mut program_options = ProgramOptions::new(P::new(config), host);
+    let mut program_options = ProgramOptions::new(db.store_config(config), host);
     program_options.skip_module_resolution = true;
     // Single-threaded: parsing, binding and checking must allocate on this thread so everything lands in the
     // scratch region (worker threads would allocate into their own never-freed arenas).
     program_options.single_threaded = Tristate::True;
     // Go transpiles under the request's context.
     let ctx = crate::session::request_context();
-    let program = tsrs_compiler::new_program(&ctx, program_options)
+    let program = tsrs_compiler::new_program(db, &ctx, program_options)
         .map_err(|err| ApiError::internal(err.to_string()))?;
 
     let mut all = Vec::new();
@@ -217,7 +214,7 @@ fn transpile_in_current_region(
         all.extend(program.get_program_diagnostics());
     }
     let outputs: Mutex<(Option<String>, Option<String>)> = Mutex::new((None, None));
-    let write = |name: &str, text: &str, _data: &mut WriteFileData| -> Result<(), String> {
+    let write = |name: &str, text: &str, _data: &mut WriteFileData<'db>| -> Result<(), String> {
         let mut o = outputs.lock().unwrap();
         let slot = if name.to_ascii_lowercase().strip_suffix(".map").is_some() {
             &mut o.1
@@ -297,7 +294,7 @@ fn parse_options(v: &Value, cwd: &str) -> ApiResult<ParsedTranspileOptions> {
     })
 }
 
-impl Session {
+impl Session<'_> {
     pub(crate) fn handle_transpile(&self, p: Params, declaration: bool) -> ApiResult<Value> {
         let o = parse_options(p.get("options"), self.current_directory())?;
         let out = transpile(

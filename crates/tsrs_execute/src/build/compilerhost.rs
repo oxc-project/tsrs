@@ -13,13 +13,13 @@ use tsrs_vfs::FS;
 
 use super::host::HostImpl;
 
-pub struct CompilerHostImpl {
-    pub(crate) host: Arc<HostImpl>,
+pub struct CompilerHostImpl<'db> {
+    pub(crate) host: Arc<HostImpl<'db>>,
     pub(crate) trace: Box<dyn Fn(&'static Message, &[&dyn std::fmt::Display]) + Send + Sync>,
     pub(crate) content_mapper_project: Option<Arc<dyn Project>>,
 }
 
-impl CompilerHost for CompilerHostImpl {
+impl<'db> CompilerHost<'db> for CompilerHostImpl<'db> {
     fn fs(&self) -> &dyn FS {
         CompilerHost::fs(&*self.host)
     }
@@ -36,7 +36,7 @@ impl CompilerHost for CompilerHostImpl {
         (self.trace)(msg, args);
     }
 
-    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<SourceFile>> {
+    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<'db, SourceFile<'db>>> {
         self.host.get_source_file(opts)
     }
 
@@ -45,8 +45,9 @@ impl CompilerHost for CompilerHostImpl {
         &self,
         parse_options: SourceFileParseOptions,
         mapper: &Mapper,
-    ) -> Result<contentmapper::SourceFiles, contentmapper::Error> {
+    ) -> Result<contentmapper::SourceFiles<'db>, contentmapper::Error> {
         tsrs_compiler::get_content_mapped_source_files_with(
+            self.host.db,
             self.fs(),
             self.content_mapper_project.as_deref(),
             parse_options,
@@ -63,7 +64,7 @@ impl CompilerHost for CompilerHostImpl {
         &self,
         file_name: &str,
         path: Path,
-    ) -> Option<P<ParsedCommandLine>> {
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
         self.host.get_resolved_project_reference(file_name, path)
     }
 }

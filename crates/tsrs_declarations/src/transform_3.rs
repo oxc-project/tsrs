@@ -1,8 +1,11 @@
 use crate::*;
 
-impl DeclarationTransformer {
+impl<'db> DeclarationTransformer<'db> {
     // transform.go:2328
-    pub(crate) fn ensure_modifiers(&self, node: P<Node>) -> Option<P<ModifierList>> {
+    pub(crate) fn ensure_modifiers(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, ModifierList<'db>>> {
         let current_flags =
             ast::get_combined_modifier_flags(self.emit_context().parse_node(Some(node)).unwrap())
                 & ModifierFlags::All;
@@ -29,7 +32,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2348
-    pub(crate) fn ensure_modifier_flags(&self, node: P<Node>) -> ModifierFlags {
+    pub(crate) fn ensure_modifier_flags(&self, node: P<'db, Node<'db>>) -> ModifierFlags {
         let mut mask = ModifierFlags::All
             ^ (ModifierFlags::Public | ModifierFlags::Async | ModifierFlags::Override); // No async and override modifiers in declaration files
         let mut additions = ModifierFlags::None;
@@ -52,10 +55,18 @@ impl DeclarationTransformer {
     // returns nil): `P<NodeList>` -> `Option<P<NodeList>>`.
     pub(crate) fn ensure_type_params(
         &self,
-        node: P<Node>,
-        params: Option<P<NodeList>>,
-    ) -> Option<P<NodeList>> {
-        if self.omits_types_of(node) {
+        db: tsrs_ast::Db<'db>,
+        node: P<'db, Node<'db>>,
+        params: Option<P<'db, NodeList<'db>>>,
+    ) -> Option<P<'db, NodeList<'db>>> {
+        if !self
+            .resolver
+            .get_effective_declaration_flags(
+                self.emit_context().parse_node(Some(node)).unwrap(),
+                ModifierFlags::Private,
+            )
+            .is_empty()
+        {
             return None;
         }
         let mut type_parameters = self.visitor().visit_nodes(params);
@@ -79,10 +90,11 @@ impl DeclarationTransformer {
                 self.enclosing_declaration.get(),
                 DECLARATION_EMIT_NODE_BUILDER_FLAGS,
                 DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
-                Rc::<SymbolTrackerImpl>::clone(&self.tracker),
+                Rc::<SymbolTrackerImpl<'db>>::clone(&self.tracker),
             )
         {
-            type_parameters = Some(P::new(NodeList::new(node.loc(), alloc_vec(nodes))));
+            type_parameters =
+                Some(tsrs_ast::store(db, NodeList::new(db, node.loc(), alloc_vec(db, nodes))));
         }
 
         self.state.error_name_node.set(old_error_name_node);
@@ -93,8 +105,20 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2399
-    pub(crate) fn update_param_list(&self, node: P<Node>, params: P<NodeList>) -> P<NodeList> {
-        if self.omits_types_of(node) || params.nodes().is_empty() {
+    pub(crate) fn update_param_list(
+        &self,
+        node: P<'db, Node<'db>>,
+        params: P<'db, NodeList<'db>>,
+    ) -> P<'db, NodeList<'db>> {
+        if !self
+            .resolver
+            .get_effective_declaration_flags(
+                self.emit_context().parse_node(Some(node)).unwrap(),
+                ModifierFlags::Private,
+            )
+            .is_empty()
+            || params.nodes().is_empty()
+        {
             return self.factory().new_node_list(Vec::new());
         }
         let mut results = Vec::with_capacity(params.nodes().len());
@@ -103,7 +127,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2410
-    pub(crate) fn ensure_parameter(&self, p: P<Node>) -> P<Node> {
+    pub(crate) fn ensure_parameter(&self, p: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let old_diag = self.state.diagnostic_context.borrow().clone();
         if !self.suppress_new_diagnostic_contexts.get() {
             *self.state.diagnostic_context.borrow_mut() = diagnostic_context_for_node(p);
@@ -131,7 +155,10 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2436
-    pub(crate) fn ensure_no_initializer(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn ensure_no_initializer(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if self.should_print_with_initializer(node) {
             let unwrapped_initializer =
                 unwrap_parenthesized_expression(node.initializer().unwrap());
@@ -140,14 +167,14 @@ impl DeclarationTransformer {
             }
             return self.resolver.create_literal_const_value(
                 self.emit_context().parse_node(Some(node)).unwrap(),
-                Rc::<SymbolTrackerImpl>::clone(&self.tracker),
+                Rc::<SymbolTrackerImpl<'db>>::clone(&self.tracker),
             );
         }
         None
     }
 
     // transform.go:2447
-    pub(crate) fn visit_binding_name(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_binding_name(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         match node.kind() {
             Kind::ArrayBindingPattern | Kind::ObjectBindingPattern => {
                 self.binding_name_visitor().visit_each_child(Some(node)).unwrap()
@@ -176,7 +203,10 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2463
-    pub(crate) fn transform_import_equals_declaration(&self, decl: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn transform_import_equals_declaration(
+        &self,
+        decl: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if !self.resolver.is_declaration_visible(decl) {
             return None;
         }
@@ -207,7 +237,10 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2486
-    pub(crate) fn transform_import_declaration(&self, decl: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn transform_import_declaration(
+        &self,
+        decl: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let import_decl = decl.as_import_declaration();
         let Some(import_clause) = import_decl.import_clause else {
             // import "mod" - possibly needed for side effects? (global interface patches, module augmentations, etc)
@@ -268,7 +301,7 @@ impl DeclarationTransformer {
             ));
         }
         // Named imports (optionally with visible default)
-        let binding_list: Vec<P<Node>> = named_bindings
+        let binding_list: Vec<P<'db, Node<'db>>> = named_bindings
             .elements()
             .iter()
             .copied()
@@ -298,7 +331,7 @@ impl DeclarationTransformer {
         // Augmentation of export depends on import
         if self.resolver.is_import_required_by_augmentation(decl) {
             if self.state.isolated_declarations {
-                self.state.add_diagnostic(create_diagnostic_for_node(decl, &diagnostics::DECLARATION_EMIT_FOR_THIS_FILE_REQUIRES_PRESERVING_THIS_IMPORT_FOR_AUGMENTATIONS_THIS_IS_NOT_SUPPORTED_WITH_ISOLATED_DECLARATIONS, &[]));
+                self.state.add_diagnostic(create_diagnostic_for_node(self.base.factory().db, decl, &diagnostics::DECLARATION_EMIT_FOR_THIS_FILE_REQUIRES_PRESERVING_THIS_IMPORT_FOR_AUGMENTATIONS_THIS_IS_NOT_SUPPORTED_WITH_ISOLATED_DECLARATIONS, &[]));
             }
             return Some(self.factory().update_import_declaration(
                 decl,
@@ -313,12 +346,18 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2591
-    pub(crate) fn transform_jsdoc_type_expression(&self, input: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn transform_jsdoc_type_expression(
+        &self,
+        input: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.visit_fn(Some(input.as_jsdoc_type_expression().type_))
     }
 
     // transform.go:2595
-    pub(crate) fn transform_jsdoc_type_literal(&self, input: P<Node>) -> P<Node> {
+    pub(crate) fn transform_jsdoc_type_literal(
+        &self,
+        input: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let (members, _) =
             self.visitor().visit_slice(input.as_jsdoc_type_literal().jsdoc_property_tags);
         let replacement =
@@ -328,7 +367,10 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2602
-    pub(crate) fn transform_jsdoc_property_tag(&self, input: P<Node>) -> P<Node> {
+    pub(crate) fn transform_jsdoc_property_tag(
+        &self,
+        input: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let tag = input.as_jsdoc_parameter_or_property_tag();
         let replacement = self.factory().new_property_signature_declaration(
             None,
@@ -342,14 +384,17 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2614
-    pub(crate) fn transform_jsdoc_all_type(&self, input: P<Node>) -> P<Node> {
+    pub(crate) fn transform_jsdoc_all_type(&self, input: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let replacement = self.factory().new_keyword_type_node(Kind::AnyKeyword);
         self.emit_context().set_original(replacement, input);
         replacement
     }
 
     // transform.go:2620
-    pub(crate) fn transform_jsdoc_nullable_type(&self, input: P<Node>) -> P<Node> {
+    pub(crate) fn transform_jsdoc_nullable_type(
+        &self,
+        input: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let replacement = self.factory().new_union_type_node(self.factory().new_node_list(vec![
                 self.visit_fn(Some(input.as_jsdoc_nullable_type().type_))
                     .unwrap(),
@@ -362,12 +407,18 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2629
-    pub(crate) fn transform_jsdoc_non_nullable_type(&self, input: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn transform_jsdoc_non_nullable_type(
+        &self,
+        input: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.visit_fn(Some(input.as_jsdoc_non_nullable_type().type_))
     }
 
     // transform.go:2633
-    pub(crate) fn transform_jsdoc_variadic_type(&self, input: P<Node>) -> P<Node> {
+    pub(crate) fn transform_jsdoc_variadic_type(
+        &self,
+        input: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let replacement = self.factory().new_array_type_node(
             self.visit_fn(Some(input.as_jsdoc_variadic_type().type_)).unwrap(),
         );
@@ -376,7 +427,10 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2639
-    pub(crate) fn transform_jsdoc_optional_type(&self, input: P<Node>) -> P<Node> {
+    pub(crate) fn transform_jsdoc_optional_type(
+        &self,
+        input: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let replacement = self.factory().new_union_type_node(self.factory().new_node_list(vec![
             self.visit_fn(Some(input.as_jsdoc_optional_type().type_)).unwrap(),
             self.factory().new_keyword_type_node(Kind::UndefinedKeyword),
@@ -386,7 +440,10 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2648
-    fn get_name_expression_preferring_identifier(&self, name_expr: P<Node>) -> P<Node> {
+    fn get_name_expression_preferring_identifier(
+        &self,
+        name_expr: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let mut name_expr = name_expr;
         if ast::is_numeric_literal(name_expr) {
             // Numeric property names are string properties in JS; convert to string literal
@@ -415,18 +472,18 @@ impl DeclarationTransformer {
 }
 
 // transform.go:2668
-pub fn is_not_declare_modifier(mod_: P<Node>) -> bool {
+pub fn is_not_declare_modifier<'db>(mod_: P<'db, Node<'db>>) -> bool {
     mod_.kind() != Kind::DeclareKeyword
 }
 
-impl DeclarationTransformer {
+impl<'db> DeclarationTransformer<'db> {
     // transform.go:2672
-    pub(crate) fn strip_declare_modifiers(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn strip_declare_modifiers(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let mods = node.modifiers();
         if let Some(mods) = mods {
             let flags = node.modifier_flags();
             if flags.intersects(ModifierFlags::Ambient) {
-                let filtered: Vec<P<Node>> =
+                let filtered: Vec<P<'db, Node<'db>>> =
                     mods.nodes().iter().copied().filter(|&m| is_not_declare_modifier(m)).collect();
                 node.as_mutable().set_modifiers(Some(self.factory().new_modifier_list(filtered)));
             }
@@ -437,14 +494,15 @@ impl DeclarationTransformer {
     // transform.go:2687
     pub(crate) fn visit_cjs_export_assignments(
         &self,
-        expression: Option<P<Node>>,
-    ) -> Option<P<Node>> {
+        expression: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let expression = expression?;
         let (_, saved_diag) = self.setup_diagnostic_context(expression);
         if ast::get_assignment_declaration_kind(expression) == JSDeclarationKind::ModuleExports
             && self.state.current_source_file.get().unwrap().common_js_module_indicator().is_some()
         {
             let result = Some(self.transform_export_assignment(
+                self.base.factory().db,
                 expression.parent().unwrap(),
                 expression,
                 expression.as_binary_expression().right(),
@@ -462,7 +520,10 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2707
-    pub(crate) fn visit_nested_expression(&self, expression: Option<P<Node>>) -> Option<P<Node>> {
+    pub(crate) fn visit_nested_expression(
+        &self,
+        expression: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let expression = expression?;
         let (_, saved_diag) = self.setup_diagnostic_context(expression);
         match ast::get_assignment_declaration_kind(expression) {
@@ -517,7 +578,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2734
-    fn transform_expando_assignment(&self, node: P<Node>) {
+    fn transform_expando_assignment(&self, node: P<'db, Node<'db>>) {
         let left = node.as_binary_expression().left;
 
         let symbol = node.symbol();
@@ -589,9 +650,10 @@ impl DeclarationTransformer {
             return;
         }
 
-        self.transform_expando_host(name, declaration);
+        self.transform_expando_host(self.base.factory().db, name, declaration);
 
-        let export_name = self.factory().new_identifier(alloc_str(&property));
+        let export_name =
+            self.factory().new_identifier(alloc_str(self.base.factory().db, &property));
         let mut local_name = self.try_get_name_of_assigned_expression(node);
         if local_name.is_none()
             && !self.resolver.is_name_resolvable(self.enclosing_declaration.get(), &property)
@@ -648,9 +710,9 @@ impl DeclarationTransformer {
         let declaration_data = synthesized_namespace.declaration_data().unwrap();
         declaration_data.set_symbol(Some(host));
         let container_data = synthesized_namespace.locals_container_data().unwrap();
-        let locals = SymbolTable::new();
+        let locals = SymbolTable::new(self.base.factory().db);
         container_data.set_locals(Some(locals));
-        locals.set(local_name.text(), symbol);
+        locals.set(self.base.factory().db, local_name.text(), symbol);
 
         let old_enclosing = self.enclosing_declaration.get();
         self.enclosing_declaration.set(Some(synthesized_namespace));
@@ -710,7 +772,7 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2868
-    fn get_expando_host_id(&self, declaration: P<Node>) -> NodeId {
+    fn get_expando_host_id(&self, declaration: P<'db, Node<'db>>) -> NodeId {
         let root = if ast::is_variable_declaration(declaration) {
             declaration.parent().unwrap().parent().unwrap()
         } else {
@@ -720,7 +782,12 @@ impl DeclarationTransformer {
     }
 
     // transform.go:2874
-    fn transform_expando_host(&self, name: P<Node>, declaration: P<Node>) {
+    fn transform_expando_host(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        name: P<'db, Node<'db>>,
+        declaration: P<'db, Node<'db>>,
+    ) {
         let root = if ast::is_variable_declaration(declaration) {
             declaration.parent().unwrap().parent().unwrap()
         } else {
@@ -754,7 +821,7 @@ impl DeclarationTransformer {
                 self.factory().new_modifier(k)
             }),
         );
-        let mut replacement: Vec<P<Node>> = Vec::new();
+        let mut replacement: Vec<P<'db, Node<'db>>> = Vec::new();
 
         if ast::is_function_declaration(declaration) {
             let (type_parameters, parameters, asterisk_token) =
@@ -764,7 +831,7 @@ impl DeclarationTransformer {
                 Some(modifiers),
                 asterisk_token,
                 declaration.name(),
-                self.ensure_type_params(declaration, type_parameters),
+                self.ensure_type_params(db, declaration, type_parameters),
                 Some(self.update_param_list(declaration, parameters.unwrap())),
                 self.ensure_type(declaration, false),
                 None, /*fullSignature*/
@@ -779,7 +846,7 @@ impl DeclarationTransformer {
                 Some(modifiers),
                 asterisk_token,
                 Some(self.factory().new_identifier(name.text())),
-                self.ensure_type_params(fn_, type_parameters),
+                self.ensure_type_params(db, fn_, type_parameters),
                 Some(self.update_param_list(fn_, parameters.unwrap())),
                 self.ensure_type(fn_, false),
                 None, /*fullSignature*/
@@ -810,17 +877,21 @@ impl DeclarationTransformer {
         // store host result to be added to the output when it's actually visited
         self.expando_hosts
             .borrow_mut()
-            .insert(id, Some(self.factory().new_syntax_list(alloc_vec(replacement))));
+            .insert(id, Some(self.factory().new_syntax_list(alloc_vec(db, replacement))));
         let has_late_replacement = self.late_statement_replacement_map.borrow().contains_key(&id);
         if has_late_replacement {
-            let block = self.create_full_expando_block(id);
+            let block = self.create_full_expando_block(db, id);
             self.late_statement_replacement_map.borrow_mut().insert(id, block);
         }
         self.restore_diagnostic_context(saved_diag);
     }
 
     // transform.go:2931
-    pub(crate) fn create_full_expando_block(&self, id: NodeId) -> Option<P<Node>> {
+    pub(crate) fn create_full_expando_block(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        id: NodeId,
+    ) -> Option<P<'db, Node<'db>>> {
         // Process any expando assignments on this host that were skipped because it wasn't
         // visible when they were collected - if it's still not visible, they simply get
         // re-deferred, and are dropped if the host is never late-marked visible.
@@ -835,7 +906,7 @@ impl DeclarationTransformer {
         if let Some(add_ons) = add_ons {
             let mut modifiers = None;
             let mut name = None;
-            let mut host: Vec<P<Node>> = Vec::new();
+            let mut host: Vec<P<'db, Node<'db>>> = Vec::new();
             if let Some(n) = n.filter(|n| n.kind() == Kind::SyntaxList) {
                 // find the first named syntax list element and use its' name & modifiers
                 if let Some((c, c_name)) =
@@ -864,7 +935,7 @@ impl DeclarationTransformer {
                 );
                 let mut members = host;
                 members.push(module_decl);
-                return Some(self.factory().new_syntax_list(alloc_vec(members)));
+                return Some(self.factory().new_syntax_list(alloc_vec(db, members)));
             }
         }
         n
@@ -872,9 +943,9 @@ impl DeclarationTransformer {
 }
 
 // transform.go:2980
-pub fn extract_expando_host_params(
-    node: P<Node>,
-) -> (Option<P<NodeList>>, Option<P<NodeList>>, Option<P<Node>>) {
+pub fn extract_expando_host_params<'db>(
+    node: P<'db, Node<'db>>,
+) -> (Option<P<'db, NodeList<'db>>>, Option<P<'db, NodeList<'db>>>, Option<P<'db, Node<'db>>>) {
     match node.kind() {
         Kind::FunctionExpression => {
             let fn_ = node.as_function_expression();
@@ -891,9 +962,9 @@ pub fn extract_expando_host_params(
     }
 }
 
-impl DeclarationTransformer {
+impl<'db> DeclarationTransformer<'db> {
     // transform.go:2994
-    fn try_get_property_name(&self, node: P<Node>) -> String {
+    fn try_get_property_name(&self, node: P<'db, Node<'db>>) -> String {
         if ast::is_element_access_expression(node) {
             return self.resolver.get_element_access_expression_name(node);
         }

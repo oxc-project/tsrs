@@ -25,37 +25,34 @@ use tsrs_tsoptions::outputpaths::{self, ForceEmitPaths};
 
 // program.go:1845
 #[derive(Default)]
-pub struct WriteFileData {
+pub struct WriteFileData<'db> {
     pub source_map_url_pos: Option<u32>,
     // Go `BuildInfo any`: the `*incremental.BuildInfo` being written (tsrs_incremental::BuildInfo).
     pub build_info: Option<std::sync::Arc<dyn std::any::Any + Send + Sync>>,
-    pub diagnostics: Vec<P<Diagnostic>>,
+    pub diagnostics: Vec<P<'db, Diagnostic<'db>>>,
     pub skipped_dts_write: bool,
-    pub source_file: Option<P<SourceFile>>,
+    pub source_file: Option<P<'db, SourceFile<'db>>>,
 }
 
 // program.go:1853. Called from the checker threads, hence `Sync`.
-pub type WriteFile<'a> = &'a (dyn Fn(&str, &str, &mut WriteFileData) -> Result<(), String> + Sync);
+pub type WriteFile<'db, 'a> =
+    &'a (dyn Fn(&str, &str, &mut WriteFileData<'db>) -> Result<(), String> + Sync);
 
 // program.go:1855
 #[derive(Default)]
-pub struct EmitOptions<'a> {
-    pub target_source_files: Option<Vec<P<SourceFile>>>, // Source files to emit. If `None`, emits all files
+pub struct EmitOptions<'db, 'a> {
+    pub target_source_files: Option<Vec<P<'db, SourceFile<'db>>>>, // Source files to emit. If `None`, emits all files
     pub emit_only: EmitOnly,
     pub force_emit: bool,
-    pub write_file: Option<WriteFile<'a>>,
-    /// tsrs-only: declaration text that stands for everything another file can see of a file, for a signature that lint
-    /// results of its importers depend on, not for a `.d.ts`: private members keep their types, `stripInternal` and
-    /// `removeComments` are ignored, and the type of an expression in error differs from `any`.
-    pub shape_text: bool,
+    pub write_file: Option<WriteFile<'db, 'a>>,
 }
 
 // program.go:1862
 #[derive(Default, Clone)]
-pub struct EmitResult {
+pub struct EmitResult<'db> {
     pub emit_skipped: bool,
-    pub diagnostics: Vec<P<Diagnostic>>, // Contains declaration emit diagnostics
-    pub emitted_files: Vec<String>,      // Array of files the compiler wrote to disk
+    pub diagnostics: Vec<P<'db, Diagnostic<'db>>>, // Contains declaration emit diagnostics
+    pub emitted_files: Vec<String>,                // Array of files the compiler wrote to disk
     pub source_maps: Vec<SourceMapEmitResult>, // Array of sourceMapData if compiler emitted sourcemaps
 }
 
@@ -156,53 +153,9 @@ impl EmitTimes {
     }
 }
 
-impl Program {
-    /// Index bound names once before the emit workers start. Declaration inference and
-    /// diagnostic counters can observe the property checks skipped by JavaScript-only emit.
-    pub fn prepare_one_shot_js_emit(&self) {
-        fn visit(node: P<Node>, ambient: bool, names: &mut FxHashSet<&'static str>) -> bool {
-            if node.kind() == Kind::EnumDeclaration && tsrs_ast::is_enum_const(node) {
-                names.extend(node.members().iter().filter_map(|m| m.symbol()).map(|s| s.name()));
-            }
-            // In .d.ts files only descend into namespaces. Walking class and interface
-            // members would force their lazy lists even when the program never uses them.
-            if ambient
-                && !matches!(
-                    node.kind(),
-                    Kind::SourceFile | Kind::ModuleDeclaration | Kind::ModuleBlock
-                )
-            {
-                return false;
-            }
-            node.for_each_child(&mut |child| visit(child, ambient, names))
-        }
-        let options = self.options();
-        if !options.no_check.is_true()
-            || options.no_emit.is_true()
-            || options.list_files_only.is_true()
-            || options.is_incremental()
-            || options.get_emit_declarations()
-            || options.get_isolated_modules()
-            || options.diagnostics_enabled()
-            || !options.generate_trace.is_empty()
-        {
-            return;
-        }
-        self.bind_source_files();
-        self.js_emit_const_enum_names.get_or_init(|| {
-            let mut names = FxHashSet::default();
-            for &file in self.source_files() {
-                // The parser also accepts escaped keywords in error recovery.
-                if file.text().contains("enum") || file.text().contains("\\u") {
-                    visit(file.as_node(), file.is_declaration_file.get(), &mut names);
-                }
-            }
-            names
-        });
-    }
-
+impl<'db> Program<'db> {
     // program.go:2059. None when ctx is cancelled.
-    pub fn emit(&self, ctx: &Context, options: &EmitOptions) -> Option<EmitResult> {
+    pub fn emit(&self, ctx: &Context, options: &EmitOptions<'db, '_>) -> Option<EmitResult<'db>> {
         self.emit_with_map_data(ctx, options, true)
     }
 
@@ -210,9 +163,9 @@ impl Program {
     pub fn emit_with_map_data(
         &self,
         ctx: &Context,
-        options: &EmitOptions,
+        options: &EmitOptions<'db, '_>,
         collect_map_data: bool,
-    ) -> Option<EmitResult> {
+    ) -> Option<EmitResult<'db>> {
         if ctx.is_canceled() {
             return None;
         }
@@ -285,17 +238,17 @@ impl Program {
     pub fn emit_each_file(
         &self,
         ctx: &Context,
-        options: &EmitOptions,
-    ) -> Option<Vec<(P<SourceFile>, EmitResult)>> {
+        options: &EmitOptions<'db, '_>,
+    ) -> Option<Vec<(P<'db, SourceFile<'db>>, EmitResult<'db>)>> {
         self.emit_each_file_with_map_data(ctx, options, true)
     }
 
     fn emit_each_file_with_map_data(
         &self,
         ctx: &Context,
-        options: &EmitOptions,
+        options: &EmitOptions<'db, '_>,
         collect_map_data: bool,
-    ) -> Option<Vec<(P<SourceFile>, EmitResult)>> {
+    ) -> Option<Vec<(P<'db, SourceFile<'db>>, EmitResult<'db>)>> {
         let new_line = self.options().new_line.get_new_line_character();
         let force_dts_emit = options.emit_only == EmitOnly::EmitOnlyBuilderSignature
             || options.force_emit && options.emit_only == EmitOnly::EmitOnlyDts;
@@ -307,7 +260,7 @@ impl Program {
             force_js_emit,
         );
 
-        let results: Vec<Mutex<Option<EmitResult>>> =
+        let results: Vec<Mutex<Option<EmitResult<'db>>>> =
             source_files.iter().map(|_| Mutex::new(None)).collect();
         let times =
             EmitTimes { enabled: self.options().diagnostics_enabled(), ..Default::default() };
@@ -316,9 +269,9 @@ impl Program {
         // the emit context and the node builder's per-request state are allocated there and freed once the file is
         // printed and written; the checker escapes to its own arena (`CheckerSlot::with`), and so do diagnostics
         // and the program's caches (`EmitHost`).
-        let transform = |c: &mut tsrs_checker::PooledChecker,
-                         source_file: P<SourceFile>|
-         -> Option<(Emitter, Region)> {
+        let transform = |c: &mut tsrs_checker::PooledChecker<'db>,
+                         source_file: P<'db, SourceFile<'db>>|
+         -> Option<(Emitter<'db, '_>, Region)> {
             if ctx.is_canceled() {
                 return None;
             }
@@ -326,7 +279,7 @@ impl Program {
             let region = Region::new_scratch(EMIT_REGION_FIRST_CHUNK);
             let e = {
                 let _scratch = region.enter_scratch();
-                let emit_context = tsrs_printer::new_scratch_emit_context();
+                let emit_context = tsrs_printer::new_emit_context(self.db);
                 let emit_resolver = c.new_emit_resolver(std::rc::Rc::clone(&emit_context));
                 let host = crate::emithost::new_emit_host(self, std::rc::Rc::clone(&emit_resolver));
                 let paths = outputpaths::get_output_paths_for(
@@ -372,7 +325,7 @@ impl Program {
             }
             Some((e, region))
         };
-        let print = |(mut e, region): (Emitter, Region), index: usize| {
+        let print = |(mut e, region): (Emitter<'db, '_>, Region), index: usize| {
             if ctx.is_canceled() {
                 return;
             }
@@ -382,7 +335,7 @@ impl Program {
                 let _scratch = region.enter_scratch();
                 // take an unused writer (Go pools them; a fresh writer prints the same text)
                 let mut writer = tsrs_printer::new_text_writer(new_line, 0);
-                e.print(&mut *writer);
+                e.print(self.db, &mut *writer);
                 std::mem::take(&mut e.emit_result)
             };
             if mem_log {
@@ -401,7 +354,7 @@ impl Program {
         };
 
         // Both checker-pool paths visit the files last first (`count - 1 - index` is a position in `source_files`).
-        let last_first: Vec<P<SourceFile>> = source_files.iter().rev().copied().collect();
+        let last_first: Vec<P<'db, SourceFile<'db>>> = source_files.iter().rev().copied().collect();
         let count = source_files.len();
         if let Some(pool) = self.compiler_checker_pool() {
             // Each group owns its transform and printer until the output is
@@ -464,7 +417,7 @@ impl Program {
 }
 
 // program.go:1947
-pub fn combine_emit_results(results: Vec<Option<EmitResult>>) -> EmitResult {
+pub fn combine_emit_results(results: Vec<Option<EmitResult<'_>>>) -> EmitResult<'_> {
     let mut result = EmitResult::default();
     for emit_result in results {
         let Some(emit_result) = emit_result else {
@@ -481,12 +434,12 @@ pub fn combine_emit_results(results: Vec<Option<EmitResult>>) -> EmitResult {
 }
 
 // program.go:1984. The incremental program passes its own `emitBuildInfo`.
-pub fn handle_no_emit_options(
+pub fn handle_no_emit_options<'db>(
     ctx: &Context,
-    program: &dyn ProgramLike,
-    files: Option<&[P<SourceFile>]>,
-    emit_build_info: Option<&dyn Fn() -> Option<EmitResult>>,
-) -> Option<EmitResult> {
+    program: &dyn ProgramLike<'db>,
+    files: Option<&[P<'db, SourceFile<'db>>]>,
+    emit_build_info: Option<&dyn Fn() -> Option<EmitResult<'db>>>,
+) -> Option<EmitResult<'db>> {
     if !program.options().no_emit.is_true() {
         if !program.options().no_emit_on_error.is_true() {
             return None; // NoEmit is false and NoEmitOnError is also false, so we can proceed with normal emit

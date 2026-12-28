@@ -110,9 +110,10 @@ pub(crate) fn parse_project_reference(
     None
 }
 
-pub(crate) fn parse_content_mapper(
+pub(crate) fn parse_content_mapper<'db>(
+    db: crate::ConfigDb<'db>,
     value: &CompilerOptionsValue,
-) -> (Option<Mapper>, Vec<P<Diagnostic>>) {
+) -> (Option<Mapper>, Vec<P<'db, Diagnostic<'db>>>) {
     let CompilerOptionsValue::Object(v) = value else {
         return (None, Vec::new());
     };
@@ -124,12 +125,14 @@ pub(crate) fn parse_content_mapper(
                 mapper.definition.package.clone_from(str);
             }
             _ => errors.push(new_compiler_diagnostic(
+                db,
                 &diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1,
                 &[&"contentMapper.package", &"string"],
             )),
         }
     } else {
         errors.push(new_compiler_diagnostic(
+            db,
             &diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1,
             &[&"contentMapper.package", &"string"],
         ));
@@ -139,6 +142,7 @@ pub(crate) fn parse_content_mapper(
             mapper.definition.extensions = strs;
         } else {
             errors.push(new_compiler_diagnostic(
+                db,
                 &diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1,
                 &[&"contentMapper.extensions", &"string[]"],
             ));
@@ -149,6 +153,7 @@ pub(crate) fn parse_content_mapper(
             mapper.definition.include = Some(strs);
         } else {
             errors.push(new_compiler_diagnostic(
+                db,
                 &diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1,
                 &[&"contentMapper.include", &"string[]"],
             ));
@@ -162,6 +167,7 @@ pub(crate) fn parse_content_mapper(
             mapper.definition.output_extensions_present = true;
         } else {
             errors.push(new_compiler_diagnostic(
+                db,
                 &diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1,
                 &[&"contentMapper.outputExtensions", &"object or null"],
             ));
@@ -172,6 +178,7 @@ pub(crate) fn parse_content_mapper(
             mapper.definition.options = crate::tsconfigparsing::stringify_json(options);
         } else {
             errors.push(new_compiler_diagnostic(
+                db,
                 &diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1,
                 &[&"contentMapper.options", &"object"],
             ));
@@ -259,16 +266,24 @@ pub(crate) fn parse_json_to_string_key(
     result
 }
 
-pub trait OptionParser {
-    fn parse_option(&mut self, key: &str, value: &CompilerOptionsValue) -> Vec<P<Diagnostic>>;
+pub trait OptionParser<'db> {
+    fn parse_option(
+        &mut self,
+        key: &str,
+        value: &CompilerOptionsValue,
+    ) -> Vec<P<'db, Diagnostic<'db>>>;
     fn unknown_option_diagnostic(&self) -> &'static Message;
     fn unknown_did_you_mean_diagnostic(&self) -> &'static Message;
 }
 
 pub struct CompilerOptionsParser(pub(crate) CompilerOptions);
 
-impl OptionParser for CompilerOptionsParser {
-    fn parse_option(&mut self, key: &str, value: &CompilerOptionsValue) -> Vec<P<Diagnostic>> {
+impl<'db> OptionParser<'db> for CompilerOptionsParser {
+    fn parse_option(
+        &mut self,
+        key: &str,
+        value: &CompilerOptionsValue,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         parse_compiler_options(key, value, &mut self.0)
     }
 
@@ -283,8 +298,12 @@ impl OptionParser for CompilerOptionsParser {
 
 pub struct TypeAcquisitionParser(pub(crate) TypeAcquisition);
 
-impl OptionParser for TypeAcquisitionParser {
-    fn parse_option(&mut self, key: &str, value: &CompilerOptionsValue) -> Vec<P<Diagnostic>> {
+impl<'db> OptionParser<'db> for TypeAcquisitionParser {
+    fn parse_option(
+        &mut self,
+        key: &str,
+        value: &CompilerOptionsValue,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         parse_type_acquisition(key, value, &mut self.0)
     }
 
@@ -299,8 +318,12 @@ impl OptionParser for TypeAcquisitionParser {
 
 pub struct BuildOptionsParser(pub(crate) BuildOptions);
 
-impl OptionParser for BuildOptionsParser {
-    fn parse_option(&mut self, key: &str, value: &CompilerOptionsValue) -> Vec<P<Diagnostic>> {
+impl<'db> OptionParser<'db> for BuildOptionsParser {
+    fn parse_option(
+        &mut self,
+        key: &str,
+        value: &CompilerOptionsValue,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         parse_build_options(key, value, &mut self.0)
     }
 
@@ -314,11 +337,11 @@ impl OptionParser for BuildOptionsParser {
 }
 
 // Go `ParseCompilerOptions`.
-pub fn parse_compiler_options(
+pub fn parse_compiler_options<'db>(
     key: &str,
     value: &CompilerOptionsValue,
     all_options: &mut CompilerOptions,
-) -> Vec<P<Diagnostic>> {
+) -> Vec<P<'db, Diagnostic<'db>>> {
     if value.is_null() {
         return Vec::new();
     }
@@ -597,11 +620,11 @@ float_or_int32_to_flag!(
 float_or_int32_to_flag!(float_or_int32_to_script_target, ScriptTarget, TARGET_OPTION_MAP);
 float_or_int32_to_flag!(float_or_int32_to_new_line_kind, NewLineKind, NEW_LINE_OPTION_MAP);
 
-pub(crate) fn parse_type_acquisition(
+pub(crate) fn parse_type_acquisition<'db>(
     key: &str,
     value: &CompilerOptionsValue,
     all_options: &mut TypeAcquisition,
-) -> Vec<P<Diagnostic>> {
+) -> Vec<P<'db, Diagnostic<'db>>> {
     if value.is_null() {
         return Vec::new();
     }
@@ -617,11 +640,11 @@ pub(crate) fn parse_type_acquisition(
     Vec::new()
 }
 
-fn parse_build_options(
+fn parse_build_options<'db>(
     key: &str,
     value: &CompilerOptionsValue,
     all_options: &mut BuildOptions,
-) -> Vec<P<Diagnostic>> {
+) -> Vec<P<'db, Diagnostic<'db>>> {
     if value.is_null() {
         return Vec::new();
     }

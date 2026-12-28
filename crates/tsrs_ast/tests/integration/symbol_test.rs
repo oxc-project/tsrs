@@ -3,36 +3,38 @@ use tsrs_core::P;
 
 #[test]
 fn optional_symbol_tables_allocate_only_for_values() {
-    let source = Symbol::new(SymbolFlags::Class, "source");
-    let alias = Symbol::new_shared_data(source);
-    let parent = Symbol::new(SymbolFlags::Module, "parent");
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let source = Symbol::new(db, SymbolFlags::Class, "source");
+    let alias = Symbol::new_shared_data(db, source);
+    let parent = Symbol::new(db, SymbolFlags::Module, "parent");
     source.set_parent(Some(parent));
 
-    alias.set_members(None);
-    source.set_exports(None);
-    alias.set_export_symbol(None);
+    alias.set_members(db, None);
+    source.set_exports(db, None);
+    alias.set_export_symbol(db, None);
     assert!(source.tables().is_none());
     assert!(alias.tables().is_none());
     assert_eq!(alias.parent(), Some(parent));
 
-    let members = SymbolTable::new();
-    alias.set_members(Some(members));
+    let members = SymbolTable::new(db);
+    alias.set_members(db, Some(members));
     let tail = source.tables().unwrap();
     assert_eq!(alias.tables(), Some(tail));
     assert_eq!(source.members(), Some(members));
     assert_eq!(source.parent(), Some(parent));
 
-    let exports = SymbolTable::new();
-    let export_symbol = Symbol::new(SymbolFlags::Alias, "export");
-    source.set_exports(Some(exports));
-    alias.set_export_symbol(Some(export_symbol));
+    let exports = SymbolTable::new(db);
+    let export_symbol = Symbol::new(db, SymbolFlags::Alias, "export");
+    source.set_exports(db, Some(exports));
+    alias.set_export_symbol(db, Some(export_symbol));
     assert_eq!(source.tables(), Some(tail));
     assert_eq!(alias.exports(), Some(exports));
     assert_eq!(source.export_symbol(), Some(export_symbol));
 
-    source.set_members(None);
-    alias.set_exports(None);
-    source.set_export_symbol(None);
+    source.set_members(db, None);
+    alias.set_exports(db, None);
+    source.set_export_symbol(db, None);
     assert_eq!(source.tables(), Some(tail));
     assert_eq!(alias.members(), None);
     assert_eq!(source.exports(), None);
@@ -41,19 +43,21 @@ fn optional_symbol_tables_allocate_only_for_values() {
 
 #[test]
 fn instantiated_symbol_shares_data_but_not_identity_or_flags() {
-    let factory = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let factory = NodeFactory::fresh(db);
     let first = factory.new_identifier("first");
     let second = factory.new_identifier("second");
-    let source = Symbol::new(SymbolFlags::Property, "original");
-    let parent = Symbol::new(SymbolFlags::Class, "parent");
-    let export = Symbol::new(SymbolFlags::Alias, "export");
-    source.set_declarations(&[first]);
-    source.set_value_declaration(Some(first));
+    let source = Symbol::new(db, SymbolFlags::Property, "original");
+    let parent = Symbol::new(db, SymbolFlags::Class, "parent");
+    let export = Symbol::new(db, SymbolFlags::Alias, "export");
+    source.set_declarations(db, &[first]);
+    source.set_value_declaration(db, Some(first));
     source.set_parent(Some(parent));
-    source.set_export_symbol(Some(export));
+    source.set_export_symbol(db, Some(export));
 
-    let instance = Symbol::new_shared_data(source);
-    let nested = Symbol::new_shared_data(instance);
+    let instance = Symbol::new_shared_data(db, source);
+    let nested = Symbol::new_shared_data(db, instance);
     assert!(source.shared_data_owner().is_none());
     assert_eq!(instance.shared_data_owner(), Some(source));
     assert_eq!(nested.shared_data_owner(), Some(source));
@@ -70,26 +74,26 @@ fn instantiated_symbol_shares_data_but_not_identity_or_flags() {
     assert_eq!(instance.export_symbol(), Some(export));
 
     // Lazy table creation through either symbol changes the same data.
-    assert_eq!(get_members(instance), get_members(source));
-    assert_eq!(get_exports(source), get_exports(instance));
-    let members = SymbolTable::new();
-    let exports = SymbolTable::new();
-    instance.set_members(Some(members));
-    source.set_exports(Some(exports));
+    assert_eq!(get_members(db, instance), get_members(db, source));
+    assert_eq!(get_exports(db, source), get_exports(db, instance));
+    let members = SymbolTable::new(db);
+    let exports = SymbolTable::new(db);
+    instance.set_members(db, Some(members));
+    source.set_exports(db, Some(exports));
     assert_eq!(source.members(), Some(members));
     assert_eq!(instance.exports(), Some(exports));
 
-    source.set_name("renamed");
-    instance.set_declarations(&[second]);
+    source.set_name(db, "renamed");
+    instance.set_declarations(db, &[second]);
     assert_eq!(instance.name(), "renamed");
     assert_eq!(nested.name(), "renamed");
     assert_eq!(source.declarations(), &[second]);
     // Replacing the first declaration preserves the old value declaration in the tail.
     assert_eq!(instance.value_declaration(), Some(first));
-    instance.set_value_declaration(Some(second));
+    instance.set_value_declaration(db, Some(second));
     assert_eq!(source.value_declaration(), Some(second));
     instance.set_parent(None);
-    source.set_export_symbol(None);
+    source.set_export_symbol(db, None);
     assert_eq!(source.parent(), None);
     assert_eq!(instance.export_symbol(), None);
 
@@ -120,9 +124,11 @@ fn instantiated_symbol_shares_data_but_not_identity_or_flags() {
 
 #[test]
 fn symbol_check_flags_reject_layout_bit_without_changing_data() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     for symbol in [
-        Symbol::new(SymbolFlags::None, ""),
-        Symbol::new_shared_data(Symbol::new(SymbolFlags::Property, "source")),
+        Symbol::new(db, SymbolFlags::None, ""),
+        Symbol::new_shared_data(db, Symbol::new(db, SymbolFlags::Property, "source")),
     ] {
         symbol.set_check_flags(CheckFlags::Readonly);
         let name = symbol.name();
@@ -139,21 +145,23 @@ fn symbol_check_flags_reject_layout_bit_without_changing_data() {
 
 #[test]
 fn shared_symbol_names_and_layout_survive_check_flag_changes() {
-    let name = tsrs_core::alloc_str(&"x".repeat(16_383));
-    let renamed = tsrs_core::alloc_str(&"y".repeat(65_535));
-    let source = Symbol::new(SymbolFlags::Property, name);
-    let instance = Symbol::new_shared_data(source);
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let name = tsrs_core::alloc_str(db, &"x".repeat(16_383));
+    let renamed = tsrs_core::alloc_str(db, &"y".repeat(65_535));
+    let source = Symbol::new(db, SymbolFlags::Property, name);
+    let instance = Symbol::new_shared_data(db, source);
     assert!(std::ptr::eq(instance.name(), name));
-    let first = NodeFactory::default().new_identifier("first");
-    let members = SymbolTable::new();
+    let first = NodeFactory::fresh(db).new_identifier("first");
+    let members = SymbolTable::new(db);
     source.set_check_flags(CheckFlags::all());
-    instance.set_declarations(&[first]);
-    instance.set_value_declaration(Some(first));
-    source.set_members(Some(members));
+    instance.set_declarations(db, &[first]);
+    instance.set_value_declaration(db, Some(first));
+    source.set_members(db, Some(members));
     assert_eq!(source.check_flags(), CheckFlags::all());
     assert_eq!(instance.check_flags(), CheckFlags::None);
 
-    instance.set_name(renamed);
+    instance.set_name(db, renamed);
     source.set_check_flags(CheckFlags::None);
     instance.set_check_flags(CheckFlags::Readonly);
     assert!(std::ptr::eq(source.name(), renamed));
@@ -166,59 +174,65 @@ fn shared_symbol_names_and_layout_survive_check_flag_changes() {
 
 #[test]
 fn shared_symbol_keeps_long_declarations_and_value_declaration() {
-    let factory = NodeFactory::default();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let factory = NodeFactory::fresh(db);
     let first = factory.new_identifier("first");
     let second = factory.new_identifier("second");
-    let source = Symbol::new(SymbolFlags::Property, "long");
-    let declarations = tsrs_core::alloc_vec(vec![first; 65536]);
-    source.set_declarations_static(declarations);
-    source.set_value_declaration(Some(first));
-    let instance = Symbol::new_shared_data(source);
+    let source = Symbol::new(db, SymbolFlags::Property, "long");
+    let declarations = tsrs_core::alloc_vec(db, vec![first; 65536]);
+    source.set_declarations_static(db, declarations);
+    source.set_value_declaration(db, Some(first));
+    let instance = Symbol::new_shared_data(db, source);
     assert_eq!(instance.declarations().as_ptr(), declarations.as_ptr());
     assert_eq!(instance.declarations().len(), declarations.len());
     #[cfg(target_pointer_width = "64")]
     assert!(source.declaration_storage().is_long());
-    instance.append_declarations(&[second]);
+    instance.append_declarations(db, &[second]);
     assert_eq!(source.declarations().len(), 65537);
     assert_eq!(source.declarations()[65536], second);
-    instance.set_declarations_static(&[]);
+    instance.set_declarations_static(db, &[]);
     assert_eq!(source.declarations(), &[]);
     assert_eq!(instance.value_declaration(), Some(first));
-    instance.set_value_declaration(None);
+    instance.set_value_declaration(db, None);
     assert_eq!(source.value_declaration(), None);
 }
 
 #[test]
-fn name_proxy_uses_the_outer_table_region() {
+fn name_proxy_uses_the_outer_table_graph() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let region = tsrs_core::arena::Region::new_scratch(4096);
     let _scope = region.enter_scratch();
-    let table = SymbolTable::new();
-    let target = Symbol::new(SymbolFlags::Property, "target");
-    let before = region.used_bytes();
-    table.set("alias", target);
+    let table = SymbolTable::new(db);
+    let target = Symbol::new(db, SymbolFlags::Property, "target");
+    let before = db.local().used_bytes();
+    table.set(db, "alias", target);
     assert_eq!(table.lookup("alias"), Some(target));
-    assert_eq!(region.used_bytes() - before, size_of::<Symbol>() + size_of::<SymbolData>());
+    assert_eq!(db.local().used_bytes() - before, size_of::<Symbol>() + size_of::<SymbolData>());
 }
 
 #[test]
 fn inline_tag_collision_survives_promotion_and_delete() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let mut seen = [None; 128];
     let (a, b) = (0..=128)
         .find_map(|i| {
-            let key = tsrs_core::alloc_str(&format!("property_inline_collision_{i:03}"));
+            let key = tsrs_core::alloc_str(db, &format!("property_inline_collision_{i:03}"));
             let tag = (HashedName::new(key).hash() >> 24) & 127;
             seen[tag as usize].replace(key).map(|old| (old, key))
         })
         .unwrap();
-    let first = Symbol::new(SymbolFlags::Property, a);
-    let second = Symbol::new(SymbolFlags::Property, b);
-    let alias = Symbol::new(SymbolFlags::Property, "alias");
-    let source = SymbolTable::new();
-    source.set(a, first);
-    source.set(b, alias);
+    let first = Symbol::new(db, SymbolFlags::Property, a);
+    let second = Symbol::new(db, SymbolFlags::Property, b);
+    let alias = Symbol::new(db, SymbolFlags::Property, "alias");
+    let source = SymbolTable::new(db);
+    source.set(db, a, first);
+    source.set(db, b, alias);
     assert_eq!(source.lookup(b), Some(alias));
-    source.set(b, second);
-    source.set(a, alias);
+    source.set(db, b, second);
+    source.set(db, a, alias);
     for more in [0, 1, 4, 8, 16] {
         let table = source.clone_value();
         table.reserve(more);
@@ -232,25 +246,27 @@ fn inline_tag_collision_survives_promotion_and_delete() {
         assert!(filter.may_contain(HashedName::new(b)));
         table.delete(a);
         assert_eq!(table.entry(0), (b, second));
-        assert_eq!(table.insert_if_absent(a, first), Ok(1));
+        assert_eq!(table.insert_if_absent(db, a, first), Ok(1));
         assert_eq!(table.entries(), [(b, second), (a, first)]);
     }
 }
 
 #[test]
 fn name_filter_keeps_every_key() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     // Linear and indexed tables, keys up to and past 16 bytes, and an odd key (not its symbol's name).
-    let small = SymbolTable::new();
-    let large = SymbolTable::new();
+    let small = SymbolTable::new(db);
+    let large = SymbolTable::new(db);
     let mut names = Vec::new();
     for i in 0..200 {
         let name: &'static str =
             Box::leak(format!("member{i}{}", "x".repeat(i % 23)).into_boxed_str());
         names.push(name);
         let table = if i < 10 { &small } else { &large };
-        table.set(name, Symbol::new(SymbolFlags::Property, name));
+        table.set(db, name, Symbol::new(db, SymbolFlags::Property, name));
     }
-    small.set("odd", Symbol::new(SymbolFlags::Property, "other"));
+    small.set(db, "odd", Symbol::new(db, SymbolFlags::Property, "other"));
     names.push("odd");
     let mut filter = NameFilter::default();
     filter.add_keys(&small);
@@ -263,16 +279,21 @@ fn name_filter_keeps_every_key() {
 
 #[test]
 fn index_finds_every_key_through_growth_and_deletes() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     // Past the linear limit and 255 entries, presized and grown, with deletes, an odd key and a replaced symbol.
     for presized in [0, 20, 300] {
-        let table =
-            if presized == 0 { SymbolTable::new() } else { SymbolTable::with_capacity(presized) };
+        let table = if presized == 0 {
+            SymbolTable::new(db)
+        } else {
+            SymbolTable::with_capacity(db, presized)
+        };
         let names: Vec<&'static str> =
             (0..600).map(|i| &*Box::leak(format!("k{i}").into_boxed_str())).collect();
         let mut expected: Vec<(&'static str, P<Symbol>)> = Vec::new();
         for (i, &name) in names.iter().enumerate() {
-            let symbol = Symbol::new(SymbolFlags::Property, if i == 7 { "odd" } else { name });
-            table.set(name, symbol);
+            let symbol = Symbol::new(db, SymbolFlags::Property, if i == 7 { "odd" } else { name });
+            table.set(db, name, symbol);
             expected.push((name, symbol));
             if i % 97 == 50 {
                 let gone = expected.remove(i / 3).0;
@@ -280,8 +301,8 @@ fn index_finds_every_key_through_growth_and_deletes() {
                 assert!(table.lookup(gone).is_none(), "{gone}");
             }
             if i % 89 == 3 {
-                let replaced = Symbol::new(SymbolFlags::Property, expected[i / 2].0);
-                table.set(expected[i / 2].0, replaced);
+                let replaced = Symbol::new(db, SymbolFlags::Property, expected[i / 2].0);
+                table.set(db, expected[i / 2].0, replaced);
                 expected[i / 2].1 = replaced;
             }
             for &(name, symbol) in &expected {
@@ -295,6 +316,8 @@ fn index_finds_every_key_through_growth_and_deletes() {
 
 #[test]
 fn reserve_and_insert_if_absent_preserve_order_and_existing_symbols() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let table = SymbolTable::with_capacity_value(2);
     let mut expected = Vec::new();
     for batch in 0..4 {
@@ -302,11 +325,11 @@ fn reserve_and_insert_if_absent_preserve_order_and_existing_symbols() {
         for i in 0..20 {
             let id = batch * 20 + i;
             let name: &'static str = Box::leak(format!("sym_{id}").into_boxed_str());
-            let sym = Symbol::new(SymbolFlags::Property, name);
-            assert_eq!(table.insert_if_absent(name, sym), Ok(id));
+            let sym = Symbol::new(db, SymbolFlags::Property, name);
+            assert_eq!(table.insert_if_absent(db, name, sym), Ok(id));
             expected.push((name, sym));
-            let dup = Symbol::new(SymbolFlags::Property, name);
-            assert_eq!(table.insert_if_absent(name, dup), Err((id, sym)));
+            let dup = Symbol::new(db, SymbolFlags::Property, name);
+            assert_eq!(table.insert_if_absent(db, name, dup), Err((id, sym)));
         }
     }
     assert_eq!(table.entries(), expected);
@@ -314,6 +337,8 @@ fn reserve_and_insert_if_absent_preserve_order_and_existing_symbols() {
 
 #[test]
 fn cleared_table_refills_in_insertion_order_and_finds_only_new_keys() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     // The member-layout scratch table: filled past the linear limit (indexed), cleared, refilled with other names.
     let table = SymbolTable::with_capacity_value(0);
     let name = |prefix: &str, i: usize| -> &'static str {
@@ -321,7 +346,7 @@ fn cleared_table_refills_in_insertion_order_and_finds_only_new_keys() {
     };
     let old: Vec<&'static str> = (0..40).map(|i| name("old", i)).collect();
     for &n in &old {
-        table.set(n, Symbol::new(SymbolFlags::Property, n));
+        table.set(db, n, Symbol::new(db, SymbolFlags::Property, n));
     }
     table.clear();
     assert!(table.is_empty());
@@ -329,8 +354,8 @@ fn cleared_table_refills_in_insertion_order_and_finds_only_new_keys() {
         let mut expected = Vec::new();
         for i in 0..count {
             let n = name(&format!("new{round}_"), i);
-            let symbol = Symbol::new(SymbolFlags::Property, n);
-            assert_eq!(table.insert_if_absent(n, symbol), Ok(i));
+            let symbol = Symbol::new(db, SymbolFlags::Property, n);
+            assert_eq!(table.insert_if_absent(db, n, symbol), Ok(i));
             expected.push((n, symbol));
         }
         assert_eq!(table.entries(), expected);
@@ -347,17 +372,19 @@ fn cleared_table_refills_in_insertion_order_and_finds_only_new_keys() {
 
 #[test]
 fn constructed_tables_keep_the_first_slot_and_last_value_for_an_alias() {
-    let first = Symbol::new(SymbolFlags::Property, "first");
-    let last = Symbol::new(SymbolFlags::Property, "last");
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let first = Symbol::new(db, SymbolFlags::Property, "first");
+    let last = Symbol::new(db, SymbolFlags::Property, "last");
     let alias = "a long property name with unicode λ";
     for count in [0, 2, 5, 11, 22] {
         let mut entries = vec![(alias, first)];
         for i in 0..count {
-            let name = tsrs_core::alloc_str(&format!("field{i}"));
+            let name = tsrs_core::alloc_str(db, &format!("field{i}"));
             entries.push((name, first));
         }
         entries.push((alias, last));
-        let table = SymbolTable::from_entries(entries.into_iter());
+        let table = SymbolTable::from_entries(db, entries.into_iter());
         let key = String::from(alias);
         assert_eq!(table.len(), count + 1);
         assert_eq!(table.index_of_hashed(HashedName::new(&key)), Some(0));
@@ -374,15 +401,17 @@ fn constructed_tables_keep_the_first_slot_and_last_value_for_an_alias() {
 
 #[test]
 fn proxy_replacement_preserves_the_key_during_index_growth() {
-    let table = SymbolTable::new();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let table = SymbolTable::new(db);
     let key = "a long property name with unicode λ";
-    let direct = Symbol::new(SymbolFlags::Property, key);
-    let other = Symbol::new(SymbolFlags::Property, "target");
-    table.set(key, direct);
-    table.set(key, other);
+    let direct = Symbol::new(db, SymbolFlags::Property, key);
+    let other = Symbol::new(db, SymbolFlags::Property, "target");
+    table.set(db, key, direct);
+    table.set(db, key, other);
     for i in 0..256 {
-        let name = tsrs_core::alloc_str(&format!("field{i}"));
-        table.insert_if_absent(name, other).unwrap();
+        let name = tsrs_core::alloc_str(db, &format!("field{i}"));
+        table.insert_if_absent(db, name, other).unwrap();
     }
     let mut filter = NameFilter::default();
     filter.add_keys(&table);
@@ -390,7 +419,7 @@ fn proxy_replacement_preserves_the_key_during_index_growth() {
     assert_eq!(table.lookup_hashed(HashedName::new(key)), Some(other));
     assert!(table.lookup("target").is_none());
     let snapshot = table.clone_value();
-    table.set(key, direct);
+    table.set(db, key, direct);
     table.reserve(4096);
     assert_eq!(table.lookup(key), Some(direct));
     assert_eq!(snapshot.lookup(key), Some(other));
@@ -401,14 +430,16 @@ fn proxy_replacement_preserves_the_key_during_index_growth() {
 
 #[test]
 fn cleared_linear_table_grows_and_tracks_deletes() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     for size in [1, 4, 8, 16] {
-        let table = SymbolTable::with_capacity(size);
-        let symbol = Symbol::new(SymbolFlags::Property, "first");
-        table.set("first", symbol);
+        let table = SymbolTable::with_capacity(db, size);
+        let symbol = Symbol::new(db, SymbolFlags::Property, "first");
+        table.set(db, "first", symbol);
         table.clear();
         table.reserve(16);
         assert!(table.is_empty());
-        table.set("second", symbol);
+        table.set(db, "second", symbol);
         assert_eq!(table.lookup("first"), None);
         assert_eq!(table.lookup("second"), Some(symbol));
         assert_eq!(table.len(), 1);
@@ -422,29 +453,35 @@ fn cleared_linear_table_grows_and_tracks_deletes() {
 
 #[test]
 fn cloned_table_keeps_its_filter_and_entries_across_clear() {
-    let table = SymbolTable::new();
-    let symbol = Symbol::new(SymbolFlags::Property, "source");
-    table.set("alias", symbol);
-    let snapshot = table.clone_table();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let table = SymbolTable::new(db);
+    let symbol = Symbol::new(db, SymbolFlags::Property, "source");
+    table.set(db, "alias", symbol);
+    let snapshot = table.clone_table(db);
     table.clear_and_free();
     assert!(!table.has("alias"));
     assert_eq!(snapshot.lookup_hashed(HashedName::new("alias")), Some(symbol));
-    let other = Symbol::new(SymbolFlags::Property, "other");
-    table.set("other", other);
+    let other = Symbol::new(db, SymbolFlags::Property, "other");
+    table.set(db, "other", other);
     assert_eq!(table.lookup("other"), Some(other));
     assert!(!snapshot.has("other"));
 }
 
 #[test]
 fn layout_snapshots_keep_first_symbols_and_slots_after_reuse() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let mut members = LayoutMembers::default();
     let symbols: Vec<_> = (0..80)
-        .map(|i| Symbol::new(SymbolFlags::Property, tsrs_core::alloc_str(&format!("field{i}"))))
+        .map(|i| {
+            Symbol::new(db, SymbolFlags::Property, tsrs_core::alloc_str(db, &format!("field{i}")))
+        })
         .collect();
     for len in [80, 0, 1, 2, 3, 4, 8, 16, 17, 32] {
         for &symbol in &symbols[..len] {
             assert!(members.insert(symbol));
-            assert!(!members.insert(Symbol::new(SymbolFlags::Method, symbol.name())));
+            assert!(!members.insert(Symbol::new(db, SymbolFlags::Method, symbol.name())));
         }
         let snapshot = members.clone();
         members.clear();

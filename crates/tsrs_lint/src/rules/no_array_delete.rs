@@ -10,7 +10,7 @@ use crate::utils;
 
 pub struct NoArrayDelete;
 
-fn is_underlying_type_array(checker: &mut Checker, ty: P<Type>) -> bool {
+fn is_underlying_type_array<'db>(checker: &mut Checker<'db>, ty: P<'db, Type<'db>>) -> bool {
     if ty.flags().intersects(TypeFlags::Union) {
         ty.types().iter().all(|&member| is_underlying_type_array(checker, member))
     } else if ty.flags().intersects(TypeFlags::Intersection) {
@@ -44,7 +44,7 @@ fn is_all_digits(s: &str) -> bool {
     s.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn can_be_array_index_key(ty: P<Type>) -> bool {
+fn can_be_array_index_key<'db>(ty: P<'db, Type<'db>>) -> bool {
     let flags = ty.flags();
 
     if flags.intersects(TypeFlags::Union) {
@@ -104,7 +104,11 @@ fn can_be_array_index_key(ty: P<Type>) -> bool {
     )
 }
 
-fn has_callable_splice(checker: &mut Checker, ty: P<Type>, location: P<Node>) -> bool {
+fn has_callable_splice<'db>(
+    checker: &mut Checker<'db>,
+    ty: P<'db, Type<'db>>,
+    location: P<'db, Node<'db>>,
+) -> bool {
     let Some(splice_prop) = checker.get_property_of_type(ty, "splice") else {
         return false;
     };
@@ -119,7 +123,7 @@ fn has_callable_splice(checker: &mut Checker, ty: P<Type>, location: P<Node>) ->
 /// such as `(` or `[` that continues the previous statement across a newline.
 /// Only insert a separator between sibling statements; inserting one inside an
 /// unbraced if/loop body would turn that body into an empty statement.
-fn needs_preceding_semicolon(context: &RuleContext<'_>, node: P<Node>) -> bool {
+fn needs_preceding_semicolon<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> bool {
     let start = trim_node_range(context.source_file, node).pos;
     let mut current = Some(node);
     while let Some(statement) = current {
@@ -151,9 +155,9 @@ fn needs_preceding_semicolon(context: &RuleContext<'_>, node: P<Node>) -> bool {
     false
 }
 
-fn is_start_of_export_default_needing_parentheses(
-    source_file: P<SourceFile>,
-    mut current: P<Node>,
+fn is_start_of_export_default_needing_parentheses<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    mut current: P<'db, Node<'db>>,
     statement_start_token: Kind,
 ) -> bool {
     if !matches!(statement_start_token, Kind::ClassKeyword | Kind::FunctionKeyword) {
@@ -178,11 +182,11 @@ fn is_start_of_export_default_needing_parentheses(
 /// Removing `delete` before a line break in `return`/`throw`/`yield` exposes
 /// `[no LineTerminator here]` ASI or a syntax error unless parenthesized on the
 /// keyword's line.
-fn needs_line_break_parentheses(
-    source_file: P<SourceFile>,
-    mut current: P<Node>,
+fn needs_line_break_parentheses<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    mut current: P<'db, Node<'db>>,
     delete_token_end: u32,
-    arg: P<Node>,
+    arg: P<'db, Node<'db>>,
 ) -> bool {
     let arg_start = trim_node_range(source_file, arg).pos;
     if !source_file.text()[delete_token_end as usize..arg_start as usize]
@@ -212,15 +216,15 @@ fn needs_line_break_parentheses(
     false
 }
 
-fn token_range(context: &RuleContext<'_>, pos: u32) -> Range {
+fn token_range(context: &RuleContext<'_, '_>, pos: u32) -> Range {
     let range = tsrs_scanner::get_range_of_token_at_position(context.source_file, pos);
     Range { pos: range.source_pos().unwrap(), end: range.source_end().unwrap() }
 }
 
-fn use_splice_fixes(
-    context: &RuleContext<'_>,
-    node: P<Node>,
-    element: &ast::ElementAccessExpression,
+fn use_splice_fixes<'db>(
+    context: &RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    element: &ast::ElementAccessExpression<'db>,
     delete_range: Range,
     array_range: Range,
 ) -> Vec<Fix> {
@@ -318,12 +322,12 @@ fn use_splice_fixes(
     fixes
 }
 
-impl Rule for NoArrayDelete {
+impl<'db> Rule<'db> for NoArrayDelete {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::DeleteExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let deleted = ast::skip_parentheses(node.as_delete_expression().expression());
         if deleted.kind() != Kind::ElementAccessExpression {
             return;

@@ -1,13 +1,13 @@
 // internal/testutil/harnessutil/checkorderfuzz_ls.go
 
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::{self as ast, Node, SourceFile};
 use tsrs_compiler::{self as compiler, Program};
 use tsrs_core::{P, TextPos, Tristate};
 use tsrs_ls::autoimport::{ProjectID, Registry};
-use tsrs_ls::lsconv::{self, Converters, LSPLineMap};
+use tsrs_ls::lsconv::{self, Converters};
 use tsrs_ls::lsutil::{
     IncludeInlayParameterNameHints, InlayHintsPreferences, UserPreferences,
     new_default_user_preferences,
@@ -29,8 +29,8 @@ pub(crate) static FUZZ_LS: LazyLock<bool> =
 
 // fuzzLSNodeQueryKinds returns the kinds of language service request that
 // apply to node.
-pub(crate) fn fuzz_ls_node_query_kinds(
-    node: P<Node>,
+pub(crate) fn fuzz_ls_node_query_kinds<'db>(
+    node: P<'db, Node<'db>>,
     mut kinds: Vec<FuzzQueryKind>,
 ) -> Vec<FuzzQueryKind> {
     if !*FUZZ_LS || ast::position_is_synthesized(node.pos()) {
@@ -67,24 +67,24 @@ pub(crate) fn fuzz_is_ls_query(kind: FuzzQueryKind) -> bool {
 }
 
 // fuzzLanguageService returns a language service for program.
-pub(crate) fn fuzz_language_service(program: &Program) -> FuzzLSService {
+pub(crate) fn fuzz_language_service<'db>(program: &Program<'db>) -> FuzzLSService<'db> {
     // Results in lib files are converted often, and computing their line
     // maps each time makes requests quadratic in their size.
-    let line_maps: Mutex<FxHashMap<String, Option<Arc<LSPLineMap>>>> =
-        Mutex::new(FxHashMap::default());
-    let files = program.to_arc();
-    let converters =
-        lsconv::new_converters(lsproto::PositionEncodingKind::UTF16, move |file_name| {
-            let mut line_maps = line_maps.lock().unwrap();
-            if let Some(line_map) = line_maps.get(file_name) {
-                return line_map.clone();
-            }
-            let line_map = files
-                .get_source_file(file_name)
-                .map(|file| lsconv::compute_lsp_line_starts(file.text()));
-            line_maps.insert(file_name.to_string(), line_map.clone());
-            line_map
-        });
+    let cwd = program.get_current_directory().to_owned();
+    let sensitive = program.use_case_sensitive_file_names();
+    let maps = program
+        .get_source_files()
+        .iter()
+        .map(|f| {
+            (
+                tsrs_core::tspath::to_path(f.file_name(), &cwd, sensitive),
+                lsconv::compute_lsp_line_starts(f.text()),
+            )
+        })
+        .collect::<FxHashMap<_, _>>();
+    let converters = lsconv::new_converters(lsproto::PositionEncodingKind::UTF16, move |name| {
+        maps.get(&tsrs_core::tspath::to_path(name, &cwd, sensitive)).cloned()
+    });
     let host =
         Arc::new(FuzzLSHost { program: program.to_arc(), converters: Arc::clone(&converters) });
     FuzzLSService {
@@ -93,18 +93,18 @@ pub(crate) fn fuzz_language_service(program: &Program) -> FuzzLSService {
     }
 }
 
-pub(crate) struct FuzzLSService {
-    ls: LanguageService,
+pub(crate) struct FuzzLSService<'db> {
+    ls: LanguageService<'db>,
     converters: Arc<Converters>,
 }
 
 // fuzzLSResult makes the language service request of kind at node, or for
 // the whole file if node is None, returning its result as text.
-pub(crate) fn fuzz_ls_result(
+pub(crate) fn fuzz_ls_result<'db>(
     ctx: &compiler::Context,
-    lang: &FuzzLSService,
-    file: P<SourceFile>,
-    node: Option<P<Node>>,
+    lang: &FuzzLSService<'db>,
+    file: P<'db, SourceFile<'db>>,
+    node: Option<P<'db, Node<'db>>>,
     kind: FuzzQueryKind,
 ) -> String {
     let uri = lsconv::file_name_to_document_uri(file.file_name());
@@ -118,6 +118,7 @@ pub(crate) fn fuzz_ls_result(
     let text_document = || lsproto::TextDocumentIdentifier { uri: uri.clone() };
     match kind {
         FuzzQueryKind::Hover => json_text(lang.ls.provide_hover(
+            file.db,
             ctx,
             &lsproto::HoverParams {
                 text_document: text_document(),
@@ -154,6 +155,7 @@ pub(crate) fn fuzz_ls_result(
                 lang.ls.provide_type_definition(ctx, &uri, token_position())
             } else {
                 lang.ls.provide_implementations(
+                    file.db,
                     ctx,
                     &lsproto::ImplementationParams {
                         text_document: text_document(),
@@ -177,6 +179,7 @@ pub(crate) fn fuzz_ls_result(
         FuzzQueryKind::References => json_text(
             lang.ls
                 .provide_references(
+                    file.db,
                     ctx,
                     &lsproto::ReferenceParams {
                         text_document: text_document(),
@@ -241,12 +244,12 @@ fn fuzz_sort_text(item: &lsproto::CompletionItem) -> &str {
 }
 
 // fuzzLSHost is the language service host of a program alone.
-struct FuzzLSHost {
-    program: Arc<Program>,
+struct FuzzLSHost<'db> {
+    program: Arc<Program<'db>>,
     converters: Arc<Converters>,
 }
 
-impl Host for FuzzLSHost {
+impl Host for FuzzLSHost<'_> {
     fn use_case_sensitive_file_names(&self) -> bool {
         self.program.host().fs().use_case_sensitive_file_names()
     }

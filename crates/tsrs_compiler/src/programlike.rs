@@ -10,101 +10,101 @@ use crate::program::Program as CompilerProgram;
 use crate::program_emit::{EmitOptions, EmitResult};
 
 // compiler.ProgramLike (program.go:1965).
-pub trait ProgramLike {
-    fn options(&self) -> P<CompilerOptions>;
-    fn get_source_file(&self, path: &str) -> Option<P<SourceFile>>;
-    fn get_source_files(&self) -> &[P<SourceFile>];
-    fn get_config_file_parsing_diagnostics(&self) -> Vec<P<Diagnostic>>;
+pub trait ProgramLike<'db> {
+    fn options(&self) -> P<'db, CompilerOptions>;
+    fn get_source_file(&self, path: &str) -> Option<P<'db, SourceFile<'db>>>;
+    fn get_source_files(&self) -> &[P<'db, SourceFile<'db>>];
+    fn get_config_file_parsing_diagnostics(&self) -> Vec<P<'db, Diagnostic<'db>>>;
     fn get_syntactic_diagnostics(
         &self,
         ctx: &Context,
-        file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>>;
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>>;
     fn get_bind_diagnostics(
         &self,
         ctx: &Context,
-        file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>>;
-    fn get_program_diagnostics(&self) -> Vec<P<Diagnostic>>;
-    fn get_global_diagnostics(&self, ctx: &Context) -> Vec<P<Diagnostic>>;
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>>;
+    fn get_program_diagnostics(&self) -> Vec<P<'db, Diagnostic<'db>>>;
+    fn get_global_diagnostics(&self, ctx: &Context) -> Vec<P<'db, Diagnostic<'db>>>;
     fn get_semantic_diagnostics(
         &self,
         ctx: &Context,
-        file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>>;
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>>;
     fn get_declaration_diagnostics(
         &self,
         ctx: &Context,
-        file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>>;
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>>;
     fn get_suggestion_diagnostics(
         &self,
         ctx: &Context,
-        file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>>;
-    fn emit(&self, ctx: &Context, options: EmitOptions) -> Option<EmitResult>;
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>>;
+    fn emit(&self, ctx: &Context, options: EmitOptions<'db, '_>) -> Option<EmitResult<'db>>;
     fn common_source_directory(&self) -> String;
     fn is_source_file_default_library(&self, path: &tsrs_core::tspath::Path) -> bool;
-    fn program(&self) -> &CompilerProgram;
+    fn program(&self) -> &CompilerProgram<'db>;
     // Go's `program.(*compiler.Program)` type assertion in GetDiagnosticsOfAnyProgram.
     fn is_compiler_program(&self) -> bool;
 }
 
-impl ProgramLike for CompilerProgram {
-    fn options(&self) -> P<CompilerOptions> {
+impl<'db> ProgramLike<'db> for CompilerProgram<'db> {
+    fn options(&self) -> P<'db, CompilerOptions> {
         CompilerProgram::options(self)
     }
-    fn get_source_file(&self, path: &str) -> Option<P<SourceFile>> {
+    fn get_source_file(&self, path: &str) -> Option<P<'db, SourceFile<'db>>> {
         CompilerProgram::get_source_file(self, path)
     }
-    fn get_source_files(&self) -> &[P<SourceFile>] {
+    fn get_source_files(&self) -> &[P<'db, SourceFile<'db>>] {
         CompilerProgram::get_source_files(self)
     }
-    fn get_config_file_parsing_diagnostics(&self) -> Vec<P<Diagnostic>> {
+    fn get_config_file_parsing_diagnostics(&self) -> Vec<P<'db, Diagnostic<'db>>> {
         CompilerProgram::get_config_file_parsing_diagnostics(self)
     }
     fn get_syntactic_diagnostics(
         &self,
         ctx: &Context,
-        file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>> {
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         CompilerProgram::get_syntactic_diagnostics(self, ctx, file)
     }
     fn get_bind_diagnostics(
         &self,
         ctx: &Context,
-        file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>> {
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         CompilerProgram::get_bind_diagnostics(self, ctx, file)
     }
-    fn get_program_diagnostics(&self) -> Vec<P<Diagnostic>> {
+    fn get_program_diagnostics(&self) -> Vec<P<'db, Diagnostic<'db>>> {
         CompilerProgram::get_program_diagnostics(self)
     }
-    fn get_global_diagnostics(&self, ctx: &Context) -> Vec<P<Diagnostic>> {
+    fn get_global_diagnostics(&self, ctx: &Context) -> Vec<P<'db, Diagnostic<'db>>> {
         CompilerProgram::get_global_diagnostics(self, ctx)
     }
     fn get_semantic_diagnostics(
         &self,
         ctx: &Context,
-        file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>> {
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         CompilerProgram::get_semantic_diagnostics(self, ctx, file)
     }
     fn get_declaration_diagnostics(
         &self,
         ctx: &Context,
-        file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>> {
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         CompilerProgram::get_declaration_diagnostics(self, ctx, file)
     }
     fn get_suggestion_diagnostics(
         &self,
         ctx: &Context,
-        file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>> {
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         CompilerProgram::get_suggestion_diagnostics(self, ctx, file)
     }
-    fn emit(&self, ctx: &Context, options: EmitOptions) -> Option<EmitResult> {
+    fn emit(&self, ctx: &Context, options: EmitOptions<'db, '_>) -> Option<EmitResult<'db>> {
         CompilerProgram::emit(self, ctx, &options)
     }
     fn common_source_directory(&self) -> String {
@@ -113,7 +113,7 @@ impl ProgramLike for CompilerProgram {
     fn is_source_file_default_library(&self, path: &tsrs_core::tspath::Path) -> bool {
         CompilerProgram::is_source_file_default_library(self, path)
     }
-    fn program(&self) -> &CompilerProgram {
+    fn program(&self) -> &CompilerProgram<'db> {
         self
     }
     fn is_compiler_program(&self) -> bool {
@@ -122,14 +122,20 @@ impl ProgramLike for CompilerProgram {
 }
 
 // program.go:2018
-pub fn get_diagnostics_of_any_program_like(
+pub fn get_diagnostics_of_any_program_like<'db>(
     ctx: &Context,
-    program: &dyn ProgramLike,
-    files: Option<&[P<SourceFile>]>,
+    program: &dyn ProgramLike<'db>,
+    files: Option<&[P<'db, SourceFile<'db>>]>,
     skip_no_emit_check_for_dts_diagnostics: bool,
-    get_bind_diagnostics: &mut dyn FnMut(&Context, Option<P<SourceFile>>) -> Vec<P<Diagnostic>>,
-    get_semantic_diagnostics: &mut dyn FnMut(&Context, Option<P<SourceFile>>) -> Vec<P<Diagnostic>>,
-) -> Vec<P<Diagnostic>> {
+    get_bind_diagnostics: &mut dyn FnMut(
+        &Context,
+        Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>>,
+    get_semantic_diagnostics: &mut dyn FnMut(
+        &Context,
+        Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>>,
+) -> Vec<P<'db, Diagnostic<'db>>> {
     // Go's `program.(*Program)` assertion below; for the compiler program, the concrete version (program.rs) runs the
     // same steps (plus tsrs's phase timers and checker cost bookkeeping).
     if program.is_compiler_program() {
@@ -148,28 +154,27 @@ pub fn get_diagnostics_of_any_program_like(
     let mut all_diagnostics = program.get_config_file_parsing_diagnostics();
     let config_file_parsing_diagnostics_length = all_diagnostics.len();
 
-    let append_diagnostics_for_all_files = |diagnostics: &mut Vec<P<Diagnostic>>,
-                                            get_diagnostics: &mut dyn FnMut(
-        &Context,
-        Option<P<SourceFile>>,
-    ) -> Vec<
-        P<Diagnostic>,
-    >| {
-        if ctx.is_canceled() {
-            return;
-        }
-        match files {
-            None => diagnostics.extend(get_diagnostics(ctx, None)),
-            Some(files) => {
-                for &file in files {
-                    if ctx.is_canceled() {
-                        break;
+    let append_diagnostics_for_all_files =
+        |diagnostics: &mut Vec<P<'db, Diagnostic<'db>>>,
+         get_diagnostics: &mut dyn FnMut(
+            &Context,
+            Option<P<'db, SourceFile<'db>>>,
+        ) -> Vec<P<'db, Diagnostic<'db>>>| {
+            if ctx.is_canceled() {
+                return;
+            }
+            match files {
+                None => diagnostics.extend(get_diagnostics(ctx, None)),
+                Some(files) => {
+                    for &file in files {
+                        if ctx.is_canceled() {
+                            break;
+                        }
+                        diagnostics.extend(get_diagnostics(ctx, Some(file)));
                     }
-                    diagnostics.extend(get_diagnostics(ctx, Some(file)));
                 }
             }
-        }
-    };
+        };
 
     let mut syntactic_diagnostics = Vec::new();
     append_diagnostics_for_all_files(&mut syntactic_diagnostics, &mut |ctx, f| {

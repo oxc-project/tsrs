@@ -45,7 +45,7 @@ fn is_loose_equality_operator(kind: Kind) -> bool {
     matches!(kind, Kind::EqualsEqualsToken | Kind::ExclamationEqualsToken)
 }
 
-fn member_object(node: P<Node>) -> Option<P<Node>> {
+fn member_object<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     match node.kind() {
         Kind::PropertyAccessExpression => Some(node.as_property_access_expression().expression),
         Kind::ElementAccessExpression => Some(node.as_element_access_expression().expression),
@@ -53,7 +53,7 @@ fn member_object(node: P<Node>) -> Option<P<Node>> {
     }
 }
 
-fn member_optional_operator(node: P<Node>) -> &'static str {
+fn member_optional_operator<'db>(node: P<'db, Node<'db>>) -> &'db str {
     let optional = match node.kind() {
         Kind::PropertyAccessExpression => {
             node.as_property_access_expression().question_dot_token().is_some()
@@ -66,7 +66,7 @@ fn member_optional_operator(node: P<Node>) -> &'static str {
     if optional { "?." } else { "." }
 }
 
-fn get_property_name(node: P<Node>) -> Option<&'static str> {
+fn get_property_name<'db>(node: P<'db, Node<'db>>) -> Option<&'db str> {
     match node.kind() {
         Kind::PropertyAccessExpression => Some(node.as_property_access_expression().name().text()),
         Kind::ElementAccessExpression => {
@@ -79,12 +79,12 @@ fn get_property_name(node: P<Node>) -> Option<&'static str> {
     }
 }
 
-fn call_member_callee(node: P<Node>) -> Option<P<Node>> {
+fn call_member_callee<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     let expression = ast::skip_parentheses(node.as_call_expression().expression);
     member_object(expression).map(|_| expression)
 }
 
-fn static_number(node: P<Node>) -> Option<f64> {
+fn static_number<'db>(node: P<'db, Node<'db>>) -> Option<f64> {
     let node = ast::skip_parentheses(node);
     if node.kind() == Kind::NumericLiteral {
         let number = node.as_numeric_literal().text().replace('_', "").parse::<f64>().ok()?;
@@ -99,7 +99,10 @@ fn static_number(node: P<Node>) -> Option<f64> {
     None
 }
 
-fn resolve_constant(checker: &mut Checker, mut node: P<Node>) -> Option<P<Node>> {
+fn resolve_constant<'db>(
+    checker: &mut Checker<'db>,
+    mut node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let mut seen = FxHashSet::default();
     loop {
         node = ast::skip_parentheses(node);
@@ -113,13 +116,13 @@ fn resolve_constant(checker: &mut Checker, mut node: P<Node>) -> Option<P<Node>>
     }
 }
 
-fn static_string(checker: &mut Checker, node: P<Node>) -> Option<&'static str> {
+fn static_string<'db>(checker: &mut Checker<'db>, node: P<'db, Node<'db>>) -> Option<&'db str> {
     let node = resolve_constant(checker, node)?;
     matches!(node.kind(), Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral)
         .then(|| node.text())
 }
 
-fn get_nullish_kind(checker: &mut Checker, node: P<Node>) -> NullishKind {
+fn get_nullish_kind<'db>(checker: &mut Checker<'db>, node: P<'db, Node<'db>>) -> NullishKind {
     let Some(node) = resolve_constant(checker, node) else {
         return NullishKind::Unknown;
     };
@@ -190,7 +193,7 @@ fn parse_reg_exp_text(pattern: &str) -> Option<String> {
     (!escaped).then_some(text)
 }
 
-fn parse_reg_exp(checker: &mut Checker, node: P<Node>) -> Option<ParsedRegExp> {
+fn parse_reg_exp<'db>(checker: &mut Checker<'db>, node: P<'db, Node<'db>>) -> Option<ParsedRegExp> {
     let node = resolve_constant(checker, node)?;
     let (pattern, flags) = match node.kind() {
         Kind::RegularExpressionLiteral => {
@@ -230,13 +233,13 @@ fn fix(pos: u32, end: u32, text: impl Into<String>) -> Fix {
     Fix { range: Range { pos, end }, text: text.into() }
 }
 
-struct Helpers<'a> {
-    file: P<SourceFile>,
-    checker: &'a mut Checker,
+struct Helpers<'db, 'a> {
+    file: P<'db, SourceFile<'db>>,
+    checker: &'a mut Checker<'db>,
 }
 
-impl Helpers<'_> {
-    fn normalized_node_text(&self, node: P<Node>) -> String {
+impl<'db> Helpers<'db, '_> {
+    fn normalized_node_text(&self, node: P<'db, Node<'db>>) -> String {
         let range = trim_node_range(self.file, ast::skip_parentheses(node));
         self.file.text()[range.pos as usize..range.end as usize]
             .chars()
@@ -244,11 +247,11 @@ impl Helpers<'_> {
             .collect()
     }
 
-    fn is_same_tokens(&self, a: P<Node>, b: P<Node>) -> bool {
+    fn is_same_tokens(&self, a: P<'db, Node<'db>>, b: P<'db, Node<'db>>) -> bool {
         self.normalized_node_text(a) == self.normalized_node_text(b)
     }
 
-    fn get_property_range(&self, node: P<Node>) -> Range {
+    fn get_property_range(&self, node: P<'db, Node<'db>>) -> Range {
         let range = trim_node_range(self.file, node);
         let Some(obj) = member_object(node) else {
             return range;
@@ -260,7 +263,7 @@ impl Helpers<'_> {
         Range { pos: start.source_pos().unwrap(), end: range.end }
     }
 
-    fn is_string_type(&mut self, node: P<Node>) -> bool {
+    fn is_string_type(&mut self, node: P<'db, Node<'db>>) -> bool {
         let t = self.checker.get_type_at_location(ast::skip_parentheses(node));
         utils::get_type_name(self.checker, t) == "string"
     }
@@ -269,7 +272,11 @@ impl Helpers<'_> {
         clippy::float_cmp,
         reason = "The pinned rule compares the numeric operand exactly with the UTF-16 length"
     )]
-    fn is_length_expression(&mut self, node: P<Node>, expected: P<Node>) -> bool {
+    fn is_length_expression(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        expected: P<'db, Node<'db>>,
+    ) -> bool {
         let node = ast::skip_parentheses(node);
         let expected = ast::skip_parentheses(expected);
         if get_property_name(node) == Some("length")
@@ -285,9 +292,9 @@ impl Helpers<'_> {
 
     fn is_length_ahead_of_end(
         &mut self,
-        node: P<Node>,
-        substring: P<Node>,
-        parent: P<Node>,
+        node: P<'db, Node<'db>>,
+        substring: P<'db, Node<'db>>,
+        parent: P<'db, Node<'db>>,
     ) -> bool {
         let node = ast::skip_parentheses(node);
         match node.kind() {
@@ -306,7 +313,11 @@ impl Helpers<'_> {
         }
     }
 
-    fn is_last_index_expression(&mut self, node: P<Node>, expected: P<Node>) -> bool {
+    fn is_last_index_expression(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        expected: P<'db, Node<'db>>,
+    ) -> bool {
         let node = ast::skip_parentheses(node);
         if node.kind() != Kind::BinaryExpression {
             return false;
@@ -317,7 +328,12 @@ impl Helpers<'_> {
             && static_number(bin.right()) == Some(1.0)
     }
 
-    fn fix_with_right_operand(&self, node: P<Node>, member: P<Node>, starts: bool) -> Vec<Fix> {
+    fn fix_with_right_operand(
+        &self,
+        node: P<'db, Node<'db>>,
+        member: P<'db, Node<'db>>,
+        starts: bool,
+    ) -> Vec<Fix> {
         let bin = node.as_binary_expression();
         let property = self.get_property_range(member);
         let right = trim_node_range(self.file, ast::skip_parentheses(bin.right()));
@@ -338,9 +354,9 @@ impl Helpers<'_> {
 
     fn fix_with_argument(
         &self,
-        node: P<Node>,
-        call: P<Node>,
-        member: P<Node>,
+        node: P<'db, Node<'db>>,
+        call: P<'db, Node<'db>>,
+        member: P<'db, Node<'db>>,
         starts: bool,
     ) -> Vec<Fix> {
         let property = self.get_property_range(member);
@@ -362,9 +378,9 @@ impl Helpers<'_> {
 
     fn report_string_index_or_char_at(
         &mut self,
-        node: P<Node>,
-        member: P<Node>,
-        index: P<Node>,
+        node: P<'db, Node<'db>>,
+        member: P<'db, Node<'db>>,
+        index: P<'db, Node<'db>>,
         allow: bool,
         fixing: bool,
     ) -> Option<(bool, Vec<Fix>)> {
@@ -393,8 +409,8 @@ impl Helpers<'_> {
 
     fn handle_binary_call_expression(
         &mut self,
-        node: P<Node>,
-        call: P<Node>,
+        node: P<'db, Node<'db>>,
+        call: P<'db, Node<'db>>,
         allow: bool,
         fixing: bool,
     ) -> Option<(bool, Vec<Fix>)> {
@@ -544,7 +560,7 @@ impl Helpers<'_> {
 
     fn handle_binary(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         allow: bool,
         fixing: bool,
     ) -> Option<(bool, Vec<Fix>)> {
@@ -572,7 +588,11 @@ impl Helpers<'_> {
         }
     }
 
-    fn handle_regex_test_call(&mut self, node: P<Node>, fixing: bool) -> Option<(bool, Vec<Fix>)> {
+    fn handle_regex_test_call(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        fixing: bool,
+    ) -> Option<(bool, Vec<Fix>)> {
         let args = node.arguments();
         if args.len() != 1 {
             return None;
@@ -634,12 +654,12 @@ impl PreferStringStartsEndsWith {
     }
 }
 
-impl Rule for PreferStringStartsEndsWith {
+impl<'db> Rule<'db> for PreferStringStartsEndsWith {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::BinaryExpression | Kind::CallExpression))
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let mut helpers = Helpers { file: context.source_file, checker: context.checker };
         let result = match node.kind() {
             Kind::BinaryExpression => {

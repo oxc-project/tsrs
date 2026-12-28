@@ -11,28 +11,28 @@ use tsrs_diagnostics as diagnostics;
 // Non-function declarations of flow.go (FlowType, SharedFlow, FlowState, typeofNEFacts,
 // nonDottedNameCacheKey) are in flow_types.rs.
 
-impl FlowType {
+impl FlowType<'_> {
     // flow.go:24
     fn is_nil(self) -> bool {
         self.t.is_none()
     }
 }
 
-impl FlowState {
-    fn ref_node(&self) -> P<Node> {
+impl<'db> FlowState<'db> {
+    fn ref_node(&self) -> P<'db, Node<'db>> {
         self.reference.get().unwrap()
     }
 
-    fn declared(&self) -> P<Type> {
+    fn declared(&self) -> P<'db, Type<'db>> {
         self.declared_type.get().unwrap()
     }
 
-    fn initial(&self) -> P<Type> {
+    fn initial(&self) -> P<'db, Type<'db>> {
         self.initial_type.get().unwrap()
     }
 }
 
-fn flow_type_of(t: P<Type>) -> FlowType {
+fn flow_type_of<'db>(t: P<'db, Type<'db>>) -> FlowType<'db> {
     FlowType { t: Some(t), incomplete: false }
 }
 
@@ -45,21 +45,21 @@ struct FrameMemo {
     shadow: u32,
 }
 
-enum FlowStep {
-    Next(P<FlowNode>),
-    Done(FlowType),
+enum FlowStep<'db> {
+    Next(P<'db, FlowNode<'db>>),
+    Done(FlowType<'db>),
 }
 
 /// About one in four flow nodes, chosen by the node: a checkpoint for the flow memo on long linear chains. (None
 /// measured worse: notes/perf-flow-union-inference.md.)
 #[inline]
-fn is_flow_memo_checkpoint(flow: P<FlowNode>) -> bool {
+fn is_flow_memo_checkpoint<'db>(flow: P<'db, FlowNode<'db>>) -> bool {
     (flow.key() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 62 == 0
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // flow.go:28
-    fn new_flow_type(&self, t: P<Type>, incomplete: bool) -> FlowType {
+    fn new_flow_type(&self, t: P<'db, Type<'db>>, incomplete: bool) -> FlowType<'db> {
         let mut t = t;
         if incomplete && t.flags().intersects(TypeFlags::Never) {
             t = self.silent_never_type;
@@ -69,7 +69,7 @@ impl Checker {
 
     // flow.go:52
     #[inline]
-    fn get_flow_state(&mut self) -> Box<FlowState> {
+    fn get_flow_state(&mut self) -> Box<FlowState<'db>> {
         let Some(mut f) = self.free_flow_state.take() else {
             return new_flow_state();
         };
@@ -78,7 +78,7 @@ impl Checker {
     }
 
     // flow.go:61
-    fn put_flow_state(&mut self, mut f: Box<FlowState>) {
+    fn put_flow_state(&mut self, mut f: Box<FlowState<'db>>) {
         f.reference.set(None);
         f.declared_type.set(None);
         f.initial_type.set(None);
@@ -103,17 +103,17 @@ impl Checker {
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) fn get_flow_node_of_node(node: P<Node>) -> Option<P<FlowNode>> {
+pub(crate) fn get_flow_node_of_node<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, FlowNode<'db>>> {
     node.flow_node()
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // flow.go:77
     pub fn get_flow_type_of_reference(
         &mut self,
-        reference: P<Node>,
-        declared_type: P<Type>,
-    ) -> P<Type> {
+        reference: P<'db, Node<'db>>,
+        declared_type: P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         self.get_flow_type_of_reference_ex(reference, declared_type, declared_type, None, None)
     }
 
@@ -122,8 +122,8 @@ impl Checker {
     // no predecessors or enclosing flow to traverse. Keep Go's bailout for every other walk.
     fn can_resolve_library_name_after_flow_limit(
         &self,
-        reference: P<Node>,
-        flow: Option<P<FlowNode>>,
+        reference: P<'db, Node<'db>>,
+        flow: Option<P<'db, FlowNode<'db>>>,
     ) -> bool {
         if tsrs_core::compat::go_compatible_history()
             || !flow.is_some_and(|f| f.flags().intersects(FlowFlags::Start) && f.node().is_none())
@@ -153,12 +153,12 @@ impl Checker {
     // flow.go:81
     pub(crate) fn get_flow_type_of_reference_ex(
         &mut self,
-        reference: P<Node>,
-        declared_type: P<Type>,
-        initial_type: P<Type>,
-        flow_container: Option<P<Node>>,
-        flow_node: Option<P<FlowNode>>,
-    ) -> P<Type> {
+        reference: P<'db, Node<'db>>,
+        declared_type: P<'db, Type<'db>>,
+        initial_type: P<'db, Type<'db>>,
+        flow_container: Option<P<'db, Node<'db>>>,
+        flow_node: Option<P<'db, FlowNode<'db>>>,
+    ) -> P<'db, Type<'db>> {
         let flow_node = flow_node.or_else(|| get_flow_node_of_node(reference));
         if self.flow_analysis_disabled
             && !self.can_resolve_library_name_after_flow_limit(reference, flow_node)
@@ -288,7 +288,11 @@ impl Checker {
     }
 
     // flow.go:117
-    fn get_type_at_flow_node(&mut self, f: &FlowState, flow: P<FlowNode>) -> FlowType {
+    fn get_type_at_flow_node(
+        &mut self,
+        f: &FlowState<'db>,
+        flow: P<'db, FlowNode<'db>>,
+    ) -> FlowType<'db> {
         let entry_flow = flow;
         let mut flow = flow;
         if f.depth.get() == FLOW_DEPTH_LIMIT {
@@ -328,9 +332,9 @@ impl Checker {
                 },
             });
         f.depth.set(entry_depth + 1);
-        let mut shared_flow: Option<P<FlowNode>> = None;
+        let mut shared_flow: Option<P<'db, FlowNode<'db>>> = None;
         let mut steps = 0u32;
-        let mut hit: Option<MemoHit> = None;
+        let mut hit: Option<MemoHit<'db>> = None;
         let t = loop {
             steps += 1;
             if let Some(census) = self.census_mut() {
@@ -453,11 +457,11 @@ impl Checker {
     #[inline(always)]
     fn get_type_at_flow_node_step(
         &mut self,
-        f: &FlowState,
-        flow: P<FlowNode>,
+        f: &FlowState<'db>,
+        flow: P<'db, FlowNode<'db>>,
         flags: FlowFlags,
-    ) -> FlowStep {
-        let t: FlowType;
+    ) -> FlowStep<'db> {
+        let t: FlowType<'db>;
         if flags.intersects(FlowFlags::Assignment) {
             t = self.get_type_at_flow_assignment(f, flow);
             if t.is_nil() {
@@ -532,7 +536,7 @@ impl Checker {
     /// Replays sub-walks that hit the memo so far before descending past a reduce label: Go populates `sharedFlows`
     /// for those shared nodes without the label and reuses them below. Loop types along the way are already cached,
     /// so this is short; restarting the whole walk would miss nodes inside loops where Go recorded incomplete types.
-    fn flow_memo_catch_up(&mut self, f: &FlowState) {
+    fn flow_memo_catch_up(&mut self, f: &FlowState<'db>) {
         let answered = f.memo_used.replace(Vec::new());
         if answered.is_empty() {
             return;
@@ -554,13 +558,13 @@ impl Checker {
     /// pass the type on).
     fn flow_memo_at_node(
         &mut self,
-        f: &FlowState,
-        entry_flow: P<FlowNode>,
-        flow: P<FlowNode>,
+        f: &FlowState<'db>,
+        entry_flow: P<'db, FlowNode<'db>>,
+        flow: P<'db, FlowNode<'db>>,
         flags: FlowFlags,
         key: u128,
         entry_depth: u32,
-    ) -> Option<MemoHit> {
+    ) -> Option<MemoHit<'db>> {
         let ends_iteration = flags.intersects(FlowFlags::Condition | FlowFlags::SwitchClause)
             || flags.intersects(FlowFlags::BranchLabel | FlowFlags::LoopLabel)
                 && flow.antecedents().is_some_and(|a| a.next.get().is_some());
@@ -581,11 +585,11 @@ impl Checker {
 
     fn flow_memo_lookup(
         &self,
-        f: &FlowState,
-        flow: P<FlowNode>,
+        f: &FlowState<'db>,
+        flow: P<'db, FlowNode<'db>>,
         key: u128,
         entry_depth: u32,
-    ) -> Option<MemoHit> {
+    ) -> Option<MemoHit<'db>> {
         let hit = self.flow_memo.lookup(flow, key)?;
         if !self.flow_memo_consult_ok(f, hit) {
             return None;
@@ -602,11 +606,11 @@ impl Checker {
     #[inline]
     fn flow_memo_keeps(
         &self,
-        t: FlowType,
+        t: FlowType<'db>,
         taint: FrameTaint,
         height: u16,
         steps: u32,
-        hit: Option<MemoHit>,
+        hit: Option<MemoHit<'db>>,
     ) -> bool {
         taint.is_pure()
             && taint.flags & FLAG_EFFECTS == 0
@@ -620,15 +624,15 @@ impl Checker {
     /// iterated past (the type is the same at all of them; so is the height, iteration adds no depth).
     fn flow_memo_fill(
         &mut self,
-        f: &FlowState,
+        f: &FlowState<'db>,
         memo: FrameMemo,
-        entry_flow: P<FlowNode>,
-        final_flow: P<FlowNode>,
+        entry_flow: P<'db, FlowNode<'db>>,
+        final_flow: P<'db, FlowNode<'db>>,
         entry_depth: u32,
-        t: FlowType,
+        t: FlowType<'db>,
         taint: FrameTaint,
         height: u16,
-        hit: Option<MemoHit>,
+        hit: Option<MemoHit<'db>>,
     ) {
         let key = memo.key;
         if self.flow_memo.mode == FlowMemoMode::Shadow {
@@ -661,10 +665,10 @@ impl Checker {
     #[inline(always)]
     fn flow_memo_shadow_settle(
         &mut self,
-        f: &FlowState,
+        f: &FlowState<'db>,
         memo: FrameMemo,
         entry_depth: u32,
-        t: FlowType,
+        t: FlowType<'db>,
         taint: FrameTaint,
     ) {
         if self.flow_memo.shadow_hits.len() > memo.shadow as usize {
@@ -675,10 +679,10 @@ impl Checker {
     #[cold]
     fn flow_memo_shadow_settle_hits(
         &mut self,
-        f: &FlowState,
+        f: &FlowState<'db>,
         memo: FrameMemo,
         entry_depth: u32,
-        t: FlowType,
+        t: FlowType<'db>,
         taint: FrameTaint,
     ) {
         for shadow_hit in self.flow_memo.shadow_hits.split_off(memo.shadow as usize) {
@@ -690,11 +694,11 @@ impl Checker {
     #[cold]
     fn flow_memo_shadow_check(
         &mut self,
-        f: &FlowState,
+        f: &FlowState<'db>,
         entry_depth: u32,
-        t: FlowType,
+        t: FlowType<'db>,
         taint: FrameTaint,
-        shadow_hit: ShadowHit,
+        shadow_hit: ShadowHit<'db>,
     ) {
         self.flow_memo_shadow_key_bytes(f);
         let ShadowHit { flow, hit, full_key, origin: (origin, origin_depth) } = shadow_hit;
@@ -723,7 +727,7 @@ impl Checker {
     }
 
     /// Shadow mode: the walk's full memo key in `flow_memo.key_buf`.
-    fn flow_memo_shadow_key_bytes(&mut self, f: &FlowState) {
+    fn flow_memo_shadow_key_bytes(&mut self, f: &FlowState<'db>) {
         let mut buf = std::mem::take(&mut self.flow_memo.key_buf);
         let ok = self.serialize_flow_memo_key(&mut buf, f);
         assert!(ok, "TSRS_FLOW_MEMO=shadow: a keyed walk's key does not serialize");
@@ -733,7 +737,7 @@ impl Checker {
 
 #[cold]
 #[inline(never)]
-fn new_flow_state() -> Box<FlowState> {
+fn new_flow_state<'db>() -> Box<FlowState<'db>> {
     Box::default()
 }
 
@@ -742,15 +746,15 @@ fn new_flow_state() -> Box<FlowState> {
 /// that control never reaches doubles the walk. A path that finds a reachable node ends the walk, so only unreachable
 /// nodes are worth keeping.
 #[derive(Default)]
-struct ReachabilityWalk {
+struct ReachabilityWalk<'db> {
     /// Result may differ on a later walk (`FlowMemo::last_reachable_by_chance`).
     by_chance: bool,
     shared_visits: u32,
     /// By node and the reduce labels that still apply there.
-    unreachable: FxHashSet<(P<FlowNode>, Vec<P<Node>>)>,
+    unreachable: FxHashSet<(P<'db, FlowNode<'db>>, Vec<P<'db, Node<'db>>>)>,
 }
 
-impl ReachabilityWalk {
+impl ReachabilityWalk<'_> {
     /// Counts a visit to a shared node under a reduce label. Nearly every walk ends within a few, which cost less to
     /// repeat than to keep.
     fn keeps_unreachable(&mut self) -> bool {
@@ -761,10 +765,10 @@ impl ReachabilityWalk {
 }
 
 // flow.go:208
-fn get_branch_label_antecedents(
-    flow: P<FlowNode>,
-    reduce_labels: &[P<ast::Node>],
-) -> Option<P<FlowList>> {
+fn get_branch_label_antecedents<'db>(
+    flow: P<'db, FlowNode<'db>>,
+    reduce_labels: &[P<'db, ast::Node<'db>>],
+) -> Option<P<'db, FlowList<'db>>> {
     if let Some(data) =
         reduce_labels.iter().rev().find(|node| node.as_flow_reduce_label_data().target == flow)
     {
@@ -773,9 +777,13 @@ fn get_branch_label_antecedents(
     flow.antecedents()
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // flow.go:220
-    fn get_type_at_flow_assignment(&mut self, f: &FlowState, flow: P<FlowNode>) -> FlowType {
+    fn get_type_at_flow_assignment(
+        &mut self,
+        f: &FlowState<'db>,
+        flow: P<'db, FlowNode<'db>>,
+    ) -> FlowType<'db> {
         let node = flow.node().unwrap();
         // Assignments only narrow the computed type if the declared type is a union type. Thus, we
         // only need to evaluate the assigned type if the declared type is a union type.
@@ -854,7 +862,11 @@ impl Checker {
     }
 
     // flow.go:276
-    fn get_initial_or_assigned_type(&mut self, f: &FlowState, flow: P<FlowNode>) -> P<Type> {
+    fn get_initial_or_assigned_type(
+        &mut self,
+        f: &FlowState<'db>,
+        flow: P<'db, FlowNode<'db>>,
+    ) -> P<'db, Type<'db>> {
         let node = flow.node().unwrap();
         let t = if ast::is_variable_declaration(node) || ast::is_binding_element(node) {
             self.get_initial_type(node)
@@ -872,7 +884,7 @@ impl Checker {
 
     /// `isConstantReference(f.reference)`. For an access expression it reads the property symbol that the reference
     /// node resolved to, which another reference with the same key may not share.
-    fn is_constant_reference_of_walk(&mut self, f: &FlowState) -> bool {
+    fn is_constant_reference_of_walk(&mut self, f: &FlowState<'db>) -> bool {
         let reference = f.ref_node();
         if ast::is_access_expression(reference) {
             self.flow_memo.taint_reference(f.walk_floor.get());
@@ -881,7 +893,7 @@ impl Checker {
     }
 
     // flow.go:283
-    fn is_empty_array_assignment(node: P<Node>) -> bool {
+    fn is_empty_array_assignment(node: P<'db, Node<'db>>) -> bool {
         ast::is_variable_declaration(node)
             && node.initializer().is_some()
             && is_empty_array_literal(node.initializer().unwrap())
@@ -891,7 +903,11 @@ impl Checker {
     }
 
     // flow.go:288
-    fn get_type_at_flow_call(&mut self, f: &FlowState, flow: P<FlowNode>) -> FlowType {
+    fn get_type_at_flow_call(
+        &mut self,
+        f: &FlowState<'db>,
+        flow: P<'db, FlowNode<'db>>,
+    ) -> FlowType<'db> {
         let node = flow.node().unwrap();
         let signature = self.get_effects_signature(node);
         if let Some(signature) = signature {
@@ -933,12 +949,12 @@ impl Checker {
     // flow.go:316
     fn narrow_type_by_type_predicate(
         &mut self,
-        f: &FlowState,
-        t: P<Type>,
-        predicate: P<TypePredicate>,
-        call_expression: P<Node>,
+        f: &FlowState<'db>,
+        t: P<'db, Type<'db>>,
+        predicate: P<'db, TypePredicate<'db>>,
+        call_expression: P<'db, Node<'db>>,
         assume_true: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let mut t = t;
         // Don't narrow from 'any' if the predicate type is exactly 'Object' or 'Function'
         if let Some(predicate_type) = predicate.t
@@ -985,7 +1001,12 @@ impl Checker {
     }
 
     // flow.go:338
-    fn narrow_type_by_assertion(&mut self, f: &FlowState, t: P<Type>, expr: P<Node>) -> P<Type> {
+    fn narrow_type_by_assertion(
+        &mut self,
+        f: &FlowState<'db>,
+        t: P<'db, Type<'db>>,
+        expr: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let node = ast::skip_parentheses(expr);
         if node.kind() == Kind::FalseKeyword {
             return self.unreachable_never_type;
@@ -1006,7 +1027,11 @@ impl Checker {
     }
 
     // flow.go:354
-    fn get_type_at_flow_condition(&mut self, f: &FlowState, flow: P<FlowNode>) -> FlowType {
+    fn get_type_at_flow_condition(
+        &mut self,
+        f: &FlowState<'db>,
+        flow: P<'db, FlowNode<'db>>,
+    ) -> FlowType<'db> {
         let flow_type = self.get_type_at_flow_node(f, flow.antecedent().unwrap());
         if f.memo_aborted.get() || flow_type.t.unwrap().flags().intersects(TypeFlags::Never) {
             return flow_type;
@@ -1033,11 +1058,11 @@ impl Checker {
     // flow.go:377
     fn narrow_type(
         &mut self,
-        f: &FlowState,
-        t: P<Type>,
-        expr: P<Node>,
+        f: &FlowState<'db>,
+        t: P<'db, Type<'db>>,
+        expr: P<'db, Node<'db>>,
         assume_true: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         // for `a?.b`, we emulate a synthetic `a !== null && a !== undefined` condition for `a`
         if ast::is_expression_of_optional_chain_root(expr) || {
             let parent = expr.parent().unwrap();
@@ -1118,11 +1143,11 @@ impl Checker {
     // flow.go:415
     fn narrow_type_by_optionality(
         &mut self,
-        f: &FlowState,
-        t: P<Type>,
-        expr: P<Node>,
+        f: &FlowState<'db>,
+        t: P<'db, Type<'db>>,
+        expr: P<'db, Node<'db>>,
         assume_present: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         if self.is_matching_reference(f.ref_node(), expr) {
             return self.get_adjusted_type_with_facts(
                 t,
@@ -1152,11 +1177,11 @@ impl Checker {
     // flow.go:428
     fn narrow_type_by_truthiness(
         &mut self,
-        f: &FlowState,
-        t: P<Type>,
-        expr: P<Node>,
+        f: &FlowState<'db>,
+        t: P<'db, Type<'db>>,
+        expr: P<'db, Node<'db>>,
         assume_true: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let mut t = t;
         if self.is_matching_reference(f.ref_node(), expr) {
             return self.get_adjusted_type_with_facts(
@@ -1185,13 +1210,13 @@ impl Checker {
     // flow.go:444
     fn narrow_type_by_call_expression(
         &mut self,
-        f: &FlowState,
-        t: P<Type>,
-        call_expression: P<Node>,
+        f: &FlowState<'db>,
+        t: P<'db, Type<'db>>,
+        call_expression: P<'db, Node<'db>>,
         assume_true: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         if self.has_matching_argument(call_expression, f.ref_node()) {
-            let mut predicate: Option<P<TypePredicate>> = None;
+            let mut predicate: Option<P<'db, TypePredicate<'db>>> = None;
             if assume_true || !is_call_chain(call_expression) {
                 let signature = self.get_effects_signature(call_expression);
                 if let Some(signature) = signature {
@@ -1239,11 +1264,11 @@ impl Checker {
     // flow.go:469
     fn narrow_type_by_binary_expression(
         &mut self,
-        f: &FlowState,
-        t: P<Type>,
-        expr: P<Node>,
+        f: &FlowState<'db>,
+        t: P<'db, Type<'db>>,
+        expr: P<'db, Node<'db>>,
         assume_true: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let mut t = t;
         let binary = expr.as_binary_expression();
         match binary.operator_token.kind() {
@@ -1417,11 +1442,11 @@ impl Checker {
     // flow.go:556
     fn narrow_type_by_equality(
         &mut self,
-        t: P<Type>,
+        t: P<'db, Type<'db>>,
         operator: Kind,
-        value: P<Node>,
+        value: P<'db, Node<'db>>,
         assume_true: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let mut assume_true = assume_true;
         if t.flags().intersects(TypeFlags::Any) {
             return t;
@@ -1500,13 +1525,13 @@ impl Checker {
     // flow.go:614
     fn narrow_type_by_typeof(
         &mut self,
-        f: &FlowState,
-        t: P<Type>,
-        type_of_expr: P<Node>,
+        f: &FlowState<'db>,
+        t: P<'db, Type<'db>>,
+        type_of_expr: P<'db, Node<'db>>,
         operator: Kind,
-        literal: P<Node>,
+        literal: P<'db, Node<'db>>,
         assume_true: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let mut t = t;
         let mut assume_true = assume_true;
         // We have '==', '!=', '===', or !==' operator with 'typeof xxx' and string literal operands
@@ -1537,10 +1562,10 @@ impl Checker {
     // flow.go:646
     fn narrow_type_by_literal_expression(
         &mut self,
-        t: P<Type>,
-        literal: P<Node>,
+        t: P<'db, Type<'db>>,
+        literal: P<'db, Node<'db>>,
         assume_true: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         if assume_true {
             return self.narrow_type_by_type_name(t, literal.text());
         }
@@ -1552,7 +1577,11 @@ impl Checker {
     }
 
     // flow.go:657
-    fn narrow_type_by_type_name(&mut self, t: P<Type>, type_name: &str) -> P<Type> {
+    fn narrow_type_by_type_name(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        type_name: &str,
+    ) -> P<'db, Type<'db>> {
         match type_name {
             "string" => {
                 return self.narrow_type_by_type_facts(
@@ -1627,10 +1656,10 @@ impl Checker {
     // flow.go:685
     fn narrow_type_by_type_facts(
         &mut self,
-        t: P<Type>,
-        implied_type: P<Type>,
+        t: P<'db, Type<'db>>,
+        implied_type: P<'db, Type<'db>>,
         facts: TypeFacts,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         self.map_type(t, move |c, t| {
             if c.is_type_related_to(t, implied_type, Relation::StrictSubtype) {
                 if c.has_type_facts(t, facts) {
@@ -1650,12 +1679,12 @@ impl Checker {
     // flow.go:702
     fn narrow_type_by_discriminant_property(
         &mut self,
-        t: P<Type>,
-        access: P<Node>,
+        t: P<'db, Type<'db>>,
+        access: P<'db, Node<'db>>,
         operator: Kind,
-        value: P<Node>,
+        value: P<'db, Node<'db>>,
         assume_true: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         if (operator == Kind::EqualsEqualsEqualsToken
             || operator == Kind::ExclamationEqualsEqualsToken)
             && t.flags().intersects(TypeFlags::Union)
@@ -1691,10 +1720,10 @@ impl Checker {
     // flow.go:725
     fn narrow_type_by_discriminant(
         &mut self,
-        t: P<Type>,
-        access: P<Node>,
-        narrow_type: impl FnMut(&mut Checker, P<Type>) -> P<Type>,
-    ) -> P<Type> {
+        t: P<'db, Type<'db>>,
+        access: P<'db, Node<'db>>,
+        narrow_type: impl FnMut(&mut Checker<'db>, P<'db, Type<'db>>) -> P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         let mut narrow_type = narrow_type;
         let (prop_name, ok) = self.get_accessed_property_name(access);
         if !ok {
@@ -1727,8 +1756,12 @@ impl Checker {
     }
 
     // flow.go:750
-    fn is_matching_constructor_reference(&mut self, f: &FlowState, expr: P<Node>) -> bool {
-        let mut name: Option<P<Node>> = None;
+    fn is_matching_constructor_reference(
+        &mut self,
+        f: &FlowState<'db>,
+        expr: P<'db, Node<'db>>,
+    ) -> bool {
+        let mut name: Option<P<'db, Node<'db>>> = None;
         if ast::is_property_access_expression(expr) {
             name = expr.name();
         } else if ast::is_element_access_expression(expr)
@@ -1744,11 +1777,11 @@ impl Checker {
     // flow.go:760
     fn narrow_type_by_constructor(
         &mut self,
-        t: P<Type>,
+        t: P<'db, Type<'db>>,
         operator: Kind,
-        identifier: P<Node>,
+        identifier: P<'db, Node<'db>>,
         assume_true: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         // Do not narrow when checking inequality.
         if assume_true
             && operator != Kind::EqualsEqualsToken
@@ -1771,7 +1804,7 @@ impl Checker {
         };
         // Get the type of the prototype, if it is undefined, or the global `Object` or `Function` types then do not narrow.
         let prototype_type = self.get_type_of_symbol(prototype_property);
-        let mut candidate: Option<P<Type>> = None;
+        let mut candidate: Option<P<'db, Type<'db>>> = None;
         if !is_type_any(Some(prototype_type)) {
             candidate = Some(prototype_type);
         }
@@ -1793,7 +1826,7 @@ impl Checker {
     }
 
     // flow.go:794
-    fn is_constructed_by(&mut self, source: P<Type>, target: P<Type>) -> bool {
+    fn is_constructed_by(&mut self, source: P<'db, Type<'db>>, target: P<'db, Type<'db>>) -> bool {
         // If either the source or target type are a class type then we need to check that they are the same exact type.
         // This is because you may have a class `A` that defines some set of properties, and another class `B`
         // that defines the same set of properties as class `A`, in that case they are structurally the same
@@ -1812,13 +1845,13 @@ impl Checker {
     // flow.go:806
     fn narrow_type_by_boolean_comparison(
         &mut self,
-        f: &FlowState,
-        t: P<Type>,
-        expr: P<Node>,
-        bool_value: P<Node>,
+        f: &FlowState<'db>,
+        t: P<'db, Type<'db>>,
+        expr: P<'db, Node<'db>>,
+        bool_value: P<'db, Node<'db>>,
         operator: Kind,
         assume_true: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let assume_true = (assume_true != (bool_value.kind() == Kind::TrueKeyword))
             != (operator != Kind::ExclamationEqualsEqualsToken
                 && operator != Kind::ExclamationEqualsToken);
@@ -1828,11 +1861,11 @@ impl Checker {
     // flow.go:811
     fn narrow_type_by_instanceof(
         &mut self,
-        f: &FlowState,
-        t: P<Type>,
-        expr: P<Node>,
+        f: &FlowState<'db>,
+        t: P<'db, Type<'db>>,
+        expr: P<'db, Node<'db>>,
         assume_true: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let binary = expr.as_binary_expression();
         let left = Self::get_reference_candidate(binary.left);
         if !self.is_matching_reference(f.ref_node(), left) {
@@ -1852,7 +1885,7 @@ impl Checker {
         // if the right-hand side has an object type with a custom `[Symbol.hasInstance]` method, and that method
         // has a type predicate, use the type predicate to perform narrowing. This allows normal `object` types to
         // participate in `instanceof`, as per Step 2 of https://tc39.es/ecma262/#sec-instanceofoperator.
-        let mut predicate: Option<P<TypePredicate>> = None;
+        let mut predicate: Option<P<'db, TypePredicate<'db>>> = None;
         if let Some(signature) = self.get_effects_signature(expr) {
             predicate = self.get_type_predicate_of_signature(signature);
         }
@@ -1888,11 +1921,11 @@ impl Checker {
     // flow.go:846
     fn get_narrowed_type(
         &mut self,
-        t: P<Type>,
-        candidate: P<Type>,
+        t: P<'db, Type<'db>>,
+        candidate: P<'db, Type<'db>>,
         assume_true: bool,
         check_derived: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         if !t.flags().intersects(TypeFlags::Union) {
             return self.get_narrowed_type_worker(t, candidate, assume_true, check_derived);
         }
@@ -1908,11 +1941,11 @@ impl Checker {
     // flow.go:859
     fn get_narrowed_type_worker(
         &mut self,
-        t: P<Type>,
-        candidate: P<Type>,
+        t: P<'db, Type<'db>>,
+        candidate: P<'db, Type<'db>>,
         assume_true: bool,
         check_derived: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let mut t = t;
         if !assume_true {
             if t == candidate {
@@ -1958,7 +1991,9 @@ impl Checker {
                 // specific of the two. When t and c are related in both directions, we prefer c for type predicates
                 // because that is the asserted type, but t for `instanceof` because generics aren't reflected in
                 // prototype object types.
-                let map_type = move |c: &mut Checker, t: P<Type>| -> Option<P<Type>> {
+                let map_type = move |c: &mut Checker<'db>,
+                                     t: P<'db, Type<'db>>|
+                      -> Option<P<'db, Type<'db>>> {
                     if check_derived {
                         if c.is_type_derived_from(t, n) {
                             return Some(t);
@@ -1988,7 +2023,10 @@ impl Checker {
                 }
                 // If no constituents are directly related, create intersections for any generic constituents that
                 // are related by constraint.
-                let is_related = move |c: &mut Checker, s: P<Type>, t: P<Type>| -> bool {
+                let is_related = move |c: &mut Checker<'db>,
+                                       s: P<'db, Type<'db>>,
+                                       t: P<'db, Type<'db>>|
+                      -> bool {
                     if check_derived {
                         c.is_type_derived_from(s, t)
                     } else {
@@ -2021,7 +2059,7 @@ impl Checker {
     }
 
     // flow.go:966
-    fn get_instance_type(&mut self, constructor_type: P<Type>) -> P<Type> {
+    fn get_instance_type(&mut self, constructor_type: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
         let prototype_property_type =
             self.get_type_of_property_of_type(constructor_type, "prototype");
         if let Some(prototype_property_type) = prototype_property_type
@@ -2047,11 +2085,11 @@ impl Checker {
     // flow.go:982
     fn narrow_type_by_private_identifier_in_in_expression(
         &mut self,
-        f: &FlowState,
-        t: P<Type>,
-        expr: P<Node>,
+        f: &FlowState<'db>,
+        t: P<'db, Type<'db>>,
+        expr: P<'db, Node<'db>>,
         assume_true: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let binary = expr.as_binary_expression();
         let target = Self::get_reference_candidate(binary.right());
         if !self.is_matching_reference(f.ref_node(), target) {
@@ -2072,11 +2110,11 @@ impl Checker {
     // flow.go:1001
     fn narrow_type_by_in_keyword(
         &mut self,
-        _f: &FlowState,
-        t: P<Type>,
-        name_type: P<Type>,
+        _f: &FlowState<'db>,
+        t: P<'db, Type<'db>>,
+        name_type: P<'db, Type<'db>>,
         assume_true: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let name = get_property_name_from_type(name_type);
         let is_known_property = some_type(self, t, |c, t| {
             c.is_type_presence_possible(t, &name, true /*assumeTrue*/)
@@ -2106,7 +2144,7 @@ impl Checker {
     // flow.go:1024
     fn is_type_presence_possible(
         &mut self,
-        t: P<Type>,
+        t: P<'db, Type<'db>>,
         prop_name: &str,
         assume_true: bool,
     ) -> bool {
@@ -2122,12 +2160,12 @@ impl Checker {
     // flow.go:1032
     fn narrow_type_by_optional_chain_containment(
         &mut self,
-        _f: &FlowState,
-        t: P<Type>,
+        _f: &FlowState<'db>,
+        t: P<'db, Type<'db>>,
         operator: Kind,
-        value: P<Node>,
+        value: P<'db, Node<'db>>,
         assume_true: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         // We are in a branch of obj?.foo === value (or any one of the other equality operators). We narrow obj as follows:
         // When operator is === and type of value excludes undefined, null and undefined is removed from type of obj in true branch.
         // When operator is !== and type of value excludes undefined, null and undefined is removed from type of obj in false branch.
@@ -2160,7 +2198,11 @@ impl Checker {
     }
 
     // flow.go:1059
-    fn get_type_at_switch_clause(&mut self, f: &FlowState, flow: P<FlowNode>) -> FlowType {
+    fn get_type_at_switch_clause(
+        &mut self,
+        f: &FlowState<'db>,
+        flow: P<'db, FlowNode<'db>>,
+    ) -> FlowType<'db> {
         let data = flow.node().unwrap();
         let expr = ast::skip_parentheses(
             data.as_flow_switch_clause_data().switch_statement.expression().unwrap(),
@@ -2204,7 +2246,11 @@ impl Checker {
     }
 
     // flow.go:1091
-    fn narrow_type_by_switch_on_discriminant(&mut self, t: P<Type>, data: P<Node>) -> P<Type> {
+    fn narrow_type_by_switch_on_discriminant(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        data: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let data = data.as_flow_switch_clause_data();
         // We only narrow if all case expressions specify
         // values with unit types, except for the case where
@@ -2218,7 +2264,7 @@ impl Checker {
         let has_default_clause =
             data.clause_start == data.clause_end || clause_types.contains(&self.never_type);
         if t.flags().intersects(TypeFlags::Unknown) && !has_default_clause {
-            let mut ground_clause_types: Option<Vec<P<Type>>> = None;
+            let mut ground_clause_types: Option<Vec<P<'db, Type<'db>>>> = None;
             for (i, &s) in clause_types.iter().enumerate() {
                 if s.flags().intersects(TypeFlags::Primitive | TypeFlags::NonPrimitive) {
                     if let Some(ground_clause_types) = &mut ground_clause_types {
@@ -2239,7 +2285,7 @@ impl Checker {
             };
         }
         let discriminant_type = self.get_union_type(clause_types);
-        let mut case_type: Option<P<Type>> = None;
+        let mut case_type: Option<P<'db, Type<'db>>> = None;
         if discriminant_type.flags().intersects(TypeFlags::Never) {
             case_type = Some(self.never_type);
         } else {
@@ -2280,7 +2326,11 @@ impl Checker {
     }
 
     // flow.go:1157
-    fn narrow_type_by_switch_on_type_of(&mut self, t: P<Type>, data: P<Node>) -> P<Type> {
+    fn narrow_type_by_switch_on_type_of(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        data: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let data = data.as_flow_switch_clause_data();
         let Some(witnesses) = self.get_switch_clause_type_of_witnesses(data.switch_statement)
         else {
@@ -2314,10 +2364,10 @@ impl Checker {
     // flow.go:1187
     fn narrow_type_by_switch_on_true(
         &mut self,
-        f: &FlowState,
-        t: P<Type>,
-        data: P<Node>,
-    ) -> P<Type> {
+        f: &FlowState<'db>,
+        t: P<'db, Type<'db>>,
+        data: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let mut t = t;
         let data = data.as_flow_switch_clause_data();
         let clauses =
@@ -2366,10 +2416,10 @@ impl Checker {
     // flow.go:1223
     fn narrow_type_by_switch_optional_chain_containment(
         &mut self,
-        t: P<Type>,
-        data: P<Node>,
-        clause_check: impl FnMut(&mut Checker, P<Type>) -> bool,
-    ) -> P<Type> {
+        t: P<'db, Type<'db>>,
+        data: P<'db, Node<'db>>,
+        clause_check: impl FnMut(&mut Checker<'db>, P<'db, Type<'db>>) -> bool,
+    ) -> P<'db, Type<'db>> {
         let mut clause_check = clause_check;
         let data = data.as_flow_switch_clause_data();
         let every_clause_checks = data.clause_start != data.clause_end && {
@@ -2388,10 +2438,10 @@ impl Checker {
     // flow.go:1231
     fn narrow_type_by_switch_on_discriminant_property(
         &mut self,
-        t: P<Type>,
-        access: P<Node>,
-        data: P<Node>,
-    ) -> P<Type> {
+        t: P<'db, Type<'db>>,
+        access: P<'db, Node<'db>>,
+        data: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let clause_data = data.as_flow_switch_clause_data();
         if clause_data.clause_start < clause_data.clause_end
             && t.flags().intersects(TypeFlags::Union)
@@ -2423,14 +2473,14 @@ impl Checker {
     // flow.go:1253
     fn get_type_at_flow_branch_label(
         &mut self,
-        f: &FlowState,
-        _flow: P<FlowNode>,
-        antecedents: P<FlowList>,
-    ) -> FlowType {
+        f: &FlowState<'db>,
+        _flow: P<'db, FlowNode<'db>>,
+        antecedents: P<'db, FlowList<'db>>,
+    ) -> FlowType<'db> {
         let antecedent_start = self.antecedent_types.len();
         let mut subtype_reduction = false;
         let mut seen_incomplete = false;
-        let mut bypass_flow: Option<P<FlowNode>> = None;
+        let mut bypass_flow: Option<P<'db, FlowNode<'db>>> = None;
         let mut next = Some(antecedents);
         while let Some(list) = next {
             next = list.next.get();
@@ -2516,10 +2566,10 @@ impl Checker {
     // flow.go:1314
     fn get_union_or_evolving_array_type(
         &mut self,
-        f: &FlowState,
-        types: &[P<Type>],
+        f: &FlowState<'db>,
+        types: &[P<'db, Type<'db>>],
         subtype_reduction: UnionReduction,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         if is_evolving_array_type_list(types) {
             let mut element_types = Vec::with_capacity(types.len());
             element_types
@@ -2543,7 +2593,11 @@ impl Checker {
     }
 
     // flow.go:1325
-    fn get_type_at_flow_loop_label(&mut self, f: &FlowState, flow: P<FlowNode>) -> FlowType {
+    fn get_type_at_flow_loop_label(
+        &mut self,
+        f: &FlowState<'db>,
+        flow: P<'db, FlowNode<'db>>,
+    ) -> FlowType<'db> {
         if f.ref_key.get().is_zero() {
             let ref_key = self.get_flow_reference_key(f);
             f.ref_key.set(ref_key);
@@ -2585,13 +2639,13 @@ impl Checker {
         }
         // Add the flow loop junction and reference to the in-process stack and analyze
         // each antecedent code path.
-        let mut antecedent_types: Vec<P<Type>> = Vec::with_capacity(4);
+        let mut antecedent_types: Vec<P<'db, Type<'db>>> = Vec::with_capacity(4);
         let mut subtype_reduction = false;
         let mut first_antecedent_type = FlowType::default();
         let mut next = flow.antecedents();
         while let Some(list) = next {
             next = list.next.get();
-            let flow_type: FlowType;
+            let flow_type: FlowType<'db>;
             if first_antecedent_type.is_nil() {
                 // The first antecedent of a loop junction is always the non-looping control
                 // flow path that leads to the top.
@@ -2657,7 +2711,11 @@ impl Checker {
     }
 
     // flow.go:1404
-    fn get_type_at_flow_array_mutation(&mut self, f: &FlowState, flow: P<FlowNode>) -> FlowType {
+    fn get_type_at_flow_array_mutation(
+        &mut self,
+        f: &FlowState<'db>,
+        flow: P<'db, FlowNode<'db>>,
+    ) -> FlowType<'db> {
         if f.declared() == self.auto_type || f.declared() == self.auto_array_type {
             let node = flow.node().unwrap();
             let expr = if ast::is_call_expression(node) {
@@ -2708,10 +2766,10 @@ impl Checker {
     // flow.go:1436
     fn get_discriminant_property_access(
         &mut self,
-        f: &FlowState,
-        expr: P<Node>,
-        computed_type: P<Type>,
-    ) -> Option<P<Node>> {
+        f: &FlowState<'db>,
+        expr: P<'db, Node<'db>>,
+        computed_type: P<'db, Type<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         // As long as the computed type is a subset of the declared type, we use the full declared type to detect
         // a discriminant property. In cases where the computed type isn't a subset, e.g because of a preceding type
         // predicate narrowing, we use the actual computed type.
@@ -2741,9 +2799,9 @@ impl Checker {
     // flow.go:1457
     fn get_candidate_discriminant_property_access(
         &mut self,
-        f: &FlowState,
-        expr: P<Node>,
-    ) -> Option<P<Node>> {
+        f: &FlowState<'db>,
+        expr: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let reference = f.ref_node();
         if ast::is_binding_pattern(reference)
             || ast::is_function_expression_or_arrow_function(reference)
@@ -2805,7 +2863,9 @@ impl Checker {
 }
 
 // flow.go:1496
-fn get_candidate_variable_declaration_initializer(node: P<Node>) -> Option<P<Node>> {
+fn get_candidate_variable_declaration_initializer<'db>(
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     if ast::is_variable_declaration(node)
         && node.type_node().is_none()
         && let Some(initializer) = node.initializer()
@@ -2815,13 +2875,13 @@ fn get_candidate_variable_declaration_initializer(node: P<Node>) -> Option<P<Nod
     None
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // An evolving array type tracks the element types that have so far been seen in an
     // 'x.push(value)' or 'x[n] = value' operation along the control flow graph. Evolving
     // array types are ultimately converted into manifest array types (using getFinalArrayType)
     // and never escape the getFlowTypeOfReference function.
     // flow.go:1509
-    fn get_evolving_array_type(&mut self, element_type: P<Type>) -> P<Type> {
+    fn get_evolving_array_type(&mut self, element_type: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
         let key =
             CachedTypeKey { kind: CachedTypeKind::EvolvingArrayType, type_id: element_type.id };
         let result = self.cached_types.get(&key).copied();
@@ -2836,7 +2896,7 @@ impl Checker {
     }
 
     // flow.go:1520
-    fn get_element_type_of_evolving_array_type(&self, t: P<Type>) -> P<Type> {
+    fn get_element_type_of_evolving_array_type(&self, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
         if t.object_flags().intersects(ObjectFlags::EvolvingArray) {
             return t.as_evolving_array_type().element_type.get().unwrap();
         }
@@ -2845,7 +2905,7 @@ impl Checker {
 }
 
 // flow.go:1527
-fn is_evolving_array_type_list(types: &[P<Type>]) -> bool {
+fn is_evolving_array_type_list<'db>(types: &[P<'db, Type<'db>>]) -> bool {
     let mut has_evolving_array_type = false;
     for &t in types {
         if !t.flags().intersects(TypeFlags::Never) {
@@ -2858,11 +2918,11 @@ fn is_evolving_array_type_list(types: &[P<Type>]) -> bool {
     has_evolving_array_type
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // Return true if the given node is 'x' in an 'x.length', x.push(value)', 'x.unshift(value)' or
     // 'x[n] = value' operation, where 'n' is an expression of type any, undefined, or a number-like type.
     // flow.go:1542
-    pub(crate) fn is_evolving_array_operation_target(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn is_evolving_array_operation_target(&mut self, node: P<'db, Node<'db>>) -> bool {
         let root = Self::get_reference_root(node);
         let parent = root.parent().unwrap();
         match parent.kind() {
@@ -2916,9 +2976,9 @@ impl Checker {
     // flow.go:1557
     fn add_evolving_array_element_type(
         &mut self,
-        evolving_array_type: P<Type>,
-        node: P<Node>,
-    ) -> P<Type> {
+        evolving_array_type: P<'db, Type<'db>>,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let context_free_type = self.get_context_free_type_of_expression(node);
         let base_type = self.get_base_type_of_literal_type(context_free_type);
         let new_element_type = self.get_regular_type_of_object_literal(base_type);
@@ -2931,7 +2991,7 @@ impl Checker {
     }
 
     // flow.go:1566
-    fn finalize_evolving_array_type(&mut self, t: P<Type>) -> P<Type> {
+    fn finalize_evolving_array_type(&mut self, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
         if t.object_flags().intersects(ObjectFlags::EvolvingArray) {
             return self.get_final_array_type(t.as_evolving_array_type());
         }
@@ -2939,7 +2999,7 @@ impl Checker {
     }
 
     // flow.go:1573
-    fn get_final_array_type(&mut self, t: &EvolvingArrayType) -> P<Type> {
+    fn get_final_array_type(&mut self, t: &EvolvingArrayType<'db>) -> P<'db, Type<'db>> {
         if t.final_array_type.get().is_none() {
             let final_array_type = self.create_final_array_type(t.element_type.get().unwrap());
             t.final_array_type.set(Some(final_array_type));
@@ -2948,7 +3008,7 @@ impl Checker {
     }
 
     // flow.go:1580
-    fn create_final_array_type(&mut self, element_type: P<Type>) -> P<Type> {
+    fn create_final_array_type(&mut self, element_type: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
         if element_type.flags().intersects(TypeFlags::Never) {
             return self.auto_array_type;
         } else if element_type.flags().intersects(TypeFlags::Union) {
@@ -2964,7 +3024,7 @@ impl Checker {
     }
 
     // flow.go:1590
-    fn report_flow_control_error(&mut self, node: P<Node>) {
+    fn report_flow_control_error(&mut self, node: P<'db, Node<'db>>) {
         let block = ast::find_ancestor(node, ast::is_function_or_module_block).unwrap();
         let source_file = ast::get_source_file_of_node(node).unwrap();
         let span = tsrs_scanner::get_range_of_token_at_position(
@@ -2975,14 +3035,14 @@ impl Checker {
                 .pos()
                 .expect_source("parsed node lists have source positions"),
         );
-        self.add_diagnostic(ast::new_diagnostic(Some(source_file), span, &diagnostics::THE_CONTAINING_FUNCTION_OR_MODULE_BODY_IS_TOO_LARGE_FOR_CONTROL_FLOW_ANALYSIS, &[]));
+        self.add_diagnostic(ast::new_diagnostic(self.db, Some(source_file), span, &diagnostics::THE_CONTAINING_FUNCTION_OR_MODULE_BODY_IS_TOO_LARGE_FOR_CONTROL_FLOW_ANALYSIS, &[]));
     }
 
     // flow.go:1597
     pub(crate) fn is_matching_reference(
         &mut self,
-        mut source: P<Node>,
-        mut target: P<Node>,
+        mut source: P<'db, Node<'db>>,
+        mut target: P<'db, Node<'db>>,
     ) -> bool {
         loop {
             match target.kind() {
@@ -3075,7 +3135,11 @@ impl Checker {
     }
 
     #[inline(never)]
-    fn is_matching_declaration_reference(&mut self, source: P<Node>, target: P<Node>) -> bool {
+    fn is_matching_declaration_reference(
+        &mut self,
+        source: P<'db, Node<'db>>,
+        target: P<'db, Node<'db>>,
+    ) -> bool {
         if ast::is_this_in_type_query(source) {
             return false;
         }
@@ -3086,7 +3150,11 @@ impl Checker {
     }
 
     #[inline(never)]
-    fn is_matching_reference_slow(&mut self, source: P<Node>, target: P<Node>) -> bool {
+    fn is_matching_reference_slow(
+        &mut self,
+        source: P<'db, Node<'db>>,
+        target: P<'db, Node<'db>>,
+    ) -> bool {
         if target.kind() == Kind::BinaryExpression {
             let bin = target.as_binary_expression();
             return ast::is_assignment_expression(target, false)
@@ -3211,7 +3279,7 @@ impl Checker {
     // leftmost identifier followed by zero or more property names separated by dots.
     // The result is nonDottedNameCacheKey if the reference isn't a dotted name.
     // flow.go:1657
-    fn get_flow_reference_key(&mut self, f: &FlowState) -> CacheHashKey {
+    fn get_flow_reference_key(&mut self, f: &FlowState<'db>) -> CacheHashKey {
         let mut b = KeyBuilder::default();
         if self.write_flow_cache_key(
             &mut b,
@@ -3229,10 +3297,10 @@ impl Checker {
     fn write_flow_cache_key(
         &mut self,
         b: &mut KeyBuilder,
-        node: P<Node>,
-        declared_type: P<Type>,
-        initial_type: P<Type>,
-        flow_container: Option<P<Node>>,
+        node: P<'db, Node<'db>>,
+        declared_type: P<'db, Type<'db>>,
+        initial_type: P<'db, Type<'db>>,
+        flow_container: Option<P<'db, Node<'db>>>,
     ) -> bool {
         match node.kind() {
             Kind::Identifier | Kind::ThisKeyword => {
@@ -3364,8 +3432,8 @@ impl Checker {
     /// tsrs: a property access's name is borrowed from the node (the common case, asked per narrowing step).
     pub fn get_accessed_property_name(
         &mut self,
-        access: P<Node>,
-    ) -> (std::borrow::Cow<'static, str>, bool) {
+        access: P<'db, Node<'db>>,
+    ) -> (std::borrow::Cow<'db, str>, bool) {
         if ast::is_property_access_expression(access) {
             return (access.name().unwrap().text().into(), true);
         }
@@ -3391,7 +3459,7 @@ impl Checker {
     // flow.go:1743
     pub(crate) fn try_get_element_access_expression_name(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
     ) -> (String, bool) {
         let argument_expression = node.as_element_access_expression().argument_expression;
         if ast::is_string_or_numeric_literal_like(argument_expression) {
@@ -3403,7 +3471,10 @@ impl Checker {
     }
 
     // flow.go:1753
-    fn try_get_name_from_entity_name_expression(&mut self, node: P<Node>) -> (String, bool) {
+    fn try_get_name_from_entity_name_expression(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> (String, bool) {
         let symbol = self.resolve_entity_name(
             node,
             SymbolFlags::Value,
@@ -3451,7 +3522,7 @@ impl Checker {
 }
 
 // flow.go:1782
-fn try_get_name_from_type(t: P<Type>) -> (String, bool) {
+fn try_get_name_from_type<'db>(t: P<'db, Type<'db>>) -> (String, bool) {
     if t.flags().intersects(TypeFlags::UniqueESSymbol) {
         return (t.as_unique_es_symbol_type().name().to_string(), true);
     } else if t.flags().intersects(TypeFlags::StringOrNumberLiteral) {
@@ -3460,9 +3531,12 @@ fn try_get_name_from_type(t: P<Type>) -> (String, bool) {
     (String::new(), false)
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // flow.go:1792
-    pub(crate) fn get_destructuring_property_name(&mut self, node: P<Node>) -> (String, bool) {
+    pub(crate) fn get_destructuring_property_name(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> (String, bool) {
         let parent = node.parent().unwrap();
         if ast::is_binding_element(node) && ast::is_object_binding_pattern(parent) {
             return self
@@ -3483,7 +3557,7 @@ impl Checker {
     }
 
     // flow.go:1806
-    fn get_literal_property_name_text(&mut self, name: P<Node>) -> (String, bool) {
+    fn get_literal_property_name_text(&mut self, name: P<'db, Node<'db>>) -> (String, bool) {
         let t = self.get_literal_type_from_property_name(name);
         if t.flags().intersects(TypeFlags::StringLiteral | TypeFlags::NumberLiteral) {
             return (evaluator::any_to_string(t.as_literal_type().value().unwrap()), true);
@@ -3492,7 +3566,7 @@ impl Checker {
     }
 
     // flow.go:1814
-    pub(crate) fn is_constant_reference(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn is_constant_reference(&mut self, node: P<'db, Node<'db>>) -> bool {
         match node.kind() {
             Kind::ThisKeyword => {
                 return true;
@@ -3534,7 +3608,11 @@ impl Checker {
 
     // flow.go:1841
     #[inline]
-    fn contains_matching_reference(&mut self, source: P<Node>, target: P<Node>) -> bool {
+    fn contains_matching_reference(
+        &mut self,
+        source: P<'db, Node<'db>>,
+        target: P<'db, Node<'db>>,
+    ) -> bool {
         let mut source = source;
         loop {
             source = match source.kind() {
@@ -3549,7 +3627,11 @@ impl Checker {
     }
 
     // flow.go:1851
-    fn optional_chain_contains_reference(&mut self, source: P<Node>, target: P<Node>) -> bool {
+    fn optional_chain_contains_reference(
+        &mut self,
+        source: P<'db, Node<'db>>,
+        target: P<'db, Node<'db>>,
+    ) -> bool {
         let mut source = source;
         while ast::is_optional_chain(source) {
             source = source.expression().unwrap();
@@ -3561,7 +3643,7 @@ impl Checker {
     }
 
     // flow.go:1861
-    fn get_reference_candidate(node: P<Node>) -> P<Node> {
+    fn get_reference_candidate(node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         match node.kind() {
             Kind::ParenthesizedExpression => {
                 return Self::get_reference_candidate(node.expression().unwrap());
@@ -3584,7 +3666,7 @@ impl Checker {
     }
 
     // flow.go:1876
-    fn get_reference_root(node: P<Node>) -> P<Node> {
+    fn get_reference_root(node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let parent = node.parent().unwrap();
         if ast::is_parenthesized_expression(parent)
             || ast::is_binary_expression(parent)
@@ -3602,8 +3684,8 @@ impl Checker {
     // flow.go:1886
     pub(crate) fn has_matching_argument(
         &mut self,
-        expression: P<Node>,
-        reference: P<Node>,
+        expression: P<'db, Node<'db>>,
+        reference: P<'db, Node<'db>>,
     ) -> bool {
         if expression.arguments().iter().any(|&argument| {
             self.is_or_contains_matching_reference(reference, argument)
@@ -3617,7 +3699,11 @@ impl Checker {
     }
 
     // flow.go:1898
-    fn is_or_contains_matching_reference(&mut self, source: P<Node>, target: P<Node>) -> bool {
+    fn is_or_contains_matching_reference(
+        &mut self,
+        source: P<'db, Node<'db>>,
+        target: P<'db, Node<'db>>,
+    ) -> bool {
         self.is_matching_reference(source, target)
             || self.contains_matching_reference(source, target)
     }
@@ -3630,9 +3716,9 @@ impl Checker {
     // flow.go:1907
     fn replace_primitives_with_literals(
         &mut self,
-        type_with_primitives: P<Type>,
-        type_with_literals: P<Type>,
-    ) -> P<Type> {
+        type_with_primitives: P<'db, Type<'db>>,
+        type_with_literals: P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         if self.maybe_type_of_kind(
             type_with_primitives,
             TypeFlags::String | TypeFlags::TemplateLiteral | TypeFlags::Number | TypeFlags::BigInt,
@@ -3684,14 +3770,17 @@ impl Checker {
 }
 
 // flow.go:1928
-fn is_coercible_under_double_equals(source: P<Type>, target: P<Type>) -> bool {
+fn is_coercible_under_double_equals<'db>(
+    source: P<'db, Type<'db>>,
+    target: P<'db, Type<'db>>,
+) -> bool {
     source.flags().intersects(TypeFlags::Number | TypeFlags::String | TypeFlags::BooleanLiteral)
         && target.flags().intersects(TypeFlags::Number | TypeFlags::String | TypeFlags::Boolean)
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // flow.go:1933
-    fn is_exhaustive_switch_statement(&mut self, node: P<Node>) -> bool {
+    fn is_exhaustive_switch_statement(&mut self, node: P<'db, Node<'db>>) -> bool {
         let links = self.switch_statement_links.ensure(node);
         if self.switch_statement_links[links].exhaustive_state.get() == ExhaustiveState::Unknown {
             // Indicate resolution is in process
@@ -3716,7 +3805,7 @@ impl Checker {
     }
 
     // flow.go:1949
-    fn compute_exhaustive_switch_statement(&mut self, node: P<Node>) -> bool {
+    fn compute_exhaustive_switch_statement(&mut self, node: P<'db, Node<'db>>) -> bool {
         let expression = node.expression().unwrap();
         if ast::is_type_of_expression(expression) {
             let Some(witnesses) = self.get_switch_clause_type_of_witnesses(node) else {
@@ -3752,7 +3841,7 @@ impl Checker {
     }
 
     // flow.go:1978
-    fn each_type_contained_in(source: P<Type>, types: &[P<Type>]) -> bool {
+    fn each_type_contained_in(source: P<'db, Type<'db>>, types: &[P<'db, Type<'db>>]) -> bool {
         if source.flags().intersects(TypeFlags::Union) {
             return !source.as_union_type().types().iter().any(|t| !types.contains(t));
         }
@@ -3764,12 +3853,12 @@ impl Checker {
     // flow.go:1989
     fn get_switch_clause_type_of_witnesses(
         &mut self,
-        node: P<Node>,
-    ) -> Option<&'static [&'static str]> {
+        node: P<'db, Node<'db>>,
+    ) -> Option<&'db [&'db str]> {
         let links = self.switch_statement_links.get(node);
         if !links.witnesses_computed.get() {
             let clauses = node.as_switch_statement().case_block.as_case_block().clauses.nodes();
-            let mut witnesses: Option<Vec<&'static str>> = Some(vec![""; clauses.len()]);
+            let mut witnesses: Option<Vec<&'db str>> = Some(vec![""; clauses.len()]);
             for (i, &clause) in clauses.iter().enumerate() {
                 if clause.kind() == Kind::CaseClause {
                     let expression = clause.expression().unwrap();
@@ -3784,7 +3873,7 @@ impl Checker {
                     }
                 }
             }
-            links.witnesses.set(witnesses.map(alloc_vec));
+            links.witnesses.set(witnesses.map(|v| alloc_vec(self.db, v)));
             links.witnesses_computed.set(true);
         }
         links.witnesses.get()
@@ -3811,20 +3900,20 @@ impl Checker {
     }
 
     // flow.go:2026
-    fn get_switch_clause_types(&mut self, node: P<Node>) -> Vec<P<Type>> {
+    fn get_switch_clause_types(&mut self, node: P<'db, Node<'db>>) -> Vec<P<'db, Type<'db>>> {
         let links = self.switch_statement_links.ensure(node);
         if !self.switch_statement_links[links].switch_types_computed.get() {
             let clauses = node.as_switch_statement().case_block.as_case_block().clauses.nodes();
             let mut types = Vec::with_capacity(clauses.len());
             types.extend(clauses.iter().map(|&clause| self.get_type_of_switch_clause(clause)));
-            self.switch_statement_links[links].switch_types.set(alloc_vec(types));
+            self.switch_statement_links[links].switch_types.set(alloc_vec(self.db, types));
             self.switch_statement_links[links].switch_types_computed.set(true);
         }
         self.switch_statement_links[links].switch_types.get().to_vec()
     }
 
     // flow.go:2040
-    fn get_type_of_switch_clause(&mut self, clause: P<Node>) -> P<Type> {
+    fn get_type_of_switch_clause(&mut self, clause: P<'db, Node<'db>>) -> P<'db, Type<'db>> {
         if clause.kind() == Kind::CaseClause {
             let t = self.get_type_of_expression(clause.expression().unwrap());
             return self.get_regular_type_of_literal_type(t);
@@ -3833,7 +3922,10 @@ impl Checker {
     }
 
     // flow.go:2047
-    pub(crate) fn get_effects_signature(&mut self, node: P<Node>) -> Option<P<Signature>> {
+    pub(crate) fn get_effects_signature(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Signature<'db>>> {
         let links = self.signature_links.ensure(node);
         let mut signature = self.signature_links[links].effects_signature(node).get();
         if signature.is_none() {
@@ -3841,7 +3933,7 @@ impl Checker {
             // expressions are potential type predicate function calls. In order to avoid triggering
             // circularities in control flow analysis, we use getTypeOfDottedName when resolving the call
             // target expression of an assertion.
-            let mut func_type: Option<P<Type>> = None;
+            let mut func_type: Option<P<'db, Type<'db>>> = None;
             if ast::is_binary_expression(node) {
                 let right_type =
                     self.check_non_null_expression(node.as_binary_expression().right());
@@ -3860,7 +3952,7 @@ impl Checker {
                     func_type = Some(self.check_non_null_expression(expression));
                 }
             }
-            let mut apparent_type: Option<P<Type>> = None;
+            let mut apparent_type: Option<P<'db, Type<'db>>> = None;
             if let Some(func_type) = func_type {
                 apparent_type = Some(self.get_apparent_type(func_type));
             }
@@ -3892,8 +3984,8 @@ impl Checker {
     // flow.go:2093
     pub(crate) fn get_symbol_has_instance_method_of_object_type(
         &mut self,
-        t: P<Type>,
-    ) -> Option<P<Type>> {
+        t: P<'db, Type<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         let has_instance_property_name =
             self.get_property_name_for_known_symbol_name("hasInstance");
         if self.all_types_assignable_to_kind(t, TypeFlags::NonPrimitive) {
@@ -3933,9 +4025,9 @@ impl Checker {
     // flow.go:2122
     pub(crate) fn get_type_of_dotted_name(
         &mut self,
-        node: P<Node>,
-        diagnostic: Option<P<Diagnostic>>,
-    ) -> Option<P<Type>> {
+        node: P<'db, Node<'db>>,
+        diagnostic: Option<P<'db, Diagnostic<'db>>>,
+    ) -> Option<P<'db, Type<'db>>> {
         if !node.flags().intersects(NodeFlags::InWithStatement) {
             match node.kind() {
                 Kind::Identifier => {
@@ -3954,7 +4046,7 @@ impl Checker {
                     let t = self.get_type_of_dotted_name(node.expression().unwrap(), diagnostic);
                     if let Some(t) = t {
                         let name = node.name().unwrap();
-                        let mut prop: Option<P<Symbol>> = None;
+                        let mut prop: Option<P<'db, Symbol<'db>>> = None;
                         if ast::is_private_identifier(name) {
                             if let Some(symbol) = t.symbol() {
                                 let private_name =
@@ -3984,9 +4076,9 @@ impl Checker {
     // flow.go:2155
     fn get_explicit_type_of_symbol(
         &mut self,
-        symbol: P<Symbol>,
-        diagnostic: Option<P<Diagnostic>>,
-    ) -> Option<P<Type>> {
+        symbol: P<'db, Symbol<'db>>,
+        diagnostic: Option<P<'db, Diagnostic<'db>>>,
+    ) -> Option<P<'db, Type<'db>>> {
         let symbol = self.resolve_symbol(symbol);
         if !self.resolving_explicit_type_of_symbol.add_if_absent(symbol) {
             return None;
@@ -3999,9 +4091,9 @@ impl Checker {
     // Body of getExplicitTypeOfSymbol after the circularity guard (Go uses `defer` to remove the guard).
     fn get_explicit_type_of_symbol_worker(
         &mut self,
-        symbol: P<Symbol>,
-        diagnostic: Option<P<Diagnostic>>,
-    ) -> Option<P<Type>> {
+        symbol: P<'db, Symbol<'db>>,
+        diagnostic: Option<P<'db, Diagnostic<'db>>>,
+    ) -> Option<P<'db, Type<'db>>> {
         if symbol.flags().intersects(
             SymbolFlags::Function
                 | SymbolFlags::Method
@@ -4054,6 +4146,7 @@ impl Checker {
                 if let Some(diagnostic) = diagnostic {
                     let symbol_string = self.symbol_to_string(symbol);
                     diagnostic.add_related_info(create_diagnostic_for_node(
+                        self.db,
                         Some(declaration),
                         &diagnostics::X_0_NEEDS_AN_EXPLICIT_TYPE_ANNOTATION,
                         &[&symbol_string],
@@ -4065,7 +4158,7 @@ impl Checker {
     }
 
     // flow.go:2197
-    fn is_declaration_with_explicit_type_annotation(node: P<Node>) -> bool {
+    fn is_declaration_with_explicit_type_annotation(node: P<'db, Node<'db>>) -> bool {
         (ast::is_variable_declaration(node)
             || ast::is_property_declaration(node)
             || ast::is_property_signature_declaration(node)
@@ -4075,7 +4168,7 @@ impl Checker {
     }
 
     // flow.go:2202
-    fn is_expando_property_function_with_return_type_annotation(node: P<Node>) -> bool {
+    fn is_expando_property_function_with_return_type_annotation(node: P<'db, Node<'db>>) -> bool {
         if ast::is_binary_expression(node) {
             let expr = node.as_binary_expression().right();
             if ast::is_function_like(expr) && expr.type_node().is_some() {
@@ -4086,7 +4179,7 @@ impl Checker {
     }
 
     // flow.go:2211
-    fn has_type_predicate_or_never_return_type(&mut self, sig: P<Signature>) -> bool {
+    fn has_type_predicate_or_never_return_type(&mut self, sig: P<'db, Signature<'db>>) -> bool {
         if self.get_type_predicate_of_signature(sig).is_some() {
             return true;
         }
@@ -4101,7 +4194,7 @@ impl Checker {
     }
 
     // flow.go:2215
-    fn get_explicit_this_type(&mut self, node: P<Node>) -> Option<P<Type>> {
+    fn get_explicit_this_type(&mut self, node: P<'db, Node<'db>>) -> Option<P<'db, Type<'db>>> {
         let container = ast::get_this_container(
             node, false, /*includeArrowFunctions*/
             false, /*includeClassComputedPropertyName*/
@@ -4125,7 +4218,7 @@ impl Checker {
     }
 
     // flow.go:2234
-    fn get_initial_type(&mut self, node: P<Node>) -> P<Type> {
+    fn get_initial_type(&mut self, node: P<'db, Node<'db>>) -> P<'db, Type<'db>> {
         match node.kind() {
             Kind::VariableDeclaration => {
                 return self.get_initial_type_of_variable_declaration(node);
@@ -4137,7 +4230,10 @@ impl Checker {
     }
 
     // flow.go:2244
-    fn get_initial_type_of_variable_declaration(&mut self, node: P<Node>) -> P<Type> {
+    fn get_initial_type_of_variable_declaration(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         if let Some(initializer) = node.initializer() {
             return self.get_type_of_initializer(initializer);
         }
@@ -4152,7 +4248,7 @@ impl Checker {
     }
 
     // flow.go:2260
-    pub(crate) fn get_type_of_initializer(&mut self, node: P<Node>) -> P<Type> {
+    pub(crate) fn get_type_of_initializer(&mut self, node: P<'db, Node<'db>>) -> P<'db, Type<'db>> {
         // Return the cached type if one is available. If the type of the variable was inferred
         // from its initializer, we'll already have cached the type. Otherwise we compute it now
         // without caching such that transient types are reflected.
@@ -4167,7 +4263,10 @@ impl Checker {
     }
 
     // flow.go:2273
-    fn get_initial_type_of_binding_element(&mut self, node: P<Node>) -> P<Type> {
+    fn get_initial_type_of_binding_element(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let pattern = node.parent().unwrap();
         let parent_type = self.get_initial_type(pattern.parent().unwrap());
         let t = if ast::is_object_binding_pattern(pattern) {
@@ -4189,7 +4288,7 @@ impl Checker {
     }
 
     // flow.go:2288
-    fn get_assigned_type(&mut self, node: P<Node>) -> P<Type> {
+    fn get_assigned_type(&mut self, node: P<'db, Node<'db>>) -> P<'db, Type<'db>> {
         let parent = node.parent().unwrap();
         match parent.kind() {
             Kind::ForInStatement => return self.string_type,
@@ -4214,7 +4313,10 @@ impl Checker {
     }
 
     // flow.go:2314
-    fn get_assigned_type_of_binary_expression(&mut self, node: P<Node>) -> P<Type> {
+    fn get_assigned_type_of_binary_expression(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let parent = node.parent().unwrap();
         let is_destructuring_default_assignment = ast::is_array_literal_expression(parent)
             && Self::is_destructuring_assignment_target(parent)
@@ -4231,9 +4333,9 @@ impl Checker {
     // flow.go:2323
     fn get_assigned_type_of_array_literal_element(
         &mut self,
-        node: P<Node>,
-        element: P<Node>,
-    ) -> P<Type> {
+        node: P<'db, Node<'db>>,
+        element: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let assigned_type = self.get_assigned_type(node);
         let index = node
             .elements()
@@ -4244,7 +4346,11 @@ impl Checker {
     }
 
     // flow.go:2327
-    fn get_type_of_destructured_array_element(&mut self, t: P<Type>, index: usize) -> P<Type> {
+    fn get_type_of_destructured_array_element(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        index: usize,
+    ) -> P<'db, Type<'db>> {
         if every_type(self, t, super::checker::Checker::is_tuple_like_type)
             && let Some(element_type) = self.get_tuple_element_type(t, index)
         {
@@ -4261,7 +4367,10 @@ impl Checker {
     }
 
     // flow.go:2339
-    pub(crate) fn include_undefined_in_index_signature(&mut self, t: P<Type>) -> P<Type> {
+    pub(crate) fn include_undefined_in_index_signature(
+        &mut self,
+        t: P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         if self.compiler_options.no_unchecked_indexed_access == Tristate::True {
             return self.get_union_type(&[t, self.missing_type]);
         }
@@ -4269,13 +4378,19 @@ impl Checker {
     }
 
     // flow.go:2349
-    fn get_assigned_type_of_spread_expression(&mut self, node: P<Node>) -> P<Type> {
+    fn get_assigned_type_of_spread_expression(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let assigned_type = self.get_assigned_type(node.parent().unwrap());
         self.get_type_of_destructured_spread_expression(assigned_type)
     }
 
     // flow.go:2353
-    fn get_type_of_destructured_spread_expression(&mut self, t: P<Type>) -> P<Type> {
+    fn get_type_of_destructured_spread_expression(
+        &mut self,
+        t: P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         let undefined_type = self.undefined_type;
         let element_type = self.check_iterated_type_or_element_type(
             IterationUse::Destructuring,
@@ -4287,13 +4402,20 @@ impl Checker {
     }
 
     // flow.go:2361
-    fn get_assigned_type_of_property_assignment(&mut self, node: P<Node>) -> P<Type> {
+    fn get_assigned_type_of_property_assignment(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let assigned_type = self.get_assigned_type(node.parent().unwrap());
         self.get_type_of_destructured_property(assigned_type, node.name().unwrap())
     }
 
     // flow.go:2365
-    fn get_type_of_destructured_property(&mut self, t: P<Type>, name: P<Node>) -> P<Type> {
+    fn get_type_of_destructured_property(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let name_type = self.get_literal_type_from_property_name(name);
         if !is_type_usable_as_property_name(name_type) {
             return self.error_type;
@@ -4309,7 +4431,10 @@ impl Checker {
     }
 
     // flow.go:2380
-    fn get_assigned_type_of_shorthand_property_assignment(&mut self, node: P<Node>) -> P<Type> {
+    fn get_assigned_type_of_shorthand_property_assignment(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let assigned_type = self.get_assigned_type_of_property_assignment(node);
         self.get_type_with_default(
             assigned_type,
@@ -4318,7 +4443,7 @@ impl Checker {
     }
 
     // flow.go:2384
-    pub(crate) fn is_destructuring_assignment_target(parent: P<Node>) -> bool {
+    pub(crate) fn is_destructuring_assignment_target(parent: P<'db, Node<'db>>) -> bool {
         let grandparent = parent.parent().unwrap();
         ast::is_binary_expression(grandparent) && grandparent.as_binary_expression().left == parent
             || ast::is_for_of_statement(grandparent) && grandparent.initializer() == Some(parent)
@@ -4327,9 +4452,9 @@ impl Checker {
     // flow.go:2389
     pub fn get_type_with_default(
         &mut self,
-        t: P<Type>,
-        default_expression: Option<P<Node>>,
-    ) -> P<Type> {
+        t: P<'db, Type<'db>>,
+        default_expression: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Type<'db>> {
         if let Some(default_expression) = default_expression {
             let non_undefined_type = self.get_non_undefined_type(t);
             let default_type = self.get_type_of_expression(default_expression);
@@ -4344,9 +4469,9 @@ impl Checker {
     // flow.go:2399
     pub fn get_assignment_reduced_type(
         &mut self,
-        declared_type: P<Type>,
-        assigned_type: P<Type>,
-    ) -> P<Type> {
+        declared_type: P<'db, Type<'db>>,
+        assigned_type: P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         if declared_type == assigned_type {
             return declared_type;
         }
@@ -4365,9 +4490,9 @@ impl Checker {
     // flow.go:2415
     fn get_assignment_reduced_type_worker(
         &mut self,
-        declared_type: P<Type>,
-        assigned_type: P<Type>,
-    ) -> P<Type> {
+        declared_type: P<'db, Type<'db>>,
+        assigned_type: P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         let filtered_type = self
             .filter_type(declared_type, move |c, t| c.type_maybe_assignable_to(assigned_type, t));
         // Ensure that we narrow to fresh types if the assignment is a fresh boolean literal type.
@@ -4390,7 +4515,11 @@ impl Checker {
     }
 
     // flow.go:2434
-    fn type_maybe_assignable_to(&mut self, source: P<Type>, target: P<Type>) -> bool {
+    fn type_maybe_assignable_to(
+        &mut self,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
+    ) -> bool {
         if !source.flags().intersects(TypeFlags::Union) {
             return self.is_type_assignable_to(source, target);
         }
@@ -4404,9 +4533,9 @@ impl Checker {
 
     // flow.go:2451
     fn get_type_predicate_argument(
-        predicate: P<TypePredicate>,
-        call_expression: P<Node>,
-    ) -> Option<P<Node>> {
+        predicate: P<'db, TypePredicate<'db>>,
+        call_expression: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if predicate.kind == TypePredicateKind::Identifier
             || predicate.kind == TypePredicateKind::AssertsIdentifier
         {
@@ -4429,21 +4558,21 @@ impl Checker {
     // flow.go:2466
     pub(crate) fn get_flow_type_in_constructor(
         &mut self,
-        symbol: P<Symbol>,
-        constructor: P<Node>,
-    ) -> Option<P<Type>> {
+        symbol: P<'db, Symbol<'db>>,
+        constructor: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         let symbol_name = symbol.name();
         let access_name =
             if symbol_name.starts_with(&format!("{}#", ast::INTERNAL_SYMBOL_NAME_PREFIX)) {
                 let start = symbol_name.find('@').map_or(0, |i| i + 1);
-                crate::checker::checker_factory()
-                    .new_private_identifier(alloc_str(&symbol_name[start..]))
+                crate::checker::checker_factory(self.db)
+                    .new_private_identifier(alloc_str(self.db, &symbol_name[start..]))
             } else {
-                crate::checker::checker_factory().new_identifier(symbol_name)
+                crate::checker::checker_factory(self.db).new_identifier(symbol_name)
             };
         let this_keyword =
-            crate::checker::checker_factory().new_keyword_expression(Kind::ThisKeyword);
-        let reference = crate::checker::checker_factory().new_property_access_expression(
+            crate::checker::checker_factory(self.db).new_keyword_expression(Kind::ThisKeyword);
+        let reference = crate::checker::checker_factory(self.db).new_property_access_expression(
             this_keyword,
             None,
             access_name,
@@ -4474,27 +4603,23 @@ impl Checker {
     // flow.go:2488
     pub(crate) fn get_flow_type_in_static_blocks(
         &mut self,
-        symbol: P<Symbol>,
-        static_blocks: &[P<Node>],
-    ) -> Option<P<Type>> {
+        symbol: P<'db, Symbol<'db>>,
+        static_blocks: &[P<'db, Node<'db>>],
+    ) -> Option<P<'db, Type<'db>>> {
         let symbol_name = symbol.name();
         let access_name =
             if symbol_name.starts_with(&format!("{}#", ast::INTERNAL_SYMBOL_NAME_PREFIX)) {
                 let start = symbol_name.find('@').map_or(0, |i| i + 1);
-                crate::checker::checker_factory()
-                    .new_private_identifier(alloc_str(&symbol_name[start..]))
+                crate::checker::checker_factory(self.db)
+                    .new_private_identifier(alloc_str(self.db, &symbol_name[start..]))
             } else {
-                crate::checker::checker_factory().new_identifier(symbol_name)
+                crate::checker::checker_factory(self.db).new_identifier(symbol_name)
             };
         if let Some(result) = static_blocks.iter().find_map(|&static_block| {
             let this_keyword =
-                crate::checker::checker_factory().new_keyword_expression(Kind::ThisKeyword);
-            let reference = crate::checker::checker_factory().new_property_access_expression(
-                this_keyword,
-                None,
-                access_name,
-                NodeFlags::None,
-            );
+                crate::checker::checker_factory(self.db).new_keyword_expression(Kind::ThisKeyword);
+            let reference = crate::checker::checker_factory(self.db)
+                .new_property_access_expression(this_keyword, None, access_name, NodeFlags::None);
             reference.expression().unwrap().set_parent(Some(reference));
             reference.set_parent(Some(static_block));
             reference.set_flow_node(
@@ -4524,7 +4649,7 @@ impl Checker {
     }
 
     // flow.go:2513
-    pub(crate) fn is_reachable_flow_node(&mut self, flow: P<FlowNode>) -> bool {
+    pub(crate) fn is_reachable_flow_node(&mut self, flow: P<'db, FlowNode<'db>>) -> bool {
         let mut walk = ReachabilityWalk::default();
         let result =
             self.is_reachable_flow_node_worker(&mut walk, flow, false /*noCacheCheck*/, None);
@@ -4542,10 +4667,10 @@ impl Checker {
     // flow.go:2522
     fn is_reachable_flow_node_worker(
         &mut self,
-        walk: &mut ReachabilityWalk,
-        flow: P<FlowNode>,
+        walk: &mut ReachabilityWalk<'db>,
+        flow: P<'db, FlowNode<'db>>,
         no_cache_check: bool,
-        reduce_labels: Option<&[P<Node>]>,
+        reduce_labels: Option<&[P<'db, Node<'db>>]>,
     ) -> bool {
         let mut flow = flow;
         let mut no_cache_check = no_cache_check;
@@ -4685,7 +4810,7 @@ impl Checker {
     }
 
     // flow.go:2589
-    fn is_false_expression(expr: P<Node>) -> bool {
+    fn is_false_expression(expr: P<'db, Node<'db>>) -> bool {
         let node = ast::skip_parentheses(expr);
         if node.kind() == Kind::FalseKeyword {
             return true;
@@ -4707,7 +4832,7 @@ impl Checker {
     // flow.go:2604
     pub(crate) fn is_post_super_flow_node(
         &mut self,
-        flow: P<FlowNode>,
+        flow: P<'db, FlowNode<'db>>,
         no_cache_check: bool,
     ) -> bool {
         let f = self.get_flow_state();
@@ -4719,8 +4844,8 @@ impl Checker {
     // flow.go:2611
     fn is_post_super_flow_node_worker(
         &mut self,
-        f: &FlowState,
-        flow: P<FlowNode>,
+        f: &FlowState<'db>,
+        flow: P<'db, FlowNode<'db>>,
         no_cache_check: bool,
     ) -> bool {
         let mut flow = flow;
@@ -4783,7 +4908,7 @@ impl Checker {
 
     // Check if a parameter, catch variable, or mutable local variable is definitely assigned anywhere
     // flow.go:2655
-    pub(crate) fn is_symbol_assigned_definitely(&mut self, symbol: P<Symbol>) -> bool {
+    pub(crate) fn is_symbol_assigned_definitely(&mut self, symbol: P<'db, Symbol<'db>>) -> bool {
         self.ensure_assignments_marked(symbol);
         self.marked_assignment_symbol_links
             .try_get(symbol)
@@ -4792,7 +4917,7 @@ impl Checker {
 
     // Check if a parameter, catch variable, or mutable local variable is assigned anywhere
     // flow.go:2661
-    pub(crate) fn is_symbol_assigned(&mut self, symbol: P<Symbol>) -> bool {
+    pub(crate) fn is_symbol_assigned(&mut self, symbol: P<'db, Symbol<'db>>) -> bool {
         self.ensure_assignments_marked(symbol);
         self.marked_assignment_symbol_links
             .try_get(symbol)
@@ -4804,8 +4929,8 @@ impl Checker {
     // flow.go:2668
     pub(crate) fn is_past_last_assignment(
         &mut self,
-        symbol: P<Symbol>,
-        location: Option<P<Node>>,
+        symbol: P<'db, Symbol<'db>>,
+        location: Option<P<'db, Node<'db>>>,
     ) -> bool {
         self.ensure_assignments_marked(symbol);
         let last_assignment_pos = self
@@ -4822,7 +4947,7 @@ impl Checker {
     }
 
     // flow.go:2674
-    fn ensure_assignments_marked(&mut self, symbol: P<Symbol>) {
+    fn ensure_assignments_marked(&mut self, symbol: P<'db, Symbol<'db>>) {
         let Some(parent) =
             ast::find_ancestor(symbol.value_declaration(), ast::is_function_or_source_file)
         else {
@@ -4838,7 +4963,7 @@ impl Checker {
     }
 
     // flow.go:2688
-    fn has_parent_with_assignments_marked(&self, node: P<Node>) -> bool {
+    fn has_parent_with_assignments_marked(&self, node: P<'db, Node<'db>>) -> bool {
         ast::find_ancestor(node.parent(), |node| {
             ast::is_function_or_source_file(node)
                 && self.node_links.try_get(node).is_some_and(|links| {
@@ -4855,7 +4980,7 @@ impl Checker {
     // as the assignment position (this is more conservative than full control flow analysis, but requires
     // only a single walk over the AST).
     // flow.go:2700
-    pub(crate) fn mark_node_assignments_worker(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn mark_node_assignments_worker(&mut self, node: P<'db, Node<'db>>) -> bool {
         let kind = node.kind();
         match kind {
             Kind::Identifier => {
@@ -5080,7 +5205,7 @@ impl Checker {
     }
 
     #[inline(never)]
-    fn mark_identifier_assignment(&mut self, node: P<Node>) {
+    fn mark_identifier_assignment(&mut self, node: P<'db, Node<'db>>) {
         let assignment_kind = get_assignment_target_kind(node);
         if assignment_kind != AssignmentKind::None {
             let symbol = self.get_resolved_symbol(node);
@@ -5121,7 +5246,10 @@ impl Checker {
     // expression statement, compound statement, or class declaration occurring between the node and the given
     // declaration node.
     // flow.go:2749
-    fn extend_assignment_position(node: Option<P<Node>>, declaration: P<Node>) -> TextPos {
+    fn extend_assignment_position(
+        node: Option<P<'db, Node<'db>>>,
+        declaration: P<'db, Node<'db>>,
+    ) -> TextPos {
         let mut node = node;
         let mut pos = node.unwrap().pos();
         while let Some(n) = node {

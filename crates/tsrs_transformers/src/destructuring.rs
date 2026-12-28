@@ -10,20 +10,21 @@ pub enum FlattenLevel {
 // CreateAssignmentCallback is a callback used to create custom assignment expressions during destructuring flattening.
 // When provided, the target will always be an Identifier, and the callback can wrap the assignment with additional logic
 // (e.g., export expressions in CJS modules or namespace member assignments).
-pub(crate) type CreateAssignmentCallback<'a> =
-    &'a dyn Fn(P<Node>, P<Node>, Option<&TextRange>) -> P<Node>;
+pub(crate) type CreateAssignmentCallback<'db, 'a> =
+    &'a dyn Fn(P<'db, Node<'db>>, P<'db, Node<'db>>, Option<&TextRange>) -> P<'db, Node<'db>>;
 
 // FlattenDestructuringAssignment flattens a destructuring assignment expression into a sequence of
 // individual property/element access assignments. Supports custom assignment callbacks for module
 // export or namespace member expressions.
 // destructuring.go:27
-pub(crate) fn flatten_destructuring_assignment(
-    tx: &Transformer,
-    node: P<Node>, // VariableDeclaration | DestructuringAssignment
+pub(crate) fn flatten_destructuring_assignment<'db>(
+    db: tsrs_ast::Db<'db>,
+    tx: &Transformer<'db>,
+    node: P<'db, Node<'db>>, // VariableDeclaration | DestructuringAssignment
     needs_value: bool,
     level: FlattenLevel,
-    create_assignment_callback: Option<CreateAssignmentCallback>,
-) -> P<Node> {
+    create_assignment_callback: Option<CreateAssignmentCallback<'db, '_>>,
+) -> P<'db, Node<'db>> {
     let mut f = new_flattener(tx, level);
     f.create_assignment_callback = create_assignment_callback;
     f.hoist_temp_variables = true;
@@ -32,31 +33,32 @@ pub(crate) fn flatten_destructuring_assignment(
     f.create_array_binding_or_assignment_pattern = Flattener::create_array_assignment_pattern;
     f.create_object_binding_or_assignment_pattern = Flattener::create_object_assignment_pattern;
     f.create_array_binding_or_assignment_element = Flattener::create_array_assignment_element;
-    f.flatten_destructuring_assignment(node, needs_value)
+    f.flatten_destructuring_assignment(db, node, needs_value)
 }
 
 // pendingDecl tracks a pending variable declaration during binding flattening.
 #[derive(Clone)]
-struct PendingDecl {
-    pending_expressions: Vec<P<Node>>,
-    name: P<Node>,
-    value: P<Node>,
+struct PendingDecl<'db> {
+    pending_expressions: Vec<P<'db, Node<'db>>>,
+    name: P<'db, Node<'db>>,
+    value: P<'db, Node<'db>>,
     location: TextRange,
-    original: Option<P<Node>>,
+    original: Option<P<'db, Node<'db>>>,
 }
 
 // FlattenDestructuringBinding flattens a binding pattern in a variable declaration or parameter
 // into individual variable declarations. Returns a single VariableDeclaration, a SyntaxList of
 // declarations, or nil.
 // destructuring.go:56
-pub(crate) fn flatten_destructuring_binding(
-    tx: &Transformer,
-    node: P<Node>, // VariableDeclaration | ParameterDeclaration | BindingElement
-    rval: Option<P<Node>>,
+pub(crate) fn flatten_destructuring_binding<'db>(
+    db: tsrs_ast::Db<'db>,
+    tx: &Transformer<'db>,
+    node: P<'db, Node<'db>>, // VariableDeclaration | ParameterDeclaration | BindingElement
+    rval: Option<P<'db, Node<'db>>>,
     level: FlattenLevel,
     hoist_temp_variables: bool,
     skip_initializer: bool,
-) -> Option<P<Node>> {
+) -> Option<P<'db, Node<'db>>> {
     let mut f = new_flattener(tx, level);
     f.hoist_temp_variables = hoist_temp_variables;
     // Binding mode callbacks
@@ -64,33 +66,41 @@ pub(crate) fn flatten_destructuring_binding(
     f.create_array_binding_or_assignment_pattern = Flattener::create_array_binding_pattern;
     f.create_object_binding_or_assignment_pattern = Flattener::create_object_binding_pattern;
     f.create_array_binding_or_assignment_element = Flattener::create_array_binding_element;
-    f.flatten_destructuring_binding(node, rval, skip_initializer)
+    f.flatten_destructuring_binding(db, node, rval, skip_initializer)
 }
 
 // flattener encapsulates the state and logic for flattening destructuring patterns.
 // It is equivalent to TypeScript's FlattenContext in destructuring.ts.
-struct Flattener<'a> {
-    tx: &'a Transformer,
+struct Flattener<'db, 'a> {
+    tx: &'a Transformer<'db>,
     level: FlattenLevel,
 
-    create_assignment_callback: Option<CreateAssignmentCallback<'a>>,
+    create_assignment_callback: Option<CreateAssignmentCallback<'db, 'a>>,
 
     // State
-    expressions: Vec<P<Node>>,
-    declarations: Vec<PendingDecl>,
+    expressions: Vec<P<'db, Node<'db>>>,
+    declarations: Vec<PendingDecl<'db>>,
     has_transformed_prior_element: bool,
     hoist_temp_variables: bool,
 
     // Mode callbacks (set by FlattenDestructuringAssignment or FlattenDestructuringBinding)
-    emit_binding_or_assignment:
-        fn(&mut Flattener<'a>, P<Node>, P<Node>, TextRange, Option<P<Node>>),
-    create_array_binding_or_assignment_pattern: fn(&mut Flattener<'a>, Vec<P<Node>>) -> P<Node>,
-    create_object_binding_or_assignment_pattern: fn(&mut Flattener<'a>, Vec<P<Node>>) -> P<Node>,
-    create_array_binding_or_assignment_element: fn(&mut Flattener<'a>, P<Node>) -> P<Node>,
+    emit_binding_or_assignment: fn(
+        &mut Flattener<'db, 'a>,
+        P<'db, Node<'db>>,
+        P<'db, Node<'db>>,
+        TextRange,
+        Option<P<'db, Node<'db>>>,
+    ),
+    create_array_binding_or_assignment_pattern:
+        fn(&mut Flattener<'db, 'a>, Vec<P<'db, Node<'db>>>) -> P<'db, Node<'db>>,
+    create_object_binding_or_assignment_pattern:
+        fn(&mut Flattener<'db, 'a>, Vec<P<'db, Node<'db>>>) -> P<'db, Node<'db>>,
+    create_array_binding_or_assignment_element:
+        fn(&mut Flattener<'db, 'a>, P<'db, Node<'db>>) -> P<'db, Node<'db>>,
 }
 
 // destructuring.go:97
-fn new_flattener(tx: &Transformer, level: FlattenLevel) -> Flattener<'_> {
+fn new_flattener<'db, 's>(tx: &'s Transformer<'db>, level: FlattenLevel) -> Flattener<'db, 's> {
     Flattener {
         tx,
         level,
@@ -107,30 +117,36 @@ fn new_flattener(tx: &Transformer, level: FlattenLevel) -> Flattener<'_> {
 }
 
 #[derive(Clone, Copy)]
-struct RestIdElemPair {
-    id: P<Node>,
-    element: P<Node>,
+struct RestIdElemPair<'db> {
+    id: P<'db, Node<'db>>,
+    element: P<'db, Node<'db>>,
 }
 
-impl Flattener<'_> {
-    fn factory(&self) -> &printer::NodeFactory {
+impl<'db> Flattener<'db, '_> {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.tx.factory()
     }
 
-    fn visit_node(&self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit_node(&self, node: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
         self.tx.visitor().visit_node(node)
     }
 
     // --- Assignment mode callbacks ---
 
     // destructuring.go:106
-    fn create_array_assignment_pattern(&mut self, elements: Vec<P<Node>>) -> P<Node> {
+    fn create_array_assignment_pattern(
+        &mut self,
+        elements: Vec<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         f.new_array_literal_expression(f.new_node_list(elements), false)
     }
 
     // destructuring.go:110
-    fn create_object_assignment_pattern(&mut self, elements: Vec<P<Node>>) -> P<Node> {
+    fn create_object_assignment_pattern(
+        &mut self,
+        elements: Vec<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         f.new_object_literal_expression(f.new_node_list(elements), false)
     }
@@ -140,17 +156,17 @@ impl Flattener<'_> {
         clippy::unused_self,
         reason = "The binding and assignment element callbacks share a mutable flattener receiver."
     )]
-    fn create_array_assignment_element(&mut self, expr: P<Node>) -> P<Node> {
+    fn create_array_assignment_element(&mut self, expr: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         expr
     }
 
     // destructuring.go:118
     fn emit_assignment(
         &mut self,
-        target: P<Node>,
-        value: P<Node>,
+        target: P<'db, Node<'db>>,
+        value: P<'db, Node<'db>>,
         location: TextRange,
-        original: Option<P<Node>>,
+        original: Option<P<'db, Node<'db>>>,
     ) {
         let expression = match self.create_assignment_callback {
             Some(callback) if ast::is_identifier(target) => {
@@ -173,29 +189,35 @@ impl Flattener<'_> {
     // --- Binding mode callbacks ---
 
     // destructuring.go:132
-    fn create_array_binding_pattern(&mut self, elements: Vec<P<Node>>) -> P<Node> {
+    fn create_array_binding_pattern(
+        &mut self,
+        elements: Vec<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         f.new_binding_pattern(Kind::ArrayBindingPattern, f.new_node_list(elements))
     }
 
     // destructuring.go:136
-    fn create_object_binding_pattern(&mut self, elements: Vec<P<Node>>) -> P<Node> {
+    fn create_object_binding_pattern(
+        &mut self,
+        elements: Vec<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         f.new_binding_pattern(Kind::ObjectBindingPattern, f.new_node_list(elements))
     }
 
     // destructuring.go:140
-    fn create_array_binding_element(&mut self, expr: P<Node>) -> P<Node> {
+    fn create_array_binding_element(&mut self, expr: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.factory().new_binding_element(None, None, Some(expr), None)
     }
 
     // destructuring.go:144
     fn emit_binding(
         &mut self,
-        target: P<Node>,
-        value: P<Node>,
+        target: P<'db, Node<'db>>,
+        value: P<'db, Node<'db>>,
         location: TextRange,
-        original: Option<P<Node>>,
+        original: Option<P<'db, Node<'db>>>,
     ) {
         let mut value = value;
         if !self.expressions.is_empty() {
@@ -215,17 +237,17 @@ impl Flattener<'_> {
     // --- Shared helpers ---
 
     // destructuring.go:160
-    fn emit_expression(&mut self, expr: P<Node>) {
+    fn emit_expression(&mut self, expr: P<'db, Node<'db>>) {
         self.expressions.push(expr);
     }
 
     // destructuring.go:164
     fn ensure_identifier(
         &mut self,
-        value: P<Node>,
+        value: P<'db, Node<'db>>,
         reuse_identifier_expressions: bool,
         location: TextRange,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         if reuse_identifier_expressions && ast::is_identifier(value) {
             return value;
         }
@@ -245,10 +267,10 @@ impl Flattener<'_> {
     // destructuring.go:180
     fn create_default_value_check(
         &mut self,
-        value: P<Node>,
-        default_value: P<Node>,
+        value: P<'db, Node<'db>>,
+        default_value: P<'db, Node<'db>>,
         location: TextRange,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let value = self.ensure_identifier(value, true, location);
         let f = self.factory();
         f.new_conditional_expression(
@@ -263,9 +285,9 @@ impl Flattener<'_> {
     // destructuring.go:191
     fn create_destructuring_property_access(
         &mut self,
-        value: P<Node>,
-        property_name: P<Node>,
-    ) -> P<Node> {
+        value: P<'db, Node<'db>>,
+        property_name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory().clone();
         if ast::is_computed_property_name(property_name) {
             let visited = self.visit_node(property_name.expression()).unwrap();
@@ -285,10 +307,15 @@ impl Flattener<'_> {
     // --- Entry points ---
 
     // destructuring.go:206
-    fn flatten_destructuring_assignment(&mut self, node: P<Node>, needs_value: bool) -> P<Node> {
+    fn flatten_destructuring_assignment(
+        &mut self,
+        db: tsrs_ast::Db<'db>,
+        node: P<'db, Node<'db>>,
+        needs_value: bool,
+    ) -> P<'db, Node<'db>> {
         let mut node = node;
         let mut location = node.loc();
-        let mut value: Option<P<Node>> = None;
+        let mut value: Option<P<'db, Node<'db>>> = None;
         if ast::is_destructuring_assignment(node) {
             value = Some(node.as_binary_expression().right());
             while is_empty_array_literal(node.as_binary_expression().left)
@@ -320,6 +347,7 @@ impl Flattener<'_> {
         }
 
         self.flatten_binding_or_assignment_element(
+            db,
             node,
             value,
             location,
@@ -345,10 +373,11 @@ impl Flattener<'_> {
     // destructuring.go:246
     fn flatten_destructuring_binding(
         &mut self,
-        node: P<Node>,
-        rval: Option<P<Node>>,
+        db: tsrs_ast::Db<'db>,
+        node: P<'db, Node<'db>>,
+        rval: Option<P<'db, Node<'db>>>,
         skip_initializer: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let mut node = node;
         if ast::is_variable_declaration(node) {
             let initializer = get_initializer_of_binding_or_assignment_element(Some(node));
@@ -369,7 +398,7 @@ impl Flattener<'_> {
             }
         }
 
-        self.flatten_binding_or_assignment_element(node, rval, node.loc(), skip_initializer);
+        self.flatten_binding_or_assignment_element(db, node, rval, node.loc(), skip_initializer);
 
         if !self.expressions.is_empty() {
             let f = self.factory().clone();
@@ -388,7 +417,7 @@ impl Flattener<'_> {
             }
         }
 
-        let mut decls: Vec<P<Node>> = Vec::with_capacity(self.declarations.len());
+        let mut decls: Vec<P<'db, Node<'db>>> = Vec::with_capacity(self.declarations.len());
         decls.extend(self.declarations.iter().map(|pending| {
             let f = self.factory();
             let mut expr = pending.value;
@@ -411,7 +440,7 @@ impl Flattener<'_> {
         if decls.is_empty() {
             return None;
         }
-        Some(self.factory().new_syntax_list(alloc_vec(decls)))
+        Some(self.factory().new_syntax_list(alloc_vec(db, decls)))
     }
 
     // --- Core flattening ---
@@ -419,8 +448,9 @@ impl Flattener<'_> {
     // destructuring.go:298
     fn flatten_binding_or_assignment_element(
         &mut self,
-        element: P<Node>,
-        value: Option<P<Node>>,
+        db: tsrs_ast::Db<'db>,
+        element: P<'db, Node<'db>>,
+        value: Option<P<'db, Node<'db>>>,
         location: TextRange,
         skip_initializer: bool,
     ) {
@@ -451,6 +481,7 @@ impl Flattener<'_> {
 
         if is_object_binding_or_assignment_pattern(Some(binding_target)) {
             self.flatten_object_binding_or_assignment_pattern(
+                db,
                 element,
                 binding_target,
                 value.unwrap(),
@@ -458,6 +489,7 @@ impl Flattener<'_> {
             );
         } else if is_array_binding_or_assignment_pattern(Some(binding_target)) {
             self.flatten_array_binding_or_assignment_pattern(
+                db,
                 element,
                 binding_target,
                 value.unwrap(),
@@ -477,9 +509,10 @@ impl Flattener<'_> {
     // destructuring.go:327
     fn flatten_object_binding_or_assignment_pattern(
         &mut self,
-        parent: P<Node>,
-        pattern: P<Node>,
-        value: P<Node>,
+        db: tsrs_ast::Db<'db>,
+        parent: P<'db, Node<'db>>,
+        pattern: P<'db, Node<'db>>,
+        value: P<'db, Node<'db>>,
         location: TextRange,
     ) {
         let elements = ast::get_elements_of_binding_or_assignment_pattern(pattern);
@@ -490,8 +523,8 @@ impl Flattener<'_> {
                 !ast::is_declaration_binding_element(parent) || num_elements != 0;
             value = self.ensure_identifier(value, reuse_identifier_expressions, location);
         }
-        let mut binding_elements: Vec<P<Node>> = Vec::new();
-        let mut computed_temp_variables: Vec<P<Node>> = Vec::new();
+        let mut binding_elements: Vec<P<'db, Node<'db>>> = Vec::new();
+        let mut computed_temp_variables: Vec<P<'db, Node<'db>>> = Vec::new();
         for (i, &element) in elements.iter().enumerate() {
             if get_rest_indicator_of_binding_or_assignment_element(element).is_none() {
                 let property_name =
@@ -531,6 +564,7 @@ impl Flattener<'_> {
                             .push(rhs_value.as_element_access_expression().argument_expression);
                     }
                     self.flatten_binding_or_assignment_element(
+                        db,
                         element,
                         Some(rhs_value),
                         element.loc(),
@@ -562,6 +596,7 @@ impl Flattener<'_> {
                     pattern.loc(),
                 );
                 self.flatten_binding_or_assignment_element(
+                    db,
                     element,
                     Some(rhs_value),
                     element.loc(),
@@ -579,9 +614,10 @@ impl Flattener<'_> {
     // destructuring.go:379
     fn flatten_array_binding_or_assignment_pattern(
         &mut self,
-        parent: P<Node>,
-        pattern: P<Node>,
-        value: P<Node>,
+        db: tsrs_ast::Db<'db>,
+        parent: P<'db, Node<'db>>,
+        pattern: P<'db, Node<'db>>,
+        value: P<'db, Node<'db>>,
         location: TextRange,
     ) {
         let elements = ast::get_elements_of_binding_or_assignment_pattern(pattern);
@@ -594,8 +630,8 @@ impl Flattener<'_> {
                 !ast::is_declaration_binding_element(parent) || num_elements != 0;
             value = self.ensure_identifier(value, reuse_identifier_expressions, location);
         }
-        let mut binding_elements: Vec<P<Node>> = Vec::new();
-        let mut rest_containing_elements: Vec<RestIdElemPair> = Vec::new();
+        let mut binding_elements: Vec<P<'db, Node<'db>>> = Vec::new();
+        let mut rest_containing_elements: Vec<RestIdElemPair<'db>> = Vec::new();
         for (i, &element) in elements.iter().enumerate() {
             if self.level >= FlattenLevel::ObjectRest {
                 if element.subtree_facts().intersects(SubtreeFacts::ContainsObjectRestOrSpread)
@@ -619,10 +655,11 @@ impl Flattener<'_> {
                     let rhs_value = f.new_element_access_expression(
                         value,
                         None,
-                        f.new_numeric_literal(alloc_str(&i.to_string()), TokenFlags::None),
+                        f.new_numeric_literal(alloc_str(db, &i.to_string()), TokenFlags::None),
                         NodeFlags::None,
                     );
                     self.flatten_binding_or_assignment_element(
+                        db,
                         element,
                         Some(rhs_value),
                         element.loc(),
@@ -631,6 +668,7 @@ impl Flattener<'_> {
                 } else if i == num_elements - 1 {
                     let rhs_value = self.factory().new_array_slice_call(value, i);
                     self.flatten_binding_or_assignment_element(
+                        db,
                         element,
                         Some(rhs_value),
                         element.loc(),
@@ -647,6 +685,7 @@ impl Flattener<'_> {
         if !rest_containing_elements.is_empty() {
             for pair in rest_containing_elements {
                 self.flatten_binding_or_assignment_element(
+                    db,
                     pair.element,
                     Some(pair.id),
                     pair.element.loc(),
@@ -661,7 +700,10 @@ impl Flattener<'_> {
 
 // BindingOrAssignmentElementAssignsToName checks if any target in a binding/assignment pattern assigns to the given name.
 // destructuring.go:428
-fn binding_or_assignment_element_assigns_to_name(element: P<Node>, name: &str) -> bool {
+fn binding_or_assignment_element_assigns_to_name<'db>(
+    element: P<'db, Node<'db>>,
+    name: &str,
+) -> bool {
     let Some(target) = ast::get_target_of_binding_or_assignment_element(element) else {
         return false;
     };
@@ -674,14 +716,19 @@ fn binding_or_assignment_element_assigns_to_name(element: P<Node>, name: &str) -
 }
 
 // destructuring.go:441
-fn binding_or_assignment_pattern_assigns_to_name(pattern: P<Node>, name: &str) -> bool {
+fn binding_or_assignment_pattern_assigns_to_name<'db>(
+    pattern: P<'db, Node<'db>>,
+    name: &str,
+) -> bool {
     let elements = ast::get_elements_of_binding_or_assignment_pattern(pattern);
     elements.iter().any(|&element| binding_or_assignment_element_assigns_to_name(element, name))
 }
 
 // BindingOrAssignmentElementContainsNonLiteralComputedName checks if any element has a non-literal computed property name.
 // destructuring.go:452
-fn binding_or_assignment_element_contains_non_literal_computed_name(element: P<Node>) -> bool {
+fn binding_or_assignment_element_contains_non_literal_computed_name<'db>(
+    element: P<'db, Node<'db>>,
+) -> bool {
     let property_name = try_get_property_name_of_binding_or_assignment_element(element);
     if let Some(property_name) = property_name
         && ast::is_computed_property_name(property_name)
@@ -700,16 +747,18 @@ fn binding_or_assignment_element_contains_non_literal_computed_name(element: P<N
 }
 
 // destructuring.go:461
-fn binding_or_assignment_pattern_contains_non_literal_computed_name(pattern: P<Node>) -> bool {
+fn binding_or_assignment_pattern_contains_non_literal_computed_name<'db>(
+    pattern: P<'db, Node<'db>>,
+) -> bool {
     let elements = ast::get_elements_of_binding_or_assignment_pattern(pattern);
     elements.iter().any(|&e| binding_or_assignment_element_contains_non_literal_computed_name(e))
 }
 
 // GetInitializerOfBindingOrAssignmentElement returns the initializer/default value of a binding or assignment element.
 // destructuring.go:467
-fn get_initializer_of_binding_or_assignment_element(
-    binding_element: Option<P<Node>>,
-) -> Option<P<Node>> {
+fn get_initializer_of_binding_or_assignment_element<'db>(
+    binding_element: Option<P<'db, Node<'db>>>,
+) -> Option<P<'db, Node<'db>>> {
     let binding_element = binding_element?;
     if ast::is_declaration_binding_element(binding_element) {
         return binding_element.initializer();
@@ -734,17 +783,17 @@ fn get_initializer_of_binding_or_assignment_element(
 }
 
 // destructuring.go:494
-fn is_object_binding_or_assignment_pattern(node: Option<P<Node>>) -> bool {
+fn is_object_binding_or_assignment_pattern<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
     matches!(node, Some(node) if node.kind() == Kind::ObjectBindingPattern || node.kind() == Kind::ObjectLiteralExpression)
 }
 
 // destructuring.go:498
-fn is_array_binding_or_assignment_pattern(node: Option<P<Node>>) -> bool {
+fn is_array_binding_or_assignment_pattern<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
     matches!(node, Some(node) if node.kind() == Kind::ArrayBindingPattern || node.kind() == Kind::ArrayLiteralExpression)
 }
 
 // destructuring.go:502
-fn is_simple_binding_or_assignment_element(element: P<Node>) -> bool {
+fn is_simple_binding_or_assignment_element<'db>(element: P<'db, Node<'db>>) -> bool {
     let target = ast::get_target_of_binding_or_assignment_element(element);
     let Some(target) = target else {
         return true;

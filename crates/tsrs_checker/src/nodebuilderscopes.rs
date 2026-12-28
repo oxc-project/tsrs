@@ -6,7 +6,9 @@ use tsrs_ast as ast;
 //   type localsRecord (nodebuilderscopes.go:35)
 
 // nodebuilderscopes.go:10
-pub fn clone_node_builder_context(context: Rc<NodeBuilderContext>) -> Box<dyn FnMut()> {
+pub fn clone_node_builder_context<'db>(
+    context: Rc<NodeBuilderContext<'db>>,
+) -> Box<dyn FnMut() + 'db> {
     // Make type parameters created within this context not consume the name outside this context
     // The symbol serializer ends up creating many sibling scopes that all need "separate" contexts when
     // it comes to naming things - within a normal `typeToTypeNode` call, the node builder only ever descends
@@ -49,19 +51,19 @@ pub fn clone_node_builder_context(context: Rc<NodeBuilderContext>) -> Box<dyn Fn
     })
 }
 
-impl NodeBuilderImpl {
+impl<'db> NodeBuilderImpl<'db> {
     // nodebuilderscopes.go:40
     pub(crate) fn add_symbol_type_to_context(
         &self,
-        _c: &mut Checker,
-        symbol: P<Symbol>,
-        t: P<Type>,
-    ) -> Box<dyn FnMut(&mut Checker)> {
+        _c: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
+        t: P<'db, Type<'db>>,
+    ) -> Box<dyn FnMut(&mut Checker<'db>) + 'db> {
         let id = ast::get_symbol_id(symbol);
         let old_type = self.ctx().enclosing_symbol_types.borrow().get(&id).copied();
         self.ctx().enclosing_symbol_types.borrow_mut().insert(id, t);
         let b = self.as_rc();
-        Box::new(move |_c: &mut Checker| {
+        Box::new(move |_c: &mut Checker<'db>| {
             if let Some(old_type) = old_type {
                 b.ctx().enclosing_symbol_types.borrow_mut().insert(id, old_type);
             } else {
@@ -73,9 +75,9 @@ impl NodeBuilderImpl {
     // nodebuilderscopes.go:53
     pub(crate) fn enter_signature_scope(
         &self,
-        c: &mut Checker,
-        signature: P<Signature>,
-    ) -> (Vec<P<Symbol>>, Box<dyn FnMut(&mut Checker)>) {
+        c: &mut Checker<'db>,
+        signature: P<'db, Signature<'db>>,
+    ) -> (Vec<P<'db, Symbol<'db>>>, Box<dyn FnMut(&mut Checker<'db>) + 'db>) {
         let expanded_params =
             c.get_expanded_parameters(signature, true /*skipUnionExpanding*/).swap_remove(0);
         let cleanup = self.enter_new_scope(
@@ -92,13 +94,13 @@ impl NodeBuilderImpl {
     // nodebuilderscopes.go:59
     pub(crate) fn enter_new_scope(
         &self,
-        c: &mut Checker,
-        declaration: Option<P<Node>>,
-        expanded_params: &[P<Symbol>],
-        type_parameters: &[P<Type>],
-        original_parameters: Option<&[P<Symbol>]>,
-        mapper: Option<P<TypeMapper>>,
-    ) -> Box<dyn FnMut(&mut Checker)> {
+        c: &mut Checker<'db>,
+        declaration: Option<P<'db, Node<'db>>>,
+        expanded_params: &[P<'db, Symbol<'db>>],
+        type_parameters: &[P<'db, Type<'db>>],
+        original_parameters: Option<&[P<'db, Symbol<'db>>]>,
+        mapper: Option<P<'db, TypeMapper<'db>>>,
+    ) -> Box<dyn FnMut(&mut Checker<'db>) + 'db> {
         let mut cleanup_context = clone_node_builder_context(self.ctx());
         // For regular function/method declarations, the enclosing declaration will already be signature.declaration,
         // so this is a no-op, but for arrow functions and function expressions, the enclosing declaration will be
@@ -112,8 +114,8 @@ impl NodeBuilderImpl {
         // accessible to the current enclosing declaration, or gain access to symbols not accessible to the current
         // enclosing declaration. To keep this chain accurate, insert a fake scope into the chain which makes the
         // function's parameters visible.
-        let mut cleanup_params: Option<Box<dyn FnMut()>> = None;
-        let mut cleanup_type_params: Option<Box<dyn FnMut()>> = None;
+        let mut cleanup_params: Option<Box<dyn FnMut() + 'db>> = None;
+        let mut cleanup_type_params: Option<Box<dyn FnMut() + 'db>> = None;
         let old_enclosing_decl = self.ctx().enclosing_declaration.get();
         let old_mapper = self.ctx().mapper.get();
         if mapper.is_some() {
@@ -182,7 +184,7 @@ impl NodeBuilderImpl {
         }
 
         let b = self.as_rc();
-        Box::new(move |_: &mut Checker| {
+        Box::new(move |_: &mut Checker<'db>| {
             if let Some(cleanup_params) = cleanup_params.as_mut() {
                 cleanup_params();
             }
@@ -196,15 +198,15 @@ impl NodeBuilderImpl {
     }
 }
 
-type AddSymbol<'a> = &'a mut dyn FnMut(&'static str, P<Symbol>);
+type AddSymbol<'db, 'a> = &'a mut dyn FnMut(&'db str, P<'db, Symbol<'db>>);
 
 // Go's `pushFakeScope` closure in enterNewScope.
-fn push_fake_scope(
-    b: &NodeBuilderImpl,
-    c: &mut Checker,
-    kind: &'static str,
-    add_all: &mut dyn FnMut(&NodeBuilderImpl, &mut Checker, AddSymbol),
-) -> Option<Box<dyn FnMut()>> {
+fn push_fake_scope<'db>(
+    b: &NodeBuilderImpl<'db>,
+    c: &mut Checker<'db>,
+    kind: &'db str,
+    add_all: &mut dyn FnMut(&NodeBuilderImpl<'db>, &mut Checker<'db>, AddSymbol<'db, '_>),
+) -> Option<Box<dyn FnMut() + 'db>> {
     // We only ever need to look two declarations upward.
     let enclosing_declaration = b.ctx().enclosing_declaration.get();
     assert!(enclosing_declaration.is_some());
@@ -217,17 +219,17 @@ fn push_fake_scope(
     };
     assert!(existing_fake_scope.is_none() || ast::is_block(existing_fake_scope.unwrap()));
 
-    let mut locals: Option<P<SymbolTable>> = None;
+    let mut locals: Option<P<'db, SymbolTable<'db>>> = None;
     if let Some(existing_fake_scope) = existing_fake_scope {
         locals = existing_fake_scope.locals();
     }
     let locals = match locals {
         Some(locals) => locals,
-        None => SymbolTable::new(),
+        None => SymbolTable::new(c.db),
     };
     let mut new_locals: Vec<String> = vec![];
-    let mut old_locals: Vec<LocalsRecord> = vec![];
-    add_all(b, c, &mut |name: &'static str, symbol: P<Symbol>| {
+    let mut old_locals: Vec<LocalsRecord<'db>> = vec![];
+    add_all(b, c, &mut |name: &'db str, symbol: P<'db, Symbol<'db>>| {
         // Add cleanup information only if we don't own the fake scope
         if existing_fake_scope.is_some() {
             match locals.lookup(name) {
@@ -237,7 +239,7 @@ fn push_fake_scope(
                 }
             }
         }
-        locals.set(name, symbol);
+        locals.set(c.db, name, symbol);
     });
 
     if existing_fake_scope.is_none() {
@@ -251,20 +253,25 @@ fn push_fake_scope(
         b.ctx().enclosing_declaration.set(Some(fake_scope));
         None
     } else {
-        // We did not create the current scope, so we have to clean it up
+        let db = c.db;
         Some(Box::new(move || {
             for s in &new_locals {
                 locals.delete(s);
             }
             for s in &old_locals {
-                locals.set(alloc_str(&s.name), s.old_symbol);
+                locals.set(db, alloc_str(db, &s.name), s.old_symbol);
             }
         }))
     }
 }
 
 // Go's `bindPatternWorker` closure in enterNewScope.
-fn bind_pattern(b: &NodeBuilderImpl, c: &mut Checker, p: P<Node>, add: AddSymbol) {
+fn bind_pattern<'db>(
+    b: &NodeBuilderImpl<'db>,
+    c: &mut Checker<'db>,
+    p: P<'db, Node<'db>>,
+    add: AddSymbol<'db, '_>,
+) {
     for &e in p.elements() {
         match e.kind() {
             Kind::OmittedExpression => {}
@@ -275,7 +282,12 @@ fn bind_pattern(b: &NodeBuilderImpl, c: &mut Checker, p: P<Node>, add: AddSymbol
 }
 
 // Go's `bindElementWorker` closure in enterNewScope.
-fn bind_element(b: &NodeBuilderImpl, c: &mut Checker, e: P<Node>, add: AddSymbol) {
+fn bind_element<'db>(
+    b: &NodeBuilderImpl<'db>,
+    c: &mut Checker<'db>,
+    e: P<'db, Node<'db>>,
+    add: AddSymbol<'db, '_>,
+) {
     if e.name().is_some() && ast::is_binding_pattern(e.name().unwrap()) {
         bind_pattern(b, c, e.name().unwrap(), add);
         return;

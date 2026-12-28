@@ -24,12 +24,15 @@ pub struct JSDocTagInfo {
 // deduplicated, and joined with line breaks. Like Strada, it does not resolve aliases —
 // consumers resolve aliases themselves (via getAliasedSymbol) and re-query if desired.
 // jsdoc.go:28
-pub fn get_symbol_documentation_comment(c: &mut Checker, symbol: Option<P<Symbol>>) -> String {
+pub fn get_symbol_documentation_comment<'db>(
+    c: &mut Checker<'db>,
+    symbol: Option<P<'db, Symbol<'db>>>,
+) -> String {
     let Some(symbol) = symbol else {
         return String::new();
     };
     let mut parts: Vec<String> = Vec::new();
-    let mut seen: FxHashSet<P<Node>> = FxHashSet::default();
+    let mut seen: FxHashSet<P<'db, Node<'db>>> = FxHashSet::default();
     for &decl in symbol.declarations() {
         if !seen.insert(decl) {
             continue;
@@ -54,12 +57,12 @@ pub fn get_symbol_documentation_comment(c: &mut Checker, symbol: Option<P<Symbol
 // and mirrors Strada's getJsDocTagsFromDeclarations, except each tag's text is rendered as a
 // plain string rather than SymbolDisplayPart[]. Tags with no text have an empty Text field.
 // jsdoc.go:52
-pub fn get_symbol_jsdoc_tags(symbol: Option<P<Symbol>>) -> Vec<JSDocTagInfo> {
+pub fn get_symbol_jsdoc_tags<'db>(symbol: Option<P<'db, Symbol<'db>>>) -> Vec<JSDocTagInfo> {
     let Some(symbol) = symbol else {
         return Vec::new();
     };
     let mut infos: Vec<JSDocTagInfo> = Vec::new();
-    let mut seen: FxHashSet<P<Node>> = FxHashSet::default();
+    let mut seen: FxHashSet<P<'db, Node<'db>>> = FxHashSet::default();
     for &decl in symbol.declarations() {
         if !seen.insert(decl) {
             continue;
@@ -87,7 +90,7 @@ pub fn get_symbol_jsdoc_tags(symbol: Option<P<Symbol>>) -> Vec<JSDocTagInfo> {
 // declarationJSDocTags returns the JSDoc tags associated with a declaration, walking the
 // JSDoc comment location chain like the checker's getAllJSDocTags.
 // jsdoc.go:85
-fn declaration_jsdoc_tags(node: P<Node>) -> &'static [P<Node>] {
+fn declaration_jsdoc_tags<'db>(node: P<'db, Node<'db>>) -> &'db [P<'db, Node<'db>>] {
     if !node.flags().intersects(NodeFlags::JSDoc) {
         let mut current = Some(node);
         while let Some(cur) = current {
@@ -107,7 +110,7 @@ fn declaration_jsdoc_tags(node: P<Node>) -> &'static [P<Node>] {
 // getJSDocTagText renders the text of a single JSDoc tag as a plain string, mirroring
 // Strada's getCommentDisplayParts collapsed from SymbolDisplayPart[] to a string.
 // jsdoc.go:103
-fn get_jsdoc_tag_text(tag: P<Node>) -> String {
+fn get_jsdoc_tag_text<'db>(tag: P<'db, Node<'db>>) -> String {
     let comment = scanner::get_text_of_jsdoc_comment(tag.comment_list());
     let add_comment = |s: String| -> String {
         if comment.is_empty() {
@@ -179,16 +182,16 @@ fn get_jsdoc_tag_text(tag: P<Node>) -> String {
 }
 
 // jsdoc.go:162
-pub fn get_jsdoc(node: P<Node>) -> Option<P<Node>> {
+pub fn get_jsdoc<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     node.jsdoc(None).last().copied()
 }
 
 // jsdoc.go:166
-pub fn get_jsdoc_or_tag(
-    c: &mut Checker,
-    node: Option<P<Node>>,
-    seen_symbols: &mut FxHashSet<P<Symbol>>,
-) -> Option<P<Node>> {
+pub fn get_jsdoc_or_tag<'db>(
+    c: &mut Checker<'db>,
+    node: Option<P<'db, Node<'db>>>,
+    seen_symbols: &mut FxHashSet<P<'db, Symbol<'db>>>,
+) -> Option<P<'db, Node<'db>>> {
     let node = node?;
     if let Some(jsdoc) = get_jsdoc(node) {
         return Some(jsdoc);
@@ -304,13 +307,13 @@ pub fn get_jsdoc_or_tag(
 }
 
 // jsdoc.go:230
-fn get_matching_jsdoc_tag(
-    c: &mut Checker,
-    node: P<Node>,
+fn get_matching_jsdoc_tag<'db>(
+    c: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
     name: &str,
-    match_: fn(P<Node>, &str) -> bool,
-    seen_symbols: &mut FxHashSet<P<Symbol>>,
-) -> Option<P<Node>> {
+    match_: fn(P<'db, Node<'db>>, &str) -> bool,
+    seen_symbols: &mut FxHashSet<P<'db, Symbol<'db>>>,
+) -> Option<P<'db, Node<'db>>> {
     if let Some(jsdoc) = get_jsdoc_or_tag(c, Some(node), seen_symbols)
         && jsdoc.kind() == Kind::JSDoc
         && let Some(tags) = jsdoc.as_jsdoc().tags
@@ -327,7 +330,10 @@ fn get_matching_jsdoc_tag(
 // getJSDocParameterTagByPosition finds a JSDoc @param tag for a binding pattern parameter by position.
 // Since binding patterns don't have a simple name, we match the @param tag at the same index as the parameter.
 // jsdoc.go:245
-fn get_jsdoc_parameter_tag_by_position(c: &mut Checker, param: P<Node>) -> Option<P<Node>> {
+fn get_jsdoc_parameter_tag_by_position<'db>(
+    c: &mut Checker<'db>,
+    param: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let parent = param.parent()?;
 
     // Find the parameter's index in the parent's parameters list
@@ -352,18 +358,18 @@ fn get_jsdoc_parameter_tag_by_position(c: &mut Checker, param: P<Node>) -> Optio
 }
 
 // jsdoc.go:291
-fn is_matching_parameter_tag(tag: P<Node>, name: &str) -> bool {
+fn is_matching_parameter_tag<'db>(tag: P<'db, Node<'db>>, name: &str) -> bool {
     tag.kind() == Kind::JSDocParameterTag && is_node_with_name(tag, name)
 }
 
 // jsdoc.go:295
-fn is_matching_template_tag(tag: P<Node>, name: &str) -> bool {
+fn is_matching_template_tag<'db>(tag: P<'db, Node<'db>>, name: &str) -> bool {
     tag.kind() == Kind::JSDocTemplateTag
         && tag.type_parameters().iter().any(|&tp| is_node_with_name(tp, name))
 }
 
 // jsdoc.go:299
-fn is_node_with_name(node: P<Node>, name: &str) -> bool {
+fn is_node_with_name<'db>(node: P<'db, Node<'db>>, name: &str) -> bool {
     match node.name() {
         Some(node_name) => ast::is_identifier(node_name) && node_name.text() == name,
         None => false,
@@ -371,8 +377,8 @@ fn is_node_with_name(node: P<Node>, name: &str) -> bool {
 }
 
 // jsdoc.go:304
-pub fn no_mapped_location(
-    _file: P<SourceFile>,
+pub fn no_mapped_location<'db>(
+    _file: P<'db, SourceFile<'db>>,
     _range: TextRange,
 ) -> (lsproto::Location, Fidelity) {
     (lsproto::Location::default(), Fidelity::None)

@@ -11,7 +11,7 @@ use crate::format::*;
 use crate::stringtable::StringTable;
 
 /// Go `getNodeDataType`.
-pub fn node_data_type(node: P<Node>) -> u32 {
+pub fn node_data_type<'db>(node: P<'db, Node<'db>>) -> u32 {
     match node.kind() {
         Kind::Identifier
         | Kind::PrivateIdentifier
@@ -35,7 +35,7 @@ pub fn node_data_type(node: P<Node>) -> u32 {
 
 /// Go `getChildrenPropertyMask`: one bit per encoded child property, in member order (the visitor order too,
 /// except for `JSDocParameterTag` and `JSDocPropertyTag`, whose visitor order depends on `IsNameFirst`).
-pub fn children_property_mask(node: P<Node>) -> u8 {
+pub fn children_property_mask<'db>(node: P<'db, Node<'db>>) -> u8 {
     match node.kind() {
         Kind::QualifiedName => {
             let n = node.as_qualified_name();
@@ -916,7 +916,7 @@ pub fn children_property_mask(node: P<Node>) -> u8 {
 }
 
 /// Go `getNodeCommonData`: the 6 bits at 24..30 of the node data word.
-pub fn node_common_data(node: P<Node>) -> Result<u32, EncodeError> {
+pub fn node_common_data<'db>(node: P<'db, Node<'db>>) -> Result<u32, EncodeError> {
     Ok(match node.kind() {
         Kind::Block => {
             let n = node.as_block();
@@ -1043,7 +1043,7 @@ pub fn node_common_data(node: P<Node>) -> Result<u32, EncodeError> {
 }
 
 /// Go `recordNodeStrings`.
-pub fn record_node_strings(node: P<Node>, strs: &mut StringTable) -> u32 {
+pub fn record_node_strings<'db>(node: P<'db, Node<'db>>, strs: &mut StringTable) -> u32 {
     match node.kind() {
         Kind::Identifier => {
             strs.add(node.as_identifier().text(), node.kind(), node.pos(), node.end())
@@ -1060,7 +1060,10 @@ pub fn record_node_strings(node: P<Node>, strs: &mut StringTable) -> u32 {
 }
 
 /// Go `recordExtendedData`: dispatches to the hand-written `record_extended_data_*` functions.
-pub fn record_extended_data(node: P<Node>, cx: &mut EncodeContext) -> Result<u32, EncodeError> {
+pub fn record_extended_data<'db>(
+    node: P<'db, Node<'db>>,
+    cx: &mut EncodeContext,
+) -> Result<u32, EncodeError> {
     let offset = cx.extended_data.len() as u32;
     match node.kind() {
         Kind::StringLiteral => {
@@ -1095,15 +1098,16 @@ pub fn record_extended_data(node: P<Node>, cx: &mut EncodeContext) -> Result<u32
     Ok(offset)
 }
 
-impl Decoder<'_> {
+impl<'db> Decoder<'db, '_> {
     /// Go `createStringNode`.
     pub(crate) fn create_string_node(
         &self,
+        db: tsrs_ast::Db<'db>,
         kind: Kind,
         data: u32,
         common_data: u32,
-    ) -> Result<P<Node>, DecodeError> {
-        let text = self.get_string(data & NODE_DATA_STRING_INDEX_MASK)?;
+    ) -> Result<P<'db, Node<'db>>, DecodeError> {
+        let text = self.get_string(db, data & NODE_DATA_STRING_INDEX_MASK)?;
         let f = &self.factory;
         let _ = common_data;
         Ok(match kind {
@@ -1113,10 +1117,10 @@ impl Decoder<'_> {
                 let contains_only_trivia_white_spaces = common_data & 1 != 0;
                 f.new_jsx_text(text, contains_only_trivia_white_spaces)
             }
-            Kind::JSDocText => f.new_jsdoc_text(alloc_slice(&[text])),
-            Kind::JSDocLink => f.new_jsdoc_link(absent()?, alloc_slice(&[text])),
-            Kind::JSDocLinkPlain => f.new_jsdoc_link_plain(absent()?, alloc_slice(&[text])),
-            Kind::JSDocLinkCode => f.new_jsdoc_link_code(absent()?, alloc_slice(&[text])),
+            Kind::JSDocText => f.new_jsdoc_text(alloc_slice(db, &[text])),
+            Kind::JSDocLink => f.new_jsdoc_link(absent()?, alloc_slice(db, &[text])),
+            Kind::JSDocLinkPlain => f.new_jsdoc_link_plain(absent()?, alloc_slice(db, &[text])),
+            Kind::JSDocLinkCode => f.new_jsdoc_link_code(absent()?, alloc_slice(db, &[text])),
             k => return Err(DecodeError::UnexpectedKind(k)),
         })
     }
@@ -1124,43 +1128,46 @@ impl Decoder<'_> {
     /// Go `createExtendedNode`: dispatches to the hand-written `decode_extended_data_*` functions.
     pub(crate) fn create_extended_node(
         &self,
+        db: tsrs_ast::Db<'db>,
         kind: Kind,
         data: u32,
         child_indices: &[usize],
         common_data: u32,
-    ) -> Result<P<Node>, DecodeError> {
+    ) -> Result<P<'db, Node<'db>>, DecodeError> {
         match kind {
             Kind::StringLiteral => {
-                self.decode_extended_data_string_literal(data, child_indices, common_data)
+                self.decode_extended_data_string_literal(db, data, child_indices, common_data)
             }
             Kind::NumericLiteral => {
-                self.decode_extended_data_numeric_literal(data, child_indices, common_data)
+                self.decode_extended_data_numeric_literal(db, data, child_indices, common_data)
             }
             Kind::BigIntLiteral => {
-                self.decode_extended_data_big_int_literal(data, child_indices, common_data)
+                self.decode_extended_data_big_int_literal(db, data, child_indices, common_data)
             }
             Kind::RegularExpressionLiteral => self.decode_extended_data_regular_expression_literal(
+                db,
                 data,
                 child_indices,
                 common_data,
             ),
             Kind::NoSubstitutionTemplateLiteral => self
                 .decode_extended_data_no_substitution_template_literal(
+                    db,
                     data,
                     child_indices,
                     common_data,
                 ),
             Kind::TemplateHead => {
-                self.decode_extended_data_template_head(data, child_indices, common_data)
+                self.decode_extended_data_template_head(db, data, child_indices, common_data)
             }
             Kind::TemplateMiddle => {
-                self.decode_extended_data_template_middle(data, child_indices, common_data)
+                self.decode_extended_data_template_middle(db, data, child_indices, common_data)
             }
             Kind::TemplateTail => {
-                self.decode_extended_data_template_tail(data, child_indices, common_data)
+                self.decode_extended_data_template_tail(db, data, child_indices, common_data)
             }
             Kind::SourceFile => {
-                self.decode_extended_data_source_file(data, child_indices, common_data)
+                self.decode_extended_data_source_file(db, data, child_indices, common_data)
             }
             k => Err(DecodeError::UnexpectedKind(k)),
         }
@@ -1169,11 +1176,12 @@ impl Decoder<'_> {
     /// Go `createChildrenNode`.
     pub(crate) fn create_children_node(
         &self,
+        db: tsrs_ast::Db<'db>,
         kind: Kind,
         data: u32,
         child_indices: &[usize],
         common_data: u32,
-    ) -> Result<P<Node>, DecodeError> {
+    ) -> Result<P<'db, Node<'db>>, DecodeError> {
         let mask = (data & NODE_DATA_CHILD_MASK) as u8;
         let _ = (mask, common_data);
         let f = self.factory.clone();
@@ -2307,7 +2315,7 @@ impl Decoder<'_> {
                 f.new_jsx_expression(dot_dot_dot_token, expression)
             }
             Kind::SyntaxList => {
-                let children = self.raw_node_list(child_indices)?;
+                let children = self.raw_node_list(db, child_indices)?;
                 f.new_syntax_list(children)
             }
             Kind::JSDoc => {
@@ -2576,7 +2584,7 @@ impl Decoder<'_> {
             }
             Kind::JSDocTypeLiteral => {
                 let is_array_type = common_data & 1 != 0;
-                let jsdoc_property_tags = self.raw_node_list(child_indices)?;
+                let jsdoc_property_tags = self.raw_node_list(db, child_indices)?;
                 f.new_jsdoc_type_literal(jsdoc_property_tags, is_array_type)
             }
             Kind::JSDocParameterTag | Kind::JSDocPropertyTag => {

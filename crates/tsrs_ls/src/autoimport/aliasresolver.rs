@@ -22,35 +22,38 @@ pub struct PathAndFileName {
     pub(crate) file_name: String,
 }
 
-pub type OnFailedAmbientModuleLookup = Box<dyn Fn(P<SourceFile>, &str) + Send + Sync>;
+pub type OnFailedAmbientModuleLookup<'db> =
+    Box<dyn Fn(P<'db, SourceFile<'db>>, &str) + Send + Sync + 'db>;
 
 // aliasresolver.go:21
-pub struct AliasResolver {
+pub struct AliasResolver<'db> {
     to_path: ToPathFunc,
-    host: Arc<dyn RegistryCloneHost>,
-    module_resolver: Arc<DefaultResolver<'static>>,
+    host: Arc<dyn RegistryCloneHost<'db> + 'db>,
+    module_resolver: Arc<DefaultResolver<'db, 'db>>,
 
-    pub(crate) root_files: Vec<P<SourceFile>>,
+    pub(crate) root_files: Vec<P<'db, SourceFile<'db>>>,
     // symlinks maps from realpath to symlinked path and file name
     pub(crate) symlinks: FxHashMap<Path, PathAndFileName>,
-    on_failed_ambient_module_lookup: OnFailedAmbientModuleLookup,
-    resolved_modules: Mutex<FxHashMap<Path, Arc<Mutex<ModeAwareCache<P<ResolvedModule>>>>>>,
+    on_failed_ambient_module_lookup: OnFailedAmbientModuleLookup<'db>,
+    resolved_modules:
+        Mutex<FxHashMap<Path, Arc<Mutex<ModeAwareCache<'db, P<'db, ResolvedModule<'db>>>>>>>,
 
-    options: P<CompilerOptions>,
-    empty_resolved_modules: FxHashMap<Path, ModeAwareCache<P<ResolvedModule>>>,
+    options: P<'db, CompilerOptions>,
+    empty_resolved_modules: FxHashMap<Path, ModeAwareCache<'db, P<'db, ResolvedModule<'db>>>>,
     empty_packages_map: FxHashMap<String, bool>,
 }
 
 // aliasresolver.go:33
 #[expect(clippy::implicit_hasher, reason = "Public for the integration tests.")]
-pub fn new_alias_resolver(
-    root_files: Vec<P<SourceFile>>,
+pub fn new_alias_resolver<'db>(
+    db: tsrs_ast::Db<'db>,
+    root_files: Vec<P<'db, SourceFile<'db>>>,
     symlinks: FxHashMap<Path, PathAndFileName>,
-    host: Arc<dyn RegistryCloneHost>,
-    module_resolver: Arc<DefaultResolver<'static>>,
+    host: Arc<dyn RegistryCloneHost<'db> + 'db>,
+    module_resolver: Arc<DefaultResolver<'db, 'db>>,
     to_path: ToPathFunc,
-    on_failed_ambient_module_lookup: OnFailedAmbientModuleLookup,
-) -> AliasResolver {
+    on_failed_ambient_module_lookup: OnFailedAmbientModuleLookup<'db>,
+) -> AliasResolver<'db> {
     AliasResolver {
         to_path,
         host,
@@ -60,15 +63,18 @@ pub fn new_alias_resolver(
         on_failed_ambient_module_lookup,
         resolved_modules: Mutex::new(FxHashMap::default()),
         // aliasresolver.go:61: `Options` returns a fresh `&core.CompilerOptions{NoCheck: core.TSTrue}`.
-        options: P::new(CompilerOptions { no_check: Tristate::True, ..Default::default() }),
+        options: P::new_owned(
+            db,
+            CompilerOptions { no_check: Tristate::True, ..Default::default() },
+        ),
         empty_resolved_modules: FxHashMap::default(),
         empty_packages_map: FxHashMap::default(),
     }
 }
 
-impl AliasResolver {
+impl<'db> AliasResolver<'db> {
     // aliasresolver.go:76
-    pub(crate) fn get_source_file(&self, file_name: &str) -> Option<P<SourceFile>> {
+    pub(crate) fn get_source_file(&self, file_name: &str) -> Option<P<'db, SourceFile<'db>>> {
         let file = self.host.get_source_file(file_name, &(self.to_path)(file_name));
         // file may be nil due to symlink/realpath mismatch; see TestAutoImportBuilderFS
         let file = file?;
@@ -77,14 +83,14 @@ impl AliasResolver {
     }
 }
 
-impl checker::Program for AliasResolver {
+impl<'db> checker::Program<'db> for AliasResolver<'db> {
     // aliasresolver.go:61
-    fn options(&self) -> P<CompilerOptions> {
+    fn options(&self) -> P<'db, CompilerOptions> {
         self.options
     }
 
     // aliasresolver.go:56
-    fn source_files(&self) -> &[P<SourceFile>] {
+    fn source_files(&self) -> &[P<'db, SourceFile<'db>>] {
         &self.root_files
     }
 
@@ -103,41 +109,47 @@ impl checker::Program for AliasResolver {
         panic!("unimplemented")
     }
 
-    fn get_source_file(&self, file_name: &str) -> Option<P<SourceFile>> {
+    fn get_source_file(&self, file_name: &str) -> Option<P<'db, SourceFile<'db>>> {
         AliasResolver::get_source_file(self, file_name)
     }
 
     // aliasresolver.go:131
-    fn get_source_file_for_resolved_module(&self, file_name: &str) -> Option<P<SourceFile>> {
+    fn get_source_file_for_resolved_module(
+        &self,
+        file_name: &str,
+    ) -> Option<P<'db, SourceFile<'db>>> {
         AliasResolver::get_source_file(self, file_name)
     }
 
     // aliasresolver.go:91
-    fn get_emit_module_format_of_file(&self, _source_file: P<SourceFile>) -> ModuleKind {
+    fn get_emit_module_format_of_file(&self, _source_file: P<'db, SourceFile<'db>>) -> ModuleKind {
         ModuleKind::ES_NEXT
     }
 
     // aliasresolver.go:96
     fn get_emit_syntax_for_usage_location(
         &self,
-        _source_file: P<SourceFile>,
-        _usage_location: P<Node>,
+        _source_file: P<'db, SourceFile<'db>>,
+        _usage_location: P<'db, Node<'db>>,
     ) -> ResolutionMode {
         ModuleKind::ES_NEXT
     }
 
     // aliasresolver.go:101
-    fn get_implied_node_format_for_emit(&self, _source_file: P<SourceFile>) -> ModuleKind {
+    fn get_implied_node_format_for_emit(
+        &self,
+        _source_file: P<'db, SourceFile<'db>>,
+    ) -> ModuleKind {
         ModuleKind::ES_NEXT
     }
 
     // aliasresolver.go:111
     fn get_resolved_module(
         &self,
-        current_source_file: P<SourceFile>,
+        current_source_file: P<'db, SourceFile<'db>>,
         module_reference: &str,
         mode: ResolutionMode,
-    ) -> Option<P<ResolvedModule>> {
+    ) -> Option<P<'db, ResolvedModule<'db>>> {
         let cache = Arc::clone(
             self.resolved_modules
                 .lock()
@@ -150,10 +162,20 @@ impl checker::Program for AliasResolver {
         {
             return Some(resolved);
         }
-        let key = ModeAwareCacheKey::new(alloc_str(module_reference), mode);
+        let key = ModeAwareCacheKey::new(
+            current_source_file.db,
+            alloc_str(current_source_file.db, module_reference),
+            mode,
+        );
         let (resolved, _) = self
             .module_resolver
-            .resolve_module_name(module_reference, current_source_file.file_name(), mode, None)
+            .resolve_module_name(
+                current_source_file.db,
+                module_reference,
+                current_source_file.file_name(),
+                mode,
+                None,
+            )
             .unwrap();
         let resolved = *cache.lock().unwrap().entry(key).or_insert(resolved);
         if !resolved.is_resolved() && !tspath::path_is_relative(module_reference) {
@@ -163,7 +185,9 @@ impl checker::Program for AliasResolver {
     }
 
     // aliasresolver.go:136
-    fn get_resolved_modules(&self) -> &FxHashMap<Path, ModeAwareCache<P<ResolvedModule>>> {
+    fn get_resolved_modules(
+        &self,
+    ) -> &FxHashMap<Path, ModeAwareCache<'db, P<'db, ResolvedModule<'db>>>> {
         // only used when producing diagnostics, which hopefully the checker won't do
         &self.empty_resolved_modules
     }
@@ -179,19 +203,22 @@ impl checker::Program for AliasResolver {
     }
 
     // aliasresolver.go:181
-    fn get_jsx_runtime_import_specifier(&self, _path: &Path) -> (String, Option<P<Node>>) {
+    fn get_jsx_runtime_import_specifier(
+        &self,
+        _path: &Path,
+    ) -> (String, Option<P<'db, Node<'db>>>) {
         (String::new(), None)
     }
 
     // aliasresolver.go:176
-    fn get_import_helpers_import_specifier(&self, _path: &Path) -> Option<P<Node>> {
+    fn get_import_helpers_import_specifier(&self, _path: &Path) -> Option<P<'db, Node<'db>>> {
         panic!("unimplemented")
     }
 
     // aliasresolver.go:231
     fn source_file_may_be_emitted(
         &self,
-        _source_file: P<SourceFile>,
+        _source_file: P<'db, SourceFile<'db>>,
         _force_dts_emit: bool,
     ) -> bool {
         panic!("unimplemented")
@@ -206,7 +233,7 @@ impl checker::Program for AliasResolver {
     fn get_project_reference_from_output_dts(
         &self,
         _path: &Path,
-    ) -> Option<P<SourceOutputAndProjectReference>> {
+    ) -> Option<P<'db, SourceOutputAndProjectReference<'db>>> {
         panic!("unimplemented")
     }
 
@@ -214,12 +241,15 @@ impl checker::Program for AliasResolver {
     fn get_project_reference_from_source(
         &self,
         _path: &Path,
-    ) -> Option<P<SourceOutputAndProjectReference>> {
+    ) -> Option<P<'db, SourceOutputAndProjectReference<'db>>> {
         panic!("unimplemented")
     }
 
     // aliasresolver.go:206
-    fn get_redirect_for_resolution(&self, _file: P<SourceFile>) -> Option<P<ParsedCommandLine>> {
+    fn get_redirect_for_resolution(
+        &self,
+        _file: P<'db, SourceFile<'db>>,
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
         panic!("unimplemented")
     }
 
@@ -239,25 +269,28 @@ impl checker::Program for AliasResolver {
     }
 
     // aliasresolver.go:86
-    fn get_default_resolution_mode_for_file(&self, _file: P<SourceFile>) -> ResolutionMode {
+    fn get_default_resolution_mode_for_file(
+        &self,
+        _file: P<'db, SourceFile<'db>>,
+    ) -> ResolutionMode {
         ModuleKind::ES_NEXT
     }
 
     // aliasresolver.go:106
     fn get_mode_for_usage_location(
         &self,
-        _file: P<SourceFile>,
-        _module_specifier: P<Node>,
+        _file: P<'db, SourceFile<'db>>,
+        _module_specifier: P<'db, Node<'db>>,
     ) -> ResolutionMode {
         ModuleKind::ES_NEXT
     }
 
-    fn as_module_specifier_generation_host(&self) -> &dyn ModuleSpecifierGenerationHost {
+    fn as_module_specifier_generation_host(&self) -> &dyn ModuleSpecifierGenerationHost<'db> {
         self
     }
 }
 
-impl OutputPathsHost for AliasResolver {
+impl OutputPathsHost for AliasResolver<'_> {
     // aliasresolver.go:153
     fn common_source_directory(&self) -> String {
         panic!("unimplemented")
@@ -279,7 +312,7 @@ impl OutputPathsHost for AliasResolver {
     }
 }
 
-impl ModuleSpecifierGenerationHost for AliasResolver {
+impl<'db> ModuleSpecifierGenerationHost<'db> for AliasResolver<'db> {
     // aliasresolver.go:143
     fn get_symlink_cache(&self) -> &KnownSymlinks {
         panic!("unimplemented")
@@ -294,7 +327,7 @@ impl ModuleSpecifierGenerationHost for AliasResolver {
     fn get_project_reference_from_source(
         &self,
         _path: &Path,
-    ) -> Option<P<SourceOutputAndProjectReference>> {
+    ) -> Option<P<'db, SourceOutputAndProjectReference<'db>>> {
         panic!("unimplemented")
     }
 
@@ -304,7 +337,10 @@ impl ModuleSpecifierGenerationHost for AliasResolver {
     }
 
     // aliasresolver.go:221
-    fn get_source_of_project_reference_if_output_included(&self, _file: P<SourceFile>) -> String {
+    fn get_source_of_project_reference_if_output_included(
+        &self,
+        _file: P<'db, SourceFile<'db>>,
+    ) -> String {
         panic!("unimplemented")
     }
 
@@ -324,24 +360,27 @@ impl ModuleSpecifierGenerationHost for AliasResolver {
     }
 
     // aliasresolver.go:86
-    fn get_default_resolution_mode_for_file(&self, _file: P<SourceFile>) -> ResolutionMode {
+    fn get_default_resolution_mode_for_file(
+        &self,
+        _file: P<'db, SourceFile<'db>>,
+    ) -> ResolutionMode {
         ModuleKind::ES_NEXT
     }
 
     // aliasresolver.go:216
     fn get_resolved_module_from_module_specifier(
         &self,
-        _file: P<SourceFile>,
-        _module_specifier: P<Node>,
-    ) -> Option<P<ResolvedModule>> {
+        _file: P<'db, SourceFile<'db>>,
+        _module_specifier: P<'db, Node<'db>>,
+    ) -> Option<P<'db, ResolvedModule<'db>>> {
         panic!("unimplemented")
     }
 
     // aliasresolver.go:106
     fn get_mode_for_usage_location(
         &self,
-        _file: P<SourceFile>,
-        _module_specifier: P<Node>,
+        _file: P<'db, SourceFile<'db>>,
+        _module_specifier: P<'db, Node<'db>>,
     ) -> ResolutionMode {
         ModuleKind::ES_NEXT
     }

@@ -115,7 +115,7 @@ pub fn split_config() -> &'static SplitConfig {
 // symbol and either pick the first declaration in source order, such as overload and merged-export checks, or report
 // the same diagnostics whichever checker runs them, such as identical type parameters of merged interfaces; the
 // collection's deduplication absorbs the latter.)
-fn all_declarations(file: P<SourceFile>) -> bool {
+fn all_declarations<'db>(file: P<'db, SourceFile<'db>>) -> bool {
     file.statements.nodes().iter().all(|s| {
         matches!(
             s.kind(),
@@ -137,7 +137,7 @@ fn all_declarations(file: P<SourceFile>) -> bool {
 
 // Contiguous statement ranges of about equal text length, at most `count` of them; none (no split) when there would be
 // fewer than two or a top-level statement is not a declaration (`all_declarations`).
-pub fn statement_pieces(file: P<SourceFile>, count: usize) -> Vec<Range<usize>> {
+pub fn statement_pieces<'db>(file: P<'db, SourceFile<'db>>, count: usize) -> Vec<Range<usize>> {
     let statements = file.statements.nodes();
     let count = count.min(statements.len());
     if count < 2 || !all_declarations(file) {
@@ -172,28 +172,32 @@ const RUNNING: u8 = 1;
 const DONE: u8 = 2;
 
 // One file checked in pieces during one pass.
-pub struct SplitFile {
-    pub(crate) file: P<SourceFile>,
+pub struct SplitFile<'db> {
+    pub(crate) file: P<'db, SourceFile<'db>>,
     pieces: Vec<Range<usize>>,
     // Per piece: NOT_STARTED, RUNNING, DONE. Piece 0 is the owner's and never queued.
     states: Vec<AtomicU8>,
     // The diagnostics and suggestions of each finished piece, with the piece and whether another checker ran it.
-    results: Mutex<Vec<PieceResult>>,
+    results: Mutex<Vec<PieceResult<'db>>>,
     finished: Condvar,
     shadow: bool,
     // Shadow mode: the diagnostics the owner found in the pieces other checkers ran, when it checked them itself.
-    owner_found: Mutex<Vec<P<Diagnostic>>>,
+    owner_found: Mutex<Vec<P<'db, Diagnostic<'db>>>>,
 }
 
-struct PieceResult {
+struct PieceResult<'db> {
     piece: usize,
     by_other: bool,
-    diagnostics: Vec<P<Diagnostic>>,
-    suggestions: Vec<P<Diagnostic>>,
+    diagnostics: Vec<P<'db, Diagnostic<'db>>>,
+    suggestions: Vec<P<'db, Diagnostic<'db>>>,
 }
 
-impl SplitFile {
-    pub(crate) fn new(file: P<SourceFile>, pieces: Vec<Range<usize>>, shadow: bool) -> SplitFile {
+impl<'db> SplitFile<'db> {
+    pub(crate) fn new(
+        file: P<'db, SourceFile<'db>>,
+        pieces: Vec<Range<usize>>,
+        shadow: bool,
+    ) -> SplitFile<'db> {
         let states = pieces.iter().map(|_| AtomicU8::new(NOT_STARTED)).collect();
         SplitFile {
             file,
@@ -222,7 +226,7 @@ impl SplitFile {
             .is_ok()
     }
 
-    fn finish(&self, result: PieceResult) {
+    fn finish(&self, result: PieceResult<'db>) {
         let k = result.piece;
         let mut results = self.results.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         results.push(result);
@@ -232,22 +236,7 @@ impl SplitFile {
     }
 
     // A piece's queue item: runs the piece unless the owner already took it.
-    pub(crate) fn run_queued_piece(&self, checker: &mut Checker, ctx: &Context, k: usize) {
-        struct PanicFinish<'a>(&'a SplitFile, usize, bool);
-
-        impl Drop for PanicFinish<'_> {
-            fn drop(&mut self) {
-                if !self.2 {
-                    self.0.finish(PieceResult {
-                        piece: self.1,
-                        by_other: true,
-                        diagnostics: Vec::new(),
-                        suggestions: Vec::new(),
-                    });
-                }
-            }
-        }
-
+    pub(crate) fn run_queued_piece(&self, checker: &mut Checker<'db>, ctx: &Context, k: usize) {
         if self.claim(k) {
             let mut guard = PanicFinish(self, k, false);
             let (diagnostics, suggestions) =
@@ -264,7 +253,7 @@ impl SplitFile {
     // Once the context is cancelled the owner checks no more pieces: a checker that saw the cancellation must not
     // check again (Go's pool stops before the next file). It still claims the pieces nobody started and finishes them
     // empty, so that no one waits for them; the pool loop then stops before the file's callback.
-    pub(crate) fn run_owner(&self, checker: &mut Checker, ctx: &Context) {
+    pub(crate) fn run_owner(&self, checker: &mut Checker<'db>, ctx: &Context) {
         checker.check_source_file_piece(ctx, self.file, self.pieces[0].clone());
         for k in self.queued_pieces() {
             if self.claim(k) {
@@ -299,9 +288,9 @@ impl SplitFile {
             checker.add_piece_diagnostics(self.file, &[], &[]);
             return;
         }
-        let diagnostics: Vec<P<Diagnostic>> =
+        let diagnostics: Vec<P<'db, Diagnostic<'db>>> =
             results.iter().flat_map(|r| r.diagnostics.iter().copied()).collect();
-        let suggestions: Vec<P<Diagnostic>> =
+        let suggestions: Vec<P<'db, Diagnostic<'db>>> =
             results.iter().flat_map(|r| r.suggestions.iter().copied()).collect();
         drop(results);
         checker.add_piece_diagnostics(self.file, &diagnostics, &suggestions);
@@ -311,20 +300,20 @@ impl SplitFile {
     // owner. The split check reports the owner's collection without what it found in the other checkers' pieces, plus
     // those checkers' diagnostics. That equals `whole` when (a) every diagnostic another checker found is in `whole` and
     // (b) every diagnostic the owner found in another checker's piece was found by some other checker too.
-    pub(crate) fn shadow_compare(&self, whole: &[P<Diagnostic>]) {
+    pub(crate) fn shadow_compare(&self, whole: &[P<'db, Diagnostic<'db>>]) {
         let results = self.wait_for_pieces();
-        let others: Vec<P<Diagnostic>> = results
+        let others: Vec<P<'db, Diagnostic<'db>>> = results
             .iter()
             .filter(|r| r.by_other)
             .flat_map(|r| r.diagnostics.iter().copied())
             .collect();
         drop(results);
-        let contains = |list: &[P<Diagnostic>], d: P<Diagnostic>| {
+        let contains = |list: &[P<'db, Diagnostic<'db>>], d: P<'db, Diagnostic<'db>>| {
             list.iter().any(|&e| {
                 compare_diagnostics(e, d) == std::cmp::Ordering::Equal && equal_diagnostics(e, d)
             })
         };
-        let describe = |d: P<Diagnostic>| {
+        let describe = |d: P<'db, Diagnostic<'db>>| {
             format!(
                 "TS{} at {:?}: {:?}",
                 d.code(),
@@ -351,7 +340,7 @@ impl SplitFile {
         }
     }
 
-    pub(crate) fn report_stats(files: &[SplitFile]) {
+    pub(crate) fn report_stats(files: &[SplitFile<'db>]) {
         let Some(target) = &split_config().stats else {
             return;
         };
@@ -383,8 +372,8 @@ impl SplitFile {
         (self.pieces.len(), self.results.lock().unwrap().iter().filter(|r| r.by_other).count())
     }
 
-    fn wait_for_pieces(&self) -> std::sync::MutexGuard<'_, Vec<PieceResult>> {
-        let mut results = self.results.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    fn wait_for_pieces(&self) -> std::sync::MutexGuard<'_, Vec<PieceResult<'db>>> {
+        let mut results = self.results.lock().unwrap();
         // Written under this mutex by `finish`.
         while self.queued_pieces().any(|k| self.states[k].load(Ordering::Relaxed) != DONE) {
             results =

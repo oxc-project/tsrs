@@ -139,7 +139,10 @@ impl BenchmarkSystem {
     }
 
     pub fn compile(self: &Arc<Self>, args: Vec<String>) -> Compilation {
+        let config = tsrs_compiler::ConfigStorage::new();
+        let db = &tsrs_compiler::ProgramStorage::new(&config);
         let result = execute::command_line_shared(
+            db,
             &tsrs_core::context::Context::background(),
             Arc::<Self>::clone(self),
             args,

@@ -129,12 +129,25 @@ pub fn results_dir() -> PathBuf {
 }
 
 pub fn run_item(table: &OptionTable, item: &TestItem) -> ItemResult {
-    run_item_with(table, item, known_differences::load(), known_differences::current_mode())
+    let config = tsrs_tsoptions::ConfigStorage::new();
+    let db = &crate::compile::Batch {
+        storage: tsrs_compiler::ProgramStorage::new(&config),
+        cache: std::sync::Mutex::default(),
+    };
+    run_in_batch(db, table, item)
+}
+fn run_in_batch(
+    db: crate::compile::TestDb<'_>,
+    table: &OptionTable,
+    item: &TestItem,
+) -> ItemResult {
+    run_item_with(db, table, item, known_differences::load(), known_differences::current_mode())
 }
 
 // run_item with the list `known` (testdata/known-differences.txt) in `mode`. Only a compared output is reclassified:
 // a harness error (Outcome::Error) fails every baseline whether the list names it or not.
 pub fn run_item_with(
+    db: crate::compile::TestDb<'_>,
     table: &OptionTable,
     item: &TestItem,
     known: &KnownDifferences,
@@ -143,7 +156,7 @@ pub fn run_item_with(
     let start = Instant::now();
     LAST_PANIC.with(|p| *p.borrow_mut() = None);
     *ANY_THREAD_PANIC.lock().unwrap() = None;
-    let outcome = panic::catch_unwind(AssertUnwindSafe(|| crate::compile::run(item, table)));
+    let outcome = panic::catch_unwind(AssertUnwindSafe(|| crate::compile::run(db, item, table)));
     let ms = start.elapsed().as_millis();
     let mut r = ItemResult {
         class: Class::Fail,
@@ -356,38 +369,46 @@ pub fn worker_main() {
             let table = crate::options::tsoptions_option_table();
             let stdin = std::io::stdin();
             let mut stdout = std::io::stdout().lock();
-            for (i, line) in stdin.lock().lines().enumerate() {
-                let Ok(line) = line else { break };
-                if line.is_empty() {
-                    continue;
-                }
-                let item = parse_item_line(&line);
-                let _ = writeln!(stdout, "{}", json!({"start": i}));
-                let _ = stdout.flush();
-                let r = run_item(&table, &item);
-                write_artifacts(&item, &r);
-                write_extra_artifacts(&item, &r);
-                let mut v = json!({"i": i, "class": r.class.as_str(), "ms": r.ms as u64});
-                for (ext, _) in EXTRA_KINDS {
-                    if let Some(e) = extra_result(&r, ext) {
-                        v[ext] = json!(e.class.as_str());
-                        if !e.diff.is_empty() {
-                            v[format!("{ext}_diff")] = json!(e.diff);
+            let mut lines = stdin.lock().lines().enumerate().peekable();
+            while lines.peek().is_some() {
+                let config = tsrs_tsoptions::ConfigStorage::new();
+                let db = &crate::compile::Batch {
+                    storage: tsrs_compiler::ProgramStorage::new(&config),
+                    cache: std::sync::Mutex::default(),
+                };
+                for (i, line) in lines.by_ref().take(12) {
+                    let Ok(line) = line else { break };
+                    if line.is_empty() {
+                        continue;
+                    }
+                    let item = parse_item_line(&line);
+                    let _ = writeln!(stdout, "{}", json!({"start": i}));
+                    let _ = stdout.flush();
+                    let r = run_in_batch(db, &table, &item);
+                    write_artifacts(&item, &r);
+                    write_extra_artifacts(&item, &r);
+                    let mut v = json!({"i": i, "class": r.class.as_str(), "ms": r.ms as u64});
+                    for (ext, _) in EXTRA_KINDS {
+                        if let Some(e) = extra_result(&r, ext) {
+                            v[ext] = json!(e.class.as_str());
+                            if !e.diff.is_empty() {
+                                v[format!("{ext}_diff")] = json!(e.diff);
+                            }
                         }
                     }
+                    if !r.diff.is_empty() {
+                        v["diff"] = json!(r.diff);
+                    }
+                    if !r.skip.is_empty() {
+                        v["skip"] = json!(r.skip);
+                    }
+                    if let Some(p) = &r.panic {
+                        v["panic"] = json!(p.message);
+                        v["loc"] = json!(p.location);
+                    }
+                    let _ = writeln!(stdout, "{v}");
+                    let _ = stdout.flush();
                 }
-                if !r.diff.is_empty() {
-                    v["diff"] = json!(r.diff);
-                }
-                if !r.skip.is_empty() {
-                    v["skip"] = json!(r.skip);
-                }
-                if let Some(p) = &r.panic {
-                    v["panic"] = json!(p.message);
-                    v["loc"] = json!(p.location);
-                }
-                let _ = writeln!(stdout, "{v}");
-                let _ = stdout.flush();
             }
         })
         .unwrap();

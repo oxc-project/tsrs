@@ -1,31 +1,31 @@
 use crate::*;
 
 // objectrestspread.go:10
-struct ObjectRestSpreadTransformer {
-    base: Transformer,
-    compiler_options: P<CompilerOptions>,
+struct ObjectRestSpreadTransformer<'db> {
+    base: Transformer<'db>,
+    compiler_options: P<'db, CompilerOptions>,
 
     in_exported_variable_statement: Cell<bool>,
     expression_result_is_unused: Cell<bool>,
 
-    parameters_with_preceding_object_rest_or_spread: RefCell<Option<FxHashSet<P<Node>>>>,
+    parameters_with_preceding_object_rest_or_spread: RefCell<Option<FxHashSet<P<'db, Node<'db>>>>>,
 }
 
-impl ObjectRestSpreadTransformer {
-    fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> ObjectRestSpreadTransformer<'db> {
+    fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor {
+    fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
     // objectrestspread.go:20
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if !node.subtree_facts().intersects(SubtreeFacts::ContainsESObjectRestOrSpread)
             && self.parameters_with_preceding_object_rest_or_spread.borrow().is_none()
         {
@@ -69,14 +69,14 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:71
-    fn visit_source_file(&self, node: P<Node>) -> P<Node> {
+    fn visit_source_file(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let visited = self.visitor().visit_each_child(Some(node)).unwrap();
         self.emit_context().add_emit_helper(visited, &self.emit_context().read_emit_helpers());
         visited
     }
 
     // objectrestspread.go:77
-    fn visit_parameter(&self, node: P<Node>) -> P<Node> {
+    fn visit_parameter(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.factory();
         let p = node.as_parameter_declaration();
         let in_set = self
@@ -117,9 +117,9 @@ impl ObjectRestSpreadTransformer {
 
     // objectrestspread.go:111
     fn collect_parameters_with_preceding_object_rest_or_spread(
-        node: P<Node>,
-    ) -> Option<FxHashSet<P<Node>>> {
-        let mut result: Option<FxHashSet<P<Node>>> = None;
+        node: P<'db, Node<'db>>,
+    ) -> Option<FxHashSet<P<'db, Node<'db>>>> {
+        let mut result: Option<FxHashSet<P<'db, Node<'db>>>> = None;
         for &parameter in node.parameters() {
             if let Some(result) = result.as_mut() {
                 result.insert(parameter);
@@ -132,18 +132,21 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:125 (Go `oldParamScope` is the saved map)
-    fn enter_parameter_list_context(&self, node: P<Node>) -> Option<FxHashSet<P<Node>>> {
+    fn enter_parameter_list_context(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<FxHashSet<P<'db, Node<'db>>>> {
         let collected = Self::collect_parameters_with_preceding_object_rest_or_spread(node);
         self.parameters_with_preceding_object_rest_or_spread.replace(collected)
     }
 
     // objectrestspread.go:131
-    fn exit_parameter_list_context(&self, scope: Option<FxHashSet<P<Node>>>) {
+    fn exit_parameter_list_context(&self, scope: Option<FxHashSet<P<'db, Node<'db>>>>) {
         *self.parameters_with_preceding_object_rest_or_spread.borrow_mut() = scope;
     }
 
     // objectrestspread.go:135
-    fn visit_contructor_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_contructor_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let old = self.enter_parameter_list_context(node);
         let result = self.factory().update_constructor_declaration(
             node,
@@ -159,7 +162,7 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:149
-    fn visit_get_accessor_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_get_accessor_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let old = self.enter_parameter_list_context(node);
         let result = self.factory().update_get_accessor_declaration(
             node,
@@ -176,7 +179,7 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:164
-    fn visit_set_accessor_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_set_accessor_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let old = self.enter_parameter_list_context(node);
         let result = self.factory().update_set_accessor_declaration(
             node,
@@ -193,7 +196,7 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:179
-    fn visit_method_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_method_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let old = self.enter_parameter_list_context(node);
         let result = self.factory().update_method_declaration(
             node,
@@ -212,7 +215,7 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:196
-    fn visit_function_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_function_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let old = self.enter_parameter_list_context(node);
         let result = self.factory().update_function_declaration(
             node,
@@ -230,7 +233,7 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:212
-    fn visit_arrow_function(&self, node: P<Node>) -> P<Node> {
+    fn visit_arrow_function(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let old = self.enter_parameter_list_context(node);
         let result = self.factory().update_arrow_function(
             node,
@@ -247,7 +250,7 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:227
-    fn visit_function_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_function_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let old = self.enter_parameter_list_context(node);
         let result = self.factory().update_function_expression(
             node,
@@ -265,7 +268,7 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:243
-    fn transform_function_body(&self, node: P<Node>) -> Option<P<Node>> {
+    fn transform_function_body(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let f = self.factory();
         // EmitContext().VisitFunctionBody is not used here because this transformer needs to inject
         // object rest assignments between visiting the body and merging the variable environment.
@@ -283,8 +286,8 @@ impl ObjectRestSpreadTransformer {
             body = Some(f.new_block(f.new_node_list(vec![]), true));
         }
         let mut body = body.unwrap();
-        let mut prefix: Vec<P<Node>> = Vec::new();
-        let mut suffix: Vec<P<Node>> = Vec::new();
+        let mut prefix: Vec<P<'db, Node<'db>>> = Vec::new();
+        let mut suffix: Vec<P<'db, Node<'db>>> = Vec::new();
         if ast::is_block(body) {
             let mut custom = false;
             let statements = body.statements();
@@ -322,10 +325,10 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:288
-    fn collect_object_rest_assignments(&self, node: P<Node>) -> Vec<P<Node>> {
+    fn collect_object_rest_assignments(&self, node: P<'db, Node<'db>>) -> Vec<P<'db, Node<'db>>> {
         let f = self.factory();
         let mut contains_preceding_object_rest_or_spread = false;
-        let mut results: Vec<P<Node>> = Vec::new();
+        let mut results: Vec<P<'db, Node<'db>>> = Vec::new();
         for &parameter in node.parameters() {
             if contains_preceding_object_rest_or_spread {
                 if ast::is_binding_pattern(parameter.name().unwrap()) {
@@ -334,6 +337,7 @@ impl ObjectRestSpreadTransformer {
                     // of an initializer, we must emit that expression to preserve side effects.
                     if !parameter.name().unwrap().elements().is_empty() {
                         let declarations = flatten_destructuring_binding(
+                            self.base.factory().db,
                             &self.base,
                             parameter,
                             Some(f.new_generated_name_for_node(parameter)),
@@ -418,6 +422,7 @@ impl ObjectRestSpreadTransformer {
             {
                 contains_preceding_object_rest_or_spread = true;
                 let declarations = flatten_destructuring_binding(
+                    self.base.factory().db,
                     &self.base,
                     parameter,
                     Some(f.new_generated_name_for_node(parameter)),
@@ -443,7 +448,7 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:378
-    fn visit_catch_clause(&self, node: P<Node>) -> P<Node> {
+    fn visit_catch_clause(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.factory();
         let c = node.as_catch_clause();
         if let Some(variable_declaration) = c.variable_declaration
@@ -463,6 +468,7 @@ impl ObjectRestSpreadTransformer {
                 Some(name),
             );
             let visited_bindings = flatten_destructuring_binding(
+                self.base.factory().db,
                 &self.base,
                 updated_decl,
                 None,
@@ -472,7 +478,7 @@ impl ObjectRestSpreadTransformer {
             );
             let mut block = self.visitor().visit_node(Some(c.block)).unwrap();
             if let Some(visited_bindings) = visited_bindings {
-                let decls: Vec<P<Node>> = if visited_bindings.kind() == Kind::SyntaxList {
+                let decls: Vec<P<'db, Node<'db>>> = if visited_bindings.kind() == Kind::SyntaxList {
                     visited_bindings.as_syntax_list().children.to_vec()
                 } else {
                     vec![visited_bindings]
@@ -498,7 +504,7 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:412
-    fn visit_variable_statement(&self, node: P<Node>) -> P<Node> {
+    fn visit_variable_statement(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if ast::has_syntactic_modifier(node, ModifierFlags::Export) {
             let old_in_exported_variable_statement = self.in_exported_variable_statement.get();
             self.in_exported_variable_statement.set(true);
@@ -510,7 +516,7 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:423
-    fn visit_variable_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_variable_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if self.in_exported_variable_statement.get() {
             self.in_exported_variable_statement.set(false);
             let result = self.visit_variable_declaration_worker(node, true);
@@ -521,12 +527,17 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:433
-    fn visit_variable_declaration_worker(&self, node: P<Node>, exported: bool) -> Option<P<Node>> {
+    fn visit_variable_declaration_worker(
+        &self,
+        node: P<'db, Node<'db>>,
+        exported: bool,
+    ) -> Option<P<'db, Node<'db>>> {
         // If we are here it is because the name contains a binding pattern with a rest somewhere in it.
         if ast::is_binding_pattern(node.name().unwrap())
             && node.subtree_facts().intersects(SubtreeFacts::ContainsObjectRestOrSpread)
         {
             return flatten_destructuring_binding(
+                self.base.factory().db,
                 &self.base,
                 node,
                 None,
@@ -539,7 +550,7 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:445
-    fn visit_for_oftatement(&self, node: P<Node>) -> P<Node> {
+    fn visit_for_oftatement(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.factory();
         let s = node.as_for_in_or_of_statement();
         if s.initializer.subtree_facts().intersects(SubtreeFacts::ContainsObjectRestOrSpread)
@@ -554,7 +565,7 @@ impl ObjectRestSpreadTransformer {
                 let res = self.visitor().visit_node(Some(
                     f.create_for_of_binding_statement(initializer_without_parens, temp),
                 ));
-                let mut statements: Vec<P<Node>> = Vec::with_capacity(1);
+                let mut statements: Vec<P<'db, Node<'db>>> = Vec::with_capacity(1);
                 if let Some(res) = res {
                     statements.push(res);
                 }
@@ -597,10 +608,15 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:498
-    fn visit_binary_expression(&self, node: P<Node>, expression_result_is_unused: bool) -> P<Node> {
+    fn visit_binary_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+        expression_result_is_unused: bool,
+    ) -> P<'db, Node<'db>> {
         let b = node.as_binary_expression();
         if ast::is_destructuring_assignment(node) && ast::contains_object_rest_or_spread(b.left) {
             return flatten_destructuring_assignment(
+                self.base.factory().db,
                 &self.base,
                 node,
                 !expression_result_is_unused,
@@ -626,7 +642,7 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:516
-    fn visit_object_literal_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_object_literal_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if !node.subtree_facts().intersects(SubtreeFacts::ContainsObjectRestOrSpread) {
             return self.visitor().visit_each_child(Some(node)).unwrap();
         }
@@ -674,7 +690,10 @@ impl ObjectRestSpreadTransformer {
     }
 
     // objectrestspread.go:559
-    fn chunk_object_literal_elements(&self, list: Option<P<NodeList>>) -> Vec<P<Node>> {
+    fn chunk_object_literal_elements(
+        &self,
+        list: Option<P<'db, NodeList<'db>>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         let Some(list) = list else {
             return Vec::new();
         };
@@ -683,8 +702,8 @@ impl ObjectRestSpreadTransformer {
         }
         let f = self.factory();
         let elements = list.nodes();
-        let mut chunk_object: Vec<P<Node>> = Vec::new();
-        let mut objects: Vec<P<Node>> = Vec::with_capacity(1);
+        let mut chunk_object: Vec<P<'db, Node<'db>>> = Vec::new();
+        let mut objects: Vec<P<'db, Node<'db>>> = Vec::with_capacity(1);
         for &e in elements {
             if e.kind() == Kind::SpreadAssignment {
                 if !chunk_object.is_empty() {
@@ -722,7 +741,9 @@ impl ObjectRestSpreadTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_object_rest_spread_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_object_rest_spread_transformer<'db>(
+    opt: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let tx = Rc::new(ObjectRestSpreadTransformer {
         base: Transformer::default(),
         compiler_options: opt.compiler_options,

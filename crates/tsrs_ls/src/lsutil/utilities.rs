@@ -9,7 +9,7 @@ pub(crate) fn quote_string(text: &str, quote: QuoteChar) -> String {
     format!("{delimiter}{}{delimiter}", escape_string(text, quote))
 }
 
-pub(crate) fn quote_char_of_literal(node: P<Node>) -> QuoteChar {
+pub(crate) fn quote_char_of_literal<'db>(node: P<'db, Node<'db>>) -> QuoteChar {
     if node.kind() == Kind::NoSubstitutionTemplateLiteral {
         QuoteChar::Backtick
     } else if node.as_string_literal().token_flags().intersects(TokenFlags::SingleQuote) {
@@ -35,10 +35,10 @@ use super::*;
 use crate::astnav;
 
 // utilities.go:15
-pub fn probably_uses_semicolons(file: P<SourceFile>) -> bool {
-    fn visit(
-        node: P<Node>,
-        file: P<SourceFile>,
+pub fn probably_uses_semicolons<'db>(file: P<'db, SourceFile<'db>>) -> bool {
+    fn visit<'db>(
+        node: P<'db, Node<'db>>,
+        file: P<'db, SourceFile<'db>>,
         with_semicolon: &mut usize,
         without_semicolon: &mut usize,
         n_statements_to_observe: usize,
@@ -110,9 +110,9 @@ pub fn probably_uses_semicolons(file: P<SourceFile>) -> bool {
 }
 
 // utilities.go:77
-pub(crate) fn should_use_uri_style_node_core_modules(
-    file: P<SourceFile>,
-    program: &Program,
+pub(crate) fn should_use_uri_style_node_core_modules<'db>(
+    file: P<'db, SourceFile<'db>>,
+    program: &Program<'db>,
 ) -> Tristate {
     if let Some(result) = file.imports().iter().find_map(|&node| {
         if tsrs_core::node_core_modules().contains(node.text())
@@ -133,7 +133,7 @@ pub(crate) fn should_use_uri_style_node_core_modules(
 }
 
 // utilities.go:91
-fn quote_preference_from_string(str: P<Node>) -> QuotePreference {
+fn quote_preference_from_string<'db>(str: P<'db, Node<'db>>) -> QuotePreference {
     if str.as_string_literal().token_flags().intersects(TokenFlags::SingleQuote) {
         return QuotePreference::Single;
     }
@@ -141,8 +141,8 @@ fn quote_preference_from_string(str: P<Node>) -> QuotePreference {
 }
 
 // utilities.go:98
-pub(crate) fn get_quote_preference(
-    source_file: P<SourceFile>,
+pub(crate) fn get_quote_preference<'db>(
+    source_file: P<'db, SourceFile<'db>>,
     preferences: &UserPreferences,
 ) -> QuotePreference {
     if preferences.quote_preference != QuotePreference::Unknown
@@ -166,8 +166,8 @@ pub(crate) fn get_quote_preference(
 }
 
 // utilities.go:115
-pub(crate) fn module_symbol_to_valid_identifier(
-    module_symbol: P<Symbol>,
+pub(crate) fn module_symbol_to_valid_identifier<'db>(
+    module_symbol: P<'db, Symbol<'db>>,
     force_capitalize: bool,
 ) -> String {
     let mut module_name = module_symbol.name();

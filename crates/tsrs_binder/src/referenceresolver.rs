@@ -10,30 +10,32 @@ use tsrs_diagnostics::Message;
 
 use crate::NameResolver;
 
-pub struct ReferenceResolverHooks<H: 'static> {
+pub struct ReferenceResolverHooks<'db, H: 'db> {
     pub resolve_name: Option<
         fn(
             &mut H,
-            Option<P<Node>>,
+            Option<P<'db, Node<'db>>>,
             &str,
             SymbolFlags,
             Option<&'static Message>,
             bool,
             bool,
-        ) -> Option<P<Symbol>>,
+        ) -> Option<P<'db, Symbol<'db>>>,
     >,
-    pub get_resolved_symbol: Option<fn(&mut H, P<Node>) -> Option<P<Symbol>>>,
-    pub get_merged_symbol: Option<fn(&mut H, P<Symbol>) -> P<Symbol>>,
-    pub get_parent_of_symbol: Option<fn(&mut H, P<Symbol>) -> Option<P<Symbol>>>,
-    pub get_symbol_of_declaration: Option<fn(&mut H, P<Node>) -> Option<P<Symbol>>>,
+    pub get_resolved_symbol: Option<fn(&mut H, P<'db, Node<'db>>) -> Option<P<'db, Symbol<'db>>>>,
+    pub get_merged_symbol: Option<fn(&mut H, P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>>>,
+    pub get_parent_of_symbol:
+        Option<fn(&mut H, P<'db, Symbol<'db>>) -> Option<P<'db, Symbol<'db>>>>,
+    pub get_symbol_of_declaration:
+        Option<fn(&mut H, P<'db, Node<'db>>) -> Option<P<'db, Symbol<'db>>>>,
     pub get_type_only_alias_declaration:
-        Option<fn(&mut H, P<Symbol>, SymbolFlags) -> Option<P<Node>>>,
+        Option<fn(&mut H, P<'db, Symbol<'db>>, SymbolFlags) -> Option<P<'db, Node<'db>>>>,
     pub get_export_symbol_of_value_symbol_if_exported:
-        Option<fn(&mut H, P<Symbol>) -> Option<P<Symbol>>>,
-    pub get_element_access_expression_name: Option<fn(&mut H, P<Node>) -> (String, bool)>,
+        Option<fn(&mut H, P<'db, Symbol<'db>>) -> Option<P<'db, Symbol<'db>>>>,
+    pub get_element_access_expression_name: Option<fn(&mut H, P<'db, Node<'db>>) -> (String, bool)>,
 }
 
-impl<H: 'static> Default for ReferenceResolverHooks<H> {
+impl<'db, H: 'db> Default for ReferenceResolverHooks<'db, H> {
     fn default() -> Self {
         ReferenceResolverHooks {
             resolve_name: None,
@@ -48,21 +50,26 @@ impl<H: 'static> Default for ReferenceResolverHooks<H> {
     }
 }
 
-pub struct ReferenceResolver<H: 'static> {
-    resolver: OnceCell<P<NameResolver<H>>>,
-    options: P<CompilerOptions>,
-    hooks: ReferenceResolverHooks<H>,
+pub struct ReferenceResolver<'db, H: 'db> {
+    resolver: OnceCell<P<'db, NameResolver<'db, H>>>,
+    options: P<'db, CompilerOptions>,
+    hooks: ReferenceResolverHooks<'db, H>,
 }
 
-pub fn new_reference_resolver<H: 'static>(
-    options: P<CompilerOptions>,
-    hooks: ReferenceResolverHooks<H>,
-) -> P<ReferenceResolver<H>> {
-    P::new(ReferenceResolver { resolver: OnceCell::new(), options, hooks })
+pub fn new_reference_resolver<'db, H: 'db>(
+    db: tsrs_ast::Db<'db>,
+    options: P<'db, CompilerOptions>,
+    hooks: ReferenceResolverHooks<'db, H>,
+) -> P<'db, ReferenceResolver<'db, H>> {
+    P::new(db, ReferenceResolver { resolver: OnceCell::new(), options, hooks })
 }
 
-impl<H: 'static> ReferenceResolver<H> {
-    fn get_resolved_symbol(&self, h: &mut H, node: Option<P<Node>>) -> Option<P<Symbol>> {
+impl<'db, H: 'db> ReferenceResolver<'db, H> {
+    fn get_resolved_symbol(
+        &self,
+        h: &mut H,
+        node: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         if let Some(node) = node
             && let Some(hook) = self.hooks.get_resolved_symbol
         {
@@ -71,7 +78,11 @@ impl<H: 'static> ReferenceResolver<H> {
         None
     }
 
-    fn get_merged_symbol(&self, h: &mut H, symbol: Option<P<Symbol>>) -> Option<P<Symbol>> {
+    fn get_merged_symbol(
+        &self,
+        h: &mut H,
+        symbol: Option<P<'db, Symbol<'db>>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         if let Some(symbol) = symbol {
             if let Some(hook) = self.hooks.get_merged_symbol {
                 return Some(hook(h, symbol));
@@ -81,7 +92,11 @@ impl<H: 'static> ReferenceResolver<H> {
         None
     }
 
-    fn get_parent_of_symbol(&self, h: &mut H, symbol: Option<P<Symbol>>) -> Option<P<Symbol>> {
+    fn get_parent_of_symbol(
+        &self,
+        h: &mut H,
+        symbol: Option<P<'db, Symbol<'db>>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         if let Some(symbol) = symbol {
             if let Some(hook) = self.hooks.get_parent_of_symbol {
                 return hook(h, symbol);
@@ -94,8 +109,8 @@ impl<H: 'static> ReferenceResolver<H> {
     fn get_symbol_of_declaration(
         &self,
         h: &mut H,
-        declaration: Option<P<Node>>,
-    ) -> Option<P<Symbol>> {
+        declaration: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         if let Some(declaration) = declaration {
             if let Some(hook) = self.hooks.get_symbol_of_declaration {
                 return hook(h, declaration);
@@ -107,10 +122,11 @@ impl<H: 'static> ReferenceResolver<H> {
 
     fn get_referenced_value_symbol(
         &self,
+        db: tsrs_ast::Db<'db>,
         h: &mut H,
-        reference: P<Node>,
+        reference: P<'db, Node<'db>>,
         start_in_declaration_container: bool,
-    ) -> Option<P<Symbol>> {
+    ) -> Option<P<'db, Symbol<'db>>> {
         let resolved_symbol = self.get_resolved_symbol(h, Some(reference));
         if resolved_symbol.is_some() {
             return resolved_symbol;
@@ -137,9 +153,11 @@ impl<H: 'static> ReferenceResolver<H> {
             );
         }
 
-        let resolver = *self.resolver.get_or_init(|| P::new(NameResolver::new(self.options, None)));
+        let resolver =
+            *self.resolver.get_or_init(|| P::new(db, NameResolver::new(self.options, None)));
 
         resolver.resolve(
+            db,
             h,
             location,
             reference.text(),
@@ -150,7 +168,11 @@ impl<H: 'static> ReferenceResolver<H> {
         )
     }
 
-    fn is_type_only_alias_declaration(&self, h: &mut H, symbol: Option<P<Symbol>>) -> bool {
+    fn is_type_only_alias_declaration(
+        &self,
+        h: &mut H,
+        symbol: Option<P<'db, Symbol<'db>>>,
+    ) -> bool {
         if let Some(symbol) = symbol {
             if let Some(hook) = self.hooks.get_type_only_alias_declaration {
                 return hook(h, symbol, SymbolFlags::Value).is_some();
@@ -181,15 +203,15 @@ impl<H: 'static> ReferenceResolver<H> {
         false
     }
 
-    fn get_declaration_of_alias_symbol(symbol: P<Symbol>) -> Option<P<Node>> {
+    fn get_declaration_of_alias_symbol(symbol: P<'db, Symbol<'db>>) -> Option<P<'db, Node<'db>>> {
         symbol.declarations().iter().rev().copied().find(|&d| ast::is_alias_symbol_declaration(d))
     }
 
     fn get_export_symbol_of_value_symbol_if_exported(
         &self,
         h: &mut H,
-        symbol: Option<P<Symbol>>,
-    ) -> Option<P<Symbol>> {
+        symbol: Option<P<'db, Symbol<'db>>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         if let Some(mut symbol) = symbol {
             if let Some(hook) = self.hooks.get_export_symbol_of_value_symbol_if_exported {
                 return hook(h, symbol);
@@ -206,10 +228,11 @@ impl<H: 'static> ReferenceResolver<H> {
 
     pub fn get_referenced_export_container(
         &self,
+        db: tsrs_ast::Db<'db>,
         h: &mut H,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         prefix_locals: bool,
-    ) -> Option<P<Node>> /*SourceFile|ModuleDeclaration|EnumDeclaration*/ {
+    ) -> Option<P<'db, Node<'db>>> /*SourceFile|ModuleDeclaration|EnumDeclaration*/ {
         // When resolving the export for the name of a module or enum
         // declaration, we need to start resolution at the declaration's container.
         // Otherwise, we could incorrectly resolve the export as the
@@ -219,7 +242,7 @@ impl<H: 'static> ReferenceResolver<H> {
                 && Some(node) == p.name()
         });
         if let Some(mut symbol) =
-            self.get_referenced_value_symbol(h, node, start_in_declaration_container)
+            self.get_referenced_value_symbol(db, h, node, start_in_declaration_container)
         {
             if symbol.flags().intersects(SymbolFlags::ExportValue) {
                 // If we reference an exported entity within the same module declaration, then whether
@@ -267,9 +290,14 @@ impl<H: 'static> ReferenceResolver<H> {
         None
     }
 
-    pub fn get_referenced_import_declaration(&self, h: &mut H, node: P<Node>) -> Option<P<Node>> {
-        if let Some(symbol) =
-            self.get_referenced_value_symbol(h, node, false /*startInDeclarationContainer*/)
+    pub fn get_referenced_import_declaration(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        h: &mut H,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
+        if let Some(symbol) = self
+            .get_referenced_value_symbol(db, h, node, false /*startInDeclarationContainer*/)
         {
             // We should only get the declaration of an alias if there isn't a local value
             // declaration for the symbol
@@ -283,9 +311,14 @@ impl<H: 'static> ReferenceResolver<H> {
         None
     }
 
-    pub fn get_referenced_value_declaration(&self, h: &mut H, node: P<Node>) -> Option<P<Node>> {
-        if let Some(symbol) =
-            self.get_referenced_value_symbol(h, node, false /*startInDeclarationContainer*/)
+    pub fn get_referenced_value_declaration(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        h: &mut H,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
+        if let Some(symbol) = self
+            .get_referenced_value_symbol(db, h, node, false /*startInDeclarationContainer*/)
         {
             return self
                 .get_export_symbol_of_value_symbol_if_exported(h, Some(symbol))
@@ -295,10 +328,15 @@ impl<H: 'static> ReferenceResolver<H> {
         None
     }
 
-    pub fn get_referenced_value_declarations(&self, h: &mut H, node: P<Node>) -> Vec<P<Node>> {
+    pub fn get_referenced_value_declarations(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        h: &mut H,
+        node: P<'db, Node<'db>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         let mut declarations = Vec::new();
-        if let Some(symbol) =
-            self.get_referenced_value_symbol(h, node, false /*startInDeclarationContainer*/)
+        if let Some(symbol) = self
+            .get_referenced_value_symbol(db, h, node, false /*startInDeclarationContainer*/)
         {
             let symbol =
                 self.get_export_symbol_of_value_symbol_if_exported(h, Some(symbol)).unwrap();
@@ -332,7 +370,7 @@ impl<H: 'static> ReferenceResolver<H> {
     pub fn get_element_access_expression_name(
         &self,
         h: &mut H,
-        expression: Option<P<Node>>,
+        expression: Option<P<'db, Node<'db>>>,
     ) -> String {
         if let Some(expression) = expression
             && let Some(hook) = self.hooks.get_element_access_expression_name
@@ -348,8 +386,8 @@ impl<H: 'static> ReferenceResolver<H> {
     pub fn get_referenced_member_value_declaration(
         &self,
         h: &mut H,
-        node: P<Node>,
-    ) -> Option<P<Node>> {
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         // member references are `this.something` or `this[something]`, so should always simply have a resolved symbol
         let mut s = self.get_resolved_symbol(h, Some(node));
         if s.is_none() && node.symbol().is_some() {

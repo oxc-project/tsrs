@@ -109,19 +109,19 @@ pub fn new_known_symlink(
 }
 
 impl KnownSymlinks {
-    pub fn set_symlinks_from_resolutions(
+    pub fn set_symlinks_from_resolutions<'db>(
         &self,
         for_each_resolved_module: impl FnOnce(
-            &mut dyn FnMut(&ResolvedModule, &str, ResolutionMode, &Path),
-            Option<P<SourceFile>>,
+            &mut dyn FnMut(&ResolvedModule<'db>, &str, ResolutionMode, &Path),
+            Option<P<'db, SourceFile<'db>>>,
         ),
         for_each_resolved_type_reference_directive: impl FnOnce(
-            &mut dyn FnMut(&ResolvedTypeReferenceDirective, &str, ResolutionMode, &Path),
-            Option<P<SourceFile>>,
+            &mut dyn FnMut(&ResolvedTypeReferenceDirective<'db>, &str, ResolutionMode, &Path),
+            Option<P<'db, SourceFile<'db>>>,
         ),
     ) {
         for_each_resolved_module(
-            &mut |resolution: &ResolvedModule,
+            &mut |resolution: &ResolvedModule<'db>,
                   _module_name: &str,
                   _mode: ResolutionMode,
                   _file_path: &Path| {
@@ -130,7 +130,7 @@ impl KnownSymlinks {
             None,
         );
         for_each_resolved_type_reference_directive(
-            &mut |resolution: &ResolvedTypeReferenceDirective,
+            &mut |resolution: &ResolvedTypeReferenceDirective<'db>,
                   _module_name: &str,
                   _mode: ResolutionMode,
                   _file_path: &Path| {

@@ -18,12 +18,13 @@ use tsrs_api::session::{Session, SessionOptions as ApiSessionOptions};
 
 // projecttestutil.go Setup / GetSessionInitOptions (no client, ATA or watches: these tests drive the
 // project session directly).
-fn setup_in(
+fn setup_in<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     files: &[(&str, &str)],
     current_directory: &str,
-) -> (Arc<tsrs_project::Session>, Arc<dyn FS>) {
+) -> (Arc<tsrs_project::Session<'db>>, Arc<dyn FS>) {
     let fs = test_fs(files);
-    (new_project_session(Arc::clone(&fs), current_directory), fs)
+    (new_project_session(db, Arc::clone(&fs), current_directory), fs)
 }
 
 fn test_fs(files: &[(&str, &str)]) -> Arc<dyn FS> {
@@ -33,32 +34,42 @@ fn test_fs(files: &[(&str, &str)]) -> Arc<dyn FS> {
     ))))
 }
 
-fn new_project_session(fs: Arc<dyn FS>, current_directory: &str) -> Arc<tsrs_project::Session> {
-    tsrs_project::new_session(&SessionInit {
-        background_ctx: Context::background(),
-        options: Arc::new(SessionOptions {
-            current_directory: current_directory.to_string(),
-            default_library_path: bundled::lib_path(),
-            typings_location: "/home/src/Library/Caches/typescript".to_string(),
-            position_encoding: lsproto::PositionEncodingKind::UTF8,
-            ..Default::default()
-        }),
-        fs,
-        client: None,
-        logger: None,
-        npm_executor: None,
-        spawner: None,
-        content_mapper_logger: None,
-        parse_cache: None,
-        content_mapped_parse_cache: None,
-    })
+fn new_project_session<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    fs: Arc<dyn FS>,
+    current_directory: &str,
+) -> Arc<tsrs_project::Session<'db>> {
+    tsrs_project::new_session(
+        db,
+        &SessionInit {
+            background_ctx: Context::background(),
+            options: Arc::new(SessionOptions {
+                current_directory: current_directory.to_string(),
+                default_library_path: bundled::lib_path(),
+                typings_location: "/home/src/Library/Caches/typescript".to_string(),
+                position_encoding: lsproto::PositionEncodingKind::UTF8,
+                ..Default::default()
+            }),
+            fs,
+            client: None,
+            logger: None,
+            npm_executor: None,
+            spawner: None,
+            content_mapper_logger: None,
+            parse_cache: None,
+            content_mapped_parse_cache: None,
+        },
+    )
 }
 
-pub fn setup(files: &[(&str, &str)]) -> (Arc<tsrs_project::Session>, Arc<dyn FS>) {
-    setup_in(files, "/")
+pub fn setup<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    files: &[(&str, &str)],
+) -> (Arc<tsrs_project::Session<'db>>, Arc<dyn FS>) {
+    setup_in(db, files, "/")
 }
 
-fn get_current(session: &Session, params: &str) -> ApiResult<Value> {
+fn get_current(session: &Session<'_>, params: &str) -> ApiResult<Value> {
     match session.handle_request("getCurrentLanguageServerSnapshot", params.as_bytes())? {
         Response::Json(text) => Ok(json::unmarshal(&text).unwrap()),
         Response::Binary(_) => panic!("unexpected binary response"),
@@ -101,25 +112,25 @@ fn project_handle(project: &Value) -> tsrs_project::Handle {
     }
 }
 
-fn open_projects(session: &Session) -> usize {
+fn open_projects(session: &Session<'_>) -> usize {
     session.language_server.lock().unwrap().open_state.open_projects.len()
 }
 
-fn open_files(session: &Session) -> usize {
+fn open_files(session: &Session<'_>) -> usize {
     session.language_server.lock().unwrap().open_state.open_files.len()
 }
 
-fn configured_project(
-    project_session: &tsrs_project::Session,
+fn configured_project<'db>(
+    project_session: &tsrs_project::Session<'db>,
     config_file_name: &str,
-) -> Option<tsrs_project::dirty::Shared<tsrs_project::Project>> {
+) -> Option<tsrs_project::dirty::Shared<tsrs_project::Project<'db>>> {
     project_session
         .snapshot()
         .project_collection
         .configured_project(&Path::from(config_file_name.to_string()))
 }
 
-fn synthetic_projects(project_session: &tsrs_project::Session) -> usize {
+fn synthetic_projects(project_session: &tsrs_project::Session<'_>) -> usize {
     project_session.snapshot().project_collection.synthetic_projects().len()
 }
 
@@ -127,8 +138,13 @@ fn file_uri(file_name: &str) -> lsproto::DocumentUri {
     tsrs_ls::lsconv::file_name_to_document_uri(file_name)
 }
 
-fn did_change_watched_file(project_session: &tsrs_project::Session, file_name: &str) {
+fn did_change_watched_file<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    project_session: &tsrs_project::Session<'db>,
+    file_name: &str,
+) {
     project_session.did_change_watched_files(
+        db,
         &Context::background(),
         &[lsproto::FileEvent { uri: file_uri(file_name), type_: lsproto::FileChangeType::CHANGED }],
     );
@@ -143,513 +159,589 @@ fn create_program(file_name: &str) -> String {
 // session_apistate_test.go:32
 #[test]
 fn get_current_language_server_snapshot_adopts_changes() {
-    const CONFIG_FILE_NAME: &str = "/home/projects/p/tsconfig.json";
-    const FILE_NAME: &str = "/home/projects/p/src/index.ts";
-    let (project_session, fs) = setup(&[
-        (CONFIG_FILE_NAME, r#"{ "compilerOptions": { "strict": true } }"#),
-        (FILE_NAME, "export const x = 1;"),
-    ]);
+    tsrs_compiler::with_session(|db| {
+        const CONFIG_FILE_NAME: &str = "/home/projects/p/tsconfig.json";
+        const FILE_NAME: &str = "/home/projects/p/src/index.ts";
+        let (project_session, fs) = setup(
+            db,
+            &[
+                (CONFIG_FILE_NAME, r#"{ "compilerOptions": { "strict": true } }"#),
+                (FILE_NAME, "export const x = 1;"),
+            ],
+        );
 
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
-    let response = get_current(
-        &session,
-        &format!(r#"{{"changes":{{"openProjects":["{CONFIG_FILE_NAME}"]}}}}"#),
-    )
-    .unwrap();
-    assert_eq!(open_projects(&session), 1);
-    assert_eq!(handle(&response), project_session.snapshot().id());
-    let project = project_handle(get(&response, "projects.0"));
-    assert!(project.0 != 0);
-    assert!(configured_project(&project_session, CONFIG_FILE_NAME).is_some());
-    fs.write_file(FILE_NAME, "export const x = 2;").unwrap();
-    did_change_watched_file(&project_session, FILE_NAME);
-    let dirty =
-        get_current(&session, &format!(r#"{{"baseSnapshot":{}}}"#, handle(&response))).unwrap();
-    assert!(configured_project(&project_session, CONFIG_FILE_NAME).unwrap().is_dirty());
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+        let response = get_current(
+            &session,
+            &format!(r#"{{"changes":{{"openProjects":["{CONFIG_FILE_NAME}"]}}}}"#),
+        )
+        .unwrap();
+        assert_eq!(open_projects(&session), 1);
+        assert_eq!(handle(&response), project_session.snapshot().id());
+        let project = project_handle(get(&response, "projects.0"));
+        assert!(project.0 != 0);
+        assert!(configured_project(&project_session, CONFIG_FILE_NAME).is_some());
+        fs.write_file(FILE_NAME, "export const x = 2;").unwrap();
+        did_change_watched_file(db, &project_session, FILE_NAME);
+        let dirty =
+            get_current(&session, &format!(r#"{{"baseSnapshot":{}}}"#, handle(&response))).unwrap();
+        assert!(configured_project(&project_session, CONFIG_FILE_NAME).unwrap().is_dirty());
 
-    let unchanged = get_current(
-        &session,
-        &format!(
-            r#"{{"baseSnapshot":{},"changes":{{"openProjects":["{CONFIG_FILE_NAME}"]}}}}"#,
-            handle(&dirty)
-        ),
-    )
-    .unwrap();
-    assert_eq!(get(&unchanged, "projects.0.dirty"), &Value::Bool(false));
-    assert_eq!(project_handle(get(&unchanged, "projects.0")), project);
-    assert_eq!(open_projects(&session), 1);
+        let unchanged = get_current(
+            &session,
+            &format!(
+                r#"{{"baseSnapshot":{},"changes":{{"openProjects":["{CONFIG_FILE_NAME}"]}}}}"#,
+                handle(&dirty)
+            ),
+        )
+        .unwrap();
+        assert_eq!(get(&unchanged, "projects.0.dirty"), &Value::Bool(false));
+        assert_eq!(project_handle(get(&unchanged, "projects.0")), project);
+        assert_eq!(open_projects(&session), 1);
 
-    let removed = get_current(
-        &session,
-        &format!(
-            r#"{{"baseSnapshot":{},"changes":{{"closeProjects":["{CONFIG_FILE_NAME}"]}}}}"#,
-            handle(&unchanged)
-        ),
-    )
-    .unwrap();
-    assert_eq!(len(get(&removed, "projects")), 0);
-    let removed_projects = get(&removed, "changes.removedProjects");
-    assert_eq!(len(removed_projects), 1);
-    assert_eq!(str_of(get(removed_projects, "0")), CONFIG_FILE_NAME);
-    assert_eq!(open_projects(&session), 0);
-    let Err(err) = session.snapshot_data(handle(&removed)).unwrap().get_project(project) else {
-        panic!("project {} found in the snapshot that removed it", project.0)
-    };
-    assert!(err.to_string().contains("not found"), "{err}");
-    session.snapshot_data(handle(&response)).unwrap().get_project(project).unwrap();
+        let removed = get_current(
+            &session,
+            &format!(
+                r#"{{"baseSnapshot":{},"changes":{{"closeProjects":["{CONFIG_FILE_NAME}"]}}}}"#,
+                handle(&unchanged)
+            ),
+        )
+        .unwrap();
+        assert_eq!(len(get(&removed, "projects")), 0);
+        let removed_projects = get(&removed, "changes.removedProjects");
+        assert_eq!(len(removed_projects), 1);
+        assert_eq!(str_of(get(removed_projects, "0")), CONFIG_FILE_NAME);
+        assert_eq!(open_projects(&session), 0);
+        let Err(err) = session.snapshot_data(handle(&removed)).unwrap().get_project(project) else {
+            panic!("project {} found in the snapshot that removed it", project.0)
+        };
+        assert!(err.to_string().contains("not found"), "{err}");
+        assert!(session.snapshot_data(handle(&response)).unwrap().get_project(project).is_ok());
 
-    session.close();
-    assert_eq!(open_projects(&session), 0);
-    assert!(configured_project(&project_session, CONFIG_FILE_NAME).is_none());
-    project_session.close();
+        session.close();
+        assert_eq!(open_projects(&session), 0);
+        assert!(configured_project(&project_session, CONFIG_FILE_NAME).is_none());
+        project_session.close();
+    });
 }
 
-fn standalone_session() -> Arc<Session> {
+fn standalone_session(db: tsrs_compiler::ProgramDb<'_>) -> Arc<Session<'_>> {
     let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(Arc::new(vfstest::from_map(
         std::iter::empty::<(String, vfstest::MapFile)>(),
         false,
     ))));
-    Session::new(ApiSessionOptions::new("/".to_string(), bundled::lib_path(), fs, false))
+    Session::new(db, ApiSessionOptions::new("/".to_string(), bundled::lib_path(), fs, false))
 }
 
 // session_apistate_test.go:91
 #[test]
 fn get_current_language_server_snapshot_rejects_standalone_session() {
-    let session = standalone_session();
+    tsrs_compiler::with_session(|db| {
+        let session = standalone_session(db);
 
-    let err = get_current(&session, "{}").unwrap_err();
-    assert!(err.to_string().contains("requires an LSP-connected API session"), "{err}");
-    session.close();
+        let err = get_current(&session, "{}").unwrap_err();
+        assert!(err.to_string().contains("requires an LSP-connected API session"), "{err}");
+        session.close();
+    });
 }
 
 // session_apistate_test.go:102 (Go calls toAPISnapshotRequest directly; createSnapshot reaches it first)
 #[test]
 fn open_project_rejects_reserved_project_id() {
-    let session = standalone_session();
+    tsrs_compiler::with_session(|db| {
+        let session = standalone_session(db);
 
-    let err = session
-        .handle_request("createSnapshot", br#"{"openProjects":["/dev/null/inferred"]}"#)
-        .unwrap_err();
-    assert!(err.to_string().contains("invalid configured project ID"), "{err}");
-    session.close();
+        let err = session
+            .handle_request("createSnapshot", br#"{"openProjects":["/dev/null/inferred"]}"#)
+            .unwrap_err();
+        assert!(err.to_string().contains("invalid configured project ID"), "{err}");
+        session.close();
+    });
 }
 
 // session_apistate_test.go:115
 #[test]
 fn get_current_language_server_snapshot_close_and_reopen_project() {
-    const CONFIG_FILE_NAME: &str = "/home/projects/p/tsconfig.json";
-    let (project_session, _) = setup(&[(CONFIG_FILE_NAME, "{}")]);
+    tsrs_compiler::with_session(|db| {
+        const CONFIG_FILE_NAME: &str = "/home/projects/p/tsconfig.json";
+        let (project_session, _) = setup(db, &[(CONFIG_FILE_NAME, "{}")]);
 
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
-    get_current(&session, &format!(r#"{{"changes":{{"openProjects":["{CONFIG_FILE_NAME}"]}}}}"#))
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+        get_current(
+            &session,
+            &format!(r#"{{"changes":{{"openProjects":["{CONFIG_FILE_NAME}"]}}}}"#),
+        )
         .unwrap();
 
-    get_current(
+        get_current(
         &session,
         &format!(
             r#"{{"changes":{{"closeProjects":["{CONFIG_FILE_NAME}"],"openProjects":["{CONFIG_FILE_NAME}"]}}}}"#
         ),
     )
     .unwrap();
-    assert_eq!(open_projects(&session), 1);
-    assert!(configured_project(&project_session, CONFIG_FILE_NAME).is_some());
+        assert_eq!(open_projects(&session), 1);
+        assert!(configured_project(&project_session, CONFIG_FILE_NAME).is_some());
 
-    get_current(&session, &format!(r#"{{"changes":{{"closeProjects":["{CONFIG_FILE_NAME}"]}}}}"#))
+        get_current(
+            &session,
+            &format!(r#"{{"changes":{{"closeProjects":["{CONFIG_FILE_NAME}"]}}}}"#),
+        )
         .unwrap();
-    assert_eq!(open_projects(&session), 0);
-    session.close();
-    project_session.close();
+        assert_eq!(open_projects(&session), 0);
+        session.close();
+        project_session.close();
+    });
 }
 
 // session_apistate_test.go:148
 #[test]
 fn get_current_language_server_snapshot_close_and_reopen_file() {
-    const FILE_NAME: &str = "/home/projects/p/index.ts";
-    let (project_session, _) =
-        setup(&[("/home/projects/p/tsconfig.json", "{}"), (FILE_NAME, "export const value = 1;")]);
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
-    get_current(&session, &format!(r#"{{"changes":{{"openFiles":["{FILE_NAME}"]}}}}"#)).unwrap();
+    tsrs_compiler::with_session(|db| {
+        const FILE_NAME: &str = "/home/projects/p/index.ts";
+        let (project_session, _) = setup(
+            db,
+            &[("/home/projects/p/tsconfig.json", "{}"), (FILE_NAME, "export const value = 1;")],
+        );
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+        get_current(&session, &format!(r#"{{"changes":{{"openFiles":["{FILE_NAME}"]}}}}"#))
+            .unwrap();
 
-    get_current(
-        &session,
-        &format!(r#"{{"changes":{{"closeFiles":["{FILE_NAME}"],"openFiles":["{FILE_NAME}"]}}}}"#),
-    )
-    .unwrap();
-    assert_eq!(open_files(&session), 1);
-    assert!(project_session.snapshot().get_default_project(&file_uri(FILE_NAME)).is_some());
+        get_current(
+            &session,
+            &format!(
+                r#"{{"changes":{{"closeFiles":["{FILE_NAME}"],"openFiles":["{FILE_NAME}"]}}}}"#
+            ),
+        )
+        .unwrap();
+        assert_eq!(open_files(&session), 1);
+        assert!(project_session.snapshot().get_default_project(&file_uri(FILE_NAME)).is_some());
 
-    get_current(&session, &format!(r#"{{"changes":{{"closeFiles":["{FILE_NAME}"]}}}}"#)).unwrap();
-    assert_eq!(open_files(&session), 0);
-    session.close();
-    project_session.close();
+        get_current(&session, &format!(r#"{{"changes":{{"closeFiles":["{FILE_NAME}"]}}}}"#))
+            .unwrap();
+        assert_eq!(open_files(&session), 0);
+        session.close();
+        project_session.close();
+    });
 }
 
 // session_apistate_test.go:181
 #[test]
 fn get_current_language_server_snapshot_flushes_pending_lsp_changes() {
-    const FILE_NAME: &str = "/home/projects/p/index.ts";
-    let (project_session, _) = setup(&[(FILE_NAME, "export const value: string = 1;")]);
+    tsrs_compiler::with_session(|db| {
+        const FILE_NAME: &str = "/home/projects/p/index.ts";
+        let (project_session, _) = setup(db, &[(FILE_NAME, "export const value: string = 1;")]);
 
-    project_session.did_open_file(
-        &Context::background(),
-        file_uri(FILE_NAME),
-        1,
-        r#"export const value: string = "ok";"#.to_string(),
-        lsproto::LanguageKind::TYPE_SCRIPT,
-    );
+        project_session.did_open_file(
+            db,
+            &Context::background(),
+            file_uri(FILE_NAME),
+            1,
+            r#"export const value: string = "ok";"#.to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
 
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
-    let response = get_current(&session, "{}").unwrap();
-    assert_eq!(handle(&response), project_session.snapshot().id());
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+        let response = get_current(&session, "{}").unwrap();
+        assert_eq!(handle(&response), project_session.snapshot().id());
 
-    let snapshot = session.snapshot_data(handle(&response)).unwrap();
-    assert_eq!(
-        snapshot.snapshot.get_file(FILE_NAME).unwrap().content(),
-        r#"export const value: string = "ok";"#
-    );
-    drop(snapshot);
-    session.close();
-    project_session.close();
+        let snapshot = session.snapshot_data(handle(&response)).unwrap();
+        assert_eq!(
+            snapshot.snapshot.get_file(FILE_NAME).unwrap().content(),
+            r#"export const value: string = "ok";"#
+        );
+        drop(snapshot);
+        session.close();
+        project_session.close();
+    });
 }
 
 // session_apistate_test.go:209
 #[test]
 fn get_current_language_server_snapshot_reports_opened_files_in_request_order() {
-    const CONFIGURED_FILE: &str = "/home/projects/p/index.ts";
-    const INFERRED_FILE: &str = "/home/projects/loose.ts";
-    let (project_session, fs) = setup(&[
-        ("/home/projects/p/tsconfig.json", "{}"),
-        (CONFIGURED_FILE, "export const configured = 1;"),
-        (INFERRED_FILE, "export const inferred = 1;"),
-    ]);
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+    tsrs_compiler::with_session(|db| {
+        const CONFIGURED_FILE: &str = "/home/projects/p/index.ts";
+        const INFERRED_FILE: &str = "/home/projects/loose.ts";
+        let (project_session, fs) = setup(
+            db,
+            &[
+                ("/home/projects/p/tsconfig.json", "{}"),
+                (CONFIGURED_FILE, "export const configured = 1;"),
+                (INFERRED_FILE, "export const inferred = 1;"),
+            ],
+        );
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
 
-    let changes = format!(r#"{{"openFiles":["{INFERRED_FILE}","{CONFIGURED_FILE}"]}}"#);
-    let first = get_current(&session, &format!(r#"{{"changes":{changes}}}"#)).unwrap();
-    let opened = get(&first, "operation.openedFiles");
-    assert_eq!(len(opened), 2);
-    assert_eq!(str_of(get(opened, "0.project")), "/dev/null/inferred");
-    assert_eq!(str_of(get(opened, "1.project")), "/home/projects/p/tsconfig.json");
-    fs.write_file(CONFIGURED_FILE, "export const configured = 2;").unwrap();
-    did_change_watched_file(&project_session, CONFIGURED_FILE);
-    let dirty =
-        get_current(&session, &format!(r#"{{"baseSnapshot":{}}}"#, handle(&first))).unwrap();
-    assert!(
-        configured_project(&project_session, "/home/projects/p/tsconfig.json").unwrap().is_dirty()
-    );
+        let changes = format!(r#"{{"openFiles":["{INFERRED_FILE}","{CONFIGURED_FILE}"]}}"#);
+        let first = get_current(&session, &format!(r#"{{"changes":{changes}}}"#)).unwrap();
+        let opened = get(&first, "operation.openedFiles");
+        assert_eq!(len(opened), 2);
+        assert_eq!(str_of(get(opened, "0.project")), "/dev/null/inferred");
+        assert_eq!(str_of(get(opened, "1.project")), "/home/projects/p/tsconfig.json");
+        fs.write_file(CONFIGURED_FILE, "export const configured = 2;").unwrap();
+        did_change_watched_file(db, &project_session, CONFIGURED_FILE);
+        let dirty =
+            get_current(&session, &format!(r#"{{"baseSnapshot":{}}}"#, handle(&first))).unwrap();
+        assert!(
+            configured_project(&project_session, "/home/projects/p/tsconfig.json")
+                .unwrap()
+                .is_dirty()
+        );
 
-    let reopened = get_current(
-        &session,
-        &format!(r#"{{"baseSnapshot":{},"changes":{changes}}}"#, handle(&dirty)),
-    )
-    .unwrap();
-    assert_eq!(get(&reopened, "operation.openedFiles"), opened);
-    assert!(
-        !configured_project(&project_session, "/home/projects/p/tsconfig.json").unwrap().is_dirty()
-    );
-    assert_eq!(open_files(&session), 2);
-    session.close();
-    project_session.close();
+        let reopened = get_current(
+            &session,
+            &format!(r#"{{"baseSnapshot":{},"changes":{changes}}}"#, handle(&dirty)),
+        )
+        .unwrap();
+        assert_eq!(get(&reopened, "operation.openedFiles"), opened);
+        assert!(
+            !configured_project(&project_session, "/home/projects/p/tsconfig.json")
+                .unwrap()
+                .is_dirty()
+        );
+        assert_eq!(open_files(&session), 2);
+        session.close();
+        project_session.close();
+    });
 }
 
 // session_apistate_test.go:250
 #[test]
 fn get_current_language_server_snapshot_creates_and_removes_programs() {
-    const FILE_NAME: &str = "/home/projects/p/index.ts";
-    let (project_session, _) = setup(&[(FILE_NAME, "export const value = 1;")]);
+    tsrs_compiler::with_session(|db| {
+        const FILE_NAME: &str = "/home/projects/p/index.ts";
+        let (project_session, _) = setup(db, &[(FILE_NAME, "export const value = 1;")]);
 
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
-    let created = get_current(&session, &create_program(FILE_NAME)).unwrap();
-    assert_eq!(len(get(&created, "projects")), 1);
-    assert_eq!(synthetic_projects(&project_session), 1);
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+        let created = get_current(&session, &create_program(FILE_NAME)).unwrap();
+        assert_eq!(len(get(&created, "projects")), 1);
+        assert_eq!(synthetic_projects(&project_session), 1);
 
-    let removed = get_current(
-        &session,
-        r#"{"changes":{"removePrograms":["/dev/null/synthetic/1","/dev/null/synthetic/1"]}}"#,
-    )
-    .unwrap();
-    assert_eq!(len(get(&removed, "projects")), 0);
-    assert_eq!(synthetic_projects(&project_session), 0);
-    session.close();
-    project_session.close();
+        let removed = get_current(
+            &session,
+            r#"{"changes":{"removePrograms":["/dev/null/synthetic/1","/dev/null/synthetic/1"]}}"#,
+        )
+        .unwrap();
+        assert_eq!(len(get(&removed, "projects")), 0);
+        assert_eq!(synthetic_projects(&project_session), 0);
+        session.close();
+        project_session.close();
+    });
 }
 
 // session_apistate_test.go:281
 #[test]
 fn open_file_preserves_windows_drive_letter_case() {
-    const FILE_NAME: &str = "D:/repo/index.ts";
-    let (project_session, _) = setup_in(
-        &[("D:/repo/tsconfig.json", "{}"), (FILE_NAME, "export const value = 1;")],
-        "D:/repo",
-    );
+    tsrs_compiler::with_session(|db| {
+        const FILE_NAME: &str = "D:/repo/index.ts";
+        let (project_session, _) = setup_in(
+            db,
+            &[("D:/repo/tsconfig.json", "{}"), (FILE_NAME, "export const value = 1;")],
+            "D:/repo",
+        );
 
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
-    let response =
-        get_current(&session, &format!(r#"{{"changes":{{"openFiles":["{FILE_NAME}"]}}}}"#))
-            .unwrap();
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+        let response =
+            get_current(&session, &format!(r#"{{"changes":{{"openFiles":["{FILE_NAME}"]}}}}"#))
+                .unwrap();
 
-    let project = project_handle(get(&response, "projects.0"));
-    let snapshot = session.snapshot_data(handle(&response)).unwrap();
-    let program = snapshot.get_program(project).unwrap();
-    assert_eq!(program.get_source_file(FILE_NAME).unwrap().file_name(), FILE_NAME);
-    drop(snapshot);
-    session.close();
-    project_session.close();
+        let project = project_handle(get(&response, "projects.0"));
+        let snapshot = session.snapshot_data(handle(&response)).unwrap();
+        let program = snapshot.get_program(project).unwrap();
+        assert_eq!(program.get_source_file(FILE_NAME).unwrap().file_name(), FILE_NAME);
+        drop(snapshot);
+        session.close();
+        project_session.close();
+    });
 }
 
 // session_apistate_test.go:311
 #[test]
 fn closing_api_session_removes_created_language_server_programs() {
-    const FILE_NAME: &str = "/home/projects/p/index.ts";
-    let (project_session, _) = setup(&[(FILE_NAME, "export const value = 1;")]);
+    tsrs_compiler::with_session(|db| {
+        const FILE_NAME: &str = "/home/projects/p/index.ts";
+        let (project_session, _) = setup(db, &[(FILE_NAME, "export const value = 1;")]);
 
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
-    get_current(&session, &create_program(FILE_NAME)).unwrap();
-    assert_eq!(synthetic_projects(&project_session), 1);
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+        get_current(&session, &create_program(FILE_NAME)).unwrap();
+        assert_eq!(synthetic_projects(&project_session), 1);
 
-    session.close();
-    assert_eq!(synthetic_projects(&project_session), 0);
-    project_session.close();
+        session.close();
+        assert_eq!(synthetic_projects(&project_session), 0);
+        project_session.close();
+    });
 }
 
 // session_apistate_test.go:334
 #[test]
 fn language_server_program_ownership_is_isolated_by_api_session() {
-    const FILE_NAME: &str = "/home/projects/p/index.ts";
-    let (project_session, _) = setup(&[(FILE_NAME, "export const value = 1;")]);
+    tsrs_compiler::with_session(|db| {
+        const FILE_NAME: &str = "/home/projects/p/index.ts";
+        let (project_session, _) = setup(db, &[(FILE_NAME, "export const value = 1;")]);
 
-    let owner = Session::new_lsp_session(Arc::clone(&project_session), false);
-    get_current(&owner, &create_program(FILE_NAME)).unwrap();
+        let owner = Session::new_lsp_session(Arc::clone(&project_session), false);
+        get_current(&owner, &create_program(FILE_NAME)).unwrap();
 
-    let other = Session::new_lsp_session(Arc::clone(&project_session), false);
-    get_current(&other, r#"{"changes":{"removePrograms":["/dev/null/synthetic/1"]}}"#).unwrap();
-    assert_eq!(synthetic_projects(&project_session), 1);
+        let other = Session::new_lsp_session(Arc::clone(&project_session), false);
+        get_current(&other, r#"{"changes":{"removePrograms":["/dev/null/synthetic/1"]}}"#).unwrap();
+        assert_eq!(synthetic_projects(&project_session), 1);
 
-    other.close();
-    assert_eq!(synthetic_projects(&project_session), 1);
-    owner.close();
-    assert_eq!(synthetic_projects(&project_session), 0);
-    project_session.close();
+        other.close();
+        assert_eq!(synthetic_projects(&project_session), 1);
+        owner.close();
+        assert_eq!(synthetic_projects(&project_session), 0);
+        project_session.close();
+    });
 }
 
 // session_apistate_test.go:367
 #[test]
 fn language_server_program_reconfiguration_is_isolated_by_api_session() {
-    const FILE_NAME: &str = "/home/projects/p/index.ts";
-    let (project_session, _) = setup(&[(FILE_NAME, "export const value = 1;")]);
+    tsrs_compiler::with_session(|db| {
+        const FILE_NAME: &str = "/home/projects/p/index.ts";
+        let (project_session, _) = setup(db, &[(FILE_NAME, "export const value = 1;")]);
 
-    let owner = Session::new_lsp_session(Arc::clone(&project_session), false);
-    let created = get_current(&owner, &create_program(FILE_NAME)).unwrap();
-    let program_id = str_of(get(&created, "projects.0.id")).to_string();
+        let owner = Session::new_lsp_session(Arc::clone(&project_session), false);
+        let created = get_current(&owner, &create_program(FILE_NAME)).unwrap();
+        let program_id = str_of(get(&created, "projects.0.id")).to_string();
 
-    let other = Session::new_lsp_session(Arc::clone(&project_session), false);
-    let err = get_current(
+        let other = Session::new_lsp_session(Arc::clone(&project_session), false);
+        let err = get_current(
         &other,
         &format!(
             r#"{{"changes":{{"reconfigurePrograms":[{{"id":"{program_id}","rootFiles":["{FILE_NAME}"],"compilerOptions":{{"noLib":true,"strict":true}}}}]}}}}"#
         ),
     )
     .unwrap_err();
-    assert!(err.to_string().contains("not owned by this API session"), "{err}");
-    other.close();
-    owner.close();
-    project_session.close();
+        assert!(err.to_string().contains("not owned by this API session"), "{err}");
+        other.close();
+        owner.close();
+        project_session.close();
+    });
 }
 
 // session_apistate_test.go:401
 #[test]
 fn opening_project_owned_by_another_api_session_ensures_program() {
-    const CONFIG_FILE_NAME: &str = "/home/projects/p/tsconfig.json";
-    const FILE_NAME: &str = "/home/projects/p/index.ts";
-    let (project_session, fs) =
-        setup(&[(CONFIG_FILE_NAME, "{}"), (FILE_NAME, "export const value = 1;")]);
-    let open_project = format!(r#"{{"changes":{{"openProjects":["{CONFIG_FILE_NAME}"]}}}}"#);
+    tsrs_compiler::with_session(|db| {
+        const CONFIG_FILE_NAME: &str = "/home/projects/p/tsconfig.json";
+        const FILE_NAME: &str = "/home/projects/p/index.ts";
+        let (project_session, fs) =
+            setup(db, &[(CONFIG_FILE_NAME, "{}"), (FILE_NAME, "export const value = 1;")]);
+        let open_project = format!(r#"{{"changes":{{"openProjects":["{CONFIG_FILE_NAME}"]}}}}"#);
 
-    let owner = Session::new_lsp_session(Arc::clone(&project_session), false);
-    get_current(&owner, &open_project).unwrap();
-    fs.write_file(FILE_NAME, "export const value = 2;").unwrap();
-    did_change_watched_file(&project_session, FILE_NAME);
-    get_current(&owner, "{}").unwrap();
-    assert!(configured_project(&project_session, CONFIG_FILE_NAME).unwrap().is_dirty());
+        let owner = Session::new_lsp_session(Arc::clone(&project_session), false);
+        get_current(&owner, &open_project).unwrap();
+        fs.write_file(FILE_NAME, "export const value = 2;").unwrap();
+        did_change_watched_file(db, &project_session, FILE_NAME);
+        get_current(&owner, "{}").unwrap();
+        assert!(configured_project(&project_session, CONFIG_FILE_NAME).unwrap().is_dirty());
 
-    let other = Session::new_lsp_session(Arc::clone(&project_session), false);
-    let opened = get_current(&other, &open_project).unwrap();
-    assert_eq!(get(&opened, "projects.0.dirty"), &Value::Bool(false));
-    assert_eq!(open_projects(&other), 1);
+        let other = Session::new_lsp_session(Arc::clone(&project_session), false);
+        let opened = get_current(&other, &open_project).unwrap();
+        assert_eq!(get(&opened, "projects.0.dirty"), &Value::Bool(false));
+        assert_eq!(open_projects(&other), 1);
 
-    other.close();
-    assert!(configured_project(&project_session, CONFIG_FILE_NAME).is_some());
-    owner.close();
-    assert!(configured_project(&project_session, CONFIG_FILE_NAME).is_none());
-    project_session.close();
+        other.close();
+        assert!(configured_project(&project_session, CONFIG_FILE_NAME).is_some());
+        owner.close();
+        assert!(configured_project(&project_session, CONFIG_FILE_NAME).is_none());
+        project_session.close();
+    });
 }
 
 // session_apistate_test.go:439
 #[test]
 fn failed_language_server_snapshot_open_is_not_adopted() {
-    let (project_session, _) = setup(&[("/notes.txt", "text")]);
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+    tsrs_compiler::with_session(|db| {
+        let (project_session, _) = setup(db, &[("/notes.txt", "text")]);
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
 
-    let base_snapshot = project_session.snapshot();
-    let err = get_current(&session, r#"{"changes":{"openFiles":["/notes.txt"]}}"#).unwrap_err();
+        let base_snapshot = project_session.snapshot();
+        let err = get_current(&session, r#"{"changes":{"openFiles":["/notes.txt"]}}"#).unwrap_err();
 
-    assert!(err.to_string().contains("no project found for opened file"), "{err}");
-    assert!(Arc::ptr_eq(&project_session.snapshot(), &base_snapshot));
-    assert_eq!(open_files(&session), 0);
-    session.close();
-    project_session.close();
+        assert!(err.to_string().contains("no project found for opened file"), "{err}");
+        assert!(Arc::ptr_eq(&project_session.snapshot(), &base_snapshot));
+        assert_eq!(open_files(&session), 0);
+        session.close();
+        project_session.close();
+    });
 }
 
 // session_apistate_test.go:462
 #[test]
 fn get_current_language_server_snapshot_opening_lsp_file_ensures_configured_program() {
-    const CONFIG_FILE_NAME: &str = "/home/projects/p/tsconfig.json";
-    const FILE_NAME: &str = "/home/projects/p/index.ts";
-    let (project_session, _) =
-        setup(&[(CONFIG_FILE_NAME, "{}"), (FILE_NAME, "export const value = 1;")]);
-    let uri = file_uri(FILE_NAME);
-    project_session.did_open_file(
-        &Context::background(),
-        uri.clone(),
-        1,
-        "export const value = 1;".to_string(),
-        lsproto::LanguageKind::TYPE_SCRIPT,
-    );
+    tsrs_compiler::with_session(|db| {
+        const CONFIG_FILE_NAME: &str = "/home/projects/p/tsconfig.json";
+        const FILE_NAME: &str = "/home/projects/p/index.ts";
+        let (project_session, _) =
+            setup(db, &[(CONFIG_FILE_NAME, "{}"), (FILE_NAME, "export const value = 1;")]);
+        let uri = file_uri(FILE_NAME);
+        project_session.did_open_file(
+            db,
+            &Context::background(),
+            uri.clone(),
+            1,
+            "export const value = 1;".to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
 
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
-    let initial = get_current(&session, "{}").unwrap();
-    assert_eq!(get(&initial, "projects.0.dirty"), &Value::Bool(false));
-    let project_id = str_of(get(&initial, "projects.0.id")).to_string();
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+        let initial = get_current(&session, "{}").unwrap();
+        assert_eq!(get(&initial, "projects.0.dirty"), &Value::Bool(false));
+        let project_id = str_of(get(&initial, "projects.0.id")).to_string();
 
-    project_session.did_change_file(
-        &Context::background(),
-        uri,
-        2,
-        vec![lsproto::TextDocumentContentChangePartialOrWholeDocument {
-            partial: None,
-            whole_document: Some(lsproto::TextDocumentContentChangeWholeDocument {
-                text: "export const value = 2;".to_string(),
-            }),
-        }],
-    );
-    let dirty =
-        get_current(&session, &format!(r#"{{"baseSnapshot":{}}}"#, handle(&initial))).unwrap();
-    assert_eq!(get(&dirty, "projects.0.dirty"), &Value::Bool(true));
+        project_session.did_change_file(
+            db,
+            &Context::background(),
+            uri,
+            2,
+            vec![lsproto::TextDocumentContentChangePartialOrWholeDocument {
+                partial: None,
+                whole_document: Some(lsproto::TextDocumentContentChangeWholeDocument {
+                    text: "export const value = 2;".to_string(),
+                }),
+            }],
+        );
+        let dirty =
+            get_current(&session, &format!(r#"{{"baseSnapshot":{}}}"#, handle(&initial))).unwrap();
+        assert_eq!(get(&dirty, "projects.0.dirty"), &Value::Bool(true));
 
-    let ensured = get_current(
-        &session,
-        &format!(
-            r#"{{"baseSnapshot":{},"changes":{{"openFiles":["{FILE_NAME}"]}}}}"#,
-            handle(&dirty)
-        ),
-    )
-    .unwrap();
-    assert_eq!(get(&ensured, "projects.0.dirty"), &Value::Bool(false));
-    assert_eq!(str_of(get(&ensured, "operation.openedFiles.0.project")), project_id);
-    session.close();
-    project_session.close();
+        let ensured = get_current(
+            &session,
+            &format!(
+                r#"{{"baseSnapshot":{},"changes":{{"openFiles":["{FILE_NAME}"]}}}}"#,
+                handle(&dirty)
+            ),
+        )
+        .unwrap();
+        assert_eq!(get(&ensured, "projects.0.dirty"), &Value::Bool(false));
+        assert_eq!(str_of(get(&ensured, "operation.openedFiles.0.project")), project_id);
+        session.close();
+        project_session.close();
+    });
 }
 
 // Not a Go test. Snapshots an LSP-attached session creates itself read the host filesystem (Go: no request file
 // system, so `snapshotHost.FS()`), not the language server's unsaved overlays.
 #[test]
 fn created_snapshot_reads_the_host_file_system() {
-    const FILE_NAME: &str = "/home/projects/p/index.ts";
-    let (project_session, _) =
-        setup(&[("/home/projects/p/tsconfig.json", "{}"), (FILE_NAME, "export const value = 1;")]);
-    project_session.did_open_file(
-        &Context::background(),
-        file_uri(FILE_NAME),
-        1,
-        "export const value = 2;".to_string(),
-        lsproto::LanguageKind::TYPE_SCRIPT,
-    );
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+    tsrs_compiler::with_session(|db| {
+        const FILE_NAME: &str = "/home/projects/p/index.ts";
+        let (project_session, _) = setup(
+            db,
+            &[("/home/projects/p/tsconfig.json", "{}"), (FILE_NAME, "export const value = 1;")],
+        );
+        project_session.did_open_file(
+            db,
+            &Context::background(),
+            file_uri(FILE_NAME),
+            1,
+            "export const value = 2;".to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
 
-    let created = session
-        .handle_request("createSnapshot", format!(r#"{{"openFiles":["{FILE_NAME}"]}}"#).as_bytes())
-        .unwrap();
-    let Response::Json(created) = created else { panic!("unexpected binary response") };
-    let created: Value = json::unmarshal(&created).unwrap();
-    let snapshot = session.snapshot_data(handle(&created)).unwrap();
-    assert_eq!(snapshot.snapshot.get_file(FILE_NAME).unwrap().content(), "export const value = 1;");
+        let created = session
+            .handle_request(
+                "createSnapshot",
+                format!(r#"{{"openFiles":["{FILE_NAME}"]}}"#).as_bytes(),
+            )
+            .unwrap();
+        let Response::Json(created) = created else { panic!("unexpected binary response") };
+        let created: Value = json::unmarshal(&created).unwrap();
+        let snapshot = session.snapshot_data(handle(&created)).unwrap();
+        assert_eq!(
+            snapshot.snapshot.get_file(FILE_NAME).unwrap().content(),
+            "export const value = 1;"
+        );
 
-    let current = get_current(&session, "{}").unwrap();
-    let current = session.snapshot_data(handle(&current)).unwrap();
-    assert_eq!(current.snapshot.get_file(FILE_NAME).unwrap().content(), "export const value = 2;");
-    drop((snapshot, current));
-    session.close();
-    project_session.close();
+        let current = get_current(&session, "{}").unwrap();
+        let current = session.snapshot_data(handle(&current)).unwrap();
+        assert_eq!(
+            current.snapshot.get_file(FILE_NAME).unwrap().content(),
+            "export const value = 2;"
+        );
+        drop((snapshot, current));
+        session.close();
+        project_session.close();
+    });
 }
 
 // session_apistate_test.go:500
 #[test]
 fn open_projects_with_circular_extends_report_circularity() {
-    const FIRST: &str = "/home/projects/p1/tsconfig.json";
-    const SECOND: &str = "/home/projects/p2/tsconfig.json";
-    let (project_session, _) = setup(&[
-        (FIRST, r#"{ "extends": "../shared/base.json" }"#),
-        (SECOND, r#"{ "extends": "../shared/base.json" }"#),
-        ("/home/projects/shared/base.json", r#"{ "extends": "../p2/tsconfig.json" }"#),
-        ("/home/projects/p1/a.ts", "export const a = 1;"),
-        ("/home/projects/p2/b.ts", "export const b = 1;"),
-    ]);
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
-    let create = |config_file_name: &str| -> Value {
-        let response = session
+    tsrs_compiler::with_session(|db| {
+        const FIRST: &str = "/home/projects/p1/tsconfig.json";
+        const SECOND: &str = "/home/projects/p2/tsconfig.json";
+        let (project_session, _) = setup(
+            db,
+            &[
+                (FIRST, r#"{ "extends": "../shared/base.json" }"#),
+                (SECOND, r#"{ "extends": "../shared/base.json" }"#),
+                ("/home/projects/shared/base.json", r#"{ "extends": "../p2/tsconfig.json" }"#),
+                ("/home/projects/p1/a.ts", "export const a = 1;"),
+                ("/home/projects/p2/b.ts", "export const b = 1;"),
+            ],
+        );
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+        let create = |config_file_name: &str| -> Value {
+            let response = session
+                .handle_request(
+                    "createSnapshot",
+                    format!(r#"{{"openProjects":["{config_file_name}"]}}"#).as_bytes(),
+                )
+                .unwrap();
+            let Response::Json(response) = response else { panic!("unexpected binary response") };
+            json::unmarshal(&response).unwrap()
+        };
+
+        create(FIRST);
+        let response = create(SECOND);
+        let Value::Array(projects) = get(&response, "projects") else {
+            panic!("projects is not an array")
+        };
+        let project = projects
+            .iter()
+            .find(|project| str_of(get(project, "configFileName")) == SECOND)
+            .expect("the second project is open");
+        let diagnostics = session
             .handle_request(
-                "createSnapshot",
-                format!(r#"{{"openProjects":["{config_file_name}"]}}"#).as_bytes(),
+                "getConfigFileParsingDiagnostics",
+                format!(
+                    r#"{{"snapshot":{},"project":{}}}"#,
+                    handle(&response),
+                    project_handle(project).0
+                )
+                .as_bytes(),
             )
             .unwrap();
-        let Response::Json(response) = response else { panic!("unexpected binary response") };
-        json::unmarshal(&response).unwrap()
-    };
-
-    create(FIRST);
-    let response = create(SECOND);
-    let Value::Array(projects) = get(&response, "projects") else {
-        panic!("projects is not an array")
-    };
-    let project = projects
-        .iter()
-        .find(|project| str_of(get(project, "configFileName")) == SECOND)
-        .expect("the second project is open");
-    let diagnostics = session
-        .handle_request(
-            "getConfigFileParsingDiagnostics",
-            format!(
-                r#"{{"snapshot":{},"project":{}}}"#,
-                handle(&response),
-                project_handle(project).0
-            )
-            .as_bytes(),
-        )
-        .unwrap();
-    let Response::Json(diagnostics) = diagnostics else { panic!("unexpected binary response") };
-    let diagnostics: Value = json::unmarshal(&diagnostics).unwrap();
-    let Value::Array(diagnostics) = diagnostics else { panic!("diagnostics is not an array") };
-    let codes: Vec<f64> = diagnostics
-        .iter()
-        .map(|diagnostic| match get(diagnostic, "code") {
-            Value::Number(code) => *code,
-            code => panic!("not a number: {code:?}"),
-        })
-        .collect();
-    assert_eq!(codes, [18000.0]);
-    session.close();
-    project_session.close();
+        let Response::Json(diagnostics) = diagnostics else { panic!("unexpected binary response") };
+        let diagnostics: Value = json::unmarshal(&diagnostics).unwrap();
+        let Value::Array(diagnostics) = diagnostics else { panic!("diagnostics is not an array") };
+        let codes: Vec<f64> = diagnostics
+            .iter()
+            .map(|diagnostic| match get(diagnostic, "code") {
+                Value::Number(code) => *code,
+                code => panic!("not a number: {code:?}"),
+            })
+            .collect();
+        assert_eq!(codes, [18000.0]);
+        session.close();
+        project_session.close();
+    });
 }
 
 // session_apistate_test.go:548
 #[test]
 fn get_current_language_server_snapshot_close_project_retains_project_for_open_file() {
-    const CONFIG_FILE_NAME: &str = "/home/projects/p/tsconfig.json";
-    const FILE_NAME: &str = "/home/projects/p/index.ts";
-    let (project_session, _) =
-        setup(&[(CONFIG_FILE_NAME, "{}"), (FILE_NAME, "export const value = 1;")]);
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
-    get_current(
+    tsrs_compiler::with_session(|db| {
+        const CONFIG_FILE_NAME: &str = "/home/projects/p/tsconfig.json";
+        const FILE_NAME: &str = "/home/projects/p/index.ts";
+        let (project_session, _) =
+            setup(db, &[(CONFIG_FILE_NAME, "{}"), (FILE_NAME, "export const value = 1;")]);
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+        get_current(
         &session,
         &format!(
             r#"{{"changes":{{"openProjects":["{CONFIG_FILE_NAME}"],"openFiles":["{FILE_NAME}"]}}}}"#
@@ -657,19 +749,23 @@ fn get_current_language_server_snapshot_close_project_retains_project_for_open_f
     )
     .unwrap();
 
-    get_current(&session, &format!(r#"{{"changes":{{"closeProjects":["{CONFIG_FILE_NAME}"]}}}}"#))
+        get_current(
+            &session,
+            &format!(r#"{{"changes":{{"closeProjects":["{CONFIG_FILE_NAME}"]}}}}"#),
+        )
         .unwrap();
-    assert!(configured_project(&project_session, CONFIG_FILE_NAME).is_some());
-    session.close();
-    project_session.close();
+        assert!(configured_project(&project_session, CONFIG_FILE_NAME).is_some());
+        session.close();
+        project_session.close();
+    });
 }
 
 // session_apistate_test.go:575 (microsoft/TypeScript#65304)
-fn open_project_in_new_snapshot(session: &Session, config_file_name: &str) -> u64 {
+fn open_project_in_new_snapshot(session: &Session<'_>, config_file_name: &str) -> u64 {
     open_projects_in_new_snapshot(session, &[config_file_name])
 }
 
-fn open_projects_in_new_snapshot(session: &Session, config_file_names: &[&str]) -> u64 {
+fn open_projects_in_new_snapshot(session: &Session<'_>, config_file_names: &[&str]) -> u64 {
     let open_projects: Vec<String> =
         config_file_names.iter().map(|name| format!(r#""{name}""#)).collect();
     let response = session
@@ -682,15 +778,15 @@ fn open_projects_in_new_snapshot(session: &Session, config_file_names: &[&str]) 
     handle(&json::unmarshal(&response).unwrap())
 }
 
-fn release_snapshot(session: &Session, snapshot: u64) {
+fn release_snapshot(session: &Session<'_>, snapshot: u64) {
     session.handle_request("release", format!(r#"{{"snapshot":{snapshot}}}"#).as_bytes()).unwrap();
 }
 
-fn snapshot_configured_project(
-    session: &Session,
+fn snapshot_configured_project<'db>(
+    session: &Session<'db>,
     snapshot: u64,
     config_file_name: &str,
-) -> tsrs_project::dirty::Shared<tsrs_project::Project> {
+) -> tsrs_project::dirty::Shared<tsrs_project::Project<'db>> {
     session
         .snapshot_data(snapshot)
         .unwrap()
@@ -700,11 +796,11 @@ fn snapshot_configured_project(
         .unwrap_or_else(|| panic!("{config_file_name} is not open in snapshot {snapshot}"))
 }
 
-fn snapshot_compiler_options(
-    session: &Session,
+fn snapshot_compiler_options<'db>(
+    session: &Session<'db>,
     snapshot: u64,
     config_file_name: &str,
-) -> tsrs_core::P<tsrs_core::CompilerOptions> {
+) -> tsrs_core::P<'db, tsrs_core::CompilerOptions> {
     snapshot_configured_project(session, snapshot, config_file_name)
         .command_line
         .unwrap()
@@ -714,7 +810,7 @@ fn snapshot_compiler_options(
 
 // session_apistate_test.go:584 (microsoft/TypeScript#65304)
 fn config_file_parsing_diagnostic_codes(
-    session: &Session,
+    session: &Session<'_>,
     snapshot: u64,
     config_file_name: &str,
 ) -> Vec<f64> {
@@ -742,30 +838,35 @@ fn config_file_parsing_diagnostic_codes(
 // for `cycle/tsconfig.json` and the snapshot clone panicked with "OwnerCache.AddOwner: entry not found".
 #[test]
 fn open_projects_extending_into_circular_extends_report_circularity() {
-    const CYCLE: &str = "/home/projects/cycle/tsconfig.json";
-    const OUTER: &str = "/home/projects/outer/tsconfig.json";
-    let (project_session, _) = setup(&[
-        (CYCLE, r#"{ "extends": "./a.json", "compilerOptions": { "strict": true } }"#),
-        (
-            "/home/projects/cycle/a.json",
-            r#"{ "extends": "./tsconfig.json", "compilerOptions": { "noUnusedLocals": true } }"#,
-        ),
-        (OUTER, r#"{ "extends": "../cycle/a.json" }"#),
-        ("/home/projects/cycle/main.ts", "export const a = 1;"),
-        ("/home/projects/outer/main.ts", "export const b = 1;"),
-    ]);
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+    tsrs_compiler::with_session(|db| {
+        const CYCLE: &str = "/home/projects/cycle/tsconfig.json";
+        const OUTER: &str = "/home/projects/outer/tsconfig.json";
+        let (project_session, _) = setup(
+            db,
+            &[
+                (CYCLE, r#"{ "extends": "./a.json", "compilerOptions": { "strict": true } }"#),
+                (
+                    "/home/projects/cycle/a.json",
+                    r#"{ "extends": "./tsconfig.json", "compilerOptions": { "noUnusedLocals": true } }"#,
+                ),
+                (OUTER, r#"{ "extends": "../cycle/a.json" }"#),
+                ("/home/projects/cycle/main.ts", "export const a = 1;"),
+                ("/home/projects/outer/main.ts", "export const b = 1;"),
+            ],
+        );
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
 
-    open_project_in_new_snapshot(&session, CYCLE);
-    for _ in 0..2 {
-        let snapshot = open_project_in_new_snapshot(&session, OUTER);
-        assert_eq!(config_file_parsing_diagnostic_codes(&session, snapshot, OUTER), [18000.0]);
-        let options = snapshot_compiler_options(&session, snapshot, OUTER);
-        assert_eq!(options.strict, tsrs_core::Tristate::True);
-        assert_eq!(options.no_unused_locals, tsrs_core::Tristate::True);
-    }
-    session.close();
-    project_session.close();
+        open_project_in_new_snapshot(&session, CYCLE);
+        for _ in 0..2 {
+            let snapshot = open_project_in_new_snapshot(&session, OUTER);
+            assert_eq!(config_file_parsing_diagnostic_codes(&session, snapshot, OUTER), [18000.0]);
+            let options = snapshot_compiler_options(&session, snapshot, OUTER);
+            assert_eq!(options.strict, tsrs_core::Tristate::True);
+            assert_eq!(options.no_unused_locals, tsrs_core::Tristate::True);
+        }
+        session.close();
+        project_session.close();
+    });
 }
 
 // Not a Go test: the third case of microsoft/TypeScript#64824. Disposing the snapshot that first opened `outer` releases
@@ -773,25 +874,30 @@ fn open_projects_extending_into_circular_extends_report_circularity() {
 // panic with "OwnerCache.AddOwner: entry not found".
 #[test]
 fn reopen_project_extending_into_circular_extends_after_release() {
-    const CYCLE: &str = "/home/projects/cycle/tsconfig.json";
-    const OUTER: &str = "/home/projects/outer/tsconfig.json";
-    let (project_session, _) = setup(&[
-        (CYCLE, r#"{ "extends": "./a.json" }"#),
-        ("/home/projects/cycle/a.json", r#"{ "extends": "./tsconfig.json" }"#),
-        (OUTER, r#"{ "extends": "../cycle/a.json" }"#),
-        ("/home/projects/cycle/main.ts", "export const one = 1;"),
-        ("/home/projects/outer/main.ts", "export const two = 2;"),
-    ]);
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+    tsrs_compiler::with_session(|db| {
+        const CYCLE: &str = "/home/projects/cycle/tsconfig.json";
+        const OUTER: &str = "/home/projects/outer/tsconfig.json";
+        let (project_session, _) = setup(
+            db,
+            &[
+                (CYCLE, r#"{ "extends": "./a.json" }"#),
+                ("/home/projects/cycle/a.json", r#"{ "extends": "./tsconfig.json" }"#),
+                (OUTER, r#"{ "extends": "../cycle/a.json" }"#),
+                ("/home/projects/cycle/main.ts", "export const one = 1;"),
+                ("/home/projects/outer/main.ts", "export const two = 2;"),
+            ],
+        );
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
 
-    let first = open_project_in_new_snapshot(&session, OUTER);
-    let cycle = open_project_in_new_snapshot(&session, CYCLE);
-    assert_eq!(config_file_parsing_diagnostic_codes(&session, cycle, CYCLE), [18000.0]);
-    session.handle_request("release", format!(r#"{{"snapshot":{first}}}"#).as_bytes()).unwrap();
-    let reopened = open_project_in_new_snapshot(&session, OUTER);
-    assert_eq!(config_file_parsing_diagnostic_codes(&session, reopened, OUTER), [18000.0]);
-    session.close();
-    project_session.close();
+        let first = open_project_in_new_snapshot(&session, OUTER);
+        let cycle = open_project_in_new_snapshot(&session, CYCLE);
+        assert_eq!(config_file_parsing_diagnostic_codes(&session, cycle, CYCLE), [18000.0]);
+        session.handle_request("release", format!(r#"{{"snapshot":{first}}}"#).as_bytes()).unwrap();
+        let reopened = open_project_in_new_snapshot(&session, OUTER);
+        assert_eq!(config_file_parsing_diagnostic_codes(&session, reopened, OUTER), [18000.0]);
+        session.close();
+        project_session.close();
+    });
 }
 
 // session_apistate_test.go:629 (microsoft/TypeScript#65304). No cycle: after `shared/a.json` switches from extending
@@ -799,23 +905,27 @@ fn reopen_project_extending_into_circular_extends_after_release() {
 // the next snapshot owning no entry for `c.json`.
 #[test]
 fn reopen_project_after_extends_change_uses_new_extended_config() {
-    const FIRST: &str = "/home/projects/p1/tsconfig.json";
-    const SECOND: &str = "/home/projects/p2/tsconfig.json";
-    const SHARED: &str = "/home/projects/shared/a.json";
-    let (project_session, fs) = setup(&[
-        (FIRST, r#"{ "extends": "../shared/a.json" }"#),
-        (SECOND, r#"{ "extends": "../shared/a.json" }"#),
-        (SHARED, r#"{ "extends": "./b.json" }"#),
-        ("/home/projects/shared/b.json", r#"{ "compilerOptions": { "strict": true } }"#),
-        ("/home/projects/shared/c.json", r#"{ "compilerOptions": { "strict": false } }"#),
-        ("/home/projects/p1/a.ts", "export const a = 1;"),
-        ("/home/projects/p2/b.ts", "export const b = 1;"),
-    ]);
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+    tsrs_compiler::with_session(|db| {
+        const FIRST: &str = "/home/projects/p1/tsconfig.json";
+        const SECOND: &str = "/home/projects/p2/tsconfig.json";
+        const SHARED: &str = "/home/projects/shared/a.json";
+        let (project_session, fs) = setup(
+            db,
+            &[
+                (FIRST, r#"{ "extends": "../shared/a.json" }"#),
+                (SECOND, r#"{ "extends": "../shared/a.json" }"#),
+                (SHARED, r#"{ "extends": "./b.json" }"#),
+                ("/home/projects/shared/b.json", r#"{ "compilerOptions": { "strict": true } }"#),
+                ("/home/projects/shared/c.json", r#"{ "compilerOptions": { "strict": false } }"#),
+                ("/home/projects/p1/a.ts", "export const a = 1;"),
+                ("/home/projects/p2/b.ts", "export const b = 1;"),
+            ],
+        );
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
 
-    open_project_in_new_snapshot(&session, FIRST);
-    fs.write_file(SHARED, r#"{ "extends": "./c.json" }"#).unwrap();
-    let changed = session
+        open_project_in_new_snapshot(&session, FIRST);
+        fs.write_file(SHARED, r#"{ "extends": "./c.json" }"#).unwrap();
+        let changed = session
         .handle_request(
             "createSnapshot",
             format!(
@@ -824,16 +934,19 @@ fn reopen_project_after_extends_change_uses_new_extended_config() {
             .as_bytes(),
         )
         .unwrap();
-    let Response::Json(changed) = changed else { panic!("unexpected binary response") };
-    let changed = handle(&json::unmarshal(&changed).unwrap());
-    session.handle_request("release", format!(r#"{{"snapshot":{changed}}}"#).as_bytes()).unwrap();
-    let snapshot = open_project_in_new_snapshot(&session, SECOND);
-    assert_eq!(
-        snapshot_compiler_options(&session, snapshot, SECOND).strict,
-        tsrs_core::Tristate::False
-    );
-    session.close();
-    project_session.close();
+        let Response::Json(changed) = changed else { panic!("unexpected binary response") };
+        let changed = handle(&json::unmarshal(&changed).unwrap());
+        session
+            .handle_request("release", format!(r#"{{"snapshot":{changed}}}"#).as_bytes())
+            .unwrap();
+        let snapshot = open_project_in_new_snapshot(&session, SECOND);
+        assert_eq!(
+            snapshot_compiler_options(&session, snapshot, SECOND).strict,
+            tsrs_core::Tristate::False
+        );
+        session.close();
+        project_session.close();
+    });
 }
 
 // session_apistate_test.go:575 (microsoft/TypeScript#65303). Opening `p1` caches `shared/a.json` parsed with
@@ -841,27 +954,38 @@ fn reopen_project_after_extends_change_uses_new_extended_config() {
 // outside the cycle and must not get that entry.
 #[test]
 fn open_projects_extending_into_circular_extends_keep_extended_options() {
-    const FIRST: &str = "/home/projects/p1/tsconfig.json";
-    const SECOND: &str = "/home/projects/p2/tsconfig.json";
-    let (project_session, _) = setup(&[
-        (FIRST, r#"{ "extends": "../shared/base.json" }"#),
-        (SECOND, r#"{ "extends": "../shared/a.json" }"#),
-        ("/home/projects/shared/base.json", r#"{ "extends": ["./a.json", "./strict.json"] }"#),
-        ("/home/projects/shared/a.json", r#"{ "extends": "./base.json" }"#),
-        ("/home/projects/shared/strict.json", r#"{ "compilerOptions": { "strict": true } }"#),
-        ("/home/projects/p1/a.ts", "export const a = 1;"),
-        ("/home/projects/p2/b.ts", "export const b = 1;"),
-    ]);
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+    tsrs_compiler::with_session(|db| {
+        const FIRST: &str = "/home/projects/p1/tsconfig.json";
+        const SECOND: &str = "/home/projects/p2/tsconfig.json";
+        let (project_session, _) = setup(
+            db,
+            &[
+                (FIRST, r#"{ "extends": "../shared/base.json" }"#),
+                (SECOND, r#"{ "extends": "../shared/a.json" }"#),
+                (
+                    "/home/projects/shared/base.json",
+                    r#"{ "extends": ["./a.json", "./strict.json"] }"#,
+                ),
+                ("/home/projects/shared/a.json", r#"{ "extends": "./base.json" }"#),
+                (
+                    "/home/projects/shared/strict.json",
+                    r#"{ "compilerOptions": { "strict": true } }"#,
+                ),
+                ("/home/projects/p1/a.ts", "export const a = 1;"),
+                ("/home/projects/p2/b.ts", "export const b = 1;"),
+            ],
+        );
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
 
-    open_project_in_new_snapshot(&session, FIRST);
-    let snapshot = open_project_in_new_snapshot(&session, SECOND);
-    assert_eq!(
-        snapshot_compiler_options(&session, snapshot, SECOND).strict,
-        tsrs_core::Tristate::True
-    );
-    session.close();
-    project_session.close();
+        open_project_in_new_snapshot(&session, FIRST);
+        let snapshot = open_project_in_new_snapshot(&session, SECOND);
+        assert_eq!(
+            snapshot_compiler_options(&session, snapshot, SECOND).strict,
+            tsrs_core::Tristate::True
+        );
+        session.close();
+        project_session.close();
+    });
 }
 
 // Not a Go test. API snapshots are cloned without the session's update lock and share its extended config cache, so
@@ -873,102 +997,112 @@ fn open_projects_extending_into_circular_extends_keep_extended_options() {
 // chain, `outer` included (microsoft/TypeScript#65303), and once all are released no entry may be left owned.
 #[test]
 fn concurrent_snapshots_sharing_extended_configs_own_their_chains() {
-    const SHARED_B: &str = "/home/projects/shared/b.json";
-    const PROJECTS: [&str; 6] = [
-        "/home/projects/p0/tsconfig.json",
-        "/home/projects/p1/tsconfig.json",
-        "/home/projects/p2/tsconfig.json",
-        "/home/projects/p3/tsconfig.json",
-        "/home/projects/cycle/tsconfig.json",
-        "/home/projects/outer/tsconfig.json",
-    ];
-    const ROOT: &str = r#"{ "extends": "../shared/a.json", "compilerOptions": { "noLib": true } }"#;
-    let (project_session, fs) = setup(&[
-        (PROJECTS[0], ROOT),
-        (PROJECTS[1], ROOT),
-        (PROJECTS[2], ROOT),
-        (PROJECTS[3], ROOT),
-        ("/home/projects/shared/a.json", r#"{ "extends": "./b.json" }"#),
-        (SHARED_B, r#"{ "extends": "./c.json" }"#),
-        ("/home/projects/shared/c.json", r#"{ "extends": "./d.json" }"#),
-        ("/home/projects/shared/d.json", r#"{ "compilerOptions": { "strict": true } }"#),
-        ("/home/projects/shared/e.json", r#"{ "compilerOptions": { "strict": false } }"#),
-        (
-            PROJECTS[4],
-            r#"{ "extends": "./a.json", "compilerOptions": { "strict": true, "noLib": true } }"#,
-        ),
-        (
-            "/home/projects/cycle/a.json",
-            r#"{ "extends": "./tsconfig.json", "compilerOptions": { "noUnusedLocals": true } }"#,
-        ),
-        (PROJECTS[5], r#"{ "extends": "../cycle/a.json", "compilerOptions": { "noLib": true } }"#),
-        ("/home/projects/p0/a.ts", "export const a = 0;"),
-        ("/home/projects/p1/a.ts", "export const a = 1;"),
-        ("/home/projects/p2/a.ts", "export const a = 2;"),
-        ("/home/projects/p3/a.ts", "export const a = 3;"),
-        ("/home/projects/cycle/main.ts", "export const a = 1;"),
-        ("/home/projects/outer/main.ts", "export const b = 1;"),
-    ]);
-    let sessions: Vec<_> =
-        std::iter::repeat_with(|| Session::new_lsp_session(Arc::clone(&project_session), false))
-            .take(6)
-            .collect();
-    let stop = std::sync::atomic::AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        let writer = scope.spawn(|| {
-            for i in 0.. {
-                if stop.load(std::sync::atomic::Ordering::Relaxed) {
-                    break;
-                }
-                let tail = if i % 2 == 0 { "./e.json" } else { "./c.json" };
-                fs.write_file(SHARED_B, &format!(r#"{{ "extends": "{tail}" }}"#)).unwrap();
-                std::thread::yield_now();
-            }
-        });
-        #[expect(
-            clippy::needless_collect,
-            reason = "the workers run at once; a lazy iterator would run them in turn"
-        )]
-        let workers: Vec<_> = sessions
-            .iter()
-            .enumerate()
-            .map(|(worker, session)| {
-                scope.spawn(move || {
-                    for i in 0..60 {
-                        let index = (worker + i) % PROJECTS.len();
-                        let opened = if index < 4 && i % 3 == 0 {
-                            vec![PROJECTS[index], PROJECTS[(index + 1) % 4]]
-                        } else {
-                            vec![PROJECTS[index]]
-                        };
-                        let snapshot = open_projects_in_new_snapshot(session, &opened);
-                        for &config_file_name in &opened {
-                            let options =
-                                snapshot_compiler_options(session, snapshot, config_file_name);
-                            if config_file_name.contains("/cycle/")
-                                || config_file_name.contains("/outer/")
-                            {
-                                assert_eq!(options.strict, tsrs_core::Tristate::True);
-                                assert_eq!(options.no_unused_locals, tsrs_core::Tristate::True);
-                            } else {
-                                assert_ne!(options.strict, tsrs_core::Tristate::Unknown);
-                            }
-                        }
-                        release_snapshot(session, snapshot);
+    tsrs_compiler::with_session(|db| {
+        const SHARED_B: &str = "/home/projects/shared/b.json";
+        const PROJECTS: [&str; 6] = [
+            "/home/projects/p0/tsconfig.json",
+            "/home/projects/p1/tsconfig.json",
+            "/home/projects/p2/tsconfig.json",
+            "/home/projects/p3/tsconfig.json",
+            "/home/projects/cycle/tsconfig.json",
+            "/home/projects/outer/tsconfig.json",
+        ];
+        const ROOT: &str =
+            r#"{ "extends": "../shared/a.json", "compilerOptions": { "noLib": true } }"#;
+        let (project_session, fs) = setup(
+            db,
+            &[
+                (PROJECTS[0], ROOT),
+                (PROJECTS[1], ROOT),
+                (PROJECTS[2], ROOT),
+                (PROJECTS[3], ROOT),
+                ("/home/projects/shared/a.json", r#"{ "extends": "./b.json" }"#),
+                (SHARED_B, r#"{ "extends": "./c.json" }"#),
+                ("/home/projects/shared/c.json", r#"{ "extends": "./d.json" }"#),
+                ("/home/projects/shared/d.json", r#"{ "compilerOptions": { "strict": true } }"#),
+                ("/home/projects/shared/e.json", r#"{ "compilerOptions": { "strict": false } }"#),
+                (
+                    PROJECTS[4],
+                    r#"{ "extends": "./a.json", "compilerOptions": { "strict": true, "noLib": true } }"#,
+                ),
+                (
+                    "/home/projects/cycle/a.json",
+                    r#"{ "extends": "./tsconfig.json", "compilerOptions": { "noUnusedLocals": true } }"#,
+                ),
+                (
+                    PROJECTS[5],
+                    r#"{ "extends": "../cycle/a.json", "compilerOptions": { "noLib": true } }"#,
+                ),
+                ("/home/projects/p0/a.ts", "export const a = 0;"),
+                ("/home/projects/p1/a.ts", "export const a = 1;"),
+                ("/home/projects/p2/a.ts", "export const a = 2;"),
+                ("/home/projects/p3/a.ts", "export const a = 3;"),
+                ("/home/projects/cycle/main.ts", "export const a = 1;"),
+                ("/home/projects/outer/main.ts", "export const b = 1;"),
+            ],
+        );
+        let sessions: Vec<_> = std::iter::repeat_with(|| {
+            Session::new_lsp_session(Arc::clone(&project_session), false)
+        })
+        .take(6)
+        .collect();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let writer = scope.spawn(|| {
+                for i in 0.. {
+                    if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
                     }
+                    let tail = if i % 2 == 0 { "./e.json" } else { "./c.json" };
+                    fs.write_file(SHARED_B, &format!(r#"{{ "extends": "{tail}" }}"#)).unwrap();
+                    std::thread::yield_now();
+                }
+            });
+            #[expect(
+                clippy::needless_collect,
+                reason = "the workers run at once; a lazy iterator would run them in turn"
+            )]
+            let workers: Vec<_> = sessions
+                .iter()
+                .enumerate()
+                .map(|(worker, session)| {
+                    scope.spawn(move || {
+                        for i in 0..60 {
+                            let index = (worker + i) % PROJECTS.len();
+                            let opened = if index < 4 && i % 3 == 0 {
+                                vec![PROJECTS[index], PROJECTS[(index + 1) % 4]]
+                            } else {
+                                vec![PROJECTS[index]]
+                            };
+                            let snapshot = open_projects_in_new_snapshot(session, &opened);
+                            for &config_file_name in &opened {
+                                let options =
+                                    snapshot_compiler_options(session, snapshot, config_file_name);
+                                if config_file_name.contains("/cycle/")
+                                    || config_file_name.contains("/outer/")
+                                {
+                                    assert_eq!(options.strict, tsrs_core::Tristate::True);
+                                    assert_eq!(options.no_unused_locals, tsrs_core::Tristate::True);
+                                } else {
+                                    assert_ne!(options.strict, tsrs_core::Tristate::Unknown);
+                                }
+                            }
+                            release_snapshot(session, snapshot);
+                        }
+                    })
                 })
-            })
-            .collect();
-        let panicked = workers.into_iter().filter_map(|worker| worker.join().err()).count();
-        stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        writer.join().unwrap();
-        assert_eq!(panicked, 0, "{panicked} of {} workers panicked", sessions.len());
+                .collect();
+            let panicked = workers.into_iter().filter_map(|worker| worker.join().err()).count();
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            writer.join().unwrap();
+            assert_eq!(panicked, 0, "{panicked} of {} workers panicked", sessions.len());
+        });
+        for session in &sessions {
+            session.close();
+        }
+        assert_eq!(project_session.snapshot_host().extended_config_cache.entries.size(), 0);
+        project_session.close();
     });
-    for session in &sessions {
-        session.close();
-    }
-    assert_eq!(project_session.snapshot_host().extended_config_cache.entries.size(), 0);
-    project_session.close();
 }
 
 // Not a Go test. `cycle/tsconfig.json` and `cycle/a.json` extend each other, `outer` extends `a.json`, and every
@@ -979,28 +1113,36 @@ fn concurrent_snapshots_sharing_extended_configs_own_their_chains() {
 // parse had acquired (microsoft/TypeScript#65303 makes the two hash differently).
 #[test]
 fn concurrent_reparses_into_circular_extends_release_every_config() {
-    const CYCLE: &str = "/home/projects/cycle/tsconfig.json";
-    const OUTER: &str = "/home/projects/outer/tsconfig.json";
-    const CYCLE_CONFIGS: [&str; 2] = [
-        r#"{ "extends": "./a.json", "compilerOptions": { "noLib": true } }"#,
-        r#"{ "extends": ["./a.json", "./extra.json"], "compilerOptions": { "noLib": true } }"#,
-    ];
-    let (project_session, fs) = setup(&[
-        (CYCLE, CYCLE_CONFIGS[0]),
-        ("/home/projects/cycle/a.json", r#"{ "extends": "./tsconfig.json" }"#),
-        ("/home/projects/cycle/extra.json", r#"{ "compilerOptions": { "strict": true } }"#),
-        (OUTER, r#"{ "extends": "../cycle/a.json", "compilerOptions": { "noLib": true } }"#),
-        ("/home/projects/cycle/main.ts", "export const a = 1;"),
-        ("/home/projects/outer/main.ts", "export const b = 1;"),
-    ]);
-    let sessions: Vec<_> =
-        std::iter::repeat_with(|| Session::new_lsp_session(Arc::clone(&project_session), false))
-            .take(6)
-            .collect();
-    std::thread::scope(|scope| {
-        for (worker, session) in sessions.iter().enumerate() {
-            let fs = &fs;
-            scope.spawn(move || {
+    tsrs_compiler::with_session(|db| {
+        const CYCLE: &str = "/home/projects/cycle/tsconfig.json";
+        const OUTER: &str = "/home/projects/outer/tsconfig.json";
+        const CYCLE_CONFIGS: [&str; 2] = [
+            r#"{ "extends": "./a.json", "compilerOptions": { "noLib": true } }"#,
+            r#"{ "extends": ["./a.json", "./extra.json"], "compilerOptions": { "noLib": true } }"#,
+        ];
+        let (project_session, fs) = setup(
+            db,
+            &[
+                (CYCLE, CYCLE_CONFIGS[0]),
+                ("/home/projects/cycle/a.json", r#"{ "extends": "./tsconfig.json" }"#),
+                ("/home/projects/cycle/extra.json", r#"{ "compilerOptions": { "strict": true } }"#),
+                (
+                    OUTER,
+                    r#"{ "extends": "../cycle/a.json", "compilerOptions": { "noLib": true } }"#,
+                ),
+                ("/home/projects/cycle/main.ts", "export const a = 1;"),
+                ("/home/projects/outer/main.ts", "export const b = 1;"),
+            ],
+        );
+        let sessions: Vec<_> = std::iter::repeat_with(|| {
+            Session::new_lsp_session(Arc::clone(&project_session), false)
+        })
+        .take(6)
+        .collect();
+        std::thread::scope(|scope| {
+            for (worker, session) in sessions.iter().enumerate() {
+                let fs = &fs;
+                scope.spawn(move || {
                 let config_file_name = if worker % 2 == 0 { CYCLE } else { OUTER };
                 for i in 0..40 {
                     fs.write_file(CYCLE, CYCLE_CONFIGS[(worker + i) % 2]).unwrap();
@@ -1019,14 +1161,15 @@ fn concurrent_reparses_into_circular_extends_release_every_config() {
                     release_snapshot(session, handle(&json::unmarshal(&response).unwrap()));
                 }
             });
+            }
+        });
+        for session in &sessions {
+            session.close();
         }
+        let leaked = project_session.snapshot_host().extended_config_cache.entries.keys();
+        assert!(leaked.is_empty(), "still owned after every snapshot was released: {leaked:?}");
+        project_session.close();
     });
-    for session in &sessions {
-        session.close();
-    }
-    let leaked = project_session.snapshot_host().extended_config_cache.entries.keys();
-    assert!(leaked.is_empty(), "still owned after every snapshot was released: {leaked:?}");
-    project_session.close();
 }
 
 // Holds the first `file_exists` call on a path ending in `suffix` after `armed` is set, once the call has its answer,
@@ -1081,36 +1224,41 @@ fn pausing_fs(
 
 #[test]
 fn close_rejects_a_snapshot_still_being_built() {
-    let (fs, pause, paused, resume) = pausing_fs(
-        &[
-            (
-                "/src/tsconfig.json",
-                r#"{ "extends": "../shared/base", "compilerOptions": { "noLib": true } }"#,
-            ),
-            ("/src/main.ts", "export const value = 1;"),
-            ("/shared/base.json", "{}"),
-        ],
-        "/shared/base",
-    );
-    let project_session = new_project_session(fs, "/");
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
-    pause.armed.store(true, Ordering::SeqCst);
-    std::thread::scope(|scope| {
-        let request = scope.spawn(|| {
-            session.handle_request("createSnapshot", br#"{"openProjects":["/src/tsconfig.json"]}"#)
+    tsrs_compiler::with_session(|db| {
+        let (fs, pause, paused, resume) = pausing_fs(
+            &[
+                (
+                    "/src/tsconfig.json",
+                    r#"{ "extends": "../shared/base", "compilerOptions": { "noLib": true } }"#,
+                ),
+                ("/src/main.ts", "export const value = 1;"),
+                ("/shared/base.json", "{}"),
+            ],
+            "/shared/base",
+        );
+        let project_session = new_project_session(db, fs, "/");
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+        pause.armed.store(true, Ordering::SeqCst);
+        std::thread::scope(|scope| {
+            let request = scope.spawn(|| {
+                session
+                    .handle_request("createSnapshot", br#"{"openProjects":["/src/tsconfig.json"]}"#)
+            });
+            let resume = ResumeOnDrop(resume);
+            paused
+                .recv_timeout(Duration::from_secs(15))
+                .expect("snapshot did not reach config lookup");
+            session.close();
+            drop(resume);
+            let error = request.join().unwrap().expect_err("snapshot published after close");
+            assert!(error.to_string().contains("session is closed"), "{error}");
         });
-        let resume = ResumeOnDrop(resume);
-        paused.recv_timeout(Duration::from_secs(15)).expect("snapshot did not reach config lookup");
-        session.close();
-        drop(resume);
-        let error = request.join().unwrap().expect_err("snapshot published after close");
-        assert!(error.to_string().contains("session is closed"), "{error}");
+        let host = project_session.snapshot_host();
+        assert_eq!(host.program_counter.len(), 0);
+        assert_eq!(host.parse_cache.len(), 0);
+        assert_eq!(host.extended_config_cache.entries.size(), 0);
+        project_session.close();
     });
-    let host = project_session.snapshot_host();
-    assert_eq!(host.program_counter.len(), 0);
-    assert_eq!(host.parse_cache.len(), 0);
-    assert_eq!(host.extended_config_cache.entries.size(), 0);
-    project_session.close();
 }
 
 // Not a Go test. `shared/a.json` extends `./missing` and `c.json`; `./missing` resolves to `missing.json` only while
@@ -1125,85 +1273,88 @@ fn snapshot_parsing_a_chain_another_snapshot_changes(
     reparse: bool,
     release_other_first: bool,
 ) {
-    const SHARED_A: &str = "/home/projects/shared/a.json";
-    const MISSING: &str = "/home/projects/shared/missing.json";
-    const A_EXTENDS: &str = r#"{ "extends": ["./missing", "./c.json"] }"#;
-    const ROOT: &str = r#"{ "extends": "../shared/a.json", "compilerOptions": { "noLib": true } }"#;
-    const PROJECTS: [&str; 4] = [
-        "/home/projects/p0/tsconfig.json",
-        "/home/projects/p1/tsconfig.json",
-        "/home/projects/p2/tsconfig.json",
-        "/home/projects/p3/tsconfig.json",
-    ];
-    let mut files = vec![
-        (PROJECTS[0], ROOT),
-        (PROJECTS[1], ROOT),
-        (PROJECTS[2], ROOT),
-        (PROJECTS[3], ROOT),
-        ("/home/projects/p0/a.ts", "export const a = 0;"),
-        ("/home/projects/p1/a.ts", "export const a = 1;"),
-        ("/home/projects/p2/a.ts", "export const a = 2;"),
-        ("/home/projects/p3/a.ts", "export const a = 3;"),
-        (SHARED_A, if reparse { r#"{ "extends": "./b.json" }"# } else { A_EXTENDS }),
-        ("/home/projects/shared/b.json", r#"{ "compilerOptions": { "strict": true } }"#),
-        ("/home/projects/shared/c.json", r#"{ "extends": "./d" }"#),
-        ("/home/projects/shared/d.json", r#"{ "compilerOptions": { "strict": true } }"#),
-    ];
-    if missing_at_start {
-        files.push((MISSING, "{}"));
-    }
-    let (fs, pause, paused, resume) = pausing_fs(&files, "/shared/d");
-    let project_session = new_project_session(Arc::clone(&fs), "/");
-    let held_session = Session::new_lsp_session(Arc::clone(&project_session), false);
-    let other_session = Session::new_lsp_session(Arc::clone(&project_session), false);
-
-    let mut other_snapshots = Vec::new();
-    if reparse {
-        other_snapshots.push(open_project_in_new_snapshot(&other_session, PROJECTS[0]));
-        fs.write_file(SHARED_A, A_EXTENDS).unwrap();
-        let changed = open_project_in_new_snapshot(&other_session, PROJECTS[1]);
-        release_snapshot(&other_session, changed);
-    }
-    pause.armed.store(true, Ordering::SeqCst);
-    std::thread::scope(|scope| {
-        let held = scope.spawn(|| open_project_in_new_snapshot(&held_session, PROJECTS[2]));
-        // Resumes the held snapshot even when this thread panics first, so the scope can join it.
-        let resume = ResumeOnDrop(resume);
-        paused
-            .recv_timeout(Duration::from_secs(60))
-            .expect("the snapshot never looked for shared/d");
+    tsrs_compiler::with_session(|db| {
+        const SHARED_A: &str = "/home/projects/shared/a.json";
+        const MISSING: &str = "/home/projects/shared/missing.json";
+        const A_EXTENDS: &str = r#"{ "extends": ["./missing", "./c.json"] }"#;
+        const ROOT: &str =
+            r#"{ "extends": "../shared/a.json", "compilerOptions": { "noLib": true } }"#;
+        const PROJECTS: [&str; 4] = [
+            "/home/projects/p0/tsconfig.json",
+            "/home/projects/p1/tsconfig.json",
+            "/home/projects/p2/tsconfig.json",
+            "/home/projects/p3/tsconfig.json",
+        ];
+        let mut files = vec![
+            (PROJECTS[0], ROOT),
+            (PROJECTS[1], ROOT),
+            (PROJECTS[2], ROOT),
+            (PROJECTS[3], ROOT),
+            ("/home/projects/p0/a.ts", "export const a = 0;"),
+            ("/home/projects/p1/a.ts", "export const a = 1;"),
+            ("/home/projects/p2/a.ts", "export const a = 2;"),
+            ("/home/projects/p3/a.ts", "export const a = 3;"),
+            (SHARED_A, if reparse { r#"{ "extends": "./b.json" }"# } else { A_EXTENDS }),
+            ("/home/projects/shared/b.json", r#"{ "compilerOptions": { "strict": true } }"#),
+            ("/home/projects/shared/c.json", r#"{ "extends": "./d" }"#),
+            ("/home/projects/shared/d.json", r#"{ "compilerOptions": { "strict": true } }"#),
+        ];
         if missing_at_start {
-            fs.remove(MISSING).unwrap();
-        } else {
-            fs.write_file(MISSING, "{}").unwrap();
+            files.push((MISSING, "{}"));
         }
-        let other = open_project_in_new_snapshot(&other_session, PROJECTS[3]);
-        if release_other_first {
-            release_snapshot(&other_session, other);
-        } else {
-            other_snapshots.push(other);
+        let (fs, pause, paused, resume) = pausing_fs(&files, "/shared/d");
+        let project_session = new_project_session(db, Arc::clone(&fs), "/");
+        let held_session = Session::new_lsp_session(Arc::clone(&project_session), false);
+        let other_session = Session::new_lsp_session(Arc::clone(&project_session), false);
+
+        let mut other_snapshots = Vec::new();
+        if reparse {
+            other_snapshots.push(open_project_in_new_snapshot(&other_session, PROJECTS[0]));
+            fs.write_file(SHARED_A, A_EXTENDS).unwrap();
+            let changed = open_project_in_new_snapshot(&other_session, PROJECTS[1]);
+            release_snapshot(&other_session, changed);
         }
-        drop(resume);
-        match held.join() {
-            Ok(snapshot) => release_snapshot(&held_session, snapshot),
-            Err(panic) => panic!(
-                "the held snapshot panicked: {}",
-                panic
-                    .downcast_ref::<String>()
-                    .map(String::as_str)
-                    .or_else(|| panic.downcast_ref::<&str>().copied())
-                    .unwrap_or_default()
-            ),
+        pause.armed.store(true, Ordering::SeqCst);
+        std::thread::scope(|scope| {
+            let held = scope.spawn(|| open_project_in_new_snapshot(&held_session, PROJECTS[2]));
+            // Resumes the held snapshot even when this thread panics first, so the scope can join it.
+            let resume = ResumeOnDrop(resume);
+            paused
+                .recv_timeout(Duration::from_secs(60))
+                .expect("the snapshot never looked for shared/d");
+            if missing_at_start {
+                fs.remove(MISSING).unwrap();
+            } else {
+                fs.write_file(MISSING, "{}").unwrap();
+            }
+            let other = open_project_in_new_snapshot(&other_session, PROJECTS[3]);
+            if release_other_first {
+                release_snapshot(&other_session, other);
+            } else {
+                other_snapshots.push(other);
+            }
+            drop(resume);
+            match held.join() {
+                Ok(snapshot) => release_snapshot(&held_session, snapshot),
+                Err(panic) => panic!(
+                    "the held snapshot panicked: {}",
+                    panic
+                        .downcast_ref::<String>()
+                        .map(String::as_str)
+                        .or_else(|| panic.downcast_ref::<&str>().copied())
+                        .unwrap_or_default()
+                ),
+            }
+        });
+        for snapshot in other_snapshots {
+            release_snapshot(&other_session, snapshot);
         }
+        held_session.close();
+        other_session.close();
+        let leaked = project_session.snapshot_host().extended_config_cache.entries.keys();
+        assert!(leaked.is_empty(), "still owned after every snapshot was released: {leaked:?}");
+        project_session.close();
     });
-    for snapshot in other_snapshots {
-        release_snapshot(&other_session, snapshot);
-    }
-    held_session.close();
-    other_session.close();
-    let leaked = project_session.snapshot_host().extended_config_cache.entries.keys();
-    assert!(leaked.is_empty(), "still owned after every snapshot was released: {leaked:?}");
-    project_session.close();
 }
 
 // The other snapshot creates `missing.json`, stores `a.json` listing it and is released while the held snapshot
@@ -1233,42 +1384,51 @@ fn reparse_racing_a_snapshot_that_drops_a_config_releases_its_own_chain() {
 // never released it.
 #[test]
 fn cache_hit_that_reparses_joins_none_of_the_cached_chain() {
-    const SHARED_A: &str = "/home/projects/shared/a.json";
-    const ROOT: &str = r#"{ "extends": "../shared/a.json", "compilerOptions": { "noLib": true } }"#;
-    const PROJECTS: [&str; 3] = [
-        "/home/projects/p0/tsconfig.json",
-        "/home/projects/p1/tsconfig.json",
-        "/home/projects/p2/tsconfig.json",
-    ];
-    const X_HOLDER: &str = "/home/projects/px/tsconfig.json";
-    let (project_session, fs) = setup(&[
-        (PROJECTS[0], ROOT),
-        (PROJECTS[1], ROOT),
-        (PROJECTS[2], ROOT),
-        (X_HOLDER, r#"{ "extends": "../shared/x.json", "compilerOptions": { "noLib": true } }"#),
-        ("/home/projects/p0/a.ts", "export const a = 0;"),
-        ("/home/projects/p1/a.ts", "export const a = 1;"),
-        ("/home/projects/p2/a.ts", "export const a = 2;"),
-        ("/home/projects/px/a.ts", "export const x = 0;"),
-        (SHARED_A, r#"{ "extends": "./b.json" }"#),
-        ("/home/projects/shared/b.json", "{}"),
-        ("/home/projects/shared/x.json", "{}"),
-        ("/home/projects/shared/y.json", "{}"),
-    ]);
-    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+    tsrs_compiler::with_session(|db| {
+        const SHARED_A: &str = "/home/projects/shared/a.json";
+        const ROOT: &str =
+            r#"{ "extends": "../shared/a.json", "compilerOptions": { "noLib": true } }"#;
+        const PROJECTS: [&str; 3] = [
+            "/home/projects/p0/tsconfig.json",
+            "/home/projects/p1/tsconfig.json",
+            "/home/projects/p2/tsconfig.json",
+        ];
+        const X_HOLDER: &str = "/home/projects/px/tsconfig.json";
+        let (project_session, fs) = setup(
+            db,
+            &[
+                (PROJECTS[0], ROOT),
+                (PROJECTS[1], ROOT),
+                (PROJECTS[2], ROOT),
+                (
+                    X_HOLDER,
+                    r#"{ "extends": "../shared/x.json", "compilerOptions": { "noLib": true } }"#,
+                ),
+                ("/home/projects/p0/a.ts", "export const a = 0;"),
+                ("/home/projects/p1/a.ts", "export const a = 1;"),
+                ("/home/projects/p2/a.ts", "export const a = 2;"),
+                ("/home/projects/px/a.ts", "export const x = 0;"),
+                (SHARED_A, r#"{ "extends": "./b.json" }"#),
+                ("/home/projects/shared/b.json", "{}"),
+                ("/home/projects/shared/x.json", "{}"),
+                ("/home/projects/shared/y.json", "{}"),
+            ],
+        );
+        let session = Session::new_lsp_session(Arc::clone(&project_session), false);
 
-    let anchor = open_project_in_new_snapshot(&session, PROJECTS[0]);
-    fs.write_file(SHARED_A, r#"{ "extends": ["./x", "./y.json"] }"#).unwrap();
-    let changed = open_project_in_new_snapshot(&session, PROJECTS[1]);
-    let x_holder = open_project_in_new_snapshot(&session, X_HOLDER);
-    release_snapshot(&session, changed);
-    fs.write_file("/home/projects/shared/x", "{}").unwrap();
-    let snapshot = open_project_in_new_snapshot(&session, PROJECTS[2]);
-    for snapshot in [snapshot, x_holder, anchor] {
-        release_snapshot(&session, snapshot);
-    }
-    session.close();
-    let leaked = project_session.snapshot_host().extended_config_cache.entries.keys();
-    assert!(leaked.is_empty(), "still owned after every snapshot was released: {leaked:?}");
-    project_session.close();
+        let anchor = open_project_in_new_snapshot(&session, PROJECTS[0]);
+        fs.write_file(SHARED_A, r#"{ "extends": ["./x", "./y.json"] }"#).unwrap();
+        let changed = open_project_in_new_snapshot(&session, PROJECTS[1]);
+        let x_holder = open_project_in_new_snapshot(&session, X_HOLDER);
+        release_snapshot(&session, changed);
+        fs.write_file("/home/projects/shared/x", "{}").unwrap();
+        let snapshot = open_project_in_new_snapshot(&session, PROJECTS[2]);
+        for snapshot in [snapshot, x_holder, anchor] {
+            release_snapshot(&session, snapshot);
+        }
+        session.close();
+        let leaked = project_session.snapshot_host().extended_config_cache.entries.keys();
+        assert!(leaked.is_empty(), "still owned after every snapshot was released: {leaked:?}");
+        project_session.close();
+    });
 }

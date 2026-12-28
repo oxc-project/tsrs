@@ -83,10 +83,10 @@ pub(crate) fn get_new_line_or_default_from_context(ctx: &FormatContext) -> Strin
 }
 
 // api.go:58
-fn format_span(
+fn format_span<'db>(
     ctx: &FormatContext,
     span: TextRange,
-    file: P<SourceFile>,
+    file: P<'db, SourceFile<'db>>,
     kind: FormatRequestKind,
 ) -> Vec<TextChange> {
     // find the smallest node that fully wraps the range and compute the initial indentation for the node
@@ -105,6 +105,7 @@ fn format_span(
         file,
     );
     new_formatting_scanner(
+        file.db,
         &storage,
         file.text(),
         file.language_variant(),
@@ -117,10 +118,10 @@ fn format_span(
 // FormatNodeGivenIndentation formats a printed fragment using node as its traversal
 // root and file as its text context, including comments outside the node's range.
 // api.go:83
-pub fn format_node_given_indentation(
+pub fn format_node_given_indentation<'db>(
     ctx: &FormatContext,
-    node: P<Node>,
-    file: P<SourceFile>,
+    node: P<'db, Node<'db>>,
+    file: P<'db, SourceFile<'db>>,
     language_variant: LanguageVariant,
     initial_indentation: i32,
     delta: i32,
@@ -141,6 +142,7 @@ pub fn format_node_given_indentation(
         file,
     );
     new_formatting_scanner(
+        file.db,
         &storage,
         file.text(),
         language_variant,
@@ -151,10 +153,10 @@ pub fn format_node_given_indentation(
 }
 
 // api.go:101
-fn format_node_lines(
+fn format_node_lines<'db>(
     ctx: &FormatContext,
-    source_file: P<SourceFile>,
-    node: Option<P<Node>>,
+    source_file: P<'db, SourceFile<'db>>,
+    node: Option<P<'db, Node<'db>>>,
     request_kind: FormatRequestKind,
 ) -> Vec<TextChange> {
     let Some(node) = node else {
@@ -168,7 +170,10 @@ fn format_node_lines(
 }
 
 // api.go:111
-pub fn format_document(ctx: &FormatContext, source_file: P<SourceFile>) -> Vec<TextChange> {
+pub fn format_document<'db>(
+    ctx: &FormatContext,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Vec<TextChange> {
     format_span(
         ctx,
         TextRange::new(
@@ -181,9 +186,9 @@ pub fn format_document(ctx: &FormatContext, source_file: P<SourceFile>) -> Vec<T
 }
 
 // api.go:115
-pub fn format_selection(
+pub fn format_selection<'db>(
     ctx: &FormatContext,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     start: u32,
     end: u32,
 ) -> Vec<TextChange> {
@@ -196,9 +201,9 @@ pub fn format_selection(
 }
 
 // api.go:119
-pub(crate) fn format_on_opening_curly(
+pub(crate) fn format_on_opening_curly<'db>(
     ctx: &FormatContext,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     position: u32,
 ) -> Vec<TextChange> {
     let Some(opening_curly) =
@@ -231,9 +236,9 @@ pub(crate) fn format_on_opening_curly(
 }
 
 // api.go:142
-pub(crate) fn format_on_closing_curly(
+pub(crate) fn format_on_closing_curly<'db>(
     ctx: &FormatContext,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     position: u32,
 ) -> Vec<TextChange> {
     let preceding_token =
@@ -247,9 +252,9 @@ pub(crate) fn format_on_closing_curly(
 }
 
 // api.go:147
-pub(crate) fn format_on_semicolon(
+pub(crate) fn format_on_semicolon<'db>(
     ctx: &FormatContext,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     position: u32,
 ) -> Vec<TextChange> {
     let semicolon =
@@ -263,9 +268,9 @@ pub(crate) fn format_on_semicolon(
 }
 
 // api.go:152
-pub fn format_on_enter(
+pub(crate) fn format_on_enter<'db>(
     ctx: &FormatContext,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     position: u32,
 ) -> Vec<TextChange> {
     let line = scanner::get_ecma_line_of_position(source_file.get(), position);

@@ -10,20 +10,24 @@ use tsrs_ast::{
 use tsrs_core::{P, binary_search_unique_func, index_bytes, map_non_nil, stringutil};
 use tsrs_scanner::{self as scanner, Scanner};
 
-pub type VisitNodeFn = Rc<dyn Fn(Option<P<Node>>, &mut NodeVisitor) -> Option<P<Node>>>;
-pub type VisitNodesFn = Rc<dyn Fn(Option<P<NodeList>>, &mut NodeVisitor) -> Option<P<NodeList>>>;
+pub type VisitNodeFn<'db> =
+    Rc<dyn Fn(Option<P<'db, Node<'db>>>, &mut NodeVisitor<'db>) -> Option<P<'db, Node<'db>>> + 'db>;
+pub type VisitNodesFn<'db> = Rc<
+    dyn Fn(Option<P<'db, NodeList<'db>>>, &mut NodeVisitor<'db>) -> Option<P<'db, NodeList<'db>>>
+        + 'db,
+>;
 
 // tokens.go:12
-fn should_rescan_less_than_less_than_token(
+fn should_rescan_less_than_less_than_token<'db>(
     _s: &Scanner,
-    containing_node: P<Node>,
+    containing_node: P<'db, Node<'db>>,
     token: Kind,
 ) -> bool {
     token == Kind::LessThanLessThanToken && ast::is_jsx_child(containing_node)
 }
 
 // tokens.go:16
-fn scan_navigation_token(s: &mut Scanner, containing_node: P<Node>) -> Kind {
+fn scan_navigation_token<'db>(s: &mut Scanner, containing_node: P<'db, Node<'db>>) -> Kind {
     let token = s.token();
     if should_rescan_less_than_less_than_token(s, containing_node, token) {
         return s.re_scan_jsx_token(true /*allowMultilineJsxText*/);
@@ -32,12 +36,15 @@ fn scan_navigation_token(s: &mut Scanner, containing_node: P<Node>) -> Kind {
 }
 
 // tokens.go:24
-pub fn get_touching_property_name(source_file: P<SourceFile>, position: u32) -> P<Node> {
+pub fn get_touching_property_name<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    position: u32,
+) -> P<'db, Node<'db>> {
     get_token_at_position_worker(
         source_file,
         position,
         false, /*allowPositionInLeadingTrivia*/
-        Some(|node: P<Node>| {
+        Some(|node: P<'db, Node<'db>>| {
             ast::is_property_name_literal(node)
                 || ast::is_keyword_kind(node.kind())
                 || ast::is_private_identifier(node)
@@ -46,11 +53,11 @@ pub fn get_touching_property_name(source_file: P<SourceFile>, position: u32) -> 
 }
 
 // tokens.go:32
-pub fn get_possible_symbol_reference_nodes(
-    source_file: P<SourceFile>,
+pub fn get_possible_symbol_reference_nodes<'db>(
+    source_file: P<'db, SourceFile<'db>>,
     symbol_name: &str,
-    container: Option<P<Node>>,
-) -> Vec<P<Node>> {
+    container: Option<P<'db, Node<'db>>>,
+) -> Vec<P<'db, Node<'db>>> {
     map_non_nil(
         &get_possible_symbol_reference_positions(source_file, symbol_name, container),
         |&pos| {
@@ -64,10 +71,10 @@ pub fn get_possible_symbol_reference_nodes(
 }
 
 // tokens.go:41
-pub fn get_possible_symbol_reference_positions(
-    source_file: P<SourceFile>,
+pub fn get_possible_symbol_reference_positions<'db>(
+    source_file: P<'db, SourceFile<'db>>,
     symbol_name: &str,
-    container: Option<P<Node>>,
+    container: Option<P<'db, Node<'db>>>,
 ) -> Vec<u32> {
     let mut positions = Vec::new();
 
@@ -122,7 +129,10 @@ pub fn get_possible_symbol_reference_positions(
 }
 
 // tokens.go:30
-pub fn get_touching_token(source_file: P<SourceFile>, position: u32) -> P<Node> {
+pub fn get_touching_token<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    position: u32,
+) -> P<'db, Node<'db>> {
     get_token_at_position_worker(
         source_file,
         position,
@@ -132,7 +142,10 @@ pub fn get_touching_token(source_file: P<SourceFile>, position: u32) -> P<Node> 
 }
 
 // tokens.go:34
-pub fn get_token_at_position(source_file: P<SourceFile>, position: u32) -> P<Node> {
+pub fn get_token_at_position<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    position: u32,
+) -> P<'db, Node<'db>> {
     get_token_at_position_worker(
         source_file,
         position,
@@ -141,20 +154,20 @@ pub fn get_token_at_position(source_file: P<SourceFile>, position: u32) -> P<Nod
     )
 }
 
-struct TokenAtPositionState {
-    next: Cell<Option<P<Node>>>,
-    prev_subtree: Cell<Option<P<Node>>>,
+struct TokenAtPositionState<'db> {
+    next: Cell<Option<P<'db, Node<'db>>>>,
+    prev_subtree: Cell<Option<P<'db, Node<'db>>>>,
     left: Cell<u32>,
-    node_after_left: Cell<Option<P<Node>>>,
+    node_after_left: Cell<Option<P<'db, Node<'db>>>>,
 }
 
 // tokens.go:38
-fn get_token_at_position_worker(
-    source_file: P<SourceFile>,
+fn get_token_at_position_worker<'db>(
+    source_file: P<'db, SourceFile<'db>>,
     position: u32,
     allow_position_in_leading_trivia: bool,
-    include_preceding_token_at_end_position: Option<fn(P<Node>) -> bool>,
-) -> P<Node> {
+    include_preceding_token_at_end_position: Option<fn(P<'db, Node<'db>>) -> bool>,
+) -> P<'db, Node<'db>> {
     // getTokenAtPosition returns a token at the given position in the source file.
     // The token can be a real node in the AST, or a synthesized token constructed
     // with information from the scanner. Synthesized tokens are only created when
@@ -181,25 +194,26 @@ fn get_token_at_position_worker(
     });
     let mut current = source_file.as_node();
 
-    let get_included_preceding_token = move |subtree: P<Node>| -> Option<P<Node>> {
-        let child = find_preceding_token_ex(
-            source_file,
-            position,
-            Some(subtree),
-            false, /*excludeJSDoc*/
-        );
-        if let Some(child) = child
-            && child.end().source_offset() == Some(position)
-            && include_preceding_token_at_end_position.unwrap()(child)
-        {
-            return Some(child);
-        }
-        None
-    };
+    let get_included_preceding_token =
+        move |subtree: P<'db, Node<'db>>| -> Option<P<'db, Node<'db>>> {
+            let child = find_preceding_token_ex(
+                source_file,
+                position,
+                Some(subtree),
+                false, /*excludeJSDoc*/
+            );
+            if let Some(child) = child
+                && child.end().source_offset() == Some(position)
+                && include_preceding_token_at_end_position.unwrap()(child)
+            {
+                return Some(child);
+            }
+            None
+        };
 
     let test_node = {
         let st = Rc::clone(&st);
-        Rc::new(move |node: P<Node>| -> Ordering {
+        Rc::new(move |node: P<'db, Node<'db>>| -> Ordering {
             let node_end = node.end().expect_source("parsed nodes have source positions");
             if node.kind() != Kind::EndOfFile
                 && node_end == position
@@ -236,125 +250,138 @@ fn get_token_at_position_worker(
     // We zero in on the node that contains the target position by visiting each
     // child and JSDoc comment of the current node. Node children are walked in
     // order, while node lists are binary searched.
-    let visit_node: VisitNodeFn = {
+    let visit_node: VisitNodeFn<'db> = {
         let st = Rc::clone(&st);
         let test_node = Rc::clone(&test_node);
-        Rc::new(move |node: Option<P<Node>>, _: &mut NodeVisitor| -> Option<P<Node>> {
-            // We can't abort visiting children, so once a match is found, we set `next`
-            // and do nothing on subsequent visits.
-            let node = node?;
-            if node.flags().intersects(NodeFlags::Reparsed) {
-                return Some(node);
-            }
-            if st.node_after_left.get().is_none() {
-                st.node_after_left.set(Some(node));
-            }
-            if st.next.get().is_none() {
-                let result = test_node(node);
-                match result {
-                    Ordering::Less => {
-                        if !ast::is_jsdoc_kind(node.kind()) {
-                            // We can't move the left boundary into or beyond JSDoc,
-                            // because we may end up returning the token after this JSDoc,
-                            // constructing it with the scanner, and we need to include
-                            // all its leading trivia in its position.
-                            st.left.set(
-                                node.end().expect_source("parsed nodes have source positions"),
-                            );
-                        }
-                        st.node_after_left.set(None);
-                    }
-                    Ordering::Equal => st.next.set(Some(node)),
-                    Ordering::Greater => {}
+        Rc::new(
+            move |node: Option<P<'db, Node<'db>>>,
+                  _: &mut NodeVisitor<'db>|
+                  -> Option<P<'db, Node<'db>>> {
+                // We can't abort visiting children, so once a match is found, we set `next`
+                // and do nothing on subsequent visits.
+                let node = node?;
+                if node.flags().intersects(NodeFlags::Reparsed) {
+                    return Some(node);
                 }
-            }
-            Some(node)
-        })
-    };
-
-    let visit_node_list: VisitNodesFn = {
-        let st = Rc::clone(&st);
-        Rc::new(move |node_list: Option<P<NodeList>>, _: &mut NodeVisitor| -> Option<P<NodeList>> {
-            let Some(list) = node_list else {
-                return node_list;
-            };
-            if list.nodes().is_empty() {
-                return node_list;
-            }
-            if st.node_after_left.get().is_none()
-                && let Some(node) = list.nodes().iter().find_map(|&node| {
-                    if node.flags().intersects(NodeFlags::Reparsed) { None } else { Some(node) }
-                })
-            {
-                st.node_after_left.set(Some(node));
-            }
-            if st.next.get().is_none() {
-                let list_end = list.end().expect_source("parsed lists have source positions");
-                if list_end == position && include_preceding_token_at_end_position.is_some() {
-                    st.left.set(list_end);
-                    st.node_after_left.set(None);
-                    for &v in list.nodes().iter().rev() {
-                        if !v.flags().intersects(NodeFlags::Reparsed) {
-                            st.prev_subtree.set(Some(v));
-                            break;
-                        }
-                    }
-                } else if list_end <= position {
-                    st.left.set(list_end);
-                    st.node_after_left.set(None);
-                } else if list.pos().expect_source("parsed lists have source positions") <= position
-                {
-                    let all_nodes: &'static [P<Node>] = list.nodes();
-                    let (mut index, mut match_) =
-                        binary_search_unique_func(all_nodes, |middle, node| {
-                            if node.flags().intersects(NodeFlags::Reparsed) {
-                                return Ordering::Equal;
-                            }
-                            let cmp = test_node(*node);
-                            if cmp.is_lt() {
+                if st.node_after_left.get().is_none() {
+                    st.node_after_left.set(Some(node));
+                }
+                if st.next.get().is_none() {
+                    let result = test_node(node);
+                    match result {
+                        Ordering::Less => {
+                            if !ast::is_jsdoc_kind(node.kind()) {
+                                // We can't move the left boundary into or beyond JSDoc,
+                                // because we may end up returning the token after this JSDoc,
+                                // constructing it with the scanner, and we need to include
+                                // all its leading trivia in its position.
                                 st.left.set(
                                     node.end().expect_source("parsed nodes have source positions"),
                                 );
-                                st.node_after_left.set(None);
-                                for &n in &all_nodes[middle + 1..] {
-                                    if !n.flags().intersects(NodeFlags::Reparsed) {
-                                        st.node_after_left.set(Some(n));
-                                        break;
+                            }
+                            st.node_after_left.set(None);
+                        }
+                        Ordering::Equal => st.next.set(Some(node)),
+                        Ordering::Greater => {}
+                    }
+                }
+                Some(node)
+            },
+        )
+    };
+
+    let visit_node_list: VisitNodesFn<'db> = {
+        let st = Rc::clone(&st);
+        Rc::new(
+            move |node_list: Option<P<'db, NodeList<'db>>>,
+                  _: &mut NodeVisitor<'db>|
+                  -> Option<P<'db, NodeList<'db>>> {
+                let Some(list) = node_list else {
+                    return node_list;
+                };
+                if list.nodes().is_empty() {
+                    return node_list;
+                }
+                if st.node_after_left.get().is_none()
+                    && let Some(node) = list.nodes().iter().find_map(|&node| {
+                        if node.flags().intersects(NodeFlags::Reparsed) { None } else { Some(node) }
+                    })
+                {
+                    st.node_after_left.set(Some(node));
+                }
+                if st.next.get().is_none() {
+                    let list_end = list.end().expect_source("parsed lists have source positions");
+                    if list_end == position && include_preceding_token_at_end_position.is_some() {
+                        st.left.set(list_end);
+                        st.node_after_left.set(None);
+                        for &v in list.nodes().iter().rev() {
+                            if !v.flags().intersects(NodeFlags::Reparsed) {
+                                st.prev_subtree.set(Some(v));
+                                break;
+                            }
+                        }
+                    } else if list_end <= position {
+                        st.left.set(list_end);
+                        st.node_after_left.set(None);
+                    } else if list.pos().expect_source("parsed lists have source positions")
+                        <= position
+                    {
+                        let all_nodes: &'db [P<'db, Node<'db>>] = list.nodes();
+                        let (mut index, mut match_) =
+                            binary_search_unique_func(all_nodes, |middle, node| {
+                                if node.flags().intersects(NodeFlags::Reparsed) {
+                                    return Ordering::Equal;
+                                }
+                                let cmp = test_node(*node);
+                                if cmp.is_lt() {
+                                    st.left.set(
+                                        node.end()
+                                            .expect_source("parsed nodes have source positions"),
+                                    );
+                                    st.node_after_left.set(None);
+                                    for &n in &all_nodes[middle + 1..] {
+                                        if !n.flags().intersects(NodeFlags::Reparsed) {
+                                            st.node_after_left.set(Some(n));
+                                            break;
+                                        }
                                     }
                                 }
-                            }
-                            cmp
-                        });
-                    let mut nodes: Vec<P<Node>> = all_nodes.to_vec();
-                    if match_ && nodes[index].flags().intersects(NodeFlags::Reparsed) {
-                        // filter and search again
-                        nodes.retain(|node| !node.flags().intersects(NodeFlags::Reparsed));
-                        let nodes_ref = &nodes;
-                        (index, match_) = binary_search_unique_func(nodes_ref, |middle, node| {
-                            let cmp = test_node(*node);
-                            if cmp.is_lt() {
-                                st.left.set(
-                                    node.end().expect_source("parsed nodes have source positions"),
-                                );
-                                if middle + 1 < nodes_ref.len() {
-                                    st.node_after_left.set(Some(nodes_ref[middle + 1]));
-                                } else {
-                                    st.node_after_left.set(None);
-                                }
-                            }
-                            cmp
-                        });
-                    }
-                    if match_ {
-                        st.next.set(Some(nodes[index]));
+                                cmp
+                            });
+                        let mut nodes: Vec<P<'db, Node<'db>>> = all_nodes.to_vec();
+                        if match_ && nodes[index].flags().intersects(NodeFlags::Reparsed) {
+                            // filter and search again
+                            nodes.retain(|node| !node.flags().intersects(NodeFlags::Reparsed));
+                            let nodes_ref = &nodes;
+                            (index, match_) =
+                                binary_search_unique_func(nodes_ref, |middle, node| {
+                                    let cmp = test_node(*node);
+                                    if cmp.is_lt() {
+                                        st.left.set(
+                                            node.end().expect_source(
+                                                "parsed nodes have source positions",
+                                            ),
+                                        );
+                                        if middle + 1 < nodes_ref.len() {
+                                            st.node_after_left.set(Some(nodes_ref[middle + 1]));
+                                        } else {
+                                            st.node_after_left.set(None);
+                                        }
+                                    }
+                                    cmp
+                                });
+                        }
+                        if match_ {
+                            st.next.set(Some(nodes[index]));
+                        }
                     }
                 }
-            }
-            node_list
-        })
+                node_list
+            },
+        )
     };
 
-    let mut visitor = get_node_visitor(Some(visit_node), Some(visit_node_list));
+    let mut visitor = get_node_visitor(source_file.db, Some(visit_node), Some(visit_node_list));
     loop {
         visit_each_child_and_jsdoc_worker(current, source_file, &mut visitor);
         // If prevSubtree was set on the last iteration, it ends at the target position.
@@ -456,9 +483,9 @@ fn get_token_at_position_worker(
 }
 
 // tokens.go:276
-fn get_position(
-    node: P<Node>,
-    source_file: P<SourceFile>,
+fn get_position<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
     allow_position_in_leading_trivia: bool,
 ) -> u32 {
     if allow_position_in_leading_trivia {
@@ -468,24 +495,24 @@ fn get_position(
 }
 
 // tokens.go:313
-pub fn visit_each_child_and_jsdoc(
-    node: P<Node>,
-    source_file: P<SourceFile>,
-    visit_node: Option<VisitNodeFn>,
-    visit_nodes: Option<VisitNodesFn>,
+pub fn visit_each_child_and_jsdoc<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    visit_node: Option<VisitNodeFn<'db>>,
+    visit_nodes: Option<VisitNodesFn<'db>>,
 ) {
     visit_each_child_and_jsdoc_worker(
         node,
         source_file,
-        &mut get_node_visitor(visit_node, visit_nodes),
+        &mut get_node_visitor(source_file.db, visit_node, visit_nodes),
     );
 }
 
 // tokens.go:322
-fn visit_each_child_and_jsdoc_worker(
-    node: P<Node>,
-    source_file: P<SourceFile>,
-    visitor: &mut NodeVisitor,
+fn visit_each_child_and_jsdoc_worker<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+    visitor: &mut NodeVisitor<'db>,
 ) {
     for &jsdoc in node.jsdoc(Some(source_file.get())) {
         match visitor.hooks.visit_node.clone() {
@@ -506,35 +533,38 @@ fn visit_each_child_and_jsdoc_worker(
 // If the leftmost token satisfying `position < token.End()` is invalid, or if position
 // is in the trivia of that leftmost token,
 // we will find the rightmost valid token with `token.End() <= position`.
-pub fn find_preceding_token(source_file: P<SourceFile>, position: u32) -> Option<P<Node>> {
+pub fn find_preceding_token<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    position: u32,
+) -> Option<P<'db, Node<'db>>> {
     find_preceding_token_ex(source_file, position, None, false)
 }
 
 // tokens.go:343
-pub fn find_preceding_token_ex(
-    source_file: P<SourceFile>,
+pub fn find_preceding_token_ex<'db>(
+    source_file: P<'db, SourceFile<'db>>,
     position: u32,
-    start_node: Option<P<Node>>,
+    start_node: Option<P<'db, Node<'db>>>,
     exclude_jsdoc: bool,
-) -> Option<P<Node>> {
-    fn find(
-        source_file: P<SourceFile>,
+) -> Option<P<'db, Node<'db>>> {
+    fn find<'db>(
+        source_file: P<'db, SourceFile<'db>>,
         position: u32,
         exclude_jsdoc: bool,
-        n: P<Node>,
-    ) -> Option<P<Node>> {
+        n: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if ast::is_non_whitespace_token(n) && n.kind() != Kind::EndOfFile {
             return Some(n);
         }
 
         // `foundChild` is the leftmost node that contains the target position.
         // `prevChild` is the last visited child of the current node.
-        let found_child: Rc<Cell<Option<P<Node>>>> = Rc::new(Cell::new(None));
-        let prev_child: Rc<Cell<Option<P<Node>>>> = Rc::new(Cell::new(None));
-        let visit_node: VisitNodeFn = {
+        let found_child: Rc<Cell<Option<P<'db, Node<'db>>>>> = Rc::new(Cell::new(None));
+        let prev_child: Rc<Cell<Option<P<'db, Node<'db>>>>> = Rc::new(Cell::new(None));
+        let visit_node: VisitNodeFn<'db> = {
             let found_child = Rc::clone(&found_child);
             let prev_child = Rc::clone(&prev_child);
-            Rc::new(move |node: Option<P<Node>>, _: &mut NodeVisitor| {
+            Rc::new(move |node: Option<P<'db, Node<'db>>>, _: &mut NodeVisitor<'db>| {
                 // skip synthesized nodes (that will exist now because of jsdoc handling)
                 let Some(nd) = node else {
                     return node;
@@ -558,9 +588,9 @@ pub fn find_preceding_token_ex(
                 node
             })
         };
-        let visit_nodes: VisitNodesFn = {
+        let visit_nodes: VisitNodesFn<'db> = {
             let found_child = Rc::clone(&found_child);
-            Rc::new(move |node_list: Option<P<NodeList>>, _: &mut NodeVisitor| {
+            Rc::new(move |node_list: Option<P<'db, NodeList<'db>>>, _: &mut NodeVisitor<'db>| {
                 if found_child.get().is_some() {
                     return node_list;
                 }
@@ -623,7 +653,7 @@ pub fn find_preceding_token_ex(
                 if position >= found_child.pos().expect_source("parsed nodes have source positions")
                 {
                     // Find jsdoc preceding the foundChild.
-                    let mut js_doc: Option<P<Node>> = None;
+                    let mut js_doc: Option<P<'db, Node<'db>>> = None;
                     let node_jsdoc = n.jsdoc(Some(source_file.get()));
                     if let Some(n) =
                         node_jsdoc.iter().rev().into_iter().find_map(|&n| {
@@ -692,7 +722,10 @@ pub fn find_preceding_token_ex(
 }
 
 // tokens.go:465
-fn is_valid_preceding_node(node: P<Node>, source_file: P<SourceFile>) -> bool {
+fn is_valid_preceding_node<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> bool {
     if node.kind() == Kind::EndOfFile {
         return !node.jsdoc(Some(source_file.get())).is_empty();
     }
@@ -704,25 +737,29 @@ fn is_valid_preceding_node(node: P<Node>, source_file: P<SourceFile>) -> bool {
 }
 
 // tokens.go:474
-pub fn get_start_of_node(node: P<Node>, file: P<SourceFile>, include_jsdoc: bool) -> u32 {
+pub fn get_start_of_node<'db>(
+    node: P<'db, Node<'db>>,
+    file: P<'db, SourceFile<'db>>,
+    include_jsdoc: bool,
+) -> u32 {
     scanner::get_token_pos_of_node(node, file, include_jsdoc)
 }
 
 // tokens.go:480
 // Looks for rightmost valid token in the range [startPos, endPos).
 // If position is >= 0, looks for rightmost valid token that precedes or touches that position.
-fn find_rightmost_valid_token(
+fn find_rightmost_valid_token<'db>(
     end_pos: u32,
-    source_file: P<SourceFile>,
-    containing_node: P<Node>,
+    source_file: P<'db, SourceFile<'db>>,
+    containing_node: P<'db, Node<'db>>,
     position: Option<u32>,
     exclude_jsdoc: bool,
-) -> Option<P<Node>> {
-    fn should_visit_node(
-        node: P<Node>,
+) -> Option<P<'db, Node<'db>>> {
+    fn should_visit_node<'db>(
+        node: P<'db, Node<'db>>,
         end_pos: u32,
         position: u32,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
         exclude_jsdoc: bool,
     ) -> bool {
         // Node is synthetic or out of the desired range: don't visit it.
@@ -730,28 +767,28 @@ fn find_rightmost_valid_token(
             || node.end().expect_source("parsed nodes have source positions") > end_pos
             || get_start_of_node(node, source_file, !exclude_jsdoc /*includeJSDoc*/) >= position)
     }
-    fn find(
-        n: Option<P<Node>>,
+    fn find<'db>(
+        n: Option<P<'db, Node<'db>>>,
         mut end_pos: u32,
-        source_file: P<SourceFile>,
-        containing_node: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        containing_node: P<'db, Node<'db>>,
         position: u32,
         exclude_jsdoc: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let n = n?;
         if ast::is_non_whitespace_token(n) {
             return Some(n);
         }
 
-        let rightmost_valid_node: Rc<Cell<Option<P<Node>>>> = Rc::new(Cell::new(None));
-        let rightmost_visited_nodes: Rc<RefCell<Vec<P<Node>>>> =
+        let rightmost_valid_node: Rc<Cell<Option<P<'db, Node<'db>>>>> = Rc::new(Cell::new(None));
+        let rightmost_visited_nodes: Rc<RefCell<Vec<P<'db, Node<'db>>>>> =
             Rc::new(RefCell::new(Vec::with_capacity(1))); // Nodes after the last valid node.
         let has_children: Rc<Cell<bool>> = Rc::new(Cell::new(false));
-        let visit_node: VisitNodeFn = {
+        let visit_node: VisitNodeFn<'db> = {
             let rightmost_valid_node = Rc::clone(&rightmost_valid_node);
             let rightmost_visited_nodes = Rc::clone(&rightmost_visited_nodes);
             let has_children = Rc::clone(&has_children);
-            Rc::new(move |node: Option<P<Node>>, _: &mut NodeVisitor| {
+            Rc::new(move |node: Option<P<'db, Node<'db>>>, _: &mut NodeVisitor<'db>| {
                 let Some(nd) = node else {
                     return node;
                 };
@@ -770,11 +807,11 @@ fn find_rightmost_valid_token(
                 node
             })
         };
-        let visit_nodes: VisitNodesFn = {
+        let visit_nodes: VisitNodesFn<'db> = {
             let rightmost_valid_node = Rc::clone(&rightmost_valid_node);
             let rightmost_visited_nodes = Rc::clone(&rightmost_visited_nodes);
             let has_children = Rc::clone(&has_children);
-            Rc::new(move |node_list: Option<P<NodeList>>, _: &mut NodeVisitor| {
+            Rc::new(move |node_list: Option<P<'db, NodeList<'db>>>, _: &mut NodeVisitor<'db>| {
                 if let Some(list) = node_list
                     && !list.nodes().is_empty()
                 {
@@ -825,8 +862,8 @@ fn find_rightmost_valid_token(
             };
             let storage = scanner::TokenStorage::default();
             let mut scanner = storage.scanner_for_source_file(&source_file, start_pos);
-            let mut tokens: Vec<P<Node>> = Vec::new();
-            let visited: Vec<P<Node>> = rightmost_visited_nodes.borrow().clone();
+            let mut tokens: Vec<P<'db, Node<'db>>> = Vec::new();
+            let visited: Vec<P<'db, Node<'db>>> = rightmost_visited_nodes.borrow().clone();
             for visited_node in visited {
                 // Trailing tokens that occur before this node.
                 let visited_pos =
@@ -912,12 +949,16 @@ fn find_rightmost_valid_token(
 }
 
 // tokens.go:622
-pub fn find_next_token(
-    previous_token: P<Node>,
-    parent: P<Node>,
-    file: P<SourceFile>,
-) -> Option<P<Node>> {
-    fn find(n: P<Node>, previous_token: P<Node>, file: P<SourceFile>) -> Option<P<Node>> {
+pub fn find_next_token<'db>(
+    previous_token: P<'db, Node<'db>>,
+    parent: P<'db, Node<'db>>,
+    file: P<'db, SourceFile<'db>>,
+) -> Option<P<'db, Node<'db>>> {
+    fn find<'db>(
+        n: P<'db, Node<'db>>,
+        previous_token: P<'db, Node<'db>>,
+        file: P<'db, SourceFile<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let previous_pos = previous_token.pos().expect_source("parsed nodes have source positions");
         let previous_end = previous_token.end().expect_source("parsed nodes have source positions");
         if ast::is_token_kind(n.kind()) && n.pos().source_offset() == Some(previous_end) {
@@ -925,10 +966,10 @@ pub fn find_next_token(
             return Some(n);
         }
         // Node that contains `previousToken` or occurs immediately after it.
-        let found_node: Rc<Cell<Option<P<Node>>>> = Rc::new(Cell::new(None));
-        let visit_node: VisitNodeFn = {
+        let found_node: Rc<Cell<Option<P<'db, Node<'db>>>>> = Rc::new(Cell::new(None));
+        let visit_node: VisitNodeFn<'db> = {
             let found_node = Rc::clone(&found_node);
-            Rc::new(move |node: Option<P<Node>>, _: &mut NodeVisitor| {
+            Rc::new(move |node: Option<P<'db, Node<'db>>>, _: &mut NodeVisitor<'db>| {
                 if let Some(nd) = node
                     && !nd.flags().intersects(NodeFlags::Reparsed)
                     && nd.pos().expect_source("parsed nodes have source positions") <= previous_end
@@ -939,9 +980,9 @@ pub fn find_next_token(
                 node
             })
         };
-        let visit_nodes: VisitNodesFn = {
+        let visit_nodes: VisitNodesFn<'db> = {
             let found_node = Rc::clone(&found_node);
-            Rc::new(move |node_list: Option<P<NodeList>>, _: &mut NodeVisitor| {
+            Rc::new(move |node_list: Option<P<'db, NodeList<'db>>>, _: &mut NodeVisitor<'db>| {
                 if let Some(list) = node_list
                     && !list.nodes().is_empty()
                     && found_node.get().is_none()
@@ -1014,22 +1055,24 @@ pub fn find_next_token(
 }
 
 // tokens.go:691
-fn get_node_visitor(
-    visit_node: Option<VisitNodeFn>,
-    visit_nodes: Option<VisitNodesFn>,
-) -> NodeVisitor {
-    let wrapped_visit_node: Option<VisitNodeFn> = visit_node.map(|visit_node| -> VisitNodeFn {
-        Rc::new(move |n: Option<P<Node>>, v: &mut NodeVisitor| {
-            if ast::is_jsdoc_single_comment_node_comment(n) {
-                return n;
-            }
-            visit_node(n, v)
-        })
-    });
+fn get_node_visitor<'db>(
+    db: tsrs_ast::Db<'db>,
+    visit_node: Option<VisitNodeFn<'db>>,
+    visit_nodes: Option<VisitNodesFn<'db>>,
+) -> NodeVisitor<'db> {
+    let wrapped_visit_node: Option<VisitNodeFn<'db>> =
+        visit_node.map(|visit_node| -> VisitNodeFn<'db> {
+            Rc::new(move |n: Option<P<'db, Node<'db>>>, v: &mut NodeVisitor<'db>| {
+                if ast::is_jsdoc_single_comment_node_comment(n) {
+                    return n;
+                }
+                visit_node(n, v)
+            })
+        });
 
-    let wrapped_visit_nodes: Option<VisitNodesFn> =
-        visit_nodes.map(|visit_nodes| -> VisitNodesFn {
-            Rc::new(move |n: Option<P<NodeList>>, v: &mut NodeVisitor| {
+    let wrapped_visit_nodes: Option<VisitNodesFn<'db>> =
+        visit_nodes.map(|visit_nodes| -> VisitNodesFn<'db> {
+            Rc::new(move |n: Option<P<'db, NodeList<'db>>>, v: &mut NodeVisitor<'db>| {
                 if ast::is_jsdoc_single_comment_node_list(n) {
                     return n;
                 }
@@ -1039,16 +1082,19 @@ fn get_node_visitor(
 
     let visit_modifiers = {
         let wrapped_visit_nodes = wrapped_visit_nodes.clone();
-        Rc::new(move |modifiers: Option<P<ModifierList>>, visitor: &mut NodeVisitor| {
-            if let Some(m) = modifiers {
-                wrapped_visit_nodes.as_ref().unwrap()(Some(m.list), visitor);
-            }
-            modifiers
-        })
+        Rc::new(
+            move |modifiers: Option<P<'db, ModifierList<'db>>>, visitor: &mut NodeVisitor<'db>| {
+                if let Some(m) = modifiers {
+                    wrapped_visit_nodes.as_ref().unwrap()(Some(m.list), visitor);
+                }
+                modifiers
+            },
+        )
     };
 
     ast::new_node_visitor(
-        Some(Rc::new(|_: &mut NodeVisitor, n: P<Node>| Some(n))),
+        db,
+        Some(Rc::new(|_: &mut NodeVisitor<'db>, n: P<'db, Node<'db>>| Some(n))),
         None,
         NodeVisitorHooks {
             visit_node: wrapped_visit_node.clone(),
@@ -1061,7 +1107,7 @@ fn get_node_visitor(
 }
 
 // tokens.go:728
-fn should_skip_child(node: P<Node>) -> bool {
+fn should_skip_child<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::JSDoc
         || node.kind() == Kind::JSDocText
         || node.kind() == Kind::JSDocTypeLiteral
@@ -1073,18 +1119,18 @@ fn should_skip_child(node: P<Node>) -> bool {
 // tokens.go:739
 // FindChildOfKind searches for a child node or token of the specified kind within a containing node.
 // This function scans through both AST nodes and intervening tokens to find the first match.
-pub fn find_child_of_kind(
-    containing_node: P<Node>,
+pub fn find_child_of_kind<'db>(
+    containing_node: P<'db, Node<'db>>,
     kind: Kind,
-    source_file: P<SourceFile>,
-) -> Option<P<Node>> {
+    source_file: P<'db, SourceFile<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let mut last_node_pos =
         containing_node.pos().expect_source("parsed nodes have source positions");
     let storage = scanner::TokenStorage::default();
     let mut scan = storage.scanner_for_source_file(&source_file, last_node_pos);
 
-    let mut found_child: Option<P<Node>> = None;
-    let mut visit_node = |node: P<Node>| -> bool {
+    let mut found_child: Option<P<'db, Node<'db>>> = None;
+    let mut visit_node = |node: P<'db, Node<'db>>| -> bool {
         if node.flags().intersects(NodeFlags::Reparsed) {
             return false;
         }

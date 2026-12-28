@@ -3,14 +3,14 @@ use tsrs_ast::Kind;
 use super::*;
 
 // rule.go:5
-pub(crate) struct RuleImpl {
-    debug_name: &'static str,
+pub(crate) struct RuleImpl<'db> {
+    debug_name: &'db str,
     context: Vec<ContextPredicate>,
     action: RuleAction,
     flags: RuleFlags,
 }
 
-impl RuleImpl {
+impl<'db> RuleImpl<'db> {
     // rule.go:12
     pub(crate) fn action(&self) -> RuleAction {
         self.action
@@ -31,7 +31,7 @@ impl RuleImpl {
         dead_code,
         reason = "Go's String() makes ruleImpl a fmt.Stringer for debug output; no Go code calls it"
     )]
-    fn string(&self) -> &'static str {
+    fn string(&self) -> &'db str {
         self.debug_name
     }
 }
@@ -44,10 +44,10 @@ pub struct TokenRange {
 }
 
 // rule.go:33
-pub(crate) struct RuleSpec {
+pub(crate) struct RuleSpec<'db> {
     pub(crate) left_token_range: TokenRange,
     pub(crate) right_token_range: TokenRange,
-    pub(crate) rule: RuleImpl,
+    pub(crate) rule: RuleImpl<'db>,
 }
 
 // Go's `rule` takes `left`/`right` as `any` (ast.Kind, []ast.Kind or tokenRange); toTokenRange dispatches on the type.
@@ -98,14 +98,14 @@ impl ToTokenRange for &TokenRange {
  * @param action a declaration of the expected whitespace
  * @param flags whether the rule deletes a line or not, defaults to no-op
  */
-pub(crate) fn rule(
-    debug_name: &'static str,
+pub(crate) fn rule<'db>(
+    debug_name: &'db str,
     left: impl ToTokenRange,
     right: impl ToTokenRange,
     context: Vec<ContextPredicate>,
     action: RuleAction,
     flags: &[RuleFlags],
-) -> RuleSpec {
+) -> RuleSpec<'db> {
     let mut flag = RuleFlags::None;
     if !flags.is_empty() {
         flag = flags[0];
@@ -122,7 +122,8 @@ fn to_token_range(e: impl ToTokenRange) -> TokenRange {
 }
 
 // rule.go:83
-pub(crate) type ContextPredicate = Box<dyn Fn(&FormattingContext) -> bool + Send + Sync>;
+pub(crate) type ContextPredicate =
+    Box<dyn for<'db> Fn(&FormattingContext<'db>) -> bool + Send + Sync>;
 
 // rule.go:85
 pub(crate) fn any_context() -> Vec<ContextPredicate> {

@@ -14,20 +14,24 @@ enum TypeToClassRelation {
     None,
 }
 
-struct ClassScope {
-    class_type: P<Type>,
+struct ClassScope<'db> {
+    class_type: P<'db, Type<'db>>,
     only_inline_lambdas: bool,
     constructor_scope_depth: Option<usize>,
     member_variable_modifications: FxHashSet<String>,
     member_variable_with_constructor_modifications: FxHashSet<String>,
-    private_modifiable_members: OrderedMap<String, P<Node>>,
-    private_modifiable_statics: OrderedMap<String, P<Node>>,
+    private_modifiable_members: OrderedMap<String, P<'db, Node<'db>>>,
+    private_modifiable_statics: OrderedMap<String, P<'db, Node<'db>>>,
     static_variable_modifications: FxHashSet<String>,
     deferred_reports: Vec<Diagnostic>,
 }
 
-impl ClassScope {
-    fn new(checker: &mut Checker, class_node: P<Node>, only_inline_lambdas: bool) -> Self {
+impl<'db> ClassScope<'db> {
+    fn new(
+        checker: &mut Checker<'db>,
+        class_node: P<'db, Node<'db>>,
+        only_inline_lambdas: bool,
+    ) -> Self {
         let mut class_type = checker.get_type_at_location(class_node);
         if class_type.flags().intersects(TypeFlags::Intersection)
             && let Some(&first) = class_type.types().first()
@@ -53,7 +57,7 @@ impl ClassScope {
         scope
     }
 
-    fn add_declared_variable(&mut self, node: P<Node>) {
+    fn add_declared_variable(&mut self, node: P<'db, Node<'db>>) {
         let Some(name_node) = node.name() else { return };
         let flags = node.modifier_flags();
         if (!flags.intersects(ModifierFlags::Private)
@@ -82,16 +86,16 @@ impl ClassScope {
         members.insert(name.into(), node);
     }
 
-    fn add_variable_modification(&mut self, node: P<Node>, checker: &mut Checker) {
+    fn add_variable_modification(&mut self, node: P<'db, Node<'db>>, checker: &mut Checker<'db>) {
         let access = node.as_property_access_expression();
         self.add_variable_modification_by_name(access.expression, access.name().text(), checker);
     }
 
     fn add_variable_modification_by_name(
         &mut self,
-        receiver: P<Node>,
+        receiver: P<'db, Node<'db>>,
         name: &str,
-        checker: &mut Checker,
+        checker: &mut Checker<'db>,
     ) {
         let modifier_type = checker.get_type_at_location(receiver);
         let relation = self.get_type_to_class_relation(modifier_type, checker);
@@ -108,7 +112,7 @@ impl ClassScope {
         }
     }
 
-    fn enter_constructor(&mut self, node: P<Node>) {
+    fn enter_constructor(&mut self, node: P<'db, Node<'db>>) {
         self.constructor_scope_depth = Some(0);
         for &parameter in node.parameters() {
             if parameter.modifier_flags().intersects(ModifierFlags::Private) {
@@ -129,7 +133,7 @@ impl ClassScope {
         }
     }
 
-    fn finalize_unmodified_private_non_readonlys(&self) -> Vec<P<Node>> {
+    fn finalize_unmodified_private_non_readonlys(&self) -> Vec<P<'db, Node<'db>>> {
         self.private_modifiable_members
             .iter()
             .filter(|(name, _)| !self.member_variable_modifications.contains(*name))
@@ -142,7 +146,11 @@ impl ClassScope {
             .collect()
     }
 
-    fn get_type_to_class_relation(&self, t: P<Type>, checker: &mut Checker) -> TypeToClassRelation {
+    fn get_type_to_class_relation(
+        &self,
+        t: P<'db, Type<'db>>,
+        checker: &mut Checker<'db>,
+    ) -> TypeToClassRelation {
         if t.flags().intersects(TypeFlags::Intersection) {
             let mut result = TypeToClassRelation::None;
             for &part in t.types() {
@@ -183,7 +191,11 @@ impl ClassScope {
     }
 }
 
-fn type_is_or_has_base_type(checker: &mut Checker, t: P<Type>, base_type: P<Type>) -> bool {
+fn type_is_or_has_base_type<'db>(
+    checker: &mut Checker<'db>,
+    t: P<'db, Type<'db>>,
+    base_type: P<'db, Type<'db>>,
+) -> bool {
     let Some(base_symbol) = base_type.symbol() else {
         return false;
     };
@@ -206,7 +218,7 @@ fn type_is_or_has_base_type(checker: &mut Checker, t: P<Type>, base_type: P<Type
     false
 }
 
-fn is_destructuring_assignment(node: P<Node>) -> bool {
+fn is_destructuring_assignment<'db>(node: P<'db, Node<'db>>) -> bool {
     let Some(mut current) = node.parent() else {
         return false;
     };
@@ -231,11 +243,11 @@ fn is_destructuring_assignment(node: P<Node>) -> bool {
     false
 }
 
-fn get_type_annotation_for_violating_node(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    violating_type: P<Type>,
-    initializer_type: P<Type>,
+fn get_type_annotation_for_violating_node<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    violating_type: P<'db, Type<'db>>,
+    initializer_type: P<'db, Type<'db>>,
 ) -> String {
     let annotation = context.checker.type_to_string_exported(violating_type);
     if annotation.is_empty() || !initializer_type.flags().intersects(TypeFlags::EnumLiteral) {
@@ -260,12 +272,12 @@ fn get_type_annotation_for_violating_node(
     annotation
 }
 
-pub struct PreferReadonly {
+pub struct PreferReadonly<'db> {
     only_inline_lambdas: bool,
-    class_scope_stack: Vec<ClassScope>,
+    class_scope_stack: Vec<ClassScope<'db>>,
 }
 
-impl PreferReadonly {
+impl<'db> PreferReadonly<'db> {
     pub fn new(options: &Value) -> Result<Self, String> {
         let object = match options {
             Value::Null => None,
@@ -280,7 +292,10 @@ impl PreferReadonly {
         Ok(Self { only_inline_lambdas, class_scope_stack: Vec::new() })
     }
 
-    fn build_reports(scope: &ClassScope, context: &mut RuleContext<'_>) -> Vec<Diagnostic> {
+    fn build_reports(
+        scope: &ClassScope<'db>,
+        context: &mut RuleContext<'db, '_>,
+    ) -> Vec<Diagnostic> {
         let mut reports = Vec::new();
         for node in scope.finalize_unmodified_private_non_readonlys() {
             let Some(name_node) = node.name() else {
@@ -339,7 +354,7 @@ impl PreferReadonly {
         reports
     }
 
-    fn flush_finalized_scope(&mut self, context: &mut RuleContext<'_>) {
+    fn flush_finalized_scope(&mut self, context: &mut RuleContext<'db, '_>) {
         let Some(scope) = self.class_scope_stack.pop() else {
             return;
         };
@@ -358,7 +373,11 @@ impl PreferReadonly {
     }
 }
 
-fn handle_property_access_expression(node: P<Node>, scope: &mut ClassScope, checker: &mut Checker) {
+fn handle_property_access_expression<'db>(
+    node: P<'db, Node<'db>>,
+    scope: &mut ClassScope<'db>,
+    checker: &mut Checker<'db>,
+) {
     let Some(parent) = node.parent() else { return };
     if parent.kind() == Kind::BinaryExpression {
         if parent.as_binary_expression().left == node
@@ -390,7 +409,11 @@ fn handle_property_access_expression(node: P<Node>, scope: &mut ClassScope, chec
     }
 }
 
-fn handle_element_access_expression(node: P<Node>, scope: &mut ClassScope, checker: &mut Checker) {
+fn handle_element_access_expression<'db>(
+    node: P<'db, Node<'db>>,
+    scope: &mut ClassScope<'db>,
+    checker: &mut Checker<'db>,
+) {
     let Some(parent) = node.parent() else {
         return;
     };
@@ -413,7 +436,7 @@ fn handle_element_access_expression(node: P<Node>, scope: &mut ClassScope, check
     scope.add_variable_modification_by_name(access.expression, &name, checker);
 }
 
-impl Rule for PreferReadonly {
+impl<'db> Rule<'db> for PreferReadonly<'db> {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -443,7 +466,12 @@ impl Rule for PreferReadonly {
         )
     }
 
-    fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(
+        &mut self,
+        listener: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         match listener {
             Listener::Enter(Kind::ClassDeclaration | Kind::ClassExpression) => {
                 self.class_scope_stack.push(ClassScope::new(

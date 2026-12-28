@@ -10,15 +10,17 @@ use crate::commandlineparser::CommandLineParser;
 use crate::diagnostics::AlternateModeDiagnostics;
 use crate::tsconfigparsing::{CommandLineOptionNameMap, command_line_options_to_map};
 
-pub(crate) fn create_diagnostic_for_invalid_enum_type(
+pub(crate) fn create_diagnostic_for_invalid_enum_type<'db>(
+    db: crate::ConfigDb<'db>,
     opt: &CommandLineOption,
-    source_file: Option<P<SourceFile>>,
-    node: Option<P<Node>>,
-) -> P<Diagnostic> {
+    source_file: Option<P<'db, SourceFile<'db>>>,
+    node: Option<P<'db, Node<'db>>>,
+) -> P<'db, Diagnostic<'db>> {
     let names_of_type: Vec<&str> = opt.enum_map().unwrap().keys().copied().collect();
     let string_names = format_enum_type_keys(opt, names_of_type);
     let opt_name = format!("--{}", opt.name);
     create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+        db,
         source_file,
         node,
         &diagnostics::ARGUMENT_FOR_0_OPTION_MUST_BE_COLON_1,
@@ -47,15 +49,17 @@ pub(crate) fn get_compiler_option_value_type_string(option: &CommandLineOption) 
     }
 }
 
-impl CommandLineParser<'_> {
+impl<'db> CommandLineParser<'db, '_> {
     pub(crate) fn create_unknown_option_error(
         &self,
+        db: crate::ConfigDb<'db>,
         unknown_option: &str,
         unknown_option_error_text: &str,
-        node: Option<P<Node>>,
-        source_file: Option<P<SourceFile>>,
-    ) -> P<Diagnostic> {
+        node: Option<P<'db, Node<'db>>>,
+        source_file: Option<P<'db, SourceFile<'db>>>,
+    ) -> P<'db, Diagnostic<'db>> {
         create_unknown_option_error(
+            db,
             unknown_option,
             self.unknown_option_diagnostic(),
             unknown_option_error_text,
@@ -73,16 +77,17 @@ impl CommandLineParser<'_> {
 // createUnknownOptionError creates a diagnostic for an unknown option. If
 // unknownDidYouMeanDiagnostic and optionsNameMap are provided, it also checks
 // for a spelling suggestion and emits a "did you mean" diagnostic instead.
-pub(crate) fn create_unknown_option_error(
+pub(crate) fn create_unknown_option_error<'db>(
+    db: crate::ConfigDb<'db>,
     unknown_option: &str,
     unknown_option_diagnostic: &'static Message,
     unknown_option_error_text: &str,                   // optional
-    node: Option<P<Node>>,                             // optional
-    source_file: Option<P<SourceFile>>,                // optional
+    node: Option<P<'db, Node<'db>>>,                   // optional
+    source_file: Option<P<'db, SourceFile<'db>>>,      // optional
     alternate_mode: Option<&AlternateModeDiagnostics>, // optional
     unknown_did_you_mean_diagnostic: Option<&'static Message>, // optional; nil skips suggestion
     options_name_map: Option<&CommandLineOptionNameMap>, // optional; nil skips suggestion
-) -> P<Diagnostic> {
+) -> P<'db, Diagnostic<'db>> {
     if let Some(alternate_mode) = alternate_mode
         && let Some(options_name_map) = alternate_mode.options_name_map
         && let Some(other_option) =
@@ -94,6 +99,7 @@ pub(crate) fn create_unknown_option_error(
             diagnostic = &diagnostics::OPTION_BUILD_MUST_BE_THE_FIRST_COMMAND_LINE_ARGUMENT;
         }
         return create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+            db,
             source_file,
             node,
             diagnostic,
@@ -110,6 +116,7 @@ pub(crate) fn create_unknown_option_error(
         && let Some(possible_option) = options_name_map.get_spelling_suggestion(unknown_option)
     {
         return create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+            db,
             source_file,
             node,
             unknown_did_you_mean_diagnostic,
@@ -117,6 +124,7 @@ pub(crate) fn create_unknown_option_error(
         );
     }
     create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+        db,
         source_file,
         node,
         unknown_option_diagnostic,
@@ -124,13 +132,14 @@ pub(crate) fn create_unknown_option_error(
     )
 }
 
-pub fn create_diagnostic_for_node_in_source_file(
-    source_file: P<SourceFile>,
-    node: P<Node>,
+pub fn create_diagnostic_for_node_in_source_file<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
     message: &'static Message,
     args: &[&dyn Display],
-) -> P<Diagnostic> {
+) -> P<'db, Diagnostic<'db>> {
     new_diagnostic(
+        source_file.db,
         Some(source_file),
         TextRange::new(
             tsrs_scanner::skip_trivia(
@@ -144,16 +153,17 @@ pub fn create_diagnostic_for_node_in_source_file(
     )
 }
 
-pub(crate) fn create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
-    source_file: Option<P<SourceFile>>,
-    node: Option<P<Node>>,
+pub(crate) fn create_diagnostic_for_node_in_source_file_or_compiler_diagnostic<'db>(
+    db: crate::ConfigDb<'db>,
+    source_file: Option<P<'db, SourceFile<'db>>>,
+    node: Option<P<'db, Node<'db>>>,
     message: &'static Message,
     args: &[&dyn Display],
-) -> P<Diagnostic> {
+) -> P<'db, Diagnostic<'db>> {
     if let (Some(source_file), Some(node)) = (source_file, node) {
         return create_diagnostic_for_node_in_source_file(source_file, node, message, args);
     }
-    new_compiler_diagnostic(message, args)
+    new_compiler_diagnostic(db, message, args)
 }
 
 pub(crate) fn extra_key_diagnostics(s: &str) -> Option<&'static Message> {

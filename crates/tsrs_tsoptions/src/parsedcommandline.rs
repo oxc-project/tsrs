@@ -22,7 +22,7 @@ use crate::wildcarddirectories::get_wildcard_directories;
 const FILE_GLOB_PATTERN: &str = "*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json}";
 const RECURSIVE_FILE_GLOB_PATTERN: &str = "**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts,json}";
 
-impl ParsedCommandLine {
+impl ParsedCommandLine<'_> {
     // fileGlobPatterns returns the include file glob patterns for this command line, augmenting the
     // built-in patterns with the extensions registered by its content mappers so that created
     // content-mapped files are recognized as possible root files.
@@ -44,11 +44,11 @@ impl ParsedCommandLine {
     }
 }
 
-pub struct ParsedCommandLine {
-    pub parsed_config: ParsedOptions,
+pub struct ParsedCommandLine<'db> {
+    pub parsed_config: ParsedOptions<'db>,
 
-    pub config_file: Option<P<TsConfigSourceFile>>, // TsConfigSourceFile, used in Program and ExecuteCommandLine
-    pub errors: Vec<P<Diagnostic>>,
+    pub config_file: Option<P<'db, TsConfigSourceFile<'db>>>, // TsConfigSourceFile, used in Program and ExecuteCommandLine
+    pub errors: Vec<P<'db, Diagnostic<'db>>>,
     pub raw: CompilerOptionsValue,
     pub compile_on_save: Option<bool>,
 
@@ -56,7 +56,7 @@ pub struct ParsedCommandLine {
     pub wildcard_directories: OnceLock<Option<OrderedMap<String, bool>>>,
     pub include_globs: OnceLock<Vec<Glob>>,
 
-    pub source_and_output_maps: OnceLock<SourceAndOutputMaps>,
+    pub source_and_output_maps: OnceLock<SourceAndOutputMaps<'db>>,
 
     pub common_source_directory: OnceLock<String>,
 
@@ -72,8 +72,8 @@ pub struct ParsedCommandLine {
     pub content_mapper_file_matcher: OnceLock<Arc<FileMatcher>>,
 }
 
-impl ParsedCommandLine {
-    pub fn empty() -> ParsedCommandLine {
+impl<'db> ParsedCommandLine<'db> {
+    pub fn empty() -> ParsedCommandLine<'db> {
         ParsedCommandLine {
             parsed_config: ParsedOptions::default(),
             config_file: None,
@@ -98,11 +98,11 @@ impl ParsedCommandLine {
 }
 
 pub fn new_parsed_command_line(
-    compiler_options: P<CompilerOptions>,
+    compiler_options: P<'_, CompilerOptions>,
     root_file_names: Vec<String>,
     project_references: Vec<ProjectReference>,
     compare_paths_options: ComparePathsOptions,
-) -> ParsedCommandLine {
+) -> ParsedCommandLine<'_> {
     ParsedCommandLine {
         parsed_config: ParsedOptions {
             compiler_options: Some(compiler_options),
@@ -124,9 +124,9 @@ fn clone_once_lock<T: Clone>(lock: &OnceLock<T>) -> OnceLock<T> {
     result
 }
 
-impl ParsedCommandLine {
+impl<'db> ParsedCommandLine<'db> {
     #[must_use]
-    pub fn with_file_names(&self, file_names: Vec<String>) -> ParsedCommandLine {
+    pub fn with_file_names(&self, file_names: Vec<String>) -> ParsedCommandLine<'db> {
         let mut parsed_config = self.parsed_config.clone();
         parsed_config.file_names = file_names;
         ParsedCommandLine {
@@ -154,18 +154,21 @@ impl ParsedCommandLine {
 
     pub fn source_to_project_reference(
         &self,
-    ) -> Option<&FxHashMap<Path, P<SourceOutputAndProjectReference>>> {
+    ) -> Option<&FxHashMap<Path, P<'db, SourceOutputAndProjectReference<'db>>>> {
         self.source_and_output_maps.get().map(|m| &m.source_to_project_reference)
     }
 
     pub fn output_dts_to_project_reference(
         &self,
-    ) -> Option<&FxHashMap<Path, P<SourceOutputAndProjectReference>>> {
+    ) -> Option<&FxHashMap<Path, P<'db, SourceOutputAndProjectReference<'db>>>> {
         self.source_and_output_maps.get().map(|m| &m.output_dts_to_project_reference)
     }
 
     // Go method on *ParsedCommandLine; the maps point back at the command line, so it takes the arena pointer.
-    pub fn parse_input_output_names(this: P<ParsedCommandLine>) {
+    pub fn parse_input_output_names(
+        db: crate::ConfigDb<'db>,
+        this: P<'db, ParsedCommandLine<'db>>,
+    ) {
         if this.get().source_and_output_maps.get().is_some() {
             return;
         }
@@ -174,10 +177,14 @@ impl ParsedCommandLine {
         let _region = tsrs_core::arena::enter_owner(this.addr());
         this.get().source_and_output_maps.get_or_init(|| {
             let p = this.get();
-            let mut source_to_output: FxHashMap<Path, P<SourceOutputAndProjectReference>> =
-                FxHashMap::default();
-            let mut output_dts_to_source: FxHashMap<Path, P<SourceOutputAndProjectReference>> =
-                FxHashMap::default();
+            let mut source_to_output: FxHashMap<
+                Path,
+                P<'db, SourceOutputAndProjectReference<'db>>,
+            > = FxHashMap::default();
+            let mut output_dts_to_source: FxHashMap<
+                Path,
+                P<'db, SourceOutputAndProjectReference<'db>>,
+            > = FxHashMap::default();
 
             for (output_dts, source) in p.get_output_declaration_and_source_file_names() {
                 let path = tspath::to_path(
@@ -185,11 +192,12 @@ impl ParsedCommandLine {
                     p.get_current_directory(),
                     p.use_case_sensitive_file_names(),
                 );
-                let project_reference = P::new(SourceOutputAndProjectReference {
-                    source,
-                    output_dts: output_dts.clone(),
-                    resolved: this,
-                });
+                let project_reference =
+                    db.data.writer().split().1.split().0.alloc(SourceOutputAndProjectReference {
+                        source,
+                        output_dts: output_dts.clone(),
+                        resolved: this,
+                    });
                 if !output_dts.is_empty() {
                     output_dts_to_source.insert(
                         tspath::to_path(
@@ -356,7 +364,7 @@ impl ParsedCommandLine {
         &[]
     }
 
-    pub fn compiler_options(&self) -> Option<P<CompilerOptions>> {
+    pub fn compiler_options(&self) -> Option<P<'db, CompilerOptions>> {
         self.parsed_config.compiler_options
     }
 
@@ -530,10 +538,11 @@ impl ParsedCommandLine {
         }
     }
 
-    pub fn get_config_file_parsing_diagnostics(&self) -> Vec<P<Diagnostic>> {
+    pub fn get_config_file_parsing_diagnostics(&self) -> Vec<P<'db, Diagnostic<'db>>> {
         if let Some(config_file) = self.config_file {
             // todo: !!! should be ConfigFile.ParseDiagnostics, check if they are the same
-            let mut result: Vec<P<Diagnostic>> = config_file.source_file.diagnostics().to_vec();
+            let mut result: Vec<P<'db, Diagnostic<'db>>> =
+                config_file.source_file.diagnostics().to_vec();
             result.extend(self.errors.iter().copied());
             return result;
         }
@@ -658,7 +667,7 @@ impl ParsedCommandLine {
     }
 
     #[must_use]
-    pub fn reload_file_names_of_parsed_command_line(&self, fs: &dyn FS) -> ParsedCommandLine {
+    pub fn reload_file_names_of_parsed_command_line(&self, fs: &dyn FS) -> ParsedCommandLine<'db> {
         let mut parsed_config = self.parsed_config.clone();
         let config_file = self.config_file.unwrap();
         let (file_names, literal_file_names_len, extension_shadowed_file_names) = {
@@ -707,19 +716,19 @@ pub(crate) fn get_content_mapper_output_extension<'a>(
     })
 }
 
-pub struct SourceOutputAndProjectReference {
+pub struct SourceOutputAndProjectReference<'db> {
     pub source: String,
     pub output_dts: String,
-    pub resolved: P<ParsedCommandLine>,
+    pub resolved: P<'db, ParsedCommandLine<'db>>,
 }
 
-pub struct SourceAndOutputMaps {
-    source_to_project_reference: FxHashMap<Path, P<SourceOutputAndProjectReference>>,
-    output_dts_to_project_reference: FxHashMap<Path, P<SourceOutputAndProjectReference>>,
+pub struct SourceAndOutputMaps<'db> {
+    source_to_project_reference: FxHashMap<Path, P<'db, SourceOutputAndProjectReference<'db>>>,
+    output_dts_to_project_reference: FxHashMap<Path, P<'db, SourceOutputAndProjectReference<'db>>>,
 }
 
 // Go passes `*ParsedCommandLine` where module resolution takes a `module.ResolvedProjectReference`.
-impl tsrs_module::ResolvedProjectReference for ParsedCommandLine {
+impl<'db> tsrs_module::ResolvedProjectReference<'db> for ParsedCommandLine<'db> {
     fn mapper_extensions(&self) -> Vec<String> {
         self.content_mapper_extensions()
     }
@@ -731,12 +740,12 @@ impl tsrs_module::ResolvedProjectReference for ParsedCommandLine {
         ParsedCommandLine::config_name(self)
     }
 
-    fn compiler_options(&self) -> Option<P<CompilerOptions>> {
+    fn compiler_options(&self) -> Option<P<'db, CompilerOptions>> {
         ParsedCommandLine::compiler_options(self)
     }
 }
 
-impl OutputPathsHost for ParsedCommandLine {
+impl OutputPathsHost for ParsedCommandLine<'_> {
     fn common_source_directory(&self) -> String {
         ParsedCommandLine::common_source_directory(self)
     }

@@ -17,8 +17,8 @@ use super::export::ModuleID;
 use super::registry::RegistryCloneHost;
 
 // util.go:23
-pub(crate) fn try_get_module_id_and_file_name_of_module_symbol(
-    symbol: P<Symbol>,
+pub(crate) fn try_get_module_id_and_file_name_of_module_symbol<'db>(
+    symbol: P<'db, Symbol<'db>>,
 ) -> Option<(ModuleID, String)> {
     if !symbol.is_external_module() {
         return None;
@@ -123,7 +123,9 @@ pub(crate) fn get_package_names_in_node_modules(
 }
 
 // util.go:118
-pub(crate) fn get_default_like_export_name_from_declaration(symbol: P<Symbol>) -> String {
+pub(crate) fn get_default_like_export_name_from_declaration<'db>(
+    symbol: P<'db, Symbol<'db>>,
+) -> String {
     if let Some(result) = symbol.declarations().iter().find_map(|&d| {
         // "export default" in this case. See `ExportAssignment`for more details.
         if ast::is_export_assignment(d) {
@@ -164,7 +166,7 @@ pub(crate) fn get_default_like_export_name_from_declaration(symbol: P<Symbol>) -
 }
 
 // util.go:146
-pub(crate) fn get_resolved_package_names(ctx: &Context, program: &Program) -> Set<String> {
+pub(crate) fn get_resolved_package_names(ctx: &Context, program: &Program<'_>) -> Set<String> {
     let raw_names = program.resolved_package_names();
     let unresolved_package_names = program.unresolved_package_names();
 
@@ -218,7 +220,7 @@ pub(crate) fn get_resolved_package_names(ctx: &Context, program: &Program) -> Se
 // This is used during node_modules bucket building to redirect extraction
 // from output files to source files when the output is from a project reference.
 pub(crate) fn add_project_reference_output_mappings(
-    program: &Program,
+    program: &Program<'_>,
     result: &mut FxHashMap<Path, String>,
 ) {
     let refs = program.get_resolved_project_references();
@@ -226,7 +228,7 @@ pub(crate) fn add_project_reference_output_mappings(
         let Some(r) = r else {
             continue;
         };
-        tsrs_tsoptions::ParsedCommandLine::parse_input_output_names(r);
+        tsrs_tsoptions::ParsedCommandLine::parse_input_output_names(program.db, r);
         if let Some(mappings) = r.output_dts_to_project_reference() {
             #[expect(
                 clippy::iter_over_hash_type,
@@ -243,22 +245,22 @@ pub(crate) fn add_project_reference_output_mappings(
 // util.go:203
 // Go's pool hands out up to GOMAXPROCS checkers to the extraction goroutines; extraction runs sequentially here,
 // so the pool holds the one checker the first request creates.
-pub(crate) struct CheckerPoolImpl {
-    program: std::sync::Arc<dyn checker::Program>,
-    checker: Option<Box<Checker>>,
+pub(crate) struct CheckerPoolImpl<'db> {
+    program: std::sync::Arc<dyn checker::Program<'db> + 'db>,
+    checker: Option<Box<Checker<'db>>>,
     created: usize,
 }
 
-pub(crate) fn create_checker_pool(
-    program: std::sync::Arc<dyn checker::Program>,
-) -> CheckerPoolImpl {
+pub(crate) fn create_checker_pool<'db>(
+    program: std::sync::Arc<dyn checker::Program<'db> + 'db>,
+) -> CheckerPoolImpl<'db> {
     CheckerPoolImpl { program, checker: None, created: 0 }
 }
 
-impl CheckerPoolImpl {
-    pub(crate) fn get_checker(&mut self) -> &mut Checker {
+impl<'db> CheckerPoolImpl<'db> {
+    pub(crate) fn get_checker(&mut self, db: tsrs_checker::CheckerDb<'db>) -> &mut Checker<'db> {
         if self.checker.is_none() {
-            self.checker = Some(checker::new_checker(std::sync::Arc::clone(&self.program)));
+            self.checker = Some(checker::new_checker(db, std::sync::Arc::clone(&self.program)));
             self.created += 1;
         }
         self.checker.as_mut().unwrap()
@@ -363,7 +365,7 @@ struct ResolutionHostImpl {
     current_directory: String,
 }
 
-impl ResolutionHost for ResolutionHostImpl {
+impl ResolutionHost<'_> for ResolutionHostImpl {
     // util.go:325
     fn get_current_directory(&self) -> &str {
         &self.current_directory
@@ -376,10 +378,11 @@ impl ResolutionHost for ResolutionHostImpl {
 }
 
 // util.go:333
-pub(crate) fn get_module_resolver(
-    host: &dyn RegistryCloneHost,
+pub(crate) fn get_module_resolver<'db>(
+    db: tsrs_checker::CheckerDb<'db>,
+    host: &dyn RegistryCloneHost<'db>,
     realpath: PathFunc,
-) -> DefaultResolver<'static> {
+) -> DefaultResolver<'db, 'db> {
     let rh = Arc::new(ResolutionHostImpl {
         fs: wrapvfs::wrap(
             host.shared_fs(),
@@ -394,5 +397,5 @@ pub(crate) fn get_module_resolver(
         module::ResolverHost::Shared(rh),
         tsrs_core::empty_compiler_options(),
     );
-    module::new_resolver(opts)
+    module::new_resolver(db, opts)
 }

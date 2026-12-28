@@ -14,7 +14,7 @@ use tsrs_compiler::Program;
 use tsrs_core::arena::Region;
 
 /// The compiler captures these owners before publishing the program.
-pub fn log_program_region(program: &Program, region: &Region) {
+pub fn log_program_region(program: &Program<'_>, region: &Region) {
     log_region(|| {
         format!("program {program:p}: created (region {} KiB)", region.allocated_bytes() >> 10)
     });

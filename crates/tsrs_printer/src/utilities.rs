@@ -213,7 +213,7 @@ pub fn escape_jsx_attribute_string(s: &str, quote_char: QuoteChar) -> String {
     b
 }
 
-fn can_use_original_text(node: P<Node>, flags: getLiteralTextFlags) -> bool {
+fn can_use_original_text<'db>(node: P<'db, Node<'db>>, flags: getLiteralTextFlags) -> bool {
     // A synthetic node has no original text, nor does a node without a parent as we would be unable to find the
     // containing SourceFile. We also cannot use the original text if the literal was unterminated and the caller has
     // requested proper termination of unterminated literals
@@ -245,9 +245,9 @@ fn can_use_original_text(node: P<Node>, flags: getLiteralTextFlags) -> bool {
     node.kind() != Kind::BigIntLiteral
 }
 
-pub(crate) fn get_literal_text(
-    node: P<Node>,
-    source_file: Option<P<SourceFile>>,
+pub(crate) fn get_literal_text<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: Option<P<'db, SourceFile<'db>>>,
     flags: getLiteralTextFlags,
 ) -> String {
     // If we don't need to downlevel and we can reach the original source text using
@@ -364,14 +364,14 @@ pub(crate) fn get_literal_text(
     }
 }
 
-pub fn range_is_on_single_line(r: TextRange, source_file: P<SourceFile>) -> bool {
+pub fn range_is_on_single_line<'db>(r: TextRange, source_file: P<'db, SourceFile<'db>>) -> bool {
     range_start_is_on_same_line_as_range_end(r, r, source_file)
 }
 
-pub fn range_start_positions_are_on_same_line(
+pub fn range_start_positions_are_on_same_line<'db>(
     range1: TextRange,
     range2: TextRange,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> bool {
     positions_are_on_same_line(
         get_start_position_of_range(range1, source_file, false /*includeComments*/),
@@ -380,18 +380,18 @@ pub fn range_start_positions_are_on_same_line(
     )
 }
 
-pub(crate) fn range_end_positions_are_on_same_line(
+pub(crate) fn range_end_positions_are_on_same_line<'db>(
     range1: TextRange,
     range2: TextRange,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> bool {
     positions_are_on_same_line(range1.end(), range2.end(), source_file)
 }
 
-fn range_start_is_on_same_line_as_range_end(
+fn range_start_is_on_same_line_as_range_end<'db>(
     range1: TextRange,
     range2: TextRange,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> bool {
     positions_are_on_same_line(
         get_start_position_of_range(range1, source_file, false /*includeComments*/),
@@ -400,10 +400,10 @@ fn range_start_is_on_same_line_as_range_end(
     )
 }
 
-pub(crate) fn range_end_is_on_same_line_as_range_start(
+pub(crate) fn range_end_is_on_same_line_as_range_start<'db>(
     range1: TextRange,
     range2: TextRange,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> bool {
     positions_are_on_same_line(
         range1.end(),
@@ -412,9 +412,9 @@ pub(crate) fn range_end_is_on_same_line_as_range_start(
     )
 }
 
-fn get_start_position_of_range(
+fn get_start_position_of_range<'db>(
     r: TextRange,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     include_comments: bool,
 ) -> TextPos {
     if position_is_synthesized(r.pos()) {
@@ -431,10 +431,10 @@ fn get_start_position_of_range(
     .into()
 }
 
-pub fn positions_are_on_same_line(
+pub fn positions_are_on_same_line<'db>(
     pos1: TextPos,
     pos2: TextPos,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> bool {
     get_lines_between_positions(source_file, pos1, pos2).is_same()
 }
@@ -459,8 +459,8 @@ impl LineDifference {
     }
 }
 
-pub fn get_lines_between_positions(
-    source_file: P<SourceFile>,
+pub fn get_lines_between_positions<'db>(
+    source_file: P<'db, SourceFile<'db>>,
     pos1: TextPos,
     pos2: TextPos,
 ) -> LineDifference {
@@ -487,10 +487,10 @@ pub fn get_lines_between_positions(
     }
 }
 
-pub(crate) fn get_lines_between_range_end_and_range_start(
+pub(crate) fn get_lines_between_range_end_and_range_start<'db>(
     range1: TextRange,
     range2: TextRange,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     include_second_range_comments: bool,
 ) -> LineDifference {
     let range2_start =
@@ -498,10 +498,10 @@ pub(crate) fn get_lines_between_range_end_and_range_start(
     get_lines_between_positions(source_file, range1.end(), range2_start)
 }
 
-pub(crate) fn get_lines_between_position_and_preceding_non_whitespace_character(
+pub(crate) fn get_lines_between_position_and_preceding_non_whitespace_character<'db>(
     pos: TextPos,
     stop_pos: TextPos,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     include_comments: bool,
 ) -> LineDifference {
     let pos = pos.expect_source("source ranges have source positions");
@@ -518,10 +518,10 @@ pub(crate) fn get_lines_between_position_and_preceding_non_whitespace_character(
     get_lines_between_positions(source_file, prev_pos.unwrap_or(stop_pos).into(), start_pos.into())
 }
 
-pub(crate) fn get_lines_between_position_and_next_non_whitespace_character(
+pub(crate) fn get_lines_between_position_and_next_non_whitespace_character<'db>(
     pos: TextPos,
     stop_pos: TextPos,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
     include_comments: bool,
 ) -> LineDifference {
     let pos = pos.expect_source("source ranges have source positions");
@@ -537,10 +537,10 @@ pub(crate) fn get_lines_between_position_and_next_non_whitespace_character(
     get_lines_between_positions(source_file, pos.into(), stop_pos.min(next_pos).into())
 }
 
-fn get_previous_non_whitespace_position(
+fn get_previous_non_whitespace_position<'db>(
     pos: u32,
     stop_pos: u32,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> Option<u32> {
     let mut pos = pos;
     while pos >= stop_pos {
@@ -556,10 +556,10 @@ fn get_previous_non_whitespace_position(
     None
 }
 
-pub(crate) fn sibling_node_positions_are_comparable(
-    emit_context: &EmitContext,
-    previous_node: P<Node>,
-    next_node: P<Node>,
+pub(crate) fn sibling_node_positions_are_comparable<'db>(
+    emit_context: &EmitContext<'db>,
+    previous_node: P<'db, Node<'db>>,
+    next_node: P<'db, Node<'db>>,
 ) -> bool {
     if next_node.pos() < previous_node.end() {
         return false;
@@ -587,11 +587,11 @@ pub(crate) fn sibling_node_positions_are_comparable(
     false
 }
 
-fn modifier_node_list(modifiers: P<ModifierList>) -> P<NodeList> {
+fn modifier_node_list<'db>(modifiers: P<'db, ModifierList<'db>>) -> P<'db, NodeList<'db>> {
     modifiers.list
 }
 
-fn get_containing_node_array(node: P<Node>) -> Option<P<NodeList>> {
+fn get_containing_node_array<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, NodeList<'db>>> {
     let parent = node.parent()?;
 
     match node.kind() {
@@ -707,7 +707,7 @@ fn get_containing_node_array(node: P<Node>) -> Option<P<NodeList>> {
     None
 }
 
-fn can_have_decorators(node: P<Node>) -> bool {
+fn can_have_decorators<'db>(node: P<'db, Node<'db>>) -> bool {
     matches!(
         node.kind(),
         Kind::Parameter
@@ -720,10 +720,10 @@ fn can_have_decorators(node: P<Node>) -> bool {
     )
 }
 
-pub(crate) fn original_nodes_have_same_parent(
-    emit_context: &EmitContext,
-    node_a: P<Node>,
-    node_b: P<Node>,
+pub(crate) fn original_nodes_have_same_parent<'db>(
+    emit_context: &EmitContext<'db>,
+    node_a: P<'db, Node<'db>>,
+    node_b: P<'db, Node<'db>>,
 ) -> bool {
     let node_a = emit_context.most_original(Some(node_a)).unwrap();
     if node_a.parent().is_some() {
@@ -740,25 +740,25 @@ pub trait TryGetEnd {
     fn try_get_end(&self) -> Option<TextPos>;
 }
 
-impl TryGetEnd for P<Node> {
+impl<'db> TryGetEnd for P<'db, Node<'db>> {
     fn try_get_end(&self) -> Option<TextPos> {
         Some(self.end())
     }
 }
 
-impl TryGetEnd for Option<P<Node>> {
+impl<'db> TryGetEnd for Option<P<'db, Node<'db>>> {
     fn try_get_end(&self) -> Option<TextPos> {
         self.map(|n| n.end())
     }
 }
 
-impl TryGetEnd for Option<P<NodeList>> {
+impl<'db> TryGetEnd for Option<P<'db, NodeList<'db>>> {
     fn try_get_end(&self) -> Option<TextPos> {
         self.map(|n| n.end())
     }
 }
 
-impl TryGetEnd for Option<P<ModifierList>> {
+impl<'db> TryGetEnd for Option<P<'db, ModifierList<'db>>> {
     fn try_get_end(&self) -> Option<TextPos> {
         self.map(|n| n.end())
     }
@@ -782,7 +782,7 @@ pub(crate) fn greatest_end(end: TextPos, nodes: &[&dyn TryGetEnd]) -> TextPos {
     end
 }
 
-pub(crate) fn skip_synthesized_parentheses(node: P<Node>) -> P<Node> {
+pub(crate) fn skip_synthesized_parentheses<'db>(node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     let mut node = node;
     while node.kind() == Kind::ParenthesizedExpression && node_is_synthesized(node) {
         node = node.expression().unwrap();
@@ -790,14 +790,16 @@ pub(crate) fn skip_synthesized_parentheses(node: P<Node>) -> P<Node> {
     node
 }
 
-pub(crate) fn is_new_expression_without_arguments(node: P<Node>) -> bool {
+pub(crate) fn is_new_expression_without_arguments<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::NewExpression && node.argument_list().is_none()
 }
 
 /// Determines whether the expression of a `NewExpression` would be emitted with an unparenthesized `CallExpression` at
 /// the start of its member chain, such as `C()` in `C().D`. Such an expression must be parenthesized when used as the
 /// expression of a `NewExpression`, since `new C().D()` would be parsed as `(new C()).D()` rather than `new (C().D)()`.
-pub(crate) fn has_unparenthesized_call_at_start_of_member_chain(node: P<Node>) -> bool {
+pub(crate) fn has_unparenthesized_call_at_start_of_member_chain<'db>(
+    node: P<'db, Node<'db>>,
+) -> bool {
     let mut node = node;
     loop {
         node = skip_partially_emitted_expressions(node);
@@ -821,7 +823,7 @@ pub(crate) fn has_unparenthesized_call_at_start_of_member_chain(node: P<Node>) -
     }
 }
 
-pub(crate) fn is_binary_operation(node: P<Node>, token: Kind) -> bool {
+pub(crate) fn is_binary_operation<'db>(node: P<'db, Node<'db>>, token: Kind) -> bool {
     let node = skip_partially_emitted_expressions(node);
     node.kind() == Kind::BinaryExpression
         && node.as_binary_expression().operator_token.kind() == token
@@ -829,7 +831,7 @@ pub(crate) fn is_binary_operation(node: P<Node>, token: Kind) -> bool {
 
 /// Reports whether a node was not produced by the parser, either because it has no source position or because a
 /// factory marked it as synthesized.
-pub(crate) fn is_synthesized_for_emit(node: P<Node>) -> bool {
+pub(crate) fn is_synthesized_for_emit<'db>(node: P<'db, Node<'db>>) -> bool {
     node_is_synthesized(node) || node.flags().intersects(NodeFlags::Synthesized)
 }
 
@@ -843,7 +845,9 @@ pub(crate) fn mixing_binary_operators_requires_parentheses(a: Kind, b: Kind) -> 
     false
 }
 
-pub(crate) fn is_immediately_invoked_function_expression_or_arrow_function(node: P<Node>) -> bool {
+pub(crate) fn is_immediately_invoked_function_expression_or_arrow_function<'db>(
+    node: P<'db, Node<'db>>,
+) -> bool {
     let node = skip_partially_emitted_expressions(node);
     if !is_call_expression(node) {
         return false;
@@ -912,10 +916,10 @@ pub(crate) fn make_identifier_from_module_name(module_name: &str) -> String {
 }
 
 // utilities.go:706
-pub(crate) fn find_span_end_with_emit_context<T: Copy>(
-    c: &EmitContext,
+pub(crate) fn find_span_end_with_emit_context<'db, T: Copy>(
+    c: &EmitContext<'db>,
     array: &[T],
-    test: impl Fn(&EmitContext, T) -> bool,
+    test: impl Fn(&EmitContext<'db>, T) -> bool,
     start: usize,
 ) -> usize {
     let mut i = start;

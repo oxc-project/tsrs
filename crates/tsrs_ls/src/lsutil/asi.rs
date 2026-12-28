@@ -11,7 +11,11 @@ use super::*;
 use crate::astnav;
 
 // asi.go:9
-pub(crate) fn position_is_asi_candidate(pos: u32, context: P<Node>, file: P<SourceFile>) -> bool {
+pub(crate) fn position_is_asi_candidate<'db>(
+    pos: u32,
+    context: P<'db, Node<'db>>,
+    file: P<'db, SourceFile<'db>>,
+) -> bool {
     let context_ancestor = ast::find_ancestor_or_quit(context, |ancestor| {
         if ancestor.end().source_offset() != Some(pos) {
             return FindAncestorResult::Quit;
@@ -74,7 +78,7 @@ pub(crate) fn syntax_requires_trailing_semicolon_or_asi(kind: Kind) -> bool {
 }
 
 // asi.go:66
-fn node_is_asi_candidate(node: P<Node>, file: P<SourceFile>) -> bool {
+fn node_is_asi_candidate<'db>(node: P<'db, Node<'db>>, file: P<'db, SourceFile<'db>>) -> bool {
     let last_token = get_last_token(Some(node), file);
     if last_token.is_some_and(|t| t.kind() == Kind::SemicolonToken) {
         return false;

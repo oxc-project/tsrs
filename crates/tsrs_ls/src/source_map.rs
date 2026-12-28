@@ -8,7 +8,7 @@ use crate::lsconv::{self, Script};
 use crate::sourcemap::DocumentPosition;
 use crate::spanmap::{Feature, Fidelity, SpanMap};
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // sourceFileRangeToLSPLocation maps a range from an arbitrary program SourceFile to an LSP location,
     // composing content-mapper span maps and declaration source maps as needed. LS features should use this
     // for cross-file results instead of calling getMappedLocation or lsconv.ToLSPLocation directly.
@@ -16,7 +16,7 @@ impl LanguageService {
     // source_map.go:17
     pub(crate) fn source_file_range_to_lsp_location(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         file_range: TextRange,
     ) -> (lsproto::Location, Fidelity) {
         if !file.content_mapper().is_empty() {
@@ -31,7 +31,7 @@ impl LanguageService {
     // source_map.go:27
     pub(crate) fn source_file_range_to_lsp_location_for_feature(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         file_range: TextRange,
         feature: Feature,
     ) -> (lsproto::Location, Fidelity) {
@@ -123,7 +123,7 @@ impl Script for SourceMapScript {
     }
 }
 
-impl LanguageService {
+impl LanguageService<'_> {
     // source_map.go:85
     pub(crate) fn get_script(&self, file_name: &str) -> Option<SourceMapScript> {
         let text = self.read_file_text(file_name)?;

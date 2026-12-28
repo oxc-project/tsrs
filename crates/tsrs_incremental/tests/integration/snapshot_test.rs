@@ -10,8 +10,12 @@ use tsrs_incremental::snapshot::diagnostic_to_string_builder;
 
 #[test]
 fn signature_diagnostic_prints_go_position_and_length() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let file_name = "/a.ts";
     let file = tsrs_parser::parse_source_file(
+        db,
         SourceFileParseOptions {
             file_name: file_name.to_string(),
             path: Path::new(file_name.to_string()),
@@ -22,6 +26,7 @@ fn signature_diagnostic_prints_go_position_and_length() {
         get_script_kind_from_file_name(file_name),
     );
     let diagnostic = new_diagnostic(
+        db,
         Some(file),
         TextRange::new(6, 7),
         &diagnostics::PROPERTY_0_OF_EXPORTED_ANONYMOUS_CLASS_TYPE_MAY_NOT_BE_PRIVATE_OR_PROTECTED,

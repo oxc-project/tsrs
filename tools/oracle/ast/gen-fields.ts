@@ -72,7 +72,7 @@ rs.push("use tsrs_ast::{Node, NodeData};");
 rs.push("");
 rs.push("use crate::Dumper;");
 rs.push("");
-rs.push("pub fn dump_fields(n: &Node, d: &mut Dumper) {");
+rs.push("pub fn dump_fields<'db>(n: &Node<'db>, d: &mut Dumper<'db>) {");
 rs.push("    match n.data() {");
 for (const n of api.nodes()) {
     const fields: [string, Cat][] = [];

@@ -227,6 +227,9 @@ fn cancel_once(cancel: &CancelFunc, cancelled: &AtomicBool) {
 #[test]
 fn build_cancellation_across_references_and_retry() {
     const PROJECT: &str = "/home/src/workspaces/project";
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for (cancel_path, config_reads) in [
         ("", 0),
         ("/home/src/workspaces/project/tsconfig.json", 1),
@@ -283,12 +286,19 @@ fn build_cancellation_across_references_and_retry() {
                 build_args.push("--singleThreaded".to_string());
             }
             let host = tsrs_execute::execute::parse_config_host(hooked);
-            let orchestrator = new_orchestrator(Options {
-                sys: tsrs_execute::tsc::SystemRef::Borrowed(hooked),
-                command: Arc::new(tsrs_tsoptions::parse_build_command_line(&build_args, &host)),
-                testing: Some(sys as &'static dyn CommandLineTesting),
-            });
-            let result = orchestrator.build_for_api(&ctx, "", false);
+            let orchestrator = new_orchestrator(
+                db,
+                Options {
+                    sys: tsrs_execute::tsc::SystemRef::Borrowed(hooked),
+                    command: Arc::new(tsrs_tsoptions::parse_build_command_line(
+                        db,
+                        &build_args,
+                        &host,
+                    )),
+                    testing: Some(sys as &'static dyn CommandLineTesting),
+                },
+            );
+            let result = orchestrator.build_for_api(db, &ctx, "", false);
             assert_eq!(result.status, Some(ExitStatus::Cancelled), "{name}");
             assert!(result.errors.unwrap_or_default().is_empty(), "{name}");
             assert_eq!(reads.load(Ordering::SeqCst), config_reads, "{name}");
@@ -300,7 +310,7 @@ fn build_cancellation_across_references_and_retry() {
             assert!(!fs.file_exists("/home/src/workspaces/project/leaf/a.js"), "{name}");
             assert!(!fs.file_exists("/home/src/workspaces/project/middle/b.js"), "{name}");
 
-            let result = orchestrator.build_for_api(&Context::default(), "", false);
+            let result = orchestrator.build_for_api(db, &Context::default(), "", false);
             assert_eq!(result.status.unwrap_or(ExitStatus::Success), ExitStatus::Success, "{name}");
             assert!(result.errors.unwrap_or_default().is_empty(), "{name}");
             assert!(fs.file_exists("/home/src/workspaces/project/leaf/a.js"), "{name}");
@@ -314,6 +324,9 @@ fn build_cancellation_across_references_and_retry() {
 #[test]
 fn build_status_stops_on_cancellation() {
     const PROJECT: &str = "/home/src/workspaces/project";
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for phase in ["stat", "hash"] {
         let sys = new_test_sys(&scenario(
             PROJECT,
@@ -331,6 +344,7 @@ fn build_status_stops_on_cancellation() {
             args(&["--build", "--singleThreaded", "--verbose", "--extendedDiagnostics"]);
         let testing: &'static dyn CommandLineTesting = sys;
         let result = tsrs_execute::execute::command_line_with_testing(
+            db,
             &Context::default(),
             sys,
             build_args.clone(),
@@ -371,6 +385,7 @@ fn build_status_stops_on_cancellation() {
         sys.clear_output();
 
         let result = tsrs_execute::execute::command_line_with_testing(
+            db,
             &ctx,
             hooked,
             build_args,
@@ -392,6 +407,9 @@ fn build_status_stops_on_cancellation() {
 // removed one, removes nothing more and reports nothing, through `tsc -b --clean` and the API's clean entry points.
 #[test]
 fn clean_cancellation() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for entrypoint in ["CLI", "Clean", "CleanReferences"] {
         for phase in ["before clean", "before remove", "after remove"] {
             let name = format!("{entrypoint}/{phase}");
@@ -440,24 +458,33 @@ fn clean_cancellation() {
             }
             let clean_args = args(&["--clean", "--singleThreaded", "--extendedDiagnostics", "a"]);
             let host = tsrs_execute::execute::parse_config_host(hooked);
-            let orchestrator = new_orchestrator(Options {
-                sys: tsrs_execute::tsc::SystemRef::Borrowed(hooked),
-                command: Arc::new(tsrs_tsoptions::parse_build_command_line(&clean_args, &host)),
-                testing: None,
-            });
+            let orchestrator = new_orchestrator(
+                db,
+                Options {
+                    sys: tsrs_execute::tsc::SystemRef::Borrowed(hooked),
+                    command: Arc::new(tsrs_tsoptions::parse_build_command_line(
+                        db,
+                        &clean_args,
+                        &host,
+                    )),
+                    testing: None,
+                },
+            );
             let status = match entrypoint {
                 "CLI" => {
                     let mut cli_args = args(&["--build"]);
                     cli_args.extend(clean_args);
-                    tsrs_execute::execute::command_line_with_testing(&ctx, hooked, cli_args, None)
-                        .status
+                    tsrs_execute::execute::command_line_with_testing(
+                        db, &ctx, hooked, cli_args, None,
+                    )
+                    .status
                 }
                 "Clean" => orchestrator
-                    .clean_for_api(&ctx, "a", false)
+                    .clean_for_api(db, &ctx, "a", false)
                     .status
                     .unwrap_or(ExitStatus::Success),
                 _ => orchestrator
-                    .clean_for_api(&ctx, "a", true)
+                    .clean_for_api(db, &ctx, "a", true)
                     .status
                     .unwrap_or(ExitStatus::Success),
             };
@@ -489,6 +516,9 @@ fn clean_cancellation() {
 fn build_watch_skips_reconciliation_after_cancellation() {
     const CONFIG: &str = "/home/src/workspaces/project/tsconfig.json";
     const SOURCE: &str = "/home/src/workspaces/project/a.ts";
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for cancel_config in [false, true] {
         let sys = new_test_sys(&scenario(
             "/home/src/workspaces/project",
@@ -521,6 +551,7 @@ fn build_watch_skips_reconciliation_after_cancellation() {
         });
         let testing: &'static dyn CommandLineTesting = sys;
         let result = tsrs_execute::execute::command_line_with_testing(
+            db,
             &Context::default(),
             hooked,
             args(&["--build", "--watch"]),
@@ -567,6 +598,9 @@ fn build_watch_skips_reconciliation_after_cancellation() {
 #[test]
 fn explain_files_stops_on_cancellation() {
     const PROJECT: &str = "/home/src/workspaces/project";
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for cancel_after in [1, 2] {
         let sys = new_test_sys(&scenario(
             PROJECT,
@@ -596,6 +630,7 @@ fn explain_files_stops_on_cancellation() {
         sys.clear_output();
 
         let result = tsrs_execute::execute::command_line(
+            db,
             &ctx,
             hooked,
             args(&["--listFilesOnly", "--explainFiles"]),
@@ -615,6 +650,9 @@ fn explain_files_stops_on_cancellation() {
 #[test]
 fn list_files_stops_on_cancellation() {
     const PROJECT: &str = "/home/src/workspaces/project";
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for (flag, options, first, second) in [
         ("--listFilesOnly", r#"{"noLib":true}"#, "a.ts\n", "b.ts"),
         ("--listEmittedFiles", "{}", "a.js\n", "b.js"),
@@ -643,7 +681,7 @@ fn list_files_stops_on_cancellation() {
         }));
         sys.clear_output();
 
-        let result = tsrs_execute::execute::command_line(&ctx, hooked, args(&[flag]));
+        let result = tsrs_execute::execute::command_line(db, &ctx, hooked, args(&[flag]));
 
         let output = sys.get_output(false);
         assert_eq!(result.status, ExitStatus::Cancelled, "{flag}\n{output}");
@@ -672,8 +710,11 @@ fn idle_watch_ends_at_its_context_deadline() {
         let watch_args = args(watch_args);
         let (done_tx, done) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
+            let config_storage = tsrs_compiler::ConfigStorage::new();
+            let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
             let (ctx, _cancel) = Context::default().with_timeout(Duration::from_millis(300));
-            let _ = done_tx.send(tsrs_execute::execute::command_line(&ctx, sys, watch_args).status);
+            let _ =
+                done_tx.send(tsrs_execute::execute::command_line(db, &ctx, sys, watch_args).status);
         });
         let status = done
             .recv_timeout(Duration::from_secs(20))

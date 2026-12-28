@@ -1,12 +1,12 @@
 use super::*;
 
 // impliedmodule.go:10
-struct ImpliedModuleTransformer {
-    base: Transformer,
-    opts: TransformOptions,
-    get_emit_module_format_of_file: Rc<dyn Fn(P<SourceFile>) -> ModuleKind>,
-    cjs_transformer: OnceCell<TransformerHandle>,
-    esm_transformer: OnceCell<TransformerHandle>,
+struct ImpliedModuleTransformer<'db> {
+    base: Transformer<'db>,
+    opts: TransformOptions<'db>,
+    get_emit_module_format_of_file: Rc<dyn Fn(P<'db, SourceFile<'db>>) -> ModuleKind + 'db>,
+    cjs_transformer: OnceCell<TransformerHandle<'db>>,
+    esm_transformer: OnceCell<TransformerHandle<'db>>,
 }
 
 // impliedmodule.go:19
@@ -14,7 +14,9 @@ struct ImpliedModuleTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_implied_module_transformer(opts: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_implied_module_transformer<'db>(
+    opts: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let tx = Rc::new(ImpliedModuleTransformer {
         base: Transformer::default(),
         opts: opts.clone(),
@@ -25,9 +27,9 @@ pub fn new_implied_module_transformer(opts: &TransformOptions) -> Option<Transfo
     Some(tx.base.new_transformer(&tx, |tx, n| Some(tx.visit(n)), Rc::clone(&opts.context)))
 }
 
-impl ImpliedModuleTransformer {
+impl<'db> ImpliedModuleTransformer<'db> {
     // impliedmodule.go:24
-    fn visit(&self, mut node: P<Node>) -> P<Node> {
+    fn visit(&self, mut node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if node.kind() == Kind::SourceFile {
             node = self.visit_source_file(node.as_source_file_p());
         }
@@ -35,7 +37,7 @@ impl ImpliedModuleTransformer {
     }
 
     // impliedmodule.go:32
-    fn visit_source_file(&self, node: P<SourceFile>) -> P<Node> {
+    fn visit_source_file(&self, node: P<'db, SourceFile<'db>>) -> P<'db, Node<'db>> {
         if node.is_declaration_file.get() {
             return node.as_node();
         }

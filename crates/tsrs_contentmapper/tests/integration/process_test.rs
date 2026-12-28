@@ -139,6 +139,8 @@ fn node_available() -> bool {
 // verbatim mapping offset by the header's length, and the mapper's own diagnostic.
 #[test]
 fn test_process_spawner_runs_header_mapper() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     if !node_available() {
         return;
     }
@@ -146,7 +148,8 @@ fn test_process_spawner_runs_header_mapper() {
     let mapper = header_mapper(&["node", "mapper.mjs"]);
 
     let content = "export const x: number = 1;\n";
-    let result = host.transform(&mapper, Request { file_name: "/project/a.hdr", content }).unwrap();
+    let result =
+        host.transform(db, &mapper, Request { file_name: "/project/a.hdr", content }).unwrap();
     assert_eq!(result.text, format!("{HEADER}{content}"));
     assert_eq!(result.virtual_extension, ".ts");
     let header_len = u32::try_from(HEADER.len()).expect("test header fits in a source position");
@@ -165,7 +168,8 @@ fn test_process_spawner_runs_header_mapper() {
     assert_eq!(result.diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
 
     let content = "const y = 2;\n//!mapper-error\n";
-    let result = host.transform(&mapper, Request { file_name: "/project/b.hdr", content }).unwrap();
+    let result =
+        host.transform(db, &mapper, Request { file_name: "/project/b.hdr", content }).unwrap();
     assert_eq!(result.text, format!("{HEADER}{content}"));
     assert_eq!(result.diagnostics.len(), 1);
     let diagnostic = result.diagnostics[0];
@@ -188,6 +192,8 @@ fn test_process_spawner_runs_header_mapper() {
 // on stderr, which the host's logger receives.
 #[test]
 fn test_host_close_does_not_wait_for_mapper_descendants() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     if !node_available() {
         return;
     }
@@ -205,7 +211,8 @@ fn test_host_close_does_not_wait_for_mapper_descendants() {
     let mapper =
         header_mapper(&["sh", "-c", "sleep 30 & echo background:$! >&2; exec node mapper.mjs"]);
     let content = "export {};\n";
-    let result = host.transform(&mapper, Request { file_name: "/project/a.hdr", content }).unwrap();
+    let result =
+        host.transform(db, &mapper, Request { file_name: "/project/a.hdr", content }).unwrap();
     assert_eq!(result.text, format!("{HEADER}{content}"));
     let background_pid = logs
         .lock()

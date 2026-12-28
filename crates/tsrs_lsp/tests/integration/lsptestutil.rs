@@ -3,8 +3,8 @@
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread::JoinHandle;
 use std::time::Duration;
 
 use rustc_hash::FxHashMap;
@@ -102,8 +102,8 @@ pub type ServerRequestHandler =
 pub type ServerNotificationHandler = Box<dyn Fn(&RequestMessage) + Send + Sync>;
 
 // lspclient.go:59
-pub struct LSPClient {
-    pub server: Arc<Server>,
+pub struct LSPClient<'db> {
+    pub server: Arc<Server<'db>>,
     input_writer: Mutex<Box<dyn Writer>>,
     id: AtomicU32,
     ctx: Context,
@@ -115,7 +115,7 @@ pub struct LSPClient {
 pub struct CloseClient {
     cancel: CancelFunc,
     client_to_server: Pipe,
-    threads: Vec<JoinHandle<Result<(), Error>>>,
+    threads: Vec<mpsc::Receiver<Result<(), Error>>>,
 }
 
 impl CloseClient {
@@ -125,7 +125,7 @@ impl CloseClient {
         self.client_to_server.close();
         let mut first = None;
         for t in self.threads {
-            if let Err(err) = t.join().unwrap() {
+            if let Err(err) = t.recv().unwrap() {
                 first.get_or_insert(err);
             }
         }
@@ -138,15 +138,16 @@ impl CloseClient {
 
 // lspclient.go:93
 // NewLSPClient creates an LSPClient wrapping the given server and pipes.
-pub fn new_lsp_client(
-    mut server_opts: ServerOptions,
+pub fn new_lsp_client<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    mut server_opts: ServerOptions<'db>,
     on_server_request: Option<ServerRequestHandler>,
-) -> (Arc<LSPClient>, CloseClient) {
+) -> (Arc<LSPClient<'db>>, CloseClient) {
     let transport = new_client_transport();
     server_opts.in_ = transport.server_in;
     server_opts.out = transport.server_out;
 
-    let server = new_server(server_opts);
+    let server = new_server(db, server_opts);
 
     let (ctx, cancel) = Context::background().with_cancel();
     let client = Arc::new(LSPClient {
@@ -164,24 +165,34 @@ pub fn new_lsp_client(
     {
         let ctx = ctx.clone();
         let server_to_client = transport.server_to_client.clone();
-        threads.push(std::thread::spawn(move || {
-            let result = server.run(&ctx);
-            server_to_client.close();
-            result
-        }));
+        let (tx, rx) = mpsc::channel();
+        threads.push(rx);
+        db.workers
+            .spawn("test server", move || {
+                let result = server.run(&ctx);
+                server_to_client.close();
+                let _ = tx.send(result);
+            })
+            .unwrap();
     }
     // Start async message router
     {
         let client = Arc::clone(&client);
         let ctx = ctx;
         let mut output_reader = transport.client_in;
-        threads.push(std::thread::spawn(move || client.message_router(&ctx, &mut *output_reader)));
+        let (tx, rx) = mpsc::channel();
+        threads.push(rx);
+        db.workers
+            .spawn("test router", move || {
+                let _ = tx.send(client.message_router(&ctx, &mut *output_reader));
+            })
+            .unwrap();
     }
 
     (client, CloseClient { cancel, client_to_server: transport.client_to_server, threads })
 }
 
-impl LSPClient {
+impl<'db> LSPClient<'db> {
     // lspclient.go:83
     fn write_to_server(&self, msg: &Message) -> Result<(), Error> {
         self.input_writer.lock().unwrap().write(msg)
@@ -333,7 +344,7 @@ impl LSPClient {
     // lspclient.go:327
     pub fn set_compiler_options_for_inferred_projects(
         &self,
-        options: Option<tsrs_core::P<tsrs_core::CompilerOptions>>,
+        options: Option<tsrs_core::P<'db, tsrs_core::CompilerOptions>>,
     ) {
         self.server.set_compiler_options_for_inferred_projects(&self.ctx, options);
     }
@@ -357,7 +368,7 @@ pub fn acknowledge_registrations() -> ServerRequestHandler {
     })
 }
 
-pub fn test_server_options(cwd: &str, files: &[(&str, &str)]) -> ServerOptions {
+pub fn test_server_options<'db>(cwd: &str, files: &[(&str, &str)]) -> ServerOptions<'db> {
     let fs: Arc<dyn tsrs_vfs::FS> = Arc::new(tsrs_vfs::bundled::wrap_fs(
         tsrs_vfs::vfstest::from_map(files.iter().copied(), false),
     ));

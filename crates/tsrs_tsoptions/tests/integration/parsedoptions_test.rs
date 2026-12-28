@@ -43,7 +43,7 @@ fn mapper() -> Mapper {
     }
 }
 
-fn options_with(mapper: Mapper) -> ParsedOptions {
+fn options_with<'db>(mapper: Mapper) -> ParsedOptions<'db> {
     ParsedOptions { content_mappers: Arc::from(vec![mapper]), ..ParsedOptions::default() }
 }
 

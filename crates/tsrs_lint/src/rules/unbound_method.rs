@@ -21,10 +21,10 @@ fn build_unbound_without_this_annotation_message() -> RuleMessage {
     }
 }
 
-fn build_unbound_diagnostic(
-    source_file: P<SourceFile>,
-    node: P<Node>,
-    dangerous_reference: P<Node>,
+fn build_unbound_diagnostic<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    node: P<'db, Node<'db>>,
+    dangerous_reference: P<'db, Node<'db>>,
     message: RuleMessage,
 ) -> Diagnostic {
     let diagnostic_range = trim_node_range(source_file, node);
@@ -39,11 +39,11 @@ fn build_unbound_diagnostic(
     Diagnostic { range: Some(diagnostic_range), message, labeled_ranges, ..Default::default() }
 }
 
-fn includes_modifier(node: P<Node>, kind: Kind) -> bool {
+fn includes_modifier<'db>(node: P<'db, Node<'db>>, kind: Kind) -> bool {
     node.modifier_nodes().iter().any(|modifier| modifier.kind() == kind)
 }
 
-fn is_node_inside_type_declaration(node: P<Node>) -> bool {
+fn is_node_inside_type_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     let mut parent = node.parent();
     while let Some(node) = parent {
         match node.kind() {
@@ -72,7 +72,7 @@ fn is_node_inside_type_declaration(node: P<Node>) -> bool {
     false
 }
 
-fn is_safe_use(mut node: P<Node>) -> bool {
+fn is_safe_use<'db>(mut node: P<'db, Node<'db>>) -> bool {
     while let Some(parent) = node.parent() {
         match parent.kind() {
             Kind::ParenthesizedExpression
@@ -144,7 +144,10 @@ fn is_safe_use(mut node: P<Node>) -> bool {
     false
 }
 
-fn is_not_imported(symbol: P<Symbol>, current_source_file: P<SourceFile>) -> bool {
+fn is_not_imported<'db>(
+    symbol: P<'db, Symbol<'db>>,
+    current_source_file: P<'db, SourceFile<'db>>,
+) -> bool {
     symbol.value_declaration().is_some_and(|declaration| {
         ast::get_source_file_of_node(declaration) != Some(current_source_file)
     })
@@ -165,7 +168,7 @@ const SUPPORTED_GLOBAL_TYPES: &[&str] = &[
     "JSON",
 ];
 
-fn check_method(value_declaration: P<Node>, ignore_static: bool) -> (bool, bool) {
+fn check_method<'db>(value_declaration: P<'db, Node<'db>>, ignore_static: bool) -> (bool, bool) {
     let parameters = value_declaration.parameters();
     let first_param_is_this = parameters.first().is_some_and(|parameter| {
         ast::is_parameter_declaration(*parameter)
@@ -182,7 +185,7 @@ fn check_method(value_declaration: P<Node>, ignore_static: bool) -> (bool, bool)
     (dangerous, first_param_is_this)
 }
 
-fn check_if_method(symbol: P<Symbol>, ignore_static: bool) -> (bool, bool) {
+fn check_if_method<'db>(symbol: P<'db, Symbol<'db>>, ignore_static: bool) -> (bool, bool) {
     let Some(value_declaration) = symbol.value_declaration() else {
         return (false, false);
     };
@@ -222,10 +225,10 @@ impl UnboundMethod {
         Ok(Self { ignore_static })
     }
 
-    fn is_spec_bound_builtin_method(
-        object_type: P<Type>,
-        property: P<Node>,
-        context: &mut RuleContext<'_>,
+    fn is_spec_bound_builtin_method<'db>(
+        object_type: P<'db, Type<'db>>,
+        property: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
     ) -> bool {
         if !ast::is_identifier(property) || property.text() != "compare" {
             return false;
@@ -246,10 +249,10 @@ impl UnboundMethod {
             })
     }
 
-    fn is_natively_bound(
-        object: P<Node>,
-        property: P<Node>,
-        context: &mut RuleContext<'_>,
+    fn is_natively_bound<'db>(
+        object: P<'db, Node<'db>>,
+        property: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
     ) -> bool {
         if ast::is_identifier(object)
             && ast::is_identifier(property)
@@ -276,12 +279,12 @@ impl UnboundMethod {
         is_any_builtin_symbol_like(context.program, context.checker, property_type)
     }
 
-    fn check_if_method_and_report(
+    fn check_if_method_and_report<'db>(
         &self,
-        node: P<Node>,
-        dangerous_reference: P<Node>,
-        symbol: Option<P<Symbol>>,
-        context: &mut RuleContext<'_>,
+        node: P<'db, Node<'db>>,
+        dangerous_reference: P<'db, Node<'db>>,
+        symbol: Option<P<'db, Symbol<'db>>>,
+        context: &mut RuleContext<'db, '_>,
     ) -> bool {
         let Some(symbol) = symbol else {
             return false;
@@ -304,13 +307,13 @@ impl UnboundMethod {
         true
     }
 
-    fn check_binding_property(
+    fn check_binding_property<'db>(
         &self,
-        pattern_node: P<Node>,
-        init_node: Option<P<Node>>,
-        property_name: P<Node>,
+        pattern_node: P<'db, Node<'db>>,
+        init_node: Option<P<'db, Node<'db>>>,
+        property_name: P<'db, Node<'db>>,
         parent_is_assignment_pattern_like: bool,
-        context: &mut RuleContext<'_>,
+        context: &mut RuleContext<'db, '_>,
     ) {
         if ast::is_computed_property_name(property_name) {
             return;
@@ -337,7 +340,7 @@ impl UnboundMethod {
     }
 }
 
-impl Rule for UnboundMethod {
+impl<'db> Rule<'db> for UnboundMethod {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -346,7 +349,7 @@ impl Rule for UnboundMethod {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         match node.kind() {
             Kind::PropertyAccessExpression => {
                 if is_safe_use(node)

@@ -11,8 +11,8 @@ use crate::utilities::{
 };
 use crate::*;
 
-impl Parser {
-    pub(crate) fn parse_namespace_import(&mut self) -> P<Node> {
+impl<'db> Parser<'db> {
+    pub(crate) fn parse_namespace_import(&mut self) -> P<'db, Node<'db>> {
         // NameSpaceImport:
         //  * as ImportedBinding
         let pos = self.node_pos();
@@ -23,7 +23,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    pub(crate) fn parse_named_imports(&mut self) -> P<Node> {
+    pub(crate) fn parse_named_imports(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         // NamedImports:
         //  { }
@@ -41,7 +41,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_import_specifier(&mut self) -> P<Node> {
+    fn parse_import_specifier(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let (is_type_only, property_name, name) =
             self.parse_import_or_export_specifier(Kind::ImportSpecifier);
@@ -62,7 +62,10 @@ impl Parser {
         self.check_js_syntax(node)
     }
 
-    fn parse_import_or_export_specifier(&mut self, kind: Kind) -> (bool, Option<P<Node>>, P<Node>) {
+    fn parse_import_or_export_specifier(
+        &mut self,
+        kind: Kind,
+    ) -> (bool, Option<P<'db, Node<'db>>>, P<'db, Node<'db>>) {
         // ImportSpecifier:
         //   BindingIdentifier
         //   ModuleExportName as BindingIdentifier
@@ -73,7 +76,7 @@ impl Parser {
         // let checkIdentifierStart = scanner.getTokenStart();
         // let checkIdentifierEnd = scanner.getTokenEnd();
         let mut is_type_only = false;
-        let mut property_name: Option<P<Node>> = None;
+        let mut property_name: Option<P<'db, Node<'db>>> = None;
         let mut can_parse_as_keyword = true;
         let disallow_keywords = kind == Kind::ImportSpecifier;
         let (mut name, mut name_ok) = self.parse_module_export_name(disallow_keywords);
@@ -140,7 +143,7 @@ impl Parser {
         token_is_identifier_or_keyword(self.token) || self.token == Kind::StringLiteral
     }
 
-    fn parse_module_export_name(&mut self, disallow_keywords: bool) -> (P<Node>, bool) {
+    fn parse_module_export_name(&mut self, disallow_keywords: bool) -> (P<'db, Node<'db>>, bool) {
         let mut name_ok = true;
 
         if self.token == Kind::StringLiteral {
@@ -152,7 +155,7 @@ impl Parser {
         (self.parse_identifier_name(), name_ok)
     }
 
-    pub(crate) fn try_parse_import_attributes(&mut self) -> Option<P<Node>> {
+    pub(crate) fn try_parse_import_attributes(&mut self) -> Option<P<'db, Node<'db>>> {
         if self.token == Kind::WithKeyword
             || (self.token == Kind::AssertKeyword && !self.has_preceding_line_break())
         {
@@ -171,8 +174,8 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let save_context_flags = self.context_flags;
         let save_has_await_identifier = self.statement_has_await_identifier;
         self.set_context_flags(NodeFlags::AwaitContext, true);
@@ -202,8 +205,8 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         self.parse_expected(Kind::AsKeyword);
         self.parse_expected(Kind::NamespaceKeyword);
         let save_has_await_identifier = self.statement_has_await_identifier;
@@ -221,14 +224,14 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let save_context_flags = self.context_flags;
         let save_has_await_identifier = self.statement_has_await_identifier;
         self.set_context_flags(NodeFlags::AwaitContext, true);
-        let mut export_clause: Option<P<Node>> = None;
-        let mut module_specifier: Option<P<Node>> = None;
-        let mut attributes: Option<P<Node>> = None;
+        let mut export_clause: Option<P<'db, Node<'db>>> = None;
+        let mut module_specifier: Option<P<'db, Node<'db>>> = None;
+        let mut attributes: Option<P<'db, Node<'db>>> = None;
         let is_type_only = self.parse_optional(Kind::TypeKeyword);
         let namespace_export_pos = self.node_pos();
         if self.parse_optional(Kind::AsteriskToken) {
@@ -277,13 +280,13 @@ impl Parser {
         result
     }
 
-    fn parse_namespace_export(&mut self, pos: u32) -> P<Node> {
+    fn parse_namespace_export(&mut self, pos: u32) -> P<'db, Node<'db>> {
         let (export_name, _) = self.parse_module_export_name(false /*disallowKeywords*/);
         let node = self.factory.new_namespace_export(export_name);
         self.finish_node(node, pos)
     }
 
-    fn parse_named_exports(&mut self) -> P<Node> {
+    fn parse_named_exports(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         // NamedImports:
         //  { }
@@ -301,7 +304,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_export_specifier(&mut self) -> P<Node> {
+    fn parse_export_specifier(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         let (is_type_only, property_name, name) =
@@ -315,7 +318,7 @@ impl Parser {
 
     // TYPES
 
-    pub(crate) fn parse_type(&mut self) -> P<Node> {
+    pub(crate) fn parse_type(&mut self) -> P<'db, Node<'db>> {
         let save_context_flags = self.context_flags;
         self.set_context_flags(NodeFlags::TypeExcludesFlags, false);
         let mut type_node;
@@ -360,14 +363,14 @@ impl Parser {
         type_node
     }
 
-    fn parse_union_type_or_higher(&mut self) -> P<Node> {
+    fn parse_union_type_or_higher(&mut self) -> P<'db, Node<'db>> {
         self.parse_union_or_intersection_type(
             Kind::BarToken,
             Parser::parse_intersection_type_or_higher,
         )
     }
 
-    fn parse_intersection_type_or_higher(&mut self) -> P<Node> {
+    fn parse_intersection_type_or_higher(&mut self) -> P<'db, Node<'db>> {
         self.parse_union_or_intersection_type(
             Kind::AmpersandToken,
             Parser::parse_type_operator_or_higher,
@@ -378,8 +381,8 @@ impl Parser {
     fn parse_union_or_intersection_type(
         &mut self,
         operator: Kind,
-        parse_constituent_type: impl Fn(&mut Parser) -> P<Node> + Copy,
-    ) -> P<Node> {
+        parse_constituent_type: impl Fn(&mut Parser<'db>) -> P<'db, Node<'db>> + Copy,
+    ) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let is_union_type = operator == Kind::BarToken;
         let has_leading_operator = self.parse_optional(operator);
@@ -411,8 +414,8 @@ impl Parser {
     fn create_union_or_intersection_type_node(
         &self,
         operator: Kind,
-        types: P<NodeList>,
-    ) -> P<Node> {
+        types: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         match operator {
             Kind::BarToken => self.factory.new_union_type_node(types),
             Kind::AmpersandToken => self.factory.new_intersection_type_node(types),
@@ -420,7 +423,7 @@ impl Parser {
         }
     }
 
-    fn parse_type_operator_or_higher(&mut self) -> P<Node> {
+    fn parse_type_operator_or_higher(&mut self) -> P<'db, Node<'db>> {
         // A dot after a contextual type prefix starts a qualified name.
         if is_contextual_type_prefix_keyword(self.token)
             && self.look_ahead(Parser::next_token_is_dot)
@@ -449,7 +452,7 @@ impl Parser {
         )
     }
 
-    fn parse_type_operator(&mut self, operator: Kind) -> P<Node> {
+    fn parse_type_operator(&mut self, operator: Kind) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.parse_expected(operator);
         let type_ = self.parse_type_operator_or_higher();
@@ -457,7 +460,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_infer_type(&mut self) -> P<Node> {
+    fn parse_infer_type(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.parse_expected(Kind::InferKeyword);
         let type_parameter = self.parse_type_parameter_of_infer_type();
@@ -465,7 +468,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_type_parameter_of_infer_type(&mut self) -> P<Node> {
+    fn parse_type_parameter_of_infer_type(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let name = self.parse_identifier();
         let constraint = self.try_parse_constraint_of_infer_type();
@@ -477,7 +480,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn try_parse_constraint_of_infer_type(&mut self) -> Option<P<Node>> {
+    fn try_parse_constraint_of_infer_type(&mut self) -> Option<P<'db, Node<'db>>> {
         let state = self.mark();
         if self.parse_optional(Kind::ExtendsKeyword) {
             let constraint = self.do_in_context(
@@ -493,7 +496,7 @@ impl Parser {
         None
     }
 
-    fn parse_postfix_type_or_higher(&mut self) -> P<Node> {
+    fn parse_postfix_type_or_higher(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let mut type_node = self.parse_non_array_type();
         while !self.has_preceding_line_break() {
@@ -536,7 +539,7 @@ impl Parser {
         self.is_start_of_type(false /*inStartOfParameter*/)
     }
 
-    fn parse_non_array_type(&mut self) -> P<Node> {
+    fn parse_non_array_type(&mut self) -> P<'db, Node<'db>> {
         match self.token {
             Kind::AnyKeyword
             | Kind::UnknownKeyword
@@ -619,21 +622,21 @@ impl Parser {
         }
     }
 
-    pub(crate) fn parse_keyword_type_node(&mut self) -> P<Node> {
+    pub(crate) fn parse_keyword_type_node(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let result = self.factory.new_keyword_type_node(self.token);
         self.next_token();
         self.finish_leaf_node(result, pos)
     }
 
-    fn parse_this_type_node(&mut self) -> P<Node> {
+    fn parse_this_type_node(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.next_token();
         let node = self.factory.new_this_type_node();
         self.finish_node(node, pos)
     }
 
-    fn parse_this_type_predicate(&mut self, lhs: P<Node>) -> P<Node> {
+    fn parse_this_type_predicate(&mut self, lhs: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.next_token();
         let type_ = self.parse_type();
         let node =
@@ -641,14 +644,14 @@ impl Parser {
         self.finish_node(node, lhs.pos().expect_source("parsed nodes have source positions"))
     }
 
-    fn parse_jsdoc_all_type(&mut self) -> P<Node> {
+    fn parse_jsdoc_all_type(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.next_token();
         let node = self.factory.new_jsdoc_all_type();
         self.finish_node(node, pos)
     }
 
-    fn parse_jsdoc_non_nullable_type(&mut self) -> P<Node> {
+    fn parse_jsdoc_non_nullable_type(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.next_token();
         let type_ = self.parse_type_operator_or_higher();
@@ -656,7 +659,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_jsdoc_nullable_type(&mut self) -> P<Node> {
+    fn parse_jsdoc_nullable_type(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         // skip the ?
         self.next_token();
@@ -665,7 +668,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    pub(crate) fn parse_jsdoc_type(&mut self) -> P<Node> {
+    pub(crate) fn parse_jsdoc_type(&mut self) -> P<'db, Node<'db>> {
         self.scanner.set_skip_jsdoc_leading_asterisks(true);
         let pos = self.node_pos();
 
@@ -684,7 +687,7 @@ impl Parser {
         t
     }
 
-    fn parse_literal_type_node(&mut self, negative: bool) -> P<Node> {
+    fn parse_literal_type_node(&mut self, negative: bool) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         if negative {
             self.next_token();
@@ -706,7 +709,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_type_reference(&mut self) -> P<Node> {
+    fn parse_type_reference(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let type_name = self.parse_entity_name_of_type_reference();
         let type_arguments = self.parse_type_arguments_of_type_reference();
@@ -714,7 +717,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_entity_name_of_type_reference(&mut self) -> P<Node> {
+    fn parse_entity_name_of_type_reference(&mut self) -> P<'db, Node<'db>> {
         self.parse_entity_name(
             true,  /*allowReservedWords*/
             false, /*allowPrivateName*/
@@ -727,7 +730,7 @@ impl Parser {
         allow_reserved_words: bool,
         allow_private_name: bool,
         diagnostic_message: Option<&'static Message>,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let mut entity;
         if allow_reserved_words {
@@ -757,7 +760,7 @@ impl Parser {
         allow_identifier_names: bool,
         allow_private_identifiers: bool,
         allow_unicode_escape_sequence_in_identifier_name: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         // Technically a keyword is valid here as all identifiers and keywords are identifier names.
         // However, often we'll encounter this in error situations when the identifier or keyword
         // is actually starting another valid construct.
@@ -809,7 +812,7 @@ impl Parser {
         id
     }
 
-    pub(crate) fn new_identifier(&mut self, text: &'static str) -> P<Node> {
+    pub(crate) fn new_identifier(&mut self, text: &'db str) -> P<'db, Node<'db>> {
         self.identifier_count += 1;
         let id = self.factory.new_identifier(text);
         if text == "await" {
@@ -820,7 +823,11 @@ impl Parser {
 
     /// `new_identifier` for the current token's text, which ends at `loc.end()` (the factory keeps only its length
     /// when it is a slice of the source text).
-    pub(crate) fn new_source_identifier(&mut self, text: &'static str, loc: TextRange) -> P<Node> {
+    pub(crate) fn new_source_identifier(
+        &mut self,
+        text: &'db str,
+        loc: TextRange,
+    ) -> P<'db, Node<'db>> {
         self.identifier_count += 1;
         let id = self.factory.new_source_identifier(text, self.identifier_source, loc);
         if text == "await" {
@@ -829,17 +836,17 @@ impl Parser {
         id
     }
 
-    pub(crate) fn create_missing_identifier(&mut self) -> P<Node> {
+    pub(crate) fn create_missing_identifier(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.create_missing_identifier_at(pos)
     }
 
-    pub(crate) fn create_missing_identifier_at(&mut self, pos: u32) -> P<Node> {
+    pub(crate) fn create_missing_identifier_at(&mut self, pos: u32) -> P<'db, Node<'db>> {
         let node = self.new_identifier("");
         self.finish_node_with_end(node, pos, pos)
     }
 
-    pub(crate) fn parse_private_identifier(&mut self) -> P<Node> {
+    pub(crate) fn parse_private_identifier(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let text = self.scanner.token_value();
         self.next_token();
@@ -871,7 +878,7 @@ impl Parser {
         self.token
     }
 
-    fn parse_type_arguments_of_type_reference(&mut self) -> Option<P<NodeList>> {
+    fn parse_type_arguments_of_type_reference(&mut self) -> Option<P<'db, NodeList<'db>>> {
         if !self.has_preceding_line_break() && self.re_scan_less_than_token() == Kind::LessThanToken
         {
             return self.parse_type_arguments();
@@ -879,7 +886,7 @@ impl Parser {
         None
     }
 
-    pub(crate) fn parse_type_arguments(&mut self) -> Option<P<NodeList>> {
+    pub(crate) fn parse_type_arguments(&mut self) -> Option<P<'db, NodeList<'db>>> {
         if self.token == Kind::LessThanToken {
             return self.parse_bracketed_list(
                 ParsingContext::TypeArguments,
@@ -896,14 +903,14 @@ impl Parser {
         self.token == Kind::ImportKeyword
     }
 
-    fn parse_import_type(&mut self) -> P<Node> {
+    fn parse_import_type(&mut self) -> P<'db, Node<'db>> {
         self.source_flags |= NodeFlags::PossiblyContainsDynamicImport;
         let pos = self.node_pos();
         let is_type_of = self.parse_optional(Kind::TypeOfKeyword);
         self.parse_expected(Kind::ImportKeyword);
         self.parse_expected(Kind::OpenParenToken);
         let type_node = self.parse_type();
-        let mut attributes: Option<P<Node>> = None;
+        let mut attributes: Option<P<'db, Node<'db>>> = None;
         if self.parse_optional(Kind::CommaToken) {
             let open_brace_position = self.scanner.token_start();
             self.parse_expected(Kind::OpenBraceToken);
@@ -930,6 +937,7 @@ impl Parser {
                 && last_diagnostic.code() == diagnostics::X_0_EXPECTED.code()
             {
                 let related = ast::new_diagnostic(
+                    self.factory.db,
                     None,
                     TextRange::new(open_brace_position, open_brace_position),
                     &diagnostics::THE_PARSER_EXPECTED_TO_FIND_A_1_TO_MATCH_THE_0_TOKEN_HERE,
@@ -939,7 +947,7 @@ impl Parser {
             }
         }
         self.parse_expected(Kind::CloseParenToken);
-        let mut qualifier: Option<P<Node>> = None;
+        let mut qualifier: Option<P<'db, Node<'db>>> = None;
         if self.parse_optional(Kind::DotToken) {
             qualifier = Some(self.parse_entity_name_of_type_reference());
         }
@@ -954,9 +962,9 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_import_attribute(&mut self) -> P<Node> {
+    fn parse_import_attribute(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
-        let mut name: Option<P<Node>> = None;
+        let mut name: Option<P<'db, Node<'db>>> = None;
         if token_is_identifier_or_keyword(self.token) {
             name = Some(self.parse_identifier_name());
         } else if self.token == Kind::StringLiteral {
@@ -975,7 +983,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_import_attributes(&mut self, token: Kind, skip_keyword: bool) -> P<Node> {
+    fn parse_import_attributes(&mut self, token: Kind, skip_keyword: bool) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         if !skip_keyword {
             self.parse_expected(token);
@@ -994,6 +1002,7 @@ impl Parser {
                 && last_diagnostic.code() == diagnostics::X_0_EXPECTED.code()
             {
                 let related = ast::new_diagnostic(
+                    self.factory.db,
                     None,
                     TextRange::new(open_brace_position, open_brace_position),
                     &diagnostics::THE_PARSER_EXPECTED_TO_FIND_A_1_TO_MATCH_THE_0_TOKEN_HERE,
@@ -1008,7 +1017,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_type_query(&mut self) -> P<Node> {
+    fn parse_type_query(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.parse_expected(Kind::TypeOfKeyword);
         let entity_name = self.parse_entity_name(
@@ -1017,7 +1026,7 @@ impl Parser {
             None,
         );
         // Make sure we perform ASI to prevent parsing the next line's type arguments as part of an instantiation expression
-        let mut type_arguments: Option<P<NodeList>> = None;
+        let mut type_arguments: Option<P<'db, NodeList<'db>>> = None;
         if !self.has_preceding_line_break() {
             type_arguments = self.parse_type_arguments();
         }
@@ -1038,10 +1047,10 @@ impl Parser {
             && self.next_token() == Kind::InKeyword
     }
 
-    fn parse_mapped_type(&mut self) -> P<Node> {
+    fn parse_mapped_type(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.parse_expected(Kind::OpenBraceToken);
-        let mut readonly_token: Option<P<Node>> = None; // ReadonlyKeyword | PlusToken | MinusToken
+        let mut readonly_token: Option<P<'db, Node<'db>>> = None; // ReadonlyKeyword | PlusToken | MinusToken
         if self.token == Kind::ReadonlyKeyword
             || self.token == Kind::PlusToken
             || self.token == Kind::MinusToken
@@ -1054,12 +1063,12 @@ impl Parser {
         }
         self.parse_expected(Kind::OpenBracketToken);
         let type_parameter = self.parse_mapped_type_parameter();
-        let mut name_type: Option<P<Node>> = None;
+        let mut name_type: Option<P<'db, Node<'db>>> = None;
         if self.parse_optional(Kind::AsKeyword) {
             name_type = Some(self.parse_type());
         }
         self.parse_expected(Kind::CloseBracketToken);
-        let mut question_token: Option<P<Node>> = None; // QuestionToken | PlusToken | MinusToken
+        let mut question_token: Option<P<'db, Node<'db>>> = None; // QuestionToken | PlusToken | MinusToken
         if self.token == Kind::QuestionToken
             || self.token == Kind::PlusToken
             || self.token == Kind::MinusToken
@@ -1085,7 +1094,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_mapped_type_parameter(&mut self) -> P<Node> {
+    fn parse_mapped_type_parameter(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let name = self.parse_identifier_name();
         self.parse_expected(Kind::InKeyword);
@@ -1100,7 +1109,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    pub(crate) fn parse_type_member(&mut self) -> P<Node> {
+    pub(crate) fn parse_type_member(&mut self) -> P<'db, Node<'db>> {
         if self.token == Kind::OpenParenToken || self.token == Kind::LessThanToken {
             return self.parse_signature_member(Kind::CallSignature);
         }
@@ -1141,7 +1150,7 @@ impl Parser {
         self.token == Kind::OpenParenToken || self.token == Kind::LessThanToken
     }
 
-    fn parse_signature_member(&mut self, kind: Kind) -> P<Node> {
+    fn parse_signature_member(&mut self, kind: Kind) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         if kind == Kind::ConstructSignature {
@@ -1170,7 +1179,7 @@ impl Parser {
         result
     }
 
-    pub(crate) fn parse_type_parameters(&mut self) -> Option<P<NodeList>> {
+    pub(crate) fn parse_type_parameters(&mut self) -> Option<P<'db, NodeList<'db>>> {
         if self.token == Kind::LessThanToken {
             return self.parse_bracketed_list(
                 ParsingContext::TypeParameters,
@@ -1182,7 +1191,7 @@ impl Parser {
         None
     }
 
-    fn parse_type_parameter(&mut self) -> P<Node> {
+    fn parse_type_parameter(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let modifiers = self.parse_modifiers_ex(
             false, /*allowDecorators*/
@@ -1190,8 +1199,8 @@ impl Parser {
             false, /*stopOnStartOfClassStaticBlock*/
         );
         let name = self.parse_identifier();
-        let mut constraint: Option<P<Node>> = None;
-        let mut expression: Option<P<Node>> = None;
+        let mut constraint: Option<P<'db, Node<'db>>> = None;
+        let mut expression: Option<P<'db, Node<'db>>> = None;
         if self.parse_optional(Kind::ExtendsKeyword) {
             // It's not uncommon for people to write improper constraints to a generic.  If the
             // user writes a constraint that is an expression and not an actual type, then parse
@@ -1211,7 +1220,7 @@ impl Parser {
                 expression = Some(self.parse_unary_expression_or_higher());
             }
         }
-        let mut default_type: Option<P<Node>> = None;
+        let mut default_type: Option<P<'db, Node<'db>>> = None;
         if self.parse_optional(Kind::EqualsToken) {
             default_type = Some(self.parse_type());
         }
@@ -1225,7 +1234,7 @@ impl Parser {
         self.finish_node(result, pos)
     }
 
-    pub(crate) fn parse_parameters(&mut self, flags: ParseFlags) -> P<NodeList> {
+    pub(crate) fn parse_parameters(&mut self, flags: ParseFlags) -> P<'db, NodeList<'db>> {
         // FormalParameters [Yield,Await]: (modified)
         //      [empty]
         //      FormalParameterList[?Yield,Await]
@@ -1252,7 +1261,7 @@ impl Parser {
         &mut self,
         flags: ParseFlags,
         allow_ambiguity: bool,
-    ) -> Option<P<NodeList>> {
+    ) -> Option<P<'db, NodeList<'db>>> {
         // FormalParameters [Yield,Await]: (modified)
         //      [empty]
         //      FormalParameterList[?Yield,Await]
@@ -1271,7 +1280,7 @@ impl Parser {
         self.set_context_flags(NodeFlags::YieldContext, flags.intersects(ParseFlags::Yield));
         self.set_context_flags(NodeFlags::AwaitContext, flags.intersects(ParseFlags::Await));
         let parameters =
-            self.parse_delimited_list(ParsingContext::Parameters, move |p: &mut Parser| {
+            self.parse_delimited_list(ParsingContext::Parameters, move |p: &mut Parser<'db>| {
                 let parameter = p.parse_parameter_ex(in_await_context, allow_ambiguity);
                 if let Some(parameter) = parameter
                     && !flags.intersects(ParseFlags::Type)
@@ -1284,7 +1293,7 @@ impl Parser {
         parameters
     }
 
-    fn parse_parameter(&mut self) -> P<Node> {
+    fn parse_parameter(&mut self) -> P<'db, Node<'db>> {
         self.parse_parameter_ex(false /*inOuterAwaitContext*/, true /*allowAmbiguity*/).unwrap()
     }
 
@@ -1292,7 +1301,7 @@ impl Parser {
         &mut self,
         in_outer_await_context: bool,
         allow_ambiguity: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         // FormalParameter [Yield,Await]:
@@ -1358,7 +1367,10 @@ impl Parser {
             || self.token == Kind::OpenBraceToken
     }
 
-    fn parse_name_of_parameter(&mut self, modifiers: Option<P<ModifierList>>) -> P<Node> {
+    fn parse_name_of_parameter(
+        &mut self,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         // FormalParameter [Yield,Await]:
         //      BindingElement[?Yield,?Await]
         let name = self.parse_identifier_or_pattern_with_diagnostic(Some(
@@ -1382,7 +1394,7 @@ impl Parser {
         &mut self,
         return_token: Kind,
         is_type: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         if self.should_parse_return_type(return_token, is_type) {
             return Some(self.do_in_context(
                 NodeFlags::DisallowConditionalTypesContext,
@@ -1411,7 +1423,7 @@ impl Parser {
         false
     }
 
-    fn parse_type_or_type_predicate(&mut self) -> P<Node> {
+    fn parse_type_or_type_predicate(&mut self) -> P<'db, Node<'db>> {
         if self.is_identifier() {
             // Delay allocation until the prefix is known to be a predicate.
             // The reference parser counts the attempted identifier on a miss.
@@ -1450,10 +1462,10 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
         kind: Kind,
         flags: ParseFlags,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let name = self.parse_property_name();
         let type_parameters = self.parse_type_parameters();
         let parameters = self.parse_parameters(ParseFlags::None);
@@ -1490,14 +1502,17 @@ impl Parser {
         result
     }
 
-    pub(crate) fn parse_property_name(&mut self) -> P<Node> {
+    pub(crate) fn parse_property_name(&mut self) -> P<'db, Node<'db>> {
         let save_has_await_identifier = self.statement_has_await_identifier;
         let prop = self.parse_property_name_worker(true /*allowComputedPropertyNames*/);
         self.statement_has_await_identifier = save_has_await_identifier;
         prop
     }
 
-    fn parse_property_name_worker(&mut self, allow_computed_property_names: bool) -> P<Node> {
+    fn parse_property_name_worker(
+        &mut self,
+        allow_computed_property_names: bool,
+    ) -> P<'db, Node<'db>> {
         if self.token == Kind::StringLiteral
             || self.token == Kind::NumericLiteral
             || self.token == Kind::BigIntLiteral
@@ -1513,7 +1528,7 @@ impl Parser {
         self.parse_identifier_name()
     }
 
-    fn parse_computed_property_name(&mut self) -> P<Node> {
+    fn parse_computed_property_name(&mut self) -> P<'db, Node<'db>> {
         // PropertyName [Yield]:
         //      LiteralPropertyName
         //      ComputedPropertyName[?Yield]
@@ -1532,7 +1547,7 @@ impl Parser {
         &mut self,
         flags: ParseFlags,
         diagnostic_message: Option<&'static Message>,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         if self.token != Kind::OpenBraceToken {
             if flags.intersects(ParseFlags::Type) {
                 self.parse_type_member_semicolon();
@@ -1550,7 +1565,7 @@ impl Parser {
         &mut self,
         flags: ParseFlags,
         diagnostic_message: Option<&'static Message>,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let save_context_flags = self.context_flags;
         let save_has_await_identifier = self.statement_has_await_identifier;
         self.set_context_flags(NodeFlags::YieldContext, flags.intersects(ParseFlags::Yield));
@@ -1625,8 +1640,8 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let parameters = self
             .parse_bracketed_list(
                 ParsingContext::Parameters,
@@ -1648,8 +1663,8 @@ impl Parser {
         &mut self,
         pos: u32,
         jsdoc: JsdocScannerInfo,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let name = self.parse_property_name();
         let question_token = self.parse_optional_token(Kind::QuestionToken);
 
@@ -1672,7 +1687,7 @@ impl Parser {
             // Although type literal properties cannot not have initializers, we attempt
             // to parse an initializer so we can report in the checker that an interface
             // property or type literal property cannot have an initializer.
-            let mut initializer: Option<P<Node>> = None;
+            let mut initializer: Option<P<'db, Node<'db>>> = None;
             if self.token == Kind::EqualsToken {
                 initializer = self.parse_initializer();
             }
@@ -1690,7 +1705,7 @@ impl Parser {
         result
     }
 
-    pub(crate) fn parse_type_literal(&mut self) -> P<Node> {
+    pub(crate) fn parse_type_literal(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let members = self.parse_object_type_members();
         let node = self.factory.new_type_literal_node(members);
@@ -1698,7 +1713,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    pub(crate) fn parse_object_type_members(&mut self) -> P<NodeList> {
+    pub(crate) fn parse_object_type_members(&mut self) -> P<'db, NodeList<'db>> {
         if self.parse_expected(Kind::OpenBraceToken) {
             let members =
                 self.parse_member_list(ParsingContext::TypeMembers, Parser::parse_type_member);
@@ -1708,7 +1723,7 @@ impl Parser {
         self.create_missing_list()
     }
 
-    fn parse_tuple_type(&mut self) -> P<Node> {
+    fn parse_tuple_type(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let elements = self
             .parse_bracketed_list(
@@ -1722,7 +1737,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_tuple_element_name_or_tuple_element_type(&mut self) -> P<Node> {
+    fn parse_tuple_element_name_or_tuple_element_type(&mut self) -> P<'db, Node<'db>> {
         if self.look_ahead(Parser::scan_start_of_named_tuple_element) {
             let pos = self.node_pos();
             let jsdoc = self.jsdoc_scanner_info();
@@ -1757,7 +1772,7 @@ impl Parser {
             || self.token == Kind::QuestionToken && self.next_token() == Kind::ColonToken
     }
 
-    fn parse_tuple_element_type(&mut self) -> P<Node> {
+    fn parse_tuple_element_type(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         if self.parse_optional(Kind::DotDotDotToken) {
             let type_ = self.parse_type();
@@ -1778,7 +1793,7 @@ impl Parser {
         type_node
     }
 
-    fn parse_parenthesized_type(&mut self) -> P<Node> {
+    fn parse_parenthesized_type(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.parse_expected(Kind::OpenParenToken);
         let type_node = self.parse_type();
@@ -1787,7 +1802,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_asserts_type_predicate(&mut self) -> P<Node> {
+    fn parse_asserts_type_predicate(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let asserts_modifier = self.parse_expected_token(Kind::AssertsKeyword);
 
@@ -1796,7 +1811,7 @@ impl Parser {
         } else {
             self.parse_identifier()
         };
-        let mut type_node: Option<P<Node>> = None;
+        let mut type_node: Option<P<'db, Node<'db>>> = None;
         if self.parse_optional(Kind::IsKeyword) {
             type_node = Some(self.parse_type());
         }
@@ -1805,7 +1820,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_template_type(&mut self) -> P<Node> {
+    fn parse_template_type(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let head = self.parse_template_head(false /*isTaggedTemplate*/);
         let spans = self.parse_template_type_spans();
@@ -1813,7 +1828,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    pub(crate) fn parse_template_head(&mut self, is_tagged_template: bool) -> P<Node> {
+    pub(crate) fn parse_template_head(&mut self, is_tagged_template: bool) -> P<'db, Node<'db>> {
         if !is_tagged_template && self.scanner.token_flags().intersects(TokenFlags::IsInvalid) {
             self.re_scan_template_token(false /*isTaggedTemplate*/);
         }
@@ -1825,7 +1840,7 @@ impl Parser {
         self.finish_node(result, pos)
     }
 
-    fn get_template_literal_raw_text(&self, end_length: usize) -> &'static str {
+    fn get_template_literal_raw_text(&self, end_length: usize) -> &'db str {
         let mut end_length = end_length;
         let token_text = self.scanner.token_text();
         if self.scanner.token_flags().intersects(TokenFlags::Unterminated) {
@@ -1834,7 +1849,7 @@ impl Parser {
         &token_text[1..token_text.len() - end_length]
     }
 
-    fn parse_template_type_spans(&mut self) -> P<NodeList> {
+    fn parse_template_type_spans(&mut self) -> P<'db, NodeList<'db>> {
         let pos = self.node_pos();
         let start = self.node_stack.len();
         loop {
@@ -1848,7 +1863,7 @@ impl Parser {
         self.finish_node_list(start, TextRange::new(pos, end))
     }
 
-    fn parse_template_type_span(&mut self) -> P<Node> {
+    fn parse_template_type_span(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let type_ = self.parse_type();
         let literal = self.parse_literal_of_template_span(false /*isTaggedTemplate*/);
@@ -1856,7 +1871,10 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    pub(crate) fn parse_literal_of_template_span(&mut self, is_tagged_template: bool) -> P<Node> {
+    pub(crate) fn parse_literal_of_template_span(
+        &mut self,
+        is_tagged_template: bool,
+    ) -> P<'db, Node<'db>> {
         if self.token == Kind::CloseBraceToken {
             self.re_scan_template_token(is_tagged_template);
             return self.parse_template_middle_or_tail();
@@ -1870,7 +1888,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_template_middle_or_tail(&mut self) -> P<Node> {
+    fn parse_template_middle_or_tail(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
 
         let result = if self.token == Kind::TemplateMiddle {
@@ -1889,8 +1907,8 @@ impl Parser {
     fn parse_function_or_constructor_type_to_error(
         &mut self,
         is_in_union_type: bool,
-        parse_constituent_type: impl Fn(&mut Parser) -> P<Node> + Copy,
-    ) -> P<Node> {
+        parse_constituent_type: impl Fn(&mut Parser<'db>) -> P<'db, Node<'db>> + Copy,
+    ) -> P<'db, Node<'db>> {
         // the function type and constructor type shorthand notation
         // are not allowed directly in unions and intersections, but we'll
         // try to parse them gracefully and issue a helpful message.
@@ -1925,7 +1943,7 @@ impl Parser {
                 && self.look_ahead(Parser::next_token_is_new_keyword)
     }
 
-    fn parse_function_or_constructor_type(&mut self) -> P<Node> {
+    fn parse_function_or_constructor_type(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let jsdoc = self.jsdoc_scanner_info();
         let modifiers = self.parse_modifiers_for_constructor_type();
@@ -1954,7 +1972,7 @@ impl Parser {
         result
     }
 
-    fn parse_modifiers_for_constructor_type(&mut self) -> Option<P<ModifierList>> {
+    fn parse_modifiers_for_constructor_type(&mut self) -> Option<P<'db, ModifierList<'db>>> {
         if self.token == Kind::AbstractKeyword {
             let pos = self.node_pos();
             let modifier = self.factory.new_modifier(self.token);
@@ -2019,7 +2037,7 @@ impl Parser {
         false
     }
 
-    pub(crate) fn parse_modifiers(&mut self) -> Option<P<ModifierList>> {
+    pub(crate) fn parse_modifiers(&mut self) -> Option<P<'db, ModifierList<'db>>> {
         self.parse_modifiers_ex(false, false, false)
     }
 
@@ -2030,7 +2048,7 @@ impl Parser {
         allow_decorators: bool,
         permit_const_as_modifier: bool,
         stop_on_start_of_class_static_block: bool,
-    ) -> Option<P<ModifierList>> {
+    ) -> Option<P<'db, ModifierList<'db>>> {
         if !(ast::is_modifier_kind(self.token) || allow_decorators && self.token == Kind::AtToken) {
             return None;
         }
@@ -2047,7 +2065,7 @@ impl Parser {
         allow_decorators: bool,
         permit_const_as_modifier: bool,
         stop_on_start_of_class_static_block: bool,
-    ) -> Option<P<ModifierList>> {
+    ) -> Option<P<'db, ModifierList<'db>>> {
         let mut has_leading_modifier = false;
         let mut has_trailing_decorator = false;
         let mut has_trailing_modifier = false;
@@ -2093,7 +2111,7 @@ impl Parser {
         None
     }
 
-    fn parse_decorator(&mut self) -> P<Node> {
+    fn parse_decorator(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         self.parse_expected(Kind::AtToken);
         let expression = self.do_in_context(
@@ -2105,7 +2123,7 @@ impl Parser {
         self.finish_node(node, pos)
     }
 
-    fn parse_decorator_expression(&mut self) -> P<Node> {
+    fn parse_decorator_expression(&mut self) -> P<'db, Node<'db>> {
         if self.in_await_context() && self.token == Kind::AwaitKeyword {
             // `@await` is disallowed in an [Await] context, but can cause parsing to go off the rails
             // This simply parses the missing identifier and moves on.
@@ -2128,7 +2146,7 @@ impl Parser {
         has_seen_static_modifier: bool,
         permit_const_as_modifier: bool,
         stop_on_start_of_class_static_block: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let pos = self.node_pos();
         let kind = self.token;
         if self.token == Kind::ConstKeyword && permit_const_as_modifier {
@@ -2305,7 +2323,7 @@ impl Parser {
         self.next_token() == Kind::OpenBraceToken
     }
 
-    pub(crate) fn parse_expression(&mut self) -> P<Node> {
+    pub(crate) fn parse_expression(&mut self) -> P<'db, Node<'db>> {
         // Expression[in]:
         //      AssignmentExpression[in]
         //      Expression[in] , AssignmentExpression[in]
@@ -2323,7 +2341,7 @@ impl Parser {
         expr
     }
 
-    pub(crate) fn parse_expression_allow_in(&mut self) -> P<Node> {
+    pub(crate) fn parse_expression_allow_in(&mut self) -> P<'db, Node<'db>> {
         self.do_in_context(NodeFlags::DisallowInContext, false, Parser::parse_expression)
     }
 }

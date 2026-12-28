@@ -1,25 +1,25 @@
 use crate::*;
 
 // exponentiation.go:8
-struct ExponentiationTransformer {
-    base: Transformer,
+struct ExponentiationTransformer<'db> {
+    base: Transformer<'db>,
 }
 
-impl ExponentiationTransformer {
-    fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> ExponentiationTransformer<'db> {
+    fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor {
+    fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
     // exponentiation.go:12
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if !node.subtree_facts().intersects(SubtreeFacts::ContainsExponentiationOperator) {
             return Some(node);
         }
@@ -30,7 +30,7 @@ impl ExponentiationTransformer {
     }
 
     // exponentiation.go:24
-    fn visit_binary_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_binary_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         match node.as_binary_expression().operator_token.kind() {
             Kind::AsteriskAsteriskEqualsToken => {
                 return self.visit_exponentiation_assignment_expression(node);
@@ -42,18 +42,21 @@ impl ExponentiationTransformer {
     }
 
     // exponentiation.go:34
-    fn visit_exponentiation_assignment_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_exponentiation_assignment_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
-        let target: P<Node>;
-        let value: P<Node>;
+        let target: P<'db, Node<'db>>;
+        let value: P<'db, Node<'db>>;
         let b = node.as_binary_expression();
         let left = ast::skip_outer_expressions(
             self.visitor().visit_node(Some(b.left)).unwrap(),
             OuterExpressionKinds::Parentheses | OuterExpressionKinds::PartiallyEmittedExpressions,
         );
         let right = self.visitor().visit_node(Some(b.right.get())).unwrap();
-        let mut expression_temp: Option<P<Node>> = None;
-        let mut obj_expr: Option<P<Node>> = None;
+        let mut expression_temp: Option<P<'db, Node<'db>>> = None;
+        let mut obj_expr: Option<P<'db, Node<'db>>> = None;
         if ast::is_access_expression(left) {
             expression_temp = left.expression();
             obj_expr = expression_temp;
@@ -122,7 +125,7 @@ impl ExponentiationTransformer {
     }
 
     // exponentiation.go:79
-    fn visit_exponentiation_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_exponentiation_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let b = node.as_binary_expression();
         let left = self.visitor().visit_node(Some(b.left)).unwrap();
         let right = self.visitor().visit_node(Some(b.right.get())).unwrap();
@@ -137,7 +140,9 @@ impl ExponentiationTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_exponentiation_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_exponentiation_transformer<'db>(
+    opt: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let tx = Rc::new(ExponentiationTransformer { base: Transformer::default() });
     Some(tx.base.new_transformer(&tx, ExponentiationTransformer::visit, Rc::clone(&opt.context)))
 }

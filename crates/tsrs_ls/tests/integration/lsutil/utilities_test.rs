@@ -8,8 +8,11 @@ use std::cmp::Ordering;
 
 use tsrs_core::{P, ScriptKind, Tristate};
 
-fn parse_ts(text: &str) -> P<tsrs_ast::SourceFile> {
-    crate::astnav::tokens_test::parse_for_test("/test.ts", text, ScriptKind::TS)
+fn parse_ts<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    text: &str,
+) -> P<'db, tsrs_ast::SourceFile<'db>> {
+    crate::astnav::tokens_test::parse_for_test(db, "/test.ts", text, ScriptKind::TS)
 }
 
 // utilities_test.go:19
@@ -20,6 +23,9 @@ fn test_probably_uses_semicolons() {
         src: &'static str,
         want: bool,
     }
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let tests = [
         Test {
             name: "mixed semicolons and ASI favors semicolons when ratio exceeds one fifth",
@@ -42,7 +48,7 @@ fn test_probably_uses_semicolons() {
     ];
 
     for tt in tests {
-        let file = parse_ts(tt.src);
+        let file = parse_ts(db, tt.src);
         let got = probably_uses_semicolons(file);
         assert_eq!(
             got, tt.want,

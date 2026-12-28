@@ -12,7 +12,7 @@ use tsrs_core::json::Value;
 use tsrs_printer::PrinterOptions;
 use tsrs_printer::emitcontext::SynthesizedComment;
 use tsrs_printer::emitflags::EmitFlags;
-use tsrs_project::{Handle as ProjectHandle, SourceFileLease};
+use tsrs_project::Handle as ProjectHandle;
 
 use crate::batch::base64_decode;
 use crate::handler::{ApiError, ApiResult};
@@ -21,10 +21,10 @@ use crate::session::Session;
 use crate::wire::{Params, s};
 
 /// The base64 and decoding steps of Go `handleFormatNodeForInsertion`.
-fn decode(encoded: &str) -> ApiResult<DecodedNode> {
+fn decode<'db>(db: tsrs_compiler::ProgramDb<'db>, encoded: &str) -> ApiResult<DecodedNode<'db>> {
     let data = base64_decode(encoded)
         .map_err(|e| ApiError::client(format!("invalid base64 data: {e}")))?;
-    decode_nodes(&data).map_err(|e| decode_error(&e))
+    decode_nodes(db, &data).map_err(|e| decode_error(&e))
 }
 
 fn decode_error(e: &DecodeError) -> ApiError {
@@ -147,10 +147,11 @@ fn original_nodes(v: &Value) -> ApiResult<OrderedMap<i64, Option<PrintOriginalNo
 /// Go `decodePrintNode`.
 ///
 /// Validate wire metadata before attaching it to the decoded tree.
-pub fn decode_print_node(
+pub fn decode_print_node<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     encoded: &str,
     emit_nodes: &OrderedMap<i64, Option<PrintEmitNode>>,
-) -> ApiResult<DecodedPrint> {
+) -> ApiResult<DecodedPrint<'db>> {
     let data = base64_decode(encoded)
         .map_err(|e| ApiError::client(format!("invalid base64 data: {e}")))?;
     for (index, emit_node) in emit_nodes {
@@ -170,7 +171,7 @@ pub fn decode_print_node(
             }
         }
     }
-    let decoded = DecodedPrint::new(decode_nodes(&data).map_err(|e| decode_error(&e))?);
+    let decoded = DecodedPrint::new(db, decode_nodes(db, &data).map_err(|e| decode_error(&e))?);
     for (&index, emit) in emit_nodes {
         if let Some(emit) = emit
             && let Ok(index) = usize::try_from(index)
@@ -190,8 +191,12 @@ pub fn decode_print_node(
 }
 
 /// The rest of Go `handlePrintNode`, once the originals are resolved.
-fn print_node(p: Params, originals: &[(i64, OriginalNode<'_>)]) -> ApiResult<Value> {
-    let decoded = decode_print_node(p.str("data")?, &emit_nodes(p.get("emitNodes"))?)?;
+fn print_node<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    p: Params,
+    originals: &[(i64, OriginalNode<'db, '_>)],
+) -> ApiResult<Value> {
+    let decoded = decode_print_node(db, p.str("data")?, &emit_nodes(p.get("emitNodes"))?)?;
     let options = PrinterOptions {
         preserve_source_newlines: p.bool("preserveSourceNewlines")?,
         never_ascii_escape: p.bool("neverAsciiEscape")?,
@@ -199,7 +204,7 @@ fn print_node(p: Params, originals: &[(i64, OriginalNode<'_>)]) -> ApiResult<Val
         ..Default::default()
     };
     let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        decoded.print_originals(options, originals)
+        decoded.print_originals(db, options, originals)
     }));
     match text {
         Ok(text) => Ok(s(text)),
@@ -209,11 +214,13 @@ fn print_node(p: Params, originals: &[(i64, OriginalNode<'_>)]) -> ApiResult<Val
     }
 }
 
-impl Session {
+impl<'db> Session<'db> {
     pub(crate) fn handle_print_node(&self, p: Params) -> ApiResult<Value> {
+        let config = tsrs_tsoptions::ConfigStorage::new();
+        let db = &tsrs_compiler::ProgramStorage::new(&config);
         let nodes = original_nodes(p.get("originalNodes"))?;
         if nodes.is_empty() {
-            return print_node(p, &[]);
+            return print_node(db, p, &[]);
         }
         // Go resolvePrintOriginals. Acquire each file at most once, including
         // misses. Finish filling the vector before borrowing any of its leases.
@@ -221,7 +228,10 @@ impl Session {
             Value::Array(files) => files.as_slice(),
             _ => &[],
         };
-        let mut leases: Vec<Option<Option<SourceFileLease>>> = files.iter().map(|_| None).collect();
+        // Originals may be from independent histories. Rebuild each referenced
+        // tree at most once from the exact leased text and parse options. The
+        // printer, its node links and the decoded client tree all stay local.
+        let mut sources = vec![None; files.len()];
         for (&index, original) in &nodes {
             let Some(original) = original else {
                 continue;
@@ -233,25 +243,38 @@ impl Session {
                     original.file
                 )));
             }
-            leases[file].get_or_insert_with(|| self.acquire_cached_source_file(&files[file]).ok());
+            sources[file].get_or_insert_with(|| {
+                self.with_source(&files[file], |source| {
+                    tsrs_parser::parse_source_file(
+                        db,
+                        source.parse_options().clone(),
+                        source.text(),
+                        source.script_kind(),
+                    )
+                })
+            });
         }
         let mut originals = Vec::with_capacity(nodes.len());
         for (index, original) in nodes {
             if let Some(original) = original
-                && let Some(Some(lease)) = &leases[original.file as usize]
-                && let Ok(node) = lease.source_file().node(original.index)
+                && let Some(Some(file)) = &sources[original.file as usize]
+                && let Ok(node) = tsrs_api_codec::LeasedSource::new(file).node(original.index)
             {
                 originals.push((index, node));
             }
         }
-        print_node(p, &originals)
+        print_node(db, p, &originals)
     }
 
-    pub(crate) fn handle_format_node_for_insertion(&self, p: Params) -> ApiResult<Value> {
+    pub(crate) fn handle_format_node_for_insertion(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        p: Params,
+    ) -> ApiResult<Value> {
         let sd = self.snapshot_data(p.u64("snapshot")?)?;
         let program = sd.get_program(ProjectHandle(p.u64("project")?))?;
         let target = resolve_source_file(&program, &p.document("file")?)?;
-        let decoded = decode(p.str("data")?)?;
+        let decoded = decode(db, p.str("data")?)?;
         let position = u32::try_from(p.u64("position")?)
             .map_err(|_| ApiError::invalid_request("position exceeds uint32"))?;
         let pos = target.get_position_map().utf16_to_utf8(position);

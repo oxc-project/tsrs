@@ -4,7 +4,6 @@
 
 use std::rc::Rc;
 use std::sync::Arc;
-use tsrs_core::P;
 use tsrs_printer as printer;
 use tsrs_transformers::chain::*;
 use tsrs_transformers::resolver::*;
@@ -29,10 +28,14 @@ impl ParseConfigHost for ConfigHost {
 }
 
 fn emit(files: &[(&str, &str)], file: &str, transforms: &[TransformerFactory]) -> String {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true));
     let host: &'static ConfigHost =
         Box::leak(Box::new(ConfigHost { fs: std::sync::Arc::clone(&fs) }));
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
+        db,
         "/src/tsconfig.json",
         None,
         None,
@@ -40,16 +43,17 @@ fn emit(files: &[(&str, &str)], file: &str, transforms: &[TransformerFactory]) -
         None,
     );
     assert_eq!(diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
-    let config = P::new(config.unwrap());
+    let config = db.store_config(config.unwrap());
     let program = new_program(
+        db,
         &tsrs_compiler::Context::default(),
-        ProgramOptions::new(config, new_compiler_host("/", fs, "", None, None, None)),
+        ProgramOptions::new(config, new_compiler_host(db, "/", fs, "", None, None, None)),
     )
     .unwrap();
     let ctx = Context::default();
     let source_file = program.get_source_file(file).unwrap();
     let mut checker = program.get_type_checker_for_file(&ctx, source_file);
-    let context = printer::new_emit_context();
+    let context = printer::new_emit_context(db);
     let resolver = Resolver::new((*checker).new_emit_resolver(Rc::clone(&context)));
     let options = program.options();
     resolver.r.checker_slot().lend(checker.pooled(), || {
@@ -70,6 +74,7 @@ fn emit(files: &[(&str, &str)], file: &str, transforms: &[TransformerFactory]) -
             result
         });
         let mut p = printer::new_printer(
+            db,
             printer::PrinterOptions {
                 target: options.get_emit_script_target(),
                 ..Default::default()

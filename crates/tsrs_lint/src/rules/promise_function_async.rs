@@ -79,10 +79,10 @@ impl PromiseFunctionAsync {
         })
     }
 
-    fn contains_all_types_by_name(
+    fn contains_all_types_by_name<'db>(
         &self,
-        checker: &mut Checker,
-        mut t: P<Type>,
+        checker: &mut Checker<'db>,
+        mut t: P<'db, Type<'db>>,
         match_any_instead: bool,
     ) -> bool {
         if t.flags().intersects(TypeFlags::AnyOrUnknown) {
@@ -122,7 +122,7 @@ impl PromiseFunctionAsync {
                 .all(|&base| self.contains_all_types_by_name(checker, base, match_any_instead))
     }
 
-    fn validate_node(&self, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn validate_node<'db>(&self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         if node.modifiers().is_some_and(|modifiers| {
             modifiers.list.nodes().iter().any(|modifier| modifier.kind() == Kind::AsyncKeyword)
         }) || node.body().is_none()
@@ -202,7 +202,7 @@ impl PromiseFunctionAsync {
     }
 }
 
-impl Rule for PromiseFunctionAsync {
+impl<'db> Rule<'db> for PromiseFunctionAsync {
     fn listens_to(&self, listener: Listener) -> bool {
         match listener {
             Listener::Enter(Kind::ArrowFunction) => self.check_arrow_functions,
@@ -215,25 +215,17 @@ impl Rule for PromiseFunctionAsync {
         }
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
-        if node.kind() == Kind::MethodDeclaration {
-            if node.parent().is_some_and(ast::is_object_literal_expression) {
-                if self.check_function_expressions {
-                    self.validate_node(node, context);
-                }
-                return;
-            }
-            if !self.check_method_declarations
-                || node.modifiers().is_some_and(|modifiers| {
-                    modifiers
-                        .list
-                        .nodes()
-                        .iter()
-                        .any(|modifier| modifier.kind() == Kind::AbstractKeyword)
-                })
-            {
-                return;
-            }
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+        if node.kind() == Kind::MethodDeclaration
+            && node.modifiers().is_some_and(|modifiers| {
+                modifiers
+                    .list
+                    .nodes()
+                    .iter()
+                    .any(|modifier| modifier.kind() == Kind::AbstractKeyword)
+            })
+        {
+            return;
         }
         self.validate_node(node, context);
     }

@@ -29,14 +29,14 @@ enum Readonlyness {
     Readonly,
 }
 
-fn is_type_readonly_array_or_tuple(
-    context: &mut RuleContext<'_>,
-    t: P<Type>,
+fn is_type_readonly_array_or_tuple<'db>(
+    context: &mut RuleContext<'db, '_>,
+    t: P<'db, Type<'db>>,
     opts: &PreferReadonlyParameterTypes,
-    seen_types: &mut FxHashSet<P<Type>>,
+    seen_types: &mut FxHashSet<P<'db, Type<'db>>>,
 ) -> Readonlyness {
     let check_type_arguments =
-        |context: &mut RuleContext<'_>, seen_types: &mut FxHashSet<P<Type>>| {
+        |context: &mut RuleContext<'db, '_>, seen_types: &mut FxHashSet<P<'db, Type<'db>>>| {
             for &type_arg in context.checker.get_type_arguments(t) {
                 if is_type_readonly_recurser(context, type_arg, opts, seen_types)
                     == Readonlyness::Mutable
@@ -68,8 +68,8 @@ fn is_type_readonly_array_or_tuple(
     Readonlyness::Unknown
 }
 
-fn property_has_private_identifier_name(property: P<Symbol>) -> bool {
-    let has_private_name = |declaration: P<Node>| {
+fn property_has_private_identifier_name<'db>(property: P<'db, Symbol<'db>>) -> bool {
+    let has_private_name = |declaration: P<'db, Node<'db>>| {
         declaration.name().is_some_and(|name| name.kind() == Kind::PrivateIdentifier)
     };
     if let Some(declaration) = property.value_declaration() {
@@ -78,13 +78,13 @@ fn property_has_private_identifier_name(property: P<Symbol>) -> bool {
     property.declarations().iter().copied().any(has_private_name)
 }
 
-fn property_is_private_mapped_property(property: P<Symbol>) -> bool {
+fn property_is_private_mapped_property<'db>(property: P<'db, Symbol<'db>>) -> bool {
     property.check_flags().intersects(CheckFlags::Mapped)
         && tsrs_checker::get_declaration_modifier_flags_from_symbol_exported(property)
             .intersects(ModifierFlags::Private)
 }
 
-fn property_is_readonly(checker: &mut Checker, property: P<Symbol>) -> bool {
+fn property_is_readonly<'db>(checker: &mut Checker<'db>, property: P<'db, Symbol<'db>>) -> bool {
     if checker.is_readonly_symbol_exported(property) {
         return true;
     }
@@ -105,11 +105,11 @@ fn property_is_readonly(checker: &mut Checker, property: P<Symbol>) -> bool {
         .intersects(ModifierFlags::Readonly)
 }
 
-fn is_type_readonly_object(
-    context: &mut RuleContext<'_>,
-    t: P<Type>,
+fn is_type_readonly_object<'db>(
+    context: &mut RuleContext<'db, '_>,
+    t: P<'db, Type<'db>>,
     opts: &PreferReadonlyParameterTypes,
-    seen_types: &mut FxHashSet<P<Type>>,
+    seen_types: &mut FxHashSet<P<'db, Type<'db>>>,
 ) -> Readonlyness {
     let properties = context.checker.get_properties_of_type(t);
     for &property in properties {
@@ -170,11 +170,11 @@ fn is_type_readonly_object(
     Readonlyness::Readonly
 }
 
-fn is_type_readonly_recurser(
-    context: &mut RuleContext<'_>,
-    t: P<Type>,
+fn is_type_readonly_recurser<'db>(
+    context: &mut RuleContext<'db, '_>,
+    t: P<'db, Type<'db>>,
     opts: &PreferReadonlyParameterTypes,
-    seen_types: &mut FxHashSet<P<Type>>,
+    seen_types: &mut FxHashSet<P<'db, Type<'db>>>,
 ) -> Readonlyness {
     seen_types.insert(t);
     if type_matches_some_specifier(t, &opts.allow, context.program) {
@@ -234,15 +234,15 @@ fn is_type_readonly_recurser(
     Readonlyness::Readonly
 }
 
-fn is_type_readonly(
-    context: &mut RuleContext<'_>,
-    t: P<Type>,
+fn is_type_readonly<'db>(
+    context: &mut RuleContext<'db, '_>,
+    t: P<'db, Type<'db>>,
     opts: &PreferReadonlyParameterTypes,
 ) -> bool {
     is_type_readonly_recurser(context, t, opts, &mut FxHashSet::default()) == Readonlyness::Readonly
 }
 
-fn is_literal_or_taggable_primitive_like(t: P<Type>) -> bool {
+fn is_literal_or_taggable_primitive_like<'db>(t: P<'db, Type<'db>>) -> bool {
     t.flags().intersects(
         TypeFlags::Literal
             | TypeFlags::BigInt
@@ -252,13 +252,13 @@ fn is_literal_or_taggable_primitive_like(t: P<Type>) -> bool {
     )
 }
 
-fn is_object_literal_like(checker: &mut Checker, t: P<Type>) -> bool {
+fn is_object_literal_like<'db>(checker: &mut Checker<'db>, t: P<'db, Type<'db>>) -> bool {
     checker.get_signatures_of_type(t, SignatureKind::Call).is_empty()
         && checker.get_signatures_of_type(t, SignatureKind::Construct).is_empty()
         && t.flags().intersects(TypeFlags::Object)
 }
 
-fn is_type_branded_literal(checker: &mut Checker, t: P<Type>) -> bool {
+fn is_type_branded_literal<'db>(checker: &mut Checker<'db>, t: P<'db, Type<'db>>) -> bool {
     if !t.flags().intersects(TypeFlags::Intersection) {
         return false;
     }
@@ -276,20 +276,23 @@ fn is_type_branded_literal(checker: &mut Checker, t: P<Type>) -> bool {
     had_object_like && had_primitive_like
 }
 
-fn is_type_branded_literal_like(checker: &mut Checker, t: P<Type>) -> bool {
+fn is_type_branded_literal_like<'db>(checker: &mut Checker<'db>, t: P<'db, Type<'db>>) -> bool {
     if t.flags().intersects(TypeFlags::Union) {
         return t.types().iter().all(|&part| is_type_branded_literal(checker, part));
     }
     is_type_branded_literal(checker, t)
 }
 
-fn is_parameter_property(parameter: P<Node>) -> bool {
+fn is_parameter_property<'db>(parameter: P<'db, Node<'db>>) -> bool {
     parameter.kind() == Kind::Parameter
         && parameter.parent().is_some_and(|parent| parent.kind() == Kind::Constructor)
         && parameter.modifier_flags().intersects(ModifierFlags::ParameterPropertyModifier)
 }
 
-fn get_parameter_type(checker: &mut Checker, parameter: P<Node>) -> P<Type> {
+fn get_parameter_type<'db>(
+    checker: &mut Checker<'db>,
+    parameter: P<'db, Node<'db>>,
+) -> P<'db, Type<'db>> {
     if let Some(type_node) = parameter.type_node() {
         checker.get_type_from_type_node(type_node)
     } else {
@@ -325,7 +328,7 @@ impl PreferReadonlyParameterTypes {
     }
 }
 
-impl Rule for PreferReadonlyParameterTypes {
+impl<'db> Rule<'db> for PreferReadonlyParameterTypes {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -343,7 +346,7 @@ impl Rule for PreferReadonlyParameterTypes {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         for &parameter in node.parameters() {
             let parameter_is_property = is_parameter_property(parameter);
             if !self.check_parameter_properties && parameter_is_property {

@@ -18,11 +18,12 @@ type OwnedBlock<'a> = Block<Payloads<'a>, u32, Header<'a>, Arc<String>>;
 
 #[test]
 fn typed_block_keeps_padded_and_empty_payloads_with_their_headers() {
-    let owner = RecordArena::new(4096);
     let source = String::from("source");
+    let owner = RecordArena::new(4096);
+    let (padded, empty) = owner.writer().split();
     let (left, right) = Path::<Payloads<'_>, _>::root().split();
-    let record = left.pack(7, Header::new(9, 9, 0), Aligned(&source)).allocate_local(&owner);
-    let empty = right.split().1.pack(3, Header::new(8, 8, 0), ()).allocate_local(&owner);
+    let record = left.pack(7, Header::new(9, 9, 0, 0), Aligned(&source)).allocate(&padded);
+    let empty = right.split().1.pack(3, Header::new(8, 8, 0, 192), ()).allocate(&empty);
     let parent = owner.alloc_copy(73_u64);
     record.label().set_parent(Some(parent));
     record.label().mark(1);
@@ -31,6 +32,7 @@ fn typed_block_keeps_padded_and_empty_payloads_with_their_headers() {
     assert_eq!(record.label().parent(), Some(parent));
     assert_eq!(*record.fields(), 7);
     assert_eq!(record.tag(), 0);
+    assert_eq!(record.label().variant(|tag| tag), 0);
     assert_eq!(record.handle(record).addr(), std::ptr::from_ref(record).addr());
     assert!(empty.try_payload(left).is_none());
     assert_eq!(empty.tag(), 192);
@@ -50,7 +52,7 @@ fn typed_block_keeps_the_payload_live_on_other_workers_and_drops_it_once() {
             scope
                 .spawn(|| {
                     let path = Path::<Payloads<'_>, _>::root().split().1.split().0;
-                    path.pack(42, Header::new(1, 1, 0), Arc::clone(&data))
+                    path.pack(42, Header::new(1, 1, 0, 128), Arc::clone(&data))
                         .allocate_pair(&graph.writer())
                 })
                 .join()
@@ -69,7 +71,7 @@ fn typed_block_keeps_the_payload_live_on_other_workers_and_drops_it_once() {
 fn typed_block_rejects_a_wrong_payload_even_on_the_same_branch() {
     let owner = RecordArena::new(4096);
     let (wrong, right) = Path::<Payloads<'_>, _>::root().split().1.split();
-    let record = right.pack(7, Header::new(9, 9, 0), ()).allocate_local(&owner);
+    let record = right.pack(7, Header::new(9, 9, 0, 192), ()).allocate(&owner.writer());
     let _ = record.payload(wrong);
 }
 
@@ -79,7 +81,7 @@ fn changing_link_flags_cannot_change_the_payload_type() {
     let owner = RecordArena::new(4096);
     let path = Path::<Payloads<'_>, _>::root().split().0;
     let link = Link::<u64, u64, 1>::new(TaggedLink::new(0, PointerPair::Direct(None)));
-    let record = path.pack(7, link, Aligned("data")).allocate_local(&owner);
+    let record = path.pack(7, link, Aligned("data")).allocate(&owner.writer());
     let parent = owner.alloc_copy(17_u64);
     record.label().publish(TaggedLink::new(2, PointerPair::Indirect(parent)));
     assert_eq!(record.label().snapshot().indirect(), Some(parent));
@@ -87,11 +89,53 @@ fn changing_link_flags_cannot_change_the_payload_type() {
 }
 
 #[test]
+#[should_panic(expected = "wrong record variant")]
+fn mismatched_typed_label_cannot_publish_a_block() {
+    let path = Path::<Payloads<'_>, _>::root().split().0;
+    let _ = path.pack(7, Header::new(9, 9, 0, 128), Aligned("hello"));
+}
+
+#[test]
 #[should_panic(expected = "addr_eq")]
 fn another_record_cannot_supply_a_transparent_view() {
     let owner = RecordArena::new(4096);
     let path = Path::<Payloads<'_>, _>::root().split().0;
-    let record = path.pack(7, Header::new(9, 9, 0), Aligned("hello")).allocate_local(&owner);
-    let other = path.pack(8, Header::new(1, 1, 0), Aligned("world")).allocate_local(&owner);
+    let record = path.pack(7, Header::new(9, 9, 0, 0), Aligned("hello")).allocate(&owner.writer());
+    let other = path.pack(8, Header::new(1, 1, 0, 0), Aligned("world")).allocate(&owner.writer());
     let _ = record.handle(other);
+}
+
+struct Dense;
+
+impl Family for Dense {
+    const BITS: u8 = 2;
+    type Tree = ((Leaf<u32>, Leaf<u16>), (Leaf<u8>, Leaf<bool>));
+}
+
+#[test]
+fn dense_choices_project_only_the_matching_payload() {
+    use tsrs_core::ptr::record::Choice;
+
+    let owner = RecordArena::new(4096);
+    let (left, right) = Path::<Dense, _>::root().split();
+    let (a, b) = left.split();
+    let (c, d) = right.split();
+    assert_eq!([a.index(), b.index(), c.index(), d.index()], [0, 1, 2, 3]);
+    let label = Choice { kind: c.index(), flag: true };
+    let record = c.pack(7, label, 42u8).allocate_local(&owner);
+    assert_eq!(*record.payload(c), 42);
+    assert!(record.label().flag);
+    assert!(record.try_payload(d).is_none());
+    assert!(record.try_payload(a).is_none());
+}
+
+#[test]
+#[should_panic(expected = "self.depth < 8")]
+fn too_few_bits_cannot_alias_two_record_types() {
+    struct Narrow;
+    impl Family for Narrow {
+        const BITS: u8 = 1;
+        type Tree = (Leaf<u8>, (Leaf<u16>, Leaf<u32>));
+    }
+    let _ = Path::<Narrow, _>::root().split().1.split();
 }

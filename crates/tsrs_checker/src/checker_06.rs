@@ -6,18 +6,18 @@ use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
 
 // Go closure state of getInstantiationExpressionType.
-struct InstantiationExpressionState {
-    node: P<Node>,
-    type_arguments: &'static [P<Node>],
+struct InstantiationExpressionState<'db> {
+    node: P<'db, Node<'db>>,
+    type_arguments: &'db [P<'db, Node<'db>>],
     has_some_applicable_signature: bool,
-    non_applicable_type: Option<P<Type>>,
+    non_applicable_type: Option<P<'db, Type<'db>>>,
 }
 
-fn get_instantiated_signatures(
-    c: &mut Checker,
-    st: &InstantiationExpressionState,
-    signatures: &'static [P<Signature>],
-) -> Cow<'static, [P<Signature>]> {
+fn get_instantiated_signatures<'db>(
+    c: &mut Checker<'db>,
+    st: &InstantiationExpressionState<'db>,
+    signatures: &'db [P<'db, Signature<'db>>],
+) -> Cow<'db, [P<'db, Signature<'db>>]> {
     let type_arguments = st.type_arguments;
     let applicable_signatures = tsrs_core::filter(signatures, |sig| {
         !sig.type_parameters().is_empty()
@@ -42,11 +42,11 @@ fn get_instantiated_signatures(
     }
 }
 
-fn get_instantiated_type(
-    c: &mut Checker,
-    st: &mut InstantiationExpressionState,
-    t: P<Type>,
-) -> P<Type> {
+fn get_instantiated_type<'db>(
+    c: &mut Checker<'db>,
+    st: &mut InstantiationExpressionState<'db>,
+    t: P<'db, Type<'db>>,
+) -> P<'db, Type<'db>> {
     let mut has_signatures = false;
     let mut has_applicable_signature = false;
     let result =
@@ -58,13 +58,13 @@ fn get_instantiated_type(
     result
 }
 
-fn get_instantiated_type_part(
-    c: &mut Checker,
-    st: &mut InstantiationExpressionState,
+fn get_instantiated_type_part<'db>(
+    c: &mut Checker<'db>,
+    st: &mut InstantiationExpressionState<'db>,
     has_signatures: &mut bool,
     has_applicable_signature: &mut bool,
-    t: P<Type>,
-) -> P<Type> {
+    t: P<'db, Type<'db>>,
+) -> P<'db, Type<'db>> {
     if t.flags().intersects(TypeFlags::Object) {
         let resolved = c.resolve_structured_type_members(&t);
         let call_signatures = get_instantiated_signatures(c, st, resolved.call_signatures());
@@ -85,7 +85,7 @@ fn get_instantiated_type_part(
                 t.symbol().is_some(),
                 "Instantiation expression source type must have a symbol"
             );
-            symbol.set_declarations_static(t.symbol().unwrap().declarations());
+            symbol.set_declarations_static(c.db, t.symbol().unwrap().declarations());
             let result = c.new_object_type(
                 ObjectFlags::Anonymous | ObjectFlags::InstantiationExpressionType,
                 Some(symbol),
@@ -127,13 +127,13 @@ fn get_instantiated_type_part(
     t
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // checker.go:10857
     pub(crate) fn get_instantiation_expression_type(
         &mut self,
-        expr_type: P<Type>,
-        node: P<Node>,
-    ) -> P<Type> {
+        expr_type: P<'db, Type<'db>>,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let type_arguments = node.type_argument_list();
         if expr_type == self.silent_never_type
             || self.is_error_type(expr_type)
@@ -167,13 +167,16 @@ impl Checker {
                 type_arguments.end().expect_source("parsed node lists have source positions"),
             );
             let type_string = self.type_to_string_exported(error_type);
-            self.add_diagnostic(ast::new_diagnostic(Some(source_file), loc, &diagnostics::TYPE_0_HAS_NO_SIGNATURES_FOR_WHICH_THE_TYPE_ARGUMENT_LIST_IS_APPLICABLE, &[&type_string]));
+            self.add_diagnostic(ast::new_diagnostic(self.db, Some(source_file), loc, &diagnostics::TYPE_0_HAS_NO_SIGNATURES_FOR_WHICH_THE_TYPE_ARGUMENT_LIST_IS_APPLICABLE, &[&type_string]));
         }
         result
     }
 
     // checker.go:10941
-    pub(crate) fn check_satisfies_expression(&mut self, node: P<Node>) -> P<Type> {
+    pub(crate) fn check_satisfies_expression(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let type_node = node.type_node().unwrap();
         self.check_source_element(Some(type_node));
         let expr_type = self.check_expression(node.expression().unwrap());
@@ -193,7 +196,7 @@ impl Checker {
     }
 
     // checker.go:10953
-    pub(crate) fn check_meta_property(&mut self, node: P<Node>) -> P<Type> {
+    pub(crate) fn check_meta_property(&mut self, node: P<'db, Node<'db>>) -> P<'db, Type<'db>> {
         self.check_grammar_meta_property(node);
         match node.as_meta_property().keyword_token {
             Kind::NewKeyword => {
@@ -217,7 +220,10 @@ impl Checker {
     }
 
     // checker.go:10968
-    pub(crate) fn check_new_target_meta_property(&mut self, node: P<Node>) -> P<Type> {
+    pub(crate) fn check_new_target_meta_property(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let container = ast::get_new_target_container(node);
         let Some(container) = container else {
             self.error(Some(node), &diagnostics::META_PROPERTY_0_IS_ONLY_ALLOWED_IN_THE_BODY_OF_A_FUNCTION_DECLARATION_FUNCTION_EXPRESSION_OR_CONSTRUCTOR, &[&"new.target"]);
@@ -232,7 +238,7 @@ impl Checker {
     }
 
     // checker.go:10982
-    fn check_import_meta_property(&mut self, node: P<Node>) -> P<Type> {
+    fn check_import_meta_property(&mut self, node: P<'db, Node<'db>>) -> P<'db, Type<'db>> {
         if ModuleKind::NODE16 <= self.module_kind && self.module_kind <= ModuleKind::NODE_NEXT {
             let source_file_meta_data = self
                 .program
@@ -255,14 +261,14 @@ impl Checker {
     }
 
     // checker.go:10999
-    pub(crate) fn check_meta_property_keyword(&self, node: P<Node>) -> P<Type> {
+    pub(crate) fn check_meta_property_keyword(&self, node: P<'db, Node<'db>>) -> P<'db, Type<'db>> {
         // !!! This is effectively a helper for GetSymbolAtLocation and GetTypeAtLocation
         let _ = node;
         self.error_type
     }
 
     // checker.go:11004
-    pub(crate) fn check_delete_expression(&mut self, node: P<Node>) -> P<Type> {
+    pub(crate) fn check_delete_expression(&mut self, node: P<'db, Node<'db>>) -> P<'db, Type<'db>> {
         self.check_expression(node.expression().unwrap());
         let expr = ast::skip_parentheses(node.expression().unwrap());
         if !ast::is_access_expression(expr) {
@@ -299,7 +305,11 @@ impl Checker {
     }
 
     // checker.go:11025
-    fn check_delete_expression_must_be_optional(&mut self, expr: P<Node>, symbol: P<Symbol>) {
+    fn check_delete_expression_must_be_optional(
+        &mut self,
+        expr: P<'db, Node<'db>>,
+        symbol: P<'db, Symbol<'db>>,
+    ) {
         let t = self.get_type_of_symbol(symbol);
         if self.strict_null_checks
             && !t.flags().intersects(TypeFlags::AnyOrUnknown | TypeFlags::Never)
@@ -320,13 +330,13 @@ impl Checker {
     }
 
     // checker.go:11040
-    pub(crate) fn check_void_expression(&mut self, node: P<Node>) -> P<Type> {
+    pub(crate) fn check_void_expression(&mut self, node: P<'db, Node<'db>>) -> P<'db, Type<'db>> {
         self.check_node_deferred(node);
         self.undefined_widening_type
     }
 
     // checker.go:11045
-    pub(crate) fn check_await_expression(&mut self, node: P<Node>) -> P<Type> {
+    pub(crate) fn check_await_expression(&mut self, node: P<'db, Node<'db>>) -> P<'db, Type<'db>> {
         self.check_grammar_await_or_await_using(node);
         let operand_type = self.check_expression(node.expression().unwrap());
         let awaited_type = self.check_awaited_type(operand_type, true /*withAlias*/, node, &diagnostics::TYPE_OF_AWAIT_OPERAND_MUST_EITHER_BE_A_VALID_PROMISE_OR_MUST_NOT_CONTAIN_A_CALLABLE_THEN_MEMBER);
@@ -338,6 +348,7 @@ impl Checker {
             self.add_error_or_suggestion(
                 false,
                 create_diagnostic_for_node(
+                    self.db,
                     Some(node),
                     &diagnostics::X_AWAIT_HAS_NO_EFFECT_ON_THE_TYPE_OF_THIS_EXPRESSION,
                     &[],
@@ -348,7 +359,10 @@ impl Checker {
     }
 
     // checker.go:11055
-    pub(crate) fn check_prefix_unary_expression(&mut self, node: P<Node>) -> P<Type> {
+    pub(crate) fn check_prefix_unary_expression(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let expr = node.as_prefix_unary_expression();
         let operand_type = self.check_expression(expr.operand);
         if operand_type == self.silent_never_type {
@@ -368,6 +382,7 @@ impl Checker {
             },
             Kind::BigIntLiteral if expr.operator == Kind::MinusToken => {
                 let t = self.get_big_int_literal_type(jsnum::new_pseudo_big_int(
+                    self.db,
                     &jsnum::parse_pseudo_big_int(expr.operand.text()),
                     true, /*negative*/
                 ));
@@ -434,7 +449,10 @@ impl Checker {
     }
 
     // checker.go:11109
-    pub(crate) fn check_postfix_unary_expression(&mut self, node: P<Node>) -> P<Type> {
+    pub(crate) fn check_postfix_unary_expression(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let expr = node.as_postfix_unary_expression();
         let operand_type = self.check_expression(expr.operand);
         if operand_type == self.silent_never_type {
@@ -459,7 +477,7 @@ impl Checker {
     }
 
     // checker.go:11123
-    fn get_unary_result_type(&mut self, operand_type: P<Type>) -> P<Type> {
+    fn get_unary_result_type(&mut self, operand_type: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
         if self.maybe_type_of_kind(operand_type, TypeFlags::BigIntLike) {
             if self.is_type_assignable_to_kind(operand_type, TypeFlags::AnyOrUnknown)
                 || self.maybe_type_of_kind(operand_type, TypeFlags::NumberLike)
@@ -475,9 +493,9 @@ impl Checker {
     // checker.go:11134
     pub(crate) fn check_conditional_expression(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let cond = node.as_conditional_expression();
         let t = self.check_truthiness_expression(cond.condition, check_mode);
         self.check_testing_known_truthy_callable_or_awaitable_or_enum_member_type(
@@ -493,9 +511,9 @@ impl Checker {
     // checker.go:11143
     pub(crate) fn check_truthiness_expression(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let t = self.check_expression_ex(node, check_mode);
         self.check_truthiness_of_type(t, node)
     }
@@ -503,9 +521,9 @@ impl Checker {
     // checker.go:11147
     pub(crate) fn check_spread_expression(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let array_or_iterable_type =
             self.check_expression_ex(node.expression().unwrap(), check_mode);
         let undefined_type = self.undefined_type;
@@ -518,7 +536,7 @@ impl Checker {
     }
 
     // checker.go:11152
-    pub(crate) fn check_yield_expression(&mut self, node: P<Node>) -> P<Type> {
+    pub(crate) fn check_yield_expression(&mut self, node: P<'db, Node<'db>>) -> P<'db, Type<'db>> {
         self.check_grammar_yield_expression(node);
         // Always check the operand so its identifiers are resolved even when the yield is
         // outside a generator, keeping diagnostics stable regardless of traversal order.
@@ -620,11 +638,11 @@ impl Checker {
     // checker.go:11218
     pub(crate) fn get_yielded_type_of_yield_expression(
         &mut self,
-        node: P<Node>,
-        expression_type: P<Type>,
-        sent_type: P<Type>,
+        node: P<'db, Node<'db>>,
+        expression_type: P<'db, Type<'db>>,
+        sent_type: P<'db, Type<'db>>,
         is_async: bool,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         let error_node = node.expression().unwrap_or(node);
         let is_yield_star = node.as_yield_expression().asterisk_token.is_some();
         // A `yield*` expression effectively yields everything that its operand yields
@@ -653,7 +671,10 @@ impl Checker {
     }
 
     // checker.go:11234
-    pub(crate) fn check_synthetic_expression(&mut self, node: P<Node>) -> P<Type> {
+    pub(crate) fn check_synthetic_expression(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let t = self.synthetic_expression_type(node);
         if node.as_synthetic_expression().is_spread {
             let number_type = self.number_type;
@@ -688,7 +709,11 @@ impl Checker {
     }
 
     // checker.go:11242
-    pub(crate) fn check_identifier(&mut self, node: P<Node>, check_mode: CheckMode) -> P<Type> {
+    pub(crate) fn check_identifier(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        check_mode: CheckMode,
+    ) -> P<'db, Type<'db>> {
         if ast::is_this_in_type_query(node) {
             return self.check_this_expression(node);
         }
@@ -932,7 +957,10 @@ impl Checker {
     }
 
     // checker.go:11402
-    fn is_same_scoped_binding_element(node: P<Node>, declaration: P<Node>) -> bool {
+    fn is_same_scoped_binding_element(
+        node: P<'db, Node<'db>>,
+        declaration: P<'db, Node<'db>>,
+    ) -> bool {
         if ast::is_binding_element(declaration) {
             let binding_element = ast::find_ancestor(node, ast::is_binding_element);
             return binding_element.is_some_and(|b| {
@@ -946,9 +974,9 @@ impl Checker {
     // checker.go:11411
     fn remove_optionality_from_declared_type(
         &mut self,
-        declared_type: P<Type>,
-        declaration: P<Node>,
-    ) -> P<Type> {
+        declared_type: P<'db, Type<'db>>,
+        declaration: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let remove_undefined = self.strict_null_checks
             && ast::is_parameter_declaration(declaration)
             && declaration.initializer().is_some()
@@ -961,7 +989,7 @@ impl Checker {
     }
 
     // checker.go:11419
-    fn parameter_initializer_contains_undefined(&mut self, declaration: P<Node>) -> bool {
+    fn parameter_initializer_contains_undefined(&mut self, declaration: P<'db, Node<'db>>) -> bool {
         let links = self.node_links.ensure(declaration);
         if !self.node_links[links]
             .flags
@@ -1002,7 +1030,7 @@ impl Checker {
     }
 
     // checker.go:11438
-    pub(crate) fn is_in_ambient_or_type_node(node: P<Node>) -> bool {
+    pub(crate) fn is_in_ambient_or_type_node(node: P<'db, Node<'db>>) -> bool {
         node.flags().intersects(NodeFlags::Ambient)
             || ast::find_ancestor(node, |n| {
                 ast::is_interface_declaration(n)
@@ -1016,10 +1044,10 @@ impl Checker {
     // checker.go:11444
     pub(crate) fn check_property_access_expression(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         check_mode: CheckMode,
         write_only: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         if node.flags().intersects(NodeFlags::OptionalChain) {
             return self.check_property_access_chain(node, check_mode);
         }
@@ -1036,7 +1064,11 @@ impl Checker {
     }
 
     // checker.go:11452
-    fn check_property_access_chain(&mut self, node: P<Node>, check_mode: CheckMode) -> P<Type> {
+    fn check_property_access_chain(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        check_mode: CheckMode,
+    ) -> P<'db, Type<'db>> {
         let left_type = self.check_expression(node.expression().unwrap());
         let non_optional_type =
             self.get_optional_expression_type(left_type, node.expression().unwrap());
@@ -1055,13 +1087,13 @@ impl Checker {
     // checker.go:11458
     pub(crate) fn check_property_access_expression_or_qualified_name(
         &mut self,
-        node: P<Node>,
-        left: P<Node>,
-        left_type: P<Type>,
-        right: P<Node>,
+        node: P<'db, Node<'db>>,
+        left: P<'db, Node<'db>>,
+        left_type: P<'db, Type<'db>>,
+        right: P<'db, Node<'db>>,
         check_mode: CheckMode,
         write_only: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let parent_symbol = self.get_resolved_symbol_or_nil(left);
         let assignment_kind = get_assignment_target_kind(node);
         let mut widened_type = left_type;
@@ -1071,7 +1103,7 @@ impl Checker {
         let apparent_type = self.get_apparent_type(widened_type);
         let is_any_like =
             is_type_any(Some(apparent_type)) || apparent_type == self.silent_never_type;
-        let mut prop: Option<P<Symbol>> = None;
+        let mut prop: Option<P<'db, Symbol<'db>>> = None;
         if ast::is_private_identifier(right) {
             if self.language_version
                 < LANGUAGE_FEATURE_MINIMUM_TARGET.private_names_and_class_static_blocks
@@ -1180,9 +1212,9 @@ impl Checker {
         }
         self.mark_linked_references(node, ReferenceHint::Property, prop, Some(left_type));
 
-        let prop_type: P<Type> = match prop {
+        let prop_type: P<'db, Type<'db>> = match prop {
             None => {
-                let mut index_info: Option<P<IndexInfo>> = None;
+                let mut index_info: Option<P<'db, IndexInfo<'db>>> = None;
                 if !ast::is_private_identifier(right)
                     && (assignment_kind == AssignmentKind::None
                         || !self.is_generic_object_type(left_type)
@@ -1317,12 +1349,12 @@ impl Checker {
     // checker.go:11592
     pub(crate) fn get_flow_type_of_access_expression(
         &mut self,
-        node: P<Node>,
-        prop: Option<P<Symbol>>,
-        prop_type: P<Type>,
-        error_node: P<Node>,
+        node: P<'db, Node<'db>>,
+        prop: Option<P<'db, Symbol<'db>>>,
+        prop_type: P<'db, Type<'db>>,
+        error_node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         // Only compute control flow type if this is a property access expression that isn't an
         // assignment target, and the referenced property was declared as a variable, property,
         // accessor, or optional method.
@@ -1402,7 +1434,7 @@ impl Checker {
     }
 
     // checker.go:11639
-    pub(crate) fn get_control_flow_container(node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn get_control_flow_container(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         ast::find_ancestor(node.parent(), |node| match node.kind() {
             Kind::ModuleBlock | Kind::SourceFile | Kind::PropertyDeclaration => true,
             kind => {
@@ -1413,9 +1445,9 @@ impl Checker {
     }
 
     fn get_control_flow_container_with_hint(
-        node: P<Node>,
-        hint: Option<P<Node>>,
-    ) -> Option<P<Node>> {
+        node: P<'db, Node<'db>>,
+        hint: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let mut cur = node.parent();
         while let Some(current) = cur {
             if Some(current) == hint {
@@ -1439,9 +1471,9 @@ impl Checker {
     // checker.go:11645
     pub(crate) fn get_flow_type_of_property(
         &mut self,
-        reference: P<Node>,
-        prop: Option<P<Symbol>>,
-    ) -> P<Type> {
+        reference: P<'db, Node<'db>>,
+        prop: Option<P<'db, Symbol<'db>>>,
+    ) -> P<'db, Type<'db>> {
         let mut initial_type = self.undefined_type;
         if let Some(p) = prop
             && let Some(value_declaration) = p.value_declaration()
@@ -1459,8 +1491,8 @@ impl Checker {
     // checker.go:11656
     pub(crate) fn get_type_of_property_in_base_class(
         &mut self,
-        property: P<Symbol>,
-    ) -> Option<P<Type>> {
+        property: P<'db, Symbol<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         let class_type = self.get_declaring_class(property);
         if let Some(class_type) = class_type {
             let base_class_types = self.get_base_types(class_type);
@@ -1472,7 +1504,7 @@ impl Checker {
     }
 
     // checker.go:11667
-    pub(crate) fn is_method_access_for_call(node: P<Node>) -> bool {
+    pub(crate) fn is_method_access_for_call(node: P<'db, Node<'db>>) -> bool {
         let mut node = node;
         while ast::is_parenthesized_expression(node.parent().unwrap()) {
             node = node.parent().unwrap();
@@ -1485,8 +1517,8 @@ impl Checker {
     // checker.go:11675
     pub(crate) fn lookup_symbol_for_private_identifier_declaration(
         prop_name: &str,
-        location: P<Node>,
-    ) -> Option<P<Symbol>> {
+        location: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         let mut containing_class = get_containing_class_excluding_class_decorators(location);
         while let Some(cc) = containing_class {
             let symbol = cc.symbol().unwrap();
@@ -1507,23 +1539,23 @@ impl Checker {
     // checker.go:11691
     pub(crate) fn get_private_identifier_property_of_type(
         &mut self,
-        left_type: P<Type>,
-        lexically_scoped_identifier: P<Symbol>,
-    ) -> Option<P<Symbol>> {
+        left_type: P<'db, Type<'db>>,
+        lexically_scoped_identifier: P<'db, Symbol<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         self.get_property_of_type(left_type, lexically_scoped_identifier.name())
     }
 
     // checker.go:11695
     fn check_private_identifier_property_access(
         &mut self,
-        left_type: P<Type>,
-        right: P<Node>,
-        lexically_scoped_identifier: Option<P<Symbol>>,
+        left_type: P<'db, Type<'db>>,
+        right: P<'db, Node<'db>>,
+        lexically_scoped_identifier: Option<P<'db, Symbol<'db>>>,
     ) -> bool {
         // Either the identifier could not be looked up in the lexical scope OR the lexically scoped identifier did not exist on the type.
         // Find a private identifier with the same description on the type.
         let properties = self.get_properties_of_type(left_type);
-        let mut property_on_type: Option<P<Symbol>> = None;
+        let mut property_on_type: Option<P<'db, Symbol<'db>>> = None;
         for &symbol in properties {
             let decl = symbol.value_declaration();
             if let Some(decl) = decl
@@ -1555,11 +1587,12 @@ impl Checker {
                             &[&diag_name, &type_string],
                         );
                     diagnostic.add_related_info(create_diagnostic_for_node(
+                        self.db,
                         Some(lexical_value_decl),
                         &diagnostics::THE_SHADOWING_DECLARATION_OF_0_IS_DEFINED_HERE,
                         &[&diag_name],
                     ));
-                    diagnostic.add_related_info(create_diagnostic_for_node(Some(type_value_decl), &diagnostics::THE_DECLARATION_OF_0_THAT_YOU_PROBABLY_INTENDED_TO_USE_IS_DEFINED_HERE, &[&diag_name]));
+                    diagnostic.add_related_info(create_diagnostic_for_node(self.db, Some(type_value_decl), &diagnostics::THE_DECLARATION_OF_0_THAT_YOU_PROBABLY_INTENDED_TO_USE_IS_DEFINED_HERE, &[&diag_name]));
                     return true;
                 }
             }
@@ -1574,8 +1607,8 @@ impl Checker {
     // checker.go:11731
     pub(crate) fn report_nonexistent_property(
         &mut self,
-        prop_node: P<Node>,
-        containing_type: P<Type>,
+        prop_node: P<'db, Node<'db>>,
+        containing_type: P<'db, Type<'db>>,
         is_unchecked_js: bool,
     ) {
         let key = NonExistentPropertyKey { prop_node, containing_type, is_unchecked_js };
@@ -1591,7 +1624,7 @@ impl Checker {
         if ast::is_jsdoc_name_reference_context(prop_node) {
             return;
         }
-        let mut diagnostic: Option<P<Diagnostic>> = None;
+        let mut diagnostic: Option<P<'db, Diagnostic<'db>>> = None;
         if !ast::is_private_identifier(prop_node)
             && containing_type.flags().intersects(TypeFlags::Union)
             && !containing_type.flags().intersects(TypeFlags::Primitive)
@@ -1608,6 +1641,7 @@ impl Checker {
             let name = tsrs_scanner::declaration_name_to_string(Some(prop_node));
             let type_string = self.type_to_string_exported(subtype);
             diagnostic = Some(new_diagnostic_chain_for_node(
+                self.db,
                 diagnostic,
                 prop_node,
                 Some(&diagnostics::PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1),
@@ -1618,7 +1652,7 @@ impl Checker {
             let prop_name = tsrs_scanner::declaration_name_to_string(Some(prop_node));
             let type_name = self.type_to_string_exported(containing_type);
             let static_name = format!("{type_name}.{prop_name}");
-            diagnostic = Some(new_diagnostic_chain_for_node(
+            diagnostic = Some(new_diagnostic_chain_for_node(self.db,
                 diagnostic,
                 prop_node,
                 Some(&diagnostics::PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1_DID_YOU_MEAN_TO_ACCESS_THE_STATIC_MEMBER_2_INSTEAD),
@@ -1632,12 +1666,14 @@ impl Checker {
                 let name = tsrs_scanner::declaration_name_to_string(Some(prop_node));
                 let type_string = self.type_to_string_exported(containing_type);
                 let d = new_diagnostic_chain_for_node(
+                    self.db,
                     diagnostic,
                     prop_node,
                     Some(&diagnostics::PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1),
                     &[&name, &type_string],
                 );
                 d.add_related_info(new_diagnostic_for_node(
+                    self.db,
                     Some(prop_node),
                     Some(&diagnostics::DID_YOU_FORGET_TO_USE_AWAIT),
                     &[],
@@ -1661,6 +1697,7 @@ impl Checker {
                             &diagnostics::PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1_DID_YOU_MEAN_2
                         };
                         let d = new_diagnostic_chain_for_node(
+                            self.db,
                             diagnostic,
                             prop_node,
                             Some(message),
@@ -1668,6 +1705,7 @@ impl Checker {
                         );
                         if let Some(value_declaration) = suggestion.value_declaration() {
                             d.add_related_info(new_diagnostic_for_node(
+                                self.db,
                                 Some(value_declaration),
                                 Some(&diagnostics::X_0_IS_DECLARED_HERE),
                                 &[&suggested_name],
@@ -1688,6 +1726,7 @@ impl Checker {
                             &diagnostics::PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1
                         };
                         diagnostic = Some(new_diagnostic_chain_for_node(
+                            self.db,
                             diagnostic,
                             prop_node,
                             Some(message),
@@ -1695,7 +1734,7 @@ impl Checker {
                         ));
                     }
                 } else {
-                    diagnostic = Some(new_diagnostic_chain_for_node(
+                    diagnostic = Some(new_diagnostic_chain_for_node(self.db,
                         diagnostic,
                         prop_node,
                         Some(&diagnostics::PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1_DO_YOU_NEED_TO_CHANGE_YOUR_TARGET_LIBRARY_TRY_CHANGING_THE_LIB_COMPILER_OPTION_TO_2_OR_LATER),
@@ -1717,7 +1756,7 @@ impl Checker {
     fn get_suggested_lib_for_non_existent_property(
         &mut self,
         missing_property: &str,
-        containing_type: P<Type>,
+        containing_type: P<'db, Type<'db>>,
     ) -> String {
         let container = self.get_apparent_type(containing_type).symbol();
         if let Some(container) = container {
@@ -1740,9 +1779,9 @@ impl Checker {
     // checker.go:11809
     fn get_suggested_symbol_for_nonexistent_property(
         &mut self,
-        name: P<Node>,
-        containing_type: P<Type>,
-    ) -> Option<P<Symbol>> {
+        name: P<'db, Node<'db>>,
+        containing_type: P<'db, Type<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         let mut props = self.get_properties_of_type(containing_type).to_vec();
         let parent = name.parent().unwrap();
         if ast::is_property_access_expression(parent) {
@@ -1765,9 +1804,9 @@ impl Checker {
     // checker.go:11828
     fn is_valid_property_access_for_completions(
         &mut self,
-        node: P<Node>,
-        t: P<Type>,
-        property: P<Symbol>,
+        node: P<'db, Node<'db>>,
+        t: P<'db, Type<'db>>,
+        property: P<'db, Symbol<'db>>,
     ) -> bool {
         self.is_property_accessible(
             node,
@@ -1791,11 +1830,11 @@ impl Checker {
     // checker.go:11841
     pub(crate) fn is_property_accessible(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         is_super: bool,
         is_write: bool,
-        containing_type: P<Type>,
-        property: P<Symbol>,
+        containing_type: P<'db, Type<'db>>,
+        property: P<'db, Symbol<'db>>,
     ) -> bool {
         // Short-circuiting for improved performance.
         if is_type_any(Some(containing_type)) {
@@ -1821,7 +1860,10 @@ impl Checker {
     }
 
     // checker.go:11855
-    fn container_seems_to_be_empty_dom_element(&mut self, containing_type: P<Type>) -> bool {
+    fn container_seems_to_be_empty_dom_element(
+        &mut self,
+        containing_type: P<'db, Type<'db>>,
+    ) -> bool {
         !self
             .compiler_options
             .lib
@@ -1833,7 +1875,7 @@ impl Checker {
 }
 
 // checker.go:11859
-pub fn has_common_dom_type_name(t: P<Type>) -> bool {
+pub fn has_common_dom_type_name<'db>(t: P<'db, Type<'db>>) -> bool {
     let Some(symbol) = t.symbol() else {
         return false;
     };
@@ -1844,11 +1886,11 @@ pub fn has_common_dom_type_name(t: P<Type>) -> bool {
         || name.starts_with("HTML") && name.ends_with("Element")
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // checker.go:11867
     pub(crate) fn check_and_report_error_for_extending_interface(
         &mut self,
-        error_location: P<Node>,
+        error_location: P<'db, Node<'db>>,
     ) -> bool {
         let expression = Self::get_entity_name_for_extending_interface(error_location);
         if let Some(expression) = expression
@@ -1876,7 +1918,9 @@ impl Checker {
      * Climbs up parents to a heritage clause element and returns its entity name.
      */
     // checker.go:11879
-    fn get_entity_name_for_extending_interface(node: P<Node>) -> Option<P<Node>> {
+    fn get_entity_name_for_extending_interface(
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         match node.kind() {
             Kind::Identifier | Kind::QualifiedName | Kind::PropertyAccessExpression => {
                 if let Some(parent) = node.parent() {
@@ -1899,8 +1943,8 @@ impl Checker {
     // checker.go:11895
     pub(crate) fn is_uncalled_function_reference(
         &mut self,
-        node: P<Node>,
-        symbol: P<Symbol>,
+        node: P<'db, Node<'db>>,
+        symbol: P<'db, Symbol<'db>>,
     ) -> bool {
         if symbol.flags().intersects(SymbolFlags::Function | SymbolFlags::Method) {
             let mut parent = ast::find_ancestor(node.parent(), |n| !ast::is_access_expression(n));
@@ -1924,9 +1968,9 @@ impl Checker {
     // checker.go:11911
     fn check_property_not_used_before_declaration(
         &mut self,
-        prop: P<Symbol>,
-        node: P<Node>,
-        right: P<Node>,
+        prop: P<'db, Symbol<'db>>,
+        node: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
     ) {
         let value_declaration = prop.value_declaration();
         let Some(value_declaration) = value_declaration else {
@@ -1940,7 +1984,7 @@ impl Checker {
         {
             return;
         }
-        let mut diagnostic: Option<P<Diagnostic>> = None;
+        let mut diagnostic: Option<P<'db, Diagnostic<'db>>> = None;
         let declaration_name = right.text();
         // Test for a nested access before `is_block_scoped_name_declared_before_use`, as Go does: from a static
         // initializer, that call resolves the property's type and can report a false circularity.
@@ -1975,6 +2019,7 @@ impl Checker {
         }
         if let Some(diagnostic) = diagnostic {
             diagnostic.add_related_info(new_diagnostic_for_node(
+                self.db,
                 Some(value_declaration),
                 Some(&diagnostics::X_0_IS_DECLARED_HERE),
                 &[&declaration_name],
@@ -1983,14 +2028,14 @@ impl Checker {
     }
 
     // checker.go:11933
-    fn is_optional_property_declaration(node: P<Node>) -> bool {
+    fn is_optional_property_declaration(node: P<'db, Node<'db>>) -> bool {
         ast::is_property_declaration(node)
             && !ast::has_accessor_modifier(node)
             && ast::is_question_token(node.postfix_token())
     }
 
     // checker.go:11937
-    fn is_property_declared_in_ancestor_class(&mut self, prop: P<Symbol>) -> bool {
+    fn is_property_declared_in_ancestor_class(&mut self, prop: P<'db, Symbol<'db>>) -> bool {
         let parent = prop.parent().unwrap();
         if parent.flags().intersects(SymbolFlags::Class) {
             let declared_type = self.get_declared_type_of_symbol(parent);
@@ -2014,11 +2059,11 @@ impl Checker {
     // checker.go:11955
     pub(crate) fn check_property_accessibility(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         is_super: bool,
         writing: bool,
-        t: P<Type>,
-        prop: P<Symbol>,
+        t: P<'db, Type<'db>>,
+        prop: P<'db, Symbol<'db>>,
     ) -> bool {
         self.check_property_accessibility_ex(
             node, is_super, writing, t, prop, true, /*reportError*/
@@ -2028,14 +2073,14 @@ impl Checker {
     // checker.go:11959
     fn check_property_accessibility_ex(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         is_super: bool,
         writing: bool,
-        t: P<Type>,
-        prop: P<Symbol>,
+        t: P<'db, Type<'db>>,
+        prop: P<'db, Symbol<'db>>,
         report_error: bool,
     ) -> bool {
-        let mut error_node: Option<P<Node>> = None;
+        let mut error_node: Option<P<'db, Node<'db>>> = None;
         if report_error {
             error_node = match node.kind() {
                 Kind::PropertyAccessExpression => Some(node.as_property_access_expression().name),
@@ -2061,12 +2106,12 @@ impl Checker {
     // checker.go:11988
     fn check_property_accessibility_at_location(
         &mut self,
-        location: P<Node>,
+        location: P<'db, Node<'db>>,
         is_super: bool,
         writing: bool,
-        containing_type: P<Type>,
-        prop: P<Symbol>,
-        error_node: Option<P<Node>>,
+        containing_type: P<'db, Type<'db>>,
+        prop: P<'db, Symbol<'db>>,
+        error_node: Option<P<'db, Node<'db>>>,
     ) -> bool {
         let flags = get_declaration_modifier_flags_from_symbol_ex(prop, writing);
         if is_super {
@@ -2130,7 +2175,7 @@ impl Checker {
         // Property is known to be private or protected at this point
         // Private property is accessible if the property is within the declaring class
         if flags.intersects(ModifierFlags::Private) {
-            let mut declaring_class_declaration: Option<P<Node>> = None;
+            let mut declaring_class_declaration: Option<P<'db, Node<'db>>> = None;
             if let Some(parent) = self.get_parent_of_symbol(prop) {
                 declaring_class_declaration = ast::get_class_like_declaration_of_symbol(parent);
             }
@@ -2158,7 +2203,7 @@ impl Checker {
         }
         // Find the first enclosing class that has the declaring classes of the protected constituents
         // of the property as base classes
-        let mut enclosing_class: Option<P<Type>> = None;
+        let mut enclosing_class: Option<P<'db, Type<'db>>> = None;
         let mut container = ast::get_containing_class(location);
         while let Some(cont) = container {
             let symbol = self.get_symbol_of_declaration(cont).unwrap();
@@ -2223,7 +2268,7 @@ impl Checker {
     }
 
     // checker.go:12103
-    fn symbol_has_non_method_declaration(&mut self, symbol: P<Symbol>) -> bool {
+    fn symbol_has_non_method_declaration(&mut self, symbol: P<'db, Symbol<'db>>) -> bool {
         self.for_each_property(symbol, |_, prop| !prop.flags().intersects(SymbolFlags::Method))
     }
 
@@ -2232,16 +2277,16 @@ impl Checker {
     // checker.go:12109
     fn for_each_property(
         &mut self,
-        prop: P<Symbol>,
-        mut callback: impl FnMut(&mut Checker, P<Symbol>) -> bool,
+        prop: P<'db, Symbol<'db>>,
+        mut callback: impl FnMut(&mut Checker<'db>, P<'db, Symbol<'db>>) -> bool,
     ) -> bool {
         self.for_each_property_worker(prop, &mut callback)
     }
 
     fn for_each_property_worker(
         &mut self,
-        prop: P<Symbol>,
-        callback: &mut dyn FnMut(&mut Checker, P<Symbol>) -> bool,
+        prop: P<'db, Symbol<'db>>,
+        callback: &mut dyn FnMut(&mut Checker<'db>, P<'db, Symbol<'db>>) -> bool,
     ) -> bool {
         if !prop.check_flags().intersects(CheckFlags::Synthetic) {
             return callback(self, prop);
@@ -2261,7 +2306,10 @@ impl Checker {
 
     // Return the declaring class type of a property or undefined if property not declared in class
     // checker.go:12123
-    pub(crate) fn get_declaring_class(&mut self, prop: P<Symbol>) -> Option<P<Type>> {
+    pub(crate) fn get_declaring_class(
+        &mut self,
+        prop: P<'db, Symbol<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         if prop.parent().is_some_and(|p| p.flags().intersects(SymbolFlags::Class)) {
             let parent = self.get_parent_of_symbol(prop).unwrap();
             return Some(self.get_declared_type_of_symbol(parent));
@@ -2273,8 +2321,8 @@ impl Checker {
     // checker.go:12131
     pub(crate) fn is_valid_override_of(
         &mut self,
-        source_prop: P<Symbol>,
-        target_prop: P<Symbol>,
+        source_prop: P<'db, Symbol<'db>>,
+        target_prop: P<'db, Symbol<'db>>,
     ) -> bool {
         !self.for_each_property(target_prop, |c, tp| {
             if get_declaration_modifier_flags_from_symbol(tp).intersects(ModifierFlags::Protected) {
@@ -2290,8 +2338,8 @@ impl Checker {
     // checker.go:12142
     fn is_property_in_class_derived_from(
         &mut self,
-        prop: P<Symbol>,
-        base_class: Option<P<Type>>,
+        prop: P<'db, Symbol<'db>>,
+        base_class: Option<P<'db, Type<'db>>>,
     ) -> bool {
         self.for_each_property(prop, |c, sp| {
             let source_class = c.get_declaring_class(sp);
@@ -2303,7 +2351,7 @@ impl Checker {
     }
 
     // checker.go:12152
-    fn is_node_used_during_class_initialization(node: P<Node>) -> bool {
+    fn is_node_used_during_class_initialization(node: P<'db, Node<'db>>) -> bool {
         ast::find_ancestor_or_quit(node, |element| {
             if ast::is_constructor_declaration(element) && ast::node_is_present(element.body())
                 || ast::is_property_declaration(element)
@@ -2321,8 +2369,8 @@ impl Checker {
     // checker.go:12163
     pub(crate) fn is_node_within_class(
         &mut self,
-        node: P<Node>,
-        class_declaration: P<Node>,
+        node: P<'db, Node<'db>>,
+        class_declaration: P<'db, Node<'db>>,
     ) -> bool {
         self.for_each_enclosing_class(node, |_, n| n == class_declaration)
     }
@@ -2330,8 +2378,8 @@ impl Checker {
     // checker.go:12167
     fn for_each_enclosing_class(
         &mut self,
-        node: P<Node>,
-        mut callback: impl FnMut(&mut Checker, P<Node>) -> bool,
+        node: P<'db, Node<'db>>,
+        mut callback: impl FnMut(&mut Checker<'db>, P<'db, Node<'db>>) -> bool,
     ) -> bool {
         let mut containing_class = ast::get_containing_class(node);
         while let Some(cc) = containing_class {
@@ -2349,8 +2397,8 @@ impl Checker {
     // checker.go:12181
     fn is_class_derived_from_declaring_classes(
         &mut self,
-        check_class: P<Type>,
-        prop: P<Symbol>,
+        check_class: P<'db, Type<'db>>,
+        prop: P<'db, Symbol<'db>>,
         writing: bool,
     ) -> bool {
         !self.for_each_property(prop, |c, p| {
@@ -2365,11 +2413,14 @@ impl Checker {
     }
 
     // checker.go:12190
-    fn get_enclosing_class_from_this_parameter(&mut self, node: P<Node>) -> Option<P<Type>> {
+    fn get_enclosing_class_from_this_parameter(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         // 'this' type for a node comes from, in priority order...
         // 1. The type of a syntactic 'this' parameter in the enclosing function scope
         let this_parameter = get_this_parameter_from_node_context(node);
-        let mut this_type: Option<P<Type>> = None;
+        let mut this_type: Option<P<'db, Type<'db>>> = None;
         if let Some(this_parameter) = this_parameter
             && let Some(type_node) = this_parameter.type_node()
         {
@@ -2400,7 +2451,9 @@ impl Checker {
 }
 
 // checker.go:12216
-pub fn get_this_parameter_from_node_context(node: P<Node>) -> Option<P<Node>> {
+pub fn get_this_parameter_from_node_context<'db>(
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let this_container = ast::get_this_container(
         node, false, /*includeArrowFunctions*/
         false, /*includeClassComputedPropertyName*/
@@ -2411,9 +2464,12 @@ pub fn get_this_parameter_from_node_context(node: P<Node>) -> Option<P<Node>> {
     None
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // checker.go:12224
-    pub(crate) fn get_contextual_this_parameter_type(&mut self, fn_: P<Node>) -> Option<P<Type>> {
+    pub(crate) fn get_contextual_this_parameter_type(
+        &mut self,
+        fn_: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         if ast::is_arrow_function(fn_) {
             return None;
         }
@@ -2441,7 +2497,7 @@ impl Checker {
                 );
                 if let Some(tt) = this_type {
                     let inference_context = self.get_inference_context(containing_literal);
-                    let mapper = Self::get_mapper_from_context(inference_context);
+                    let mapper = Self::get_mapper_from_context(self.db, inference_context);
                     return Some(self.instantiate_type(tt, mapper));
                 }
                 // There was no contextual ThisType<T> for the containing object literal, so the contextual type
@@ -2482,7 +2538,7 @@ impl Checker {
     }
 
     // checker.go:12280
-    pub(crate) fn check_this_expression(&mut self, node: P<Node>) -> P<Type> {
+    pub(crate) fn check_this_expression(&mut self, node: P<'db, Node<'db>>) -> P<'db, Type<'db>> {
         // Stop at the first arrow function so that we can
         // tell whether 'this' needs to be captured.
         let mut container = ast::get_this_container(
@@ -2560,6 +2616,7 @@ impl Checker {
                     let outside_this = self.try_get_this_type_at(container);
                     if outside_this.is_some() && outside_this != Some(global_this_type) {
                         diag.add_related_info(create_diagnostic_for_node(
+                            self.db,
                             Some(container),
                             &diagnostics::AN_OUTER_VALUE_OF_THIS_IS_SHADOWED_BY_THIS_CONTAINER,
                             &[],
@@ -2575,17 +2632,17 @@ impl Checker {
     }
 
     // checker.go:12337
-    fn try_get_this_type_at(&mut self, node: P<Node>) -> Option<P<Type>> {
+    fn try_get_this_type_at(&mut self, node: P<'db, Node<'db>>) -> Option<P<'db, Type<'db>>> {
         self.try_get_this_type_at_ex(node, true /*includeGlobalThis*/, None /*container*/)
     }
 
     // checker.go:12341
     pub fn try_get_this_type_at_ex_exported(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         include_global_this: bool,
-        container: Option<P<Node>>,
-    ) -> Option<P<Type>> {
+        container: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Type<'db>>> {
         let reparsed = ast::get_reparsed_node_for_node(node).unwrap();
         if reparsed.flags().intersects(NodeFlags::JSDoc)
             && !reparsed.flags().intersects(NodeFlags::Reparsed)
@@ -2602,10 +2659,10 @@ impl Checker {
     // checker.go:12349
     fn try_get_this_type_at_ex(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         include_global_this: bool,
-        container: Option<P<Node>>,
-    ) -> Option<P<Type>> {
+        container: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Type<'db>>> {
         let container = match container {
             Some(container) => container,
             None => Self::get_this_container(
@@ -2662,10 +2719,10 @@ impl Checker {
 
     // checker.go:12391
     pub(crate) fn get_this_container(
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         include_arrow_functions: bool,
         include_class_computed_property_name: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let mut node = node;
         loop {
             let Some(parent) = node.parent() else {
@@ -2735,7 +2792,9 @@ impl Checker {
     }
 
     // checker.go:12438
-    pub(crate) fn is_in_parameter_initializer_before_containing_function(node: P<Node>) -> bool {
+    pub(crate) fn is_in_parameter_initializer_before_containing_function(
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         let mut node = node;
         let mut in_binding_initializer = false;
         while node.parent().is_some() && !ast::is_function_like(node.parent()) {
@@ -2759,8 +2818,8 @@ impl Checker {
     // checker.go:12457
     fn check_this_in_static_class_field_initializer_in_decorated_class(
         &mut self,
-        this_expression: P<Node>,
-        container: P<Node>,
+        this_expression: P<'db, Node<'db>>,
+        container: P<'db, Node<'db>>,
     ) {
         if ast::is_property_declaration(container)
             && ast::has_static_modifier(container)
@@ -2779,8 +2838,8 @@ impl Checker {
     // checker.go:12466
     pub(crate) fn check_this_before_super(
         &mut self,
-        node: P<Node>,
-        container: P<Node>,
+        node: P<'db, Node<'db>>,
+        container: P<'db, Node<'db>>,
         diagnostic_message: &'static Message,
     ) {
         let containing_class_decl = container.parent().unwrap();
@@ -2802,7 +2861,7 @@ impl Checker {
      * @param classDecl a class declaration to check if it extends null
      */
     // checker.go:12483
-    pub(crate) fn class_declaration_extends_null(&mut self, class_decl: P<Node>) -> bool {
+    pub(crate) fn class_declaration_extends_null(&mut self, class_decl: P<'db, Node<'db>>) -> bool {
         let class_symbol = self.get_symbol_of_declaration(class_decl).unwrap();
         let class_instance_type = self.get_declared_type_of_symbol(class_symbol);
         let base_constructor_type = self.get_base_constructor_type_of_class(class_instance_type);
@@ -2810,7 +2869,11 @@ impl Checker {
     }
 
     // checker.go:12490
-    pub(crate) fn check_assertion(&mut self, node: P<Node>, check_mode: CheckMode) -> P<Type> {
+    pub(crate) fn check_assertion(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        check_mode: CheckMode,
+    ) -> P<'db, Type<'db>> {
         if node.kind() == Kind::TypeAssertionExpression {
             let file = ast::get_source_file_of_node(node);
             if let Some(file) = file
@@ -2834,6 +2897,7 @@ impl Checker {
                         .expect_source("parsed nodes have source positions"),
                 );
                 self.add_diagnostic(ast::new_diagnostic(
+                    self.db,
                     Some(source_file),
                     loc,
                     &diagnostics::THIS_SYNTAX_IS_NOT_ALLOWED_WHEN_ERASABLE_SYNTAX_ONLY_IS_ENABLED,
@@ -2862,7 +2926,7 @@ impl Checker {
     }
 
     // checker.go:12518
-    pub(crate) fn check_assertion_deferred(&mut self, node: P<Node>) {
+    pub(crate) fn check_assertion_deferred(&mut self, node: P<'db, Node<'db>>) {
         let type_node = node.type_node().unwrap();
         let assertion_expr_type = self.assertion_links.get(node).expr_type.get().unwrap();
         let base_type = self.get_base_type_of_literal_type(assertion_expr_type);
@@ -2888,9 +2952,9 @@ impl Checker {
     // checker.go:12534
     pub(crate) fn check_binary_expression(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let binary = node.as_binary_expression();
         self.check_binary_like_expression(
             binary.left,
@@ -2904,12 +2968,12 @@ impl Checker {
     // checker.go:12539
     fn check_binary_like_expression(
         &mut self,
-        left: P<Node>,
-        operator_token: P<Node>,
-        right: P<Node>,
+        left: P<'db, Node<'db>>,
+        operator_token: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
         check_mode: CheckMode,
-        error_node: Option<P<Node>>,
-    ) -> P<Type> {
+        error_node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Type<'db>> {
         let operator = operator_token.kind();
         if operator == Kind::EqualsToken
             && (left.kind() == Kind::ObjectLiteralExpression
@@ -2933,7 +2997,7 @@ impl Checker {
                 parent = parent.parent().unwrap();
             }
             if operator == Kind::AmpersandAmpersandToken || ast::is_if_statement(parent) {
-                let mut body: Option<P<Node>> = None;
+                let mut body: Option<P<'db, Node<'db>>> = None;
                 if ast::is_if_statement(parent) {
                     body = Some(parent.as_if_statement().then_statement);
                 }
@@ -2993,7 +3057,7 @@ impl Checker {
                 let right_ok = self.check_arithmetic_operand_type(right, right_type, &diagnostics::THE_RIGHT_HAND_SIDE_OF_AN_ARITHMETIC_OPERATION_MUST_BE_OF_TYPE_ANY_NUMBER_BIGINT_OR_AN_ENUM_TYPE, true /*isAwaitValid*/);
 
                 // If both are any or unknown, allow operation; assume it will resolve to number
-                let result_type: P<Type> = if self
+                let result_type: P<'db, Type<'db>> = if self
                     .is_type_assignable_to_kind(left_type, TypeFlags::AnyOrUnknown)
                     && self.is_type_assignable_to_kind(right_type, TypeFlags::AnyOrUnknown)
                     || !self.maybe_type_of_kind(left_type, TypeFlags::BigIntLike)
@@ -3022,7 +3086,9 @@ impl Checker {
                         operator,
                         right_type,
                         error_node,
-                        Some(&mut |c: &mut Checker, l: P<Type>, r: P<Type>| {
+                        Some(&mut |c: &mut Checker<'db>,
+                                   l: P<'db, Type<'db>>,
+                                   r: P<'db, Type<'db>>| {
                             c.both_are_big_int_like(l, r)
                         }),
                     );
@@ -3069,7 +3135,7 @@ impl Checker {
                     left_type = self.check_non_null_type(left_type, left);
                     right_type = self.check_non_null_type(right_type, right);
                 }
-                let mut result_type: Option<P<Type>> = None;
+                let mut result_type: Option<P<'db, Type<'db>>> = None;
                 if self.is_type_assignable_to_kind_ex(
                     left_type,
                     TypeFlags::NumberLike,
@@ -3135,7 +3201,9 @@ impl Checker {
                         operator,
                         right_type,
                         error_node,
-                        Some(&mut |c: &mut Checker, left: P<Type>, right: P<Type>| {
+                        Some(&mut |c: &mut Checker<'db>,
+                                   left: P<'db, Type<'db>>,
+                                   right: P<'db, Type<'db>>| {
                             c.is_type_assignable_to_kind(left, close_enough_kind)
                                 && c.is_type_assignable_to_kind(right, close_enough_kind)
                         }),
@@ -3301,13 +3369,13 @@ impl Checker {
     // checker.go:12755
     pub(crate) fn check_destructuring_assignment(
         &mut self,
-        node: P<Node>,
-        source_type: P<Type>,
+        node: P<'db, Node<'db>>,
+        source_type: P<'db, Type<'db>>,
         check_mode: CheckMode,
         right_is_this: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let mut source_type = source_type;
-        let mut target: P<Node>;
+        let mut target: P<'db, Node<'db>>;
         if ast::is_shorthand_property_assignment(node) {
             let initializer =
                 node.as_shorthand_property_assignment().object_assignment_initializer();
@@ -3354,10 +3422,10 @@ impl Checker {
     // checker.go:12788
     fn check_object_literal_assignment(
         &mut self,
-        node: P<Node>,
-        source_type: P<Type>,
+        node: P<'db, Node<'db>>,
+        source_type: P<'db, Type<'db>>,
         right_is_this: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let properties = node.property_list();
         if self.strict_null_checks && properties.nodes().is_empty() {
             return self.check_non_null_type(source_type, node);
@@ -3378,12 +3446,12 @@ impl Checker {
     // checker.go:12800
     pub(crate) fn check_object_literal_destructuring_property_assignment(
         &mut self,
-        node: P<Node>,
-        object_literal_type: P<Type>,
+        node: P<'db, Node<'db>>,
+        object_literal_type: P<'db, Type<'db>>,
         property_index: usize,
-        all_properties: Option<P<NodeList>>,
+        all_properties: Option<P<'db, NodeList<'db>>>,
         right_is_this: bool,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         let properties = node.properties();
         let property = properties[property_index];
         if ast::is_property_assignment(property) || ast::is_shorthand_property_assignment(property)
@@ -3447,7 +3515,7 @@ impl Checker {
             if self.language_version < LANGUAGE_FEATURE_MINIMUM_TARGET.object_spread_rest {
                 self.check_external_emit_helpers(property, ExternalEmitHelpers::Rest);
             }
-            let mut non_rest_names: Vec<P<Node>> = Vec::new();
+            let mut non_rest_names: Vec<P<'db, Node<'db>>> = Vec::new();
             if let Some(all_properties) = all_properties {
                 non_rest_names.extend(all_properties.nodes().iter().filter_map(
                     |&other_property| {
@@ -3482,10 +3550,10 @@ impl Checker {
     // checker.go:12851
     fn check_array_literal_assignment(
         &mut self,
-        node: P<Node>,
-        source_type: P<Type>,
+        node: P<'db, Node<'db>>,
+        source_type: P<'db, Type<'db>>,
         check_mode: CheckMode,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let elements = node.elements();
         // This elementType will be used if the specific property corresponding to this index is not
         // present (aka the tuple element property). This call also checks that the parentType is in
@@ -3530,12 +3598,12 @@ impl Checker {
     // checker.go:12871
     pub(crate) fn check_array_literal_destructuring_element_assignment(
         &mut self,
-        node: P<Node>,
-        source_type: P<Type>,
+        node: P<'db, Node<'db>>,
+        source_type: P<'db, Type<'db>>,
         element_index: usize,
-        element_type: P<Type>,
+        element_type: P<'db, Type<'db>>,
         check_mode: CheckMode,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         let elements = node.element_list();
         let element = elements.nodes()[element_index];
         if !ast::is_omitted_expression(element) {
@@ -3620,10 +3688,10 @@ impl Checker {
     // checker.go:12912
     fn check_reference_assignment(
         &mut self,
-        target: P<Node>,
-        source_type: P<Type>,
+        target: P<'db, Node<'db>>,
+        source_type: P<'db, Type<'db>>,
         check_mode: CheckMode,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let target_type = self.check_expression_ex(target, check_mode);
         let is_spread = ast::is_spread_assignment(target.parent().unwrap());
         let message: &'static Message = if is_spread {
@@ -3652,11 +3720,13 @@ impl Checker {
     // checker.go:12926
     fn report_operator_error(
         &mut self,
-        left_type: P<Type>,
+        left_type: P<'db, Type<'db>>,
         operator: Kind,
-        right_type: P<Type>,
-        error_node: Option<P<Node>>,
-        is_related: Option<&mut dyn FnMut(&mut Checker, P<Type>, P<Type>) -> bool>,
+        right_type: P<'db, Type<'db>>,
+        error_node: Option<P<'db, Node<'db>>>,
+        is_related: Option<
+            &mut dyn FnMut(&mut Checker<'db>, P<'db, Type<'db>>, P<'db, Type<'db>>) -> bool,
+        >,
     ) {
         let mut is_related = is_related;
         let mut would_work_with_await = false;
@@ -3698,11 +3768,15 @@ impl Checker {
     // checker.go:12947
     fn report_operator_error_unless(
         &mut self,
-        left_type: P<Type>,
+        left_type: P<'db, Type<'db>>,
         operator: Kind,
-        right_type: P<Type>,
-        error_node: Option<P<Node>>,
-        mut types_are_compatible: impl FnMut(&mut Checker, P<Type>, P<Type>) -> bool,
+        right_type: P<'db, Type<'db>>,
+        error_node: Option<P<'db, Node<'db>>>,
+        mut types_are_compatible: impl FnMut(
+            &mut Checker<'db>,
+            P<'db, Type<'db>>,
+            P<'db, Type<'db>>,
+        ) -> bool,
     ) {
         if !types_are_compatible(self, left_type, right_type) {
             self.report_operator_error(
@@ -3718,10 +3792,10 @@ impl Checker {
     // checker.go:12953
     fn get_base_types_if_unrelated(
         &mut self,
-        left_type: P<Type>,
-        right_type: P<Type>,
-        mut is_related: impl FnMut(&mut Checker, P<Type>, P<Type>) -> bool,
-    ) -> (P<Type>, P<Type>) {
+        left_type: P<'db, Type<'db>>,
+        right_type: P<'db, Type<'db>>,
+        mut is_related: impl FnMut(&mut Checker<'db>, P<'db, Type<'db>>, P<'db, Type<'db>>) -> bool,
+    ) -> (P<'db, Type<'db>>, P<'db, Type<'db>>) {
         let mut effective_left = left_type;
         let mut effective_right = right_type;
         let left_base = self.get_base_type_of_literal_type(left_type);
@@ -3736,11 +3810,11 @@ impl Checker {
     // checker.go:12965
     fn check_assignment_operator(
         &mut self,
-        left: P<Node>,
+        left: P<'db, Node<'db>>,
         operator: Kind,
-        right: P<Node>,
-        left_type: P<Type>,
-        right_type: P<Type>,
+        right: P<'db, Node<'db>>,
+        left_type: P<'db, Type<'db>>,
+        right_type: P<'db, Type<'db>>,
     ) {
         let mut left_type = left_type;
         if ast::is_assignment_operator(operator) {
@@ -3786,7 +3860,7 @@ impl Checker {
     }
 
     // checker.go:12991
-    fn both_are_big_int_like(&mut self, left: P<Type>, right: P<Type>) -> bool {
+    fn both_are_big_int_like(&mut self, left: P<'db, Type<'db>>, right: P<'db, Type<'db>>) -> bool {
         self.is_type_assignable_to_kind(left, TypeFlags::BigIntLike)
             && self.is_type_assignable_to_kind(right, TypeFlags::BigIntLike)
     }
@@ -3804,14 +3878,14 @@ impl Checker {
     // checker.go:13007
     fn check_arithmetic_operand_type(
         &mut self,
-        operand: P<Node>,
-        t: P<Type>,
+        operand: P<'db, Node<'db>>,
+        t: P<'db, Type<'db>>,
         diagnostic: &'static Message,
         is_await_valid: bool,
     ) -> bool {
         let number_or_big_int_type = self.number_or_big_int_type;
         if !self.is_type_assignable_to(t, number_or_big_int_type) {
-            let mut awaited_type: Option<P<Type>> = None;
+            let mut awaited_type: Option<P<'db, Type<'db>>> = None;
             if is_await_valid {
                 awaited_type = self.get_awaited_type_of_promise(t);
             }
@@ -3827,10 +3901,10 @@ impl Checker {
     // checker.go:13020
     fn check_for_disallowed_es_symbol_operand(
         &mut self,
-        left: P<Node>,
-        right: P<Node>,
-        left_type: P<Type>,
-        right_type: P<Type>,
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+        left_type: P<'db, Type<'db>>,
+        right_type: P<'db, Type<'db>>,
         operator: Kind,
     ) -> bool {
         let offending_symbol_operand = if self
@@ -3858,10 +3932,10 @@ impl Checker {
     // checker.go:13035
     fn check_nan_equality(
         &mut self,
-        error_node: Option<P<Node>>,
+        error_node: Option<P<'db, Node<'db>>>,
         operator: Kind,
-        left: P<Node>,
-        right: P<Node>,
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
     ) {
         let is_left_nan = self.is_global_nan(ast::skip_parentheses(left));
         let is_right_nan = self.is_global_nan(ast::skip_parentheses(right));
@@ -3895,6 +3969,7 @@ impl Checker {
             }
             let suggestion = format!("{operator_string}Number.isNaN({entity_name})");
             err.add_related_info(create_diagnostic_for_node(
+                self.db,
                 Some(location),
                 &diagnostics::DID_YOU_MEAN_0,
                 &[&suggestion],
@@ -3903,7 +3978,7 @@ impl Checker {
     }
 
     // checker.go:13061
-    fn is_global_nan(&mut self, expr: P<Node>) -> bool {
+    fn is_global_nan(&mut self, expr: P<'db, Node<'db>>) -> bool {
         if ast::is_identifier(expr) && expr.text() == "NaN" {
             let global_nan_symbol = self.get_global_nan_symbol_or_nil();
             return global_nan_symbol.is_some()

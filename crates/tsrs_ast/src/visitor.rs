@@ -14,64 +14,81 @@ use crate::kind::Kind;
 // to run a visitor with an existing factory (Go passes the same `*NodeFactory`), pass `f.clone()`,
 // which shares hooks and counters.
 
-pub type VisitFn = Rc<dyn Fn(&mut NodeVisitor, P<Node>) -> Option<P<Node>>>;
-pub type VisitNodeHook = Rc<dyn Fn(Option<P<Node>>, &mut NodeVisitor) -> Option<P<Node>>>;
-pub type VisitNodesHook = Rc<dyn Fn(Option<P<NodeList>>, &mut NodeVisitor) -> Option<P<NodeList>>>;
-pub type VisitModifiersHook =
-    Rc<dyn Fn(Option<P<ModifierList>>, &mut NodeVisitor) -> Option<P<ModifierList>>>;
+pub type VisitFn<'db> =
+    Rc<dyn Fn(&mut NodeVisitor<'db>, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> + 'db>;
+pub type VisitNodeHook<'db> =
+    Rc<dyn Fn(Option<P<'db, Node<'db>>>, &mut NodeVisitor<'db>) -> Option<P<'db, Node<'db>>> + 'db>;
+pub type VisitNodesHook<'db> = Rc<
+    dyn Fn(Option<P<'db, NodeList<'db>>>, &mut NodeVisitor<'db>) -> Option<P<'db, NodeList<'db>>>
+        + 'db,
+>;
+pub type VisitModifiersHook<'db> = Rc<
+    dyn Fn(
+            Option<P<'db, ModifierList<'db>>>,
+            &mut NodeVisitor<'db>,
+        ) -> Option<P<'db, ModifierList<'db>>>
+        + 'db,
+>;
 
 // A handle (one `Rc`): transformers hand out a fresh `&mut NodeVisitor` for every `visit_each_child` by cloning the
 // one they keep, and the visitor itself is never modified after construction.
 #[derive(Clone)]
-pub struct NodeVisitor(Rc<NodeVisitorData>);
+pub struct NodeVisitor<'db>(Rc<NodeVisitorData<'db>>);
 
-pub struct NodeVisitorData {
-    pub visit: Option<VisitFn>,  // Required. The callback used to visit a node
-    pub factory: NodeFactory, // Required. The NodeFactory used to produce new nodes when passed to VisitEachChild
-    pub hooks: NodeVisitorHooks, // Hooks to be invoked when visiting a node
+pub struct NodeVisitorData<'db> {
+    pub visit: Option<VisitFn<'db>>, // Required. The callback used to visit a node
+    pub factory: NodeFactory<'db>, // Required. The NodeFactory used to produce new nodes when passed to VisitEachChild
+    pub hooks: NodeVisitorHooks<'db>, // Hooks to be invoked when visiting a node
 }
 
-impl std::ops::Deref for NodeVisitor {
-    type Target = NodeVisitorData;
-    fn deref(&self) -> &NodeVisitorData {
+impl<'db> std::ops::Deref for NodeVisitor<'db> {
+    type Target = NodeVisitorData<'db>;
+    fn deref(&self) -> &NodeVisitorData<'db> {
         &self.0
     }
 }
 
 // These hooks are used to intercept the default behavior of the visitor
 #[derive(Default, Clone)]
-pub struct NodeVisitorHooks {
-    pub visit_node: Option<VisitNodeHook>, // Overrides visiting a Node. Only invoked by the VisitEachChild method on a given Node subtype.
-    pub visit_token: Option<VisitNodeHook>, // Overrides visiting a TokenNode. Only invoked by the VisitEachChild method on a given Node subtype.
-    pub visit_nodes: Option<VisitNodesHook>, // Overrides visiting a NodeList. Only invoked by the VisitEachChild method on a given Node subtype.
-    pub visit_modifiers: Option<VisitModifiersHook>, // Overrides visiting a ModifierList. Only invoked by the VisitEachChild method on a given Node subtype.
-    pub visit_embedded_statement: Option<VisitNodeHook>, // Overrides visiting a Node when it is the embedded statement body of an iteration statement, `if` statement, or `with` statement.
-    pub visit_iteration_body: Option<VisitNodeHook>, // Overrides visiting a Node when it is the embedded statement body of an iteration statement.
-    pub visit_parameters: Option<VisitNodesHook>,    // Overrides visiting a ParameterList.
-    pub visit_function_body: Option<VisitNodeHook>,  // Overrides visiting a function body.
-    pub visit_top_level_statements: Option<VisitNodesHook>, // Overrides visiting a variable environment.
+pub struct NodeVisitorHooks<'db> {
+    pub visit_node: Option<VisitNodeHook<'db>>, // Overrides visiting a Node. Only invoked by the VisitEachChild method on a given Node subtype.
+    pub visit_token: Option<VisitNodeHook<'db>>, // Overrides visiting a TokenNode. Only invoked by the VisitEachChild method on a given Node subtype.
+    pub visit_nodes: Option<VisitNodesHook<'db>>, // Overrides visiting a NodeList. Only invoked by the VisitEachChild method on a given Node subtype.
+    pub visit_modifiers: Option<VisitModifiersHook<'db>>, // Overrides visiting a ModifierList. Only invoked by the VisitEachChild method on a given Node subtype.
+    pub visit_embedded_statement: Option<VisitNodeHook<'db>>, // Overrides visiting a Node when it is the embedded statement body of an iteration statement, `if` statement, or `with` statement.
+    pub visit_iteration_body: Option<VisitNodeHook<'db>>, // Overrides visiting a Node when it is the embedded statement body of an iteration statement.
+    pub visit_parameters: Option<VisitNodesHook<'db>>,    // Overrides visiting a ParameterList.
+    pub visit_function_body: Option<VisitNodeHook<'db>>,  // Overrides visiting a function body.
+    pub visit_top_level_statements: Option<VisitNodesHook<'db>>, // Overrides visiting a variable environment.
 }
 
-pub fn new_node_visitor(
-    visit: Option<VisitFn>,
-    factory: Option<NodeFactory>,
-    hooks: NodeVisitorHooks,
-) -> NodeVisitor {
-    NodeVisitor(Rc::new(NodeVisitorData { visit, factory: factory.unwrap_or_default(), hooks }))
+pub fn new_node_visitor<'db>(
+    db: crate::Db<'db>,
+    visit: Option<VisitFn<'db>>,
+    factory: Option<NodeFactory<'db>>,
+    hooks: NodeVisitorHooks<'db>,
+) -> NodeVisitor<'db> {
+    NodeVisitor(Rc::new(NodeVisitorData {
+        visit,
+        factory: factory.unwrap_or_else(|| NodeFactory::fresh(db)),
+        hooks,
+    }))
 }
 
 /// Generated child walks can use either shared callbacks or a stack borrow.
-pub trait ChildVisitor: Sized {
-    fn factory(&self) -> &NodeFactory;
+pub trait ChildVisitor<'db>: Sized {
+    fn factory(&self) -> &NodeFactory<'db>;
     /// Get the callback without borrowing the visitor across the call. Shared
     /// visitors clone their callback. A borrowed visitor can return a function
     /// that uses the mutable receiver passed to it.
-    fn callback(&self) -> Option<impl Fn(&mut Self, P<Node>) -> Option<P<Node>> + use<Self>>;
+    fn callback(
+        &self,
+    ) -> Option<impl Fn(&mut Self, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> + use<'db, Self>>;
     fn enabled(&self) -> bool {
         true
     }
 
-    fn visit_source_file(&mut self, node: P<Node>) -> P<Node> {
+    fn visit_source_file(&mut self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let visited = self.visit_node(Some(node)).unwrap();
         visited.as_source_file();
         visited
@@ -83,7 +100,7 @@ pub trait ChildVisitor: Sized {
     //   - If v.Visit is nil, then the output is the input.
     //   - If v.Visit returns nil, then the output is nil.
     //   - If v.Visit returns a SyntaxList Node, then the output is the only child of the SyntaxList Node.
-    fn visit_node(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit_node(&mut self, node: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
         let node = node?;
         let Some(visit) = self.callback() else {
             return Some(node);
@@ -109,7 +126,10 @@ pub trait ChildVisitor: Sized {
     //   - If v.Visit is nil, then the output is the input.
     //   - If v.Visit returns nil, then the output is nil.
     //   - If v.Visit returns a SyntaxList Node, then the output is either the only child of the SyntaxList Node, or a Block containing the nodes in the list.
-    fn visit_embedded_statement(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit_embedded_statement(
+        &mut self,
+        node: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let node = node?;
         let Some(visit) = self.callback() else {
             return Some(node);
@@ -126,7 +146,10 @@ pub trait ChildVisitor: Sized {
     //   - If v.Visit returns a different Node than the input, a new NodeList will be generated and returned.
     //   - If v.Visit returns a SyntaxList Node, then the children of that node will be merged into the output and a new NodeList will be returned.
     //   - If this method returns a new NodeList for any reason, it will have the same Loc as the input NodeList.
-    fn visit_nodes(&mut self, nodes: Option<P<NodeList>>) -> Option<P<NodeList>> {
+    fn visit_nodes(
+        &mut self,
+        nodes: Option<P<'db, NodeList<'db>>>,
+    ) -> Option<P<'db, NodeList<'db>>> {
         let nodes = nodes?;
         if !self.enabled() {
             return Some(nodes);
@@ -142,7 +165,10 @@ pub trait ChildVisitor: Sized {
 
     // Visits a ModifierList, possibly returning a new ModifierList in its place.
     // Same contract as visit_nodes.
-    fn visit_modifiers(&mut self, nodes: Option<P<ModifierList>>) -> Option<P<ModifierList>> {
+    fn visit_modifiers(
+        &mut self,
+        nodes: Option<P<'db, ModifierList<'db>>>,
+    ) -> Option<P<'db, ModifierList<'db>>> {
         let nodes = nodes?;
         if !self.enabled() {
             return Some(nodes);
@@ -162,7 +188,7 @@ pub trait ChildVisitor: Sized {
     //   - If v.Visit returns nil, the visited Node will be absent in the output.
     //   - If v.Visit returns a different Node than the input, a new slice will be generated and returned.
     //   - If v.Visit returns a SyntaxList Node, then the children of that node will be merged into the output and a new slice will be returned.
-    fn visit_slice(&mut self, nodes: &'static [P<Node>]) -> (&'static [P<Node>], bool) {
+    fn visit_slice(&mut self, nodes: &'db [P<'db, Node<'db>>]) -> (&'db [P<'db, Node<'db>>], bool) {
         let Some(visit) = self.callback() else {
             return (nodes, false);
         };
@@ -171,7 +197,7 @@ pub trait ChildVisitor: Sized {
             let node = nodes[i];
             let mut visited = visit(self, node);
             if visited != Some(node) {
-                let mut updated: Vec<P<Node>> = nodes[..i].to_vec();
+                let mut updated: Vec<P<'db, Node<'db>>> = nodes[..i].to_vec();
                 loop {
                     // finish prior loop
                     match visited {
@@ -193,7 +219,7 @@ pub trait ChildVisitor: Sized {
                         break;
                     }
                 }
-                return (alloc_vec(updated), true);
+                return (alloc_vec(self.factory().db, updated), true);
             }
             i += 1;
         }
@@ -202,7 +228,7 @@ pub trait ChildVisitor: Sized {
 
     // Visits each child of a Node, possibly returning a new Node of the same kind in its place.
     // Panics if visiting a non-nil required child returns nil.
-    fn visit_each_child(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit_each_child(&mut self, node: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
         let node = node?;
         if !self.enabled() {
             return Some(node);
@@ -212,50 +238,65 @@ pub trait ChildVisitor: Sized {
 
     // Go's unexported helpers (visitNode, visitToken, ...), called from the generated visit_each_child.
 
-    fn visit_node_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit_node_hooked(&mut self, node: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
         self.visit_node(node)
     }
 
-    fn visit_embedded_statement_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit_embedded_statement_hooked(
+        &mut self,
+        node: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.visit_embedded_statement(node)
     }
 
-    fn visit_iteration_body_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit_iteration_body_hooked(
+        &mut self,
+        node: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.visit_embedded_statement_hooked(node)
     }
 
-    fn visit_function_body_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit_function_body_hooked(
+        &mut self,
+        node: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.visit_node_hooked(node)
     }
 
-    fn visit_token_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit_token_hooked(&mut self, node: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
         self.visit_node(node)
     }
 
-    fn visit_nodes_hooked(&mut self, nodes: Option<P<NodeList>>) -> Option<P<NodeList>> {
+    fn visit_nodes_hooked(
+        &mut self,
+        nodes: Option<P<'db, NodeList<'db>>>,
+    ) -> Option<P<'db, NodeList<'db>>> {
         self.visit_nodes(nodes)
     }
 
     fn visit_modifiers_hooked(
         &mut self,
-        nodes: Option<P<ModifierList>>,
-    ) -> Option<P<ModifierList>> {
+        nodes: Option<P<'db, ModifierList<'db>>>,
+    ) -> Option<P<'db, ModifierList<'db>>> {
         self.visit_modifiers(nodes)
     }
 
-    fn visit_parameters_hooked(&mut self, nodes: Option<P<NodeList>>) -> Option<P<NodeList>> {
+    fn visit_parameters_hooked(
+        &mut self,
+        nodes: Option<P<'db, NodeList<'db>>>,
+    ) -> Option<P<'db, NodeList<'db>>> {
         self.visit_nodes_hooked(nodes)
     }
 
     fn visit_top_level_statements_hooked(
         &mut self,
-        nodes: Option<P<NodeList>>,
-    ) -> Option<P<NodeList>> {
+        nodes: Option<P<'db, NodeList<'db>>>,
+    ) -> Option<P<'db, NodeList<'db>>> {
         self.visit_nodes_hooked(nodes)
     }
 
-    fn lift_to_block(&self, node: Option<P<Node>>) -> P<Node> {
-        let nodes: Vec<P<Node>> = match node {
+    fn lift_to_block(&self, node: Option<P<'db, Node<'db>>>) -> P<'db, Node<'db>> {
+        let nodes: Vec<P<'db, Node<'db>>> = match node {
             Some(n) if n.kind() == Kind::SyntaxList => n.as_syntax_list().children.to_vec(),
             Some(n) => vec![n],
             None => Vec::new(),
@@ -274,26 +315,31 @@ pub trait ChildVisitor: Sized {
     }
 }
 
-impl ChildVisitor for NodeVisitor {
-    fn factory(&self) -> &NodeFactory {
+impl<'db> ChildVisitor<'db> for NodeVisitor<'db> {
+    fn factory(&self) -> &NodeFactory<'db> {
         &self.factory
     }
     fn enabled(&self) -> bool {
         self.visit.is_some()
     }
-    fn callback(&self) -> Option<impl Fn(&mut Self, P<Node>) -> Option<P<Node>> + use<>> {
+    fn callback(
+        &self,
+    ) -> Option<impl Fn(&mut Self, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> + use<'db>> {
         let visit = self.visit.clone()?;
         Some(move |v: &mut Self, node| visit(v, node))
     }
 
-    fn visit_node_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit_node_hooked(&mut self, node: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
         if let Some(hook) = self.hooks.visit_node.clone() {
             return hook(node, self);
         }
         self.visit_node(node)
     }
 
-    fn visit_embedded_statement_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit_embedded_statement_hooked(
+        &mut self,
+        node: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if let Some(hook) = self.hooks.visit_embedded_statement.clone() {
             return hook(node, self);
         }
@@ -304,28 +350,37 @@ impl ChildVisitor for NodeVisitor {
         self.visit_embedded_statement(node)
     }
 
-    fn visit_iteration_body_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit_iteration_body_hooked(
+        &mut self,
+        node: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if let Some(hook) = self.hooks.visit_iteration_body.clone() {
             return hook(node, self);
         }
         self.visit_embedded_statement_hooked(node)
     }
 
-    fn visit_function_body_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit_function_body_hooked(
+        &mut self,
+        node: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if let Some(hook) = self.hooks.visit_function_body.clone() {
             return hook(node, self);
         }
         self.visit_node_hooked(node)
     }
 
-    fn visit_token_hooked(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit_token_hooked(&mut self, node: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
         if let Some(hook) = self.hooks.visit_token.clone() {
             return hook(node, self);
         }
         self.visit_node(node)
     }
 
-    fn visit_nodes_hooked(&mut self, nodes: Option<P<NodeList>>) -> Option<P<NodeList>> {
+    fn visit_nodes_hooked(
+        &mut self,
+        nodes: Option<P<'db, NodeList<'db>>>,
+    ) -> Option<P<'db, NodeList<'db>>> {
         if let Some(hook) = self.hooks.visit_nodes.clone() {
             return hook(nodes, self);
         }
@@ -334,15 +389,18 @@ impl ChildVisitor for NodeVisitor {
 
     fn visit_modifiers_hooked(
         &mut self,
-        nodes: Option<P<ModifierList>>,
-    ) -> Option<P<ModifierList>> {
+        nodes: Option<P<'db, ModifierList<'db>>>,
+    ) -> Option<P<'db, ModifierList<'db>>> {
         if let Some(hook) = self.hooks.visit_modifiers.clone() {
             return hook(nodes, self);
         }
         self.visit_modifiers(nodes)
     }
 
-    fn visit_parameters_hooked(&mut self, nodes: Option<P<NodeList>>) -> Option<P<NodeList>> {
+    fn visit_parameters_hooked(
+        &mut self,
+        nodes: Option<P<'db, NodeList<'db>>>,
+    ) -> Option<P<'db, NodeList<'db>>> {
         if let Some(hook) = self.hooks.visit_parameters.clone() {
             return hook(nodes, self);
         }
@@ -351,8 +409,8 @@ impl ChildVisitor for NodeVisitor {
 
     fn visit_top_level_statements_hooked(
         &mut self,
-        nodes: Option<P<NodeList>>,
-    ) -> Option<P<NodeList>> {
+        nodes: Option<P<'db, NodeList<'db>>>,
+    ) -> Option<P<'db, NodeList<'db>>> {
         if let Some(hook) = self.hooks.visit_top_level_statements.clone() {
             return hook(nodes, self);
         }
@@ -361,16 +419,19 @@ impl ChildVisitor for NodeVisitor {
 }
 
 /// A synchronous child walk may borrow state directly from its caller.
-pub struct BorrowedVisitor<'a> {
-    pub factory: &'a NodeFactory,
-    pub visit: &'a mut dyn FnMut(P<Node>) -> Option<P<Node>>,
+pub struct BorrowedVisitor<'db, 'a> {
+    pub factory: &'a NodeFactory<'db>,
+    pub visit: &'a mut dyn FnMut(P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>>,
 }
 
-impl<'a> ChildVisitor for BorrowedVisitor<'a> {
-    fn factory(&self) -> &NodeFactory {
+impl<'db, 'a> ChildVisitor<'db> for BorrowedVisitor<'db, 'a> {
+    fn factory(&self) -> &NodeFactory<'db> {
         self.factory
     }
-    fn callback(&self) -> Option<impl Fn(&mut Self, P<Node>) -> Option<P<Node>> + use<'a>> {
+    fn callback(
+        &self,
+    ) -> Option<impl Fn(&mut Self, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> + use<'db, 'a>>
+    {
         Some(|v: &mut Self, node| (v.visit)(node))
     }
 }
@@ -389,18 +450,19 @@ pub(crate) fn required_nilable_child<T: Copy>(original: Option<T>, child: Option
 }
 
 /// Go `core.SameMap` over a raw node slice: returns `nodes` itself when `f` maps every element to itself.
-pub(crate) fn same_map_nodes(
-    nodes: &'static [P<Node>],
-    mut f: impl FnMut(P<Node>) -> P<Node>,
-) -> &'static [P<Node>] {
+pub(crate) fn same_map_nodes<'db>(
+    db: crate::Db<'db>,
+    nodes: &'db [P<'db, Node<'db>>],
+    mut f: impl FnMut(P<'db, Node<'db>>) -> P<'db, Node<'db>>,
+) -> &'db [P<'db, Node<'db>>] {
     for (i, &node) in nodes.iter().enumerate() {
         let mapped = f(node);
         if mapped != node {
-            let mut result: Vec<P<Node>> = Vec::with_capacity(nodes.len());
+            let mut result: Vec<P<'db, Node<'db>>> = Vec::with_capacity(nodes.len());
             result.extend_from_slice(&nodes[..i]);
             result.push(mapped);
             result.extend(nodes[i + 1..].iter().map(|&rest| f(rest)));
-            return alloc_slice(&result);
+            return alloc_slice(db, &result);
         }
     }
     nodes

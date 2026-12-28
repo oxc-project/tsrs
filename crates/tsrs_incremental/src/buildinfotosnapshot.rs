@@ -15,11 +15,12 @@ use crate::snapshot::{
 };
 
 // buildinfotosnapshot.go:12
-pub fn build_info_to_snapshot(
+pub fn build_info_to_snapshot<'db>(
+    db: tsrs_ast::Db<'db>,
     build_info: &BuildInfo,
-    config: &ParsedCommandLine,
-    host: &dyn CompilerHost,
-) -> Arc<Snapshot> {
+    config: &ParsedCommandLine<'db>,
+    host: &dyn CompilerHost<'db>,
+) -> Arc<Snapshot<'db>> {
     let mut to = ToSnapshot {
         build_info,
         build_info_directory: tspath::get_directory_path(&tspath::get_normalized_absolute_path(
@@ -54,7 +55,7 @@ pub fn build_info_to_snapshot(
         .iter()
         .map(|file_id_list| std::sync::Arc::new(RefSet::listed(file_id_list, &path_table)))
         .collect();
-    to.set_compiler_options();
+    to.set_compiler_options(db);
     to.set_file_info_and_emit_signatures();
     to.snapshot.file_order = to.file_paths[..build_info.file_infos.len()].to_vec();
     if !build_info.tsrs_canonical_check_signature.is_empty() {
@@ -83,16 +84,16 @@ pub fn build_info_to_snapshot(
     Arc::new(to.snapshot)
 }
 
-struct ToSnapshot<'a> {
+struct ToSnapshot<'db, 'a> {
     build_info: &'a BuildInfo,
     build_info_directory: String,
-    snapshot: Snapshot,
+    snapshot: Snapshot<'db>,
     file_paths: Vec<Path>,
     // Go shares one *Set per id list among the files that reference it.
     file_path_set: Vec<std::sync::Arc<RefSet>>,
 }
 
-impl ToSnapshot<'_> {
+impl<'db> ToSnapshot<'db, '_> {
     // buildinfotosnapshot.go:62
     fn to_absolute_path(&self, path: &str) -> String {
         tspath::get_normalized_absolute_path(path, &self.build_info_directory)
@@ -144,7 +145,7 @@ impl ToSnapshot<'_> {
     fn to_diagnostics_or_build_info_diagnostics_with_file_name(
         &self,
         dig: &BuildInfoDiagnosticsOfFile,
-    ) -> std::sync::Arc<DiagnosticsOrBuildInfoDiagnosticsWithFileName> {
+    ) -> std::sync::Arc<DiagnosticsOrBuildInfoDiagnosticsWithFileName<'db>> {
         std::sync::Arc::new(DiagnosticsOrBuildInfoDiagnosticsWithFileName {
             diagnostics: std::sync::Mutex::default(),
             build_info_diagnostics: self.to_build_info_diagnostics_with_file_name(&dig.diagnostics),
@@ -152,10 +153,11 @@ impl ToSnapshot<'_> {
     }
 
     // buildinfotosnapshot.go:120
-    fn set_compiler_options(&self) {
-        self.snapshot
-            .options
-            .set(Some(P::new(self.build_info.get_compiler_options(&self.build_info_directory))));
+    fn set_compiler_options(&self, db: tsrs_ast::Db<'db>) {
+        self.snapshot.options.set(Some(P::new_owned(
+            db,
+            self.build_info.get_compiler_options(&self.build_info_directory),
+        )));
     }
 
     // buildinfotosnapshot.go:124

@@ -4,6 +4,8 @@ use tsrs_core::{ScriptKind, tspath::Path};
 
 #[test]
 fn unicode_jsdoc_indentation() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     for (source, expected) in [
         (
             "/**\n     * @see example\n     * @example\n     ```javascript\n     var e = 1;\n     \u{200b}\n     use(e);\n     ```\n     */\nexport const value = 1;",
@@ -29,6 +31,7 @@ fn unicode_jsdoc_indentation() {
     ] {
         for (file_name, script_kind) in [("/a.ts", ScriptKind::TS), ("/a.js", ScriptKind::JS)] {
             let file = tsrs_parser::parse_source_file(
+                db,
                 SourceFileParseOptions {
                     file_name: file_name.to_owned(),
                     path: Path::new(file_name.to_owned()),

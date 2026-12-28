@@ -51,7 +51,7 @@ pub(crate) fn format_context(ctx: &Context) -> FormatContext {
     ctx.value::<FormatContext>().cloned().unwrap_or_default()
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // completions.go:37
     pub fn provide_completion(
         &self,
@@ -105,8 +105,8 @@ impl LanguageService {
     fn filter_content_mapped_auto_imports(
         &self,
         ctx: &Context,
-        program: &tsrs_compiler::Program,
-        file: P<SourceFile>,
+        program: &tsrs_compiler::Program<'db>,
+        file: P<'db, SourceFile<'db>>,
         list: Option<&mut lsproto::CompletionList>,
     ) {
         let Some(list) = list else {
@@ -142,11 +142,11 @@ impl LanguageService {
     pub fn get_completions_at_position(
         &self,
         ctx: &Context,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         position: u32,
         trigger_character: Option<&str>,
         include_symbols: bool,
-    ) -> Result<Option<CompletionList>, lsproto::Error> {
+    ) -> Result<Option<CompletionList<'db>>, lsproto::Error> {
         let position = crate::lsconv::snap_to_char_boundary(file.text(), position);
         self.get_completions_at_position_internal(
             ctx,
@@ -160,42 +160,42 @@ impl LanguageService {
 
 // completions.go:110 (Go embeds the `*lsproto.CompletionItem` pointer, never nil)
 #[derive(Clone, Debug)]
-pub struct CompletionItem {
+pub struct CompletionItem<'db> {
     pub completion_item: lsproto::CompletionItem,
-    pub symbol: Option<P<Symbol>>, // non-nil for symbol completions when IncludeSymbols is set; nil otherwise
+    pub symbol: Option<P<'db, Symbol<'db>>>, // non-nil for symbol completions when IncludeSymbols is set; nil otherwise
 }
 
-impl std::ops::Deref for CompletionItem {
+impl std::ops::Deref for CompletionItem<'_> {
     type Target = lsproto::CompletionItem;
     fn deref(&self) -> &lsproto::CompletionItem {
         &self.completion_item
     }
 }
 
-impl std::ops::DerefMut for CompletionItem {
+impl std::ops::DerefMut for CompletionItem<'_> {
     fn deref_mut(&mut self) -> &mut lsproto::CompletionItem {
         &mut self.completion_item
     }
 }
 
-impl CompletionItem {
-    pub(crate) fn new(completion_item: lsproto::CompletionItem) -> CompletionItem {
+impl<'db> CompletionItem<'db> {
+    pub(crate) fn new(completion_item: lsproto::CompletionItem) -> CompletionItem<'db> {
         CompletionItem { completion_item, symbol: None }
     }
 }
 
 // completions.go:115
 #[derive(Clone, Debug, Default)]
-pub struct CompletionList {
+pub struct CompletionList<'db> {
     pub is_incomplete: bool,
     pub(crate) item_defaults: Option<lsproto::CompletionItemDefaults>,
     pub(crate) apply_kind: Option<lsproto::CompletionItemApplyKinds>,
-    pub items: Vec<CompletionItem>,
+    pub items: Vec<CompletionItem<'db>>,
 }
 
 // completions.go:122
-fn ensure_item_data(
-    file: P<SourceFile>,
+fn ensure_item_data<'db>(
+    file: P<'db, SourceFile<'db>>,
     pos: u32,
     list: Option<lsproto::CompletionList>,
 ) -> Option<lsproto::CompletionList> {
@@ -217,7 +217,7 @@ fn ensure_item_data(
 }
 
 // completions.go:139
-pub(crate) fn supplemental_file_index(file: P<SourceFile>) -> Option<usize> {
+pub(crate) fn supplemental_file_index<'db>(file: P<'db, SourceFile<'db>>) -> Option<usize> {
     let canonical = file.canonical_source_file()?;
     if let Some(i) =
         canonical.supplemental_source_files().iter().position(|&supplemental| supplemental == file)
@@ -228,10 +228,10 @@ pub(crate) fn supplemental_file_index(file: P<SourceFile>) -> Option<usize> {
 }
 
 // completions.go:152
-pub(crate) fn source_file_for_supplemental_file_index(
-    file: P<SourceFile>,
+pub(crate) fn source_file_for_supplemental_file_index<'db>(
+    file: P<'db, SourceFile<'db>>,
     index: Option<i32>,
-) -> Option<P<SourceFile>> {
+) -> Option<P<'db, SourceFile<'db>>> {
     let Some(index) = index else {
         return Some(file);
     };
@@ -242,31 +242,31 @@ pub(crate) fn source_file_for_supplemental_file_index(
 
 // *completionDataData | *completionDataKeyword | *completionDataJSDocTagName | *completionDataJSDocTag | *completionDataJSDocParameterName
 // completions.go:164
-pub(crate) enum CompletionData {
-    Data(Box<CompletionDataData>),
-    Keyword(CompletionDataKeyword),
+pub(crate) enum CompletionData<'db> {
+    Data(Box<CompletionDataData<'db>>),
+    Keyword(CompletionDataKeyword<'db>),
     JSDocTagName,
     JSDocTag,
-    JSDocParameterName(CompletionDataJSDocParameterName),
+    JSDocParameterName(CompletionDataJSDocParameterName<'db>),
 }
 
 // completions.go:166 (Go's isInSnippetScope field is never read)
-pub(crate) struct CompletionDataData {
-    pub(crate) symbols: Vec<P<Symbol>>,
-    pub(crate) auto_imports: Vec<autoimport::FixAndExport>,
+pub(crate) struct CompletionDataData<'db> {
+    pub(crate) symbols: Vec<P<'db, Symbol<'db>>>,
+    pub(crate) auto_imports: Vec<autoimport::FixAndExport<'db>>,
     pub(crate) completion_kind: CompletionKind,
     // Note that the presence of this alone doesn't mean that we need a conversion. Only do that if the completion is not an ordinary identifier.
-    pub(crate) property_access_to_convert: Option<P<Node>>,
+    pub(crate) property_access_to_convert: Option<P<'db, Node<'db>>>,
     pub(crate) is_new_identifier_location: bool,
-    pub(crate) location: P<Node>,
+    pub(crate) location: P<'db, Node<'db>>,
     pub(crate) keyword_filters: KeywordCompletionFilters,
-    pub(crate) literals: Vec<LiteralValue>,
-    pub(crate) symbol_to_origin_info_map: FxHashMap<usize, SymbolOriginInfo>,
+    pub(crate) literals: Vec<LiteralValue<'db>>,
+    pub(crate) symbol_to_origin_info_map: FxHashMap<usize, SymbolOriginInfo<'db>>,
     pub(crate) symbol_to_sort_text_map: FxHashMap<SymbolId, SortText>,
-    pub(crate) recommended_completion: Option<P<Symbol>>,
-    pub(crate) previous_token: Option<P<Node>>,
-    pub(crate) context_token: Option<P<Node>>,
-    pub(crate) jsx_initializer: JsxInitializer,
+    pub(crate) recommended_completion: Option<P<'db, Symbol<'db>>>,
+    pub(crate) previous_token: Option<P<'db, Node<'db>>>,
+    pub(crate) context_token: Option<P<'db, Node<'db>>>,
+    pub(crate) jsx_initializer: JsxInitializer<'db>,
     pub(crate) inside_jsdoc_tag_type_expression: bool,
     pub(crate) is_type_only_location: bool,
     // In JSX tag name and attribute names, identifiers like "my-tag" or "aria-name" is valid identifier.
@@ -279,9 +279,9 @@ pub(crate) struct CompletionDataData {
     pub(crate) default_commit_characters: Option<Vec<String>>,
 }
 
-impl CompletionDataData {
+impl<'db> CompletionDataData<'db> {
     // Go's zero-valued `&completionDataData{...}` literal (string_completions.go builds one with a few fields).
-    pub(crate) fn new(location: P<Node>) -> CompletionDataData {
+    pub(crate) fn new(location: P<'db, Node<'db>>) -> CompletionDataData<'db> {
         CompletionDataData {
             symbols: Vec::new(),
             auto_imports: Vec::new(),
@@ -310,14 +310,14 @@ impl CompletionDataData {
 }
 
 // completions.go:195
-pub(crate) struct CompletionDataKeyword {
-    pub(crate) keyword_completions: Vec<CompletionItem>,
+pub(crate) struct CompletionDataKeyword<'db> {
+    pub(crate) keyword_completions: Vec<CompletionItem<'db>>,
     is_new_identifier_location: bool,
 }
 
 // completions.go:204
-pub(crate) struct CompletionDataJSDocParameterName {
-    tag: P<Node>,
+pub(crate) struct CompletionDataJSDocParameterName<'db> {
+    tag: P<'db, Node<'db>>,
 }
 
 // completions.go:208
@@ -335,9 +335,9 @@ pub struct ImportStatementCompletionInfo {
 // value will be `true` but initializer will be `nil`.
 // completions.go:219
 #[derive(Clone, Copy, Default)]
-pub struct JsxInitializer {
+pub struct JsxInitializer<'db> {
     pub(crate) is_initializer: bool,
-    pub(crate) initializer: Option<P<Node>>,
+    pub(crate) initializer: Option<P<'db, Node<'db>>>,
 }
 
 // completions.go:224
@@ -449,23 +449,23 @@ bitflags::bitflags! {
 
 // Go `data any` of symbolOriginInfo.
 #[derive(Clone, Default)]
-pub enum SymbolOriginData {
+pub enum SymbolOriginData<'db> {
     #[default]
     None,
     ObjectLiteralMethod(SymbolOriginInfoObjectLiteralMethod),
-    TypeOnlyAlias(SymbolOriginInfoTypeOnlyAlias),
+    TypeOnlyAlias(SymbolOriginInfoTypeOnlyAlias<'db>),
     ComputedPropertyName(SymbolOriginInfoComputedPropertyName),
 }
 
 // completions.go:308 (Go's isDefaultExport, isFromPackageJson and fileName fields are never set or read)
 #[derive(Clone, Default)]
-pub struct SymbolOriginInfo {
+pub struct SymbolOriginInfo<'db> {
     pub(crate) kind: symbolOriginInfoKind,
-    pub(crate) data: SymbolOriginData,
+    pub(crate) data: SymbolOriginData<'db>,
 }
 
-impl SymbolOriginInfo {
-    fn with_kind(kind: symbolOriginInfoKind) -> SymbolOriginInfo {
+impl<'db> SymbolOriginInfo<'db> {
+    fn with_kind(kind: symbolOriginInfoKind) -> SymbolOriginInfo<'db> {
         SymbolOriginInfo { kind, ..Default::default() }
     }
 
@@ -492,8 +492,8 @@ impl SymbolOriginInfo {
     }
 }
 
-impl SymbolOriginData {
-    fn go_type(&self) -> &'static str {
+impl<'db> SymbolOriginData<'db> {
+    fn go_type(&self) -> &'db str {
         match self {
             SymbolOriginData::None => "<nil>",
             SymbolOriginData::ObjectLiteralMethod(_) => "*ls.symbolOriginInfoObjectLiteralMethod",
@@ -513,12 +513,12 @@ pub struct SymbolOriginInfoObjectLiteralMethod {
 
 // completions.go:335
 #[derive(Clone)]
-pub struct SymbolOriginInfoTypeOnlyAlias {
+pub struct SymbolOriginInfoTypeOnlyAlias<'db> {
     #[expect(
         dead_code,
         reason = "Go has no reader yet either: `!!! fill in additionalTextEdits from code actions` (completions.go:5712)"
     )]
-    declaration: P<Node>,
+    declaration: P<'db, Node<'db>>,
 }
 
 // completions.go:339
@@ -565,7 +565,7 @@ enum GlobalsSearch {
     Fail,
 }
 
-impl CompletionList {
+impl CompletionList<'_> {
     // completions.go:384
     #[expect(
         clippy::wrong_self_convention,
@@ -583,16 +583,16 @@ impl CompletionList {
     }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // completions.go:402
     fn get_completions_at_position_internal(
         &self,
         ctx: &Context,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         position: u32,
         trigger_character: Option<&str>,
         include_symbols: bool,
-    ) -> Result<Option<CompletionList>, lsproto::Error> {
+    ) -> Result<Option<CompletionList<'db>>, lsproto::Error> {
         let (_, previous_token) = get_relevant_tokens(position, file);
         if let Some(trigger_character) = trigger_character
             && !is_in_string(file, position, previous_token)
@@ -620,7 +620,7 @@ impl LanguageService {
         // !!! see if incomplete completion list and continue or clean
 
         let mut checker_handle = self.get_program().get_type_checker_for_file(ctx, file);
-        let checker: &mut Checker = &mut checker_handle;
+        let checker: &mut Checker<'db> = &mut checker_handle;
 
         let string_completions = self.get_string_literal_completions(
             ctx,
@@ -732,12 +732,12 @@ impl LanguageService {
     pub(crate) fn get_completion_data(
         &self,
         ctx: &Context,
-        type_checker: &mut Checker,
-        file: P<SourceFile>,
+        type_checker: &mut Checker<'db>,
+        file: P<'db, SourceFile<'db>>,
         position: u32,
         preferences: &UserPreferences,
         for_item_resolve: bool,
-    ) -> Result<Option<CompletionData>, lsproto::Error> {
+    ) -> Result<Option<CompletionData<'db>>, lsproto::Error> {
         let in_checked_file = is_checked_file(file, &self.get_program().options());
 
         let mut current_token = astnav::get_token_at_position(file, position);
@@ -854,7 +854,7 @@ impl LanguageService {
         // Also determine whether we are trying to complete with members of that node
         // or attributes of a JSX tag.
         let mut node = current_token;
-        let mut property_access_to_convert: Option<P<Node>> = None;
+        let mut property_access_to_convert: Option<P<'db, Node<'db>>> = None;
         let mut is_right_of_dot = false;
         let mut is_right_of_question_dot = false;
         let mut is_right_of_open_tag = false;
@@ -1162,7 +1162,7 @@ impl LanguageService {
             }
         }
 
-        let mut contextual_type_or_constraint: Option<P<Type>> = None;
+        let mut contextual_type_or_constraint: Option<P<'db, Type<'db>>> = None;
         if let Some(previous_token) = previous_token {
             contextual_type_or_constraint =
                 get_contextual_type(previous_token, position, file, type_checker);
@@ -1177,9 +1177,9 @@ impl LanguageService {
         let is_literal_expected = previous_token
             .is_none_or(|token| !ast::is_string_literal_like(token))
             && !is_jsx_identifier_expected;
-        let mut literals: Vec<LiteralValue> = Vec::new();
+        let mut literals: Vec<LiteralValue<'db>> = Vec::new();
         if is_literal_expected {
-            let mut types: Vec<P<Type>> = Vec::new();
+            let mut types: Vec<P<'db, Type<'db>>> = Vec::new();
             if let Some(t) = contextual_type_or_constraint {
                 if t.is_union() {
                     types = t.types().to_vec();
@@ -1199,7 +1199,7 @@ impl LanguageService {
                 .collect();
         }
 
-        let mut recommended_completion: Option<P<Symbol>> = None;
+        let mut recommended_completion: Option<P<'db, Symbol<'db>>> = None;
         if let (Some(previous_token), Some(contextual_type_or_constraint)) =
             (previous_token, contextual_type_or_constraint)
         {
@@ -1243,17 +1243,17 @@ impl LanguageService {
 }
 
 // The locals of Go's getCompletionData that its closures (completions.go:796-1704) read and mutate.
-struct GetCompletionDataState {
-    file: P<SourceFile>,
+struct GetCompletionDataState<'db> {
+    file: P<'db, SourceFile<'db>>,
     position: u32,
     preferences: UserPreferences,
     for_item_resolve: bool,
     in_checked_file: bool,
     inside_jsdoc_tag_type_expression: bool,
-    context_token: Option<P<Node>>,
-    previous_token: Option<P<Node>>,
-    node: P<Node>,
-    location: P<Node>,
+    context_token: Option<P<'db, Node<'db>>>,
+    previous_token: Option<P<'db, Node<'db>>>,
+    node: P<'db, Node<'db>>,
+    location: P<'db, Node<'db>>,
     is_right_of_dot: bool,
     is_right_of_question_dot: bool,
     is_right_of_open_tag: bool,
@@ -1261,9 +1261,9 @@ struct GetCompletionDataState {
     is_type_only_location: bool,
     completion_kind: CompletionKind,
     has_unresolved_auto_imports: bool,
-    symbols: Vec<P<Symbol>>,
-    auto_imports: Vec<autoimport::FixAndExport>,
-    symbol_to_origin_info_map: FxHashMap<usize, SymbolOriginInfo>,
+    symbols: Vec<P<'db, Symbol<'db>>>,
+    auto_imports: Vec<autoimport::FixAndExport<'db>>,
+    symbol_to_origin_info_map: FxHashMap<usize, SymbolOriginInfo<'db>>,
     symbol_to_sort_text_map: FxHashMap<SymbolId, SortText>,
     seen_property_symbols: FxHashSet<SymbolId>,
     is_new_identifier_location: bool,
@@ -1271,11 +1271,11 @@ struct GetCompletionDataState {
     keyword_filters: KeywordCompletionFilters,
 }
 
-impl GetCompletionDataState {
+impl<'db> GetCompletionDataState<'db> {
     // completions.go:796
     fn add_symbol_origin_info(
         &mut self,
-        symbol: P<Symbol>,
+        symbol: P<'db, Symbol<'db>>,
         insert_question_dot: bool,
         insert_await: bool,
     ) {
@@ -1297,7 +1297,7 @@ impl GetCompletionDataState {
     }
 
     // completions.go:805
-    fn add_symbol_sort_info(&mut self, symbol: P<Symbol>) {
+    fn add_symbol_sort_info(&mut self, symbol: P<'db, Symbol<'db>>) {
         let symbol_id = ast::get_symbol_id(symbol);
         if is_static_property(symbol) {
             self.symbol_to_sort_text_map
@@ -1308,8 +1308,8 @@ impl GetCompletionDataState {
     // completions.go:812
     fn add_property_symbol(
         &mut self,
-        type_checker: &mut Checker,
-        symbol: P<Symbol>,
+        type_checker: &mut Checker<'db>,
+        symbol: P<'db, Symbol<'db>>,
         insert_await: bool,
         insert_question_dot: bool,
     ) {
@@ -1326,12 +1326,12 @@ impl GetCompletionDataState {
 
         if let Some(computed_property_name) = computed_property_name {
             let left_most_name = get_left_most_name(computed_property_name.expression().unwrap()); // The completion is for `Symbol`, not `iterator`.
-            let mut name_symbol: Option<P<Symbol>> = None;
+            let mut name_symbol: Option<P<'db, Symbol<'db>>> = None;
             if let Some(left_most_name) = left_most_name {
                 name_symbol = type_checker.get_symbol_at_location_exported(left_most_name);
             }
             // If this is nested like for `namespace N { export const sym = Symbol(); }`, we'll add the completion for `N`.
-            let mut first_accessible_symbol: Option<P<Symbol>> = None;
+            let mut first_accessible_symbol: Option<P<'db, Symbol<'db>>> = None;
             if let Some(name_symbol) = name_symbol {
                 first_accessible_symbol =
                     get_first_symbol_in_chain(name_symbol, self.context_token, type_checker);
@@ -1382,8 +1382,8 @@ impl GetCompletionDataState {
     // completions.go:862
     fn add_type_properties(
         &mut self,
-        type_checker: &mut Checker,
-        t: P<Type>,
+        type_checker: &mut Checker<'db>,
+        t: P<'db, Type<'db>>,
         insert_await: bool,
         insert_question_dot: bool,
     ) {
@@ -1458,7 +1458,7 @@ impl GetCompletionDataState {
     }
 
     // completions.go:912
-    fn get_type_script_member_symbols(&mut self, type_checker: &mut Checker) {
+    fn get_type_script_member_symbols(&mut self, type_checker: &mut Checker<'db>) {
         // Right of dot member completion list
         self.completion_kind = CompletionKind::PropertyAccess;
         let node = self.node;
@@ -1613,7 +1613,7 @@ impl GetCompletionDataState {
     )]
     fn try_get_object_type_literal_in_type_argument_completion_symbols(
         &mut self,
-        type_checker: &mut Checker,
+        type_checker: &mut Checker<'db>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let Some(type_literal_node) = try_get_type_literal_node(self.context_token) else {
             return Ok(GlobalsSearch::Continue);
@@ -1639,7 +1639,7 @@ impl GetCompletionDataState {
         let members = get_properties_for_completion(container_expected_type, type_checker);
         let existing_members = get_properties_for_completion(container_actual_type, type_checker);
 
-        let mut existing_member_names: FxHashSet<&'static str> = FxHashSet::default();
+        let mut existing_member_names: FxHashSet<&'db str> = FxHashSet::default();
         existing_member_names.extend(existing_members.into_iter().map(|member| member.name()));
 
         self.symbols.extend(
@@ -1661,9 +1661,9 @@ impl GetCompletionDataState {
     )]
     fn try_get_object_like_completion_symbols(
         &mut self,
-        l: &LanguageService,
+        l: &LanguageService<'db>,
         ctx: &Context,
-        type_checker: &mut Checker,
+        type_checker: &mut Checker<'db>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         if let Some(context_token) = self.context_token
             && context_token.kind() == Kind::DotDotDotToken
@@ -1681,8 +1681,8 @@ impl GetCompletionDataState {
         // We're looking up possible property names from contextual/inferred/declared type.
         self.completion_kind = CompletionKind::ObjectPropertyDeclaration;
 
-        let mut type_members: Vec<P<Symbol>> = Vec::new();
-        let mut existing_members: &'static [P<Node>] = &[];
+        let mut type_members: Vec<P<'db, Symbol<'db>>> = Vec::new();
+        let mut existing_members: &'db [P<'db, Node<'db>>] = &[];
 
         if object_like_container.kind() == Kind::ObjectLiteralExpression {
             let instantiated_type =
@@ -1875,8 +1875,8 @@ impl GetCompletionDataState {
     // completions.go:1219
     fn collect_auto_imports(
         &mut self,
-        l: &LanguageService,
-        type_checker: &mut Checker,
+        l: &LanguageService<'db>,
+        type_checker: &mut Checker<'db>,
     ) -> Result<(), lsproto::Error> {
         // `completionItem/resolve` for auto-import completions should be resolved via the completion item data,
         // so we don't need to collect auto-import entries again.
@@ -1930,8 +1930,8 @@ impl GetCompletionDataState {
     // completions.go:1257
     fn try_get_import_completion_symbols(
         &mut self,
-        l: &LanguageService,
-        type_checker: &mut Checker,
+        l: &LanguageService<'db>,
+        type_checker: &mut Checker<'db>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         if self.import_statement_completion.is_none() {
             return Ok(GlobalsSearch::Continue);
@@ -1959,14 +1959,14 @@ impl GetCompletionDataState {
     )]
     fn try_get_import_or_export_clause_completion_symbols(
         &mut self,
-        type_checker: &mut Checker,
+        type_checker: &mut Checker<'db>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let Some(context_token) = self.context_token else {
             return Ok(GlobalsSearch::Continue);
         };
 
         // `import { |` or `import { a as 0, | }` or `import { type | }`
-        let mut named_imports_or_exports: Option<P<Node>> = None;
+        let mut named_imports_or_exports: Option<P<'db, Node<'db>>> = None;
         if context_token.kind() == Kind::OpenBraceToken || context_token.kind() == Kind::CommaToken
         {
             named_imports_or_exports =
@@ -2016,14 +2016,14 @@ impl GetCompletionDataState {
         self.is_new_identifier_location = false;
         let exports = type_checker.get_exports_and_properties_of_module(module_specifier_symbol);
 
-        let mut existing: FxHashSet<&'static str> = FxHashSet::default();
+        let mut existing: FxHashSet<&'db str> = FxHashSet::default();
         existing.extend(named_imports_or_exports.elements().iter().filter_map(|&element| {
             if is_currently_editing_node(element, self.file, self.position) {
                 return None;
             }
             Some(element.property_name_or_name().unwrap().text())
         }));
-        let uniques: Vec<P<Symbol>> = exports
+        let uniques: Vec<P<'db, Symbol<'db>>> = exports
             .into_iter()
             .filter(|&symbol| {
                 ast::symbol_name(symbol) != ast::INTERNAL_SYMBOL_NAME_DEFAULT
@@ -2048,7 +2048,7 @@ impl GetCompletionDataState {
     )]
     fn try_get_import_attributes_completion_symbols(
         &mut self,
-        type_checker: &mut Checker,
+        type_checker: &mut Checker<'db>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let Some(context_token) = self.context_token else {
             return Ok(GlobalsSearch::Continue);
@@ -2065,12 +2065,12 @@ impl GetCompletionDataState {
         };
 
         // Go checks the attribute list for nil; the parser always creates it.
-        let elements: &'static [P<Node>] =
+        let elements: &'db [P<'db, Node<'db>>] =
             import_attributes.as_import_attributes().attributes.nodes();
-        let existing: FxHashSet<&'static str> =
+        let existing: FxHashSet<&'db str> =
             elements.iter().map(|el| el.as_import_attribute().name.unwrap().text()).collect();
         let type_at_location = type_checker.get_type_at_location(import_attributes);
-        let uniques: Vec<P<Symbol>> = type_checker
+        let uniques: Vec<P<'db, Symbol<'db>>> = type_checker
             .get_apparent_properties(type_at_location)
             .into_iter()
             .filter(|&symbol| !existing.contains(ast::symbol_name(symbol)))
@@ -2095,7 +2095,7 @@ impl GetCompletionDataState {
         let Some(context_token) = self.context_token else {
             return Ok(GlobalsSearch::Continue);
         };
-        let mut named_exports: Option<P<Node>> = None;
+        let mut named_exports: Option<P<'db, Node<'db>>> = None;
         if context_token.kind() == Kind::OpenBraceToken || context_token.kind() == Kind::CommaToken
         {
             named_exports = if ast::is_named_exports(context_token.parent().unwrap()) {
@@ -2116,7 +2116,7 @@ impl GetCompletionDataState {
         self.completion_kind = CompletionKind::None;
         self.is_new_identifier_location = false;
         let local_symbol = locals_container.symbol();
-        let mut local_exports: Option<P<ast::SymbolTable>> = None;
+        let mut local_exports: Option<P<'db, ast::SymbolTable<'db>>> = None;
         if let Some(local_symbol) = local_symbol {
             local_exports = local_symbol.exports();
         }
@@ -2162,7 +2162,7 @@ impl GetCompletionDataState {
     )]
     fn try_get_class_like_completion_symbols(
         &mut self,
-        type_checker: &mut Checker,
+        type_checker: &mut Checker<'db>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let file = self.file;
         let position = self.position;
@@ -2220,14 +2220,14 @@ impl GetCompletionDataState {
         // No member list for private methods
         if !class_element_modifier_flags.intersects(ModifierFlags::Private) {
             // List of property symbols of base type that are not private and already implemented
-            let base_type_nodes: Vec<P<Node>> = if ast::is_class_like(decl)
+            let base_type_nodes: Vec<P<'db, Node<'db>>> = if ast::is_class_like(decl)
                 && class_element_modifier_flags.intersects(ModifierFlags::Override)
             {
                 ast::get_class_extends_heritage_element(decl).into_iter().collect()
             } else {
                 crate::utilities::get_all_super_type_nodes(decl)
             };
-            let mut base_symbols: Vec<P<Symbol>> = Vec::new();
+            let mut base_symbols: Vec<P<'db, Symbol<'db>>> = Vec::new();
             base_symbols.extend(
                 base_type_nodes
                     .into_iter()
@@ -2292,7 +2292,7 @@ impl GetCompletionDataState {
     )]
     fn try_get_jsx_completion_symbols(
         &mut self,
-        type_checker: &mut Checker,
+        type_checker: &mut Checker<'db>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let Some(jsx_container) = try_get_containing_jsx_element(self.context_token, self.file)
         else {
@@ -2344,8 +2344,8 @@ impl GetCompletionDataState {
     // completions.go:1568
     fn get_global_completions(
         &mut self,
-        l: &LanguageService,
-        type_checker: &mut Checker,
+        l: &LanguageService<'db>,
+        type_checker: &mut Checker<'db>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let file = self.file;
         let position = self.position;
@@ -2489,9 +2489,9 @@ impl GetCompletionDataState {
     // completions.go:1679
     fn try_get_global_symbols(
         &mut self,
-        l: &LanguageService,
+        l: &LanguageService<'db>,
         ctx: &Context,
-        type_checker: &mut Checker,
+        type_checker: &mut Checker<'db>,
     ) -> Result<bool, lsproto::Error> {
         let mut result = GlobalsSearch::Continue;
         for index in 0..10 {
@@ -2523,11 +2523,11 @@ fn check_each_defined<'a, T>(s: &'a [T], _msg: &str) -> &'a [T] {
 }
 
 // completions.go:1802
-fn keyword_completion_data(
+fn keyword_completion_data<'db>(
     keyword_filters: KeywordCompletionFilters,
     filter_out_ts_only_keywords: bool,
     is_new_identifier_location: bool,
-) -> CompletionDataKeyword {
+) -> CompletionDataKeyword<'db> {
     CompletionDataKeyword {
         keyword_completions: get_keyword_completions(keyword_filters, filter_out_ts_only_keywords),
         is_new_identifier_location,

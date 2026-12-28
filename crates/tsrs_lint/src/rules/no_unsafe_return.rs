@@ -10,11 +10,11 @@ use crate::utils::{self, DiscriminatedAnyType};
 
 pub struct NoUnsafeReturn;
 
-fn report(
-    context: &mut RuleContext<'_>,
-    reporting_node: P<Node>,
-    returned_type: P<Type>,
-    expected_signature: Option<P<Signature>>,
+fn report<'db>(
+    context: &mut RuleContext<'db, '_>,
+    reporting_node: P<'db, Node<'db>>,
+    returned_type: P<'db, Type<'db>>,
+    signatures: &[P<'db, Signature<'db>>],
     expects_type: bool,
     mut message: RuleMessage,
 ) {
@@ -59,7 +59,11 @@ fn report(
     context.report_node(reporting_node, message);
 }
 
-fn check_return(context: &mut RuleContext<'_>, return_node: P<Node>, reporting_node: P<Node>) {
+fn check_return<'db>(
+    context: &mut RuleContext<'db, '_>,
+    return_node: P<'db, Node<'db>>,
+    reporting_node: P<'db, Node<'db>>,
+) {
     let mut ancestor = return_node.parent();
     let function = loop {
         let Some(node) = ancestor else {
@@ -209,11 +213,16 @@ fn check_return(context: &mut RuleContext<'_>, return_node: P<Node>, reporting_n
     }
 }
 
-impl Rule for NoUnsafeReturn {
+impl<'db> Rule<'db> for NoUnsafeReturn {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::ArrowFunction | Kind::ReturnStatement))
     }
-    fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(
+        &mut self,
+        listener: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         match listener {
             Listener::Enter(Kind::ArrowFunction) => {
                 let body = node.body().expect("arrow function body");

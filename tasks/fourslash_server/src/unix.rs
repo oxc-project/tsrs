@@ -177,53 +177,66 @@ pub fn run() {
     let socket =
         std::env::args().nth(1).expect("usage: fourslash_server <VFS socket> <state socket>");
     let state_socket = std::env::args().nth(2).expect("missing project-state socket");
-    run_server(
-        &socket,
-        state_socket,
-        tsrs_lsp::to_reader(std::io::stdin()),
-        tsrs_lsp::to_writer(std::io::stdout()),
-        None,
-    );
+    tsrs_compiler::with_session(|db| {
+        run_server(
+            db,
+            &socket,
+            state_socket,
+            tsrs_lsp::to_reader(std::io::stdin()),
+            tsrs_lsp::to_writer(std::io::stdout()),
+            None,
+        );
+    });
 }
 
 fn run_worker() {
-    let cache = Arc::new(tsrs_project::new_parse_cache(tsrs_project::RefCountCacheOptions {
-        disable_deletion: true,
-    }));
-    for line in std::io::stdin().lock().lines() {
-        let value =
-            json::unmarshal(&line.expect("read worker command")).expect("decode worker command");
-        let dir = string(&value).to_string();
-        let cache = Arc::clone(&cache);
-        std::thread::Builder::new()
-            .name("fourslash-case".into())
-            .stack_size(512 << 20)
-            .spawn(move || {
-                let lsp = UnixStream::connect(format!("{dir}/lsp.sock"))
-                    .expect("connect to Go LSP client");
-                run_server(
-                    &format!("{dir}/vfs.sock"),
-                    format!("{dir}/state.sock"),
-                    tsrs_lsp::to_reader(lsp.try_clone().expect("clone LSP stream")),
-                    tsrs_lsp::to_writer(lsp.try_clone().expect("clone LSP stream")),
-                    Some(cache),
-                );
-                let _ = lsp.shutdown(Shutdown::Both);
-            })
-            .expect("spawn case")
-            .join()
-            .expect("case panicked");
-        println!("true");
-        std::io::stdout().flush().expect("finish worker case");
+    let mut lines = std::io::stdin().lock().lines().peekable();
+    while lines.peek().is_some() {
+        tsrs_compiler::with_session(|db| {
+            let cache = Arc::new(tsrs_project::new_parse_cache(
+                db,
+                tsrs_project::RefCountCacheOptions { disable_deletion: true },
+            ));
+            for line in lines.by_ref().take(12) {
+                let value = json::unmarshal(&line.expect("read worker command"))
+                    .expect("decode worker command");
+                let dir = string(&value).to_string();
+                let cache = Arc::clone(&cache);
+                std::thread::scope(|scope| {
+                    std::thread::Builder::new()
+                        .name("fourslash-case".into())
+                        .stack_size(512 << 20)
+                        .spawn_scoped(scope, move || {
+                            let lsp = UnixStream::connect(format!("{dir}/lsp.sock"))
+                                .expect("connect to Go LSP client");
+                            run_server(
+                                db,
+                                &format!("{dir}/vfs.sock"),
+                                format!("{dir}/state.sock"),
+                                tsrs_lsp::to_reader(lsp.try_clone().expect("clone LSP stream")),
+                                tsrs_lsp::to_writer(lsp.try_clone().expect("clone LSP stream")),
+                                Some(cache),
+                            );
+                            let _ = lsp.shutdown(Shutdown::Both);
+                        })
+                        .expect("spawn case")
+                        .join()
+                        .expect("case panicked");
+                });
+                println!("true");
+                std::io::stdout().flush().expect("finish worker case");
+            }
+        });
     }
 }
 
-fn run_server(
+fn run_server<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     socket: &str,
     state_socket: String,
     input: Box<dyn tsrs_lsp::Reader>,
     output: Box<dyn tsrs_lsp::Writer>,
-    parse_cache: Option<Arc<tsrs_project::ParseCache>>,
+    parse_cache: Option<Arc<tsrs_project::ParseCache<'db>>>,
 ) {
     let stream = UnixStream::connect(socket).expect("connect to Go VFS");
     let mut fs = RemoteFS { stream: Mutex::new(BufReader::new(stream)), case_sensitive: true };
@@ -242,30 +255,35 @@ fn run_server(
             }) as tsrs_lsp::SpawnFunc
         });
     let fs = Arc::new(fs);
-    let server = tsrs_lsp::new_server(tsrs_lsp::ServerOptions {
-        in_: input,
-        out: output,
-        err: Box::new(std::io::stderr()),
-        cwd: string(field(&config, "cwd")).into(),
-        fs: Some(Arc::clone(&fs) as Arc<dyn FS>),
-        default_library_path: string(field(&config, "defaultLibraryPath")).into(),
-        typings_location: String::new(),
-        parse_cache,
-        npm_install: None,
-        spawn,
-        progress_delay: Duration::ZERO,
-        set_parent_process_id: None,
-    });
+    let server = tsrs_lsp::new_server(
+        db,
+        tsrs_lsp::ServerOptions {
+            in_: input,
+            out: output,
+            err: Box::new(std::io::stderr()),
+            cwd: string(field(&config, "cwd")).into(),
+            fs: Some(Arc::clone(&fs) as Arc<dyn FS>),
+            default_library_path: string(field(&config, "defaultLibraryPath")).into(),
+            typings_location: String::new(),
+            parse_cache,
+            npm_install: None,
+            spawn,
+            progress_delay: Duration::ZERO,
+            set_parent_process_id: None,
+        },
+    );
     let ctx = Context::background();
-    server.set_compiler_options_for_inferred_projects(&ctx, Some(P::new(options)));
+    server.set_compiler_options_for_inferred_projects(&ctx, Some(P::new_owned(db, options)));
     let ready = server.init_complete();
     let state_server = Arc::clone(&server);
-    let state_thread = std::thread::spawn(move || {
-        ready.wait();
-        let stream = UnixStream::connect(state_socket).expect("connect to Go state client");
-        fs.call("ready", &[]);
-        state::serve(stream, &state_server, fs.case_sensitive);
+    std::thread::scope(|scope| {
+        let state_thread = scope.spawn(move || {
+            ready.wait();
+            let stream = UnixStream::connect(state_socket).expect("connect to Go state client");
+            fs.call("ready", &[]);
+            state::serve(stream, &state_server, fs.case_sensitive);
+        });
+        server.run(&ctx).expect("LSP server failed");
+        state_thread.join().expect("state bridge panicked");
     });
-    server.run(&ctx).expect("LSP server failed");
-    state_thread.join().expect("state bridge panicked");
 }

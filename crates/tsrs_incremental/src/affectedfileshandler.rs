@@ -35,9 +35,9 @@ struct UpdatedSignature {
     kind: SignatureUpdateKind,
 }
 
-struct AffectedFilesHandler<'a> {
+struct AffectedFilesHandler<'db, 'a> {
     ctx: &'a Context,
-    program: &'a Program,
+    program: &'a Program<'db>,
     has_all_files_excluding_default_library_file: Cell<bool>,
     updated_signatures: RefCell<FxHashMap<Path, UpdatedSignature>>,
     dts_may_change: RefCell<Vec<std::rc::Rc<DtsMayChange>>>,
@@ -49,7 +49,7 @@ struct AffectedFilesHandler<'a> {
     precomputed: RefCell<FxHashMap<Path, String>>,
 }
 
-impl AffectedFilesHandler<'_> {
+impl<'db> AffectedFilesHandler<'db, '_> {
     // affectedfileshandler.go:40
     fn get_dts_may_change(
         &self,
@@ -94,12 +94,12 @@ impl AffectedFilesHandler<'_> {
     }
 
     // affectedfileshandler.go:68
-    fn compute_dts_signature(&self, file: P<SourceFile>) -> String {
+    fn compute_dts_signature(&self, file: P<'db, SourceFile<'db>>) -> String {
         let signature = std::sync::Mutex::new(String::new());
         let done = self.program.begin_nested_emit();
         let program = self.program;
         let write_file =
-            |file_name: &str, text: &str, data: &mut WriteFileData| -> Result<(), String> {
+            |file_name: &str, text: &str, data: &mut WriteFileData<'db>| -> Result<(), String> {
                 assert!(
                     tspath::is_declaration_file_name(file_name),
                     "File extension for signature expected to be dts, got : {file_name}"
@@ -127,14 +127,14 @@ impl AffectedFilesHandler<'_> {
     // computeDtsSignature returns "" for it.
     fn compute_dts_signatures(
         &self,
-        files: Vec<P<SourceFile>>,
-    ) -> FxHashMap<P<SourceFile>, String> {
-        let signatures: std::sync::Mutex<FxHashMap<P<SourceFile>, String>> =
+        files: Vec<P<'db, SourceFile<'db>>>,
+    ) -> FxHashMap<P<'db, SourceFile<'db>>, String> {
+        let signatures: std::sync::Mutex<FxHashMap<P<'db, SourceFile<'db>>, String>> =
             std::sync::Mutex::new(FxHashMap::default());
         let done = self.program.begin_nested_emit();
         let program = self.program;
         let write_file =
-            |file_name: &str, text: &str, data: &mut WriteFileData| -> Result<(), String> {
+            |file_name: &str, text: &str, data: &mut WriteFileData<'db>| -> Result<(), String> {
                 assert!(
                     tspath::is_declaration_file_name(file_name),
                     "File extension for signature expected to be dts, got : {file_name}"
@@ -160,7 +160,7 @@ impl AffectedFilesHandler<'_> {
     }
 
     // Whether update_shape_signature(file, false) computes the file's declaration signature.
-    fn needs_dts_signature(&self, file: P<SourceFile>) -> bool {
+    fn needs_dts_signature(&self, file: P<'db, SourceFile<'db>>) -> bool {
         !self.updated_signatures.borrow().contains_key(file.path())
             && !file.is_declaration_file()
             && !ast::is_json_source_file(file)
@@ -169,7 +169,7 @@ impl AffectedFilesHandler<'_> {
     // affectedfileshandler.go:87
     fn update_shape_signature(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         use_file_version_as_signature: bool,
     ) -> bool {
         self.update_shape_signature_with(file, use_file_version_as_signature, None)
@@ -178,7 +178,7 @@ impl AffectedFilesHandler<'_> {
     // `computed`: the file's declaration signature when compute_dts_signatures already computed it.
     fn update_shape_signature_with(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         use_file_version_as_signature: bool,
         computed: Option<String>,
     ) -> bool {
@@ -219,7 +219,11 @@ impl AffectedFilesHandler<'_> {
     }
 
     // affectedfileshandler.go:113
-    fn collect_files_affected_by(&self, path: &Path, result: &mut FxHashSet<P<SourceFile>>) {
+    fn collect_files_affected_by(
+        &self,
+        path: &Path,
+        result: &mut FxHashSet<P<'db, SourceFile<'db>>>,
+    ) {
         let Some(file) = self.program.p().get_source_file_by_path(path) else {
             return;
         };
@@ -258,12 +262,12 @@ impl AffectedFilesHandler<'_> {
     // checkers in parallel. The collected files and the signatures are the same.
     fn collect_referencing_files(
         &self,
-        file: P<SourceFile>,
-        result: &mut FxHashSet<P<SourceFile>>,
+        file: P<'db, SourceFile<'db>>,
+        result: &mut FxHashSet<P<'db, SourceFile<'db>>>,
     ) {
         let mut frontier = vec![file];
         while !frontier.is_empty() {
-            let mut level: Vec<P<SourceFile>> = Vec::new();
+            let mut level: Vec<P<'db, SourceFile<'db>>> = Vec::new();
             for file in frontier {
                 for path in
                     sorted(self.program.snapshot.referenced_map.get_referenced_by(file.path()))
@@ -276,7 +280,7 @@ impl AffectedFilesHandler<'_> {
                     }
                 }
             }
-            let to_compute: Vec<P<SourceFile>> =
+            let to_compute: Vec<P<'db, SourceFile<'db>>> =
                 level.iter().copied().filter(|&f| self.needs_dts_signature(f)).collect();
             let mut computed = if to_compute.len() > 1 {
                 self.compute_dts_signatures(to_compute)
@@ -300,13 +304,14 @@ impl AffectedFilesHandler<'_> {
     // affectedfileshandler.go:153
     fn for_each_file_referenced_by(
         &self,
-        file: P<SourceFile>,
-        f: &mut dyn FnMut(Option<P<SourceFile>>, &Path) -> (bool, bool),
-    ) -> FxHashMap<Path, Option<P<SourceFile>>> {
+        file: P<'db, SourceFile<'db>>,
+        f: &mut dyn FnMut(Option<P<'db, SourceFile<'db>>>, &Path) -> (bool, bool),
+    ) -> FxHashMap<Path, Option<P<'db, SourceFile<'db>>>> {
         // Now we need to if each file in the referencedBy list has a shape change as well.
         // Because if so, its own referencedBy files need to be saved as well to make the
         // emitting result consistent with files on disk.
-        let mut seen_file_names_map: FxHashMap<Path, Option<P<SourceFile>>> = FxHashMap::default();
+        let mut seen_file_names_map: FxHashMap<Path, Option<P<'db, SourceFile<'db>>>> =
+            FxHashMap::default();
         // Start with the paths this file was referenced by
         seen_file_names_map.insert(file.path().clone(), Some(file));
         let mut queue = sorted(self.program.snapshot.referenced_map.get_referenced_by(file.path()));
@@ -337,7 +342,7 @@ impl AffectedFilesHandler<'_> {
     fn handle_dts_may_change_of_affected_file(
         &self,
         dts_may_change: &DtsMayChange,
-        affected_file: P<SourceFile>,
+        affected_file: P<'db, SourceFile<'db>>,
     ) {
         self.remove_semantic_diagnostics_of(affected_file.path().clone());
 
@@ -610,7 +615,7 @@ fn sorted(mut paths: Vec<Path>) -> Vec<Path> {
 }
 
 // affectedfileshandler.go:361
-pub fn collect_all_affected_files(ctx: &Context, program: &Program) {
+pub fn collect_all_affected_files<'db>(ctx: &Context, program: &Program<'db>) {
     if program.snapshot.changed_files_set.size() == 0 {
         return;
     }
@@ -626,7 +631,7 @@ pub fn collect_all_affected_files(ctx: &Context, program: &Program) {
         seen_file_and_references: RefCell::new(FxHashMap::default()),
         precomputed: RefCell::new(FxHashMap::default()),
     };
-    let mut result: FxHashSet<P<SourceFile>> = FxHashSet::default();
+    let mut result: FxHashSet<P<'db, SourceFile<'db>>> = FxHashSet::default();
     for file in sorted(program.snapshot.changed_files_set.keys()) {
         handler.collect_files_affected_by(&file, &mut result);
     }
@@ -638,13 +643,13 @@ pub fn collect_all_affected_files(ctx: &Context, program: &Program) {
     // For all the affected files, get all the files that would need to change their dts or js files,
     // update their diagnostics
     let emit_kind = get_file_emit_kind(&program.snapshot.options());
-    let mut result: Vec<P<SourceFile>> = result.into_iter().collect();
+    let mut result: Vec<P<'db, SourceFile<'db>>> = result.into_iter().collect();
     result.sort_by(|a, b| a.path().clone().cmp(b.path()));
     // When every file is affected, handle_dts_may_change_of_affected_file computes the declaration signature of each
     // one in turn, one emit per file. Compute them with one emit instead: each checker still emits its files in
     // the same (sorted) order, so every checker goes through the same states and the signatures are the same.
     if handler.has_all_files_excluding_default_library_file.get() {
-        let to_compute: Vec<P<SourceFile>> =
+        let to_compute: Vec<P<'db, SourceFile<'db>>> =
             result.iter().copied().filter(|&f| handler.needs_dts_signature(f)).collect();
         if to_compute.len() > 1 {
             let mut computed = handler.compute_dts_signatures(to_compute.clone());

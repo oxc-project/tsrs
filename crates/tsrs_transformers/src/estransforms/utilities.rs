@@ -9,10 +9,10 @@ use super::async_::{assignment_target_contains_super_property, is_update_express
 use crate::*;
 
 // utilities.go:10
-pub(crate) fn convert_class_declaration_to_class_expression(
-    emit_context: &EmitContext,
-    node: P<Node>,
-) -> P<Node> {
+pub(crate) fn convert_class_declaration_to_class_expression<'db>(
+    emit_context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     let c = node.as_class_declaration();
     let updated = emit_context.factory.new_class_expression(
         extract_modifiers(emit_context, node.modifiers(), !ModifierFlags::ExportDefault),
@@ -27,12 +27,12 @@ pub(crate) fn convert_class_declaration_to_class_expression(
 }
 
 // utilities.go:23
-pub(crate) fn create_not_null_condition(
-    emit_context: &EmitContext,
-    left: P<Node>,
-    right: P<Node>,
+pub(crate) fn create_not_null_condition<'db>(
+    emit_context: &EmitContext<'db>,
+    left: P<'db, Node<'db>>,
+    right: P<'db, Node<'db>>,
     invert: bool,
-) -> P<Node> {
+) -> P<'db, Node<'db>> {
     let mut token = Kind::ExclamationEqualsEqualsToken;
     let mut op = Kind::AmpersandAmpersandToken;
     if invert {
@@ -67,8 +67,8 @@ pub(crate) fn create_not_null_condition(
 // and forawaitTransformer to share the tracking logic.
 // utilities.go:55
 #[derive(Default)]
-pub struct SuperAccessState {
-    factory: OnceCell<printer::NodeFactory>,
+pub struct SuperAccessState<'db> {
+    factory: OnceCell<printer::NodeFactory<'db>>,
 
     // Keeps track of property names accessed on super (`super.x`) within async functions.
     pub(crate) captured_super_properties: RefCell<Option<OrderedSet<String>>>,
@@ -76,25 +76,25 @@ pub struct SuperAccessState {
     pub(crate) has_super_element_access: Cell<bool>,
     pub(crate) has_super_property_assignment: Cell<bool>,
 
-    pub(crate) super_binding: Cell<Option<P<Node>>>,
-    pub(crate) super_index_binding: Cell<Option<P<Node>>>,
-    pub(crate) super_access_visitor: OnceCell<NodeVisitor>,
+    pub(crate) super_binding: Cell<Option<P<'db, Node<'db>>>>,
+    pub(crate) super_index_binding: Cell<Option<P<'db, Node<'db>>>>,
+    pub(crate) super_access_visitor: OnceCell<NodeVisitor<'db>>,
 }
 
-impl SuperAccessState {
-    fn factory(&self) -> &printer::NodeFactory {
+impl<'db> SuperAccessState<'db> {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.factory.get().unwrap()
     }
 
-    fn super_access_visitor(&self) -> NodeVisitor {
+    fn super_access_visitor(&self) -> NodeVisitor<'db> {
         self.super_access_visitor.get().unwrap().clone()
     }
 
     // utilities.go:69
     pub(crate) fn init_super_access_visitor(
         self: &Rc<Self>,
-        emit_context: &EmitContext,
-        factory: &printer::NodeFactory,
+        emit_context: &EmitContext<'db>,
+        factory: &printer::NodeFactory<'db>,
     ) {
         let _ = self.factory.set(factory.clone());
         let _ = self.super_access_visitor.set(
@@ -107,7 +107,7 @@ impl SuperAccessState {
     // accesses with _super/_superIndex references. This is necessary because the async body
     // ends up inside a generator function where `super` is not valid.
     // utilities.go:77
-    fn visit_super_access_node(&self, node: P<Node>) -> P<Node> {
+    fn visit_super_access_node(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         match node.kind() {
             Kind::CallExpression => {
                 if ast::is_super_property(node.expression().unwrap()) {
@@ -153,7 +153,10 @@ impl SuperAccessState {
     }
 
     // utilities.go:111
-    pub(crate) fn substitute_super_accesses_in_body(&self, body: P<Node>) -> P<Node> {
+    pub(crate) fn substitute_super_accesses_in_body(
+        &self,
+        body: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.super_access_visitor().visit_node(Some(body)).unwrap()
     }
 
@@ -161,9 +164,9 @@ impl SuperAccessState {
     // utilities.go:116
     fn substitute_call_expression_with_super_access(
         &self,
-        call: P<Node>,
-        visitor: &mut NodeVisitor,
-    ) -> P<Node> {
+        call: P<'db, Node<'db>>,
+        visitor: &mut NodeVisitor<'db>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let expression = call.as_call_expression().expression;
 
@@ -191,7 +194,7 @@ impl SuperAccessState {
             NodeFlags::None,
         );
 
-        let mut all_args: Vec<P<Node>> = Vec::new();
+        let mut all_args: Vec<P<'db, Node<'db>>> = Vec::new();
         all_args.push(f.new_this_expression());
         let visited_args = visitor.visit_nodes(Some(call.as_call_expression().arguments));
         if let Some(visited_args) = visited_args {
@@ -211,7 +214,10 @@ impl SuperAccessState {
 
     // createSuperElementAccessInAsyncMethod creates _superIndex(x) or _superIndex(x).value.
     // utilities.go:158
-    fn create_super_element_access_in_async_method(&self, argument_expression: P<Node>) -> P<Node> {
+    fn create_super_element_access_in_async_method(
+        &self,
+        argument_expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let super_index_call = f.new_call_expression(
             self.super_index_binding.get().unwrap(),
@@ -241,9 +247,12 @@ impl SuperAccessState {
     //	    x: { get: () => super.x, set: (v) => super.x = v }, // read-write
     //	});
     // utilities.go:182
-    pub(crate) fn create_super_access_variable_statement(&self) -> P<Node> {
+    pub(crate) fn create_super_access_variable_statement(
+        &self,
+        db: tsrs_ast::Db<'db>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
-        let mut accessors: Vec<P<Node>> = Vec::new();
+        let mut accessors: Vec<P<'db, Node<'db>>> = Vec::new();
 
         let names: Vec<String> = self
             .captured_super_properties
@@ -251,8 +260,8 @@ impl SuperAccessState {
             .as_ref()
             .map_or_default(|s| s.iter().cloned().collect());
         for name in names {
-            let name = alloc_str(&name);
-            let mut descriptor_properties: Vec<P<Node>> = Vec::new();
+            let name = alloc_str(db, &name);
+            let mut descriptor_properties: Vec<P<'db, Node<'db>>> = Vec::new();
 
             // getter: get: () => super.name
             let getter_body = f.new_property_access_expression(
@@ -348,7 +357,7 @@ impl SuperAccessState {
     // visitors to ensure super accesses are tracked regardless of whether the node has
     // transform flags.
     // utilities.go:251
-    pub(crate) fn track_super_access(&self, node: P<Node>) {
+    pub(crate) fn track_super_access(&self, node: P<'db, Node<'db>>) {
         if self.captured_super_properties.borrow().is_none() {
             return;
         }
@@ -399,12 +408,12 @@ impl SuperAccessState {
 
 // utilities.go:280
 // createAccessorPropertyBackingField creates a private backing field for an `accessor` PropertyDeclaration.
-pub(crate) fn create_accessor_property_backing_field(
-    f: &printer::NodeFactory,
-    node: P<Node>,
-    modifiers: Option<P<ModifierList>>,
-    initializer: Option<P<Node>>,
-) -> P<Node> {
+pub(crate) fn create_accessor_property_backing_field<'db>(
+    f: &printer::NodeFactory<'db>,
+    node: P<'db, Node<'db>>,
+    modifiers: Option<P<'db, ModifierList<'db>>>,
+    initializer: Option<P<'db, Node<'db>>>,
+) -> P<'db, Node<'db>> {
     f.update_property_declaration(
         node,
         modifiers,

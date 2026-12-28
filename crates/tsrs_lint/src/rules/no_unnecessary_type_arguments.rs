@@ -10,11 +10,11 @@ use crate::rule::{Listener, Rule, RuleContext};
 
 pub struct NoUnnecessaryTypeArguments;
 
-fn is_type_context_declaration(node: P<Node>) -> bool {
+fn is_type_context_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     matches!(node.kind(), Kind::TypeAliasDeclaration | Kind::InterfaceDeclaration)
 }
 
-fn is_in_type_context(node: P<Node>) -> bool {
+fn is_in_type_context<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TypeReference
         || node.parent().is_some_and(|parent| {
             parent.kind() == Kind::TypeReference
@@ -26,11 +26,11 @@ fn is_in_type_context(node: P<Node>) -> bool {
         })
 }
 
-fn type_parameters_from_type(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    name: P<Node>,
-) -> &'static [P<Node>] {
+fn type_parameters_from_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    name: P<'db, Node<'db>>,
+) -> &'db [P<'db, Node<'db>>] {
     let Some(mut symbol) = context.checker.get_symbol_at_location_exported(name) else {
         return &[];
     };
@@ -78,7 +78,10 @@ fn type_parameters_from_type(
     &[]
 }
 
-fn type_parameters_from_call(context: &mut RuleContext<'_>, node: P<Node>) -> &'static [P<Node>] {
+fn type_parameters_from_call<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> &'db [P<'db, Node<'db>>] {
     let signature = context.checker.get_resolved_signature(node, None, CheckMode::Normal);
     if let Some(declaration) = signature.declaration() {
         let parameters = declaration.type_parameters();
@@ -92,10 +95,10 @@ fn type_parameters_from_call(context: &mut RuleContext<'_>, node: P<Node>) -> &'
     &[]
 }
 
-fn references_type_parameter(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    symbols: &FxHashSet<P<Symbol>>,
+fn references_type_parameter<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    symbols: &FxHashSet<P<'db, Symbol<'db>>>,
 ) -> bool {
     if node.kind() == Kind::Identifier
         && context
@@ -108,10 +111,10 @@ fn references_type_parameter(
     node.for_each_child(&mut |child| references_type_parameter(context, child, symbols))
 }
 
-fn constructor_arguments_can_infer(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    parameters: &[P<Node>],
+fn constructor_arguments_can_infer<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    parameters: &[P<'db, Node<'db>>],
 ) -> bool {
     if node.kind() != Kind::NewExpression || node.arguments().is_empty() {
         return false;
@@ -142,10 +145,10 @@ fn constructor_arguments_can_infer(
     })
 }
 
-fn type_for_comparison(
-    context: &mut RuleContext<'_>,
-    ty: P<Type>,
-) -> (P<Type>, &'static [P<Type>]) {
+fn type_for_comparison<'db>(
+    context: &mut RuleContext<'db, '_>,
+    ty: P<'db, Type<'db>>,
+) -> (P<'db, Type<'db>>, &'db [P<'db, Type<'db>>]) {
     if ty.object_flags().intersects(ObjectFlags::Reference) {
         (ty.target().expect("reference type target"), context.checker.get_type_arguments(ty))
     } else {
@@ -153,11 +156,11 @@ fn type_for_comparison(
     }
 }
 
-fn check_arguments(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    arguments: Option<P<NodeList>>,
-    parameters: &[P<Node>],
+fn check_arguments<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    arguments: Option<P<'db, NodeList<'db>>>,
+    parameters: &[P<'db, Node<'db>>],
 ) {
     let Some(arguments) = arguments else {
         return;
@@ -217,7 +220,7 @@ fn check_arguments(
     );
 }
 
-impl Rule for NoUnnecessaryTypeArguments {
+impl<'db> Rule<'db> for NoUnnecessaryTypeArguments {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -232,7 +235,12 @@ impl Rule for NoUnnecessaryTypeArguments {
             )
         )
     }
-    fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(
+        &mut self,
+        listener: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         let (arguments, parameters) = match listener {
             Listener::Enter(Kind::ExpressionWithTypeArguments) => {
                 if node.parent().is_none_or(|parent| parent.kind() != Kind::HeritageClause) {

@@ -9,7 +9,7 @@ use crate::completions::escape_snippet_text;
 use crate::languageservice::LanguageService;
 use crate::spanmap::Feature;
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // autoinsert.go:13
     #[expect(
         clippy::unnecessary_wraps,
@@ -44,7 +44,7 @@ impl LanguageService {
         };
 
         let mut closing_text = String::new();
-        let mut element: Option<P<Node>> = None;
+        let mut element: Option<P<'db, Node<'db>>> = None;
         if token.kind() == Kind::GreaterThanToken
             && ast::is_jsx_opening_element(token.parent().unwrap())
         {
@@ -63,7 +63,7 @@ impl LanguageService {
                 ast::entity_name_to_string(tag_name_node, Some(&scanner::get_text_of_node))
             );
         } else {
-            let mut fragment: Option<P<Node>> = None;
+            let mut fragment: Option<P<'db, Node<'db>>> = None;
             if token.kind() == Kind::GreaterThanToken
                 && ast::is_jsx_opening_fragment(token.parent().unwrap())
             {
@@ -97,7 +97,7 @@ impl LanguageService {
 }
 
 // autoinsert.go:77
-fn is_unclosed_tag(node: P<Node>) -> bool {
+fn is_unclosed_tag<'db>(node: P<'db, Node<'db>>) -> bool {
     let opening_element = node.as_jsx_element().opening_element;
     let closing_element = node.as_jsx_element().closing_element;
     if !ast::tag_names_are_equivalent(opening_element.tag_name(), closing_element.tag_name()) {
@@ -116,7 +116,7 @@ fn is_unclosed_tag(node: P<Node>) -> bool {
 }
 
 // autoinsert.go:93
-fn is_unclosed_fragment(node: P<Node>) -> bool {
+fn is_unclosed_fragment<'db>(node: P<'db, Node<'db>>) -> bool {
     let closing_fragment = node.as_jsx_fragment().closing_fragment;
     if closing_fragment.flags().intersects(NodeFlags::ThisNodeHasError) {
         return true;

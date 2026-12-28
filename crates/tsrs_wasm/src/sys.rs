@@ -12,7 +12,7 @@ use tsrs_vfs::{FS, bundled};
 
 use crate::host::HostFs;
 
-pub type Sink = Box<dyn Fn(P<Diagnostic>) + Send + Sync>;
+pub type Sink = Box<dyn for<'db> Fn(P<'db, Diagnostic<'db>>) + Send + Sync>;
 
 pub struct WasmSys {
     writer: Mutex<Box<dyn Write + Send>>,
@@ -93,8 +93,8 @@ impl System for WasmSys {
         tsrs_contentmapper::spawn_process(command, dir, stderr)
     }
 
-    fn diagnostic_sink(&self) -> Option<&(dyn Fn(P<Diagnostic>) + Sync)> {
-        self.sink.as_deref().map(|f| f as &(dyn Fn(P<Diagnostic>) + Sync))
+    fn diagnostic_sink<'db>(&self) -> Option<&(dyn Fn(P<'db, Diagnostic<'db>>) + Sync)> {
+        self.sink.as_deref().map(|f| f as &(dyn Fn(P<'db, Diagnostic<'db>>) + Sync))
     }
 }
 

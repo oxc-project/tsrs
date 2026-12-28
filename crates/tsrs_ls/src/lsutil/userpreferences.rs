@@ -190,11 +190,11 @@ pub struct UserPreferences {
 // userpreferences.go:47 (the struct tags of UserPreferences and the structs it embeds, flattened in declaration order)
 // Source12's Go parser is generated from the preference schema. This Rust table retains the same raw/config
 // field names and accessors; decoding it matches the generated parser without Go's code generator.
-pub struct FieldTag {
-    pub name: &'static str,
-    raw: &'static str,
-    config: &'static str,
-    fallback_config: &'static str,
+pub struct FieldTag<'db> {
+    pub name: &'db str,
+    raw: &'db str,
+    config: &'db str,
+    fallback_config: &'db str,
     pub get: for<'a> fn(&'a UserPreferences) -> FieldRef<'a>,
     pub get_mut: for<'a> fn(&'a mut UserPreferences) -> FieldMut<'a>,
 }
@@ -257,7 +257,7 @@ macro_rules! field_tag {
     };
 }
 
-pub static USER_PREFERENCES_FIELD_TAGS: &[FieldTag] = &[
+pub static USER_PREFERENCES_FIELD_TAGS: &[FieldTag<'static>] = &[
     // FormatCodeSettings.EditorSettings
     field_tag!(
         Int,
@@ -756,7 +756,7 @@ pub enum QuotePreference {
 }
 
 impl QuotePreference {
-    fn as_str(self) -> &'static str {
+    fn as_str<'db>(self) -> &'db str {
         match self {
             QuotePreference::Unknown => "",
             QuotePreference::Auto => "auto",
@@ -789,7 +789,7 @@ pub enum JsxAttributeCompletionStyle {
 }
 
 impl JsxAttributeCompletionStyle {
-    fn as_str(self) -> &'static str {
+    fn as_str<'db>(self) -> &'db str {
         match self {
             JsxAttributeCompletionStyle::Unknown => "",
             JsxAttributeCompletionStyle::Auto => "auto",
@@ -809,7 +809,7 @@ pub enum IncludeInlayParameterNameHints {
 }
 
 impl IncludeInlayParameterNameHints {
-    fn as_str(self) -> &'static str {
+    fn as_str<'db>(self) -> &'db str {
         match self {
             IncludeInlayParameterNameHints::None => "",
             IncludeInlayParameterNameHints::All => "all",
@@ -1108,31 +1108,31 @@ fn config_path_parsers(path: &str) -> Option<fn(&Value) -> Tristate> {
 }
 
 // userpreferences.go:547
-pub struct FieldInfo {
-    pub raw_name: &'static str, // raw name for unstable section lookup (e.g., "quotePreference")
-    config_path: &'static str,  // dotted path for config (e.g., "preferences.quoteStyle")
-    fallback_config_paths: Vec<ConfigPathInfo>,
-    field: &'static FieldTag, // Go: fieldPath, the index path to the field in the struct
-    raw_invert: bool,         // whether to invert boolean values for raw name
-    config_invert: bool,      // whether to invert boolean values for config path
+pub struct FieldInfo<'db> {
+    pub raw_name: &'db str, // raw name for unstable section lookup (e.g., "quotePreference")
+    config_path: &'db str,  // dotted path for config (e.g., "preferences.quoteStyle")
+    fallback_config_paths: Vec<ConfigPathInfo<'db>>,
+    field: &'db FieldTag<'db>, // Go: fieldPath, the index path to the field in the struct
+    raw_invert: bool,          // whether to invert boolean values for raw name
+    config_invert: bool,       // whether to invert boolean values for config path
 }
 
 // userpreferences.go:556
 #[derive(Clone, Copy)]
-pub struct ConfigPathInfo {
-    path: &'static str,
+pub struct ConfigPathInfo<'db> {
+    path: &'db str,
     invert: bool,
 }
 
 // userpreferences.go:561
-pub fn field_info_cache() -> &'static [FieldInfo] {
-    static CACHE: OnceLock<Vec<FieldInfo>> = OnceLock::new();
+pub fn field_info_cache<'db>() -> &'db [FieldInfo<'db>] {
+    static CACHE: OnceLock<Vec<FieldInfo<'static>>> = OnceLock::new();
     CACHE.get_or_init(|| collect_field_infos(USER_PREFERENCES_FIELD_TAGS))
 }
 
 // userpreferences.go:566
 // unstableNameIndex maps raw names to fieldInfo index for unstable section lookup.
-pub fn unstable_name_index() -> &'static FxHashMap<&'static str, usize> {
+pub fn unstable_name_index<'db>() -> &'db FxHashMap<&'db str, usize> {
     static INDEX: OnceLock<FxHashMap<&'static str, usize>> = OnceLock::new();
     INDEX.get_or_init(|| {
         let infos = field_info_cache();
@@ -1145,7 +1145,7 @@ pub fn unstable_name_index() -> &'static FxHashMap<&'static str, usize> {
 }
 
 // userpreferences.go:577
-fn collect_field_infos(fields: &'static [FieldTag]) -> Vec<FieldInfo> {
+fn collect_field_infos<'db>(fields: &'db [FieldTag<'db>]) -> Vec<FieldInfo<'db>> {
     let mut infos = Vec::new();
     for field in fields {
         let raw_tag = field.raw;
@@ -1196,7 +1196,7 @@ fn collect_field_infos(fields: &'static [FieldTag]) -> Vec<FieldInfo> {
 }
 
 // userpreferences.go:628
-fn parse_config_path_tag(tag: &'static str) -> ConfigPathInfo {
+fn parse_config_path_tag(tag: &str) -> ConfigPathInfo<'_> {
     let mut parts = tag.split(',');
     let mut info = ConfigPathInfo { path: parts.next().unwrap(), invert: false };
     for part in parts {
@@ -1237,7 +1237,11 @@ fn set_nested_value(config: &mut JsonMap, path: &str, value: Value) {
 }
 
 // userpreferences.go:669
-fn set_raw_fields_from_config(p: &mut UserPreferences, infos: &[FieldInfo], settings: &JsonMap) {
+fn set_raw_fields_from_config(
+    p: &mut UserPreferences,
+    infos: &[FieldInfo<'_>],
+    settings: &JsonMap,
+) {
     let index = unstable_name_index();
     for (name, value) in settings {
         if let Some(&idx) = index.get(name) {

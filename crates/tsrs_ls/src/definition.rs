@@ -17,7 +17,7 @@ use crate::utilities::{
     get_target_label, to_context_range,
 };
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // definition.go:19
     pub fn provide_definition(
         &self,
@@ -69,8 +69,8 @@ impl LanguageService {
     pub(crate) fn provide_definition_at_position(
         &self,
         ctx: &Context,
-        program: &Program,
-        file: P<SourceFile>,
+        program: &Program<'db>,
+        file: P<'db, SourceFile<'db>>,
         text_pos: u32,
         client_supports_link: bool,
     ) -> lsproto::DefinitionResponse {
@@ -96,7 +96,7 @@ impl LanguageService {
         }
 
         let mut c = program.get_type_checker_for_file(ctx, file);
-        let c: &mut Checker = &mut c;
+        let c: &mut Checker<'db> = &mut c;
 
         if node.kind() == Kind::OverrideKeyword
             && let Some(sym) = get_symbol_for_overridden_member(c, node)
@@ -229,8 +229,8 @@ impl LanguageService {
     fn provide_type_definition_at_position(
         &self,
         ctx: &Context,
-        program: &Program,
-        file: P<SourceFile>,
+        program: &Program<'db>,
+        file: P<'db, SourceFile<'db>>,
         text_pos: u32,
         client_supports_link: bool,
     ) -> lsproto::TypeDefinitionResponse {
@@ -242,7 +242,7 @@ impl LanguageService {
         let (origin_selection_range, _) = self.create_lsp_range_from_node(node, file);
 
         let mut c = program.get_type_checker_for_file(ctx, file);
-        let c: &mut Checker = &mut c;
+        let c: &mut Checker<'db> = &mut c;
 
         let node = get_declaration_name_for_keyword(node);
 
@@ -349,7 +349,7 @@ pub fn combine_definition_responses(
 }
 
 // definition.go:195
-pub fn get_declaration_name_for_keyword(node: P<Node>) -> P<Node> {
+pub fn get_declaration_name_for_keyword<'db>(node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     if node.kind() >= Kind::FIRST_KEYWORD && node.kind() <= Kind::LAST_KEYWORD {
         let parent = node.parent().unwrap();
         if ast::is_variable_declaration_list(parent) {
@@ -370,23 +370,23 @@ pub fn get_declaration_name_for_keyword(node: P<Node>) -> P<Node> {
 
 // definition.go:208
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct FileRange {
-    file: P<SourceFile>,
+struct FileRange<'db> {
+    file: P<'db, SourceFile<'db>>,
     file_range: TextRange,
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // definition.go:213
     pub(crate) fn create_definition_locations(
         &self,
         origin_selection_range: lsproto::Range,
         client_supports_link: bool,
-        declarations: &[P<Node>],
-        reference: Option<&RefInfo>,
+        declarations: &[P<'db, Node<'db>>],
+        reference: Option<&RefInfo<'db>>,
         feature: Feature,
     ) -> lsproto::DefinitionResponse {
         let mut locations: Vec<lsproto::LocationLink> = Vec::new();
-        let mut location_ranges: FxHashSet<FileRange> = FxHashSet::default();
+        let mut location_ranges: FxHashSet<FileRange<'db>> = FxHashSet::default();
 
         if let Some(reference) = reference {
             let target_range = lsproto::Range {
@@ -488,11 +488,11 @@ fn create_locations_from_links(links: Vec<lsproto::LocationLink>) -> lsproto::De
     }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // definition.go:296
     fn create_location_from_file_and_range(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         text_range: TextRange,
         feature: Feature,
     ) -> lsproto::DefinitionResponse {
@@ -509,7 +509,10 @@ impl LanguageService {
 }
 
 // definition.go:306
-pub fn get_declarations_from_location(c: &mut Checker, node: P<Node>) -> Vec<P<Node>> {
+pub fn get_declarations_from_location<'db>(
+    c: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
     if ast::is_identifier(node) && ast::is_shorthand_property_assignment(node.parent().unwrap()) {
         // Because name in short-hand property assignment has two different meanings: property name and property value,
         // using go-to-definition at such position should go to the variable declaration of the property value rather than
@@ -518,7 +521,7 @@ pub fn get_declarations_from_location(c: &mut Checker, node: P<Node>) -> Vec<P<N
         // assignment. This case and others are handled by the following code.
         // and the contextual type's property declarations
         let shorthand_symbol = c.get_resolved_symbol_exported(node);
-        let mut declarations: Vec<P<Node>> = shorthand_symbol.declarations().to_vec();
+        let mut declarations: Vec<P<'db, Node<'db>>> = shorthand_symbol.declarations().to_vec();
         let contextual_declarations = get_declarations_from_object_literal_element(c, node);
         declarations.extend(contextual_declarations);
         return declarations;
@@ -544,8 +547,9 @@ pub fn get_declarations_from_location(c: &mut Checker, node: P<Node>) -> Vec<P<N
             && let Some(name) = ast::try_get_text_of_property_name(node)
         {
             let t = c.get_type_at_location(parent.parent().unwrap());
-            let types: Vec<P<Type>> = if t.is_union() { t.types().to_vec() } else { vec![t] };
-            let mut result: Vec<P<Node>> = Vec::new();
+            let types: Vec<P<'db, Type<'db>>> =
+                if t.is_union() { t.types().to_vec() } else { vec![t] };
+            let mut result: Vec<P<'db, Node<'db>>> = Vec::new();
             result.extend(
                 types
                     .into_iter()
@@ -593,7 +597,10 @@ pub fn get_declarations_from_location(c: &mut Checker, node: P<Node>) -> Vec<P<N
 // getDeclarationsFromObjectLiteralElement returns declarations from the contextual type
 // of an object literal element, if available.
 // definition.go:380
-fn get_declarations_from_object_literal_element(c: &mut Checker, node: P<Node>) -> Vec<P<Node>> {
+fn get_declarations_from_object_literal_element<'db>(
+    c: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
     let Some(element) = get_containing_object_literal_element(node) else {
         return Vec::new();
     };
@@ -628,14 +635,14 @@ fn get_declarations_from_object_literal_element(c: &mut Checker, node: P<Node>) 
         }
     }
 
-    let mut result: Vec<P<Node>> = Vec::new();
+    let mut result: Vec<P<'db, Node<'db>>> = Vec::new();
     result.extend(properties.into_iter().flat_map(|prop| prop.declarations().iter().copied()));
     result
 }
 
 // Returns a CallLikeExpression where `node` is the target being invoked.
 // definition.go:410
-fn get_ancestor_call_like_expression(node: P<Node>) -> Option<P<Node>> {
+fn get_ancestor_call_like_expression<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     let target = ast::find_ancestor(node, |n| !ast::is_right_side_of_property_access(n)).unwrap();
     let call_like = target.parent()?;
     if ast::is_call_like_expression(call_like) && ast::get_invoked_expression(call_like) == target {
@@ -645,7 +652,10 @@ fn get_ancestor_call_like_expression(node: P<Node>) -> Option<P<Node>> {
 }
 
 // definition.go:421
-pub fn try_get_signature_declaration(type_checker: &mut Checker, node: P<Node>) -> Option<P<Node>> {
+pub fn try_get_signature_declaration<'db>(
+    type_checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let call_like = get_ancestor_call_like_expression(node);
     let signature =
         call_like.map(|call_like| type_checker.get_resolved_signature_exported(call_like));
@@ -661,7 +671,7 @@ pub fn try_get_signature_declaration(type_checker: &mut Checker, node: P<Node>) 
 }
 
 // definition.go:438
-fn is_jsx_constructor_like(node: P<Node>) -> bool {
+fn is_jsx_constructor_like<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_constructor_declaration(node)
         || ast::is_constructor_type_node(node)
         || ast::is_call_signature_declaration(node)
@@ -669,9 +679,9 @@ fn is_jsx_constructor_like(node: P<Node>) -> bool {
 }
 
 // definition.go:450
-fn symbol_matches_signature(
-    symbol: Option<P<Symbol>>,
-    called_declaration: Option<P<Node>>,
+fn symbol_matches_signature<'db>(
+    symbol: Option<P<'db, Symbol<'db>>>,
+    called_declaration: Option<P<'db, Node<'db>>>,
 ) -> bool {
     let (Some(symbol), Some(called_declaration)) = (symbol, called_declaration) else {
         return false;
@@ -691,10 +701,10 @@ fn symbol_matches_signature(
 }
 
 // definition.go:463
-fn get_symbol_for_overridden_member(
-    type_checker: &mut Checker,
-    node: P<Node>,
-) -> Option<P<Symbol>> {
+fn get_symbol_for_overridden_member<'db>(
+    type_checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Symbol<'db>>> {
     let class_element = ast::find_ancestor(node, ast::is_class_element)?;
     let class_element_name = class_element.name()?;
     let base_declaration = ast::find_ancestor(class_element, ast::is_class_like)?;
@@ -716,7 +726,11 @@ fn get_symbol_for_overridden_member(
 }
 
 // definition.go:493
-fn get_type_of_symbol_at_location(c: &mut Checker, symbol: P<Symbol>, node: P<Node>) -> P<Type> {
+fn get_type_of_symbol_at_location<'db>(
+    c: &mut Checker<'db>,
+    symbol: P<'db, Symbol<'db>>,
+    node: P<'db, Node<'db>>,
+) -> P<'db, Type<'db>> {
     let t = c.get_type_of_symbol_at_location(symbol, Some(node)).unwrap();
     // If the type is just a function's inferred type, go-to-type should go to the return type instead since
     // go-to-definition takes you to the function anyway.
@@ -736,8 +750,8 @@ fn get_type_of_symbol_at_location(c: &mut Checker, symbol: P<Symbol>, node: P<No
 }
 
 // definition.go:506
-fn get_declarations_from_type(t: P<Type>) -> Vec<P<Node>> {
-    let mut result: Vec<P<Node>> = Vec::new();
+fn get_declarations_from_type<'db>(t: P<'db, Type<'db>>) -> Vec<P<'db, Node<'db>>> {
+    let mut result: Vec<P<'db, Node<'db>>> = Vec::new();
     for t in t.distributed() {
         if let Some(symbol) = t.symbol() {
             for &decl in symbol.declarations() {

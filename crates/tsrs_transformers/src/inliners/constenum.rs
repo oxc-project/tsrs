@@ -1,10 +1,10 @@
 use crate::*;
 use tsrs_checker::LiteralValue;
 
-struct ConstEnumInliningTransformer {
-    base: Transformer,
-    compiler_options: P<CompilerOptions>,
-    emit_resolver: Option<Resolver>,
+struct ConstEnumInliningTransformer<'db> {
+    base: Transformer<'db>,
+    compiler_options: P<'db, CompilerOptions>,
+    emit_resolver: Option<Resolver<'db>>,
 }
 
 // constenum.go:22
@@ -12,7 +12,9 @@ struct ConstEnumInliningTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_const_enum_inlining_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_const_enum_inlining_transformer<'db>(
+    opt: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let compiler_options = opt.compiler_options;
     let emit_context = Rc::clone(&opt.context);
     assert!(
@@ -27,9 +29,9 @@ pub fn new_const_enum_inlining_transformer(opt: &TransformOptions) -> Option<Tra
     Some(tx.base.new_transformer(&tx, ConstEnumInliningTransformer::visit, emit_context))
 }
 
-impl ConstEnumInliningTransformer {
+impl<'db> ConstEnumInliningTransformer<'db> {
     // constenum.go:32
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let emit_context = self.base.emit_context();
         let f = self.base.factory();
         if let Kind::PropertyAccessExpression | Kind::ElementAccessExpression = node.kind() {
@@ -38,7 +40,7 @@ impl ConstEnumInliningTransformer {
             };
             let value = self.emit_resolver.as_ref().unwrap().get_constant_value(parse);
             if let Some(value) = value {
-                let mut replacement: Option<P<Node>> = None;
+                let mut replacement: Option<P<'db, Node<'db>>> = None;
                 match value {
                     LiteralValue::Number(v) => {
                         if v.is_inf() {
@@ -53,14 +55,15 @@ impl ConstEnumInliningTransformer {
                         } else if v.is_nan() {
                             replacement = Some(f.new_identifier("NaN"));
                         } else if v.abs() == v {
-                            replacement = Some(
-                                f.new_numeric_literal(alloc_str(&v.string()), TokenFlags::None),
-                            );
+                            replacement = Some(f.new_numeric_literal(
+                                alloc_str(self.base.factory().db, &v.string()),
+                                TokenFlags::None,
+                            ));
                         } else {
                             replacement = Some(f.new_prefix_unary_expression(
                                 Kind::MinusToken,
                                 f.new_numeric_literal(
-                                    alloc_str(&v.abs().string()),
+                                    alloc_str(self.base.factory().db, &v.abs().string()),
                                     TokenFlags::None,
                                 ),
                             ));

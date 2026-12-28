@@ -37,7 +37,7 @@ fn num(v: impl Into<f64>) -> Value {
     Value::Number(v.into())
 }
 
-fn source_lines(file: &SourceFile, first_line: usize, last_line: usize) -> Option<Value> {
+fn source_lines(file: &SourceFile<'_>, first_line: usize, last_line: usize) -> Option<Value> {
     let line_map = file.ecma_line_map();
     if line_map.is_empty() {
         return None;
@@ -61,7 +61,7 @@ fn source_lines(file: &SourceFile, first_line: usize, last_line: usize) -> Optio
     Some(Value::Array(result))
 }
 
-fn diagnostic_response(d: &Diagnostic) -> Value {
+fn diagnostic_response(d: &Diagnostic<'_>) -> Value {
     let file = d.file();
     let pos = d.pos();
     let end = d.end();
@@ -137,7 +137,7 @@ impl Reply {
         Self(Mutex::new(Some(String::from("["))))
     }
 
-    pub fn push(&self, diagnostic: &Diagnostic) {
+    pub fn push(&self, diagnostic: &Diagnostic<'_>) {
         let mut reply = self.0.lock().unwrap();
         if let Some(out) = reply.as_mut() {
             if out.len() > 1 {

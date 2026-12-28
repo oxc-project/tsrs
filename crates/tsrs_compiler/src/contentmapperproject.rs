@@ -20,10 +20,11 @@ struct ContentMapperProjects {
 
 // contentmapperproject.go:30. Mappers are matched by address, so `get_reference` must return the command lines the
 // program's own host returns from `get_resolved_project_reference`, so the projects share the same mapper lists.
-pub fn new_content_mapper_projects(
+pub fn new_content_mapper_projects<'db>(
+    db: tsrs_tsoptions::ConfigDb<'db>,
     host: &dyn Host,
-    root: P<ParsedCommandLine>,
-    get_reference: impl Fn(&str) -> Option<P<ParsedCommandLine>>,
+    root: P<'db, ParsedCommandLine<'db>>,
+    get_reference: impl Fn(&str) -> Option<P<'db, ParsedCommandLine<'db>>>,
 ) -> Option<Arc<dyn Project>> {
     let mut result = ContentMapperProjects::default();
     let mut seen = FxHashSet::default();
@@ -37,7 +38,9 @@ pub fn new_content_mapper_projects(
             let Some(project) = host.project(ProjectSpec {
                 config_file_name: config.config_name().to_string(),
                 mappers: config.shared_content_mappers(),
-                compiler_options: config.compiler_options(),
+                compiler_options: config
+                    .compiler_options()
+                    .map(|options| db.mapper_options(options)),
             }) else {
                 // `host.project` returns `None` only once the host is closed; drop partial projects rather than
                 // returning a composite project that omits remaining configs.
@@ -93,12 +96,13 @@ impl Project for ContentMapperProjects {
         self.owner(mapper).map_or_else(|| Ok(String::new()), |project| project.identity(mapper))
     }
 
-    fn transform(
+    fn transform<'db>(
         &self,
+        db: tsrs_ast::Db<'db>,
         mapper: &Mapper,
         request: Request<'_>,
-    ) -> Result<TransformResultFiles, Error> {
-        self.owner(mapper).ok_or(Error::ProjectUnavailable)?.transform(mapper, request)
+    ) -> Result<TransformResultFiles<'db>, Error> {
+        self.owner(mapper).ok_or(Error::ProjectUnavailable)?.transform(db, mapper, request)
     }
 
     fn identities(&self) -> Result<Vec<String>, Error> {

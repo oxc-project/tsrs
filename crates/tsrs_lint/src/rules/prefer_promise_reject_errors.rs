@@ -49,7 +49,7 @@ impl PreferPromiseRejectErrors {
         })
     }
 
-    fn check_reject_call(&self, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn check_reject_call<'db>(&self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         if let Some(&argument) = node.as_call_expression().arguments().nodes().first() {
             let t = context.checker.get_type_at_location(argument);
             if type_matches_some_specifier(t, &self.allow, context.program) {
@@ -72,19 +72,22 @@ impl PreferPromiseRejectErrors {
         context.report_node(node, build_reject_an_error_message());
     }
 
-    fn type_at_location_is_like_promise(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+    fn type_at_location_is_like_promise<'db>(
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         let t = context.checker.get_type_at_location(node);
         utils::is_builtin_symbol_like(context.program, context.checker, t, &["PromiseConstructor"])
             || utils::is_builtin_symbol_like(context.program, context.checker, t, &["Promise"])
     }
 }
 
-impl Rule for PreferPromiseRejectErrors {
+impl<'db> Rule<'db> for PreferPromiseRejectErrors {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::CallExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let callee = ast::skip_parentheses(node.as_call_expression().expression);
         if ast::is_access_expression(callee) {
             let (method_name, _) = context.checker.get_accessed_property_name(callee);

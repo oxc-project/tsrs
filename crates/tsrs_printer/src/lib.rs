@@ -20,7 +20,7 @@
 //!   `get_single_line_string_writer() -> (Box<dyn EmitTextWriter>, impl FnOnce())` (the closure is Go's release func),
 //!   `get_default_indent_size() -> usize`.
 //! - `EmitContext`, always handled as `Rc<EmitContext>` (interior mutability, `&self` methods):
-//!   `new_emit_context() -> Rc<EmitContext>` / `new_scratch_emit_context() -> Rc<EmitContext>`,
+//!   `new_emit_context(db) -> Rc<EmitContext>`,
 //!   field `factory: NodeFactory` (Go `Factory`; a handle like `tsrs_ast::NodeFactory`: `&self` methods, `clone()`
 //!   shares it, so `e.factory.new_x(e.factory.new_y())` works; derefs to `tsrs_ast::NodeFactory`, and
 //!   `as_node_factory()` returns it; created nodes get `NodeFlags::Synthesized`, updates/clones record `original`),

@@ -20,8 +20,9 @@ use super::params::Params;
 
 /// Handles a checker-lane method. Returns `None` for methods this lane does not implement, so the core
 /// dispatcher can fall through to other lanes.
-pub fn handle(
-    host: &dyn CheckerHost,
+pub fn handle<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    host: &dyn CheckerHost<'db>,
     method: &str,
     params: &Value,
 ) -> Option<CheckerResult<CheckerResponse>> {
@@ -32,14 +33,19 @@ pub fn handle(
         Ok(p) => p,
         Err(e) => return Some(Err(e)),
     };
-    Some(dispatch(host, method, &p))
+    Some(dispatch(db, host, method, &p))
 }
 
 fn json(r: CheckerResult<Value>) -> CheckerResult<CheckerResponse> {
     r.map(CheckerResponse::Json)
 }
 
-fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<CheckerResponse> {
+fn dispatch<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    h: &dyn CheckerHost<'db>,
+    method: &str,
+    p: &Params,
+) -> CheckerResult<CheckerResponse> {
     match method {
         "typeToTypeNode" => return ty::type_to_type_node(h, p),
         "signatureToSignatureDeclaration" => return ty::signature_to_signature_declaration(h, p),
@@ -48,7 +54,7 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
         "symbolToParameterDeclaration" => return ser::symbol_to_parameter_declaration(h, p),
         "typeParameterToDeclaration" => return ser::type_parameter_to_declaration(h, p),
         "indexInfoToIndexSignatureDeclaration" => {
-            return ser::index_info_to_index_signature_declaration(h, p);
+            return ser::index_info_to_index_signature_declaration(db, h, p);
         }
         _ => {}
     }
@@ -159,7 +165,7 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
         "typeToString" => ty::type_to_string(h, p),
         "symbolToString" => ty::symbol_to_string(h, p),
         "symbolToTypeParameterDeclarations" => ser::symbol_to_type_parameter_declarations(h, p),
-        "typePredicateToString" => ser::type_predicate_to_string(h, p),
+        "typePredicateToString" => ser::type_predicate_to_string(db, h, p),
         "signatureToString" => ty::signature_to_string(h, p),
         "isContextSensitive" => ty::is_context_sensitive(h, p),
         "getReturnTypeOfSignature" => {

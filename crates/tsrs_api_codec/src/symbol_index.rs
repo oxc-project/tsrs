@@ -10,13 +10,14 @@ use tsrs_ast::NodeHandle as _;
 use tsrs_ast::{Node, SourceFile, Symbol, SymbolFlags};
 use tsrs_core::P;
 
-struct Index {
-    file: P<SourceFile>,
-    symbols: FxHashMap<u64, P<Symbol>>,
+struct Index<'db> {
+    file: P<'db, SourceFile<'db>>,
+    symbols: FxHashMap<u64, P<'db, Symbol<'db>>>,
+    order: Vec<u64>,
 }
 
-impl Index {
-    fn add(&mut self, symbol: Option<P<Symbol>>) {
+impl<'db> Index<'db> {
+    fn add(&mut self, symbol: Option<P<'db, Symbol<'db>>>) {
         let Some(symbol) = symbol else { return };
         if symbol.flags().intersects(SymbolFlags::Transient) {
             return;
@@ -29,6 +30,7 @@ impl Index {
         if self.symbols.insert(id, symbol).is_some() {
             return;
         }
+        self.order.push(id);
         self.add(symbol.parent());
         self.add(symbol.export_symbol());
         for table in [symbol.members(), symbol.exports()].into_iter().flatten() {
@@ -38,7 +40,7 @@ impl Index {
         }
     }
 
-    fn visit(&mut self, node: P<Node>) {
+    fn visit(&mut self, node: P<'db, Node<'db>>) {
         self.add(node.symbol());
         self.add(node.local_symbol());
         if let Some(locals) = node.locals() {
@@ -46,7 +48,7 @@ impl Index {
                 self.add(Some(symbol));
             }
         }
-        node.for_each_child(&mut |child: P<Node>| {
+        node.for_each_child(&mut |child: P<'db, Node<'db>>| {
             self.visit(child);
             false
         });
@@ -58,14 +60,26 @@ impl Index {
 }
 
 /// The file-owned symbol with `id` in `file`, if any.
-pub fn source_file_symbol(file: P<SourceFile>, id: u64) -> Option<P<Symbol>> {
-    file.get_or_compute_api_symbol_index(|| compute_index(file)).get(&id).copied()
+pub fn source_file_symbol<'db>(
+    file: P<'db, SourceFile<'db>>,
+    id: u64,
+) -> Option<P<'db, Symbol<'db>>> {
+    file.get_or_compute_api_symbol_index(|| compute_index(file)).by_id.get(&id).copied()
 }
 
-fn compute_index(file: P<SourceFile>) -> FxHashMap<u64, P<Symbol>> {
+pub fn file_symbol_id<'db>(file: P<'db, SourceFile<'db>>, symbol: P<'db, Symbol<'db>>) -> u64 {
+    let local = tsrs_ast::get_symbol_id(symbol).0;
+    let index = file.get_or_compute_api_symbol_index(|| compute_index(file));
+    index.aliases.get(&local).copied().unwrap_or(local)
+}
+
+fn compute_index<'db>(file: P<'db, SourceFile<'db>>) -> tsrs_ast::ApiSymbolIndex<'db> {
     let capacity = file.symbol_count.get();
-    let mut index =
-        Index { file, symbols: FxHashMap::with_capacity_and_hasher(capacity, FxBuildHasher) };
+    let mut index = Index {
+        file,
+        order: Vec::with_capacity(capacity),
+        symbols: FxHashMap::with_capacity_and_hasher(capacity, FxBuildHasher),
+    };
     index.visit(file.as_node());
     if let Some(globals) = file.global_exports() {
         for symbol in globals.values() {
@@ -75,14 +89,32 @@ fn compute_index(file: P<SourceFile>) -> FxHashMap<u64, P<Symbol>> {
     for module in file.pattern_ambient_modules() {
         index.add(Some(module.symbol));
     }
-    index.symbols
+    // Binder symbols are visited in syntax and table insertion order. Only
+    // IDs cross graphs. Transient and foreign symbols never enter this list.
+    let version = file.api_version();
+    let mut order = index.order;
+    let ids = version.symbol_ids.get_or_init(|| std::mem::take(&mut order).into_boxed_slice());
+    if order.is_empty() {
+        return tsrs_ast::ApiSymbolIndex { by_id: index.symbols, aliases: FxHashMap::default() };
+    }
+    assert_eq!(ids.len(), order.len(), "inconsistent binder symbols for a single file version");
+    let mut aliases = FxHashMap::with_capacity_and_hasher(ids.len(), FxBuildHasher);
+    let mut by_id = FxHashMap::with_capacity_and_hasher(ids.len(), FxBuildHasher);
+    for (local, &wire) in order.into_iter().zip(ids.iter()) {
+        by_id.insert(wire, index.symbols[&local]);
+        aliases.insert(local, wire);
+    }
+    tsrs_ast::ApiSymbolIndex { by_id, aliases }
 }
 
 #[expect(
     clippy::trivially_copy_pass_by_ref,
     reason = "passed to sort_by, which hands the comparator references"
 )]
-pub fn compare_file_symbols(left: &P<Symbol>, right: &P<Symbol>) -> Ordering {
+pub fn compare_file_symbols<'db>(
+    left: &P<'db, Symbol<'db>>,
+    right: &P<'db, Symbol<'db>>,
+) -> Ordering {
     let (ld, rd) = (left.declarations(), right.declarations());
     if ld.is_empty() != rd.is_empty() {
         return if ld.is_empty() { Ordering::Greater } else { Ordering::Less };

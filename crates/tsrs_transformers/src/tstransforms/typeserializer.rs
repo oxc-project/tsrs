@@ -6,28 +6,28 @@
 use crate::*;
 use tsrs_checker::TypeReferenceSerializationKind;
 
-pub(crate) struct MetadataSerializer {
-    resolver: Resolver,
+pub(crate) struct MetadataSerializer<'db> {
+    resolver: Resolver<'db>,
     language_version: ScriptTarget,
     strict_null_checks: bool,
-    ec: Rc<EmitContext>,
-    c: Cell<MetadataSerializerContext>,
+    ec: Rc<EmitContext<'db>>,
+    c: Cell<MetadataSerializerContext<'db>>,
 }
 
 #[derive(Clone, Copy, Default)]
-pub struct MetadataSerializerContext {
-    pub(crate) current_lexical_scope: Option<P<Node>>,
-    pub(crate) current_name_scope: Option<P<Node>>,
+pub struct MetadataSerializerContext<'db> {
+    pub(crate) current_lexical_scope: Option<P<'db, Node<'db>>>,
+    pub(crate) current_name_scope: Option<P<'db, Node<'db>>>,
     pub(crate) serializing_conditional_type_branch: bool,
 }
 
 // typeserializer.go:26
-pub(crate) fn new_metadata_serializer(
-    resolver: Resolver,
-    ec: Rc<EmitContext>,
+pub(crate) fn new_metadata_serializer<'db>(
+    resolver: Resolver<'db>,
+    ec: Rc<EmitContext<'db>>,
     language_version: ScriptTarget,
     strict_null_checks: bool,
-) -> MetadataSerializer {
+) -> MetadataSerializer<'db> {
     MetadataSerializer {
         resolver,
         language_version,
@@ -37,19 +37,19 @@ pub(crate) fn new_metadata_serializer(
     }
 }
 
-impl MetadataSerializer {
+impl<'db> MetadataSerializer<'db> {
     // typeserializer.go:30
-    fn set_context(&self, ctx: MetadataSerializerContext) {
+    fn set_context(&self, ctx: MetadataSerializerContext<'db>) {
         self.c.set(ctx);
     }
 
     // typeserializer.go:34
     pub(crate) fn serialize_type_of_node(
         &self,
-        ctx: MetadataSerializerContext,
-        node: P<Node>,
-        container: Option<P<Node>>,
-    ) -> P<Node> {
+        ctx: MetadataSerializerContext<'db>,
+        node: P<'db, Node<'db>>,
+        container: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let old_ctx = self.c.get();
         self.c.set(ctx);
         let result = self.serialize_type_of_node_(node, container);
@@ -60,10 +60,10 @@ impl MetadataSerializer {
     // typeserializer.go:41
     pub(crate) fn serialize_parameter_types_of_node(
         &self,
-        ctx: MetadataSerializerContext,
-        node: P<Node>,
-        container: Option<P<Node>>,
-    ) -> P<Node> {
+        ctx: MetadataSerializerContext<'db>,
+        node: P<'db, Node<'db>>,
+        container: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let old_ctx = self.c.get();
         self.c.set(ctx);
         let result = self.serialize_parameter_types_of_node_(node, container);
@@ -74,9 +74,9 @@ impl MetadataSerializer {
     // typeserializer.go:48
     pub(crate) fn serialize_return_type_of_node(
         &self,
-        ctx: MetadataSerializerContext,
-        node: P<Node>,
-    ) -> P<Node> {
+        ctx: MetadataSerializerContext<'db>,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let old_ctx = self.c.get();
         self.c.set(ctx);
         let result = self.serialize_return_type_of_node_(node);
@@ -86,7 +86,9 @@ impl MetadataSerializer {
 }
 
 // typeserializer.go:55
-fn get_set_accessor_value_parameter(node: Option<P<Node>>) -> Option<P<Node>> {
+fn get_set_accessor_value_parameter<'db>(
+    node: Option<P<'db, Node<'db>>>,
+) -> Option<P<'db, Node<'db>>> {
     let node = node?;
     let parameters = node.parameters();
     if !parameters.is_empty() {
@@ -104,13 +106,18 @@ fn get_set_accessor_value_parameter(node: Option<P<Node>>) -> Option<P<Node>> {
  *
  * @internal
  */
-fn get_set_accessor_type_annotation_node(node: Option<P<Node>>) -> Option<P<Node>> {
+fn get_set_accessor_type_annotation_node<'db>(
+    node: Option<P<'db, Node<'db>>>,
+) -> Option<P<'db, Node<'db>>> {
     let p = get_set_accessor_value_parameter(node)?;
     p.type_node()
 }
 
 // typeserializer.go:78
-fn get_accessor_type_node(node: P<Node>, container: P<Node>) -> Option<P<Node>> {
+fn get_accessor_type_node<'db>(
+    node: P<'db, Node<'db>>,
+    container: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let accessors = ast::get_all_accessor_declarations(container.members(), node);
     let type_node = get_set_accessor_type_annotation_node(accessors.set_accessor);
     if type_node.is_some() {
@@ -122,13 +129,17 @@ fn get_accessor_type_node(node: P<Node>, container: P<Node>) -> Option<P<Node>> 
     None
 }
 
-impl MetadataSerializer {
+impl<'db> MetadataSerializer<'db> {
     // typeserializer.go:93
     /*
      * Serializes the type of a node for use with decorator type metadata.
      * @param node The node that should have its type serialized.
      */
-    fn serialize_type_of_node_(&self, node: P<Node>, container: Option<P<Node>>) -> P<Node> {
+    fn serialize_type_of_node_(
+        &self,
+        node: P<'db, Node<'db>>,
+        container: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         match node.kind() {
             Kind::PropertyDeclaration | Kind::Parameter => {
                 self.serialize_type_node(node.type_node())
@@ -150,10 +161,10 @@ impl MetadataSerializer {
      */
     fn serialize_parameter_types_of_node_(
         &self,
-        node: P<Node>,
-        container: Option<P<Node>>,
-    ) -> P<Node> {
-        let mut value_declaration: Option<P<Node>> = None;
+        node: P<'db, Node<'db>>,
+        container: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
+        let mut value_declaration: Option<P<'db, Node<'db>>> = None;
         if ast::is_class_like(node) {
             value_declaration = ast::get_first_constructor_with_body(node);
         } else if ast::is_function_like(node) && ast::node_is_present(node.body()) {
@@ -167,11 +178,14 @@ impl MetadataSerializer {
                 .new_array_literal_expression(self.ec.factory.new_node_list(vec![]), false);
         };
 
-        let mut expressions: Vec<P<Node>> = Vec::new();
+        let mut expressions: Vec<P<'db, Node<'db>>> = Vec::new();
         let parameters = get_parameters_of_decorated_declaration(value_declaration, container);
         expressions.extend(
-            parameters.map_or(&[] as &[P<Node>], |p| p.nodes()).iter().enumerate().filter_map(
-                |(i, parameter)| {
+            parameters
+                .map_or(&[] as &[P<'db, Node<'db>>], |p| p.nodes())
+                .iter()
+                .enumerate()
+                .filter_map(|(i, parameter)| {
                     let parameter = *parameter;
                     if i == 0
                         && ast::is_identifier(parameter.name().unwrap())
@@ -186,8 +200,7 @@ impl MetadataSerializer {
                     } else {
                         Some(self.serialize_type_of_node_(parameter, container))
                     }
-                },
-            ),
+                }),
         );
         self.ec
             .factory
@@ -196,10 +209,10 @@ impl MetadataSerializer {
 }
 
 // typeserializer.go:137
-fn get_parameters_of_decorated_declaration(
-    node: P<Node>,
-    container: Option<P<Node>>,
-) -> Option<P<NodeList>> {
+fn get_parameters_of_decorated_declaration<'db>(
+    node: P<'db, Node<'db>>,
+    container: Option<P<'db, Node<'db>>>,
+) -> Option<P<'db, NodeList<'db>>> {
     if let Some(container) = container
         && node.kind() == Kind::GetAccessor
     {
@@ -211,13 +224,13 @@ fn get_parameters_of_decorated_declaration(
     node.parameter_list()
 }
 
-impl MetadataSerializer {
+impl<'db> MetadataSerializer<'db> {
     // typeserializer.go:151
     /*
      * Serializes the return type of a node for use with decorator type metadata.
      * @param node The node that should have its return type serialized.
      */
-    fn serialize_return_type_of_node_(&self, node: P<Node>) -> P<Node> {
+    fn serialize_return_type_of_node_(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if ast::is_function_like(node) && node.type_node().is_some() {
             return self.serialize_type_node(node.type_node());
         } else if ast::is_async_function(node) {
@@ -245,7 +258,7 @@ impl MetadataSerializer {
      *
      * @param node The type node to serialize.
      */
-    fn serialize_type_node(&self, node: Option<P<Node>>) -> P<Node> {
+    fn serialize_type_node(&self, node: Option<P<'db, Node<'db>>>) -> P<'db, Node<'db>> {
         let Some(node) = node else {
             return self.ec.factory.new_identifier("Object");
         };
@@ -336,11 +349,11 @@ impl MetadataSerializer {
     // typeserializer.go:242
     fn serialize_union_or_intersection_constituents(
         &self,
-        types: &[P<Node>],
+        types: &[P<'db, Node<'db>>],
         is_intersection: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         // Note when updating logic here also update `getEntityNameForDecoratorMetadata` in checker.ts so that aliases can be marked as referenced
-        let mut serialized_type: Option<P<Node>> = None;
+        let mut serialized_type: Option<P<'db, Node<'db>>> = None;
         for type_node in types {
             let type_node = ast::skip_type_parentheses(*type_node);
             if type_node.kind() == Kind::NeverKeyword {
@@ -398,7 +411,10 @@ impl MetadataSerializer {
     }
 
     // typeserializer.go:295
-    fn serialize_literal_of_literal_type_node(&self, node: P<Node>) -> Option<P<Node>> {
+    fn serialize_literal_of_literal_type_node(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         match node.kind() {
             Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral => {
                 Some(self.ec.factory.new_identifier("String"))
@@ -427,7 +443,7 @@ impl MetadataSerializer {
      * Serializes a TypeReferenceNode to an appropriate JS constructor value for use with decorator type metadata.
      * @param node The type reference node.
      */
-    fn serialize_type_reference_node(&self, node: P<Node>) -> P<Node> {
+    fn serialize_type_reference_node(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let type_name = node.as_type_reference_node().type_name;
         let c = self.c.get();
         let serial_scope = c.current_name_scope.or(c.current_lexical_scope);
@@ -487,7 +503,7 @@ impl MetadataSerializer {
     }
 
     // typeserializer.go:388
-    fn serialize_big_int_constructor(&self) -> P<Node> {
+    fn serialize_big_int_constructor(&self) -> P<'db, Node<'db>> {
         if self.language_version >= ScriptTarget::ES2020 {
             return self.ec.factory.new_identifier("BigInt");
         }
@@ -505,7 +521,10 @@ impl MetadataSerializer {
      * Serializes an entity name as an expression for decorator type metadata.
      * @param node The entity name to serialize.
      */
-    fn serialize_entity_name_as_expression(&self, node: P<Node>) -> Option<P<Node>> {
+    fn serialize_entity_name_as_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         match node.kind() {
             Kind::Identifier => {
                 // Create a clone of the name with a new parent, and treat it as if it were
@@ -526,7 +545,7 @@ impl MetadataSerializer {
      * Serializes an qualified name as an expression for decorator type metadata.
      * @param node The qualified name to serialize.
      */
-    fn serialize_qualified_name_as_expression(&self, node: P<Node>) -> P<Node> {
+    fn serialize_qualified_name_as_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let qn = node.as_qualified_name();
         self.ec.factory.new_property_access_expression(
             self.serialize_entity_name_as_expression(qn.left).unwrap(),
@@ -541,7 +560,10 @@ impl MetadataSerializer {
      * Serializes an entity name which may not exist at runtime, but whose access shouldn't throw
      * @param node The entity name to serialize.
      */
-    fn serialize_entity_name_as_expression_fallback(&self, node: P<Node>) -> P<Node> {
+    fn serialize_entity_name_as_expression_fallback(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         if node.kind() == Kind::Identifier {
             // A -> typeof A !== "undefined" && A
             let copied = self.serialize_entity_name_as_expression(node).unwrap();
@@ -584,7 +606,11 @@ impl MetadataSerializer {
      * It's acceptable for this expression to result in `false` at runtime, as the result is intended to be
      * further checked by any containing expression.
      */
-    fn create_checked_value(&self, left: P<Node>, right: P<Node>) -> P<Node> {
+    fn create_checked_value(
+        &self,
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.ec.factory.new_logical_and_expression(
             self.ec.factory.new_strict_inequality_expression(
                 self.ec.factory.new_type_of_expression(left),
@@ -595,7 +621,11 @@ impl MetadataSerializer {
     }
 
     // typeserializer.go:474
-    fn equate_serialized_type_nodes(&self, left: P<Node>, right: P<Node>) -> bool {
+    fn equate_serialized_type_nodes(
+        &self,
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+    ) -> bool {
         // temp vars used in fallback
         if is_generated_identifier(&self.ec, left) {
             return is_generated_identifier(&self.ec, right);

@@ -29,12 +29,12 @@ bitflags::bitflags! {
 }
 
 // codeactions_missingmemberfixer.go:26
-pub struct MissingMemberFixer<'a> {
-    change_tracker: &'a change::Tracker,
-    type_checker: &'a mut Checker,
-    program: &'a Program,
+pub struct MissingMemberFixer<'db, 'a> {
+    change_tracker: &'a change::Tracker<'db>,
+    type_checker: &'a mut Checker<'db>,
+    program: &'a Program<'db>,
     preferences: UserPreferences,
-    import_adder: Option<&'a mut (dyn ImportAdder + 'static)>,
+    import_adder: Option<&'a mut (dyn ImportAdder<'db> + 'db)>,
     #[expect(
         dead_code,
         reason = "Go reads it for Method_not_implemented.Localize(f.locale); Message::localize has no locale parameter (English only)"
@@ -43,24 +43,24 @@ pub struct MissingMemberFixer<'a> {
 }
 
 // codeactions_missingmemberfixer.go:35
-pub fn new_missing_member_fixer<'a>(
-    change_tracker: &'a change::Tracker,
-    program: &'a Program,
-    type_checker: &'a mut Checker,
+pub fn new_missing_member_fixer<'db, 'a>(
+    change_tracker: &'a change::Tracker<'db>,
+    program: &'a Program<'db>,
+    type_checker: &'a mut Checker<'db>,
     preferences: UserPreferences,
-    import_adder: Option<&'a mut (dyn ImportAdder + 'static)>,
+    import_adder: Option<&'a mut (dyn ImportAdder<'db> + 'db)>,
     locale: Locale,
-) -> MissingMemberFixer<'a> {
+) -> MissingMemberFixer<'db, 'a> {
     MissingMemberFixer { change_tracker, type_checker, program, preferences, import_adder, locale }
 }
 
-impl<'a> MissingMemberFixer<'a> {
-    fn factory(&self) -> &'a NodeFactory {
+impl<'db, 'a> MissingMemberFixer<'db, 'a> {
+    fn factory(&self) -> &'a NodeFactory<'db> {
         &self.change_tracker.node_factory
     }
 
     // codeactions_missingmemberfixer.go:46
-    fn create_node_builder(&self) -> (std::rc::Rc<NodeBuilder>, IdToSymbol) {
+    fn create_node_builder(&self) -> (std::rc::Rc<NodeBuilder<'db>>, IdToSymbol<'db>) {
         let id_to_symbol = IdToSymbol::default();
         let node_builder = checker::new_node_builder_ex(
             self.type_checker,
@@ -73,13 +73,13 @@ impl<'a> MissingMemberFixer<'a> {
     // codeactions_missingmemberfixer.go:52
     pub(crate) fn create_member_from_symbol(
         &mut self,
-        symbol: P<Symbol>,
-        enclosing_declaration: P<Node>,
-        source_file: P<SourceFile>,
-        body: Option<P<Node>>,
+        symbol: P<'db, Symbol<'db>>,
+        enclosing_declaration: P<'db, Node<'db>>,
+        source_file: P<'db, SourceFile<'db>>,
+        body: Option<P<'db, Node<'db>>>,
         preserve_optional: preserveOptionalFlags,
         abstract_: bool,
-    ) -> Vec<P<Node>> {
+    ) -> Vec<P<'db, Node<'db>>> {
         let declarations = symbol.declarations();
         let declaration = declarations.first().copied();
 
@@ -110,19 +110,20 @@ impl<'a> MissingMemberFixer<'a> {
             .get_type_of_symbol_at_location(symbol, Some(enclosing_declaration))
             .unwrap();
         let t = self.type_checker.get_widened_type_exported(type_of_symbol);
-        let mut nodes: Vec<P<Node>> = Vec::new();
+        let mut nodes: Vec<P<'db, Node<'db>>> = Vec::new();
 
         match kind {
             Kind::PropertySignature | Kind::PropertyDeclaration => {
                 let (node_builder, id_to_symbol) = self.create_node_builder();
                 let type_node = self.create_type_node(
+                    source_file.db,
                     t,
                     enclosing_declaration,
                     flags,
                     &node_builder,
                     &id_to_symbol,
                 );
-                let mut question_token: Option<P<Node>> = None;
+                let mut question_token: Option<P<'db, Node<'db>>> = None;
                 if optional && preserve_optional.intersects(preserveOptionalFlags::Property) {
                     question_token = Some(self.factory().new_token(Kind::QuestionToken));
                 }
@@ -144,7 +145,7 @@ impl<'a> MissingMemberFixer<'a> {
                 let (node_builder, id_to_symbol) = self.create_node_builder();
                 let accessors =
                     ast::get_all_accessor_declarations(symbol.declarations(), declaration.unwrap());
-                let mut ordered_accessors: Vec<P<Node>> = Vec::new();
+                let mut ordered_accessors: Vec<P<'db, Node<'db>>> = Vec::new();
                 ordered_accessors.push(accessors.first_accessor);
                 if let Some(second_accessor) = accessors.second_accessor {
                     ordered_accessors.push(second_accessor);
@@ -153,13 +154,19 @@ impl<'a> MissingMemberFixer<'a> {
                 nodes = ordered_accessors.into_iter().fold(nodes, |mut nodes, accessor| {
                     if ast::is_get_accessor_declaration(accessor) {
                         let type_node = self.create_type_node(
+                            source_file.db,
                             t,
                             enclosing_declaration,
                             flags,
                             &node_builder,
                             &id_to_symbol,
                         );
-                        let body = self.create_body(body, quote_preference, signature_only);
+                        let body = self.create_body(
+                            source_file.db,
+                            body,
+                            quote_preference,
+                            signature_only,
+                        );
                         nodes.push(self.factory().new_get_accessor_declaration(
                             modifiers,
                             create_property_name(
@@ -182,6 +189,7 @@ impl<'a> MissingMemberFixer<'a> {
                         };
 
                         let type_node = self.create_type_node(
+                            source_file.db,
                             t,
                             enclosing_declaration,
                             flags,
@@ -196,7 +204,12 @@ impl<'a> MissingMemberFixer<'a> {
                             1,
                             ast::is_in_js_file(enclosing_declaration),
                         );
-                        let body = self.create_body(body, quote_preference, signature_only);
+                        let body = self.create_body(
+                            source_file.db,
+                            body,
+                            quote_preference,
+                            signature_only,
+                        );
                         nodes.push(self.factory().new_set_accessor_declaration(
                             modifiers,
                             create_property_name(
@@ -226,7 +239,8 @@ impl<'a> MissingMemberFixer<'a> {
                 }
 
                 if declarations.len() == 1 {
-                    let body = self.create_body(body, quote_preference, signature_only);
+                    let body =
+                        self.create_body(source_file.db, body, quote_preference, signature_only);
                     let method = self.create_signature_declaration_from_signature(
                         signatures[0],
                         Kind::MethodDeclaration,
@@ -270,8 +284,12 @@ impl<'a> MissingMemberFixer<'a> {
                     let signature = self
                         .type_checker
                         .get_signature_from_declaration_exported(*declarations.last().unwrap());
-                    let body =
-                        self.create_body(body, quote_preference, false /*signatureOnly*/);
+                    let body = self.create_body(
+                        source_file.db,
+                        body,
+                        quote_preference,
+                        false, /*signatureOnly*/
+                    );
                     let method = self.create_signature_declaration_from_signature(
                         signature,
                         Kind::MethodDeclaration,
@@ -287,6 +305,7 @@ impl<'a> MissingMemberFixer<'a> {
                     }
                 } else {
                     let method = self.create_signature_declaration_from_signatures(
+                        source_file.db,
                         &signatures,
                         declaration_name,
                         preserve_optional,
@@ -307,7 +326,7 @@ impl<'a> MissingMemberFixer<'a> {
     }
 
     // codeactions_missingmemberfixer.go:170
-    fn get_call_signatures(&mut self, t: P<Type>) -> Vec<P<Signature>> {
+    fn get_call_signatures(&mut self, t: P<'db, Type<'db>>) -> Vec<P<'db, Signature<'db>>> {
         if t.is_union() {
             let mut result = Vec::new();
             result.extend(
@@ -323,12 +342,13 @@ impl<'a> MissingMemberFixer<'a> {
     // codeactions_missingmemberfixer.go:177
     fn create_type_node(
         &mut self,
-        t: P<Type>,
-        enclosing_declaration: P<Node>,
+        db: tsrs_ast::Db<'db>,
+        t: P<'db, Type<'db>>,
+        enclosing_declaration: P<'db, Node<'db>>,
         flags: Flags,
-        node_builder: &NodeBuilder,
-        id_to_symbol: &IdToSymbol,
-    ) -> Option<P<Node>> {
+        node_builder: &NodeBuilder<'db>,
+        id_to_symbol: &IdToSymbol<'db>,
+    ) -> Option<P<'db, Node<'db>>> {
         let type_node = node_builder.type_to_type_node(
             self.type_checker,
             t,
@@ -337,15 +357,15 @@ impl<'a> MissingMemberFixer<'a> {
             InternalFlags::None,
             None, /*tracker*/
         );
-        self.import_type_node(type_node, id_to_symbol)
+        self.import_type_node(db, type_node, id_to_symbol)
     }
 
     // codeactions_missingmemberfixer.go:181
     fn create_modifiers(
         &self,
-        symbol: P<Symbol>,
-        declaration: Option<P<Node>>,
-    ) -> Option<P<ast::ModifierList>> {
+        symbol: P<'db, Symbol<'db>>,
+        declaration: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, ast::ModifierList<'db>>> {
         let mut modifier_flags = ModifierFlags::None;
         if let Some(declaration) = declaration {
             let effective = checker::get_declaration_modifier_flags_from_symbol_exported(symbol);
@@ -375,7 +395,7 @@ impl<'a> MissingMemberFixer<'a> {
     }
 
     // codeactions_missingmemberfixer.go:204
-    fn should_add_override_keyword(&self, declaration: Option<P<Node>>) -> bool {
+    fn should_add_override_keyword(&self, declaration: Option<P<'db, Node<'db>>>) -> bool {
         declaration.is_some()
             && self.program.options().no_implicit_override.is_true()
             && ast::has_abstract_modifier(declaration.unwrap())
@@ -384,15 +404,15 @@ impl<'a> MissingMemberFixer<'a> {
     // codeactions_missingmemberfixer.go:208
     fn create_signature_declaration_from_signature(
         &mut self,
-        signature: P<Signature>,
+        signature: P<'db, Signature<'db>>,
         kind: Kind,
-        source_file: P<SourceFile>,
-        enclosing_declaration: P<Node>,
-        body: Option<P<Node>>,
-        modifiers: Option<P<ast::ModifierList>>,
-        name: Option<P<Node>>,
+        source_file: P<'db, SourceFile<'db>>,
+        enclosing_declaration: P<'db, Node<'db>>,
+        body: Option<P<'db, Node<'db>>>,
+        modifiers: Option<P<'db, ast::ModifierList<'db>>>,
+        name: Option<P<'db, Node<'db>>>,
         optional: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let quote_preference = lsutil::get_quote_preference(source_file, &self.preferences);
         let mut flags = Flags::NoTruncation | Flags::SuppressAnyReturnType | Flags::AllowEmptyTuple;
         if quote_preference == QuotePreference::Single {
@@ -424,12 +444,14 @@ impl<'a> MissingMemberFixer<'a> {
 
                     let mut constraint = type_parameter.constraint;
                     if constraint.is_some() {
-                        constraint = self.import_type_node(constraint, &id_to_symbol);
+                        constraint =
+                            self.import_type_node(source_file.db, constraint, &id_to_symbol);
                     }
 
                     let mut default_type = type_parameter.default_type;
                     if default_type.is_some() {
-                        default_type = self.import_type_node(default_type, &id_to_symbol);
+                        default_type =
+                            self.import_type_node(source_file.db, default_type, &id_to_symbol);
                     }
 
                     self.factory().update_type_parameter_declaration(
@@ -453,7 +475,8 @@ impl<'a> MissingMemberFixer<'a> {
                 let parameter = p.as_parameter_declaration();
                 let mut parameter_type_node = parameter.type_();
                 if parameter_type_node.is_some() {
-                    parameter_type_node = self.import_type_node(parameter_type_node, &id_to_symbol);
+                    parameter_type_node =
+                        self.import_type_node(source_file.db, parameter_type_node, &id_to_symbol);
                 }
 
                 self.factory().update_parameter_declaration(
@@ -470,10 +493,10 @@ impl<'a> MissingMemberFixer<'a> {
         }
 
         if type_node.is_some() {
-            type_node = self.import_type_node(type_node, &id_to_symbol);
+            type_node = self.import_type_node(source_file.db, type_node, &id_to_symbol);
         }
 
-        let mut question_token: Option<P<Node>> = None;
+        let mut question_token: Option<P<'db, Node<'db>>> = None;
         if optional {
             question_token = Some(self.factory().new_token(Kind::QuestionToken));
         }
@@ -551,14 +574,15 @@ impl<'a> MissingMemberFixer<'a> {
     // codeactions_missingmemberfixer.go:305
     fn create_signature_declaration_from_signatures(
         &mut self,
-        signatures: &[P<Signature>],
-        name: Option<P<Node>>,
+        db: tsrs_ast::Db<'db>,
+        signatures: &[P<'db, Signature<'db>>],
+        name: Option<P<'db, Node<'db>>>,
         optional: bool,
-        modifiers: Option<P<ast::ModifierList>>,
+        modifiers: Option<P<'db, ast::ModifierList<'db>>>,
         quote_preference: QuotePreference,
-        body: Option<P<Node>>,
-        enclosing_declaration: P<Node>,
-    ) -> Option<P<Node>> {
+        body: Option<P<'db, Node<'db>>>,
+        enclosing_declaration: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if signatures.is_empty() {
             return None;
         }
@@ -605,7 +629,7 @@ impl<'a> MissingMemberFixer<'a> {
                 rest_parameter_name.clone_from(&parameter_names[max_non_rest_args]);
             }
 
-            let mut question_token: Option<P<Node>> = None;
+            let mut question_token: Option<P<'db, Node<'db>>> = None;
             if max_non_rest_args >= min_argument_count {
                 question_token = Some(factory.new_token(Kind::QuestionToken));
             }
@@ -614,7 +638,7 @@ impl<'a> MissingMemberFixer<'a> {
                 factory.new_parameter_declaration(
                     None, /*modifiers*/
                     Some(factory.new_token(Kind::DotDotDotToken)),
-                    factory.new_identifier(alloc_str(&rest_parameter_name)),
+                    factory.new_identifier(alloc_str(db, &rest_parameter_name)),
                     question_token,
                     Some(
                         factory.new_array_type_node(
@@ -641,12 +665,13 @@ impl<'a> MissingMemberFixer<'a> {
         let question_token =
             if optional { Some(factory.new_token(Kind::QuestionToken)) } else { None };
         let return_type = self.get_return_type_from_signatures(
+            db,
             signatures,
             enclosing_declaration,
             &node_builder,
             &id_to_symbol,
         );
-        let body = self.create_body(body, quote_preference, false /*signatureOnly*/);
+        let body = self.create_body(db, body, quote_preference, false /*signatureOnly*/);
         let factory = self.factory();
         Some(factory.new_method_declaration(
             modifiers,
@@ -664,16 +689,17 @@ impl<'a> MissingMemberFixer<'a> {
     // codeactions_missingmemberfixer.go:359
     fn get_return_type_from_signatures(
         &mut self,
-        signatures: &[P<Signature>],
-        enclosing_declaration: P<Node>,
-        node_builder: &NodeBuilder,
-        id_to_symbol: &IdToSymbol,
-    ) -> Option<P<Node>> {
+        db: tsrs_ast::Db<'db>,
+        signatures: &[P<'db, Signature<'db>>],
+        enclosing_declaration: P<'db, Node<'db>>,
+        node_builder: &NodeBuilder<'db>,
+        id_to_symbol: &IdToSymbol<'db>,
+    ) -> Option<P<'db, Node<'db>>> {
         if signatures.is_empty() {
             return None;
         }
 
-        let mut return_types: Vec<P<Type>> = Vec::with_capacity(signatures.len());
+        let mut return_types: Vec<P<'db, Type<'db>>> = Vec::with_capacity(signatures.len());
         return_types.extend(
             signatures.iter().map(|&signature| {
                 self.type_checker.get_return_type_of_signature_exported(signature)
@@ -689,21 +715,26 @@ impl<'a> MissingMemberFixer<'a> {
             InternalFlags::AllowUnresolvedNames,
             None, /*typeArguments*/
         );
-        self.import_type_node(type_node, id_to_symbol)
+        self.import_type_node(db, type_node, id_to_symbol)
     }
 
     // codeactions_missingmemberfixer.go:373
     fn import_type_node(
         &mut self,
-        type_node: Option<P<Node>>,
-        id_to_symbol: &IdToSymbol,
-    ) -> Option<P<Node>> {
+        db: tsrs_ast::Db<'db>,
+        type_node: Option<P<'db, Node<'db>>>,
+        id_to_symbol: &IdToSymbol<'db>,
+    ) -> Option<P<'db, Node<'db>>> {
         if type_node.is_none() || self.import_adder.is_none() {
             return type_node;
         }
 
         let (imported_type_node, symbols) =
-            autoimport::try_get_auto_importable_reference_from_type_node(type_node, id_to_symbol);
+            autoimport::try_get_auto_importable_reference_from_type_node(
+                db,
+                type_node,
+                id_to_symbol,
+            );
         if imported_type_node.is_some() {
             for symbol in symbols {
                 let Some(export_symbol) = self.get_exported_symbol(symbol) else {
@@ -719,8 +750,8 @@ impl<'a> MissingMemberFixer<'a> {
         }
 
         // Go iterates the idToSymbol map (random order).
-        let mut seen: FxHashSet<P<Symbol>> = FxHashSet::default();
-        let symbols: Vec<P<Symbol>> = id_to_symbol.borrow().values().copied().collect();
+        let mut seen: FxHashSet<P<'db, Symbol<'db>>> = FxHashSet::default();
+        let symbols: Vec<P<'db, Symbol<'db>>> = id_to_symbol.borrow().values().copied().collect();
         for symbol in symbols {
             if !seen.insert(symbol) {
                 continue;
@@ -738,7 +769,7 @@ impl<'a> MissingMemberFixer<'a> {
     }
 
     // codeactions_missingmemberfixer.go:405
-    fn get_exported_symbol(&mut self, symbol: P<Symbol>) -> Option<P<Symbol>> {
+    fn get_exported_symbol(&mut self, symbol: P<'db, Symbol<'db>>) -> Option<P<'db, Symbol<'db>>> {
         let symbol = self.type_checker.get_export_symbol_of_symbol(symbol);
         symbol.parent()?;
         Some(symbol)
@@ -747,11 +778,11 @@ impl<'a> MissingMemberFixer<'a> {
     // codeactions_missingmemberfixer.go:413
     pub(crate) fn create_index_signature_declaration_from_type(
         &mut self,
-        class_declaration: P<Node>,
-        implemented_type: P<Type>,
-        key_type: P<Type>,
-    ) -> Option<P<Node>> {
-        let index_info: P<IndexInfo> =
+        class_declaration: P<'db, Node<'db>>,
+        implemented_type: P<'db, Type<'db>>,
+        key_type: P<'db, Type<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
+        let index_info: P<'db, IndexInfo<'db>> =
             self.type_checker.get_index_info_of_type_exported(implemented_type, key_type)?;
 
         let builder = checker::new_node_builder(
@@ -771,22 +802,27 @@ impl<'a> MissingMemberFixer<'a> {
     // codeactions_missingmemberfixer.go:423
     fn create_body(
         &self,
-        body: Option<P<Node>>,
+        db: tsrs_ast::Db<'db>,
+        body: Option<P<'db, Node<'db>>>,
         quote_preference: QuotePreference,
         signature_only: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         if signature_only {
             return None;
         }
         let body = self.factory().deep_clone_node(body);
         if body.is_none() {
-            return Some(self.create_stubbed_method_body(quote_preference));
+            return Some(self.create_stubbed_method_body(db, quote_preference));
         }
         body
     }
 
     // codeactions_missingmemberfixer.go:434
-    fn create_stubbed_method_body(&self, quote_preference: QuotePreference) -> P<Node> {
+    fn create_stubbed_method_body(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        quote_preference: QuotePreference,
+    ) -> P<'db, Node<'db>> {
         let mut token_flags = TokenFlags::None;
         if quote_preference == QuotePreference::Single {
             token_flags = TokenFlags::SingleQuote;
@@ -798,7 +834,7 @@ impl<'a> MissingMemberFixer<'a> {
                 factory.new_identifier("Error"),
                 None, /*typeArguments*/
                 Some(factory.new_node_list(vec![factory.new_string_literal(
-                    alloc_str(&diagnostics::METHOD_NOT_IMPLEMENTED.localize(&[])),
+                    alloc_str(db, &diagnostics::METHOD_NOT_IMPLEMENTED.localize(&[])),
                     token_flags,
                 )])),
             ))]),
@@ -808,14 +844,14 @@ impl<'a> MissingMemberFixer<'a> {
 }
 
 // codeactions_missingmemberfixer.go:451
-pub fn create_dummy_parameters(
-    factory: &NodeFactory,
+pub fn create_dummy_parameters<'db>(
+    factory: &NodeFactory<'db>,
     arg_count: usize,
     names: &[String],
-    types: &[Option<P<Node>>],
+    types: &[Option<P<'db, Node<'db>>>],
     min_argument_count: usize,
     in_js: bool,
-) -> P<NodeList> {
+) -> P<'db, NodeList<'db>> {
     let mut parameters = Vec::with_capacity(arg_count);
     let mut parameter_name_counts: FxHashMap<String, usize> = FxHashMap::default();
 
@@ -834,7 +870,7 @@ pub fn create_dummy_parameters(
             parameter_name += &count.to_string();
         }
 
-        let mut question_token: Option<P<Node>> = None;
+        let mut question_token: Option<P<'db, Node<'db>>> = None;
         if i >= min_argument_count {
             question_token = Some(factory.new_token(Kind::QuestionToken));
         }
@@ -849,7 +885,7 @@ pub fn create_dummy_parameters(
         parameters.push(factory.new_parameter_declaration(
             None, /*modifiers*/
             None, /*dotDotDotToken*/
-            factory.new_identifier(alloc_str(&parameter_name)),
+            factory.new_identifier(alloc_str(factory.db, &parameter_name)),
             question_token,
             type_node,
             None, /*initializer*/
@@ -859,14 +895,14 @@ pub fn create_dummy_parameters(
 }
 
 // codeactions_missingmemberfixer.go:489
-pub fn create_declaration_name(
-    factory: &NodeFactory,
-    type_checker: &Checker,
-    symbol: Option<P<Symbol>>,
-    declaration: Option<P<Node>>,
+pub fn create_declaration_name<'db>(
+    factory: &NodeFactory<'db>,
+    type_checker: &Checker<'db>,
+    symbol: Option<P<'db, Symbol<'db>>>,
+    declaration: Option<P<'db, Node<'db>>>,
     quote_preference: QuotePreference,
-) -> Option<P<Node>> {
-    let property_name = |name: &'static str| {
+) -> Option<P<'db, Node<'db>>> {
+    let property_name = |name: &'db str| {
         if tsrs_scanner::is_identifier_text(name, tsrs_core::LanguageVariant::Standard) {
             factory.new_identifier(name)
         } else {
@@ -887,7 +923,8 @@ pub fn create_declaration_name(
         if let Some(number) = name_type
             && number.flags().intersects(checker::TypeFlags::NumberLiteral)
         {
-            let name = alloc_str(&checker::get_property_name_from_type_exported(number));
+            let name =
+                alloc_str(factory.db, &checker::get_property_name_from_type_exported(number));
             if let Some(digits) = name.strip_prefix('-') {
                 return Some(factory.new_computed_property_name(
                     factory.new_prefix_unary_expression(
@@ -901,9 +938,10 @@ pub fn create_declaration_name(
         if let Some(name_type) = name_type
             && checker::is_type_usable_as_property_name_exported(name_type)
         {
-            return Some(property_name(alloc_str(&checker::get_property_name_from_type_exported(
-                name_type,
-            ))));
+            return Some(property_name(alloc_str(
+                factory.db,
+                &checker::get_property_name_from_type_exported(name_type),
+            )));
         }
     }
     if let Some(declaration) = declaration
@@ -918,11 +956,11 @@ pub fn create_declaration_name(
 }
 
 // codeactions_missingmemberfixer.go:505
-pub fn create_property_name(
-    factory: &NodeFactory,
-    node: P<Node>,
+pub fn create_property_name<'db>(
+    factory: &NodeFactory<'db>,
+    node: P<'db, Node<'db>>,
     quote_preference: QuotePreference,
-) -> P<Node> {
+) -> P<'db, Node<'db>> {
     if ast::is_identifier(node) && node.text() == "constructor" {
         let mut token_flags = TokenFlags::None;
         if quote_preference == QuotePreference::Single {

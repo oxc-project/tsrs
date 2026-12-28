@@ -47,24 +47,24 @@ pub const CLASS_MEMBERS: u8 = 5;
 
 /// The binder state where the binder skipped a lazy member list (`tsrs_binder`).
 #[derive(Clone, Copy)]
-pub struct LazyBindContext {
-    pub container: Option<P<Node>>,
-    pub this_container: Option<P<Node>>,
-    pub block_scope_container: Option<P<Node>>,
-    pub last_container: Option<P<Node>>,
-    pub current_flow: Option<P<FlowNode>>,
-    pub unreachable_flow: P<FlowNode>,
+pub struct LazyBindContext<'db> {
+    pub container: Option<P<'db, Node<'db>>>,
+    pub this_container: Option<P<'db, Node<'db>>>,
+    pub block_scope_container: Option<P<'db, Node<'db>>>,
+    pub last_container: Option<P<'db, Node<'db>>>,
+    pub current_flow: Option<P<'db, FlowNode<'db>>>,
+    pub unreachable_flow: P<'db, FlowNode<'db>>,
 }
 
-pub struct LazyNodeList {
+pub struct LazyNodeList<'db> {
     state: AtomicU8,
     /// The parsing context of the list (`tsrs_parser`'s `ParsingContext`: type or class members).
     pub parsing_context: u8,
     /// The forcing thread (`thread_token`).
     forcer: AtomicU64,
-    nodes: OnceLock<&'static [P<Node>]>,
+    nodes: OnceLock<&'db [P<'db, Node<'db>>]>,
     /// Set right after the parser creates the owner node (the list is parsed first).
-    owner: OnceLock<P<Node>>,
+    owner: OnceLock<P<'db, Node<'db>>>,
     /// `pos` / `end` of the list (its `loc`); the parser resumes at `pos`, the end of the `{` token.
     pub pos: u32,
     pub end: u32,
@@ -72,13 +72,14 @@ pub struct LazyNodeList {
     pub context_flags: NodeFlags,
     pub parsing_contexts: u32,
     /// Set by the binder before `DEFERRED`.
-    bind: OnceLock<P<LazyBindContext>>,
+    bind: OnceLock<P<'db, LazyBindContext<'db>>>,
 }
 
 /// Parses a lazy list again (the parser hook): returns its members, parents set to the owner.
-pub type ParseHook = fn(&LazyNodeList, P<SourceFile>) -> &'static [P<Node>];
+pub type ParseHook =
+    for<'db> fn(&LazyNodeList<'db>, P<'db, SourceFile<'db>>) -> &'db [P<'db, Node<'db>>];
 /// Binds the members of a lazy list with its recorded binder state (the binder hook).
-pub type BindHook = fn(&LazyNodeList, P<SourceFile>, &[P<Node>]);
+pub type BindHook = for<'db> fn(&LazyNodeList<'db>, P<'db, SourceFile<'db>>, &[P<'db, Node<'db>>]);
 
 static PARSE_HOOK: OnceLock<ParseHook> = OnceLock::new();
 static BIND_HOOK: OnceLock<BindHook> = OnceLock::new();
@@ -100,7 +101,7 @@ static WAIT: [(Mutex<()>, Condvar); 64] = [const { (Mutex::new(()), Condvar::new
 /// `pause` takes about a hundred cycles.
 const SPINS: u32 = 256;
 
-fn wait_stripe(record: &LazyNodeList) -> &'static (Mutex<()>, Condvar) {
+fn wait_stripe(record: &LazyNodeList<'_>) -> &'static (Mutex<()>, Condvar) {
     &WAIT[(std::ptr::from_ref(record).addr() >> 6) % WAIT.len()]
 }
 
@@ -111,14 +112,14 @@ fn thread_token() -> u64 {
     TOKEN.with(|t| std::ptr::from_ref(t).addr() as u64)
 }
 
-impl LazyNodeList {
+impl<'db> LazyNodeList<'db> {
     pub fn new(
         pos: u32,
         end: u32,
         parsing_context: u8,
         context_flags: NodeFlags,
         parsing_contexts: u32,
-    ) -> LazyNodeList {
+    ) -> LazyNodeList<'db> {
         LazyNodeList {
             state: AtomicU8::new(PENDING),
             parsing_context,
@@ -147,16 +148,16 @@ impl LazyNodeList {
     }
 
     /// The owner is set once, right after the parser creates the owner node.
-    pub fn set_owner(&self, owner: P<Node>) {
+    pub fn set_owner(&self, owner: P<'db, Node<'db>>) {
         self.owner.set(owner).expect("lazy list owner already set");
     }
 
-    pub fn owner(&self) -> P<Node> {
+    pub fn owner(&self) -> P<'db, Node<'db>> {
         *self.owner.get().expect("a lazy list's owner")
     }
 
     /// Binder: the list was skipped in this state; the next reader parses and binds it.
-    pub fn defer(&self, ctx: P<LazyBindContext>) {
+    pub fn defer(&self, ctx: P<'db, LazyBindContext<'db>>) {
         self.bind.set(ctx).expect("lazy list already deferred");
         // Release: publishes `bind` with the state (the program is also shared only after binding).
         self.state.store(DEFERRED, Ordering::Release);
@@ -171,13 +172,13 @@ impl LazyNodeList {
         }
     }
 
-    pub fn bind_context(&self) -> Option<P<LazyBindContext>> {
+    pub fn bind_context(&self) -> Option<P<'db, LazyBindContext<'db>>> {
         self.bind.get().copied()
     }
 
     /// Binder (while the file is bound, in a state the record cannot replay): parse the list now; the caller binds it
     /// right where it is, as if it had never been lazy.
-    pub fn parse_now(&self, file: P<SourceFile>) -> &[P<Node>] {
+    pub fn parse_now(&self, file: P<'db, SourceFile<'db>>) -> &[P<'db, Node<'db>>] {
         let nodes = (PARSE_HOOK.get().expect("lazy list parse hook"))(self, file);
         self.nodes.set(nodes).expect("lazy list already parsed");
         // Release: pairs with the Acquire loads of readers (the program is also shared only after binding).
@@ -189,7 +190,7 @@ impl LazyNodeList {
     /// binder read the list then).
     #[cold]
     #[inline(never)]
-    pub(crate) fn force_nodes(&self) -> &'static [P<Node>] {
+    pub(crate) fn force_nodes(&self) -> &'db [P<'db, Node<'db>>] {
         loop {
             // Acquire: pairs with the Release store of `DONE`, which publishes `nodes` and what the binder wrote.
             match self.state.load(Ordering::Acquire) {
@@ -249,7 +250,7 @@ impl LazyNodeList {
         }
     }
 
-    fn force(&self, bind: bool) -> &'static [P<Node>] {
+    fn force(&self, bind: bool) -> &'db [P<'db, Node<'db>>] {
         let file = crate::utilities_1::get_source_file_of_node(Some(self.owner()))
             .expect("a lazy list's file");
         // The reader may be inside a scratch region or another allocation scope: the tree is shared and permanent.
@@ -286,7 +287,11 @@ impl LazyNodeList {
 
     /// Binder (while the file is bound): a declaration that fills one of the owner symbol's tables merges into it,
     /// so the deferred list is parsed and bound by `bind` now, before the merge.
-    pub fn force_inline(&self, file: P<SourceFile>, bind: &mut dyn FnMut(&'static [P<Node>])) {
+    pub fn force_inline(
+        &self,
+        file: P<'db, SourceFile<'db>>,
+        bind: &mut dyn FnMut(&'db [P<'db, Node<'db>>]),
+    ) {
         // Acquire: as in `force_nodes` (the binder of this file made the earlier transitions, on this thread).
         if self
             .state

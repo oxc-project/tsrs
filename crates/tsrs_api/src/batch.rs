@@ -100,7 +100,7 @@ fn encode_batch_response(method: &str, result: &str, error: Option<&str>) -> Str
     out
 }
 
-impl Session {
+impl Session<'_> {
     /// Go `handleBatchRequest`.
     fn handle_batch_request(&self, request: &Value, raw_params: Option<Vec<u8>>) -> String {
         let p = Params(request);

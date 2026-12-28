@@ -5,10 +5,10 @@ use tsrs_ast::Kind;
 use super::*;
 
 // rulesmap.go:11
-pub(crate) fn get_rules(
-    context: &FormattingContext,
-    mut rules: Vec<&'static RuleImpl>,
-) -> Vec<&'static RuleImpl> {
+pub(crate) fn get_rules<'db>(
+    context: &FormattingContext<'db>,
+    mut rules: Vec<&'db RuleImpl<'db>>,
+) -> Vec<&'db RuleImpl<'db>> {
     let map = get_rules_map();
     let bucket = &map.buckets
         [get_rule_bucket_index(context.current_token_span.kind, context.next_token_span.kind)];
@@ -68,19 +68,19 @@ fn get_rule_action_exclusion(rule_action: RuleAction) -> RuleAction {
 }
 
 // Every bucket indexes the same immutable rules, including their owned context predicates.
-struct RulesMap {
-    rules: Vec<RuleImpl>,
+struct RulesMap<'db> {
+    rules: Vec<RuleImpl<'db>>,
     buckets: Vec<Vec<u16>>,
 }
 
 // rulesmap.go:66
-fn get_rules_map() -> &'static RulesMap {
-    static RULES_MAP: OnceLock<RulesMap> = OnceLock::new();
+fn get_rules_map<'db>() -> &'db RulesMap<'db> {
+    static RULES_MAP: OnceLock<RulesMap<'static>> = OnceLock::new();
     RULES_MAP.get_or_init(build_rules_map)
 }
 
 // rulesmap.go:68
-fn build_rules_map() -> RulesMap {
+fn build_rules_map<'db>() -> RulesMap<'db> {
     let specs = get_all_rules();
     let mut rules = Vec::with_capacity(specs.len());
     let mut buckets = vec![Vec::new(); MAP_ROW_LENGTH * MAP_ROW_LENGTH];
@@ -138,7 +138,7 @@ impl RulesPosition {
 fn add_rule(
     rules: &mut Vec<u16>,
     id: u16,
-    rule: &RuleImpl,
+    rule: &RuleImpl<'_>,
     specific_tokens: bool,
     construction_state: &mut u32,
 ) {

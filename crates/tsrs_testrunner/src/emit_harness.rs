@@ -88,8 +88,8 @@ impl FS for OutputRecorderFS {
 
 /// The outputs of an emitting compilation (Go `CompilationResult.JS/DTS/Maps` and `Repeat`).
 #[derive(Default)]
-pub struct EmitOutputs {
-    pub(crate) emit_result: compiler::EmitResult,
+pub struct EmitOutputs<'db> {
+    pub(crate) emit_result: compiler::EmitResult<'db>,
     pub(crate) js: IndexMap<String, TestFile>,
     pub(crate) dts: IndexMap<String, TestFile>,
     pub(crate) maps: IndexMap<String, TestFile>,
@@ -100,12 +100,14 @@ pub struct EmitOutputs {
 
 // harnessutil.go:626 (from the pre-emit program on). Returns the diagnostics and the emit result of the post-emit
 // program.
-pub(crate) fn compile_files_with_host_emit(
-    host: &Arc<dyn CompilerHost>,
-    config: P<ParsedCommandLine>,
+pub(crate) fn compile_files_with_host_emit<'db>(
+    db: crate::compile::TestDb<'db>,
+    host: &Arc<dyn CompilerHost<'db> + 'db>,
+    config: P<'db, ParsedCommandLine<'db>>,
     harness_options: &HarnessOptions,
-    create_program: &crate::compile::CreateProgram,
-) -> (Vec<P<tsrs_ast::Diagnostic>>, Arc<compiler::Program>, compiler::EmitResult) {
+    create_program: &crate::compile::CreateProgram<'db>,
+) -> (Vec<P<'db, tsrs_ast::Diagnostic<'db>>>, Arc<compiler::Program<'db>>, compiler::EmitResult<'db>)
+{
     let ctx = &compiler::Context::default();
 
     let mut pre_errors = Vec::new();
@@ -113,7 +115,7 @@ pub(crate) fn compile_files_with_host_emit(
     pre_compiler_options.trace_resolution = Tristate::False;
     // harnessutil.go passes the config's base directory and case sensitivity to the pre-emit program.
     let mut pre_config = tsrs_tsoptions::new_parsed_command_line(
-        P::new(pre_compiler_options),
+        P::new_owned(db, pre_compiler_options),
         config.file_names().to_vec(),
         config.project_references().to_vec(),
         tsrs_core::tspath::ComparePathsOptions {
@@ -124,7 +126,7 @@ pub(crate) fn compile_files_with_host_emit(
     pre_config.parsed_config.content_mappers = Arc::clone(&config.parsed_config.content_mappers);
     pre_config.config_file = config.config_file;
     pre_config.errors.clone_from(&config.errors);
-    let pre_config = P::new(pre_config);
+    let pre_config = db.store_config(pre_config);
     let pre_program = create_program(Arc::clone(host), pre_config);
     pre_errors.extend(pre_program.get_config_file_parsing_diagnostics());
     pre_errors.extend(pre_program.get_program_diagnostics());
@@ -187,8 +189,9 @@ pub(crate) fn compile_files_with_host_emit(
             pre_errors.len(),
             post_errors.len()
         );
-        let mut diag = new_compiler_diagnostic(tsrs_ast::new_ad_hoc_message(&message), &[]);
+        let mut diag = new_compiler_diagnostic(db, tsrs_ast::new_ad_hoc_message(&message), &[]);
         diag = diag.add_related_info(new_compiler_diagnostic(
+            db,
             tsrs_ast::new_ad_hoc_message("The excess diagnostics are:"),
             &[],
         ));
@@ -207,13 +210,13 @@ pub(crate) fn compile_files_with_host_emit(
 }
 
 // harnessutil.go:746 (the output part of newCompilationResult)
-pub(crate) fn new_emit_outputs(
+pub(crate) fn new_emit_outputs<'db>(
     recorder: &OutputRecorderFS,
-    program: &compiler::Program,
+    program: &compiler::Program<'db>,
     options: &CompilerOptions,
-    host: &dyn CompilerHost,
-    emit_result: compiler::EmitResult,
-) -> EmitOutputs {
+    host: &dyn CompilerHost<'db>,
+    emit_result: compiler::EmitResult<'db>,
+) -> EmitOutputs<'db> {
     let mut c = EmitOutputs { emit_result, ..Default::default() };
 
     // Corsa, unlike Strada, can use multiple threads for emit. As a result, the order of outputs is non-deterministic.
@@ -290,10 +293,10 @@ pub(crate) fn new_emit_outputs(
 }
 
 // harnessutil.go:836
-fn get_output_path(
-    program: &compiler::Program,
+fn get_output_path<'db>(
+    program: &compiler::Program<'db>,
     options: &CompilerOptions,
-    host: &dyn CompilerHost,
+    host: &dyn CompilerHost<'db>,
     path: &str,
     ext: &str,
 ) -> String {
@@ -352,26 +355,28 @@ pub(crate) fn file_output(file: &TestFile, settings: &HarnessOptions) -> String 
 
 /// What `DoJSEmitBaseline` needs to recompile (Go: `result.Repeat` and `compileDeclarationFiles` call
 /// `CompileFilesEx` again).
-pub(crate) trait Recompile {
+pub(crate) trait Recompile<'db> {
     fn compile(
         &self,
+        db: crate::compile::TestDb<'db>,
         input_files: &[TestFile],
         other_files: &[TestFile],
         options: CompilerOptions,
-        tsconfig: Option<P<ParsedCommandLine>>,
-    ) -> CompilationResult;
+        tsconfig: Option<P<'db, ParsedCommandLine<'db>>>,
+    ) -> CompilationResult<'db>;
 }
 
 // js_emit_baseline.go:20. Returns the baseline text (`NO_CONTENT` when empty); a Go `t.Fatal` is an `Err`.
-pub(crate) fn do_js_emit_baseline(
+pub(crate) fn do_js_emit_baseline<'db>(
+    db: crate::compile::TestDb<'db>,
     header: &str,
     options: &CompilerOptions,
-    result: &CompilationResult,
+    result: &CompilationResult<'db>,
     ts_config_files: &[TestFile],
     to_be_compiled: &[TestFile],
     other_files: &[TestFile],
     harness_settings: &HarnessOptions,
-    recompile: &dyn Recompile,
+    recompile: &dyn Recompile<'db>,
 ) -> Result<String, String> {
     let outputs = result.emit.as_ref().expect("emit outputs");
     if !options.no_emit.is_true()
@@ -409,6 +414,7 @@ pub(crate) fn do_js_emit_baseline(
         }
         if result.diagnostics.is_empty() && file.unit_name.ends_with(tspath::EXTENSION_JSON) {
             let file_parse_result = tsrs_parser::parse_source_file(
+                db,
                 SourceFileParseOptions {
                     file_name: file.unit_name.clone(),
                     path: tspath::Path(file.unit_name.as_str().into()),
@@ -441,7 +447,7 @@ pub(crate) fn do_js_emit_baseline(
     if let Some((decl_input_files, decl_other_files)) = decl_file_context {
         let tsconfig = result.program.command_line().config_file.map(|config_file| {
             let mut c = tsrs_tsoptions::new_parsed_command_line(
-                P::new(tsrs_core::CompilerOptions::default()),
+                P::new_owned(db, tsrs_core::CompilerOptions::default()),
                 Vec::new(),
                 Vec::new(),
                 tsrs_core::tspath::ComparePathsOptions::default(),
@@ -449,10 +455,10 @@ pub(crate) fn do_js_emit_baseline(
             c.config_file = Some(config_file);
             c.parsed_config.content_mappers =
                 Arc::clone(&result.program.command_line().parsed_config.content_mappers);
-            P::new(c)
+            db.store_config(c)
         });
         let decl_result =
-            recompile.compile(&decl_input_files, &decl_other_files, options.clone(), tsconfig);
+            recompile.compile(db, &decl_input_files, &decl_other_files, options.clone(), tsconfig);
         if !decl_result.diagnostics.is_empty() {
             js_code.push_str("\r\n\r\n//// [DtsFileErrors]\r\n");
             js_code.push_str("\r\n\r\n");
@@ -474,7 +480,7 @@ pub(crate) fn do_js_emit_baseline(
         let mut no_check_options = options.clone();
         no_check_options.no_check = Tristate::True;
         let without_checking =
-            recompile.compile(to_be_compiled, other_files, no_check_options, result.tsconfig);
+            recompile.compile(db, to_be_compiled, other_files, no_check_options, result.tsconfig);
         let without = without_checking.emit.as_ref().expect("emit outputs");
         let mut compare_result_file_sets =
             |a: &IndexMap<String, TestFile>, b: &IndexMap<String, TestFile>| {
@@ -533,7 +539,7 @@ pub(crate) fn do_js_emit_baseline(
 fn prepare_declaration_compilation_context(
     input_files: &[TestFile],
     other_files: &[TestFile],
-    result: &CompilationResult,
+    result: &CompilationResult<'_>,
     options: &CompilerOptions,
 ) -> Result<Option<(Vec<TestFile>, Vec<TestFile>)>, String> {
     let outputs = result.emit.as_ref().unwrap();

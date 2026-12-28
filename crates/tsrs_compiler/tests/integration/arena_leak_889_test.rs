@@ -24,15 +24,22 @@ impl ParseConfigHost for ParseConfigHostImpl {
     }
 }
 
-fn host_for(files: &[(&str, &str)]) -> Arc<dyn CompilerHost> {
+fn host_for<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    files: &[(&str, &str)],
+) -> Arc<dyn CompilerHost<'db> + 'db> {
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true));
-    new_compiler_host("/", fs, "", None, None, None)
+    new_compiler_host(db, "/", fs, "", None, None, None)
 }
 
-fn config_for(files: &[(&str, &str)]) -> P<tsoptions::ParsedCommandLine> {
+fn config_for<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    files: &[(&str, &str)],
+) -> P<'db, tsoptions::ParsedCommandLine<'db>> {
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true));
     let host: &'static ParseConfigHostImpl = Box::leak(Box::new(ParseConfigHostImpl { fs }));
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
+        db,
         "/src/tsconfig.json",
         None,
         None,
@@ -40,7 +47,7 @@ fn config_for(files: &[(&str, &str)]) -> P<tsoptions::ParsedCommandLine> {
         None,
     );
     assert_eq!(diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
-    P::new(config.unwrap())
+    db.store_config(config.unwrap())
 }
 
 fn total_worker_arena_bytes() -> usize {
@@ -68,22 +75,26 @@ fn make_files(flipped: bool) -> Vec<(&'static str, &'static str)> {
 
 #[test]
 fn update_program_full_rebuild_uses_regions() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let test_name = "arena_leak_889_test::update_program_full_rebuild_uses_regions";
     if !in_child(test_name, &[]) {
         return;
     }
 
     let initial_files = make_files(false);
-    let mut opts = ProgramOptions::new(config_for(&initial_files), host_for(&initial_files));
+    let mut opts =
+        ProgramOptions::new(config_for(db, &initial_files), host_for(db, &initial_files));
     opts.regions = Some(Arc::default());
-    let program = new_program(&tsrs_compiler::Context::default(), opts).unwrap();
+    let program = new_program(db, &tsrs_compiler::Context::default(), opts).unwrap();
     let baseline = total_worker_arena_bytes();
 
     let mut current = program;
     for i in 0..30 {
         let flipped = i % 2 == 0;
         let files = make_files(flipped);
-        let host = host_for(&files);
+        let host = host_for(db, &files);
         let (updated, _new_file, reused) = current.update_program(
             &Context::default(),
             &Path::from("/src/index.ts"),

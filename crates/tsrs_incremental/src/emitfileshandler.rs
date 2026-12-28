@@ -20,31 +20,31 @@ use crate::snapshot::{
     get_pending_emit_kind, get_text_handling_source_map_for_signature,
 };
 
-struct EmitUpdate {
+struct EmitUpdate<'db> {
     pending_kind: FileEmitKind,
-    result: Option<EmitResult>,
+    result: Option<EmitResult<'db>>,
     dts_errors_from_cache: bool,
 }
 
-struct EmitFilesHandler<'a> {
+struct EmitFilesHandler<'db, 'a> {
     ctx: &'a Context,
-    program: &'a Program,
+    program: &'a Program<'db>,
     is_for_dts_errors: bool,
     signatures: Mutex<FxHashMap<Path, String>>,
     emit_signatures: Mutex<FxHashMap<Path, EmitSignature>>,
     latest_changed_dts_files: Mutex<FxHashMap<Path, String>>,
     deleted_pending_kinds: Mutex<FxHashSet<Path>>,
-    emit_updates: Mutex<FxHashMap<Path, EmitUpdate>>,
+    emit_updates: Mutex<FxHashMap<Path, EmitUpdate<'db>>>,
     has_emit_diagnostics: AtomicBool,
 }
 
-impl<'a> EmitFilesHandler<'a> {
+impl<'db, 'a> EmitFilesHandler<'db, 'a> {
     // Determining what all is pending to be emitted based on previous options or previous file emit flags
     // emitfileshandler.go:33
     fn get_pending_emit_kind_for_emit_options(
         &self,
         emit_kind: FileEmitKind,
-        options: &EmitOptions,
+        options: &EmitOptions<'db, '_>,
     ) -> FileEmitKind {
         let mut pending_kind = get_pending_emit_kind(emit_kind, FileEmitKind::None);
         if options.emit_only == EmitOnly::EmitOnlyDts {
@@ -64,11 +64,15 @@ impl<'a> EmitFilesHandler<'a> {
         clippy::unnecessary_wraps,
         reason = "The incremental emit interface shares an optional result with paths that have no pending emit."
     )]
-    fn emit_all_affected_files(&self, options: &EmitOptions) -> Option<EmitResult> {
+    fn emit_all_affected_files(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        options: &EmitOptions<'db, '_>,
+    ) -> Option<EmitResult<'db>> {
         let program = self.program.p();
         // Emit all affected files
         if self.program.snapshot.can_use_incremental_state() {
-            let results = self.emit_files_incremental(options);
+            let results = self.emit_files_incremental(db, options);
             if self.is_for_dts_errors {
                 if let Some(target_source_files) = &options.target_source_files {
                     // Result from cache
@@ -85,7 +89,7 @@ impl<'a> EmitFilesHandler<'a> {
                                     .load(target_file.path())
                                 {
                                     Some(diagnostics) => {
-                                        diagnostics.get_diagnostics(program, Some(target_file))
+                                        diagnostics.get_diagnostics(db, program, Some(target_file))
                                     }
                                     None => Vec::new(),
                                 }
@@ -120,7 +124,7 @@ impl<'a> EmitFilesHandler<'a> {
             self.emit_build_info(options, &mut result);
             Some(result)
         } else {
-            let diagnostics: Vec<P<Diagnostic>> = match &options.target_source_files {
+            let diagnostics: Vec<P<'db, Diagnostic<'db>>> = match &options.target_source_files {
                 None => program.get_declaration_diagnostics(self.ctx, None),
                 Some(files) => files
                     .iter()
@@ -139,7 +143,7 @@ impl<'a> EmitFilesHandler<'a> {
     }
 
     // emitfileshandler.go:105
-    fn update_has_emit_diagnostics(&self, result: Option<&EmitResult>) {
+    fn update_has_emit_diagnostics(&self, result: Option<&EmitResult<'db>>) {
         if let Some(result) = result
             && !result.diagnostics.is_empty()
         {
@@ -148,7 +152,7 @@ impl<'a> EmitFilesHandler<'a> {
     }
 
     // emitfileshandler.go:111
-    fn emit_build_info(&self, options: &EmitOptions, result: &mut EmitResult) {
+    fn emit_build_info(&self, options: &EmitOptions<'db, '_>, result: &mut EmitResult<'db>) {
         if let Some(build_info_result) = self.program.emit_build_info(self.ctx, options) {
             result.diagnostics.extend(build_info_result.diagnostics);
             result.emitted_files.extend(build_info_result.emitted_files);
@@ -156,7 +160,11 @@ impl<'a> EmitFilesHandler<'a> {
     }
 
     // emitfileshandler.go:119
-    fn emit_files_incremental(&self, options: &EmitOptions) -> Vec<EmitResult> {
+    fn emit_files_incremental(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        options: &EmitOptions<'db, '_>,
+    ) -> Vec<EmitResult<'db>> {
         let program = self.program.p();
         // Get all affected files
         collect_all_affected_files(self.ctx, self.program);
@@ -170,8 +178,13 @@ impl<'a> EmitFilesHandler<'a> {
             true
         });
         pending.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut to_emit: Vec<(Path, FileEmitKind, FileEmitKind, P<SourceFile>, EmitOnly)> =
-            Vec::new();
+        let mut to_emit: Vec<(
+            Path,
+            FileEmitKind,
+            FileEmitKind,
+            P<'db, SourceFile<'db>>,
+            EmitOnly,
+        )> = Vec::new();
         for (path, emit_kind) in pending {
             let affected_file = program.get_source_file_by_path(&path);
             let Some(affected_file) =
@@ -216,8 +229,10 @@ impl<'a> EmitFilesHandler<'a> {
         }
 
         // Get updated errors that were not included in affected files emit
-        let mut cached: Vec<(Path, std::sync::Arc<DiagnosticsOrBuildInfoDiagnosticsWithFileName>)> =
-            Vec::new();
+        let mut cached: Vec<(
+            Path,
+            std::sync::Arc<DiagnosticsOrBuildInfoDiagnosticsWithFileName<'db>>,
+        )> = Vec::new();
         self.program.snapshot.emit_diagnostics_per_file.range(|path, diagnostics| {
             cached.push((path.clone(), Arc::clone(diagnostics)));
             true
@@ -242,7 +257,7 @@ impl<'a> EmitFilesHandler<'a> {
                     pending_kind,
                     result: Some(EmitResult {
                         emit_skipped: true,
-                        diagnostics: diagnostics.get_diagnostics(program, Some(affected_file)),
+                        diagnostics: diagnostics.get_diagnostics(db, program, Some(affected_file)),
                         ..Default::default()
                     }),
                     dts_errors_from_cache: true,
@@ -260,9 +275,9 @@ impl<'a> EmitFilesHandler<'a> {
     // incremental program emits nothing while it has errors); only if not is there a call per file.
     fn emit_pending_files(
         &self,
-        to_emit: &[(Path, FileEmitKind, FileEmitKind, P<SourceFile>, EmitOnly)],
-        options: &EmitOptions<'a>,
-    ) -> FxHashMap<Path, EmitResult> {
+        to_emit: &[(Path, FileEmitKind, FileEmitKind, P<'db, SourceFile<'db>>, EmitOnly)],
+        options: &EmitOptions<'db, 'a>,
+    ) -> FxHashMap<Path, EmitResult<'db>> {
         let program = self.program.p();
         let mut results = FxHashMap::default();
         if self.is_for_dts_errors {
@@ -317,7 +332,7 @@ impl<'a> EmitFilesHandler<'a> {
             return results;
         }
         for emit_only in [EmitOnly::EmitAll, EmitOnly::EmitOnlyJs, EmitOnly::EmitOnlyDts] {
-            let files: Vec<P<SourceFile>> =
+            let files: Vec<P<'db, SourceFile<'db>>> =
                 to_emit.iter().filter(|e| e.4 == emit_only).map(|e| e.3).collect();
             if files.is_empty() {
                 continue;
@@ -352,15 +367,19 @@ impl<'a> EmitFilesHandler<'a> {
     // separately (it must outlive the returned options).
     fn get_emit_write_file(
         &self,
-        options: &EmitOptions<'a>,
-    ) -> Option<Box<dyn Fn(&str, &str, &mut WriteFileData) -> Result<(), String> + Sync + '_>> {
+        options: &EmitOptions<'db, 'a>,
+    ) -> Option<Box<dyn Fn(&str, &str, &mut WriteFileData<'db>) -> Result<(), String> + Sync + '_>>
+    {
         if !self.program.snapshot.options().get_emit_declarations() {
             return None;
         }
         let can_use_incremental_state = self.program.snapshot.can_use_incremental_state();
         let outer_write_file = options.write_file;
         Some(Box::new(
-            move |file_name: &str, text: &str, data: &mut WriteFileData| -> Result<(), String> {
+            move |file_name: &str,
+                  text: &str,
+                  data: &mut WriteFileData<'db>|
+                  -> Result<(), String> {
                 let mut differs_only_in_map = false;
                 if tspath::is_declaration_file_name(file_name) && can_use_incremental_state {
                     let source_file = data.source_file.unwrap();
@@ -415,11 +434,11 @@ impl<'a> EmitFilesHandler<'a> {
     // emitfileshandler.go:209
     fn get_emit_options<'b>(
         &self,
-        options: &EmitOptions<'b>,
+        options: &EmitOptions<'db, 'b>,
         write_file: Option<
-            &'b (dyn Fn(&str, &str, &mut WriteFileData) -> Result<(), String> + Sync + 'b),
+            &'b (dyn Fn(&str, &str, &mut WriteFileData<'db>) -> Result<(), String> + Sync + 'b),
         >,
-    ) -> EmitOptions<'b> {
+    ) -> EmitOptions<'db, 'b> {
         if !self.program.snapshot.options().get_emit_declarations() {
             return EmitOptions {
                 target_source_files: options.target_source_files.clone(),
@@ -443,10 +462,10 @@ impl<'a> EmitFilesHandler<'a> {
     // emitfileshandler.go:264
     fn skip_dts_output_of_composite(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         output_file_name: &str,
         text: &str,
-        data: &mut WriteFileData,
+        data: &mut WriteFileData<'db>,
         mut new_signature: String,
         differs_only_in_map: &mut bool,
     ) -> bool {
@@ -498,7 +517,7 @@ impl<'a> EmitFilesHandler<'a> {
         clippy::iter_over_hash_type,
         reason = "the three loops store or delete one entry per key of an unordered map; the results below follow the program's file order"
     )]
-    fn update_snapshot(&self) -> Vec<EmitResult> {
+    fn update_snapshot(&self) -> Vec<EmitResult<'db>> {
         let snapshot = &self.program.snapshot;
         if snapshot.can_use_incremental_state() {
             for (file, signature) in self.signatures.lock().unwrap().iter() {
@@ -569,12 +588,12 @@ impl<'a> EmitFilesHandler<'a> {
 }
 
 // emitfileshandler.go:341
-pub fn emit_files(
+pub fn emit_files<'db>(
     ctx: &Context,
-    program: &Program,
-    options: &EmitOptions,
+    program: &Program<'db>,
+    options: &EmitOptions<'db, '_>,
     is_for_dts_errors: bool,
-) -> Option<EmitResult> {
+) -> Option<EmitResult<'db>> {
     let emit_handler = EmitFilesHandler {
         ctx,
         program,
@@ -604,5 +623,5 @@ pub fn emit_files(
     }
 
     // Emit only affected files if using builder for emit
-    emit_handler.emit_all_affected_files(options)
+    emit_handler.emit_all_affected_files(program.p().db, options)
 }

@@ -55,20 +55,36 @@ fn rand_suffix() -> u64 {
             % 1000)
 }
 
-pub fn session(cwd: &str, binary: bool) -> Arc<Session> {
+pub fn session<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    cwd: &str,
+    binary: bool,
+) -> Arc<Session<'db>> {
+    Session::new(db, session_options(cwd, binary))
+}
+
+pub fn server<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    cwd: &str,
+    binary: bool,
+) -> Arc<Session<'db>> {
+    Session::new_server(db, session_options(cwd, binary))
+}
+
+fn session_options(cwd: &str, binary: bool) -> SessionOptions {
     let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(osvfs::fs()));
-    Session::new(SessionOptions {
+    SessionOptions {
         cwd: cwd.to_string(),
         default_library_path: bundled::lib_path(),
         fs,
         binary_responses: binary,
         run_external_code: false,
         content_mapper_spawner: None,
-    })
+    }
 }
 
 /// Sends a JSON request and returns the parsed JSON result, panicking on error.
-pub fn call(s: &Session, method: &str, params: &str) -> Value {
+pub fn call(s: &Session<'_>, method: &str, params: &str) -> Value {
     match s.handle_request(method, params.as_bytes()) {
         Ok(Response::Json(text)) => {
             json::unmarshal(&text).unwrap_or_else(|e| panic!("{method}: bad JSON {e}: {text}"))
@@ -80,7 +96,7 @@ pub fn call(s: &Session, method: &str, params: &str) -> Value {
     }
 }
 
-pub fn call_err(s: &Session, method: &str, params: &str) -> String {
+pub fn call_err(s: &Session<'_>, method: &str, params: &str) -> String {
     match s.handle_request(method, params.as_bytes()) {
         Ok(r) => panic!("{method}: expected error, got {r:?}"),
         Err(e) => e.to_string(),
@@ -123,15 +139,16 @@ pub fn num_of(v: &Value) -> u64 {
 
 /// The lifetime handle of the project with logical ID `id` in a snapshot (Go tests:
 /// `ProjectCollection.GetProject(id).Handle()`).
-pub fn project_handle(s: &Session, snapshot: u64, id: &str) -> u64 {
-    s.snapshot_data(snapshot)
-        .unwrap()
-        .snapshot
-        .project_collection
-        .get_project(&tsrs_project::ID(id.to_string()))
-        .unwrap_or_else(|| panic!("project {id} not in snapshot {snapshot}"))
-        .handle()
-        .0
+pub fn project_handle(s: &Session<'_>, snapshot: u64, id: &str) -> u64 {
+    s.with_snapshot_data(snapshot, |sd| {
+        sd.snapshot
+            .project_collection
+            .get_project(&tsrs_project::ID(id.to_string()))
+            .unwrap_or_else(|| panic!("project {id} not in snapshot {snapshot}"))
+            .handle()
+            .0
+    })
+    .unwrap()
 }
 
 /// The request form (`"index.#sourceFileID"`) of a response node handle (`"index.kind.#sourceFileID.path"`), as

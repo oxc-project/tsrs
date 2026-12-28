@@ -26,28 +26,28 @@ pub enum JsxReferenceKind {
 }
 
 #[derive(Clone, Default)]
-pub struct JsxElementLinks {
+pub struct JsxElementLinks<'db> {
     pub(crate) jsx_flags: Cell<JsxFlags>, // Flags for the JSX element
-    pub(crate) resolved_jsx_element_attributes_type: Cell<Option<P<Type>>>, // Resolved element attributes type of a JSX opening-like element
-    pub(crate) jsx_namespace: Cell<Option<P<Symbol>>>, // Resolved JSX namespace symbol for this node
-    pub(crate) jsx_implicit_import_container: Cell<Option<P<Symbol>>>, // Resolved module symbol the implicit JSX import of this file should refer to
-    pub(crate) first_jsx_tag_in_file: Cell<Option<P<Node>>>, // The first JSX tag in the file
+    pub(crate) resolved_jsx_element_attributes_type: Cell<Option<P<'db, Type<'db>>>>, // Resolved element attributes type of a JSX opening-like element
+    pub(crate) jsx_namespace: Cell<Option<P<'db, Symbol<'db>>>>, // Resolved JSX namespace symbol for this node
+    pub(crate) jsx_implicit_import_container: Cell<Option<P<'db, Symbol<'db>>>>, // Resolved module symbol the implicit JSX import of this file should refer to
+    pub(crate) first_jsx_tag_in_file: Cell<Option<P<'db, Node<'db>>>>, // The first JSX tag in the file
 }
 
-pub(crate) struct JsxNamesStruct {
-    pub(crate) jsx: &'static str,
-    pub(crate) intrinsic_elements: &'static str,
-    pub(crate) element_class: &'static str,
-    pub(crate) element_attributes_property_name_container: &'static str,
-    pub(crate) element_children_attribute_name_container: &'static str,
-    pub(crate) element: &'static str,
-    pub(crate) element_type: &'static str,
-    pub(crate) intrinsic_attributes: &'static str,
-    pub(crate) intrinsic_class_attributes: &'static str,
-    pub(crate) library_managed_attributes: &'static str,
+pub(crate) struct JsxNamesStruct<'db> {
+    pub(crate) jsx: &'db str,
+    pub(crate) intrinsic_elements: &'db str,
+    pub(crate) element_class: &'db str,
+    pub(crate) element_attributes_property_name_container: &'db str,
+    pub(crate) element_children_attribute_name_container: &'db str,
+    pub(crate) element: &'db str,
+    pub(crate) element_type: &'db str,
+    pub(crate) intrinsic_attributes: &'db str,
+    pub(crate) intrinsic_class_attributes: &'db str,
+    pub(crate) library_managed_attributes: &'db str,
 }
 
-pub(crate) static JSX_NAMES: JsxNamesStruct = JsxNamesStruct {
+pub(crate) static JSX_NAMES: JsxNamesStruct<'static> = JsxNamesStruct {
     jsx: "JSX",
     intrinsic_elements: "IntrinsicElements",
     element_class: "ElementClass",
@@ -60,16 +60,18 @@ pub(crate) static JSX_NAMES: JsxNamesStruct = JsxNamesStruct {
     library_managed_attributes: "LibraryManagedAttributes",
 };
 
-pub(crate) struct ReactNamesStruct {
-    pub(crate) fragment: &'static str,
+pub(crate) struct ReactNamesStruct<'db> {
+    pub(crate) fragment: &'db str,
 }
 
-pub(crate) static REACT_NAMES: ReactNamesStruct = ReactNamesStruct { fragment: "Fragment" };
+pub(crate) static REACT_NAMES: ReactNamesStruct<'static> =
+    ReactNamesStruct { fragment: "Fragment" };
 
 #[derive(Clone, Default)]
-pub struct JsxElaborationElement {
-    pub(crate) error_node: Option<P<Node>>,
-    pub(crate) inner_expression: Option<P<Node>>,
-    pub(crate) name_type: Option<P<Type>>,
-    pub(crate) create_diagnostic: Option<Rc<dyn Fn(&mut Checker, P<Node>) -> P<Diagnostic>>>, // Optional: creates a custom diagnostic for this element
+pub struct JsxElaborationElement<'db> {
+    pub(crate) error_node: Option<P<'db, Node<'db>>>,
+    pub(crate) inner_expression: Option<P<'db, Node<'db>>>,
+    pub(crate) name_type: Option<P<'db, Type<'db>>>,
+    pub(crate) create_diagnostic:
+        Option<Rc<dyn Fn(&mut Checker<'db>, P<'db, Node<'db>>) -> P<'db, Diagnostic<'db>> + 'db>>, // Optional: creates a custom diagnostic for this element
 }

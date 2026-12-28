@@ -4,7 +4,7 @@ use tsrs_modulespecifiers::{self as modulespecifiers, ModuleSpecifierOptions, Re
 use super::export::Export;
 use super::view::View;
 
-impl View {
+impl View<'_> {
     // specifiers.go:9
     pub(crate) fn get_module_specifier(
         &self,

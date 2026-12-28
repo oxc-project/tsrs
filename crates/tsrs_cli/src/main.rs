@@ -121,7 +121,10 @@ fn main() -> std::process::ExitCode {
         signals::run_with_signals(512 << 20, tsc::ExitStatus::NotImplemented as i32, move |ctx| {
             let sys = Arc::new(sys::new_system());
             tsrs_compiler::checkerpool::register_cli_driver();
-            let result = execute::command_line_shared(ctx, Arc::<sys::OsSys>::clone(&sys), args);
+            let config = tsrs_compiler::ConfigStorage::new();
+            let db = tsrs_compiler::ProgramStorage::new(&config);
+            let result =
+                execute::command_line_shared(&db, ctx, Arc::<sys::OsSys>::clone(&sys), args);
             tsc::System::flush(&*sys);
             tsrs_compiler::dump_site_counts();
             result.status as i32

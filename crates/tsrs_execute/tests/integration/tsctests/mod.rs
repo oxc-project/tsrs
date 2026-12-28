@@ -40,6 +40,9 @@ const TSC_LIB_PATH: &str = "/home/src/tslibs/TS/Lib";
 
 #[test]
 fn completed_commands_release_the_system() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     // Build mode changes the process-wide default checker count.
     if !crate::isolated::in_child("tsctests::completed_commands_release_the_system") {
         return;
@@ -73,6 +76,7 @@ fn completed_commands_release_the_system() {
         }
         args.extend(["--singleThreaded".into(), "--runExternalCode".into()]);
         let result = tsrs_execute::execute::command_line_shared(
+            db,
             &tsrs_compiler::Context::default(),
             sys,
             args,
@@ -293,24 +297,31 @@ fn apply_ops(sys: &TestSys, ops: &[ScenarioOp]) {
 }
 
 // runner.go executeCommand
-fn execute_command(
+fn execute_command<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     sys: &'static TestSys,
     baseline: &mut String,
     args: &[String],
-) -> Option<Box<dyn tsrs_execute::tsc::Watcher>> {
-    execute_command_with_context(&tsrs_compiler::Context::default(), sys, baseline, args)
+) -> Option<Box<dyn tsrs_execute::tsc::Watcher<'db> + 'db>> {
+    execute_command_with_context(db, &tsrs_compiler::Context::default(), sys, baseline, args)
 }
 
-fn execute_command_with_context(
+fn execute_command_with_context<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     ctx: &tsrs_compiler::Context,
     sys: &'static TestSys,
     baseline: &mut String,
     args: &[String],
-) -> Option<Box<dyn tsrs_execute::tsc::Watcher>> {
+) -> Option<Box<dyn tsrs_execute::tsc::Watcher<'db> + 'db>> {
     writeln!(baseline, "tsc {}", args.join(" ")).unwrap();
     let testing: &'static dyn CommandLineTesting = sys;
-    let result =
-        tsrs_execute::execute::command_line_with_testing(ctx, sys, args.to_vec(), Some(testing));
+    let result = tsrs_execute::execute::command_line_with_testing(
+        db,
+        ctx,
+        sys,
+        args.to_vec(),
+        Some(testing),
+    );
     baseline.push_str(match result.status {
         ExitStatus::Success => "ExitStatus:: Success",
         ExitStatus::DiagnosticsPresentOutputsSkipped => {
@@ -393,6 +404,9 @@ fn diff_text(old_name: &str, new_name: &str, expected: &str, actual: &str) -> St
 
 // runner.go run
 fn run_scenario(test: &Scenario) -> String {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let mut baseline = String::new();
     let sys = new_test_sys(test);
     write!(
@@ -403,7 +417,7 @@ fn run_scenario(test: &Scenario) -> String {
     )
     .unwrap();
     sys.baseline_fs_with_diff(&mut baseline);
-    let mut watcher = execute_command(sys, &mut baseline, &test.args);
+    let mut watcher = execute_command(db, sys, &mut baseline, &test.args);
     sys.serialize_state(&mut baseline);
     baseline_watch_state(sys, watcher.is_some(), &mut baseline);
     sys.baseline_programs(&mut baseline, "Initial build");
@@ -426,7 +440,7 @@ fn run_scenario(test: &Scenario) -> String {
         sys.baseline_fs_with_diff(&mut baseline);
         match &mut watcher {
             None => {
-                execute_command(sys, &mut baseline, &args);
+                execute_command(db, sys, &mut baseline, &args);
             }
             Some(watcher) => {
                 sys.mock_watch_backend.get().unwrap().send_changed_paths(&changed_paths);
@@ -442,6 +456,7 @@ fn run_scenario(test: &Scenario) -> String {
         apply_ops(non_incremental_sys, &edit.fresh_ops);
         let testing: &'static dyn CommandLineTesting = non_incremental_sys;
         tsrs_execute::execute::command_line_with_testing(
+            db,
             &tsrs_compiler::Context::default(),
             non_incremental_sys,
             args.clone(),

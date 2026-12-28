@@ -18,14 +18,14 @@ enum StaticValue {
     Number(jsnum::Number),
 }
 
-impl StaticValue {
+impl<'db> StaticValue {
     fn as_string(&self) -> String {
         match self {
             Self::String(value) => value.clone(),
             Self::Number(value) => value.to_string(),
         }
     }
-    fn matches(&self, value: LiteralValue) -> bool {
+    fn matches(&self, value: LiteralValue<'db>) -> bool {
         match (self, value) {
             (Self::String(left), LiteralValue::String(right)) => left == right,
             (Self::Number(left), LiteralValue::Number(right)) => *left == right,
@@ -34,7 +34,7 @@ impl StaticValue {
     }
 }
 
-fn static_value(node: P<Node>) -> Option<StaticValue> {
+fn static_value<'db>(node: P<'db, Node<'db>>) -> Option<StaticValue> {
     let node = ast::skip_parentheses(node);
     match node.kind() {
         Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral => {
@@ -97,7 +97,7 @@ fn quote_single(value: &str) -> String {
     output
 }
 
-fn member_suffix(member: P<Node>) -> String {
+fn member_suffix<'db>(member: P<'db, Node<'db>>) -> String {
     let Some(name) = member.name() else {
         return String::new();
     };
@@ -121,10 +121,10 @@ fn member_suffix(member: P<Node>) -> String {
     }
 }
 
-fn symbol_matches_enum(
-    context: &mut RuleContext<'_>,
-    symbol: P<Symbol>,
-    enum_symbol: P<Symbol>,
+fn symbol_matches_enum<'db>(
+    context: &mut RuleContext<'db, '_>,
+    symbol: P<'db, Symbol<'db>>,
+    enum_symbol: P<'db, Symbol<'db>>,
 ) -> bool {
     if symbol == enum_symbol || context.checker.get_export_symbol_of_symbol(symbol) == enum_symbol {
         return true;
@@ -137,11 +137,11 @@ fn symbol_matches_enum(
     false
 }
 
-fn qualifier_from_type(
-    context: &mut RuleContext<'_>,
-    at: P<Node>,
-    enum_type: P<Type>,
-    declaration: P<Node>,
+fn qualifier_from_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    at: P<'db, Node<'db>>,
+    enum_type: P<'db, Type<'db>>,
+    declaration: P<'db, Node<'db>>,
 ) -> String {
     let qualifier = context.checker.type_to_string_exported(enum_type);
     if !qualifier
@@ -166,10 +166,10 @@ fn qualifier_from_type(
     String::new()
 }
 
-fn symbol_matches_declaration(
-    context: &mut RuleContext<'_>,
-    symbol: Option<P<Symbol>>,
-    declaration: P<Node>,
+fn symbol_matches_declaration<'db>(
+    context: &mut RuleContext<'db, '_>,
+    symbol: Option<P<'db, Symbol<'db>>>,
+    declaration: P<'db, Node<'db>>,
 ) -> bool {
     let Some(mut symbol) = symbol else {
         return false;
@@ -183,10 +183,10 @@ fn symbol_matches_declaration(
     })
 }
 
-fn qualifier_from_access(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    declaration: P<Node>,
+fn qualifier_from_access<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    declaration: P<'db, Node<'db>>,
 ) -> String {
     let node = ast::skip_parentheses(node);
     let expression = match node.kind() {
@@ -216,11 +216,11 @@ fn qualifier_from_access(
     context.source_file.text()[range.pos as usize..range.end as usize].into()
 }
 
-fn enum_key(
-    context: &mut RuleContext<'_>,
-    at: P<Node>,
-    enum_side: P<Node>,
-    literals: &[P<Type>],
+fn enum_key<'db>(
+    context: &mut RuleContext<'db, '_>,
+    at: P<'db, Node<'db>>,
+    enum_side: P<'db, Node<'db>>,
+    literals: &[P<'db, Type<'db>>],
     value: &StaticValue,
 ) -> String {
     for &literal in literals {
@@ -256,11 +256,11 @@ fn enum_key(
     String::new()
 }
 
-fn suggestions(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    left: P<Type>,
-    right: P<Type>,
+fn suggestions<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    left: P<'db, Type<'db>>,
+    right: P<'db, Type<'db>>,
 ) -> Vec<Suggestion> {
     let binary = node.as_binary_expression();
     for (value_node, enum_node, enum_type) in
@@ -284,7 +284,7 @@ fn suggestions(
     Vec::new()
 }
 
-fn primitive_like(ty: P<Type>, flags: TypeFlags) -> bool {
+fn primitive_like<'db>(ty: P<'db, Type<'db>>, flags: TypeFlags) -> bool {
     utils::union_type_parts(&ty).iter().all(|part| {
         if part.flags().intersects(TypeFlags::Intersection) {
             part.types().iter().any(|part| part.flags().intersects(flags))
@@ -294,7 +294,7 @@ fn primitive_like(ty: P<Type>, flags: TypeFlags) -> bool {
     })
 }
 
-fn violates(left: &[P<Type>], right: P<Type>) -> bool {
+fn violates<'db>(left: &[P<'db, Type<'db>>], right: P<'db, Type<'db>>) -> bool {
     let number = primitive_like(right, TypeFlags::Number | TypeFlags::NumberLike);
     let string = primitive_like(right, TypeFlags::String | TypeFlags::StringLike);
     if !number && !string {
@@ -306,7 +306,11 @@ fn violates(left: &[P<Type>], right: P<Type>) -> bool {
     })
 }
 
-fn mismatched(context: &mut RuleContext<'_>, left: P<Type>, right: P<Type>) -> bool {
+fn mismatched<'db>(
+    context: &mut RuleContext<'db, '_>,
+    left: P<'db, Type<'db>>,
+    right: P<'db, Type<'db>>,
+) -> bool {
     let left_enums = utils::get_enum_types(context.checker, left);
     let right_enums: FxHashSet<_> =
         utils::get_enum_types(context.checker, right).into_iter().collect();
@@ -323,13 +327,13 @@ fn mismatched(context: &mut RuleContext<'_>, left: P<Type>, right: P<Type>) -> b
     violates(left_parts, right) || violates(right_parts, left)
 }
 
-fn report_comparison(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    left: P<Node>,
-    right: P<Node>,
-    left_type: P<Type>,
-    right_type: P<Type>,
+fn report_comparison<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    left: P<'db, Node<'db>>,
+    right: P<'db, Node<'db>>,
+    left_type: P<'db, Type<'db>>,
+    right_type: P<'db, Type<'db>>,
     case: bool,
 ) {
     let (id, description, help, left_label, right_label) = if case {
@@ -376,11 +380,16 @@ fn report_comparison(
     context.report_diagnostic(diagnostic);
 }
 
-impl Rule for NoUnsafeEnumComparison {
+impl<'db> Rule<'db> for NoUnsafeEnumComparison {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::BinaryExpression | Kind::CaseClause))
     }
-    fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(
+        &mut self,
+        listener: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         let (left, right, case) = match listener {
             Listener::Enter(Kind::BinaryExpression) => {
                 let binary = node.as_binary_expression();

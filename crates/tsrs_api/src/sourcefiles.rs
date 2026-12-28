@@ -16,7 +16,7 @@ use tsrs_api_codec::encoder::{self, SourceVisitor};
 use tsrs_api_codec::{self as codec, NodeIndexError, NodeIndexTable};
 use tsrs_ast::{Node, NodeId, SourceFile, SourceFileParseOptions};
 use tsrs_compiler::{Program, ProgramSource};
-use tsrs_core::arena::{Region, WeakRegion};
+
 use tsrs_core::json::Value;
 use tsrs_core::{P, ScriptKind, binary_search_unique_func, tspath};
 use tsrs_project::SourceFileLease;
@@ -27,21 +27,21 @@ use crate::session::{Session, json_response};
 use crate::wire::{Obj, Params, s};
 
 #[derive(Default)]
-pub(crate) struct SourceFileState {
-    tables: Mutex<FxHashMap<usize, CachedIndex>>,
-    leases: Mutex<FileLeases>,
+pub(crate) struct SourceFileState<'db> {
+    tables: Mutex<FxHashMap<usize, CachedIndex<'db>>>,
+    leases: Mutex<FileLeases<'db>>,
 }
 
 /// Keep the program's graph handles private to the live session. Leased
 /// files use the codec's index, scoped to the source file lease.
-struct SessionIndex {
-    nodes: Vec<Option<P<Node>>>,
+struct SessionIndex<'db> {
+    nodes: Vec<Option<P<'db, Node<'db>>>>,
     sorted: OnceLock<Vec<NonZeroU32>>,
     snapshot: OnceLock<NodeIndexTable>,
 }
 
-impl SessionIndex {
-    fn new(file: &SourceFile) -> Self {
+impl<'db> SessionIndex<'db> {
+    fn new(file: &SourceFile<'db>) -> Self {
         Self {
             nodes: Vec::with_capacity(file.node_count.get() + 2),
             sorted: OnceLock::new(),
@@ -50,47 +50,35 @@ impl SessionIndex {
     }
 }
 
-impl SourceVisitor for SessionIndex {
-    fn record(&mut self, node: Option<P<Node>>) {
+impl<'db> SourceVisitor<'db> for SessionIndex<'db> {
+    fn record(&mut self, node: Option<P<'db, Node<'db>>>) {
         self.nodes.push(node);
     }
 }
 
-struct CachedIndex {
-    data: Arc<SessionIndex>,
-    owner: WeakRegion,
+struct CachedIndex<'db> {
+    data: Arc<SessionIndex<'db>>,
 }
 
-impl CachedIndex {
-    fn for_file<'file>(&self, file: &'file SourceFile) -> Option<ActiveIndex<'file>> {
-        let owner = self.owner.upgrade()?;
+impl<'db> CachedIndex<'db> {
+    fn for_file<'file>(&self, file: &'file SourceFile<'db>) -> Option<ActiveIndex<'db, 'file>> {
         if self.data.nodes[1] != Some(file.as_node()) {
             return None;
         }
-        Some(ActiveIndex { data: Arc::clone(&self.data), file, owner: Some(owner) })
+        Some(ActiveIndex { data: Arc::clone(&self.data), file })
     }
 }
 
-struct ActiveIndex<'file> {
-    data: Arc<SessionIndex>,
-    file: &'file SourceFile,
-    owner: Option<Region>,
+struct ActiveIndex<'db, 'file> {
+    data: Arc<SessionIndex<'db>>,
+    file: &'file SourceFile<'db>,
 }
 
-impl<'file> ActiveIndex<'file> {
-    fn new(file: &'file SourceFile, data: SessionIndex) -> Self {
-        let owner = Region::containing(file.as_node().addr());
-        Self { data: Arc::new(data), file, owner }
+impl<'db, 'file> ActiveIndex<'db, 'file> {
+    fn new(file: &'file SourceFile<'db>, data: SessionIndex<'db>) -> Self {
+        Self { data: Arc::new(data), file }
     }
-
-    fn cache(&self, on_free: impl FnOnce() + Send + 'static) -> Option<CachedIndex> {
-        let owner = self.owner.as_ref()?;
-        let cached = CachedIndex { data: Arc::clone(&self.data), owner: owner.weak() };
-        owner.on_free(Box::new(on_free));
-        Some(cached)
-    }
-
-    fn node(&self, index: u32) -> Result<P<Node>, NodeIndexError> {
+    fn node(&self, index: u32) -> Result<P<'db, Node<'db>>, NodeIndexError> {
         let index = NonZeroU32::new(index).ok_or(NodeIndexError::OutOfRange)?;
         self.data
             .nodes
@@ -99,7 +87,7 @@ impl<'file> ActiveIndex<'file> {
             .ok_or(NodeIndexError::NotNode)
     }
 
-    fn get_index(&self, node: P<Node>) -> u32 {
+    fn get_index(&self, node: P<'db, Node<'db>>) -> u32 {
         let nodes = &self.data.nodes;
         let sorted = self.data.sorted.get_or_init(|| encoder::sorted_node_indices(nodes));
         let target = tsrs_ast::get_node_id(node);
@@ -112,22 +100,29 @@ impl<'file> ActiveIndex<'file> {
 
 /// A request node scoped to the program that verified its file ID. Keeping
 /// the table active also pins the corresponding parse region.
-pub struct ResolvedNode<'program> {
-    source: ProgramSource<'program>,
-    active: ActiveIndex<'program>,
+pub struct ResolvedNode<'db, 'program> {
+    source: ProgramSource<'db, 'program>,
+    active: ActiveIndex<'db, 'program>,
     index: u32,
 }
 
-fn program_file(program: &Program, id: NodeId) -> Option<(ProgramSource<'_>, &SourceFile)> {
+fn program_file<'db, 'a>(
+    program: &'a Program<'db>,
+    id: NodeId,
+) -> Option<(ProgramSource<'db, 'a>, &'a SourceFile<'db>)> {
     let source = program.source_file_by_node_id(id)?;
     let file = program.get_source_files().get(source.index_in(program)?)?.get();
-    (tsrs_ast::get_assigned_node_id(file.as_node()) == Some(id)).then_some((source, file))
+    (file.api_node_id() == id).then_some((source, file))
 }
 
-impl<'program> ResolvedNode<'program> {
+impl<'db, 'program> ResolvedNode<'db, 'program> {
     /// Custom checker hosts can use their own handle format. Reopen the
     /// selected node by identity in this program's exact source version.
-    pub fn from_ids(program: &'program Program, file_id: NodeId, node_id: NodeId) -> Option<Self> {
+    pub fn from_ids(
+        program: &'program Program<'db>,
+        file_id: NodeId,
+        node_id: NodeId,
+    ) -> Option<Self> {
         let (source, file) = program_file(program, file_id)?;
         let data = encoder::visit_source(file, SessionIndex::new(file));
         // Leave unrelated lazy IDs unassigned. A shared node may occur more
@@ -143,7 +138,7 @@ impl<'program> ResolvedNode<'program> {
         })
     }
 
-    pub fn belongs_to(&self, program: &Program) -> bool {
+    pub fn belongs_to(&self, program: &Program<'db>) -> bool {
         self.source.index_in(program).is_some()
     }
 
@@ -159,25 +154,32 @@ impl<'program> ResolvedNode<'program> {
             .expect("validated node index")
     }
 
-    pub(crate) fn for_checker(&self) -> P<Node> {
+    pub(crate) fn for_checker(&self) -> P<'db, Node<'db>> {
         self.active.node(self.index).expect("validated node index")
     }
 }
 
-impl std::fmt::Debug for ResolvedNode<'_> {
+impl std::fmt::Debug for ResolvedNode<'_, '_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.view().fmt(f)
     }
 }
 
 #[derive(Default)]
-struct FileLeases {
-    last_id: u64,
-    active: FxHashMap<u64, SourceFileLease>,
+struct FileLeases<'db> {
+    active: FxHashMap<u64, SourceFileLease<'db>>,
     closed: bool,
 }
 
-impl SourceFileState {
+impl SourceFileState<'_> {
+    pub(crate) fn has_leases(&self) -> bool {
+        !self.leases.lock().unwrap().active.is_empty()
+    }
+
+    pub(crate) fn contains_lease(&self, id: u64) -> bool {
+        self.leases.lock().unwrap().active.contains_key(&id)
+    }
+
     pub(crate) fn release_all_leases(&self) {
         // Eviction can run region callbacks. Release the registry lock first.
         let active = {
@@ -190,8 +192,8 @@ impl SourceFileState {
 }
 
 /// Go `sourceFileNodeID`.
-pub(crate) fn source_file_node_id(file: &SourceFile) -> u64 {
-    tsrs_ast::get_node_id(file.as_node()).0
+pub(crate) fn source_file_node_id(file: &SourceFile<'_>) -> u64 {
+    file.api_node_id().0
 }
 
 fn script_kind_from(n: u64) -> Option<ScriptKind> {
@@ -214,7 +216,7 @@ fn is_valid_create_script_kind(k: ScriptKind) -> bool {
 }
 
 /// Go `newSourceFileDescriptor` as the wire object.
-pub fn source_file_descriptor(file: P<SourceFile>) -> Value {
+pub fn source_file_descriptor<'db>(file: P<'db, SourceFile<'db>>) -> Value {
     descriptor(
         file.parse_options(),
         codec::source_file_hash(&file),
@@ -223,7 +225,7 @@ pub fn source_file_descriptor(file: P<SourceFile>) -> Value {
     )
 }
 
-pub(crate) fn leased_source_file_descriptor(file: codec::LeasedSource<'_>) -> Value {
+pub(crate) fn leased_source_file_descriptor(file: codec::LeasedSource<'_, '_>) -> Value {
     descriptor(file.parse_options(), file.hash(), file.script_kind(), file.node_id())
 }
 
@@ -242,7 +244,10 @@ fn descriptor(o: &SourceFileParseOptions, hash: String, kind: ScriptKind, node_i
 
 /// `source_file_descriptor(file) == *descriptor` without building the descriptor: the same six members,
 /// with equal values.
-pub fn source_file_descriptor_matches(file: P<SourceFile>, descriptor: &Value) -> bool {
+pub fn source_file_descriptor_matches<'db>(
+    file: P<'db, SourceFile<'db>>,
+    descriptor: &Value,
+) -> bool {
     // Six distinct member names, each one of the descriptor's six, are exactly its members.
     let Value::Object(members) = descriptor else { return false };
     if members.len() != 6 {
@@ -320,9 +325,9 @@ fn source_file_encode_error(e: &codec::EncodeError) -> ApiError {
     ApiError::internal(format!("failed to encode source file: {e}"))
 }
 
-impl Session {
+impl<'db> Session<'db> {
     /// Go `encoder.GetNodeIndexTable` (cached per live file; see the module comment).
-    fn node_index_table<'file>(&self, file: &'file SourceFile) -> ActiveIndex<'file> {
+    fn node_index_table<'file>(&self, file: &'file SourceFile<'db>) -> ActiveIndex<'db, 'file> {
         let addr = file.as_node().addr();
         if let Some(table) = self
             .source_files
@@ -341,27 +346,24 @@ impl Session {
     /// Go `GetOrComputeData`: keeps an existing table for the file, else stores `table`.
     fn store_table<'file>(
         &self,
-        file: &'file SourceFile,
-        table: ActiveIndex<'file>,
-    ) -> ActiveIndex<'file> {
+        file: &'file SourceFile<'db>,
+        table: ActiveIndex<'db, 'file>,
+    ) -> ActiveIndex<'db, 'file> {
         let addr = file.as_node().addr();
         let mut tables = self.source_files.tables.lock().unwrap();
         if let Some(existing) = tables.get(&addr).and_then(|cached| cached.for_file(file)) {
             return existing;
         }
-        let weak = self.weak_self();
-        if let Some(cached) = table.cache(move || {
-            if let Some(session) = weak.upgrade() {
-                session.source_files.tables.lock().unwrap().remove(&addr);
-            }
-        }) {
-            tables.insert(addr, cached);
+        // The file identity is stable for the graph borrow. Bound the cache across edits.
+        if tables.len() >= 128 {
+            tables.clear();
         }
+        tables.insert(addr, CachedIndex { data: Arc::clone(&table.data) });
         table
     }
 
     /// Go `encoder.EncodeSourceFile` + `SetSourceFileID`.
-    fn encode_source_file(&self, file: &SourceFile) -> ApiResult<Vec<u8>> {
+    fn encode_source_file(&self, file: &SourceFile<'db>) -> ApiResult<Vec<u8>> {
         let (mut data, table) = encoder::encode_source_with(file, SessionIndex::new(file))
             .map_err(|e| source_file_encode_error(&e))?;
         self.store_table(file, ActiveIndex::new(file, table));
@@ -379,7 +381,7 @@ impl Session {
     }
 
     /// Go `encodeSourceFileResponse`.
-    fn encode_source_file_response(&self, file: Option<&SourceFile>) -> ApiResult<Response> {
+    fn encode_source_file_response(&self, file: Option<&SourceFile<'db>>) -> ApiResult<Response> {
         match file {
             None if self.binary_responses() => Ok(Response::Binary(Vec::new())),
             None => Ok(Response::null()),
@@ -391,7 +393,7 @@ impl Session {
     }
 
     /// Go `nodeHandleFrom`.
-    pub fn node_handle_from(&self, node: P<Node>) -> ApiResult<String> {
+    pub fn node_handle_from(&self, node: P<'db, Node<'db>>) -> ApiResult<String> {
         let file = tsrs_ast::get_source_file_of_node(node)
             .ok_or_else(|| ApiError::internal("node has no source file"))?;
         let table = self.node_index_table(&file);
@@ -407,9 +409,9 @@ impl Session {
     /// Go `snapshotData.resolveNodeHandle`.
     pub fn resolve_node_handle<'program>(
         &self,
-        program: &'program Program,
+        program: &'program Program<'db>,
         handle: &str,
-    ) -> ApiResult<ResolvedNode<'program>> {
+    ) -> ApiResult<ResolvedNode<'db, 'program>> {
         let parsed = codec::parse_node_handle(handle).map_err(|e| match e {
             codec::NodeHandleError::Invalid => {
                 ApiError::client(format!("invalid node handle {}", go_quote(handle)))
@@ -432,32 +434,40 @@ impl Session {
     }
 
     /// Go `encoder.EncodeNode(node, nil)`.
-    pub(crate) fn encode_node(node: P<Node>) -> ApiResult<Vec<u8>> {
-        encoder::encode_node_bytes(node)
+    pub(crate) fn encode_node(
+        db: tsrs_compiler::ProgramDb<'db>,
+        node: P<'db, Node<'db>>,
+    ) -> ApiResult<Vec<u8>> {
+        encoder::encode_node_bytes(db, node)
             .map_err(|e| ApiError::internal(format!("failed to encode node: {e}")))
     }
 
-    fn register_lease(&self, lease: SourceFileLease) -> ApiResult<u64> {
+    fn register_lease(&self, lease: SourceFileLease<'db>) -> ApiResult<u64> {
         let mut leases = self.source_files.leases.lock().unwrap();
         if leases.closed {
             return Err(ApiError::client("session is closed"));
         }
         // retainSourceFile transports the id as a JSON number. Never round or
         // reuse an id, even if a client holds a stale descriptor indefinitely.
-        if leases.last_id >= (1_u64 << 53) - 1 {
-            return Err(ApiError::internal("source file lease ids exhausted"));
-        }
-        leases.last_id += 1;
-        let id = leases.last_id;
+        let id = self.next_source_lease()?;
         leases.active.insert(id, lease);
         Ok(id)
+    }
+
+    /// Select the cache by its complete parse key. The handler checks the
+    /// version ID separately, including for descriptors of an evicted parse.
+    pub(crate) fn has_cached_file(&self, descriptor: &Value) -> bool {
+        parse_cache_key(descriptor)
+            .ok()
+            .and_then(|key| self.snapshot_host.acquire_existing_source_file(key))
+            .is_some()
     }
 
     /// Go `acquireCachedSourceFile`.
     pub(crate) fn acquire_cached_source_file(
         &self,
         descriptor: &Value,
-    ) -> ApiResult<SourceFileLease> {
+    ) -> ApiResult<SourceFileLease<'db>> {
         // Field types are part of decoding the request (Go json): mismatches are invalid requests, not client
         // errors about the descriptor's contents.
         if let Value::Object(o) = descriptor {
@@ -504,7 +514,7 @@ impl Session {
         file_name: &str,
         text: &str,
         options: &Value,
-    ) -> ApiResult<SourceFileLease> {
+    ) -> ApiResult<SourceFileLease<'db>> {
         let sk = match Params(options).get("scriptKind") {
             Value::Null => ScriptKind::Unknown,
             Value::Number(n) if n.fract() == 0.0 && *n >= 0.0 => {
@@ -547,7 +557,7 @@ impl Session {
     }
 
     /// Go `encodeLeasedSourceFile`.
-    fn encode_leased(&self, lease: SourceFileLease) -> ApiResult<Response> {
+    fn encode_leased(&self, lease: SourceFileLease<'db>) -> ApiResult<Response> {
         let mut data = lease.source_file().encode().map_err(|e| source_file_encode_error(&e))?;
         let id = self.register_lease(lease)?;
         codec::set_source_file_lease(&mut data, id);
@@ -653,18 +663,17 @@ impl Session {
             let Some(text) = sd.snapshot.read_file(&name) else {
                 return self.encode_source_file_response(None);
             };
-            // Go parses a fresh tsconfig source file per call; here it lives in a scratch region freed after
-            // encoding (its cached node index table is evicted with the region).
-            let region = tsrs_core::arena::Region::new(64 << 10);
-            let response = {
-                let _scope = region.enter();
-                let parsed = tsrs_tsoptions::new_tsconfig_source_file_from_file_path(
-                    &name, requested, &text,
-                );
-                self.encode_source_file_response(Some(&parsed.source_file))
-            };
-            drop(region);
-            return response;
+            // A fresh config source file is private to this response. It will never be
+            // queried through the session index, so encode it without caching a table.
+            let config = tsrs_tsoptions::ConfigStorage::new();
+            let parsed = tsrs_tsoptions::new_tsconfig_source_file_from_file_path(
+                &config, &name, requested, &text,
+            );
+            let file = &parsed.source_file;
+            let mut bytes =
+                encoder::encode_source_bytes(file).map_err(|e| source_file_encode_error(&e))?;
+            codec::set_source_file_id(&mut bytes, source_file_node_id(file));
+            return self.binary_or_base64(bytes);
         }
         self.encode_source_file_response(None)
     }

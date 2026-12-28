@@ -107,8 +107,8 @@ impl ModuleAffinity {
     // None when the term is off or does not apply (`applies`). `targets[i]` are the files program file `i` imports (resolved, in the program);
     // `group_of_file[i]` is its locality group, usize::MAX for files outside the groups (unchecked ones);
     // `group_adjacency` is FENNEL's group graph.
-    pub(crate) fn new(
-        files: &[P<SourceFile>],
+    pub(crate) fn new<'db>(
+        files: &[P<'db, SourceFile<'db>>],
         targets: &[Vec<usize>],
         group_of_file: &[usize],
         group_adjacency: &[Vec<usize>],

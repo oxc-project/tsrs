@@ -9,18 +9,18 @@ use crate::utils;
 
 pub struct PreferFind;
 
-enum StaticValue {
-    String(&'static str),
+enum StaticValue<'db> {
+    String(&'db str),
     Number(f64),
     Boolean(bool),
     Null,
-    BigInt(jsnum::PseudoBigInt),
+    BigInt(jsnum::PseudoBigInt<'db>),
     Undefined,
     Symbol,
 }
 
-struct FilterExpressionData {
-    filter_node: P<Node>,
+struct FilterExpressionData<'db> {
+    filter_node: P<'db, Node<'db>>,
     is_bracket_syntax_for_filter: bool,
 }
 
@@ -82,7 +82,7 @@ fn to_number_from_string(text: &str) -> f64 {
     if negative { -value } else { value }
 }
 
-fn to_number(value: &StaticValue) -> Option<f64> {
+fn to_number(value: &StaticValue<'_>) -> Option<f64> {
     match value {
         StaticValue::Number(value) => Some(*value),
         StaticValue::String(value) => Some(to_number_from_string(value)),
@@ -93,11 +93,11 @@ fn to_number(value: &StaticValue) -> Option<f64> {
     }
 }
 
-fn is_treated_as_zero_by_array_at(value: &StaticValue) -> bool {
+fn is_treated_as_zero_by_array_at(value: &StaticValue<'_>) -> bool {
     to_number(value).is_some_and(|number| number.is_nan() || number.trunc() == 0.0)
 }
 
-fn is_treated_as_zero_by_member_access(value: &StaticValue) -> bool {
+fn is_treated_as_zero_by_member_access(value: &StaticValue<'_>) -> bool {
     match value {
         StaticValue::String(value) => *value == "0",
         StaticValue::Number(value) => *value == 0.0,
@@ -106,7 +106,7 @@ fn is_treated_as_zero_by_member_access(value: &StaticValue) -> bool {
     }
 }
 
-fn parse_big_int_literal(text: &str) -> Option<StaticValue> {
+fn parse_big_int_literal<'db>(db: tsrs_ast::Db<'db>, text: &str) -> Option<StaticValue<'db>> {
     let trimmed = text.trim();
     let trimmed = trimmed.strip_suffix('n').unwrap_or(trimmed).replace('_', "");
     let (negative, body) = if let Some(rest) = trimmed.strip_prefix('-') {
@@ -133,10 +133,10 @@ fn parse_big_int_literal(text: &str) -> Option<StaticValue> {
     } else {
         jsnum::parse_pseudo_big_int(body)
     };
-    Some(StaticValue::BigInt(jsnum::new_pseudo_big_int(&canonical, negative)))
+    Some(StaticValue::BigInt(jsnum::new_pseudo_big_int(db, &canonical, negative)))
 }
 
-fn get_const_initializer(symbol: P<Symbol>) -> Option<P<Node>> {
+fn get_const_initializer<'db>(symbol: P<'db, Symbol<'db>>) -> Option<P<'db, Node<'db>>> {
     let declaration =
         symbol.value_declaration().filter(|node| node.kind() == Kind::VariableDeclaration)?;
     let list = declaration.parent()?;
@@ -146,11 +146,11 @@ fn get_const_initializer(symbol: P<Symbol>) -> Option<P<Node>> {
     declaration.initializer()
 }
 
-fn get_static_value(
-    checker: &mut Checker,
-    node: P<Node>,
-    visited: &mut FxHashSet<P<Symbol>>,
-) -> Option<StaticValue> {
+fn get_static_value<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+    visited: &mut FxHashSet<P<'db, Symbol<'db>>>,
+) -> Option<StaticValue<'db>> {
     let node = ast::skip_parentheses(node);
     match node.kind() {
         Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral => {
@@ -162,7 +162,7 @@ fn get_static_value(
         Kind::TrueKeyword => return Some(StaticValue::Boolean(true)),
         Kind::FalseKeyword => return Some(StaticValue::Boolean(false)),
         Kind::NullKeyword => return Some(StaticValue::Null),
-        Kind::BigIntLiteral => return parse_big_int_literal(node.text()),
+        Kind::BigIntLiteral => return parse_big_int_literal(checker.db, node.text()),
         Kind::Identifier => {
             match node.text() {
                 "undefined" => return Some(StaticValue::Undefined),
@@ -222,7 +222,11 @@ fn get_static_value(
     None
 }
 
-fn is_static_member_access_of_value(checker: &mut Checker, node: P<Node>, value: &str) -> bool {
+fn is_static_member_access_of_value<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+    value: &str,
+) -> bool {
     let node = ast::skip_parentheses(node);
     match node.kind() {
         Kind::PropertyAccessExpression => node.name().is_some_and(|name| name.text() == value),
@@ -234,7 +238,7 @@ fn is_static_member_access_of_value(checker: &mut Checker, node: P<Node>, value:
     }
 }
 
-fn is_arrayish(checker: &Checker, t: P<Type>) -> bool {
+fn is_arrayish<'db>(checker: &Checker<'db>, t: P<'db, Type<'db>>) -> bool {
     let mut is_at_least_one_arrayish_component = false;
     for &union_part in utils::union_type_parts(&t) {
         if union_part.flags().intersects(TypeFlags::Null | TypeFlags::Undefined) {
@@ -256,10 +260,10 @@ fn is_arrayish(checker: &Checker, t: P<Type>) -> bool {
     is_at_least_one_arrayish_component
 }
 
-fn parse_array_filter_expressions(
-    checker: &mut Checker,
-    expression: P<Node>,
-) -> Vec<FilterExpressionData> {
+fn parse_array_filter_expressions<'db>(
+    checker: &mut Checker<'db>,
+    expression: P<'db, Node<'db>>,
+) -> Vec<FilterExpressionData<'db>> {
     let node = ast::skip_parentheses(expression);
     if ast::is_comma_expression(node) {
         return parse_array_filter_expressions(checker, node.as_binary_expression().right());
@@ -305,7 +309,10 @@ fn parse_array_filter_expressions(
     }]
 }
 
-fn get_object_if_array_at_zero_expression(checker: &mut Checker, node: P<Node>) -> Option<P<Node>> {
+fn get_object_if_array_at_zero_expression<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let call = node.as_call_expression();
     if call.arguments().nodes().len() != 1 || call.question_dot_token().is_some() {
         return None;
@@ -320,7 +327,7 @@ fn get_object_if_array_at_zero_expression(checker: &mut Checker, node: P<Node>) 
     if is_treated_as_zero_by_array_at(&value) { callee.expression() } else { None }
 }
 
-fn is_member_access_of_zero(checker: &mut Checker, node: P<Node>) -> bool {
+fn is_member_access_of_zero<'db>(checker: &mut Checker<'db>, node: P<'db, Node<'db>>) -> bool {
     let access = node.as_element_access_expression();
     if access.question_dot_token().is_some() {
         return false;
@@ -329,10 +336,10 @@ fn is_member_access_of_zero(checker: &mut Checker, node: P<Node>) -> bool {
         .is_some_and(|value| is_treated_as_zero_by_member_access(&value))
 }
 
-fn find_array_element_access_start(
-    context: &RuleContext<'_>,
-    array_node: P<Node>,
-    whole_expression: P<Node>,
+fn find_array_element_access_start<'db>(
+    context: &RuleContext<'db, '_>,
+    array_node: P<'db, Node<'db>>,
+    whole_expression: P<'db, Node<'db>>,
 ) -> Option<u32> {
     let mut index =
         trim_node_range(context.source_file, ast::skip_parentheses(array_node)).end as usize;
@@ -374,11 +381,11 @@ fn find_array_element_access_start(
     None
 }
 
-fn report_prefer_find(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    array_node: P<Node>,
-    filter_expressions: &[FilterExpressionData],
+fn report_prefer_find<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    array_node: P<'db, Node<'db>>,
+    filter_expressions: &[FilterExpressionData<'db>],
 ) {
     let Some(start) = find_array_element_access_start(context, array_node, node) else {
         return;
@@ -419,12 +426,12 @@ fn report_prefer_find(
     );
 }
 
-impl Rule for PreferFind {
+impl<'db> Rule<'db> for PreferFind {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::CallExpression | Kind::ElementAccessExpression))
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let object = if node.kind() == Kind::CallExpression {
             get_object_if_array_at_zero_expression(context.checker, node)
         } else if is_member_access_of_zero(context.checker, node) {

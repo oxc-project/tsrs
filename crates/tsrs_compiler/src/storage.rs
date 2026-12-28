@@ -1,0 +1,45 @@
+use crate::fileloader::JsxRuntimeImportSpecifier;
+pub type ProgramDb<'db> = &'db ProgramStorage<'db>;
+pub struct ProgramStorage<'db> {
+    pub workers: tsrs_core::scoped::Workers<'db>,
+    pub checker: tsrs_checker::CheckerStorage<'db>,
+    data: tsrs_core::arena::GraphArena<JsxRuntimeImportSpecifier<'db>>,
+}
+impl<'db> std::ops::Deref for ProgramStorage<'db> {
+    type Target = tsrs_checker::CheckerStorage<'db>;
+    fn deref(&self) -> &Self::Target {
+        &self.checker
+    }
+}
+impl<'db> ProgramStorage<'db> {
+    pub fn new(config: tsrs_tsoptions::ConfigDb<'db>) -> Self {
+        Self {
+            workers: tsrs_core::scoped::Workers::default(),
+            checker: tsrs_checker::CheckerStorage::new(config),
+            data: tsrs_core::arena::GraphArena::new(65536),
+        }
+    }
+    #[inline]
+    pub(crate) fn record<T: ProgramRecord<'db>>(&'db self, v: T) -> tsrs_core::P<'db, T> {
+        T::writer(self).alloc(v)
+    }
+}
+pub trait ProgramRecord<'db>: Send + Sized + 'db {
+    fn writer(db: ProgramDb<'db>) -> tsrs_core::arena::RecordWriter<'db, Self>;
+}
+impl<'db> ProgramRecord<'db> for JsxRuntimeImportSpecifier<'db> {
+    #[inline]
+    fn writer(db: ProgramDb<'db>) -> tsrs_core::arena::RecordWriter<'db, Self> {
+        db.data.writer()
+    }
+}
+
+/// Run one server with workers that can borrow its compiler data.
+pub fn with_session<R>(f: impl for<'db> FnOnce(ProgramDb<'db>) -> R) -> R {
+    let config = tsrs_tsoptions::ConfigStorage::new();
+    let mut db = ProgramStorage::new(&config);
+    tsrs_core::scoped::Workers::run(6, 512 << 20, |workers| {
+        db.workers = workers;
+        f(&db)
+    })
+}

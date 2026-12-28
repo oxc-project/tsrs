@@ -140,10 +140,10 @@ pub fn compare_pattern_keys(a: &str, b: &str) -> std::cmp::Ordering {
 // Returns a DiagnosticMessage if we won't include a resolved module due to its extension.
 // The DiagnosticMessage's parameters are the imported module name, and the filename it resolved to.
 // This returns a diagnostic even if the module will be an untyped module.
-pub fn get_resolution_diagnostic(
+pub fn get_resolution_diagnostic<'db>(
     options: &CompilerOptions,
-    resolved_module: &ResolvedModule,
-    file: P<SourceFile>,
+    resolved_module: &ResolvedModule<'db>,
+    file: P<'db, SourceFile<'db>>,
 ) -> Option<&'static Message> {
     let need_jsx = || -> Option<&'static Message> {
         if options.jsx != JsxEmit::NONE {

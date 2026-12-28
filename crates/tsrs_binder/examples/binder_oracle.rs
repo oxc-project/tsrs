@@ -39,7 +39,7 @@ fn escape(sb: &mut String, s: &str) {
     }
 }
 
-fn node_ref(n: Option<P<Node>>) -> String {
+fn node_ref<'db>(n: Option<P<'db, Node<'db>>>) -> String {
     match n {
         None => "-".to_string(),
         Some(n) => format!("{}@{}", n.kind() as i16, n.pos()),
@@ -47,14 +47,14 @@ fn node_ref(n: Option<P<Node>>) -> String {
 }
 
 #[derive(Default)]
-struct Dumper {
+struct Dumper<'db> {
     sb: String,
-    ids: FxHashMap<P<FlowNode>, usize>,
-    queue: Vec<P<FlowNode>>,
+    ids: FxHashMap<P<'db, FlowNode<'db>>, usize>,
+    queue: Vec<P<'db, FlowNode<'db>>>,
 }
 
-impl Dumper {
-    fn flow_ref(&mut self, f: Option<P<FlowNode>>) -> String {
+impl<'db> Dumper<'db> {
+    fn flow_ref(&mut self, f: Option<P<'db, FlowNode<'db>>>) -> String {
         let Some(f) = f else { return "-".to_string() };
         let next = self.ids.len() + 1;
         let id = *self.ids.entry(f).or_insert_with(|| next);
@@ -64,7 +64,7 @@ impl Dumper {
         format!("#{id}")
     }
 
-    fn flow_list(&mut self, mut l: Option<P<FlowList>>) -> String {
+    fn flow_list(&mut self, mut l: Option<P<'db, FlowList<'db>>>) -> String {
         let mut parts = Vec::new();
         while let Some(list) = l {
             parts.push(self.flow_ref(Some(list.flow)));
@@ -73,7 +73,7 @@ impl Dumper {
         format!("[{}]", parts.join(","))
     }
 
-    fn table(&mut self, tag: &str, t: Option<P<SymbolTable>>) {
+    fn table(&mut self, tag: &str, t: Option<P<'db, SymbolTable<'db>>>) {
         let Some(t) = t else { return };
         let mut entries = t.entries();
         entries.sort_by_key(|a| printed_name(a.0));
@@ -88,7 +88,7 @@ impl Dumper {
         self.sb.push('}');
     }
 
-    fn symbol(&mut self, tag: &str, s: P<Symbol>) {
+    fn symbol(&mut self, tag: &str, s: P<'db, Symbol<'db>>) {
         let _ = write!(self.sb, " {tag}(");
         escape(&mut self.sb, s.name());
         let _ = write!(
@@ -110,7 +110,7 @@ impl Dumper {
         self.sb.push(')');
     }
 
-    fn visit(&mut self, n: P<Node>) -> bool {
+    fn visit(&mut self, n: P<'db, Node<'db>>) -> bool {
         let old = std::mem::take(&mut self.sb);
         let f = n.flags() & binder_node_flags();
         if !f.is_empty() {
@@ -163,7 +163,7 @@ impl Dumper {
         n.for_each_child(&mut |child| self.visit(child))
     }
 
-    fn flow_node(&mut self, id: usize, f: P<FlowNode>) {
+    fn flow_node(&mut self, id: usize, f: P<'db, FlowNode<'db>>) {
         let _ = write!(self.sb, "F #{} {:x} ", id, f.flags.get().bits());
         if f.flags.get().intersects(FlowFlags::SwitchClause) {
             let node = f.node.get().unwrap();
@@ -238,7 +238,8 @@ fn dump_unit(out: &mut String, name: &str, text: &str) {
         external_module_indicator_options:
             tsrs_ast::parseoptions::ExternalModuleIndicatorOptions::default(),
     };
-    let file = tsrs_parser::parse_source_file(opts, text, script_kind);
+    let db = &tsrs_ast::FileStorage::new(65536);
+    let file = tsrs_parser::parse_source_file(db, opts, text, script_kind);
     tsrs_binder::bind_source_file(file);
     let mut d = Dumper::default();
     d.visit(file.as_node());

@@ -4,28 +4,31 @@ use super::*;
 
 // esdecorator.go:1232
 #[derive(Default)]
-pub struct PartialResult {
-    pub modifiers: Option<P<ModifierList>>,
-    pub referenced_name: Option<P<Node>>,
-    pub name: Option<P<Node>>,
-    pub initializers_name: Option<P<Node>>,
-    pub extra_initializers_name: Option<P<Node>>,
-    pub descriptor_name: Option<P<Node>>,
-    pub this_arg: Option<P<Node>>,
+pub struct PartialResult<'db> {
+    pub modifiers: Option<P<'db, ModifierList<'db>>>,
+    pub referenced_name: Option<P<'db, Node<'db>>>,
+    pub name: Option<P<'db, Node<'db>>>,
+    pub initializers_name: Option<P<'db, Node<'db>>>,
+    pub extra_initializers_name: Option<P<'db, Node<'db>>>,
+    pub descriptor_name: Option<P<'db, Node<'db>>>,
+    pub this_arg: Option<P<'db, Node<'db>>>,
 }
 
 // esdecorator.go:1242
-pub type CreateDescriptorFunc =
-    fn(&EsDecoratorTransformer, P<Node>, Option<P<ModifierList>>) -> P<Node>;
+pub type CreateDescriptorFunc<'db> = fn(
+    &EsDecoratorTransformer<'db>,
+    P<'db, Node<'db>>,
+    Option<P<'db, ModifierList<'db>>>,
+) -> P<'db, Node<'db>>;
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // esdecorator.go:1244
     fn partial_transform_class_element(
         &self,
-        member: P<Node>,
-        ci: Option<Rc<ClassInfo>>,
-        create_descriptor: Option<CreateDescriptorFunc>,
-    ) -> PartialResult {
+        member: P<'db, Node<'db>>,
+        ci: Option<Rc<ClassInfo<'db>>>,
+        create_descriptor: Option<CreateDescriptorFunc<'db>>,
+    ) -> PartialResult<'db> {
         let f = self.base.factory();
         let ec = self.base.emit_context();
 
@@ -89,7 +92,7 @@ impl EsDecoratorTransformer {
 
             // Determine the property name for the context
             let mut property_name_computed = false;
-            let mut property_name_expr: Option<P<Node>> = None;
+            let mut property_name_expr: Option<P<'db, Node<'db>>> = None;
             let member_name = member.name();
             if let Some(name) =
                 member_name.filter(|n| ast::is_identifier(*n) || ast::is_private_identifier(*n))
@@ -248,7 +251,11 @@ impl EsDecoratorTransformer {
     // esdecorator.go:1447
     // appendDecorationStatement appends an __esDecorate statement to the appropriate
     // decoration statement list on classInfo based on the member's kind and static-ness.
-    fn append_decoration_statement(ci: &ClassInfo, member: P<Node>, stmt: P<Node>) {
+    fn append_decoration_statement(
+        ci: &ClassInfo<'db>,
+        member: P<'db, Node<'db>>,
+        stmt: P<'db, Node<'db>>,
+    ) {
         if ast::is_method_or_accessor(member) || ast::is_auto_accessor_property_declaration(member)
         {
             if ast::is_static(member) {
@@ -270,13 +277,16 @@ impl EsDecoratorTransformer {
     }
 }
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // esdecorator.go:1465
     #[expect(
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    pub(crate) fn visit_method_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_method_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.enter_class_element(node);
         let result = self.partial_transform_class_element(
             node,
@@ -320,7 +330,10 @@ impl EsDecoratorTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    pub(crate) fn visit_get_accessor_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_get_accessor_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.enter_class_element(node);
         let result = self.partial_transform_class_element(
             node,
@@ -361,7 +374,10 @@ impl EsDecoratorTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    pub(crate) fn visit_set_accessor_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_set_accessor_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.enter_class_element(node);
         let result = self.partial_transform_class_element(
             node,
@@ -398,12 +414,15 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:1516
-    pub(crate) fn visit_class_static_block_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_class_static_block_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.enter_class_element(node);
         let f = self.base.factory();
         let ec = self.base.emit_context();
 
-        let mut result: P<Node>;
+        let mut result: P<'db, Node<'db>>;
         if is_class_named_evaluation_helper_block(&ec, node) {
             result = self.base.visitor().visit_each_child(Some(node)).unwrap();
             // Transfer AssignedName metadata to the new node so isClassNamedEvaluationHelperBlock
@@ -427,7 +446,7 @@ impl EsDecoratorTransformer {
             if !var_statements.is_empty() {
                 // Inject var declarations at the start of the static block's body
                 let block_body = result.as_class_static_block_declaration().body;
-                let mut new_stmts: Vec<P<Node>> = var_statements;
+                let mut new_stmts: Vec<P<'db, Node<'db>>> = var_statements;
                 new_stmts.extend_from_slice(block_body.statements());
                 result = f.new_class_static_block_declaration(
                     None,
@@ -441,7 +460,7 @@ impl EsDecoratorTransformer {
                     // variable name collisions due to sharing this blocks scope. To avoid this, we inject a new
                     // static block that contains the pending initializers that precedes this block.
                     let pending = std::mem::take(&mut *ci.pending_static_initializers.borrow_mut());
-                    let mut stmts: Vec<P<Node>> = Vec::new();
+                    let mut stmts: Vec<P<'db, Node<'db>>> = Vec::new();
                     stmts.extend(pending.into_iter().map(|init| {
                         let init_stmt = f.new_expression_statement(init);
                         ec.set_source_map_range(init_stmt, ec.source_map_range(init));
@@ -461,14 +480,18 @@ impl EsDecoratorTransformer {
     }
 }
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // esdecorator.go:1574
-    pub(crate) fn visit_property_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_property_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let ec = self.base.emit_context();
         let f = self.base.factory();
         let mut node = node;
         if is_named_evaluation_and(&ec, node, Some(&is_anonymous_class_needing_assigned_name)) {
             node = transform_named_evaluation(
+                self.base.factory().db,
                 &ec,
                 node,
                 can_ignore_empty_string_literal_in_assigned_name(node.initializer()),
@@ -483,11 +506,12 @@ impl EsDecoratorTransformer {
         //                 future, and how. For now, these should be elided by the `ts` transform.
         assert!(!ast::has_syntactic_modifier(node, ModifierFlags::Ambient), "Not yet implemented.");
 
-        let create_descriptor: Option<CreateDescriptorFunc> = if ast::has_accessor_modifier(node) {
-            Some(EsDecoratorTransformer::create_accessor_property_descriptor_object)
-        } else {
-            None
-        };
+        let create_descriptor: Option<CreateDescriptorFunc<'db>> =
+            if ast::has_accessor_modifier(node) {
+                Some(EsDecoratorTransformer::create_accessor_property_descriptor_object)
+            } else {
+                None
+            };
         let result = self.partial_transform_class_element(
             node,
             self.current_class_info(),
@@ -645,14 +669,14 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:1724
-    pub(crate) fn visit_this_expression(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_this_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.class_this.get().unwrap_or(node)
     }
 }
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // esdecorator.go:1731
-    pub(crate) fn visit_call_expression(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_call_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let call = node.as_call_expression();
         if let (true, Some(class_this)) =
             (ast::is_super_property(call.expression), self.class_this.get())
@@ -672,7 +696,10 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:1744
-    pub(crate) fn visit_tagged_template_expression(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_tagged_template_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let tte = node.as_tagged_template_expression();
         if let (true, Some(class_this)) = (ast::is_super_property(tte.tag), self.class_this.get()) {
             let f = self.base.factory();
@@ -694,7 +721,10 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:1757
-    pub(crate) fn visit_property_access_expression(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_property_access_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let pa = node.as_property_access_expression();
         if let (true, true, Some(class_this), Some(class_super)) = (
             ast::is_super_property(node),
@@ -713,7 +743,10 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:1769
-    pub(crate) fn visit_element_access_expression(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_element_access_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let ea = node.as_element_access_expression();
         if let (true, Some(class_this), Some(class_super)) =
             (ast::is_super_property(node), self.class_this.get(), self.class_super.get())
@@ -730,12 +763,13 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:1798
-    pub(crate) fn visit_parameter_declaration(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_parameter_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let ec = self.base.emit_context();
         let mut param_node = node;
         if is_named_evaluation_and(&ec, param_node, Some(&is_anonymous_class_needing_assigned_name))
         {
             param_node = transform_named_evaluation(
+                self.base.factory().db,
                 &ec,
                 param_node,
                 can_ignore_empty_string_literal_in_assigned_name(param_node.initializer()),
@@ -770,13 +804,14 @@ impl EsDecoratorTransformer {
     // and visitBindingElement, which all share the same logic.
     pub(crate) fn visit_named_evaluation_site(
         &self,
-        node: P<Node>,
-        class_expr: Option<P<Node>>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        class_expr: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let ec = self.base.emit_context();
         let mut node = node;
         if is_named_evaluation_and(&ec, node, Some(&is_anonymous_class_needing_assigned_name)) {
             node = transform_named_evaluation(
+                self.base.factory().db,
                 &ec,
                 node,
                 can_ignore_empty_string_literal_in_assigned_name(class_expr),
@@ -788,7 +823,7 @@ impl EsDecoratorTransformer {
 }
 
 // esdecorator.go:1877
-pub fn is_anonymous_class_needing_assigned_name(node: P<Node>) -> bool {
+pub fn is_anonymous_class_needing_assigned_name<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_class_expression(node) && node.name().is_none() && is_decorated_class_like(node)
 }
 
@@ -797,7 +832,9 @@ pub fn is_anonymous_class_needing_assigned_name(node: P<Node>) -> bool {
 // `var class_1 = class { };`, and thus the empty string cannot be ignored. However, The IIFE
 // produced for `(class { @dec x; })` will not result in an assigned name since it
 // transforms to `return class { };`, and thus the empty string *can* be ignored.
-pub fn can_ignore_empty_string_literal_in_assigned_name(node: Option<P<Node>>) -> bool {
+pub fn can_ignore_empty_string_literal_in_assigned_name<'db>(
+    node: Option<P<'db, Node<'db>>>,
+) -> bool {
     let Some(node) = node else {
         return false;
     };
@@ -807,9 +844,9 @@ pub fn can_ignore_empty_string_literal_in_assigned_name(node: Option<P<Node>>) -
         && !ast::class_or_constructor_parameter_is_decorated(false, inner_expression)
 }
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // esdecorator.go:1893
-    pub(crate) fn visit_for_statement(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_for_statement(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let fs = node.as_for_statement();
         let discarded = || self.discarded_visitor.get().unwrap().clone();
         let initializer = discarded().visit_node(fs.initializer);
@@ -829,14 +866,18 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:1905
-    pub(crate) fn visit_expression_statement(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_expression_statement(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.discarded_visitor.get().unwrap().clone().visit_each_child(Some(node)).unwrap()
     }
 }
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // esdecorator.go:1909
-    pub(crate) fn visit_binary_expression(&self, node: P<Node>, discarded: bool) -> P<Node> {
+    pub(crate) fn visit_binary_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+        discarded: bool,
+    ) -> P<'db, Node<'db>> {
         let f = self.base.factory();
         let ec = self.base.emit_context();
         let bin = node.as_binary_expression();
@@ -851,6 +892,7 @@ impl EsDecoratorTransformer {
             // 13.15.2 RS: Evaluation (see esdecorator.go for the spec steps)
             if is_named_evaluation_and(&ec, node, Some(&is_anonymous_class_needing_assigned_name)) {
                 let node = transform_named_evaluation(
+                    self.base.factory().db,
                     &ec,
                     node,
                     can_ignore_empty_string_literal_in_assigned_name(Some(bin.right())),
@@ -862,7 +904,7 @@ impl EsDecoratorTransformer {
             if let (true, Some(class_this), Some(class_super)) =
                 (ast::is_super_property(bin.left), self.class_this.get(), self.class_super.get())
             {
-                let mut setter_name: Option<P<Node>> = None;
+                let mut setter_name: Option<P<'db, Node<'db>>> = None;
                 if ast::is_element_access_expression(bin.left) {
                     setter_name = self.base.visitor().visit_node(Some(
                         bin.left.as_element_access_expression().argument_expression,
@@ -902,7 +944,7 @@ impl EsDecoratorTransformer {
                         );
                         expression.set_loc(node.loc());
                     }
-                    let mut temp: Option<P<Node>> = None;
+                    let mut temp: Option<P<'db, Node<'db>>> = None;
                     if !discarded {
                         let t = f.new_temp_variable();
                         ec.add_variable_declaration(t);
@@ -949,9 +991,9 @@ impl EsDecoratorTransformer {
     // esdecorator.go:2019
     pub(crate) fn visit_pre_or_postfix_unary_expression(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         discarded: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let f = self.base.factory();
         let ec = self.base.emit_context();
 
@@ -969,7 +1011,7 @@ impl EsDecoratorTransformer {
             if let (true, Some(class_this), Some(class_super)) =
                 (ast::is_super_property(operand), self.class_this.get(), self.class_super.get())
             {
-                let mut setter_name: Option<P<Node>> = None;
+                let mut setter_name: Option<P<'db, Node<'db>>> = None;
                 if ast::is_element_access_expression(operand) {
                     setter_name = self.base.visitor().visit_node(Some(
                         operand.as_element_access_expression().argument_expression,
@@ -996,7 +1038,7 @@ impl EsDecoratorTransformer {
 
                     // If the result of this expression is discarded, we don't need to create an extra temp
                     // variable to hold the result (see esdecorator.go for the worked examples).
-                    let mut temp: Option<P<Node>> = None;
+                    let mut temp: Option<P<'db, Node<'db>>> = None;
                     if !discarded {
                         let t = f.new_temp_variable();
                         ec.add_variable_declaration(t);
@@ -1026,7 +1068,10 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:2099
-    fn visit_referenced_property_name(&self, node: P<Node>) -> (Option<P<Node>>, P<Node>) {
+    fn visit_referenced_property_name(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> (Option<P<'db, Node<'db>>>, P<'db, Node<'db>>) {
         let f = self.base.factory();
         if ast::is_property_name_literal(node) || ast::is_private_identifier(node) {
             return (
@@ -1055,7 +1100,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:2118
-    fn visit_property_name(&self, node: P<Node>) -> P<Node> {
+    fn visit_property_name(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if ast::is_computed_property_name(node) {
             return self.visit_computed_property_name(node);
         }
@@ -1063,7 +1108,10 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:2125
-    pub(crate) fn visit_computed_property_name(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_computed_property_name(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let mut expression = self
             .base
             .visitor()
@@ -1076,9 +1124,9 @@ impl EsDecoratorTransformer {
     }
 }
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // esdecorator.go:2134
-    fn visit_destructuring_assignment_target(&self, node: P<Node>) -> P<Node> {
+    fn visit_destructuring_assignment_target(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if ast::is_object_literal_expression(node) || ast::is_array_literal_expression(node) {
             return self.visit_assignment_pattern(node);
         }
@@ -1088,7 +1136,7 @@ impl EsDecoratorTransformer {
         {
             let f = self.base.factory();
             let ec = self.base.emit_context();
-            let mut property_name: Option<P<Node>> = None;
+            let mut property_name: Option<P<'db, Node<'db>>> = None;
             if ast::is_element_access_expression(node) {
                 property_name = self
                     .base
@@ -1116,7 +1164,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:2168
-    fn visit_assignment_element(&self, node: P<Node>) -> P<Node> {
+    fn visit_assignment_element(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         // 13.15.5.5 RS: IteratorDestructuringAssignmentEvaluation (see esdecorator.go)
         if ast::is_assignment_expression(node, true /*excludeCompoundAssignment*/) {
             let f = self.base.factory();
@@ -1127,6 +1175,7 @@ impl EsDecoratorTransformer {
                 Some(&is_anonymous_class_needing_assigned_name),
             ) {
                 node = transform_named_evaluation(
+                    self.base.factory().db,
                     &self.base.emit_context(),
                     node,
                     can_ignore_empty_string_literal_in_assigned_name(Some(
@@ -1151,7 +1200,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:2190
-    fn visit_assignment_rest_element(&self, node: P<Node>) -> P<Node> {
+    fn visit_assignment_rest_element(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let se_expression = node.as_spread_element().expression;
         if ast::is_left_hand_side_expression(se_expression) {
             let expression = self.visit_destructuring_assignment_target(se_expression);
@@ -1161,7 +1210,10 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:2200
-    pub(crate) fn visit_array_assignment_element(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_array_assignment_element(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         assert!(ast::is_expression(node));
         if ast::is_spread_element(node) {
             return Some(self.visit_assignment_rest_element(node));
@@ -1173,7 +1225,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:2211
-    fn visit_assignment_property_node(&self, node: P<Node>) -> P<Node> {
+    fn visit_assignment_property_node(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         // AssignmentProperty : PropertyName `:` AssignmentElement (see esdecorator.go for the spec steps)
         let f = self.base.factory();
         let pa = node.as_property_assignment();
@@ -1191,7 +1243,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:2237
-    fn visit_shorthand_assignment_property(&self, node: P<Node>) -> P<Node> {
+    fn visit_shorthand_assignment_property(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         // AssignmentProperty : IdentifierReference Initializer? (see esdecorator.go for the spec steps)
         let mut node = node;
         if is_named_evaluation_and(
@@ -1200,6 +1252,7 @@ impl EsDecoratorTransformer {
             Some(&is_anonymous_class_needing_assigned_name),
         ) {
             node = transform_named_evaluation(
+                self.base.factory().db,
                 &self.base.emit_context(),
                 node,
                 can_ignore_empty_string_literal_in_assigned_name(
@@ -1212,7 +1265,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:2253
-    fn visit_assignment_rest_property(&self, node: P<Node>) -> P<Node> {
+    fn visit_assignment_rest_property(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let sa_expression = node.as_spread_assignment().expression;
         if ast::is_left_hand_side_expression(sa_expression) {
             let expression = self.visit_destructuring_assignment_target(sa_expression);
@@ -1222,7 +1275,10 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:2263
-    pub(crate) fn visit_object_assignment_element(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_object_assignment_element(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         assert!(ast::is_object_literal_element(node));
         if ast::is_spread_assignment(node) {
             return Some(self.visit_assignment_rest_property(node));
@@ -1237,7 +1293,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:2277
-    fn visit_assignment_pattern(&self, node: P<Node>) -> P<Node> {
+    fn visit_assignment_pattern(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.base.factory();
         if ast::is_array_literal_expression(node) {
             let ale = node.as_array_literal_expression();
@@ -1256,15 +1312,19 @@ impl EsDecoratorTransformer {
     }
 }
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // esdecorator.go:2289
-    pub(crate) fn visit_export_assignment(&self, node: P<Node>) -> P<Node> {
+    pub(crate) fn visit_export_assignment(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         // 16.2.3.7 RS: Evaluation (see esdecorator.go)
         self.visit_named_evaluation_site(node, node.expression())
     }
 
     // esdecorator.go:2298
-    pub(crate) fn visit_parenthesized_expression(&self, node: P<Node>, discarded: bool) -> P<Node> {
+    pub(crate) fn visit_parenthesized_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+        discarded: bool,
+    ) -> P<'db, Node<'db>> {
         // 8.4.5 RS: NamedEvaluation
         //   ParenthesizedExpression : `(` Expression `)`
         //     ...
@@ -1281,9 +1341,9 @@ impl EsDecoratorTransformer {
     // esdecorator.go:2315
     pub(crate) fn visit_partially_emitted_expression(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         discarded: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         // Emulates 8.4.5 RS: NamedEvaluation
         let inner = node.as_partially_emitted_expression().expression;
         let expression = if discarded {
@@ -1299,9 +1359,9 @@ impl EsDecoratorTransformer {
     // parenthesization. If expression is nil, the pending expressions are inlined alone.
     fn prepend_expressions(
         &self,
-        pending: &[P<Node>],
-        expression: Option<P<Node>>,
-    ) -> Option<P<Node>> {
+        pending: &[P<'db, Node<'db>>],
+        expression: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let f = self.base.factory();
         if pending.is_empty() {
             return expression;
@@ -1310,20 +1370,20 @@ impl EsDecoratorTransformer {
             return f.inline_expressions(pending);
         };
         if ast::is_parenthesized_expression(expression) {
-            let mut exprs: Vec<P<Node>> = pending.to_vec();
+            let mut exprs: Vec<P<'db, Node<'db>>> = pending.to_vec();
             exprs.push(expression.as_parenthesized_expression().expression());
             return Some(f.update_parenthesized_expression(
                 expression,
                 f.inline_expressions(&exprs).unwrap(),
             ));
         }
-        let mut exprs: Vec<P<Node>> = pending.to_vec();
+        let mut exprs: Vec<P<'db, Node<'db>>> = pending.to_vec();
         exprs.push(expression);
         f.inline_expressions(&exprs)
     }
 
     // esdecorator.go:2350
-    fn inject_pending_expressions(&self, expression: P<Node>) -> P<Node> {
+    fn inject_pending_expressions(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let pending = self.pending_expressions.borrow().clone().unwrap_or_default();
         let result = self.prepend_expressions(&pending, Some(expression));
         assert!(result.is_some());
@@ -1336,10 +1396,10 @@ impl EsDecoratorTransformer {
     // esdecorator.go:2359
     fn inject_pending_initializers(
         &self,
-        ci: &ClassInfo,
+        ci: &ClassInfo<'db>,
         is_static: bool,
-        expression: Option<P<Node>>,
-    ) -> Option<P<Node>> {
+        expression: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let pending = if is_static {
             &ci.pending_static_initializers
         } else {
@@ -1357,16 +1417,16 @@ impl EsDecoratorTransformer {
     // Transforms all of the decorators for a declaration into an array of expressions.
     pub(crate) fn transform_all_decorators_of_declaration(
         &self,
-        decorators: &[P<Node>],
-    ) -> Vec<P<Node>> {
-        let mut result: Vec<P<Node>> = Vec::with_capacity(decorators.len());
+        decorators: &[P<'db, Node<'db>>],
+    ) -> Vec<P<'db, Node<'db>>> {
+        let mut result: Vec<P<'db, Node<'db>>> = Vec::with_capacity(decorators.len());
         result.extend(decorators.iter().map(|d| self.transform_decorator(*d)));
         result
     }
 
     // esdecorator.go:2386
     // Transforms a decorator into an expression.
-    fn transform_decorator(&self, decorator: P<Node>) -> P<Node> {
+    fn transform_decorator(&self, decorator: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.base.factory();
         let expression =
             self.base.visitor().visit_node(Some(decorator.as_decorator().expression)).unwrap();
@@ -1387,7 +1447,10 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:2400
-    fn create_call_binding(&self, expression: P<Node>) -> (P<Node>, P<Node>) {
+    fn create_call_binding(
+        &self,
+        expression: P<'db, Node<'db>>,
+    ) -> (P<'db, Node<'db>>, P<'db, Node<'db>>) {
         let f = self.base.factory();
         let ec = self.base.emit_context();
         let callee = ast::skip_outer_expressions(expression, OuterExpressionKinds::All);
@@ -1436,7 +1499,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:2441
-    fn should_be_captured_in_temp_variable(node: P<Node>) -> bool {
+    fn should_be_captured_in_temp_variable(node: P<'db, Node<'db>>) -> bool {
         // This is a simplified version of the general shouldBeCapturedInTempVariable from
         // nodeFactory with cacheIdentifiers=true, since createCallBinding in this transform
         // always caches identifiers.
@@ -1452,20 +1515,20 @@ impl EsDecoratorTransformer {
     }
 }
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // esdecorator.go:2462
     // Creates a "value", "get", or "set" method for a pseudo-PropertyDescriptor object created for
     // a private element.
     fn create_descriptor_method(
         &self,
-        original: P<Node>,
-        name: P<Node>, /*PrivateIdentifier*/
-        modifiers: Option<P<ModifierList>>,
-        asterisk_token: Option<P<Node>>,
-        kind: &'static str,
-        parameters: Option<P<NodeList>>,
-        body: Option<P<Node>>,
-    ) -> P<Node> {
+        original: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>, /*PrivateIdentifier*/
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        asterisk_token: Option<P<'db, Node<'db>>>,
+        kind: &'db str,
+        parameters: Option<P<'db, NodeList<'db>>>,
+        body: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.base.factory();
         let ec = self.base.emit_context();
 
@@ -1501,9 +1564,9 @@ impl EsDecoratorTransformer {
     // Creates a pseudo-PropertyDescriptor object used when decorating a private MethodDeclaration.
     fn create_method_descriptor_object(
         &self,
-        member: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        member: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.base.factory();
         let parameters = self.base.visitor().visit_nodes(member.parameter_list());
         let body = self.base.visitor().visit_node(member.body());
@@ -1526,9 +1589,9 @@ impl EsDecoratorTransformer {
     // Creates a pseudo-PropertyDescriptor object used when decorating a private GetAccessor.
     fn create_get_accessor_descriptor_object(
         &self,
-        member: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        member: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.base.factory();
         let body = self.base.visitor().visit_node(member.body());
         f.new_object_literal_expression(
@@ -1549,9 +1612,9 @@ impl EsDecoratorTransformer {
     // Creates a pseudo-PropertyDescriptor object used when decorating a private SetAccessor.
     fn create_set_accessor_descriptor_object(
         &self,
-        member: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        member: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.base.factory();
         let parameters = self.base.visitor().visit_nodes(member.parameter_list());
         let body = self.base.visitor().visit_node(member.body());
@@ -1574,9 +1637,9 @@ impl EsDecoratorTransformer {
     // The descriptor contains get/set methods that access the generated backing field.
     fn create_accessor_property_descriptor_object(
         &self,
-        member: P<Node>,
-        _modifiers: Option<P<ModifierList>>,
-    ) -> P<Node> {
+        member: P<'db, Node<'db>>,
+        _modifiers: Option<P<'db, ModifierList<'db>>>,
+    ) -> P<'db, Node<'db>> {
         //  {
         //      get() { return this.${privateName}; },
         //      set(value) { this.${privateName} = value; },
@@ -1637,16 +1700,16 @@ impl EsDecoratorTransformer {
     }
 }
 
-impl EsDecoratorTransformer {
+impl<'db> EsDecoratorTransformer<'db> {
     // esdecorator.go:2585
     // Creates a MethodDeclaration that forwards its invocation to a PropertyDescriptor object.
     // (Go builds a GetAccessorDeclaration here; kept as is.)
     fn create_method_descriptor_forwarder(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        descriptor_name: P<Node>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        descriptor_name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.base.factory();
         let static_only =
             self.static_only_modifier_visitor.get().unwrap().clone().visit_modifiers(modifiers);
@@ -1675,10 +1738,10 @@ impl EsDecoratorTransformer {
     // Creates a GetAccessor that forwards its invocation to a PropertyDescriptor object.
     fn create_get_accessor_descriptor_forwarder(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        descriptor_name: P<Node>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        descriptor_name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.base.factory();
         let static_only =
             self.static_only_modifier_visitor.get().unwrap().clone().visit_modifiers(modifiers);
@@ -1709,10 +1772,10 @@ impl EsDecoratorTransformer {
     // Creates a SetAccessor that forwards its invocation to a PropertyDescriptor object.
     fn create_set_accessor_descriptor_forwarder(
         &self,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        descriptor_name: P<Node>,
-    ) -> P<Node> {
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        descriptor_name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.base.factory();
         let static_only =
             self.static_only_modifier_visitor.get().unwrap().clone().visit_modifiers(modifiers);
@@ -1747,7 +1810,11 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:2651
-    pub(crate) fn create_metadata(&self, name: P<Node>, class_super: Option<P<Node>>) -> P<Node> {
+    pub(crate) fn create_metadata(
+        &self,
+        name: P<'db, Node<'db>>,
+        class_super: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.base.factory();
 
         let super_metadata = match class_super {
@@ -1793,7 +1860,11 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:2686
-    pub(crate) fn create_symbol_metadata(&self, target: P<Node>, value: P<Node>) -> P<Node> {
+    pub(crate) fn create_symbol_metadata(
+        &self,
+        target: P<'db, Node<'db>>,
+        value: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.base.factory();
 
         // Object.defineProperty(target, Symbol.metadata, { configurable: true, writable: true, enumerable: true, value })
@@ -1850,7 +1921,10 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:2712
-    fn create_symbol_metadata_reference(&self, class_super: P<Node>) -> P<Node> {
+    fn create_symbol_metadata_reference(
+        &self,
+        class_super: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.base.factory();
         let symbol_metadata = f.new_property_access_expression(
             f.new_identifier("Symbol"),
@@ -1871,12 +1945,12 @@ impl EsDecoratorTransformer {
 }
 
 // esdecorator.go:2719
-pub fn inject_class_this_assignment_if_missing(
-    ec: &EmitContext,
-    f: &printer::NodeFactory,
-    node: P<Node>,
-    class_this: P<Node>,
-) -> P<Node> {
+pub fn inject_class_this_assignment_if_missing<'db>(
+    ec: &EmitContext<'db>,
+    f: &printer::NodeFactory<'db>,
+    node: P<'db, Node<'db>>,
+    class_this: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     if class_has_class_this_assignment(ec, node) {
         return node;
     }
@@ -1892,7 +1966,7 @@ pub fn inject_class_this_assignment_if_missing(
         ec.set_source_map_range(statement, name.loc());
     }
 
-    let mut new_members: Vec<P<Node>> = Vec::with_capacity(1 + node.members().len());
+    let mut new_members: Vec<P<'db, Node<'db>>> = Vec::with_capacity(1 + node.members().len());
     new_members.push(static_block);
     new_members.extend_from_slice(node.members());
     let members_list = f.new_node_list(new_members);

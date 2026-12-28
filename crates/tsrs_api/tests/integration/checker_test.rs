@@ -57,26 +57,30 @@ const OTHER: &str = include_str!(concat!(
     "/src/checker/testdata/go_probe/fixture/other.ts"
 ));
 
-struct TestHost {
-    snapshot_host: Arc<SnapshotHost>,
-    snapshot: Arc<Snapshot>,
-    registry: Arc<CheckerRegistry>,
+struct TestHost<'db> {
+    snapshot_host: Arc<SnapshotHost<'db>>,
+    snapshot: Arc<Snapshot<'db>>,
+    registry: Arc<CheckerRegistry<'db>>,
     handle: u64,
     project: tsrs_project::Handle,
     file_releases: Rc<Cell<usize>>,
     /// Auto-import snapshots handed to handlers (to check they were released).
-    clones: std::sync::Mutex<Vec<Arc<Snapshot>>>,
+    clones: std::sync::Mutex<Vec<Arc<Snapshot<'db>>>>,
 }
 
-impl Drop for TestHost {
+impl Drop for TestHost<'_> {
     fn drop(&mut self) {
         self.registry.release();
         self.snapshot.deref();
     }
 }
 
-fn node_table(file: P<SourceFile>) -> Vec<P<Node>> {
-    fn visit(node: P<Node>, file: P<SourceFile>, out: &mut Vec<P<Node>>) {
+fn node_table<'db>(file: P<'db, SourceFile<'db>>) -> Vec<P<'db, Node<'db>>> {
+    fn visit<'db>(
+        node: P<'db, Node<'db>>,
+        file: P<'db, SourceFile<'db>>,
+        out: &mut Vec<P<'db, Node<'db>>>,
+    ) {
         out.push(node);
         node.for_each_child(&mut |child: P<Node>| {
             visit(child, file, out);
@@ -91,13 +95,17 @@ fn node_table(file: P<SourceFile>) -> Vec<P<Node>> {
     out
 }
 
-impl TestHost {
-    fn new(files: &[(&str, &str)]) -> TestHost {
-        TestHost::with_configs(files, &["/p/tsconfig.json"])
+impl<'db> TestHost<'db> {
+    fn new(db: tsrs_compiler::ProgramDb<'db>, files: &[(&str, &str)]) -> TestHost<'db> {
+        TestHost::with_configs(db, files, &["/p/tsconfig.json"])
     }
 
     /// Opens every config; `project` is the first one.
-    fn with_configs(files: &[(&str, &str)], configs: &[&str]) -> TestHost {
+    fn with_configs(
+        db: tsrs_compiler::ProgramDb<'db>,
+        files: &[(&str, &str)],
+        configs: &[&str],
+    ) -> TestHost<'db> {
         let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(vfstest::from_map(
             files.iter().map(|(k, v)| (k.to_string(), v.to_string())),
             true,
@@ -118,7 +126,7 @@ impl TestHost {
             parse_cache: None,
             content_mapped_parse_cache: None,
         };
-        let snapshot_host = tsrs_project::new_snapshot_host(&init);
+        let snapshot_host = tsrs_project::new_snapshot_host(db, &init);
         let root = snapshot_host.new_root_snapshot();
         let mut open = Set::default();
         let mut ensure = Set::default();
@@ -141,6 +149,7 @@ impl TestHost {
             ..Default::default()
         };
         let snapshot = match snapshot_host.clone_snapshot(
+            db,
             &Context::background(),
             &root,
             FileChangeSummary::default(),
@@ -163,7 +172,7 @@ impl TestHost {
         }
     }
 
-    fn program(&self) -> std::sync::Arc<Program> {
+    fn program(&self) -> std::sync::Arc<Program<'db>> {
         self.snapshot
             .project_collection
             .get_project_by_handle(self.project)
@@ -172,10 +181,15 @@ impl TestHost {
             .unwrap()
     }
 
-    fn call(&self, method: &str, params: &str) -> CheckerResult<Value> {
+    fn call(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        method: &str,
+        params: &str,
+    ) -> CheckerResult<Value> {
         let params =
             json::unmarshal(params).unwrap_or_else(|e| panic!("bad test params {e}: {params}"));
-        match handle(self, method, &params).expect("checker method")? {
+        match handle(db, self, method, &params).expect("checker method")? {
             CheckerResponse::Json(v) => Ok(v),
             CheckerResponse::EncodedNode(Some(bytes)) => {
                 Ok(Value::String(String::from_utf8(bytes).unwrap()))
@@ -184,8 +198,8 @@ impl TestHost {
         }
     }
 
-    fn ok(&self, method: &str, params: &str) -> Value {
-        self.call(method, params).unwrap_or_else(|e| panic!("{method}({params}) failed: {e}"))
+    fn ok(&self, db: tsrs_compiler::ProgramDb<'db>, method: &str, params: &str) -> Value {
+        self.call(db, method, params).unwrap_or_else(|e| panic!("{method}({params}) failed: {e}"))
     }
 
     /// `{"snapshot":H,"project":P,<extra>}`
@@ -194,22 +208,36 @@ impl TestHost {
         format!(r#"{{"snapshot":{},"project":{}{sep}{extra}}}"#, self.handle, self.project.0)
     }
 
-    fn type_at(&self, file: &str, text: &str, needle: &str) -> Value {
+    fn type_at(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        file: &str,
+        text: &str,
+        needle: &str,
+    ) -> Value {
         self.ok(
+            db,
             "getTypeAtPosition",
             &self.sp(&format!(r#""file":"{file}","position":{}"#, utf16_pos(text, needle))),
         )
     }
 
-    fn symbol_at(&self, file: &str, text: &str, needle: &str) -> Value {
+    fn symbol_at(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        file: &str,
+        text: &str,
+        needle: &str,
+    ) -> Value {
         self.ok(
+            db,
             "getSymbolAtPosition",
             &self.sp(&format!(r#""file":"{file}","position":{}"#, utf16_pos(text, needle))),
         )
     }
 
-    fn type_string(&self, t: &Value) -> String {
-        str_of(&self.ok("typeToString", &self.sp(&format!(r#""type":{}"#, num(t, "id")))))
+    fn type_string(&self, db: tsrs_compiler::ProgramDb<'db>, t: &Value) -> String {
+        str_of(&self.ok(db, "typeToString", &self.sp(&format!(r#""type":{}"#, num(t, "id")))))
     }
 
     fn symbol_ref(symbol: &Value) -> String {
@@ -229,17 +257,17 @@ impl TestHost {
     fn api_checker_arena_bytes(&self) -> usize {
         let ctx = with_checker_lifetime(&self.context(), CheckerLifetime::API);
         let program = self.program();
-        let _checker = program.get_type_checker(&ctx);
-        tsrs_core::ptr::arena_used_bytes()
+        let checker = program.get_type_checker(&ctx);
+        checker.db.local_records().used_bytes()
     }
 }
 
-impl CheckerHost for TestHost {
+impl<'db> CheckerHost<'db> for TestHost<'db> {
     fn context(&self) -> Context {
         Context::background()
     }
 
-    fn snapshot(&self, handle: u64) -> CheckerResult<SnapshotScope> {
+    fn snapshot(&self, handle: u64) -> CheckerResult<SnapshotScope<'db>> {
         if handle != self.handle || self.registry.is_released() {
             return Err(CheckerError::client(format!("snapshot {handle} not found")));
         }
@@ -254,7 +282,10 @@ impl CheckerHost for TestHost {
         })
     }
 
-    fn acquire_cached_source_file(&self, descriptor: &Value) -> CheckerResult<CachedFileScope> {
+    fn acquire_cached_source_file(
+        &self,
+        descriptor: &Value,
+    ) -> CheckerResult<CachedFileScope<'db>> {
         // Mirrors core's lease cache: once the last snapshot holding the file is released it is gone
         // (Go: "source file is not available").
         if self.registry.is_released() {
@@ -277,7 +308,7 @@ impl CheckerHost for TestHost {
         ))
     }
 
-    fn source_file_descriptor(&self, file: P<SourceFile>) -> CheckerResult<Value> {
+    fn source_file_descriptor(&self, file: P<'db, SourceFile<'db>>) -> CheckerResult<Value> {
         Ok(json::unmarshal(&format!(
             r#"{{"fileName":{},"path":{},"contentHash":"","parseOptionsKey":"","scriptKind":{},"nodeId":"{}"}}"#,
             json::marshal_string(file.file_name()),
@@ -288,11 +319,11 @@ impl CheckerHost for TestHost {
         .unwrap())
     }
 
-    fn source_file_node_id(&self, file: P<SourceFile>) -> CheckerResult<u64> {
+    fn source_file_node_id(&self, file: P<'db, SourceFile<'db>>) -> CheckerResult<u64> {
         Ok(tsrs_ast::get_node_id(file.as_node()).0)
     }
 
-    fn node_handle(&self, node: P<Node>) -> CheckerResult<String> {
+    fn node_handle(&self, node: P<'db, Node<'db>>) -> CheckerResult<String> {
         let file = tsrs_ast::get_source_file_of_node(node)
             .ok_or_else(|| CheckerError::client("node has no source file"))?;
         let idx = node_table(file)
@@ -304,9 +335,9 @@ impl CheckerHost for TestHost {
 
     fn resolve_node_handle<'program>(
         &self,
-        program: &'program Program,
+        program: &'program Program<'db>,
         handle: &str,
-    ) -> CheckerResult<ResolvedNode<'program>> {
+    ) -> CheckerResult<ResolvedNode<'db, 'program>> {
         let mut parts = handle.splitn(3, '.');
         let (Some(idx), Some(_kind), Some(path)) = (parts.next(), parts.next(), parts.next())
         else {
@@ -332,11 +363,12 @@ impl CheckerHost for TestHost {
 
     fn clone_snapshot_with_auto_imports(
         &self,
-        base: &Snapshot,
+        base: &Snapshot<'db>,
         file_name: &str,
-    ) -> CheckerResult<Arc<Snapshot>> {
+    ) -> CheckerResult<Arc<Snapshot<'db>>> {
         let uri = tsrs_ls::lsconv::file_name_to_document_uri(file_name);
         let s = self.snapshot_host.clone_snapshot_with_auto_imports(
+            self.snapshot_host.db,
             &Context::background(),
             base,
             &uri,
@@ -348,12 +380,12 @@ impl CheckerHost for TestHost {
 
     fn try_adopt_snapshot_in_background(
         &self,
-        _base: &std::sync::Arc<Snapshot>,
-        _prepared: &std::sync::Arc<Snapshot>,
+        _base: &std::sync::Arc<Snapshot<'db>>,
+        _prepared: &std::sync::Arc<Snapshot<'db>>,
     ) {
     }
 
-    fn encode_node(&self, node: P<Node>) -> CheckerResult<Vec<u8>> {
+    fn encode_node(&self, node: P<'db, Node<'db>>) -> CheckerResult<Vec<u8>> {
         // Test stand-in for the codec: the node kind is enough to check the handler built a node.
         Ok(format!("{:?}", node.kind()).into_bytes())
     }
@@ -399,13 +431,16 @@ fn utf16_pos(text: &str, needle: &str) -> usize {
     text[..byte].encode_utf16().count()
 }
 
-fn fixture() -> TestHost {
-    TestHost::new(&[
-        ("/p/tsconfig.json", TSCONFIG),
-        ("/p/main.ts", MAIN),
-        ("/p/types.d.ts", TYPES),
-        ("/p/other.ts", OTHER),
-    ])
+fn fixture(db: tsrs_compiler::ProgramDb<'_>) -> TestHost<'_> {
+    TestHost::new(
+        db,
+        &[
+            ("/p/tsconfig.json", TSCONFIG),
+            ("/p/main.ts", MAIN),
+            ("/p/types.d.ts", TYPES),
+            ("/p/other.ts", OTHER),
+        ],
+    )
 }
 
 const MAIN_FILE: &str = "/p/main.ts";
@@ -466,589 +501,764 @@ fn coverage_inventory_matches_pinned_proto_and_dispatch() {
 
 #[test]
 fn types_and_symbols_at_utf16_positions() {
-    let h = fixture();
-    // `box` comes after a line with non-BMP / non-ASCII text: positions are UTF-16 offsets.
-    let s = h.symbol_at(MAIN_FILE, MAIN, "box:");
-    assert_eq!(str_of(field(&s, "name")), "box");
-    let t = h.type_at(MAIN_FILE, MAIN, "box:");
-    assert_eq!(h.type_string(&t), "Box<number>");
-    // Unicode identifier.
-    let s = h.symbol_at(MAIN_FILE, MAIN, "ünïcödé");
-    assert_eq!(str_of(field(&s, "name")), "ünïcödé");
-    let t = h.type_at(MAIN_FILE, MAIN, "ünïcödé");
-    assert_eq!(h.type_string(&t), "\"é😀\"");
-    assert_eq!(field(&t, "value"), &Value::String("é😀".to_string()));
-    // Batch variants keep positions aligned, with null where nothing is found.
-    let positions = format!(
-        "[{},{},{}]",
-        utf16_pos(MAIN, "box:"),
-        utf16_pos(MAIN, "p:"),
-        MAIN.encode_utf16().count() + 50
-    );
-    let syms = h.ok(
-        "getSymbolsAtPositions",
-        &h.sp(&format!(r#""file":"{MAIN_FILE}","positions":{positions}"#)),
-    );
-    let syms = arr(&syms);
-    assert_eq!(syms.len(), 3);
-    assert_eq!(str_of(field(&syms[0], "name")), "box");
-    assert_eq!(str_of(field(&syms[1], "name")), "p");
-    // Past EOF GetTouchingPropertyName yields the source file itself: its module symbol (as in Go).
-    assert_eq!(str_of(field(&syms[2], "name")), "\"/p/main\"");
-    let types = h.ok(
-        "getTypesAtPositions",
-        &h.sp(&format!(r#""file":"{MAIN_FILE}","positions":{positions}"#)),
-    );
-    assert_eq!(h.type_string(&arr(&types)[1]), "Pair<string, U>");
-    // Snapshot-owned vs file-owned references.
-    let s = h.symbol_at(MAIN_FILE, MAIN, "box:");
-    assert_eq!(
-        num(field(&s, "reference"), "kind"),
-        0,
-        "binder symbol of a source file is file-owned"
-    );
-    assert_ne!(arr(field(&s, "declarations")).as_slice(), []);
+    tsrs_compiler::with_session(|db| {
+        let h = fixture(db);
+        // `box` comes after a line with non-BMP / non-ASCII text: positions are UTF-16 offsets.
+        let s = h.symbol_at(db, MAIN_FILE, MAIN, "box:");
+        assert_eq!(str_of(field(&s, "name")), "box");
+        let t = h.type_at(db, MAIN_FILE, MAIN, "box:");
+        assert_eq!(h.type_string(db, &t), "Box<number>");
+        // Unicode identifier.
+        let s = h.symbol_at(db, MAIN_FILE, MAIN, "ünïcödé");
+        assert_eq!(str_of(field(&s, "name")), "ünïcödé");
+        let t = h.type_at(db, MAIN_FILE, MAIN, "ünïcödé");
+        assert_eq!(h.type_string(db, &t), "\"é😀\"");
+        assert_eq!(field(&t, "value"), &Value::String("é😀".to_string()));
+        // Batch variants keep positions aligned, with null where nothing is found.
+        let positions = format!(
+            "[{},{},{}]",
+            utf16_pos(MAIN, "box:"),
+            utf16_pos(MAIN, "p:"),
+            MAIN.encode_utf16().count() + 50
+        );
+        let syms = h.ok(
+            db,
+            "getSymbolsAtPositions",
+            &h.sp(&format!(r#""file":"{MAIN_FILE}","positions":{positions}"#)),
+        );
+        let syms = arr(&syms);
+        assert_eq!(syms.len(), 3);
+        assert_eq!(str_of(field(&syms[0], "name")), "box");
+        assert_eq!(str_of(field(&syms[1], "name")), "p");
+        // Past EOF GetTouchingPropertyName yields the source file itself: its module symbol (as in Go).
+        assert_eq!(str_of(field(&syms[2], "name")), "\"/p/main\"");
+        let types = h.ok(
+            db,
+            "getTypesAtPositions",
+            &h.sp(&format!(r#""file":"{MAIN_FILE}","positions":{positions}"#)),
+        );
+        assert_eq!(h.type_string(db, &arr(&types)[1]), "Pair<string, U>");
+        // Snapshot-owned vs file-owned references.
+        let s = h.symbol_at(db, MAIN_FILE, MAIN, "box:");
+        assert_eq!(
+            num(field(&s, "reference"), "kind"),
+            0,
+            "binder symbol of a source file is file-owned"
+        );
+        assert_ne!(arr(field(&s, "declarations")).as_slice(), []);
+    });
 }
 
 #[test]
 fn symbol_types_aliases_and_imports() {
-    let h = fixture();
-    // Imported alias from a .d.ts.
-    let make_alias = h.symbol_at(MAIN_FILE, MAIN, "make }");
-    let aliased = h.ok(
-        "getAliasedSymbol",
-        &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&make_alias))),
-    );
-    assert_eq!(str_of(field(&aliased, "name")), "make");
-    let flags = h
-        .ok("getSymbolFlags", &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&make_alias))));
-    assert_eq!(flags, Value::Number((num(&make_alias, "flags") | num(&aliased, "flags")) as f64));
-    let decl = str_of(&arr(field(&aliased, "declarations"))[0]);
-    assert!(decl.ends_with("/p/types.d.ts"), "{decl}");
-    let immediate = h.ok(
-        "getImmediateAliasedSymbol",
-        &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&make_alias))),
-    );
-    assert_eq!(str_of(field(&immediate, "name")), "make");
-    let fq = h.ok(
-        "getFullyQualifiedName",
-        &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&aliased))),
-    );
-    assert_eq!(str_of(&fq), "\"/p/types\".make");
-    // Type alias: declared type is the union; types and alias symbol come back.
-    let u = h.symbol_at(MAIN_FILE, MAIN, "U = ");
-    let declared = h
-        .ok("getDeclaredTypeOfSymbol", &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&u))));
-    assert_eq!(h.type_string(&declared), "U");
-    let members = h.ok("getTypesOfType", &h.sp(&format!(r#""objectId":{}"#, num(&declared, "id"))));
-    let mut member_strings: Vec<String> = arr(&members).iter().map(|t| h.type_string(t)).collect();
-    member_strings.sort();
-    assert_eq!(member_strings, ["number", "string"]);
-    let alias_symbol =
-        h.ok("getAliasSymbolOfType", &h.sp(&format!(r#""objectId":{}"#, num(&declared, "id"))));
-    assert_eq!(str_of(field(&alias_symbol, "name")), "U");
-    // Assignability between handles.
-    let string_t = h.ok("getStringType", &h.sp(""));
-    let a = h.ok(
-        "isTypeAssignableTo",
-        &h.sp(&format!(r#""source":{},"target":{}"#, num(&string_t, "id"), num(&declared, "id"))),
-    );
-    let b = h.ok(
-        "isTypeAssignableTo",
-        &h.sp(&format!(r#""source":{},"target":{}"#, num(&declared, "id"), num(&string_t, "id"))),
-    );
-    assert_eq!((a, b), (Value::Bool(true), Value::Bool(false)));
-    // getTypesOfSymbols batch.
-    let box_sym = h.symbol_at(MAIN_FILE, MAIN, "box:");
-    let types = h.ok(
-        "getTypesOfSymbols",
-        &h.sp(&format!(
-            r#""symbols":[{},{}]"#,
-            TestHost::symbol_ref(&box_sym),
-            TestHost::symbol_ref(&u)
-        )),
-    );
-    assert_eq!(h.type_string(&arr(&types)[0]), "Box<number>");
+    tsrs_compiler::with_session(|db| {
+        let h = fixture(db);
+        // Imported alias from a .d.ts.
+        let make_alias = h.symbol_at(db, MAIN_FILE, MAIN, "make }");
+        let aliased = h.ok(
+            db,
+            "getAliasedSymbol",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&make_alias))),
+        );
+        assert_eq!(str_of(field(&aliased, "name")), "make");
+        let flags = h.ok(
+            db,
+            "getSymbolFlags",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&make_alias))),
+        );
+        assert_eq!(
+            flags,
+            Value::Number((num(&make_alias, "flags") | num(&aliased, "flags")) as f64)
+        );
+        let decl = str_of(&arr(field(&aliased, "declarations"))[0]);
+        assert!(decl.ends_with("/p/types.d.ts"), "{decl}");
+        let immediate = h.ok(
+            db,
+            "getImmediateAliasedSymbol",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&make_alias))),
+        );
+        assert_eq!(str_of(field(&immediate, "name")), "make");
+        let fq = h.ok(
+            db,
+            "getFullyQualifiedName",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&aliased))),
+        );
+        assert_eq!(str_of(&fq), "\"/p/types\".make");
+        // Type alias: declared type is the union; types and alias symbol come back.
+        let u = h.symbol_at(db, MAIN_FILE, MAIN, "U = ");
+        let declared = h.ok(
+            db,
+            "getDeclaredTypeOfSymbol",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&u))),
+        );
+        assert_eq!(h.type_string(db, &declared), "U");
+        let members =
+            h.ok(db, "getTypesOfType", &h.sp(&format!(r#""objectId":{}"#, num(&declared, "id"))));
+        let mut member_strings: Vec<String> =
+            arr(&members).iter().map(|t| h.type_string(db, t)).collect();
+        member_strings.sort();
+        assert_eq!(member_strings, ["number", "string"]);
+        let alias_symbol = h.ok(
+            db,
+            "getAliasSymbolOfType",
+            &h.sp(&format!(r#""objectId":{}"#, num(&declared, "id"))),
+        );
+        assert_eq!(str_of(field(&alias_symbol, "name")), "U");
+        // Assignability between handles.
+        let string_t = h.ok(db, "getStringType", &h.sp(""));
+        let a = h.ok(
+            db,
+            "isTypeAssignableTo",
+            &h.sp(&format!(
+                r#""source":{},"target":{}"#,
+                num(&string_t, "id"),
+                num(&declared, "id")
+            )),
+        );
+        let b = h.ok(
+            db,
+            "isTypeAssignableTo",
+            &h.sp(&format!(
+                r#""source":{},"target":{}"#,
+                num(&declared, "id"),
+                num(&string_t, "id")
+            )),
+        );
+        assert_eq!((a, b), (Value::Bool(true), Value::Bool(false)));
+        // getTypesOfSymbols batch.
+        let box_sym = h.symbol_at(db, MAIN_FILE, MAIN, "box:");
+        let types = h.ok(
+            db,
+            "getTypesOfSymbols",
+            &h.sp(&format!(
+                r#""symbols":[{},{}]"#,
+                TestHost::symbol_ref(&box_sym),
+                TestHost::symbol_ref(&u)
+            )),
+        );
+        assert_eq!(h.type_string(db, &arr(&types)[0]), "Box<number>");
+    });
 }
 
 #[test]
 fn generics_properties_index_infos_and_type_arguments() {
-    let h = fixture();
-    let t = h.type_at(MAIN_FILE, MAIN, "box:");
-    let id = num(&t, "id");
-    let args = h.ok("getTypeArguments", &h.sp(&format!(r#""type":{id}"#)));
-    assert_eq!(arr(&args).iter().map(|a| h.type_string(a)).collect::<Vec<_>>(), ["number"]);
-    let target = h.ok("getTargetOfType", &h.sp(&format!(r#""objectId":{id}"#)));
-    assert_eq!(num(&target, "id"), num(&t, "target"));
-    let tps =
-        h.ok("getTypeParametersOfType", &h.sp(&format!(r#""objectId":{}"#, num(&target, "id"))));
-    assert_eq!(arr(&tps).iter().map(|a| h.type_string(a)).collect::<Vec<_>>(), ["T"]);
-    let props = h.ok("getPropertiesOfType", &h.sp(&format!(r#""type":{id}"#)));
-    assert_eq!(names(&props), ["value"]);
-    let prop = h.ok("getPropertyOfType", &h.sp(&format!(r#""type":{id},"name":"value""#)));
-    let prop_type =
-        h.ok("getTypeOfSymbol", &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&prop))));
-    assert_eq!(h.type_string(&prop_type), "number");
-    let missing = h.ok("getPropertyOfType", &h.sp(&format!(r#""type":{id},"name":"nope""#)));
-    assert_eq!(missing, Value::Null);
-    let infos = h.ok("getIndexInfosOfType", &h.sp(&format!(r#""type":{id}"#)));
-    assert_eq!(arr(&infos).len(), 1);
-    assert_eq!(h.type_string(field(&arr(&infos)[0], "keyType")), "string");
-    let info = h.ok("getIndexInfoOfType", &h.sp(&format!(r#""type":{id},"kind":0"#)));
-    assert_eq!(h.type_string(field(&info, "valueType")), "unknown");
-    let bad = h.call("getIndexInfoOfType", &h.sp(&format!(r#""type":{id},"kind":7"#))).unwrap_err();
-    assert_eq!(bad.kind, CheckerErrorKind::Client);
-    // Generic arrow: call signature type parameters.
-    let f = h.type_at(MAIN_FILE, MAIN, "fn =");
-    let sigs = h.ok("getSignaturesOfType", &h.sp(&format!(r#""type":{},"kind":0"#, num(&f, "id"))));
-    let sig = &arr(&sigs)[0];
-    assert_eq!(arr(field(sig, "typeParameters")).len(), 1);
-    let tps =
-        h.ok("getTypeParametersOfSignature", &h.sp(&format!(r#""objectId":{}"#, num(sig, "id"))));
-    assert_eq!(h.type_string(&arr(&tps)[0]), "T");
+    tsrs_compiler::with_session(|db| {
+        let h = fixture(db);
+        let t = h.type_at(db, MAIN_FILE, MAIN, "box:");
+        let id = num(&t, "id");
+        let args = h.ok(db, "getTypeArguments", &h.sp(&format!(r#""type":{id}"#)));
+        assert_eq!(arr(&args).iter().map(|a| h.type_string(db, a)).collect::<Vec<_>>(), ["number"]);
+        let target = h.ok(db, "getTargetOfType", &h.sp(&format!(r#""objectId":{id}"#)));
+        assert_eq!(num(&target, "id"), num(&t, "target"));
+        let tps = h.ok(
+            db,
+            "getTypeParametersOfType",
+            &h.sp(&format!(r#""objectId":{}"#, num(&target, "id"))),
+        );
+        assert_eq!(arr(&tps).iter().map(|a| h.type_string(db, a)).collect::<Vec<_>>(), ["T"]);
+        let props = h.ok(db, "getPropertiesOfType", &h.sp(&format!(r#""type":{id}"#)));
+        assert_eq!(names(&props), ["value"]);
+        let prop = h.ok(db, "getPropertyOfType", &h.sp(&format!(r#""type":{id},"name":"value""#)));
+        let prop_type = h.ok(
+            db,
+            "getTypeOfSymbol",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&prop))),
+        );
+        assert_eq!(h.type_string(db, &prop_type), "number");
+        let missing =
+            h.ok(db, "getPropertyOfType", &h.sp(&format!(r#""type":{id},"name":"nope""#)));
+        assert_eq!(missing, Value::Null);
+        let infos = h.ok(db, "getIndexInfosOfType", &h.sp(&format!(r#""type":{id}"#)));
+        assert_eq!(arr(&infos).len(), 1);
+        assert_eq!(h.type_string(db, field(&arr(&infos)[0], "keyType")), "string");
+        let info = h.ok(db, "getIndexInfoOfType", &h.sp(&format!(r#""type":{id},"kind":0"#)));
+        assert_eq!(h.type_string(db, field(&info, "valueType")), "unknown");
+        let bad = h
+            .call(db, "getIndexInfoOfType", &h.sp(&format!(r#""type":{id},"kind":7"#)))
+            .unwrap_err();
+        assert_eq!(bad.kind, CheckerErrorKind::Client);
+        // Generic arrow: call signature type parameters.
+        let f = h.type_at(db, MAIN_FILE, MAIN, "fn =");
+        let sigs = h.ok(
+            db,
+            "getSignaturesOfType",
+            &h.sp(&format!(r#""type":{},"kind":0"#, num(&f, "id"))),
+        );
+        let sig = &arr(&sigs)[0];
+        assert_eq!(arr(field(sig, "typeParameters")).len(), 1);
+        let tps = h.ok(
+            db,
+            "getTypeParametersOfSignature",
+            &h.sp(&format!(r#""objectId":{}"#, num(sig, "id"))),
+        );
+        assert_eq!(h.type_string(db, &arr(&tps)[0]), "T");
+    });
 }
 
 #[test]
 fn overloads_signatures_and_resolution() {
-    let h = fixture();
-    let over = h.symbol_at(MAIN_FILE, MAIN, "over(x: string)");
-    let t = h.ok("getTypeOfSymbol", &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&over))));
-    let sigs = h.ok("getSignaturesOfType", &h.sp(&format!(r#""type":{},"kind":0"#, num(&t, "id"))));
-    let sigs = arr(&sigs);
-    assert_eq!(sigs.len(), 2);
-    let returns: Vec<String> =
-        sigs.iter()
+    tsrs_compiler::with_session(|db| {
+        let h = fixture(db);
+        let over = h.symbol_at(db, MAIN_FILE, MAIN, "over(x: string)");
+        let t = h.ok(
+            db,
+            "getTypeOfSymbol",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&over))),
+        );
+        let sigs = h.ok(
+            db,
+            "getSignaturesOfType",
+            &h.sp(&format!(r#""type":{},"kind":0"#, num(&t, "id"))),
+        );
+        let sigs = arr(&sigs);
+        assert_eq!(sigs.len(), 2);
+        let returns: Vec<String> = sigs
+            .iter()
             .map(|s| {
-                h.type_string(&h.ok(
-                    "getReturnTypeOfSignature",
-                    &h.sp(&format!(r#""objectId":{}"#, num(s, "id"))),
-                ))
+                h.type_string(
+                    db,
+                    &h.ok(
+                        db,
+                        "getReturnTypeOfSignature",
+                        &h.sp(&format!(r#""objectId":{}"#, num(s, "id"))),
+                    ),
+                )
             })
             .collect();
-    assert_eq!(returns, ["string", "number"]);
-    let params =
-        h.ok("getParametersOfSignature", &h.sp(&format!(r#""objectId":{}"#, num(&sigs[1], "id"))));
-    assert_eq!(names(&params), ["x"]);
-    let p0 = h.ok(
-        "getParameterType",
-        &h.sp(&format!(r#""signature":{},"index":0"#, num(&sigs[1], "id"))),
-    );
-    assert_eq!(h.type_string(&p0), "number");
-    let neg = h
-        .call(
+        assert_eq!(returns, ["string", "number"]);
+        let params = h.ok(
+            db,
+            "getParametersOfSignature",
+            &h.sp(&format!(r#""objectId":{}"#, num(&sigs[1], "id"))),
+        );
+        assert_eq!(names(&params), ["x"]);
+        let p0 = h.ok(
+            db,
             "getParameterType",
-            &h.sp(&format!(r#""signature":{},"index":-1"#, num(&sigs[1], "id"))),
-        )
-        .unwrap_err();
-    assert_eq!(neg.kind, CheckerErrorKind::Client);
-    let construct =
-        h.ok("getSignaturesOfType", &h.sp(&format!(r#""type":{},"kind":1"#, num(&t, "id"))));
-    assert_eq!(arr(&construct).as_slice(), []);
-    // Overload resolution at the call site `over(42)`.
-    let call = {
-        let sf = h.program().get_source_file(MAIN_FILE).unwrap();
-        let pos = u32::try_from(MAIN.find("over(42)").unwrap())
-            .expect("test source fits in a source position");
-        let ident = tsrs_astnav::get_touching_property_name(sf, pos);
-        h.node_handle(ident.parent().unwrap()).unwrap()
-    };
-    let resolved = h.ok("getResolvedSignature", &h.sp(&format!(r#""location":"{call}""#)));
-    let ret =
-        h.ok("getReturnTypeOfSignature", &h.sp(&format!(r#""objectId":{}"#, num(&resolved, "id"))));
-    assert_eq!(h.type_string(&ret), "number");
-    assert_eq!(h.type_string(&h.type_at(MAIN_FILE, MAIN, "r =")), "number");
-    // Signature display.
-    let decl = h.ok(
-        "signatureToSignatureDeclaration",
-        &h.sp(&format!(
-            r#""signature":{},"kind":{}"#,
-            num(&sigs[0], "id"),
-            tsrs_ast::Kind::FunctionDeclaration as i32
-        )),
-    );
-    assert_eq!(str_of(&decl), "FunctionDeclaration");
-    let node = h.ok("typeToTypeNode", &h.sp(&format!(r#""type":{}"#, num(&t, "id"))));
-    // Two overloads print as a type literal with two call signatures.
-    assert_eq!(str_of(&node), "TypeLiteral");
+            &h.sp(&format!(r#""signature":{},"index":0"#, num(&sigs[1], "id"))),
+        );
+        assert_eq!(h.type_string(db, &p0), "number");
+        let neg = h
+            .call(
+                db,
+                "getParameterType",
+                &h.sp(&format!(r#""signature":{},"index":-1"#, num(&sigs[1], "id"))),
+            )
+            .unwrap_err();
+        assert_eq!(neg.kind, CheckerErrorKind::Client);
+        let construct = h.ok(
+            db,
+            "getSignaturesOfType",
+            &h.sp(&format!(r#""type":{},"kind":1"#, num(&t, "id"))),
+        );
+        assert_eq!(arr(&construct).as_slice(), []);
+        // Overload resolution at the call site `over(42)`.
+        let call = {
+            let sf = h.program().get_source_file(MAIN_FILE).unwrap();
+            let pos = u32::try_from(MAIN.find("over(42)").unwrap())
+                .expect("test source fits in a source position");
+            let ident = tsrs_astnav::get_touching_property_name(sf, pos);
+            h.node_handle(ident.parent().unwrap()).unwrap()
+        };
+        let resolved = h.ok(db, "getResolvedSignature", &h.sp(&format!(r#""location":"{call}""#)));
+        let ret = h.ok(
+            db,
+            "getReturnTypeOfSignature",
+            &h.sp(&format!(r#""objectId":{}"#, num(&resolved, "id"))),
+        );
+        assert_eq!(h.type_string(db, &ret), "number");
+        assert_eq!(h.type_string(db, &h.type_at(db, MAIN_FILE, MAIN, "r =")), "number");
+        // Signature display.
+        let decl = h.ok(
+            db,
+            "signatureToSignatureDeclaration",
+            &h.sp(&format!(
+                r#""signature":{},"kind":{}"#,
+                num(&sigs[0], "id"),
+                tsrs_ast::Kind::FunctionDeclaration as i32
+            )),
+        );
+        assert_eq!(str_of(&decl), "FunctionDeclaration");
+        let node = h.ok(db, "typeToTypeNode", &h.sp(&format!(r#""type":{}"#, num(&t, "id"))));
+        // Two overloads print as a type literal with two call signatures.
+        assert_eq!(str_of(&node), "TypeLiteral");
+    });
 }
 
 #[test]
 fn classes_predicates_enums_and_jsdoc() {
-    let h = fixture();
-    let dog = h.symbol_at(MAIN_FILE, MAIN, "Dog extends");
-    let dog_t = h.ok(
-        "getDeclaredTypeOfSymbol",
-        &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&dog))),
-    );
-    let bases = h.ok("getBaseTypes", &h.sp(&format!(r#""type":{}"#, num(&dog_t, "id"))));
-    assert_eq!(arr(&bases).iter().map(|b| h.type_string(b)).collect::<Vec<_>>(), ["Animal"]);
-    let props = h.ok("getPropertiesOfType", &h.sp(&format!(r#""type":{}"#, num(&dog_t, "id"))));
-    assert_eq!(names(&props), ["legs", "name"]);
-    let legs = &arr(&props)[0];
-    assert_eq!(
-        h.ok("isReadonlySymbol", &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(legs)))),
-        Value::Bool(true)
-    );
-    // Members of a file-owned class symbol resolve without a checker, ordered by declaration.
-    let members =
-        h.ok("getMembersOfSymbol", &format!(r#"{{"symbol":{}}}"#, TestHost::symbol_ref(&dog)));
-    assert_eq!(names(&members), ["legs"]);
-    // Type predicates.
-    let is_str = h.type_at(MAIN_FILE, MAIN, "isStr(");
-    let sig = &arr(
-        &h.ok("getSignaturesOfType", &h.sp(&format!(r#""type":{},"kind":0"#, num(&is_str, "id"))))
-    )[0]
-    .clone();
-    let pred =
-        h.ok("getTypePredicateOfSignature", &h.sp(&format!(r#""signature":{}"#, num(sig, "id"))));
-    assert_eq!(num(&pred, "kind"), 1);
-    assert_eq!(str_of(field(&pred, "parameterName")), "x");
-    assert_eq!(h.type_string(field(&pred, "type")), "string");
-    // Enum constant values via a declaration node handle.
-    let red = h.symbol_at(MAIN_FILE, MAIN, "Red =");
-    let red_decl = str_of(&arr(field(&red, "declarations"))[0]);
-    let value = h.ok("getConstantValue", &h.sp(&format!(r#""location":"{red_decl}""#)));
-    assert_eq!(field(&value, "isNumber"), &Value::Bool(true));
-    assert_eq!(field(&value, "value"), &Value::Number(1.0));
-    // JSDoc.
-    let animal = h.symbol_at(MAIN_FILE, MAIN, "Animal {");
-    let doc = h.ok(
-        "getDocumentationComment",
-        &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&animal))),
-    );
-    assert_eq!(str_of(&doc), "Docs for Animal.");
-    let tags =
-        h.ok("getJsDocTags", &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&animal))));
-    assert_eq!(str_of(field(&arr(&tags)[0], "name")), "deprecated");
-    assert_eq!(str_of(field(&arr(&tags)[0], "text")), "use Dog");
+    tsrs_compiler::with_session(|db| {
+        let h = fixture(db);
+        let dog = h.symbol_at(db, MAIN_FILE, MAIN, "Dog extends");
+        let dog_t = h.ok(
+            db,
+            "getDeclaredTypeOfSymbol",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&dog))),
+        );
+        let bases = h.ok(db, "getBaseTypes", &h.sp(&format!(r#""type":{}"#, num(&dog_t, "id"))));
+        assert_eq!(
+            arr(&bases).iter().map(|b| h.type_string(db, b)).collect::<Vec<_>>(),
+            ["Animal"]
+        );
+        let props =
+            h.ok(db, "getPropertiesOfType", &h.sp(&format!(r#""type":{}"#, num(&dog_t, "id"))));
+        assert_eq!(names(&props), ["legs", "name"]);
+        let legs = &arr(&props)[0];
+        assert_eq!(
+            h.ok(
+                db,
+                "isReadonlySymbol",
+                &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(legs)))
+            ),
+            Value::Bool(true)
+        );
+        // Members of a file-owned class symbol resolve without a checker, ordered by declaration.
+        let members = h.ok(
+            db,
+            "getMembersOfSymbol",
+            &format!(r#"{{"symbol":{}}}"#, TestHost::symbol_ref(&dog)),
+        );
+        assert_eq!(names(&members), ["legs"]);
+        // Type predicates.
+        let is_str = h.type_at(db, MAIN_FILE, MAIN, "isStr(");
+        let sig = &arr(&h.ok(
+            db,
+            "getSignaturesOfType",
+            &h.sp(&format!(r#""type":{},"kind":0"#, num(&is_str, "id"))),
+        ))[0]
+            .clone();
+        let pred = h.ok(
+            db,
+            "getTypePredicateOfSignature",
+            &h.sp(&format!(r#""signature":{}"#, num(sig, "id"))),
+        );
+        assert_eq!(num(&pred, "kind"), 1);
+        assert_eq!(str_of(field(&pred, "parameterName")), "x");
+        assert_eq!(h.type_string(db, field(&pred, "type")), "string");
+        // Enum constant values via a declaration node handle.
+        let red = h.symbol_at(db, MAIN_FILE, MAIN, "Red =");
+        let red_decl = str_of(&arr(field(&red, "declarations"))[0]);
+        let value = h.ok(db, "getConstantValue", &h.sp(&format!(r#""location":"{red_decl}""#)));
+        assert_eq!(field(&value, "isNumber"), &Value::Bool(true));
+        assert_eq!(field(&value, "value"), &Value::Number(1.0));
+        // JSDoc.
+        let animal = h.symbol_at(db, MAIN_FILE, MAIN, "Animal {");
+        let doc = h.ok(
+            db,
+            "getDocumentationComment",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&animal))),
+        );
+        assert_eq!(str_of(&doc), "Docs for Animal.");
+        let tags = h.ok(
+            db,
+            "getJsDocTags",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&animal))),
+        );
+        assert_eq!(str_of(field(&arr(&tags)[0], "name")), "deprecated");
+        assert_eq!(str_of(field(&arr(&tags)[0], "text")), "use Dog");
+    });
 }
 
 #[test]
 fn structured_type_shapes_tuple_mapped_conditional_literal() {
-    let h = fixture();
-    // Labeled tuple target.
-    let pair = h.symbol_at(MAIN_FILE, MAIN, "Pair<A, B> =");
-    let pair_t = h.ok(
-        "getDeclaredTypeOfSymbol",
-        &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&pair))),
-    );
-    assert_eq!(field(&pair_t, "isTupleType"), &Value::Bool(true));
-    let tuple_target =
-        h.ok("getTargetOfType", &h.sp(&format!(r#""objectId":{}"#, num(&pair_t, "id"))));
-    assert_eq!(arr(field(&tuple_target, "labeledElementDeclarations")).len(), 2);
-    assert_eq!(num(&tuple_target, "fixedLength"), 2);
-    // Mapped type components are registered and resolvable.
-    let m = h.symbol_at(MAIN_FILE, MAIN, "M = ");
-    let m_t = h
-        .ok("getDeclaredTypeOfSymbol", &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&m))));
-    let tp =
-        h.ok("getTypeParameterOfMappedType", &h.sp(&format!(r#""objectId":{}"#, num(&m_t, "id"))));
-    assert_eq!(num(&tp, "id"), num(&m_t, "typeParameter"));
-    let ct =
-        h.ok("getConstraintTypeOfMappedType", &h.sp(&format!(r#""objectId":{}"#, num(&m_t, "id"))));
-    assert_eq!(h.type_string(&ct), "\"a\" | \"b\"");
-    assert_eq!(
-        h.ok("getNameTypeOfMappedType", &h.sp(&format!(r#""objectId":{}"#, num(&m_t, "id")))),
-        Value::Null
-    );
-    // Conditional type.
-    let c = h.symbol_at(MAIN_FILE, MAIN, "C<T> =");
-    let c_t = h
-        .ok("getDeclaredTypeOfSymbol", &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&c))));
-    let check = h.ok("getCheckTypeOfType", &h.sp(&format!(r#""objectId":{}"#, num(&c_t, "id"))));
-    assert_eq!(h.type_string(&check), "T");
-    let tru =
-        h.ok("getTrueTypeOfConditionalType", &h.sp(&format!(r#""objectId":{}"#, num(&c_t, "id"))));
-    assert_eq!(h.type_string(&tru), "1");
-    let constraint = h
-        .ok("getConstraintOfTypeParameter", &h.sp(&format!(r#""objectId":{}"#, num(&check, "id"))));
-    // Pinned Go (b85298b6) answers with a *different* type parameter `T` of the same symbol (the
-    // declared, unconstrained T), whose own constraint is null; tsrs matches (see pinned_go_differential).
-    assert_eq!(h.type_string(&constraint), "T");
-    assert_ne!(num(&constraint, "id"), num(&check, "id"));
-    assert_eq!(field(field(&constraint, "symbol"), "id"), field(field(&check, "symbol"), "id"));
-    assert_eq!(h.tid("getConstraintOfTypeParameter", "objectId", &constraint), Value::Null);
-    // Pinned Go answers null (no error) for a non-type-parameter.
-    assert_eq!(h.tid("getConstraintOfTypeParameter", "objectId", &c_t), Value::Null);
-    // Literal freshness and widening.
-    let lit = h.type_at(MAIN_FILE, MAIN, "lit =");
-    assert_eq!(field(&lit, "value"), &Value::String("hi".to_string()));
-    let regular =
-        h.ok("getRegularTypeOfType", &h.sp(&format!(r#""objectId":{}"#, num(&lit, "id"))));
-    assert_eq!(h.type_string(&regular), "\"hi\"");
-    let base = h.ok("getBaseTypeOfLiteralType", &h.sp(&format!(r#""type":{}"#, num(&lit, "id"))));
-    assert_eq!(h.type_string(&base), "string");
-    // Wrong-kind property requests fail with the first panic line Go gave before upstream f3a9375b5, without
-    // actually panicking the server. Pinned Go now panics with `Invalid type cast`; tsrs keeps the earlier line on
-    // purpose (docs/NODE_API.md, Session boundary, known differences).
-    let err = h
-        .call("getCheckTypeOfType", &h.sp(&format!(r#""objectId":{}"#, num(&lit, "id"))))
-        .unwrap_err();
-    assert_eq!(err.kind, CheckerErrorKind::Internal);
-    assert_eq!(
-        err.message,
-        "panic: interface conversion: checker.TypeData is *checker.LiteralType, not *checker.ConditionalType"
-    );
-    let err =
-        h.call("getTypesOfType", &h.sp(&format!(r#""objectId":{}"#, num(&lit, "id")))).unwrap_err();
-    assert_eq!(err.message, "panic: Unhandled case in Type.Types");
+    tsrs_compiler::with_session(|db| {
+        let h = fixture(db);
+        // Labeled tuple target.
+        let pair = h.symbol_at(db, MAIN_FILE, MAIN, "Pair<A, B> =");
+        let pair_t = h.ok(
+            db,
+            "getDeclaredTypeOfSymbol",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&pair))),
+        );
+        assert_eq!(field(&pair_t, "isTupleType"), &Value::Bool(true));
+        let tuple_target =
+            h.ok(db, "getTargetOfType", &h.sp(&format!(r#""objectId":{}"#, num(&pair_t, "id"))));
+        assert_eq!(arr(field(&tuple_target, "labeledElementDeclarations")).len(), 2);
+        assert_eq!(num(&tuple_target, "fixedLength"), 2);
+        // Mapped type components are registered and resolvable.
+        let m = h.symbol_at(db, MAIN_FILE, MAIN, "M = ");
+        let m_t = h.ok(
+            db,
+            "getDeclaredTypeOfSymbol",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&m))),
+        );
+        let tp = h.ok(
+            db,
+            "getTypeParameterOfMappedType",
+            &h.sp(&format!(r#""objectId":{}"#, num(&m_t, "id"))),
+        );
+        assert_eq!(num(&tp, "id"), num(&m_t, "typeParameter"));
+        let ct = h.ok(
+            db,
+            "getConstraintTypeOfMappedType",
+            &h.sp(&format!(r#""objectId":{}"#, num(&m_t, "id"))),
+        );
+        assert_eq!(h.type_string(db, &ct), "\"a\" | \"b\"");
+        assert_eq!(
+            h.ok(
+                db,
+                "getNameTypeOfMappedType",
+                &h.sp(&format!(r#""objectId":{}"#, num(&m_t, "id")))
+            ),
+            Value::Null
+        );
+        // Conditional type.
+        let c = h.symbol_at(db, MAIN_FILE, MAIN, "C<T> =");
+        let c_t = h.ok(
+            db,
+            "getDeclaredTypeOfSymbol",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&c))),
+        );
+        let check =
+            h.ok(db, "getCheckTypeOfType", &h.sp(&format!(r#""objectId":{}"#, num(&c_t, "id"))));
+        assert_eq!(h.type_string(db, &check), "T");
+        let tru = h.ok(
+            db,
+            "getTrueTypeOfConditionalType",
+            &h.sp(&format!(r#""objectId":{}"#, num(&c_t, "id"))),
+        );
+        assert_eq!(h.type_string(db, &tru), "1");
+        let constraint = h.ok(
+            db,
+            "getConstraintOfTypeParameter",
+            &h.sp(&format!(r#""objectId":{}"#, num(&check, "id"))),
+        );
+        // Pinned Go (b85298b6) answers with a *different* type parameter `T` of the same symbol (the
+        // declared, unconstrained T), whose own constraint is null; tsrs matches (see pinned_go_differential).
+        assert_eq!(h.type_string(db, &constraint), "T");
+        assert_ne!(num(&constraint, "id"), num(&check, "id"));
+        assert_eq!(field(field(&constraint, "symbol"), "id"), field(field(&check, "symbol"), "id"));
+        assert_eq!(h.tid(db, "getConstraintOfTypeParameter", "objectId", &constraint), Value::Null);
+        // Pinned Go answers null (no error) for a non-type-parameter.
+        assert_eq!(h.tid(db, "getConstraintOfTypeParameter", "objectId", &c_t), Value::Null);
+        // Literal freshness and widening.
+        let lit = h.type_at(db, MAIN_FILE, MAIN, "lit =");
+        assert_eq!(field(&lit, "value"), &Value::String("hi".to_string()));
+        let regular =
+            h.ok(db, "getRegularTypeOfType", &h.sp(&format!(r#""objectId":{}"#, num(&lit, "id"))));
+        assert_eq!(h.type_string(db, &regular), "\"hi\"");
+        let base =
+            h.ok(db, "getBaseTypeOfLiteralType", &h.sp(&format!(r#""type":{}"#, num(&lit, "id"))));
+        assert_eq!(h.type_string(db, &base), "string");
+        // Wrong-kind property requests fail with the first panic line Go gave before upstream f3a9375b5, without
+        // actually panicking the server. Pinned Go now panics with `Invalid type cast`; tsrs keeps the earlier line on
+        // purpose (docs/NODE_API.md, Session boundary, known differences).
+        let err = h
+            .call(db, "getCheckTypeOfType", &h.sp(&format!(r#""objectId":{}"#, num(&lit, "id"))))
+            .unwrap_err();
+        assert_eq!(err.kind, CheckerErrorKind::Internal);
+        assert_eq!(
+            err.message,
+            "panic: interface conversion: checker.TypeData is *checker.LiteralType, not *checker.ConditionalType"
+        );
+        let err = h
+            .call(db, "getTypesOfType", &h.sp(&format!(r#""objectId":{}"#, num(&lit, "id"))))
+            .unwrap_err();
+        assert_eq!(err.message, "panic: Unhandled case in Type.Types");
+    });
 }
 
 #[test]
 fn scope_names_exports_intrinsics_and_well_known() {
-    let h = fixture();
-    let pos = utf16_pos(MAIN, "r = over");
-    let animal = h.ok(
-        "resolveName",
-        &h.sp(&format!(
-            r#""name":"Animal","file":"{MAIN_FILE}","position":{pos},"meaning":{}"#,
-            tsrs_ast::SymbolFlags::Value.bits()
-        )),
-    );
-    assert_eq!(str_of(field(&animal, "name")), "Animal");
-    let none = h.ok(
-        "resolveName",
-        &h.sp(&format!(
-            r#""name":"nope","file":"{MAIN_FILE}","position":{pos},"meaning":{}"#,
-            tsrs_ast::SymbolFlags::Value.bits()
-        )),
-    );
-    assert_eq!(none, Value::Null);
-    let global = h.ok(
-        "resolveName",
-        &h.sp(&format!(r#""name":"Array","meaning":{}"#, tsrs_ast::SymbolFlags::Type.bits())),
-    );
-    assert_eq!(str_of(field(&global, "name")), "Array");
-    assert_eq!(
-        num(field(&global, "reference"), "kind"),
-        1,
-        "merged global lib symbol is snapshot-owned"
-    );
-    let in_scope = h.ok(
-        "getSymbolsInScope",
-        &h.sp(&format!(
-            r#""file":"{MAIN_FILE}","position":{pos},"meaning":{}"#,
-            tsrs_ast::SymbolFlags::Value.bits()
-        )),
-    );
-    let scope_names = names(&in_scope);
-    assert!(scope_names.iter().any(|n| n == "box") && scope_names.iter().any(|n| n == "ünïcödé"));
-    let err = h.call("getSymbolsInScope", &h.sp(r#""meaning":1"#)).unwrap_err();
-    assert_eq!(err.kind, CheckerErrorKind::Client);
-    // Module symbol and its exports (checker ordering).
-    let module = h.ok("getSymbolOfSourceFile", &h.sp(&format!(r#""file":"{MAIN_FILE}""#)));
-    let exports = h
-        .ok("getExportsOfModule", &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&module))));
-    let export_names = names(&exports);
-    for n in ["Animal", "Color", "Dog", "box", "over", "p", "r"] {
-        assert!(export_names.iter().any(|e| e == n), "{n} missing from {export_names:?}");
-    }
-    let member = h.ok(
-        "getMemberInModuleExports",
-        &h.sp(&format!(r#""symbol":{},"name":"Dog""#, TestHost::symbol_ref(&module))),
-    );
-    assert_eq!(str_of(field(&member, "name")), "Dog");
-    // Intrinsics.
-    for (method, expected) in [
-        ("getAnyType", "any"),
-        ("getNumberType", "number"),
-        ("getNeverType", "never"),
-        ("getUnknownType", "unknown"),
-        ("getESSymbolType", "symbol"),
-        ("getNonPrimitiveType", "object"),
-    ] {
-        let t = h.ok(method, &h.sp(""));
-        assert_eq!(h.type_string(&t), expected, "{method}");
-        assert_eq!(str_of(field(&t, "intrinsicName")), expected);
-    }
-    let wk = h.ok("getWellKnownSymbols", &h.sp(""));
-    assert!(num(&wk, "unknown") != 0 && num(&wk, "undefined") != 0 && num(&wk, "arguments") != 0);
-    let sigs = h.ok("getWellKnownSignatures", &h.sp(""));
-    assert!(num(&sigs, "unknown") != 0);
+    tsrs_compiler::with_session(|db| {
+        let h = fixture(db);
+        let pos = utf16_pos(MAIN, "r = over");
+        let animal = h.ok(
+            db,
+            "resolveName",
+            &h.sp(&format!(
+                r#""name":"Animal","file":"{MAIN_FILE}","position":{pos},"meaning":{}"#,
+                tsrs_ast::SymbolFlags::Value.bits()
+            )),
+        );
+        assert_eq!(str_of(field(&animal, "name")), "Animal");
+        let none = h.ok(
+            db,
+            "resolveName",
+            &h.sp(&format!(
+                r#""name":"nope","file":"{MAIN_FILE}","position":{pos},"meaning":{}"#,
+                tsrs_ast::SymbolFlags::Value.bits()
+            )),
+        );
+        assert_eq!(none, Value::Null);
+        let global = h.ok(
+            db,
+            "resolveName",
+            &h.sp(&format!(r#""name":"Array","meaning":{}"#, tsrs_ast::SymbolFlags::Type.bits())),
+        );
+        assert_eq!(str_of(field(&global, "name")), "Array");
+        assert_eq!(
+            num(field(&global, "reference"), "kind"),
+            1,
+            "merged global lib symbol is snapshot-owned"
+        );
+        let in_scope = h.ok(
+            db,
+            "getSymbolsInScope",
+            &h.sp(&format!(
+                r#""file":"{MAIN_FILE}","position":{pos},"meaning":{}"#,
+                tsrs_ast::SymbolFlags::Value.bits()
+            )),
+        );
+        let scope_names = names(&in_scope);
+        assert!(
+            scope_names.iter().any(|n| n == "box") && scope_names.iter().any(|n| n == "ünïcödé")
+        );
+        let err = h.call(db, "getSymbolsInScope", &h.sp(r#""meaning":1"#)).unwrap_err();
+        assert_eq!(err.kind, CheckerErrorKind::Client);
+        // Module symbol and its exports (checker ordering).
+        let module = h.ok(db, "getSymbolOfSourceFile", &h.sp(&format!(r#""file":"{MAIN_FILE}""#)));
+        let exports = h.ok(
+            db,
+            "getExportsOfModule",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&module))),
+        );
+        let export_names = names(&exports);
+        for n in ["Animal", "Color", "Dog", "box", "over", "p", "r"] {
+            assert!(export_names.iter().any(|e| e == n), "{n} missing from {export_names:?}");
+        }
+        let member = h.ok(
+            db,
+            "getMemberInModuleExports",
+            &h.sp(&format!(r#""symbol":{},"name":"Dog""#, TestHost::symbol_ref(&module))),
+        );
+        assert_eq!(str_of(field(&member, "name")), "Dog");
+        // Intrinsics.
+        for (method, expected) in [
+            ("getAnyType", "any"),
+            ("getNumberType", "number"),
+            ("getNeverType", "never"),
+            ("getUnknownType", "unknown"),
+            ("getESSymbolType", "symbol"),
+            ("getNonPrimitiveType", "object"),
+        ] {
+            let t = h.ok(db, method, &h.sp(""));
+            assert_eq!(h.type_string(db, &t), expected, "{method}");
+            assert_eq!(str_of(field(&t, "intrinsicName")), expected);
+        }
+        let wk = h.ok(db, "getWellKnownSymbols", &h.sp(""));
+        assert!(
+            num(&wk, "unknown") != 0 && num(&wk, "undefined") != 0 && num(&wk, "arguments") != 0
+        );
+        let sigs = h.ok(db, "getWellKnownSignatures", &h.sp(""));
+        assert!(num(&sigs, "unknown") != 0);
+    });
 }
 
 #[test]
 fn handle_validation_stale_cross_project_and_release() {
-    let h = fixture();
-    let t = h.type_at(MAIN_FILE, MAIN, "box:");
-    let id = num(&t, "id");
-    // Unknown type id, wrong project, wrong snapshot, malformed params.
-    assert_eq!(
-        h.call("getTypeArguments", &h.sp(r#""type":999999"#)).unwrap_err().kind,
-        CheckerErrorKind::Client
-    );
-    let other_project = format!(r#"{{"snapshot":{},"project":999999,"type":{id}}}"#, h.handle);
-    assert_eq!(
-        h.call("getTypeArguments", &other_project).unwrap_err().kind,
-        CheckerErrorKind::Client
-    );
-    let other_snapshot =
-        format!(r#"{{"snapshot":{},"project":{},"type":{id}}}"#, h.handle + 1000, h.project.0);
-    assert_eq!(
-        h.call("getTypeArguments", &other_snapshot).unwrap_err().kind,
-        CheckerErrorKind::Client
-    );
-    assert_eq!(
-        h.call("getTypeArguments", &h.sp(r#""type":"x""#)).unwrap_err().kind,
-        CheckerErrorKind::InvalidRequest
-    );
-    assert_eq!(
-        h.call("getTypeArguments", &h.sp(r#""type":-1"#)).unwrap_err().kind,
-        CheckerErrorKind::InvalidRequest
-    );
-    assert_eq!(
-        h.call("getTypeArguments", "[]").unwrap_err().kind,
-        CheckerErrorKind::InvalidRequest
-    );
-    assert_eq!(
-        h.call("getSymbolAtLocation", &h.sp(r#""location":"garbage""#)).unwrap_err().kind,
-        CheckerErrorKind::Client
-    );
-    // Snapshot symbol reference that names a different snapshot.
-    let global = h.ok(
-        "resolveName",
-        &h.sp(&format!(r#""name":"Array","meaning":{}"#, tsrs_ast::SymbolFlags::Type.bits())),
-    );
-    let mut forged = TestHost::symbol_ref(&global);
-    forged = forged.replace(
-        &format!(r#""snapshot":{}"#, h.handle),
-        &format!(r#""snapshot":{}"#, h.handle + 1),
-    );
-    assert_eq!(
-        h.call("getTypeOfSymbol", &h.sp(&format!(r#""symbol":{forged}"#))).unwrap_err().kind,
-        CheckerErrorKind::Client
-    );
-    // After release every handle is rejected.
-    h.registry.release();
-    assert_eq!(
-        h.call("getTypeArguments", &h.sp(&format!(r#""type":{id}"#))).unwrap_err().kind,
-        CheckerErrorKind::Client
-    );
+    tsrs_compiler::with_session(|db| {
+        let h = fixture(db);
+        let t = h.type_at(db, MAIN_FILE, MAIN, "box:");
+        let id = num(&t, "id");
+        // Unknown type id, wrong project, wrong snapshot, malformed params.
+        assert_eq!(
+            h.call(db, "getTypeArguments", &h.sp(r#""type":999999"#)).unwrap_err().kind,
+            CheckerErrorKind::Client
+        );
+        let other_project = format!(r#"{{"snapshot":{},"project":999999,"type":{id}}}"#, h.handle);
+        assert_eq!(
+            h.call(db, "getTypeArguments", &other_project).unwrap_err().kind,
+            CheckerErrorKind::Client
+        );
+        let other_snapshot =
+            format!(r#"{{"snapshot":{},"project":{},"type":{id}}}"#, h.handle + 1000, h.project.0);
+        assert_eq!(
+            h.call(db, "getTypeArguments", &other_snapshot).unwrap_err().kind,
+            CheckerErrorKind::Client
+        );
+        assert_eq!(
+            h.call(db, "getTypeArguments", &h.sp(r#""type":"x""#)).unwrap_err().kind,
+            CheckerErrorKind::InvalidRequest
+        );
+        assert_eq!(
+            h.call(db, "getTypeArguments", &h.sp(r#""type":-1"#)).unwrap_err().kind,
+            CheckerErrorKind::InvalidRequest
+        );
+        assert_eq!(
+            h.call(db, "getTypeArguments", "[]").unwrap_err().kind,
+            CheckerErrorKind::InvalidRequest
+        );
+        assert_eq!(
+            h.call(db, "getSymbolAtLocation", &h.sp(r#""location":"garbage""#)).unwrap_err().kind,
+            CheckerErrorKind::Client
+        );
+        // Snapshot symbol reference that names a different snapshot.
+        let global = h.ok(
+            db,
+            "resolveName",
+            &h.sp(&format!(r#""name":"Array","meaning":{}"#, tsrs_ast::SymbolFlags::Type.bits())),
+        );
+        let mut forged = TestHost::symbol_ref(&global);
+        forged = forged.replace(
+            &format!(r#""snapshot":{}"#, h.handle),
+            &format!(r#""snapshot":{}"#, h.handle + 1),
+        );
+        assert_eq!(
+            h.call(db, "getTypeOfSymbol", &h.sp(&format!(r#""symbol":{forged}"#)))
+                .unwrap_err()
+                .kind,
+            CheckerErrorKind::Client
+        );
+        // After release every handle is rejected.
+        h.registry.release();
+        assert_eq!(
+            h.call(db, "getTypeArguments", &h.sp(&format!(r#""type":{id}"#))).unwrap_err().kind,
+            CheckerErrorKind::Client
+        );
+    });
 }
 
 #[test]
 fn replaced_api_checker_makes_old_handles_stale() {
-    let h = fixture();
-    let t = h.type_at(MAIN_FILE, MAIN, "box:");
-    let id = num(&t, "id") as u32;
-    let checker_id = h.registry.project_checker_id(h.project);
-    assert_ne!(checker_id, 0);
-    h.registry.validate_type(h.project, id, checker_id).unwrap();
-    let err = h.registry.validate_type(h.project, id, checker_id + 1).unwrap_err();
-    assert!(err.message.contains("stale"), "{err}");
-    h.registry.release();
-    let err = h.registry.validate_type(h.project, id, checker_id).unwrap_err();
-    assert!(err.message.contains("released"), "{err}");
+    tsrs_compiler::with_session(|db| {
+        let h = fixture(db);
+        let t = h.type_at(db, MAIN_FILE, MAIN, "box:");
+        let id = num(&t, "id") as u32;
+        let checker_id = h.registry.project_checker_id(h.project);
+        assert_ne!(checker_id, 0);
+        h.registry.validate_type(h.project, id, checker_id).unwrap();
+        let err = h.registry.validate_type(h.project, id, checker_id + 1).unwrap_err();
+        assert!(err.message.contains("stale"), "{err}");
+        h.registry.release();
+        let err = h.registry.validate_type(h.project, id, checker_id).unwrap_err();
+        assert!(err.message.contains("released"), "{err}");
+    });
 }
 
 #[test]
 fn unowned_methods_fall_through() {
-    let h = fixture();
-    let params = json::unmarshal(&h.sp("")).unwrap();
-    for method in ["getSourceFile", "createSnapshot", "emit", "printNode"] {
-        assert!(handle(&h, method, &params).is_none(), "{method}");
-    }
+    tsrs_compiler::with_session(|db| {
+        let h = fixture(db);
+        let params = json::unmarshal(&h.sp("")).unwrap();
+        for method in ["getSourceFile", "createSnapshot", "emit", "printNode"] {
+            assert!(handle(db, &h, method, &params).is_none(), "{method}");
+        }
+    });
 }
 
 #[test]
 fn merged_symbol_checker_methods() {
-    let h = TestHost::new(&[
-        ("/p/tsconfig.json", r#"{"files":["/p/a.ts","/p/b.ts"]}"#),
-        ("/p/a.ts", "namespace Merged { export const a = 1; }"),
-        ("/p/b.ts", "namespace Merged { export const b = 1; }"),
-    ]);
-    let a = h.program().get_source_file("/p/a.ts").unwrap().statements().nodes()[0];
-    let b = h.program().get_source_file("/p/b.ts").unwrap().statements().nodes()[0];
-    let raw_a = tsrs_api::checker::setup::file_symbol_response(&h, a.symbol().unwrap()).unwrap();
-    let raw_b = tsrs_api::checker::setup::file_symbol_response(&h, b.symbol().unwrap()).unwrap();
-    assert_ne!(field(&raw_a, "reference"), field(&raw_b, "reference"));
-
-    let node_a = h.node_handle(a).unwrap();
-    let node_b = h.node_handle(b).unwrap();
-    let merged =
-        h.ok("getSymbolOfDeclarationForChecker", &h.sp(&format!(r#""location":"{node_a}""#)));
-    for (method, params) in [
-        ("getSymbolOfDeclarationForChecker", h.sp(&format!(r#""location":"{node_b}""#))),
-        ("getSymbolOfNode", h.sp(&format!(r#""location":"{node_a}""#))),
-        ("getMergedSymbol", h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&raw_a)))),
-        ("getMergedSymbol", h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&raw_b)))),
-        ("getMergedSymbol", h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&merged)))),
-    ] {
-        assert_eq!(
-            field(&h.ok(method, &params), "reference"),
-            field(&merged, "reference"),
-            "{method}"
+    tsrs_compiler::with_session(|db| {
+        let h = TestHost::new(
+            db,
+            &[
+                ("/p/tsconfig.json", r#"{"files":["/p/a.ts","/p/b.ts"]}"#),
+                ("/p/a.ts", "namespace Merged { export const a = 1; }"),
+                ("/p/b.ts", "namespace Merged { export const b = 1; }"),
+            ],
         );
-    }
-    let name = h.node_handle(a.as_module_declaration().name()).unwrap();
-    let file = h.node_handle(h.program().get_source_file("/p/a.ts").unwrap().as_node()).unwrap();
-    for location in [name, file] {
+        let a = h.program().get_source_file("/p/a.ts").unwrap().statements().nodes()[0];
+        let b = h.program().get_source_file("/p/b.ts").unwrap().statements().nodes()[0];
+        let raw_a =
+            tsrs_api::checker::setup::file_symbol_response(&h, a.symbol().unwrap()).unwrap();
+        let raw_b =
+            tsrs_api::checker::setup::file_symbol_response(&h, b.symbol().unwrap()).unwrap();
+        assert_ne!(field(&raw_a, "reference"), field(&raw_b, "reference"));
+
+        let node_a = h.node_handle(a).unwrap();
+        let node_b = h.node_handle(b).unwrap();
+        let merged = h.ok(
+            db,
+            "getSymbolOfDeclarationForChecker",
+            &h.sp(&format!(r#""location":"{node_a}""#)),
+        );
+        for (method, params) in [
+            ("getSymbolOfDeclarationForChecker", h.sp(&format!(r#""location":"{node_b}""#))),
+            ("getSymbolOfNode", h.sp(&format!(r#""location":"{node_a}""#))),
+            ("getMergedSymbol", h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&raw_a)))),
+            ("getMergedSymbol", h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&raw_b)))),
+            ("getMergedSymbol", h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&merged)))),
+        ] {
+            assert_eq!(
+                field(&h.ok(db, method, &params), "reference"),
+                field(&merged, "reference"),
+                "{method}"
+            );
+        }
+        let name = h.node_handle(a.as_module_declaration().name()).unwrap();
+        let file =
+            h.node_handle(h.program().get_source_file("/p/a.ts").unwrap().as_node()).unwrap();
+        for location in [name, file] {
+            assert_eq!(
+                h.ok(db, "getSymbolOfNode", &h.sp(&format!(r#""location":"{location}""#))),
+                Value::Null
+            );
+        }
         assert_eq!(
-            h.ok("getSymbolOfNode", &h.sp(&format!(r#""location":"{location}""#))),
+            h.ok(
+                db,
+                "getParentOfSymbolForChecker",
+                &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&merged)))
+            ),
             Value::Null
         );
-    }
-    assert_eq!(
-        h.ok(
+        let member = a.symbol().unwrap().exports().unwrap().lookup("a").unwrap();
+        let member = tsrs_api::checker::setup::file_symbol_response(&h, member).unwrap();
+        let parent = h.ok(
+            db,
             "getParentOfSymbolForChecker",
-            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&merged)))
-        ),
-        Value::Null
-    );
-    let member = a.symbol().unwrap().exports().unwrap().lookup("a").unwrap();
-    let member = tsrs_api::checker::setup::file_symbol_response(&h, member).unwrap();
-    let parent = h.ok(
-        "getParentOfSymbolForChecker",
-        &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&member))),
-    );
-    assert_eq!(field(&parent, "reference"), field(&merged, "reference"));
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&member))),
+        );
+        assert_eq!(field(&parent, "reference"), field(&merged, "reference"));
+    });
 }
 
 #[test]
 fn late_bound_symbol_checker_methods() {
-    let h = TestHost::new(&[
-        ("/p/tsconfig.json", r#"{"files":["/p/computed.ts"]}"#),
-        (
-            "/p/computed.ts",
-            "declare const key: unique symbol;\nclass Container { [key] = 1; ordinary = 2; }",
-        ),
-    ]);
-    let file = h.program().get_source_file("/p/computed.ts").unwrap();
-    let class = file.statements().nodes()[1];
-    let members = class.as_class_declaration().members().nodes();
-    let computed = members[0];
-    let ordinary = members[1];
-    let raw =
-        tsrs_api::checker::setup::file_symbol_response(&h, computed.symbol().unwrap()).unwrap();
-    let late = h.ok(
-        "getSymbolOfDeclarationForChecker",
-        &h.sp(&format!(r#""location":"{}""#, h.node_handle(computed).unwrap())),
-    );
-    assert_ne!(field(&raw, "reference"), field(&late, "reference"));
-    let through_node = h.ok(
-        "getSymbolOfNode",
-        &h.sp(&format!(r#""location":"{}""#, h.node_handle(computed).unwrap())),
-    );
-    assert_eq!(field(&through_node, "reference"), field(&late, "reference"));
-    let container = h.ok(
-        "getSymbolOfDeclarationForChecker",
-        &h.sp(&format!(r#""location":"{}""#, h.node_handle(class).unwrap())),
-    );
-    let parent = h.ok(
-        "getParentOfSymbolForChecker",
-        &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&late))),
-    );
-    assert_eq!(field(&parent, "reference"), field(&container, "reference"));
-    let ordinary_checker = h.ok(
-        "getSymbolOfDeclarationForChecker",
-        &h.sp(&format!(r#""location":"{}""#, h.node_handle(ordinary).unwrap())),
-    );
-    let ordinary_raw =
-        tsrs_api::checker::setup::file_symbol_response(&h, ordinary.symbol().unwrap()).unwrap();
-    assert_eq!(field(&ordinary_checker, "reference"), field(&ordinary_raw, "reference"));
+    tsrs_compiler::with_session(|db| {
+        let h = TestHost::new(
+            db,
+            &[
+                ("/p/tsconfig.json", r#"{"files":["/p/computed.ts"]}"#),
+                (
+                    "/p/computed.ts",
+                    "declare const key: unique symbol;\nclass Container { [key] = 1; ordinary = 2; }",
+                ),
+            ],
+        );
+        let file = h.program().get_source_file("/p/computed.ts").unwrap();
+        let class = file.statements().nodes()[1];
+        let members = class.as_class_declaration().members().nodes();
+        let computed = members[0];
+        let ordinary = members[1];
+        let raw =
+            tsrs_api::checker::setup::file_symbol_response(&h, computed.symbol().unwrap()).unwrap();
+        let late = h.ok(
+            db,
+            "getSymbolOfDeclarationForChecker",
+            &h.sp(&format!(r#""location":"{}""#, h.node_handle(computed).unwrap())),
+        );
+        assert_ne!(field(&raw, "reference"), field(&late, "reference"));
+        let through_node = h.ok(
+            db,
+            "getSymbolOfNode",
+            &h.sp(&format!(r#""location":"{}""#, h.node_handle(computed).unwrap())),
+        );
+        assert_eq!(field(&through_node, "reference"), field(&late, "reference"));
+        let container = h.ok(
+            db,
+            "getSymbolOfDeclarationForChecker",
+            &h.sp(&format!(r#""location":"{}""#, h.node_handle(class).unwrap())),
+        );
+        let parent = h.ok(
+            db,
+            "getParentOfSymbolForChecker",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&late))),
+        );
+        assert_eq!(field(&parent, "reference"), field(&container, "reference"));
+        let ordinary_checker = h.ok(
+            db,
+            "getSymbolOfDeclarationForChecker",
+            &h.sp(&format!(r#""location":"{}""#, h.node_handle(ordinary).unwrap())),
+        );
+        let ordinary_raw =
+            tsrs_api::checker::setup::file_symbol_response(&h, ordinary.symbol().unwrap()).unwrap();
+        assert_eq!(field(&ordinary_checker, "reference"), field(&ordinary_raw, "reference"));
+    });
 }
 
-impl TestHost {
+impl<'db> TestHost<'db> {
     /// Handle of the `levels`-th ancestor of the token touching `needle`.
     fn ancestor_handle_at(&self, needle: &str, levels: usize) -> String {
         let sf = self.program().get_source_file(MAIN_FILE).unwrap();
@@ -1063,410 +1273,515 @@ impl TestHost {
         self.node_handle(node).unwrap()
     }
 
-    fn declared(&self, needle: &str) -> Value {
-        let s = self.symbol_at(MAIN_FILE, MAIN, needle);
+    fn declared(&self, db: tsrs_compiler::ProgramDb<'db>, needle: &str) -> Value {
+        let s = self.symbol_at(db, MAIN_FILE, MAIN, needle);
         self.ok(
+            db,
             "getDeclaredTypeOfSymbol",
             &self.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&s))),
         )
     }
 
-    fn sig0(&self, t: &Value) -> Value {
-        arr(&self
-            .ok("getSignaturesOfType", &self.sp(&format!(r#""type":{},"kind":0"#, num(t, "id")))))
-            [0]
-        .clone()
+    fn sig0(&self, db: tsrs_compiler::ProgramDb<'db>, t: &Value) -> Value {
+        arr(&self.ok(
+            db,
+            "getSignaturesOfType",
+            &self.sp(&format!(r#""type":{},"kind":0"#, num(t, "id"))),
+        ))[0]
+            .clone()
     }
 
-    fn tid(&self, method: &str, field_name: &str, t: &Value) -> Value {
-        self.ok(method, &self.sp(&format!(r#""{field_name}":{}"#, num(t, "id"))))
+    fn tid(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        method: &str,
+        field_name: &str,
+        t: &Value,
+    ) -> Value {
+        self.ok(db, method, &self.sp(&format!(r#""{field_name}":{}"#, num(t, "id"))))
     }
 }
 
 #[test]
 fn custom_file_scope_releases_after_lookup_and_on_missing_symbol() {
-    let h = fixture();
-    let module = h.ok("getSymbolOfSourceFile", &h.sp(&format!(r#""file":"{MAIN_FILE}""#)));
-    let reference = field(&module, "reference");
-    let descriptor = field(reference, "file");
-    let exports =
-        h.ok("getExportsOfSymbol", &format!(r#"{{"symbol":{}}}"#, TestHost::symbol_ref(&module)));
-    assert_eq!(h.file_releases.get(), 1);
-    let first = &arr(&exports)[0];
-    assert_eq!(field(field(first, "reference"), "file"), descriptor);
-    let parent =
-        h.ok("getParentOfSymbol", &format!(r#"{{"symbol":{}}}"#, TestHost::symbol_ref(first)));
-    assert_eq!(parent, module);
-    assert_eq!(h.file_releases.get(), 2);
+    tsrs_compiler::with_session(|db| {
+        let h = fixture(db);
+        let module = h.ok(db, "getSymbolOfSourceFile", &h.sp(&format!(r#""file":"{MAIN_FILE}""#)));
+        let reference = field(&module, "reference");
+        let descriptor = field(reference, "file");
+        let exports = h.ok(
+            db,
+            "getExportsOfSymbol",
+            &format!(r#"{{"symbol":{}}}"#, TestHost::symbol_ref(&module)),
+        );
+        assert_eq!(h.file_releases.get(), 1);
+        let first = &arr(&exports)[0];
+        assert_eq!(field(field(first, "reference"), "file"), descriptor);
+        let parent = h.ok(
+            db,
+            "getParentOfSymbol",
+            &format!(r#"{{"symbol":{}}}"#, TestHost::symbol_ref(first)),
+        );
+        assert_eq!(parent, module);
+        assert_eq!(h.file_releases.get(), 2);
 
-    let missing = format!(
-        r#"{{"symbol":{{"kind":{},"file":{},"id":0}}}}"#,
-        num(reference, "kind"),
-        json::marshal(descriptor).unwrap(),
-    );
-    let error = h.call("getParentOfSymbol", &missing).unwrap_err();
-    assert_eq!(error.message, "symbol 0 not found in source file");
-    assert_eq!(h.file_releases.get(), 3);
+        let missing = format!(
+            r#"{{"symbol":{{"kind":{},"file":{},"id":0}}}}"#,
+            num(reference, "kind"),
+            json::marshal(descriptor).unwrap(),
+        );
+        let error = h.call(db, "getParentOfSymbol", &missing).unwrap_err();
+        assert_eq!(error.message, "symbol 0 not found in source file");
+        assert_eq!(h.file_releases.get(), 3);
+    });
 }
 
 #[test]
 fn locations_batches_and_symbol_relations() {
-    let h = fixture();
-    let b = h.handle_at(MAIN_FILE, MAIN, "box.value");
-    let pp = h.handle_at(MAIN_FILE, MAIN, "p[1]");
-    let syms = h.ok("getSymbolsAtLocations", &h.sp(&format!(r#""locations":["{b}","{pp}"]"#)));
-    assert_eq!(names(&syms), ["box", "p"]);
-    let one = h.ok("getSymbolAtLocation", &h.sp(&format!(r#""location":"{b}""#)));
-    assert_eq!(str_of(field(&one, "name")), "box");
-    let t = h.ok("getTypeAtLocation", &h.sp(&format!(r#""location":"{b}""#)));
-    assert_eq!(h.type_string(&t), "Box<number>");
-    let ts = h.ok("getTypeAtLocations", &h.sp(&format!(r#""locations":["{b}","{pp}"]"#)));
-    assert_eq!(
-        arr(&ts).iter().map(|t| h.type_string(t)).collect::<Vec<_>>(),
-        ["Box<number>", "Pair<string, U>"]
-    );
-    let modules = h.ok(
-        "getSymbolsOfSourceFiles",
-        &h.sp(r#""files":["/p/main.ts",{"uri":"file:///p/types.d.ts"}]"#),
-    );
-    assert_eq!(names(&modules), ["\"/p/main\"", "\"/p/types\""]);
-    // File-owned relations resolve without a snapshot.
-    let dog_t = h.declared("Dog extends");
-    let legs =
-        arr(&h.ok("getPropertiesOfType", &h.sp(&format!(r#""type":{}"#, num(&dog_t, "id")))))[0]
-            .clone();
-    let parent =
-        h.ok("getParentOfSymbol", &format!(r#"{{"symbol":{}}}"#, TestHost::symbol_ref(&legs)));
-    assert_eq!(str_of(field(&parent, "name")), "Dog");
-    let module = h.ok("getSymbolOfSourceFile", &h.sp(&format!(r#""file":"{MAIN_FILE}""#)));
-    let exports =
-        h.ok("getExportsOfSymbol", &format!(r#"{{"symbol":{}}}"#, TestHost::symbol_ref(&module)));
-    let export_names = names(&exports);
-    assert_eq!(
-        &export_names[..3],
-        ["Pair", "U", "over"],
-        "file-owned tables are ordered by declaration position"
-    );
-    assert!(export_names.iter().any(|n| n == "uni"));
-    // Local symbol -> export symbol.
-    let scope = h.ok(
-        "getSymbolsInScope",
-        &h.sp(&format!(
-            r#""file":"{MAIN_FILE}","position":{},"meaning":{}"#,
-            utf16_pos(MAIN, "box.value"),
-            tsrs_ast::SymbolFlags::Value.bits()
-        )),
-    );
-    let local_box = arr(&scope).iter().find(|s| str_of(field(s, "name")) == "box").unwrap().clone();
-    let es = h.ok(
-        "getExportSymbolOfSymbol",
-        &format!(r#"{{"symbol":{}}}"#, TestHost::symbol_ref(&local_box)),
-    );
-    let es2 = h.ok(
-        "getExportSymbolOfSymbolForChecker",
-        &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&local_box))),
-    );
-    // Pinned Go: the local symbol (ExportValue, file-owned) maps to the exported variable `box` (flags 2).
-    assert_eq!(num(&local_box, "flags"), tsrs_ast::SymbolFlags::ExportValue.bits() as u64);
-    for exported in [&es, &es2] {
-        assert_eq!(str_of(field(exported, "name")), "box");
+    tsrs_compiler::with_session(|db| {
+        let h = fixture(db);
+        let b = h.handle_at(MAIN_FILE, MAIN, "box.value");
+        let pp = h.handle_at(MAIN_FILE, MAIN, "p[1]");
+        let syms =
+            h.ok(db, "getSymbolsAtLocations", &h.sp(&format!(r#""locations":["{b}","{pp}"]"#)));
+        assert_eq!(names(&syms), ["box", "p"]);
+        let one = h.ok(db, "getSymbolAtLocation", &h.sp(&format!(r#""location":"{b}""#)));
+        assert_eq!(str_of(field(&one, "name")), "box");
+        let t = h.ok(db, "getTypeAtLocation", &h.sp(&format!(r#""location":"{b}""#)));
+        assert_eq!(h.type_string(db, &t), "Box<number>");
+        let ts = h.ok(db, "getTypeAtLocations", &h.sp(&format!(r#""locations":["{b}","{pp}"]"#)));
         assert_eq!(
-            num(exported, "flags"),
-            tsrs_ast::SymbolFlags::BlockScopedVariable.bits() as u64
+            arr(&ts).iter().map(|t| h.type_string(db, t)).collect::<Vec<_>>(),
+            ["Box<number>", "Pair<string, U>"]
         );
-    }
-    // Shorthand, export specifier, references, narrowed type at location.
-    let shorthand = h.ancestor_handle_at("box };", 1);
-    let v =
-        h.ok("getShorthandAssignmentValueSymbol", &h.sp(&format!(r#""location":"{shorthand}""#)));
-    assert_eq!(str_of(field(&v, "name")), "box");
-    let spec = h.ancestor_handle_at("ünïcödé as uni", 1);
-    let local =
-        h.ok("getExportSpecifierLocalTargetSymbol", &h.sp(&format!(r#""location":"{spec}""#)));
-    assert_eq!(str_of(field(&local, "name")), "ünïcödé");
-    let box_sym = h.symbol_at(MAIN_FILE, MAIN, "box:");
-    let refs = h.ok(
-        "getReferencesToSymbolInFile",
-        &h.sp(&format!(r#""file":"{MAIN_FILE}","symbol":{}"#, TestHost::symbol_ref(&box_sym))),
-    );
-    assert!(arr(&refs).len() >= 3, "{}", json::marshal(&refs).unwrap());
-    let at = h.ok(
-        "getTypeOfSymbolAtLocation",
-        &h.sp(&format!(r#""symbol":{},"location":"{b}""#, TestHost::symbol_ref(&box_sym))),
-    );
-    assert_eq!(h.type_string(&at), "Box<number>");
-    let maybe = h.symbol_at(MAIN_FILE, MAIN, "maybe:");
-    let nm = h.ok(
-        "getNonMissingTypeOfSymbol",
-        &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&maybe))),
-    );
-    assert_eq!(h.type_string(&nm), "string | undefined");
-    // Instantiated property -> target symbol; type of property.
-    let box_t = h.type_at(MAIN_FILE, MAIN, "box:");
-    let value = h
-        .ok("getPropertyOfType", &h.sp(&format!(r#""type":{},"name":"value""#, num(&box_t, "id"))));
-    let target =
-        h.ok("getTargetSymbol", &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&value))));
-    assert_eq!(str_of(field(&target, "name")), "value");
-    let vt = h.ok(
-        "getTypeOfPropertyOfType",
-        &h.sp(&format!(r#""type":{},"name":"value""#, num(&box_t, "id"))),
-    );
-    assert_eq!(h.type_string(&vt), "number");
-    let sym_of_type = h.tid("getSymbolOfType", "objectId", &box_t);
-    assert_eq!(str_of(field(&sym_of_type, "name")), "Box");
+        let modules = h.ok(
+            db,
+            "getSymbolsOfSourceFiles",
+            &h.sp(r#""files":["/p/main.ts",{"uri":"file:///p/types.d.ts"}]"#),
+        );
+        assert_eq!(names(&modules), ["\"/p/main\"", "\"/p/types\""]);
+        // File-owned relations resolve without a snapshot.
+        let dog_t = h.declared(db, "Dog extends");
+        let legs = arr(&h.ok(
+            db,
+            "getPropertiesOfType",
+            &h.sp(&format!(r#""type":{}"#, num(&dog_t, "id"))),
+        ))[0]
+            .clone();
+        let parent = h.ok(
+            db,
+            "getParentOfSymbol",
+            &format!(r#"{{"symbol":{}}}"#, TestHost::symbol_ref(&legs)),
+        );
+        assert_eq!(str_of(field(&parent, "name")), "Dog");
+        let module = h.ok(db, "getSymbolOfSourceFile", &h.sp(&format!(r#""file":"{MAIN_FILE}""#)));
+        let exports = h.ok(
+            db,
+            "getExportsOfSymbol",
+            &format!(r#"{{"symbol":{}}}"#, TestHost::symbol_ref(&module)),
+        );
+        let export_names = names(&exports);
+        assert_eq!(
+            &export_names[..3],
+            ["Pair", "U", "over"],
+            "file-owned tables are ordered by declaration position"
+        );
+        assert!(export_names.iter().any(|n| n == "uni"));
+        // Local symbol -> export symbol.
+        let scope = h.ok(
+            db,
+            "getSymbolsInScope",
+            &h.sp(&format!(
+                r#""file":"{MAIN_FILE}","position":{},"meaning":{}"#,
+                utf16_pos(MAIN, "box.value"),
+                tsrs_ast::SymbolFlags::Value.bits()
+            )),
+        );
+        let local_box =
+            arr(&scope).iter().find(|s| str_of(field(s, "name")) == "box").unwrap().clone();
+        let es = h.ok(
+            db,
+            "getExportSymbolOfSymbol",
+            &format!(r#"{{"symbol":{}}}"#, TestHost::symbol_ref(&local_box)),
+        );
+        let es2 = h.ok(
+            db,
+            "getExportSymbolOfSymbolForChecker",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&local_box))),
+        );
+        // Pinned Go: the local symbol (ExportValue, file-owned) maps to the exported variable `box` (flags 2).
+        assert_eq!(num(&local_box, "flags"), tsrs_ast::SymbolFlags::ExportValue.bits() as u64);
+        for exported in [&es, &es2] {
+            assert_eq!(str_of(field(exported, "name")), "box");
+            assert_eq!(
+                num(exported, "flags"),
+                tsrs_ast::SymbolFlags::BlockScopedVariable.bits() as u64
+            );
+        }
+        // Shorthand, export specifier, references, narrowed type at location.
+        let shorthand = h.ancestor_handle_at("box };", 1);
+        let v = h.ok(
+            db,
+            "getShorthandAssignmentValueSymbol",
+            &h.sp(&format!(r#""location":"{shorthand}""#)),
+        );
+        assert_eq!(str_of(field(&v, "name")), "box");
+        let spec = h.ancestor_handle_at("ünïcödé as uni", 1);
+        let local = h.ok(
+            db,
+            "getExportSpecifierLocalTargetSymbol",
+            &h.sp(&format!(r#""location":"{spec}""#)),
+        );
+        assert_eq!(str_of(field(&local, "name")), "ünïcödé");
+        let box_sym = h.symbol_at(db, MAIN_FILE, MAIN, "box:");
+        let refs = h.ok(
+            db,
+            "getReferencesToSymbolInFile",
+            &h.sp(&format!(r#""file":"{MAIN_FILE}","symbol":{}"#, TestHost::symbol_ref(&box_sym))),
+        );
+        assert!(arr(&refs).len() >= 3, "{}", json::marshal(&refs).unwrap());
+        let at = h.ok(
+            db,
+            "getTypeOfSymbolAtLocation",
+            &h.sp(&format!(r#""symbol":{},"location":"{b}""#, TestHost::symbol_ref(&box_sym))),
+        );
+        assert_eq!(h.type_string(db, &at), "Box<number>");
+        let maybe = h.symbol_at(db, MAIN_FILE, MAIN, "maybe:");
+        let nm = h.ok(
+            db,
+            "getNonMissingTypeOfSymbol",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&maybe))),
+        );
+        assert_eq!(h.type_string(db, &nm), "string | undefined");
+        // Instantiated property -> target symbol; type of property.
+        let box_t = h.type_at(db, MAIN_FILE, MAIN, "box:");
+        let value = h.ok(
+            db,
+            "getPropertyOfType",
+            &h.sp(&format!(r#""type":{},"name":"value""#, num(&box_t, "id"))),
+        );
+        let target = h.ok(
+            db,
+            "getTargetSymbol",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&value))),
+        );
+        assert_eq!(str_of(field(&target, "name")), "value");
+        let vt = h.ok(
+            db,
+            "getTypeOfPropertyOfType",
+            &h.sp(&format!(r#""type":{},"name":"value""#, num(&box_t, "id"))),
+        );
+        assert_eq!(h.type_string(db, &vt), "number");
+        let sym_of_type = h.tid(db, "getSymbolOfType", "objectId", &box_t);
+        assert_eq!(str_of(field(&sym_of_type, "name")), "Box");
+    });
 }
 
 #[test]
 fn type_structure_accessors() {
-    let h = fixture();
-    let box_target = h.tid("getTargetOfType", "objectId", &h.type_at(MAIN_FILE, MAIN, "box:"));
-    // Go nil slice → [] under encoding/json v2.
-    assert_eq!(
-        h.tid("getOuterTypeParametersOfType", "objectId", &box_target),
-        Value::Array(Vec::new())
-    );
-    let local = h.tid("getLocalTypeParametersOfType", "objectId", &box_target);
-    assert_eq!(h.type_string(&arr(&local)[0]), "T");
-    let this_t = h.tid("getThisTypeOfType", "objectId", &box_target);
-    assert_eq!(field(&this_t, "isThisType"), &Value::Bool(true));
-    let p = h.type_at(MAIN_FILE, MAIN, "p:");
-    let alias_args = h.tid("getAliasTypeArgumentsOfType", "objectId", &p);
-    assert_eq!(
-        arr(&alias_args).iter().map(|t| h.type_string(t)).collect::<Vec<_>>(),
-        ["string", "U"]
-    );
-    let ia = h.declared("IA<T, K");
-    assert_eq!(h.type_string(&h.tid("getObjectTypeOfType", "objectId", &ia)), "T");
-    let k = h.tid("getIndexTypeOfType", "objectId", &ia);
-    assert_eq!(h.type_string(&k), "K");
-    let k_base = h.tid("getBaseConstraintOfType", "type", &k);
-    assert_eq!(h.type_string(&k_base), "string | number | symbol");
-    let c = h.declared("C<T> =");
-    assert_eq!(h.type_string(&h.tid("getExtendsTypeOfType", "objectId", &c)), "string");
-    assert_eq!(h.type_string(&h.tid("getFalseTypeOfConditionalType", "objectId", &c)), "2");
-    let m = h.declared("M = ");
-    assert_eq!(h.type_string(&h.tid("getTemplateTypeOfMappedType", "objectId", &m)), "K");
-    let lit = h.type_at(MAIN_FILE, MAIN, "lit =");
-    let fresh = h.tid("getFreshTypeOfType", "objectId", &lit);
-    assert_eq!(h.type_string(&fresh), "\"hi\"");
-    assert_eq!(num(&fresh, "id"), num(&lit, "freshType"));
-    assert_eq!(num(&regular_of(&h, &fresh), "id"), num(&lit, "regularType"));
-    let wd = h.declared("WithDefault<T");
-    let tp = arr(&h.tid("getTypeParametersOfType", "objectId", &wd))[0].clone();
-    assert_eq!(h.type_string(&h.tid("getDefaultFromTypeParameter", "objectId", &tp)), "string");
-    let up = h.declared("Up = ");
-    assert_eq!(h.type_string(&up), "\"A\"");
-    let tl = h.declared("TL = ");
-    assert_eq!(field(&tl, "texts"), &json::unmarshal(r#"["x",""]"#).unwrap());
-    assert_eq!(
-        arr(&h.tid("getTypesOfType", "objectId", &tl))
-            .iter()
-            .map(|t| h.type_string(t))
-            .collect::<Vec<_>>(),
-        ["string"]
-    );
-    // Substitution type: `T` in the true branch of `T extends string ? Box<T> : never`.
-    let t_ref = h.ancestor_handle_at("T> : never", 1);
-    let sub = h.ok("getTypeFromTypeNode", &h.sp(&format!(r#""location":"{t_ref}""#)));
-    assert_ne!(num(&sub, "flags") as u32 & tsrs_checker::TypeFlags::Substitution.bits(), 0);
-    assert_eq!(num(&sub, "baseType"), num(&h.tid("getBaseTypeOfType", "objectId", &sub), "id"));
-    assert_eq!(h.type_string(&h.tid("getBaseTypeOfType", "objectId", &sub)), "T");
-    assert_eq!(h.type_string(&h.tid("getConstraintOfType", "objectId", &sub)), "string");
-    let arr_node = h.ancestor_handle_at("number[] = []", 1);
-    let arr_t = h.ok("getTypeFromTypeNode", &h.sp(&format!(r#""location":"{arr_node}""#)));
-    assert_eq!(h.type_string(&arr_t), "number[]");
-    assert_eq!(h.tid("isArrayType", "type", &arr_t), Value::Bool(true));
-    assert_eq!(h.tid("isArrayLikeType", "type", &arr_t), Value::Bool(true));
-    assert_eq!(
-        h.tid("isArrayType", "type", &h.type_at(MAIN_FILE, MAIN, "box:")),
-        Value::Bool(false)
-    );
+    tsrs_compiler::with_session(|db| {
+        let h = fixture(db);
+        let box_target =
+            h.tid(db, "getTargetOfType", "objectId", &h.type_at(db, MAIN_FILE, MAIN, "box:"));
+        // Go nil slice → [] under encoding/json v2.
+        assert_eq!(
+            h.tid(db, "getOuterTypeParametersOfType", "objectId", &box_target),
+            Value::Array(Vec::new())
+        );
+        let local = h.tid(db, "getLocalTypeParametersOfType", "objectId", &box_target);
+        assert_eq!(h.type_string(db, &arr(&local)[0]), "T");
+        let this_t = h.tid(db, "getThisTypeOfType", "objectId", &box_target);
+        assert_eq!(field(&this_t, "isThisType"), &Value::Bool(true));
+        let p = h.type_at(db, MAIN_FILE, MAIN, "p:");
+        let alias_args = h.tid(db, "getAliasTypeArgumentsOfType", "objectId", &p);
+        assert_eq!(
+            arr(&alias_args).iter().map(|t| h.type_string(db, t)).collect::<Vec<_>>(),
+            ["string", "U"]
+        );
+        let ia = h.declared(db, "IA<T, K");
+        assert_eq!(h.type_string(db, &h.tid(db, "getObjectTypeOfType", "objectId", &ia)), "T");
+        let k = h.tid(db, "getIndexTypeOfType", "objectId", &ia);
+        assert_eq!(h.type_string(db, &k), "K");
+        let k_base = h.tid(db, "getBaseConstraintOfType", "type", &k);
+        assert_eq!(h.type_string(db, &k_base), "string | number | symbol");
+        let c = h.declared(db, "C<T> =");
+        assert_eq!(h.type_string(db, &h.tid(db, "getExtendsTypeOfType", "objectId", &c)), "string");
+        assert_eq!(
+            h.type_string(db, &h.tid(db, "getFalseTypeOfConditionalType", "objectId", &c)),
+            "2"
+        );
+        let m = h.declared(db, "M = ");
+        assert_eq!(
+            h.type_string(db, &h.tid(db, "getTemplateTypeOfMappedType", "objectId", &m)),
+            "K"
+        );
+        let lit = h.type_at(db, MAIN_FILE, MAIN, "lit =");
+        let fresh = h.tid(db, "getFreshTypeOfType", "objectId", &lit);
+        assert_eq!(h.type_string(db, &fresh), "\"hi\"");
+        assert_eq!(num(&fresh, "id"), num(&lit, "freshType"));
+        assert_eq!(num(&regular_of(db, &h, &fresh), "id"), num(&lit, "regularType"));
+        let wd = h.declared(db, "WithDefault<T");
+        let tp = arr(&h.tid(db, "getTypeParametersOfType", "objectId", &wd))[0].clone();
+        assert_eq!(
+            h.type_string(db, &h.tid(db, "getDefaultFromTypeParameter", "objectId", &tp)),
+            "string"
+        );
+        let up = h.declared(db, "Up = ");
+        assert_eq!(h.type_string(db, &up), "\"A\"");
+        let tl = h.declared(db, "TL = ");
+        assert_eq!(field(&tl, "texts"), &json::unmarshal(r#"["x",""]"#).unwrap());
+        assert_eq!(
+            arr(&h.tid(db, "getTypesOfType", "objectId", &tl))
+                .iter()
+                .map(|t| h.type_string(db, t))
+                .collect::<Vec<_>>(),
+            ["string"]
+        );
+        // Substitution type: `T` in the true branch of `T extends string ? Box<T> : never`.
+        let t_ref = h.ancestor_handle_at("T> : never", 1);
+        let sub = h.ok(db, "getTypeFromTypeNode", &h.sp(&format!(r#""location":"{t_ref}""#)));
+        assert_ne!(num(&sub, "flags") as u32 & tsrs_checker::TypeFlags::Substitution.bits(), 0);
+        assert_eq!(
+            num(&sub, "baseType"),
+            num(&h.tid(db, "getBaseTypeOfType", "objectId", &sub), "id")
+        );
+        assert_eq!(h.type_string(db, &h.tid(db, "getBaseTypeOfType", "objectId", &sub)), "T");
+        assert_eq!(
+            h.type_string(db, &h.tid(db, "getConstraintOfType", "objectId", &sub)),
+            "string"
+        );
+        let arr_node = h.ancestor_handle_at("number[] = []", 1);
+        let arr_t = h.ok(db, "getTypeFromTypeNode", &h.sp(&format!(r#""location":"{arr_node}""#)));
+        assert_eq!(h.type_string(db, &arr_t), "number[]");
+        assert_eq!(h.tid(db, "isArrayType", "type", &arr_t), Value::Bool(true));
+        assert_eq!(h.tid(db, "isArrayLikeType", "type", &arr_t), Value::Bool(true));
+        assert_eq!(
+            h.tid(db, "isArrayType", "type", &h.type_at(db, MAIN_FILE, MAIN, "box:")),
+            Value::Bool(false)
+        );
+    });
 }
 
 #[test]
 fn checker_operations_on_types_and_signatures() {
-    let h = fixture();
-    let aw = h.type_at(MAIN_FILE, MAIN, "aw()");
-    let ret = h.tid("getReturnTypeOfSignature", "objectId", &h.sig0(&aw));
-    assert_eq!(h.type_string(&ret), "Promise<number>");
-    assert_eq!(h.type_string(&h.tid("getAwaitedType", "type", &ret)), "number");
-    let maybe = h.type_at(MAIN_FILE, MAIN, "maybe:");
-    assert_eq!(h.type_string(&h.tid("getNonNullableType", "objectId", &maybe)), "string");
-    let lit = h.type_at(MAIN_FILE, MAIN, "lit =");
-    assert_eq!(h.type_string(&h.tid("getWidenedType", "type", &lit)), "\"hi\"");
-    let num_t = h.ok("getNumberType", &h.sp(""));
-    assert_eq!(h.type_string(&h.tid("getApparentType", "objectId", &num_t)), "Number");
-    let u = h.declared("U = ");
-    assert_eq!(h.type_string(&h.tid("getReducedType", "objectId", &u)), "U");
-    let str_t = h.ok("getStringType", &h.sp(""));
-    let apparent = h.tid("getApparentPropertiesOfType", "objectId", &str_t);
-    assert!(names(&apparent).iter().any(|n| n == "length"));
-    // Signatures: this parameter, rest type, type parameter at position, target of instantiation.
-    let with_this = h.sig0(&h.type_at(MAIN_FILE, MAIN, "withThis("));
-    let this_p = h.ok(
-        "getThisParameterOfSignature",
-        &h.sp(&format!(r#""objectId":{}"#, num(&with_this, "id"))),
-    );
-    assert_eq!(str_of(field(&this_p, "name")), "this");
-    let rest = h.sig0(&h.type_at(MAIN_FILE, MAIN, "rest("));
-    assert_eq!(
-        h.type_string(
-            &h.ok("getRestTypeOfSignature", &h.sp(&format!(r#""signature":{}"#, num(&rest, "id"))))
-        ),
-        "number",
-        "rest type is the rest element type (tryGetRestTypeOfSignature)"
-    );
-    let tpa = h.ok(
-        "getTypeParameterAtPosition",
-        &h.sp(&format!(r#""signature":{},"index":1"#, num(&rest, "id"))),
-    );
-    assert_eq!(
-        h.type_string(&tpa),
-        "number",
-        "getTypeAtPosition of a rest position is the element type"
-    );
-    let make_call = h.ancestor_handle_at("make(1)", 1);
-    let resolved = h.ok("getResolvedSignature", &h.sp(&format!(r#""location":"{make_call}""#)));
-    assert_ne!(num(&resolved, "target"), 0);
-    let target =
-        h.ok("getTargetOfSignature", &h.sp(&format!(r#""objectId":{}"#, num(&resolved, "id"))));
-    assert_eq!(num(&target, "id"), num(&resolved, "target"));
-    let decl =
-        str_of(&arr(field(&h.symbol_at(MAIN_FILE, MAIN, "over(x: string)"), "declarations"))[0]);
-    let from_decl = h.ok("getSignatureFromDeclaration", &h.sp(&format!(r#""location":"{decl}""#)));
-    assert_eq!(h.type_string(&h.tid("getReturnTypeOfSignature", "objectId", &from_decl)), "string");
-    // Contextual typing.
-    let arrow = h.ancestor_handle_at("n) => {}", 2);
-    let ctx = h.ok("getContextualType", &h.sp(&format!(r#""location":"{arrow}""#)));
-    assert_eq!(h.type_string(&ctx), "(n: number) => void");
-    assert_eq!(
-        h.ok("isContextSensitive", &h.sp(&format!(r#""location":"{arrow}""#))),
-        Value::Bool(true)
-    );
-    let one = h.ancestor_handle_at("1, 2]", 0);
-    assert_eq!(
-        h.ok("isContextSensitive", &h.sp(&format!(r#""location":"{one}""#))),
-        Value::Bool(false)
-    );
-    let map_call = h.ancestor_handle_at("map(x", 2);
-    let arg_ctx = h.ok(
-        "getContextualTypeForArgument",
-        &h.sp(&format!(r#""location":"{map_call}","index":0"#)),
-    );
-    assert_eq!(
-        h.type_string(&arg_ctx),
-        "(value: number, index: number, array: number[]) => number"
-    );
-    // Remaining intrinsics and flags-driven display.
-    for (method, expected) in [
-        ("getBooleanType", "boolean"),
-        ("getVoidType", "void"),
-        ("getUndefinedType", "undefined"),
-        ("getNullType", "null"),
-        ("getBigIntType", "bigint"),
-    ] {
-        assert_eq!(h.type_string(&h.ok(method, &h.sp(""))), expected, "{method}");
-    }
-    let big = h.type_at(MAIN_FILE, MAIN, "big =");
-    assert_eq!(field(&big, "value"), &Value::String("10".to_string()));
-    let no_trunc = h.ok(
-        "typeToString",
-        &h.sp(&format!(
-            r#""type":{},"flags":{}"#,
-            num(&u, "id"),
-            tsrs_checker::TypeFormatFlags::InTypeAlias.bits()
-        )),
-    );
-    assert_eq!(str_of(&no_trunc), "string | number");
+    tsrs_compiler::with_session(|db| {
+        let h = fixture(db);
+        let aw = h.type_at(db, MAIN_FILE, MAIN, "aw()");
+        let ret = h.tid(db, "getReturnTypeOfSignature", "objectId", &h.sig0(db, &aw));
+        assert_eq!(h.type_string(db, &ret), "Promise<number>");
+        assert_eq!(h.type_string(db, &h.tid(db, "getAwaitedType", "type", &ret)), "number");
+        let maybe = h.type_at(db, MAIN_FILE, MAIN, "maybe:");
+        assert_eq!(
+            h.type_string(db, &h.tid(db, "getNonNullableType", "objectId", &maybe)),
+            "string"
+        );
+        let lit = h.type_at(db, MAIN_FILE, MAIN, "lit =");
+        assert_eq!(h.type_string(db, &h.tid(db, "getWidenedType", "type", &lit)), "\"hi\"");
+        let num_t = h.ok(db, "getNumberType", &h.sp(""));
+        assert_eq!(h.type_string(db, &h.tid(db, "getApparentType", "objectId", &num_t)), "Number");
+        let u = h.declared(db, "U = ");
+        assert_eq!(h.type_string(db, &h.tid(db, "getReducedType", "objectId", &u)), "U");
+        let str_t = h.ok(db, "getStringType", &h.sp(""));
+        let apparent = h.tid(db, "getApparentPropertiesOfType", "objectId", &str_t);
+        assert!(names(&apparent).iter().any(|n| n == "length"));
+        // Signatures: this parameter, rest type, type parameter at position, target of instantiation.
+        let with_this = h.sig0(db, &h.type_at(db, MAIN_FILE, MAIN, "withThis("));
+        let this_p = h.ok(
+            db,
+            "getThisParameterOfSignature",
+            &h.sp(&format!(r#""objectId":{}"#, num(&with_this, "id"))),
+        );
+        assert_eq!(str_of(field(&this_p, "name")), "this");
+        let rest = h.sig0(db, &h.type_at(db, MAIN_FILE, MAIN, "rest("));
+        assert_eq!(
+            h.type_string(
+                db,
+                &h.ok(
+                    db,
+                    "getRestTypeOfSignature",
+                    &h.sp(&format!(r#""signature":{}"#, num(&rest, "id")))
+                )
+            ),
+            "number",
+            "rest type is the rest element type (tryGetRestTypeOfSignature)"
+        );
+        let tpa = h.ok(
+            db,
+            "getTypeParameterAtPosition",
+            &h.sp(&format!(r#""signature":{},"index":1"#, num(&rest, "id"))),
+        );
+        assert_eq!(
+            h.type_string(db, &tpa),
+            "number",
+            "getTypeAtPosition of a rest position is the element type"
+        );
+        let make_call = h.ancestor_handle_at("make(1)", 1);
+        let resolved =
+            h.ok(db, "getResolvedSignature", &h.sp(&format!(r#""location":"{make_call}""#)));
+        assert_ne!(num(&resolved, "target"), 0);
+        let target = h.ok(
+            db,
+            "getTargetOfSignature",
+            &h.sp(&format!(r#""objectId":{}"#, num(&resolved, "id"))),
+        );
+        assert_eq!(num(&target, "id"), num(&resolved, "target"));
+        let decl = str_of(
+            &arr(field(&h.symbol_at(db, MAIN_FILE, MAIN, "over(x: string)"), "declarations"))[0],
+        );
+        let from_decl =
+            h.ok(db, "getSignatureFromDeclaration", &h.sp(&format!(r#""location":"{decl}""#)));
+        assert_eq!(
+            h.type_string(db, &h.tid(db, "getReturnTypeOfSignature", "objectId", &from_decl)),
+            "string"
+        );
+        // Contextual typing.
+        let arrow = h.ancestor_handle_at("n) => {}", 2);
+        let ctx = h.ok(db, "getContextualType", &h.sp(&format!(r#""location":"{arrow}""#)));
+        assert_eq!(h.type_string(db, &ctx), "(n: number) => void");
+        assert_eq!(
+            h.ok(db, "isContextSensitive", &h.sp(&format!(r#""location":"{arrow}""#))),
+            Value::Bool(true)
+        );
+        let one = h.ancestor_handle_at("1, 2]", 0);
+        assert_eq!(
+            h.ok(db, "isContextSensitive", &h.sp(&format!(r#""location":"{one}""#))),
+            Value::Bool(false)
+        );
+        let map_call = h.ancestor_handle_at("map(x", 2);
+        let arg_ctx = h.ok(
+            db,
+            "getContextualTypeForArgument",
+            &h.sp(&format!(r#""location":"{map_call}","index":0"#)),
+        );
+        assert_eq!(
+            h.type_string(db, &arg_ctx),
+            "(value: number, index: number, array: number[]) => number"
+        );
+        // Remaining intrinsics and flags-driven display.
+        for (method, expected) in [
+            ("getBooleanType", "boolean"),
+            ("getVoidType", "void"),
+            ("getUndefinedType", "undefined"),
+            ("getNullType", "null"),
+            ("getBigIntType", "bigint"),
+        ] {
+            assert_eq!(h.type_string(db, &h.ok(db, method, &h.sp(""))), expected, "{method}");
+        }
+        let big = h.type_at(db, MAIN_FILE, MAIN, "big =");
+        assert_eq!(field(&big, "value"), &Value::String("10".to_string()));
+        let no_trunc = h.ok(
+            db,
+            "typeToString",
+            &h.sp(&format!(
+                r#""type":{},"flags":{}"#,
+                num(&u, "id"),
+                tsrs_checker::TypeFormatFlags::InTypeAlias.bits()
+            )),
+        );
+        assert_eq!(str_of(&no_trunc), "string | number");
+    });
 }
 
 #[test]
 fn language_service_backed_methods() {
-    let h = fixture();
-    // getSignatureUsages: usages of the overloaded `over` (declarations excluded, call attached).
-    let over = h.symbol_at(MAIN_FILE, MAIN, "over(x: string)");
-    let decl = str_of(&arr(field(&over, "declarations"))[0]);
-    let usages = h.ok("getSignatureUsages", &h.sp(&format!(r#""signatureDecl":"{decl}""#)));
-    let usages = arr(&usages);
-    assert_eq!(usages.len(), 1, "{}", json::marshal(&Value::Array(usages.clone())).unwrap());
-    assert_eq!(str_of(field(&usages[0], "call")), h.ancestor_handle_at("over(42)", 1));
-    // getReferencedSymbolsForNode on the `box` declaration name.
-    let name = h.handle_at(MAIN_FILE, MAIN, "box:");
-    let pos = MAIN.find("box:").unwrap();
-    let refs =
-        h.ok("getReferencedSymbolsForNode", &h.sp(&format!(r#""node":"{name}","position":{pos}"#)));
-    let entry = &arr(&refs)[0];
-    assert_eq!(str_of(field(field(entry, "symbol"), "name")), "box");
-    assert!(arr(field(entry, "references")).len() >= 3);
-    // Completions after `box.` with symbols.
-    let at = utf16_pos(MAIN, "box.value") + 4;
-    let list = h.ok(
-        "getCompletionsAtPosition",
-        &h.sp(&format!(r#""file":"{MAIN_FILE}","position":{at},"includeSymbol":true"#)),
-    );
-    let value = arr(field(&list, "entries"))
-        .iter()
-        .find(|e| str_of(field(e, "name")) == "value")
-        .expect("value completion")
-        .clone();
-    assert_eq!(str_of(field(field(&value, "symbol"), "name")), "value");
-    assert_eq!(field(&list, "isIncomplete"), &Value::Bool(false));
-    let missing = h.ok("getCompletionsAtPosition", &h.sp(r#""file":"/p/nope.ts","position":0"#));
-    assert_eq!(missing, Value::Null);
-    // Import adder: import `helper` from ./other into main.ts.
-    let helper = h.symbol_at("/p/other.ts", OTHER, "helper");
-    let edits = h.ok(
-        "getImportAdderEdits",
-        &h.sp(&format!(
-            r#""file":"{MAIN_FILE}","actions":[{{"kind":"importSymbol","symbol":{}}}]"#,
-            TestHost::symbol_ref(&helper)
-        )),
-    );
-    let edits = arr(&edits);
-    assert_eq!(edits.len(), 1, "{}", json::marshal(&Value::Array(edits.clone())).unwrap());
-    assert!(
-        str_of(field(&edits[0], "newText")).contains("helper"),
-        "{}",
-        json::marshal(&edits[0]).unwrap()
-    );
-    let bad = h
-        .call(
+    tsrs_compiler::with_session(|db| {
+        let h = fixture(db);
+        // getSignatureUsages: usages of the overloaded `over` (declarations excluded, call attached).
+        let over = h.symbol_at(db, MAIN_FILE, MAIN, "over(x: string)");
+        let decl = str_of(&arr(field(&over, "declarations"))[0]);
+        let usages = h.ok(db, "getSignatureUsages", &h.sp(&format!(r#""signatureDecl":"{decl}""#)));
+        let usages = arr(&usages);
+        assert_eq!(usages.len(), 1, "{}", json::marshal(&Value::Array(usages.clone())).unwrap());
+        assert_eq!(str_of(field(&usages[0], "call")), h.ancestor_handle_at("over(42)", 1));
+        // getReferencedSymbolsForNode on the `box` declaration name.
+        let name = h.handle_at(MAIN_FILE, MAIN, "box:");
+        let pos = MAIN.find("box:").unwrap();
+        let refs = h.ok(
+            db,
+            "getReferencedSymbolsForNode",
+            &h.sp(&format!(r#""node":"{name}","position":{pos}"#)),
+        );
+        let entry = &arr(&refs)[0];
+        assert_eq!(str_of(field(field(entry, "symbol"), "name")), "box");
+        assert!(arr(field(entry, "references")).len() >= 3);
+        // Completions after `box.` with symbols.
+        let at = utf16_pos(MAIN, "box.value") + 4;
+        let list = h.ok(
+            db,
+            "getCompletionsAtPosition",
+            &h.sp(&format!(r#""file":"{MAIN_FILE}","position":{at},"includeSymbol":true"#)),
+        );
+        let value = arr(field(&list, "entries"))
+            .iter()
+            .find(|e| str_of(field(e, "name")) == "value")
+            .expect("value completion")
+            .clone();
+        assert_eq!(str_of(field(field(&value, "symbol"), "name")), "value");
+        assert_eq!(field(&list, "isIncomplete"), &Value::Bool(false));
+        let missing =
+            h.ok(db, "getCompletionsAtPosition", &h.sp(r#""file":"/p/nope.ts","position":0"#));
+        assert_eq!(missing, Value::Null);
+        // Import adder: import `helper` from ./other into main.ts.
+        let helper = h.symbol_at(db, "/p/other.ts", OTHER, "helper");
+        let edits = h.ok(
+            db,
             "getImportAdderEdits",
-            &h.sp(&format!(r#""file":"{MAIN_FILE}","actions":[{{"kind":"nope"}}]"#)),
-        )
-        .unwrap_err();
-    assert_eq!(bad.kind, CheckerErrorKind::Client);
+            &h.sp(&format!(
+                r#""file":"{MAIN_FILE}","actions":[{{"kind":"importSymbol","symbol":{}}}]"#,
+                TestHost::symbol_ref(&helper)
+            )),
+        );
+        let edits = arr(&edits);
+        assert_eq!(edits.len(), 1, "{}", json::marshal(&Value::Array(edits.clone())).unwrap());
+        assert!(
+            str_of(field(&edits[0], "newText")).contains("helper"),
+            "{}",
+            json::marshal(&edits[0]).unwrap()
+        );
+        let bad = h
+            .call(
+                db,
+                "getImportAdderEdits",
+                &h.sp(&format!(r#""file":"{MAIN_FILE}","actions":[{{"kind":"nope"}}]"#)),
+            )
+            .unwrap_err();
+        assert_eq!(bad.kind, CheckerErrorKind::Client);
+    });
 }
 
 #[test]
 fn core_session_hook_maps_errors_and_encodings() {
-    use tsrs_api::handler::{ErrorKind, Handler};
-    let fs: Arc<dyn FS> =
-        Arc::new(bundled::wrap_fs(vfstest::from_map(Vec::<(String, String)>::new(), true)));
-    let session = tsrs_api::session::Session::new(tsrs_api::session::SessionOptions {
-        cwd: "/".to_string(),
-        default_library_path: bundled::lib_path(),
-        fs,
-        binary_responses: false,
-        run_external_code: false,
-        content_mapper_spawner: None,
+    tsrs_compiler::with_session(|db| {
+        use tsrs_api::handler::{ErrorKind, Handler};
+        let fs: Arc<dyn FS> =
+            Arc::new(bundled::wrap_fs(vfstest::from_map(Vec::<(String, String)>::new(), true)));
+        let session = tsrs_api::session::Session::new(
+            db,
+            tsrs_api::session::SessionOptions {
+                cwd: "/".to_string(),
+                default_library_path: bundled::lib_path(),
+                fs,
+                binary_responses: false,
+                run_external_code: false,
+                content_mapper_spawner: None,
+            },
+        );
+        let err = session
+            .handle_request(
+                "getTypeAtPosition",
+                br#"{"snapshot":1,"project":1,"file":"/p/a.ts","position":0}"#,
+            )
+            .unwrap_err();
+        assert_eq!(err.kind, ErrorKind::ClientError, "{err}");
+        let err = session.handle_request("getTypeAtPosition", br#"{"snapshot":"x"}"#).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::InvalidRequest, "{err}");
+        let err = session.handle_request("getTypeAtPosition", b"[1]").unwrap_err();
+        assert_eq!(err.kind, ErrorKind::InvalidRequest, "{err}");
+        assert_eq!(tsrs_api::checker::base64_encode(b""), "");
+        assert_eq!(tsrs_api::checker::base64_encode(b"f"), "Zg==");
+        assert_eq!(tsrs_api::checker::base64_encode(b"fo"), "Zm8=");
+        assert_eq!(tsrs_api::checker::base64_encode(b"foobar"), "Zm9vYmFy");
     });
-    let err = session
-        .handle_request(
-            "getTypeAtPosition",
-            br#"{"snapshot":1,"project":1,"file":"/p/a.ts","position":0}"#,
-        )
-        .unwrap_err();
-    assert_eq!(err.kind, ErrorKind::ClientError, "{err}");
-    let err = session.handle_request("getTypeAtPosition", br#"{"snapshot":"x"}"#).unwrap_err();
-    assert_eq!(err.kind, ErrorKind::InvalidRequest, "{err}");
-    let err = session.handle_request("getTypeAtPosition", b"[1]").unwrap_err();
-    assert_eq!(err.kind, ErrorKind::InvalidRequest, "{err}");
-    assert_eq!(tsrs_api::checker::base64_encode(b""), "");
-    assert_eq!(tsrs_api::checker::base64_encode(b"f"), "Zg==");
-    assert_eq!(tsrs_api::checker::base64_encode(b"fo"), "Zm8=");
-    assert_eq!(tsrs_api::checker::base64_encode(b"foobar"), "Zm9vYmFy");
 }
 
 /// Differential check against the Go API session (microsoft/TypeScript 6b2907c5, tsc/internal/api).
@@ -1547,432 +1862,488 @@ fn pinned_go_differential() {
 }
 
 fn probe_lines() -> Vec<String> {
-    let h = TestHost::with_configs(
-        &[
-            ("/p/tsconfig.json", TSCONFIG),
-            ("/p/main.ts", MAIN),
-            ("/p/types.d.ts", TYPES),
-            ("/p/other.ts", OTHER),
-            ("/q/tsconfig.json", r#"{"files":["q.ts"]}"#),
-            ("/q/q.ts", "export const q: number = 1;\n"),
-        ],
-        &["/p/tsconfig.json", "/q/tsconfig.json"],
-    );
-    let mut lines = Vec::new();
-    let mut emit = |q: &str, r: Value| {
-        let mut o = tsrs_api::checker::json::obj();
-        o.set("q", Value::String(q.to_string()));
-        o.set("r", r);
-        lines.push(json::marshal(&o.build()).unwrap());
-    };
-    let get = |v: &Value, k: &str| -> Value {
-        match v {
-            Value::Object(o) => o.get(k).cloned().unwrap_or(Value::Null),
-            _ => Value::Null,
-        }
-    };
-    let res = |r: CheckerResult<Value>| -> (Value, String) {
-        match r {
-            Ok(v) => (v, String::new()),
-            Err(e) => (Value::Null, e.to_string()),
-        }
-    };
-    let ts = |t: &Value| -> Value {
-        if *t == Value::Null {
-            return Value::Null;
-        }
-        match h.call("typeToString", &h.sp(&format!(r#""type":{}"#, num(t, "id")))) {
-            Ok(v) => v,
-            Err(e) => Value::String(e.to_string()),
-        }
-    };
-    let obj = |pairs: Vec<(&'static str, Value)>| {
-        let mut o = tsrs_api::checker::json::obj();
-        for (k, v) in pairs {
-            o.set(k, v);
-        }
-        o.build()
-    };
-    let s = |x: &str| Value::String(x.to_string());
-    let names = |v: &Value| match v {
-        Value::Array(a) => Value::Array(a.iter().map(|x| get(x, "name")).collect()),
-        other => other.clone(),
-    };
-    emit(
-        "flags",
-        obj(vec![
-            ("Value", Value::Number(tsrs_ast::SymbolFlags::Value.bits() as f64)),
-            ("Type", Value::Number(tsrs_ast::SymbolFlags::Type.bits() as f64)),
-        ]),
-    );
-    for n in include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/src/checker/testdata/go_probe/needles.txt"
-    ))
-    .lines()
-    .filter(|l| !l.is_empty())
-    {
-        let pos = utf16_pos(MAIN, n);
-        let (ty, e1) = res(
-            h.call("getTypeAtPosition", &h.sp(&format!(r#""file":"/p/main.ts","position":{pos}"#)))
+    tsrs_compiler::with_session(|db| {
+        let h = TestHost::with_configs(
+            db,
+            &[
+                ("/p/tsconfig.json", TSCONFIG),
+                ("/p/main.ts", MAIN),
+                ("/p/types.d.ts", TYPES),
+                ("/p/other.ts", OTHER),
+                ("/q/tsconfig.json", r#"{"files":["q.ts"]}"#),
+                ("/q/q.ts", "export const q: number = 1;\n"),
+            ],
+            &["/p/tsconfig.json", "/q/tsconfig.json"],
         );
-        let (sy, e2) = res(h.call(
-            "getSymbolAtPosition",
-            &h.sp(&format!(r#""file":"/p/main.ts","position":{pos}"#)),
-        ));
+        let mut lines = Vec::new();
+        let mut emit = |q: &str, r: Value| {
+            let mut o = tsrs_api::checker::json::obj();
+            o.set("q", Value::String(q.to_string()));
+            o.set("r", r);
+            lines.push(json::marshal(&o.build()).unwrap());
+        };
+        let get = |v: &Value, k: &str| -> Value {
+            match v {
+                Value::Object(o) => o.get(k).cloned().unwrap_or(Value::Null),
+                _ => Value::Null,
+            }
+        };
+        let res = |r: CheckerResult<Value>| -> (Value, String) {
+            match r {
+                Ok(v) => (v, String::new()),
+                Err(e) => (Value::Null, e.to_string()),
+            }
+        };
+        let ts = |t: &Value| -> Value {
+            if *t == Value::Null {
+                return Value::Null;
+            }
+            match h.call(db, "typeToString", &h.sp(&format!(r#""type":{}"#, num(t, "id")))) {
+                Ok(v) => v,
+                Err(e) => Value::String(e.to_string()),
+            }
+        };
+        let obj = |pairs: Vec<(&'static str, Value)>| {
+            let mut o = tsrs_api::checker::json::obj();
+            for (k, v) in pairs {
+                o.set(k, v);
+            }
+            o.build()
+        };
+        let s = |x: &str| Value::String(x.to_string());
+        let names = |v: &Value| match v {
+            Value::Array(a) => Value::Array(a.iter().map(|x| get(x, "name")).collect()),
+            other => other.clone(),
+        };
         emit(
-            &format!("at:{n}"),
+            "flags",
             obj(vec![
-                ("type", ts(&ty)),
-                ("typeFlags", get(&ty, "flags")),
-                ("objectFlags", get(&ty, "objectFlags")),
-                ("sym", get(&sy, "name")),
-                ("symFlags", get(&sy, "flags")),
-                ("kind", get(&get(&sy, "reference"), "kind")),
-                ("e", s(&(e1 + &e2))),
+                ("Value", Value::Number(tsrs_ast::SymbolFlags::Value.bits() as f64)),
+                ("Type", Value::Number(tsrs_ast::SymbolFlags::Type.bits() as f64)),
             ]),
         );
-    }
-    let sym_ref = |needle: &str| {
-        json::marshal(&get(&h.symbol_at(MAIN_FILE, MAIN, needle), "reference")).unwrap()
-    };
-    let declared = |needle: &str| {
-        h.ok("getDeclaredTypeOfSymbol", &h.sp(&format!(r#""symbol":{}"#, sym_ref(needle))))
-    };
-    let c = declared("C<T> =");
-    let check = h.tid("getCheckTypeOfType", "objectId", &c);
-    let (cons, e) = res(h.call(
-        "getConstraintOfTypeParameter",
-        &h.sp(&format!(r#""objectId":{}"#, num(&check, "id"))),
-    ));
-    emit("C.check", obj(vec![("str", ts(&check)), ("flags", get(&check, "flags"))]));
-    emit(
-        "C.constraint",
-        obj(vec![
-            ("str", ts(&cons)),
-            ("flags", get(&cons, "flags")),
-            ("sameAsCheck", Value::Bool(get(&cons, "id") == get(&check, "id"))),
-            (
-                "sameSymbolAsCheck",
-                Value::Bool(get(&get(&cons, "symbol"), "id") == get(&get(&check, "symbol"), "id")),
-            ),
-            ("e", s(&e)),
-        ]),
-    );
-    if cons != Value::Null {
-        let cons2 = h.tid("getConstraintOfTypeParameter", "objectId", &cons);
-        emit("C.constraint.constraint", ts(&cons2));
-    }
-    let ia = declared("IA<T, K");
-    let k = h.tid("getIndexTypeOfType", "objectId", &ia);
-    emit("IA.K.constraint", ts(&h.tid("getConstraintOfTypeParameter", "objectId", &k)));
-    let dog = declared("Dog extends");
-    let props = h.tid("getPropertiesOfType", "type", &dog);
-    emit("Dog.props", names(&props));
-    let legs = arr(&props)[0].clone();
-    emit("legs.ref.kind", get(&get(&legs, "reference"), "kind"));
-    let (par, e) = res(h.call(
-        "getParentOfSymbol",
-        &format!(r#"{{"symbol":{}}}"#, json::marshal(&get(&legs, "reference")).unwrap()),
-    ));
-    emit(
-        "legs.parent",
-        obj(vec![
-            ("name", get(&par, "name")),
-            ("kind", get(&get(&par, "reference"), "kind")),
-            ("e", s(&e)),
-        ]),
-    );
-    let (mem, e) =
-        res(h.call("getMembersOfSymbol", &format!(r#"{{"symbol":{}}}"#, sym_ref("Dog extends"))));
-    emit("Dog.members", obj(vec![("names", names(&mem)), ("e", s(&e))]));
-    let module = h.ok("getSymbolOfSourceFile", &h.sp(r#""file":"/p/main.ts""#));
-    let module_ref = json::marshal(&get(&module, "reference")).unwrap();
-    let (exp, e) = res(h.call("getExportsOfSymbol", &format!(r#"{{"symbol":{module_ref}}}"#)));
-    emit("main.exportsOfSymbol", obj(vec![("names", names(&exp)), ("e", s(&e))]));
-    let (expm, e) = res(h.call("getExportsOfModule", &h.sp(&format!(r#""symbol":{module_ref}"#))));
-    emit("main.exportsOfModule", obj(vec![("names", names(&expm)), ("e", s(&e))]));
-    let scope = h.ok(
-        "getSymbolsInScope",
-        &h.sp(&format!(
-            r#""file":"/p/main.ts","position":{},"meaning":{}"#,
-            utf16_pos(MAIN, "box.value"),
-            tsrs_ast::SymbolFlags::Value.bits()
-        )),
-    );
-    for sym in arr(&scope) {
-        if get(sym, "name") == s("box") {
-            let r = json::marshal(&get(sym, "reference")).unwrap();
-            let (es, e) = res(h.call("getExportSymbolOfSymbol", &format!(r#"{{"symbol":{r}}}"#)));
-            emit(
-                "box.local.exportSymbol",
-                obj(vec![
-                    ("name", get(&es, "name")),
-                    ("localFlags", get(sym, "flags")),
-                    ("localKind", get(&get(sym, "reference"), "kind")),
-                    ("exportFlags", get(&es, "flags")),
-                    ("e", s(&e)),
-                ]),
-            );
-            let (es2, e) = res(
-                h.call("getExportSymbolOfSymbolForChecker", &h.sp(&format!(r#""symbol":{r}"#)))
-            );
-            emit(
-                "box.local.exportSymbolForChecker",
-                obj(vec![("name", get(&es2, "name")), ("flags", get(&es2, "flags")), ("e", s(&e))]),
-            );
-        }
-    }
-    let value = tsrs_ast::SymbolFlags::Value.bits();
-    let ty = tsrs_ast::SymbolFlags::Type.bits();
-    for (name, meaning) in [("Array", ty), ("box", value), ("Promise", value), ("Animal", value)] {
-        for (label, extra) in [
-            ("noloc", String::new()),
-            ("loc", format!(r#","file":"/p/main.ts","position":{}"#, utf16_pos(MAIN, "r = over"))),
-        ] {
-            let (r, e) = res(h.call(
-                "resolveName",
-                &h.sp(&format!(r#""name":"{name}","meaning":{meaning}{extra}"#)),
+        for n in include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/checker/testdata/go_probe/needles.txt"
+        ))
+        .lines()
+        .filter(|l| !l.is_empty())
+        {
+            let pos = utf16_pos(MAIN, n);
+            let (ty, e1) = res(h.call(
+                db,
+                "getTypeAtPosition",
+                &h.sp(&format!(r#""file":"/p/main.ts","position":{pos}"#)),
+            ));
+            let (sy, e2) = res(h.call(
+                db,
+                "getSymbolAtPosition",
+                &h.sp(&format!(r#""file":"/p/main.ts","position":{pos}"#)),
             ));
             emit(
-                &format!("resolveName.{label}:{name}"),
+                &format!("at:{n}"),
                 obj(vec![
-                    ("name", get(&r, "name")),
-                    ("flags", get(&r, "flags")),
-                    ("kind", get(&get(&r, "reference"), "kind")),
-                    ("e", s(&e)),
+                    ("type", ts(&ty)),
+                    ("typeFlags", get(&ty, "flags")),
+                    ("objectFlags", get(&ty, "objectFlags")),
+                    ("sym", get(&sy, "name")),
+                    ("symFlags", get(&sy, "flags")),
+                    ("kind", get(&get(&sy, "reference"), "kind")),
+                    ("e", s(&(e1 + &e2))),
                 ]),
             );
         }
-    }
-    let boxt = h.type_at(MAIN_FILE, MAIN, "box:");
-    let id = num(&boxt, "id");
-    let (_, e) = res(h.call(
-        "getTypeArguments",
-        &format!(r#"{{"snapshot":{},"project":999999,"type":{id}}}"#, h.handle),
-    ));
-    emit("err.unknownProject", s(&e));
-    let qproj = h
-        .snapshot
-        .project_collection
-        .get_project(&tsrs_project::ID("/q/tsconfig.json".to_string()))
-        .unwrap()
-        .handle()
-        .0;
-    let (r, e) = res(h.call(
-        "getTypeArguments",
-        &format!(r#"{{"snapshot":{},"project":{qproj},"type":{id}}}"#, h.handle),
-    ));
-    // Project handles are process-wide counters: name the q project instead of its number.
-    let e = e.replace(&format!("project {qproj})"), "project <q>)");
-    emit("err.foreignProjectType", obj(vec![("r", r), ("e", s(&e))]));
-    let (_, e) = res(h.call("getTypeArguments", &h.sp(r#""type":999999"#)));
-    emit("err.unknownType", s(&e));
-    let (_, e) = res(h.call(
-        "getTypeArguments",
-        &format!(r#"{{"snapshot":{},"project":{},"type":{id}}}"#, h.handle + 1000, h.project.0),
-    ));
-    emit("err.unknownSnapshot", s(&e));
-    let (_, e) = res(h.call("getTypeArguments", &h.sp(r#""type":"x""#)));
-    emit("err.badType", s(&e));
-    let array = h.ok("resolveName", &h.sp(&format!(r#""name":"Array","meaning":{ty}"#)));
-    let aref = json::marshal(&get(&array, "reference")).unwrap();
-    let forged = aref.replace(
-        &format!(r#""snapshot":{}"#, h.handle),
-        &format!(r#""snapshot":{}"#, h.handle + 1),
-    );
-    let (_, e) = res(h.call("getTypeOfSymbol", &h.sp(&format!(r#""symbol":{forged}"#))));
-    emit("err.forgedSnapshotRef", s(&e));
-    let (qt, e) = res(h.call(
-        "getTypeOfSymbol",
-        &format!(r#"{{"snapshot":{},"project":{qproj},"symbol":{aref}}}"#, h.handle),
-    ));
-    let qts = if qt == Value::Null {
-        Value::Null
-    } else {
-        h.ok(
-            "typeToString",
-            &format!(r#"{{"snapshot":{},"project":{qproj},"type":{}}}"#, h.handle, num(&qt, "id")),
-        )
-    };
-    emit("crossProject.snapshotSymbol", obj(vec![("type", qts), ("e", s(&e))]));
-    let (_, e) = res(h.call("getParentOfSymbol", r#"{"symbol":{"kind":0,"id":1}}"#));
-    emit("err.fileRefNoDescriptor", s(&e));
-    h.registry.release();
-    let (_, e2) = res(h.call("getTypeArguments", &h.sp(&format!(r#""type":{id}"#))));
-    emit("err.afterRelease", obj(vec![("release", s("")), ("e", s(&e2))]));
-    let (_, e) = res(h.call(
-        "getParentOfSymbol",
-        &format!(r#"{{"symbol":{}}}"#, json::marshal(&get(&legs, "reference")).unwrap()),
-    ));
-    emit("afterRelease.fileOwnedParent", s(&e));
-    drop(emit);
-    lines
+        let sym_ref = |needle: &str| {
+            json::marshal(&get(&h.symbol_at(db, MAIN_FILE, MAIN, needle), "reference")).unwrap()
+        };
+        let declared = |needle: &str| {
+            h.ok(db, "getDeclaredTypeOfSymbol", &h.sp(&format!(r#""symbol":{}"#, sym_ref(needle))))
+        };
+        let c = declared("C<T> =");
+        let check = h.tid(db, "getCheckTypeOfType", "objectId", &c);
+        let (cons, e) = res(h.call(
+            db,
+            "getConstraintOfTypeParameter",
+            &h.sp(&format!(r#""objectId":{}"#, num(&check, "id"))),
+        ));
+        emit("C.check", obj(vec![("str", ts(&check)), ("flags", get(&check, "flags"))]));
+        emit(
+            "C.constraint",
+            obj(vec![
+                ("str", ts(&cons)),
+                ("flags", get(&cons, "flags")),
+                ("sameAsCheck", Value::Bool(get(&cons, "id") == get(&check, "id"))),
+                (
+                    "sameSymbolAsCheck",
+                    Value::Bool(
+                        get(&get(&cons, "symbol"), "id") == get(&get(&check, "symbol"), "id"),
+                    ),
+                ),
+                ("e", s(&e)),
+            ]),
+        );
+        if cons != Value::Null {
+            let cons2 = h.tid(db, "getConstraintOfTypeParameter", "objectId", &cons);
+            emit("C.constraint.constraint", ts(&cons2));
+        }
+        let ia = declared("IA<T, K");
+        let k = h.tid(db, "getIndexTypeOfType", "objectId", &ia);
+        emit("IA.K.constraint", ts(&h.tid(db, "getConstraintOfTypeParameter", "objectId", &k)));
+        let dog = declared("Dog extends");
+        let props = h.tid(db, "getPropertiesOfType", "type", &dog);
+        emit("Dog.props", names(&props));
+        let legs = arr(&props)[0].clone();
+        emit("legs.ref.kind", get(&get(&legs, "reference"), "kind"));
+        let (par, e) = res(h.call(
+            db,
+            "getParentOfSymbol",
+            &format!(r#"{{"symbol":{}}}"#, json::marshal(&get(&legs, "reference")).unwrap()),
+        ));
+        emit(
+            "legs.parent",
+            obj(vec![
+                ("name", get(&par, "name")),
+                ("kind", get(&get(&par, "reference"), "kind")),
+                ("e", s(&e)),
+            ]),
+        );
+        let (mem, e) = res(h.call(
+            db,
+            "getMembersOfSymbol",
+            &format!(r#"{{"symbol":{}}}"#, sym_ref("Dog extends")),
+        ));
+        emit("Dog.members", obj(vec![("names", names(&mem)), ("e", s(&e))]));
+        let module = h.ok(db, "getSymbolOfSourceFile", &h.sp(r#""file":"/p/main.ts""#));
+        let module_ref = json::marshal(&get(&module, "reference")).unwrap();
+        let (exp, e) =
+            res(h.call(db, "getExportsOfSymbol", &format!(r#"{{"symbol":{module_ref}}}"#)));
+        emit("main.exportsOfSymbol", obj(vec![("names", names(&exp)), ("e", s(&e))]));
+        let (expm, e) =
+            res(h.call(db, "getExportsOfModule", &h.sp(&format!(r#""symbol":{module_ref}"#))));
+        emit("main.exportsOfModule", obj(vec![("names", names(&expm)), ("e", s(&e))]));
+        let scope = h.ok(
+            db,
+            "getSymbolsInScope",
+            &h.sp(&format!(
+                r#""file":"/p/main.ts","position":{},"meaning":{}"#,
+                utf16_pos(MAIN, "box.value"),
+                tsrs_ast::SymbolFlags::Value.bits()
+            )),
+        );
+        for sym in arr(&scope) {
+            if get(sym, "name") == s("box") {
+                let r = json::marshal(&get(sym, "reference")).unwrap();
+                let (es, e) =
+                    res(h.call(db, "getExportSymbolOfSymbol", &format!(r#"{{"symbol":{r}}}"#)));
+                emit(
+                    "box.local.exportSymbol",
+                    obj(vec![
+                        ("name", get(&es, "name")),
+                        ("localFlags", get(sym, "flags")),
+                        ("localKind", get(&get(sym, "reference"), "kind")),
+                        ("exportFlags", get(&es, "flags")),
+                        ("e", s(&e)),
+                    ]),
+                );
+                let (es2, e) = res(h.call(
+                    db,
+                    "getExportSymbolOfSymbolForChecker",
+                    &h.sp(&format!(r#""symbol":{r}"#)),
+                ));
+                emit(
+                    "box.local.exportSymbolForChecker",
+                    obj(vec![
+                        ("name", get(&es2, "name")),
+                        ("flags", get(&es2, "flags")),
+                        ("e", s(&e)),
+                    ]),
+                );
+            }
+        }
+        let value = tsrs_ast::SymbolFlags::Value.bits();
+        let ty = tsrs_ast::SymbolFlags::Type.bits();
+        for (name, meaning) in
+            [("Array", ty), ("box", value), ("Promise", value), ("Animal", value)]
+        {
+            for (label, extra) in [
+                ("noloc", String::new()),
+                (
+                    "loc",
+                    format!(r#","file":"/p/main.ts","position":{}"#, utf16_pos(MAIN, "r = over")),
+                ),
+            ] {
+                let (r, e) = res(h.call(
+                    db,
+                    "resolveName",
+                    &h.sp(&format!(r#""name":"{name}","meaning":{meaning}{extra}"#)),
+                ));
+                emit(
+                    &format!("resolveName.{label}:{name}"),
+                    obj(vec![
+                        ("name", get(&r, "name")),
+                        ("flags", get(&r, "flags")),
+                        ("kind", get(&get(&r, "reference"), "kind")),
+                        ("e", s(&e)),
+                    ]),
+                );
+            }
+        }
+        let boxt = h.type_at(db, MAIN_FILE, MAIN, "box:");
+        let id = num(&boxt, "id");
+        let (_, e) = res(h.call(
+            db,
+            "getTypeArguments",
+            &format!(r#"{{"snapshot":{},"project":999999,"type":{id}}}"#, h.handle),
+        ));
+        emit("err.unknownProject", s(&e));
+        let qproj = h
+            .snapshot
+            .project_collection
+            .get_project(&tsrs_project::ID("/q/tsconfig.json".to_string()))
+            .unwrap()
+            .handle()
+            .0;
+        let (r, e) = res(h.call(
+            db,
+            "getTypeArguments",
+            &format!(r#"{{"snapshot":{},"project":{qproj},"type":{id}}}"#, h.handle),
+        ));
+        // Project handles are process-wide counters: name the q project instead of its number.
+        let e = e.replace(&format!("project {qproj})"), "project <q>)");
+        emit("err.foreignProjectType", obj(vec![("r", r), ("e", s(&e))]));
+        let (_, e) = res(h.call(db, "getTypeArguments", &h.sp(r#""type":999999"#)));
+        emit("err.unknownType", s(&e));
+        let (_, e) = res(h.call(
+            db,
+            "getTypeArguments",
+            &format!(r#"{{"snapshot":{},"project":{},"type":{id}}}"#, h.handle + 1000, h.project.0),
+        ));
+        emit("err.unknownSnapshot", s(&e));
+        let (_, e) = res(h.call(db, "getTypeArguments", &h.sp(r#""type":"x""#)));
+        emit("err.badType", s(&e));
+        let array = h.ok(db, "resolveName", &h.sp(&format!(r#""name":"Array","meaning":{ty}"#)));
+        let aref = json::marshal(&get(&array, "reference")).unwrap();
+        let forged = aref.replace(
+            &format!(r#""snapshot":{}"#, h.handle),
+            &format!(r#""snapshot":{}"#, h.handle + 1),
+        );
+        let (_, e) = res(h.call(db, "getTypeOfSymbol", &h.sp(&format!(r#""symbol":{forged}"#))));
+        emit("err.forgedSnapshotRef", s(&e));
+        let (qt, e) = res(h.call(
+            db,
+            "getTypeOfSymbol",
+            &format!(r#"{{"snapshot":{},"project":{qproj},"symbol":{aref}}}"#, h.handle),
+        ));
+        let qts = if qt == Value::Null {
+            Value::Null
+        } else {
+            h.ok(
+                db,
+                "typeToString",
+                &format!(
+                    r#"{{"snapshot":{},"project":{qproj},"type":{}}}"#,
+                    h.handle,
+                    num(&qt, "id")
+                ),
+            )
+        };
+        emit("crossProject.snapshotSymbol", obj(vec![("type", qts), ("e", s(&e))]));
+        let (_, e) = res(h.call(db, "getParentOfSymbol", r#"{"symbol":{"kind":0,"id":1}}"#));
+        emit("err.fileRefNoDescriptor", s(&e));
+        h.registry.release();
+        let (_, e2) = res(h.call(db, "getTypeArguments", &h.sp(&format!(r#""type":{id}"#))));
+        emit("err.afterRelease", obj(vec![("release", s("")), ("e", s(&e2))]));
+        let (_, e) = res(h.call(
+            db,
+            "getParentOfSymbol",
+            &format!(r#"{{"symbol":{}}}"#, json::marshal(&get(&legs, "reference")).unwrap()),
+        ));
+        emit("afterRelease.fileOwnedParent", s(&e));
+        drop(emit);
+        lines
+    })
 }
 
 // Upstream 6cefc2e81 (microsoft/TypeScript#65740): a union's denormalized origin (`origin` and `getOriginOfType`)
 // and a unique symbol type's escaped name, as probed from the Go server at that commit.
 #[test]
 fn union_origin_and_unique_symbol_escaped_name() {
-    const INDEX: &str = r#"
+    tsrs_compiler::with_session(|db| {
+        const INDEX: &str = r#"
 export type Size = "small" | "medium" | "large";
 export declare const orNull: Size | null;
 export declare const plain: string | number;
 export declare const __key: unique symbol;
 "#;
-    let h = TestHost::new(&[
-        ("/p/tsconfig.json", r#"{"compilerOptions":{"strict":true}}"#),
-        ("/p/index.ts", INDEX),
-    ]);
-    let file = "/p/index.ts";
-    let or_null = h.type_at(file, INDEX, "orNull");
-    assert_eq!(arr(&h.tid("getTypesOfType", "objectId", &or_null)).len(), 4);
-    let origin = h.tid("getOriginOfType", "objectId", &or_null);
-    assert_eq!(num(&or_null, "origin"), num(&origin, "id"));
-    assert_eq!(h.type_string(&origin), "Size | null");
-    assert_eq!(arr(&h.tid("getTypesOfType", "objectId", &origin)).len(), 2);
-    assert_eq!(field(&origin, "origin"), &Value::Null);
-    assert_eq!(h.tid("getOriginOfType", "objectId", &origin), Value::Null);
+        let h = TestHost::new(
+            db,
+            &[
+                ("/p/tsconfig.json", r#"{"compilerOptions":{"strict":true}}"#),
+                ("/p/index.ts", INDEX),
+            ],
+        );
+        let file = "/p/index.ts";
+        let or_null = h.type_at(db, file, INDEX, "orNull");
+        assert_eq!(arr(&h.tid(db, "getTypesOfType", "objectId", &or_null)).len(), 4);
+        let origin = h.tid(db, "getOriginOfType", "objectId", &or_null);
+        assert_eq!(num(&or_null, "origin"), num(&origin, "id"));
+        assert_eq!(h.type_string(db, &origin), "Size | null");
+        assert_eq!(arr(&h.tid(db, "getTypesOfType", "objectId", &origin)).len(), 2);
+        assert_eq!(field(&origin, "origin"), &Value::Null);
+        assert_eq!(h.tid(db, "getOriginOfType", "objectId", &origin), Value::Null);
 
-    let plain = h.type_at(file, INDEX, "plain");
-    assert_eq!(field(&plain, "origin"), &Value::Null);
-    assert_eq!(h.tid("getOriginOfType", "objectId", &plain), Value::Null);
+        let plain = h.type_at(db, file, INDEX, "plain");
+        assert_eq!(field(&plain, "origin"), &Value::Null);
+        assert_eq!(h.tid(db, "getOriginOfType", "objectId", &plain), Value::Null);
 
-    let key = h.type_at(file, INDEX, "__key");
-    let symbol_id = num(field(&key, "symbol"), "id");
-    assert_eq!(str_of(field(&key, "escapedName")), format!("__@__key@{symbol_id}"));
-    let keys: Vec<&str> = match &key {
-        Value::Object(o) => o.keys().map(AsRef::as_ref).collect(),
-        _ => unreachable!(),
-    };
-    assert_eq!(keys, ["id", "flags", "escapedName", "symbol"]);
-    // Not a union: Go's `AsUnionType` cast panics.
-    let err = h
-        .call("getOriginOfType", &h.sp(&format!(r#""objectId":{}"#, num(&key, "id"))))
-        .unwrap_err();
-    assert_eq!(err.kind, CheckerErrorKind::Internal);
-    assert_eq!(err.message, "panic: Invalid type cast");
+        let key = h.type_at(db, file, INDEX, "__key");
+        let symbol_id = num(field(&key, "symbol"), "id");
+        assert_eq!(str_of(field(&key, "escapedName")), format!("__@__key@{symbol_id}"));
+        let keys: Vec<&str> = match &key {
+            Value::Object(o) => o.keys().map(AsRef::as_ref).collect(),
+            _ => unreachable!(),
+        };
+        assert_eq!(keys, ["id", "flags", "escapedName", "symbol"]);
+        // Not a union: Go's `AsUnionType` cast panics.
+        let err = h
+            .call(db, "getOriginOfType", &h.sp(&format!(r#""objectId":{}"#, num(&key, "id"))))
+            .unwrap_err();
+        assert_eq!(err.kind, CheckerErrorKind::Internal);
+        assert_eq!(err.message, "panic: Invalid type cast");
+    });
 }
 
 // Upstream c4c1873e1 (microsoft/TypeScript#65739): a conditional type's `conditionalRootNode` and
 // getRootOfConditionalType, as probed from the Go server at that commit.
 #[test]
 fn conditional_type_root() {
-    const INDEX: &str = "
+    tsrs_compiler::with_session(|db| {
+        const INDEX: &str = r"
 export type IsString<T> = T extends string ? true : false;
 export type Unwrap<T> = T extends Promise<infer U> ? U : T;
 export type NonDist<T> = [T] extends [string] ? 1 : 2;
 export declare const lit: 1;
 ";
-    let h = TestHost::new(&[
-        ("/p/tsconfig.json", r#"{"compilerOptions":{"strict":true}}"#),
-        ("/p/index.ts", INDEX),
-    ]);
-    let file = "/p/index.ts";
-    let declared = |name: &str| {
-        let symbol = h.symbol_at(file, INDEX, name);
-        h.ok(
-            "getDeclaredTypeOfSymbol",
-            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&symbol))),
-        )
-    };
-    let keys = |v: &Value| -> Vec<String> {
-        match v {
-            Value::Object(o) => o.keys().map(ToString::to_string).collect(),
-            _ => unreachable!(),
-        }
-    };
+        let h = TestHost::new(
+            db,
+            &[
+                ("/p/tsconfig.json", r#"{"compilerOptions":{"strict":true}}"#),
+                ("/p/index.ts", INDEX),
+            ],
+        );
+        let file = "/p/index.ts";
+        let declared = |name: &str| {
+            let symbol = h.symbol_at(db, file, INDEX, name);
+            h.ok(
+                db,
+                "getDeclaredTypeOfSymbol",
+                &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&symbol))),
+            )
+        };
+        let keys = |v: &Value| -> Vec<String> {
+            match v {
+                Value::Object(o) => o.keys().map(ToString::to_string).collect(),
+                _ => unreachable!(),
+            }
+        };
 
-    let is_string = declared("IsString");
-    let check_name = tsrs_astnav::get_touching_property_name(
-        h.program().get_source_file(file).unwrap(),
-        u32::try_from(INDEX.find("T extends string").unwrap()).unwrap(),
-    );
-    let conditional = check_name.parent().unwrap().parent().unwrap();
-    assert!(tsrs_ast::is_conditional_type_node(conditional));
-    assert_eq!(
-        str_of(field(&is_string, "conditionalRootNode")),
-        h.node_handle(conditional).unwrap()
-    );
-    assert_eq!(
-        keys(&is_string),
-        [
-            "id",
-            "flags",
-            "checkType",
-            "extendsType",
-            "conditionalRootNode",
-            "aliasTypeArguments",
-            "aliasSymbol"
-        ]
-    );
-    let root = h.tid("getRootOfConditionalType", "objectId", &is_string);
-    assert_eq!(
-        keys(&root),
-        ["checkType", "extendsType", "isDistributive", "outerTypeParameters", "alias"]
-    );
-    assert_eq!(h.type_string(field(&root, "checkType")), "T");
-    assert_eq!(h.type_string(field(&root, "extendsType")), "string");
-    assert_eq!(field(&root, "isDistributive"), &Value::Bool(true));
-    let outer = arr(field(&root, "outerTypeParameters"));
-    assert_eq!(outer.len(), 1);
-    // The type response lists alias type arguments by id.
-    assert_eq!(field(&outer[0], "id"), &arr(field(&is_string, "aliasTypeArguments"))[0]);
-    let alias = field(&root, "alias");
-    assert_eq!(str_of(field(field(alias, "symbol"), "name")), "IsString");
-    assert_eq!(num(&arr(field(alias, "typeArguments"))[0], "id"), num(&outer[0], "id"));
+        let is_string = declared("IsString");
+        let check_name = tsrs_astnav::get_touching_property_name(
+            h.program().get_source_file(file).unwrap(),
+            u32::try_from(INDEX.find("T extends string").unwrap()).unwrap(),
+        );
+        let conditional = check_name.parent().unwrap().parent().unwrap();
+        assert!(tsrs_ast::is_conditional_type_node(conditional));
+        assert_eq!(
+            str_of(field(&is_string, "conditionalRootNode")),
+            h.node_handle(conditional).unwrap()
+        );
+        assert_eq!(
+            keys(&is_string),
+            [
+                "id",
+                "flags",
+                "checkType",
+                "extendsType",
+                "conditionalRootNode",
+                "aliasTypeArguments",
+                "aliasSymbol"
+            ]
+        );
+        let root = h.tid(db, "getRootOfConditionalType", "objectId", &is_string);
+        assert_eq!(
+            keys(&root),
+            ["checkType", "extendsType", "isDistributive", "outerTypeParameters", "alias"]
+        );
+        assert_eq!(h.type_string(db, field(&root, "checkType")), "T");
+        assert_eq!(h.type_string(db, field(&root, "extendsType")), "string");
+        assert_eq!(field(&root, "isDistributive"), &Value::Bool(true));
+        let outer = arr(field(&root, "outerTypeParameters"));
+        assert_eq!(outer.len(), 1);
+        // The type response lists alias type arguments by id.
+        assert_eq!(field(&outer[0], "id"), &arr(field(&is_string, "aliasTypeArguments"))[0]);
+        let alias = field(&root, "alias");
+        assert_eq!(str_of(field(field(alias, "symbol"), "name")), "IsString");
+        assert_eq!(num(&arr(field(alias, "typeArguments"))[0], "id"), num(&outer[0], "id"));
 
-    let unwrap = h.tid("getRootOfConditionalType", "objectId", &declared("Unwrap"));
-    let infer = arr(field(&unwrap, "inferTypeParameters"));
-    assert_eq!(infer.iter().map(|t| h.type_string(t)).collect::<Vec<_>>(), ["U"]);
-    assert_eq!(h.type_string(field(&unwrap, "extendsType")), "Promise<U>");
-    assert_eq!(field(&unwrap, "isDistributive"), &Value::Bool(true));
+        let unwrap = h.tid(db, "getRootOfConditionalType", "objectId", &declared("Unwrap"));
+        let infer = arr(field(&unwrap, "inferTypeParameters"));
+        assert_eq!(infer.iter().map(|t| h.type_string(db, t)).collect::<Vec<_>>(), ["U"]);
+        assert_eq!(h.type_string(db, field(&unwrap, "extendsType")), "Promise<U>");
+        assert_eq!(field(&unwrap, "isDistributive"), &Value::Bool(true));
 
-    let non_dist = h.tid("getRootOfConditionalType", "objectId", &declared("NonDist"));
-    assert_eq!(field(&non_dist, "isDistributive"), &Value::Bool(false));
-    assert_eq!(h.type_string(field(&non_dist, "checkType")), "[T]");
-    assert_eq!(h.type_string(field(&non_dist, "extendsType")), "[string]");
+        let non_dist = h.tid(db, "getRootOfConditionalType", "objectId", &declared("NonDist"));
+        assert_eq!(field(&non_dist, "isDistributive"), &Value::Bool(false));
+        assert_eq!(h.type_string(db, field(&non_dist, "checkType")), "[T]");
+        assert_eq!(h.type_string(db, field(&non_dist, "extendsType")), "[string]");
 
-    let lit = h.type_at(file, INDEX, "lit");
-    assert_eq!(field(&lit, "conditionalRootNode"), &Value::Null);
-    let err = h
-        .call("getRootOfConditionalType", &h.sp(&format!(r#""objectId":{}"#, num(&lit, "id"))))
-        .unwrap_err();
-    assert_eq!(
-        err.to_string(),
-        format!("api: client error: type {} is not conditional", num(&lit, "id"))
-    );
+        let lit = h.type_at(db, file, INDEX, "lit");
+        assert_eq!(field(&lit, "conditionalRootNode"), &Value::Null);
+        let err = h
+            .call(
+                db,
+                "getRootOfConditionalType",
+                &h.sp(&format!(r#""objectId":{}"#, num(&lit, "id"))),
+            )
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("api: client error: type {} is not conditional", num(&lit, "id"))
+        );
+    });
 }
 
-fn regular_of(h: &TestHost, t: &Value) -> Value {
-    h.tid("getRegularTypeOfType", "objectId", t)
+fn regular_of<'db>(db: tsrs_compiler::ProgramDb<'db>, h: &TestHost<'db>, t: &Value) -> Value {
+    h.tid(db, "getRegularTypeOfType", "objectId", t)
 }
 
 #[test]
 fn well_known_singletons_identify_checker_results() {
-    let h = fixture();
-    let wk = h.ok("getWellKnownSymbols", &h.sp(""));
-    let args = h.symbol_at("/p/other.ts", OTHER, "arguments");
-    assert_eq!(
-        num(field(&args, "reference"), "kind"),
-        1,
-        "arguments is a checker (transient) symbol"
-    );
-    assert_eq!(num(field(&args, "reference"), "id"), num(&wk, "arguments"));
-    let sigs = h.ok("getWellKnownSignatures", &h.sp(""));
-    let call = {
-        let sf = h.program().get_source_file("/p/other.ts").unwrap();
-        let pos = u32::try_from(OTHER.find("notFn()").unwrap())
-            .expect("test source fits in a source position");
-        let ident = tsrs_astnav::get_touching_property_name(sf, pos);
-        h.node_handle(ident.parent().unwrap()).unwrap()
-    };
-    let resolved = h.ok("getResolvedSignature", &h.sp(&format!(r#""location":"{call}""#)));
-    assert_eq!(
-        num(&resolved, "id"),
-        num(&sigs, "unknown"),
-        "an uncallable call resolves to the unknown signature"
-    );
+    tsrs_compiler::with_session(|db| {
+        let h = fixture(db);
+        let wk = h.ok(db, "getWellKnownSymbols", &h.sp(""));
+        let args = h.symbol_at(db, "/p/other.ts", OTHER, "arguments");
+        assert_eq!(
+            num(field(&args, "reference"), "kind"),
+            1,
+            "arguments is a checker (transient) symbol"
+        );
+        assert_eq!(num(field(&args, "reference"), "id"), num(&wk, "arguments"));
+        let sigs = h.ok(db, "getWellKnownSignatures", &h.sp(""));
+        let call = {
+            let sf = h.program().get_source_file("/p/other.ts").unwrap();
+            let pos = u32::try_from(OTHER.find("notFn()").unwrap())
+                .expect("test source fits in a source position");
+            let ident = tsrs_astnav::get_touching_property_name(sf, pos);
+            h.node_handle(ident.parent().unwrap()).unwrap()
+        };
+        let resolved = h.ok(db, "getResolvedSignature", &h.sp(&format!(r#""location":"{call}""#)));
+        assert_eq!(
+            num(&resolved, "id"),
+            num(&sigs, "unknown"),
+            "an uncallable call resolves to the unknown signature"
+        );
+    });
 }
 
 /// getImportAdderEdits: pinned Go clones the auto-import snapshot (one snapshot id) before it looks at the
@@ -1980,10 +2351,11 @@ fn well_known_singletons_identify_checker_results() {
 /// decode errors happen before the handler and clone nothing. Every clone must be released again.
 #[test]
 fn import_adder_client_errors_follow_go_ordering_and_release_the_clone() {
-    let h = fixture();
-    let helper = h.symbol_at("/p/other.ts", OTHER, "helper");
-    let r = TestHost::symbol_ref(&helper);
-    let cases: [(&str, String, Option<&str>); 6] = [
+    tsrs_compiler::with_session(|db| {
+        let h = fixture(db);
+        let helper = h.symbol_at(db, "/p/other.ts", OTHER, "helper");
+        let r = TestHost::symbol_ref(&helper);
+        let cases: [(&str, String, Option<&str>); 6] = [
         (
             "bogus kind",
             r#"[{"kind":"bogus"}]"#.to_string(),
@@ -2012,35 +2384,37 @@ fn import_adder_client_errors_follow_go_ordering_and_release_the_clone() {
             None,
         ),
     ];
-    for (label, actions, expected) in cases {
-        let before = h.clones.lock().unwrap().len();
-        let result = h.call(
-            "getImportAdderEdits",
-            &h.sp(&format!(r#""file":"{MAIN_FILE}","actions":{actions}"#)),
-        );
-        let cloned = h.clones.lock().unwrap().len() - before;
-        match (label, expected) {
-            ("decode error", _) => {
-                assert_eq!(result.unwrap_err().kind, CheckerErrorKind::InvalidRequest);
-                assert_eq!(cloned, 0, "decode errors happen before the handler: no snapshot");
-            }
-            (_, Some(message)) => {
-                assert_eq!(result.unwrap_err().to_string(), message, "{label}");
-                assert_eq!(cloned, 1, "{label}: Go clones the auto-import snapshot first");
-            }
-            (_, None) => {
-                assert!(result.is_ok(), "{label}");
-                assert_eq!(cloned, 1);
+        for (label, actions, expected) in cases {
+            let before = h.clones.lock().unwrap().len();
+            let result = h.call(
+                db,
+                "getImportAdderEdits",
+                &h.sp(&format!(r#""file":"{MAIN_FILE}","actions":{actions}"#)),
+            );
+            let cloned = h.clones.lock().unwrap().len() - before;
+            match (label, expected) {
+                ("decode error", _) => {
+                    assert_eq!(result.unwrap_err().kind, CheckerErrorKind::InvalidRequest);
+                    assert_eq!(cloned, 0, "decode errors happen before the handler: no snapshot");
+                }
+                (_, Some(message)) => {
+                    assert_eq!(result.unwrap_err().to_string(), message, "{label}");
+                    assert_eq!(cloned, 1, "{label}: Go clones the auto-import snapshot first");
+                }
+                (_, None) => {
+                    assert!(result.is_ok(), "{label}");
+                    assert_eq!(cloned, 1);
+                }
             }
         }
-    }
-    // Every clone was dereferenced exactly once by the handler: one more deref underflows (Snapshot::deref
-    // panics below zero), which would not happen if the handler had leaked its reference.
-    for (i, s) in h.clones.lock().unwrap().drain(..).enumerate() {
-        let underflow =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.deref())).is_err();
-        assert!(underflow, "auto-import snapshot {i} was not released by the handler");
-    }
+        // Every clone was dereferenced exactly once by the handler: one more deref underflows (Snapshot::deref
+        // panics below zero), which would not happen if the handler had leaked its reference.
+        for (i, s) in h.clones.lock().unwrap().drain(..).enumerate() {
+            let underflow =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.deref())).is_err();
+            assert!(underflow, "auto-import snapshot {i} was not released by the handler");
+        }
+    });
 }
 
 // tsrs keeps memo bits in ObjectFlags above Go's last flag (1 << 29): `isWeakType` and `shouldNormalizeIntersection`
@@ -2048,23 +2422,26 @@ fn import_adder_client_errors_follow_go_ordering_and_release_the_clone() {
 // API reports only Go's bits: a weak type's flags read the same before and after a relation computed its memo.
 #[test]
 fn object_flags_leave_out_tsrs_memo_bits() {
-    const MAIN: &str = "export interface Opts { a?: number; b?: string }\nexport interface Other { c: number }\nexport declare const opts: Opts;\nexport declare const other: Other;\n";
-    let h = TestHost::new(&[("/p/tsconfig.json", TSCONFIG), ("/p/main.ts", MAIN)]);
-    let opts = h.type_at(MAIN_FILE, MAIN, "opts:");
-    let other = h.type_at(MAIN_FILE, MAIN, "other:");
-    let before = num(&opts, "objectFlags");
-    // `Other` shares no property with the weak `Opts`: the relation asks isWeakType(Opts) and memoizes the answer.
-    let assignable = h.ok(
-        "isTypeAssignableTo",
-        &h.sp(&format!(r#""source":{},"target":{}"#, num(&other, "id"), num(&opts, "id"))),
-    );
-    assert_eq!(assignable, Value::Bool(false));
-    let after = num(&h.type_at(MAIN_FILE, MAIN, "opts:"), "objectFlags");
-    assert_eq!(
-        after & !(u64::from(tsrs_checker::ObjectFlags::MembersResolved.bits())),
-        before & !(u64::from(tsrs_checker::ObjectFlags::MembersResolved.bits()))
-    );
-    assert_eq!(after >> 30, 0, "objectFlags {after:#x} has bits Go does not define");
+    tsrs_compiler::with_session(|db| {
+        const MAIN: &str = "export interface Opts { a?: number; b?: string }\nexport interface Other { c: number }\nexport declare const opts: Opts;\nexport declare const other: Other;\n";
+        let h = TestHost::new(db, &[("/p/tsconfig.json", TSCONFIG), ("/p/main.ts", MAIN)]);
+        let opts = h.type_at(db, MAIN_FILE, MAIN, "opts:");
+        let other = h.type_at(db, MAIN_FILE, MAIN, "other:");
+        let before = num(&opts, "objectFlags");
+        // `Other` shares no property with the weak `Opts`: the relation asks isWeakType(Opts) and memoizes the answer.
+        let assignable = h.ok(
+            db,
+            "isTypeAssignableTo",
+            &h.sp(&format!(r#""source":{},"target":{}"#, num(&other, "id"), num(&opts, "id"))),
+        );
+        assert_eq!(assignable, Value::Bool(false));
+        let after = num(&h.type_at(db, MAIN_FILE, MAIN, "opts:"), "objectFlags");
+        assert_eq!(
+            after & !(u64::from(tsrs_checker::ObjectFlags::MembersResolved.bits())),
+            before & !(u64::from(tsrs_checker::ObjectFlags::MembersResolved.bits()))
+        );
+        assert_eq!(after >> 30, 0, "objectFlags {after:#x} has bits Go does not define");
+    });
 }
 
 /// A file in two projects, asked about through the one that isn't its default project: the auto-import
@@ -2072,36 +2449,40 @@ fn object_flags_leave_out_tsrs_memo_bits() {
 /// error unwrapped (session.go handleGetCompletionsAtPosition), not as a client error.
 #[test]
 fn completions_needing_auto_imports_return_the_bare_error() {
-    let shared = "declare const g: num\n";
-    let h = TestHost::with_configs(
-        &[
-            (
-                "/p/proj/tsconfig.json",
-                r#"{ "compilerOptions": { "strict": true }, "include": ["*.ts", "../shared.d.ts"] }"#,
-            ),
-            ("/p/proj/a.ts", "export const helperValue = 1;\n"),
-            (
-                "/p/tsconfig.json",
-                r#"{ "compilerOptions": { "strict": true }, "files": ["shared.d.ts"] }"#,
-            ),
-            ("/p/shared.d.ts", shared),
-        ],
-        &["/p/proj/tsconfig.json", "/p/tsconfig.json"],
-    );
-    let at = utf16_pos(shared, "num") + 3;
-    let err = h
-        .call(
-            "getCompletionsAtPosition",
-            &h.sp(&format!(r#""file":"/p/shared.d.ts","position":{at}"#)),
-        )
-        .unwrap_err();
-    assert_eq!(err.to_string(), "completion list needs auto imports");
-    assert_eq!(err.kind, CheckerErrorKind::Internal);
-    for s in h.clones.lock().unwrap().drain(..) {
-        let underflow =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.deref())).is_err();
-        assert!(underflow, "the auto-import snapshot was not released by the handler");
-    }
+    tsrs_compiler::with_session(|db| {
+        let shared = "declare const g: num\n";
+        let h = TestHost::with_configs(
+            db,
+            &[
+                (
+                    "/p/proj/tsconfig.json",
+                    r#"{ "compilerOptions": { "strict": true }, "include": ["*.ts", "../shared.d.ts"] }"#,
+                ),
+                ("/p/proj/a.ts", "export const helperValue = 1;\n"),
+                (
+                    "/p/tsconfig.json",
+                    r#"{ "compilerOptions": { "strict": true }, "files": ["shared.d.ts"] }"#,
+                ),
+                ("/p/shared.d.ts", shared),
+            ],
+            &["/p/proj/tsconfig.json", "/p/tsconfig.json"],
+        );
+        let at = utf16_pos(shared, "num") + 3;
+        let err = h
+            .call(
+                db,
+                "getCompletionsAtPosition",
+                &h.sp(&format!(r#""file":"/p/shared.d.ts","position":{at}"#)),
+            )
+            .unwrap_err();
+        assert_eq!(err.to_string(), "completion list needs auto imports");
+        assert_eq!(err.kind, CheckerErrorKind::Internal);
+        for s in h.clones.lock().unwrap().drain(..) {
+            let underflow =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.deref())).is_err();
+            assert!(underflow, "the auto-import snapshot was not released by the handler");
+        }
+    });
 }
 
 /// Not in Go. A UTF-16 offset between the two halves of a surrogate pair maps to a byte inside the character;
@@ -2109,169 +2490,181 @@ fn completions_needing_auto_imports_return_the_bare_error() {
 /// bytes inside the character).
 #[test]
 fn completions_at_a_client_offset_inside_a_character() {
-    let text = "/** \u{1F600} x */\nconst a = 1;\n";
-    let h = TestHost::new(&[("/p/tsconfig.json", TSCONFIG), ("/p/main.ts", text)]);
-    let at = utf16_pos(text, "\u{1F600}") + 1;
-    h.ok(
-        "getCompletionsAtPosition",
-        &h.sp(&format!(r#""file":"/p/main.ts","position":{at},"includeSymbol":false"#)),
-    );
+    tsrs_compiler::with_session(|db| {
+        let text = "/** \u{1F600} x */\nconst a = 1;\n";
+        let h = TestHost::new(db, &[("/p/tsconfig.json", TSCONFIG), ("/p/main.ts", text)]);
+        let at = utf16_pos(text, "\u{1F600}") + 1;
+        h.ok(
+            db,
+            "getCompletionsAtPosition",
+            &h.sp(&format!(r#""file":"/p/main.ts","position":{at},"includeSymbol":false"#)),
+        );
+    });
 }
 
 /// The allocation-free matcher agrees with building the descriptor and comparing, for the descriptor itself
 /// and for every member changed, retyped, removed, added or reordered.
 #[test]
 fn source_file_descriptor_matches_agrees_with_comparison() {
-    let host = fixture();
-    let program = host.program();
-    let main = program.get_source_file_by_path(&Path::new(MAIN_FILE)).unwrap();
-    let other = program.get_source_file_by_path(&Path::new("/p/other.ts")).unwrap();
-    let Value::Object(members) = tsrs_api::sourcefiles::source_file_descriptor(main) else {
-        panic!("descriptor is an object")
-    };
-    let with = |f: &dyn Fn(&mut JsonMap)| {
-        let mut m = members.clone();
-        f(&mut m);
-        Value::Object(m)
-    };
-    let mut variants = vec![Value::Object(members.clone()), Value::Null, Value::String("x".into())];
-    variants.push(with(&|m| m.reverse()));
-    variants.push(with(&|m| {
-        m.insert("extra", Value::Null);
-    }));
-    for (key, value) in &members {
-        variants.push(with(&|m| {
-            m.shift_remove(key);
-        }));
-        variants.push(with(&|m| {
-            m.insert(key.to_string(), Value::Bool(true));
-        }));
-        let changed: Vec<Value> = match value {
-            Value::String(s) => vec![
-                Value::String(format!("{s}0")),
-                Value::String(format!("0{s}")),
-                Value::String(format!("+{s}")),
-                Value::String(String::new()),
-                Value::Number(s.parse().unwrap_or(1.0)),
-            ],
-            Value::Number(n) => vec![Value::Number(n + 1.0), Value::String(n.to_string())],
-            other => vec![other.clone(), Value::Null],
+    tsrs_compiler::with_session(|db| {
+        let host = fixture(db);
+        let program = host.program();
+        let main = program.get_source_file_by_path(&Path::new(MAIN_FILE)).unwrap();
+        let other = program.get_source_file_by_path(&Path::new("/p/other.ts")).unwrap();
+        let Value::Object(members) = tsrs_api::sourcefiles::source_file_descriptor(main) else {
+            panic!("descriptor is an object")
         };
-        for c in changed {
+        let with = |f: &dyn Fn(&mut JsonMap)| {
+            let mut m = members.clone();
+            f(&mut m);
+            Value::Object(m)
+        };
+        let mut variants =
+            vec![Value::Object(members.clone()), Value::Null, Value::String("x".into())];
+        variants.push(with(&|m| m.reverse()));
+        variants.push(with(&|m| {
+            m.insert("extra", Value::Null);
+        }));
+        for (key, value) in &members {
             variants.push(with(&|m| {
-                m.insert(key.to_string(), c.clone());
+                m.shift_remove(key);
             }));
+            variants.push(with(&|m| {
+                m.insert(key.to_string(), Value::Bool(true));
+            }));
+            let changed: Vec<Value> = match value {
+                Value::String(s) => vec![
+                    Value::String(format!("{s}0")),
+                    Value::String(format!("0{s}")),
+                    Value::String(format!("+{s}")),
+                    Value::String(String::new()),
+                    Value::Number(s.parse().unwrap_or(1.0)),
+                ],
+                Value::Number(n) => vec![Value::Number(n + 1.0), Value::String(n.to_string())],
+                other => vec![other.clone(), Value::Null],
+            };
+            for c in changed {
+                variants.push(with(&|m| {
+                    m.insert(key.to_string(), c.clone());
+                }));
+            }
         }
-    }
-    for file in [main, other] {
-        let built = tsrs_api::sourcefiles::source_file_descriptor(file);
-        for v in &variants {
-            assert_eq!(
-                tsrs_api::sourcefiles::source_file_descriptor_matches(file, v),
-                built == *v,
-                "{}",
-                json::marshal(v).unwrap()
-            );
+        for file in [main, other] {
+            let built = tsrs_api::sourcefiles::source_file_descriptor(file);
+            for v in &variants {
+                assert_eq!(
+                    tsrs_api::sourcefiles::source_file_descriptor_matches(file, v),
+                    built == *v,
+                    "{}",
+                    json::marshal(v).unwrap()
+                );
+            }
         }
-    }
-    assert!(tsrs_api::sourcefiles::source_file_descriptor_matches(main, &variants[0]));
+        assert!(tsrs_api::sourcefiles::source_file_descriptor_matches(main, &variants[0]));
+    });
 }
 
 #[test]
 fn literal_nullable_and_boolean_type_getters() {
-    let h = TestHost::new(&[("/p/tsconfig.json", "{}"), ("/p/main.ts", "export const x = 1;")]);
-    let hello = h.ok("getStringLiteralType", &h.sp(r#""value":"hello""#));
-    assert_ne!(num(&hello, "flags") & u64::from(TypeFlags::StringLiteral.bits()), 0);
-    assert_eq!(field(&hello, "value"), &Value::String("hello".to_string()));
-    // The checker caches literal types: the same value is the same type.
-    assert_eq!(
-        num(&h.ok("getStringLiteralType", &h.sp(r#""value":"hello""#)), "id"),
-        num(&hello, "id")
-    );
-
-    // NaN and the infinities travel as Go's literalValueToJSON strings, both ways.
-    for (value, expected) in [
-        ("42", Value::Number(42.0)),
-        ("-1.5", Value::Number(-1.5)),
-        (r#""NaN""#, Value::String("NaN".to_string())),
-        (r#""+Infinity""#, Value::String("+Infinity".to_string())),
-        (r#""-Infinity""#, Value::String("-Infinity".to_string())),
-    ] {
-        let t = h.ok("getNumberLiteralType", &h.sp(&format!(r#""value":{value}"#)));
-        assert_ne!(num(&t, "flags") & u64::from(TypeFlags::NumberLiteral.bits()), 0, "{value}");
-        assert_eq!(field(&t, "value"), &expected, "{value}");
-    }
-    // -0 is the same literal type as 0 (Go map keys compare -0 and 0 equal).
-    assert_eq!(
-        num(&h.ok("getNumberLiteralType", &h.sp(r#""value":-0"#)), "id"),
-        num(&h.ok("getNumberLiteralType", &h.sp(r#""value":0"#)), "id")
-    );
-    // Other values are Go's invalid requests, formatted with %q for strings and %v otherwise.
-    for (params, message) in [
-        (r#""value":"Infinity""#, r#"invalid number literal value "Infinity""#),
-        (r#""value":"a\nb""#, r#"invalid number literal value "a\nb""#),
-        (r#""value":null"#, "invalid number literal value <nil>"),
-        ("", "invalid number literal value <nil>"),
-        (r#""value":true"#, "invalid number literal value true"),
-        (
-            r#""value":[1e6,123456,0.0001,1e-5,"x"]"#,
-            "invalid number literal value [1e+06 123456 0.0001 1e-05 x]",
-        ),
-        (r#""value":{"b":-2.5,"a":null}"#, "invalid number literal value map[a:<nil> b:-2.5]"),
-        // Exactly between ...2 and ...3: Go's %v takes the even digit.
-        (
-            r#""value":[1000000000000000.25]"#,
-            "invalid number literal value [1.0000000000000002e+15]",
-        ),
-    ] {
-        let err = h.call("getNumberLiteralType", &h.sp(params)).unwrap_err();
-        assert_eq!(err.kind, CheckerErrorKind::InvalidRequest, "{params}");
-        assert_eq!(err.to_string(), format!("api: invalid request: {message}"), "{params}");
-    }
-
-    for (negative, base10, expected) in
-        [(false, "123", "123"), (true, "123", "-123"), (false, "", "0")]
-    {
-        let t = h.ok(
-            "getBigIntLiteralType",
-            &h.sp(&format!(r#""negative":{negative},"base10Value":"{base10}""#)),
+    tsrs_compiler::with_session(|db| {
+        let h =
+            TestHost::new(db, &[("/p/tsconfig.json", "{}"), ("/p/main.ts", "export const x = 1;")]);
+        let hello = h.ok(db, "getStringLiteralType", &h.sp(r#""value":"hello""#));
+        assert_ne!(num(&hello, "flags") & u64::from(TypeFlags::StringLiteral.bits()), 0);
+        assert_eq!(field(&hello, "value"), &Value::String("hello".to_string()));
+        // The checker caches literal types: the same value is the same type.
+        assert_eq!(
+            num(&h.ok(db, "getStringLiteralType", &h.sp(r#""value":"hello""#)), "id"),
+            num(&hello, "id")
         );
-        assert_ne!(num(&t, "flags") & u64::from(TypeFlags::BigIntLiteral.bits()), 0);
-        assert_eq!(field(&t, "value"), &Value::String(expected.to_string()));
-        assert_eq!(h.type_string(&t), format!("{expected}n"));
-    }
 
-    let string = h.ok("getStringType", &h.sp(""));
-    let nullable = |flags: TypeFlags| {
-        h.ok(
-            "getNullableType",
-            &h.sp(&format!(r#""type":{},"flags":{}"#, num(&string, "id"), flags.bits() as i32)),
-        )
-    };
-    assert_eq!(h.type_string(&nullable(TypeFlags::Undefined)), "string | undefined");
-    assert_eq!(h.type_string(&nullable(TypeFlags::Null)), "string | null");
-    assert_eq!(
-        h.type_string(&nullable(TypeFlags::Undefined | TypeFlags::Null)),
-        "string | null | undefined"
-    );
-    // Flags other than Undefined and Null add nothing: the type comes back unchanged.
-    assert_eq!(num(&nullable(TypeFlags::None), "id"), num(&string, "id"));
-    assert_eq!(num(&nullable(TypeFlags::Number), "id"), num(&string, "id"));
+        // NaN and the infinities travel as Go's literalValueToJSON strings, both ways.
+        for (value, expected) in [
+            ("42", Value::Number(42.0)),
+            ("-1.5", Value::Number(-1.5)),
+            (r#""NaN""#, Value::String("NaN".to_string())),
+            (r#""+Infinity""#, Value::String("+Infinity".to_string())),
+            (r#""-Infinity""#, Value::String("-Infinity".to_string())),
+        ] {
+            let t = h.ok(db, "getNumberLiteralType", &h.sp(&format!(r#""value":{value}"#)));
+            assert_ne!(num(&t, "flags") & u64::from(TypeFlags::NumberLiteral.bits()), 0, "{value}");
+            assert_eq!(field(&t, "value"), &expected, "{value}");
+        }
+        // -0 is the same literal type as 0 (Go map keys compare -0 and 0 equal).
+        assert_eq!(
+            num(&h.ok(db, "getNumberLiteralType", &h.sp(r#""value":-0"#)), "id"),
+            num(&h.ok(db, "getNumberLiteralType", &h.sp(r#""value":0"#)), "id")
+        );
+        // Other values are Go's invalid requests, formatted with %q for strings and %v otherwise.
+        for (params, message) in [
+            (r#""value":"Infinity""#, r#"invalid number literal value "Infinity""#),
+            (r#""value":"a\nb""#, r#"invalid number literal value "a\nb""#),
+            (r#""value":null"#, "invalid number literal value <nil>"),
+            ("", "invalid number literal value <nil>"),
+            (r#""value":true"#, "invalid number literal value true"),
+            (
+                r#""value":[1e6,123456,0.0001,1e-5,"x"]"#,
+                "invalid number literal value [1e+06 123456 0.0001 1e-05 x]",
+            ),
+            (r#""value":{"b":-2.5,"a":null}"#, "invalid number literal value map[a:<nil> b:-2.5]"),
+            // Exactly between ...2 and ...3: Go's %v takes the even digit.
+            (
+                r#""value":[1000000000000000.25]"#,
+                "invalid number literal value [1.0000000000000002e+15]",
+            ),
+        ] {
+            let err = h.call(db, "getNumberLiteralType", &h.sp(params)).unwrap_err();
+            assert_eq!(err.kind, CheckerErrorKind::InvalidRequest, "{params}");
+            assert_eq!(err.to_string(), format!("api: invalid request: {message}"), "{params}");
+        }
 
-    for (method, value) in [("getFalseType", false), ("getTrueType", true)] {
-        let t = h.ok(method, &h.sp(""));
-        assert_ne!(num(&t, "flags") & u64::from(TypeFlags::BooleanLiteral.bits()), 0);
-        assert_eq!(field(&t, "value"), &Value::Bool(value));
-        // The regular (not fresh) literal, as Go's regularFalseType / regularTrueType.
-        assert_eq!(num(&regular_of(&h, &t), "id"), num(&t, "id"));
-    }
+        for (negative, base10, expected) in
+            [(false, "123", "123"), (true, "123", "-123"), (false, "", "0")]
+        {
+            let t = h.ok(
+                db,
+                "getBigIntLiteralType",
+                &h.sp(&format!(r#""negative":{negative},"base10Value":"{base10}""#)),
+            );
+            assert_ne!(num(&t, "flags") & u64::from(TypeFlags::BigIntLiteral.bits()), 0);
+            assert_eq!(field(&t, "value"), &Value::String(expected.to_string()));
+            assert_eq!(h.type_string(db, &t), format!("{expected}n"));
+        }
+
+        let string = h.ok(db, "getStringType", &h.sp(""));
+        let nullable = |flags: TypeFlags| {
+            h.ok(
+                db,
+                "getNullableType",
+                &h.sp(&format!(r#""type":{},"flags":{}"#, num(&string, "id"), flags.bits() as i32)),
+            )
+        };
+        assert_eq!(h.type_string(db, &nullable(TypeFlags::Undefined)), "string | undefined");
+        assert_eq!(h.type_string(db, &nullable(TypeFlags::Null)), "string | null");
+        assert_eq!(
+            h.type_string(db, &nullable(TypeFlags::Undefined | TypeFlags::Null)),
+            "string | null | undefined"
+        );
+        // Flags other than Undefined and Null add nothing: the type comes back unchanged.
+        assert_eq!(num(&nullable(TypeFlags::None), "id"), num(&string, "id"));
+        assert_eq!(num(&nullable(TypeFlags::Number), "id"), num(&string, "id"));
+
+        for (method, value) in [("getFalseType", false), ("getTrueType", true)] {
+            let t = h.ok(db, method, &h.sp(""));
+            assert_ne!(num(&t, "flags") & u64::from(TypeFlags::BooleanLiteral.bits()), 0);
+            assert_eq!(field(&t, "value"), &Value::Bool(value));
+            // The regular (not fresh) literal, as Go's regularFalseType / regularTrueType.
+            assert_eq!(num(&regular_of(db, &h, &t), "id"), num(&t, "id"));
+        }
+    });
 }
 
 #[test]
 fn jsx_private_names_overloads_destructuring_and_ambient_modules() {
-    const JSX: &str = "declare namespace JSX {\n    interface IntrinsicElements { div: {}; span: {}; }\n    interface Element {}\n}\n";
-    const VIEW: &str = "export const el = <div />;\n";
-    const MAIN: &str = "export class Cache {
+    tsrs_compiler::with_session(|db| {
+        const JSX: &str = "declare namespace JSX {\n    interface IntrinsicElements { div: {}; span: {}; }\n    interface Element {}\n}\n";
+        const VIEW: &str = "export const el = <div />;\n";
+        const MAIN: &str = r"export class Cache {
     #bar = 1;
     getBar(): number {
         return this.#bar;
@@ -2293,98 +2686,119 @@ let x: number;
 ({ y: { z: x } } = { y: { z: 1 } });
 point;
 ";
-    const AMBIENT: &str = "declare module \"foo\" { export const value: number; }\ndeclare module \"bar\" { export const value: string; }\n";
-    let h = TestHost::new(&[
-        (
-            "/p/tsconfig.json",
-            r#"{"compilerOptions":{"strict":true,"target":"esnext","jsx":"react"},"files":["main.ts","view.tsx","jsx.d.ts","ambient.d.ts"]}"#,
-        ),
-        ("/p/main.ts", MAIN),
-        ("/p/view.tsx", VIEW),
-        ("/p/jsx.d.ts", JSX),
-        ("/p/ambient.d.ts", AMBIENT),
-    ]);
-    let location = |handle: &str| h.sp(&format!(r#""location":"{handle}""#));
-
-    let div = h.handle_at("/p/view.tsx", VIEW, "div");
-    let tags = h.ok("getJsxIntrinsicTagNamesAt", &location(&div));
-    assert_eq!(names(&tags), ["div", "span"]);
-
-    // `#bar` in scope inside Cache; `#baz` belongs to Other, so not in scope at Cache.
-    let bar = h.handle_at("/p/main.ts", MAIN, "#bar;");
-    let this_type = h.type_at("/p/main.ts", MAIN, "this.#bar");
-    let prop = h.ok(
-        "getPrivateIdentifierPropertyOfType",
-        &h.sp(&format!(r##""type":{},"name":"#bar","location":"{bar}""##, num(&this_type, "id"))),
-    );
-    let prop_name = str_of(field(&prop, "name"));
-    assert!(prop_name.starts_with("__#") && prop_name.ends_with("@#bar"), "{prop_name}");
-    let file = h.program().get_source_file("/p/main.ts").unwrap();
-    let statements = file.statements().nodes();
-    let cache = h.node_handle(statements[0]).unwrap();
-    let cache_symbol = h.symbol_at("/p/main.ts", MAIN, "Cache");
-    let cache_type = h.ok(
-        "getDeclaredTypeOfSymbol",
-        &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&cache_symbol))),
-    );
-    // The lookup starts at the class containing the location: Cache's own declaration is not inside it.
-    for (name, at, found) in [("#bar", &bar, true), ("#baz", &bar, false), ("#bar", &cache, false)]
-    {
-        let params = h
-            .sp(&format!(r#""type":{},"name":"{name}","location":"{at}""#, num(&cache_type, "id")));
-        let prop = h.ok("getPrivateIdentifierPropertyOfType", &params);
-        assert_eq!(prop != Value::Null, found, "{name} at {at}");
-    }
-
-    // Overloads: only the implementation of `f` (statement 4); not `g`, not a non-function node.
-    let overloads: Vec<bool> = statements[2..6]
-        .iter()
-        .map(|s| {
-            let handle = h.node_handle(*s).unwrap();
-            h.ok("isImplementationOfOverload", &location(&handle)) == Value::Bool(true)
-        })
-        .collect();
-    assert_eq!(overloads, [false, false, true, false]);
-    assert_eq!(h.ok("isImplementationOfOverload", &location(&cache)), Value::Bool(false));
-
-    let destructured = h.handle_at("/p/main.ts", MAIN, "x } = point");
-    let symbol = h.ok("getPropertySymbolOfDestructuringAssignment", &location(&destructured));
-    assert_eq!(str_of(field(&symbol, "name")), "x");
-    let usage = h.handle_at("/p/main.ts", MAIN, "point;\n");
-    assert_eq!(h.ok("getPropertySymbolOfDestructuringAssignment", &location(&usage)), Value::Null);
-    // Go panics on a location without a grandparent and on a pattern element whose kind has no text; tsrs
-    // answers with the same first line.
-    let source_file = h.node_handle(file.as_node()).unwrap();
-    for handle in [&source_file, &cache] {
-        let err =
-            h.call("getPropertySymbolOfDestructuringAssignment", &location(handle)).unwrap_err();
-        assert_eq!(err.kind, CheckerErrorKind::Internal);
-        assert_eq!(
-            err.message,
-            "panic: runtime error: invalid memory address or nil pointer dereference"
+        const AMBIENT: &str = "declare module \"foo\" { export const value: number; }\ndeclare module \"bar\" { export const value: string; }\n";
+        let h = TestHost::new(
+            db,
+            &[
+                (
+                    "/p/tsconfig.json",
+                    r#"{"compilerOptions":{"strict":true,"target":"esnext","jsx":"react"},"files":["main.ts","view.tsx","jsx.d.ts","ambient.d.ts"]}"#,
+                ),
+                ("/p/main.ts", MAIN),
+                ("/p/view.tsx", VIEW),
+                ("/p/jsx.d.ts", JSX),
+                ("/p/ambient.d.ts", AMBIENT),
+            ],
         );
-    }
-    let nested = node_table(file)
-        .into_iter()
-        .find(|n| {
-            n.kind() == tsrs_ast::Kind::ObjectLiteralExpression
-                && n.parent().is_some_and(|p| p.kind() == tsrs_ast::Kind::PropertyAssignment)
-        })
-        .unwrap();
-    let nested = h.node_handle(nested).unwrap();
-    let err = h.call("getPropertySymbolOfDestructuringAssignment", &location(&nested)).unwrap_err();
-    assert_eq!(err.kind, CheckerErrorKind::Internal);
-    assert_eq!(err.message, "panic: Unhandled case in Node.Text: KindObjectLiteralExpression");
+        let location = |handle: &str| h.sp(&format!(r#""location":"{handle}""#));
 
-    let modules = h.ok("getAmbientModules", &h.sp(""));
-    assert_eq!(names(&modules), [r#""foo""#, r#""bar""#]);
-    let empty = TestHost::new(&[("/p/tsconfig.json", "{}"), ("/p/main.ts", "export const a = 1;")]);
-    assert_eq!(empty.ok("getAmbientModules", &empty.sp("")), Value::Array(Vec::new()));
+        let div = h.handle_at("/p/view.tsx", VIEW, "div");
+        let tags = h.ok(db, "getJsxIntrinsicTagNamesAt", &location(&div));
+        assert_eq!(names(&tags), ["div", "span"]);
+
+        // `#bar` in scope inside Cache; `#baz` belongs to Other, so not in scope at Cache.
+        let bar = h.handle_at("/p/main.ts", MAIN, "#bar;");
+        let this_type = h.type_at(db, "/p/main.ts", MAIN, "this.#bar");
+        let prop = h.ok(
+            db,
+            "getPrivateIdentifierPropertyOfType",
+            &h.sp(&format!(
+                r##""type":{},"name":"#bar","location":"{bar}""##,
+                num(&this_type, "id")
+            )),
+        );
+        let prop_name = str_of(field(&prop, "name"));
+        assert!(prop_name.starts_with("__#") && prop_name.ends_with("@#bar"), "{prop_name}");
+        let file = h.program().get_source_file("/p/main.ts").unwrap();
+        let statements = file.statements().nodes();
+        let cache = h.node_handle(statements[0]).unwrap();
+        let cache_symbol = h.symbol_at(db, "/p/main.ts", MAIN, "Cache");
+        let cache_type = h.ok(
+            db,
+            "getDeclaredTypeOfSymbol",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&cache_symbol))),
+        );
+        // The lookup starts at the class containing the location: Cache's own declaration is not inside it.
+        for (name, at, found) in
+            [("#bar", &bar, true), ("#baz", &bar, false), ("#bar", &cache, false)]
+        {
+            let params = h.sp(&format!(
+                r#""type":{},"name":"{name}","location":"{at}""#,
+                num(&cache_type, "id")
+            ));
+            let prop = h.ok(db, "getPrivateIdentifierPropertyOfType", &params);
+            assert_eq!(prop != Value::Null, found, "{name} at {at}");
+        }
+
+        // Overloads: only the implementation of `f` (statement 4); not `g`, not a non-function node.
+        let overloads: Vec<bool> = statements[2..6]
+            .iter()
+            .map(|s| {
+                let handle = h.node_handle(*s).unwrap();
+                h.ok(db, "isImplementationOfOverload", &location(&handle)) == Value::Bool(true)
+            })
+            .collect();
+        assert_eq!(overloads, [false, false, true, false]);
+        assert_eq!(h.ok(db, "isImplementationOfOverload", &location(&cache)), Value::Bool(false));
+
+        let destructured = h.handle_at("/p/main.ts", MAIN, "x } = point");
+        let symbol =
+            h.ok(db, "getPropertySymbolOfDestructuringAssignment", &location(&destructured));
+        assert_eq!(str_of(field(&symbol, "name")), "x");
+        let usage = h.handle_at("/p/main.ts", MAIN, "point;\n");
+        assert_eq!(
+            h.ok(db, "getPropertySymbolOfDestructuringAssignment", &location(&usage)),
+            Value::Null
+        );
+        // Go panics on a location without a grandparent and on a pattern element whose kind has no text; tsrs
+        // answers with the same first line.
+        let source_file = h.node_handle(file.as_node()).unwrap();
+        for handle in [&source_file, &cache] {
+            let err = h
+                .call(db, "getPropertySymbolOfDestructuringAssignment", &location(handle))
+                .unwrap_err();
+            assert_eq!(err.kind, CheckerErrorKind::Internal);
+            assert_eq!(
+                err.message,
+                "panic: runtime error: invalid memory address or nil pointer dereference"
+            );
+        }
+        let nested = node_table(file)
+            .into_iter()
+            .find(|n| {
+                n.kind() == tsrs_ast::Kind::ObjectLiteralExpression
+                    && n.parent().is_some_and(|p| p.kind() == tsrs_ast::Kind::PropertyAssignment)
+            })
+            .unwrap();
+        let nested = h.node_handle(nested).unwrap();
+        let err = h
+            .call(db, "getPropertySymbolOfDestructuringAssignment", &location(&nested))
+            .unwrap_err();
+        assert_eq!(err.kind, CheckerErrorKind::Internal);
+        assert_eq!(err.message, "panic: Unhandled case in Node.Text: KindObjectLiteralExpression");
+
+        let modules = h.ok(db, "getAmbientModules", &h.sp(""));
+        assert_eq!(names(&modules), [r#""foo""#, r#""bar""#]);
+        let empty =
+            TestHost::new(db, &[("/p/tsconfig.json", "{}"), ("/p/main.ts", "export const a = 1;")]);
+        assert_eq!(empty.ok(db, "getAmbientModules", &empty.sp("")), Value::Array(Vec::new()));
+    });
 }
 
 #[test]
 fn repeated_requests_leave_the_api_checker_arena_as_it_was() {
-    const MAIN: &str = "export class Cache {
+    tsrs_compiler::with_session(|db| {
+        const MAIN: &str = r"export class Cache {
     #bar = 1;
     getBar(): number {
         return this.#bar;
@@ -2396,64 +2810,77 @@ function f(x: number | string): number | string {
     return x;
 }
 ";
-    const VIEW: &str = "export const el = <div />;\n";
-    let h = TestHost::new(&[
-        (
-            "/p/tsconfig.json",
-            r#"{"compilerOptions":{"strict":true,"jsx":"react"},"files":["main.ts","view.tsx","jsx.d.ts","ambient.d.ts"]}"#,
-        ),
-        ("/p/main.ts", MAIN),
-        ("/p/view.tsx", VIEW),
-        (
-            "/p/jsx.d.ts",
-            "declare namespace JSX {\n    interface IntrinsicElements { div: {}; }\n    interface Element {}\n}\n",
-        ),
-        ("/p/ambient.d.ts", "declare module \"foo\" { export const value: number; }\n"),
-    ]);
-    let location = |handle: &str| h.sp(&format!(r#""location":"{handle}""#));
-    let statements = h.program().get_source_file("/p/main.ts").unwrap().statements().nodes();
-    let implementation = h.node_handle(statements[3]).unwrap();
-    let bar = h.handle_at("/p/main.ts", MAIN, "#bar;");
-    let this_type = h.type_at("/p/main.ts", MAIN, "this.#bar");
-    let string = h.ok("getStringType", &h.sp(""));
-    // getPropertySymbolOfDestructuringAssignment is left out: like Go, the checker's destructuring check builds a
-    // synthetic element access (two nodes and the name) on every call, which Go collects and the arena keeps.
-    let requests = [
-        (
-            "getBigIntLiteralType",
-            h.sp(r#""negative":true,"base10Value":"123456789012345678901234567890""#),
-        ),
-        ("getStringLiteralType", h.sp(r#""value":"a string literal type""#)),
-        ("getNumberLiteralType", h.sp(r#""value":1.5"#)),
-        (
-            "getNullableType",
-            h.sp(&format!(r#""type":{},"flags":{}"#, num(&string, "id"), TypeFlags::Null.bits())),
-        ),
-        ("getTrueType", h.sp("")),
-        ("getFalseType", h.sp("")),
-        ("getJsxIntrinsicTagNamesAt", location(&h.handle_at("/p/view.tsx", VIEW, "div"))),
-        ("isImplementationOfOverload", location(&implementation)),
-        (
-            "getPrivateIdentifierPropertyOfType",
-            h.sp(&format!(
-                r##""type":{},"name":"#bar","location":"{bar}""##,
-                num(&this_type, "id")
-            )),
-        ),
-        ("getAmbientModules", h.sp("")),
-    ];
-    // The first request may fill caches; a repeat must find everything there. Go keeps nothing from a repeat
-    // either: what it allocates per request is collected, while the checker's arena would keep it.
-    let first: Vec<Value> = requests.iter().map(|(method, params)| h.ok(method, params)).collect();
-    for ((method, params), first) in requests.iter().zip(&first) {
-        let before = h.api_checker_arena_bytes();
-        for _ in 0..3 {
-            assert_eq!(&h.ok(method, params), first, "{method}");
+        const VIEW: &str = "export const el = <div />;\n";
+        let h = TestHost::new(
+            db,
+            &[
+                (
+                    "/p/tsconfig.json",
+                    r#"{"compilerOptions":{"strict":true,"jsx":"react"},"files":["main.ts","view.tsx","jsx.d.ts","ambient.d.ts"]}"#,
+                ),
+                ("/p/main.ts", MAIN),
+                ("/p/view.tsx", VIEW),
+                (
+                    "/p/jsx.d.ts",
+                    "declare namespace JSX {\n    interface IntrinsicElements { div: {}; }\n    interface Element {}\n}\n",
+                ),
+                ("/p/ambient.d.ts", "declare module \"foo\" { export const value: number; }\n"),
+            ],
+        );
+        let location = |handle: &str| h.sp(&format!(r#""location":"{handle}""#));
+        let statements = h.program().get_source_file("/p/main.ts").unwrap().statements().nodes();
+        let implementation = h.node_handle(statements[3]).unwrap();
+        let bar = h.handle_at("/p/main.ts", MAIN, "#bar;");
+        let this_type = h.type_at(db, "/p/main.ts", MAIN, "this.#bar");
+        let string = h.ok(db, "getStringType", &h.sp(""));
+        // getPropertySymbolOfDestructuringAssignment is left out: like Go, the checker's destructuring check builds a
+        // synthetic element access (two nodes and the name) on every call, which Go collects and the arena keeps.
+        let requests = [
+            (
+                "getBigIntLiteralType",
+                h.sp(r#""negative":true,"base10Value":"123456789012345678901234567890""#),
+            ),
+            ("getStringLiteralType", h.sp(r#""value":"a string literal type""#)),
+            ("getNumberLiteralType", h.sp(r#""value":1.5"#)),
+            (
+                "getNullableType",
+                h.sp(&format!(
+                    r#""type":{},"flags":{}"#,
+                    num(&string, "id"),
+                    TypeFlags::Null.bits()
+                )),
+            ),
+            ("getTrueType", h.sp("")),
+            ("getFalseType", h.sp("")),
+            ("getJsxIntrinsicTagNamesAt", location(&h.handle_at("/p/view.tsx", VIEW, "div"))),
+            ("isImplementationOfOverload", location(&implementation)),
+            (
+                "getPrivateIdentifierPropertyOfType",
+                h.sp(&format!(
+                    r##""type":{},"name":"#bar","location":"{bar}""##,
+                    num(&this_type, "id")
+                )),
+            ),
+            ("getAmbientModules", h.sp("")),
+        ];
+        // The first request may fill caches; a repeat must find everything there. Go keeps nothing from a repeat
+        // either: what it allocates per request is collected, while the checker's arena would keep it.
+        let first: Vec<Value> =
+            requests.iter().map(|(method, params)| h.ok(db, method, params)).collect();
+        for ((method, params), first) in requests.iter().zip(&first) {
+            let before = h.api_checker_arena_bytes();
+            for _ in 0..3 {
+                assert_eq!(&h.ok(db, method, params), first, "{method}");
+            }
+            assert_eq!(
+                h.api_checker_arena_bytes(),
+                before,
+                "{method} grew the API checker's arena"
+            );
         }
-        assert_eq!(h.api_checker_arena_bytes(), before, "{method} grew the API checker's arena");
-    }
-    // A bigint not seen before is a new type, and the measurement sees it.
-    let before = h.api_checker_arena_bytes();
-    h.ok("getBigIntLiteralType", &h.sp(r#""base10Value":"987654321987654321""#));
-    assert!(h.api_checker_arena_bytes() > before);
+        // A bigint not seen before is a new type, and the measurement sees it.
+        let before = h.api_checker_arena_bytes();
+        h.ok(db, "getBigIntLiteralType", &h.sp(r#""base10Value":"987654321987654321""#));
+        assert!(h.api_checker_arena_bytes() > before);
+    });
 }

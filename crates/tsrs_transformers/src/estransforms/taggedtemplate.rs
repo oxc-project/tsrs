@@ -6,11 +6,11 @@ fn newline_normalizer_replace(text: &str) -> String {
 }
 
 // taggedtemplate.go:15
-struct TaggedTemplateTransformer {
-    base: Transformer,
-    current_source_file: Cell<Option<P<SourceFile>>>,
+struct TaggedTemplateTransformer<'db> {
+    base: Transformer<'db>,
+    current_source_file: Cell<Option<P<'db, SourceFile<'db>>>>,
 
-    tagged_template_string_declarations: RefCell<Vec<P<Node>>>,
+    tagged_template_string_declarations: RefCell<Vec<P<'db, Node<'db>>>>,
 }
 
 // taggedtemplate.go:22
@@ -18,9 +18,9 @@ struct TaggedTemplateTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_tagged_template_lift_restriction_transformer(
-    opt: &TransformOptions,
-) -> Option<TransformerHandle> {
+pub fn new_tagged_template_lift_restriction_transformer<'db>(
+    opt: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let tx = Rc::new(TaggedTemplateTransformer {
         base: Transformer::default(),
         current_source_file: Cell::new(None),
@@ -29,21 +29,21 @@ pub fn new_tagged_template_lift_restriction_transformer(
     Some(tx.base.new_transformer(&tx, TaggedTemplateTransformer::visit, Rc::clone(&opt.context)))
 }
 
-impl TaggedTemplateTransformer {
-    fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> TaggedTemplateTransformer<'db> {
+    fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor {
+    fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
     // taggedtemplate.go:27
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if !node.subtree_facts().intersects(SubtreeFacts::ContainsInvalidTemplateEscape) {
             return Some(node);
         }
@@ -55,16 +55,18 @@ impl TaggedTemplateTransformer {
     }
 
     // taggedtemplate.go:41
-    fn visit_source_file(&self, node: P<SourceFile>) -> P<Node> {
+    fn visit_source_file(&self, node: P<'db, SourceFile<'db>>) -> P<'db, Node<'db>> {
         self.current_source_file.set(Some(node));
         self.tagged_template_string_declarations.borrow_mut().clear();
         let mut visited = self.visitor().visit_each_child(Some(node.as_node())).unwrap();
 
-        let declarations: Vec<P<Node>> = self.tagged_template_string_declarations.borrow().clone();
+        let declarations: Vec<P<'db, Node<'db>>> =
+            self.tagged_template_string_declarations.borrow().clone();
         if !declarations.is_empty() {
             let f = self.factory();
             let visited_source_file = visited.as_source_file_p();
-            let mut statements: Vec<P<Node>> = visited_source_file.statements.nodes().to_vec();
+            let mut statements: Vec<P<'db, Node<'db>>> =
+                visited_source_file.statements.nodes().to_vec();
             statements.push(f.new_variable_statement(
                 None, /*modifiers*/
                 f.new_variable_declaration_list(f.new_node_list(declarations), NodeFlags::None),
@@ -80,12 +82,12 @@ impl TaggedTemplateTransformer {
     }
 
     // taggedtemplate.go:67
-    fn visit_tagged_template_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_tagged_template_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.process_tagged_template_expression(node)
     }
 
     // taggedtemplate.go:71
-    fn process_tagged_template_expression(&self, node: P<Node>) -> P<Node> {
+    fn process_tagged_template_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let t = node.as_tagged_template_expression();
         let tag = self.visitor().visit_node(Some(t.tag)).unwrap();
         let template = t.template;
@@ -97,9 +99,9 @@ impl TaggedTemplateTransformer {
         let f = self.factory();
 
         // Build up the template arguments and the raw and cooked strings for the template.
-        let mut template_arguments: Vec<Option<P<Node>>> = vec![None]; // placeholder for the template object
-        let mut cooked_strings: Vec<P<Node>> = Vec::new();
-        let mut raw_strings: Vec<P<Node>> = Vec::new();
+        let mut template_arguments: Vec<Option<P<'db, Node<'db>>>> = vec![None]; // placeholder for the template object
+        let mut cooked_strings: Vec<P<'db, Node<'db>>> = Vec::new();
+        let mut raw_strings: Vec<P<'db, Node<'db>>> = Vec::new();
 
         if ast::is_no_substitution_template_literal(template) {
             cooked_strings
@@ -161,10 +163,10 @@ impl TaggedTemplateTransformer {
 }
 
 // taggedtemplate.go:128
-fn create_template_cooked(
-    f: &printer::NodeFactory,
-    template: &TemplateLiteralLikeNodeBase,
-) -> P<Node> {
+fn create_template_cooked<'db>(
+    f: &printer::NodeFactory<'db>,
+    template: &TemplateLiteralLikeNodeBase<'db>,
+) -> P<'db, Node<'db>> {
     if template.template_flags.intersects(TokenFlags::IsInvalid) {
         return f.new_void_zero_expression();
     }
@@ -172,7 +174,10 @@ fn create_template_cooked(
 }
 
 // taggedtemplate.go:135
-fn get_raw_literal(f: &printer::NodeFactory, node: P<Node>) -> P<Node> {
+fn get_raw_literal<'db>(
+    f: &printer::NodeFactory<'db>,
+    node: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     let mut text: String = node.template_literal_like_data().unwrap().raw_text.to_string();
     if text.is_empty() {
         text = scanner::get_source_text_of_node_from_source_file(
@@ -198,13 +203,13 @@ fn get_raw_literal(f: &printer::NodeFactory, node: P<Node>) -> P<Node> {
     // <CR><LF> and <CR> LineTerminatorSequences are normalized to <LF> for both TV and TRV.
     let text = newline_normalizer_replace(&text);
 
-    let result = f.new_string_literal(alloc_str(&text), TokenFlags::None);
+    let result = f.new_string_literal(alloc_str(f.db, &text), TokenFlags::None);
     result.set_loc(node.loc());
     result
 }
 
 // taggedtemplate.go:161
-fn has_invalid_escape(template: P<Node>) -> bool {
+fn has_invalid_escape<'db>(template: P<'db, Node<'db>>) -> bool {
     if ast::is_no_substitution_template_literal(template) {
         return template
             .template_literal_like_data()

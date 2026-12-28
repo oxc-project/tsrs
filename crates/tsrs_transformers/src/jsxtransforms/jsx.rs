@@ -3,17 +3,18 @@ use tsrs_core::collections::OrderedMap;
 use tsrs_core::stringutil;
 use tsrs_core::{JsxEmit, LanguageVariant};
 
-struct JSXTransformer {
-    base: Transformer,
-    compiler_options: P<CompilerOptions>,
-    emit_resolver: Resolver,
+struct JSXTransformer<'db> {
+    base: Transformer<'db>,
+    compiler_options: P<'db, CompilerOptions>,
+    emit_resolver: Resolver<'db>,
 
     import_specifier: RefCell<String>,
-    filename_declaration: Cell<Option<P<Node>>>,
-    utilized_implicit_runtime_imports: RefCell<OrderedMap<String, FxHashMap<String, P<Node>>>>,
+    filename_declaration: Cell<Option<P<'db, Node<'db>>>>,
+    utilized_implicit_runtime_imports:
+        RefCell<OrderedMap<String, FxHashMap<String, P<'db, Node<'db>>>>>,
     in_jsx_child: Cell<bool>,
 
-    current_source_file: Cell<Option<P<SourceFile>>>,
+    current_source_file: Cell<Option<P<'db, SourceFile<'db>>>>,
 }
 
 // jsx.go:32
@@ -21,7 +22,7 @@ struct JSXTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_jsx_transformer(opts: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_jsx_transformer<'db>(opts: &TransformOptions<'db>) -> Option<TransformerHandle<'db>> {
     let compiler_options = opts.compiler_options;
     let emit_context = Rc::clone(&opts.context);
     let tx = Rc::new(JSXTransformer {
@@ -37,25 +38,25 @@ pub fn new_jsx_transformer(opts: &TransformOptions) -> Option<TransformerHandle>
     Some(tx.base.new_transformer(&tx, |tx, n| tx.visit(Some(n)), emit_context))
 }
 
-impl JSXTransformer {
-    fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> JSXTransformer<'db> {
+    fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor {
+    fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
-    fn current_source_file(&self) -> P<SourceFile> {
+    fn current_source_file(&self) -> P<'db, SourceFile<'db>> {
         self.current_source_file.get().unwrap()
     }
 
     // jsx.go:42
-    fn get_current_file_name_expression(&self) -> P<Node> {
+    fn get_current_file_name_expression(&self) -> P<'db, Node<'db>> {
         if let Some(d) = self.filename_declaration.get() {
             return d.as_variable_declaration().name();
         }
@@ -72,7 +73,7 @@ impl JSXTransformer {
             None,
             None,
             Some(f.new_string_literal(
-                alloc_str(self.current_source_file().file_name()),
+                alloc_str(self.base.factory().db, self.current_source_file().file_name()),
                 TokenFlags::None,
             )),
         );
@@ -81,7 +82,7 @@ impl JSXTransformer {
     }
 
     // jsx.go:58
-    fn get_jsx_factory_callee_primitive(&self, is_static_children: bool) -> &'static str {
+    fn get_jsx_factory_callee_primitive(&self, is_static_children: bool) -> &'db str {
         if self.compiler_options.jsx == JsxEmit::REACT_JSX_DEV {
             return "jsxDEV";
         }
@@ -92,18 +93,18 @@ impl JSXTransformer {
     }
 
     // jsx.go:68
-    fn get_jsx_factory_callee(&self, is_static_children: bool) -> P<Node> {
+    fn get_jsx_factory_callee(&self, is_static_children: bool) -> P<'db, Node<'db>> {
         let t = self.get_jsx_factory_callee_primitive(is_static_children);
         self.get_implicit_import_for_name(t)
     }
 
     // jsx.go:73
-    fn get_implicit_jsx_fragment_reference(&self) -> P<Node> {
+    fn get_implicit_jsx_fragment_reference(&self) -> P<'db, Node<'db>> {
         self.get_implicit_import_for_name("Fragment")
     }
 
     // jsx.go:77
-    fn get_implicit_import_for_name(&self, name: &'static str) -> P<Node> {
+    fn get_implicit_import_for_name(&self, name: &'db str) -> P<'db, Node<'db>> {
         let mut import_source = self.import_specifier.borrow().clone();
         if name != "createElement" {
             import_source = ast::get_jsx_runtime_import(&import_source, &self.compiler_options);
@@ -148,7 +149,7 @@ impl JSXTransformer {
     }
 
     // jsx.go:106
-    fn visit(&self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn visit(&self, node: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
         let node = node?;
         if !node.subtree_facts().intersects(SubtreeFacts::ContainsJsx) {
             return Some(node);
@@ -186,7 +187,7 @@ impl JSXTransformer {
 /*
  * The react jsx/jsxs transform falls back to `createElement` when an explicit `key` argument comes after a spread
  */
-fn has_key_after_props_spread(node: P<Node>) -> bool {
+fn has_key_after_props_spread<'db>(node: P<'db, Node<'db>>) -> bool {
     let mut spread = false;
     let mut opener = node;
     if node.kind() == Kind::JsxElement {
@@ -215,18 +216,18 @@ fn has_key_after_props_spread(node: P<Node>) -> bool {
     false
 }
 
-impl JSXTransformer {
+impl<'db> JSXTransformer<'db> {
     // jsx.go:157
-    fn should_use_create_element(&self, node: P<Node>) -> bool {
+    fn should_use_create_element(&self, node: P<'db, Node<'db>>) -> bool {
         self.import_specifier.borrow().is_empty() || has_key_after_props_spread(node)
     }
 }
 
 // jsx.go:161
-fn insert_statement_after_prologue<T: Copy>(
-    to: &mut Vec<P<Node>>,
-    statement: Option<P<Node>>,
-    is_prologue_directive: fn(T, P<Node>) -> bool,
+fn insert_statement_after_prologue<'db, T: Copy>(
+    to: &mut Vec<P<'db, Node<'db>>>,
+    statement: Option<P<'db, Node<'db>>>,
+    is_prologue_directive: fn(T, P<'db, Node<'db>>) -> bool,
     callee: T,
 ) {
     let Some(statement) = statement else {
@@ -243,9 +244,9 @@ fn insert_statement_after_prologue<T: Copy>(
     to.insert(statement_idx, statement);
 }
 
-impl JSXTransformer {
+impl<'db> JSXTransformer<'db> {
     // jsx.go:175
-    fn is_any_prologue_directive(&self, node: P<Node>) -> bool {
+    fn is_any_prologue_directive(&self, node: P<'db, Node<'db>>) -> bool {
         ast::is_prologue_directive(node)
             || self.emit_context().emit_flags(node).intersects(EmitFlags::CustomPrologue)
     }
@@ -253,20 +254,20 @@ impl JSXTransformer {
     // jsx.go:179
     fn insert_statement_after_custom_prologue(
         &self,
-        to: &mut Vec<P<Node>>,
-        statement: Option<P<Node>>,
+        to: &mut Vec<P<'db, Node<'db>>>,
+        statement: Option<P<'db, Node<'db>>>,
     ) {
         insert_statement_after_prologue(
             to,
             statement,
-            |tx: &JSXTransformer, n| tx.is_any_prologue_directive(n),
+            |tx: &JSXTransformer<'db>, n| tx.is_any_prologue_directive(n),
             self,
         );
     }
 }
 
 // jsx.go:183
-fn sort_import_specifiers(a: P<Node>, b: P<Node>) -> std::cmp::Ordering {
+fn sort_import_specifiers<'db>(a: P<'db, Node<'db>>, b: P<'db, Node<'db>>) -> std::cmp::Ordering {
     let res = stringutil::compare_strings_case_sensitive(
         a.property_name().unwrap().text(),
         b.property_name().unwrap().text(),
@@ -281,15 +282,15 @@ fn sort_import_specifiers(a: P<Node>, b: P<Node>) -> std::cmp::Ordering {
 }
 
 // jsx.go:191
-fn get_sorted_specifiers(m: &FxHashMap<String, P<Node>>) -> Vec<P<Node>> {
-    let mut res: Vec<P<Node>> = m.values().copied().collect();
+fn get_sorted_specifiers<'db>(m: &FxHashMap<String, P<'db, Node<'db>>>) -> Vec<P<'db, Node<'db>>> {
+    let mut res: Vec<P<'db, Node<'db>>> = m.values().copied().collect();
     res.sort_by(|a, b| sort_import_specifiers(*a, *b));
     res
 }
 
-impl JSXTransformer {
+impl<'db> JSXTransformer<'db> {
     // jsx.go:197
-    fn visit_source_file(&self, file: P<SourceFile>) -> P<Node> {
+    fn visit_source_file(&self, file: P<'db, SourceFile<'db>>) -> P<'db, Node<'db>> {
         if file.is_declaration_file() {
             return file.as_node();
         }
@@ -303,7 +304,7 @@ impl JSXTransformer {
         let f = self.factory();
         let mut visited = self.visitor().visit_each_child(Some(file.as_node())).unwrap();
         self.emit_context().add_emit_helper(visited, &self.emit_context().read_emit_helpers());
-        let mut statements: Vec<P<Node>> = visited.statements().to_vec();
+        let mut statements: Vec<P<'db, Node<'db>>> = visited.statements().to_vec();
         let mut statements_updated = false;
         if let Some(filename_declaration) = self.filename_declaration.get() {
             let s = f.new_variable_statement(
@@ -317,7 +318,7 @@ impl JSXTransformer {
             statements_updated = true;
         }
 
-        let imports: Vec<(String, FxHashMap<String, P<Node>>)> = self
+        let imports: Vec<(String, FxHashMap<String, P<'db, Node<'db>>>)> = self
             .utilized_implicit_runtime_imports
             .borrow()
             .iter()
@@ -326,7 +327,7 @@ impl JSXTransformer {
         if !imports.is_empty() {
             if ast::is_external_module(file) {
                 statements_updated = true;
-                let mut new_statements: Vec<P<Node>> = Vec::with_capacity(imports.len());
+                let mut new_statements: Vec<P<'db, Node<'db>>> = Vec::with_capacity(imports.len());
                 new_statements.extend(imports.iter().map(
                     |(import_source, import_specifiers_map)| {
                         let s = f.new_import_declaration(
@@ -338,7 +339,10 @@ impl JSXTransformer {
                                     f.new_node_list(get_sorted_specifiers(import_specifiers_map)),
                                 )),
                             )),
-                            f.new_string_literal(alloc_str(import_source), TokenFlags::None),
+                            f.new_string_literal(
+                                alloc_str(self.base.factory().db, import_source),
+                                TokenFlags::None,
+                            ),
                             None,
                         );
                         ast::set_parent_in_children(s);
@@ -350,10 +354,11 @@ impl JSXTransformer {
                 }
             } else if ast::is_external_or_common_js_module(file) {
                 statements_updated = true;
-                let mut new_statements: Vec<P<Node>> = Vec::with_capacity(imports.len());
+                let mut new_statements: Vec<P<'db, Node<'db>>> = Vec::with_capacity(imports.len());
                 for (import_source, import_specifiers_map) in &imports {
                     let sorted = get_sorted_specifiers(import_specifiers_map);
-                    let mut as_binding_elems: Vec<P<Node>> = Vec::with_capacity(sorted.len());
+                    let mut as_binding_elems: Vec<P<'db, Node<'db>>> =
+                        Vec::with_capacity(sorted.len());
                     as_binding_elems.extend(sorted.into_iter().map(|elem| {
                         f.new_binding_element(
                             None,
@@ -377,7 +382,7 @@ impl JSXTransformer {
                                     None,
                                     None,
                                     f.new_node_list(vec![f.new_string_literal(
-                                        alloc_str(import_source),
+                                        alloc_str(self.base.factory().db, import_source),
                                         TokenFlags::None,
                                     )]),
                                     NodeFlags::None,
@@ -414,7 +419,7 @@ impl JSXTransformer {
     }
 
     // jsx.go:280
-    fn visit_jsx_element(&self, element: P<Node>) -> P<Node> {
+    fn visit_jsx_element(&self, element: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let location = TextRange::new(
             scanner::skip_trivia(
                 self.current_source_file().text(),
@@ -434,7 +439,7 @@ impl JSXTransformer {
     }
 
     // jsx.go:289
-    fn visit_jsx_self_closing_element(&self, element: P<Node>) -> P<Node> {
+    fn visit_jsx_self_closing_element(&self, element: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let location = TextRange::new(
             scanner::skip_trivia(
                 self.current_source_file().text(),
@@ -449,7 +454,7 @@ impl JSXTransformer {
     }
 
     // jsx.go:298
-    fn visit_jsx_fragment(&self, fragment: P<Node>) -> P<Node> {
+    fn visit_jsx_fragment(&self, fragment: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let location = TextRange::new(
             scanner::skip_trivia(
                 self.current_source_file().text(),
@@ -471,8 +476,8 @@ impl JSXTransformer {
     // jsx.go:307
     fn convert_jsx_children_to_children_prop_object(
         &self,
-        children: &[P<Node>],
-    ) -> Option<P<Node>> {
+        children: &[P<'db, Node<'db>>],
+    ) -> Option<P<'db, Node<'db>>> {
         let prop = self.convert_jsx_children_to_children_prop_assignment(children)?;
         Some(
             self.factory()
@@ -481,7 +486,10 @@ impl JSXTransformer {
     }
 
     // jsx.go:315
-    fn transform_jsx_child_to_expression(&self, node: P<Node>) -> Option<P<Node>> {
+    fn transform_jsx_child_to_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let prev = self.in_jsx_child.get();
         self.set_in_child(true);
         // Go: tx.Visitor().Visit(node), the visitor's raw visit callback.
@@ -493,8 +501,8 @@ impl JSXTransformer {
     // jsx.go:322
     fn convert_jsx_children_to_children_prop_assignment(
         &self,
-        children: &[P<Node>],
-    ) -> Option<P<Node>> {
+        children: &[P<'db, Node<'db>>],
+    ) -> Option<P<'db, Node<'db>>> {
         let f = self.factory();
         let non_whitespce_children = ast::get_semantic_jsx_children(children);
         if non_whitespce_children.len() == 1
@@ -512,7 +520,7 @@ impl JSXTransformer {
         }
         // For multiple children in the children property array, don't set StartOnNewLine
         // on child elements — the array literal is single-line.
-        let mut results: Vec<P<Node>> = Vec::with_capacity(non_whitespce_children.len());
+        let mut results: Vec<P<'db, Node<'db>>> = Vec::with_capacity(non_whitespce_children.len());
         results.extend(non_whitespce_children.into_iter().filter_map(|child| {
             let res = self.transform_jsx_child_to_expression(child)?;
             self.emit_context().set_emit_flags(
@@ -534,7 +542,7 @@ impl JSXTransformer {
     }
 
     // jsx.go:348
-    fn get_tag_name(&self, node: P<Node>) -> P<Node> {
+    fn get_tag_name(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.factory();
         if node.kind() == Kind::JsxElement {
             self.get_tag_name(node.as_jsx_element().opening_element)
@@ -545,7 +553,10 @@ impl JSXTransformer {
             } else if ast::is_jsx_namespaced_name(tag_name) {
                 let nn = tag_name.as_jsx_namespaced_name();
                 f.new_string_literal(
-                    alloc_str(&format!("{}:{}", nn.namespace.text(), nn.name.text())),
+                    alloc_str(
+                        self.base.factory().db,
+                        &format!("{}:{}", nn.namespace.text(), nn.name.text()),
+                    ),
                     TokenFlags::None,
                 )
             } else {
@@ -559,20 +570,20 @@ impl JSXTransformer {
     // jsx.go:367
     fn visit_jsx_opening_like_element_jsx(
         &self,
-        element: P<Node>,
-        children: Option<P<NodeList>>,
+        element: P<'db, Node<'db>>,
+        children: Option<P<'db, NodeList<'db>>>,
         location: TextRange,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let tag_name = self.get_tag_name(element);
-        let mut children_prop: Option<P<Node>> = None;
+        let mut children_prop: Option<P<'db, Node<'db>>> = None;
         if let Some(children) = children
             && !children.nodes().is_empty()
         {
             children_prop = self.convert_jsx_children_to_children_prop_assignment(children.nodes());
         }
-        let mut key_attr: Option<P<Node>> = None;
-        let mut attrs: Vec<P<Node>> = element.attributes().unwrap().properties().to_vec();
+        let mut key_attr: Option<P<'db, Node<'db>>> = None;
+        let mut attrs: Vec<P<'db, Node<'db>>> = element.attributes().unwrap().properties().to_vec();
         for (i, p) in attrs.iter().enumerate() {
             let p = *p;
             if p.kind() == Kind::JsxAttribute
@@ -585,7 +596,7 @@ impl JSXTransformer {
             }
         }
         let object = if attrs.is_empty() {
-            let mut object_children: Vec<P<Node>> = Vec::new();
+            let mut object_children: Vec<P<'db, Node<'db>>> = Vec::new();
             if let Some(children_prop) = children_prop {
                 object_children.push(children_prop);
             }
@@ -601,9 +612,9 @@ impl JSXTransformer {
     // jsx.go:402
     fn transform_jsx_attributes_to_object_props(
         &self,
-        attrs: &[P<Node>],
-        children_prop: Option<P<Node>>,
-    ) -> P<Node> {
+        attrs: &[P<'db, Node<'db>>],
+        children_prop: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let target = self.compiler_options.get_emit_script_target();
         if target >= ScriptTarget::ES2018 {
             // target has object spreads, can keep as-is
@@ -619,12 +630,12 @@ impl JSXTransformer {
     // jsx.go:411
     fn transform_jsx_attributes_to_expression(
         &self,
-        attrs: &[P<Node>],
-        children_prop: Option<P<Node>>,
-    ) -> P<Node> {
+        attrs: &[P<'db, Node<'db>>],
+        children_prop: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
-        let mut expressions: Vec<P<Node>> = Vec::with_capacity(2);
-        let mut properties: Vec<P<Node>> = Vec::with_capacity(attrs.len());
+        let mut expressions: Vec<P<'db, Node<'db>>> = Vec::with_capacity(2);
+        let mut properties: Vec<P<'db, Node<'db>>> = Vec::with_capacity(attrs.len());
 
         for attr in attrs {
             let attr = *attr;
@@ -676,8 +687,8 @@ impl JSXTransformer {
     // jsx.go:456
     fn combine_properties_into_new_expression(
         &self,
-        expressions: &mut Vec<P<Node>>,
-        props: &mut Vec<P<Node>>,
+        expressions: &mut Vec<P<'db, Node<'db>>>,
+        props: &mut Vec<P<'db, Node<'db>>>,
     ) {
         if props.is_empty() {
             return;
@@ -692,10 +703,10 @@ impl JSXTransformer {
     // jsx.go:465
     fn transform_jsx_attributes_to_props(
         &self,
-        attrs: &[P<Node>],
-        children_prop: Option<P<Node>>,
-    ) -> Vec<P<Node>> {
-        let mut props: Vec<P<Node>> = Vec::with_capacity(attrs.len());
+        attrs: &[P<'db, Node<'db>>],
+        children_prop: Option<P<'db, Node<'db>>>,
+    ) -> Vec<P<'db, Node<'db>>> {
+        let mut props: Vec<P<'db, Node<'db>>> = Vec::with_capacity(attrs.len());
         props = attrs.iter().fold(props, |mut props, attr| {
             let attr = *attr;
             if attr.kind() == Kind::JsxSpreadAttribute {
@@ -715,7 +726,7 @@ impl JSXTransformer {
 }
 
 // jsx.go:481
-fn has_proto(obj: P<Node>) -> bool {
+fn has_proto<'db>(obj: P<'db, Node<'db>>) -> bool {
     obj.properties().iter().any(|p| {
         let p = *p;
         ast::is_property_assignment(p)
@@ -724,9 +735,12 @@ fn has_proto(obj: P<Node>) -> bool {
     })
 }
 
-impl JSXTransformer {
+impl<'db> JSXTransformer<'db> {
     // jsx.go:490
-    fn transform_jsx_spread_attributes_to_props(&self, node: P<Node>) -> Vec<P<Node>> {
+    fn transform_jsx_spread_attributes_to_props(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         let expression = node.as_jsx_spread_attribute().expression;
         if ast::is_object_literal_expression(expression) && !has_proto(expression) {
             let (res, _) = self.visitor().visit_slice(expression.properties());
@@ -737,7 +751,10 @@ impl JSXTransformer {
     }
 
     // jsx.go:498
-    fn transform_jsx_attribute_to_object_literal_element(&self, node: P<Node>) -> P<Node> {
+    fn transform_jsx_attribute_to_object_literal_element(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let name = self.get_attribute_name(node);
         let expression =
             self.transform_jsx_attribute_initializer(node.as_jsx_attribute().initializer);
@@ -750,7 +767,7 @@ impl JSXTransformer {
      * these emit into an object literal property name, we don't need to be worried
      * about keywords, just non-identifier characters
      */
-    fn get_attribute_name(&self, node: P<Node>) -> P<Node> {
+    fn get_attribute_name(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let name = node.as_jsx_attribute().name;
         if ast::is_identifier(name) {
             let text = name.text();
@@ -762,13 +779,19 @@ impl JSXTransformer {
         // must be jsx namespace
         let nn = name.as_jsx_namespaced_name();
         self.factory().new_string_literal(
-            alloc_str(&format!("{}:{}", nn.namespace.text(), nn.name.text())),
+            alloc_str(
+                self.base.factory().db,
+                &format!("{}:{}", nn.namespace.text(), nn.name.text()),
+            ),
             TokenFlags::None,
         )
     }
 
     // jsx.go:524
-    fn transform_jsx_attribute_initializer(&self, node: Option<P<Node>>) -> P<Node> {
+    fn transform_jsx_attribute_initializer(
+        &self,
+        node: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let Some(node) = node else {
             return f.new_true_expression();
@@ -777,7 +800,10 @@ impl JSXTransformer {
             // Always recreate the literal to escape any escape sequences or newlines which may be in the original jsx string and which
             // Need to be escaped to be handled correctly in a normal string
             let token_flags = node.as_string_literal().literal_like_node_base.token_flags.get();
-            let res = f.new_string_literal(alloc_str(&decode_entities(node.text())), token_flags);
+            let res = f.new_string_literal(
+                alloc_str(self.base.factory().db, &decode_entities(node.text())),
+                token_flags,
+            );
             res.set_loc(node.loc());
             // Preserve the original quote style (single vs double quotes)
             res.as_string_literal().literal_like_node_base.token_flags.set(token_flags);
@@ -802,14 +828,14 @@ impl JSXTransformer {
     // jsx.go:550
     fn visit_jsx_opening_like_element_or_fragment_jsx(
         &self,
-        tag_name: P<Node>,
-        object: P<Node>,
-        key_attr: Option<P<Node>>,
-        children: Option<P<NodeList>>,
+        tag_name: P<'db, Node<'db>>,
+        object: P<'db, Node<'db>>,
+        key_attr: Option<P<'db, Node<'db>>>,
+        children: Option<P<'db, NodeList<'db>>>,
         location: TextRange,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
-        let mut non_whitespace_children: Vec<P<Node>> = Vec::new();
+        let mut non_whitespace_children: Vec<P<'db, Node<'db>>> = Vec::new();
         if let Some(children) = children {
             non_whitespace_children = ast::get_semantic_jsx_children(children.nodes());
         }
@@ -817,7 +843,7 @@ impl JSXTransformer {
             || (non_whitespace_children.len() == 1
                 && ast::is_jsx_expression(non_whitespace_children[0])
                 && non_whitespace_children[0].as_jsx_expression().dot_dot_dot_token.is_some());
-        let mut args: Vec<P<Node>> = Vec::with_capacity(3);
+        let mut args: Vec<P<'db, Node<'db>>> = Vec::with_capacity(3);
         args.push(tag_name);
         args.push(object);
         // function jsx(type, config, maybeKey) {}
@@ -860,7 +886,7 @@ impl JSXTransformer {
                             None,
                             None,
                             f.new_numeric_literal(
-                                alloc_str(&(line as i64 + 1).to_string()),
+                                alloc_str(self.base.factory().db, &(line as i64 + 1).to_string()),
                                 TokenFlags::None,
                             ),
                         ),
@@ -870,7 +896,7 @@ impl JSXTransformer {
                             None,
                             None,
                             f.new_numeric_literal(
-                                alloc_str(&(col as i64 + 1).to_string()),
+                                alloc_str(self.base.factory().db, &(col as i64 + 1).to_string()),
                                 TokenFlags::None,
                             ),
                         ),
@@ -901,11 +927,11 @@ impl JSXTransformer {
     // jsx.go:605
     fn visit_jsx_opening_fragment_jsx(
         &self,
-        _fragment: P<Node>,
-        children: Option<P<NodeList>>,
+        _fragment: P<'db, Node<'db>>,
+        children: Option<P<'db, NodeList<'db>>>,
         location: TextRange,
-    ) -> P<Node> {
-        let mut children_props: Option<P<Node>> = None;
+    ) -> P<'db, Node<'db>> {
+        let mut children_props: Option<P<'db, Node<'db>>> = None;
         if let Some(children) = children
             && !children.nodes().is_empty()
             && let Some(result) =
@@ -929,14 +955,18 @@ impl JSXTransformer {
     }
 
     // jsx.go:625
-    fn create_react_namespace(&self, react_namespace: &str, parent: P<Node>) -> P<Node> {
+    fn create_react_namespace(
+        &self,
+        react_namespace: &str,
+        parent: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         // To ensure the emit resolver can properly resolve the namespace, we need to
         // treat this identifier as if it were a source tree node by clearing the `Synthesized`
         // flag and setting a parent node. TODO: Is this still true? The emit resolver is supposed to be
         // hardened aginast this, so long as the node retains original node pointers back to a parsed node
         let f = self.factory();
         let react_namespace = if react_namespace.is_empty() { "React" } else { react_namespace };
-        let react = f.new_identifier(alloc_str(react_namespace));
+        let react = f.new_identifier(alloc_str(self.base.factory().db, react_namespace));
         react.set_flags(react.flags() & !NodeFlags::Synthesized);
 
         // Set the parent that is in parse tree
@@ -960,9 +990,9 @@ impl JSXTransformer {
     // jsx.go:651
     fn create_jsx_factory_expression_from_entity_name(
         &self,
-        e: P<Node>,
-        parent: P<Node>,
-    ) -> P<Node> {
+        e: P<'db, Node<'db>>,
+        parent: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         if ast::is_qualified_name(e) {
             let left = self
                 .create_jsx_factory_expression_from_entity_name(e.as_qualified_name().left, parent);
@@ -980,10 +1010,10 @@ impl JSXTransformer {
     // jsx.go:660
     fn create_jsx_pseudo_factory_expression(
         &self,
-        parent: P<Node>,
-        e: Option<P<Node>>,
-        target: &'static str,
-    ) -> P<Node> {
+        parent: P<'db, Node<'db>>,
+        e: Option<P<'db, Node<'db>>>,
+        target: &'db str,
+    ) -> P<'db, Node<'db>> {
         if let Some(e) = e {
             return self.create_jsx_factory_expression_from_entity_name(e, parent);
         }
@@ -996,13 +1026,16 @@ impl JSXTransformer {
     }
 
     // jsx.go:672
-    fn create_jsx_factory_expression(&self, parent: P<Node>) -> P<Node> {
+    fn create_jsx_factory_expression(&self, parent: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let e = self.emit_resolver.get_jsx_factory_entity(self.current_source_file().as_node());
         self.create_jsx_pseudo_factory_expression(parent, e, "createElement")
     }
 
     // jsx.go:677
-    fn create_jsx_fragment_factory_expression(&self, parent: P<Node>) -> P<Node> {
+    fn create_jsx_fragment_factory_expression(
+        &self,
+        parent: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let e = self
             .emit_resolver
             .get_jsx_fragment_factory_entity(self.current_source_file().as_node());
@@ -1012,10 +1045,10 @@ impl JSXTransformer {
     // jsx.go:682
     fn visit_jsx_opening_like_element_create_element(
         &self,
-        element: P<Node>,
-        children: Option<P<NodeList>>,
+        element: P<'db, Node<'db>>,
+        children: Option<P<'db, NodeList<'db>>>,
         location: TextRange,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let tag_name = self.get_tag_name(element);
         let attrs = element.attributes().unwrap().properties();
@@ -1031,7 +1064,7 @@ impl JSXTransformer {
             self.get_implicit_import_for_name("createElement")
         };
 
-        let mut new_children: Vec<P<Node>> = Vec::new();
+        let mut new_children: Vec<P<'db, Node<'db>>> = Vec::new();
         if let Some(children) = children {
             new_children.extend(
                 children.nodes().iter().filter_map(|&c| self.transform_jsx_child_to_expression(c)),
@@ -1045,7 +1078,7 @@ impl JSXTransformer {
             }
         }
 
-        let mut args: Vec<P<Node>> = Vec::with_capacity(new_children.len() + 2);
+        let mut args: Vec<P<'db, Node<'db>>> = Vec::with_capacity(new_children.len() + 2);
         args.push(tag_name);
         args.push(object_properties);
         args.extend(new_children);
@@ -1063,15 +1096,15 @@ impl JSXTransformer {
     // jsx.go:736
     fn visit_jsx_opening_fragment_create_element(
         &self,
-        fragment: P<Node>,
-        children: Option<P<NodeList>>,
+        fragment: P<'db, Node<'db>>,
+        children: Option<P<'db, NodeList<'db>>>,
         location: TextRange,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let tag_name = self.create_jsx_fragment_factory_expression(fragment);
         let callee = self.create_jsx_factory_expression(fragment);
 
-        let mut new_children: Vec<P<Node>> = Vec::new();
+        let mut new_children: Vec<P<'db, Node<'db>>> = Vec::new();
         if let Some(children) = children {
             new_children.extend(
                 children.nodes().iter().filter_map(|&c| self.transform_jsx_child_to_expression(c)),
@@ -1085,7 +1118,7 @@ impl JSXTransformer {
             }
         }
 
-        let mut args: Vec<P<Node>> = Vec::with_capacity(new_children.len() + 2);
+        let mut args: Vec<P<'db, Node<'db>>> = Vec::with_capacity(new_children.len() + 2);
         args.push(tag_name);
         args.push(f.new_keyword_expression(Kind::NullKeyword));
         args.extend(new_children);
@@ -1101,12 +1134,15 @@ impl JSXTransformer {
     }
 
     // jsx.go:777
-    fn visit_jsx_text(&self, text: P<Node>) -> Option<P<Node>> {
+    fn visit_jsx_text(&self, text: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let fixed = fixup_whitespace_and_decode_entities(text.as_jsx_text().text());
         if fixed.is_empty() {
             return None;
         }
-        Some(self.factory().new_string_literal(alloc_str(&fixed), TokenFlags::None))
+        Some(
+            self.factory()
+                .new_string_literal(alloc_str(self.base.factory().db, &fixed), TokenFlags::None),
+        )
     }
 }
 
@@ -1186,9 +1222,9 @@ fn fixup_whitespace_and_decode_entities(text: &str) -> String {
     acc
 }
 
-impl JSXTransformer {
+impl<'db> JSXTransformer<'db> {
     // jsx.go:852
-    fn visit_jsx_expression(&self, expression: P<Node>) -> Option<P<Node>> {
+    fn visit_jsx_expression(&self, expression: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let e = self.visit(expression.as_jsx_expression().expression);
         if expression.as_jsx_expression().dot_dot_dot_token.is_some() {
             return Some(self.factory().new_spread_element(e.unwrap()));

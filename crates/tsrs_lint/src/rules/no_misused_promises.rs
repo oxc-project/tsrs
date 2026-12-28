@@ -57,12 +57,12 @@ impl ChecksVoidReturn {
     }
 }
 
-pub struct NoMisusedPromises {
+pub struct NoMisusedPromises<'db> {
     checks_conditionals: bool,
     flag_unions: FlagUnions,
     checks_spreads: bool,
     void_return: Option<ChecksVoidReturn>,
-    checked_nodes: FxHashSet<P<Node>>,
+    checked_nodes: FxHashSet<P<'db, Node<'db>>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -128,26 +128,26 @@ impl MessageId {
 }
 
 #[derive(Clone, Copy)]
-struct VoidExpectation {
-    declaration: P<Node>,
-    ty: P<Type>,
+struct VoidExpectation<'db> {
+    declaration: P<'db, Node<'db>>,
+    ty: P<'db, Type<'db>>,
 }
 
-fn local_expectation_for_declaration(
-    context: &RuleContext<'_>,
-    declaration: Option<P<Node>>,
-    ty: P<Type>,
-) -> Option<VoidExpectation> {
+fn local_expectation_for_declaration<'db>(
+    context: &RuleContext<'db, '_>,
+    declaration: Option<P<'db, Node<'db>>>,
+    ty: P<'db, Type<'db>>,
+) -> Option<VoidExpectation<'db>> {
     declaration
         .filter(|&node| ast::get_source_file_of_node(node) == Some(context.source_file))
         .map(|declaration| VoidExpectation { declaration, ty })
 }
 
-fn local_expectation_for_symbol(
-    context: &RuleContext<'_>,
-    symbol: Option<P<Symbol>>,
-    ty: P<Type>,
-) -> Option<VoidExpectation> {
+fn local_expectation_for_symbol<'db>(
+    context: &RuleContext<'db, '_>,
+    symbol: Option<P<'db, Symbol<'db>>>,
+    ty: P<'db, Type<'db>>,
+) -> Option<VoidExpectation<'db>> {
     let symbol = symbol?;
     symbol
         .value_declaration()
@@ -156,7 +156,7 @@ fn local_expectation_for_symbol(
         .find_map(|node| local_expectation_for_declaration(context, Some(node), ty))
 }
 
-fn promise_range(context: &RuleContext<'_>, node: P<Node>) -> Range {
+fn promise_range<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> Range {
     let node = ast::skip_parentheses(node);
     if ast::is_function_like(node) {
         if let Some(annotation) = node.type_node() {
@@ -172,12 +172,12 @@ fn promise_range(context: &RuleContext<'_>, node: P<Node>) -> Range {
     trim_node_range(context.source_file, node)
 }
 
-fn build_diagnostic(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
+fn build_diagnostic<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
     range: Range,
     message: RuleMessage,
-    expectation: Option<VoidExpectation>,
+    expectation: Option<VoidExpectation<'db>>,
 ) -> Diagnostic {
     let ty = context.checker.get_type_at_location(node);
     let description = if ast::is_function_like(ast::skip_parentheses(node))
@@ -215,24 +215,23 @@ fn build_diagnostic(
     diagnostic
 }
 
-fn report_node(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
+fn report_node<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
     message: RuleMessage,
-    expectation: Option<VoidExpectation>,
+    expectation: Option<VoidExpectation<'db>>,
 ) {
     let range = promise_range(context, node);
     let diagnostic = build_diagnostic(context, node, range, message, expectation);
     context.report_diagnostic(diagnostic);
 }
 
-fn local_property_expectation(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    ty: P<Type>,
-) -> Option<VoidExpectation> {
-    // `name.text()` panics on a computed name.
-    let name = node.name().filter(|&name| !ast::is_computed_property_name(name))?;
+fn local_property_expectation<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    ty: P<'db, Type<'db>>,
+) -> Option<VoidExpectation<'db>> {
+    let name = node.name()?;
     let parent = node.parent().filter(|parent| parent.kind() == Kind::ObjectLiteralExpression)?;
     let object_type = context.checker.get_contextual_type(parent, ContextFlags::None)?;
     let symbol = context.checker.get_property_of_type(object_type, name.text());
@@ -240,16 +239,16 @@ fn local_property_expectation(
 }
 
 #[derive(Default)]
-struct VoidArguments {
+struct VoidArguments<'db> {
     thenable_indices: Vec<usize>,
     void_indices: Vec<usize>,
-    expectations: FxHashMap<usize, VoidExpectation>,
+    expectations: FxHashMap<usize, VoidExpectation<'db>>,
 }
 
-fn any_signature_is_thenable_type(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    t: P<Type>,
+fn any_signature_is_thenable_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    t: P<'db, Type<'db>>,
 ) -> bool {
     context.checker.get_signatures_of_type(t, SignatureKind::Call).iter().any(|&signature| {
         let t = context.checker.get_return_type_of_signature(signature);
@@ -257,7 +256,7 @@ fn any_signature_is_thenable_type(
     })
 }
 
-fn returns_thenable(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn returns_thenable<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> bool {
     let t = context.checker.get_type_at_location(node);
     let apparent = context.checker.get_apparent_type(t);
     union_type_parts(&apparent)
@@ -265,7 +264,11 @@ fn returns_thenable(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
         .any(|&part| any_signature_is_thenable_type(context, node, part))
 }
 
-fn is_function_param(context: &mut RuleContext<'_>, parameter: P<Symbol>, node: P<Node>) -> bool {
+fn is_function_param<'db>(
+    context: &mut RuleContext<'db, '_>,
+    parameter: P<'db, Symbol<'db>>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let Some(t) = context.checker.get_type_of_symbol_at_location(parameter, Some(node)) else {
         return false;
     };
@@ -275,7 +278,7 @@ fn is_function_param(context: &mut RuleContext<'_>, parameter: P<Symbol>, node: 
         .any(|&part| !context.checker.get_signatures_of_type(part, SignatureKind::Call).is_empty())
 }
 
-fn is_always_thenable(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn is_always_thenable<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> bool {
     let t = context.checker.get_type_at_location(node);
     let apparent = context.checker.get_apparent_type(t);
     for &part in union_type_parts(&apparent) {
@@ -308,13 +311,16 @@ fn is_always_thenable(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
     true
 }
 
-fn is_sometimes_thenable(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn is_sometimes_thenable<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> bool {
     let t = context.checker.get_type_at_location(node);
     let apparent = context.checker.get_apparent_type(t);
     union_type_parts(&apparent).iter().any(|&part| is_thenable_type(context.checker, node, part))
 }
 
-fn has_matching_promise_type_argument(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn has_matching_promise_type_argument<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let t = context.checker.get_type_at_location(node);
     let apparent = context.checker.get_apparent_type(t);
     let constituents = union_type_parts(&apparent);
@@ -339,10 +345,12 @@ fn has_matching_promise_type_argument(context: &mut RuleContext<'_>, node: P<Nod
         };
         awaited_types.extend_from_slice(union_type_parts(&awaited));
     }
-    let non_promise_set: FxHashSet<P<Type>> = non_promise_types.iter().copied().collect();
-    let awaited_set: FxHashSet<P<Type>> = awaited_types.iter().copied().collect();
+    let non_promise_set: FxHashSet<P<'db, Type<'db>>> = non_promise_types.iter().copied().collect();
+    let awaited_set: FxHashSet<P<'db, Type<'db>>> = awaited_types.iter().copied().collect();
     let mut has_equivalent_type =
-        |t: P<Type>, candidates: &[P<Type>], candidate_set: &FxHashSet<P<Type>>| {
+        |t: P<'db, Type<'db>>,
+         candidates: &[P<'db, Type<'db>>],
+         candidate_set: &FxHashSet<P<'db, Type<'db>>>| {
             candidate_set.contains(&t)
                 || candidates.iter().any(|&candidate| {
                     context.checker.is_type_assignable_to(t, candidate)
@@ -355,11 +363,11 @@ fn has_matching_promise_type_argument(context: &mut RuleContext<'_>, node: P<Nod
             .all(|&awaited| has_equivalent_type(awaited, &non_promise_types, &non_promise_set))
 }
 
-fn get_member_if_exists(
-    context: &mut RuleContext<'_>,
-    t: P<Type>,
+fn get_member_if_exists<'db>(
+    context: &mut RuleContext<'db, '_>,
+    t: P<'db, Type<'db>>,
     name: &str,
-) -> Option<P<Symbol>> {
+) -> Option<P<'db, Symbol<'db>>> {
     if let Some(member) =
         t.symbol().and_then(|symbol| symbol.members()).and_then(|members| members.lookup(name))
     {
@@ -368,10 +376,27 @@ fn get_member_if_exists(
     context.checker.get_property_of_type(t, name)
 }
 
-fn is_void_returning_function_type(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    t: P<Type>,
+fn visit_function_type_parts<'db>(
+    context: &mut RuleContext<'db, '_>,
+    t: P<'db, Type<'db>>,
+    visit: &mut impl FnMut(&mut RuleContext<'db, '_>, P<'db, Type<'db>>) -> bool,
+) -> bool {
+    let t = context.checker.get_reduced_apparent_type(t);
+    if t.flags().intersects(TypeFlags::Union) {
+        for &part in t.as_union_type().types() {
+            if !visit_function_type_parts(context, part, visit) {
+                return false;
+            }
+        }
+        return true;
+    }
+    visit(context, t)
+}
+
+fn is_void_returning_function_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    t: P<'db, Type<'db>>,
 ) -> bool {
     let mut had_void_return = false;
     if !visit_function_type_parts(context, t, &mut |context, part| {
@@ -389,23 +414,23 @@ fn is_void_returning_function_type(
     had_void_return
 }
 
-fn is_thenable_returning_function_type(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    t: P<Type>,
+fn is_thenable_returning_function_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    t: P<'db, Type<'db>>,
 ) -> bool {
     !visit_function_type_parts(context, t, &mut |context, part| {
         !any_signature_is_thenable_type(context, node, part)
     })
 }
 
-fn check_thenable_or_void_argument(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    t: P<Type>,
+fn check_thenable_or_void_argument<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    t: P<'db, Type<'db>>,
     index: usize,
-    arguments: &mut VoidArguments,
-    declaration: Option<P<Node>>,
+    arguments: &mut VoidArguments<'db>,
+    declaration: Option<P<'db, Node<'db>>>,
     from_contextual_type: bool,
 ) {
     let callee = node.expression().unwrap();
@@ -435,7 +460,10 @@ fn check_thenable_or_void_argument(
     }
 }
 
-fn void_function_arguments(context: &mut RuleContext<'_>, node: P<Node>) -> VoidArguments {
+fn void_function_arguments<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> VoidArguments<'db> {
     if node.arguments().is_empty() {
         return VoidArguments::default();
     }
@@ -506,48 +534,7 @@ fn void_function_arguments(context: &mut RuleContext<'_>, node: P<Node>) -> Void
     result
 }
 
-fn is_promise_finally_method(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
-    let expression = node.expression().unwrap();
-    let callee = ast::skip_parentheses(expression);
-    if !ast::is_access_expression(callee)
-        || (callee != expression && ast::is_optional_chain(callee))
-        || get_static_member_access_value(context.checker, callee).as_deref() != Some("finally")
-    {
-        return false;
-    }
-    let t = get_constrained_type_at_location(context.checker, callee.expression().unwrap());
-    is_builtin_symbol_like(context.program, context.checker, t, &["Promise"])
-}
-
-fn has_dispose_member_matching(
-    context: &mut RuleContext<'_>,
-    node: P<Node>,
-    t: P<Type>,
-    matches: fn(&mut RuleContext<'_>, P<Node>, P<Type>) -> bool,
-) -> bool {
-    let apparent = context.checker.get_apparent_type(t);
-    for &part in union_type_parts(&apparent) {
-        let Some(symbol) = get_well_known_symbol_property_of_type(context.checker, part, "dispose")
-        else {
-            continue;
-        };
-        let t = context
-            .checker
-            .get_type_of_symbol_at_location(symbol, Some(node))
-            .expect("dispose member type");
-        if matches(context, node, t) {
-            return true;
-        }
-    }
-    false
-}
-
-fn initializer_dispose_returns_thenable(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
-    let t = context.checker.get_type_at_location(node);
-    has_dispose_member_matching(context, node, t, is_thenable_returning_function_type)
-}
-
-fn is_possibly_function_type(node: P<Node>) -> bool {
+fn is_possibly_function_type<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::ConditionalType
         | Kind::ConstructorType
@@ -572,7 +559,7 @@ fn is_possibly_function_type(node: P<Node>) -> bool {
     }
 }
 
-impl NoMisusedPromises {
+impl<'db> NoMisusedPromises<'db> {
     pub fn new(options: &Value) -> Result<Self, String> {
         let object = match options {
             Value::Null => None,
@@ -606,8 +593,8 @@ impl NoMisusedPromises {
 
     fn check_conditional(
         &mut self,
-        context: &mut RuleContext<'_>,
-        node: Option<P<Node>>,
+        context: &mut RuleContext<'db, '_>,
+        node: Option<P<'db, Node<'db>>>,
         is_test: bool,
     ) {
         let Some(node) = node else {
@@ -636,7 +623,7 @@ impl NoMisusedPromises {
         }
     }
 
-    fn check_array_predicates(context: &mut RuleContext<'_>, node: P<Node>) {
+    fn check_array_predicates(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
         let Some(parent) = node.parent().filter(|parent| parent.kind() == Kind::CallExpression)
         else {
             return;
@@ -652,9 +639,9 @@ impl NoMisusedPromises {
     }
 
     fn check_heritage_type_for_member_returning_void(
-        context: &mut RuleContext<'_>,
-        node: P<Node>,
-        heritage: P<Type>,
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+        heritage: P<'db, Type<'db>>,
         name: &str,
     ) {
         let Some(member) = get_member_if_exists(context, heritage, name) else {
@@ -683,7 +670,10 @@ impl NoMisusedPromises {
         );
     }
 
-    fn check_class_like_or_interface_node(context: &mut RuleContext<'_>, node: P<Node>) {
+    fn check_class_like_or_interface_node(
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+    ) {
         let Some(clauses) = get_heritage_clauses(node) else {
             return;
         };
@@ -726,7 +716,7 @@ impl NoMisusedPromises {
         }
     }
 
-    fn check_jsx_attribute(context: &mut RuleContext<'_>, node: P<Node>) {
+    fn check_jsx_attribute(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
         let Some(initializer) =
             node.initializer().filter(|initializer| initializer.kind() == Kind::JsxExpression)
         else {
@@ -750,10 +740,7 @@ impl NoMisusedPromises {
         }
     }
 
-    fn check_arguments(context: &mut RuleContext<'_>, node: P<Node>) {
-        if node.kind() == Kind::CallExpression && is_promise_finally_method(context, node) {
-            return;
-        }
+    fn check_arguments(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
         let void_arguments = void_function_arguments(context, node);
         if void_arguments.void_indices.is_empty() {
             return;
@@ -770,7 +757,7 @@ impl NoMisusedPromises {
         }
     }
 
-    fn check_property(context: &mut RuleContext<'_>, node: P<Node>) {
+    fn check_property(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
         match node.kind() {
             Kind::PropertyAssignment => {
                 let initializer = node.initializer().unwrap();
@@ -846,7 +833,7 @@ impl NoMisusedPromises {
         }
     }
 
-    fn check_return_statement(context: &mut RuleContext<'_>, node: P<Node>) {
+    fn check_return_statement(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
         let Some(expression) = node.expression() else {
             return;
         };
@@ -894,7 +881,7 @@ impl NoMisusedPromises {
         }
     }
 
-    fn check_assignment(context: &mut RuleContext<'_>, node: P<Node>) {
+    fn check_assignment(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
         let expression = node.as_binary_expression();
         let t = context.checker.get_type_at_location(expression.left);
         if is_void_returning_function_type(context, expression.left, t)
@@ -915,8 +902,8 @@ impl NoMisusedPromises {
         }
     }
 
-    fn check_variable_declaration(context: &mut RuleContext<'_>, node: P<Node>) {
-        let Some(initializer) = node.initializer() else {
+    fn check_variable_declaration(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
+        let (Some(initializer), Some(annotation)) = (node.initializer(), node.type_node()) else {
             return;
         };
         if ast::is_var_using(node) && initializer_dispose_returns_thenable(context, initializer) {
@@ -953,7 +940,7 @@ impl NoMisusedPromises {
     }
 }
 
-impl Rule for NoMisusedPromises {
+impl<'db> Rule<'db> for NoMisusedPromises<'db> {
     fn listens_to(&self, listener: Listener) -> bool {
         let Listener::Enter(kind) = listener else {
             return false;
@@ -994,7 +981,7 @@ impl Rule for NoMisusedPromises {
         })
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         match node.kind() {
             Kind::BinaryExpression => {
                 if self.checks_conditionals && ast::is_logical_or_coalescing_binary_expression(node)

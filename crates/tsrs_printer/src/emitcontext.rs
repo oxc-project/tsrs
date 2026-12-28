@@ -14,17 +14,17 @@ use crate::*;
 //
 // Each worker shares its context across the builder, transforms and printer.
 // Visitors own the context while factory hooks hold weak backreferences.
-pub struct EmitContext {
-    pub factory: NodeFactory, // Required. The NodeFactory to use to create new nodes
-    auto_generate: RefCell<FxHashMap<P<Node>, AutoGenerateInfo>>,
-    text_source: RefCell<FxHashMap<P<Node>, P<Node>>>,
-    original: RefCell<FxHashMap<P<Node>, P<Node>>>,
-    emit_nodes: RefCell<FxHashMap<P<Node>, EmitNode>>,
-    display: RefCell<FxHashMap<P<Node>, P<NodeList>>>,
-    assigned_name: RefCell<FxHashMap<P<Node>, P<Node>>>,
-    class_this: RefCell<FxHashMap<P<Node>, P<Node>>>,
-    var_scope_stack: RefCell<Stack<Rc<RefCell<VarScope>>>>,
-    let_scope_stack: RefCell<Stack<Rc<RefCell<VarScope>>>>,
+pub struct EmitContext<'db> {
+    pub factory: NodeFactory<'db>, // Required. The NodeFactory to use to create new nodes
+    auto_generate: RefCell<FxHashMap<P<'db, Node<'db>>, AutoGenerateInfo<'db>>>,
+    text_source: RefCell<FxHashMap<P<'db, Node<'db>>, P<'db, Node<'db>>>>,
+    original: RefCell<FxHashMap<P<'db, Node<'db>>, P<'db, Node<'db>>>>,
+    emit_nodes: RefCell<FxHashMap<P<'db, Node<'db>>, EmitNode<'db>>>,
+    display: RefCell<FxHashMap<P<'db, Node<'db>>, P<'db, NodeList<'db>>>>,
+    assigned_name: RefCell<FxHashMap<P<'db, Node<'db>>, P<'db, Node<'db>>>>,
+    class_this: RefCell<FxHashMap<P<'db, Node<'db>>, P<'db, Node<'db>>>>,
+    var_scope_stack: RefCell<Stack<Rc<RefCell<VarScope<'db>>>>>,
+    let_scope_stack: RefCell<Stack<Rc<RefCell<VarScope<'db>>>>>,
     emit_helpers: RefCell<OrderedSet<SP<EmitHelper>>>,
 }
 
@@ -39,30 +39,16 @@ bitflags::bitflags! {
 }
 
 #[derive(Default)]
-pub struct VarScope {
-    variables: Vec<P<Node>>,
-    functions: Vec<P<Node>>,
+pub struct VarScope<'db> {
+    variables: Vec<P<'db, Node<'db>>>,
+    functions: Vec<P<'db, Node<'db>>>,
     flags: environmentFlags,
-    initialization_statements: Vec<P<Node>>,
+    initialization_statements: Vec<P<'db, Node<'db>>>,
 }
 
-pub fn new_emit_context() -> Rc<EmitContext> {
-    new_emit_context_in(false)
-}
-
-/// Places temporary emit nodes in the current scratch region.
-///
-/// The context and its side tables are owned by the current worker. Its
-/// factory allocates nodes in the scratch region used by this file.
-///
-/// Without an entered scratch region it is `new_emit_context`.
-pub fn new_scratch_emit_context() -> Rc<EmitContext> {
-    new_emit_context_in(true)
-}
-
-fn new_emit_context_in(scratch: bool) -> Rc<EmitContext> {
+pub fn new_emit_context(db: tsrs_ast::Db<'_>) -> Rc<EmitContext<'_>> {
     Rc::new_cyclic(|owner| EmitContext {
-        factory: new_node_factory_for_context(scratch, owner),
+        factory: new_node_factory_for_context(db, owner),
         auto_generate: RefCell::default(),
         text_source: RefCell::default(),
         original: RefCell::default(),
@@ -76,7 +62,7 @@ fn new_emit_context_in(scratch: bool) -> Rc<EmitContext> {
     })
 }
 
-impl EmitContext {
+impl<'db> EmitContext<'db> {
     // Drop the side tables immediately when a caller reuses the context.
     pub fn reset(&self) {
         *self.auto_generate.borrow_mut() = rustc_hash::FxHashMap::default();
@@ -93,7 +79,7 @@ impl EmitContext {
 
     // emitcontext.go:90
     // Creates a new NodeVisitor attached to this EmitContext
-    pub fn new_node_visitor(&self, visit: VisitFn) -> NodeVisitor {
+    pub fn new_node_visitor(&self, visit: VisitFn<'db>) -> NodeVisitor<'db> {
         // Share the same handle as the factory's node creation and update hooks.
         let c = self.factory.emit_context();
         let params = Rc::clone(&c);
@@ -101,6 +87,7 @@ impl EmitContext {
         let iterations = Rc::clone(&c);
         let statements = Rc::clone(&c);
         tsrs_ast::new_node_visitor(
+            self.factory.db,
             Some(visit),
             Some(self.factory.as_node_factory().clone()),
             NodeVisitorHooks {
@@ -141,7 +128,7 @@ impl EmitContext {
     // Ends the current VariableEnvironment, returning a list of statements that should be emitted at the start of the current scope.
     //
     // NOTE: This is the equivalent of `transformContext.endLexicalEnvironment` in Strada.
-    pub fn end_variable_environment(&self) -> Vec<P<Node>> {
+    pub fn end_variable_environment(&self) -> Vec<P<'db, Node<'db>>> {
         let scope = self.var_scope_stack.borrow_mut().pop();
         let (functions, variables, initialization_statements) = {
             let scope = scope.borrow();
@@ -151,7 +138,7 @@ impl EmitContext {
                 scope.initialization_statements.clone(),
             )
         };
-        let mut statements: Vec<P<Node>> = Vec::new();
+        let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
         if !functions.is_empty() {
             statements = functions;
         }
@@ -175,9 +162,9 @@ impl EmitContext {
     // Invokes c.EndVariableEnvironment() and merges the results into `statements`
     pub fn end_and_merge_variable_environment_list(
         &self,
-        statements: Option<P<NodeList>>,
-    ) -> Option<P<NodeList>> {
-        let nodes: &[P<Node>] = match statements {
+        statements: Option<P<'db, NodeList<'db>>>,
+    ) -> Option<P<'db, NodeList<'db>>> {
+        let nodes: &[P<'db, Node<'db>>] = match statements {
             Some(statements) => statements.nodes(),
             None => &[],
         };
@@ -194,7 +181,10 @@ impl EmitContext {
     }
 
     // Invokes c.EndVariableEnvironment() and merges the results into `statements`
-    pub fn end_and_merge_variable_environment(&self, statements: &[P<Node>]) -> Vec<P<Node>> {
+    pub fn end_and_merge_variable_environment(
+        &self,
+        statements: &[P<'db, Node<'db>>],
+    ) -> Vec<P<'db, Node<'db>>> {
         let (result, _) = self.end_and_merge_variable_environment_worker(statements);
         result
     }
@@ -202,8 +192,8 @@ impl EmitContext {
     // Go's unexported `endAndMergeVariableEnvironment` (renamed: collides with the exported method after snake-casing).
     fn end_and_merge_variable_environment_worker(
         &self,
-        statements: &[P<Node>],
-    ) -> (Vec<P<Node>>, bool) {
+        statements: &[P<'db, Node<'db>>],
+    ) -> (Vec<P<'db, Node<'db>>>, bool) {
         let declarations = self.end_variable_environment();
         self.merge_environment_worker(statements, &declarations)
     }
@@ -211,7 +201,7 @@ impl EmitContext {
     // Adds a `var` declaration to the current VariableEnvironment
     //
     // NOTE: This is the equivalent of `transformContext.hoistVariableDeclaration` in Strada.
-    pub fn add_variable_declaration(&self, name: P<Node>) {
+    pub fn add_variable_declaration(&self, name: P<'db, Node<'db>>) {
         let var_decl = self.factory.new_variable_declaration(
             name, None, /*exclamationToken*/
             None, /*typeNode*/
@@ -244,10 +234,10 @@ impl EmitContext {
     //
     // NOTE: This is the equivalent of `transformContext.endLexicalEnvironment` in Strada.
     // NOTE: This is *not* the same as `endLexicalEnvironment` in Strada as that method is incorrectly named.
-    fn end_lexical_environment(&self) -> Vec<P<Node>> {
+    fn end_lexical_environment(&self) -> Vec<P<'db, Node<'db>>> {
         let scope = self.let_scope_stack.borrow_mut().pop();
         let variables = scope.borrow().variables.clone();
-        let mut statements: Vec<P<Node>> = Vec::new();
+        let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
         if !variables.is_empty() {
             let var_decl_list = self.factory.new_variable_declaration_list(
                 self.factory.new_node_list(variables),
@@ -262,7 +252,7 @@ impl EmitContext {
     }
 
     // Adds a `let` declaration to the current LexicalEnvironment.
-    pub fn add_lexical_declaration(&self, name: P<Node>) {
+    pub fn add_lexical_declaration(&self, name: P<'db, Node<'db>>) {
         let var_decl = self.factory.new_variable_declaration(
             name, None, /*exclamationToken*/
             None, /*typeNode*/
@@ -276,9 +266,9 @@ impl EmitContext {
     // Merges declarations produced by c.EndVariableEnvironment() or c.EndLexicalEnvironment() into a statement list
     pub fn merge_environment_list(
         &self,
-        statements: P<NodeList>,
-        declarations: &[P<Node>],
-    ) -> P<NodeList> {
+        statements: P<'db, NodeList<'db>>,
+        declarations: &[P<'db, Node<'db>>],
+    ) -> P<'db, NodeList<'db>> {
         let (result, changed) = self.merge_environment_worker(statements.nodes(), declarations);
         if changed {
             let list = self.factory.new_node_list(result);
@@ -291,9 +281,9 @@ impl EmitContext {
     // Merges declarations produced by c.EndVariableEnvironment() or c.EndLexicalEnvironment() into a slice of statements
     pub fn merge_environment(
         &self,
-        statements: &[P<Node>],
-        declarations: &[P<Node>],
-    ) -> Vec<P<Node>> {
+        statements: &[P<'db, Node<'db>>],
+        declarations: &[P<'db, Node<'db>>],
+    ) -> Vec<P<'db, Node<'db>>> {
         let (result, _) = self.merge_environment_worker(statements, declarations);
         result
     }
@@ -301,9 +291,9 @@ impl EmitContext {
     // Go's unexported `mergeEnvironment` (renamed: collides with the exported method after snake-casing).
     fn merge_environment_worker(
         &self,
-        statements: &[P<Node>],
-        declarations: &[P<Node>],
-    ) -> (Vec<P<Node>>, bool) {
+        statements: &[P<'db, Node<'db>>],
+        declarations: &[P<'db, Node<'db>>],
+    ) -> (Vec<P<'db, Node<'db>>>, bool) {
         if declarations.is_empty() {
             return (statements.to_vec(), false);
         }
@@ -379,7 +369,7 @@ impl EmitContext {
             "Expected declarations to be valid standard or custom prologues"
         );
 
-        let mut left: Vec<P<Node>> = statements.to_vec();
+        let mut left: Vec<P<'db, Node<'db>>> = statements.to_vec();
 
         // splice other custom prologues from right into left
         if right_custom_prologue_end > right_hoisted_variables_end {
@@ -429,7 +419,7 @@ impl EmitContext {
                 .into_owned();
                 changed = true;
             } else {
-                let mut left_prologues: FxHashSet<&'static str> = FxHashSet::default();
+                let mut left_prologues: FxHashSet<&'db str> = FxHashSet::default();
                 left_prologues.extend(
                     statements[..left_standard_prologue_end]
                         .iter()
@@ -447,15 +437,15 @@ impl EmitContext {
         (left, changed)
     }
 
-    fn is_custom_prologue(&self, node: P<Node>) -> bool {
+    fn is_custom_prologue(&self, node: P<'db, Node<'db>>) -> bool {
         self.emit_flags(node).intersects(EmitFlags::CustomPrologue)
     }
 
-    fn is_hoisted_function(&self, node: P<Node>) -> bool {
+    fn is_hoisted_function(&self, node: P<'db, Node<'db>>) -> bool {
         self.is_custom_prologue(node) && is_function_declaration(node)
     }
 
-    fn is_hoisted_variable_statement(&self, node: P<Node>) -> bool {
+    fn is_hoisted_variable_statement(&self, node: P<'db, Node<'db>>) -> bool {
         self.is_custom_prologue(node)
             && is_variable_statement(node)
             && every(
@@ -468,15 +458,15 @@ impl EmitContext {
             )
     }
 
-    pub(crate) fn on_create(node: P<Node>) {
+    pub(crate) fn on_create(node: P<'db, Node<'db>>) {
         node.flags.set(node.flags.get() | NodeFlags::Synthesized);
     }
 
-    pub(crate) fn on_update(&self, updated: P<Node>, original: P<Node>) {
+    pub(crate) fn on_update(&self, updated: P<'db, Node<'db>>, original: P<'db, Node<'db>>) {
         self.set_original(updated, original);
     }
 
-    pub(crate) fn on_clone(&self, updated: P<Node>, original: P<Node>) {
+    pub(crate) fn on_clone(&self, updated: P<'db, Node<'db>>, original: P<'db, Node<'db>>) {
         self.set_original(updated, original);
         if is_identifier(updated) || is_private_identifier(updated) {
             let auto_generate = self.auto_generate.borrow().get(&original).copied();
@@ -492,7 +482,7 @@ impl EmitContext {
     //
 
     // Gets whether a given name has an associated AutoGenerateInfo entry.
-    pub fn has_auto_generate_info(&self, node: Option<P<Node>>) -> bool {
+    pub fn has_auto_generate_info(&self, node: Option<P<'db, Node<'db>>>) -> bool {
         if let Some(node) = node {
             return self.auto_generate.borrow().contains_key(&node);
         }
@@ -500,17 +490,24 @@ impl EmitContext {
     }
 
     // Gets the associated AutoGenerateInfo entry for a given name.
-    pub fn get_auto_generate_info(&self, name: Option<P<Node>>) -> Option<AutoGenerateInfo> {
+    pub fn get_auto_generate_info(
+        &self,
+        name: Option<P<'db, Node<'db>>>,
+    ) -> Option<AutoGenerateInfo<'db>> {
         let name = name?;
         self.auto_generate.borrow().get(&name).copied()
     }
 
-    pub(crate) fn set_auto_generate_info(&self, name: P<Node>, info: AutoGenerateInfo) {
+    pub(crate) fn set_auto_generate_info(
+        &self,
+        name: P<'db, Node<'db>>,
+        info: AutoGenerateInfo<'db>,
+    ) {
         self.auto_generate.borrow_mut().insert(name, info);
     }
 
     // Walks the associated AutoGenerateInfo entries of a name to find the root Nopde from which the name should be generated.
-    pub fn get_node_for_generated_name(&self, name: P<Node>) -> P<Node> {
+    pub fn get_node_for_generated_name(&self, name: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if let Some(auto_generate) = self.get_auto_generate_info(Some(name))
             && auto_generate.flags.is_node()
         {
@@ -522,9 +519,9 @@ impl EmitContext {
 
     pub(crate) fn get_node_for_generated_name_worker(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         auto_generate_id: AutoGenerateId,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let mut node = node;
         let mut original = self.original(node);
         while let Some(o) = original {
@@ -557,15 +554,20 @@ impl EmitContext {
     // Sets the original node for a given node.
     //
     // NOTE: This is the equivalent to `setOriginalNode` in Strada.
-    pub fn set_original(&self, node: P<Node>, original: P<Node>) {
+    pub fn set_original(&self, node: P<'db, Node<'db>>, original: P<'db, Node<'db>>) {
         self.set_original_ex(node, original, false);
     }
 
-    pub fn unset_original(&self, node: P<Node>) {
+    pub fn unset_original(&self, node: P<'db, Node<'db>>) {
         self.original.borrow_mut().remove(&node);
     }
 
-    pub fn set_original_ex(&self, node: P<Node>, original: P<Node>, allow_overwrite: bool) {
+    pub fn set_original_ex(
+        &self,
+        node: P<'db, Node<'db>>,
+        original: P<'db, Node<'db>>,
+        allow_overwrite: bool,
+    ) {
         use std::collections::hash_map::Entry;
 
         match self.original.borrow_mut().entry(node) {
@@ -593,7 +595,7 @@ impl EmitContext {
     // Gets the original node for a given node.
     //
     // NOTE: This is the equivalent to reading `node.original` in Strada.
-    pub fn original(&self, node: P<Node>) -> Option<P<Node>> {
+    pub fn original(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         self.original.borrow().get(&node).copied()
     }
 
@@ -601,7 +603,7 @@ impl EmitContext {
     //
     // NOTE: This method is analogous to `getOriginalNode` in the old compiler, but the name has changed to avoid accidental
     // conflation with `SetOriginal`/`Original`
-    pub fn most_original(&self, node: Option<P<Node>>) -> Option<P<Node>> {
+    pub fn most_original(&self, node: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
         let mut node = node;
         if let Some(n) = node {
             let mut original = self.original(n);
@@ -616,7 +618,7 @@ impl EmitContext {
     // Gets the original parse tree node for a given node.
     //
     // NOTE: This is the equivalent to `getParseTreeNode` in Strada.
-    pub fn parse_node(&self, node: Option<P<Node>>) -> Option<P<Node>> {
+    pub fn parse_node(&self, node: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
         let node = self.most_original(node)?;
         if is_parse_tree_node(node) {
             return Some(node);
@@ -626,7 +628,7 @@ impl EmitContext {
 
     pub fn is_file_level_unique_name(
         &self,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
         name: &str,
         has_global_name: Option<&dyn Fn(&str) -> bool>,
     ) -> bool {
@@ -648,11 +650,15 @@ impl EmitContext {
     // place of a signature's type parameters, as in <string>(value: string). They
     // may include type parameter declarations, as in
     // C<out T extends string = "a">.prototype.
-    pub fn display_type_arguments(&self, node: P<Node>) -> Option<P<NodeList>> {
+    pub fn display_type_arguments(&self, node: P<'db, Node<'db>>) -> Option<P<'db, NodeList<'db>>> {
         self.display.borrow().get(&node).copied()
     }
 
-    pub fn set_display_type_arguments(&self, node: P<Node>, type_arguments: P<NodeList>) {
+    pub fn set_display_type_arguments(
+        &self,
+        node: P<'db, Node<'db>>,
+        type_arguments: P<'db, NodeList<'db>>,
+    ) {
         self.display.borrow_mut().insert(node, type_arguments);
     }
 
@@ -662,35 +668,35 @@ impl EmitContext {
         self.display.borrow_mut().clear();
     }
 
-    pub fn emit_flags(&self, node: P<Node>) -> EmitFlags {
+    pub fn emit_flags(&self, node: P<'db, Node<'db>>) -> EmitFlags {
         if let Some(emit_node) = self.emit_nodes.borrow().get(&node) {
             return emit_node.emit_flags;
         }
         EmitFlags::None
     }
 
-    pub fn set_emit_flags(&self, node: P<Node>, flags: EmitFlags) {
+    pub fn set_emit_flags(&self, node: P<'db, Node<'db>>, flags: EmitFlags) {
         self.emit_nodes.borrow_mut().entry(node).or_default().emit_flags = flags;
     }
 
-    pub fn add_emit_flags(&self, node: P<Node>, flags: EmitFlags) {
+    pub fn add_emit_flags(&self, node: P<'db, Node<'db>>, flags: EmitFlags) {
         self.emit_nodes.borrow_mut().entry(node).or_default().emit_flags |= flags;
     }
 
-    pub(crate) fn snippet_element(&self, node: P<Node>) -> Option<SnippetElement> {
+    pub(crate) fn snippet_element(&self, node: P<'db, Node<'db>>) -> Option<SnippetElement> {
         if let Some(emit_node) = self.emit_nodes.borrow().get(&node) {
             return emit_node.rare()?.snippet_element;
         }
         None
     }
 
-    pub fn set_snippet_element(&self, node: P<Node>, snippet_element: SnippetElement) {
+    pub fn set_snippet_element(&self, node: P<'db, Node<'db>>, snippet_element: SnippetElement) {
         self.emit_nodes.borrow_mut().entry(node).or_default().rare_mut().snippet_element =
             Some(snippet_element);
     }
 
     // Gets the range to use for a node when emitting comments.
-    pub fn comment_range(&self, node: P<Node>) -> TextRange {
+    pub fn comment_range(&self, node: P<'db, Node<'db>>) -> TextRange {
         if let Some(emit_node) = self.emit_nodes.borrow().get(&node)
             && emit_node.flags.intersects(emitNodeFlags::hasCommentRange)
         {
@@ -700,7 +706,7 @@ impl EmitContext {
     }
 
     // Sets the range to use for a node when emitting comments.
-    pub fn set_comment_range(&self, node: P<Node>, loc: TextRange) {
+    pub fn set_comment_range(&self, node: P<'db, Node<'db>>, loc: TextRange) {
         let mut emit_nodes = self.emit_nodes.borrow_mut();
         let emit_node = emit_nodes.entry(node).or_default();
         emit_node.comment_range = loc;
@@ -708,12 +714,12 @@ impl EmitContext {
     }
 
     // Sets the range to use for a node when emitting comments.
-    pub fn assign_comment_range(&self, to: P<Node>, from: P<Node>) {
+    pub fn assign_comment_range(&self, to: P<'db, Node<'db>>, from: P<'db, Node<'db>>) {
         self.set_comment_range(to, self.comment_range(from));
     }
 
     // Gets the range to use for a node when emitting source maps.
-    pub fn source_map_range(&self, node: P<Node>) -> TextRange {
+    pub fn source_map_range(&self, node: P<'db, Node<'db>>) -> TextRange {
         if let Some(emit_node) = self.emit_nodes.borrow().get(&node)
             && emit_node.flags.intersects(emitNodeFlags::hasSourceMapRange)
         {
@@ -723,7 +729,7 @@ impl EmitContext {
     }
 
     // Sets the range to use for a node when emitting source maps.
-    pub fn set_source_map_range(&self, node: P<Node>, loc: TextRange) {
+    pub fn set_source_map_range(&self, node: P<'db, Node<'db>>, loc: TextRange) {
         let mut emit_nodes = self.emit_nodes.borrow_mut();
         let emit_node = emit_nodes.entry(node).or_default();
         emit_node.source_map_range = loc;
@@ -731,12 +737,16 @@ impl EmitContext {
     }
 
     // Sets the range to use for a node when emitting source maps.
-    pub fn assign_source_map_range(&self, to: P<Node>, from: P<Node>) {
+    pub fn assign_source_map_range(&self, to: P<'db, Node<'db>>, from: P<'db, Node<'db>>) {
         self.set_source_map_range(to, self.source_map_range(from));
     }
 
     // Sets the range to use for a node when emitting comments and source maps.
-    pub fn assign_comment_and_source_map_ranges(&self, to: P<Node>, from: P<Node>) {
+    pub fn assign_comment_and_source_map_ranges(
+        &self,
+        to: P<'db, Node<'db>>,
+        from: P<'db, Node<'db>>,
+    ) {
         let comment_range = self.comment_range(from);
         let source_map_range = self.source_map_range(from);
         let mut emit_nodes = self.emit_nodes.borrow_mut();
@@ -747,7 +757,11 @@ impl EmitContext {
     }
 
     // Gets the range for a token of a node when emitting source maps.
-    pub(crate) fn token_source_map_range(&self, node: P<Node>, kind: Kind) -> Option<TextRange> {
+    pub(crate) fn token_source_map_range(
+        &self,
+        node: P<'db, Node<'db>>,
+        kind: Kind,
+    ) -> Option<TextRange> {
         if let Some(emit_node) = self.emit_nodes.borrow().get(&node)
             && let Some(ranges) = emit_node.rare().and_then(|r| r.token_source_map_ranges.as_ref())
             && let Some(loc) = ranges.get(&kind)
@@ -759,27 +773,31 @@ impl EmitContext {
 
     // Sets the range for a token of a node when emitting source maps.
 
-    pub fn assigned_name(&self, node: P<Node>) -> Option<P<Node>> {
+    pub fn assigned_name(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         self.assigned_name.borrow().get(&node).copied()
     }
 
-    pub fn text_source(&self, node: P<Node>) -> Option<P<Node>> {
+    pub fn text_source(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         self.text_source.borrow().get(&node).copied()
     }
 
-    pub(crate) fn set_text_source(&self, node: P<Node>, text_source_node: P<Node>) {
+    pub(crate) fn set_text_source(
+        &self,
+        node: P<'db, Node<'db>>,
+        text_source_node: P<'db, Node<'db>>,
+    ) {
         self.text_source.borrow_mut().insert(node, text_source_node);
     }
 
-    pub fn set_assigned_name(&self, node: P<Node>, name: P<Node>) {
+    pub fn set_assigned_name(&self, node: P<'db, Node<'db>>, name: P<'db, Node<'db>>) {
         self.assigned_name.borrow_mut().insert(node, name);
     }
 
-    pub fn class_this(&self, node: P<Node>) -> Option<P<Node>> {
+    pub fn class_this(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         self.class_this.borrow().get(&node).copied()
     }
 
-    pub fn set_class_this(&self, node: P<Node>, class_this: P<Node>) {
+    pub fn set_class_this(&self, node: P<'db, Node<'db>>, class_this: P<'db, Node<'db>>) {
         self.class_this.borrow_mut().insert(node, class_this);
     }
 
@@ -797,7 +815,7 @@ impl EmitContext {
         helpers
     }
 
-    pub fn add_emit_helper(&self, node: P<Node>, helper: &[SP<EmitHelper>]) {
+    pub fn add_emit_helper(&self, node: P<'db, Node<'db>>, helper: &[SP<EmitHelper>]) {
         let mut emit_nodes = self.emit_nodes.borrow_mut();
         let emit_node = emit_nodes.entry(node).or_default();
         for h in helper {
@@ -807,14 +825,17 @@ impl EmitContext {
         }
     }
 
-    pub fn get_emit_helpers(&self, node: P<Node>) -> Vec<SP<EmitHelper>> {
+    pub fn get_emit_helpers(&self, node: P<'db, Node<'db>>) -> Vec<SP<EmitHelper>> {
         if let Some(emit_node) = self.emit_nodes.borrow().get(&node) {
             return emit_node.rare().map_or_else(Vec::new, |r| r.helpers.clone());
         }
         Vec::new()
     }
 
-    pub fn get_external_helpers_module_name(&self, node: P<SourceFile>) -> Option<P<Node>> {
+    pub fn get_external_helpers_module_name(
+        &self,
+        node: P<'db, SourceFile<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if let Some(parse_node) = self.parse_node(Some(node.as_node()))
             && let Some(emit_node) = self.emit_nodes.borrow().get(&parse_node)
         {
@@ -823,7 +844,11 @@ impl EmitContext {
         None
     }
 
-    pub fn set_external_helpers_module_name(&self, node: P<SourceFile>, name: P<Node>) {
+    pub fn set_external_helpers_module_name(
+        &self,
+        node: P<'db, SourceFile<'db>>,
+        name: P<'db, Node<'db>>,
+    ) {
         let parse_node = self.parse_node(Some(node.as_node()));
         let Some(parse_node) = parse_node else {
             panic!(
@@ -839,7 +864,7 @@ impl EmitContext {
             .external_helpers_module_name = Some(name);
     }
 
-    pub(crate) fn has_recorded_external_helpers(&self, node: P<SourceFile>) -> bool {
+    pub(crate) fn has_recorded_external_helpers(&self, node: P<'db, SourceFile<'db>>) -> bool {
         if let Some(parse_node) = self.parse_node(Some(node.as_node())) {
             let emit_nodes = self.emit_nodes.borrow();
             let emit_node = emit_nodes.get(&parse_node);
@@ -851,7 +876,7 @@ impl EmitContext {
         false
     }
 
-    pub fn is_call_to_helper(&self, first_segment: P<Node>, helper_name: &str) -> bool {
+    pub fn is_call_to_helper(&self, first_segment: P<'db, Node<'db>>, helper_name: &str) -> bool {
         is_call_expression(first_segment)
             && is_identifier(first_segment.expression().unwrap())
             && self
@@ -866,9 +891,9 @@ impl EmitContext {
 
     fn visit_variable_environment(
         &self,
-        nodes: Option<P<NodeList>>,
-        visitor: &mut NodeVisitor,
-    ) -> Option<P<NodeList>> {
+        nodes: Option<P<'db, NodeList<'db>>>,
+        visitor: &mut NodeVisitor<'db>,
+    ) -> Option<P<'db, NodeList<'db>>> {
         self.start_variable_environment();
         let visited = visitor.visit_nodes(nodes);
         self.end_and_merge_variable_environment_list(visited)
@@ -876,9 +901,9 @@ impl EmitContext {
 
     pub fn visit_parameters(
         &self,
-        nodes: Option<P<NodeList>>,
-        visitor: &mut NodeVisitor,
-    ) -> Option<P<NodeList>> {
+        nodes: Option<P<'db, NodeList<'db>>>,
+        visitor: &mut NodeVisitor<'db>,
+    ) -> Option<P<'db, NodeList<'db>>> {
         self.start_variable_environment();
         let scope = Rc::clone(self.var_scope_stack.borrow().peek());
         let old_flags = scope.borrow().flags;
@@ -902,12 +927,12 @@ impl EmitContext {
 
     fn add_default_value_assignments_if_needed(
         &self,
-        node_list: Option<P<NodeList>>,
-    ) -> Option<P<NodeList>> {
+        node_list: Option<P<'db, NodeList<'db>>>,
+    ) -> Option<P<'db, NodeList<'db>>> {
         let Some(node_list) = node_list else {
             return node_list;
         };
-        let mut result: Option<Vec<P<Node>>> = None;
+        let mut result: Option<Vec<P<'db, Node<'db>>>> = None;
         let nodes = node_list.nodes();
         for (i, &parameter) in nodes.iter().enumerate() {
             let updated = self.add_default_value_assignment_if_needed(parameter);
@@ -923,7 +948,10 @@ impl EmitContext {
         Some(node_list)
     }
 
-    fn add_default_value_assignment_if_needed(&self, parameter: P<Node>) -> P<Node> {
+    fn add_default_value_assignment_if_needed(
+        &self,
+        parameter: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let p = parameter.as_parameter_declaration();
         // A rest parameter cannot have a binding pattern or an initializer,
         // so let's just ignore it.
@@ -938,7 +966,10 @@ impl EmitContext {
         }
     }
 
-    fn add_default_value_assignment_for_binding_pattern(&self, parameter: P<Node>) -> P<Node> {
+    fn add_default_value_assignment_for_binding_pattern(
+        &self,
+        parameter: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let p = parameter.as_parameter_declaration();
         let init_node = if let Some(initializer) = p.initializer() {
             self.factory.new_conditional_expression(
@@ -979,10 +1010,10 @@ impl EmitContext {
 
     fn add_default_value_assignment_for_initializer(
         &self,
-        parameter: P<Node>,
-        name: P<Node>,
-        initializer: P<Node>,
-    ) -> P<Node> {
+        parameter: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
+        initializer: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let p = parameter.as_parameter_declaration();
         self.add_emit_flags(initializer, EmitFlags::NoSourceMap | EmitFlags::NoComments);
         let name_clone = name.clone_node(&self.factory);
@@ -1019,14 +1050,18 @@ impl EmitContext {
         )
     }
 
-    pub fn add_initialization_statement(&self, node: P<Node>) {
+    pub fn add_initialization_statement(&self, node: P<'db, Node<'db>>) {
         // Go's `Peek()` panics on an empty stack before the nil check below can fire.
         let scope = Rc::clone(self.var_scope_stack.borrow().peek());
         self.add_emit_flags(node, EmitFlags::CustomPrologue);
         scope.borrow_mut().initialization_statements.push(node);
     }
 
-    pub fn convert_to_function_block(&self, node: P<Node>, multi_line: bool) -> P<Node> {
+    pub fn convert_to_function_block(
+        &self,
+        node: P<'db, Node<'db>>,
+        multi_line: bool,
+    ) -> P<'db, Node<'db>> {
         if is_block(node) {
             return node;
         }
@@ -1041,9 +1076,9 @@ impl EmitContext {
 
     pub fn visit_function_body(
         &self,
-        node: Option<P<Node>>,
-        visitor: &mut NodeVisitor,
-    ) -> Option<P<Node>> {
+        node: Option<P<'db, Node<'db>>>,
+        visitor: &mut NodeVisitor<'db>,
+    ) -> Option<P<'db, Node<'db>>> {
         // !!! c.resumeVariableEnvironment()
         let updated = visitor.visit_node(node);
         let declarations = self.end_variable_environment();
@@ -1077,9 +1112,9 @@ impl EmitContext {
 
     pub fn visit_iteration_body(
         &self,
-        body: Option<P<Node>>,
-        visitor: &mut NodeVisitor,
-    ) -> Option<P<Node>> {
+        body: Option<P<'db, Node<'db>>>,
+        visitor: &mut NodeVisitor<'db>,
+    ) -> Option<P<'db, Node<'db>>> {
         body?;
 
         self.start_lexical_environment();
@@ -1112,9 +1147,9 @@ impl EmitContext {
 
     fn visit_embedded_statement(
         &self,
-        node: Option<P<Node>>,
-        visitor: &mut NodeVisitor,
-    ) -> Option<P<Node>> {
+        node: Option<P<'db, Node<'db>>>,
+        visitor: &mut NodeVisitor<'db>,
+    ) -> Option<P<'db, Node<'db>>> {
         let node = node?;
         let embedded_statement = visitor.visit_embedded_statement(Some(node));
         match embedded_statement {
@@ -1133,9 +1168,9 @@ impl EmitContext {
 
     pub fn set_synthetic_leading_comments(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         comments: Vec<SynthesizedComment>,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.emit_nodes.borrow_mut().entry(node).or_default().rare_mut().leading_comments =
             comments;
         node
@@ -1143,11 +1178,11 @@ impl EmitContext {
 
     pub fn add_synthetic_leading_comment(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         kind: Kind,
         text: &str,
         has_trailing_new_line: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.emit_nodes.borrow_mut().entry(node).or_default().rare_mut().leading_comments.push(
             SynthesizedComment {
                 kind,
@@ -1160,7 +1195,10 @@ impl EmitContext {
         node
     }
 
-    pub fn get_synthetic_leading_comments(&self, node: P<Node>) -> Vec<SynthesizedComment> {
+    pub fn get_synthetic_leading_comments(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Vec<SynthesizedComment> {
         if let Some(emit_node) = self.emit_nodes.borrow().get(&node) {
             return emit_node.rare().map_or_else(Vec::new, |r| r.leading_comments.clone());
         }
@@ -1170,7 +1208,7 @@ impl EmitContext {
     // Go `slices.ContainsFunc(c.GetSyntheticLeadingComments(node), f)`, testing the stored comments without copying them.
     pub fn any_synthetic_leading_comment(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         f: impl FnMut(&SynthesizedComment) -> bool,
     ) -> bool {
         self.emit_nodes
@@ -1182,9 +1220,9 @@ impl EmitContext {
 
     pub fn set_synthetic_trailing_comments(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         comments: Vec<SynthesizedComment>,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.emit_nodes.borrow_mut().entry(node).or_default().rare_mut().trailing_comments =
             comments;
         node
@@ -1192,11 +1230,11 @@ impl EmitContext {
 
     pub fn add_synthetic_trailing_comment(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         kind: Kind,
         text: &str,
         has_trailing_new_line: bool,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         self.emit_nodes.borrow_mut().entry(node).or_default().rare_mut().trailing_comments.push(
             SynthesizedComment {
                 kind,
@@ -1209,7 +1247,10 @@ impl EmitContext {
         node
     }
 
-    pub fn get_synthetic_trailing_comments(&self, node: P<Node>) -> Vec<SynthesizedComment> {
+    pub fn get_synthetic_trailing_comments(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Vec<SynthesizedComment> {
         if let Some(emit_node) = self.emit_nodes.borrow().get(&node) {
             return emit_node.rare().map_or_else(Vec::new, |r| r.trailing_comments.clone());
         }
@@ -1218,20 +1259,20 @@ impl EmitContext {
 
     // SetTypeNode stores the original type node on a name node when the type is erased,
     // so the emitter can use the type's position for comment preservation.
-    pub fn set_type_node(&self, node: P<Node>, type_node: P<Node>) {
+    pub fn set_type_node(&self, node: P<'db, Node<'db>>, type_node: P<'db, Node<'db>>) {
         self.emit_nodes.borrow_mut().entry(node).or_default().rare_mut().type_node =
             Some(type_node);
     }
 
     // GetTypeNode gets the type node stored on a name node by the type eraser.
-    pub(crate) fn get_type_node(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn get_type_node(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if let Some(emit_node) = self.emit_nodes.borrow().get(&node) {
             return emit_node.rare()?.type_node;
         }
         None
     }
 
-    pub fn new_not_emitted_statement(&self, node: P<Node>) -> P<Node> {
+    pub fn new_not_emitted_statement(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let statement = self.factory.new_not_emitted_statement();
         statement.set_loc(node.loc());
         self.set_original(statement, node);
@@ -1241,15 +1282,15 @@ impl EmitContext {
 }
 
 // emitcontext.go:362 (package-level; used by `EmitContext::is_hoisted_variable_statement`)
-fn is_hoisted_variable(node: P<Node>) -> bool {
+fn is_hoisted_variable<'db>(node: P<'db, Node<'db>>) -> bool {
     is_identifier(node.name().unwrap()) && node.initializer().is_none()
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-pub struct AutoGenerateOptions {
+pub struct AutoGenerateOptions<'db> {
     pub flags: GeneratedIdentifierFlags,
-    pub prefix: &'static str,
-    pub suffix: &'static str,
+    pub prefix: &'db str,
+    pub suffix: &'db str,
 }
 
 static NEXT_AUTO_GENERATE_ID: AtomicU32 = AtomicU32::new(0);
@@ -1262,12 +1303,12 @@ pub(crate) fn next_auto_generate_id() -> AutoGenerateId {
 pub struct AutoGenerateId(pub(crate) u32);
 
 #[derive(Clone, Copy, Debug)]
-pub struct AutoGenerateInfo {
+pub struct AutoGenerateInfo<'db> {
     pub flags: GeneratedIdentifierFlags, // Specifies whether to auto-generate the text for an identifier.
     pub(crate) id: AutoGenerateId, // Ensures unique generated identifiers get unique names, but clones get the same name.
-    pub(crate) prefix: &'static str, // Optional prefix to apply to the start of the generated name
-    pub(crate) suffix: &'static str, // Optional suffix to apply to the end of the generated name
-    pub(crate) node: Option<P<Node>>, // For a GeneratedIdentifierFlagsNode, the node from which to generate an identifier
+    pub(crate) prefix: &'db str,   // Optional prefix to apply to the start of the generated name
+    pub(crate) suffix: &'db str,   // Optional suffix to apply to the end of the generated name
+    pub(crate) node: Option<P<'db, Node<'db>>>, // For a GeneratedIdentifierFlagsNode, the node from which to generate an identifier
 }
 
 bitflags::bitflags! {
@@ -1305,12 +1346,12 @@ pub struct SynthesizedComment {
 // other fields (emit helpers, synthesized comments, token ranges, ...) live in a tail allocated on the first write
 // (`rare_mut`); reads of an absent tail see Go's zero values. 32 bytes per map entry instead of 160.
 #[derive(Clone, Default)]
-pub struct EmitNode {
+pub struct EmitNode<'db> {
     flags: emitNodeFlags,
     emit_flags: EmitFlags,
     comment_range: TextRange,
     source_map_range: TextRange,
-    rare: Option<Box<EmitNodeRare>>,
+    rare: Option<Box<EmitNodeRare<'db>>>,
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -1319,27 +1360,27 @@ const _: () = assert!(std::mem::size_of::<EmitNode>() == 32);
 const _: () = assert!(std::mem::size_of::<EmitNode>() == 28);
 
 #[derive(Clone, Default)]
-struct EmitNodeRare {
+struct EmitNodeRare<'db> {
     token_source_map_ranges: Option<FxHashMap<Kind, TextRange>>,
     helpers: Vec<SP<EmitHelper>>,
-    external_helpers_module_name: Option<P<Node>>,
+    external_helpers_module_name: Option<P<'db, Node<'db>>>,
     leading_comments: Vec<SynthesizedComment>,
     trailing_comments: Vec<SynthesizedComment>,
-    type_node: Option<P<Node>>,
+    type_node: Option<P<'db, Node<'db>>>,
     snippet_element: Option<SnippetElement>,
 }
 
-impl EmitNode {
-    fn rare(&self) -> Option<&EmitNodeRare> {
+impl<'db> EmitNode<'db> {
+    fn rare(&self) -> Option<&EmitNodeRare<'db>> {
         self.rare.as_deref()
     }
 
-    fn rare_mut(&mut self) -> &mut EmitNodeRare {
+    fn rare_mut(&mut self) -> &mut EmitNodeRare<'db> {
         self.rare.get_or_insert_with(Default::default)
     }
 
     // NOTE: This method is not guaranteed to be thread-safe
-    fn copy_from(&mut self, source: &EmitNode) {
+    fn copy_from(&mut self, source: &EmitNode<'db>) {
         self.flags = source.flags;
         self.emit_flags = source.emit_flags;
         self.comment_range = source.comment_range;

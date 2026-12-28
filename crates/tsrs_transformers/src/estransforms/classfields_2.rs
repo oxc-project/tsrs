@@ -4,9 +4,12 @@
 use super::*;
 use printer::PrivateIdentifierKind;
 
-impl ClassFieldsTransformer {
+impl<'db> ClassFieldsTransformer<'db> {
     // classfields.go:1889
-    pub(crate) fn visit_class_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_class_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.visit_in_new_class_lexical_environment(
             node,
             Self::visit_class_declaration_in_new_class_lexical_environment,
@@ -20,13 +23,13 @@ impl ClassFieldsTransformer {
     )]
     fn visit_class_declaration_in_new_class_lexical_environment(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         facts: classFacts,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let class_decl = node.as_class_declaration();
         // If a class has private static fields, or a static field has a `this` or `super` reference,
         // then we need to allocate a temp variable to hold on to that reference.
-        let mut pending_class_reference_assignment: Option<P<Node>> = None;
+        let mut pending_class_reference_assignment: Option<P<'db, Node<'db>>> = None;
         if facts.intersects(classFacts::NeedsClassConstructorReference) {
             // If we aren't transforming class static blocks, then we can't reuse `_classThis` since in
             // `class C { ... static { _classThis = ... } }; _classThis = C` the outer assignment would occur *after*
@@ -83,7 +86,7 @@ impl ClassFieldsTransformer {
             .visit_nodes(class_decl.class_like_base.heritage_clauses.get());
         let (members, members_prologue) = self.transform_class_members(node);
 
-        let mut statements: Vec<P<Node>> = Vec::new();
+        let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
 
         if let Some(pending_class_reference_assignment) = pending_class_reference_assignment {
             self.pending_expressions.borrow_mut().insert(0, pending_class_reference_assignment);
@@ -148,17 +151,20 @@ impl ClassFieldsTransformer {
             members,
         );
 
-        let mut result: Vec<P<Node>> = Vec::with_capacity(1 + statements.len() + 1);
+        let mut result: Vec<P<'db, Node<'db>>> = Vec::with_capacity(1 + statements.len() + 1);
         if let Some(members_prologue) = members_prologue {
             result.push(self.factory().new_expression_statement(members_prologue));
         }
         result.push(updated_class);
         result.extend(statements);
-        Some(self.factory().new_syntax_list(alloc_vec(result)))
+        Some(self.factory().new_syntax_list(alloc_vec(self.factory().db, result)))
     }
 
     // classfields.go:2003
-    pub(crate) fn visit_class_expression(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_class_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         self.visit_in_new_class_lexical_environment(
             node,
             Self::visit_class_expression_in_new_class_lexical_environment,
@@ -168,9 +174,9 @@ impl ClassFieldsTransformer {
     // classfields.go:2007
     fn visit_class_expression_in_new_class_lexical_environment(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         facts: classFacts,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let class_expr = node.as_class_expression();
 
         // If this class expression is a transformation of a decorated class declaration,
@@ -186,7 +192,7 @@ impl ClassFieldsTransformer {
             self.get_class_lexical_environment().class_this.set(Some(class_this));
         }
 
-        let mut temp: Option<P<Node>> = None;
+        let mut temp: Option<P<'db, Node<'db>>> = None;
         if facts.intersects(classFacts::NeedsClassConstructorReference) {
             if (self.should_transform_private_elements_or_class_static_blocks.get()
                 || self.node_has_transform_private_static_elements_flag(node))
@@ -300,7 +306,7 @@ impl ClassFieldsTransformer {
             members,
         );
 
-        let mut expressions: Vec<P<Node>> = Vec::new();
+        let mut expressions: Vec<P<'db, Node<'db>>> = Vec::new();
         if let Some(members_prologue) = members_prologue {
             expressions.push(members_prologue);
         }
@@ -400,7 +406,10 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:2181
-    pub(crate) fn visit_class_static_block_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_class_static_block_declaration(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if !self.should_transform_private_elements_or_class_static_blocks.get() {
             return self.visitor().visit_each_child(Some(node));
         }
@@ -418,7 +427,10 @@ impl ClassFieldsTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    pub(crate) fn visit_this_expression(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_this_expression(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if self.inside_computed_property_name.get()
             && self.should_transform_this_in_static_initializers.get()
             && let Some(data) = self.current_class_data()
@@ -458,8 +470,11 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:2223
-    fn transform_class_members(&self, node: P<Node>) -> (P<NodeList>, Option<P<Node>>) {
-        let mut prologue: Option<P<Node>> = None;
+    fn transform_class_members(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> (P<'db, NodeList<'db>>, Option<P<'db, Node<'db>>>) {
+        let mut prologue: Option<P<'db, Node<'db>>> = None;
         let should_transform_private_static_elements_in_class = self
             .emit_context()
             .emit_flags(node)
@@ -478,7 +493,10 @@ impl ClassFieldsTransformer {
                         self.set_private_identifier(
                             &env,
                             member.name().unwrap(),
-                            new_private_identifier_info(PrivateIdentifierKind::Untransformed),
+                            new_private_identifier_info(
+                                self.factory().db,
+                                PrivateIdentifierKind::Untransformed,
+                            ),
                         );
                     }
                 }
@@ -496,7 +514,7 @@ impl ClassFieldsTransformer {
                         let storage_name = self.factory().new_generated_private_name_for_node_ex(
                             member.name().unwrap(),
                             printer::AutoGenerateOptions {
-                                suffix: alloc_str("_accessor_storage"),
+                                suffix: alloc_str(self.factory().db, "_accessor_storage"),
                                 ..Default::default()
                             },
                         );
@@ -518,6 +536,7 @@ impl ClassFieldsTransformer {
                                     &env,
                                     storage_name,
                                     new_private_identifier_info(
+                                        self.factory().db,
                                         PrivateIdentifierKind::Untransformed,
                                     ),
                                 );
@@ -531,7 +550,7 @@ impl ClassFieldsTransformer {
         let mut members = self.class_element_visitor().visit_nodes(node.member_list()).unwrap();
 
         // Create a synthetic constructor if necessary
-        let mut synthetic_constructor: Option<P<Node>> = None;
+        let mut synthetic_constructor: Option<P<'db, Node<'db>>> = None;
         if !members.nodes().iter().any(|&n| ast::is_constructor_declaration(n)) {
             synthetic_constructor = self.transform_constructor(None, node);
         }
@@ -540,7 +559,7 @@ impl ClassFieldsTransformer {
         // class static blocks are not also being transformed. This block will be injected at the top of the class
         // to ensure that expressions from computed property names are evaluated before any other static
         // initializers.
-        let mut synthetic_static_block: Option<P<Node>> = None;
+        let mut synthetic_static_block: Option<P<'db, Node<'db>>> = None;
         if !self.should_transform_private_elements_or_class_static_blocks.get()
             && !self.pending_expressions.borrow().is_empty()
         {
@@ -586,7 +605,7 @@ impl ClassFieldsTransformer {
         // If we created a synthetic constructor or class static block, add them to the visited members
         if synthetic_constructor.is_some() || synthetic_static_block.is_some() {
             let nodes = members.nodes();
-            let mut members_array: Vec<P<Node>> = Vec::with_capacity(nodes.len() + 2);
+            let mut members_array: Vec<P<'db, Node<'db>>> = Vec::with_capacity(nodes.len() + 2);
 
             // Find and preserve classThis assignment block and named evaluation helper block at the top
             let class_this_idx =
@@ -644,9 +663,9 @@ impl ClassFieldsTransformer {
     // classfields.go:2365
     pub(crate) fn transform_constructor(
         &self,
-        constructor: Option<P<Node>>,
-        container: P<Node>,
-    ) -> Option<P<Node>> {
+        constructor: Option<P<'db, Node<'db>>>,
+        container: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         // NOTE: The Strada reference pre-visits the constructor via `visitNode(constructor, visitor)` before
         // checking WillHoistInitializersToConstructor. This is not done here because Go's variable environment
         // (StartVariableEnvironment/EndAndMergeVariableEnvironment) is scoped inside transformConstructorBody.
@@ -667,7 +686,7 @@ impl ClassFieldsTransformer {
                 != Kind::NullKeyword
         });
 
-        let mut parameters: Option<P<NodeList>> = None;
+        let mut parameters: Option<P<'db, NodeList<'db>>> = None;
         if let Some(constructor) = constructor {
             parameters = self.visitor().visit_nodes(constructor.parameter_list());
         }
@@ -712,14 +731,14 @@ impl ClassFieldsTransformer {
     // classfields.go:2424
     fn transform_constructor_body_worker(
         &self,
-        mut statements_out: Vec<P<Node>>,
-        statements_in: &'static [P<Node>],
+        mut statements_out: Vec<P<'db, Node<'db>>>,
+        statements_in: &'db [P<'db, Node<'db>>],
         mut statement_offset: usize,
         super_path: &[usize],
         super_path_depth: usize,
-        initializer_statements: &[P<Node>],
-        constructor: Option<P<Node>>,
-    ) -> Vec<P<Node>> {
+        initializer_statements: &[P<'db, Node<'db>>],
+        constructor: Option<P<'db, Node<'db>>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         let super_statement_index = super_path[super_path_depth];
         let super_statement = statements_in[super_statement_index];
 
@@ -802,10 +821,10 @@ impl ClassFieldsTransformer {
     // classfields.go:2503
     fn transform_constructor_body(
         &self,
-        container: P<Node>,
-        constructor: Option<P<Node>>,
+        container: P<'db, Node<'db>>,
+        constructor: Option<P<'db, Node<'db>>>,
         is_derived_class: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         let instance_properties = Self::get_properties(
             container, false, /*requireInitializer*/
             false, /*isStatic*/
@@ -832,7 +851,7 @@ impl ClassFieldsTransformer {
         self.emit_context().start_variable_environment();
 
         let needs_synthetic_constructor = constructor.is_none() && is_derived_class;
-        let mut statements: Vec<P<Node>> = Vec::new();
+        let mut statements: Vec<P<'db, Node<'db>>> = Vec::new();
 
         // Add the property initializers. Transforms this:
         //
@@ -844,7 +863,7 @@ impl ClassFieldsTransformer {
         //      this.x = 1;
         //  }
         //
-        let mut initializer_statements: Vec<P<Node>> = Vec::new();
+        let mut initializer_statements: Vec<P<'db, Node<'db>>> = Vec::new();
         let receiver = self.factory().new_this_expression();
 
         // private methods can be called in property initializers, they should execute first
@@ -855,7 +874,7 @@ impl ClassFieldsTransformer {
         );
 
         if let Some(constructor) = constructor {
-            let parameter_properties: Vec<P<Node>> = instance_properties
+            let parameter_properties: Vec<P<'db, Node<'db>>> = instance_properties
                 .iter()
                 .copied()
                 .filter(|&prop| {
@@ -865,7 +884,7 @@ impl ClassFieldsTransformer {
                     )
                 })
                 .collect();
-            let non_parameter_properties: Vec<P<Node>> = properties
+            let non_parameter_properties: Vec<P<'db, Node<'db>>> = properties
                 .iter()
                 .copied()
                 .filter(|&prop| {
@@ -991,10 +1010,10 @@ impl ClassFieldsTransformer {
     // addPropertyOrClassStaticBlockStatements generates assignment statements for property initializers.
     fn add_property_or_class_static_block_statements(
         &self,
-        mut statements: Vec<P<Node>>,
-        properties: &[P<Node>],
-        receiver: P<Node>,
-    ) -> Vec<P<Node>> {
+        mut statements: Vec<P<'db, Node<'db>>>,
+        properties: &[P<'db, Node<'db>>],
+        receiver: P<'db, Node<'db>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         statements.extend(properties.iter().filter_map(|&property| {
             if ast::is_static(property)
                 && !self.should_transform_private_elements_or_class_static_blocks.get()
@@ -1009,18 +1028,19 @@ impl ClassFieldsTransformer {
     // classfields.go:2650
     pub(crate) fn transform_property_or_class_static_block(
         &self,
-        property: P<Node>,
-        receiver: P<Node>,
-    ) -> Option<P<Node>> {
-        let expression: Option<P<Node>> = if ast::is_class_static_block_declaration(property) {
-            self.set_current_class_element_and(
-                Some(property),
-                Self::transform_class_static_block_declaration,
-                property,
-            )
-        } else {
-            self.transform_property(property, receiver)
-        };
+        property: P<'db, Node<'db>>,
+        receiver: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
+        let expression: Option<P<'db, Node<'db>>> =
+            if ast::is_class_static_block_declaration(property) {
+                self.set_current_class_element_and(
+                    Some(property),
+                    Self::transform_class_static_block_declaration,
+                    property,
+                )
+            } else {
+                self.transform_property(property, receiver)
+            };
         let expression = expression?;
 
         let statement = self.factory().new_expression_statement(expression);
@@ -1059,20 +1079,21 @@ impl ClassFieldsTransformer {
     // generateInitializedPropertyExpressionsOrClassStaticBlock generates assignment expressions for property initializers.
     fn generate_initialized_property_expressions_or_class_static_block(
         &self,
-        properties_or_class_static_blocks: &[P<Node>],
-        receiver: P<Node>,
-    ) -> Vec<P<Node>> {
-        let mut expressions: Vec<P<Node>> = Vec::new();
+        properties_or_class_static_blocks: &[P<'db, Node<'db>>],
+        receiver: P<'db, Node<'db>>,
+    ) -> Vec<P<'db, Node<'db>>> {
+        let mut expressions: Vec<P<'db, Node<'db>>> = Vec::new();
         expressions.extend(properties_or_class_static_blocks.iter().filter_map(|&property| {
-            let expression: Option<P<Node>> = if ast::is_class_static_block_declaration(property) {
-                self.set_current_class_element_and(
-                    Some(property),
-                    Self::transform_class_static_block_declaration,
-                    property,
-                )
-            } else {
-                self.transform_property(property, receiver)
-            };
+            let expression: Option<P<'db, Node<'db>>> =
+                if ast::is_class_static_block_declaration(property) {
+                    self.set_current_class_element_and(
+                        Some(property),
+                        Self::transform_class_static_block_declaration,
+                        property,
+                    )
+                } else {
+                    self.transform_property(property, receiver)
+                };
             let expression = expression?;
             self.emit_context().set_original_ex(expression, property, true /*allowOverwrite*/);
             self.emit_context().assign_comment_and_source_map_ranges(expression, property);
@@ -1083,7 +1104,11 @@ impl ClassFieldsTransformer {
 
     // classfields.go:2713
     // transformProperty transforms a property initializer into an assignment expression.
-    fn transform_property(&self, property: P<Node>, receiver: P<Node>) -> Option<P<Node>> {
+    fn transform_property(
+        &self,
+        property: P<'db, Node<'db>>,
+        receiver: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let saved_current_class_element = self.current_class_element.get();
         let transformed = self.transform_property_worker(property, receiver);
         if let Some(transformed) = transformed
@@ -1109,9 +1134,9 @@ impl ClassFieldsTransformer {
     // classfields.go:2729
     fn transform_property_worker(
         &self,
-        mut property: P<Node>,
-        receiver: P<Node>,
-    ) -> Option<P<Node>> {
+        mut property: P<'db, Node<'db>>,
+        receiver: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         // We generate a name here in order to reuse the value cached by the relocated computed name expression (which uses the same generated name)
         let emit_assignment = !self.compiler_options.get_use_define_for_class_fields();
 
@@ -1120,7 +1145,13 @@ impl ClassFieldsTransformer {
             property,
             Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
         ) {
-            property = transform_named_evaluation(&self.emit_context(), property, false, "");
+            property = transform_named_evaluation(
+                self.factory().db,
+                &self.emit_context(),
+                property,
+                false,
+                "",
+            );
         }
 
         let mut property_name = property.name().unwrap();
@@ -1128,7 +1159,7 @@ impl ClassFieldsTransformer {
             property_name = self.factory().new_generated_private_name_for_node_ex(
                 property.name().unwrap(),
                 printer::AutoGenerateOptions {
-                    suffix: alloc_str("_accessor_storage"),
+                    suffix: alloc_str(self.factory().db, "_accessor_storage"),
                     ..Default::default()
                 },
             );
@@ -1242,10 +1273,13 @@ impl ClassFieldsTransformer {
         }
 
         // useDefineForClassFields: Object.defineProperty
-        let name: P<Node> = if ast::is_computed_property_name(property_name) {
+        let name: P<'db, Node<'db>> = if ast::is_computed_property_name(property_name) {
             property_name.expression().unwrap()
         } else if ast::is_identifier(property_name) {
-            self.factory().new_string_literal(alloc_str(property_name.text()), TokenFlags::None)
+            self.factory().new_string_literal(
+                alloc_str(self.factory().db, property_name.text()),
+                TokenFlags::None,
+            )
         } else {
             property_name
         };
@@ -1289,10 +1323,10 @@ impl ClassFieldsTransformer {
     // addInstanceMethodStatements generates brand-check initializer for private methods.
     fn add_instance_method_statements(
         &self,
-        mut statements: Vec<P<Node>>,
-        methods: &[P<Node>],
-        receiver: P<Node>,
-    ) -> Vec<P<Node>> {
+        mut statements: Vec<P<'db, Node<'db>>>,
+        methods: &[P<'db, Node<'db>>],
+        receiver: P<'db, Node<'db>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         if !self.should_transform_private_elements_or_class_static_blocks.get()
             || methods.is_empty()
         {
@@ -1321,7 +1355,10 @@ impl ClassFieldsTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    pub(crate) fn visit_invalid_super_property(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_invalid_super_property(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if ast::is_property_access_expression(node) {
             return Some(self.factory().update_property_access_expression(
                 node,
@@ -1351,9 +1388,9 @@ impl ClassFieldsTransformer {
     // shouldHoist indicates whether the expression needs to be reused (i.e., for an initializer or a decorator).
     pub(crate) fn get_property_name_expression_if_needed(
         &self,
-        name: P<Node>,
+        name: P<'db, Node<'db>>,
         should_hoist: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         if !ast::is_computed_property_name(name) {
             return None;
         }
@@ -1389,7 +1426,10 @@ impl ClassFieldsTransformer {
     // Both forms of computed name visit the enclosing class, if present.
     // Remove the current entry while visiting so a nested class may reuse
     // the stack. No borrow of the stack crosses a call to the visitor.
-    pub(crate) fn visit_in_enclosing_class(&self, expression: P<Node>) -> P<Node> {
+    pub(crate) fn visit_in_enclosing_class(
+        &self,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let saved = {
             let mut stack = self.class_scopes.borrow_mut();
             if stack.len() > 1 { stack.pop() } else { None }
@@ -1404,33 +1444,33 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:2918
-    pub(crate) fn current_class_data(&self) -> Option<Rc<ClassLexicalEnvironment>> {
+    pub(crate) fn current_class_data(&self) -> Option<Rc<ClassLexicalEnvironment<'db>>> {
         self.class_scopes.borrow().last()?.data.clone()
     }
 
-    pub(crate) fn get_class_lexical_environment(&self) -> Rc<ClassLexicalEnvironment> {
+    pub(crate) fn get_class_lexical_environment(&self) -> Rc<ClassLexicalEnvironment<'db>> {
         let mut stack = self.class_scopes.borrow_mut();
         let entry = stack.last_mut().expect("missing class scope");
         Rc::clone(entry.data.get_or_insert_with(Rc::default))
     }
 
     // classfields.go:2926
-    pub(crate) fn get_private_identifier_environment(&self) -> Rc<PrivateEnvironment> {
+    pub(crate) fn get_private_identifier_environment(&self) -> Rc<PrivateEnvironment<'db>> {
         let mut stack = self.class_scopes.borrow_mut();
         let entry = stack.last_mut().expect("missing class scope");
         Rc::clone(entry.private_env.get_or_insert_with(Rc::default))
     }
 
     // classfields.go:2936
-    pub(crate) fn add_pending_expressions(&self, exprs: &[P<Node>]) {
+    pub(crate) fn add_pending_expressions(&self, exprs: &[P<'db, Node<'db>>]) {
         self.pending_expressions.borrow_mut().extend_from_slice(exprs);
     }
 
     // classfields.go:2940
     fn add_private_identifier_property_declaration_to_environment(
         &self,
-        node: P<Node>,
-        name: P<Node>,
+        node: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
     ) {
         let lex = self.get_class_lexical_environment();
         let env = self.get_private_identifier_environment();
@@ -1447,32 +1487,38 @@ impl ClassFieldsTransformer {
             self.set_private_identifier(
                 &env,
                 name,
-                P::new(PrivateIdentifierInfo {
-                    kind: PrivateIdentifierKind::Field,
-                    is_static: true,
-                    brand_check_identifier,
-                    variable_name: Some(variable_name),
-                    is_valid,
-                    method_name: None,
-                    getter_name: tsrs_core::SharedCell::new(None),
-                    setter_name: tsrs_core::SharedCell::new(None),
-                }),
+                P::new(
+                    self.factory().db,
+                    PrivateIdentifierInfo {
+                        kind: PrivateIdentifierKind::Field,
+                        is_static: true,
+                        brand_check_identifier,
+                        variable_name: Some(variable_name),
+                        is_valid,
+                        method_name: None,
+                        getter_name: tsrs_core::SharedCell::new(None),
+                        setter_name: tsrs_core::SharedCell::new(None),
+                    },
+                ),
             );
         } else {
             let weak_map_name = self.create_hoisted_variable_for_private_name(name, "");
             self.set_private_identifier(
                 &env,
                 name,
-                P::new(PrivateIdentifierInfo {
-                    kind: PrivateIdentifierKind::Field,
-                    is_static: false,
-                    brand_check_identifier: Some(weak_map_name),
-                    is_valid,
-                    variable_name: None,
-                    method_name: None,
-                    getter_name: tsrs_core::SharedCell::new(None),
-                    setter_name: tsrs_core::SharedCell::new(None),
-                }),
+                P::new(
+                    self.factory().db,
+                    PrivateIdentifierInfo {
+                        kind: PrivateIdentifierKind::Field,
+                        is_static: false,
+                        brand_check_identifier: Some(weak_map_name),
+                        is_valid,
+                        variable_name: None,
+                        method_name: None,
+                        getter_name: tsrs_core::SharedCell::new(None),
+                        setter_name: tsrs_core::SharedCell::new(None),
+                    },
+                ),
             );
             self.add_pending_expressions(&[self.factory().new_assignment_expression(
                 weak_map_name,
@@ -1488,14 +1534,14 @@ impl ClassFieldsTransformer {
     // classfields.go:2981
     fn add_private_identifier_method_to_environment(
         &self,
-        name: P<Node>,
-        lex: &ClassLexicalEnvironment,
-        env: &PrivateEnvironment,
+        name: P<'db, Node<'db>>,
+        lex: &ClassLexicalEnvironment<'db>,
+        env: &PrivateEnvironment<'db>,
         is_static: bool,
         is_valid: bool,
     ) {
         let method_name = self.create_hoisted_variable_for_private_name(name, "");
-        let brand_check_identifier: Option<P<Node>>;
+        let brand_check_identifier: Option<P<'db, Node<'db>>>;
         if is_static {
             brand_check_identifier = lex.class_this.get().or(lex.class_constructor.get());
             assert!(
@@ -1508,31 +1554,34 @@ impl ClassFieldsTransformer {
         self.set_private_identifier(
             env,
             name,
-            P::new(PrivateIdentifierInfo {
-                kind: PrivateIdentifierKind::Method,
-                method_name: Some(method_name),
-                brand_check_identifier,
-                is_static,
-                is_valid,
-                variable_name: None,
-                getter_name: tsrs_core::SharedCell::new(None),
-                setter_name: tsrs_core::SharedCell::new(None),
-            }),
+            P::new(
+                self.factory().db,
+                PrivateIdentifierInfo {
+                    kind: PrivateIdentifierKind::Method,
+                    method_name: Some(method_name),
+                    brand_check_identifier,
+                    is_static,
+                    is_valid,
+                    variable_name: None,
+                    getter_name: tsrs_core::SharedCell::new(None),
+                    setter_name: tsrs_core::SharedCell::new(None),
+                },
+            ),
         );
     }
 
     // classfields.go:3002
     fn add_private_identifier_get_accessor_to_environment(
         &self,
-        name: P<Node>,
-        lex: &ClassLexicalEnvironment,
-        env: &PrivateEnvironment,
+        name: P<'db, Node<'db>>,
+        lex: &ClassLexicalEnvironment<'db>,
+        env: &PrivateEnvironment<'db>,
         is_static: bool,
         is_valid: bool,
-        previous_info: Option<P<PrivateIdentifierInfo>>,
+        previous_info: Option<P<'db, PrivateIdentifierInfo<'db>>>,
     ) {
         let getter_name = self.create_hoisted_variable_for_private_name(name, "_get");
-        let brand_check_identifier: Option<P<Node>>;
+        let brand_check_identifier: Option<P<'db, Node<'db>>>;
         if is_static {
             brand_check_identifier = lex.class_this.get().or(lex.class_constructor.get());
             assert!(
@@ -1557,16 +1606,19 @@ impl ClassFieldsTransformer {
             self.set_private_identifier(
                 env,
                 name,
-                P::new(PrivateIdentifierInfo {
-                    kind: PrivateIdentifierKind::Accessor,
-                    getter_name: tsrs_core::SharedCell::new(Some(getter_name)),
-                    brand_check_identifier,
-                    is_static,
-                    is_valid,
-                    variable_name: None,
-                    method_name: None,
-                    setter_name: tsrs_core::SharedCell::new(None),
-                }),
+                P::new(
+                    self.factory().db,
+                    PrivateIdentifierInfo {
+                        kind: PrivateIdentifierKind::Accessor,
+                        getter_name: tsrs_core::SharedCell::new(Some(getter_name)),
+                        brand_check_identifier,
+                        is_static,
+                        is_valid,
+                        variable_name: None,
+                        method_name: None,
+                        setter_name: tsrs_core::SharedCell::new(None),
+                    },
+                ),
             );
         }
     }
@@ -1574,15 +1626,15 @@ impl ClassFieldsTransformer {
     // classfields.go:3029
     fn add_private_identifier_set_accessor_to_environment(
         &self,
-        name: P<Node>,
-        lex: &ClassLexicalEnvironment,
-        env: &PrivateEnvironment,
+        name: P<'db, Node<'db>>,
+        lex: &ClassLexicalEnvironment<'db>,
+        env: &PrivateEnvironment<'db>,
         is_static: bool,
         is_valid: bool,
-        previous_info: Option<P<PrivateIdentifierInfo>>,
+        previous_info: Option<P<'db, PrivateIdentifierInfo<'db>>>,
     ) {
         let setter_name = self.create_hoisted_variable_for_private_name(name, "_set");
-        let brand_check_identifier: Option<P<Node>>;
+        let brand_check_identifier: Option<P<'db, Node<'db>>>;
         if is_static {
             brand_check_identifier = lex.class_this.get().or(lex.class_constructor.get());
             assert!(
@@ -1607,16 +1659,19 @@ impl ClassFieldsTransformer {
             self.set_private_identifier(
                 env,
                 name,
-                P::new(PrivateIdentifierInfo {
-                    kind: PrivateIdentifierKind::Accessor,
-                    setter_name: tsrs_core::SharedCell::new(Some(setter_name)),
-                    brand_check_identifier,
-                    is_static,
-                    is_valid,
-                    variable_name: None,
-                    method_name: None,
-                    getter_name: tsrs_core::SharedCell::new(None),
-                }),
+                P::new(
+                    self.factory().db,
+                    PrivateIdentifierInfo {
+                        kind: PrivateIdentifierKind::Accessor,
+                        setter_name: tsrs_core::SharedCell::new(Some(setter_name)),
+                        brand_check_identifier,
+                        is_static,
+                        is_valid,
+                        variable_name: None,
+                        method_name: None,
+                        getter_name: tsrs_core::SharedCell::new(None),
+                    },
+                ),
             );
         }
     }
@@ -1624,17 +1679,17 @@ impl ClassFieldsTransformer {
     // classfields.go:3056
     fn add_private_identifier_auto_accessor_to_environment(
         &self,
-        node: P<Node>,
-        name: P<Node>,
-        lex: &ClassLexicalEnvironment,
-        env: &PrivateEnvironment,
+        node: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
+        lex: &ClassLexicalEnvironment<'db>,
+        env: &PrivateEnvironment<'db>,
         is_static: bool,
         is_valid: bool,
     ) {
         let _ = node;
         let getter_name = self.create_hoisted_variable_for_private_name(name, "_get");
         let setter_name = self.create_hoisted_variable_for_private_name(name, "_set");
-        let brand_check_identifier: Option<P<Node>>;
+        let brand_check_identifier: Option<P<'db, Node<'db>>>;
         if is_static {
             brand_check_identifier = lex.class_this.get().or(lex.class_constructor.get());
             assert!(
@@ -1652,21 +1707,24 @@ impl ClassFieldsTransformer {
         self.set_private_identifier(
             env,
             name,
-            P::new(PrivateIdentifierInfo {
-                kind: PrivateIdentifierKind::Accessor,
-                getter_name: tsrs_core::SharedCell::new(Some(getter_name)),
-                setter_name: tsrs_core::SharedCell::new(Some(setter_name)),
-                brand_check_identifier,
-                is_static,
-                is_valid,
-                variable_name: None,
-                method_name: None,
-            }),
+            P::new(
+                self.factory().db,
+                PrivateIdentifierInfo {
+                    kind: PrivateIdentifierKind::Accessor,
+                    getter_name: tsrs_core::SharedCell::new(Some(getter_name)),
+                    setter_name: tsrs_core::SharedCell::new(Some(setter_name)),
+                    brand_check_identifier,
+                    is_static,
+                    is_valid,
+                    variable_name: None,
+                    method_name: None,
+                },
+            ),
         );
     }
 
     // classfields.go:3081
-    fn add_private_identifier_to_environment(&self, node: P<Node>) {
+    fn add_private_identifier_to_environment(&self, node: P<'db, Node<'db>>) {
         let lex = self.get_class_lexical_environment();
         let env = self.get_private_identifier_environment();
         let name = node.name().unwrap();
@@ -1708,9 +1766,9 @@ impl ClassFieldsTransformer {
     // classfields.go:3102
     fn set_private_identifier(
         &self,
-        env: &PrivateEnvironment,
-        name: P<Node>,
-        info: P<PrivateIdentifierInfo>,
+        env: &PrivateEnvironment<'db>,
+        name: P<'db, Node<'db>>,
+        info: P<'db, PrivateIdentifierInfo<'db>>,
     ) {
         if self.emit_context().has_auto_generate_info(Some(name)) {
             env.generated_identifiers
@@ -1724,9 +1782,9 @@ impl ClassFieldsTransformer {
     // classfields.go:3113
     pub(crate) fn get_private_identifier(
         &self,
-        env: &PrivateEnvironment,
-        name: P<Node>,
-    ) -> Option<P<PrivateIdentifierInfo>> {
+        env: &PrivateEnvironment<'db>,
+        name: P<'db, Node<'db>>,
+    ) -> Option<P<'db, PrivateIdentifierInfo<'db>>> {
         if self.emit_context().has_auto_generate_info(Some(name)) {
             return env
                 .generated_identifiers
@@ -1741,12 +1799,12 @@ impl ClassFieldsTransformer {
     pub(crate) fn create_hoisted_variable_for_class(
         &self,
         name_text: &str,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         suffix: &str,
-    ) -> P<Node> {
+    ) -> P<'db, Node<'db>> {
         let _ = node;
         let env = self.get_private_identifier_environment();
-        let identifier: P<Node>;
+        let identifier: P<'db, Node<'db>>;
         if let Some(class_name) = env.data.class_name.get() {
             let prefix = format!("_{}_", class_name.text());
             identifier = self.factory().new_unique_name_ex(
@@ -1754,7 +1812,7 @@ impl ClassFieldsTransformer {
                 printer::AutoGenerateOptions {
                     flags: printer::GeneratedIdentifierFlags::Optimistic
                         | printer::GeneratedIdentifierFlags::ReservedInNestedScopes,
-                    suffix: alloc_str(suffix),
+                    suffix: alloc_str(self.factory().db, suffix),
                     ..Default::default()
                 },
             );
@@ -1764,7 +1822,7 @@ impl ClassFieldsTransformer {
                 printer::AutoGenerateOptions {
                     flags: printer::GeneratedIdentifierFlags::Optimistic
                         | printer::GeneratedIdentifierFlags::ReservedInNestedScopes,
-                    suffix: alloc_str(suffix),
+                    suffix: alloc_str(self.factory().db, suffix),
                     ..Default::default()
                 },
             );
@@ -1778,7 +1836,11 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:3145
-    fn create_hoisted_variable_for_class_from_node(&self, name: P<Node>, suffix: &str) -> P<Node> {
+    fn create_hoisted_variable_for_class_from_node(
+        &self,
+        name: P<'db, Node<'db>>,
+        suffix: &str,
+    ) -> P<'db, Node<'db>> {
         let env = self.get_private_identifier_environment();
         let prefix: String;
         if let Some(class_name) = env.data.class_name.get() {
@@ -1791,8 +1853,8 @@ impl ClassFieldsTransformer {
             printer::AutoGenerateOptions {
                 flags: printer::GeneratedIdentifierFlags::Optimistic
                     | printer::GeneratedIdentifierFlags::ReservedInNestedScopes,
-                prefix: alloc_str(&prefix),
-                suffix: alloc_str(suffix),
+                prefix: alloc_str(self.factory().db, &prefix),
+                suffix: alloc_str(self.factory().db, suffix),
             },
         );
         if self.requires_block_scoped_var() {
@@ -1804,7 +1866,11 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:3166
-    fn create_hoisted_variable_for_private_name(&self, name: P<Node>, suffix: &str) -> P<Node> {
+    fn create_hoisted_variable_for_private_name(
+        &self,
+        name: P<'db, Node<'db>>,
+        suffix: &str,
+    ) -> P<'db, Node<'db>> {
         // If the name is a generated identifier (e.g., auto-accessor backing field),
         // use node-based name generation so the emitter can resolve the name properly.
         if self.emit_context().has_auto_generate_info(Some(name)) {
@@ -1820,8 +1886,8 @@ impl ClassFieldsTransformer {
     // classfields.go:3181
     pub(crate) fn access_private_identifier(
         &self,
-        name: P<Node>,
-    ) -> Option<P<PrivateIdentifierInfo>> {
+        name: P<'db, Node<'db>>,
+    ) -> Option<P<'db, PrivateIdentifierInfo<'db>>> {
         for e in self.class_scopes.borrow().iter().rev() {
             if let Some(private_env) = &e.private_env
                 && let Some(info) = self.get_private_identifier(private_env, name)
@@ -1838,8 +1904,8 @@ impl ClassFieldsTransformer {
     // classfields.go:3195
     pub(crate) fn wrap_private_identifier_for_destructuring_target(
         &self,
-        node: P<Node>,
-    ) -> Option<P<Node>> {
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let prop = node.as_property_access_expression();
         let parameter = self.factory().new_generated_name_for_node(node);
         let info = self.access_private_identifier(prop.name());
@@ -1874,7 +1940,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:3220
-    fn visit_assignment_element(&self, mut node: P<Node>) -> Option<P<Node>> {
+    fn visit_assignment_element(&self, mut node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         // 13.15.5.5 RS: IteratorDestructuringAssignmentEvaluation
         //   AssignmentElement : DestructuringAssignmentTarget Initializer?
         //     ...
@@ -1889,6 +1955,7 @@ impl ClassFieldsTransformer {
             Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
         ) {
             node = transform_named_evaluation(
+                self.factory().db,
                 &self.emit_context(),
                 node,
                 false, /*ignoreEmptyStringLiteral*/
@@ -1912,7 +1979,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:3247
-    fn visit_assignment_rest_element(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_assignment_rest_element(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let spread = node.as_spread_element();
         if ast::is_left_hand_side_expression(spread.expression) {
             let expr = self.visit_destructuring_assignment_target(spread.expression).unwrap();
@@ -1922,7 +1989,10 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:3256
-    pub(crate) fn visit_array_assignment_element(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_array_assignment_element(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if ast::is_array_binding_or_assignment_element(node) {
             if ast::is_spread_element(node) {
                 return self.visit_assignment_rest_element(node);
@@ -1935,7 +2005,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:3268
-    fn visit_assignment_property(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_assignment_property(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         // AssignmentProperty : PropertyName `:` AssignmentElement
         // AssignmentElement : DestructuringAssignmentTarget Initializer?
 
@@ -1971,7 +2041,10 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:3294
-    fn visit_shorthand_assignment_property(&self, mut node: P<Node>) -> Option<P<Node>> {
+    fn visit_shorthand_assignment_property(
+        &self,
+        mut node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         // AssignmentProperty : IdentifierReference Initializer?
 
         // 13.15.5.3 RS: PropertyDestructuringAssignmentEvaluation
@@ -1988,6 +2061,7 @@ impl ClassFieldsTransformer {
             Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
         ) {
             node = transform_named_evaluation(
+                self.factory().db,
                 &self.emit_context(),
                 node,
                 false, /*ignoreEmptyStringLiteral*/
@@ -1998,7 +2072,7 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:3311
-    fn visit_assignment_rest_property(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_assignment_rest_property(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let spread = node.as_spread_assignment();
         if ast::is_left_hand_side_expression(spread.expression) {
             let expr = self.visit_destructuring_assignment_target(spread.expression).unwrap();
@@ -2008,7 +2082,10 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:3320
-    pub(crate) fn visit_object_assignment_element(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_object_assignment_element(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         assert!(ast::is_object_literal_element(node));
         if ast::is_spread_assignment(node) {
             return self.visit_assignment_rest_property(node);
@@ -2027,7 +2104,10 @@ impl ClassFieldsTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    pub(crate) fn visit_assignment_pattern(&self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn visit_assignment_pattern(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if ast::is_array_literal_expression(node) {
             // Transforms private names in destructuring assignment array bindings.
             // Transforms SuperProperty assignments in destructuring assignment array bindings in static initializers.
@@ -2062,11 +2142,11 @@ impl ClassFieldsTransformer {
 }
 
 // classfields.go:3365
-pub fn create_private_static_field_initializer(
-    factory: &printer::NodeFactory,
-    variable_name: P<Node>,
-    initializer: Option<P<Node>>,
-) -> P<Node> {
+pub fn create_private_static_field_initializer<'db>(
+    factory: &printer::NodeFactory<'db>,
+    variable_name: P<'db, Node<'db>>,
+    initializer: Option<P<'db, Node<'db>>>,
+) -> P<'db, Node<'db>> {
     let initializer = initializer.unwrap_or_else(|| factory.new_void_zero_expression());
     factory.new_assignment_expression(
         variable_name,
@@ -2084,12 +2164,12 @@ pub fn create_private_static_field_initializer(
 }
 
 // classfields.go:3380
-pub fn create_private_instance_field_initializer(
-    factory: &printer::NodeFactory,
-    receiver: P<Node>,
-    initializer: Option<P<Node>>,
-    weak_map_name: P<Node>,
-) -> P<Node> {
+pub fn create_private_instance_field_initializer<'db>(
+    factory: &printer::NodeFactory<'db>,
+    receiver: P<'db, Node<'db>>,
+    initializer: Option<P<'db, Node<'db>>>,
+    weak_map_name: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     let initializer = initializer.unwrap_or_else(|| factory.new_void_zero_expression());
     factory.new_method_call(
         weak_map_name,
@@ -2099,17 +2179,17 @@ pub fn create_private_instance_field_initializer(
 }
 
 // classfields.go:3387
-pub fn create_private_instance_method_initializer(
-    factory: &printer::NodeFactory,
-    receiver: P<Node>,
-    weak_set_name: P<Node>,
-) -> P<Node> {
+pub fn create_private_instance_method_initializer<'db>(
+    factory: &printer::NodeFactory<'db>,
+    receiver: P<'db, Node<'db>>,
+    weak_set_name: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     factory.new_method_call(weak_set_name, factory.new_identifier("add"), vec![receiver])
 }
 
-impl ClassFieldsTransformer {
+impl<'db> ClassFieldsTransformer<'db> {
     // classfields.go:3391
-    fn is_reserved_private_name(&self, node: P<Node>) -> bool {
+    fn is_reserved_private_name(&self, node: P<'db, Node<'db>>) -> bool {
         !(ast::is_private_identifier(node)
             && self.emit_context().has_auto_generate_info(Some(node)))
             && node.text() == "#constructor"
@@ -2117,14 +2197,18 @@ impl ClassFieldsTransformer {
 }
 
 // classfields.go:3395
-pub fn is_static_property_declaration_or_class_static_block(node: P<Node>) -> bool {
+pub fn is_static_property_declaration_or_class_static_block<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_class_static_block_declaration(node)
         || (ast::is_property_declaration(node) && ast::has_static_modifier(node))
 }
 
-impl ClassFieldsTransformer {
+impl<'db> ClassFieldsTransformer<'db> {
     // classfields.go:3400
-    fn get_properties(node: P<Node>, require_initializer: bool, is_static: bool) -> Vec<P<Node>> {
+    fn get_properties(
+        node: P<'db, Node<'db>>,
+        require_initializer: bool,
+        is_static: bool,
+    ) -> Vec<P<'db, Node<'db>>> {
         let mut result = Vec::new();
         result.extend(node.members().iter().filter_map(|member| {
             if ast::is_property_declaration(*member)
@@ -2140,7 +2224,9 @@ impl ClassFieldsTransformer {
     }
 
     // classfields.go:3412
-    pub(crate) fn get_static_properties_and_class_static_block(node: P<Node>) -> Vec<P<Node>> {
+    pub(crate) fn get_static_properties_and_class_static_block(
+        node: P<'db, Node<'db>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         let mut result = Vec::new();
         result.extend(node.members().iter().filter_map(|member| {
             if ast::is_class_static_block_declaration(*member)
@@ -2157,12 +2243,15 @@ impl ClassFieldsTransformer {
 
 // classfields.go:3423
 // classHasClassThisAssignment checks if a class has a static block that is a class-this assignment.
-pub fn class_has_class_this_assignment(emit_context: &EmitContext, node: P<Node>) -> bool {
+pub fn class_has_class_this_assignment<'db>(
+    emit_context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     node.members().iter().any(|member| is_class_this_assignment_block(emit_context, *member))
 }
 
 // classfields.go:3432
-pub fn is_non_static_method_or_accessor_with_private_name(member: P<Node>) -> bool {
+pub fn is_non_static_method_or_accessor_with_private_name<'db>(member: P<'db, Node<'db>>) -> bool {
     !ast::is_static(member)
         && (ast::is_method_or_accessor(member)
             || ast::is_auto_accessor_property_declaration(member))
@@ -2170,13 +2259,13 @@ pub fn is_non_static_method_or_accessor_with_private_name(member: P<Node>) -> bo
 }
 
 // classfields.go:3438
-pub fn create_member_access_for_property_name(
-    factory: &printer::NodeFactory,
-    emit_context: &EmitContext,
-    receiver: P<Node>,
-    name: P<Node>,
-    location: P<Node>,
-) -> P<Node> {
+pub fn create_member_access_for_property_name<'db>(
+    factory: &printer::NodeFactory<'db>,
+    emit_context: &EmitContext<'db>,
+    receiver: P<'db, Node<'db>>,
+    name: P<'db, Node<'db>>,
+    location: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     if ast::is_computed_property_name(name) {
         let expression = factory.new_element_access_expression(
             receiver,
@@ -2188,22 +2277,26 @@ pub fn create_member_access_for_property_name(
         return expression;
     }
 
-    let expression: P<Node> = if ast::is_identifier(name) || ast::is_private_identifier(name) {
-        factory.new_property_access_expression(receiver, None, name, NodeFlags::None)
-    } else {
-        // string or numeric literal
-        factory.new_element_access_expression(receiver, None, name, NodeFlags::None)
-    };
+    let expression: P<'db, Node<'db>> =
+        if ast::is_identifier(name) || ast::is_private_identifier(name) {
+            factory.new_property_access_expression(receiver, None, name, NodeFlags::None)
+        } else {
+            // string or numeric literal
+            factory.new_element_access_expression(receiver, None, name, NodeFlags::None)
+        };
     emit_context.set_comment_range(expression, name.loc());
     emit_context.set_source_map_range(expression, name.loc());
     emit_context.add_emit_flags(expression, printer::EmitFlags::NoNestedSourceMaps);
     expression
 }
 
-impl ClassFieldsTransformer {
+impl<'db> ClassFieldsTransformer<'db> {
     // classfields.go:3457
     // Returns (thisArg, target).
-    pub(crate) fn create_call_binding(&self, node: P<Node>) -> (P<Node>, P<Node>) {
+    pub(crate) fn create_call_binding(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> (P<'db, Node<'db>>, P<'db, Node<'db>>) {
         if ast::is_super_property(node) {
             return (self.factory().new_this_expression(), node);
         }
@@ -2232,7 +2325,7 @@ impl ClassFieldsTransformer {
 }
 
 // classfields.go:3483
-pub fn should_be_captured_in_temp_variable(node: P<Node>) -> bool {
+pub fn should_be_captured_in_temp_variable<'db>(node: P<'db, Node<'db>>) -> bool {
     let target = ast::skip_parentheses(node);
     !matches!(
         target.kind(),
@@ -2244,15 +2337,15 @@ pub fn should_be_captured_in_temp_variable(node: P<Node>) -> bool {
     )
 }
 
-impl ClassFieldsTransformer {
+impl<'db> ClassFieldsTransformer<'db> {
     // classfields.go:3493
     pub(crate) fn create_accessor_property_get_redirector(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        receiver: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        receiver: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let backing_field_name = f.new_generated_private_name_for_node_ex(
             node.name().unwrap(),
@@ -2276,11 +2369,11 @@ impl ClassFieldsTransformer {
     // classfields.go:3514
     pub(crate) fn create_accessor_property_set_redirector(
         &self,
-        node: P<Node>,
-        modifiers: Option<P<ModifierList>>,
-        name: P<Node>,
-        receiver: P<Node>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        receiver: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let backing_field_name = f.new_generated_private_name_for_node_ex(
             node.name().unwrap(),
@@ -2314,7 +2407,7 @@ impl ClassFieldsTransformer {
 
 // classfields.go:3547
 // Go returns an `iter.Seq`; every caller ranges over all of it, so the elements are collected.
-pub fn flatten_comma_list(node: P<Node>) -> Vec<P<Node>> {
+pub fn flatten_comma_list<'db>(node: P<'db, Node<'db>>) -> Vec<P<'db, Node<'db>>> {
     let mut result = Vec::new();
     flatten_comma_list_worker(node, &mut |e| {
         result.push(e);
@@ -2324,7 +2417,10 @@ pub fn flatten_comma_list(node: P<Node>) -> Vec<P<Node>> {
 }
 
 // classfields.go:3553
-fn flatten_comma_list_worker(node: P<Node>, yield_: &mut dyn FnMut(P<Node>) -> bool) -> bool {
+fn flatten_comma_list_worker<'db>(
+    node: P<'db, Node<'db>>,
+    yield_: &mut dyn FnMut(P<'db, Node<'db>>) -> bool,
+) -> bool {
     if ast::is_parenthesized_expression(node) && ast::node_is_synthesized(node) {
         flatten_comma_list_worker(node.expression().unwrap(), yield_)
     } else if ast::is_comma_expression(node) {
@@ -2337,10 +2433,10 @@ fn flatten_comma_list_worker(node: P<Node>, yield_: &mut dyn FnMut(P<Node>) -> b
 
 // classfields.go:3564
 // Returns the BinaryExpression node (Go returns `*ast.BinaryExpression`).
-pub fn find_computed_property_name_cache_assignment(
-    emit_context: &EmitContext,
-    name: P<Node>,
-) -> Option<P<Node>> {
+pub fn find_computed_property_name_cache_assignment<'db>(
+    emit_context: &EmitContext<'db>,
+    name: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let _ = emit_context;
     let mut node = name.expression().unwrap();
     loop {
@@ -2362,15 +2458,15 @@ pub fn find_computed_property_name_cache_assignment(
 }
 
 // classfields.go:3580
-pub fn expand_pre_or_postfix_increment_or_decrement_expression(
-    factory: &printer::NodeFactory,
-    emit_context: &EmitContext,
-    node: P<Node>,
-    expression: P<Node>,
-    result_variable: Option<P<Node>>,
-) -> P<Node> {
+pub fn expand_pre_or_postfix_increment_or_decrement_expression<'db>(
+    factory: &printer::NodeFactory<'db>,
+    emit_context: &EmitContext<'db>,
+    node: P<'db, Node<'db>>,
+    expression: P<'db, Node<'db>>,
+    result_variable: Option<P<'db, Node<'db>>>,
+) -> P<'db, Node<'db>> {
     let operator: Kind;
-    let operand: P<Node>;
+    let operand: P<'db, Node<'db>>;
     if ast::is_prefix_unary_expression(node) {
         operator = node.as_prefix_unary_expression().operator;
         operand = node.as_prefix_unary_expression().operand;
@@ -2384,7 +2480,7 @@ pub fn expand_pre_or_postfix_increment_or_decrement_expression(
     let mut expression = factory.new_assignment_expression(temp, expression);
     expression.set_loc(operand.loc());
 
-    let mut operation: P<Node>;
+    let mut operation: P<'db, Node<'db>>;
     if ast::is_prefix_unary_expression(node) {
         operation = factory.new_prefix_unary_expression(operator, temp);
     } else {
@@ -2409,15 +2505,21 @@ pub fn expand_pre_or_postfix_increment_or_decrement_expression(
 }
 
 // Go `&privateIdentifierInfo{kind: ...}` with every other field at its zero value.
-pub fn new_private_identifier_info(kind: PrivateIdentifierKind) -> P<PrivateIdentifierInfo> {
-    P::new(PrivateIdentifierInfo {
-        kind,
-        brand_check_identifier: None,
-        is_static: false,
-        is_valid: false,
-        variable_name: None,
-        method_name: None,
-        getter_name: tsrs_core::SharedCell::new(None),
-        setter_name: tsrs_core::SharedCell::new(None),
-    })
+pub fn new_private_identifier_info(
+    db: tsrs_ast::Db<'_>,
+    kind: PrivateIdentifierKind,
+) -> P<'_, PrivateIdentifierInfo<'_>> {
+    P::new(
+        db,
+        PrivateIdentifierInfo {
+            kind,
+            brand_check_identifier: None,
+            is_static: false,
+            is_valid: false,
+            variable_name: None,
+            method_name: None,
+            getter_name: tsrs_core::SharedCell::new(None),
+            setter_name: tsrs_core::SharedCell::new(None),
+        },
+    )
 }

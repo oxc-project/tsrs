@@ -115,7 +115,7 @@ pub fn semantic_tokens_legend(
     lsproto::SemanticTokensLegend { token_types: types, token_modifiers: modifiers }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // semantictokens.go:128
     #[expect(
         clippy::unnecessary_wraps,
@@ -132,7 +132,7 @@ impl LanguageService {
         let mut files = Vec::with_capacity(1 + supplemental.len());
         files.push(file);
         files.extend_from_slice(supplemental);
-        let mut tokens: Vec<SemanticToken> = Vec::with_capacity(files.len());
+        let mut tokens: Vec<SemanticToken<'db>> = Vec::with_capacity(files.len());
         for projection in files {
             let mut c = program.get_type_checker_for_file(ctx, projection);
             tokens.extend(
@@ -176,8 +176,8 @@ impl LanguageService {
             rng,
             Feature::SemanticTokens,
         );
-        let mut tokens: Vec<SemanticToken> = Vec::with_capacity(mapped_ranges.len());
-        let mut seen: FxHashSet<SemanticToken> = FxHashSet::default();
+        let mut tokens: Vec<SemanticToken<'db>> = Vec::with_capacity(mapped_ranges.len());
+        let mut seen: FxHashSet<SemanticToken<'db>> = FxHashSet::default();
         for mapped in &mapped_ranges {
             let projection = mapped.script;
             let mut c = program.get_type_checker_for_file(ctx, projection);
@@ -223,11 +223,11 @@ fn go_cmp_compare<T: Ord + Copy>(a: T, b: T) -> std::cmp::Ordering {
 }
 
 // semantictokens.go:193
-fn sort_semantic_tokens(tokens: &mut [SemanticToken], converters: &Converters) {
+fn sort_semantic_tokens<'db>(tokens: &mut [SemanticToken<'db>], converters: &Converters) {
     // tsrs-only: each token's start is converted once, not in every comparison (Go converts two per comparison).
     // The comparisons are the same, so the order is too; a conversion looks up the file's line map in the snapshot,
     // and concurrent requests contended on those lookups.
-    let mut keyed: Vec<(lsproto::Position, SemanticToken)> = tokens
+    let mut keyed: Vec<(lsproto::Position, SemanticToken<'db>)> = tokens
         .iter()
         .map(|&token| (semantic_token_lsp_range(&token, converters).0.start, token))
         .collect();
@@ -254,7 +254,7 @@ fn sort_semantic_tokens(tokens: &mut [SemanticToken], converters: &Converters) {
 
 // semantictokens.go:210
 fn semantic_token_lsp_range(
-    token: &SemanticToken,
+    token: &SemanticToken<'_>,
     converters: &Converters,
 ) -> (lsproto::Range, Fidelity) {
     let file = token.file.unwrap();
@@ -271,21 +271,21 @@ fn semantic_token_lsp_range(
 
 // semantictokens.go:215
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct SemanticToken {
-    node: P<Node>,
-    file: Option<P<SourceFile>>,
+struct SemanticToken<'db> {
+    node: P<'db, Node<'db>>,
+    file: Option<P<'db, SourceFile<'db>>>,
     token_type: TokenType,
     token_modifier: TokenModifier,
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // semantictokens.go:222
     fn collect_semantic_tokens(
         ctx: &Context,
-        c: &mut Checker,
-        file: P<SourceFile>,
-        program: &Program,
-    ) -> Vec<SemanticToken> {
+        c: &mut Checker<'db>,
+        file: P<'db, SourceFile<'db>>,
+        program: &Program<'db>,
+    ) -> Vec<SemanticToken<'db>> {
         Self::collect_semantic_tokens_in_range(
             ctx,
             c,
@@ -299,12 +299,12 @@ impl LanguageService {
     // semantictokens.go:226
     fn collect_semantic_tokens_in_range(
         ctx: &Context,
-        c: &mut Checker,
-        file: P<SourceFile>,
-        program: &Program,
+        c: &mut Checker<'db>,
+        file: P<'db, SourceFile<'db>>,
+        program: &Program<'db>,
         span_start: u32,
         span_end: u32,
-    ) -> Vec<SemanticToken> {
+    ) -> Vec<SemanticToken<'db>> {
         let mut v = SemanticTokensVisitor {
             ctx,
             c,
@@ -329,19 +329,19 @@ impl LanguageService {
 }
 
 // The `visit` closure of collectSemanticTokensInRange and the state it captures.
-struct SemanticTokensVisitor<'a> {
+struct SemanticTokensVisitor<'db, 'a> {
     ctx: &'a Context,
-    c: &'a mut Checker,
-    file: P<SourceFile>,
-    program: &'a Program,
+    c: &'a mut Checker<'db>,
+    file: P<'db, SourceFile<'db>>,
+    program: &'a Program<'db>,
     span_start: u32,
     span_end: u32,
-    tokens: Vec<SemanticToken>,
+    tokens: Vec<SemanticToken<'db>>,
     in_jsx_element: bool,
 }
 
-impl SemanticTokensVisitor<'_> {
-    fn visit(&mut self, node: P<Node>) -> bool {
+impl<'db> SemanticTokensVisitor<'db, '_> {
+    fn visit(&mut self, node: P<'db, Node<'db>>) -> bool {
         // Check for cancellation
         if self.ctx.err().is_some() {
             return false;
@@ -378,7 +378,7 @@ impl SemanticTokensVisitor<'_> {
         false
     }
 
-    fn add_token_for_identifier(&mut self, node: P<Node>) {
+    fn add_token_for_identifier(&mut self, node: P<'db, Node<'db>>) {
         let c = &mut *self.c;
         let Some(mut symbol) = c.get_symbol_at_location_exported(node) else {
             return;
@@ -457,7 +457,10 @@ impl SemanticTokensVisitor<'_> {
 }
 
 // semantictokens.go:342
-fn classify_symbol(symbol: P<Symbol>, meaning: SemanticMeaning) -> Option<TokenType> {
+fn classify_symbol<'db>(
+    symbol: P<'db, Symbol<'db>>,
+    meaning: SemanticMeaning,
+) -> Option<TokenType> {
     let flags = symbol.flags();
     if flags.intersects(SymbolFlags::Class) {
         return Some(TOKEN_TYPE_CLASS);
@@ -517,11 +520,17 @@ fn token_from_declaration_mapping(kind: Kind) -> Option<TokenType> {
 }
 
 // semantictokens.go:418
-fn reclassify_by_type(c: &mut Checker, node: P<Node>, tt: TokenType) -> TokenType {
+fn reclassify_by_type<'db>(
+    c: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+    tt: TokenType,
+) -> TokenType {
     // Type-based reclassification for variables, properties, and parameters
     if tt == TOKEN_TYPE_VARIABLE || tt == TOKEN_TYPE_PROPERTY || tt == TOKEN_TYPE_PARAMETER {
         let typ = c.get_type_at_location(node);
-        let test = |c: &mut Checker, condition: &dyn Fn(&mut Checker, P<Type>) -> bool| -> bool {
+        let test = |c: &mut Checker<'db>,
+                    condition: &dyn Fn(&mut Checker<'db>, P<'db, Type<'db>>) -> bool|
+         -> bool {
             if condition(c, typ) {
                 return true;
             }
@@ -561,7 +570,10 @@ fn reclassify_by_type(c: &mut Checker, node: P<Node>, tt: TokenType) -> TokenTyp
 }
 
 // semantictokens.go:464
-fn is_local_declaration(decl: P<Node>, source_file: P<SourceFile>) -> bool {
+fn is_local_declaration<'db>(
+    decl: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> bool {
     let mut decl = decl;
     if ast::is_binding_element(decl) {
         decl = get_declaration_for_binding_element(decl);
@@ -591,7 +603,7 @@ fn is_local_declaration(decl: P<Node>, source_file: P<SourceFile>) -> bool {
 }
 
 // semantictokens.go:489
-fn get_declaration_for_binding_element(element: P<Node>) -> P<Node> {
+fn get_declaration_for_binding_element<'db>(element: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     let mut element = element;
     loop {
         if let Some(parent) = element.parent().filter(|p| ast::is_binding_pattern(*p)) {
@@ -607,7 +619,7 @@ fn get_declaration_for_binding_element(element: P<Node>) -> P<Node> {
 }
 
 // semantictokens.go:504
-fn is_in_import_clause(node: P<Node>) -> bool {
+fn is_in_import_clause<'db>(node: P<'db, Node<'db>>) -> bool {
     node.parent().is_some_and(|parent| {
         ast::is_import_clause(parent)
             || ast::is_import_specifier(parent)
@@ -616,7 +628,7 @@ fn is_in_import_clause(node: P<Node>) -> bool {
 }
 
 // semantictokens.go:509
-fn is_expression_in_call_expression(node: P<Node>) -> bool {
+fn is_expression_in_call_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     let mut node = node;
     while ast::is_right_side_of_qualified_name_or_property_access(node) {
         node = node.parent().unwrap();
@@ -635,7 +647,7 @@ fn is_infinity_or_nan_string(text: &str) -> bool {
 // semantictokens.go:523
 fn encode_semantic_tokens(
     ctx: &Context,
-    tokens: &[SemanticToken],
+    tokens: &[SemanticToken<'_>],
     converters: &Converters,
 ) -> Vec<u32> {
     // Build mapping from server token types/modifiers to client indices

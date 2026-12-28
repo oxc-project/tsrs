@@ -8,11 +8,14 @@ use tsrs_ls::lsutil;
 // indent_getindentation_test.go:12
 #[test]
 fn test_get_indentation_for_named_imports_position() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let text = "import {\n    type SomeInterface,\n} from \"./exports.js\";";
     // Position 9: \n
     // Position 10: first space of "    type SomeInterface"
 
-    let source_file = parse_for_test("/test.ts", text, ScriptKind::TS);
+    let source_file = parse_for_test(db, "/test.ts", text, ScriptKind::TS);
 
     let options = lsutil::get_default_format_code_settings();
 

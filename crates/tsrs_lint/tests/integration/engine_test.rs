@@ -7,6 +7,9 @@ use tsrs_vfs::{FS, vfstest, wrapvfs};
 
 #[test]
 fn shared_project_discovery_reads_each_config_once() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let region = tsrs_core::arena::Region::new(1 << 20);
     let _scope = region.enter();
     let mut files = vec![
@@ -46,21 +49,26 @@ fn shared_project_discovery_reads_each_config_once() {
             ..Default::default()
         },
     );
-    let host = ConfigHost::new(Arc::new(fs), "/project".into());
+    let host = ConfigHost::new(db, Arc::new(fs), "/project".into());
     let mut configs = FxHashMap::default();
     for directory in ["a", "b"] {
         for index in 0..100 {
             assert_eq!(
-                find_tsconfig(&format!("/project/{directory}/file{index}.ts"), &host, &mut configs),
+                find_tsconfig(
+                    db,
+                    &format!("/project/{directory}/file{index}.ts"),
+                    &host,
+                    &mut configs
+                ),
                 Some(format!("/project/{directory}/tsconfig.json")),
             );
         }
     }
-    assert_eq!(find_tsconfig("/project/loose.ts", &host, &mut configs), None);
-    assert_eq!(find_tsconfig("/project/loose.ts", &host, &mut configs), None);
+    assert_eq!(find_tsconfig(db, "/project/loose.ts", &host, &mut configs), None);
+    assert_eq!(find_tsconfig(db, "/project/loose.ts", &host, &mut configs), None);
     for name in ["first", "second"] {
         assert_eq!(
-            find_tsconfig(&format!("/project/invalid/{name}.ts"), &host, &mut configs),
+            find_tsconfig(db, &format!("/project/invalid/{name}.ts"), &host, &mut configs),
             None
         );
     }
@@ -77,6 +85,9 @@ fn shared_project_discovery_reads_each_config_once() {
 
 #[test]
 fn project_discovery_reads_each_extended_config_once() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let region = tsrs_core::arena::Region::new(1 << 20);
     let _scope = region.enter();
     let mut files = vec![
@@ -109,12 +120,12 @@ fn project_discovery_reads_each_extended_config_once() {
             ..Default::default()
         },
     );
-    let host = ConfigHost::new(Arc::new(fs), "/project".into());
+    let host = ConfigHost::new(db, Arc::new(fs), "/project".into());
     let mut configs = FxHashMap::default();
     for project in ["a", "b", "c"] {
         let expected = format!("/project/{project}/tsconfig.json");
         assert_eq!(
-            find_tsconfig(&format!("/project/{project}/index.ts"), &host, &mut configs),
+            find_tsconfig(db, &format!("/project/{project}/index.ts"), &host, &mut configs),
             Some(expected.clone()),
         );
         let options = configs[&tsrs_core::tspath::to_path(&expected, "/project", true)]
@@ -133,6 +144,9 @@ fn project_discovery_reads_each_extended_config_once() {
 
 #[test]
 fn project_discovery_uses_canonical_file_membership() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let region = tsrs_core::arena::Region::new(1 << 20);
     let _scope = region.enter();
     let fs = vfstest::from_map(
@@ -145,11 +159,11 @@ fn project_discovery_uses_canonical_file_membership() {
         ],
         false,
     );
-    let host = ConfigHost::new(Arc::new(fs), "/project".into());
+    let host = ConfigHost::new(db, Arc::new(fs), "/project".into());
     let mut configs = FxHashMap::default();
     for directory in ["/PROJECT", "/project"] {
         assert_eq!(
-            find_tsconfig(&format!("{directory}/src/A.ts"), &host, &mut configs),
+            find_tsconfig(db, &format!("{directory}/src/A.ts"), &host, &mut configs),
             Some(format!("{directory}/tsconfig.json")),
         );
     }
@@ -157,6 +171,9 @@ fn project_discovery_uses_canonical_file_membership() {
 
 #[test]
 fn project_discovery_traverses_non_matching_composite_references() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let region = tsrs_core::arena::Region::new(1 << 20);
     let _scope = region.enter();
     let fs = vfstest::from_map(
@@ -190,13 +207,13 @@ fn project_discovery_traverses_non_matching_composite_references() {
         ],
         true,
     );
-    let host = ConfigHost::new(Arc::new(fs), "/project".into());
+    let host = ConfigHost::new(db, Arc::new(fs), "/project".into());
     let mut configs = FxHashMap::default();
     for _ in 0..2 {
         for project in ["core", "lib", "tool", "app"] {
             let expected = format!("/project/{project}/tsconfig.{project}.json");
             assert_eq!(
-                find_tsconfig(&format!("/project/{project}/index.ts"), &host, &mut configs),
+                find_tsconfig(db, &format!("/project/{project}/index.ts"), &host, &mut configs),
                 Some(expected.clone()),
             );
             let config =
@@ -205,7 +222,7 @@ fn project_discovery_traverses_non_matching_composite_references() {
             assert!(config.compiler_options().unwrap().strict_null_checks.is_false());
         }
         for file in ["loose.ts", "lib/excluded.ts"] {
-            assert_eq!(find_tsconfig(&format!("/project/{file}"), &host, &mut configs), None);
+            assert_eq!(find_tsconfig(db, &format!("/project/{file}"), &host, &mut configs), None);
         }
     }
     assert_eq!(configs.len(), 5);
@@ -213,6 +230,9 @@ fn project_discovery_traverses_non_matching_composite_references() {
 
 #[test]
 fn project_discovery_matches_extension_shadowed_files_without_capturing_excluded_files() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let region = tsrs_core::arena::Region::new(1 << 20);
     let _scope = region.enter();
     let fs = vfstest::from_map(
@@ -226,14 +246,14 @@ fn project_discovery_matches_extension_shadowed_files_without_capturing_excluded
         ],
         true,
     );
-    let host = ConfigHost::new(Arc::new(fs), "/project".into());
+    let host = ConfigHost::new(db, Arc::new(fs), "/project".into());
     let mut configs = FxHashMap::default();
     assert_eq!(
-        find_tsconfig("/project/src/widget.tsx", &host, &mut configs),
+        find_tsconfig(db, "/project/src/widget.tsx", &host, &mut configs),
         Some("/project/tsconfig.json".into()),
     );
-    assert_eq!(find_tsconfig("/project/src/excluded.tsx", &host, &mut configs), None);
-    assert_eq!(find_tsconfig("/project/src/script.js", &host, &mut configs), None);
+    assert_eq!(find_tsconfig(db, "/project/src/excluded.tsx", &host, &mut configs), None);
+    assert_eq!(find_tsconfig(db, "/project/src/script.js", &host, &mut configs), None);
 }
 
 fn segment(

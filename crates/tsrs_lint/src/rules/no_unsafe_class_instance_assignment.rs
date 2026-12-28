@@ -30,11 +30,11 @@ fn build_object_literal_message(type_name: &str) -> RuleMessage {
     }
 }
 
-fn is_type_reference(t: P<Type>) -> bool {
+fn is_type_reference<'db>(t: P<'db, Type<'db>>) -> bool {
     t.flags().intersects(TypeFlags::Object) && t.object_flags().intersects(ObjectFlags::Reference)
 }
 
-fn get_class_target(t: P<Type>) -> Option<P<Type>> {
+fn get_class_target<'db>(t: P<'db, Type<'db>>) -> Option<P<'db, Type<'db>>> {
     if !t.flags().intersects(TypeFlags::Object) {
         return None;
     }
@@ -42,7 +42,10 @@ fn get_class_target(t: P<Type>) -> Option<P<Type>> {
     target.object_flags().intersects(ObjectFlags::Class).then_some(target)
 }
 
-fn get_nominal_class(checker: &mut Checker, t: P<Type>) -> Option<P<Type>> {
+fn get_nominal_class<'db>(
+    checker: &mut Checker<'db>,
+    t: P<'db, Type<'db>>,
+) -> Option<P<'db, Type<'db>>> {
     let mut found = None;
     utils::matches_type_or_base_type(checker, t, &mut |_, candidate| {
         if get_class_target(candidate).is_some() {
@@ -53,7 +56,10 @@ fn get_nominal_class(checker: &mut Checker, t: P<Type>) -> Option<P<Type>> {
     found
 }
 
-fn resolve_constraint(checker: &mut Checker, t: P<Type>) -> Option<P<Type>> {
+fn resolve_constraint<'db>(
+    checker: &mut Checker<'db>,
+    t: P<'db, Type<'db>>,
+) -> Option<P<'db, Type<'db>>> {
     if t.flags().intersects(TypeFlags::Instantiable) {
         checker.get_base_constraint_of_type(t)
     } else {
@@ -61,7 +67,11 @@ fn resolve_constraint(checker: &mut Checker, t: P<Type>) -> Option<P<Type>> {
     }
 }
 
-fn contains_class(checker: &mut Checker, t: P<Type>, seen: &mut FxHashSet<P<Type>>) -> bool {
+fn contains_class<'db>(
+    checker: &mut Checker<'db>,
+    t: P<'db, Type<'db>>,
+    seen: &mut FxHashSet<P<'db, Type<'db>>>,
+) -> bool {
     if !seen.insert(t) {
         return false;
     }
@@ -88,11 +98,15 @@ fn contains_class(checker: &mut Checker, t: P<Type>, seen: &mut FxHashSet<P<Type
         .any(|index_info| contains_class(checker, index_info.value_type(), seen))
 }
 
-fn has_class(checker: &mut Checker, t: P<Type>) -> bool {
+fn has_class<'db>(checker: &mut Checker<'db>, t: P<'db, Type<'db>>) -> bool {
     contains_class(checker, t, &mut FxHashSet::default())
 }
 
-fn is_instance_of(checker: &mut Checker, source: P<Type>, class_type: P<Type>) -> bool {
+fn is_instance_of<'db>(
+    checker: &mut Checker<'db>,
+    source: P<'db, Type<'db>>,
+    class_type: P<'db, Type<'db>>,
+) -> bool {
     let class_target = get_class_target(class_type);
     intersection_type_parts(&source).iter().any(|&part| {
         part.flags().intersects(TypeFlags::Object)
@@ -104,28 +118,28 @@ fn is_instance_of(checker: &mut Checker, source: P<Type>, class_type: P<Type>) -
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct ClassInstanceComparison {
-    source: P<Type>,
-    target: P<Type>,
+struct ClassInstanceComparison<'db> {
+    source: P<'db, Type<'db>>,
+    target: P<'db, Type<'db>>,
     shallow: bool,
 }
 
-fn find_violation(
-    checker: &mut Checker,
-    source: P<Type>,
-    target: P<Type>,
+fn find_violation<'db>(
+    checker: &mut Checker<'db>,
+    source: P<'db, Type<'db>>,
+    target: P<'db, Type<'db>>,
     shallow: bool,
-) -> Option<P<Type>> {
+) -> Option<P<'db, Type<'db>>> {
     find_violation_worker(checker, source, target, shallow, &mut FxHashSet::default())
 }
 
-fn find_violation_worker(
-    checker: &mut Checker,
-    source: P<Type>,
-    target: P<Type>,
+fn find_violation_worker<'db>(
+    checker: &mut Checker<'db>,
+    source: P<'db, Type<'db>>,
+    target: P<'db, Type<'db>>,
     shallow: bool,
-    active: &mut FxHashSet<ClassInstanceComparison>,
-) -> Option<P<Type>> {
+    active: &mut FxHashSet<ClassInstanceComparison<'db>>,
+) -> Option<P<'db, Type<'db>>> {
     let resolved_source = resolve_constraint(checker, source);
     let resolved_target = resolve_constraint(checker, target);
     let (Some(resolved_source), Some(resolved_target)) = (resolved_source, resolved_target) else {
@@ -150,11 +164,11 @@ fn find_violation_worker(
     violation
 }
 
-fn find_active_violation(
-    checker: &mut Checker,
-    comparison: ClassInstanceComparison,
-    active: &mut FxHashSet<ClassInstanceComparison>,
-) -> Option<P<Type>> {
+fn find_active_violation<'db>(
+    checker: &mut Checker<'db>,
+    comparison: ClassInstanceComparison<'db>,
+    active: &mut FxHashSet<ClassInstanceComparison<'db>>,
+) -> Option<P<'db, Type<'db>>> {
     let ClassInstanceComparison { source: resolved_source, target: resolved_target, shallow } =
         comparison;
 
@@ -251,7 +265,7 @@ fn find_active_violation(
     None
 }
 
-fn is_skipped_site(node: P<Node>) -> bool {
+fn is_skipped_site<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::ArrowFunction | Kind::ConditionalExpression | Kind::FunctionExpression => true,
         Kind::BinaryExpression => matches!(
@@ -265,7 +279,7 @@ fn is_skipped_site(node: P<Node>) -> bool {
     }
 }
 
-fn check_site(node: Option<P<Node>>, context: &mut RuleContext<'_>) {
+fn check_site<'db>(node: Option<P<'db, Node<'db>>>, context: &mut RuleContext<'db, '_>) {
     let Some(node) = node else {
         return;
     };
@@ -296,7 +310,7 @@ fn check_site(node: Option<P<Node>>, context: &mut RuleContext<'_>) {
     }
 }
 
-fn check_arguments(arguments: &[P<Node>], context: &mut RuleContext<'_>) {
+fn check_arguments<'db>(arguments: &[P<'db, Node<'db>>], context: &mut RuleContext<'db, '_>) {
     for &argument in arguments {
         if !ast::is_spread_element(argument) {
             check_site(Some(argument), context);
@@ -306,7 +320,7 @@ fn check_arguments(arguments: &[P<Node>], context: &mut RuleContext<'_>) {
 
 pub struct NoUnsafeClassInstanceAssignment;
 
-impl Rule for NoUnsafeClassInstanceAssignment {
+impl<'db> Rule<'db> for NoUnsafeClassInstanceAssignment {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -333,7 +347,7 @@ impl Rule for NoUnsafeClassInstanceAssignment {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         match node.kind() {
             Kind::ArrayLiteralExpression => {
                 if ast::is_assignment_target(node) {

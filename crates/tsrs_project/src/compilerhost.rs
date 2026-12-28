@@ -25,40 +25,43 @@ use crate::snapshotfs::{FileHandleSource, SnapshotFS, SourceFS, new_source_fs};
 
 // The parts of the ProjectCollectionBuilder the host uses while the program is built (Go keeps the whole
 // builder pointer and clears it in `freeze`).
-pub struct HostBuilder {
-    parse_cache: Arc<ParseCache>,
-    content_mapped_parse_cache: Arc<ContentMappedParseCache>,
+pub struct HostBuilder<'db> {
+    parse_cache: Arc<ParseCache<'db>>,
+    content_mapped_parse_cache: Arc<ContentMappedParseCache<'db>>,
     parse_cache_journal: Arc<ParseCacheJournal>,
-    config_file_registry_builder: Arc<ConfigFileRegistryBuilder>,
+    config_file_registry_builder: Arc<ConfigFileRegistryBuilder<'db>>,
     content_mapper_host: Option<Arc<dyn contentmapper::Host>>,
     ctx: Context,
 }
 
 // compilerhost.go:21 (Go's configFilePath field is never read)
-pub struct CompilerHostImpl {
+pub struct CompilerHostImpl<'db> {
+    db: tsrs_compiler::ProgramDb<'db>,
     current_directory: String,
     pub(crate) session_options: Arc<SessionOptions>,
 
     pub(crate) source_fs: Arc<SourceFS>,
-    config_file_registry: RwLock<Option<Arc<ConfigFileRegistry>>>,
+    config_file_registry: RwLock<Option<Arc<ConfigFileRegistry<'db>>>>,
 
     // Go keeps `project *Project`, the project being updated, and reads its ID and (in ContentMapperProject) its
     // command line with typings files, which the project memoizes before its program is built.
-    project: RwLock<Option<(ID, Option<P<ParsedCommandLine>>)>>,
-    builder: RwLock<Option<HostBuilder>>,
+    project: RwLock<Option<(ID, Option<P<'db, ParsedCommandLine<'db>>>)>>,
+    builder: RwLock<Option<HostBuilder<'db>>>,
     logger: RwLock<LogTree>,
     // Go: contentMapperProject + contentMapperOnce.
     content_mapper_project: OnceLock<Option<Arc<dyn contentmapper::Project>>>,
 }
 
 // compilerhost.go:36
-pub fn new_compiler_host(
+pub fn new_compiler_host<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     current_directory: &str,
-    project: &Project,
-    builder: &ProjectCollectionBuilder,
+    project: &Project<'db>,
+    builder: &ProjectCollectionBuilder<'db>,
     logger: LogTree,
-) -> Arc<CompilerHostImpl> {
+) -> Arc<CompilerHostImpl<'db>> {
     Arc::new(CompilerHostImpl {
+        db,
         current_directory: current_directory.to_string(),
         session_options: Arc::clone(&builder.session_options),
 
@@ -69,7 +72,7 @@ pub fn new_compiler_host(
         )),
         config_file_registry: RwLock::new(None),
 
-        project: RwLock::new(Some((project.id(), project.get_command_line_with_typings_files()))),
+        project: RwLock::new(Some((project.id(), project.get_command_line_with_typings_files(db)))),
         builder: RwLock::new(Some(HostBuilder {
             parse_cache: Arc::clone(&builder.parse_cache),
             content_mapped_parse_cache: Arc::clone(&builder.content_mapped_parse_cache),
@@ -83,14 +86,14 @@ pub fn new_compiler_host(
     })
 }
 
-impl CompilerHostImpl {
+impl<'db> CompilerHostImpl<'db> {
     // compilerhost.go:57
     // freeze clears references to mutable state to make the compilerHost safe for use
     // after the snapshot has been finalized. See the usage in snapshot.go for more details.
     pub(crate) fn freeze(
         &self,
         snapshot_fs: Arc<SnapshotFS>,
-        config_file_registry: Arc<ConfigFileRegistry>,
+        config_file_registry: Arc<ConfigFileRegistry<'db>>,
     ) {
         let mut builder = self.builder.write().unwrap();
         assert!(!builder.is_none(), "freeze can only be called once");
@@ -111,7 +114,9 @@ impl CompilerHostImpl {
     }
 
     /// The builder's parse cache and the journal of the references its programs take.
-    pub(crate) fn builder_parse_cache_journal(&self) -> (Arc<ParseCache>, Arc<ParseCacheJournal>) {
+    pub(crate) fn builder_parse_cache_journal(
+        &self,
+    ) -> (Arc<ParseCache<'db>>, Arc<ParseCacheJournal>) {
         let builder = self.builder.read().unwrap();
         let builder =
             builder.as_ref().expect("method must not be called after snapshot initialization");
@@ -119,7 +124,7 @@ impl CompilerHostImpl {
     }
 
     /// The builder's content-mapped parse cache (Go `c.builder.contentMappedParseCache`).
-    pub(crate) fn builder_content_mapped_parse_cache(&self) -> Arc<ContentMappedParseCache> {
+    pub(crate) fn builder_content_mapped_parse_cache(&self) -> Arc<ContentMappedParseCache<'db>> {
         let builder = self.builder.read().unwrap();
         let builder =
             builder.as_ref().expect("method must not be called after snapshot initialization");
@@ -131,7 +136,7 @@ impl CompilerHostImpl {
     }
 }
 
-impl CompilerHost for CompilerHostImpl {
+impl<'db> CompilerHost<'db> for CompilerHostImpl<'db> {
     // compilerhost.go:81
     fn fs(&self) -> &dyn FS {
         &*self.source_fs
@@ -152,7 +157,7 @@ impl CompilerHost for CompilerHostImpl {
         &self,
         file_name: &str,
         path: Path,
-    ) -> Option<P<ParsedCommandLine>> {
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
         // Config files outlive the program that asks for them (the registry keeps them): never in the program's
         // memory region.
         let _arena = tsrs_core::arena::enter_thread_arena();
@@ -166,7 +171,7 @@ impl CompilerHost for CompilerHostImpl {
                 let logger = self.logger.read().unwrap().clone();
                 builder
                     .config_file_registry_builder
-                    .acquire_config_for_project(file_name, &path, &project, &logger)
+                    .acquire_config_for_project(self.db, file_name, &path, &project, &logger)
             }
         }
     }
@@ -174,7 +179,7 @@ impl CompilerHost for CompilerHostImpl {
     // compilerhost.go:103
     // GetSourceFile implements compiler.CompilerHost. Files are cached in parseCache
     // and acquired immediately for the in-progress program.
-    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<SourceFile>> {
+    fn get_source_file(&self, opts: SourceFileParseOptions) -> Option<P<'db, SourceFile<'db>>> {
         // One read of `builder` covers `ensure_alive`: `freeze` clears the builder and the project together. The
         // guard is held across the parse; its only writer, `freeze`, runs after the program build has joined.
         let builder = self.builder.read().unwrap();
@@ -192,7 +197,7 @@ impl CompilerHost for CompilerHostImpl {
         &self,
         parse_options: SourceFileParseOptions,
         mapper: &contentmapper::Mapper,
-    ) -> Result<contentmapper::SourceFiles, contentmapper::Error> {
+    ) -> Result<contentmapper::SourceFiles<'db>, contentmapper::Error> {
         self.ensure_alive();
         let Some(fh) =
             self.source_fs.get_file_by_path(&parse_options.file_name, &parse_options.path)
@@ -223,9 +228,14 @@ impl CompilerHost for CompilerHostImpl {
         let cache = self.builder_content_mapped_parse_cache();
         let (_, journal) = self.builder_parse_cache_journal();
         let content = fh.content();
-        let files = journal.acquire_content_mapped(&cache, &key, content.len(), || {
-            let files =
-                contentmapper::transform_and_parse(parse_options, content, mapper, &*project)?;
+        let files = journal.acquire_content_mapped(&cache, &key, || {
+            let files = contentmapper::transform_and_parse(
+                self.db,
+                parse_options,
+                content,
+                mapper,
+                &*project,
+            )?;
             let canonical = files.canonical.unwrap();
             canonical.hash.set(key.hash);
             tsrs_binder::bind_source_file(canonical);
@@ -252,7 +262,7 @@ impl CompilerHost for CompilerHostImpl {
             .get_or_init(|| {
                 let host = self.builder.read().unwrap().as_ref()?.content_mapper_host.clone()?;
                 let root = self.project.read().unwrap().as_ref()?.1?;
-                tsrs_compiler::new_content_mapper_projects(&*host, root, |name| {
+                tsrs_compiler::new_content_mapper_projects(self.db, &*host, root, |name| {
                     let path = tsrs_core::tspath::to_path(
                         name,
                         &self.current_directory,

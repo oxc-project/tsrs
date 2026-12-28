@@ -18,7 +18,7 @@ struct ResolutionHostStub {
     cwd: String,
 }
 
-impl ResolutionHost for ResolutionHostStub {
+impl ResolutionHost<'_> for ResolutionHostStub {
     fn fs(&self) -> &dyn FS {
         &*self.fs
     }
@@ -31,44 +31,58 @@ fn host(fs: impl FS + 'static, cwd: &str) -> &'static ResolutionHostStub {
     Box::leak(Box::new(ResolutionHostStub { fs: Box::new(fs), cwd: cwd.to_string() }))
 }
 
-fn bundler_options() -> P<CompilerOptions> {
-    P::new(CompilerOptions {
-        module_resolution: ModuleResolutionKind::BUNDLER,
-        module: ModuleKind::ES_NEXT,
-        target: ScriptTarget::ES_NEXT,
-        ..Default::default()
-    })
+fn bundler_options(db: tsrs_ast::Db<'_>) -> P<'_, CompilerOptions> {
+    P::new_owned(
+        db,
+        CompilerOptions {
+            module_resolution: ModuleResolutionKind::BUNDLER,
+            module: ModuleKind::ES_NEXT,
+            target: ScriptTarget::ES_NEXT,
+            ..Default::default()
+        },
+    )
 }
 
-fn dynamic_options(module: ModuleKind, root_dirs: Option<Vec<String>>) -> P<CompilerOptions> {
-    P::new(CompilerOptions {
-        module_resolution: ModuleResolutionKind::BUNDLER,
-        module,
-        target: ScriptTarget::ES_NEXT,
-        root_dirs,
-        ..Default::default()
-    })
+fn dynamic_options(
+    db: tsrs_ast::Db<'_>,
+    module: ModuleKind,
+    root_dirs: Option<Vec<String>>,
+) -> P<'_, CompilerOptions> {
+    P::new_owned(
+        db,
+        CompilerOptions {
+            module_resolution: ModuleResolutionKind::BUNDLER,
+            module,
+            target: ScriptTarget::ES_NEXT,
+            root_dirs,
+            ..Default::default()
+        },
+    )
 }
 
-fn resolve_dynamic(
+fn resolve_dynamic<'db>(
+    db: tsrs_ast::Db<'db>,
     files: impl IntoIterator<Item = (&'static str, &'static str)>,
-    options: P<CompilerOptions>,
+    options: P<'db, CompilerOptions>,
     source_file: &str,
     specifier: &str,
     mode: ModuleKind,
 ) -> String {
     let fs = vfstest::from_map(files, true);
-    let resolver = new_resolver(ResolverOptions::new(
-        host(fs, "^/~ts-uri~/custom/ts-nul-authority/"),
-        options,
-    ));
-    let (resolved, _) = resolver.resolve_module_name(specifier, source_file, mode, None).unwrap();
+    let resolver = new_resolver(
+        db,
+        ResolverOptions::new(host(fs, "^/~ts-uri~/custom/ts-nul-authority/"), options),
+    );
+    let (resolved, _) =
+        resolver.resolve_module_name(db, specifier, source_file, mode, None).unwrap();
     resolved.resolved_file_name.to_string()
 }
 
 #[test]
 fn test_resolve_dynamic_module_name_using_root_dirs() {
     const SOURCE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     for (target_root, target_file) in [
         (
             "^/~ts-uri~/custom/ts-nul-authority/generated",
@@ -77,8 +91,10 @@ fn test_resolve_dynamic_module_name_using_root_dirs() {
         ("c:/generated", "c:/generated/~ts-uri-escape~file.ts"),
     ] {
         let resolved = resolve_dynamic(
+            db,
             [(SOURCE, ""), (target_file, "export const value = 1;")],
             dynamic_options(
+                db,
                 ModuleKind::ES_NEXT,
                 Some(vec![
                     "^/~ts-uri~/custom/ts-nul-authority/src".to_string(),
@@ -97,13 +113,17 @@ fn test_resolve_dynamic_module_name_using_root_dirs() {
 fn test_root_dirs_preserves_exceptional_dynamic_segments() {
     const SOURCE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/~ts-uri-escape~2e2e~/main.ts";
     const TARGET: &str = "^/~ts-uri~/custom/ts-nul-authority/generated/~ts-uri-escape~2e2e~/dep.ts";
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let resolved = resolve_dynamic(
+        db,
         [
             (SOURCE, ""),
             (TARGET, "export const value = 1;"),
             ("^/~ts-uri~/custom/ts-nul-authority/dep.ts", "export const wrong = 1;"),
         ],
         dynamic_options(
+            db,
             ModuleKind::ES_NEXT,
             Some(vec![
                 "^/~ts-uri~/custom/ts-nul-authority/src".to_string(),
@@ -121,7 +141,10 @@ fn test_root_dirs_preserves_exceptional_dynamic_segments() {
 fn test_resolve_dynamic_package_subpath_file() {
     const SOURCE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
     const TARGET: &str = "^/~ts-uri~/custom/ts-nul-authority/node_modules/pkg/~ts-uri-escape~7e74732d7572692d6573636170657e3636366636667e~.ts";
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let resolved = resolve_dynamic(
+        db,
         [
             (SOURCE, ""),
             (
@@ -130,7 +153,7 @@ fn test_resolve_dynamic_package_subpath_file() {
             ),
             (TARGET, "export const value = 1;"),
         ],
-        dynamic_options(ModuleKind::ES_NEXT, None),
+        dynamic_options(db, ModuleKind::ES_NEXT, None),
         SOURCE,
         "pkg/~ts-uri-escape~666f6f~.ts",
         ModuleKind::ES_NEXT,
@@ -142,9 +165,12 @@ fn test_resolve_dynamic_package_subpath_file() {
 fn test_resolve_dynamic_dotted_directory() {
     const SOURCE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
     const TARGET: &str = "^/~ts-uri~/custom/ts-nul-authority/src/~ts-uri-escape~7e74732d7572692d6573636170657e6469722e6a73~/index.ts";
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let resolved = resolve_dynamic(
+        db,
         [(SOURCE, ""), (TARGET, "export const value = 1;")],
-        dynamic_options(ModuleKind::COMMON_JS, None),
+        dynamic_options(db, ModuleKind::COMMON_JS, None),
         SOURCE,
         "./~ts-uri-escape~dir.js",
         ModuleKind::COMMON_JS,
@@ -166,6 +192,8 @@ const DYNAMIC_TYPE_ROOT_INDEX: &str = "^/~ts-uri~/custom/ts-nul-authority/types/
 fn resolve_in_dynamic_type_root(target: &str, module: bool) -> (String, Vec<String>) {
     const CWD: &str = "^/~ts-uri~/custom/ts-nul-authority/";
     const NAME: &str = "~ts-uri-escape~thing.d.ts";
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let fs = vfstest::from_map(
         [
             (format!("{DYNAMIC_TYPE_ROOT}/keep"), ""),
@@ -173,19 +201,25 @@ fn resolve_in_dynamic_type_root(target: &str, module: bool) -> (String, Vec<Stri
         ],
         true,
     );
-    let resolver = new_resolver(ResolverOptions::new(
-        host(fs, CWD),
-        P::new(CompilerOptions {
-            module_resolution: ModuleResolutionKind::BUNDLER,
-            type_roots: Some(vec![DYNAMIC_TYPE_ROOT.to_string()]),
-            trace_resolution: Tristate::True,
-            ..Default::default()
-        }),
-    ));
+    let resolver = new_resolver(
+        db,
+        ResolverOptions::new(
+            host(fs, CWD),
+            P::new_owned(
+                db,
+                CompilerOptions {
+                    module_resolution: ModuleResolutionKind::BUNDLER,
+                    type_roots: Some(vec![DYNAMIC_TYPE_ROOT.to_string()]),
+                    trace_resolution: Tristate::True,
+                    ..Default::default()
+                },
+            ),
+        ),
+    );
     let source = format!("{CWD}a.ts");
     let (resolved, trace) = if module {
         let (resolved, trace) =
-            resolver.resolve_module_name(NAME, &source, ModuleKind::COMMON_JS, None).unwrap();
+            resolver.resolve_module_name(db, NAME, &source, ModuleKind::COMMON_JS, None).unwrap();
         (resolved.resolved_file_name.to_string(), trace)
     } else {
         let (resolved, trace) =
@@ -283,14 +317,18 @@ fn test_dynamic_type_root_module_fallback_uses_directory_encoding() {
 
 #[test]
 fn test_root_dirs_rejects_unrepresentable_disk_segments() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     for source in [
         "^/~ts-uri~/custom/ts-nul-authority/src/~ts-uri-escape~2e2e~/main.ts",
         "^/~ts-uri~/custom/ts-nul-authority/src/c:/main.ts",
         "^/~ts-uri~/custom/ts-nul-authority/src/^/main.ts",
     ] {
         let resolved = resolve_dynamic(
+            db,
             [(source, ""), ("c:/dep.ts", "export const wrong = 1;")],
             dynamic_options(
+                db,
                 ModuleKind::ES_NEXT,
                 Some(vec![
                     "^/~ts-uri~/custom/ts-nul-authority/src".to_string(),
@@ -310,7 +348,10 @@ fn test_resolve_dynamic_package_json_path() {
     const SOURCE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
     const FALLBACK: &str = "^/~ts-uri~/custom/ts-nul-authority/node_modules/pkg/~ts-uri-escape~7e74732d7572692d6573636170657e7479706573~.d.ts";
     const TARGET: &str = "^/~ts-uri~/custom/ts-nul-authority/node_modules/pkg/ts3.1/~ts-uri-escape~7e74732d7572692d6573636170657e7479706573~.d.ts";
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let resolved = resolve_dynamic(
+        db,
         [
             (SOURCE, ""),
             (
@@ -320,7 +361,7 @@ fn test_resolve_dynamic_package_json_path() {
             (FALLBACK, "export const fallback: number;"),
             (TARGET, "export const value: number;"),
         ],
-        dynamic_options(ModuleKind::ES_NEXT, None),
+        dynamic_options(db, ModuleKind::ES_NEXT, None),
         SOURCE,
         "pkg",
         ModuleKind::ES_NEXT,
@@ -333,7 +374,10 @@ fn test_resolve_dynamic_esm_package_index_from_reserved_directory() {
     const SOURCE: &str = "^/~ts-uri~/custom/ts-nul-authority/src/main.ts";
     const PACKAGE_DIR: &str = "^/~ts-uri~/custom/ts-nul-authority/node_modules/~ts-uri-escape~7e74732d7572692d6573636170657e706b672e6a73~";
     const TARGET: &str = "^/~ts-uri~/custom/ts-nul-authority/node_modules/~ts-uri-escape~7e74732d7572692d6573636170657e706b672e6a73~/index.js";
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let resolved = resolve_dynamic(
+        db,
         [
             (SOURCE, ""),
             (
@@ -342,7 +386,7 @@ fn test_resolve_dynamic_esm_package_index_from_reserved_directory() {
             ),
             (TARGET, "exports.value = 1;"),
         ],
-        dynamic_options(ModuleKind::ES_NEXT, None),
+        dynamic_options(db, ModuleKind::ES_NEXT, None),
         SOURCE,
         "~ts-uri-escape~pkg.js",
         ModuleKind::ES_NEXT,
@@ -356,15 +400,20 @@ fn test_generated_dynamic_entrypoint_specifier_resolves_encoded_file() {
     const PACKAGE: &str = "^/~ts-uri~/custom/ts-nul-authority/node_modules/Pkg/package.json";
     const FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/node_modules/Pkg/~ts-uri-escape~7e74732d7572692d6573636170657e76616c7565~.d.ts";
     const SPECIFIER: &str = "Pkg/~ts-uri-spec~7e74732d7572692d6573636170657e76616c7565~.d.ts";
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let fs = vfstest::from_map(
         [(SOURCE, ""), (PACKAGE, r#"{"name":"Pkg"}"#), (FILE, "export const value: number;")],
         true,
     );
-    let resolver = new_resolver(ResolverOptions::new(
-        host(fs, "^/~ts-uri~/custom/ts-nul-authority/"),
-        dynamic_options(ModuleKind::ES_NEXT, None),
-    ));
-    resolver.resolve_module_name("Pkg", SOURCE, ModuleKind::ES_NEXT, None).unwrap();
+    let resolver = new_resolver(
+        db,
+        ResolverOptions::new(
+            host(fs, "^/~ts-uri~/custom/ts-nul-authority/"),
+            dynamic_options(db, ModuleKind::ES_NEXT, None),
+        ),
+    );
+    resolver.resolve_module_name(db, "Pkg", SOURCE, ModuleKind::ES_NEXT, None).unwrap();
     let mut package_json = None;
     resolver.get_resolution_data().package_json_cache_entries(|_, entry| {
         if entry.exists() {
@@ -376,11 +425,11 @@ fn test_generated_dynamic_entrypoint_specifier_resolves_encoded_file() {
     });
     let package_json = package_json.expect("package JSON cache entry");
     let entrypoints =
-        resolver.get_entrypoints_from_package_json_info(&package_json, "Pkg", true).unwrap();
+        resolver.get_entrypoints_from_package_json_info(db, &package_json, "Pkg", true).unwrap();
     assert_eq!(entrypoints.len(), 1);
     assert_eq!(entrypoints[0].module_specifier, SPECIFIER);
     let (resolved, _) =
-        resolver.resolve_module_name(SPECIFIER, SOURCE, ModuleKind::ES_NEXT, None).unwrap();
+        resolver.resolve_module_name(db, SPECIFIER, SOURCE, ModuleKind::ES_NEXT, None).unwrap();
     assert_eq!(resolved.resolved_file_name, FILE);
 }
 
@@ -415,6 +464,8 @@ fn test_package_patterns_with_overlapping_prefix_and_trailer() {
 // produce the same result as without one.
 #[test]
 fn test_resolve_module_name_trailing_slash() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let fs = vfstest::from_map(
         [
             (
@@ -427,11 +478,11 @@ fn test_resolve_module_name_trailing_slash() {
         ],
         true,
     );
-    let resolver = new_resolver(ResolverOptions::new(host(fs, "/repo"), bundler_options()));
+    let resolver = new_resolver(db, ResolverOptions::new(host(fs, "/repo"), bundler_options(db)));
 
     for name in ["pkg", "pkg/"] {
         let (r, _) = resolver
-            .resolve_module_name(name, "/repo/src/file.ts", ModuleKind::ES_NEXT, None)
+            .resolve_module_name(db, name, "/repo/src/file.ts", ModuleKind::ES_NEXT, None)
             .unwrap();
         assert!(r.is_resolved(), "{name:?} failed to resolve");
     }
@@ -439,6 +490,8 @@ fn test_resolve_module_name_trailing_slash() {
 
 #[test]
 fn test_resolution_data_caches() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let old_host = host(
         vfstest::from_map(
             [
@@ -461,15 +514,23 @@ fn test_resolution_data_caches() {
         ),
         "/",
     );
-    let resolver = new_resolver(ResolverOptions::new(
-        old_host,
-        P::new(CompilerOptions { module: ModuleKind::NODE_NEXT, ..Default::default() }),
-    ));
-    let (resolved, _) =
-        resolver.resolve_module_name("pkg", "/src/index.ts", ModuleKind::COMMON_JS, None).unwrap();
+    let resolver = new_resolver(
+        db,
+        ResolverOptions::new(
+            old_host,
+            P::new_owned(
+                db,
+                CompilerOptions { module: ModuleKind::NODE_NEXT, ..Default::default() },
+            ),
+        ),
+    );
+    let (resolved, _) = resolver
+        .resolve_module_name(db, "pkg", "/src/index.ts", ModuleKind::COMMON_JS, None)
+        .unwrap();
     assert!(resolved.is_resolved());
-    let (cached, _) =
-        resolver.resolve_module_name("pkg", "/src/index.ts", ModuleKind::COMMON_JS, None).unwrap();
+    let (cached, _) = resolver
+        .resolve_module_name(db, "pkg", "/src/index.ts", ModuleKind::COMMON_JS, None)
+        .unwrap();
     assert_eq!(cached, resolved);
 
     resolver.resolve_type_reference_directive(
@@ -480,10 +541,10 @@ fn test_resolution_data_caches() {
     );
     let mut paths = new_ordered_map_with_size_hint(1);
     paths.insert("alias/*".to_string(), Some(vec!["./*".to_string()]));
-    resolver.get_parsed_patterns_for_paths(&CompilerOptions {
-        paths: Some(std::sync::Arc::new(paths)),
-        ..Default::default()
-    });
+    resolver.get_parsed_patterns_for_paths(
+        db,
+        &CompilerOptions { paths: Some(std::sync::Arc::new(paths)), ..Default::default() },
+    );
     assert_eq!(resolver.module_resolution_cache.size(), 1);
     assert_eq!(resolver.type_ref_directive_resolution_cache.size(), 1);
     assert_eq!(resolver.parsed_patterns_for_paths.size(), 1);
@@ -494,7 +555,7 @@ fn test_resolution_data_caches() {
     assert_eq!(rebound.type_ref_directive_resolution_cache.size(), 0);
     assert_eq!(rebound.parsed_patterns_for_paths.size(), 0);
 
-    let clone = ResolutionData::new_resolver(data.clone_data(), new_host);
+    let clone = ResolutionData::new_resolver(data.clone_data(db), new_host);
     assert_eq!(clone.module_resolution_cache.size(), 0);
     assert_eq!(clone.type_ref_directive_resolution_cache.size(), 0);
     assert_eq!(clone.parsed_patterns_for_paths.size(), 0);
@@ -658,6 +719,8 @@ impl<T: FS> FS for FlipFileExistsFS<T> {
 #[test]
 fn test_resolve_module_name_trailing_slash_race() {
     const PKG_JSON_PATH: &str = "/repo/node_modules/pkg/package.json";
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let (arrived_tx, arrived_rx) = mpsc::channel();
     let fs: &'static BlockingFS<_> = Box::leak(Box::new(BlockingFS {
         fs: vfstest::from_map(
@@ -673,7 +736,7 @@ fn test_resolve_module_name_trailing_slash_race() {
         gate: Gate::default(),
         arrived: Mutex::new(arrived_tx),
     }));
-    let resolver = new_resolver(ResolverOptions::new(host(fs, "/repo"), bundler_options()));
+    let resolver = new_resolver(db, ResolverOptions::new(host(fs, "/repo"), bundler_options(db)));
 
     std::thread::scope(|s| {
         let handles: Vec<_> = ["pkg", "pkg/"]
@@ -686,7 +749,13 @@ fn test_resolve_module_name_trailing_slash_race() {
                     (
                         name,
                         resolver
-                            .resolve_module_name(name, containing_file, ModuleKind::ES_NEXT, None)
+                            .resolve_module_name(
+                                db,
+                                name,
+                                containing_file,
+                                ModuleKind::ES_NEXT,
+                                None,
+                            )
                             .unwrap()
                             .0
                             .is_resolved(),
@@ -715,6 +784,8 @@ fn test_resolve_module_name_trailing_slash_race() {
 #[test]
 fn test_resolve_subpath_nil_contents_race() {
     const ROOT_PKG_JSON: &str = "/repo/node_modules/pkg/package.json";
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let fs: &'static FlipFileExistsFS<_> = Box::leak(Box::new(FlipFileExistsFS::new(
         vfstest::from_map(
             [
@@ -728,7 +799,7 @@ fn test_resolve_subpath_nil_contents_race() {
         ),
         ROOT_PKG_JSON,
     )));
-    let resolver = new_resolver(ResolverOptions::new(host(fs, "/repo"), bundler_options()));
+    let resolver = new_resolver(db, ResolverOptions::new(host(fs, "/repo"), bundler_options(db)));
 
     std::thread::scope(|s| {
         let handles: Vec<_> = ["/repo/src/a/file.ts", "/repo/src/b/file.ts"]
@@ -740,6 +811,7 @@ fn test_resolve_subpath_nil_contents_race() {
                         containing_file,
                         resolver
                             .resolve_module_name(
+                                db,
                                 "pkg/sub",
                                 containing_file,
                                 ModuleKind::ES_NEXT,
@@ -808,6 +880,8 @@ fn test_parse_node_module_from_path() {
 #[test]
 fn test_resolve_peer_dependency_nil_contents_race() {
     const PEER_PKG_JSON: &str = "/repo/node_modules/peer/package.json";
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let fs: &'static FlipFileExistsFS<_> = Box::leak(Box::new(FlipFileExistsFS::new(
         vfstest::from_map(
             [
@@ -824,7 +898,7 @@ fn test_resolve_peer_dependency_nil_contents_race() {
         ),
         PEER_PKG_JSON,
     )));
-    let resolver = new_resolver(ResolverOptions::new(host(fs, "/repo"), bundler_options()));
+    let resolver = new_resolver(db, ResolverOptions::new(host(fs, "/repo"), bundler_options(db)));
 
     std::thread::scope(|s| {
         let (results_tx, results_rx) = mpsc::channel();
@@ -833,7 +907,7 @@ fn test_resolve_peer_dependency_nil_contents_race() {
             let results_tx = results_tx.clone();
             s.spawn(move || {
                 let resolved = resolver
-                    .resolve_module_name("pkg", containing_file, ModuleKind::ES_NEXT, None)
+                    .resolve_module_name(db, "pkg", containing_file, ModuleKind::ES_NEXT, None)
                     .unwrap()
                     .0
                     .is_resolved();
@@ -862,6 +936,8 @@ fn test_resolve_peer_dependency_nil_contents_race() {
 // resolver_test.go TestExtraExtensionResolution
 #[test]
 fn test_extra_extension_resolution() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     for use_case_sensitive_file_names in [true, false] {
         let fs = vfstest::from_map(
             [
@@ -877,19 +953,22 @@ fn test_extra_extension_resolution() {
         let host = host(fs, "/project");
         let mut options = ResolverOptions::new(
             host,
-            P::new(CompilerOptions {
-                module_resolution: ModuleResolutionKind::BUNDLER,
-                ..Default::default()
-            }),
+            P::new_owned(
+                db,
+                CompilerOptions {
+                    module_resolution: ModuleResolutionKind::BUNDLER,
+                    ..Default::default()
+                },
+            ),
         );
         options.extra_extensions = vec![".toml".to_string(), ".part.toml".to_string()];
-        let resolver = new_resolver(options);
-        let data = resolver.get_resolution_data().clone_data();
+        let resolver = new_resolver(db, options);
+        let data = resolver.get_resolution_data().clone_data(db);
         let clone = ResolutionData::new_resolver(data, host);
         for rebound in [&resolver, &clone] {
             let resolve = |name: &str| {
                 rebound
-                    .resolve_module_name(name, "/project/main.ts", ModuleKind::ES_NEXT, None)
+                    .resolve_module_name(db, name, "/project/main.ts", ModuleKind::ES_NEXT, None)
                     .unwrap()
                     .0
             };
@@ -912,6 +991,8 @@ fn test_extra_extension_resolution() {
 // resolver_test.go TestExtraExtensionTypeReferenceDirectives
 #[test]
 fn test_extra_extension_type_reference_directives() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let fs = vfstest::from_map(
         [
             ("/project/file.box", ""),
@@ -934,13 +1015,16 @@ fn test_extra_extension_type_reference_directives() {
     ] {
         let mut options = ResolverOptions::new(
             host,
-            P::new(CompilerOptions {
-                type_roots: Some(type_roots.into_iter().map(str::to_string).collect()),
-                ..Default::default()
-            }),
+            P::new_owned(
+                db,
+                CompilerOptions {
+                    type_roots: Some(type_roots.into_iter().map(str::to_string).collect()),
+                    ..Default::default()
+                },
+            ),
         );
         options.extra_extensions = vec![".box".to_string()];
-        let resolver = new_resolver(options);
+        let resolver = new_resolver(db, options);
         let (result, _) = resolver.resolve_type_reference_directive(
             name,
             "/project/main.ts",
@@ -954,19 +1038,24 @@ fn test_extra_extension_type_reference_directives() {
 // resolver_test.go TestExtraExtensionModuleFromTypeRoots
 #[test]
 fn test_extra_extension_module_from_type_roots() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let fs = vfstest::from_map([("/project/types/data.box", "")], true);
     let mut options = ResolverOptions::new(
         host(fs, "/project"),
-        P::new(CompilerOptions {
-            module_resolution: ModuleResolutionKind::BUNDLER,
-            type_roots: Some(vec!["/project/types".to_string()]),
-            ..Default::default()
-        }),
+        P::new_owned(
+            db,
+            CompilerOptions {
+                module_resolution: ModuleResolutionKind::BUNDLER,
+                type_roots: Some(vec!["/project/types".to_string()]),
+                ..Default::default()
+            },
+        ),
     );
     options.extra_extensions = vec![".box".to_string()];
-    let resolver = new_resolver(options);
+    let resolver = new_resolver(db, options);
     let (result, _) = resolver
-        .resolve_module_name("data.box", "/project/main.ts", ModuleKind::ES_NEXT, None)
+        .resolve_module_name(db, "data.box", "/project/main.ts", ModuleKind::ES_NEXT, None)
         .unwrap();
     assert_eq!(result.resolved_file_name, "/project/types/data.box");
     assert!(result.resolved_using_extra_extensions);
@@ -975,6 +1064,8 @@ fn test_extra_extension_module_from_type_roots() {
 // resolver_test.go TestExtraExtensionModuleSuffixes
 #[test]
 fn test_extra_extension_module_suffixes() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     for (name, target, has_source) in [
         ("suffixed source", "/project/blob.native.toml", true),
         ("declaration fallback", "/project/blob.d.toml.native.ts", false),
@@ -987,16 +1078,19 @@ fn test_extra_extension_module_suffixes() {
         let fs = vfstest::from_map(files, true);
         let mut options = ResolverOptions::new(
             host(fs, "/project"),
-            P::new(CompilerOptions {
-                module_resolution: ModuleResolutionKind::BUNDLER,
-                module_suffixes: Some(vec![".native".to_string(), String::new()]),
-                ..Default::default()
-            }),
+            P::new_owned(
+                db,
+                CompilerOptions {
+                    module_resolution: ModuleResolutionKind::BUNDLER,
+                    module_suffixes: Some(vec![".native".to_string(), String::new()]),
+                    ..Default::default()
+                },
+            ),
         );
         options.extra_extensions = vec![".toml".to_string()];
-        let resolver = new_resolver(options);
+        let resolver = new_resolver(db, options);
         let (result, _) = resolver
-            .resolve_module_name("./blob.toml", "/project/main.ts", ModuleKind::ES_NEXT, None)
+            .resolve_module_name(db, "./blob.toml", "/project/main.ts", ModuleKind::ES_NEXT, None)
             .unwrap();
         assert_eq!(result.resolved_file_name, target, "{name}");
         assert_eq!(result.resolved_using_extra_extensions, has_source, "{name}");
@@ -1006,6 +1100,8 @@ fn test_extra_extension_module_suffixes() {
 // resolver_test.go TestCompoundExtraExtensionModuleSuffixes
 #[test]
 fn test_compound_extra_extension_module_suffixes() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let native = || Some(vec![".native".to_string(), String::new()]);
     for (name, target, suffixes, has_source, only_shorter) in [
         ("no suffix fallback", "/project/blob.d.part.toml.ts", None, false, false),
@@ -1067,16 +1163,25 @@ fn test_compound_extra_extension_module_suffixes() {
         let fs = vfstest::from_map(files, true);
         let mut options = ResolverOptions::new(
             host(fs, "/project"),
-            P::new(CompilerOptions {
-                module_resolution: ModuleResolutionKind::BUNDLER,
-                module_suffixes: suffixes,
-                ..Default::default()
-            }),
+            P::new_owned(
+                db,
+                CompilerOptions {
+                    module_resolution: ModuleResolutionKind::BUNDLER,
+                    module_suffixes: suffixes,
+                    ..Default::default()
+                },
+            ),
         );
         options.extra_extensions = vec![".toml".to_string(), ".part.toml".to_string()];
-        let resolver = new_resolver(options);
+        let resolver = new_resolver(db, options);
         let (result, _) = resolver
-            .resolve_module_name("./blob.part.toml", "/project/main.ts", ModuleKind::ES_NEXT, None)
+            .resolve_module_name(
+                db,
+                "./blob.part.toml",
+                "/project/main.ts",
+                ModuleKind::ES_NEXT,
+                None,
+            )
             .unwrap();
         assert_eq!(result.resolved_file_name, target, "{name}");
         assert_eq!(result.resolved_using_extra_extensions, has_source, "{name}");

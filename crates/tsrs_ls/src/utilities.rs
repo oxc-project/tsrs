@@ -43,10 +43,10 @@ fn quote_replacer_replace(s: &str) -> String {
 }
 
 // utilities.go:28
-pub fn is_in_string(
-    source_file: P<SourceFile>,
+pub fn is_in_string<'db>(
+    source_file: P<'db, SourceFile<'db>>,
     position: u32,
-    previous_token: Option<P<Node>>,
+    previous_token: Option<P<'db, Node<'db>>>,
 ) -> bool {
     if let Some(previous_token) = previous_token
         && ast::is_string_text_containing_node(previous_token)
@@ -71,7 +71,7 @@ pub fn is_in_string(
 }
 
 // utilities.go:47
-pub fn is_module_specifier_like(node: P<Node>) -> bool {
+pub fn is_module_specifier_like<'db>(node: P<'db, Node<'db>>) -> bool {
     if !ast::is_string_literal_like(node) {
         return false;
     }
@@ -89,7 +89,9 @@ pub fn is_module_specifier_like(node: P<Node>) -> bool {
 }
 
 // utilities.go:61
-pub fn get_non_module_symbol_of_merged_module_symbol(symbol: P<Symbol>) -> Option<P<Symbol>> {
+pub fn get_non_module_symbol_of_merged_module_symbol<'db>(
+    symbol: P<'db, Symbol<'db>>,
+) -> Option<P<'db, Symbol<'db>>> {
     if symbol.declarations().is_empty()
         || !symbol.flags().intersects(SymbolFlags::Module | SymbolFlags::Transient)
     {
@@ -108,12 +110,12 @@ pub fn get_non_module_symbol_of_merged_module_symbol(symbol: P<Symbol>) -> Optio
 }
 
 // utilities.go:72
-pub fn get_local_symbol_for_export_specifier(
-    reference_location: P<Node>,
-    reference_symbol: Option<P<Symbol>>,
-    export_specifier: P<Node>,
-    ch: &mut Checker,
-) -> Option<P<Symbol>> {
+pub fn get_local_symbol_for_export_specifier<'db>(
+    reference_location: P<'db, Node<'db>>,
+    reference_symbol: Option<P<'db, Symbol<'db>>>,
+    export_specifier: P<'db, Node<'db>>,
+    ch: &mut Checker<'db>,
+) -> Option<P<'db, Symbol<'db>>> {
     if is_export_specifier_alias(reference_location, export_specifier)
         && let Some(symbol) = ch.get_export_specifier_local_target_symbol(export_specifier)
     {
@@ -123,7 +125,10 @@ pub fn get_local_symbol_for_export_specifier(
 }
 
 // utilities.go:81
-pub fn is_export_specifier_alias(reference_location: P<Node>, export_specifier: P<Node>) -> bool {
+pub fn is_export_specifier_alias<'db>(
+    reference_location: P<'db, Node<'db>>,
+    export_specifier: P<'db, Node<'db>>,
+) -> bool {
     let spec = export_specifier.as_export_specifier();
     debug::assert(
         spec.property_name == Some(reference_location)
@@ -141,10 +146,10 @@ pub fn is_export_specifier_alias(reference_location: P<Node>, export_specifier: 
 }
 
 // utilities.go:95
-pub fn is_in_comment(
-    file: P<SourceFile>,
+pub fn is_in_comment<'db>(
+    file: P<'db, SourceFile<'db>>,
     position: u32,
-    token_at_position: P<Node>,
+    token_at_position: P<'db, Node<'db>>,
 ) -> Option<CommentRange> {
     get_range_of_enclosing_comment(
         file,
@@ -155,22 +160,26 @@ pub fn is_in_comment(
 }
 
 // utilities.go:99
-pub fn position_belongs_to_node(candidate: P<Node>, position: u32, file: P<SourceFile>) -> bool {
+pub fn position_belongs_to_node<'db>(
+    candidate: P<'db, Node<'db>>,
+    position: u32,
+    file: P<'db, SourceFile<'db>>,
+) -> bool {
     lsutil::position_belongs_to_node(candidate, position, file)
 }
 
 // utilities.go:103
-pub struct PossibleTypeArgumentInfo {
-    pub(crate) called: P<Node>,
+pub struct PossibleTypeArgumentInfo<'db> {
+    pub(crate) called: P<'db, Node<'db>>,
     pub(crate) n_type_arguments: usize,
 }
 
 // Get info for an expression like `f <` that may be the start of type arguments.
 // utilities.go:109
-pub fn get_possible_type_arguments_info(
-    token_in: Option<P<Node>>,
-    source_file: P<SourceFile>,
-) -> Option<PossibleTypeArgumentInfo> {
+pub fn get_possible_type_arguments_info<'db>(
+    token_in: Option<P<'db, Node<'db>>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Option<PossibleTypeArgumentInfo<'db>> {
     // This is a rare case, but one that saves on a _lot_ of work if true - if the source file has _no_ `<` character,
     // then there obviously can't be any type arguments - no expensive brace-matching backwards scanning required
     if !source_file.text().as_bytes().contains(&b'<') {
@@ -269,7 +278,7 @@ pub fn get_possible_type_arguments_info(
 }
 
 // utilities.go:188
-pub fn is_name_of_module_declaration(node: P<Node>) -> bool {
+pub fn is_name_of_module_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     let parent = node.parent().unwrap();
     if parent.kind() != Kind::ModuleDeclaration {
         return false;
@@ -278,19 +287,21 @@ pub fn is_name_of_module_declaration(node: P<Node>) -> bool {
 }
 
 // utilities.go:195
-pub fn is_expression_of_external_module_import_equals_declaration(node: P<Node>) -> bool {
+pub fn is_expression_of_external_module_import_equals_declaration<'db>(
+    node: P<'db, Node<'db>>,
+) -> bool {
     let grand_parent = node.parent().unwrap().parent().unwrap();
     ast::is_external_module_import_equals_declaration(grand_parent)
         && ast::get_external_module_import_equals_declaration_expression(grand_parent) == Some(node)
 }
 
 // utilities.go:199
-pub fn is_namespace_reference(node: P<Node>) -> bool {
+pub fn is_namespace_reference<'db>(node: P<'db, Node<'db>>) -> bool {
     is_qualified_name_namespace_reference(node) || is_property_access_namespace_reference(node)
 }
 
 // utilities.go:203
-pub fn is_qualified_name_namespace_reference(node: P<Node>) -> bool {
+pub fn is_qualified_name_namespace_reference<'db>(node: P<'db, Node<'db>>) -> bool {
     let mut root = node;
     let mut is_last_clause = true;
     if root.parent().unwrap().kind() == Kind::QualifiedName {
@@ -308,7 +319,7 @@ pub fn is_qualified_name_namespace_reference(node: P<Node>) -> bool {
 }
 
 // utilities.go:217
-pub fn is_property_access_namespace_reference(node: P<Node>) -> bool {
+pub fn is_property_access_namespace_reference<'db>(node: P<'db, Node<'db>>) -> bool {
     let mut root = node;
     let mut is_last_clause = true;
     if root.parent().unwrap().kind() == Kind::PropertyAccessExpression {
@@ -339,7 +350,7 @@ pub fn is_property_access_namespace_reference(node: P<Node>) -> bool {
 }
 
 // utilities.go:238
-pub fn is_this(node: P<Node>) -> bool {
+pub fn is_this<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::ThisKeyword => {
             // case ast.KindThisType: TODO: GH#9267
@@ -354,7 +365,7 @@ pub fn is_this(node: P<Node>) -> bool {
 }
 
 // utilities.go:251
-pub fn is_type_reference(mut node: P<Node>) -> bool {
+pub fn is_type_reference<'db>(mut node: P<'db, Node<'db>>) -> bool {
     if ast::is_right_side_of_qualified_name_or_property_access(node) {
         node = node.parent().unwrap();
     }
@@ -377,7 +388,9 @@ pub fn is_type_reference(mut node: P<Node>) -> bool {
 }
 
 // utilities.go:274
-pub fn is_in_right_side_of_internal_import_equals_declaration(mut node: P<Node>) -> bool {
+pub fn is_in_right_side_of_internal_import_equals_declaration<'db>(
+    mut node: P<'db, Node<'db>>,
+) -> bool {
     if node.parent().is_none() {
         return false;
     }
@@ -390,12 +403,12 @@ pub fn is_in_right_side_of_internal_import_equals_declaration(mut node: P<Node>)
         && parent.as_import_equals_declaration().module_reference == node
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // utilities.go:285
     pub(crate) fn create_lsp_range_from_node(
         &self,
-        node: P<Node>,
-        file: P<SourceFile>,
+        node: P<'db, Node<'db>>,
+        file: P<'db, SourceFile<'db>>,
     ) -> (lsproto::Range, Fidelity) {
         self.create_lsp_range_from_bounds(
             scanner::get_token_pos_of_node(node, file, false /*includeJSDoc*/),
@@ -407,8 +420,8 @@ impl LanguageService {
     // utilities.go:289
     pub(crate) fn create_lsp_range_from_node_for_feature(
         &self,
-        node: P<Node>,
-        file: P<SourceFile>,
+        node: P<'db, Node<'db>>,
+        file: P<'db, SourceFile<'db>>,
         feature: Feature,
     ) -> (lsproto::Range, Fidelity) {
         self.converters.to_lsp_range_for_feature(&file, create_range_from_node(node, file), feature)
@@ -416,20 +429,23 @@ impl LanguageService {
 }
 
 // utilities.go:293
-pub fn create_range_from_node(node: P<Node>, file: P<SourceFile>) -> TextRange {
+pub fn create_range_from_node<'db>(
+    node: P<'db, Node<'db>>,
+    file: P<'db, SourceFile<'db>>,
+) -> TextRange {
     TextRange::new(
         scanner::get_token_pos_of_node(node, file, false /*includeJSDoc*/),
         node.end().expect_source("parsed nodes have source positions"),
     )
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // utilities.go:297
     pub(crate) fn create_lsp_range_from_bounds(
         &self,
         start: u32,
         end: u32,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
     ) -> (lsproto::Range, Fidelity) {
         self.converters.to_lsp_range(&file, TextRange::new(start, end))
     }
@@ -447,14 +463,18 @@ impl LanguageService {
     pub(crate) fn create_lsp_position(
         &self,
         position: u32,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
     ) -> (lsproto::Position, Fidelity) {
         self.converters.to_lsp_position(&file, TextPos::source(position))
     }
 }
 
 // utilities.go:309
-pub fn quote(file: P<SourceFile>, preferences: &UserPreferences, text: &str) -> String {
+pub fn quote<'db>(
+    file: P<'db, SourceFile<'db>>,
+    preferences: &UserPreferences,
+    text: &str,
+) -> String {
     // Editors can pass in undefined or empty string - we want to infer the preference in those cases.
     lsutil::quote_string(text, lsutil::get_quote_preference(file, preferences).quote_char())
 }
@@ -529,7 +549,9 @@ pub fn is_type_keyword(kind: Kind) -> bool {
 }
 
 // utilities.go:350
-pub fn is_literal_name_of_property_declaration_or_index_access(node: P<Node>) -> bool {
+pub fn is_literal_name_of_property_declaration_or_index_access<'db>(
+    node: P<'db, Node<'db>>,
+) -> bool {
     // utilities
     let parent = node.parent().unwrap();
     match parent.kind() {
@@ -552,7 +574,9 @@ pub fn is_literal_name_of_property_declaration_or_index_access(node: P<Node>) ->
 }
 
 // utilities.go:374
-pub fn is_object_binding_element_without_property_name(binding_element: P<Node>) -> bool {
+pub fn is_object_binding_element_without_property_name<'db>(
+    binding_element: P<'db, Node<'db>>,
+) -> bool {
     binding_element.kind() == Kind::BindingElement
         && binding_element.parent().unwrap().kind() == Kind::ObjectBindingPattern
         && binding_element.name().unwrap().kind() == Kind::Identifier
@@ -560,7 +584,7 @@ pub fn is_object_binding_element_without_property_name(binding_element: P<Node>)
 }
 
 // utilities.go:381
-pub fn is_right_side_of_property_access(node: P<Node>) -> bool {
+pub fn is_right_side_of_property_access<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.parent() {
         Some(parent) => {
             parent.kind() == Kind::PropertyAccessExpression && parent.name() == Some(node)
@@ -570,7 +594,7 @@ pub fn is_right_side_of_property_access(node: P<Node>) -> bool {
 }
 
 // utilities.go:385
-pub fn is_static_symbol(symbol: P<Symbol>) -> bool {
+pub fn is_static_symbol<'db>(symbol: P<'db, Symbol<'db>>) -> bool {
     let Some(value_declaration) = symbol.value_declaration() else {
         return false;
     };
@@ -579,7 +603,7 @@ pub fn is_static_symbol(symbol: P<Symbol>) -> bool {
 }
 
 // utilities.go:393
-pub fn is_implementation(node: P<Node>) -> bool {
+pub fn is_implementation<'db>(node: P<'db, Node<'db>>) -> bool {
     if node.flags().intersects(NodeFlags::Ambient) {
         return !(node.kind() == Kind::InterfaceDeclaration
             || node.kind() == Kind::TypeAliasDeclaration);
@@ -594,7 +618,7 @@ pub fn is_implementation(node: P<Node>) -> bool {
 }
 
 // utilities.go:409
-pub fn is_implementation_expression(node: P<Node>) -> bool {
+pub fn is_implementation_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::ParenthesizedExpression => is_implementation_expression(node.expression().unwrap()),
         Kind::ArrowFunction
@@ -607,33 +631,38 @@ pub fn is_implementation_expression(node: P<Node>) -> bool {
 }
 
 // utilities.go:420
-pub fn is_readonly_type_operator(node: P<Node>) -> bool {
+pub fn is_readonly_type_operator<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ReadonlyKeyword
         && node.parent().unwrap().kind() == Kind::TypeOperator
         && node.parent().unwrap().as_type_operator_node().operator == Kind::ReadonlyKeyword
 }
 
 // utilities.go:424
-pub fn is_jump_statement_target(node: P<Node>) -> bool {
+pub fn is_jump_statement_target<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::Identifier
         && ast::is_break_or_continue_statement(node.parent().unwrap())
         && node.parent().unwrap().label() == Some(node)
 }
 
 // utilities.go:428
-pub fn is_label_of_labeled_statement(node: P<Node>) -> bool {
+pub fn is_label_of_labeled_statement<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::Identifier
         && node.parent().unwrap().kind() == Kind::LabeledStatement
         && node.parent().unwrap().label() == Some(node)
 }
 
 // utilities.go:432
-pub fn find_reference_in_position(refs: &[P<FileReference>], pos: u32) -> Option<P<FileReference>> {
+pub fn find_reference_in_position<'db>(
+    refs: &[P<'db, FileReference>],
+    pos: u32,
+) -> Option<P<'db, FileReference>> {
     refs.iter().copied().find(|r| r.text_range.contains_inclusive(pos.into()))
 }
 
 // utilities.go:436
-pub fn get_containing_node_if_in_heritage_clause(node: P<Node>) -> Option<P<Node>> {
+pub fn get_containing_node_if_in_heritage_clause<'db>(
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     if node.kind() == Kind::Identifier
         || node.kind() == Kind::QualifiedName
         || node.kind() == Kind::PropertyAccessExpression
@@ -654,7 +683,7 @@ pub fn get_containing_node_if_in_heritage_clause(node: P<Node>) -> Option<P<Node
 }
 
 // utilities.go:448
-pub fn get_container_node(node: P<Node>) -> Option<P<Node>> {
+pub fn get_container_node<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     let parent = node.parent();
     if let Some(result) = std::iter::successors(parent, |p| p.parent()).find_map(|p| {
         match p.kind() {
@@ -680,11 +709,11 @@ pub fn get_container_node(node: P<Node>) -> Option<P<Node>> {
 }
 
 // utilities.go:459
-pub fn get_adjusted_location(
-    node: P<Node>,
+pub fn get_adjusted_location<'db>(
+    node: P<'db, Node<'db>>,
     for_rename: bool,
-    mut source_file: Option<P<SourceFile>>,
-) -> P<Node> {
+    mut source_file: Option<P<'db, SourceFile<'db>>>,
+) -> P<'db, Node<'db>> {
     // todo: check if this function needs to be changed for jsdoc updates
 
     // Go reads `node.Parent` only after checking that `node` is a keyword (keywords always have a parent), so a
@@ -699,7 +728,7 @@ pub fn get_adjusted_location(
     //
     // NOTE: If the node is a modifier, we don't adjust its location if it is the `default` modifier as that is handled
     // specially by `getSymbolAtLocation`.
-    let is_modifier = |node: P<Node>| -> bool {
+    let is_modifier = |node: P<'db, Node<'db>>| -> bool {
         if ast::is_modifier(node) && (for_rename || node.kind() != Kind::DefaultKeyword) {
             return ast::can_have_modifiers(parent) && parent.modifier_nodes().contains(&node);
         }
@@ -842,19 +871,20 @@ pub fn get_adjusted_location(
         && parent.kind() == Kind::HeritageClause
         && parent.as_heritage_clause().token == node.kind()
     {
-        let get_adjusted_location_for_heritage_clause = |node: P<Node>| -> Option<P<Node>> {
-            // /**/extends [|name|]
-            // /**/implements [|name|]
-            let types = node.as_heritage_clause().types();
-            if types.nodes().len() == 1 {
-                return Some(ast::get_heritage_clause_element_name(types.nodes()[0]));
-            }
+        let get_adjusted_location_for_heritage_clause =
+            |node: P<'db, Node<'db>>| -> Option<P<'db, Node<'db>>> {
+                // /**/extends [|name|]
+                // /**/implements [|name|]
+                let types = node.as_heritage_clause().types();
+                if types.nodes().len() == 1 {
+                    return Some(ast::get_heritage_clause_element_name(types.nodes()[0]));
+                }
 
-            // fall through `getAdjustedLocation`
-            //    /**/extends name1, name2 ...
-            //    /**/implements name1, name2 ...
-            None
-        };
+                // fall through `getAdjustedLocation`
+                //    /**/extends name1, name2 ...
+                //    /**/implements name1, name2 ...
+                None
+            };
 
         if let Some(location) = get_adjusted_location_for_heritage_clause(parent) {
             return location;
@@ -966,11 +996,11 @@ pub fn get_adjusted_location(
 }
 
 // utilities.go:681
-pub fn get_adjusted_location_for_declaration(
-    node: P<Node>,
+pub fn get_adjusted_location_for_declaration<'db>(
+    node: P<'db, Node<'db>>,
     for_rename: bool,
-    source_file: P<SourceFile>,
-) -> Option<P<Node>> {
+    source_file: P<'db, SourceFile<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     if let Some(name) = node.name() {
         return Some(name);
     }
@@ -1000,10 +1030,10 @@ pub fn get_adjusted_location_for_declaration(
 }
 
 // utilities.go:705
-pub fn get_adjusted_location_for_import_declaration(
-    node: P<Node>,
+pub fn get_adjusted_location_for_import_declaration<'db>(
+    node: P<'db, Node<'db>>,
     for_rename: bool,
-) -> Option<P<Node>> {
+) -> Option<P<'db, Node<'db>>> {
     let decl = node.as_import_declaration();
     if let Some(import_clause) = decl.import_clause {
         if let Some(name) = import_clause.name() {
@@ -1047,10 +1077,10 @@ pub fn get_adjusted_location_for_import_declaration(
 }
 
 // utilities.go:748
-pub fn get_adjusted_location_for_export_declaration(
-    node: P<Node>,
+pub fn get_adjusted_location_for_export_declaration<'db>(
+    node: P<'db, Node<'db>>,
     for_rename: bool,
-) -> Option<P<Node>> {
+) -> Option<P<'db, Node<'db>>> {
     let decl = node.as_export_declaration();
     if let Some(export_clause) = decl.export_clause {
         // /**/export { [|name|] } ...
@@ -1081,7 +1111,7 @@ pub fn get_adjusted_location_for_export_declaration(
 }
 
 // utilities.go:792
-pub fn get_meaning_from_location(node: P<Node>) -> SemanticMeaning {
+pub fn get_meaning_from_location<'db>(node: P<'db, Node<'db>>) -> SemanticMeaning {
     // todo: check if this function needs to be changed for jsdoc updates
     let node = get_adjusted_location(
         ast::get_reparsed_node_for_node(node).unwrap(),
@@ -1151,7 +1181,7 @@ pub fn get_meaning_from_location(node: P<Node>) -> SemanticMeaning {
 }
 
 // utilities.go:846
-pub fn get_meaning_from_declaration(node: P<Node>) -> SemanticMeaning {
+pub fn get_meaning_from_declaration<'db>(node: P<'db, Node<'db>>) -> SemanticMeaning {
     match node.kind() {
         Kind::VariableDeclaration
         | Kind::Parameter
@@ -1197,9 +1227,9 @@ pub fn get_meaning_from_declaration(node: P<Node>) -> SemanticMeaning {
 }
 
 // utilities.go:880
-pub fn get_intersecting_meaning_from_declarations(
-    node: Option<P<Node>>,
-    symbol: P<Symbol>,
+pub fn get_intersecting_meaning_from_declarations<'db>(
+    node: Option<P<'db, Node<'db>>>,
+    symbol: P<'db, Symbol<'db>>,
     default_meaning: SemanticMeaning,
 ) -> SemanticMeaning {
     let Some(node) = node else {
@@ -1243,12 +1273,12 @@ pub fn get_intersecting_meaning_from_declarations(
 
 // Returns the node in an `extends` or `implements` clause of a class or interface.
 // utilities.go:922
-pub fn get_all_super_type_nodes(node: P<Node>) -> Vec<P<Node>> {
+pub fn get_all_super_type_nodes<'db>(node: P<'db, Node<'db>>) -> Vec<P<'db, Node<'db>>> {
     if ast::is_interface_declaration(node) {
         return ast::get_heritage_elements(node, Kind::ExtendsKeyword).to_vec();
     }
     if ast::is_class_like(node) {
-        let mut result: Vec<P<Node>> =
+        let mut result: Vec<P<'db, Node<'db>>> =
             ast::get_class_extends_heritage_element(node).into_iter().collect();
         result.extend_from_slice(ast::get_implements_heritage_clause_elements(node));
         return result;
@@ -1257,16 +1287,16 @@ pub fn get_all_super_type_nodes(node: P<Node>) -> Vec<P<Node>> {
 }
 
 // utilities.go:935
-pub fn get_parent_symbols_of_property_access(
-    location: P<Node>,
-    symbol: P<Symbol>,
-    ch: &mut Checker,
-) -> Vec<P<Symbol>> {
+pub fn get_parent_symbols_of_property_access<'db>(
+    location: P<'db, Node<'db>>,
+    symbol: P<'db, Symbol<'db>>,
+    ch: &mut Checker<'db>,
+) -> Vec<P<'db, Symbol<'db>>> {
     if !is_right_side_of_property_access(location) {
         return Vec::new();
     }
     let lhs_type = ch.get_type_at_location(location.parent().unwrap().expression().unwrap());
-    let possible_symbols: Vec<P<Type>> =
+    let possible_symbols: Vec<P<'db, Type<'db>>> =
         if lhs_type.flags().intersects(TypeFlags::UnionOrIntersection) {
             lhs_type.types().to_vec()
         } else if lhs_type.symbol() != symbol.parent() {
@@ -1290,19 +1320,19 @@ pub fn get_parent_symbols_of_property_access(
 //
 //	The value of previousIterationSymbol is undefined when the function is first called.
 // utilities.go:962
-pub fn get_property_symbols_from_base_types(
-    symbol: P<Symbol>,
+pub fn get_property_symbols_from_base_types<'db>(
+    symbol: P<'db, Symbol<'db>>,
     property_name: &str,
-    checker: &mut Checker,
-    cb: &mut dyn FnMut(&mut Checker, P<Symbol>) -> Option<P<Symbol>>,
-) -> Option<P<Symbol>> {
-    fn recur(
-        symbol: P<Symbol>,
+    checker: &mut Checker<'db>,
+    cb: &mut dyn FnMut(&mut Checker<'db>, P<'db, Symbol<'db>>) -> Option<P<'db, Symbol<'db>>>,
+) -> Option<P<'db, Symbol<'db>>> {
+    fn recur<'db>(
+        symbol: P<'db, Symbol<'db>>,
         property_name: &str,
-        checker: &mut Checker,
-        cb: &mut dyn FnMut(&mut Checker, P<Symbol>) -> Option<P<Symbol>>,
-        seen: &mut FxHashSet<P<Symbol>>,
-    ) -> Option<P<Symbol>> {
+        checker: &mut Checker<'db>,
+        cb: &mut dyn FnMut(&mut Checker<'db>, P<'db, Symbol<'db>>) -> Option<P<'db, Symbol<'db>>>,
+        seen: &mut FxHashSet<P<'db, Symbol<'db>>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         // Use `addToSeen` to ensure we don't infinitely recurse in this situation:
         //      interface C extends C {
         //          /*findRef*/propName: string;
@@ -1347,19 +1377,19 @@ pub fn get_property_symbols_from_base_types(
 }
 
 // utilities.go:995
-pub fn get_property_symbol_from_binding_element(
-    checker: &mut Checker,
-    binding_element: P<Node>,
-) -> Option<P<Symbol>> {
+pub fn get_property_symbol_from_binding_element<'db>(
+    checker: &mut Checker<'db>,
+    binding_element: P<'db, Node<'db>>,
+) -> Option<P<'db, Symbol<'db>>> {
     let type_of_pattern = checker.get_type_at_location(binding_element.parent().unwrap());
     checker.get_property_of_type_exported(type_of_pattern, binding_element.name().unwrap().text())
 }
 
 // utilities.go:1002
-pub fn get_property_symbol_of_object_binding_pattern_without_property_name(
-    symbol: P<Symbol>,
-    checker: &mut Checker,
-) -> Option<P<Symbol>> {
+pub fn get_property_symbol_of_object_binding_pattern_without_property_name<'db>(
+    symbol: P<'db, Symbol<'db>>,
+    checker: &mut Checker<'db>,
+) -> Option<P<'db, Symbol<'db>>> {
     let binding_element = ast::get_declaration_of_kind(symbol, Kind::BindingElement);
     if let Some(binding_element) = binding_element
         && is_object_binding_element_without_property_name(binding_element)
@@ -1370,7 +1400,10 @@ pub fn get_property_symbol_of_object_binding_pattern_without_property_name(
 }
 
 // utilities.go:1010
-pub fn get_target_label(reference_node: Option<P<Node>>, label_name: &str) -> Option<P<Node>> {
+pub fn get_target_label<'db>(
+    reference_node: Option<P<'db, Node<'db>>>,
+    label_name: &str,
+) -> Option<P<'db, Node<'db>>> {
     // todo: rewrite as `ast.FindAncestor`
     if let Some(result) = std::iter::successors(reference_node, |n| n.parent()).find_map(|n| {
         if n.kind() == Kind::LabeledStatement && n.label().unwrap().text() == label_name {
@@ -1385,7 +1418,10 @@ pub fn get_target_label(reference_node: Option<P<Node>>, label_name: &str) -> Op
 }
 
 // utilities.go:1021
-pub fn skip_constraint(t: P<Type>, type_checker: &mut Checker) -> P<Type> {
+pub fn skip_constraint<'db>(
+    t: P<'db, Type<'db>>,
+    type_checker: &mut Checker<'db>,
+) -> P<'db, Type<'db>> {
     if t.is_type_parameter()
         && let Some(c) = type_checker.get_base_constraint_of_type_exported(t)
     {
@@ -1396,33 +1432,33 @@ pub fn skip_constraint(t: P<Type>, type_checker: &mut Checker) -> P<Type> {
 
 // utilities.go:1031
 #[derive(Default)]
-pub struct CaseClauseTrackerState {
+pub struct CaseClauseTrackerState<'db> {
     existing_strings: FxHashSet<String>,
     // jsnum.Number keys compared by f64 value, like Go float64 map keys (NaN never matches, -0 == 0)
     existing_numbers: Vec<jsnum::Number>,
-    existing_big_ints: FxHashSet<PseudoBigInt>,
+    existing_big_ints: FxHashSet<PseudoBigInt<'db>>,
 }
 
 // utilities.go:1037-1047: `trackerAddValue` = string | jsnum.Number, `trackerHasValue` = string | jsnum.Number | jsnum.PseudoBigInt
-pub enum TrackerValue {
+pub enum TrackerValue<'db> {
     String(String),
     Number(jsnum::Number),
-    BigInt(PseudoBigInt),
+    BigInt(PseudoBigInt<'db>),
 }
 
 // utilities.go:1043
-pub trait CaseClauseTracker {
-    fn add_value(&mut self, value: TrackerValue);
-    fn has_value(&self, value: &TrackerValue) -> bool;
+pub trait CaseClauseTracker<'db> {
+    fn add_value(&mut self, value: TrackerValue<'db>);
+    fn has_value(&self, value: &TrackerValue<'db>) -> bool;
 }
 
-impl CaseClauseTracker for CaseClauseTrackerState {
+impl<'db> CaseClauseTracker<'db> for CaseClauseTrackerState<'db> {
     // utilities.go:1048
     #[expect(
         clippy::float_cmp,
         reason = "Exact equality preserves JavaScript numeric identity; an epsilon comparison would merge distinct values."
     )]
-    fn add_value(&mut self, value: TrackerValue) {
+    fn add_value(&mut self, value: TrackerValue<'db>) {
         match value {
             TrackerValue::String(v) => {
                 self.existing_strings.insert(v);
@@ -1441,7 +1477,7 @@ impl CaseClauseTracker for CaseClauseTrackerState {
         clippy::float_cmp,
         reason = "Exact equality preserves JavaScript numeric identity; an epsilon comparison would merge distinct values."
     )]
-    fn has_value(&self, value: &TrackerValue) -> bool {
+    fn has_value(&self, value: &TrackerValue<'db>) -> bool {
         match value {
             TrackerValue::String(v) => self.existing_strings.contains(v),
             TrackerValue::Number(v) => self.existing_numbers.iter().any(|n| n.0 == v.0),
@@ -1451,10 +1487,10 @@ impl CaseClauseTracker for CaseClauseTrackerState {
 }
 
 // utilities.go:1072
-pub fn new_case_clause_tracker(
-    type_checker: &mut Checker,
-    clauses: &[P<Node>],
-) -> Box<dyn CaseClauseTracker> {
+pub fn new_case_clause_tracker<'db>(
+    type_checker: &mut Checker<'db>,
+    clauses: &[P<'db, Node<'db>>],
+) -> Box<dyn CaseClauseTracker<'db> + 'db> {
     let mut c = CaseClauseTrackerState::default();
     for &clause in clauses {
         if !ast::is_default_clause(clause) {
@@ -1468,7 +1504,8 @@ pub fn new_case_clause_tracker(
                         c.add_value(TrackerValue::Number(jsnum::from_string(expression.text())));
                     }
                     Kind::BigIntLiteral => {
-                        c.existing_big_ints.insert(jsnum::parse_valid_big_int(expression.text()));
+                        c.existing_big_ints
+                            .insert(jsnum::parse_valid_big_int(type_checker.db, expression.text()));
                     }
                     _ => {}
                 }
@@ -1511,11 +1548,11 @@ pub fn start_end_contains_range(start: TextPos, end: TextPos, text_range: TextRa
 }
 
 // utilities.go:1113
-pub fn get_possible_generic_signatures(
-    called: P<Node>,
+pub fn get_possible_generic_signatures<'db>(
+    called: P<'db, Node<'db>>,
     type_argument_count: usize,
-    c: &mut Checker,
-) -> Vec<P<Signature>> {
+    c: &mut Checker<'db>,
+) -> Vec<P<'db, Signature<'db>>> {
     let mut type_at_location = c.get_type_at_location(called);
     let called_parent = called.parent().unwrap();
     if ast::is_optional_chain(called_parent) {
@@ -1541,12 +1578,12 @@ pub fn get_possible_generic_signatures(
 }
 
 // utilities.go:1129
-pub fn remove_optionality(
-    t: P<Type>,
+pub fn remove_optionality<'db>(
+    t: P<'db, Type<'db>>,
     is_optional_expression: bool,
     is_optional_chain: bool,
-    c: &mut Checker,
-) -> P<Type> {
+    c: &mut Checker<'db>,
+) -> P<'db, Type<'db>> {
     if is_optional_expression {
         return c.get_non_nullable_type(t);
     } else if is_optional_chain {
@@ -1556,20 +1593,20 @@ pub fn remove_optionality(
 }
 
 // utilities.go:1138
-pub fn is_no_substitution_template_literal(node: P<Node>) -> bool {
+pub fn is_no_substitution_template_literal<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::NoSubstitutionTemplateLiteral
 }
 
 // utilities.go:1142
-pub fn is_tagged_template_expression(node: P<Node>) -> bool {
+pub fn is_tagged_template_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TaggedTemplateExpression
 }
 
 // utilities.go:1146
-pub fn is_inside_template_literal(
-    node: P<Node>,
+pub fn is_inside_template_literal<'db>(
+    node: P<'db, Node<'db>>,
     position: u32,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> bool {
     let end = node.end().expect_source("parsed template literals have source positions");
     ast::is_template_literal_kind(node.kind())
@@ -1579,21 +1616,21 @@ pub fn is_inside_template_literal(
 
 // Pseudo-literals
 // utilities.go:1151
-pub fn is_template_head(node: P<Node>) -> bool {
+pub fn is_template_head<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TemplateHead
 }
 
 // utilities.go:1155
-pub fn is_template_tail(node: P<Node>) -> bool {
+pub fn is_template_tail<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TemplateTail
 }
 
 // utilities.go:1159
-pub fn find_preceding_matching_token(
-    token: P<Node>,
+pub fn find_preceding_matching_token<'db>(
+    token: P<'db, Node<'db>>,
     matching_token_kind: Kind,
-    source_file: P<SourceFile>,
-) -> Option<P<Node>> {
+    source_file: P<'db, SourceFile<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let close_token_text = scanner::token_to_string(token.kind());
     let matching_token_text = scanner::token_to_string(matching_token_kind);
     // Text-scan based fast path - can be bamboozled by comments and other trivia, but often provides
@@ -1637,23 +1674,27 @@ pub fn find_preceding_matching_token(
 }
 
 // utilities.go:1193
-pub fn find_containing_list(node: P<Node>, file: P<SourceFile>) -> Option<P<NodeList>> {
+pub fn find_containing_list<'db>(
+    node: P<'db, Node<'db>>,
+    file: P<'db, SourceFile<'db>>,
+) -> Option<P<'db, NodeList<'db>>> {
     // The node might be a list element (nonsynthetic) or a comma (synthetic). Either way, it will
     // be parented by the container of the SyntaxList, not the SyntaxList itself.
-    let list: std::rc::Rc<std::cell::Cell<Option<P<NodeList>>>> = std::rc::Rc::default();
-    let visit_node: astnav::VisitNodeFn =
-        std::rc::Rc::new(|n: Option<P<Node>>, _visitor: &mut ast::NodeVisitor| n);
+    let list: std::rc::Rc<std::cell::Cell<Option<P<'db, NodeList<'db>>>>> = std::rc::Rc::default();
+    let visit_node: astnav::VisitNodeFn<'db> =
+        std::rc::Rc::new(|n: Option<P<'db, Node<'db>>>, _visitor: &mut ast::NodeVisitor<'db>| n);
     let list_ref = Rc::clone(&list);
     let node_loc = node.loc();
-    let visit_nodes: astnav::VisitNodesFn =
-        std::rc::Rc::new(move |nodes: Option<P<NodeList>>, _visitor: &mut ast::NodeVisitor| {
+    let visit_nodes: astnav::VisitNodesFn<'db> = std::rc::Rc::new(
+        move |nodes: Option<P<'db, NodeList<'db>>>, _visitor: &mut ast::NodeVisitor<'db>| {
             if let Some(n) = nodes
                 && range_contains_range(n.loc.get(), node_loc)
             {
                 list_ref.set(Some(n));
             }
             nodes
-        });
+        },
+    );
     astnav::visit_each_child_and_jsdoc(
         node.parent().unwrap(),
         file,
@@ -1664,10 +1705,10 @@ pub fn find_containing_list(node: P<Node>, file: P<SourceFile>) -> Option<P<Node
 }
 
 // utilities.go:1210
-pub fn get_leading_comment_ranges_of_node(
-    node: P<Node>,
-    file: &SourceFile,
-) -> Option<scanner::CommentRangeIter<'_>> {
+pub fn get_leading_comment_ranges_of_node<'db, 's>(
+    node: P<'db, Node<'db>>,
+    file: &'s SourceFile<'db>,
+) -> Option<scanner::CommentRangeIter<'s>> {
     if node.kind() == Kind::JsxText {
         return None;
     }
@@ -1679,8 +1720,11 @@ pub fn get_leading_comment_ranges_of_node(
 
 // Equivalent to Strada's `node.getChildren()` for non-JSDoc nodes.
 // utilities.go:1218
-pub fn get_children_from_non_jsdoc_node(node: P<Node>, source_file: P<SourceFile>) -> Vec<P<Node>> {
-    let mut child_nodes: Vec<P<Node>> = Vec::new();
+pub fn get_children_from_non_jsdoc_node<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Vec<P<'db, Node<'db>>> {
+    let mut child_nodes: Vec<P<'db, Node<'db>>> = Vec::new();
     node.for_each_child(&mut |child| {
         child_nodes.push(child);
         false
@@ -1692,7 +1736,7 @@ pub fn get_children_from_non_jsdoc_node(node: P<Node>, source_file: P<SourceFile
         return Vec::new();
     }
 
-    let mut children: Vec<P<Node>> = Vec::new();
+    let mut children: Vec<P<'db, Node<'db>>> = Vec::new();
     let mut pos = node.pos().expect_source("parsed nodes have source positions");
     for child in child_nodes {
         let storage = scanner::TokenStorage::default();
@@ -1735,7 +1779,9 @@ pub fn get_children_from_non_jsdoc_node(node: P<Node>, source_file: P<SourceFile
 
 // Returns the containing object literal property declaration given a possible name node, e.g. "a" in x = { "a": 1 }
 // utilities.go:1258
-pub fn get_containing_object_literal_element(node: P<Node>) -> Option<P<Node>> {
+pub fn get_containing_object_literal_element<'db>(
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let element = get_containing_object_literal_element_worker(node);
     if let Some(element) = element {
         let parent = element.parent().unwrap();
@@ -1747,7 +1793,9 @@ pub fn get_containing_object_literal_element(node: P<Node>) -> Option<P<Node>> {
 }
 
 // utilities.go:1266
-pub fn get_containing_object_literal_element_worker(node: P<Node>) -> Option<P<Node>> {
+pub fn get_containing_object_literal_element_worker<'db>(
+    node: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let mut fallthrough = false;
     match node.kind() {
         Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral | Kind::NumericLiteral => {
@@ -1777,7 +1825,7 @@ pub fn get_containing_object_literal_element_worker(node: P<Node>) -> Option<P<N
 }
 
 // utilities.go:1284
-pub fn is_object_literal_or_jsx_element(node: P<Node>) -> bool {
+pub fn is_object_literal_or_jsx_element<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_object_literal_element(node)
         || ast::is_jsx_attribute(node)
         || ast::is_jsx_spread_attribute(node)
@@ -1785,10 +1833,10 @@ pub fn is_object_literal_or_jsx_element(node: P<Node>) -> bool {
 
 // FindAllReferences.toContextSpan
 // utilities.go:1297
-pub fn to_context_range(
+pub fn to_context_range<'db>(
     text_range: Option<TextRange>,
-    context_file: P<SourceFile>,
-    context: Option<P<Node>>,
+    context_file: P<'db, SourceFile<'db>>,
+    context: Option<P<'db, Node<'db>>>,
 ) -> Option<TextRange> {
     let Some(context) = context else {
         return text_range;
@@ -1803,11 +1851,11 @@ pub fn to_context_range(
 }
 
 // utilities.go:1310
-pub fn get_reference_at_position(
-    source_file: P<SourceFile>,
+pub fn get_reference_at_position<'db>(
+    source_file: P<'db, SourceFile<'db>>,
     position: u32,
-    program: &Program,
-) -> Option<RefInfo> {
+    program: &Program<'db>,
+) -> Option<RefInfo<'db>> {
     if let Some(reference_path) =
         find_reference_in_position(source_file.referenced_files(), position)
     {
@@ -1881,11 +1929,11 @@ pub fn get_reference_at_position(
 }
 
 // utilities.go:1357
-pub fn get_contextual_type_from_parent(
-    node: P<Node>,
-    type_checker: &mut Checker,
+pub fn get_contextual_type_from_parent<'db>(
+    node: P<'db, Node<'db>>,
+    type_checker: &mut Checker<'db>,
     context_flags: ContextFlags,
-) -> Option<P<Type>> {
+) -> Option<P<'db, Type<'db>>> {
     let parent = ast::walk_up_parenthesized_expressions(node.parent().unwrap()).unwrap();
     match parent.kind() {
         Kind::NewExpression => type_checker.get_contextual_type_exported(parent, context_flags),
@@ -1906,10 +1954,10 @@ pub fn get_contextual_type_from_parent(
 }
 
 // utilities.go:1377
-pub fn get_contextual_type_from_parent_or_ancestor_type_node(
-    node: P<Node>,
-    type_checker: &mut Checker,
-) -> Option<P<Type>> {
+pub fn get_contextual_type_from_parent_or_ancestor_type_node<'db>(
+    node: P<'db, Node<'db>>,
+    type_checker: &mut Checker<'db>,
+) -> Option<P<'db, Type<'db>>> {
     if node.flags().intersects(NodeFlags::JSDoc)
         && !node.flags().intersects(NodeFlags::JavaScriptFile)
     {
@@ -1929,12 +1977,12 @@ pub fn get_contextual_type_from_parent_or_ancestor_type_node(
 }
 
 // utilities.go:1394
-pub fn get_ancestor_type_node(node: P<Node>) -> Option<P<Node>> {
-    let mut last_type_node: Option<P<Node>> = None;
+pub fn get_ancestor_type_node<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
+    let mut last_type_node: Option<P<'db, Node<'db>>> = None;
     // A heritage clause element such as Base<T> is an ExpressionWithTypeArguments,
     // and its type arguments are written in a type position.
     let is_type_node =
-        |n: P<Node>| ast::is_type_node(n) || ast::is_expression_with_type_arguments(n);
+        |n: P<'db, Node<'db>>| ast::is_type_node(n) || ast::is_expression_with_type_arguments(n);
     ast::find_ancestor(node, |n| {
         if is_type_node(n) {
             last_type_node = Some(n);
@@ -1946,7 +1994,7 @@ pub fn get_ancestor_type_node(node: P<Node>) -> Option<P<Node>> {
 }
 
 // utilities.go:1406
-pub fn is_source_file_with_global_exports(node: Option<P<Node>>) -> bool {
+pub fn is_source_file_with_global_exports<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
     match node {
         Some(node) => ast::is_source_file(node) && node.as_source_file().global_exports().is_some(),
         None => false,

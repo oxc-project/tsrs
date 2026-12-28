@@ -328,7 +328,7 @@ fn binding_audit_keeps_idle_objects_out_of_reuse() {
     {
         return;
     }
-    let value = P::new(tsrs_core::FrozenCell::new(vec![1u32]));
+    let value = P::new_permanent(tsrs_core::FrozenCell::new(vec![1u32]));
     keep_for_reuse(0, value);
     let cache = tsrs_core::arena::ReuseCache::new();
     cache.keep_local(1, value, value);
@@ -343,25 +343,25 @@ fn cached_reuse_tracks_arena_switches() {
     use tsrs_core::arena::{Region, ReuseCache, escape_scratch};
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    struct Idle(P<u64>);
+    struct Idle(usize);
     let cache = ReuseCache::new();
-    let permanent = Idle(P::new(11));
-    cache.keep_local(1, permanent.0, permanent);
+    let permanent = P::new_permanent(11);
+    cache.keep_local(1, permanent, Idle(permanent.addr()));
     let region = Region::new_scratch(4096);
     {
         let _scope = region.enter_scratch();
-        cache.keep_local(1, permanent.0, permanent);
+        cache.keep_local(1, permanent, Idle(permanent.addr()));
         assert!(cache.take(1).is_none());
-        let local = Idle(P::new(12));
-        cache.keep_local(1, local.0, local);
+        let local = region.allocator().alloc(12);
+        cache.keep_local(1, local, Idle(local.addr()));
         {
             let _escape = escape_scratch().unwrap();
             assert!(cache.take(2).is_none());
-            assert_eq!(cache.take(1), (!reuse_disabled()).then_some(permanent));
+            assert_eq!(cache.take(1), (!reuse_disabled()).then_some(Idle(permanent.addr())));
         }
-        assert_eq!(take_for_reuse::<Idle>(1), (!reuse_disabled()).then_some(local));
-        keep_for_reuse(1, local);
-        assert_eq!(cache.take(1), (!reuse_disabled()).then_some(local));
+        assert_eq!(take_for_reuse::<Idle>(1), (!reuse_disabled()).then_some(Idle(local.addr())));
+        keep_for_reuse(1, Idle(local.addr()));
+        assert_eq!(cache.take(1), (!reuse_disabled()).then_some(Idle(local.addr())));
     }
     drop(region);
     assert!(cache.take(1).is_none());
@@ -374,7 +374,7 @@ fn cached_reuse_follows_spare_arena_handoff() {
         return;
     }
     let cache = tsrs_core::arena::ReuseCache::new();
-    let token = P::new(17u64);
+    let token = P::new_permanent(17u64);
     cache.keep_local(1, token, token);
     tsrs_core::ptr::release_own_arena();
     let (ready, started) = std::sync::mpsc::channel();
@@ -397,40 +397,40 @@ fn typed_reuse_follows_the_active_allocator_type_and_class() {
     use tsrs_core::arena::{Region, escape_scratch};
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    struct Idle(P<u64>);
+    struct Idle(usize);
 
-    let thread = Idle(P::new(1));
-    keep_for_reuse(1, thread);
+    let thread = P::new_permanent(1);
+    keep_for_reuse(1, Idle(thread.addr()));
     let outer = Region::new(4096);
     let scope = outer.enter();
-    assert!(!allocated_here(thread.0));
+    assert!(!allocated_here(thread));
     assert!(take_for_reuse::<Idle>(1).is_none());
-    let first = Idle(P::new(2));
-    let _growth = tsrs_core::alloc_slice(&[0u8; 8192]);
-    assert!(allocated_here(first.0));
-    keep_for_reuse(1, first);
+    let first = outer.allocator().alloc(2);
+    let _growth = outer.allocator().alloc_slice(&[0u8; 8192]);
+    assert!(allocated_here(first));
+    keep_for_reuse(1, Idle(first.addr()));
     assert!(take_for_reuse::<P<u64>>(1).is_none());
     assert!(take_for_reuse::<Idle>(2).is_none());
 
     let file = Region::new_scratch(4096);
     let scratch = file.enter_scratch();
     drop(scope);
-    assert!(!allocated_here(first.0));
+    assert!(!allocated_here(first));
     assert!(take_for_reuse::<Idle>(1).is_none());
-    let second = Idle(P::new(3));
-    keep_for_reuse(1, second);
+    let second = file.allocator().alloc(3);
+    keep_for_reuse(1, Idle(second.addr()));
     {
         let _escape = escape_scratch().unwrap();
-        assert!(allocated_here(first.0));
-        assert!(!allocated_here(second.0));
-        assert_eq!(take_for_reuse::<Idle>(1), (!reuse_disabled()).then_some(first));
+        assert!(allocated_here(first));
+        assert!(!allocated_here(second));
+        assert_eq!(take_for_reuse::<Idle>(1), (!reuse_disabled()).then_some(Idle(first.addr())));
         assert!(take_for_reuse::<Idle>(1).is_none());
     }
-    assert!(allocated_here(second.0));
-    assert_eq!(take_for_reuse::<Idle>(1), (!reuse_disabled()).then_some(second));
+    assert!(allocated_here(second));
+    assert_eq!(take_for_reuse::<Idle>(1), (!reuse_disabled()).then_some(Idle(second.addr())));
     drop(scratch);
-    assert!(allocated_here(thread.0));
-    assert_eq!(take_for_reuse::<Idle>(1), (!reuse_disabled()).then_some(thread));
+    assert!(allocated_here(thread));
+    assert_eq!(take_for_reuse::<Idle>(1), (!reuse_disabled()).then_some(Idle(thread.addr())));
 }
 
 #[test]
@@ -462,31 +462,34 @@ fn typed_reuse_preserves_region_destructors_across_thread_handoff() {
 
     let owner = Arc::new(());
     let region = Region::new(4096);
-    {
+    let (value, slice) = {
         let _scope = region.enter();
-        let value = P::new(Arc::clone(&owner));
-        let slice = tsrs_core::alloc_vec(vec![Arc::clone(&owner), Arc::clone(&owner)]);
-        keep_for_reuse(1, value);
-        keep_for_reuse(1, slice);
+        let a = region.allocator();
+        let value = a.alloc(Arc::clone(&owner));
+        let slice = a.alloc_vec(vec![Arc::clone(&owner), Arc::clone(&owner)]);
+        keep_for_reuse(1, value.addr());
+        keep_for_reuse(1, (slice.as_ptr().addr(), slice.len()));
         assert_eq!(Arc::strong_count(&owner), 4);
-    }
-    std::thread::spawn(move || {
-        let _scope = region.enter();
-        let value = take_for_reuse::<P<Arc<()>>>(1);
-        let slice = take_for_reuse::<&'static [Arc<()>]>(1);
-        if reuse_disabled() {
-            assert!(value.is_none() && slice.is_none());
-        } else {
-            let value = value.unwrap();
-            let slice = slice.unwrap();
-            assert!(allocated_here(value));
-            assert!(Arc::ptr_eq(value.get(), &slice[0]));
-            assert_eq!(Arc::strong_count(value.get()), 4);
-            keep_for_reuse(1, value);
-        }
-    })
-    .join()
-    .unwrap();
+        (value, slice)
+    };
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let _scope = region.enter();
+                assert_eq!(take_for_reuse::<usize>(1), (!reuse_disabled()).then_some(value.addr()));
+                assert_eq!(
+                    take_for_reuse::<(usize, usize)>(1),
+                    (!reuse_disabled()).then_some((slice.as_ptr().addr(), slice.len()))
+                );
+                assert!(allocated_here(value));
+                assert!(Arc::ptr_eq(value.get(), &slice[0]));
+                assert_eq!(Arc::strong_count(value.get()), 4);
+                keep_for_reuse(1, value.addr());
+            })
+            .join()
+            .unwrap();
+    });
+    drop(region);
     assert_eq!(Arc::strong_count(&owner), 1);
 }
 
@@ -497,15 +500,15 @@ fn a_reuse_token_can_be_taken_once_after_the_region_is_reentered() {
     let region = Region::new(4096);
     let value = {
         let _scope = region.enter();
-        let value = P::new(13u64);
-        assert!(take_for_reuse::<P<u64>>(1).is_none());
-        keep_for_reuse(1, value);
+        let value = region.allocator().alloc(13u64);
+        assert!(take_for_reuse::<usize>(1).is_none());
+        keep_for_reuse(1, value.addr());
         value
     };
     let _scope = region.enter();
-    assert!(take_for_reuse::<P<u64>>(2).is_none());
-    assert_eq!(take_for_reuse::<P<u64>>(1), (!reuse_disabled()).then_some(value));
-    assert!(take_for_reuse::<P<u64>>(1).is_none());
+    assert!(take_for_reuse::<usize>(2).is_none());
+    assert_eq!(take_for_reuse::<usize>(1), (!reuse_disabled()).then_some(value.addr()));
+    assert!(take_for_reuse::<usize>(1).is_none());
     assert_eq!(*value, 13);
 }
 
@@ -525,12 +528,12 @@ fn poison_mode_disables_reuse_but_still_drops_values() {
     let owner = Arc::new(9u64);
     let old = {
         let _scope = region.enter();
-        let value = P::new(Arc::clone(&owner));
+        let value = region.allocator().alloc(Arc::clone(&owner));
         let cache = ReuseCache::new();
-        cache.keep_local(0, value, value);
-        keep_for_reuse(1, value);
+        cache.keep_local(0, value, value.addr());
+        keep_for_reuse(1, value.addr());
         assert!(cache.take(0).is_none());
-        assert!(take_for_reuse::<P<Arc<u64>>>(1).is_none());
+        assert!(take_for_reuse::<usize>(1).is_none());
         assert_eq!(**value, 9);
         value.addr()
     };
@@ -538,7 +541,7 @@ fn poison_mode_disables_reuse_but_still_drops_values() {
     assert!(Region::containing(old).is_none());
     assert_eq!(Arc::strong_count(&owner), 1);
     let _scope = Region::new(4096).enter();
-    assert_ne!(P::new(4u64).addr(), old);
+    assert_ne!(P::new_permanent(4u64).addr(), old);
 }
 
 #[test]
@@ -548,10 +551,10 @@ fn a_live_slice_survives_later_allocations_and_region_reentry() {
     let region = Region::new(4096);
     let saved = {
         let _scope = region.enter();
-        tsrs_core::alloc_slice(&[1u64, 2])
+        region.allocator().alloc_slice(&[1u64, 2])
     };
     let _scope = region.enter();
-    let next = tsrs_core::alloc_slice(&[3u64, 4]);
+    let next = region.allocator().alloc_slice(&[3u64, 4]);
     assert_ne!(saved.as_ptr(), next.as_ptr());
     assert_eq!(saved, [1, 2]);
     assert_eq!(next, [3, 4]);
@@ -588,7 +591,7 @@ fn publishing_an_object_marks_only_its_owning_region() {
     let owner = Region::new(4096);
     let published = {
         let _scope = owner.enter();
-        P::new(11u64)
+        owner.allocator().alloc(11u64)
     };
     assert!(!owner.escaped());
     let other = Region::new(4096);
@@ -608,9 +611,9 @@ fn chunk_growth_preserves_destructors_for_scalar_and_batch_allocations() {
     let counter = Arc::new(());
     {
         let _scope = region.enter();
-        let first = P::new(Arc::clone(&counter));
-        let large = tsrs_core::alloc_slice(&[42u8; 8192]);
-        let values = tsrs_core::alloc_vec(vec![Arc::clone(&counter), Arc::clone(&counter)]);
+        let first = region.allocator().alloc(Arc::clone(&counter));
+        let large = region.allocator().alloc_slice(&[42u8; 8192]);
+        let values = region.allocator().alloc_vec(vec![Arc::clone(&counter), Arc::clone(&counter)]);
         assert!(region.chunks().len() > 1);
         assert!(Arc::ptr_eq(first.get(), &values[0]));
         assert_eq!(large[0], 42);
@@ -624,29 +627,29 @@ fn chunk_growth_preserves_destructors_for_scalar_and_batch_allocations() {
 fn region_scopes_route_allocations_and_free_drops_values() {
     use std::sync::Arc;
     use tsrs_core::arena::{Region, enter_owner, enter_thread_arena};
-    let outside = P::new(1u64);
+    let outside = P::new_permanent(1u64);
     let counter = Arc::new(());
     let region = Region::new(4096);
     let (inside, nested_outside, inner) = {
         let _scope = region.enter();
-        let inside = P::new(Arc::clone(&counter));
-        let v = tsrs_core::alloc_vec(vec![Arc::clone(&counter), Arc::clone(&counter)]);
+        let inside = region.allocator().alloc(Arc::clone(&counter));
+        let v = region.allocator().alloc_vec(vec![Arc::clone(&counter), Arc::clone(&counter)]);
         assert_eq!(v.len(), 2);
         let nested_outside = {
             let _global = enter_thread_arena();
-            P::new(2u64)
+            P::new_permanent(2u64)
         };
         let inner = Region::new(4096);
         {
             let _s = inner.enter();
-            let x = P::new(3u64);
+            let x = inner.allocator().alloc(3u64);
             assert!(Region::containing(x.addr()).unwrap().ptr_eq(&inner));
             // Owner routing back into the outer region from inside another one.
             let _o = enter_owner(inside.addr());
-            let y = P::new(4u64);
+            let y = region.allocator().alloc(4u64);
             assert!(Region::containing(y.addr()).unwrap().ptr_eq(&region));
         }
-        (inside.addr(), nested_outside, P::new(5u64))
+        (inside.addr(), nested_outside, region.allocator().alloc(5u64))
     };
     assert!(Region::containing(outside.addr()).is_none());
     assert!(Region::containing(nested_outside.addr()).is_none());
@@ -657,7 +660,7 @@ fn region_scopes_route_allocations_and_free_drops_values() {
     assert!(Region::containing(inside).is_none());
     assert_eq!(Arc::strong_count(&counter), 1);
     // Back on the thread arena.
-    assert!(Region::containing(P::new(6u64).addr()).is_none());
+    assert!(Region::containing(P::new_permanent(6u64).addr()).is_none());
     assert_eq!((*outside, *nested_outside), (1, 2));
 }
 
@@ -673,20 +676,50 @@ fn nested_scratch_regions_escape_past_all_of_them() {
     let _c = checker.enter_scratch();
     {
         let _f = file.enter_scratch();
-        assert!(Region::containing(P::new(1u64).addr()).unwrap().ptr_eq(&file));
+        assert!(
+            Region::containing(
+                tsrs_core::arena::current_region().unwrap().allocator().alloc(1u64).addr()
+            )
+            .unwrap()
+            .ptr_eq(&file)
+        );
         {
             let _e = escape_scratch_one_level().unwrap();
-            assert!(Region::containing(P::new(2u64).addr()).unwrap().ptr_eq(&checker));
+            assert!(
+                Region::containing(
+                    tsrs_core::arena::current_region().unwrap().allocator().alloc(2u64).addr()
+                )
+                .unwrap()
+                .ptr_eq(&checker)
+            );
             let _d = escape_scratch().unwrap();
-            assert!(Region::containing(P::new(3u64).addr()).unwrap().ptr_eq(&outer));
+            assert!(
+                Region::containing(
+                    tsrs_core::arena::current_region().unwrap().allocator().alloc(3u64).addr()
+                )
+                .unwrap()
+                .ptr_eq(&outer)
+            );
         }
         let _d = escape_scratch().unwrap();
-        assert!(Region::containing(P::new(4u64).addr()).unwrap().ptr_eq(&outer));
+        assert!(
+            Region::containing(
+                tsrs_core::arena::current_region().unwrap().allocator().alloc(4u64).addr()
+            )
+            .unwrap()
+            .ptr_eq(&outer)
+        );
     }
     // Back in the checker's region alone: both escapes lead to the same target.
     let _e = escape_scratch().unwrap();
     assert!(escape_scratch_one_level().is_none());
-    assert!(Region::containing(P::new(5u64).addr()).unwrap().ptr_eq(&outer));
+    assert!(
+        Region::containing(
+            tsrs_core::arena::current_region().unwrap().allocator().alloc(5u64).addr()
+        )
+        .unwrap()
+        .ptr_eq(&outer)
+    );
 }
 
 #[test]
@@ -764,8 +797,10 @@ fn scratch_escape_keeps_its_destination_after_out_of_order_drop() {
     let escape = escape_scratch().unwrap();
     drop(scratch);
     drop(file);
-    let value = P::new(42u64);
+    let guard = tsrs_core::arena::current_region().unwrap();
+    let value = guard.allocator().alloc(42u64);
     assert!(Region::containing(value.addr()).unwrap().ptr_eq(&saved.upgrade().unwrap()));
+    drop(guard);
     drop(escape);
     assert!(saved.upgrade().is_none());
     assert!(current_region().is_none());
@@ -816,14 +851,18 @@ fn nested_scratch_scopes_remove_only_the_matching_frame() {
     assert!(scratch_active());
     let one = escape_scratch_one_level().unwrap();
     assert!(current_region().unwrap().ptr_eq(&saved_outer.upgrade().unwrap()));
-    assert!(Region::containing(P::new_scratch(1u64).addr()).unwrap().ptr_eq(&inner));
+    assert!(Region::containing(inner.allocator().alloc(1u64).addr()).unwrap().ptr_eq(&inner));
     let all = escape_scratch().unwrap();
     drop(b);
     assert!(!scratch_active());
     assert!(current_region().unwrap().ptr_eq(&root));
     drop(all);
     assert!(
-        Region::containing(P::new(2u64).addr()).unwrap().ptr_eq(&saved_outer.upgrade().unwrap())
+        Region::containing(
+            tsrs_core::arena::current_region().unwrap().allocator().alloc(2u64).addr()
+        )
+        .unwrap()
+        .ptr_eq(&saved_outer.upgrade().unwrap())
     );
     drop(one);
     assert!(saved_outer.upgrade().is_none());
@@ -842,7 +881,13 @@ fn forgotten_scopes_release_their_owners_at_thread_exit() {
         let _scratch = ManuallyDrop::new(scratch.enter_scratch());
         let _route = ManuallyDrop::new(diagnostics.route_diagnostics());
         let _escape = ManuallyDrop::new(escape_for_diagnostic().unwrap());
-        assert!(Region::containing(P::new(1u64).addr()).unwrap().ptr_eq(&diagnostics));
+        assert!(
+            Region::containing(
+                tsrs_core::arena::current_region().unwrap().allocator().alloc(1u64).addr()
+            )
+            .unwrap()
+            .ptr_eq(&diagnostics)
+        );
         [outer.weak(), scratch.weak(), diagnostics.weak()]
     })
     .join()
@@ -860,7 +905,9 @@ fn releasing_a_target_allows_cleanup_to_enter_a_new_scope() {
     let saved = callback.weak();
     region.on_free(Box::new(move || {
         let _nested = callback.enter();
-        assert!(Region::containing(P::new(1u64).addr()).unwrap().ptr_eq(&callback));
+        assert!(
+            Region::containing(callback.allocator().alloc(1u64).addr()).unwrap().ptr_eq(&callback)
+        );
     }));
     let inner = region.enter_scratch();
     drop(region);
@@ -879,29 +926,69 @@ fn scratch_regions_route_escapes_to_the_outer_target() {
     {
         let _s = scratch.enter_scratch();
         assert!(scratch_active());
-        assert!(Region::containing(P::new(1u64).addr()).unwrap().ptr_eq(&scratch));
+        assert!(
+            Region::containing(
+                tsrs_core::arena::current_region().unwrap().allocator().alloc(1u64).addr()
+            )
+            .unwrap()
+            .ptr_eq(&scratch)
+        );
         {
             let _e = escape_scratch().unwrap();
             // Already escaped: no second scope.
             assert!(escape_scratch().is_none());
-            assert!(Region::containing(P::new(2u64).addr()).unwrap().ptr_eq(&outer));
-            // Scratch allocations while escaped.
-            assert!(Region::containing(P::new_scratch(3u64).addr()).unwrap().ptr_eq(&scratch));
             assert!(
-                Region::containing(tsrs_core::alloc_str_scratch("abc").as_ptr() as usize)
+                Region::containing(
+                    tsrs_core::arena::current_region().unwrap().allocator().alloc(2u64).addr()
+                )
+                .unwrap()
+                .ptr_eq(&outer)
+            );
+            // Scratch allocations while escaped.
+            assert!(
+                Region::containing(scratch.allocator().alloc(3u64).addr())
+                    .unwrap()
+                    .ptr_eq(&scratch)
+            );
+            assert!(
+                Region::containing(scratch.allocator().alloc_str("abc").as_ptr() as usize)
                     .unwrap()
                     .ptr_eq(&scratch)
             );
             // A scope pushed and popped inside the escape restores the escape's target, not the scratch region.
             drop(enter_thread_arena());
-            assert!(Region::containing(P::new(4u64).addr()).unwrap().ptr_eq(&outer));
+            assert!(
+                Region::containing(
+                    tsrs_core::arena::current_region().unwrap().allocator().alloc(4u64).addr()
+                )
+                .unwrap()
+                .ptr_eq(&outer)
+            );
         }
-        assert!(Region::containing(P::new(5u64).addr()).unwrap().ptr_eq(&scratch));
+        assert!(
+            Region::containing(
+                tsrs_core::arena::current_region().unwrap().allocator().alloc(5u64).addr()
+            )
+            .unwrap()
+            .ptr_eq(&scratch)
+        );
     }
     assert!(!scratch_active());
-    assert!(Region::containing(P::new(6u64).addr()).unwrap().ptr_eq(&outer));
+    assert!(
+        Region::containing(
+            tsrs_core::arena::current_region().unwrap().allocator().alloc(6u64).addr()
+        )
+        .unwrap()
+        .ptr_eq(&outer)
+    );
     // Without a scratch region, `new_scratch` is `new`.
-    assert!(Region::containing(P::new_scratch(7u64).addr()).unwrap().ptr_eq(&outer));
+    assert!(
+        Region::containing(
+            tsrs_core::arena::current_region().unwrap().allocator().alloc(7u64).addr()
+        )
+        .unwrap()
+        .ptr_eq(&outer)
+    );
 }
 
 /// A retired region's range is never handed out again (fileregions.rs in `tsrs_compiler` frees a checked
@@ -917,7 +1004,7 @@ fn retired_regions_are_never_reused() {
     let retired = Region::new(SIZE);
     let first = {
         let _s = retired.enter();
-        P::new([1u64; 8]).addr()
+        retired.allocator().alloc([1u64; 8]).addr()
     };
     let range = first..first + retired.allocated_bytes();
     retired.retire_on_free();
@@ -927,12 +1014,13 @@ fn retired_regions_are_never_reused() {
         let r = Region::new(SIZE);
         {
             let _s = r.enter();
-            let p = P::new([i; 8]);
+            let p = r.allocator().alloc([i; 8]);
             assert!(!range.contains(&p.addr()), "a retired region's range was reused");
         }
         later.push(r);
     }
-    let big = tsrs_core::alloc_slice(&vec![0u8; 4 * SIZE]);
+    let storage = Region::new(SIZE);
+    let big = storage.allocator().alloc_slice(&vec![0u8; 4 * SIZE]);
     assert!(
         !range.contains(&(big.as_ptr() as usize))
             && !range.contains(&(big.as_ptr() as usize + big.len() - 1))
@@ -958,7 +1046,7 @@ fn owner_lookups_exclude_the_trimmed_tail_and_invalid_addresses() {
     use tsrs_core::arena::{Region, current_region, enter_owner, enter_table_owner};
     let region = Region::new(4096);
     let _scope = region.enter();
-    let start = P::new(23u64).addr();
+    let start = region.allocator().alloc(23u64).addr();
     let original = region.allocated_bytes();
     region.trim();
     let len = region.allocated_bytes();
@@ -994,14 +1082,14 @@ fn small_regions_share_slabs_and_trim() {
     let a = Region::new(64 << 10);
     let x = {
         let _s = a.enter();
-        P::new([7u64; 4])
+        a.allocator().alloc([7u64; 4])
     };
     a.trim();
     assert!(a.allocated_bytes() < 1024);
     let b = Region::new(64 << 10);
     let y = {
         let _s = b.enter();
-        P::new([8u64; 4])
+        b.allocator().alloc([8u64; 4])
     };
     // Carved right after `a`'s trimmed chunk.
     assert!(y.addr() > x.addr() && y.addr() - x.addr() < 1024);
@@ -1021,9 +1109,9 @@ fn large_slab_regions_stay_registered_beside_standard_slab_regions() {
     let long = Region::new_in_large_slabs(4 << 10);
     let (x, y) = {
         let _s = short.enter();
-        let x = P::new([1u64; 4]);
+        let x = short.allocator().alloc([1u64; 4]);
         let _l = long.enter();
-        (x, P::new([2u64; 4]))
+        (x, long.allocator().alloc([2u64; 4]))
     };
     assert!(Region::containing(x.addr()).unwrap().ptr_eq(&short));
     assert!(Region::containing(y.addr()).unwrap().ptr_eq(&long));
@@ -1051,13 +1139,13 @@ fn growth(long_lived: fn(usize) -> tsrs_core::arena::Region, cycles: usize) -> u
             let short = Region::new_scratch(48 << 10);
             {
                 let _s = short.enter();
-                let data = tsrs_core::alloc_slice(&vec![i as u8; 40 << 10]);
+                let data = short.allocator().alloc_slice(&vec![i as u8; 40 << 10]);
                 assert_eq!(data[0], i as u8);
             }
             let long = long_lived(4 << 10);
             {
                 let _s = long.enter();
-                P::new([i as u64; 8]);
+                long.allocator().alloc([i as u64; 8]);
             }
             long.trim();
             kept.push(long);
@@ -1109,14 +1197,18 @@ fn long_lived_regions_in_large_slabs_do_not_keep_freed_slabs() {
 fn sibling_chunks_keep_their_slab_after_the_allocating_thread_exits() {
     use tsrs_core::arena::{Region, flush_retired};
     const SIZE: usize = 64 << 10;
-    let (first, second, value) = std::thread::spawn(|| {
-        let first = Region::new(SIZE);
-        let second = Region::new(SIZE);
-        let _scope = second.enter();
-        (first, second, P::new(29u64))
-    })
-    .join()
-    .unwrap();
+    let storage = std::sync::OnceLock::new();
+    let (first, value) = std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let first = Region::new(SIZE);
+                let second = storage.get_or_init(|| Region::new(SIZE));
+                (first, second.allocator().alloc(29u64))
+            })
+            .join()
+            .unwrap()
+    });
+    let second = storage.get().unwrap();
     let start = first.chunks()[0].0;
     assert_eq!(value.addr(), start + SIZE);
     first.retire_on_free();
@@ -1125,9 +1217,9 @@ fn sibling_chunks_keep_their_slab_after_the_allocating_thread_exits() {
     // This thread has no cursor for the worker's slab.
     second.trim();
     assert_eq!(second.allocated_bytes(), SIZE);
-    assert!(Region::containing(value.addr()).unwrap().ptr_eq(&second));
+    assert!(Region::containing(value.addr()).unwrap().ptr_eq(second));
     assert_eq!(*value, 29);
-    drop(second);
+    drop(storage);
     // The last chunk was ordinary, but its sibling retired the whole slab.
     let replacement = Region::new(1 << 20);
     assert_ne!(replacement.chunks()[0].0, start);
@@ -1159,7 +1251,7 @@ fn a_thread_local_destructor_can_allocate_a_region_during_teardown() {
     .unwrap();
     let region = rx.try_recv().unwrap();
     let _scope = region.enter();
-    let value = P::new(31u64);
+    let value = region.allocator().alloc(31u64);
     assert!(Region::containing(value.addr()).unwrap().ptr_eq(&region));
     assert_eq!(*value, 31);
 }
@@ -1172,8 +1264,8 @@ fn region_releases_values_and_slices_on_another_thread() {
     let region = Region::new(4096);
     {
         let _scope = region.enter();
-        let _value = P::new(Arc::clone(&owner));
-        let _slice = tsrs_core::alloc_vec(vec![Arc::clone(&owner), Arc::clone(&owner)]);
+        let _value = region.allocator().alloc(Arc::clone(&owner));
+        let _slice = region.allocator().alloc_vec(vec![Arc::clone(&owner), Arc::clone(&owner)]);
         assert_eq!(Arc::strong_count(&owner), 4);
     }
     std::thread::spawn(move || drop(region)).join().unwrap();
@@ -1189,10 +1281,10 @@ fn zero_sized_handles_have_distinct_in_bounds_addresses() {
 
     let region = Region::new(4096);
     let _scope = region.enter_scratch();
-    let first = P::new(());
-    let second = P::new_scratch(());
-    let aligned = P::new(Aligned);
-    let following = P::new(1_u64);
+    let first = region.allocator().alloc(());
+    let second = region.allocator().alloc(());
+    let aligned = region.allocator().alloc(Aligned);
+    let following = region.allocator().alloc(1_u64);
     assert_ne!(first.addr(), second.addr());
     assert_ne!(second.addr(), aligned.addr());
     assert_ne!(aligned.addr(), following.addr());
@@ -1223,13 +1315,13 @@ fn zero_sized_destructors_have_distinct_drop_entries() {
     let region = Region::new_scratch(4096);
     {
         let _scope = region.enter();
-        let marker = P::new(Marker);
-        let markers = tsrs_core::alloc_vec(vec![Marker, Marker]);
-        let values = tsrs_core::alloc_vec(vec![Arc::clone(&owner), Arc::clone(&owner)]);
+        let marker = region.allocator().alloc(Marker);
+        let markers = region.allocator().alloc_vec(vec![Marker, Marker]);
+        let values = region.allocator().alloc_vec(vec![Arc::clone(&owner), Arc::clone(&owner)]);
         assert_ne!(marker.addr(), markers.as_ptr().addr());
         assert_ne!(marker.addr(), values.as_ptr().addr());
         assert_ne!(markers.as_ptr().addr(), values.as_ptr().addr());
-        keep_for_reuse(2, values);
+        keep_for_reuse(2, values.as_ptr().addr());
         assert_eq!(Arc::strong_count(&owner), 3);
         assert_eq!(DROPS.get(), 0);
     }
@@ -1249,9 +1341,10 @@ fn region_drops_the_last_value_after_interior_writes() {
     let region = Region::new_scratch(4096);
     {
         let _scope = region.enter();
-        let value = P::new(Cell::new(Arc::clone(&old)));
-        let slice =
-            tsrs_core::alloc_vec(vec![Cell::new(Arc::clone(&old)), Cell::new(Arc::clone(&old))]);
+        let value = region.allocator().alloc(Cell::new(Arc::clone(&old)));
+        let slice = region
+            .allocator()
+            .alloc_vec(vec![Cell::new(Arc::clone(&old)), Cell::new(Arc::clone(&old))]);
         // Each write must leave the pointer used for destruction valid.
         value.set(Arc::clone(&new));
         for slot in slice {
@@ -1275,8 +1368,8 @@ fn scratch_destructors_follow_the_scratch_owner_while_escaped() {
         let _scope = region.enter_scratch();
         let (retained, batch) = {
             let _global = escape_scratch().unwrap();
-            let retained = P::new_scratch(Arc::clone(&owner));
-            let batch = tsrs_core::alloc_vec_scratch(vec![Arc::clone(&owner), Arc::clone(&owner)]);
+            let retained = region.allocator().alloc(Arc::clone(&owner));
+            let batch = region.allocator().alloc_vec(vec![Arc::clone(&owner), Arc::clone(&owner)]);
             assert!(!allocated_here(retained));
             (retained, batch)
         };
@@ -1305,12 +1398,12 @@ fn clearing_the_drop_list_preserves_later_destructors() {
     let region = Region::new(4096);
     {
         let _scope = region.enter();
-        let _forgotten = P::new(Entry(0, None));
-        let _forgotten_slice = tsrs_core::alloc_vec(vec![Entry(0, None), Entry(0, None)]);
+        let _forgotten = region.allocator().alloc(Entry(0, None));
+        let _forgotten_slice = region.allocator().alloc_vec(vec![Entry(0, None), Entry(0, None)]);
         region.forget_drops();
-        let first = P::new(entry(1));
-        let second = P::new(entry(2));
-        let _slice = tsrs_core::alloc_vec(vec![entry(3), entry(4)]);
+        let first = region.allocator().alloc(entry(1));
+        let second = region.allocator().alloc(entry(2));
+        let _slice = region.allocator().alloc_vec(vec![entry(3), entry(4)]);
         assert_eq!((first.0, second.0), (1, 2));
         assert!(log.lock().unwrap().is_empty());
     }
@@ -1323,8 +1416,8 @@ fn unregistered_loader_tables_stay_in_their_region_after_chunk_growth() {
     use tsrs_core::arena::{Region, enter_table_owner};
     let region = Region::new_scratch(4096);
     let _scope = region.enter();
-    let table = P::new(17u64);
-    let _next_chunk = tsrs_core::alloc_vec(vec![0u8; 64 << 10]);
+    let table = region.allocator().alloc(17u64);
+    let _next_chunk = region.allocator().alloc_vec(vec![0u8; 64 << 10]);
     assert!(Region::containing(table.addr()).is_none());
     assert!(enter_table_owner(table.addr()).is_none());
     assert_eq!(*table, 17);
@@ -1335,14 +1428,14 @@ fn lazy_cache_uses_its_scratch_owner_under_a_transient_target() {
     use tsrs_core::arena::{Region, current_region, enter_owner};
     let owner = Region::new_scratch(4096);
     let _scratch = owner.enter_scratch();
-    let table = P::new(17u64);
+    let table = owner.allocator().alloc(17u64);
     let transient = Region::new(4096);
     let value = {
         let _temporary = transient.enter();
         let cache = {
             let _owner = enter_owner(table.addr());
             assert!(current_region().unwrap().ptr_eq(&owner));
-            P::new(21u64)
+            owner.allocator().alloc(21u64)
         };
         assert!(current_region().unwrap().ptr_eq(&transient));
         cache

@@ -8,6 +8,8 @@ use tsrs_tsoptions::tsoptionstest::new_vfs_parse_config_host;
 // TestParsedCommandLine/"CommonSourceDirectory does not mutate errors".
 #[test]
 fn common_source_directory_does_not_mutate_errors() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
+
     // "other/outside.ts" is not under rootDir, so computing the common source
     // directory must not append a "not under rootDir" diagnostic to Errors.
     let config_text = r#"{
@@ -22,7 +24,9 @@ fn common_source_directory_does_not_mutate_errors() {
         true, /*useCaseSensitiveFileNames*/
     );
     let parsed_command_line = parse_json_source_file_config_file_content(
+        db,
         new_tsconfig_source_file_from_file_path(
+            db,
             "/dev/tsconfig.json",
             tspath::to_path("/dev/tsconfig.json", "/dev", true /*useCaseSensitiveFileNames*/),
             config_text,

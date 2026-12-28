@@ -13,21 +13,21 @@ use crate::projectreferencefilemapper::ProjectReferenceFileMapper;
 // `projectReferenceParser.tasks` and are referenced by index.
 type TaskId = usize;
 
-struct ProjectReferenceParseTask {
+struct ProjectReferenceParseTask<'db> {
     config_name: String,
-    resolved: Option<P<ParsedCommandLine>>,
+    resolved: Option<P<'db, ParsedCommandLine<'db>>>,
     sub_tasks: Vec<TaskId>,
 }
 
 // projectreferenceparser.go:13
-pub struct ProjectReferenceParser<'a> {
-    host: &'a dyn CompilerHost,
-    tasks: Vec<ProjectReferenceParseTask>,
+pub struct ProjectReferenceParser<'db, 'a> {
+    host: &'a dyn CompilerHost<'db>,
+    tasks: Vec<ProjectReferenceParseTask<'db>>,
     tasks_by_file_name: FxHashMap<Path, TaskId>,
 }
 
-impl<'a> ProjectReferenceParser<'a> {
-    pub(crate) fn new(host: &'a dyn CompilerHost) -> ProjectReferenceParser<'a> {
+impl<'db, 'a> ProjectReferenceParser<'db, 'a> {
+    pub(crate) fn new(host: &'a dyn CompilerHost<'db>) -> ProjectReferenceParser<'db, 'a> {
         ProjectReferenceParser { host, tasks: Vec::new(), tasks_by_file_name: FxHashMap::default() }
     }
 
@@ -40,7 +40,7 @@ impl<'a> ProjectReferenceParser<'a> {
     }
 
     // projectreferenceparser.go:20
-    fn parse_task(&mut self, ctx: &Context, task: TaskId) {
+    fn parse_task(&mut self, db: tsrs_tsoptions::ConfigDb<'db>, ctx: &Context, task: TaskId) {
         let config_name = self.tasks[task].config_name.clone();
         let path = self.to_path(&config_name);
         let resolved = self.host.get_resolved_project_reference(&config_name, path);
@@ -51,7 +51,7 @@ impl<'a> ProjectReferenceParser<'a> {
         if ctx.is_canceled() {
             return;
         }
-        ParsedCommandLine::parse_input_output_names(resolved);
+        ParsedCommandLine::parse_input_output_names(db, resolved);
         let sub_references = resolved.resolved_project_reference_paths();
         if !sub_references.is_empty() {
             self.tasks[task].sub_tasks = self.create_project_reference_parse_tasks(sub_references);
@@ -80,11 +80,12 @@ impl<'a> ProjectReferenceParser<'a> {
     // calling thread, which gives the same deduplication and mapper contents)
     pub(crate) fn parse(
         &mut self,
+        db: tsrs_tsoptions::ConfigDb<'db>,
         ctx: &Context,
         tasks: &mut [TaskId],
-        mapper: &mut ProjectReferenceFileMapper,
+        mapper: &mut ProjectReferenceFileMapper<'db>,
     ) {
-        self.start(ctx, tasks);
+        self.start(db, ctx, tasks);
         if ctx.is_canceled() {
             return;
         }
@@ -92,7 +93,7 @@ impl<'a> ProjectReferenceParser<'a> {
     }
 
     // projectreferenceparser.go:58
-    fn start(&mut self, ctx: &Context, tasks: &mut [TaskId]) {
+    fn start(&mut self, db: tsrs_tsoptions::ConfigDb<'db>, ctx: &Context, tasks: &mut [TaskId]) {
         for task_slot in tasks.iter_mut() {
             if ctx.is_canceled() {
                 return;
@@ -113,9 +114,9 @@ impl<'a> ProjectReferenceParser<'a> {
             if ctx.is_canceled() {
                 continue;
             }
-            self.parse_task(ctx, task);
+            self.parse_task(db, ctx, task);
             let mut sub_tasks = std::mem::take(&mut self.tasks[task].sub_tasks);
-            self.start(ctx, &mut sub_tasks);
+            self.start(db, ctx, &mut sub_tasks);
             self.tasks[task].sub_tasks = sub_tasks;
         }
     }
@@ -125,7 +126,7 @@ impl<'a> ProjectReferenceParser<'a> {
         &self,
         ctx: &Context,
         tasks: &[TaskId],
-        mapper: &mut ProjectReferenceFileMapper,
+        mapper: &mut ProjectReferenceFileMapper<'db>,
     ) {
         let total_references = self.tasks_by_file_name.len() + 1;
         mapper.config_to_project_reference =
@@ -144,7 +145,7 @@ impl<'a> ProjectReferenceParser<'a> {
         ctx: &Context,
         tasks: &[TaskId],
         seen: &mut FxHashSet<TaskId>,
-        mapper: &mut ProjectReferenceFileMapper,
+        mapper: &mut ProjectReferenceFileMapper<'db>,
     ) -> Vec<Path> {
         if tasks.is_empty() {
             return Vec::new();

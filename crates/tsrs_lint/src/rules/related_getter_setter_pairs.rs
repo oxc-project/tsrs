@@ -14,7 +14,11 @@ fn build_mismatch_message() -> RuleMessage {
     }
 }
 
-fn check_accessors_pair(getter: P<Node>, setter: P<Node>, context: &mut RuleContext<'_>) {
+fn check_accessors_pair<'db>(
+    getter: P<'db, Node<'db>>,
+    setter: P<'db, Node<'db>>,
+    context: &mut RuleContext<'db, '_>,
+) {
     let get_type = context.checker.get_type_at_location(getter);
     let set_type = context.checker.get_type_at_location(setter.parameters()[0]);
     if !context.checker.is_type_assignable_to(get_type, set_type) {
@@ -24,7 +28,7 @@ fn check_accessors_pair(getter: P<Node>, setter: P<Node>, context: &mut RuleCont
 
 pub struct RelatedGetterSetterPairs;
 
-impl Rule for RelatedGetterSetterPairs {
+impl<'db> Rule<'db> for RelatedGetterSetterPairs {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -37,7 +41,7 @@ impl Rule for RelatedGetterSetterPairs {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let mut get_accessors = FxHashMap::default();
         let mut set_accessors = FxHashMap::default();
         for &member in node.members() {

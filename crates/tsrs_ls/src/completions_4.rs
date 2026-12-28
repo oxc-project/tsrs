@@ -30,7 +30,7 @@ use crate::lsconv;
 use crate::lsutil::{self, FormatCodeSettings, QuotePreference, UserPreferences};
 use crate::utilities::{is_in_string, new_case_clause_tracker};
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // completions.go:5489
     pub fn resolve_completion_item(
         &self,
@@ -56,7 +56,7 @@ impl LanguageService {
         };
 
         let mut checker_handle = program.get_type_checker_for_file(ctx, file);
-        let checker: &mut Checker = &mut checker_handle;
+        let checker: &mut Checker<'db> = &mut checker_handle;
         Ok(self.get_completion_item_details(
             ctx,
             program,
@@ -80,15 +80,15 @@ fn get_completion_documentation_format(ctx: &Context) -> lsproto::MarkupKind {
     )
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // completions.go:5516
     fn get_completion_item_details(
         &self,
         ctx: &Context,
-        program: &Program,
-        checker: &mut Checker,
+        program: &Program<'db>,
+        checker: &mut Checker<'db>,
         position: u32,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         mut item: lsproto::CompletionItem,
         data: &lsproto::CompletionItemData,
     ) -> lsproto::CompletionItem {
@@ -181,10 +181,10 @@ impl LanguageService {
 
 // completions.go:5609
 #[derive(Default)]
-struct DetailsData {
-    symbol: Option<SymbolDetails>,
-    request: Option<CompletionData>,
-    literal: Option<LiteralValue>,
+struct DetailsData<'db> {
+    symbol: Option<SymbolDetails<'db>>,
+    request: Option<CompletionData<'db>>,
+    literal: Option<LiteralValue<'db>>,
     cases: Option<()>,
 }
 
@@ -193,26 +193,26 @@ struct DetailsData {
     dead_code,
     reason = "Go reads only symbol and location too; the rest wait for `!!! fill in additionalTextEdits from code actions` (completions.go:5712)"
 )]
-struct SymbolDetails {
-    symbol: P<Symbol>,
-    location: P<Node>,
-    origin: Option<SymbolOriginInfo>,
-    previous_token: Option<P<Node>>,
-    context_token: Option<P<Node>>,
-    jsx_initializer: JsxInitializer,
+struct SymbolDetails<'db> {
+    symbol: P<'db, Symbol<'db>>,
+    location: P<'db, Node<'db>>,
+    origin: Option<SymbolOriginInfo<'db>>,
+    previous_token: Option<P<'db, Node<'db>>>,
+    context_token: Option<P<'db, Node<'db>>>,
+    jsx_initializer: JsxInitializer<'db>,
     is_type_only_location: bool,
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // completions.go:5626
     fn get_symbol_completion_from_item_data(
         &self,
         ctx: &Context,
-        ch: &mut Checker,
-        file: P<SourceFile>,
+        ch: &mut Checker<'db>,
+        file: P<'db, SourceFile<'db>>,
         position: u32,
         item_data: &lsproto::CompletionItemData,
-    ) -> DetailsData {
+    ) -> DetailsData<'db> {
         if item_data.source == SOURCE_SWITCH_CASES {
             return DetailsData { cases: Some(()), ..Default::default() };
         }
@@ -340,14 +340,14 @@ struct CodeAction {
     changes: Vec<lsproto::TextEdit>,
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // completions.go:5734
     pub(crate) fn create_completion_details_for_symbol(
         &self,
         item: lsproto::CompletionItem,
-        symbol: P<Symbol>,
-        checker: &mut Checker,
-        location: P<Node>,
+        symbol: P<'db, Symbol<'db>>,
+        checker: &mut Checker<'db>,
+        location: P<'db, Node<'db>>,
         _position: u32,
         doc_format: lsproto::MarkupKind,
     ) -> lsproto::CompletionItem {
@@ -365,11 +365,11 @@ impl LanguageService {
     // completions.go:5746
     pub(crate) fn get_import_statement_completion_info(
         &self,
-        context_token: P<Node>,
-        source_file: P<SourceFile>,
+        context_token: P<'db, Node<'db>>,
+        source_file: P<'db, SourceFile<'db>>,
     ) -> ImportStatementCompletionInfo {
         let mut result = ImportStatementCompletionInfo::default();
-        let mut candidate: Option<P<Node>> = None;
+        let mut candidate: Option<P<'db, Node<'db>>> = None;
         let parent = context_token.parent().unwrap();
         if ast::is_import_equals_declaration(parent) {
             // import Foo |
@@ -452,7 +452,7 @@ impl LanguageService {
     // completions.go:5821
     fn get_single_line_replacement_span_for_import_completion_node(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
     ) -> Option<lsproto::Range> {
         let mut node = node;
         // node is ImportDeclaration | ImportEqualsDeclaration | ImportSpecifier | JSDocImportTag | Token<SyntaxKind.ImportKeyword>
@@ -483,9 +483,9 @@ impl LanguageService {
 
         // Guess which point in the import might actually be a later statement parsed as part of the import
         // during parser recovery - either in the middle of named imports, or the module specifier.
-        let potential_split_point: P<Node> =
+        let potential_split_point: P<'db, Node<'db>> =
             if node.kind() == Kind::ImportDeclaration || node.kind() == Kind::JSDocImportTag {
-                let mut specifier: Option<P<Node>> = None;
+                let mut specifier: Option<P<'db, Node<'db>>> = None;
                 if let Some(import_clause) = node.import_clause() {
                     specifier = get_potentially_invalid_import_specifier(
                         import_clause.as_import_clause().named_bindings,
@@ -542,7 +542,10 @@ impl LanguageService {
 }
 
 // completions.go:5879
-fn could_be_type_only_import_specifier(import_specifier: P<Node>, context_token: P<Node>) -> bool {
+fn could_be_type_only_import_specifier<'db>(
+    import_specifier: P<'db, Node<'db>>,
+    context_token: P<'db, Node<'db>>,
+) -> bool {
     ast::is_import_specifier(import_specifier)
         && (import_specifier.is_type_only()
             || import_specifier.name() == Some(context_token)
@@ -550,7 +553,7 @@ fn could_be_type_only_import_specifier(import_specifier: P<Node>, context_token:
 }
 
 // completions.go:5883
-fn can_complete_from_named_bindings(named_bindings: P<Node>) -> bool {
+fn can_complete_from_named_bindings<'db>(named_bindings: P<'db, Node<'db>>) -> bool {
     let import_clause = named_bindings.parent().unwrap();
     if !is_module_specifier_missing_or_empty(import_clause.parent().unwrap().module_specifier())
         || import_clause.name().is_some()
@@ -584,7 +587,9 @@ fn can_complete_from_named_bindings(named_bindings: P<Node>) -> bool {
 // in which `Foo`, `interface`, and `Bar` are all parsed as import specifiers. The caller
 // will also check if this token is on a separate line from the rest of the import.
 // completions.go:5911
-fn get_potentially_invalid_import_specifier(named_bindings: Option<P<Node>>) -> Option<P<Node>> {
+fn get_potentially_invalid_import_specifier<'db>(
+    named_bindings: Option<P<'db, Node<'db>>>,
+) -> Option<P<'db, Node<'db>>> {
     let named_bindings = named_bindings?;
     if named_bindings.kind() != Kind::NamedImports {
         return None;
@@ -603,7 +608,7 @@ fn get_potentially_invalid_import_specifier(named_bindings: Option<P<Node>>) -> 
 }
 
 // completions.go:5921
-fn is_module_specifier_missing_or_empty(specifier: Option<P<Node>>) -> bool {
+fn is_module_specifier_missing_or_empty<'db>(specifier: Option<P<'db, Node<'db>>>) -> bool {
     if ast::node_is_missing(specifier) {
         return true;
     }
@@ -618,14 +623,17 @@ fn is_module_specifier_missing_or_empty(specifier: Option<P<Node>>) -> bool {
 }
 
 // completions.go:5935
-pub(crate) fn has_doc_comment(file: P<SourceFile>, position: u32) -> bool {
+pub(crate) fn has_doc_comment<'db>(file: P<'db, SourceFile<'db>>, position: u32) -> bool {
     let token = astnav::get_token_at_position(file, position);
     ast::find_ancestor(token, |n| n.is_jsdoc()).is_some()
 }
 
 // Get the corresponding JSDocTag node if the position is in a JSDoc comment
 // completions.go:5941
-pub(crate) fn get_jsdoc_tag_at_position(node: P<Node>, position: u32) -> Option<P<Node>> {
+pub(crate) fn get_jsdoc_tag_at_position<'db>(
+    node: P<'db, Node<'db>>,
+    position: u32,
+) -> Option<P<'db, Node<'db>>> {
     ast::find_ancestor_or_quit(node, |n| {
         if ast::is_jsdoc_tag(n) && n.loc().contains_inclusive(position.into()) {
             return FindAncestorResult::True;
@@ -638,7 +646,9 @@ pub(crate) fn get_jsdoc_tag_at_position(node: P<Node>, position: u32) -> Option<
 }
 
 // completions.go:5953
-pub(crate) fn try_get_type_expression_from_tag(tag: P<Node>) -> Option<P<Node>> {
+pub(crate) fn try_get_type_expression_from_tag<'db>(
+    tag: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     if is_tag_with_type_expression(tag) {
         let type_expression = if ast::is_jsdoc_template_tag(tag) {
             tag.as_jsdoc_template_tag().constraint
@@ -658,7 +668,7 @@ pub(crate) fn try_get_type_expression_from_tag(tag: P<Node>) -> Option<P<Node>> 
 }
 
 // completions.go:5971
-fn is_tag_with_type_expression(tag: P<Node>) -> bool {
+fn is_tag_with_type_expression<'db>(tag: P<'db, Node<'db>>) -> bool {
     match tag.kind() {
         Kind::JSDocParameterTag
         | Kind::JSDocPropertyTag
@@ -672,15 +682,15 @@ fn is_tag_with_type_expression(tag: P<Node>) -> bool {
     }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // completions.go:5983
     pub(crate) fn js_doc_completion_info(
         &self,
         ctx: &Context,
         position: u32,
-        file: P<SourceFile>,
-        mut items: Vec<CompletionItem>,
-    ) -> CompletionList {
+        file: P<'db, SourceFile<'db>>,
+        mut items: Vec<CompletionItem<'db>>,
+    ) -> CompletionList<'db> {
         let default_commit_characters =
             get_default_commit_characters(false /*isNewIdentifierLocation*/);
         let item_defaults = self.set_item_defaults(
@@ -814,25 +824,25 @@ fn js_doc_tag_completion_items() -> &'static [lsproto::CompletionItem] {
 }
 
 // completions.go:6118
-pub(crate) fn get_jsdoc_tag_name_completions() -> Vec<CompletionItem> {
+pub(crate) fn get_jsdoc_tag_name_completions<'db>() -> Vec<CompletionItem<'db>> {
     clone_items(js_doc_tag_name_completion_items())
 }
 
 // completions.go:6122
-pub(crate) fn get_jsdoc_tag_completions() -> Vec<CompletionItem> {
+pub(crate) fn get_jsdoc_tag_completions<'db>() -> Vec<CompletionItem<'db>> {
     clone_items(js_doc_tag_completion_items())
 }
 
 // completions.go:6126
-pub(crate) fn get_jsdoc_parameter_completions(
+pub(crate) fn get_jsdoc_parameter_completions<'db>(
     _ctx: &Context,
-    file: P<SourceFile>,
+    file: P<'db, SourceFile<'db>>,
     position: u32,
-    type_checker: &mut Checker,
-    options: P<CompilerOptions>,
+    type_checker: &mut Checker<'db>,
+    options: P<'db, CompilerOptions>,
     preferences: &UserPreferences,
     tag_name_only: bool,
-) -> Vec<CompletionItem> {
+) -> Vec<CompletionItem<'db>> {
     let current_token = astnav::get_token_at_position(file, position);
     if !ast::is_jsdoc_tag(current_token) && !current_token.is_jsdoc() {
         return Vec::new();
@@ -851,7 +861,7 @@ pub(crate) fn get_jsdoc_parameter_completions(
     // isSnippet := clientSupportsItemSnippet(clientOptions)
     let is_snippet = false; // !!! need snippet printer
     let mut param_tag_count = 0;
-    let mut tags: &[P<Node>] = &[];
+    let mut tags: &[P<'db, Node<'db>>] = &[];
     if let Some(t) = js_doc.as_jsdoc().tags {
         tags = t.nodes();
     }
@@ -865,7 +875,7 @@ pub(crate) fn get_jsdoc_parameter_completions(
         .count();
 
     let mut result = Vec::new();
-    let mut emit_context: Option<std::rc::Rc<EmitContext>> = None;
+    let mut emit_context: Option<std::rc::Rc<EmitContext<'db>>> = None;
     for (param_index, &param) in fun.parameters().iter().enumerate() {
         if param_index < param_tag_count {
             // This parameter is already annotated.
@@ -981,16 +991,16 @@ pub(crate) fn get_jsdoc_parameter_completions(
 }
 
 // completions.go:6269
-fn get_jsdoc_param_annotation(
-    emit_context: &mut Option<std::rc::Rc<EmitContext>>,
+fn get_jsdoc_param_annotation<'db>(
+    emit_context: &mut Option<std::rc::Rc<EmitContext<'db>>>,
     param_name: &str,
-    initializer: Option<P<Node>>,
-    dot_dot_dot_token: Option<P<Node>>,
+    initializer: Option<P<'db, Node<'db>>>,
+    dot_dot_dot_token: Option<P<'db, Node<'db>>>,
     is_js: bool,
     is_object: bool,
     is_snippet: bool,
-    type_checker: &mut Checker,
-    _options: P<CompilerOptions>,
+    type_checker: &mut Checker<'db>,
+    _options: P<'db, CompilerOptions>,
     preferences: &UserPreferences,
     mut tabstop_counter: Option<&mut usize>,
 ) -> String {
@@ -1031,10 +1041,11 @@ fn get_jsdoc_param_annotation(
                         None, /*idToSymbol*/
                     );
                     if let Some(type_node) = type_node {
-                        let emit_context =
-                            emit_context.get_or_insert_with(printer::new_emit_context);
+                        let emit_context = emit_context
+                            .get_or_insert_with(|| printer::new_emit_context(type_checker.db));
                         // !!! snippet p
                         let mut p = printer::new_printer(
+                            emit_context.factory.db,
                             PrinterOptions {
                                 remove_comments: true,
                                 // !!!
@@ -1083,7 +1094,10 @@ fn get_jsdoc_param_annotation(
 }
 
 // completions.go:6352
-fn get_jsdoc_param_name_with_initializer(param_name: &str, initializer: P<Node>) -> String {
+fn get_jsdoc_param_name_with_initializer<'db>(
+    param_name: &str,
+    initializer: P<'db, Node<'db>>,
+) -> String {
     let initializer_text = scanner::get_text_of_node(initializer);
     let initializer_text = initializer_text.trim();
     if !is_safe_in_jsdoc_tag(initializer_text) || initializer_text.len() > 80 {
@@ -1093,16 +1107,16 @@ fn get_jsdoc_param_name_with_initializer(param_name: &str, initializer: P<Node>)
 }
 
 // completions.go:6360
-fn generate_jsdoc_param_tags_for_destructuring(
-    emit_context: &mut Option<std::rc::Rc<EmitContext>>,
+fn generate_jsdoc_param_tags_for_destructuring<'db>(
+    emit_context: &mut Option<std::rc::Rc<EmitContext<'db>>>,
     path: &str,
-    pattern: P<Node>,
-    initializer: Option<P<Node>>,
-    dot_dot_dot_token: Option<P<Node>>,
+    pattern: P<'db, Node<'db>>,
+    initializer: Option<P<'db, Node<'db>>>,
+    dot_dot_dot_token: Option<P<'db, Node<'db>>>,
     is_js: bool,
     is_snippet: bool,
-    type_checker: &mut Checker,
-    options: P<CompilerOptions>,
+    type_checker: &mut Checker<'db>,
+    options: P<'db, CompilerOptions>,
     preferences: &UserPreferences,
 ) -> Vec<String> {
     let mut tabstop_counter = 1;
@@ -1137,16 +1151,16 @@ fn generate_jsdoc_param_tags_for_destructuring(
 }
 
 // completions.go:6400
-fn js_doc_param_pattern_worker(
-    emit_context: &mut Option<std::rc::Rc<EmitContext>>,
+fn js_doc_param_pattern_worker<'db>(
+    emit_context: &mut Option<std::rc::Rc<EmitContext<'db>>>,
     path: &str,
-    pattern: P<Node>,
-    initializer: Option<P<Node>>,
-    dot_dot_dot_token: Option<P<Node>>,
+    pattern: P<'db, Node<'db>>,
+    initializer: Option<P<'db, Node<'db>>>,
+    dot_dot_dot_token: Option<P<'db, Node<'db>>>,
     is_js: bool,
     is_snippet: bool,
-    type_checker: &mut Checker,
-    options: P<CompilerOptions>,
+    type_checker: &mut Checker<'db>,
+    options: P<'db, CompilerOptions>,
     preferences: &UserPreferences,
     counter: &mut usize,
 ) -> Vec<String> {
@@ -1211,16 +1225,16 @@ fn js_doc_param_pattern_worker(
 // Assumes binding element is inside object binding pattern.
 // We can't deeply annotate an array binding pattern.
 // completions.go:6469
-fn js_doc_param_element_worker(
-    emit_context: &mut Option<std::rc::Rc<EmitContext>>,
+fn js_doc_param_element_worker<'db>(
+    emit_context: &mut Option<std::rc::Rc<EmitContext<'db>>>,
     path: &str,
-    element: P<Node>,
-    _initializer: Option<P<Node>>,
-    _dot_dot_dot_token: Option<P<Node>>,
+    element: P<'db, Node<'db>>,
+    _initializer: Option<P<'db, Node<'db>>>,
+    _dot_dot_dot_token: Option<P<'db, Node<'db>>>,
     is_js: bool,
     is_snippet: bool,
-    type_checker: &mut Checker,
-    options: P<CompilerOptions>,
+    type_checker: &mut Checker<'db>,
+    options: P<'db, CompilerOptions>,
     preferences: &UserPreferences,
     counter: &mut usize,
 ) -> Vec<String> {
@@ -1273,7 +1287,9 @@ fn js_doc_param_element_worker(
 }
 
 // completions.go:6527
-pub(crate) fn get_jsdoc_parameter_name_completions(tag: P<Node>) -> Vec<CompletionItem> {
+pub(crate) fn get_jsdoc_parameter_name_completions<'db>(
+    tag: P<'db, Node<'db>>,
+) -> Vec<CompletionItem<'db>> {
     if !ast::is_identifier(tag.name().unwrap()) {
         return Vec::new();
     }
@@ -1284,7 +1300,7 @@ pub(crate) fn get_jsdoc_parameter_name_completions(tag: P<Node>) -> Vec<Completi
         return Vec::new();
     }
 
-    let mut tags: &[P<Node>] = &[];
+    let mut tags: &[P<'db, Node<'db>>] = &[];
     if let Some(t) = js_doc.as_jsdoc().tags {
         tags = t.nodes();
     }
@@ -1316,15 +1332,15 @@ pub(crate) fn get_jsdoc_parameter_name_completions(tag: P<Node>) -> Vec<Completi
     result
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // completions.go:6568
     pub(crate) fn get_exhaustive_case_snippets(
         &self,
         ctx: &Context,
-        case_block: P<Node>,
-        file: P<SourceFile>,
+        case_block: P<'db, Node<'db>>,
+        file: P<'db, SourceFile<'db>>,
         position: u32,
-        c: &mut Checker,
+        c: &mut Checker<'db>,
     ) -> Result<Option<lsproto::CompletionItem>, lsproto::Error> {
         let clauses = case_block.as_case_block().clauses.nodes();
         let switch_type =
@@ -1334,7 +1350,7 @@ impl LanguageService {
             let mut tracker = new_case_clause_tracker(c, clauses);
             let quote_preference = lsutil::get_quote_preference(file, self.user_preferences());
             // Tolerate a nil import adder in untitled files.
-            let mut import_adder: Option<Box<dyn ImportAdder>> = None;
+            let mut import_adder: Option<Box<dyn ImportAdder<'db> + 'db>> = None;
             if !tspath::is_dynamic_file_name(file.file_name()) {
                 let view = self.get_prepared_auto_import_view(file)?;
                 // Go checks the view for nil; a prepared view is never nil.
@@ -1347,8 +1363,8 @@ impl LanguageService {
                 ));
             }
 
-            let mut elements: Vec<P<Node>> = Vec::new();
-            let factory = NodeFactory::new(NodeFactoryHooks::default());
+            let mut elements: Vec<P<'db, Node<'db>>> = Vec::new();
+            let factory = NodeFactory::new(file.db, NodeFactoryHooks::default());
             for &t in switch_type.types() {
                 // Enums
                 if t.is_enum_literal() {
@@ -1358,7 +1374,7 @@ impl LanguageService {
                         "An enum member type should have a parent symbol (the enum symbol)"
                     );
                     // Filter existing enums by their values
-                    let mut enum_value: Option<LiteralValue> = None;
+                    let mut enum_value: Option<LiteralValue<'db>> = None;
                     if let Some(value_declaration) = t.symbol().unwrap().value_declaration() {
                         enum_value = c.get_constant_value(value_declaration);
                     }
@@ -1392,13 +1408,13 @@ impl LanguageService {
                                     factory.new_prefix_unary_expression(
                                         Kind::MinusToken,
                                         factory.new_big_int_literal(
-                                            tsrs_core::alloc_str(&(v.string() + "n")),
+                                            tsrs_core::alloc_str(file.db, &(v.string() + "n")),
                                             TokenFlags::None,
                                         ),
                                     )
                                 } else {
                                     factory.new_big_int_literal(
-                                        tsrs_core::alloc_str(&(v.string() + "n")),
+                                        tsrs_core::alloc_str(file.db, &(v.string() + "n")),
                                         TokenFlags::None,
                                     )
                                 };
@@ -1409,13 +1425,13 @@ impl LanguageService {
                                     factory.new_prefix_unary_expression(
                                         Kind::MinusToken,
                                         factory.new_numeric_literal(
-                                            tsrs_core::alloc_str(&v.abs().string()),
+                                            tsrs_core::alloc_str(file.db, &v.abs().string()),
                                             TokenFlags::None,
                                         ),
                                     )
                                 } else {
                                     factory.new_numeric_literal(
-                                        tsrs_core::alloc_str(&v.string()),
+                                        tsrs_core::alloc_str(file.db, &v.string()),
                                         TokenFlags::None,
                                     )
                                 };
@@ -1441,12 +1457,13 @@ impl LanguageService {
                 return Ok(None);
             }
 
-            let new_clauses: Vec<P<Node>> = elements
+            let new_clauses: Vec<P<'db, Node<'db>>> = elements
                 .iter()
                 .map(|&element| factory.new_case_clause(element, factory.new_node_list(Vec::new())))
                 .collect();
             let new_line_char = self.format_options().new_line_character.clone();
             let mut printer = create_snippet_printer(
+                file.db,
                 PrinterOptions {
                     remove_comments: true,
                     new_line: tsrs_core::get_new_line_kind(&new_line_char),
@@ -1506,11 +1523,11 @@ impl LanguageService {
 }
 
 // completions.go:6706
-fn type_node_to_expression(
-    type_node: P<Node>,
+fn type_node_to_expression<'db>(
+    type_node: P<'db, Node<'db>>,
     quote_preference: QuotePreference,
-    factory: &NodeFactory,
-) -> Option<P<Node>> {
+    factory: &NodeFactory<'db>,
+) -> Option<P<'db, Node<'db>>> {
     match type_node.kind() {
         Kind::TypeReference => {
             let type_name = type_node.as_type_reference_node().type_name;
@@ -1587,7 +1604,10 @@ fn type_node_to_expression(
 }
 
 // completions.go:6768
-fn entity_name_to_expression(entity_name: P<Node>, factory: &NodeFactory) -> P<Node> {
+fn entity_name_to_expression<'db>(
+    entity_name: P<'db, Node<'db>>,
+    factory: &NodeFactory<'db>,
+) -> P<'db, Node<'db>> {
     if ast::is_identifier(entity_name) {
         return entity_name;
     }
@@ -1601,16 +1621,16 @@ fn entity_name_to_expression(entity_name: P<Node>, factory: &NodeFactory) -> P<N
 
 // completions.go:6785 (Go keeps `baseWriter` and `writer.ChangeTrackerWriter` as the same pointer; here the base
 // writer lives inside `writer`)
-pub(crate) struct SnippetPrinter {
-    pub(crate) emit_context: std::rc::Rc<EmitContext>,
-    printer: Printer,
-    writer: SnippetEmitTextWriter,
-    pub(crate) factory: NodeFactory,
+pub(crate) struct SnippetPrinter<'db> {
+    pub(crate) emit_context: std::rc::Rc<EmitContext<'db>>,
+    printer: Printer<'db>,
+    writer: SnippetEmitTextWriter<'db>,
+    pub(crate) factory: NodeFactory<'db>,
 }
 
-impl SnippetPrinter {
+impl<'db> SnippetPrinter<'db> {
     // completions.go:6802
-    fn print_unescaped_node(&mut self, node: P<Node>) -> String {
+    fn print_unescaped_node(&mut self, node: P<'db, Node<'db>>) -> String {
         self.writer.escapes.clear();
         self.writer.clear();
         self.printer.write(
@@ -1626,8 +1646,8 @@ impl SnippetPrinter {
     fn print_and_format_node(
         &mut self,
         ctx: &Context,
-        node: P<Node>,
-        source_file: P<SourceFile>,
+        node: P<'db, Node<'db>>,
+        source_file: P<'db, SourceFile<'db>>,
     ) -> String {
         let settings = format::get_format_code_settings_from_context(&format_context(ctx));
         self.print_and_format_node_with_settings(ctx, node, source_file, settings)
@@ -1637,8 +1657,8 @@ impl SnippetPrinter {
     pub(crate) fn print_and_format_node_with_settings(
         &mut self,
         ctx: &Context,
-        node: P<Node>,
-        source_file: P<SourceFile>,
+        node: P<'db, Node<'db>>,
+        source_file: P<'db, SourceFile<'db>>,
         format_options: FormatCodeSettings,
     ) -> String {
         let text = self.print_unescaped_node(node);
@@ -1677,15 +1697,17 @@ fn is_safe_in_jsdoc_tag(text: &str) -> bool {
 }
 
 // completions.go:6836
-pub(crate) fn create_snippet_printer(
+pub(crate) fn create_snippet_printer<'db>(
+    db: tsrs_ast::Db<'db>,
     options: PrinterOptions,
-    emit_context: Option<std::rc::Rc<EmitContext>>,
+    emit_context: Option<std::rc::Rc<EmitContext<'db>>>,
     escape_text: bool,
-) -> SnippetPrinter {
-    let emit_context = emit_context.unwrap_or_else(printer::new_emit_context);
+) -> SnippetPrinter<'db> {
+    let emit_context = emit_context.unwrap_or_else(|| printer::new_emit_context(db));
     let base_writer =
         printer::new_change_tracker_writer(options.new_line.get_new_line_character(), None);
     let printer = printer::new_printer(
+        emit_context.factory.db,
         options,
         base_writer.get_print_handlers(),
         Some(std::rc::Rc::clone(&emit_context)),
@@ -1701,19 +1723,19 @@ pub(crate) fn create_snippet_printer(
 
 // Override base writer methods to perform snippet escaping.
 // completions.go:6855
-struct SnippetEmitTextWriter {
-    base: ChangeTrackerWriter,
+struct SnippetEmitTextWriter<'db> {
+    base: ChangeTrackerWriter<'db>,
     escape_text: bool,
     escapes: Vec<TextChange>,
 }
 
-impl SnippetEmitTextWriter {
+impl<'db> SnippetEmitTextWriter<'db> {
     // The formatter/scanner will have issues with snippet-escaped text,
     // so instead of writing the escaped text directly to the writer,
     // generate a set of changes that can be applied to the unescaped text
     // to escape it post-formatting.
     // completions.go:6888
-    fn escaping_write(&mut self, s: &str, write: impl FnOnce(&mut ChangeTrackerWriter)) {
+    fn escaping_write(&mut self, s: &str, write: impl FnOnce(&mut ChangeTrackerWriter<'db>)) {
         if !self.escape_text {
             write(&mut self.base);
             return;
@@ -1731,7 +1753,7 @@ impl SnippetEmitTextWriter {
     }
 }
 
-impl EmitTextWriter for SnippetEmitTextWriter {
+impl<'db> EmitTextWriter<'db> for SnippetEmitTextWriter<'db> {
     // completions.go:6860
     fn write(&mut self, s: &str) {
         self.escaping_write(s, |w| w.write(s));
@@ -1758,7 +1780,7 @@ impl EmitTextWriter for SnippetEmitTextWriter {
     }
 
     // completions.go:6880
-    fn write_symbol(&mut self, text: &str, symbol: P<Symbol>) {
+    fn write_symbol(&mut self, text: &str, symbol: P<'db, Symbol<'db>>) {
         self.escaping_write(text, |w| w.write_symbol(text, symbol));
     }
 

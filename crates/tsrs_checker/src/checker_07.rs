@@ -12,9 +12,9 @@ use tsrs_diagnostics as diagnostics;
 
 // Mutable locals of Go's checkObjectLiteral that its nested createObjectLiteralType closure reads.
 #[derive(Clone)]
-struct ObjectLiteralState {
+struct ObjectLiteralState<'db> {
     in_destructuring_pattern: bool,
-    contextual_type: Option<P<Type>>,
+    contextual_type: Option<P<'db, Type<'db>>>,
     object_flags: ObjectFlags,
     pattern_with_computed_properties: bool,
     has_computed_string_property: bool,
@@ -22,30 +22,38 @@ struct ObjectLiteralState {
     has_computed_symbol_property: bool,
     // Go's `propertiesTable`, made on first use: Go makes a new one after every spread, and the last one is
     // usually never used (an object literal ending in a spread); an empty table is unobservable until it is used.
-    properties_table: Cell<Option<P<SymbolTable>>>,
-    properties_array: Vec<P<Symbol>>,
+    properties_table: Cell<Option<P<'db, SymbolTable<'db>>>>,
+    properties_array: Vec<P<'db, Symbol<'db>>>,
     offset: usize,
 }
 
-impl ObjectLiteralState {
-    fn properties_table(&self) -> P<SymbolTable> {
-        self.properties_table_for(0)
+impl<'db> ObjectLiteralState<'db> {
+    fn properties_table(&self, db: crate::CheckerDb<'db>) -> P<'db, SymbolTable<'db>> {
+        self.properties_table_for(db, 0)
     }
 
     /// `properties_table`, made with room for `capacity` members (the literal's members still to come) if new.
-    fn properties_table_for(&self, capacity: usize) -> P<SymbolTable> {
+    fn properties_table_for(
+        &self,
+        db: crate::CheckerDb<'db>,
+        capacity: usize,
+    ) -> P<'db, SymbolTable<'db>> {
         if let Some(table) = self.properties_table.get() {
             table
         } else {
-            let table = SymbolTable::with_capacity(capacity);
+            let table = SymbolTable::with_capacity(db, capacity);
             self.properties_table.set(Some(table));
             table
         }
     }
 }
 
-fn create_object_literal_type(c: &mut Checker, node: P<Node>, st: &ObjectLiteralState) -> P<Type> {
-    let mut index_infos: Vec<P<IndexInfo>> = Vec::new();
+fn create_object_literal_type<'db>(
+    c: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+    st: &ObjectLiteralState<'db>,
+) -> P<'db, Type<'db>> {
+    let mut index_infos: Vec<P<'db, IndexInfo<'db>>> = Vec::new();
     let is_readonly = c.is_const_context(node);
     if st.has_computed_string_property {
         let string_type = c.string_type;
@@ -71,8 +79,13 @@ fn create_object_literal_type(c: &mut Checker, node: P<Node>, st: &ObjectLiteral
             es_symbol_type,
         ));
     }
-    let result =
-        c.new_anonymous_type(node.symbol(), Some(st.properties_table()), &[], &[], &index_infos);
+    let result = c.new_anonymous_type(
+        node.symbol(),
+        Some(st.properties_table(c.db)),
+        &[],
+        &[],
+        &index_infos,
+    );
     result.set_object_flags(
         result.object_flags_lazy()
             | st.object_flags
@@ -93,18 +106,22 @@ fn create_object_literal_type(c: &mut Checker, node: P<Node>, st: &ObjectLiteral
     result
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // checker.go:13069
     pub(crate) fn is_type_equality_comparable_to(
         &mut self,
-        source: P<Type>,
-        target: P<Type>,
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
     ) -> bool {
         target.flags().intersects(TypeFlags::Nullable) || self.is_type_comparable_to(source, target)
     }
 
     // checker.go:13073
-    pub(crate) fn check_truthiness_of_type(&mut self, t: P<Type>, node: P<Node>) -> P<Type> {
+    pub(crate) fn check_truthiness_of_type(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         if t.flags().intersects(TypeFlags::Void) {
             self.error(
                 Some(node),
@@ -129,7 +146,7 @@ impl Checker {
     }
 
     // checker.go:13094
-    fn get_syntactic_truthy_semantics(&mut self, node: P<Node>) -> PredicateSemantics {
+    fn get_syntactic_truthy_semantics(&mut self, node: P<'db, Node<'db>>) -> PredicateSemantics {
         let node = ast::skip_outer_expressions(node, OuterExpressionKinds::All);
         match node.kind() {
             Kind::NumericLiteral => {
@@ -173,7 +190,11 @@ impl Checker {
     }
 
     // checker.go:13123
-    pub(crate) fn check_nullish_coalesce_operands(&mut self, left: P<Node>, right: P<Node>) {
+    pub(crate) fn check_nullish_coalesce_operands(
+        &mut self,
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+    ) {
         let grandparent = left.parent().unwrap().parent().unwrap();
         if ast::is_binary_expression(grandparent) {
             let grandparent_left = grandparent.as_binary_expression().left;
@@ -221,7 +242,7 @@ impl Checker {
     }
 
     // checker.go:13144
-    fn check_nullish_coalesce_operand_left(&mut self, left: P<Node>) {
+    fn check_nullish_coalesce_operand_left(&mut self, left: P<'db, Node<'db>>) {
         let left_target = ast::skip_outer_expressions(left, OuterExpressionKinds::All);
         let nullish_semantics = self.get_syntactic_nullishness_semantics(left_target);
         if nullish_semantics != PredicateSemantics::Sometimes {
@@ -234,7 +255,10 @@ impl Checker {
     }
 
     // checker.go:13156
-    fn get_syntactic_nullishness_semantics(&mut self, node: P<Node>) -> PredicateSemantics {
+    fn get_syntactic_nullishness_semantics(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> PredicateSemantics {
         let node = ast::skip_outer_expressions(node, OuterExpressionKinds::All);
         match node.kind() {
             Kind::AwaitExpression
@@ -309,7 +333,7 @@ impl Checker {
      * its value is discarded (e.g. the left side of the comma operator).
      */
     // checker.go:13219
-    pub(crate) fn is_side_effect_free(node: P<Node>) -> bool {
+    pub(crate) fn is_side_effect_free(node: P<'db, Node<'db>>) -> bool {
         let node = ast::skip_parentheses(node);
         match node.kind() {
             Kind::Identifier
@@ -368,7 +392,7 @@ impl Checker {
 
     // Return true for "indirect calls", (i.e. `(0, x.f)(...)` or `(0, eval)(...)`), which prevents passing `this`.
     // checker.go:13247
-    pub(crate) fn is_indirect_call(node: P<Node>) -> bool {
+    pub(crate) fn is_indirect_call(node: P<'db, Node<'db>>) -> bool {
         let left = node.as_binary_expression().left;
         let right = node.as_binary_expression().right();
         let parent = node.parent().unwrap();
@@ -385,12 +409,12 @@ impl Checker {
     // checker.go:13255
     pub(crate) fn check_instance_of_expression(
         &mut self,
-        left: P<Node>,
-        right: P<Node>,
-        left_type: P<Type>,
-        right_type: P<Type>,
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+        left_type: P<'db, Type<'db>>,
+        right_type: P<'db, Type<'db>>,
         check_mode: CheckMode,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         if left_type == self.silent_never_type || right_type == self.silent_never_type {
             return self.silent_never_type;
         }
@@ -435,11 +459,11 @@ impl Checker {
     // checker.go:13285
     pub(crate) fn check_in_expression(
         &mut self,
-        left: P<Node>,
-        right: P<Node>,
-        left_type: P<Type>,
-        right_type: P<Type>,
-    ) -> P<Type> {
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+        left_type: P<'db, Type<'db>>,
+        right_type: P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         if left_type == self.silent_never_type || right_type == self.silent_never_type {
             return self.silent_never_type;
         }
@@ -492,7 +516,7 @@ impl Checker {
     }
 
     // checker.go:13319
-    fn has_empty_object_intersection(&mut self, t: P<Type>) -> bool {
+    fn has_empty_object_intersection(&mut self, t: P<'db, Type<'db>>) -> bool {
         some_type(self, t, |c, t| {
             t == c.unknown_empty_object_type
                 || t.flags().intersects(TypeFlags::Intersection) && {
@@ -505,9 +529,9 @@ impl Checker {
     // checker.go:13325
     pub(crate) fn get_exact_optional_unassignable_properties(
         &mut self,
-        source: P<Type>,
-        target: P<Type>,
-    ) -> Vec<P<Symbol>> {
+        source: P<'db, Type<'db>>,
+        target: P<'db, Type<'db>>,
+    ) -> Vec<P<'db, Symbol<'db>>> {
         if is_tuple_type(source) && is_tuple_type(target) {
             return Vec::new();
         }
@@ -523,8 +547,8 @@ impl Checker {
     // checker.go:13334
     pub(crate) fn is_exact_optional_property_mismatch(
         &mut self,
-        source: Option<P<Type>>,
-        target: Option<P<Type>>,
+        source: Option<P<'db, Type<'db>>>,
+        target: Option<P<'db, Type<'db>>>,
     ) -> bool {
         match (source, target) {
             (Some(source), Some(target)) => {
@@ -538,7 +562,7 @@ impl Checker {
     // checker.go:13338
     pub(crate) fn check_reference_expression(
         &mut self,
-        expr: P<Node>,
+        expr: P<'db, Node<'db>>,
         invalid_reference_message: &'static Message,
         invalid_optional_chain_message: &'static Message,
     ) -> bool {
@@ -559,7 +583,11 @@ impl Checker {
     }
 
     // checker.go:13352
-    pub(crate) fn check_object_literal(&mut self, node: P<Node>, check_mode: CheckMode) -> P<Type> {
+    pub(crate) fn check_object_literal(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        check_mode: CheckMode,
+    ) -> P<'db, Type<'db>> {
         // Expando object literals have empty properties but filled exports
         if node.properties().is_empty()
             && node.symbol().is_some()
@@ -579,7 +607,7 @@ impl Checker {
         // Grammar checking
         self.check_grammar_object_literal_expression(node, in_destructuring_pattern);
         // Local to this call (Go's GC collects it): owned here, not allocated in the arena.
-        let all_properties_table: Option<SymbolTable> =
+        let all_properties_table: Option<SymbolTable<'db>> =
             self.strict_null_checks.then(SymbolTable::default);
         let mut spread = self.empty_object_type;
         self.push_cached_contextual_type(node);
@@ -621,7 +649,7 @@ impl Checker {
         }
         for (member_index, &member_decl) in node.properties().iter().enumerate() {
             let mut member = self.get_symbol_of_declaration(member_decl);
-            let mut computed_name_type: Option<P<Type>> = None;
+            let mut computed_name_type: Option<P<'db, Type<'db>>> = None;
             if let Some(name) = member_decl.name()
                 && name.kind() == Kind::ComputedPropertyName
             {
@@ -643,7 +671,7 @@ impl Checker {
                     _ => self.check_object_literal_method(member_decl, check_mode),
                 };
                 st.object_flags |= t.object_flags() & ObjectFlags::PropagatingFlags;
-                let mut name_type: Option<P<Type>> = None;
+                let mut name_type: Option<P<'db, Type<'db>>> = None;
                 if let Some(computed_name_type) = computed_name_type
                     && is_type_usable_as_property_name(computed_name_type)
                 {
@@ -653,7 +681,7 @@ impl Checker {
                 let prop = if let Some(name_type) = name_type {
                     self.new_symbol_ex(
                         SymbolFlags::Property | member_symbol.flags(),
-                        alloc_str(&get_property_name_from_type(name_type)),
+                        alloc_str(self.db, &get_property_name_from_type(name_type)),
                         check_flags | CheckFlags::Late,
                     )
                 } else {
@@ -665,7 +693,7 @@ impl Checker {
                 };
                 let links = self.value_symbol_links.ensure(prop);
                 if name_type.is_some() {
-                    self.value_symbol_links[links].set_name_type(name_type);
+                    self.value_symbol_links[links].set_name_type(self.db, name_type);
                 }
                 if in_destructuring_pattern && Self::has_default_value(member_decl) {
                     // If object literal is an assignment pattern and if the assignment pattern specifies a default value
@@ -694,14 +722,14 @@ impl Checker {
                         }
                     }
                 }
-                prop.set_declarations_static(member_symbol.declarations());
+                prop.set_declarations_static(self.db, member_symbol.declarations());
                 prop.set_parent(member_symbol.parent());
-                prop.set_value_declaration(member_symbol.value_declaration());
+                prop.set_value_declaration(self.db, member_symbol.value_declaration());
                 self.value_symbol_links[links].resolved_type.set(Some(t));
-                self.value_symbol_links[links].set_target(Some(member_symbol));
+                self.value_symbol_links[links].set_target(self.db, Some(member_symbol));
                 member = Some(prop);
                 if let Some(all_properties_table) = &all_properties_table {
-                    all_properties_table.set(prop.name(), prop);
+                    all_properties_table.set(self.db, prop.name(), prop);
                 }
                 if contextual_type.is_some()
                     && check_mode.intersects(CheckMode::Inferential)
@@ -717,6 +745,7 @@ impl Checker {
                         inference_node = member_decl.initializer().unwrap();
                     }
                     Self::add_intra_expression_inference_site(
+                        self.db,
                         inference_context.unwrap(),
                         inference_node,
                         t,
@@ -805,8 +834,11 @@ impl Checker {
                     }
                 }
             } else {
-                st.properties_table_for(node.properties().len() - member_index)
-                    .set(member.name(), member);
+                st.properties_table_for(self.db, node.properties().len() - member_index).set(
+                    self.db,
+                    member.name(),
+                    member,
+                );
             }
             st.properties_array.push(member);
         }
@@ -843,7 +875,7 @@ impl Checker {
     }
 
     // checker.go:13564
-    pub(crate) fn check_contextual_deprecations(&mut self, node: P<Node>) {
+    pub(crate) fn check_contextual_deprecations(&mut self, node: P<'db, Node<'db>>) {
         let contextual_type = self.get_apparent_type_of_contextual_type(node, ContextFlags::None);
         for &property in node.properties() {
             if self.is_canceled() {
@@ -858,7 +890,11 @@ impl Checker {
     }
 
     // checker.go:13576
-    fn check_deprecated_property(&mut self, name: P<Node>, contextual_type: Option<P<Type>>) {
+    fn check_deprecated_property(
+        &mut self,
+        name: P<'db, Node<'db>>,
+        contextual_type: Option<P<'db, Type<'db>>>,
+    ) {
         let Some(contextual_type) = contextual_type else {
             return;
         };
@@ -878,9 +914,9 @@ impl Checker {
     // checker.go:13589
     pub(crate) fn check_spread_prop_overrides(
         &mut self,
-        t: P<Type>,
-        props: Option<&SymbolTable>,
-        spread: P<Node>,
+        t: P<'db, Type<'db>>,
+        props: Option<&SymbolTable<'db>>,
+        spread: P<'db, Node<'db>>,
     ) {
         for &right in self.get_properties_of_type(t) {
             if !right.flags().intersects(SymbolFlags::Optional)
@@ -893,6 +929,7 @@ impl Checker {
                     &[&left.name()],
                 );
                 diagnostic.add_related_info(new_diagnostic_for_node(
+                    self.db,
                     Some(spread),
                     Some(&diagnostics::THIS_SPREAD_ALWAYS_OVERWRITES_THIS_PROPERTY),
                     &[],
@@ -909,12 +946,12 @@ impl Checker {
     // checker.go:13605
     pub(crate) fn get_spread_type(
         &mut self,
-        left: P<Type>,
-        right: P<Type>,
-        symbol: Option<P<Symbol>>,
+        left: P<'db, Type<'db>>,
+        right: P<'db, Type<'db>>,
+        symbol: Option<P<'db, Symbol<'db>>>,
         object_flags: ObjectFlags,
         readonly: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         if left.flags().intersects(TypeFlags::Any) || right.flags().intersects(TypeFlags::Any) {
             return self.any_type;
         }
@@ -986,7 +1023,7 @@ impl Checker {
             }
             return self.get_intersection_type(&[left, right]);
         }
-        let mut skipped_private_members: FxHashSet<&'static str> = FxHashSet::default();
+        let mut skipped_private_members: FxHashSet<&'db str> = FxHashSet::default();
         let index_infos = if left == self.empty_object_type {
             self.get_index_infos_of_type(right).to_vec()
         } else {
@@ -1006,7 +1043,7 @@ impl Checker {
         } else {
             0
         };
-        let members = SymbolTable::with_capacity(right_props.len().max(left_len));
+        let members = SymbolTable::with_capacity(self.db, right_props.len().max(left_len));
         for right_prop in right_props.iter().copied() {
             if get_declaration_modifier_flags_from_symbol(right_prop)
                 .intersects(ModifierFlags::Private | ModifierFlags::Protected)
@@ -1014,7 +1051,7 @@ impl Checker {
                 skipped_private_members.insert(right_prop.name());
             } else if Self::is_spreadable_property(right_prop) {
                 let s = self.get_spread_symbol(right_prop, readonly);
-                members.set(right_prop.name(), s);
+                members.set(self.db, right_prop.name(), s);
             }
         }
 
@@ -1054,19 +1091,19 @@ impl Checker {
                     }
                     self.spread_links.get(result).left_spread.set(Some(left_prop));
                     self.spread_links.get(result).right_spread.set(Some(right_prop));
-                    result.set_declarations(&declarations);
+                    result.set_declarations(self.db, &declarations);
                     let name_type = self.value_symbol_links.get(left_prop).name_type();
-                    self.value_symbol_links[links].set_name_type(name_type);
-                    members.set(left_prop.name(), result);
+                    self.value_symbol_links[links].set_name_type(self.db, name_type);
+                    members.set(self.db, left_prop.name(), result);
                 }
             } else {
                 let s = self.get_spread_symbol(left_prop, readonly);
-                members.set(left_prop.name(), s);
+                members.set(self.db, left_prop.name(), s);
             }
         }
-        let spread_index_infos: Vec<P<IndexInfo>> = index_infos
+        let spread_index_infos: Vec<P<'db, IndexInfo<'db>>> = index_infos
             .iter()
-            .map(|&info| Self::get_index_info_with_readonly(info, readonly))
+            .map(|&info| Self::get_index_info_with_readonly(self.db, info, readonly))
             .collect();
         let spread = self.new_anonymous_type(symbol, Some(members), &[], &[], &spread_index_infos);
         spread.set_object_flags(
@@ -1080,9 +1117,14 @@ impl Checker {
     }
 
     // checker.go:13715
-    fn get_index_info_with_readonly(info: P<IndexInfo>, readonly: bool) -> P<IndexInfo> {
+    fn get_index_info_with_readonly(
+        db: crate::CheckerDb<'db>,
+        info: P<'db, IndexInfo<'db>>,
+        readonly: bool,
+    ) -> P<'db, IndexInfo<'db>> {
         if info.is_readonly != readonly {
             return Self::new_index_info(
+                db,
                 info.key_type.unwrap(),
                 info.value_type.unwrap(),
                 readonly,
@@ -1094,7 +1136,7 @@ impl Checker {
     }
 
     // checker.go:13722
-    pub(crate) fn is_valid_spread_type(&mut self, t: P<Type>) -> bool {
+    pub(crate) fn is_valid_spread_type(&mut self, t: P<'db, Type<'db>>) -> bool {
         let mapped = self.map_type(t, |c, t| Some(c.get_base_constraint_or_type(t))).unwrap();
         let s = self.remove_definitely_falsy_types(mapped);
         s.flags().intersects(
@@ -1107,13 +1149,16 @@ impl Checker {
     }
 
     // checker.go:13728
-    pub(crate) fn get_union_index_infos(&mut self, types: &[P<Type>]) -> Vec<P<IndexInfo>> {
+    pub(crate) fn get_union_index_infos(
+        &mut self,
+        types: &[P<'db, Type<'db>>],
+    ) -> Vec<P<'db, IndexInfo<'db>>> {
         let source_infos = self.get_index_infos_of_type(types[0]);
         let mut result = Vec::new();
         result.extend(source_infos.iter().filter_map(|info| {
             let index_type = info.key_type.unwrap();
             if types.iter().all(|&t| self.get_index_info_of_type(t, index_type).is_some()) {
-                let value_types: Vec<P<Type>> = types
+                let value_types: Vec<P<'db, Type<'db>>> = types
                     .iter()
                     .map(|&t| self.get_index_type_of_type(t, index_type).unwrap())
                     .collect();
@@ -1121,7 +1166,7 @@ impl Checker {
                 let is_readonly = types
                     .iter()
                     .any(|&t| self.get_index_info_of_type(t, index_type).unwrap().is_readonly);
-                Some(Self::new_index_info(index_type, value_type, is_readonly, None, &[]))
+                Some(Self::new_index_info(self.db, index_type, value_type, is_readonly, None, &[]))
             } else {
                 None
             }
@@ -1130,16 +1175,16 @@ impl Checker {
     }
 
     // checker.go:13744
-    pub(crate) fn is_non_generic_object_type(&mut self, t: P<Type>) -> bool {
+    pub(crate) fn is_non_generic_object_type(&mut self, t: P<'db, Type<'db>>) -> bool {
         t.flags().intersects(TypeFlags::Object) && !self.is_generic_mapped_type(t)
     }
 
     // checker.go:13748
     fn try_merge_union_of_object_type_and_empty_object(
         &mut self,
-        t: P<Type>,
+        t: P<'db, Type<'db>>,
         readonly: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         if !t.flags().intersects(TypeFlags::Union) {
             return t;
         }
@@ -1165,7 +1210,7 @@ impl Checker {
             return t;
         }
         // gets the type as if it had been spread, but where everything in the spread is made optional
-        let members = SymbolTable::new();
+        let members = SymbolTable::new(self.db);
         for prop in self.get_properties_of_type(first_type).iter().copied() {
             if get_declaration_modifier_flags_from_symbol(prop)
                 .intersects(ModifierFlags::Private | ModifierFlags::Protected)
@@ -1192,11 +1237,11 @@ impl Checker {
                     );
                     self.value_symbol_links[links].resolved_type.set(Some(resolved_type));
                 }
-                result.set_declarations_static(prop.declarations());
+                result.set_declarations_static(self.db, prop.declarations());
                 let name_type = self.value_symbol_links.get(prop).name_type();
-                self.value_symbol_links[links].set_name_type(name_type);
+                self.value_symbol_links[links].set_name_type(self.db, name_type);
                 self.mapped_symbol_links.get(result).synthetic_origin.set(Some(prop));
-                members.set(prop.name(), result);
+                members.set(self.db, prop.name(), result);
             }
         }
         let index_infos = self.get_index_infos_of_type(first_type);
@@ -1212,7 +1257,7 @@ impl Checker {
 
     // We approximate own properties as non-methods plus methods that are inside the object literal
     // checker.go:13798
-    pub fn is_spreadable_property(prop: P<Symbol>) -> bool {
+    pub fn is_spreadable_property(prop: P<'db, Symbol<'db>>) -> bool {
         let declarations = prop.declarations();
         !declarations.iter().any(|&d| ast::is_private_identifier_class_element_declaration(d))
             && !prop.flags().intersects(
@@ -1224,7 +1269,11 @@ impl Checker {
     }
 
     // checker.go:13803
-    pub(crate) fn get_spread_symbol(&mut self, prop: P<Symbol>, readonly: bool) -> P<Symbol> {
+    pub(crate) fn get_spread_symbol(
+        &mut self,
+        prop: P<'db, Symbol<'db>>,
+        readonly: bool,
+    ) -> P<'db, Symbol<'db>> {
         let is_setonly_accessor = prop.flags().intersects(SymbolFlags::SetAccessor)
             && !prop.flags().intersects(SymbolFlags::GetAccessor);
         if !is_setonly_accessor && readonly == self.is_readonly_symbol(prop) {
@@ -1244,15 +1293,15 @@ impl Checker {
             let resolved_type = self.get_type_of_symbol(prop);
             self.value_symbol_links[links].resolved_type.set(Some(resolved_type));
         }
-        result.set_declarations_static(prop.declarations());
+        result.set_declarations_static(self.db, prop.declarations());
         let name_type = self.value_symbol_links.get(prop).name_type();
-        self.value_symbol_links[links].set_name_type(name_type);
+        self.value_symbol_links[links].set_name_type(self.db, name_type);
         self.mapped_symbol_links.get(result).synthetic_origin.set(Some(prop));
         result
     }
 
     // checker.go:13822
-    fn is_empty_object_type_or_spreads_into_empty_object(&mut self, t: P<Type>) -> bool {
+    fn is_empty_object_type_or_spreads_into_empty_object(&mut self, t: P<'db, Type<'db>>) -> bool {
         self.is_empty_object_type(t)
             || t.flags().intersects(
                 TypeFlags::Null
@@ -1268,7 +1317,7 @@ impl Checker {
     }
 
     // checker.go:13826
-    pub(crate) fn has_default_value(node: P<Node>) -> bool {
+    pub(crate) fn has_default_value(node: P<'db, Node<'db>>) -> bool {
         ast::is_binding_element(node) && node.initializer().is_some()
             || ast::is_property_assignment(node)
                 && Self::has_default_value(node.initializer().unwrap())
@@ -1283,7 +1332,7 @@ impl Checker {
     }
 
     // checker.go:13833
-    pub(crate) fn is_const_context(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn is_const_context(&mut self, node: P<'db, Node<'db>>) -> bool {
         self.is_const_context_ex(node).0
     }
 
@@ -1292,7 +1341,10 @@ impl Checker {
         clippy::option_option,
         reason = "The outer option records whether a result is available; the inner option records an absent value."
     )]
-    fn is_const_context_ex(&mut self, node: P<Node>) -> (bool, Option<Option<P<Type>>>) {
+    fn is_const_context_ex(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> (bool, Option<Option<P<'db, Type<'db>>>>) {
         let mut current = node;
         let mut first = true;
         let mut node_contextual_type = None;
@@ -1324,7 +1376,7 @@ impl Checker {
     }
 
     // checker.go:13842
-    fn is_inline_import_attributes(node: P<Node>) -> bool {
+    fn is_inline_import_attributes(node: P<'db, Node<'db>>) -> bool {
         if node.kind() != Kind::ObjectLiteralExpression {
             return false;
         }
@@ -1365,7 +1417,7 @@ impl Checker {
     }
 
     // checker.go:13858
-    pub(crate) fn is_valid_const_assertion_argument(&mut self, node: P<Node>) -> bool {
+    pub(crate) fn is_valid_const_assertion_argument(&mut self, node: P<'db, Node<'db>>) -> bool {
         match node.kind() {
             Kind::StringLiteral
             | Kind::NoSubstitutionTemplateLiteral
@@ -1397,7 +1449,7 @@ impl Checker {
                     node.as_element_access_expression().expression
                 };
                 let expr = ast::skip_parentheses(raw_expr);
-                let mut symbol: Option<P<Symbol>> = None;
+                let mut symbol: Option<P<'db, Symbol<'db>>> = None;
                 if ast::is_entity_name_expression(expr) {
                     symbol = self.resolve_entity_name(
                         expr,
@@ -1415,7 +1467,11 @@ impl Checker {
     }
 
     // checker.go:13880
-    pub(crate) fn is_const_type_variable(&mut self, t: Option<P<Type>>, depth: u32) -> bool {
+    pub(crate) fn is_const_type_variable(
+        &mut self,
+        t: Option<P<'db, Type<'db>>>,
+        depth: u32,
+    ) -> bool {
         let Some(t) = t else {
             return false;
         };
@@ -1481,7 +1537,7 @@ impl Checker {
     /// False for a type `is_const_type_variable` answers false for at every depth, tested without the call
     /// (a union's constituents: mostly object types and literals).
     #[inline]
-    fn may_be_const_type_variable(t: P<Type>) -> bool {
+    fn may_be_const_type_variable(t: P<'db, Type<'db>>) -> bool {
         let flags = t.flags();
         if flags.intersects(
             TypeFlags::TypeParameter
@@ -1498,9 +1554,9 @@ impl Checker {
     // checker.go:13908
     pub(crate) fn check_property_assignment(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         // Do not use hasDynamicName here, because that returns false for well known symbols.
         // We want to perform checkComputedPropertyName for all computed properties, including
         // well known symbols.
@@ -1527,11 +1583,11 @@ impl Checker {
     // checker.go:13924
     pub(crate) fn check_shorthand_property_assignment(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         in_destructuring_pattern: bool,
         check_mode: CheckMode,
-    ) -> P<Type> {
-        let mut expr: Option<P<Node>> = None;
+    ) -> P<'db, Type<'db>> {
+        let mut expr: Option<P<'db, Node<'db>>> = None;
         if !in_destructuring_pattern {
             expr = node.as_shorthand_property_assignment().object_assignment_initializer.get();
         }
@@ -1557,7 +1613,7 @@ impl Checker {
 
     // checker.go:13941
     pub(crate) fn is_in_property_initializer_or_class_static_block(
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         ignore_arrow_functions: bool,
     ) -> bool {
         ast::find_ancestor_or_quit(node, |node| match node.kind() {
@@ -1589,9 +1645,9 @@ impl Checker {
     // checker.go:13958
     pub(crate) fn get_narrowed_type_of_symbol(
         &mut self,
-        symbol: P<Symbol>,
-        location: P<Node>,
-    ) -> P<Type> {
+        symbol: P<'db, Symbol<'db>>,
+        location: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let mut t = self.get_type_of_symbol(symbol);
         let declaration = symbol.value_declaration();
         if let Some(declaration) = declaration {
@@ -1656,7 +1712,7 @@ impl Checker {
                             );
                             let parent_type =
                                 self.get_type_for_binding_element_parent(parent, CheckMode::Normal);
-                            let mut parent_type_constraint: Option<P<Type>> = None;
+                            let mut parent_type_constraint: Option<P<'db, Type<'db>>> = None;
                             if let Some(parent_type) = parent_type {
                                 parent_type_constraint = self.map_type(parent_type, |c, t| {
                                     Some(c.get_base_constraint_or_type(t))
@@ -1730,10 +1786,10 @@ impl Checker {
                         && contextual_signature.parameters.get().len() == 1
                         && signature_has_rest_parameter(contextual_signature)
                     {
-                        let mut mapper: Option<P<TypeMapper>> = None;
+                        let mut mapper: Option<P<'db, TypeMapper<'db>>> = None;
                         let context = self.get_inference_context(fn_);
                         if let Some(context) = context {
-                            mapper = context.non_fixing_mapper();
+                            mapper = context.non_fixing_mapper(self.db);
                         }
                         let rest_param_type =
                             self.get_type_of_symbol(contextual_signature.parameters.get()[0]);
@@ -1767,7 +1823,7 @@ impl Checker {
     }
 
     // checker.go:14064
-    fn is_readonly_assignment_declaration(&mut self, node: P<Node>) -> bool {
+    fn is_readonly_assignment_declaration(&mut self, node: P<'db, Node<'db>>) -> bool {
         if !ast::is_call_expression(node) {
             return false;
         }
@@ -1794,7 +1850,7 @@ impl Checker {
     }
 
     // checker.go:14084
-    pub(crate) fn is_readonly_symbol(&mut self, symbol: P<Symbol>) -> bool {
+    pub(crate) fn is_readonly_symbol(&mut self, symbol: P<'db, Symbol<'db>>) -> bool {
         // The following symbols are considered read-only:
         // Properties with a 'readonly' modifier
         // Variables declared with 'const'
@@ -1810,7 +1866,7 @@ impl Checker {
     /// `is_readonly_symbol` for a caller that has `get_declaration_modifier_flags_from_symbol(symbol)` at hand.
     pub(crate) fn is_readonly_symbol_with_modifiers(
         &mut self,
-        symbol: P<Symbol>,
+        symbol: P<'db, Symbol<'db>>,
         modifiers: impl FnOnce() -> ModifierFlags,
     ) -> bool {
         symbol.check_flags().intersects(CheckFlags::Readonly)
@@ -1832,9 +1888,9 @@ impl Checker {
     // checker.go:14100
     pub(crate) fn check_object_literal_method(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         // Grammar checking
         self.check_grammar_method(node);
         // Do not use hasDynamicName here, because that returns false for well known symbols.
@@ -1855,9 +1911,9 @@ impl Checker {
     // checker.go:14113
     pub(crate) fn check_expression_for_mutable_location(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         check_mode: CheckMode,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let t = self.check_expression_ex(node, check_mode);
         if !tsrs_core::compat::go_compatible_history()
             && !crate::checker_12::may_widen_in_mutable_location(t)
@@ -1890,7 +1946,7 @@ impl Checker {
     /// widening when `!may_widen_in_mutable_location(t)` cannot skip any contextual type
     /// resolution side effects (such as reverse-mapped member resolution on circular literals).
     #[inline]
-    fn mutable_location_has_no_contextual_type(&self, node: P<Node>) -> bool {
+    fn mutable_location_has_no_contextual_type(&self, node: P<'db, Node<'db>>) -> bool {
         if self.find_contextual_node(node, true).is_some() {
             return false;
         }
@@ -1915,7 +1971,7 @@ impl Checker {
 
     // checker.go:14125
     #[inline]
-    pub(crate) fn get_resolved_symbol(&mut self, node: P<Node>) -> P<Symbol> {
+    pub(crate) fn get_resolved_symbol(&mut self, node: P<'db, Node<'db>>) -> P<'db, Symbol<'db>> {
         // The cached symbol, read inlined and without creating links; the worker resolves it.
         if let Some(symbol) = self
             .symbol_node_links
@@ -1928,10 +1984,10 @@ impl Checker {
     }
 
     #[inline(never)]
-    fn get_resolved_symbol_worker(&mut self, node: P<Node>) -> P<Symbol> {
+    fn get_resolved_symbol_worker(&mut self, node: P<'db, Node<'db>>) -> P<'db, Symbol<'db>> {
         let links = self.symbol_node_links.ensure(node);
         if self.symbol_node_links[links].resolved_symbol.get().is_none() {
-            let mut symbol: Option<P<Symbol>> = None;
+            let mut symbol: Option<P<'db, Symbol<'db>>> = None;
             if !ast::node_is_missing(node) {
                 symbol = self.resolve_name_lazy(
                     Some(node),
@@ -1951,7 +2007,10 @@ impl Checker {
 
     // checker.go:14138
     #[inline]
-    pub(crate) fn get_resolved_symbol_or_nil(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+    pub(crate) fn get_resolved_symbol_or_nil(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         let links = self.symbol_node_links.try_get_if_id_assigned(node)?;
         links.resolved_symbol.get()
     }
@@ -1959,8 +2018,8 @@ impl Checker {
     // checker.go:14142
     pub(crate) fn get_referenced_value_or_alias_symbol(
         &mut self,
-        reference: P<Node>,
-    ) -> Option<P<Symbol>> {
+        reference: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         let resolved_symbol = self
             .symbol_node_links
             .try_get_if_id_assigned(reference)
@@ -1983,7 +2042,7 @@ impl Checker {
     // checker.go:14150
     pub(crate) fn get_cannot_find_name_diagnostic_for_name(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
     ) -> &'static Message {
         match node.text() {
             "document" | "console" => &diagnostics::CANNOT_FIND_NAME_0_DO_YOU_NEED_TO_CHANGE_YOUR_TARGET_LIBRARY_TRY_CHANGING_THE_LIB_COMPILER_OPTION_TO_INCLUDE_DOM,
@@ -2036,8 +2095,8 @@ impl Checker {
     pub fn get_diagnostics_exported(
         &mut self,
         ctx: &Context,
-        source_file: P<SourceFile>,
-    ) -> Vec<P<Diagnostic>> {
+        source_file: P<'db, SourceFile<'db>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         self.get_diagnostics(ctx, source_file, false)
     }
 
@@ -2045,9 +2104,8 @@ impl Checker {
     pub fn get_suggestion_diagnostics(
         &mut self,
         ctx: &Context,
-        source_file: P<SourceFile>,
-    ) -> Vec<P<Diagnostic>> {
-        assert!(self.wants_suggestions, "the program was made without suggestions");
+        source_file: P<'db, SourceFile<'db>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         self.get_diagnostics(ctx, source_file, true)
     }
 
@@ -2057,9 +2115,9 @@ impl Checker {
     fn get_diagnostics(
         &mut self,
         ctx: &Context,
-        source_file: P<SourceFile>,
+        source_file: P<'db, SourceFile<'db>>,
         suggestions: bool,
-    ) -> Vec<P<Diagnostic>> {
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         self.check_not_canceled();
         let check_unused = self.compiler_options.no_unused_locals.is_true()
             || self.compiler_options.no_unused_parameters.is_true()
@@ -2076,7 +2134,7 @@ impl Checker {
     }
 
     // checker.go:14204
-    pub fn get_global_diagnostics(&mut self) -> Vec<P<Diagnostic>> {
+    pub fn get_global_diagnostics(&mut self) -> Vec<P<'db, Diagnostic<'db>>> {
         self.check_not_canceled();
         self.produce_deferred_diagnostics();
         self.diagnostics.get_global_diagnostics()
@@ -2084,10 +2142,10 @@ impl Checker {
 
     // checker.go:14210
     // the callback is stored in `deferred_diagnostic_callbacks: Vec<Box<dyn FnOnce(&mut Checker) + Send>>`, so it must be
-    // `FnOnce + 'static`.
+    // `FnOnce + 'db`.
     pub(crate) fn add_deferred_diagnostic(
         &mut self,
-        callback: impl FnOnce(&mut Checker) + Send + 'static,
+        callback: impl FnOnce(&mut Checker<'db>) + Send + 'db,
     ) {
         self.deferred_diagnostic_callbacks.push(Box::new(callback));
     }
@@ -2104,7 +2162,10 @@ impl Checker {
     }
 
     // checker.go:14221
-    pub(crate) fn add_diagnostic(&mut self, diagnostic: P<Diagnostic>) -> P<Diagnostic> {
+    pub(crate) fn add_diagnostic(
+        &mut self,
+        diagnostic: P<'db, Diagnostic<'db>>,
+    ) -> P<'db, Diagnostic<'db>> {
         assert!(
             diagnostic.category() != diagnostics::Category::Message,
             "Cannot report a Message-category diagnostic as an error."
@@ -2121,10 +2182,10 @@ impl Checker {
     }
 
     // checker.go:14229
-    pub(crate) fn add_suggestion_diagnostic(&mut self, diagnostic: P<Diagnostic>) -> P<Diagnostic> {
-        if !self.wants_suggestions {
-            return diagnostic;
-        }
+    pub(crate) fn add_suggestion_diagnostic(
+        &mut self,
+        diagnostic: P<'db, Diagnostic<'db>>,
+    ) -> P<'db, Diagnostic<'db>> {
         self.diagnostic_adds = self.diagnostic_adds.wrapping_add(1);
         // Discard diagnostics created while at the maximum number of recursive TypeToString invocations.
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {
@@ -2136,20 +2197,20 @@ impl Checker {
     // checker.go:14237
     pub(crate) fn error(
         &mut self,
-        location: Option<P<Node>>,
+        location: Option<P<'db, Node<'db>>>,
         message: &'static Message,
         args: &[&dyn Display],
-    ) -> P<Diagnostic> {
-        self.add_diagnostic(new_diagnostic_for_node(location, Some(message), args))
+    ) -> P<'db, Diagnostic<'db>> {
+        self.add_diagnostic(new_diagnostic_for_node(self.db, location, Some(message), args))
     }
 
     // checker.go:14241
     pub(crate) fn error_skipped_on_no_emit(
         &mut self,
-        location: P<Node>,
+        location: P<'db, Node<'db>>,
         message: &'static Message,
         args: &[&dyn Display],
-    ) -> P<Diagnostic> {
+    ) -> P<'db, Diagnostic<'db>> {
         let diagnostic = self.error(Some(location), message, args);
         diagnostic.set_skipped_on_no_emit();
         diagnostic
@@ -2159,7 +2220,7 @@ impl Checker {
     pub(crate) fn error_or_suggestion(
         &mut self,
         is_error: bool,
-        location: Option<P<Node>>,
+        location: Option<P<'db, Node<'db>>>,
         message: &'static Message,
         args: &[&dyn Display],
     ) {
@@ -2168,21 +2229,22 @@ impl Checker {
         }
         self.add_error_or_suggestion(
             is_error,
-            new_diagnostic_for_node(location, Some(message), args),
+            new_diagnostic_for_node(self.db, location, Some(message), args),
         );
     }
 
     // checker.go:14251
     pub(crate) fn error_and_maybe_suggest_await(
         &mut self,
-        location: Option<P<Node>>,
+        location: Option<P<'db, Node<'db>>>,
         maybe_missing_await: bool,
         message: &'static Message,
         args: &[&dyn Display],
-    ) -> P<Diagnostic> {
+    ) -> P<'db, Diagnostic<'db>> {
         let diagnostic = self.error(location, message, args);
         if maybe_missing_await {
             diagnostic.add_related_info(create_diagnostic_for_node(
+                self.db,
                 location,
                 &diagnostics::DID_YOU_FORGET_TO_USE_AWAIT,
                 &[],
@@ -2192,7 +2254,11 @@ impl Checker {
     }
 
     // checker.go:14259
-    pub(crate) fn add_error_or_suggestion(&mut self, is_error: bool, diagnostic: P<Diagnostic>) {
+    pub(crate) fn add_error_or_suggestion(
+        &mut self,
+        is_error: bool,
+        diagnostic: P<'db, Diagnostic<'db>>,
+    ) {
         if is_error {
             self.add_diagnostic(diagnostic);
         } else if self.wants_suggestions {
@@ -2209,18 +2275,19 @@ impl Checker {
         clippy::needless_pass_by_ref_mut,
         reason = "preserves Checker public method signature used by tsrs_ls and tsrs_lint"
     )]
-    pub fn is_deprecated_declaration(&mut self, declaration: P<Node>) -> bool {
+    pub fn is_deprecated_declaration(&mut self, declaration: P<'db, Node<'db>>) -> bool {
         ast::is_deprecated_declaration(declaration)
     }
 
     // checker.go:14273
     pub(crate) fn add_deprecated_suggestion(
         &mut self,
-        location: P<Node>,
-        declarations: &[P<Node>],
+        location: P<'db, Node<'db>>,
+        declarations: &[P<'db, Node<'db>>],
         deprecated_entity: &str,
-    ) -> P<Diagnostic> {
+    ) -> P<'db, Diagnostic<'db>> {
         let diagnostic = new_diagnostic_for_node(
+            self.db,
             Some(location),
             Some(&diagnostics::X_0_IS_DEPRECATED),
             &[&deprecated_entity],
@@ -2231,13 +2298,14 @@ impl Checker {
     // checker.go:14278
     pub(crate) fn add_deprecated_suggestion_worker(
         &mut self,
-        declarations: &[P<Node>],
-        diagnostic: P<Diagnostic>,
-    ) -> P<Diagnostic> {
+        declarations: &[P<'db, Node<'db>>],
+        diagnostic: P<'db, Diagnostic<'db>>,
+    ) -> P<'db, Diagnostic<'db>> {
         for &declaration in declarations {
             let deprecated_tag = ast::get_jsdoc_deprecated_tag(declaration);
             if let Some(deprecated_tag) = deprecated_tag {
                 diagnostic.add_related_info(new_diagnostic_for_node(
+                    self.db,
                     Some(deprecated_tag),
                     Some(&diagnostics::THE_DECLARATION_WAS_MARKED_AS_DEPRECATED_HERE),
                     &[],
@@ -2249,7 +2317,7 @@ impl Checker {
     }
 
     // checker.go:14289
-    pub fn is_deprecated_symbol(&mut self, symbol: P<Symbol>) -> bool {
+    pub fn is_deprecated_symbol(&mut self, symbol: P<'db, Symbol<'db>>) -> bool {
         let (declarations, value_declaration) = symbol.declarations_and_value_declaration();
         if declarations.len() > 1 {
             return self.is_deprecated_symbol_multi(symbol, declarations, value_declaration);
@@ -2280,9 +2348,9 @@ impl Checker {
     #[inline(never)]
     fn is_deprecated_symbol_multi(
         &mut self,
-        symbol: P<Symbol>,
-        declarations: &[P<Node>],
-        value_declaration: Option<P<Node>>,
+        symbol: P<'db, Symbol<'db>>,
+        declarations: &[P<'db, Node<'db>>],
+        value_declaration: Option<P<'db, Node<'db>>>,
     ) -> bool {
         if let Some(parent_symbol) = self.get_parent_of_symbol(symbol) {
             if parent_symbol.flags().intersects(SymbolFlags::Interface) {
@@ -2299,34 +2367,16 @@ impl Checker {
     }
 
     // checker.go:14301
-    pub(crate) fn has_parse_diagnostics(source_file: P<SourceFile>) -> bool {
+    pub(crate) fn has_parse_diagnostics(source_file: P<'db, SourceFile<'db>>) -> bool {
         !source_file.diagnostics().is_empty()
     }
 
     // checker.go:14305
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub fn new_symbol(&mut self, flags: SymbolFlags, name: &'static str) -> P<Symbol> {
-        let links = self.value_symbol_links.state_of_new();
-        self.count_symbol(Symbol::new_behind_links(flags | SymbolFlags::Transient, name, links))
-    }
-
-    /// `new_symbol` for a member of a mapped type, with room for both kinds of its links (`ValueLinkStore::mapped`).
-    #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn new_mapped_symbol(
-        &mut self,
-        flags: SymbolFlags,
-        name: &'static str,
-    ) -> P<Symbol> {
-        let links = self.value_symbol_links.state_of_new();
-        let flags = flags | SymbolFlags::Transient;
-        self.count_symbol(Symbol::new_behind_mapped_links(flags, name, links))
-    }
-
-    #[inline]
-    #[cfg_attr(feature = "site-counts", track_caller)]
-    fn count_symbol(&mut self, symbol: P<Symbol>) -> P<Symbol> {
+    pub fn new_symbol(&mut self, flags: SymbolFlags, name: &'db str) -> P<'db, Symbol<'db>> {
         self.symbol_count += 1;
         crate::sitecount::hit("symbol", "");
+        let s = Symbol::new(self.db, flags | SymbolFlags::Transient, name);
         if self.seed_mode {
             // Shared graph: a fork must never write an id into a frozen symbol.
             ast::get_symbol_id(symbol);
@@ -2336,9 +2386,17 @@ impl Checker {
 
     // checker.go:14348
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn new_shared_data_symbol(&mut self, symbol: P<Symbol>) -> P<Symbol> {
-        let links = self.value_symbol_links.state_of_new();
-        self.count_symbol(Symbol::new_shared_data_behind_links(symbol, links))
+    pub(crate) fn new_shared_data_symbol(
+        &mut self,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> P<'db, Symbol<'db>> {
+        self.symbol_count += 1;
+        crate::sitecount::hit("symbol", "");
+        let result = Symbol::new_shared_data(self.db, symbol);
+        if self.seed_mode {
+            ast::get_symbol_id(result);
+        }
+        result
     }
 
     // checker.go:14313
@@ -2346,9 +2404,9 @@ impl Checker {
     pub fn new_symbol_ex(
         &mut self,
         flags: SymbolFlags,
-        name: &'static str,
+        name: &'db str,
         check_flags: CheckFlags,
-    ) -> P<Symbol> {
+    ) -> P<'db, Symbol<'db>> {
         let result = self.new_symbol(flags, name);
         result.set_check_flags(check_flags);
         result
@@ -2356,7 +2414,11 @@ impl Checker {
 
     // checker.go:14319
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn new_parameter(&mut self, name: &'static str, t: P<Type>) -> P<Symbol> {
+    pub(crate) fn new_parameter(
+        &mut self,
+        name: &'db str,
+        t: P<'db, Type<'db>>,
+    ) -> P<'db, Symbol<'db>> {
         let symbol = self.new_symbol(SymbolFlags::FunctionScopedVariable, name);
         self.value_symbol_links.insert_new(symbol, ValueSymbolLinks::resolved(t));
         symbol
@@ -2364,7 +2426,11 @@ impl Checker {
 
     // checker.go:14325
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn new_property(&mut self, name: &'static str, t: P<Type>) -> P<Symbol> {
+    pub(crate) fn new_property(
+        &mut self,
+        name: &'db str,
+        t: P<'db, Type<'db>>,
+    ) -> P<'db, Symbol<'db>> {
         let symbol = self.new_symbol(SymbolFlags::Property, name);
         self.value_symbol_links.insert_new(symbol, ValueSymbolLinks::resolved(t));
         symbol
@@ -2373,16 +2439,16 @@ impl Checker {
     // checker.go:14331
     pub(crate) fn combine_symbol_tables(
         &mut self,
-        first: Option<P<SymbolTable>>,
-        second: Option<P<SymbolTable>>,
-    ) -> Option<P<SymbolTable>> {
+        first: Option<P<'db, SymbolTable<'db>>>,
+        second: Option<P<'db, SymbolTable<'db>>>,
+    ) -> Option<P<'db, SymbolTable<'db>>> {
         if first.is_none_or(|t| t.is_empty()) {
             return second;
         }
         if second.is_none_or(|t| t.is_empty()) {
             return first;
         }
-        let combined = SymbolTable::new();
+        let combined = SymbolTable::new(self.db);
         self.merge_symbol_table(combined, first, false, None);
         self.merge_symbol_table(combined, second, false, None);
         Some(combined)
@@ -2391,10 +2457,10 @@ impl Checker {
     // checker.go:14344
     pub(crate) fn merge_symbol_table(
         &mut self,
-        target: P<SymbolTable>,
-        source: Option<P<SymbolTable>>,
+        target: P<'db, SymbolTable<'db>>,
+        source: Option<P<'db, SymbolTable<'db>>>,
         unidirectional: bool,
-        merged_parent: Option<P<Symbol>>,
+        merged_parent: Option<P<'db, Symbol<'db>>>,
     ) {
         let Some(source) = source else {
             return;
@@ -2426,7 +2492,7 @@ impl Checker {
                     merged.set_parent(merged_parent);
                 }
             }
-            target.set(id, merged);
+            target.set(self.db, id, merged);
         }
     }
 
@@ -2437,10 +2503,10 @@ impl Checker {
     // checker.go:14381
     pub(crate) fn merge_symbol(
         &mut self,
-        target: P<Symbol>,
-        source: P<Symbol>,
+        target: P<'db, Symbol<'db>>,
+        source: P<'db, Symbol<'db>>,
         unidirectional: bool,
-    ) -> P<Symbol> {
+    ) -> P<'db, Symbol<'db>> {
         let mut target = target;
         if !target.flags().intersects(get_excluded_symbol_flags(source.flags()))
             || (source.flags() | target.flags()).intersects(SymbolFlags::Assignment)
@@ -2480,16 +2546,16 @@ impl Checker {
             }
             target.flags.set(target.flags() | source_flags);
             if let Some(value_declaration) = source.value_declaration() {
-                tsrs_binder::set_value_declaration(target, value_declaration);
+                tsrs_binder::set_value_declaration(self.db, target, value_declaration);
             }
             let source_declarations = source.declarations();
-            target.append_declarations(source_declarations);
+            target.append_declarations(self.db, source_declarations);
             if source.members().is_some() {
-                let target_members = get_members(target);
+                let target_members = get_members(self.db, target);
                 self.merge_symbol_table(target_members, source.members(), unidirectional, None);
             }
             if source.exports().is_some() {
-                let target_exports = get_exports(target);
+                let target_exports = get_exports(self.db, target);
                 self.merge_symbol_table(
                     target_exports,
                     source.exports(),
@@ -2519,7 +2585,11 @@ impl Checker {
     }
 
     // checker.go:14436
-    fn report_merge_symbol_error(&mut self, target: P<Symbol>, source: P<Symbol>) {
+    fn report_merge_symbol_error(
+        &mut self,
+        target: P<'db, Symbol<'db>>,
+        source: P<'db, Symbol<'db>>,
+    ) {
         let is_either_enum = target.flags().intersects(SymbolFlags::Enum)
             || source.flags().intersects(SymbolFlags::Enum);
         let is_either_block_scoped = target.flags().intersects(SymbolFlags::BlockScopedVariable)
@@ -2559,10 +2629,10 @@ impl Checker {
     // checker.go:14461
     fn add_duplicate_declaration_errors_for_symbols(
         &mut self,
-        target: P<Symbol>,
+        target: P<'db, Symbol<'db>>,
         message: &'static Message,
         symbol_name: &str,
-        source: P<Symbol>,
+        source: P<'db, Symbol<'db>>,
     ) {
         let target_declarations = target.declarations();
         for &node in target_declarations {
@@ -2574,10 +2644,10 @@ impl Checker {
     // checker.go:14467
     fn add_duplicate_declaration_error(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         message: &'static Message,
         symbol_name: &str,
-        related_nodes: &[P<Node>],
+        related_nodes: &[P<'db, Node<'db>>],
     ) {
         let error_node = get_adjusted_node_for_error(node);
         let err = self.lookup_or_issue_error(error_node, message, &[&symbol_name]);
@@ -2587,12 +2657,17 @@ impl Checker {
                 continue;
             }
             let leading_message = create_diagnostic_for_node(
+                self.db,
                 Some(adjusted_node),
                 &diagnostics::X_0_WAS_ALSO_DECLARED_HERE,
                 &[&symbol_name],
             );
-            let follow_on_message =
-                create_diagnostic_for_node(Some(adjusted_node), &diagnostics::X_AND_HERE, &[]);
+            let follow_on_message = create_diagnostic_for_node(
+                self.db,
+                Some(adjusted_node),
+                &diagnostics::X_AND_HERE,
+                &[],
+            );
             if err.related_information().len() >= 5
                 || err.related_information().iter().any(|&d| {
                     ast::compare_diagnostics(d, follow_on_message) == std::cmp::Ordering::Equal
@@ -2611,16 +2686,17 @@ impl Checker {
 }
 
 // checker.go:14493
-pub(crate) fn create_diagnostic_for_node(
-    node: Option<P<Node>>,
+pub(crate) fn create_diagnostic_for_node<'db>(
+    db: crate::CheckerDb<'db>,
+    node: Option<P<'db, Node<'db>>>,
     message: &'static Message,
     args: &[&dyn Display],
-) -> P<Diagnostic> {
-    new_diagnostic_for_node(node, Some(message), args)
+) -> P<'db, Diagnostic<'db>> {
+    new_diagnostic_for_node(db, node, Some(message), args)
 }
 
 // checker.go:14497
-fn get_adjusted_node_for_error(node: P<Node>) -> P<Node> {
+fn get_adjusted_node_for_error<'db>(node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     let name = ast::get_name_of_declaration(node);
     if let Some(name) = name {
         return name;
@@ -2628,20 +2704,20 @@ fn get_adjusted_node_for_error(node: P<Node>) -> P<Node> {
     node
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // checker.go:14505
     fn lookup_or_issue_error(
         &mut self,
-        location: P<Node>,
+        location: P<'db, Node<'db>>,
         message: &'static Message,
         args: &[&dyn Display],
-    ) -> P<Diagnostic> {
-        self.add_diagnostic(new_diagnostic_for_node(Some(location), Some(message), args))
+    ) -> P<'db, Diagnostic<'db>> {
+        self.add_diagnostic(new_diagnostic_for_node(self.db, Some(location), Some(message), args))
     }
 }
 
 // checker.go:14509
-fn get_first_declaration(symbol: P<Symbol>) -> Option<P<Node>> {
+fn get_first_declaration<'db>(symbol: P<'db, Symbol<'db>>) -> Option<P<'db, Node<'db>>> {
     symbol.declarations().first().copied()
 }
 
@@ -2703,26 +2779,26 @@ pub(crate) fn get_excluded_symbol_flags(flags: SymbolFlags) -> SymbolFlags {
 }
 
 // A Go `ast.SymbolTable` field lookup, where a nil map yields nil.
-fn lookup_export(symbol: P<Symbol>, name: &str) -> Option<P<Symbol>> {
+fn lookup_export<'db>(symbol: P<'db, Symbol<'db>>, name: &str) -> Option<P<'db, Symbol<'db>>> {
     symbol.exports()?.lookup(name)
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // checker.go:14572
-    pub(crate) fn clone_symbol(&mut self, symbol: P<Symbol>) -> P<Symbol> {
+    pub(crate) fn clone_symbol(&mut self, symbol: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
         let result = self.new_symbol(symbol.flags(), symbol.name());
         // Force reallocation if anything is ever appended to declarations
-        result.set_declarations_static(symbol.declarations());
+        result.set_declarations_static(self.db, symbol.declarations());
         result.set_parent(symbol.parent());
-        result.set_value_declaration(symbol.value_declaration());
-        result.set_members(symbol.members().map(|m| m.clone_table()));
-        result.set_exports(symbol.exports().map(|e| e.clone_table()));
+        result.set_value_declaration(self.db, symbol.value_declaration());
+        result.set_members(self.db, symbol.members().map(|m| m.clone_table(self.db)));
+        result.set_exports(self.db, symbol.exports().map(|e| e.clone_table(self.db)));
         self.record_merged_symbol(result, symbol);
         result
     }
 
     // checker.go:14584
-    pub fn get_merged_symbol(&mut self, symbol: P<Symbol>) -> P<Symbol> {
+    pub fn get_merged_symbol(&mut self, symbol: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
         let raw = ast::get_assigned_raw_symbol_id(symbol);
         if raw == 0 {
             return self.get_merged_symbol_assign(symbol);
@@ -2735,7 +2811,7 @@ impl Checker {
 
     #[cold]
     #[inline(never)]
-    fn get_merged_symbol_assign(&self, symbol: P<Symbol>) -> P<Symbol> {
+    fn get_merged_symbol_assign(&self, symbol: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
         if let Some(merged) = self.merged_symbols.try_get(symbol).and_then(Cell::get) {
             return merged;
         }
@@ -2743,7 +2819,10 @@ impl Checker {
     }
 
     // checker.go:14594
-    pub(crate) fn get_parent_of_symbol(&mut self, symbol: P<Symbol>) -> Option<P<Symbol>> {
+    pub(crate) fn get_parent_of_symbol(
+        &mut self,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         if let Some(parent) = symbol.parent() {
             let late_bound = self.get_late_bound_symbol(parent);
             return Some(self.get_merged_symbol(late_bound));
@@ -2752,16 +2831,16 @@ impl Checker {
     }
 
     // checker.go:14601
-    fn record_merged_symbol(&mut self, target: P<Symbol>, source: P<Symbol>) {
+    fn record_merged_symbol(&mut self, target: P<'db, Symbol<'db>>, source: P<'db, Symbol<'db>>) {
         self.merged_symbols.get(source).set(Some(target));
     }
 
     // checker.go:14605
     pub(crate) fn get_symbol_if_same_reference(
         &mut self,
-        s1: P<Symbol>,
-        s2: P<Symbol>,
-    ) -> Option<P<Symbol>> {
+        s1: P<'db, Symbol<'db>>,
+        s2: P<'db, Symbol<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         let m1 = self.get_merged_symbol(s1);
         let r1 = self.resolve_symbol(m1);
         let a = self.get_merged_symbol(r1);
@@ -2778,8 +2857,8 @@ impl Checker {
     // returns Option (Go returns nil for a nil symbol; callers test the result against nil).
     pub(crate) fn get_export_symbol_of_value_symbol_if_exported(
         &mut self,
-        symbol: Option<P<Symbol>>,
-    ) -> Option<P<Symbol>> {
+        symbol: Option<P<'db, Symbol<'db>>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         let mut symbol = symbol;
         if let Some(s) = symbol
             && s.flags().intersects(SymbolFlags::ExportValue)
@@ -2791,7 +2870,10 @@ impl Checker {
     }
 
     // checker.go:14619
-    pub(crate) fn get_symbol_of_declaration(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+    pub(crate) fn get_symbol_of_declaration(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         let symbol = node.symbol();
         if let Some(symbol) = symbol {
             let late_bound = self.get_late_bound_symbol(symbol);
@@ -2803,7 +2885,10 @@ impl Checker {
     // Get the merged symbol for a node. If you know the node is a `Declaration`, it is more type safe to
     // use use `getSymbolOfDeclaration` instead.
     // checker.go:14629
-    pub(crate) fn get_symbol_of_node(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+    pub(crate) fn get_symbol_of_node(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         let data = node.declaration_data();
         if let Some(data) = data
             && let Some(symbol) = data.symbol.get()
@@ -2816,7 +2901,10 @@ impl Checker {
 
     // checker.go:14637
     #[inline]
-    pub(crate) fn get_late_bound_symbol(&mut self, symbol: P<Symbol>) -> P<Symbol> {
+    pub(crate) fn get_late_bound_symbol(
+        &mut self,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> P<'db, Symbol<'db>> {
         if !symbol.flags().intersects(SymbolFlags::ClassMember)
             || symbol.name() != INTERNAL_SYMBOL_NAME_COMPUTED
         {
@@ -2826,7 +2914,7 @@ impl Checker {
     }
 
     #[inline(never)]
-    fn get_late_bound_symbol_worker(&mut self, symbol: P<Symbol>) -> P<Symbol> {
+    fn get_late_bound_symbol_worker(&mut self, symbol: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
         let links = self.late_bound_links.ensure(symbol);
         if self.late_bound_links[links].late_symbol.get().is_none() && {
             let declarations = symbol.declarations();
@@ -2848,16 +2936,16 @@ impl Checker {
     }
 
     // checker.go:14657
-    pub(crate) fn resolve_symbol(&mut self, symbol: P<Symbol>) -> P<Symbol> {
+    pub(crate) fn resolve_symbol(&mut self, symbol: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
         self.resolve_symbol_ex(symbol, false /*dontResolveAlias*/)
     }
 
     // checker.go:14661
     pub(crate) fn resolve_symbol_ex(
         &mut self,
-        symbol: P<Symbol>,
+        symbol: P<'db, Symbol<'db>>,
         dont_resolve_alias: bool,
-    ) -> P<Symbol> {
+    ) -> P<'db, Symbol<'db>> {
         if !dont_resolve_alias
             && ast::is_non_local_alias(
                 symbol,
@@ -2872,8 +2960,8 @@ impl Checker {
     // checker.go:14668
     pub(crate) fn get_target_of_import_equals_declaration(
         &mut self,
-        node: P<Node>,
-    ) -> Option<P<Symbol>> {
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         // Node is ImportEqualsDeclaration | VariableDeclaration
         if ast::is_variable_declaration(node)
             || node.as_import_equals_declaration().module_reference.kind()
@@ -2918,7 +3006,10 @@ impl Checker {
     }
 
     // checker.go:14691
-    pub(crate) fn resolve_external_module_type_by_literal(&mut self, name: P<Node>) -> P<Type> {
+    pub(crate) fn resolve_external_module_type_by_literal(
+        &mut self,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         let module_sym = self.resolve_external_module_name(
             name, name, false, /*ignoreErrors*/
             None,  /*importAttributesType*/
@@ -2938,8 +3029,8 @@ impl Checker {
     // checker.go:14703
     pub(crate) fn get_symbol_of_part_of_right_hand_side_of_import_equals(
         &mut self,
-        entity_name: P<Node>,
-    ) -> Option<P<Symbol>> {
+        entity_name: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         // There are three things we might try to look for. In the following examples,
         // the search term is enclosed in |...|:
         //
@@ -2981,8 +3072,8 @@ impl Checker {
     // It is unused, as in Go.
     fn check_and_report_error_for_resolving_import_alias_to_type_only_symbol(
         &mut self,
-        node: P<Node>,
-        _resolved: Option<P<Symbol>>,
+        node: P<'db, Node<'db>>,
+        _resolved: Option<P<'db, Symbol<'db>>>,
     ) {
         let decl = node.as_import_equals_declaration();
         let mut name = decl.module_reference;
@@ -3010,6 +3101,7 @@ impl Checker {
                 }
                 self.error(Some(decl.module_reference), message, &[]).add_related_info(
                     create_diagnostic_for_node(
+                        self.db,
                         Some(type_only_declaration),
                         related_message,
                         &[&name],
@@ -3025,7 +3117,10 @@ impl Checker {
     }
 
     // checker.go:14750
-    fn get_type_only_declaration_of_entity_name(&mut self, name: P<Node>) -> Option<P<Node>> {
+    fn get_type_only_declaration_of_entity_name(
+        &mut self,
+        name: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         if let Some(symbol) = self.resolve_entity_name(
             name,
             SymbolFlags::Value | SymbolFlags::Type | SymbolFlags::Namespace,
@@ -3039,14 +3134,17 @@ impl Checker {
     }
 
     // checker.go:14757
-    pub(crate) fn get_target_of_import_clause(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+    pub(crate) fn get_target_of_import_clause(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         if node.as_import_clause().phase_modifier.get() == Kind::SourceKeyword {
             let alias = self.get_symbol_of_declaration(node)?;
             let links = self.alias_symbol_links.ensure(alias);
             if self.alias_symbol_links[links].immediate_target.get().is_none() {
                 let symbol = self
                     .new_symbol(SymbolFlags::FunctionScopedVariable, node.name().unwrap().text());
-                symbol.set_declarations_static(alias.declarations());
+                symbol.set_declarations_static(self.db, alias.declarations());
                 let source_type = self.get_global_abstract_module_source_type();
                 self.value_symbol_links.get(symbol).resolved_type.set(Some(source_type));
                 self.alias_symbol_links[links].immediate_target.set(Some(symbol));
@@ -3076,14 +3174,14 @@ impl Checker {
     // returns Option (Go returns the possibly-nil exportDefaultSymbol).
     fn get_target_of_module_default(
         &mut self,
-        module_symbol: P<Symbol>,
-        node: P<Node>,
+        module_symbol: P<'db, Symbol<'db>>,
+        node: P<'db, Node<'db>>,
         dont_resolve_alias: bool,
-    ) -> Option<P<Symbol>> {
+    ) -> Option<P<'db, Symbol<'db>>> {
         let file = module_symbol.declarations().iter().copied().find(|&d| ast::is_source_file(d));
         let specifier = Self::get_module_specifier_for_import_or_export(node);
 
-        let mut export_module_dot_exports_symbol: Option<P<Symbol>> = None;
+        let mut export_module_dot_exports_symbol: Option<P<'db, Symbol<'db>>> = None;
         if is_shorthand_ambient_module_symbol(module_symbol) {
             // !!! exportDefaultSymbol = moduleSymbol
             // Does nothing?
@@ -3103,28 +3201,28 @@ impl Checker {
                 dont_resolve_alias,
             );
         }
-        let export_default_symbol: Option<P<Symbol>> = if export_module_dot_exports_symbol.is_some()
-        {
-            // We have a transpiled default import where the `require` resolves to an ES module with a `module.exports` named
-            // export. With `esModuleInterop` (always enabled), this will work:
-            //
-            // const dep_1 = __importDefault(require("./dep.mjs")); // wraps like { default: require("./dep.mjs") }
-            // dep_1.default; // require("./dep.mjs") -> the `module.exports` export value
-            self.mark_symbol_of_alias_declaration_if_type_only(Some(node), None);
-            return export_module_dot_exports_symbol;
-        } else {
-            self.resolve_export_by_name(
-                module_symbol,
-                INTERNAL_SYMBOL_NAME_DEFAULT,
-                Some(node),
-                dont_resolve_alias,
-            )
-        };
+        let export_default_symbol: Option<P<'db, Symbol<'db>>> =
+            if export_module_dot_exports_symbol.is_some() {
+                // We have a transpiled default import where the `require` resolves to an ES module with a `module.exports` named
+                // export. With `esModuleInterop` (always enabled), this will work:
+                //
+                // const dep_1 = __importDefault(require("./dep.mjs")); // wraps like { default: require("./dep.mjs") }
+                // dep_1.default; // require("./dep.mjs") -> the `module.exports` export value
+                self.mark_symbol_of_alias_declaration_if_type_only(Some(node), None);
+                return export_module_dot_exports_symbol;
+            } else {
+                self.resolve_export_by_name(
+                    module_symbol,
+                    INTERNAL_SYMBOL_NAME_DEFAULT,
+                    Some(node),
+                    dont_resolve_alias,
+                )
+            };
         let Some(specifier) = specifier else {
             return export_default_symbol;
         };
         // node is ImportClause | ImportSpecifier | ExportSpecifier
-        let mut attributes: Option<P<Node>> = None;
+        let mut attributes: Option<P<'db, Node<'db>>> = None;
         if ast::is_import_clause(node) {
             attributes = ast::get_import_attributes(node.parent().unwrap());
         } else if ast::is_import_specifier(node) {
@@ -3170,7 +3268,11 @@ impl Checker {
     }
 
     // checker.go:14829
-    fn report_non_default_export(&mut self, module_symbol: P<Symbol>, node: P<Node>) {
+    fn report_non_default_export(
+        &mut self,
+        module_symbol: P<'db, Symbol<'db>>,
+        node: P<'db, Node<'db>>,
+    ) {
         if module_symbol.exports().is_some()
             && lookup_export(module_symbol, node.symbol().unwrap().name()).is_some()
         {
@@ -3181,13 +3283,13 @@ impl Checker {
             let a = self.symbol_to_string(module_symbol);
             let diagnostic =
                 self.error(node.name(), &diagnostics::MODULE_0_HAS_NO_DEFAULT_EXPORT, &[&a]);
-            let mut export_star: Option<P<Symbol>> = None;
+            let mut export_star: Option<P<'db, Symbol<'db>>> = None;
             if module_symbol.exports().is_some() {
                 export_star = lookup_export(module_symbol, INTERNAL_SYMBOL_NAME_EXPORT_STAR);
             }
             if let Some(export_star) = export_star {
                 let declarations = export_star.declarations();
-                let mut default_export: Option<P<Node>> = None;
+                let mut default_export: Option<P<'db, Node<'db>>> = None;
                 for &decl in declarations {
                     if !(ast::is_export_declaration(decl) && decl.module_specifier().is_some()) {
                         continue;
@@ -3209,6 +3311,7 @@ impl Checker {
                 }
                 if let Some(default_export) = default_export {
                     diagnostic.add_related_info(create_diagnostic_for_node(
+                        self.db,
                         Some(default_export),
                         &diagnostics::X_EXPORT_ASTERISK_DOES_NOT_RE_EXPORT_A_DEFAULT,
                         &[],
@@ -3222,11 +3325,11 @@ impl Checker {
     // returns Option (Go returns nil when the export does not exist).
     fn resolve_export_by_name(
         &mut self,
-        module_symbol: P<Symbol>,
+        module_symbol: P<'db, Symbol<'db>>,
         name: &str,
-        source_node: Option<P<Node>>,
+        source_node: Option<P<'db, Node<'db>>>,
         dont_resolve_alias: bool,
-    ) -> Option<P<Symbol>> {
+    ) -> Option<P<'db, Symbol<'db>>> {
         let export_value = lookup_export(module_symbol, INTERNAL_SYMBOL_NAME_EXPORT_EQUALS);
         let export_symbol = if let Some(export_value) = export_value {
             let t = self.get_type_of_symbol(export_value);
@@ -3246,9 +3349,9 @@ impl Checker {
     // returns Option (Go returns nil when the module cannot be resolved).
     pub(crate) fn get_target_of_namespace_import(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         dont_recursively_resolve: bool,
-    ) -> Option<P<Symbol>> {
+    ) -> Option<P<'db, Symbol<'db>>> {
         let module_specifier = Self::get_module_specifier_for_import_or_export(node).unwrap();
         let attributes_type = self.get_type_from_import_attributes(ast::get_import_attributes(
             node.parent().unwrap().parent().unwrap(),
@@ -3274,9 +3377,9 @@ impl Checker {
     // checker.go:14874
     pub(crate) fn get_target_of_namespace_export(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         dont_recursively_resolve: bool,
-    ) -> Option<P<Symbol>> {
+    ) -> Option<P<'db, Symbol<'db>>> {
         let module_specifier = Self::get_module_specifier_for_import_or_export(node);
         if let Some(module_specifier) = module_specifier {
             let attributes_type = self.get_type_from_import_attributes(ast::get_import_attributes(
@@ -3303,7 +3406,10 @@ impl Checker {
     }
 
     // checker.go:14885
-    pub(crate) fn get_target_of_import_specifier(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+    pub(crate) fn get_target_of_import_specifier(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         let name = node.property_name_or_name().unwrap();
         if ast::is_import_specifier(node) && ast::module_export_name_is_default(name) {
             let specifier = Self::get_module_specifier_for_import_or_export(node);
@@ -3340,10 +3446,10 @@ impl Checker {
     // checker.go:14905
     pub(crate) fn get_external_module_member(
         &mut self,
-        node: P<Node>,
-        specifier: P<Node>,
+        node: P<'db, Node<'db>>,
+        specifier: P<'db, Node<'db>>,
         dont_resolve_alias: bool,
-    ) -> Option<P<Symbol>> {
+    ) -> Option<P<'db, Symbol<'db>>> {
         // node is ImportDeclaration | ExportDeclaration | VariableDeclaration
         // specifier is ImportSpecifier | ExportSpecifier | BindingElement | PropertyAccessExpression
         let mut module_specifier = get_external_module_require_argument(node);
@@ -3351,7 +3457,7 @@ impl Checker {
             module_specifier = ast::get_external_module_name(node);
         }
         let module_specifier = module_specifier.unwrap();
-        let mut attributes: Option<P<Node>> = None;
+        let mut attributes: Option<P<'db, Node<'db>>> = None;
         if ast::has_import_attributes(node) {
             attributes = ast::get_import_attributes(node);
         }
@@ -3474,7 +3580,11 @@ impl Checker {
     }
 
     // checker.go:14981
-    fn get_property_of_variable(&mut self, symbol: P<Symbol>, name: &str) -> Option<P<Symbol>> {
+    fn get_property_of_variable(
+        &mut self,
+        symbol: P<'db, Symbol<'db>>,
+        name: &str,
+    ) -> Option<P<'db, Symbol<'db>>> {
         if symbol.flags().intersects(SymbolFlags::Variable) {
             let type_annotation = symbol.value_declaration().unwrap().type_node();
             if let Some(type_annotation) = type_annotation {
@@ -3507,9 +3617,9 @@ impl Checker {
     // checker.go:15009
     fn combine_value_and_type_symbols(
         &mut self,
-        value_symbol: P<Symbol>,
-        type_symbol: P<Symbol>,
-    ) -> P<Symbol> {
+        value_symbol: P<'db, Symbol<'db>>,
+        type_symbol: P<'db, Symbol<'db>>,
+    ) -> P<'db, Symbol<'db>> {
         if value_symbol == self.unknown_symbol && type_symbol == self.unknown_symbol {
             return self.unknown_symbol;
         }
@@ -3525,25 +3635,25 @@ impl Checker {
         let mut declarations = value_symbol.declarations().to_vec();
         declarations.extend(type_symbol.declarations().iter().copied());
         declarations.dedup();
-        result.set_declarations(&declarations);
+        result.set_declarations(self.db, &declarations);
         result.set_parent(value_symbol.parent());
         if result.parent().is_none() {
             result.set_parent(type_symbol.parent());
         }
-        result.set_value_declaration(value_symbol.value_declaration());
-        result.set_members(type_symbol.members().map(|m| m.clone_table()));
-        result.set_exports(value_symbol.exports().map(|e| e.clone_table()));
+        result.set_value_declaration(self.db, value_symbol.value_declaration());
+        result.set_members(self.db, type_symbol.members().map(|m| m.clone_table(self.db)));
+        result.set_exports(self.db, value_symbol.exports().map(|e| e.clone_table(self.db)));
         result
     }
 
     // checker.go:15032
     pub(crate) fn get_export_of_module(
         &mut self,
-        symbol: P<Symbol>,
+        symbol: P<'db, Symbol<'db>>,
         name_text: &str,
-        specifier: P<Node>,
+        specifier: P<'db, Node<'db>>,
         dont_resolve_alias: bool,
-    ) -> Option<P<Symbol>> {
+    ) -> Option<P<'db, Symbol<'db>>> {
         if symbol.flags().intersects(SymbolFlags::Module) {
             let export_symbol =
                 self.get_exports_of_symbol(symbol).and_then(|exports| exports.lookup(name_text));
@@ -3564,9 +3674,9 @@ impl Checker {
     // checker.go:15043
     pub(crate) fn is_only_importable_as_default(
         &mut self,
-        usage: P<Node>,
-        resolved_module: Option<P<Symbol>>,
-        import_attributes_type: Option<P<Type>>,
+        usage: P<'db, Node<'db>>,
+        resolved_module: Option<P<'db, Symbol<'db>>>,
+        import_attributes_type: Option<P<'db, Type<'db>>>,
     ) -> bool {
         // In Node.js, JSON modules don't get named exports
         if ModuleKind::NODE16 <= self.module_kind && self.module_kind <= ModuleKind::NODE_NEXT {
@@ -3581,7 +3691,7 @@ impl Checker {
                         import_attributes_type,
                     );
                 }
-                let mut target_file: Option<P<SourceFile>> = None;
+                let mut target_file: Option<P<'db, SourceFile<'db>>> = None;
                 if let Some(resolved_module) = resolved_module {
                     target_file = ast::get_source_file_of_module(resolved_module);
                 }
@@ -3601,10 +3711,10 @@ impl Checker {
     // checker.go:15061
     pub(crate) fn can_have_synthetic_default(
         &mut self,
-        file: Option<P<Node>>,
-        module_symbol: P<Symbol>,
+        file: Option<P<'db, Node<'db>>>,
+        module_symbol: P<'db, Symbol<'db>>,
         dont_resolve_alias: bool,
-        usage: P<Node>,
+        usage: P<'db, Node<'db>>,
     ) -> bool {
         let mut usage_mode = ModuleKind::NONE;
         if file.is_some() {
@@ -3708,7 +3818,7 @@ impl Checker {
     // checker.go:15120
     pub(crate) fn get_emit_syntax_for_module_specifier_expression(
         &self,
-        usage: P<Node>,
+        usage: P<'db, Node<'db>>,
     ) -> ModuleKind {
         if ast::is_string_literal_like(usage) {
             return self.program.get_emit_syntax_for_usage_location(
@@ -3722,17 +3832,17 @@ impl Checker {
     // checker.go:15127
     fn error_no_module_member_symbol(
         &mut self,
-        module_symbol: P<Symbol>,
-        target_symbol: P<Symbol>,
-        node: P<Node>,
-        name: P<Node>,
+        module_symbol: P<'db, Symbol<'db>>,
+        target_symbol: P<'db, Symbol<'db>>,
+        node: P<'db, Node<'db>>,
+        name: P<'db, Node<'db>>,
     ) {
         if self.compiler_options.no_check.is_true() {
             return;
         }
         let module_name = self.get_fully_qualified_name(module_symbol, Some(node));
         let declaration_name = tsrs_scanner::declaration_name_to_string(Some(name));
-        let mut suggestion: Option<P<Symbol>> = None;
+        let mut suggestion: Option<P<'db, Symbol<'db>>> = None;
         if ast::is_identifier(name) {
             suggestion = self.get_suggested_symbol_for_nonexistent_module(name, target_symbol);
         }
@@ -3745,6 +3855,7 @@ impl Checker {
             );
             if let Some(value_declaration) = suggestion.value_declaration() {
                 diagnostic.add_related_info(create_diagnostic_for_node(
+                    self.db,
                     Some(value_declaration),
                     &diagnostics::X_0_IS_DECLARED_HERE,
                     &[&suggestion_name],
@@ -3760,12 +3871,12 @@ impl Checker {
     // checker.go:15152
     fn report_non_exported_member(
         &mut self,
-        name: P<Node>,
+        name: P<'db, Node<'db>>,
         declaration_name: &str,
-        module_symbol: P<Symbol>,
+        module_symbol: P<'db, Symbol<'db>>,
         module_name: &str,
     ) {
-        let mut local_symbol: Option<P<Symbol>> = None;
+        let mut local_symbol: Option<P<'db, Symbol<'db>>> = None;
         if let Some(locals) = module_symbol.value_declaration().unwrap().locals() {
             local_symbol = locals.lookup(name.text());
         }
@@ -3789,7 +3900,7 @@ impl Checker {
                     );
                 }
             } else {
-                let mut exported_symbol: Option<P<Symbol>> = None;
+                let mut exported_symbol: Option<P<'db, Symbol<'db>>> = None;
                 if let Some(exports) = exports
                     && let Some(symbol) = exports.entries().into_iter().find_map(|(_, symbol)| {
                         self.get_symbol_if_same_reference(symbol, local_symbol).map(|_| symbol)
@@ -3814,6 +3925,7 @@ impl Checker {
                 let declarations = local_symbol.declarations();
                 for (i, &decl) in declarations.iter().enumerate() {
                     diagnostic.add_related_info(create_diagnostic_for_node(
+                        self.db,
                         Some(decl),
                         if i == 0 {
                             &diagnostics::X_0_IS_DECLARED_HERE
@@ -3836,7 +3948,7 @@ impl Checker {
     // checker.go:15184
     fn report_invalid_import_equals_export_member(
         &mut self,
-        name: P<Node>,
+        name: P<'db, Node<'db>>,
         declaration_name: &str,
         module_name: &str,
     ) {
@@ -3860,10 +3972,10 @@ impl Checker {
     // checker.go:15194
     pub(crate) fn get_target_of_export_specifier(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         meaning: SymbolFlags,
         dont_resolve_alias: bool,
-    ) -> Option<P<Symbol>> {
+    ) -> Option<P<'db, Symbol<'db>>> {
         let name = node.property_name_or_name().unwrap();
         if ast::module_export_name_is_default(name) {
             let specifier = Self::get_module_specifier_for_import_or_export(node);
@@ -3905,7 +4017,10 @@ impl Checker {
     }
 
     // checker.go:15219
-    pub(crate) fn get_target_of_export_assignment(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+    pub(crate) fn get_target_of_export_assignment(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         // An `export =` / `export default` inside a namespace/module block is a grammar error;
         // checkExportAssignment reports it and returns without resolving the expression. Mirror that
         // bail-out here (using the same container computation) so that alias resolution triggered by
@@ -3920,7 +4035,10 @@ impl Checker {
     }
 
     // checker.go:15233
-    pub(crate) fn get_target_of_binary_expression(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+    pub(crate) fn get_target_of_binary_expression(
+        &mut self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Symbol<'db>>> {
         let resolved =
             self.get_target_of_alias_like_expression(node.as_binary_expression().right());
         self.mark_symbol_of_alias_declaration_if_type_only(Some(node), None);
@@ -3930,6 +4048,9 @@ impl Checker {
 
 #[cold]
 #[inline(never)]
-fn is_deprecated_declaration_pair(first: P<Node>, second: P<Node>) -> bool {
+fn is_deprecated_declaration_pair<'db>(
+    first: P<'db, Node<'db>>,
+    second: P<'db, Node<'db>>,
+) -> bool {
     ast::is_deprecated_declaration(first) || ast::is_deprecated_declaration(second)
 }

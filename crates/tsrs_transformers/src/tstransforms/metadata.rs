@@ -7,16 +7,16 @@ use super::typeserializer::{
 
 const USE_NEW_TYPE_METADATA_FORMAT: bool = false;
 
-struct MetadataTransformer {
-    base: Transformer,
+struct MetadataTransformer<'db> {
+    base: Transformer<'db>,
     legacy_decorators: bool,
-    resolver: Resolver,
+    resolver: Resolver<'db>,
 
-    serializer: OnceCell<MetadataSerializer>,
+    serializer: OnceCell<MetadataSerializer<'db>>,
     language_version: ScriptTarget,
     strict_null_checks: bool,
-    parent: Cell<Option<P<Node>>>,
-    current_lexical_scope: Cell<Option<P<Node>>>,
+    parent: Cell<Option<P<'db, Node<'db>>>>,
+    current_lexical_scope: Cell<Option<P<'db, Node<'db>>>>,
 }
 
 // metadata.go:24
@@ -24,7 +24,9 @@ struct MetadataTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_metadata_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_metadata_transformer<'db>(
+    opt: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let tx = Rc::new(MetadataTransformer {
         base: Transformer::default(),
         legacy_decorators: opt.compiler_options.experimental_decorators.is_true(),
@@ -40,20 +42,20 @@ pub fn new_metadata_transformer(opt: &TransformOptions) -> Option<TransformerHan
     Some(tx.base.new_transformer(&tx, |tx, n| Some(tx.visit(n)), Rc::clone(&opt.context)))
 }
 
-impl MetadataTransformer {
-    fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> MetadataTransformer<'db> {
+    fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor {
+    fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
-    fn serializer(&self) -> &MetadataSerializer {
+    fn serializer(&self) -> &MetadataSerializer<'db> {
         self.serializer.get_or_init(|| {
             new_metadata_serializer(
                 self.resolver.clone(),
@@ -65,7 +67,7 @@ impl MetadataTransformer {
     }
 
     // metadata.go:34
-    fn visit(&self, node: P<Node>) -> P<Node> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if !node.subtree_facts().intersects(SubtreeFacts::ContainsDecorators) {
             return node;
         }
@@ -101,17 +103,17 @@ impl MetadataTransformer {
     }
 
     // metadata.go:73
-    fn set_parent(&self, node: Option<P<Node>>) {
+    fn set_parent(&self, node: Option<P<'db, Node<'db>>>) {
         self.parent.set(node);
     }
 
     // metadata.go:77
-    fn set_current_lexical_scope(&self, node: Option<P<Node>>) {
+    fn set_current_lexical_scope(&self, node: Option<P<'db, Node<'db>>>) {
         self.current_lexical_scope.set(node);
     }
 
     // metadata.go:81
-    fn visit_object_literal_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_object_literal_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let old_parent = self.parent.get();
         self.parent.set(Some(node));
         let result = self.visitor().visit_each_child(Some(node)).unwrap();
@@ -120,7 +122,7 @@ impl MetadataTransformer {
     }
 
     // metadata.go:89
-    fn visit_class_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_class_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let old_parent = self.parent.get();
         self.parent.set(Some(node));
 
@@ -147,7 +149,7 @@ impl MetadataTransformer {
     }
 
     // metadata.go:101
-    fn visit_class_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_class_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let old_parent = self.parent.get();
         self.parent.set(Some(node));
 
@@ -174,7 +176,7 @@ impl MetadataTransformer {
     }
 
     // metadata.go:121
-    fn visit_property_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_property_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if !ast::has_decorators(node) {
             return self.visitor().visit_each_child(Some(node)).unwrap();
         }
@@ -196,7 +198,7 @@ impl MetadataTransformer {
     }
 
     // metadata.go:137
-    fn visit_method_declaration(&self, node: P<Node>) -> P<Node> {
+    fn visit_method_declaration(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if !ast::has_decorators(node) && get_decorators_of_parameters(Some(node)).is_empty() {
             return self.visitor().visit_each_child(Some(node)).unwrap();
         }
@@ -222,7 +224,7 @@ impl MetadataTransformer {
     }
 
     // metadata.go:157
-    fn visit_set_accessor(&self, node: P<Node>) -> P<Node> {
+    fn visit_set_accessor(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if !ast::has_decorators(node) && get_decorators_of_parameters(Some(node)).is_empty() {
             return self.visitor().visit_each_child(Some(node)).unwrap();
         }
@@ -246,7 +248,7 @@ impl MetadataTransformer {
     }
 
     // metadata.go:175
-    fn visit_get_accessor(&self, node: P<Node>) -> P<Node> {
+    fn visit_get_accessor(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if !ast::has_decorators(node) {
             return self.visitor().visit_each_child(Some(node)).unwrap();
         }
@@ -272,12 +274,12 @@ impl MetadataTransformer {
     // metadata.go:193
     fn inject_class_type_metadata(
         &self,
-        list: Option<P<ModifierList>>,
-        node: P<Node>,
-    ) -> Option<P<ModifierList>> {
+        list: Option<P<'db, ModifierList<'db>>>,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, ModifierList<'db>>> {
         let metadata = self.get_type_metadata(node, Some(node));
         if !metadata.is_empty() {
-            let original_nodes: &[P<Node>] = match list {
+            let original_nodes: &[P<'db, Node<'db>>] = match list {
                 Some(list) => list.nodes(),
                 None => &[],
             };
@@ -288,7 +290,7 @@ impl MetadataTransformer {
                 }
                 return Some(res);
             }
-            let mut modifiers_array: Vec<P<Node>> = Vec::new();
+            let mut modifiers_array: Vec<P<'db, Node<'db>>> = Vec::new();
             if ast::is_modifier(original_nodes[0])
                 && (original_nodes[0].kind() == Kind::DefaultKeyword
                     || original_nodes[0].kind() == Kind::ExportKeyword)
@@ -318,10 +320,10 @@ impl MetadataTransformer {
     // metadata.go:225
     fn inject_class_element_type_metadata(
         &self,
-        list: Option<P<ModifierList>>,
-        node: P<Node>,
-        container: Option<P<Node>>,
-    ) -> Option<P<ModifierList>> {
+        list: Option<P<'db, ModifierList<'db>>>,
+        node: P<'db, Node<'db>>,
+        container: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, ModifierList<'db>>> {
         // Go: ast.IsClassLike(nil) is false
         let Some(container) = container.filter(|c| ast::is_class_like(*c)) else {
             return list;
@@ -335,7 +337,7 @@ impl MetadataTransformer {
         }
         let metadata = self.get_type_metadata(node, Some(container));
         if !metadata.is_empty() {
-            let original_nodes: &[P<Node>] = match list {
+            let original_nodes: &[P<'db, Node<'db>>] = match list {
                 Some(list) => list.nodes(),
                 None => &[],
             };
@@ -346,7 +348,7 @@ impl MetadataTransformer {
                 }
                 return Some(res);
             }
-            let mut modifiers_array: Vec<P<Node>> = Vec::new();
+            let mut modifiers_array: Vec<P<'db, Node<'db>>> = Vec::new();
             modifiers_array
                 .extend(original_nodes.iter().copied().filter(|n| ast::is_decorator(*n)));
             modifiers_array.extend(metadata);
@@ -364,7 +366,11 @@ impl MetadataTransformer {
      *
      * @param node The declaration node.
      */
-    fn get_type_metadata(&self, node: P<Node>, container: Option<P<Node>>) -> Vec<P<Node>> {
+    fn get_type_metadata(
+        &self,
+        node: P<'db, Node<'db>>,
+        container: Option<P<'db, Node<'db>>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         // Decorator metadata is not yet supported for ES decorators.
         if !self.legacy_decorators {
             return Vec::new();
@@ -375,7 +381,10 @@ impl MetadataTransformer {
         self.get_old_type_metadata(node, container)
     }
 
-    fn serializer_context(&self, container: Option<P<Node>>) -> MetadataSerializerContext {
+    fn serializer_context(
+        &self,
+        container: Option<P<'db, Node<'db>>>,
+    ) -> MetadataSerializerContext<'db> {
         MetadataSerializerContext {
             current_lexical_scope: self.current_lexical_scope.get(),
             current_name_scope: container,
@@ -384,9 +393,13 @@ impl MetadataTransformer {
     }
 
     // metadata.go:273
-    fn get_old_type_metadata(&self, node: P<Node>, container: Option<P<Node>>) -> Vec<P<Node>> {
+    fn get_old_type_metadata(
+        &self,
+        node: P<'db, Node<'db>>,
+        container: Option<P<'db, Node<'db>>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         let f = self.factory();
-        let mut decorators: Vec<P<Node>> = Vec::new();
+        let mut decorators: Vec<P<'db, Node<'db>>> = Vec::new();
         if Self::should_add_type_metadata(node) {
             let type_metadata = f.new_metadata_helper(
                 "design:type",
@@ -421,9 +434,13 @@ impl MetadataTransformer {
     }
 
     // metadata.go:291
-    fn get_new_type_metadata(&self, node: P<Node>, container: Option<P<Node>>) -> Vec<P<Node>> {
+    fn get_new_type_metadata(
+        &self,
+        node: P<'db, Node<'db>>,
+        container: Option<P<'db, Node<'db>>>,
+    ) -> Vec<P<'db, Node<'db>>> {
         let f = self.factory();
-        let mut properties: Vec<P<Node>> = Vec::new();
+        let mut properties: Vec<P<'db, Node<'db>>> = Vec::new();
         if Self::should_add_type_metadata(node) {
             properties.push(f.new_property_assignment(
                 None,
@@ -506,7 +523,7 @@ impl MetadataTransformer {
      *
      * @param node The node to test.
      */
-    fn should_add_type_metadata(node: P<Node>) -> bool {
+    fn should_add_type_metadata(node: P<'db, Node<'db>>) -> bool {
         matches!(
             node.kind(),
             Kind::MethodDeclaration
@@ -524,7 +541,7 @@ impl MetadataTransformer {
      *
      * @param node The node to test.
      */
-    fn should_add_return_type_metadata(node: P<Node>) -> bool {
+    fn should_add_return_type_metadata(node: P<'db, Node<'db>>) -> bool {
         node.kind() == Kind::MethodDeclaration
     }
 
@@ -536,7 +553,7 @@ impl MetadataTransformer {
      *
      * @param node The node to test.
      */
-    fn should_add_param_types_metadata(node: P<Node>) -> bool {
+    fn should_add_param_types_metadata(node: P<'db, Node<'db>>) -> bool {
         match node.kind() {
             Kind::ClassDeclaration | Kind::ClassExpression => {
                 ast::get_first_constructor_with_body(node).is_some()

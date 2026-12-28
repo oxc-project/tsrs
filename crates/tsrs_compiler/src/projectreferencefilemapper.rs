@@ -11,29 +11,31 @@ use tsrs_vfs::FS;
 use crate::host::CompilerHost;
 use crate::projectreferencedtsfakinghost::new_project_reference_dts_faking_host;
 
-pub struct ProjectReferenceFileMapper {
-    pub(crate) config: P<ParsedCommandLine>,
+pub struct ProjectReferenceFileMapper<'db> {
+    pub(crate) config: P<'db, ParsedCommandLine<'db>>,
     pub(crate) use_source_of_project_reference: bool,
     pub(crate) dts_directories: FxHashSet<Path>,
 
-    pub(crate) config_to_project_reference: FxHashMap<Path, Option<P<ParsedCommandLine>>>, // All the resolved references needed
+    pub(crate) config_to_project_reference: FxHashMap<Path, Option<P<'db, ParsedCommandLine<'db>>>>, // All the resolved references needed
     pub(crate) references_in_config_file: FxHashMap<Path, Vec<Path>>, // Map of config file to its references
-    pub(crate) source_to_project_reference: FxHashMap<Path, P<SourceOutputAndProjectReference>>,
-    pub(crate) output_dts_to_project_reference: FxHashMap<Path, P<SourceOutputAndProjectReference>>,
+    pub(crate) source_to_project_reference:
+        FxHashMap<Path, P<'db, SourceOutputAndProjectReference<'db>>>,
+    pub(crate) output_dts_to_project_reference:
+        FxHashMap<Path, P<'db, SourceOutputAndProjectReference<'db>>>,
 
     // Store all the realpath from dts in node_modules to source file from project reference needed during parsing so it can be used later
-    realpath_dts_to_source: SyncMap<Path, Option<P<SourceOutputAndProjectReference>>>,
+    realpath_dts_to_source: SyncMap<Path, Option<P<'db, SourceOutputAndProjectReference<'db>>>>,
 }
 
 // Keep the host alongside the mapper. The dts-faking host holds an Arc to the
 // mapper, so caching that host inside the mapper would create a cycle.
-pub(crate) struct ProjectReferenceFileMapperBuilder {
-    pub(crate) mapper: Arc<ProjectReferenceFileMapper>,
-    pub(crate) host: Arc<dyn ResolutionHost>,
+pub(crate) struct ProjectReferenceFileMapperBuilder<'db> {
+    pub(crate) mapper: Arc<ProjectReferenceFileMapper<'db>>,
+    pub(crate) host: Arc<dyn ResolutionHost<'db> + 'db>,
 }
 
-struct CompilerResolutionHost {
-    host: Arc<dyn CompilerHost>,
+struct CompilerResolutionHost<'db> {
+    host: Arc<dyn CompilerHost<'db> + 'db>,
     // A callback request may keep its resolver after a build ends. Its resolution records
     // live in these regions, which own neither the resolver nor its host.
     _regions: Option<Arc<crate::ProgramRegions>>,
@@ -41,7 +43,7 @@ struct CompilerResolutionHost {
     _config_regions: Option<Arc<[tsrs_core::arena::Region]>>,
 }
 
-impl ResolutionHost for CompilerResolutionHost {
+impl<'db> ResolutionHost<'db> for CompilerResolutionHost<'db> {
     fn fs(&self) -> &dyn FS {
         self.host.fs()
     }
@@ -51,14 +53,16 @@ impl ResolutionHost for CompilerResolutionHost {
     }
 }
 
-pub fn resolution_host_for(host: Arc<dyn CompilerHost>) -> Arc<dyn ResolutionHost> {
+pub fn resolution_host_for<'db>(
+    host: Arc<dyn CompilerHost<'db> + 'db>,
+) -> Arc<dyn ResolutionHost<'db> + 'db> {
     loader_resolution_host(host, None)
 }
 
-pub(crate) fn loader_resolution_host(
-    host: Arc<dyn CompilerHost>,
-    opts: Option<&crate::program::ProgramConfig>,
-) -> Arc<dyn ResolutionHost> {
+pub(crate) fn loader_resolution_host<'db>(
+    host: Arc<dyn CompilerHost<'db> + 'db>,
+    opts: Option<&crate::program::ProgramConfig<'db>>,
+) -> Arc<dyn ResolutionHost<'db> + 'db> {
     // A resolver may share compiler options allocated before the build.
     // Without explicit loader regions its own records use the caller's target.
     let regions = opts.and_then(|opts| opts.regions.clone());
@@ -72,17 +76,17 @@ pub(crate) fn loader_resolution_host(
     })
 }
 
-pub(crate) fn as_resolved_project_reference(
-    config: &ParsedCommandLine,
-) -> &dyn ResolvedProjectReference {
+pub(crate) fn as_resolved_project_reference<'db, 's>(
+    config: &'s ParsedCommandLine<'db>,
+) -> &'s dyn ResolvedProjectReference<'db> {
     config
 }
 
-impl ProjectReferenceFileMapper {
+impl<'db> ProjectReferenceFileMapper<'db> {
     pub fn new(
-        config: P<ParsedCommandLine>,
+        config: P<'db, ParsedCommandLine<'db>>,
         use_source_of_project_reference: bool,
-    ) -> ProjectReferenceFileMapper {
+    ) -> ProjectReferenceFileMapper<'db> {
         ProjectReferenceFileMapper {
             config,
             use_source_of_project_reference,
@@ -131,7 +135,9 @@ impl ProjectReferenceFileMapper {
     }
 
     // projectreferencefilemapper.go:64
-    pub(crate) fn get_resolved_project_references(&self) -> Vec<Option<P<ParsedCommandLine>>> {
+    pub(crate) fn get_resolved_project_references(
+        &self,
+    ) -> Vec<Option<P<'db, ParsedCommandLine<'db>>>> {
         let mut result = Vec::new();
         if let Some(refs) = self.references_in_config_file.get(&self.root_config_path()) {
             result.reserve(refs.len());
@@ -171,7 +177,10 @@ impl ProjectReferenceFileMapper {
         (!mapped.extensions.is_empty()).then(|| Arc::new(mapped))
     }
 
-    pub(crate) fn get_content_mapper_config_for_source(&self, path: &str) -> &P<ParsedCommandLine> {
+    pub(crate) fn get_content_mapper_config_for_source(
+        &self,
+        path: &str,
+    ) -> &P<'db, ParsedCommandLine<'db>> {
         self.source_to_project_reference
             .get(path)
             .map_or(&self.config, |reference| &reference.resolved)
@@ -181,7 +190,7 @@ impl ProjectReferenceFileMapper {
     pub(crate) fn get_project_reference_from_source(
         &self,
         path: &Path,
-    ) -> Option<P<SourceOutputAndProjectReference>> {
+    ) -> Option<P<'db, SourceOutputAndProjectReference<'db>>> {
         self.source_to_project_reference.get(path).copied()
     }
 
@@ -189,7 +198,7 @@ impl ProjectReferenceFileMapper {
     pub(crate) fn get_project_reference_from_output_dts(
         &self,
         path: &Path,
-    ) -> Option<P<SourceOutputAndProjectReference>> {
+    ) -> Option<P<'db, SourceOutputAndProjectReference<'db>>> {
         self.output_dts_to_project_reference.get(path).copied()
     }
 
@@ -204,7 +213,7 @@ impl ProjectReferenceFileMapper {
         &self,
         file_name: &str,
         path: &Path,
-    ) -> P<CompilerOptions> {
+    ) -> P<'db, CompilerOptions> {
         let redirect = self.get_redirect_parsed_command_line_for_resolution(file_name, path);
         module::get_compiler_options_with_redirect(
             self.config.compiler_options().unwrap(),
@@ -217,7 +226,7 @@ impl ProjectReferenceFileMapper {
         &self,
         _file_name: &str,
         path: &Path,
-    ) -> Option<P<ParsedCommandLine>> {
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
         self.redirect_reference(path).map(|reference| reference.resolved)
     }
 
@@ -226,7 +235,7 @@ impl ProjectReferenceFileMapper {
         &self,
         file_name: &str,
         path: &Path,
-    ) -> (Option<P<ParsedCommandLine>>, String) {
+    ) -> (Option<P<'db, ParsedCommandLine<'db>>>, String) {
         match self.redirect_reference(path) {
             Some(reference) => (Some(reference.resolved), reference.source.clone()),
             None => (None, file_name.to_string()),
@@ -237,7 +246,10 @@ impl ProjectReferenceFileMapper {
     // asks for the compiler options of a file per import and per declaration (module format, emit syntax). A program
     // without references has empty source and output maps and never stores into `realpath_dts_to_source` (see
     // `projectReferenceFileMapperBuilder::has_no_references`), so it skips hashing the path and the shared map's lock.
-    fn redirect_reference(&self, path: &Path) -> Option<P<SourceOutputAndProjectReference>> {
+    fn redirect_reference(
+        &self,
+        path: &Path,
+    ) -> Option<P<'db, SourceOutputAndProjectReference<'db>>> {
         if self.config.resolved_project_reference_paths().is_empty() {
             return None;
         }
@@ -257,7 +269,12 @@ impl ProjectReferenceFileMapper {
     // projectreferencefilemapper.go:124
     pub(crate) fn range_resolved_project_reference(
         &self,
-        mut f: impl FnMut(&Path, Option<P<ParsedCommandLine>>, P<ParsedCommandLine>, usize) -> bool,
+        mut f: impl FnMut(
+            &Path,
+            Option<P<'db, ParsedCommandLine<'db>>>,
+            P<'db, ParsedCommandLine<'db>>,
+            usize,
+        ) -> bool,
     ) -> bool {
         if self.config.project_references().is_empty() {
             return false;
@@ -279,8 +296,13 @@ impl ProjectReferenceFileMapper {
     fn range_resolved_reference_worker(
         &self,
         references: &[Path],
-        f: &mut impl FnMut(&Path, Option<P<ParsedCommandLine>>, P<ParsedCommandLine>, usize) -> bool,
-        parent: P<ParsedCommandLine>,
+        f: &mut impl FnMut(
+            &Path,
+            Option<P<'db, ParsedCommandLine<'db>>>,
+            P<'db, ParsedCommandLine<'db>>,
+            usize,
+        ) -> bool,
+        parent: P<'db, ParsedCommandLine<'db>>,
         seen_ref: &mut FxHashSet<Path>,
     ) -> bool {
         if references.iter().enumerate().any(|(index, path)| {
@@ -313,8 +335,13 @@ impl ProjectReferenceFileMapper {
     // projectreferencefilemapper.go:159
     pub(crate) fn range_resolved_project_reference_in_child_config(
         &self,
-        child_config: Option<P<ParsedCommandLine>>,
-        mut f: impl FnMut(&Path, Option<P<ParsedCommandLine>>, P<ParsedCommandLine>, usize) -> bool,
+        child_config: Option<P<'db, ParsedCommandLine<'db>>>,
+        mut f: impl FnMut(
+            &Path,
+            Option<P<'db, ParsedCommandLine<'db>>>,
+            P<'db, ParsedCommandLine<'db>>,
+            usize,
+        ) -> bool,
     ) -> bool {
         let Some(child_config) = child_config else {
             return false;
@@ -335,8 +362,11 @@ impl ProjectReferenceFileMapper {
     }
 }
 
-impl ProjectReferenceFileMapperBuilder {
-    pub(crate) fn new(mapper: ProjectReferenceFileMapper, host: Arc<dyn ResolutionHost>) -> Self {
+impl<'db> ProjectReferenceFileMapperBuilder<'db> {
+    pub(crate) fn new(
+        mapper: ProjectReferenceFileMapper<'db>,
+        host: Arc<dyn ResolutionHost<'db> + 'db>,
+    ) -> Self {
         let mapper = Arc::new(mapper);
         let host = if mapper.needs_dts_host() {
             new_project_reference_dts_faking_host(host, Arc::clone(&mapper))
@@ -364,7 +394,7 @@ impl ProjectReferenceFileMapperBuilder {
         &self,
         file_name: &str,
         path: &Path,
-    ) -> (Option<P<ParsedCommandLine>>, String) {
+    ) -> (Option<P<'db, ParsedCommandLine<'db>>>, String) {
         if self.has_no_references() {
             return (None, file_name.to_string());
         }
@@ -381,7 +411,7 @@ impl ProjectReferenceFileMapperBuilder {
         &self,
         file_name: &str,
         path: &Path,
-    ) -> P<CompilerOptions> {
+    ) -> P<'db, CompilerOptions> {
         let (redirect, _) = self.get_redirect_for_resolution(file_name, path);
         module::get_compiler_options_with_redirect(
             self.mapper.config.compiler_options().unwrap(),
@@ -394,7 +424,7 @@ impl ProjectReferenceFileMapperBuilder {
         &self,
         file_name: &str,
         path: &Path,
-    ) -> Option<P<ParsedCommandLine>> {
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
         let (redirect, _) = self.get_redirect_for_resolution(file_name, path);
         redirect
     }

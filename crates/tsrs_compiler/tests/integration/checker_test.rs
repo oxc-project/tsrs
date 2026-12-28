@@ -22,22 +22,27 @@ impl ParseConfigHost for ParseConfigHostImpl {
     }
 }
 
-fn checker_program(source: &str) -> Arc<tsrs_compiler::Program> {
+fn checker_program<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    source: &str,
+) -> Arc<tsrs_compiler::Program<'db>> {
     use crate::program_test::{config_for, host_for};
 
     let files = [
         ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
         ("/src/a.ts", source),
     ];
-    let mut options = ProgramOptions::new(config_for(&files), host_for(&files));
+    let mut options = ProgramOptions::new(config_for(db, &files), host_for(db, &files));
     options.checker_regions = true;
     options.single_threaded = tsrs_core::Tristate::True;
-    new_program(&Context::default(), options).unwrap()
+    new_program(db, &Context::default(), options).unwrap()
 }
 
 #[test]
 fn shared_results_follow_the_last_checker_of_each_program_version() {
     use tsrs_checker::{Checker, new_checker};
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
 
     if !super::isolated::in_child(
         "checker_test::shared_results_follow_the_last_checker_of_each_program_version",
@@ -47,23 +52,23 @@ fn shared_results_follow_the_last_checker_of_each_program_version() {
     }
     tsrs_core::compat::set_go_compatible_history(false);
 
-    let first = checker_program("export const a = 1");
-    let second = checker_program("export const a = 'two'");
+    let first = checker_program(db, "export const a = 1");
+    let second = checker_program(db, "export const a = 'two'");
     let a = first.checker_host();
     let b = second.checker_host();
     let count = |host: &dyn tsrs_checker::Program| host.shared_results().unwrap().active_checkers();
     Checker::note_shared_results_checker_count(a.as_ref(), 2);
     Checker::note_shared_results_checker_count(b.as_ref(), 2);
-    let left = new_checker(Arc::clone(&a));
-    let right = new_checker(first.checker_host());
-    let other = new_checker(Arc::clone(&b));
+    let left = new_checker(db, Arc::clone(&a));
+    let right = new_checker(db, first.checker_host());
+    let other = new_checker(db, Arc::clone(&b));
     assert_eq!((count(a.as_ref()), count(b.as_ref())), (2, 1));
     drop(left);
     assert_eq!(count(a.as_ref()), 1);
     drop(right);
     assert_eq!((count(a.as_ref()), count(b.as_ref())), (0, 1));
     Checker::note_shared_results_checker_count(a.as_ref(), 1);
-    let _single = new_checker(Arc::clone(&a));
+    let _single = new_checker(db, Arc::clone(&a));
     assert_eq!(count(a.as_ref()), 0);
     drop(other);
     assert_eq!(count(b.as_ref()), 0);
@@ -71,9 +76,12 @@ fn shared_results_follow_the_last_checker_of_each_program_version() {
 
 #[test]
 fn checker_moved_out_of_a_pool_retains_its_region_until_drop() {
-    let program = checker_program("export const a = 1");
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let program = checker_program(db, "export const a = 1");
     let owner = Arc::downgrade(&program);
-    let mut moved = tsrs_checker::new_checker(program.checker_host());
+    let mut moved = tsrs_checker::new_checker(db, program.checker_host());
     let mut lease = program.get_type_checker(&Context::default());
     let region = tsrs_core::arena::current_region().unwrap().weak();
     let id = lease.owner_id();
@@ -92,45 +100,52 @@ fn checker_moved_out_of_a_pool_retains_its_region_until_drop() {
 
 #[test]
 fn forks_keep_the_seed_and_diagnostics_alive_without_keeping_sibling_regions() {
-    use tsrs_core::arena::Region;
+    fn run<'db>(db: tsrs_compiler::ProgramDb<'db>) {
+        use tsrs_core::arena::Region;
 
-    let program = checker_program("export const a = 1");
-    let (mut seed, records, diagnostics) = {
-        let records = Region::new_scratch(1 << 20);
-        let diagnostics = Region::new_scratch(64 << 10);
-        let _scope = records.enter_scratch();
-        let _route = diagnostics.route_diagnostics();
-        let seed = tsrs_checker::new_checker(program.checker_host());
-        (seed, records.weak(), diagnostics.weak())
-    };
-    assert!(records.upgrade().is_some());
-    assert!(diagnostics.upgrade().is_some());
-    let fork = |seed: &mut tsrs_checker::Checker| {
-        let local = Region::new_scratch(64 << 10);
-        let _scope = local.enter_scratch();
-        (tsrs_checker::Checker::fork(seed), local.weak())
-    };
-    let (first, first_local) = fork(&mut seed);
-    let (mut second, second_local) = fork(&mut seed);
-    drop(seed);
-    assert!(first_local.upgrade().is_some());
-    drop(first);
-    assert!(first_local.upgrade().is_none());
-    assert!(second_local.upgrade().is_some());
-    assert!(records.upgrade().is_some());
-    assert!(diagnostics.upgrade().is_some());
-    let number = second.get_number_type();
-    assert_eq!(second.type_to_string_exported(number), "number");
-    drop(second);
-    assert!(second_local.upgrade().is_none());
-    assert!(records.upgrade().is_none());
-    assert!(diagnostics.upgrade().is_none());
+        let program = checker_program(db, "export const a = 1");
+        let (mut seed, records, diagnostics) = {
+            let records = Region::new_scratch(1 << 20);
+            let diagnostics = Region::new_scratch(64 << 10);
+            let _scope = records.enter_scratch();
+            let _route = diagnostics.route_diagnostics();
+            let seed = tsrs_checker::new_checker(db, program.checker_host());
+            (seed, records.weak(), diagnostics.weak())
+        };
+        assert!(records.upgrade().is_some());
+        assert!(diagnostics.upgrade().is_some());
+        let fork = |seed: &mut tsrs_checker::Checker<'db>| {
+            let local = Region::new_scratch(64 << 10);
+            let _scope = local.enter_scratch();
+            (tsrs_checker::Checker::fork(seed), local.weak())
+        };
+        let (first, first_local) = fork(&mut seed);
+        let (mut second, second_local) = fork(&mut seed);
+        drop(seed);
+        assert!(first_local.upgrade().is_some());
+        drop(first);
+        assert!(first_local.upgrade().is_none());
+        assert!(second_local.upgrade().is_some());
+        assert!(records.upgrade().is_some());
+        assert!(diagnostics.upgrade().is_some());
+        let number = second.get_number_type();
+        assert_eq!(second.type_to_string_exported(number), "number");
+        drop(second);
+        assert!(second_local.upgrade().is_none());
+        assert!(records.upgrade().is_none());
+        assert!(diagnostics.upgrade().is_none());
+    }
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    run(&tsrs_compiler::ProgramStorage::new(&config_storage));
 }
 
 #[test]
 fn checker_slot_restores_the_outer_checker_after_nested_visits() {
-    let first = checker_program("export const a = 1");
-    let second = checker_program("export const b = 2");
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let first = checker_program(db, "export const a = 1");
+    let second = checker_program(db, "export const b = 2");
     let ctx = Context::default();
     let mut outer = first.get_type_checker(&ctx);
     let mut inner = second.get_type_checker(&ctx);
@@ -155,8 +170,10 @@ fn checker_slot_restores_the_outer_checker_after_nested_visits() {
 #[test]
 fn checker_slot_recovers_from_reentry_and_unwinds_a_failed_lend() {
     use std::panic::{AssertUnwindSafe, catch_unwind};
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
 
-    let program = checker_program("export const a = 1");
+    let program = checker_program(db, "export const a = 1");
     let mut checker = program.get_type_checker(&Context::default());
     let id = checker.owner_id();
     let slot = tsrs_checker::CheckerSlot::default();
@@ -170,7 +187,7 @@ fn checker_slot_recovers_from_reentry_and_unwinds_a_failed_lend() {
         assert_eq!(slot.with(|c| c.owner_id()), id);
     });
 
-    let second = checker_program("export const b = 2");
+    let second = checker_program(db, "export const b = 2");
     let mut inner = second.get_type_checker(&Context::default());
     slot.lend(checker.pooled(), || {
         other.lend(inner.pooled(), || {
@@ -188,54 +205,65 @@ fn checker_slot_recovers_from_reentry_and_unwinds_a_failed_lend() {
 
 #[test]
 fn deferred_conditional_keeps_its_mapper_across_shorter_instantiations() {
-    let program = checker_program(
-        "type Pair<T, A> = T extends string ? A : number;
+    fn run<'db>(db: tsrs_compiler::ProgramDb<'db>) {
+        let program = checker_program(
+            db,
+            "type Pair<T, A> = T extends string ? A : number;
          type Triple<T, A, B> = T extends number ? A : B;
          type Quad<T, U, A, B> = T extends U ? A : B;
          type Deferred<T> = Quad<T, boolean, string, number>;
          type First = Pair<string, number>;
          type Second = Triple<string, number, string>;
          type Third = Quad<string, string, number, string>;",
-    );
-    let mut checker = program.get_type_checker(&Context::default());
-    let locals = program.get_source_file("/src/a.ts").unwrap().locals().unwrap();
-    let resolve = |checker: &mut tsrs_checker::Checker, name| {
-        checker.get_declared_type_of_symbol_exported(locals.lookup(name).unwrap())
-    };
-    let deferred = resolve(&mut checker, "Deferred");
-    assert_eq!(resolve(&mut checker, "First"), checker.get_number_type());
-    assert_eq!(resolve(&mut checker, "Second"), checker.get_string_type());
-    assert_eq!(resolve(&mut checker, "Third"), checker.get_number_type());
-    assert_eq!(checker.get_true_type_of_conditional_type(deferred), checker.get_string_type());
-    assert_eq!(checker.get_false_type_of_conditional_type(deferred), checker.get_number_type());
+        );
+        let mut checker = program.get_type_checker(&Context::default());
+        let locals = program.get_source_file("/src/a.ts").unwrap().locals().unwrap();
+        let resolve = |checker: &mut tsrs_checker::Checker<'db>, name| {
+            checker.get_declared_type_of_symbol_exported(locals.lookup(name).unwrap())
+        };
+        let deferred = resolve(&mut checker, "Deferred");
+        assert_eq!(resolve(&mut checker, "First"), checker.get_number_type());
+        assert_eq!(resolve(&mut checker, "Second"), checker.get_string_type());
+        assert_eq!(resolve(&mut checker, "Third"), checker.get_number_type());
+        assert_eq!(checker.get_true_type_of_conditional_type(deferred), checker.get_string_type());
+        assert_eq!(checker.get_false_type_of_conditional_type(deferred), checker.get_number_type());
+    }
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    run(&tsrs_compiler::ProgramStorage::new(&config_storage));
 }
 
 #[test]
 fn signature_predicates_do_not_alias_across_checker_local_ids() {
-    let plain = checker_program("declare function guard(x: unknown): boolean");
-    let narrowing = checker_program("declare function guard(x: unknown): x is string");
-    let first = |program: &tsrs_compiler::Program| {
-        program.get_source_file("/src/a.ts").unwrap().statements().nodes()[0]
-    };
-    let ctx = Context::default();
-    let mut plain_checker = plain.get_type_checker(&ctx);
-    let plain_sig = plain_checker.get_signature_from_declaration_exported(first(&plain));
-    let mut checker = narrowing.get_type_checker(&ctx);
-    let guard_sig = checker.get_signature_from_declaration_exported(first(&narrowing));
-    assert_eq!(plain_sig.id(), guard_sig.id());
-    assert_ne!(plain_sig, guard_sig);
-    assert!(checker.get_type_predicate_of_signature_exported(plain_sig).is_none());
-    assert!(checker.get_type_predicate_of_signature_exported(guard_sig).is_some());
-    assert!(checker.get_type_predicate_of_signature_exported(plain_sig).is_none());
+    fn run<'db>(db: tsrs_compiler::ProgramDb<'db>) {
+        let plain = checker_program(db, "declare function guard(x: unknown): boolean");
+        let narrowing = checker_program(db, "declare function guard(x: unknown): x is string");
+        let first = |program: &tsrs_compiler::Program<'db>| {
+            program.get_source_file("/src/a.ts").unwrap().statements().nodes()[0]
+        };
+        let ctx = Context::default();
+        let mut plain_checker = plain.get_type_checker(&ctx);
+        let plain_sig = plain_checker.get_signature_from_declaration_exported(first(&plain));
+        let mut checker = narrowing.get_type_checker(&ctx);
+        let guard_sig = checker.get_signature_from_declaration_exported(first(&narrowing));
+        assert_eq!(plain_sig.id(), guard_sig.id());
+        assert_ne!(plain_sig, guard_sig);
+        assert!(checker.get_type_predicate_of_signature_exported(plain_sig).is_none());
+        assert!(checker.get_type_predicate_of_signature_exported(guard_sig).is_some());
+        assert!(checker.get_type_predicate_of_signature_exported(plain_sig).is_none());
+    }
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    run(&tsrs_compiler::ProgramStorage::new(&config_storage));
 }
 
 #[test]
 fn builder_does_not_retain_the_program() {
     use tsrs_checker::{Flags, InternalFlags, new_node_builder};
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
 
-    let program = checker_program("export declare const item: string");
+    let program = checker_program(db, "export declare const item: string");
     let mut checker = program.get_type_checker(&Context::default());
-    let context = tsrs_printer::new_emit_context();
+    let context = tsrs_printer::new_emit_context(db);
     let weak = Arc::downgrade(&program);
     let resolver = checker.new_emit_resolver(context);
     let builder = new_node_builder(&checker, resolver.emit_context());
@@ -254,15 +282,17 @@ fn builder_does_not_retain_the_program() {
 fn identifier_symbols_are_shared_for_one_builder_request() {
     use std::rc::Rc;
     use tsrs_checker::{Flags, IdentifierSymbols, InternalFlags, new_node_builder_ex};
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
 
-    let program = checker_program("interface Entry { value: number }");
+    let program = checker_program(db, "interface Entry { value: number }");
     let mut checker = program.get_type_checker(&Context::default());
     let file = program.get_source_file("/src/a.ts").unwrap();
     let entry = file.locals().unwrap().lookup("Entry").unwrap();
     let ty = checker.get_declared_type_of_symbol_exported(entry);
     let symbols = IdentifierSymbols::default();
     let weak = Rc::downgrade(&symbols);
-    let builder = new_node_builder_ex(&checker, tsrs_printer::new_emit_context(), Some(&symbols));
+    let builder = new_node_builder_ex(&checker, tsrs_printer::new_emit_context(db), Some(&symbols));
     drop(symbols);
     for _ in 0..2 {
         let reference = builder
@@ -285,8 +315,11 @@ fn identifier_symbols_are_shared_for_one_builder_request() {
 
 #[test]
 fn print_cache_follows_the_checkout_thread_and_checker() {
-    let first = checker_program("export declare const item: string");
-    let second = checker_program("export declare const item: string");
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let first = checker_program(db, "export declare const item: string");
+    let second = checker_program(db, "export declare const item: string");
     let print = |program: &tsrs_compiler::Program| {
         let ctx = Context::default();
         let mut checker = program.get_type_checker(&ctx);
@@ -315,6 +348,9 @@ fn print_cache_follows_the_checkout_thread_and_checker() {
 // checker_test.go:123 TestGetTypeAtLocationOfTypeReferenceName
 #[test]
 fn get_type_at_location_of_type_reference_name() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let files = [
         (
             "/foo.ts",
@@ -339,9 +375,10 @@ export declare class C implements NS.Bar { b: string }",
         false,
     ))));
 
-    let host = new_compiler_host("/", Arc::clone(&fs), &bundled::lib_path(), None, None, None);
+    let host = new_compiler_host(db, "/", Arc::clone(&fs), &bundled::lib_path(), None, None, None);
     let config_host: &'static ParseConfigHostImpl = Box::leak(Box::new(ParseConfigHostImpl { fs }));
     let (parsed, errors) = tsoptions::get_parsed_command_line_of_config_file(
+        db,
         "/tsconfig.json",
         None,
         None,
@@ -350,9 +387,12 @@ export declare class C implements NS.Bar { b: string }",
     );
     assert_eq!(errors.len(), 0, "Expected no errors in parsed command line");
 
-    let program =
-        new_program(&Context::default(), ProgramOptions::new(P::new(parsed.unwrap()), host))
-            .unwrap();
+    let program = new_program(
+        db,
+        &Context::default(),
+        ProgramOptions::new(db.store_config(parsed.unwrap()), host),
+    )
+    .unwrap();
     program.bind_source_files();
     let ctx = Context::default();
     let mut c = program.get_type_checker(&ctx);

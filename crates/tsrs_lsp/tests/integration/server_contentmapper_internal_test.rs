@@ -44,21 +44,24 @@ fn test_content_mapper_document_pattern() {
 
 #[test]
 fn set_content_mapper_contributions_accepts_empty_startup_handshake() {
-    let (client, close_client) = new_lsp_client(
-        test_server_options("/home/projects", &[]),
-        Some(acknowledge_registrations()),
-    );
-    let (initialize, _) =
-        client.send_request(lsproto::INITIALIZE_INFO, lsproto::InitializeParams::default());
-    assert!(initialize.error.is_none(), "{:?}", initialize.error);
-    client.send_notification(lsproto::INITIALIZED_INFO, lsproto::InitializedParams::default());
-    client.server.init_complete().wait();
-    let (response, _) = client.send_request(
-        lsproto::CUSTOM_SET_CONTENT_MAPPER_CONTRIBUTIONS_INFO,
-        lsproto::SetContentMapperContributionsParams::default(),
-    );
-    assert!(response.error.is_none(), "{:?}", response.error);
-    let _ = close_client.close();
+    tsrs_compiler::with_session(|db| {
+        let (client, close_client) = new_lsp_client(
+            db,
+            test_server_options("/home/projects", &[]),
+            Some(acknowledge_registrations()),
+        );
+        let (initialize, _) =
+            client.send_request(lsproto::INITIALIZE_INFO, lsproto::InitializeParams::default());
+        assert!(initialize.error.is_none(), "{:?}", initialize.error);
+        client.send_notification(lsproto::INITIALIZED_INFO, lsproto::InitializedParams::default());
+        client.server.init_complete().wait();
+        let (response, _) = client.send_request(
+            lsproto::CUSTOM_SET_CONTENT_MAPPER_CONTRIBUTIONS_INFO,
+            lsproto::SetContentMapperContributionsParams::default(),
+        );
+        assert!(response.error.is_none(), "{:?}", response.error);
+        let _ = close_client.close();
+    });
 }
 
 fn inferred_project_contribution(name: &str) -> lsproto::InferredProjectContentMapperContribution {

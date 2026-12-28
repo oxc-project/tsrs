@@ -30,31 +30,32 @@ use crate::watch::{
 };
 
 // SnapshotHost owns the services shared by a collection of immutable snapshots.
-pub struct SnapshotHost {
+pub struct SnapshotHost<'db> {
+    pub db: tsrs_compiler::ProgramDb<'db>,
     pub(crate) options: Arc<SessionOptions>,
     pub(crate) to_path: ToPath,
     pub(crate) fs: Arc<dyn FS>,
 
-    pub parse_cache: Arc<ParseCache>,
-    pub content_mapped_parse_cache: Arc<ContentMappedParseCache>,
-    pub extended_config_cache: Arc<ExtendedConfigCache>,
+    pub parse_cache: Arc<ParseCache<'db>>,
+    pub content_mapped_parse_cache: Arc<ContentMappedParseCache<'db>>,
+    pub extended_config_cache: Arc<ExtendedConfigCache<'db>>,
     pub program_counter: ProgramCounter,
     pub(crate) content_mapper_host: Option<Arc<dyn tsrs_contentmapper::Host>>,
 
-    snapshot_id: AtomicU64,
+    snapshot_id: Arc<AtomicU64>,
 }
 
 /// Owns one parse-cache reference. Source and node views borrow the lease.
 #[must_use = "dropping a lease releases its parse-cache reference"]
-pub struct SourceFileLease {
-    cache: Arc<ParseCache>,
+pub struct SourceFileLease<'db> {
+    cache: Arc<ParseCache<'db>>,
     key: ParseCacheKey,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 }
 
-impl SourceFileLease {
+impl<'db> SourceFileLease<'db> {
     // snapshothost.go:41
-    pub fn source_file(&self) -> tsrs_api_codec::LeasedSource<'_> {
+    pub fn source_file(&self) -> tsrs_api_codec::LeasedSource<'db, '_> {
         tsrs_api_codec::LeasedSource::new(&self.source_file)
     }
 
@@ -63,34 +64,19 @@ impl SourceFileLease {
         &self.key
     }
 
-    /// Check that the file's text, statement list and parse diagnostics
-    /// share the root node's region, including after a nested cache miss.
-    pub fn has_consistent_storage(&self) -> bool {
-        use tsrs_core::arena::Region;
-        let file = self.source_file;
-        let Some(owner) = Region::containing(file.as_node().addr()) else {
-            return false;
-        };
-        let local = |addr| Region::containing(addr).is_some_and(|region| region.ptr_eq(&owner));
-        local(file.addr())
-            && (file.text().is_empty() || local(file.text().as_ptr().addr()))
-            && local(file.statements().addr())
-            && file.diagnostics().iter().all(|diagnostic| local(diagnostic.addr()))
-    }
-
     /// End this lease early (Go SourceFileLease.Release).
     pub fn release(self) {
         drop(self);
     }
 }
 
-impl Drop for SourceFileLease {
+impl Drop for SourceFileLease<'_> {
     fn drop(&mut self) {
         self.cache.deref(&self.key);
     }
 }
 
-impl SnapshotHost {
+impl<'db> SnapshotHost<'db> {
     // snapshothost.go:51
     pub(crate) fn next_snapshot_id(&self) -> u64 {
         self.snapshot_id.fetch_add(1, Ordering::SeqCst) + 1
@@ -102,7 +88,7 @@ impl SnapshotHost {
         options: SourceFileParseOptions,
         text: &str,
         script_kind: ScriptKind,
-    ) -> SourceFileLease {
+    ) -> SourceFileLease<'db> {
         let file_handle = new_cached_file_handle(&options.file_name, text);
         let key = new_parse_cache_key(options, file_handle.hash(), script_kind);
         SourceFileLease {
@@ -113,14 +99,26 @@ impl SnapshotHost {
     }
 
     // snapshothost.go:65
-    pub fn acquire_existing_source_file(&self, key: ParseCacheKey) -> Option<SourceFileLease> {
+    pub fn acquire_existing_source_file(&self, key: ParseCacheKey) -> Option<SourceFileLease<'db>> {
         let source_file = self.parse_cache.acquire_existing(&key)?;
         Some(SourceFileLease { cache: Arc::clone(&self.parse_cache), key, source_file })
     }
 }
 
 // snapshothost.go:77
-pub fn new_snapshot_host(init: &SessionInit) -> Arc<SnapshotHost> {
+pub fn new_snapshot_host<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    init: &SessionInit<'db>,
+) -> Arc<SnapshotHost<'db>> {
+    new_snapshot_host_with_ids(db, init, Arc::default())
+}
+
+/// Independent snapshot graphs belonging to one client share its ID space.
+pub fn new_snapshot_host_with_ids<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    init: &SessionInit<'db>,
+    snapshot_id: Arc<AtomicU64>,
+) -> Arc<SnapshotHost<'db>> {
     let current_directory = init.options.current_directory.clone();
     let use_case_sensitive_file_names = init.fs.use_case_sensitive_file_names();
     let to_path: ToPath = Arc::new(move |file_name: &str| {
@@ -129,28 +127,29 @@ pub fn new_snapshot_host(init: &SessionInit) -> Arc<SnapshotHost> {
     let parse_cache = init
         .parse_cache
         .clone()
-        .unwrap_or_else(|| Arc::new(new_parse_cache(RefCountCacheOptions::default())));
+        .unwrap_or_else(|| Arc::new(new_parse_cache(db, RefCountCacheOptions::default())));
     let content_mapped_parse_cache = init.content_mapped_parse_cache.clone().unwrap_or_else(|| {
         Arc::new(new_content_mapped_parse_cache(RefCountCacheOptions::default()))
     });
 
     Arc::new(SnapshotHost {
+        db,
         options: Arc::clone(&init.options),
         to_path,
         fs: Arc::clone(&init.fs),
         parse_cache,
         content_mapped_parse_cache,
-        extended_config_cache: Arc::new(new_extended_config_cache()),
+        extended_config_cache: Arc::new(new_extended_config_cache(db)),
         program_counter: ProgramCounter::default(),
         content_mapper_host: new_content_mapper_host(init),
-        snapshot_id: AtomicU64::new(0),
+        snapshot_id,
     })
 }
 
-impl SnapshotHost {
+impl<'db> SnapshotHost<'db> {
     // snapshothost.go:105
     // NewRootSnapshot creates an independent root snapshot.
-    pub fn new_root_snapshot(self: &Arc<Self>) -> Arc<Snapshot> {
+    pub fn new_root_snapshot(self: &Arc<Self>) -> Arc<Snapshot<'db>> {
         self.new_root_snapshot_with(0, false)
     }
 
@@ -160,7 +159,7 @@ impl SnapshotHost {
         clippy::unused_self,
         reason = "SnapshotHost lifecycle callbacks keep their instance receiver alongside the stateful host operations."
     )]
-    pub fn retain_snapshot(&self, snapshot: &Snapshot) {
+    pub fn retain_snapshot(&self, snapshot: &Snapshot<'db>) {
         snapshot.ref_();
     }
 
@@ -169,11 +168,12 @@ impl SnapshotHost {
     // canonical session state or performing session side effects.
     pub fn clone_snapshot(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
-        base_snapshot: &Snapshot,
+        base_snapshot: &Snapshot<'db>,
         file_changes: FileChangeSummary,
-        api_request: Option<Arc<APISnapshotRequest>>,
-    ) -> Result<Arc<Snapshot>, (Arc<Snapshot>, lsproto::Error)> {
+        api_request: Option<Arc<APISnapshotRequest<'db>>>,
+    ) -> Result<Arc<Snapshot<'db>>, (Arc<Snapshot<'db>>, lsproto::Error)> {
         let mut change = SnapshotChange { file_changes, ..Default::default() };
         if let Some(api_request) = &api_request {
             change.fs = match &api_request.layered_file_system {
@@ -190,7 +190,7 @@ impl SnapshotHost {
             }
         }
         change.api_request = api_request;
-        let snapshot = self.update(ctx, base_snapshot, change);
+        let snapshot = self.update(db, ctx, base_snapshot, change);
         match snapshot.api_error.clone() {
             Some(err) => Err((snapshot, err)),
             None => Ok(snapshot),
@@ -206,11 +206,12 @@ impl SnapshotHost {
     )]
     fn update(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
-        base_snapshot: &Snapshot,
-        change: SnapshotChange,
-    ) -> Arc<Snapshot> {
-        base_snapshot.clone_snapshot(ctx, change, base_snapshot.overlays(), None, None)
+        base_snapshot: &Snapshot<'db>,
+        change: SnapshotChange<'db>,
+    ) -> Arc<Snapshot<'db>> {
+        base_snapshot.clone_snapshot(db, ctx, change, base_snapshot.overlays(), None, None)
     }
 
     // snapshothost.go:143
@@ -222,11 +223,12 @@ impl SnapshotHost {
     )]
     pub fn clone_snapshot_with_auto_imports(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
-        base_snapshot: &Snapshot,
+        base_snapshot: &Snapshot<'db>,
         uri: &lsproto::DocumentUri,
         logger: Option<&dyn Logger>,
-    ) -> Arc<Snapshot> {
+    ) -> Arc<Snapshot<'db>> {
         let mut change = SnapshotChange {
             reason: UpdateReason::RequestedLanguageServiceWithAutoImports,
             fs: Some(FsRef::Layered(Arc::clone(&base_snapshot.fs.fs))),
@@ -235,7 +237,7 @@ impl SnapshotHost {
             ..Default::default()
         };
         change.resource_request.auto_imports = uri.clone();
-        base_snapshot.clone_snapshot(ctx, change, base_snapshot.overlays(), logger, None)
+        base_snapshot.clone_snapshot(db, ctx, change, base_snapshot.overlays(), logger, None)
     }
 
     // snapshothost.go:154
@@ -243,7 +245,7 @@ impl SnapshotHost {
         self: &Arc<Self>,
         id: u64,
         relative_pattern_support: bool,
-    ) -> Arc<Snapshot> {
+    ) -> Arc<Snapshot<'db>> {
         let file_system = new_overlay_fs(
             FsRef::Host(Arc::clone(&self.fs)),
             Arc::default(),

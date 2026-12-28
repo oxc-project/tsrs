@@ -50,9 +50,9 @@ use tsrs_ast::{
 use tsrs_core::P;
 use tsrs_core::tspath::Path;
 
-pub(crate) struct Dumper {
+pub(crate) struct Dumper<'db> {
     sb: String,
-    file: P<SourceFile>,
+    file: P<'db, SourceFile<'db>>,
 }
 
 fn escape(sb: &mut String, s: &str) {
@@ -71,22 +71,22 @@ fn kind_name(k: Kind) -> String {
     format!("{k:?}")
 }
 
-pub(crate) trait ListArg {
-    fn opt(self) -> Option<P<NodeList>>;
+pub(crate) trait ListArg<'db> {
+    fn opt(self) -> Option<P<'db, NodeList<'db>>>;
 }
-impl ListArg for P<NodeList> {
-    fn opt(self) -> Option<P<NodeList>> {
+impl<'db> ListArg<'db> for P<'db, NodeList<'db>> {
+    fn opt(self) -> Option<P<'db, NodeList<'db>>> {
         Some(self)
     }
 }
-impl ListArg for Option<P<NodeList>> {
-    fn opt(self) -> Option<P<NodeList>> {
+impl<'db> ListArg<'db> for Option<P<'db, NodeList<'db>>> {
+    fn opt(self) -> Option<P<'db, NodeList<'db>>> {
         self
     }
 }
 
-impl Dumper {
-    fn node_ref(&self, n: Option<P<Node>>) -> String {
+impl<'db> Dumper<'db> {
+    fn node_ref(&self, n: Option<P<'db, Node<'db>>>) -> String {
         match n {
             None => "-".to_string(),
             Some(n) if n == self.file.as_node() => "self".to_string(),
@@ -99,7 +99,7 @@ impl Dumper {
         self.sb.push_str(name);
     }
 
-    pub(crate) fn field_list(&mut self, name: &str, l: impl ListArg) {
+    pub(crate) fn field_list(&mut self, name: &str, l: impl ListArg<'db>) {
         self.name(name);
         match l.opt() {
             None => self.sb.push('-'),
@@ -109,7 +109,7 @@ impl Dumper {
         }
     }
 
-    pub(crate) fn field_modlist(&mut self, name: &str, l: Option<P<ModifierList>>) {
+    pub(crate) fn field_modlist(&mut self, name: &str, l: Option<P<'db, ModifierList<'db>>>) {
         self.name(name);
         match l {
             None => self.sb.push('-'),
@@ -126,7 +126,7 @@ impl Dumper {
         }
     }
 
-    pub(crate) fn field_rawnodes(&mut self, name: &str, nodes: &[P<Node>]) {
+    pub(crate) fn field_rawnodes(&mut self, name: &str, nodes: &[P<'db, Node<'db>>]) {
         self.name(name);
         self.sb.push('{');
         for (i, n) in nodes.iter().enumerate() {
@@ -172,7 +172,13 @@ impl Dumper {
         self.sb.push_str(&kind_name(v));
     }
 
-    fn node(&mut self, n: P<Node>, depth: usize, parent: Option<P<Node>>, tag: char) {
+    fn node(
+        &mut self,
+        n: P<'db, Node<'db>>,
+        depth: usize,
+        parent: Option<P<'db, Node<'db>>>,
+        tag: char,
+    ) {
         self.sb.push(tag);
         let _ = write!(
             self.sb,
@@ -201,7 +207,7 @@ impl Dumper {
         });
     }
 
-    fn diagnostics(&mut self, tag: &str, diags: &[P<Diagnostic>]) {
+    fn diagnostics(&mut self, tag: &str, diags: &[P<'db, Diagnostic<'db>>]) {
         for diag in diags {
             let _ = write!(
                 self.sb,
@@ -227,7 +233,7 @@ impl Dumper {
         }
     }
 
-    fn file_refs(&mut self, tag: &str, refs: &[P<FileReference>]) {
+    fn file_refs(&mut self, tag: &str, refs: &[P<'db, FileReference>]) {
         for r in refs {
             let _ = write!(self.sb, "{} {} {} ", tag, r.pos(), r.end());
             escape(&mut self.sb, &r.file_name);
@@ -255,7 +261,9 @@ fn parse_options(path: &str, flags: &str) -> SourceFileParseOptions {
 
 fn dump(path: &str, flags: &str) -> Result<String, String> {
     let text = read(path).ok_or_else(|| format!("cannot read {path}"))?;
+    let db = &tsrs_ast::FileStorage::new(65536);
     let file = tsrs_parser::parse_source_file(
+        db,
         parse_options(path, flags),
         &text,
         tsrs_core::ensure_script_kind_from_file_name(path),
@@ -421,7 +429,9 @@ fn run() {
                 let start = std::time::Instant::now();
                 let mut nodes = 0usize;
                 for (path, text, opts) in &inputs {
+                    let db = &tsrs_ast::FileStorage::new(65536);
                     let f = tsrs_parser::parse_source_file(
+                        db,
                         opts.clone(),
                         text,
                         tsrs_core::ensure_script_kind_from_file_name(path),

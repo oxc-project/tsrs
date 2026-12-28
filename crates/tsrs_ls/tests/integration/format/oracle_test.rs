@@ -105,6 +105,9 @@ fn test_format_document_matches_go_oracle() {
 }
 
 fn run_oracle() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let oracle = std::env::var("TSRS_FORMAT_ORACLE")
         .expect("TSRS_FORMAT_ORACLE must name the Go formatter oracle's output");
     let preset =
@@ -182,7 +185,7 @@ fn run_oracle() {
             ("/file.ts", ScriptKind::TS)
         };
         let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let file = parse_for_test(name, &text, kind);
+            let file = parse_for_test(db, name, &text, kind);
             if indent_mode {
                 let mut s = String::new();
                 s.extend(file.ecma_line_map().iter().enumerate().map(|(i, &ls)| {

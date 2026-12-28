@@ -28,7 +28,7 @@ enum MessageId {
 }
 
 impl MessageId {
-    fn message(self, sender: P<Type>) -> RuleMessage {
+    fn message<'db>(self, sender: P<'db, Type<'db>>) -> RuleMessage {
         let sender = if utils::is_intrinsic_error_type(sender) { "error typed" } else { "any" };
         let (id, description) = match self {
             Self::AnyAssignment => {
@@ -63,7 +63,7 @@ impl MessageId {
     }
 }
 
-fn type_text(context: &mut RuleContext<'_>, ty: P<Type>) -> Option<String> {
+fn type_text<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db>>) -> Option<String> {
     if utils::is_intrinsic_error_type(ty) {
         Some("error".into())
     } else {
@@ -71,10 +71,10 @@ fn type_text(context: &mut RuleContext<'_>, ty: P<Type>) -> Option<String> {
     }
 }
 
-fn assignment_message(
-    context: &mut RuleContext<'_>,
-    sender: P<Type>,
-    receiver: P<Type>,
+fn assignment_message<'db>(
+    context: &mut RuleContext<'db, '_>,
+    sender: P<'db, Type<'db>>,
+    receiver: P<'db, Type<'db>>,
     inferred: bool,
     mut message: RuleMessage,
 ) -> Option<RuleMessage> {
@@ -98,10 +98,10 @@ fn assignment_message(
     Some(message)
 }
 
-fn report_destructure(
-    context: &mut RuleContext<'_>,
-    receiver: P<Node>,
-    sender: P<Type>,
+fn report_destructure<'db>(
+    context: &mut RuleContext<'db, '_>,
+    receiver: P<'db, Node<'db>>,
+    sender: P<'db, Type<'db>>,
     array: bool,
 ) {
     let Some(source) = type_text(context, sender) else {
@@ -117,7 +117,7 @@ fn report_destructure(
     context.report_node(receiver, message);
 }
 
-fn skip_sender_check(node: P<Node>, comparison: Comparison) -> bool {
+fn skip_sender_check<'db>(node: P<'db, Node<'db>>, comparison: Comparison) -> bool {
     let node = ast::skip_parentheses(node);
     match node.kind() {
         Kind::StringLiteral
@@ -147,16 +147,16 @@ fn skip_sender_check(node: P<Node>, comparison: Comparison) -> bool {
     }
 }
 
-fn any_array(context: &mut RuleContext<'_>, ty: P<Type>) -> bool {
+fn any_array<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db>>) -> bool {
     context.checker.is_array_type(ty)
         && context.checker.get_type_arguments(ty)[0].flags().intersects(TypeFlags::Any)
 }
 
-fn check_nested_pattern(
-    context: &mut RuleContext<'_>,
-    receiver: P<Node>,
-    sender: P<Type>,
-    sender_node: P<Node>,
+fn check_nested_pattern<'db>(
+    context: &mut RuleContext<'db, '_>,
+    receiver: P<'db, Node<'db>>,
+    sender: P<'db, Type<'db>>,
+    sender_node: P<'db, Node<'db>>,
 ) -> bool {
     if sender.flags().intersects(TypeFlags::Any) {
         report_destructure(context, receiver, sender, false);
@@ -173,12 +173,12 @@ fn check_nested_pattern(
     }
 }
 
-fn check_object_property(
-    context: &mut RuleContext<'_>,
-    key: P<Node>,
-    value: P<Node>,
-    properties: &FxHashMap<&'static str, P<Type>>,
-    sender_node: P<Node>,
+fn check_object_property<'db>(
+    context: &mut RuleContext<'db, '_>,
+    key: P<'db, Node<'db>>,
+    value: P<'db, Node<'db>>,
+    properties: &FxHashMap<&'db str, P<'db, Type<'db>>>,
+    sender_node: P<'db, Node<'db>>,
 ) -> bool {
     let name = if key.kind() == Kind::ComputedPropertyName {
         let expression = key.expression().unwrap();
@@ -195,11 +195,11 @@ fn check_object_property(
     check_nested_pattern(context, value, sender, sender_node)
 }
 
-fn check_object_destructure(
-    context: &mut RuleContext<'_>,
-    receiver: P<Node>,
-    sender: P<Type>,
-    sender_node: P<Node>,
+fn check_object_destructure<'db>(
+    context: &mut RuleContext<'db, '_>,
+    receiver: P<'db, Node<'db>>,
+    sender: P<'db, Type<'db>>,
+    sender_node: P<'db, Node<'db>>,
 ) -> bool {
     let properties: FxHashMap<_, _> = context
         .checker
@@ -257,11 +257,11 @@ fn check_object_destructure(
     reported
 }
 
-fn check_array_destructure(
-    context: &mut RuleContext<'_>,
-    receiver: P<Node>,
-    sender: P<Type>,
-    sender_node: P<Node>,
+fn check_array_destructure<'db>(
+    context: &mut RuleContext<'db, '_>,
+    receiver: P<'db, Node<'db>>,
+    sender: P<'db, Type<'db>>,
+    sender_node: P<'db, Node<'db>>,
 ) -> bool {
     if any_array(context, sender) {
         report_destructure(context, receiver, sender, true);
@@ -297,13 +297,13 @@ fn check_array_destructure(
     reported
 }
 
-fn receiver_type(
-    context: &mut RuleContext<'_>,
-    receiver: P<Node>,
-    sender_node: P<Node>,
-    sender: P<Type>,
+fn receiver_type<'db>(
+    context: &mut RuleContext<'db, '_>,
+    receiver: P<'db, Node<'db>>,
+    sender_node: P<'db, Node<'db>>,
+    sender: P<'db, Type<'db>>,
     comparison: Comparison,
-) -> P<Type> {
+) -> P<'db, Type<'db>> {
     if comparison == Comparison::Contextual {
         if (receiver.parent().is_none_or(|parent| parent.kind() != Kind::JsxAttribute)
             || !sender.flags().intersects(TypeFlags::Any))
@@ -318,24 +318,11 @@ fn receiver_type(
     context.checker.get_type_at_location(receiver)
 }
 
-/// Default values of binding elements and parameter properties are reported from the binding name,
-/// where the `ESTree` `AssignmentPattern` starts.
-fn report_assignment(context: &mut RuleContext<'_>, node: P<Node>, message: RuleMessage) {
-    let mut range = trim_node_range(context.source_file, node);
-    if node.kind() == Kind::BindingElement
-        || node.kind() == Kind::Parameter
-            && ast::has_syntactic_modifier(node, ModifierFlags::ParameterPropertyModifier)
-    {
-        range.pos = trim_node_range(context.source_file, node.name().unwrap()).pos;
-    }
-    context.report_range(range, message);
-}
-
-fn check_assignment(
-    context: &mut RuleContext<'_>,
-    receiver: P<Node>,
-    sender_node: P<Node>,
-    reporting_node: P<Node>,
+fn check_assignment<'db>(
+    context: &mut RuleContext<'db, '_>,
+    receiver: P<'db, Node<'db>>,
+    sender_node: P<'db, Node<'db>>,
+    reporting_node: P<'db, Node<'db>>,
     comparison: Comparison,
 ) -> bool {
     if skip_sender_check(sender_node, comparison) {
@@ -424,10 +411,10 @@ fn check_assignment(
     true
 }
 
-fn check_destructure(
-    context: &mut RuleContext<'_>,
-    receiver: P<Node>,
-    sender_node: P<Node>,
+fn check_destructure<'db>(
+    context: &mut RuleContext<'db, '_>,
+    receiver: P<'db, Node<'db>>,
+    sender_node: P<'db, Node<'db>>,
     array: bool,
 ) -> bool {
     if array {
@@ -445,11 +432,11 @@ fn check_destructure(
     }
 }
 
-fn check_full_assignment(
-    context: &mut RuleContext<'_>,
-    receiver: Option<P<Node>>,
-    sender: Option<P<Node>>,
-    reporting: P<Node>,
+fn check_full_assignment<'db>(
+    context: &mut RuleContext<'db, '_>,
+    receiver: Option<P<'db, Node<'db>>>,
+    sender: Option<P<'db, Node<'db>>>,
+    reporting: P<'db, Node<'db>>,
     comparison: Comparison,
 ) {
     let (Some(receiver), Some(sender)) = (receiver, sender) else {
@@ -462,7 +449,7 @@ fn check_full_assignment(
     }
 }
 
-impl Rule for NoUnsafeAssignment {
+impl<'db> Rule<'db> for NoUnsafeAssignment {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -479,7 +466,12 @@ impl Rule for NoUnsafeAssignment {
             )
         )
     }
-    fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(
+        &mut self,
+        listener: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         match listener {
             Listener::Enter(Kind::PropertyDeclaration) => {
                 if let Some(initializer) = node.initializer() {

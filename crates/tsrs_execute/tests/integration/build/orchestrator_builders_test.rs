@@ -6,16 +6,19 @@ use std::sync::Arc;
 use tsrs_execute::build::orchestrator::{ApiOrchestrator, Options, Orchestrator, new_orchestrator};
 use tsrs_execute::tsc::SystemRef;
 
-fn orchestrator(args: &[&str]) -> Arc<Orchestrator> {
+fn orchestrator<'db>(db: tsrs_compiler::ProgramDb<'db>, args: &[&str]) -> Arc<Orchestrator<'db>> {
     let sys = Arc::new(tsrs_execute::sys::new_system());
     let host = tsrs_execute::execute::parse_config_host(&*sys);
     let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();
-    let command = Arc::new(tsrs_tsoptions::parse_build_command_line(&args, &host));
-    new_orchestrator(Options { sys: SystemRef::Shared(sys), command, testing: None })
+    let command = Arc::new(tsrs_tsoptions::parse_build_command_line(db, &args, &host));
+    new_orchestrator(db, Options { sys: SystemRef::Shared(sys), command, testing: None })
 }
 
 #[test]
 fn builders_follow_go_without_fast_and_the_machine_with_it() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     // Fast mode is process-wide.
     if !crate::isolated::in_child(
         "build::orchestrator_builders_test::builders_follow_go_without_fast_and_the_machine_with_it",
@@ -23,22 +26,25 @@ fn builders_follow_go_without_fast_and_the_machine_with_it() {
         return;
     }
     tsrs_core::fast::set_enabled(false);
-    assert_eq!(orchestrator(&["--build"]).builder_count(), 4);
-    assert_eq!(orchestrator(&["--build", "--builders", "3"]).builder_count(), 3);
-    assert_eq!(orchestrator(&["--build", "--singleThreaded"]).builder_count(), 1);
-    assert_eq!(orchestrator(&["--build", "--checkers", "2"]).builder_count(), 4);
+    assert_eq!(orchestrator(db, &["--build"]).builder_count(), 4);
+    assert_eq!(orchestrator(db, &["--build", "--builders", "3"]).builder_count(), 3);
+    assert_eq!(orchestrator(db, &["--build", "--singleThreaded"]).builder_count(), 1);
+    assert_eq!(orchestrator(db, &["--build", "--checkers", "2"]).builder_count(), 4);
 
     tsrs_core::fast::set_enabled(true);
     let cores = tsrs_core::cores::available() as i64;
     let machine = tsrs_compiler::checkerpool::fast_build_builders(cores) as usize;
-    assert_eq!(orchestrator(&["--build"]).builder_count(), machine);
-    assert_eq!(orchestrator(&["--build", "--builders", "3"]).builder_count(), 3);
-    assert_eq!(orchestrator(&["--build", "--singleThreaded"]).builder_count(), 1);
-    assert_eq!(orchestrator(&["--build", "--checkers", "2"]).builder_count(), 4);
+    assert_eq!(orchestrator(db, &["--build"]).builder_count(), machine);
+    assert_eq!(orchestrator(db, &["--build", "--builders", "3"]).builder_count(), 3);
+    assert_eq!(orchestrator(db, &["--build", "--singleThreaded"]).builder_count(), 1);
+    assert_eq!(orchestrator(db, &["--build", "--checkers", "2"]).builder_count(), 4);
 }
 
 #[test]
 fn api_orchestrator_releases_its_inputs_and_returns_owned_diagnostics() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     // Creating a build orchestrator sets the process-wide default checker count.
     if !crate::isolated::in_child(
         "build::orchestrator_builders_test::api_orchestrator_releases_its_inputs_and_returns_owned_diagnostics",
@@ -48,13 +54,14 @@ fn api_orchestrator_releases_its_inputs_and_returns_owned_diagnostics() {
     let sys = Arc::new(tsrs_execute::sys::new_system());
     let host = tsrs_execute::execute::parse_config_host(&*sys);
     let command = Arc::new(tsrs_tsoptions::parse_build_command_line(
+        db,
         &["--singleThreaded".to_string(), "/__tsrs_missing_config__/tsconfig.json".to_string()],
         &host,
     ));
     let sys_ref = Arc::downgrade(&sys);
     let command_ref = Arc::downgrade(&command);
-    let mut orchestrator = ApiOrchestrator::new(sys, command);
-    let result = orchestrator.build(&tsrs_compiler::Context::default(), "", false, |view| {
+    let mut orchestrator = ApiOrchestrator::new(db, sys, command);
+    let result = orchestrator.build(db, &tsrs_compiler::Context::default(), "", false, |view| {
         (view.code(), view.localize())
     });
     drop(orchestrator);

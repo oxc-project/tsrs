@@ -83,15 +83,17 @@ fn deduplicate_rename_edits(
     Some(changes)
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // rename.go:65
     pub fn provide_rename(
         &self,
+        db: tsrs_ast::Db<'db>,
         ctx: &Context,
         params: &lsproto::RenameParams,
-        orchestrator: Option<&dyn CrossProjectOrchestrator>,
+        orchestrator: Option<&dyn CrossProjectOrchestrator<'db>>,
     ) -> Result<lsproto::WorkspaceEditOrNull, lsproto::Error> {
         self.handle_cross_project(
+            db,
             ctx,
             params,
             orchestrator,
@@ -152,7 +154,7 @@ impl LanguageService {
         &self,
         ctx: &Context,
         params: &lsproto::RenameParams,
-        data: &SymbolAndEntriesData,
+        data: &SymbolAndEntriesData<'db>,
         _options: SymbolEntryTransformOptions,
     ) -> Result<lsproto::WorkspaceEditOrNull, lsproto::Error> {
         if !node_is_eligible_for_rename(data.original_node) {
@@ -179,7 +181,7 @@ impl LanguageService {
 
         let mut mapped_edits: Vec<MappedRenameEdit> = Vec::new();
         let mut ch = program.get_type_checker(ctx);
-        let ch: &mut Checker = &mut ch;
+        let ch: &mut Checker<'db> = &mut ch;
 
         let quote_preference = lsutil::get_quote_preference(source_file, self.user_preferences());
         let use_aliases_for_rename =
@@ -276,7 +278,7 @@ impl LanguageService {
     // not fully within a single verbatim span, so the caller can skip an edit that cannot be applied to the
     // original text.
     // rename.go:153
-    fn rename_edit_range(&self, entry: &ReferenceEntry) -> Option<lsproto::Range> {
+    fn rename_edit_range(&self, entry: &ReferenceEntry<'db>) -> Option<lsproto::Range> {
         self.resolve_entry(entry);
         let Some(node) = entry.node else {
             let (location, fidelity) = self.source_file_range_to_lsp_location(
@@ -301,12 +303,12 @@ impl LanguageService {
         &self,
         ctx: &Context,
         new_name: &str,
-        node: P<Node>,
-        source_file: P<SourceFile>,
-        program: &Program,
+        node: P<'db, Node<'db>>,
+        source_file: P<'db, SourceFile<'db>>,
+        program: &Program<'db>,
     ) -> Option<RenameInfo> {
         let mut ch = program.get_type_checker(ctx);
-        let ch: &mut Checker = &mut ch;
+        let ch: &mut Checker<'db> = &mut ch;
 
         let symbol = ch.get_symbol_at_location_exported(node);
         let Some(symbol) = symbol else {
@@ -316,7 +318,10 @@ impl LanguageService {
                 if let Some(typ) = typ
                     && (typ.is_string_literal()
                         || (typ.is_union()
-                            && typ.types().iter().all(|t: &P<Type>| t.is_string_literal())))
+                            && typ
+                                .types()
+                                .iter()
+                                .all(|t: &P<'db, Type<'db>>| t.is_string_literal())))
                 {
                     return Some(get_rename_info_success(
                         node,
@@ -360,7 +365,7 @@ impl LanguageService {
 }
 
 // rename.go:209
-pub fn node_is_eligible_for_rename(node: Option<P<Node>>) -> bool {
+pub fn node_is_eligible_for_rename<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
     let Some(node) = node else {
         return false;
     };
@@ -375,17 +380,17 @@ pub fn node_is_eligible_for_rename(node: Option<P<Node>>) -> bool {
     }
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // renameBlockedReason returns a non-nil diagnostic message if the rename should be blocked
     // because the symbol is a library definition, a default keyword, or would cross node_modules boundaries.
     // rename.go:229
     fn rename_blocked_reason(
         &self,
-        source_file: P<SourceFile>,
-        node: P<Node>,
-        symbol: P<Symbol>,
-        ch: &mut Checker,
-        program: &Program,
+        source_file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
+        symbol: P<'db, Symbol<'db>>,
+        ch: &mut Checker<'db>,
+        program: &Program<'db>,
     ) -> Option<&'static Message> {
         if let Some(result) = symbol.declarations().iter().find_map(|&declaration| {
             if is_defined_in_library_file(program, declaration) {
@@ -417,7 +422,7 @@ impl LanguageService {
 
 // isDefinedInLibraryFile checks if a declaration is from a default library file (e.g., lib.d.ts).
 // rename.go:249
-fn is_defined_in_library_file(program: &Program, declaration: P<Node>) -> bool {
+fn is_defined_in_library_file<'db>(program: &Program<'db>, declaration: P<'db, Node<'db>>) -> bool {
     let decl_source_file = ast::get_source_file_of_node(declaration).unwrap();
     program.is_source_file_default_library(decl_source_file.path())
         && tspath::is_declaration_file_name(decl_source_file.file_name())
@@ -425,10 +430,10 @@ fn is_defined_in_library_file(program: &Program, declaration: P<Node>) -> bool {
 
 // wouldRenameInOtherNodeModules checks if renaming the symbol would affect node_modules.
 // rename.go:255
-fn would_rename_in_other_node_modules(
-    original_file: P<SourceFile>,
-    symbol: P<Symbol>,
-    ch: &mut Checker,
+fn would_rename_in_other_node_modules<'db>(
+    original_file: P<'db, SourceFile<'db>>,
+    symbol: P<'db, Symbol<'db>>,
+    ch: &mut Checker<'db>,
     preferences: &UserPreferences,
 ) -> Option<&'static Message> {
     let mut sym = symbol;
@@ -498,16 +503,16 @@ pub fn client_supports_rename_resource_operations(ctx: &Context) -> bool {
         .contains(&lsproto::ResourceOperationKind::RENAME)
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // getRenameInfoForModule handles rename validation for module specifiers.
     // rename.go:303
     fn get_rename_info_for_module(
         &self,
         ctx: &Context,
         new_name: &str,
-        specifier: P<Node>, /*StringLiteralLike*/
-        source_file: P<SourceFile>,
-        module_symbol: P<Symbol>,
+        specifier: P<'db, Node<'db>>, /*StringLiteralLike*/
+        source_file: P<'db, SourceFile<'db>>,
+        module_symbol: P<'db, Symbol<'db>>,
     ) -> Option<RenameInfo> {
         if !tspath::is_external_module_name_relative(specifier.text()) {
             return Some(get_rename_info_error(
@@ -603,10 +608,10 @@ impl LanguageService {
 
     // rename.go:368
     fn get_text_for_rename(
-        original_node: P<Node>,
-        entry: &ReferenceEntry,
+        original_node: P<'db, Node<'db>>,
+        entry: &ReferenceEntry<'db>,
         new_text: &str,
-        ch: &mut Checker,
+        ch: &mut Checker<'db>,
         quote_preference: QuotePreference,
         use_aliases_for_rename: bool,
     ) -> String {
@@ -723,10 +728,10 @@ pub fn try_remove_index_file_name(file_name: &str) -> String {
     String::new()
 }
 
-fn is_renaming_import_specifier_local(
-    original: P<Node>,
-    spec: P<Node>,
-    checker: &mut Checker,
+fn is_renaming_import_specifier_local<'db>(
+    original: P<'db, Node<'db>>,
+    spec: P<'db, Node<'db>>,
+    checker: &mut Checker<'db>,
 ) -> bool {
     let symbol = if let Some(parent) =
         original.parent().filter(|&parent| ast::is_export_specifier(parent))
@@ -738,7 +743,7 @@ fn is_renaming_import_specifier_local(
     symbol.is_some_and(|symbol| symbol.declarations().contains(&spec))
 }
 
-fn is_module_export_name_of_specifier(node: P<Node>) -> bool {
+fn is_module_export_name_of_specifier<'db>(node: P<'db, Node<'db>>) -> bool {
     let Some(parent) = node.parent() else { return false };
     match parent.kind() {
         Kind::ImportSpecifier => parent.property_name() == Some(node),
@@ -770,7 +775,7 @@ fn quote_non_identifier_name(text: &str, pref: QuotePreference) -> String {
     }
 }
 
-fn string_literal_rename_text(node: P<Node>, contents: String) -> String {
+fn string_literal_rename_text<'db>(node: P<'db, Node<'db>>, contents: String) -> String {
     let start = tsrs_scanner::get_token_pos_of_node(
         node,
         ast::get_source_file_of_node(node).unwrap(),
@@ -794,9 +799,9 @@ fn get_rename_info_error(_ctx: &Context, message: &Message) -> RenameInfo {
 }
 
 // rename.go:437
-fn get_rename_info_success(
-    node: P<Node>,
-    source_file: P<SourceFile>,
+fn get_rename_info_success<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
     display_name: &str,
     converters: &Converters,
 ) -> RenameInfo {

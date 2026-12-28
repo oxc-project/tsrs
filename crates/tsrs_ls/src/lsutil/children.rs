@@ -13,7 +13,10 @@ use crate::astnav::{self, VisitNodeFn, VisitNodesFn};
 
 // children.go:13
 // Replaces last(node.getChildren(sourceFile))
-pub(crate) fn get_last_child(node: P<Node>, source_file: P<SourceFile>) -> Option<P<Node>> {
+pub(crate) fn get_last_child<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let last_child_node = get_last_visited_child(node, source_file);
     if ast::is_jsdoc_single_comment_node(node) && last_child_node.is_none() {
         return None;
@@ -22,7 +25,7 @@ pub(crate) fn get_last_child(node: P<Node>, source_file: P<SourceFile>) -> Optio
         Some(c) => c.end().expect_source("parsed children have source positions"),
         None => node.pos().expect_source("parsed nodes have source positions"),
     };
-    let mut last_token: Option<P<Node>> = None;
+    let mut last_token: Option<P<'db, Node<'db>>> = None;
     let storage = scanner::TokenStorage::default();
     let mut scanner = storage.scanner_for_source_file(&source_file, token_start_pos);
     let mut start_pos = token_start_pos;
@@ -44,7 +47,10 @@ pub(crate) fn get_last_child(node: P<Node>, source_file: P<SourceFile>) -> Optio
 }
 
 // children.go:37
-pub(crate) fn get_last_token(node: Option<P<Node>>, source_file: P<SourceFile>) -> Option<P<Node>> {
+pub(crate) fn get_last_token<'db>(
+    node: Option<P<'db, Node<'db>>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let node = node?;
 
     if ast::is_token_kind(node.kind()) || ast::is_identifier(node) {
@@ -65,12 +71,16 @@ pub(crate) fn get_last_token(node: Option<P<Node>>, source_file: P<SourceFile>) 
 // children.go:62
 // Gets the last visited child of the given node.
 // NOTE: This doesn't include unvisited tokens; for this, use `getLastChild` or `getLastToken`.
-pub(crate) fn get_last_visited_child(node: P<Node>, source_file: P<SourceFile>) -> Option<P<Node>> {
-    let last_child: Rc<std::cell::Cell<Option<P<Node>>>> = Rc::new(std::cell::Cell::new(None));
+pub(crate) fn get_last_visited_child<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Option<P<'db, Node<'db>>> {
+    let last_child: Rc<std::cell::Cell<Option<P<'db, Node<'db>>>>> =
+        Rc::new(std::cell::Cell::new(None));
 
-    let visit_node: VisitNodeFn = {
+    let visit_node: VisitNodeFn<'db> = {
         let last_child = Rc::clone(&last_child);
-        Rc::new(move |n: Option<P<Node>>, _: &mut NodeVisitor| {
+        Rc::new(move |n: Option<P<'db, Node<'db>>>, _: &mut NodeVisitor<'db>| {
             if let Some(nd) = n
                 && !nd.flags().intersects(NodeFlags::Reparsed)
             {
@@ -79,9 +89,9 @@ pub(crate) fn get_last_visited_child(node: P<Node>, source_file: P<SourceFile>) 
             n
         })
     };
-    let visit_node_list: VisitNodesFn = {
+    let visit_node_list: VisitNodesFn<'db> = {
         let last_child = Rc::clone(&last_child);
-        Rc::new(move |node_list: Option<P<NodeList>>, _: &mut NodeVisitor| {
+        Rc::new(move |node_list: Option<P<'db, NodeList<'db>>>, _: &mut NodeVisitor<'db>| {
             if let Some(list) = node_list
                 && let Some(v) = list.nodes().iter().rev().into_iter().find_map(|&v| {
                     if v.flags().intersects(NodeFlags::Reparsed) { None } else { Some(v) }
@@ -98,12 +108,15 @@ pub(crate) fn get_last_visited_child(node: P<Node>, source_file: P<SourceFile>) 
 }
 
 // children.go:87
-pub(crate) fn get_first_token(node: P<Node>, source_file: P<SourceFile>) -> Option<P<Node>> {
+pub(crate) fn get_first_token<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     if ast::is_identifier(node) || ast::is_token_kind(node.kind()) {
         return None;
     }
     assert_has_real_position(node);
-    let mut first_child: Option<P<Node>> = None;
+    let mut first_child: Option<P<'db, Node<'db>>> = None;
     node.for_each_child(&mut |n| {
         // Go tests `node.Flags` here (not `n.Flags`); kept as is.
         if node.flags().intersects(NodeFlags::Reparsed) {
@@ -122,7 +135,7 @@ pub(crate) fn get_first_token(node: P<Node>, source_file: P<SourceFile>) -> Opti
         &source_file,
         node.pos().expect_source("parsed nodes have source positions"),
     );
-    let mut first_token: Option<P<Node>> = None;
+    let mut first_token: Option<P<'db, Node<'db>>> = None;
     if node.pos().expect_source("parsed nodes have source positions") < token_end_position {
         let token_kind = scanner.token();
         let token_full_start = scanner.token_full_start();
@@ -147,7 +160,7 @@ pub(crate) fn get_first_token(node: P<Node>, source_file: P<SourceFile>) -> Opti
 }
 
 // children.go:128
-fn assert_has_real_position(node: P<Node>) {
+fn assert_has_real_position<'db>(node: P<'db, Node<'db>>) {
     assert!(
         !(ast::position_is_synthesized(node.pos()) || ast::position_is_synthesized(node.end())),
         "Node must have a real position for this operation."

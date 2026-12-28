@@ -154,6 +154,12 @@ fn compiler_item(file_name: &str) -> TestItem {
 // Runs `item` against `list` in Go's history with every extra baseline compared, as a conformance worker does, and
 // returns the classes of its errors, types, symbols and js baselines.
 fn classes_of_run(item: &TestItem, list: &KnownDifferences) -> (worker::ItemResult, [Class; 4]) {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_testrunner::compile::Batch {
+        storage: tsrs_compiler::ProgramStorage::new(&config_storage),
+        cache: std::sync::Mutex::default(),
+    };
+
     EXTRA_BASELINES.store(
         EXTRA_TYPES | EXTRA_SYMBOLS | EXTRA_JS | EXTRA_JSMAP | EXTRA_SOURCEMAP,
         Ordering::Relaxed,
@@ -163,7 +169,7 @@ fn classes_of_run(item: &TestItem, list: &KnownDifferences) -> (worker::ItemResu
     let r = std::thread::scope(|s| {
         std::thread::Builder::new()
             .stack_size(worker::WORKER_STACK_SIZE)
-            .spawn_scoped(s, || worker::run_item_with(&table, item, list, Mode::Go))
+            .spawn_scoped(s, || worker::run_item_with(db, &table, item, list, Mode::Go))
             .unwrap()
             .join()
             .unwrap()

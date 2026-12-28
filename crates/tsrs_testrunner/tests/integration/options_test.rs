@@ -8,6 +8,12 @@ use tsrs_testrunner::options::*;
 // must reproduce the Go file order (`diags`). Skipped when the oracle files are absent.
 #[test]
 fn options_and_tsconfig_match_go_harness() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_testrunner::compile::Batch {
+        storage: tsrs_compiler::ProgramStorage::new(&config_storage),
+        cache: std::sync::Mutex::default(),
+    };
+
     let scratch = repo_root().join("target/scratch/testrunner");
     let (Ok(names), Ok(diags)) = (
         std::fs::read_to_string(scratch.join("names.jsonl")),
@@ -48,14 +54,15 @@ fn options_and_tsconfig_match_go_harness() {
                     compiler_runner::find_configuration(&content, &table, &item.config)
                         .unwrap()
                         .map_or_default(|c| c.config);
-                let ts_config = parse_test_ts_config(&payload, &config);
+                let ts_config = parse_test_ts_config(db, &payload, &config);
                 let split = compiler_runner::split_units(
                     &payload,
                     &mut config,
                     ts_config.as_deref().map(|t| t.parsed_config.file_names.as_slice()),
                 );
                 checked += 1;
-                match test_compiler_options(Some(&config), ts_config, &split.current_directory) {
+                match test_compiler_options(db, Some(&config), ts_config, &split.current_directory)
+                {
                     Err(e) => problems.push(format!("{}: {e}", item.id())),
                     Ok((options, _)) => {
                         let skip = unsupported_reason(&options).is_some();

@@ -90,7 +90,7 @@ fn diagnostic(range: Range, id: MessageId, label_range: Range) -> Diagnostic {
     }
 }
 
-fn token_range(context: &RuleContext<'_>, node: P<Node>) -> Range {
+fn token_range<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> Range {
     let range = tsrs_scanner::get_range_of_token_at_position(
         context.source_file,
         node.pos().expect_source("parsed lint node"),
@@ -98,7 +98,12 @@ fn token_range(context: &RuleContext<'_>, node: P<Node>) -> Range {
     Range { pos: range.source_pos().unwrap(), end: range.source_end().unwrap() }
 }
 
-fn suggest(context: &RuleContext<'_>, diagnostic: &mut Diagnostic, id: MessageId, range: Range) {
+fn suggest(
+    context: &RuleContext<'_, '_>,
+    diagnostic: &mut Diagnostic,
+    id: MessageId,
+    range: Range,
+) {
     if context.options.fix_suggestions {
         diagnostic.suggestions.push(Suggestion {
             message: id.message(),
@@ -107,7 +112,7 @@ fn suggest(context: &RuleContext<'_>, diagnostic: &mut Diagnostic, id: MessageId
     }
 }
 
-fn needs_preceding_semicolon(context: &RuleContext<'_>, node: P<Node>) -> bool {
+fn needs_preceding_semicolon<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> bool {
     let start = trim_node_range(context.source_file, node).pos;
     let mut current = Some(node);
     while let Some(statement) = current {
@@ -139,7 +144,11 @@ fn needs_preceding_semicolon(context: &RuleContext<'_>, node: P<Node>) -> bool {
     false
 }
 
-fn await_suggestion_fixes(context: &RuleContext<'_>, node: P<Node>, argument: P<Node>) -> Vec<Fix> {
+fn await_suggestion_fixes<'db>(
+    context: &RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+    argument: P<'db, Node<'db>>,
+) -> Vec<Fix> {
     let mut fixes = vec![Fix {
         text: String::new(),
         range: utils::get_await_token_removal_range(
@@ -184,7 +193,7 @@ fn await_suggestion_fixes(context: &RuleContext<'_>, node: P<Node>, argument: P<
     fixes
 }
 
-impl Rule for AwaitThenable {
+impl<'db> Rule<'db> for AwaitThenable {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -197,7 +206,7 @@ impl Rule for AwaitThenable {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         match node.kind() {
             Kind::AwaitExpression => {
                 let argument = node.as_await_expression().expression;
@@ -365,7 +374,11 @@ impl Rule for AwaitThenable {
     }
 }
 
-fn is_invalid_promise_aggregator_input(checker: &mut Checker, node: P<Node>, t: P<Type>) -> bool {
+fn is_invalid_promise_aggregator_input<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+    t: P<'db, Type<'db>>,
+) -> bool {
     if !is_iterable(checker, t) {
         return false;
     }
@@ -379,7 +392,7 @@ fn is_invalid_promise_aggregator_input(checker: &mut Checker, node: P<Node>, t: 
     false
 }
 
-fn has_maybe_awaitable_value(checker: &mut Checker, node: P<Node>) -> bool {
+fn has_maybe_awaitable_value<'db>(checker: &mut Checker<'db>, node: P<'db, Node<'db>>) -> bool {
     let t = utils::get_constrained_type_at_location(checker, node);
     for &part in union_type_parts(&t) {
         for value_type in get_value_types_of_array_like(checker, part) {
@@ -391,7 +404,10 @@ fn has_maybe_awaitable_value(checker: &mut Checker, node: P<Node>) -> bool {
     false
 }
 
-fn get_value_types_of_array_like(checker: &mut Checker, t: P<Type>) -> Vec<P<Type>> {
+fn get_value_types_of_array_like<'db>(
+    checker: &mut Checker<'db>,
+    t: P<'db, Type<'db>>,
+) -> Vec<P<'db, Type<'db>>> {
     if t.is_tuple_type() {
         return checker.get_type_arguments(t).to_vec();
     }
@@ -406,19 +422,27 @@ fn get_value_types_of_array_like(checker: &mut Checker, t: P<Type>) -> Vec<P<Typ
     checker.get_type_arguments(t).first().copied().into_iter().collect()
 }
 
-fn is_always_non_awaitable_type(checker: &mut Checker, node: P<Node>, t: P<Type>) -> bool {
+fn is_always_non_awaitable_type<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+    t: P<'db, Type<'db>>,
+) -> bool {
     union_type_parts(&t)
         .iter()
         .all(|&part| utils::needs_to_be_awaited(checker, node, part) == TypeAwaitable::Never)
 }
 
-fn contains_non_awaitable_type(checker: &mut Checker, node: P<Node>, t: P<Type>) -> bool {
+fn contains_non_awaitable_type<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+    t: P<'db, Type<'db>>,
+) -> bool {
     union_type_parts(&t)
         .iter()
         .any(|&part| utils::needs_to_be_awaited(checker, node, part) == TypeAwaitable::Never)
 }
 
-fn is_iterable(checker: &mut Checker, t: P<Type>) -> bool {
+fn is_iterable<'db>(checker: &mut Checker<'db>, t: P<'db, Type<'db>>) -> bool {
     union_type_parts(&t).iter().all(|&part| {
         utils::get_well_known_symbol_property_of_type(checker, part, "iterator").is_some()
     })

@@ -12,10 +12,10 @@ use crate::astnav;
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) fn position_belongs_to_node(
-    candidate: P<Node>,
+pub(crate) fn position_belongs_to_node<'db>(
+    candidate: P<'db, Node<'db>>,
     position: u32,
-    file: P<SourceFile>,
+    file: P<'db, SourceFile<'db>>,
 ) -> bool {
     let candidate_pos = candidate.pos().expect_source("parsed nodes have source positions");
     assert!(candidate_pos <= position, "Expected candidate.pos <= position");
@@ -24,7 +24,10 @@ pub(crate) fn position_belongs_to_node(
 }
 
 // completednode.go:19
-fn is_completed_node(n: Option<P<Node>>, source_file: P<SourceFile>) -> bool {
+fn is_completed_node<'db>(
+    n: Option<P<'db, Node<'db>>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> bool {
     let Some(n) = n else {
         return false;
     };
@@ -164,9 +167,13 @@ fn is_completed_node(n: Option<P<Node>>, source_file: P<SourceFile>) -> bool {
 // completednode.go:162
 // Checks if node ends with 'expectedLastToken'.
 // If child at position 'length - 1' is 'SemicolonToken' it is skipped and 'expectedLastToken' is compared with child at position 'length - 2'.
-fn node_ends_with(n: P<Node>, expected_last_token: Kind, source_file: P<SourceFile>) -> bool {
+fn node_ends_with<'db>(
+    n: P<'db, Node<'db>>,
+    expected_last_token: Kind,
+    source_file: P<'db, SourceFile<'db>>,
+) -> bool {
     let last_child_node = get_last_visited_child(n, source_file);
-    let mut last_node_and_tokens: Vec<P<Node>> = Vec::new();
+    let mut last_node_and_tokens: Vec<P<'db, Node<'db>>> = Vec::new();
     let token_start_pos = match last_child_node {
         Some(c) => {
             last_node_and_tokens.push(c);
@@ -204,6 +211,10 @@ fn node_ends_with(n: P<Node>, expected_last_token: Kind, source_file: P<SourceFi
 }
 
 // completednode.go:194
-fn has_child_of_kind(containing_node: P<Node>, kind: Kind, source_file: P<SourceFile>) -> bool {
+fn has_child_of_kind<'db>(
+    containing_node: P<'db, Node<'db>>,
+    kind: Kind,
+    source_file: P<'db, SourceFile<'db>>,
+) -> bool {
     astnav::find_child_of_kind(containing_node, kind, source_file).is_some()
 }

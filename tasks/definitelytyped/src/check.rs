@@ -287,7 +287,8 @@ fn run_compiler(
                 });
             }
             if text.contains("$ExpectType") {
-                let ast = api.source_ast(snapshot, project_id, file_name)?;
+                let db = tsrs_ast::FileStorage::new(16384);
+                let ast = api.source_ast(&db, snapshot, project_id, file_name)?;
                 if !ast.file().is_declaration_file() {
                     check_assertions(
                         &mut api,
@@ -458,7 +459,7 @@ fn diagnostic_issue(dt: &Path, config: &str, diagnostic: &Value) -> Issue {
 
 fn check_assertions(
     api: &mut Api,
-    ast: &SourceAst,
+    ast: &SourceAst<'_>,
     snapshot: u64,
     project: u64,
     dt: &Path,
@@ -467,10 +468,10 @@ fn check_assertions(
     text: &str,
     outcome: &mut CompilerOutcome,
 ) -> Result<()> {
-    fn visit(
-        node: tsrs_api_codec::DecodedView<'_>,
+    fn visit<'db>(
+        node: tsrs_api_codec::DecodedView<'db, '_>,
         api: &mut Api,
-        ast: &SourceAst,
+        ast: &SourceAst<'db>,
         snapshot: u64,
         project: u64,
         config: &str,
@@ -686,10 +687,15 @@ impl TextIndex {
 // Port of lintCorsa's normalizedCorsaTypeToString: transform the parsed type
 // before printing, including nested unions and type literals.
 pub fn normalize_type(input: &str) -> String {
+    let storage = tsrs_ast::FileStorage::new(16384);
+    normalize_in(&storage, input)
+}
+fn normalize_in<'db>(db: tsrs_ast::Db<'db>, input: &str) -> String {
     let region = tsrs_core::arena::Region::new(64 << 10);
     let _scope = region.enter();
     let source = format!("declare var x: {input};");
     let file = tsrs_parser::parse_source_file(
+        db,
         SourceFileParseOptions {
             file_name: "/expect-type.ts".to_string(),
             path: TsPath::new("/expect-type.ts".to_string()),
@@ -720,66 +726,71 @@ pub fn normalize_type(input: &str) -> String {
         return input.to_string();
     };
     let printer = Rc::new(RefCell::new(tsrs_printer::new_printer(
+        db,
         tsrs_printer::PrinterOptions::default(),
         tsrs_printer::PrintHandlers::default(),
         None,
     )));
-    let factory = NodeFactory::default();
+    let factory = NodeFactory::fresh(db);
     let compare_printer = Rc::clone(&printer);
     let transform_factory = factory.clone();
-    let transform = Rc::new(move |visitor: &mut tsrs_ast::NodeVisitor, node: P<Node>| {
-        let node = visitor.visit_each_child(Some(node))?;
-        let print = |item| compare_printer.borrow_mut().emit(item, Some(file));
-        Some(match node.kind() {
-            Kind::LiteralType
-                if node.as_literal_type_node().literal().kind() == Kind::StringLiteral =>
-            {
-                let literal = node.as_literal_type_node().literal();
-                transform_factory.new_literal_type_node(
-                    transform_factory
-                        .new_string_literal(literal.as_string_literal().text(), TokenFlags::None),
-                )
-            }
-            Kind::UnionType => {
-                let mut parts = node.as_union_type_node().types().nodes().to_vec();
-                parts.sort_by_cached_key(|&item| print(item));
-                transform_factory
-                    .update_union_type_node(node, transform_factory.new_node_list(parts))
-            }
-            Kind::TypeLiteral => {
-                let members = node.as_type_literal_node().members().nodes();
-                if members.iter().all(|member| {
-                    matches!(member.kind(), Kind::PropertySignature | Kind::IndexSignature)
-                }) {
-                    let mut parts = members.to_vec();
+    let transform =
+        Rc::new(move |visitor: &mut tsrs_ast::NodeVisitor<'db>, node: P<'db, Node<'db>>| {
+            let node = visitor.visit_each_child(Some(node))?;
+            let print = |item| compare_printer.borrow_mut().emit(item, Some(file));
+            Some(match node.kind() {
+                Kind::LiteralType
+                    if node.as_literal_type_node().literal().kind() == Kind::StringLiteral =>
+                {
+                    let literal = node.as_literal_type_node().literal();
+                    transform_factory.new_literal_type_node(
+                        transform_factory.new_string_literal(
+                            literal.as_string_literal().text(),
+                            TokenFlags::None,
+                        ),
+                    )
+                }
+                Kind::UnionType => {
+                    let mut parts = node.as_union_type_node().types().nodes().to_vec();
                     parts.sort_by_cached_key(|&item| print(item));
                     transform_factory
-                        .update_type_literal_node(node, transform_factory.new_node_list(parts))
-                } else {
-                    node
+                        .update_union_type_node(node, transform_factory.new_node_list(parts))
                 }
-            }
-            Kind::TypeOperator
-                if node.as_type_operator_node().operator() == Kind::ReadonlyKeyword =>
-            {
-                let mut inner = node.as_type_operator_node().type_();
-                if inner.kind() == Kind::ArrayType {
-                    inner = inner.as_array_type_node().element_type();
-                    while inner.kind() == Kind::ParenthesizedType {
-                        inner = inner.as_parenthesized_type_node().type_();
+                Kind::TypeLiteral => {
+                    let members = node.as_type_literal_node().members().nodes();
+                    if members.iter().all(|member| {
+                        matches!(member.kind(), Kind::PropertySignature | Kind::IndexSignature)
+                    }) {
+                        let mut parts = members.to_vec();
+                        parts.sort_by_cached_key(|&item| print(item));
+                        transform_factory
+                            .update_type_literal_node(node, transform_factory.new_node_list(parts))
+                    } else {
+                        node
                     }
-                    transform_factory.new_type_reference_node(
-                        transform_factory.new_identifier("ReadonlyArray"),
-                        Some(transform_factory.new_node_list(vec![inner])),
-                    )
-                } else {
-                    node
                 }
-            }
-            _ => node,
-        })
-    });
-    let mut visitor = new_node_visitor(Some(transform), Some(factory), NodeVisitorHooks::default());
+                Kind::TypeOperator
+                    if node.as_type_operator_node().operator() == Kind::ReadonlyKeyword =>
+                {
+                    let mut inner = node.as_type_operator_node().type_();
+                    if inner.kind() == Kind::ArrayType {
+                        inner = inner.as_array_type_node().element_type();
+                        while inner.kind() == Kind::ParenthesizedType {
+                            inner = inner.as_parenthesized_type_node().type_();
+                        }
+                        transform_factory.new_type_reference_node(
+                            transform_factory.new_identifier("ReadonlyArray"),
+                            Some(transform_factory.new_node_list(vec![inner])),
+                        )
+                    } else {
+                        node
+                    }
+                }
+                _ => node,
+            })
+        });
+    let mut visitor =
+        new_node_visitor(db, Some(transform), Some(factory), NodeVisitorHooks::default());
     let transformed = visitor.visit_node(Some(type_node)).unwrap();
     printer.borrow_mut().emit(transformed, Some(file))
 }

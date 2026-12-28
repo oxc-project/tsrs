@@ -21,11 +21,17 @@ use super::json::obj;
 use super::params::{Params, SymbolReference};
 use super::setup::{SnapshotCtx, resolve_symbol_for_program};
 
-fn snapshot_ctx<'h>(host: &'h dyn CheckerHost, p: &Params) -> CheckerResult<SnapshotCtx<'h>> {
+fn snapshot_ctx<'db, 'h>(
+    host: &'h dyn CheckerHost<'db>,
+    p: &Params,
+) -> CheckerResult<SnapshotCtx<'db, 'h>> {
     SnapshotCtx::new(host, p.u64("snapshot")?, p.project()?)
 }
 
-fn program_of(snapshot: &Snapshot, project: Handle) -> CheckerResult<std::sync::Arc<Program>> {
+fn program_of<'db>(
+    snapshot: &Snapshot<'db>,
+    project: Handle,
+) -> CheckerResult<std::sync::Arc<Program<'db>>> {
     let proj = snapshot
         .project_collection
         .get_project_by_handle(project)
@@ -34,20 +40,20 @@ fn program_of(snapshot: &Snapshot, project: Handle) -> CheckerResult<std::sync::
 }
 
 /// Go `setupLanguageService`.
-fn language_service(
-    snapshot: &Arc<Snapshot>,
-    program: &Program,
+fn language_service<'db>(
+    snapshot: &Arc<Snapshot<'db>>,
+    program: &Program<'db>,
     project_handle: Handle,
     active_file: &str,
-) -> CheckerResult<tsrs_ls::LanguageService> {
+) -> CheckerResult<tsrs_ls::LanguageService<'db>> {
     let Some(proj) = snapshot.project_collection.get_project_by_handle(project_handle) else {
         return Err(CheckerError::client(format!("project {} not found", project_handle.0)));
     };
-    let host: Arc<dyn tsrs_ls::Host> = Arc::<Snapshot>::clone(snapshot);
+    let host: Arc<dyn tsrs_ls::Host> = Arc::<Snapshot<'db>>::clone(snapshot);
     Ok(tsrs_ls::new_language_service(LsProjectID(proj.id().0), program, host, active_file))
 }
 
-pub fn get_signature_usages(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_signature_usages(host: &dyn CheckerHost<'_>, p: &Params) -> CheckerResult<Value> {
     let sd = snapshot_ctx(host, p)?;
     let program = sd.program()?;
     let decl = super::host::resolve_program_node(host, &program, p.string("signatureDecl")?)?;
@@ -70,7 +76,10 @@ pub fn get_signature_usages(host: &dyn CheckerHost, p: &Params) -> CheckerResult
     Ok(Value::Array(out))
 }
 
-pub fn get_referenced_symbols_for_node(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_referenced_symbols_for_node(
+    host: &dyn CheckerHost<'_>,
+    p: &Params,
+) -> CheckerResult<Value> {
     let sd = snapshot_ctx(host, p)?;
     let program = sd.program()?;
     let node = super::host::resolve_program_node(host, &program, p.string("node")?)?;
@@ -113,7 +122,10 @@ pub fn get_referenced_symbols_for_node(host: &dyn CheckerHost, p: &Params) -> Ch
     Ok(Value::Array(out))
 }
 
-pub fn get_completions_at_position(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_completions_at_position<'db>(
+    host: &dyn CheckerHost<'db>,
+    p: &Params,
+) -> CheckerResult<Value> {
     let include_symbol = p.bool("includeSymbol")?;
     let mut ctx = host.context();
     if include_symbol {
@@ -129,10 +141,12 @@ pub fn get_completions_at_position(host: &dyn CheckerHost, p: &Params) -> Checke
             return Err(CheckerError::invalid("field \"triggerCharacter\": expected a string"));
         }
     };
-    let run = |snapshot: &Arc<Snapshot>,
-               program: &Program,
+    let run = |snapshot: &Arc<Snapshot<'db>>,
+               program: &Program<'db>,
                ctx: &Context|
-     -> CheckerResult<Result<Option<tsrs_ls::CompletionList>, tsrs_lsproto::Error>> {
+     -> CheckerResult<
+        Result<Option<tsrs_ls::CompletionList<'db>>, tsrs_lsproto::Error>,
+    > {
         let Some(source_file) =
             program.get_source_file(&file.to_file_name(program.get_current_directory()))
         else {
@@ -147,7 +161,7 @@ pub fn get_completions_at_position(host: &dyn CheckerHost, p: &Params) -> Checke
     };
 
     let program = sd.program()?;
-    let mut prepared: Option<Arc<Snapshot>> = None;
+    let mut prepared: Option<Arc<Snapshot<'db>>> = None;
     let mut result = run(&sd.scope.snapshot, &program, &ctx)?;
     if matches!(&result, Err(e) if tsrs_ls::is_err_needs_auto_imports(e)) {
         if include_symbol {
@@ -175,7 +189,7 @@ pub fn get_completions_at_position(host: &dyn CheckerHost, p: &Params) -> Checke
             }
         };
     }
-    let release_prepared = |prepared: Option<Arc<Snapshot>>| {
+    let release_prepared = |prepared: Option<Arc<Snapshot<'db>>>| {
         if let Some(s) = prepared {
             s.deref();
         }
@@ -242,7 +256,10 @@ pub fn get_completions_at_position(host: &dyn CheckerHost, p: &Params) -> Checke
 }
 
 /// Go `handleGetImportAdderEdits`.
-pub fn get_import_adder_edits(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
+pub fn get_import_adder_edits<'db>(
+    host: &dyn CheckerHost<'db>,
+    p: &Params,
+) -> CheckerResult<Value> {
     // Decode actions like Go's unmarshalling of `[]ImportAdderAction` (before the handler runs, so a decode
     // error consumes no snapshot): wrong JSON kinds are invalid requests; `null` elements and absent fields
     // are zero values. Semantic validation (unknown kind, missing symbol, unresolvable symbol) is a client
@@ -254,8 +271,8 @@ pub fn get_import_adder_edits(host: &dyn CheckerHost, p: &Params) -> CheckerResu
     }
 
     // Release the auto-import snapshot on every exit, including a panic in the import adder (Go: defer).
-    struct Release(Option<Arc<Snapshot>>);
-    impl Drop for Release {
+    struct Release<'db>(Option<Arc<Snapshot<'db>>>);
+    impl Drop for Release<'_> {
         fn drop(&mut self) {
             if let Some(s) = self.0.take() {
                 s.deref();
@@ -298,7 +315,9 @@ pub fn get_import_adder_edits(host: &dyn CheckerHost, p: &Params) -> CheckerResu
     })?;
     // Go `handleGetImportAdderEdits`: the per-action checks run inside the action loop, after the working
     // snapshot (possibly a fresh auto-import clone) exists.
-    let validate = |sd: &SnapshotCtx, program: &Program| -> CheckerResult<Vec<(P<Symbol>, bool)>> {
+    let validate = |sd: &SnapshotCtx<'db, '_>,
+                    program: &Program<'db>|
+     -> CheckerResult<Vec<(P<'db, Symbol<'db>>, bool)>> {
         let mut out = Vec::with_capacity(actions.len());
         out = actions.iter().enumerate().try_fold(out, |mut out, (i, action)| {
             match action.kind.as_str() {
@@ -323,7 +342,7 @@ pub fn get_import_adder_edits(host: &dyn CheckerHost, p: &Params) -> CheckerResu
     };
 
     let mut working = Arc::clone(&sd.scope.snapshot);
-    let mut prepared: Option<Arc<Snapshot>> = None;
+    let mut prepared: Option<Arc<Snapshot<'db>>> = None;
     let prepared_for_file = working.auto_import_registry().is_some_and(|r| {
         r.is_prepared_for_importing_file(
             source_file.file_name(),
@@ -357,14 +376,17 @@ pub fn get_import_adder_edits(host: &dyn CheckerHost, p: &Params) -> CheckerResu
     import_adder_edits(host, &sd, &working, &program, source_file, project_id, &validate)
 }
 
-fn import_adder_edits(
-    host: &dyn CheckerHost,
-    sd: &SnapshotCtx,
-    working: &Arc<Snapshot>,
-    program: &Program,
-    source_file: P<tsrs_ast::SourceFile>,
+fn import_adder_edits<'db>(
+    host: &dyn CheckerHost<'db>,
+    sd: &SnapshotCtx<'db, '_>,
+    working: &Arc<Snapshot<'db>>,
+    program: &Program<'db>,
+    source_file: P<'db, tsrs_ast::SourceFile<'db>>,
     project_id: LsProjectID,
-    validate: &dyn Fn(&SnapshotCtx, &Program) -> CheckerResult<Vec<(P<Symbol>, bool)>>,
+    validate: &dyn Fn(
+        &SnapshotCtx<'db, '_>,
+        &Program<'db>,
+    ) -> CheckerResult<Vec<(P<'db, Symbol<'db>>, bool)>>,
 ) -> CheckerResult<Value> {
     let Some(registry) = working.auto_import_registry() else {
         // Go returns before looking at the actions.
@@ -404,8 +426,8 @@ fn import_adder_edits(
 }
 
 /// Go `toAPITextEdits` (+ `originalTextOffset`): LSP line/character → original-text offsets → UTF-16.
-fn to_api_text_edits(
-    source_file: P<tsrs_ast::SourceFile>,
+fn to_api_text_edits<'db>(
+    source_file: P<'db, tsrs_ast::SourceFile<'db>>,
     edits: &[tsrs_lsproto::TextEdit],
 ) -> Value {
     let original = source_file.original_text();

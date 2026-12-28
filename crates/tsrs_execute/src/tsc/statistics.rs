@@ -128,7 +128,10 @@ fn memory_used_bytes() -> u64 {
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) fn statistics_from_program(input: &EmitInput, times: &CompileTimes) -> Statistics {
+pub(crate) fn statistics_from_program(
+    input: &EmitInput<'_, '_>,
+    times: &CompileTimes,
+) -> Statistics {
     let program = input.program;
     Statistics {
         is_aggregate: false,

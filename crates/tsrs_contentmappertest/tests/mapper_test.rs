@@ -9,7 +9,7 @@ use tsrs_core::context::Context;
 
 use tsrs_contentmapper::{Definition, Manifest, Mapper, ProjectSpec, Request, Spawner, new_host};
 use tsrs_contentmappertest::{DECLARED_OPTIONS, PACKAGE_NAME, TRANSFORMING_MAPPER, serve};
-use tsrs_core::{CompilerOptions, Locale, P, ScriptTarget};
+use tsrs_core::{CompilerOptions, Locale, ScriptTarget};
 use tsrs_ipc::{Closer, ReadWriteCloser};
 
 // helperEnv, when set, makes the test binary act as the mapper subprocess instead of running tests. This
@@ -79,7 +79,7 @@ fn test_out_of_process() {
     let mappers: Arc<[Mapper]> = Arc::from([test_mapper()]);
     let request = transform_request();
     let compiler_options =
-        P::new(CompilerOptions { target: ScriptTarget::ES2020, ..Default::default() });
+        Arc::new(CompilerOptions { target: ScriptTarget::ES2020, ..Default::default() });
     let project = host
         .project(ProjectSpec {
             config_file_name: "/tsconfig.json".to_string(),
@@ -88,7 +88,8 @@ fn test_out_of_process() {
         })
         .unwrap();
 
-    let result = project.transform(&mappers[0], request).unwrap();
+    let graph = tsrs_core::arena::GraphArena::new(4096);
+    let result = project.transform(&graph, &mappers[0], request).unwrap();
     assert!(result.text.contains("export const version = 7;"), "got {:?}", result.text);
     assert!(result.mappings.is_some());
     project.close().unwrap();

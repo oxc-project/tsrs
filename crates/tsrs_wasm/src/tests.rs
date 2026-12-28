@@ -73,7 +73,10 @@ fn json_reply_matches_the_api_encoder() {
         })
     };
     let sys = Arc::new(sys::WasmSys::new("/p", true, false, Some(sink), Box::new(std::io::sink())));
+    let config = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config);
     let result = tsrs_execute::execute::command_line_shared(
+        db,
         &tsrs_compiler::Context::default(),
         Arc::<sys::WasmSys>::clone(&sys),
         vec!["a.ts".into(), "--noEmit".into(), "--unknownOption".into()],
@@ -163,7 +166,10 @@ fn emit_through_the_host_matches_native() {
         start: std::time::Instant::now(),
     });
     let weak = Arc::downgrade(&native);
+    let config = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config);
     let native_status = tsrs_execute::execute::command_line_shared(
+        db,
         &tsrs_compiler::Context::default(),
         native,
         vec!["-p".into(), ".".into()],

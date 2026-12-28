@@ -30,17 +30,17 @@ use crate::watch::{
 // configFileRegistryBuilder tracks changes made on top of a previous
 // configFileRegistry, producing a new clone with `finalize()` after
 // all changes have been made.
-pub struct ConfigFileRegistryBuilder {
+pub struct ConfigFileRegistryBuilder<'db> {
     has_relative_pattern_capability: bool,
     fs: Arc<SourceFS>,
     is_open_file: Box<dyn Fn(&Path) -> bool + Send + Sync>,
-    extended_config_cache: Arc<ExtendedConfigCache>,
+    extended_config_cache: Arc<ExtendedConfigCache<'db>>,
     snapshot_id: u64,
     session_options: Arc<SessionOptions>,
     custom_config_file_name: String,
 
-    base: Arc<ConfigFileRegistry>,
-    pub(crate) configs: dirty::SyncMap<Path, ConfigFileEntry>,
+    base: Arc<ConfigFileRegistry<'db>>,
+    pub(crate) configs: dirty::SyncMap<Path, ConfigFileEntry<'db>>,
     config_file_names: dirty::Map<Path, ConfigFileNames>,
     custom_config_file_name_changed: bool,
     // Go: contentMappersMu + allConfiguredContentMappers.
@@ -48,17 +48,17 @@ pub struct ConfigFileRegistryBuilder {
 }
 
 // configfileregistrybuilder.go:44
-pub fn new_config_file_registry_builder(
+pub fn new_config_file_registry_builder<'db>(
     has_relative_pattern_capability: bool,
     fs: Arc<SnapshotFSBuilder>,
     is_open_file: Box<dyn Fn(&Path) -> bool + Send + Sync>,
-    old_config_file_registry: Arc<ConfigFileRegistry>,
-    extended_config_cache: Arc<ExtendedConfigCache>,
+    old_config_file_registry: Arc<ConfigFileRegistry<'db>>,
+    extended_config_cache: Arc<ExtendedConfigCache<'db>>,
     snapshot_id: u64,
     session_options: Arc<SessionOptions>,
     custom_config_file_name: &str,
     _logger: &LogTree,
-) -> ConfigFileRegistryBuilder {
+) -> ConfigFileRegistryBuilder<'db> {
     let to_path = Arc::clone(&fs.to_path);
     ConfigFileRegistryBuilder {
         has_relative_pattern_capability,
@@ -99,7 +99,7 @@ fn copy_set_into<T: std::hash::Hash + Eq + Clone>(
     dst
 }
 
-impl ConfigFileRegistryBuilder {
+impl<'db> ConfigFileRegistryBuilder<'db> {
     fn to_path(&self, file_name: &str) -> Path {
         self.fs.to_path(file_name)
     }
@@ -107,8 +107,8 @@ impl ConfigFileRegistryBuilder {
     // configfileregistrybuilder.go:74
     // Finalize creates a new configFileRegistry based on the changes made in the builder.
     // If no changes were made, it returns the original base registry.
-    pub(crate) fn finalize(&self) -> Arc<ConfigFileRegistry> {
-        let mut new_registry: Option<ConfigFileRegistry> = None;
+    pub(crate) fn finalize(&self) -> Arc<ConfigFileRegistry<'db>> {
+        let mut new_registry: Option<ConfigFileRegistry<'db>> = None;
 
         let (configs, changed_configs) = self.configs.finalize();
         if changed_configs {
@@ -138,7 +138,7 @@ impl ConfigFileRegistryBuilder {
     fn content_mappers(&self) -> Arc<ConfiguredContentMappers> {
         let mut mappers = self.all_configured_content_mappers.lock().unwrap();
         if mappers.is_none() {
-            let mut command_lines: Vec<P<ParsedCommandLine>> = Vec::new();
+            let mut command_lines: Vec<P<'db, ParsedCommandLine<'db>>> = Vec::new();
             self.configs.range(|entry| {
                 if let Some(command_line) = entry.value().and_then(|v| v.command_line) {
                     command_lines.push(command_line);
@@ -158,17 +158,22 @@ impl ConfigFileRegistryBuilder {
     // configfileregistrybuilder.go:125
     pub(crate) fn find_or_acquire_config_for_file(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         config_file_name: &str,
         config_file_path: &Path,
         file_path: &Path,
         load_kind: ProjectLoadKind,
         logger: &LogTree,
-    ) -> Option<P<ParsedCommandLine>> {
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
         match load_kind {
             ProjectLoadKind::Find => self.configs.load(config_file_path)?.value()?.command_line,
-            ProjectLoadKind::Create => {
-                self.acquire_config_for_file(config_file_name, config_file_path, file_path, logger)
-            }
+            ProjectLoadKind::Create => self.acquire_config_for_file(
+                db,
+                config_file_name,
+                config_file_path,
+                file_path,
+                logger,
+            ),
         }
     }
 
@@ -178,7 +183,8 @@ impl ConfigFileRegistryBuilder {
     // Change() method of a dirty map entry.
     fn reload_if_needed(
         &self,
-        entry: &mut ConfigFileEntry,
+        db: tsrs_compiler::ProgramDb<'db>,
+        entry: &mut ConfigFileEntry<'db>,
         file_name: &str,
         path: &Path,
         logger: &LogTree,
@@ -187,21 +193,22 @@ impl ConfigFileRegistryBuilder {
         match entry.pending_reload {
             PendingReload::FileNames => {
                 logger.log(&format!("Reloading file names for config: {file_name}"));
-                entry.command_line = Some(P::new(
+                entry.command_line = Some(db.store_config(
                     entry.command_line.unwrap().reload_file_names_of_parsed_command_line(&*self.fs),
                 ));
             }
             PendingReload::Full => {
                 logger.log(&format!("Loading config file: {file_name}"));
                 let (command_line, _) = tsoptions::get_parsed_command_line_of_config_file_path(
+                    db,
                     file_name,
                     path.clone(),
                     None,
                     None, /*optionsRaw*/
                     self,
-                    Some(self as &dyn ExtendedConfigCacheTrait),
+                    Some(self as &dyn ExtendedConfigCacheTrait<'db>),
                 );
-                entry.command_line = command_line.map(P::new);
+                entry.command_line = command_line.map(|value| db.store_config(value));
                 self.update_extending_configs(path, entry.command_line, old_command_line);
                 self.update_root_files_watch(file_name, entry);
                 logger.log("Finished loading config file");
@@ -216,8 +223,8 @@ impl ConfigFileRegistryBuilder {
     fn update_extending_configs(
         &self,
         extending_config_path: &Path,
-        new_command_line: Option<P<ParsedCommandLine>>,
-        old_command_line: Option<P<ParsedCommandLine>>,
+        new_command_line: Option<P<'db, ParsedCommandLine<'db>>>,
+        old_command_line: Option<P<'db, ParsedCommandLine<'db>>>,
     ) {
         let mut new_extended_config_paths: Set<Path> = Set::default();
         if let Some(new_command_line) = new_command_line {
@@ -275,7 +282,7 @@ impl ConfigFileRegistryBuilder {
     }
 
     // configfileregistrybuilder.go:217
-    fn update_root_files_watch(&self, file_name: &str, entry: &mut ConfigFileEntry) {
+    fn update_root_files_watch(&self, file_name: &str, entry: &mut ConfigFileEntry<'db>) {
         let Some(root_files_watch) = &entry.root_files_watch else {
             return;
         };
@@ -373,11 +380,12 @@ impl ConfigFileRegistryBuilder {
     // by an eventual `releaseConfigForProject` call with the same project.
     pub(crate) fn acquire_config_for_project(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         file_name: &str,
         path: &Path,
         project: &ID,
         logger: &LogTree,
-    ) -> Option<P<ParsedCommandLine>> {
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
         let (entry, _) = self.configs.load_or_store(
             path.clone(),
             Shared::new(new_config_file_entry(self.has_relative_pattern_capability, file_name)),
@@ -399,7 +407,8 @@ impl ConfigFileRegistryBuilder {
                         .get_or_insert_with(FxHashSet::default)
                         .insert(project.clone());
                 }
-                content_mappers_changed = self.reload_if_needed(config, file_name, path, logger);
+                content_mappers_changed =
+                    self.reload_if_needed(db, config, file_name, path, logger);
             },
         );
         if content_mappers_changed {
@@ -415,11 +424,12 @@ impl ConfigFileRegistryBuilder {
     // should be accompanied by an eventual `releaseConfigForOpenFile` call with the same open file.
     fn acquire_config_for_file(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         config_file_name: &str,
         config_file_path: &Path,
         file_path: &Path,
         logger: &LogTree,
-    ) -> Option<P<ParsedCommandLine>> {
+    ) -> Option<P<'db, ParsedCommandLine<'db>>> {
         let (entry, _) = self.configs.load_or_store(
             config_file_path.clone(),
             Shared::new(new_config_file_entry(
@@ -447,7 +457,7 @@ impl ConfigFileRegistryBuilder {
                         .insert(file_path.clone());
                 }
                 content_mappers_changed =
-                    self.reload_if_needed(config, config_file_name, config_file_path, logger);
+                    self.reload_if_needed(db, config, config_file_name, config_file_path, logger);
             },
         );
         if content_mappers_changed {
@@ -822,7 +832,7 @@ impl ConfigFileRegistryBuilder {
 
     // configfileregistrybuilder.go:642
     fn handle_config_change(
-        entry: &Arc<SyncMapEntry<Path, ConfigFileEntry>>,
+        entry: &Arc<SyncMapEntry<Path, ConfigFileEntry<'db>>>,
         logger: &LogTree,
     ) -> Option<FxHashSet<ID>> {
         let mut affected_projects = None;
@@ -1019,8 +1029,8 @@ impl ConfigFileRegistryBuilder {
 }
 
 // configfileregistrybuilder.go:656
-fn content_mapper_manifest_path(
-    command_line: Option<P<ParsedCommandLine>>,
+fn content_mapper_manifest_path<'db>(
+    command_line: Option<P<'db, ParsedCommandLine<'db>>>,
     to_path: impl Fn(&str) -> Path,
     path: &Path,
 ) -> bool {
@@ -1036,7 +1046,7 @@ fn content_mapper_manifest_path(
     })
 }
 
-impl ParseConfigHost for ConfigFileRegistryBuilder {
+impl ParseConfigHost for ConfigFileRegistryBuilder<'_> {
     // configfileregistrybuilder.go:794
     fn fs(&self) -> &dyn FS {
         &*self.fs
@@ -1078,7 +1088,29 @@ impl ParseConfigHost for ConfigFileRegistryBuilder {
     }
 }
 
-impl ExtendedConfigCacheTrait for ConfigFileRegistryBuilder {
+impl<'db> ExtendedConfigCacheTrait<'db> for ConfigFileRegistryBuilder<'db> {
+    fn get_extended_config(
+        &self,
+        file_name: &str,
+        path: &Path,
+        resolution_stack: &[Path],
+        host: &dyn ParseConfigHost,
+    ) -> P<'db, tsoptions::ExtendedConfigCacheEntry<'db>> {
+        ExtendedConfigLookup {
+            fs: Arc::clone(&self.fs),
+            extended_config_cache: Arc::clone(&self.extended_config_cache),
+            snapshot_id: self.snapshot_id,
+        }
+        .get_extended_config(file_name, path, resolution_stack, host)
+    }
+}
+#[derive(Clone)]
+pub struct ExtendedConfigLookup<'db> {
+    fs: Arc<SourceFS>,
+    extended_config_cache: Arc<ExtendedConfigCache<'db>>,
+    snapshot_id: u64,
+}
+impl<'db> ExtendedConfigCacheTrait<'db> for ExtendedConfigLookup<'db> {
     // configfileregistrybuilder.go:812
     fn get_extended_config(
         &self,
@@ -1086,7 +1118,7 @@ impl ExtendedConfigCacheTrait for ConfigFileRegistryBuilder {
         path: &Path,
         resolution_stack: &[Path],
         host: &dyn ParseConfigHost,
-    ) -> P<tsoptions::ExtendedConfigCacheEntry> {
+    ) -> P<'db, tsoptions::ExtendedConfigCacheEntry<'db>> {
         let mut content = String::new();
         if let Some(fh) = self.fs.get_file_by_path(file_name, path) {
             content = fh.content().to_string();
@@ -1098,7 +1130,7 @@ impl ExtendedConfigCacheTrait for ConfigFileRegistryBuilder {
             fs: self.fs.source(),
             resolution_stack: resolution_stack.to_vec(),
             host,
-            cache: self,
+            cache: self.clone(),
         };
         let entry = self.extended_config_cache.load_and_acquire(path, self.snapshot_id, &args);
         // microsoft/TypeScript#65304: a cache hit makes this snapshot an owner of `path` only, but the configs the entry

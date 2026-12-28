@@ -120,7 +120,7 @@ fn is_valid_simple_literal_pattern(pattern: &str) -> bool {
     true
 }
 
-fn extract_regex_literal_pattern(node: P<Node>) -> &'static str {
+fn extract_regex_literal_pattern<'db>(node: P<'db, Node<'db>>) -> &'db str {
     if node.kind() != Kind::RegularExpressionLiteral {
         return "";
     }
@@ -138,7 +138,7 @@ fn extract_regex_literal_pattern(node: P<Node>) -> &'static str {
     pattern
 }
 
-fn extract_reg_exp_constructor_pattern(node: P<Node>) -> &'static str {
+fn extract_reg_exp_constructor_pattern<'db>(node: P<'db, Node<'db>>) -> &'db str {
     if node.kind() != Kind::NewExpression {
         return "";
     }
@@ -164,7 +164,10 @@ fn extract_reg_exp_constructor_pattern(node: P<Node>) -> &'static str {
     pattern
 }
 
-fn resolve_regex_pattern(checker: &mut Checker, node: P<Node>) -> Cow<'static, [u8]> {
+fn resolve_regex_pattern<'db>(
+    checker: &mut Checker<'db>,
+    node: P<'db, Node<'db>>,
+) -> Cow<'db, [u8]> {
     let pattern = extract_regex_literal_pattern(node);
     if !pattern.is_empty() {
         return Cow::Borrowed(pattern.as_bytes());
@@ -180,7 +183,7 @@ fn resolve_regex_pattern(checker: &mut Checker, node: P<Node>) -> Cow<'static, [
     tsrs_core::stringutil::js_string_as_wtf8(extract_reg_exp_constructor_pattern(initializer))
 }
 
-fn has_same_parameters(decl_a: P<Node>, decl_b: P<Node>) -> bool {
+fn has_same_parameters<'db>(decl_a: P<'db, Node<'db>>, decl_b: P<'db, Node<'db>>) -> bool {
     if !ast::is_function_like(decl_a) || !ast::is_function_like(decl_b) {
         return false;
     }
@@ -205,7 +208,10 @@ fn has_same_parameters(decl_a: P<Node>, decl_b: P<Node>) -> bool {
     })
 }
 
-fn index_of_has_compatible_includes(checker: &mut Checker, symbol: P<Symbol>) -> bool {
+fn index_of_has_compatible_includes<'db>(
+    checker: &mut Checker<'db>,
+    symbol: P<'db, Symbol<'db>>,
+) -> bool {
     if symbol.declarations().is_empty() {
         return false;
     }
@@ -224,7 +230,7 @@ fn index_of_has_compatible_includes(checker: &mut Checker, symbol: P<Symbol>) ->
     })
 }
 
-fn is_number_literal(node: P<Node>, value: i64) -> bool {
+fn is_number_literal<'db>(node: P<'db, Node<'db>>, value: i64) -> bool {
     if node.kind() == Kind::NumericLiteral {
         return node.as_numeric_literal().text().parse::<i64>() == Ok(value);
     }
@@ -244,7 +250,7 @@ fn is_number_literal(node: P<Node>, value: i64) -> bool {
     false
 }
 
-fn is_positive_check(node: P<Node>) -> bool {
+fn is_positive_check<'db>(node: P<'db, Node<'db>>) -> bool {
     let binary = node.as_binary_expression();
     match binary.operator_token.kind() {
         Kind::ExclamationEqualsEqualsToken
@@ -255,7 +261,7 @@ fn is_positive_check(node: P<Node>) -> bool {
     }
 }
 
-fn is_negative_check(node: P<Node>) -> bool {
+fn is_negative_check<'db>(node: P<'db, Node<'db>>) -> bool {
     let binary = node.as_binary_expression();
     match binary.operator_token.kind() {
         Kind::EqualsEqualsEqualsToken | Kind::EqualsEqualsToken | Kind::LessThanEqualsToken => {
@@ -267,7 +273,7 @@ fn is_negative_check(node: P<Node>) -> bool {
 }
 
 impl PreferIncludes {
-    fn check_call(node: P<Node>, context: &mut RuleContext<'_>) {
+    fn check_call<'db>(node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let expression = node.as_call_expression().expression;
         if expression.kind() != Kind::PropertyAccessExpression {
             return;
@@ -329,7 +335,7 @@ impl PreferIncludes {
         });
     }
 
-    fn check_binary(node: P<Node>, context: &mut RuleContext<'_>) {
+    fn check_binary<'db>(node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         let binary = node.as_binary_expression();
         let left = binary.left;
         if left.kind() != Kind::CallExpression {
@@ -388,12 +394,12 @@ impl PreferIncludes {
     }
 }
 
-impl Rule for PreferIncludes {
+impl<'db> Rule<'db> for PreferIncludes {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::CallExpression | Kind::BinaryExpression))
     }
 
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
         match node.kind() {
             Kind::CallExpression => Self::check_call(node, context),
             Kind::BinaryExpression => Self::check_binary(node, context),

@@ -17,29 +17,39 @@ fn in_child(test: &str) -> bool {
         )
 }
 
-fn bind_program<const N: usize>(ctx: &Context, files: [(&str, &str); N]) -> Arc<Program> {
+fn bind_program<'db, const N: usize>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    ctx: &Context,
+    files: [(&str, &str); N],
+) -> Arc<Program<'db>> {
     let config = new_parsed_command_line(
-        P::new(CompilerOptions {
-            no_lib: Tristate::True,
-            checkers: Some(2),
-            types: Some(Vec::new()),
-            ..Default::default()
-        }),
+        P::new_owned(
+            db,
+            CompilerOptions {
+                no_lib: Tristate::True,
+                checkers: Some(2),
+                types: Some(Vec::new()),
+                ..Default::default()
+            },
+        ),
         files.iter().map(|(path, _)| (*path).to_string()).collect(),
         Vec::new(),
         tspath::ComparePathsOptions::default(),
     );
     let host =
-        new_compiler_host("/", Arc::new(vfstest::from_map(files, true)), "", None, None, None);
-    let mut options = ProgramOptions::new(P::new(config), host);
+        new_compiler_host(db, "/", Arc::new(vfstest::from_map(files, true)), "", None, None, None);
+    let mut options = ProgramOptions::new(db.store_config(config), host);
     options.single_threaded = Tristate::False;
-    let program = new_program(ctx, options).unwrap();
+    let program = new_program(db, ctx, options).unwrap();
     program.bind_source_files();
     program
 }
 
 #[test]
 fn checker_forks_share_a_frozen_seed() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     if !in_child("sharedgraph_test::checker_forks_share_a_frozen_seed") {
         return;
     }
@@ -51,7 +61,7 @@ fn checker_forks_share_a_frozen_seed() {
         ("/b.ts", "const b: Wrap<Row> = { name: { value: 'y' }, id: { value: 2 } };"),
     ];
     let ctx = Context::default();
-    let program = bind_program(&ctx, files);
+    let program = bind_program(db, &ctx, files);
     for _ in 0..2 {
         let diagnostics = program.get_semantic_diagnostics(&ctx, None);
         assert_eq!(diagnostics, []);
@@ -71,70 +81,74 @@ fn checker_forks_share_a_frozen_seed() {
 
 #[test]
 fn lazy_member_slots_are_local_to_each_fork() {
-    if !in_child("sharedgraph_test::lazy_member_slots_are_local_to_each_fork") {
-        return;
-    }
-    let files = [(
-        "/pair.ts",
-        "interface Pair<T> { (arg: T): void; ready: T; pending: T }
+    fn run<'db>(db: tsrs_compiler::ProgramDb<'db>) {
+        if !in_child("sharedgraph_test::lazy_member_slots_are_local_to_each_fork") {
+            return;
+        }
+        let files = [(
+            "/pair.ts",
+            "interface Pair<T> { (arg: T): void; ready: T; pending: T }
          declare const pair: Pair<string>;
          interface Empty<T> {}
          declare const empty: Empty<string>;",
-    )];
-    let program = bind_program(&Context::default(), files);
-    let file = program.get_source_file("/pair.ts").unwrap();
-    let annotation = |i: usize| {
-        file.statements().nodes()[i]
-            .as_variable_statement()
-            .declaration_list
-            .as_variable_declaration_list()
-            .declarations
-            .nodes()[0]
-            .type_node()
-            .unwrap()
-    };
+        )];
+        let program = bind_program(db, &Context::default(), files);
+        let file = program.get_source_file("/pair.ts").unwrap();
+        let annotation = |i: usize| {
+            file.statements().nodes()[i]
+                .as_variable_statement()
+                .declaration_list
+                .as_variable_declaration_list()
+                .declarations
+                .nodes()[0]
+                .type_node()
+                .unwrap()
+        };
 
-    // Resolve just one member so the seed owns a partially filled slot array.
-    let region = tsrs_core::arena::Region::new_scratch(1 << 20);
-    let (seed, pair, ready, empty) = {
-        let _scope = region.enter();
-        set_seed_thread(true);
-        let mut seed = tsrs_checker::new_checker(program.checker_host());
-        seed.seed_mode = true;
-        let _overlay = enter_overlay(&seed.overlay);
-        let pair = seed.get_type_from_type_node(annotation(1));
-        let ready = seed.get_property_of_type(pair, "ready").unwrap();
-        let empty = seed.get_type_from_type_node(annotation(3));
-        assert_eq!(seed.get_properties_of_type(empty), []);
-        seed.seed_mode = false;
-        set_seed_thread(false);
-        (seed, pair, ready, empty)
-    };
-    drop(region);
-    let mut seed = seed.freeze_seed();
-    assert!(frozen(pair.get()));
-    assert!(frozen(ready.get()));
+        // Resolve just one member so the seed owns a partially filled slot array.
+        let region = tsrs_core::arena::Region::new_scratch(1 << 20);
+        let (seed, pair, ready, empty) = {
+            let _scope = region.enter();
+            set_seed_thread(true);
+            let mut seed = tsrs_checker::new_checker(db, program.checker_host());
+            seed.seed_mode = true;
+            let _overlay = enter_overlay(&seed.overlay);
+            let pair = seed.get_type_from_type_node(annotation(1));
+            let ready = seed.get_property_of_type(pair, "ready").unwrap();
+            let empty = seed.get_type_from_type_node(annotation(3));
+            assert_eq!(seed.get_properties_of_type(empty), []);
+            seed.seed_mode = false;
+            set_seed_thread(false);
+            (seed, pair, ready, empty)
+        };
+        drop(region);
+        let mut seed = seed.freeze_seed();
+        assert!(frozen(pair.get()));
+        assert!(frozen(ready.get()));
 
-    let lookup = |fork: &mut Checker| {
-        let _overlay = enter_overlay(&fork.overlay);
-        assert_eq!(fork.get_property_of_type(pair, "ready"), Some(ready));
-        let pending = fork.get_property_of_type(pair, "pending").unwrap();
-        assert!(!frozen(pending.get()));
-        // The call signature already needed a record in the seed, but the
-        // completed property list belongs to this fork.
-        let properties = fork.get_properties_of_type(pair);
-        assert_eq!(properties.len(), 2);
-        assert!(properties.contains(&ready));
-        assert!(properties.contains(&pending));
-        assert!(std::ptr::eq(properties, fork.get_properties_of_type(pair)));
-        assert_eq!(fork.get_properties_of_type(empty), []);
-        pending
-    };
-    let mut first = Checker::fork(&mut seed);
-    let mut second = Checker::fork(&mut seed);
-    let a = lookup(&mut first);
-    let b = lookup(&mut second);
-    assert_ne!(a, b, "a fork reused another fork's instantiated member");
-    assert_eq!(lookup(&mut first), a);
-    assert_eq!(lookup(&mut second), b);
+        let lookup = |fork: &mut Checker<'db>| {
+            let _overlay = enter_overlay(&fork.overlay);
+            assert_eq!(fork.get_property_of_type(pair, "ready"), Some(ready));
+            let pending = fork.get_property_of_type(pair, "pending").unwrap();
+            assert!(!frozen(pending.get()));
+            // The call signature already needed a record in the seed, but the
+            // completed property list belongs to this fork.
+            let properties = fork.get_properties_of_type(pair);
+            assert_eq!(properties.len(), 2);
+            assert!(properties.contains(&ready));
+            assert!(properties.contains(&pending));
+            assert!(std::ptr::eq(properties, fork.get_properties_of_type(pair)));
+            assert_eq!(fork.get_properties_of_type(empty), []);
+            pending
+        };
+        let mut first = Checker::fork(&mut seed);
+        let mut second = Checker::fork(&mut seed);
+        let a = lookup(&mut first);
+        let b = lookup(&mut second);
+        assert_ne!(a, b, "a fork reused another fork's instantiated member");
+        assert_eq!(lookup(&mut first), a);
+        assert_eq!(lookup(&mut second), b);
+    }
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    run(&tsrs_compiler::ProgramStorage::new(&config_storage));
 }

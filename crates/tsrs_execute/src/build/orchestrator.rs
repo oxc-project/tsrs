@@ -38,34 +38,40 @@ use crate::watchmanager::{self, DirWatchSet, WatchManager};
 // against Go's 4 x 4, instead of -17% for +48% (notes/perf-build-fast-defaults.md).
 const FAST_BUILD_CHECKERS_PER_CORE: i64 = 2;
 
-pub struct Options {
+pub struct Options<'db> {
     pub sys: SystemRef<'static>,
-    pub command: Arc<ParsedBuildCommandLine>,
+    pub command: Arc<ParsedBuildCommandLine<'db>>,
     pub testing: Option<&'static dyn CommandLineTesting>,
 }
 
 #[derive(Default)]
-pub struct OrchestratorResult {
+pub struct OrchestratorResult<'db> {
     pub status: Option<ExitStatus>,
-    pub errors: Option<Vec<P<Diagnostic>>>,
+    pub errors: Option<Vec<P<'db, Diagnostic<'db>>>>,
     pub statistics: Statistics,
     pub files_to_delete: Option<Vec<String>>,
 }
 
-impl OrchestratorResult {
+impl<'db> OrchestratorResult<'db> {
     pub(crate) fn status(&self) -> ExitStatus {
         self.status.unwrap_or(ExitStatus::Success)
     }
 
     // orchestrator.go:39
-    fn report_with_files_to_delete(&mut self, o: &Orchestrator, report_files_to_delete: bool) {
-        self.report(o, report_files_to_delete, ErrorSummary::default());
+    fn report_with_files_to_delete(
+        &mut self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        o: &Orchestrator<'db>,
+        report_files_to_delete: bool,
+    ) {
+        self.report(db, o, report_files_to_delete, ErrorSummary::default());
     }
 
     // orchestrator.go:43
     fn report(
         &mut self,
-        o: &Orchestrator,
+        db: tsrs_compiler::ProgramDb<'db>,
+        o: &Orchestrator<'db>,
         report_files_to_delete: bool,
         mut summary: ErrorSummary,
     ) {
@@ -74,11 +80,13 @@ impl OrchestratorResult {
                 let errors = self.errors.as_ref().map_or(0, Vec::len);
                 watch_status_reporter(if errors == 1 {
                     new_compiler_diagnostic(
+                        db,
                         &diagnostics::FOUND_1_ERROR_WATCHING_FOR_FILE_CHANGES,
                         &[],
                     )
                 } else {
                     new_compiler_diagnostic(
+                        db,
                         &diagnostics::FOUND_0_ERRORS_WATCHING_FOR_FILE_CHANGES,
                         &[&errors],
                     )
@@ -101,6 +109,7 @@ impl OrchestratorResult {
                 let _ = write!(file_list, "\r\n * {file}");
             }
             o.create_builder_status_reporter(None)(new_compiler_diagnostic(
+                db,
                 &diagnostics::A_NON_DRY_BUILD_WOULD_DELETE_THE_FOLLOWING_FILES_COLON_0,
                 &[&file_list],
             ));
@@ -115,10 +124,10 @@ impl OrchestratorResult {
     }
 }
 
-pub struct Orchestrator {
-    pub(crate) opts: Options,
+pub struct Orchestrator<'db> {
+    pub(crate) opts: Options<'db>,
     pub(crate) compare_paths_options: ComparePathsOptions,
-    pub(crate) host: Arc<HostImpl>,
+    pub(crate) host: Arc<HostImpl<'db>>,
 
     // contentMapperHost transforms content-mapped files; it is created once per build session (when
     // enabled) and shared across all projects so mapper processes are consolidated. It closes itself when
@@ -127,9 +136,9 @@ pub struct Orchestrator {
     pub(crate) content_mapper_host: Mutex<Option<Arc<dyn tsrs_contentmapper::Host>>>,
 
     // order generation result
-    pub tasks: Mutex<FxHashMap<Path, Arc<BuildTask>>>,
+    pub tasks: Mutex<FxHashMap<Path, Arc<BuildTask<'db>>>>,
     pub order: Mutex<Vec<String>>,
-    errors: Mutex<Vec<P<Diagnostic>>>,
+    errors: Mutex<Vec<P<'db, Diagnostic<'db>>>>,
     graph_generated: AtomicBool,
     // Set when a builder thread panicked (see range_tasks).
     pub(crate) aborted: AtomicBool,
@@ -143,13 +152,13 @@ pub struct Orchestrator {
 
     summary_options: Option<FormattingOptions>,
     // Watch mode: the status lines ("Found N errors. Watching for file changes.") and the directory watches.
-    watch_status_reporter: Option<DiagnosticReporter<'static>>,
+    watch_status_reporter: Option<DiagnosticReporter<'db, 'db>>,
     wm: Arc<WatchManager>,
     // tsrs-only, watch mode: frees the programs the tasks replace and the files nothing refers to (watchmem.rs). Other
     // CLI builds: the programs of the built tasks (`frees_built_programs`).
-    pub(crate) freer: crate::watchmem::Freer,
+    pub(crate) freer: crate::watchmem::Freer<'db>,
     // tsrs-only, watch mode: the background computation of the tasks' placeholder signatures (`start_signature_job`).
-    signature_job: Mutex<Option<(tsrs_core::context::CancelFunc, std::thread::JoinHandle<()>)>>,
+    signature_job: Mutex<Option<(tsrs_core::context::CancelFunc, std::sync::mpsc::Receiver<()>)>>,
 
     // order sorted by dependency depth, to reduce how often builders block on upstream projects
     schedule_order: Mutex<Vec<String>>,
@@ -202,8 +211,8 @@ impl Drop for CheckerReservation<'_> {
     }
 }
 
-impl Orchestrator {
-    pub(crate) fn host(&self) -> &HostImpl {
+impl<'db> Orchestrator<'db> {
+    pub(crate) fn host(&self) -> &HostImpl<'db> {
         &self.host
     }
 
@@ -268,7 +277,7 @@ impl Orchestrator {
     // Only Go tests call it (graph_test.go), and those are not ported.
 
     // orchestrator.go:171
-    pub(crate) fn get_task(&self, path: &Path) -> Arc<BuildTask> {
+    pub(crate) fn get_task(&self, path: &Path) -> Arc<BuildTask<'db>> {
         match self.tasks.lock().unwrap().get(path) {
             Some(task) => Arc::clone(task),
             None => panic!("No build task found for {}", path.as_str()),
@@ -280,7 +289,7 @@ impl Orchestrator {
     fn create_build_tasks(
         &self,
         ctx: &Context,
-        old_tasks: Option<&FxHashMap<Path, Arc<BuildTask>>>,
+        old_tasks: Option<&FxHashMap<Path, Arc<BuildTask<'db>>>>,
         configs: &[String],
     ) {
         let mut level = configs.to_vec();
@@ -381,14 +390,15 @@ impl Orchestrator {
     // orchestrator.go:227
     fn setup_build_task(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         config_name: &str,
-        down_stream: Option<&Arc<BuildTask>>,
+        down_stream: Option<&Arc<BuildTask<'db>>>,
         in_circular_context: bool,
         completed: &mut Set<Path>,
         analyzing: &mut Set<Path>,
         circularity_stack: &mut Vec<String>,
-    ) -> Option<Arc<BuildTask>> {
+    ) -> Option<Arc<BuildTask<'db>>> {
         if ctx.is_canceled() {
             return None;
         }
@@ -397,7 +407,7 @@ impl Orchestrator {
         if !completed.has(&path) {
             if analyzing.has(&path) {
                 if !in_circular_context {
-                    self.errors.lock().unwrap().push(new_compiler_diagnostic(
+                    self.errors.lock().unwrap().push(new_compiler_diagnostic(db,
                         &diagnostics::PROJECT_REFERENCES_MAY_NOT_FORM_A_CIRCULAR_GRAPH_CYCLE_DETECTED_COLON_0,
                         &[&circularity_stack.join("\n")],
                     ));
@@ -414,6 +424,7 @@ impl Orchestrator {
                         return None;
                     }
                     let upstream = self.setup_build_task(
+                        db,
                         ctx,
                         sub_reference,
                         Some(&task),
@@ -445,26 +456,27 @@ impl Orchestrator {
     }
 
     // orchestrator.go:284 GenerateGraph(ctx, nil)
-    fn generate_graph(&self, ctx: &Context) {
-        self.generate_graph_with(ctx, None);
+    fn generate_graph(&self, db: tsrs_compiler::ProgramDb<'db>, ctx: &Context) {
+        self.generate_graph_with(db, ctx, None);
     }
 
     // orchestrator.go:276 GenerateGraphReusingOldTasks
-    fn generate_graph_reusing_old_tasks(&self, ctx: &Context) {
+    fn generate_graph_reusing_old_tasks(&self, db: tsrs_compiler::ProgramDb<'db>, ctx: &Context) {
         let old = std::mem::take(&mut *self.tasks.lock().unwrap());
         self.order.lock().unwrap().clear();
         self.errors.lock().unwrap().clear();
-        self.generate_graph_with(ctx, Some(&old));
+        self.generate_graph_with(db, ctx, Some(&old));
     }
 
     // orchestrator.go:284
     fn generate_graph_with(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
-        old_tasks: Option<&FxHashMap<Path, Arc<BuildTask>>>,
+        old_tasks: Option<&FxHashMap<Path, Arc<BuildTask<'db>>>>,
     ) {
         self.graph_generated.store(false, Ordering::SeqCst);
-        self.generate_graph_worker(ctx, old_tasks);
+        self.generate_graph_worker(db, ctx, old_tasks);
         // Go's deferred cleanup.
         if let Some(old_tasks) = old_tasks {
             // Each old task is closed on its own; the order does not matter.
@@ -505,8 +517,9 @@ impl Orchestrator {
 
     fn generate_graph_worker(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
-        old_tasks: Option<&FxHashMap<Path, Arc<BuildTask>>>,
+        old_tasks: Option<&FxHashMap<Path, Arc<BuildTask<'db>>>>,
     ) {
         if ctx.is_canceled() {
             return;
@@ -527,6 +540,7 @@ impl Orchestrator {
                 return;
             }
             self.setup_build_task(
+                db,
                 ctx,
                 project,
                 None,
@@ -566,25 +580,26 @@ impl Orchestrator {
     fn reset_caches(&self) {
         let h = self.host();
         h.cached_fs.clear_cache();
-        *h.extended_config_cache.lock().unwrap() = Arc::new(tsc::ExtendedConfigCache::default());
+        *h.extended_config_cache.lock().unwrap() = Arc::new(tsc::ExtendedConfigCache::new(h.db));
         h.source_files.reset();
         h.config_times.lock().unwrap().clear();
     }
 
     // tsc -b entrypoint
     // orchestrator.go:340
-    pub(crate) fn start(self: Arc<Self>, ctx: &Context) -> CommandLineResult {
+    pub(crate) fn start(self: Arc<Self>, ctx: &Context) -> CommandLineResult<'db> {
+        let db = self.host.db;
         if self.frees_built_programs() {
             // The declaration and JSON files every project shares go to regions of their own (`host::get_source_file`),
             // bound there, so that freeing a project's program does not take their binder data with it.
             tsrs_compiler::bind_in_file_regions();
         }
-        let status = self.start_worker(ctx, "", false /*onlyReferences*/).status();
+        let status = self.start_worker(db, ctx, "", false /*onlyReferences*/).status();
         // Under the test harness a watch session returns after the first build; the harness drives the cycles.
         let watcher = (self.opts.command.compiler_options.watch.is_true()
             && self.opts.testing.is_some()
             && !ctx.is_canceled())
-        .then(|| Box::new(OrchestratorWatcher(self)) as Box<dyn tsc::Watcher>);
+        .then(|| Box::new(OrchestratorWatcher(self)) as Box<dyn tsc::Watcher<'db> + 'db>);
         CommandLineResult { status, watcher }
     }
 
@@ -614,24 +629,26 @@ impl Orchestrator {
     // handle, rechecked (statuses, configs, mtimes, caches) on every call; unchanged tasks are reused.
     pub fn build_for_api(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         project: &str,
         only_references: bool,
-    ) -> OrchestratorResult {
+    ) -> OrchestratorResult<'db> {
         {
             let _region = self.enter_api_region();
             self.recheck_all_projects(ctx, project);
         }
-        self.start_worker(ctx, project, only_references)
+        self.start_worker(db, ctx, project, only_references)
     }
 
     // orchestrator.go:415-493 `Clean` / `CleanReferences` entrypoints for the API.
     pub fn clean_for_api(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         project: &str,
         only_references: bool,
-    ) -> OrchestratorResult {
+    ) -> OrchestratorResult<'db> {
         let cancelled =
             || OrchestratorResult { status: Some(ExitStatus::Cancelled), ..Default::default() };
         if ctx.is_canceled() {
@@ -639,7 +656,7 @@ impl Orchestrator {
         }
         let _region = self.enter_api_region();
         if !self.graph_generated.load(Ordering::SeqCst) {
-            self.generate_graph(ctx);
+            self.generate_graph(db, ctx);
         }
         if ctx.is_canceled() {
             return cancelled();
@@ -651,7 +668,7 @@ impl Orchestrator {
                 errors: Some(errors),
                 ..Default::default()
             };
-            result.report_with_files_to_delete(self, true);
+            result.report_with_files_to_delete(db, self, true);
             return result;
         }
         let Some(mut order) = self.get_build_order_for(project) else {
@@ -675,7 +692,7 @@ impl Orchestrator {
             let task = self.get_task(&self.to_path(config));
             let Some(resolved) = task.resolved_opt() else {
                 let diagnostic =
-                    new_compiler_diagnostic(&diagnostics::FILE_0_NOT_FOUND, &[&task.config]);
+                    new_compiler_diagnostic(db, &diagnostics::FILE_0_NOT_FOUND, &[&task.config]);
                 report_diagnostic(diagnostic);
                 result.errors.get_or_insert_with(Vec::new).push(diagnostic);
                 continue;
@@ -694,6 +711,7 @@ impl Orchestrator {
                     break;
                 }
                 deleted = self.clean_project_output_for_api(
+                    db,
                     ctx,
                     &output_file,
                     &inputs,
@@ -713,7 +731,7 @@ impl Orchestrator {
         if ctx.is_canceled() {
             result.status = Some(ExitStatus::Cancelled);
         } else {
-            result.report_with_files_to_delete(self, dry);
+            result.report_with_files_to_delete(db, self, dry);
         }
         result
     }
@@ -721,12 +739,13 @@ impl Orchestrator {
     // orchestrator.go:530
     fn clean_project_output_for_api(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         output_file: &str,
         inputs: &Set<Path>,
         dry: bool,
         files_to_delete: &mut Vec<String>,
-        report: &DiagnosticReporter<'static>,
+        report: &DiagnosticReporter<'db, 'db>,
     ) -> bool {
         // Existence is checked on the uncached system filesystem: this port's up-to-date checks may cache a
         // negative `file_exists` for an output that the build then writes, and the cache is only cleared by the
@@ -752,7 +771,11 @@ impl Orchestrator {
             return false;
         }
         if fs.remove(output_file).is_err() {
-            report(new_compiler_diagnostic(&diagnostics::FAILED_TO_DELETE_FILE_0, &[&output_file]));
+            report(new_compiler_diagnostic(
+                db,
+                &diagnostics::FAILED_TO_DELETE_FILE_0,
+                &[&output_file],
+            ));
             return false;
         }
         true
@@ -761,10 +784,11 @@ impl Orchestrator {
     // orchestrator.go:356
     fn start_worker(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         project: &str,
         only_references: bool,
-    ) -> OrchestratorResult {
+    ) -> OrchestratorResult<'db> {
         let cancelled =
             || OrchestratorResult { status: Some(ExitStatus::Cancelled), ..Default::default() };
         if ctx.is_canceled() {
@@ -786,6 +810,7 @@ impl Orchestrator {
             tsc::ContentMapperCloser { host: close_host, project: None };
         if let Some(watch_status_reporter) = &self.watch_status_reporter {
             watch_status_reporter(new_compiler_diagnostic(
+                db,
                 &diagnostics::STARTING_COMPILATION_IN_WATCH_MODE,
                 &[],
             ));
@@ -793,9 +818,9 @@ impl Orchestrator {
         {
             let _region = self.enter_api_region();
             if self.graph_generated.load(Ordering::SeqCst) {
-                self.generate_graph_reusing_old_tasks(ctx);
+                self.generate_graph_reusing_old_tasks(db, ctx);
             } else {
-                self.generate_graph(ctx);
+                self.generate_graph(db, ctx);
             }
         }
         if ctx.is_canceled() {
@@ -833,9 +858,9 @@ impl Orchestrator {
         // tsrs-only (`queue_files_changed_since`): when the first build started.
         let build_started = std::time::SystemTime::now();
         // tsrs-only: a watch session reports its first build in `watch`, once the watches are started.
-        let mut result = self.build_or_clean_order(ctx, &order, !watch);
+        let mut result = self.build_or_clean_order(db, ctx, &order, !watch);
         if watch && !ctx.is_canceled() {
-            self.watch(ctx, build_started, &mut result);
+            self.watch(db, ctx, build_started, &mut result);
         }
         if ctx.is_canceled() {
             result.status = Some(ExitStatus::Cancelled);
@@ -845,10 +870,10 @@ impl Orchestrator {
 
     // orchestrator.go:426
     fn get_build_order_for(&self, project: &str) -> Option<Vec<String>> {
-        fn add_project_and_references(
-            o: &Orchestrator,
+        fn add_project_and_references<'db>(
+            o: &Orchestrator<'db>,
             projects: &mut Set<Path>,
-            task: &BuildTask,
+            task: &BuildTask<'db>,
         ) {
             let path = o.to_path(&task.config);
             if projects.has(&path) {
@@ -886,10 +911,11 @@ impl Orchestrator {
     // orchestrator.go:960 (`report`: tsrs-only, see `watch`)
     fn build_or_clean_order(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         order: &[String],
         report: bool,
-    ) -> OrchestratorResult {
+    ) -> OrchestratorResult<'db> {
         if ctx.is_canceled() {
             return OrchestratorResult {
                 status: Some(ExitStatus::Cancelled),
@@ -903,6 +929,7 @@ impl Orchestrator {
                 let _ = write!(project_list, "\r\n    * {}", self.relative_file_name(project));
             }
             self.create_builder_status_reporter(None)(new_compiler_diagnostic(
+                db,
                 &diagnostics::PROJECTS_IN_THIS_BUILD_COLON_0,
                 &[&project_list],
             ));
@@ -918,7 +945,7 @@ impl Orchestrator {
             for config in order {
                 let path = self.to_path(config);
                 let task = self.get_task(&path);
-                self.build_or_clean_project(ctx, &task, &path);
+                self.build_or_clean_project(db, ctx, &task, &path);
             }
             for config in order {
                 let path = self.to_path(config);
@@ -932,7 +959,7 @@ impl Orchestrator {
             for config in order {
                 let path = self.to_path(config);
                 let task = self.get_task(&path);
-                self.build_or_clean_project(ctx, &task, &path);
+                self.build_or_clean_project(db, ctx, &task, &path);
             }
             for config in order {
                 let path = self.to_path(config);
@@ -951,10 +978,10 @@ impl Orchestrator {
                 return build_result;
             }
             // A cancellation releases the builders waiting on upstream tasks (`BuildTask::wait_on_upstream`).
-            let orchestrator = Weak::clone(&self.host.orchestrator);
+            let signals = self.task_signals();
             let wake_waiters = ctx.after_func(move || {
-                if let Some(orchestrator) = orchestrator.upgrade() {
-                    orchestrator.wake_task_signals();
+                for signal in signals {
+                    signal.wake();
                 }
             });
             // Builders pick up selected projects in dependency-depth order; reporting preserves the selected build order.
@@ -963,7 +990,7 @@ impl Orchestrator {
             std::thread::scope(|scope| {
                 let builders = scope.spawn(|| {
                     self.range_tasks(&schedule_order, &|path, task| {
-                        self.build_or_clean_project(ctx, task, path);
+                        self.build_or_clean_project(db, ctx, task, path);
                     });
                 });
                 for config in order {
@@ -993,7 +1020,7 @@ impl Orchestrator {
         if ctx.is_canceled() {
             build_result.status = Some(ExitStatus::Cancelled);
         } else if report {
-            build_result.report(self, true, summary);
+            build_result.report(db, self, true, summary);
         }
         build_result
     }
@@ -1002,9 +1029,9 @@ impl Orchestrator {
     fn report_task(
         &self,
         ctx: &Context,
-        task: &BuildTask,
+        task: &BuildTask<'db>,
         path: &Path,
-        build_result: &mut OrchestratorResult,
+        build_result: &mut OrchestratorResult<'db>,
         summary: &mut ErrorSummary,
     ) {
         if ctx.is_canceled() {
@@ -1075,7 +1102,7 @@ impl Orchestrator {
     }
 
     // orchestrator.go:925
-    pub fn range_tasks(&self, order: &[String], f: &(dyn Fn(&Path, &BuildTask) + Sync)) {
+    pub fn range_tasks(&self, order: &[String], f: &(dyn Fn(&Path, &BuildTask<'db>) + Sync)) {
         let num_routines = self.builder_count();
         // TSRS_MEM_SPLIT: with programs built at once, only the report at exit runs, without the allocator walk.
         if num_routines > 1 {
@@ -1083,7 +1110,7 @@ impl Orchestrator {
         }
 
         let current_task_index = std::sync::atomic::AtomicUsize::new(0);
-        let get_next_task = || -> Option<(Path, Arc<BuildTask>)> {
+        let get_next_task = || -> Option<(Path, Arc<BuildTask<'db>>)> {
             let index = current_task_index.fetch_add(1, Ordering::SeqCst);
             let config = order.get(index)?;
             let path = self.to_path(config);
@@ -1123,14 +1150,8 @@ impl Orchestrator {
     }
 
     // Wakes the builders waiting on an upstream task's `done` (they check the context and the abort flag).
-    fn wake_task_signals(&self) {
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "wakes every waiter; the order does not matter"
-        )]
-        for task in self.tasks.lock().unwrap().values() {
-            task.done.wake();
-        }
+    fn task_signals(&self) -> Vec<Arc<super::buildtask::CloseSignal>> {
+        self.tasks.lock().unwrap().values().map(|task| Arc::clone(&task.done)).collect()
     }
 
     // A builder panicked: release every waiter so the panic surfaces instead of a hang.
@@ -1147,7 +1168,13 @@ impl Orchestrator {
     }
 
     // orchestrator.go:1061
-    fn build_or_clean_project(&self, ctx: &Context, task: &BuildTask, path: &Path) {
+    fn build_or_clean_project(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        ctx: &Context,
+        task: &BuildTask<'db>,
+        path: &Path,
+    ) {
         let builder: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
         *task.result.lock().unwrap() = Some(TaskResult::new(builder));
         let report_status = self.create_builder_status_reporter(Some(task));
@@ -1159,9 +1186,9 @@ impl Orchestrator {
             result.diagnostic_reporter = Some(diagnostic_reporter);
         }
         if self.opts.command.build_options.clean.is_true() {
-            task.clean_project(ctx, self, path);
+            task.clean_project(db, ctx, self, path);
         } else {
-            task.build_project(ctx, self, path);
+            task.build_project(db, ctx, self, path);
             if self.frees_built_programs() {
                 task.finish_diagnostics(self.summary_options.is_some());
             }
@@ -1198,9 +1225,10 @@ impl Orchestrator {
     // orchestrator.go:555 Watch
     fn watch(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         build_started: std::time::SystemTime,
-        first_build: &mut OrchestratorResult,
+        first_build: &mut OrchestratorResult<'db>,
     ) {
         {
             let mut state = self.wm.lock();
@@ -1229,14 +1257,14 @@ impl Orchestrator {
         // `queue_files_changed_since`, and its event, which arrives ~12 ms later on macOS, would run a second cycle.
         // As in `--watch` (watcher.go `doBuild`), the status line comes once the watches are started, after any
         // error starting them.
-        first_build.report_with_files_to_delete(self, true);
+        first_build.report_with_files_to_delete(db, self, true);
         if self.opts.testing.is_none() {
             self.freer.after_cycle();
         }
         self.start_signature_job();
         if self.opts.testing.is_none() {
             self.wm.run_loop(ctx, |ctx| {
-                self.do_cycle(ctx);
+                self.do_cycle(db, ctx);
                 self.freer.after_cycle();
             });
             // The session ended (ctx was cancelled).
@@ -1251,7 +1279,7 @@ impl Orchestrator {
         // Not the host's cached file system: the first cycle must not see these stats.
         let fs = self.opts.sys.fs();
         let order = self.order.lock().unwrap().clone();
-        let tasks: Vec<Arc<BuildTask>> =
+        let tasks: Vec<Arc<BuildTask<'db>>> =
             order.iter().map(|config| self.get_task(&self.to_path(config))).collect();
         // The build wrote the outputs a downstream project reads (a reference's declarations): not edits.
         let outputs: FxHashSet<Path> = tasks
@@ -1312,7 +1340,7 @@ impl Orchestrator {
     }
 
     // orchestrator.go:894 DoCycle
-    fn do_cycle(&self, ctx: &Context) {
+    fn do_cycle(&self, db: tsrs_compiler::ProgramDb<'db>, ctx: &Context) {
         let mut state = self.wm.lock();
         if ctx.is_canceled() {
             return;
@@ -1329,7 +1357,7 @@ impl Orchestrator {
             changed_paths.keys().map(|p| self.to_path(p)).collect();
         self.host().reread_watch_source_files(&changed_files, overflow);
         self.stop_signature_job();
-        self.build_changes(ctx, &mut state, &changed_paths, overflow);
+        self.build_changes(db, ctx, &mut state, &changed_paths, overflow);
         if !ctx.is_canceled() {
             self.start_signature_job();
         }
@@ -1337,6 +1365,7 @@ impl Orchestrator {
 
     fn build_changes(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         state: &mut watchmanager::WatchState,
         changed_paths: &FxHashMap<String, tsrs_fswatch::EventKind>,
@@ -1361,6 +1390,7 @@ impl Orchestrator {
             needs_update = true;
         } else {
             self.check_tasks_for_event_changes(
+                db,
                 state,
                 changed_paths,
                 &mut needs_config_update,
@@ -1373,18 +1403,19 @@ impl Orchestrator {
         }
         if let Some(watch_status_reporter) = &self.watch_status_reporter {
             watch_status_reporter(new_compiler_diagnostic(
+                db,
                 &diagnostics::FILE_CHANGE_DETECTED_STARTING_INCREMENTAL_COMPILATION,
                 &[],
             ));
         }
         if needs_config_update {
-            self.generate_graph_reusing_old_tasks(ctx);
+            self.generate_graph_reusing_old_tasks(db, ctx);
         }
         if ctx.is_canceled() {
             return;
         }
         let order = self.order.lock().unwrap().clone();
-        self.build_or_clean_order(ctx, &order, true);
+        self.build_or_clean_order(db, ctx, &order, true);
         if ctx.is_canceled() {
             return;
         }
@@ -1400,7 +1431,7 @@ impl Orchestrator {
     // the programs the job reads stay unchanged and alive while it runs.
     fn start_signature_job(&self) {
         let order = self.order.lock().unwrap().clone();
-        let programs: Vec<Arc<tsrs_incremental::Program>> = order
+        let programs: Vec<Arc<tsrs_incremental::Program<'db>>> = order
             .iter()
             .filter_map(|config| self.get_task(&self.to_path(config)).watch_incremental_program())
             .collect();
@@ -1420,25 +1451,21 @@ impl Orchestrator {
         }
         let (ctx, cancel) = tsrs_compiler::Context::default().with_cancel();
         let wm = Arc::clone(&self.wm);
-        let job = std::thread::Builder::new()
-            .name("tsrs-signatures".to_string())
-            .stack_size(512 << 20)
-            .spawn(move || {
-                let start = std::time::Instant::now();
-                let mut stored = 0;
-                for program in programs {
-                    stored += program
-                        .compute_placeholder_signatures(&ctx, crate::watcher::SIGNATURE_JOB_CHUNK);
-                }
-                let state = if ctx.err().is_some() { "canceled" } else { "done" };
-                wm.debug(|| {
-                    format!(
-                        "[watch] stored {stored} declaration signature(s) in {:?} ({state})\n",
-                        start.elapsed()
-                    )
-                });
-            })
-            .expect("failed to spawn a thread");
+        let job = self.freer.signatures(move || {
+            let start = std::time::Instant::now();
+            let mut stored = 0;
+            for program in programs {
+                stored += program
+                    .compute_placeholder_signatures(&ctx, crate::watcher::SIGNATURE_JOB_CHUNK);
+            }
+            let state = if ctx.err().is_some() { "canceled" } else { "done" };
+            wm.debug(|| {
+                format!(
+                    "[watch] stored {stored} declaration signature(s) in {:?} ({state})\n",
+                    start.elapsed()
+                )
+            });
+        });
         *self.signature_job.lock().unwrap() = Some((cancel, job));
     }
 
@@ -1446,7 +1473,7 @@ impl Orchestrator {
         let job = self.signature_job.lock().unwrap().take();
         if let Some((cancel, job)) = job {
             cancel.call();
-            job.join().expect("the signature computation panicked");
+            job.recv().expect("the signature computation panicked");
         }
     }
 
@@ -1460,7 +1487,7 @@ impl Orchestrator {
         };
         let mut live: rustc_hash::FxHashSet<usize> =
             cache.lock().unwrap().values().map(|(f, _, _)| f.addr()).collect();
-        let tasks: Vec<Arc<BuildTask>> =
+        let tasks: Vec<Arc<BuildTask<'db>>> =
             self.tasks.lock().unwrap().values().map(Arc::clone).collect();
         for task in tasks {
             task.add_live_watch_files(&mut live);
@@ -1477,6 +1504,7 @@ impl Orchestrator {
     // orchestrator.go:515
     fn check_tasks_for_event_changes(
         &self,
+        db: tsrs_compiler::ProgramDb<'db>,
         state: &watchmanager::WatchState,
         changed_paths: &FxHashMap<String, tsrs_fswatch::EventKind>,
         needs_config_update: &mut bool,
@@ -1515,8 +1543,9 @@ impl Orchestrator {
             if !self.file_names_may_change(&resolved, changed_paths) {
                 continue;
             }
-            let new_config =
-                resolved.reload_file_names_of_parsed_command_line(CompilerHost::fs(self.host()));
+            let new_config = db.store_config(
+                resolved.reload_file_names_of_parsed_command_line(CompilerHost::fs(self.host())),
+            );
             if resolved.file_names() != new_config.file_names() {
                 // tsrs-only (Go's GC): a region of its own, as in watcher.rs `reload_config_file_names`; the programs
                 // of other projects may use the config too (`free_unreachable_watch_data`).
@@ -1560,7 +1589,7 @@ impl Orchestrator {
     // tsrs-only (see `check_tasks_for_event_changes`).
     fn file_names_may_change(
         &self,
-        resolved: &tsrs_tsoptions::ParsedCommandLine,
+        resolved: &tsrs_tsoptions::ParsedCommandLine<'db>,
         changed_paths: &FxHashMap<String, tsrs_fswatch::EventKind>,
     ) -> bool {
         if resolved.config_file.is_none()
@@ -1616,7 +1645,7 @@ impl Orchestrator {
     // The tsconfig, an extended config, or a content mapper's package manifest changed.
     fn task_config_changed(
         &self,
-        task: &BuildTask,
+        task: &BuildTask<'db>,
         changed: &FxHashMap<Path, tsrs_fswatch::EventKind>,
     ) -> bool {
         if changed.contains_key(&self.to_path(&task.config)) {
@@ -1646,8 +1675,8 @@ impl Orchestrator {
     // A root file, content mapper input, buildinfo-recorded dependency, or package.json lookup changed.
     fn task_inputs_changed(
         &self,
-        task: &BuildTask,
-        resolved: &tsrs_tsoptions::ParsedCommandLine,
+        task: &BuildTask<'db>,
+        resolved: &tsrs_tsoptions::ParsedCommandLine<'db>,
         changed: &FxHashMap<Path, tsrs_fswatch::EventKind>,
     ) -> bool {
         if let Some(project) = task.content_mapper_project_opt() {
@@ -1872,7 +1901,7 @@ impl Orchestrator {
     }
 
     // orchestrator.go:906
-    fn get_writer(&self, task: Option<&BuildTask>) -> Writer<'static> {
+    fn get_writer(&self, task: Option<&BuildTask<'db>>) -> Writer<'static> {
         let sys = self.opts.sys.clone();
         match task {
             None => std::sync::Arc::new(move |t: &str| sys.write(t)),
@@ -1889,8 +1918,8 @@ impl Orchestrator {
     // orchestrator.go:913
     fn create_builder_status_reporter(
         &self,
-        task: Option<&BuildTask>,
-    ) -> DiagnosticReporter<'static> {
+        task: Option<&BuildTask<'db>>,
+    ) -> DiagnosticReporter<'db, 'db> {
         create_builder_status_reporter(
             self.opts.sys.clone(),
             self.get_writer(task),
@@ -1900,7 +1929,10 @@ impl Orchestrator {
     }
 
     // orchestrator.go:917
-    fn create_diagnostic_reporter(&self, task: Option<&BuildTask>) -> DiagnosticReporter<'static> {
+    fn create_diagnostic_reporter(
+        &self,
+        task: Option<&BuildTask<'db>>,
+    ) -> DiagnosticReporter<'db, 'db> {
         // API diagnostics are rendered through a borrowed view once the workers have joined.
         if self.api_mode {
             return Box::new(|_| {});
@@ -1914,11 +1946,11 @@ impl Orchestrator {
 }
 
 // Go's `tsc.Watcher` for the test harness.
-struct OrchestratorWatcher(Arc<Orchestrator>);
+struct OrchestratorWatcher<'db>(Arc<Orchestrator<'db>>);
 
-impl tsc::Watcher for OrchestratorWatcher {
+impl<'db> tsc::Watcher<'db> for OrchestratorWatcher<'db> {
     fn do_cycle(&mut self, ctx: &Context) {
-        self.0.do_cycle(ctx);
+        self.0.do_cycle(self.0.host.db, ctx);
     }
 }
 
@@ -1987,7 +2019,7 @@ fn add_package_json_watch_dirs(desired_dirs: &mut DirWatchSet, package_json: &st
     }
 }
 
-impl Drop for Orchestrator {
+impl Drop for Orchestrator<'_> {
     fn drop(&mut self) {
         if self.api_mode && std::env::var_os("TSRS_REGION_LOG").is_some() {
             let regions = self.regions.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -2002,7 +2034,7 @@ impl Drop for Orchestrator {
 
 /// The API owns collectable regions. Keep the task graph private here so callers cannot
 /// copy an arena pointer out of a task, and render diagnostics while the graph is alive.
-pub struct ApiOrchestrator(Arc<Orchestrator>);
+pub struct ApiOrchestrator<'db>(Arc<Orchestrator<'db>>);
 
 pub struct ApiBuildResult<R> {
     pub status: Option<ExitStatus>,
@@ -2011,10 +2043,14 @@ pub struct ApiBuildResult<R> {
     pub files_to_delete: Vec<String>,
 }
 
-impl ApiOrchestrator {
-    pub fn new(sys: Arc<dyn tsc::System + Send>, command: Arc<ParsedBuildCommandLine>) -> Self {
+impl<'db> ApiOrchestrator<'db> {
+    pub fn new(
+        db: tsrs_compiler::ProgramDb<'db>,
+        sys: Arc<dyn tsc::System + Send>,
+        command: Arc<ParsedBuildCommandLine<'db>>,
+    ) -> Self {
         let opts = Options { sys: SystemRef::Shared(sys), command, testing: None };
-        Self(create_orchestrator(opts, false, true))
+        Self(create_orchestrator(db, opts, false, true, crate::watchmem::Freer::inline()))
     }
 
     #[expect(
@@ -2023,12 +2059,13 @@ impl ApiOrchestrator {
     )]
     pub fn build<R>(
         &mut self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         project: &str,
         only_references: bool,
-        render: impl FnMut(tsrs_compiler::diagnosticwriter::DiagnosticView<'_>) -> R,
+        render: impl FnMut(tsrs_compiler::diagnosticwriter::DiagnosticView<'db, '_>) -> R,
     ) -> ApiBuildResult<R> {
-        Self::render(self.0.build_for_api(ctx, project, only_references), render)
+        Self::render(self.0.build_for_api(db, ctx, project, only_references), render)
     }
 
     #[expect(
@@ -2037,17 +2074,18 @@ impl ApiOrchestrator {
     )]
     pub fn clean<R>(
         &mut self,
+        db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
         project: &str,
         only_references: bool,
-        render: impl FnMut(tsrs_compiler::diagnosticwriter::DiagnosticView<'_>) -> R,
+        render: impl FnMut(tsrs_compiler::diagnosticwriter::DiagnosticView<'db, '_>) -> R,
     ) -> ApiBuildResult<R> {
-        Self::render(self.0.clean_for_api(ctx, project, only_references), render)
+        Self::render(self.0.clean_for_api(db, ctx, project, only_references), render)
     }
 
     fn render<R>(
-        result: OrchestratorResult,
-        render: impl FnMut(tsrs_compiler::diagnosticwriter::DiagnosticView<'_>) -> R,
+        result: OrchestratorResult<'db>,
+        render: impl FnMut(tsrs_compiler::diagnosticwriter::DiagnosticView<'db, '_>) -> R,
     ) -> ApiBuildResult<R> {
         ApiBuildResult {
             status: result.status,
@@ -2066,16 +2104,31 @@ impl ApiOrchestrator {
 }
 
 // orchestrator.go:921
-pub fn new_orchestrator(opts: Options) -> Arc<Orchestrator> {
-    create_orchestrator(opts, false, false)
+pub fn new_orchestrator<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    opts: Options<'db>,
+) -> Arc<Orchestrator<'db>> {
+    create_orchestrator(db, opts, false, false, crate::watchmem::Freer::inline())
 }
 
-pub(crate) fn run_cli(ctx: &Context, opts: Options) -> CommandLineResult {
+pub(crate) fn run_cli<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    ctx: &Context,
+    opts: Options<'db>,
+) -> CommandLineResult<'db> {
     let one_shot = !opts.command.compiler_options.watch.is_true() && opts.testing.is_none();
-    create_orchestrator(opts, one_shot, false).start(ctx)
+    crate::watchmem::Freer::with_workers(opts.testing.is_some(), !one_shot, |freer| {
+        create_orchestrator(db, opts, one_shot, false, freer).start(ctx)
+    })
 }
 
-fn create_orchestrator(opts: Options, one_shot_cli: bool, api_mode: bool) -> Arc<Orchestrator> {
+fn create_orchestrator<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    opts: Options<'db>,
+    one_shot_cli: bool,
+    api_mode: bool,
+    freer: crate::watchmem::Freer<'db>,
+) -> Arc<Orchestrator<'db>> {
     // Several projects build at once: no pool sizes itself for the whole machine (the build task sizes each project's).
     tsrs_compiler::use_go_default_checker_count();
     let sys = &*opts.sys;
@@ -2095,7 +2148,7 @@ fn create_orchestrator(opts: Options, one_shot_cli: bool, api_mode: bool) -> Arc
     if watch {
         tsrs_compiler::bind_in_file_regions();
     }
-    let freer = crate::watchmem::Freer::new(opts.testing.is_some());
+
     let fs = sys.fs();
     let writer = opts.sys.clone();
     let wm = WatchManager::new(
@@ -2106,7 +2159,8 @@ fn create_orchestrator(opts: Options, one_shot_cli: bool, api_mode: bool) -> Arc
         WatchManager::set_backend(&mut wm.lock(), backend);
     }
     let cached_fs = Arc::new(tsrs_vfs::cachedvfs::from(sys.fs()));
-    let compiler_host: Arc<dyn CompilerHost> = tsrs_compiler::new_compiler_host(
+    let compiler_host: Arc<dyn CompilerHost<'db> + 'db> = tsrs_compiler::new_compiler_host(
+        db,
         sys.get_current_directory(),
         Arc::<tsrs_vfs::cachedvfs::FS<_>>::clone(&cached_fs),
         sys.default_library_path(),
@@ -2116,12 +2170,13 @@ fn create_orchestrator(opts: Options, one_shot_cli: bool, api_mode: bool) -> Arc
     );
     Arc::new_cyclic(|orchestrator| Orchestrator {
         host: Arc::new(HostImpl {
+            db,
             orchestrator: Weak::clone(orchestrator),
             compare_paths_options: compare_paths_options.clone(),
             frees_built_programs: one_shot_cli,
             host: compiler_host,
             cached_fs,
-            extended_config_cache: Mutex::new(Arc::new(tsc::ExtendedConfigCache::default())),
+            extended_config_cache: Mutex::new(Arc::new(tsc::ExtendedConfigCache::new(db))),
             source_files: ParseCache::default(),
             config_times: Mutex::new(FxHashMap::default()),
             resolved_references: ParseCache::default(),

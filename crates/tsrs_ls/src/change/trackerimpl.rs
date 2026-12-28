@@ -12,7 +12,7 @@ use crate::format;
 use crate::lsutil::{self, FormatCodeSettings, SemicolonPreference};
 use crate::spanmap::Feature;
 
-impl Tracker {
+impl<'db> Tracker<'db> {
     // trackerimpl.go:22
     pub(crate) fn get_text_changes_from_changes(
         &mut self,
@@ -23,7 +23,7 @@ impl Tracker {
         // so duplicate edits are emitted once and conflicting edits are rejected regardless of map iteration
         // order.
         let mut projections: OrderedMap<String, usize> = OrderedMap::default();
-        let all: Vec<(P<SourceFile>, Vec<TrackerEdit>)> =
+        let all: Vec<(P<'db, SourceFile<'db>>, Vec<TrackerEdit<'db>>)> =
             self.changes.iter().map(|(k, v)| (*k, v.clone())).collect();
         for (source_file, changes_in_file) in all {
             let file_name = source_file.original_file_name().to_string();
@@ -88,9 +88,9 @@ impl Tracker {
     // trackerimpl.go:136
     fn compute_new_text(
         &mut self,
-        change: &TrackerEdit,
-        target_source_file: P<SourceFile>,
-        source_file: P<SourceFile>,
+        change: &TrackerEdit<'db>,
+        target_source_file: P<'db, SourceFile<'db>>,
+        source_file: P<'db, SourceFile<'db>>,
     ) -> String {
         if change.kind == TrackerEditKind::Text {
             return change.new_text.clone();
@@ -189,8 +189,8 @@ impl Tracker {
     // Edits carrying an explicit indentation option are left alone.
     fn reindent_inserted_lines(
         &self,
-        source_file: P<SourceFile>,
-        change: &TrackerEdit,
+        source_file: P<'db, SourceFile<'db>>,
+        change: &TrackerEdit<'db>,
         text: String,
     ) -> String {
         if text.is_empty()
@@ -238,9 +238,9 @@ impl Tracker {
     // trackerimpl.go:262
     fn get_formatted_text_of_node(
         &self,
-        node_in: P<Node>,
-        target_source_file: P<SourceFile>,
-        source_file: P<SourceFile>,
+        node_in: P<'db, Node<'db>>,
+        target_source_file: P<'db, SourceFile<'db>>,
+        source_file: P<'db, SourceFile<'db>>,
         pos: u32,
         options: &NodeOptions,
     ) -> String {
@@ -288,9 +288,9 @@ impl Tracker {
     // trackerimpl.go:295
     fn get_nonformatted_text(
         &self,
-        node: P<Node>,
-        source_file: P<SourceFile>,
-    ) -> (String, P<Node>) {
+        node: P<'db, Node<'db>>,
+        source_file: P<'db, SourceFile<'db>>,
+    ) -> (String, P<'db, Node<'db>>) {
         printer::print_and_position_node(
             &self.node_factory,
             node,
@@ -306,9 +306,9 @@ impl Tracker {
     // GetAdjustedRange computes the adjusted range for a node in a source file, accounting for trivia.
     pub(crate) fn get_adjusted_range(
         &self,
-        source_file: P<SourceFile>,
-        start_node: P<Node>,
-        end_node: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        start_node: P<'db, Node<'db>>,
+        end_node: P<'db, Node<'db>>,
         leading_option: LeadingTriviaOption,
         trailing_option: TrailingTriviaOption,
     ) -> TextRange {
@@ -322,8 +322,8 @@ impl Tracker {
     // method on the changeTracker because use of converters
     pub(crate) fn get_adjusted_start_position(
         &self,
-        source_file: P<SourceFile>,
-        node: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
         leading_option: LeadingTriviaOption,
         has_trailing_comment: bool,
     ) -> u32 {
@@ -413,8 +413,8 @@ impl Tracker {
     // method on the changeTracker because of converters
     // Return the end position of a multiline comment if it is on another line.
     fn get_end_position_of_multiline_trailing_comment(
-        source_file: P<SourceFile>,
-        node: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
         trailing_opt: TrailingTriviaOption,
     ) -> Option<u32> {
         if trailing_opt == TrailingTriviaOption::Include {
@@ -454,8 +454,8 @@ impl Tracker {
     // trackerimpl.go:422
     // method on the changeTracker because of converters
     pub(crate) fn get_adjusted_end_position(
-        source_file: P<SourceFile>,
-        node: P<Node>,
+        source_file: P<'db, SourceFile<'db>>,
+        node: P<'db, Node<'db>>,
         trailing_trivia_option: TrailingTriviaOption,
     ) -> u32 {
         let node_end = node.end().expect_source("parsed nodes have source positions");
@@ -500,8 +500,10 @@ impl Tracker {
     }
 
     // trackerimpl.go:475
-    pub(crate) fn get_insertion_position_at_source_file_top(source_file: P<SourceFile>) -> u32 {
-        let mut last_prologue: Option<P<Node>> = None;
+    pub(crate) fn get_insertion_position_at_source_file_top(
+        source_file: P<'db, SourceFile<'db>>,
+    ) -> u32 {
+        let mut last_prologue: Option<P<'db, Node<'db>>> = None;
         for &node in source_file.statements.nodes() {
             if ast::is_prologue_directive(node) {
                 last_prologue = Some(node);
@@ -645,9 +647,9 @@ fn leading_indentation(text: &str) -> &str {
 }
 
 // trackerimpl.go:285
-pub(crate) fn get_format_code_settings_for_writing(
+pub(crate) fn get_format_code_settings_for_writing<'db>(
     options: FormatCodeSettings,
-    source_file: P<SourceFile>,
+    source_file: P<'db, SourceFile<'db>>,
 ) -> FormatCodeSettings {
     let mut options = options;
     let should_auto_detect_semicolon_preference = options.semicolons == SemicolonPreference::Ignore;
@@ -672,7 +674,7 @@ pub(crate) fn has_comments_before_line_break(text: &str, start: u32) -> bool {
 }
 
 // trackerimpl.go:461
-pub(crate) fn need_semicolon_between(a: P<Node>, b: P<Node>) -> bool {
+pub(crate) fn need_semicolon_between<'db>(a: P<'db, Node<'db>>, b: P<'db, Node<'db>>) -> bool {
     (ast::is_property_signature_declaration(a) || ast::is_property_declaration(a))
         && ast::is_class_or_type_element(b)
         && b.name().unwrap().kind() == Kind::ComputedPropertyName

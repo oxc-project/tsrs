@@ -8,9 +8,12 @@ use crate::astnav::tokens_test::parse_for_test;
 // indent_test.go:13
 #[test]
 fn test_get_containing_list_named_imports() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let text = "import type {\n    AAA,\n    BBB,\n} from \"./bar\";";
 
-    let source_file = parse_for_test("/test.ts", text, ScriptKind::TS);
+    let source_file = parse_for_test(db, "/test.ts", text, ScriptKind::TS);
 
     // Find ImportSpecifier nodes (AAA and BBB)
     let mut import_specifiers: Vec<P<Node>> = Vec::new();
@@ -37,7 +40,11 @@ fn test_get_containing_list_named_imports() {
 }
 
 // indent_test.go:42
-fn for_each_descendant_of_kind(node: P<Node>, kind: Kind, action: &mut dyn FnMut(P<Node>)) {
+fn for_each_descendant_of_kind<'db>(
+    node: P<'db, Node<'db>>,
+    kind: Kind,
+    action: &mut dyn FnMut(P<'db, Node<'db>>),
+) {
     node.for_each_child(&mut |child| {
         if child.kind() == kind {
             action(child);

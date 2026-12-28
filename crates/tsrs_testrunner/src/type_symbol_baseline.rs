@@ -34,16 +34,28 @@ static LINE_DELIMITER: LazyLock<Regex> = LazyLock::new(|| Regex::new("\r?\n").un
 // panic guard (Go's per-subtest RecoverAndFail); a panic is returned as `Err(message)`.
 pub(crate) fn do_type_and_symbol_baseline(
     header: &str,
-    program: &Program,
+    program: &Program<'_>,
     all_files: &[TestFile],
     has_error_baseline: bool,
 ) -> (Result<String, String>, Result<String, String>) {
     let mut full_walker = TypeWriterWalker::new(program, has_error_baseline);
     let types = catch(|| {
-        generate_baseline(all_files, &mut full_walker, header, false /*isSymbolBaseline*/)
+        generate_baseline(
+            program.db,
+            all_files,
+            &mut full_walker,
+            header,
+            false, /*isSymbolBaseline*/
+        )
     });
     let symbols = catch(|| {
-        generate_baseline(all_files, &mut full_walker, header, true /*isSymbolBaseline*/)
+        generate_baseline(
+            program.db,
+            all_files,
+            &mut full_walker,
+            header,
+            true, /*isSymbolBaseline*/
+        )
     });
     (types, symbols)
 }
@@ -57,16 +69,17 @@ fn catch(f: impl FnOnce() -> String) -> Result<String, String> {
     })
 }
 
-fn generate_baseline(
+fn generate_baseline<'db>(
+    db: tsrs_ast::Db<'db>,
     all_files: &[TestFile],
-    full_walker: &mut TypeWriterWalker<'_>,
+    full_walker: &mut TypeWriterWalker<'db, '_>,
     header: &str,
     is_symbol_baseline: bool,
 ) -> String {
     let mut result = String::new();
     // !!! Perf baseline (not written by Go either)
     let perf_lines: Vec<String> = Vec::new();
-    let baselines = iterate_baseline(all_files, full_walker, is_symbol_baseline);
+    let baselines = iterate_baseline(db, all_files, full_walker, is_symbol_baseline);
     result.extend(baselines.iter().map(String::as_str));
     if !result.is_empty() {
         return format!("//// [{header}] ////\r\n\r\n{}{result}", perf_lines.join("\n"));
@@ -74,18 +87,19 @@ fn generate_baseline(
     NO_CONTENT.to_string()
 }
 
-fn iterate_baseline(
+fn iterate_baseline<'db>(
+    db: tsrs_ast::Db<'db>,
     all_files: &[TestFile],
-    full_walker: &mut TypeWriterWalker<'_>,
+    full_walker: &mut TypeWriterWalker<'db, '_>,
     is_symbol_baseline: bool,
 ) -> Vec<String> {
     let mut baselines = Vec::new();
 
     baselines.extend(all_files.iter().map_while(|file| {
         let results = if is_symbol_baseline {
-            full_walker.get_symbols(&file.unit_name)
+            full_walker.get_symbols(db, &file.unit_name)
         } else {
-            full_walker.get_types(&file.unit_name)
+            full_walker.get_types(db, &file.unit_name)
         };
         file_baseline(&file.unit_name, &file.content, &results, is_symbol_baseline)
     }));
@@ -157,23 +171,23 @@ fn file_baseline(
 
 // One file's section of the `.types` (or `.symbols`) baseline for a whole project (tsrs-test types-dump): the
 // walk of `source_file` under `unit_name`, without the `//// [header] ////` prefix.
-pub(crate) fn project_file_baseline(
-    walker: &mut TypeWriterWalker<'_>,
-    source_file: P<SourceFile>,
+pub(crate) fn project_file_baseline<'db>(
+    walker: &mut TypeWriterWalker<'db, '_>,
+    source_file: P<'db, SourceFile<'db>>,
     unit_name: &str,
     is_symbol_baseline: bool,
 ) -> String {
     walker.current_source_file = Some(source_file);
-    let results = walker.visit_node(source_file.as_node(), is_symbol_baseline);
+    let results = walker.visit_node(source_file.db, source_file.as_node(), is_symbol_baseline);
     file_baseline(unit_name, source_file.text(), &results, is_symbol_baseline).unwrap_or_default()
 }
 
-pub(crate) struct TypeWriterWalker<'a> {
-    program: &'a Program,
+pub(crate) struct TypeWriterWalker<'db, 'a> {
+    program: &'a Program<'db>,
     had_error_baseline: bool,
-    current_source_file: Option<P<SourceFile>>,
+    current_source_file: Option<P<'db, SourceFile<'db>>>,
     // Go's printer.GetEmitContext pool: one context, reset before each use.
-    emit_context: std::rc::Rc<EmitContext>,
+    emit_context: std::rc::Rc<EmitContext<'db>>,
 }
 
 struct TypeWriterResult {
@@ -184,29 +198,34 @@ struct TypeWriterResult {
     underline: String, // !!!
 }
 
-impl<'a> TypeWriterWalker<'a> {
-    pub(crate) fn new(program: &'a Program, had_error_baseline: bool) -> Self {
+impl<'db, 'a> TypeWriterWalker<'db, 'a> {
+    pub(crate) fn new(program: &'a Program<'db>, had_error_baseline: bool) -> Self {
         TypeWriterWalker {
             program,
             had_error_baseline,
             current_source_file: None,
-            emit_context: checker::new_emit_context(),
+            emit_context: checker::new_emit_context(program.db),
         }
     }
 
-    fn get_types(&mut self, filename: &str) -> Vec<TypeWriterResult> {
+    fn get_types(&mut self, db: tsrs_ast::Db<'db>, filename: &str) -> Vec<TypeWriterResult> {
         let source_file = self.program.get_source_file(filename).unwrap();
         self.current_source_file = Some(source_file);
-        self.visit_node(source_file.as_node(), false /*isSymbolWalk*/)
+        self.visit_node(db, source_file.as_node(), false /*isSymbolWalk*/)
     }
 
-    fn get_symbols(&mut self, filename: &str) -> Vec<TypeWriterResult> {
+    fn get_symbols(&mut self, db: tsrs_ast::Db<'db>, filename: &str) -> Vec<TypeWriterResult> {
         let source_file = self.program.get_source_file(filename).unwrap();
         self.current_source_file = Some(source_file);
-        self.visit_node(source_file.as_node(), true /*isSymbolWalk*/)
+        self.visit_node(db, source_file.as_node(), true /*isSymbolWalk*/)
     }
 
-    fn visit_node(&self, node: P<Node>, is_symbol_walk: bool) -> Vec<TypeWriterResult> {
+    fn visit_node(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        node: P<'db, Node<'db>>,
+        is_symbol_walk: bool,
+    ) -> Vec<TypeWriterResult> {
         let nodes = for_each_ast_node(node);
         let mut results = Vec::new();
         results.extend(nodes.into_iter().filter_map(|n| {
@@ -217,7 +236,7 @@ impl<'a> TypeWriterWalker<'a> {
                     && ast::is_name_of_heritage_clause_type_reference(n)
                     && (is_symbol_walk || ast::is_qualified_name(n.parent().unwrap()))
             {
-                self.write_type_or_symbol(n, is_symbol_walk)
+                self.write_type_or_symbol(db, n, is_symbol_walk)
             } else {
                 None
             }
@@ -227,7 +246,8 @@ impl<'a> TypeWriterWalker<'a> {
 
     fn write_type_or_symbol(
         &self,
-        node: P<Node>,
+        db: tsrs_ast::Db<'db>,
+        node: P<'db, Node<'db>>,
         is_symbol_walk: bool,
     ) -> Option<TypeWriterResult> {
         let sf = self.current_source_file.unwrap();
@@ -327,6 +347,7 @@ impl<'a> TypeWriterWalker<'a> {
                 // !!! TODO: port underline printer, memoize
                 let mut writer = checker::new_text_writer("", 0);
                 let mut printer = checker::new_printer(
+                    db,
                     PrinterOptions { remove_comments: true, ..Default::default() },
                     PrintHandlers::default(),
                     Some(ctx),
@@ -389,11 +410,11 @@ impl<'a> TypeWriterWalker<'a> {
     }
 }
 
-fn for_each_ast_node(node: P<Node>) -> Vec<P<Node>> {
+fn for_each_ast_node<'db>(node: P<'db, Node<'db>>) -> Vec<P<'db, Node<'db>>> {
     let mut result = Vec::new();
     let mut work = vec![node];
 
-    let mut res_children: Vec<P<Node>> = Vec::new();
+    let mut res_children: Vec<P<'db, Node<'db>>> = Vec::new();
 
     while let Some(elem) = work.pop() {
         let reparsed = elem.flags().intersects(NodeFlags::Reparsed);
@@ -419,7 +440,7 @@ fn for_each_ast_node(node: P<Node>) -> Vec<P<Node>> {
     result
 }
 
-fn is_import_statement_name(node: P<Node>) -> bool {
+fn is_import_statement_name<'db>(node: P<'db, Node<'db>>) -> bool {
     let parent = node.parent().unwrap();
     if ast::is_import_specifier(parent)
         && (Some(node) == parent.name() || Some(node) == parent.property_name())
@@ -435,7 +456,7 @@ fn is_import_statement_name(node: P<Node>) -> bool {
     false
 }
 
-fn is_export_statement_name(node: P<Node>) -> bool {
+fn is_export_statement_name<'db>(node: P<'db, Node<'db>>) -> bool {
     let parent = node.parent().unwrap();
     if ast::is_export_assignment(parent) && Some(node) == parent.expression() {
         return true;
@@ -448,7 +469,10 @@ fn is_export_statement_name(node: P<Node>) -> bool {
     false
 }
 
-fn is_intrinsic_jsx_tag(node: P<Node>, source_file: P<SourceFile>) -> bool {
+fn is_intrinsic_jsx_tag<'db>(
+    node: P<'db, Node<'db>>,
+    source_file: P<'db, SourceFile<'db>>,
+) -> bool {
     let parent = node.parent().unwrap();
     if !(ast::is_jsx_opening_element(parent)
         || ast::is_jsx_closing_element(parent)

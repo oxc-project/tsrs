@@ -2,10 +2,11 @@ use tsrs_checker::checker_09::*;
 use tsrs_checker::*;
 use tsrs_core::P;
 
-fn types(count: usize) -> Vec<P<Type>> {
+fn types(db: tsrs_checker::CheckerDb<'_>, count: usize) -> Vec<P<'_, Type<'_>>> {
     (0..count)
         .map(|i| {
             Type::alloc(
+                db,
                 TypeFlags::Any,
                 ObjectFlags::None,
                 TypeId(u32::try_from(i + 1).unwrap()),
@@ -17,8 +18,11 @@ fn types(count: usize) -> Vec<P<Type>> {
 
 #[test]
 fn type_list_keys_keep_the_go_byte_stream_across_spills() {
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
     for count in [0, 1, 46, 47, 256, 4096] {
-        let types = types(count);
+        let types = types(db, count);
         let prefix = "x".repeat(count);
         let mut expected = prefix.as_bytes().to_vec();
         expected.push(17);
@@ -47,8 +51,11 @@ fn type_list_keys_keep_the_go_byte_stream_across_spills() {
 
 #[test]
 fn type_list_keys_reserve_before_spilling() {
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
     for count in [0, 1, 8, 46, 47, 256, 4096] {
-        let types = types(count);
+        let types = types(db, count);
         let size = 8 + 4 * count;
         let mut builder = KeyBuilder::default();
         builder.write_types(&types);

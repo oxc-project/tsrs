@@ -13,29 +13,30 @@ use crate::*;
 // holds the parts the printer, the checker's node builder and the EmitContext environment/visitor hooks use
 // (generated names, string literals from nodes, assignment/strict-equality/void-zero/type-check expressions); the
 // emit-only transform helpers of factory.go are in factory_2.rs.
-#[derive(Default, Clone)]
-pub struct NodeFactory {
-    node_factory: ast::NodeFactory,
+#[derive(Clone)]
+pub struct NodeFactory<'db> {
+    node_factory: ast::NodeFactory<'db>,
     // The context owns this factory and the hooks. Backreferences cannot retain it.
-    emit_context: Weak<EmitContext>,
+    emit_context: Weak<EmitContext<'db>>,
 }
 
-impl Deref for NodeFactory {
-    type Target = ast::NodeFactory;
-    fn deref(&self) -> &ast::NodeFactory {
+impl<'db> Deref for NodeFactory<'db> {
+    type Target = ast::NodeFactory<'db>;
+    fn deref(&self) -> &ast::NodeFactory<'db> {
         &self.node_factory
     }
 }
 
 /// Build hooks for the context under construction. They run only once it is published.
-pub(crate) fn new_node_factory_for_context(
-    scratch: bool,
-    owner: &Weak<EmitContext>,
-) -> NodeFactory {
+pub(crate) fn new_node_factory_for_context<'db>(
+    db: tsrs_ast::Db<'db>,
+    owner: &Weak<EmitContext<'db>>,
+) -> NodeFactory<'db> {
     let update = Weak::clone(owner);
     let clone = Weak::clone(owner);
     NodeFactory {
-        node_factory: ast::new_node_factory_ex(
+        node_factory: ast::new_node_factory(
+            db,
             NodeFactoryHooks {
                 on_create: Some(Rc::new(EmitContext::on_create)),
                 on_update: Some(Rc::new(move |updated, original| {
@@ -45,18 +46,20 @@ pub(crate) fn new_node_factory_for_context(
                     clone.upgrade().expect("emit context released").on_clone(updated, original);
                 })),
             },
-            scratch,
         ),
         emit_context: Weak::clone(owner),
     }
 }
 
-impl NodeFactory {
-    pub fn as_node_factory(&self) -> &ast::NodeFactory {
+impl<'db> NodeFactory<'db> {
+    pub fn fresh(db: tsrs_ast::Db<'db>) -> Self {
+        Self { node_factory: ast::NodeFactory::fresh(db), emit_context: Weak::new() }
+    }
+    pub fn as_node_factory(&self) -> &ast::NodeFactory<'db> {
         &self.node_factory
     }
 
-    pub(crate) fn emit_context(&self) -> Rc<EmitContext> {
+    pub(crate) fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.emit_context.upgrade().expect("emit context released")
     }
 
@@ -64,9 +67,9 @@ impl NodeFactory {
         &self,
         kind: GeneratedIdentifierFlags,
         text: &str,
-        node: Option<P<Node>>,
-        options: AutoGenerateOptions,
-    ) -> P<Node> {
+        node: Option<P<'db, Node<'db>>>,
+        options: AutoGenerateOptions<'db>,
+    ) -> P<'db, Node<'db>> {
         let id = next_auto_generate_id();
 
         let mut text = text.to_string();
@@ -87,7 +90,7 @@ impl NodeFactory {
             );
         }
 
-        let name = self.new_identifier(alloc_str(&text));
+        let name = self.new_identifier(alloc_str(self.db, &text));
         let auto_generate = AutoGenerateInfo {
             id,
             flags: kind | (options.flags & !GeneratedIdentifierFlags::KindMask),
@@ -102,14 +105,14 @@ impl NodeFactory {
     // Allocates a new temp variable name, but does not record it in the environment. It is recommended to pass this to either
     // `AddVariableDeclaration` or `AddLexicalDeclaration` to ensure it is properly tracked, if you are not otherwise handling
     // it yourself.
-    pub fn new_temp_variable(&self) -> P<Node> {
+    pub fn new_temp_variable(&self) -> P<'db, Node<'db>> {
         self.new_temp_variable_ex(AutoGenerateOptions::default())
     }
 
     // Allocates a new temp variable name, but does not record it in the environment. It is recommended to pass this to either
     // `AddVariableDeclaration` or `AddLexicalDeclaration` to ensure it is properly tracked, if you are not otherwise handling
     // it yourself.
-    pub fn new_temp_variable_ex(&self, options: AutoGenerateOptions) -> P<Node> {
+    pub fn new_temp_variable_ex(&self, options: AutoGenerateOptions<'db>) -> P<'db, Node<'db>> {
         self.new_generated_identifier(
             GeneratedIdentifierFlags::Auto,
             "",
@@ -123,12 +126,16 @@ impl NodeFactory {
     // Allocates a new loop variable name.
 
     // Allocates a new unique name based on the provided text.
-    pub fn new_unique_name(&self, text: &str) -> P<Node> {
+    pub fn new_unique_name(&self, text: &str) -> P<'db, Node<'db>> {
         self.new_unique_name_ex(text, AutoGenerateOptions::default())
     }
 
     // Allocates a new unique name based on the provided text.
-    pub fn new_unique_name_ex(&self, text: &str, options: AutoGenerateOptions) -> P<Node> {
+    pub fn new_unique_name_ex(
+        &self,
+        text: &str,
+        options: AutoGenerateOptions<'db>,
+    ) -> P<'db, Node<'db>> {
         self.new_generated_identifier(
             GeneratedIdentifierFlags::Unique,
             text,
@@ -138,16 +145,16 @@ impl NodeFactory {
     }
 
     // Allocates a new unique name based on the provided node.
-    pub fn new_generated_name_for_node(&self, node: P<Node>) -> P<Node> {
+    pub fn new_generated_name_for_node(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.new_generated_name_for_node_ex(node, AutoGenerateOptions::default())
     }
 
     // Allocates a new unique name based on the provided node.
     pub fn new_generated_name_for_node_ex(
         &self,
-        node: P<Node>,
-        options: AutoGenerateOptions,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        options: AutoGenerateOptions<'db>,
+    ) -> P<'db, Node<'db>> {
         let mut options = options;
         if !options.prefix.is_empty() || !options.suffix.is_empty() {
             options.flags |= GeneratedIdentifierFlags::Optimistic;
@@ -160,9 +167,9 @@ impl NodeFactory {
         &self,
         kind: GeneratedIdentifierFlags,
         text: &str,
-        node: Option<P<Node>>,
-        options: AutoGenerateOptions,
-    ) -> P<Node> {
+        node: Option<P<'db, Node<'db>>>,
+        options: AutoGenerateOptions<'db>,
+    ) -> P<'db, Node<'db>> {
         let id = next_auto_generate_id();
 
         let mut text = text.to_string();
@@ -185,7 +192,7 @@ impl NodeFactory {
             panic!("First character of private identifier must be #: {text}");
         }
 
-        let name = self.new_private_identifier(alloc_str(&text));
+        let name = self.new_private_identifier(alloc_str(self.db, &text));
         let auto_generate = AutoGenerateInfo {
             id,
             flags: kind | (options.flags & !GeneratedIdentifierFlags::KindMask),
@@ -206,9 +213,9 @@ impl NodeFactory {
     // Allocates a new unique private name based on the provided node.
     pub fn new_generated_private_name_for_node_ex(
         &self,
-        node: P<Node>,
-        options: AutoGenerateOptions,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        options: AutoGenerateOptions<'db>,
+    ) -> P<'db, Node<'db>> {
         let mut options = options;
         if !options.prefix.is_empty() || !options.suffix.is_empty() {
             options.flags |= GeneratedIdentifierFlags::Optimistic;
@@ -224,7 +231,10 @@ impl NodeFactory {
 
     // Allocates a new StringLiteral whose source text is derived from the provided node. This is often used to create a
     // string representation of an Identifier or NumericLiteral.
-    pub fn new_string_literal_from_node(&self, text_source_node: P<Node>) -> P<Node> {
+    pub fn new_string_literal_from_node(
+        &self,
+        text_source_node: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         let text = match text_source_node.kind() {
             Kind::Identifier
             | Kind::PrivateIdentifier
@@ -249,7 +259,11 @@ impl NodeFactory {
     //
 
     // factory.go:213
-    pub fn new_assignment_expression(&self, left: P<Node>, right: P<Node>) -> P<Node> {
+    pub fn new_assignment_expression(
+        &self,
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_binary_expression(
             None, /*modifiers*/
             left,
@@ -260,7 +274,11 @@ impl NodeFactory {
     }
 
     // factory.go:229
-    pub(crate) fn new_strict_equality_expression(&self, left: P<Node>, right: P<Node>) -> P<Node> {
+    pub(crate) fn new_strict_equality_expression(
+        &self,
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
         self.new_binary_expression(
             None, /*modifiers*/
             left,
@@ -275,12 +293,12 @@ impl NodeFactory {
     //
 
     // factory.go:241
-    pub fn new_void_zero_expression(&self) -> P<Node> {
+    pub fn new_void_zero_expression(&self) -> P<'db, Node<'db>> {
         self.new_void_expression(self.new_numeric_literal("0", TokenFlags::None))
     }
 
     // factory.go:345
-    pub fn new_type_check(&self, value: P<Node>, tag: &str) -> P<Node> {
+    pub fn new_type_check(&self, value: P<'db, Node<'db>>, tag: &str) -> P<'db, Node<'db>> {
         if tag == "null" {
             self.new_strict_equality_expression(
                 value,
@@ -291,7 +309,7 @@ impl NodeFactory {
         } else {
             self.new_strict_equality_expression(
                 self.new_type_of_expression(value),
-                self.new_string_literal(alloc_str(tag), TokenFlags::None),
+                self.new_string_literal(alloc_str(self.db, tag), TokenFlags::None),
             )
         }
     }

@@ -5,27 +5,39 @@
 use crate::*;
 
 // utilities.go:12
-pub(crate) fn is_generated_identifier(emit_context: &EmitContext, name: P<Node>) -> bool {
+pub(crate) fn is_generated_identifier<'db>(
+    emit_context: &EmitContext<'db>,
+    name: P<'db, Node<'db>>,
+) -> bool {
     emit_context.has_auto_generate_info(Some(name))
 }
 
 // utilities.go:16
-pub(crate) fn is_helper_name(emit_context: &EmitContext, name: P<Node>) -> bool {
+pub(crate) fn is_helper_name<'db>(
+    emit_context: &EmitContext<'db>,
+    name: P<'db, Node<'db>>,
+) -> bool {
     emit_context.emit_flags(name).intersects(EmitFlags::HelperName)
 }
 
 // utilities.go:20
-pub(crate) fn is_local_name(emit_context: &EmitContext, name: P<Node>) -> bool {
+pub(crate) fn is_local_name<'db>(emit_context: &EmitContext<'db>, name: P<'db, Node<'db>>) -> bool {
     emit_context.emit_flags(name).intersects(EmitFlags::LocalName)
 }
 
 // utilities.go:24
-pub(crate) fn is_export_name(emit_context: &EmitContext, name: P<Node>) -> bool {
+pub(crate) fn is_export_name<'db>(
+    emit_context: &EmitContext<'db>,
+    name: P<'db, Node<'db>>,
+) -> bool {
     emit_context.emit_flags(name).intersects(EmitFlags::ExportName)
 }
 
 // utilities.go:28
-pub(crate) fn is_identifier_reference(name: P<Node>, parent: P<Node>) -> bool {
+pub(crate) fn is_identifier_reference<'db>(
+    name: P<'db, Node<'db>>,
+    parent: P<'db, Node<'db>>,
+) -> bool {
     match parent.kind() {
         Kind::BinaryExpression
         | Kind::PrefixUnaryExpression
@@ -110,10 +122,10 @@ pub(crate) fn is_identifier_reference(name: P<Node>, parent: P<Node>) -> bool {
 }
 
 // utilities.go:112
-fn convert_binding_element_to_array_assignment_element(
-    emit_context: &EmitContext,
-    element: P<Node>,
-) -> P<Node> {
+fn convert_binding_element_to_array_assignment_element<'db>(
+    emit_context: &EmitContext<'db>,
+    element: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     let f = &emit_context.factory;
     let Some(name) = element.name() else {
         let elision = f.new_omitted_expression();
@@ -139,10 +151,10 @@ fn convert_binding_element_to_array_assignment_element(
 }
 
 // utilities.go:135
-fn convert_binding_element_to_object_assignment_element(
-    emit_context: &EmitContext,
-    element: P<Node>,
-) -> P<Node> {
+fn convert_binding_element_to_object_assignment_element<'db>(
+    emit_context: &EmitContext<'db>,
+    element: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     let f = &emit_context.factory;
     let e = element.as_binding_element();
     if e.dot_dot_dot_token().is_some() {
@@ -189,10 +201,10 @@ fn convert_binding_element_to_object_assignment_element(
 }
 
 // utilities.go:169
-pub(crate) fn convert_binding_pattern_to_assignment_pattern(
-    emit_context: &EmitContext,
-    element: P<Node>,
-) -> P<Node> {
+pub(crate) fn convert_binding_pattern_to_assignment_pattern<'db>(
+    emit_context: &EmitContext<'db>,
+    element: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     match element.kind() {
         Kind::ArrayBindingPattern => {
             convert_binding_element_to_array_assignment_pattern(emit_context, element)
@@ -205,12 +217,12 @@ pub(crate) fn convert_binding_pattern_to_assignment_pattern(
 }
 
 // utilities.go:180
-fn convert_binding_element_to_object_assignment_pattern(
-    emit_context: &EmitContext,
-    element: P<Node>,
-) -> P<Node> {
+fn convert_binding_element_to_object_assignment_pattern<'db>(
+    emit_context: &EmitContext<'db>,
+    element: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     let f = &emit_context.factory;
-    let mut properties: Vec<P<Node>> = Vec::new();
+    let mut properties: Vec<P<'db, Node<'db>>> = Vec::new();
     let elements = element.as_binding_pattern().elements;
     properties.extend(
         elements
@@ -227,12 +239,12 @@ fn convert_binding_element_to_object_assignment_pattern(
 }
 
 // utilities.go:193
-fn convert_binding_element_to_array_assignment_pattern(
-    emit_context: &EmitContext,
-    element: P<Node>,
-) -> P<Node> {
+fn convert_binding_element_to_array_assignment_pattern<'db>(
+    emit_context: &EmitContext<'db>,
+    element: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     let f = &emit_context.factory;
-    let mut out: Vec<P<Node>> = Vec::new();
+    let mut out: Vec<P<'db, Node<'db>>> = Vec::new();
     let elements = element.as_binding_pattern().elements;
     out.extend(
         elements
@@ -249,10 +261,10 @@ fn convert_binding_element_to_array_assignment_pattern(
 }
 
 // utilities.go:206
-fn convert_binding_name_to_assignment_element_target(
-    emit_context: &EmitContext,
-    element: P<Node>,
-) -> P<Node> {
+fn convert_binding_name_to_assignment_element_target<'db>(
+    emit_context: &EmitContext<'db>,
+    element: P<'db, Node<'db>>,
+) -> P<'db, Node<'db>> {
     if ast::is_binding_pattern(element) {
         return convert_binding_pattern_to_assignment_pattern(emit_context, element);
     }
@@ -260,10 +272,10 @@ fn convert_binding_name_to_assignment_element_target(
 }
 
 // utilities.go:213
-pub(crate) fn convert_variable_declaration_to_assignment_expression(
-    emit_context: &EmitContext,
-    element: P<Node>,
-) -> Option<P<Node>> {
+pub(crate) fn convert_variable_declaration_to_assignment_expression<'db>(
+    emit_context: &EmitContext<'db>,
+    element: P<'db, Node<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let initializer = element.initializer()?;
     let expression =
         convert_binding_name_to_assignment_element_target(emit_context, element.name().unwrap());
@@ -274,19 +286,19 @@ pub(crate) fn convert_variable_declaration_to_assignment_expression(
 }
 
 // utilities.go:224. Go distinguishes a nil slice (-> nil) from an empty one (-> an empty SyntaxList).
-pub(crate) fn single_or_many(
-    nodes: Option<Vec<P<Node>>>,
-    factory: &printer::NodeFactory,
-) -> Option<P<Node>> {
+pub(crate) fn single_or_many<'db>(
+    nodes: Option<Vec<P<'db, Node<'db>>>>,
+    factory: &printer::NodeFactory<'db>,
+) -> Option<P<'db, Node<'db>>> {
     let nodes = nodes?;
     if nodes.len() == 1 {
         return Some(nodes[0]);
     }
-    Some(factory.new_syntax_list(alloc_vec(nodes)))
+    Some(factory.new_syntax_list(alloc_vec(factory.db, nodes)))
 }
 
 // utilities.go:241
-pub fn is_simple_copiable_expression(expression: P<Node>) -> bool {
+pub fn is_simple_copiable_expression<'db>(expression: P<'db, Node<'db>>) -> bool {
     ast::is_string_literal_like(expression)
         || ast::is_numeric_literal(expression)
         || ast::is_keyword_kind(expression.kind())
@@ -294,7 +306,10 @@ pub fn is_simple_copiable_expression(expression: P<Node>) -> bool {
 }
 
 // utilities.go:248
-pub fn is_original_node_single_line(emit_context: &EmitContext, node: Option<P<Node>>) -> bool {
+pub fn is_original_node_single_line<'db>(
+    emit_context: &EmitContext<'db>,
+    node: Option<P<'db, Node<'db>>>,
+) -> bool {
     let Some(node) = node else {
         return false;
     };
@@ -314,12 +329,15 @@ pub fn is_original_node_single_line(emit_context: &EmitContext, node: Option<P<N
 }
 
 // utilities.go:270
-pub fn is_simple_inlineable_expression(expression: P<Node>) -> bool {
+pub fn is_simple_inlineable_expression<'db>(expression: P<'db, Node<'db>>) -> bool {
     !ast::is_identifier(expression) && is_simple_copiable_expression(expression)
 }
 
 // utilities.go:275
-pub(crate) fn find_super_statement_index_path(statements: &[P<Node>], start: usize) -> Vec<usize> {
+pub(crate) fn find_super_statement_index_path<'db>(
+    statements: &[P<'db, Node<'db>>],
+    start: usize,
+) -> Vec<usize> {
     let mut indices =
         find_super_statement_index_path_worker(statements, start, Vec::new()).unwrap_or_default();
     indices.reverse();
@@ -327,8 +345,8 @@ pub(crate) fn find_super_statement_index_path(statements: &[P<Node>], start: usi
 }
 
 // utilities.go:281
-fn find_super_statement_index_path_worker(
-    statements: &[P<Node>],
+fn find_super_statement_index_path_worker<'db>(
+    statements: &[P<'db, Node<'db>>],
     start: usize,
     indices: Vec<usize>,
 ) -> Option<Vec<usize>> {
@@ -353,7 +371,7 @@ fn find_super_statement_index_path_worker(
 }
 
 // utilities.go:296
-fn get_super_call_from_statement(statement: P<Node>) -> Option<P<Node>> {
+fn get_super_call_from_statement<'db>(statement: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     if !ast::is_expression_statement(statement) {
         return None;
     }
@@ -366,7 +384,7 @@ fn get_super_call_from_statement(statement: P<Node>) -> Option<P<Node>> {
 
 // MoveRangePastModifiers returns a text range that starts past any modifiers on the node.
 // utilities.go:308
-pub(crate) fn move_range_past_modifiers(node: P<Node>) -> tsrs_core::TextRange {
+pub(crate) fn move_range_past_modifiers<'db>(node: P<'db, Node<'db>>) -> tsrs_core::TextRange {
     if ast::is_property_declaration(node) || ast::is_method_declaration(node) {
         return tsrs_core::TextRange::from_text_pos(node.name().unwrap().pos(), node.end());
     }
@@ -386,7 +404,7 @@ pub(crate) fn move_range_past_modifiers(node: P<Node>) -> tsrs_core::TextRange {
 
 // MoveRangePastDecorators returns a text range that starts past any decorators on the node.
 // utilities.go:325
-pub(crate) fn move_range_past_decorators(node: P<Node>) -> tsrs_core::TextRange {
+pub(crate) fn move_range_past_decorators<'db>(node: P<'db, Node<'db>>) -> tsrs_core::TextRange {
     let mut last_decorator = None;
     if ast::can_have_modifiers(node) {
         let nodes = node.modifier_nodes();
@@ -429,16 +447,16 @@ pub(crate) fn get_non_assignment_operator_for_compound_assignment(kind: Kind) ->
 }
 
 // ast/utilities.go:2138 (Go ast.IsSuperCall; kept here because tsrs_checker has its own glob-imported copy)
-fn is_super_call(node: P<Node>) -> bool {
+fn is_super_call<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_call_expression(node) && node.expression().unwrap().kind() == Kind::SuperKeyword
 }
 
 // ast/utilities.go:4038 (Go ast.IsEmptyObjectLiteral; here because tsrs_checker glob-imports its own copy)
-pub(crate) fn is_empty_object_literal(expression: P<Node>) -> bool {
+pub(crate) fn is_empty_object_literal<'db>(expression: P<'db, Node<'db>>) -> bool {
     ast::is_object_literal_expression(expression) && expression.properties().is_empty()
 }
 
 // ast/utilities.go:4042 (Go ast.IsEmptyArrayLiteral; same reason)
-pub(crate) fn is_empty_array_literal(expression: P<Node>) -> bool {
+pub(crate) fn is_empty_array_literal<'db>(expression: P<'db, Node<'db>>) -> bool {
     ast::is_array_literal_expression(expression) && expression.elements().is_empty()
 }

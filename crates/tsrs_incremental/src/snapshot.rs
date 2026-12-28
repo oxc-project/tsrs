@@ -213,15 +213,15 @@ impl Default for BuildInfoDiagnosticWithFileName {
 }
 
 #[derive(Debug, Default)]
-pub struct DiagnosticsOrBuildInfoDiagnosticsWithFileName {
-    pub(crate) diagnostics: Mutex<Option<Vec<P<Diagnostic>>>>,
+pub struct DiagnosticsOrBuildInfoDiagnosticsWithFileName<'db> {
+    pub(crate) diagnostics: Mutex<Option<Vec<P<'db, Diagnostic<'db>>>>>,
     pub(crate) build_info_diagnostics: Vec<BuildInfoDiagnosticWithFileName>,
 }
 
-impl DiagnosticsOrBuildInfoDiagnosticsWithFileName {
+impl<'db> DiagnosticsOrBuildInfoDiagnosticsWithFileName<'db> {
     pub(crate) fn from_diagnostics(
-        diagnostics: Vec<P<Diagnostic>>,
-    ) -> Arc<DiagnosticsOrBuildInfoDiagnosticsWithFileName> {
+        diagnostics: Vec<P<'db, Diagnostic<'db>>>,
+    ) -> Arc<DiagnosticsOrBuildInfoDiagnosticsWithFileName<'db>> {
         Arc::new(DiagnosticsOrBuildInfoDiagnosticsWithFileName {
             diagnostics: Mutex::new(Some(diagnostics)),
             build_info_diagnostics: Vec::new(),
@@ -232,14 +232,19 @@ impl DiagnosticsOrBuildInfoDiagnosticsWithFileName {
         self.diagnostics.lock().unwrap().as_ref().is_some_and(|d| !d.is_empty())
     }
 
-    pub(crate) fn diagnostics(&self) -> Option<Vec<P<Diagnostic>>> {
+    pub(crate) fn diagnostics(&self) -> Option<Vec<P<'db, Diagnostic<'db>>>> {
         self.diagnostics.lock().unwrap().clone()
     }
 }
 
 impl BuildInfoDiagnosticWithFileName {
     // snapshot.go:150
-    fn to_diagnostic(&self, p: &CompilerProgram, file: Option<P<SourceFile>>) -> P<Diagnostic> {
+    fn to_diagnostic<'db>(
+        &self,
+        db: tsrs_ast::Db<'db>,
+        p: &CompilerProgram<'db>,
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> P<'db, Diagnostic<'db>> {
         let file_for_diagnostic = if !self.file.is_empty() {
             p.get_source_file_by_path(&self.file)
         } else if !self.no_file {
@@ -249,20 +254,21 @@ impl BuildInfoDiagnosticWithFileName {
         };
 
         if self.repopulate_info.is_some() {
-            return repopulate_diagnostic_chain(self, p, file_for_diagnostic);
+            return repopulate_diagnostic_chain(db, self, p, file_for_diagnostic);
         }
 
-        let message_chain: Vec<P<Diagnostic>> = self
+        let message_chain: Vec<P<'db, Diagnostic<'db>>> = self
             .message_chain
             .iter()
-            .map(|msg| msg.to_diagnostic(p, file_for_diagnostic))
+            .map(|msg| msg.to_diagnostic(db, p, file_for_diagnostic))
             .collect();
-        let related_information: Vec<P<Diagnostic>> = self
+        let related_information: Vec<P<'db, Diagnostic<'db>>> = self
             .related_information
             .iter()
-            .map(|info| info.to_diagnostic(p, file_for_diagnostic))
+            .map(|info| info.to_diagnostic(db, p, file_for_diagnostic))
             .collect();
         ast::new_diagnostic_from_serialized(
+            db,
             file_for_diagnostic,
             new_text_range(self.pos, self.end),
             self.code,
@@ -282,16 +288,18 @@ impl BuildInfoDiagnosticWithFileName {
     }
 
     // snapshot.go:203
-    fn to_diagnostic_without_repopulate(
+    fn to_diagnostic_without_repopulate<'db>(
         &self,
-        p: &CompilerProgram,
-        file: Option<P<SourceFile>>,
-    ) -> P<Diagnostic> {
-        let message_chain: Vec<P<Diagnostic>> =
-            self.message_chain.iter().map(|msg| msg.to_diagnostic(p, file)).collect();
-        let related_information: Vec<P<Diagnostic>> =
-            self.related_information.iter().map(|info| info.to_diagnostic(p, file)).collect();
+        db: tsrs_ast::Db<'db>,
+        p: &CompilerProgram<'db>,
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> P<'db, Diagnostic<'db>> {
+        let message_chain: Vec<P<'db, Diagnostic<'db>>> =
+            self.message_chain.iter().map(|msg| msg.to_diagnostic(db, p, file)).collect();
+        let related_information: Vec<P<'db, Diagnostic<'db>>> =
+            self.related_information.iter().map(|info| info.to_diagnostic(db, p, file)).collect();
         ast::new_diagnostic_from_serialized(
+            db,
             file,
             new_text_range(self.pos, self.end),
             self.code,
@@ -310,36 +318,39 @@ impl BuildInfoDiagnosticWithFileName {
 // repopulateDiagnosticChain recomputes a diagnostic chain entry that depends on
 // program state which may have changed between incremental builds.
 // snapshot.go:189
-pub(crate) fn repopulate_diagnostic_chain(
+pub(crate) fn repopulate_diagnostic_chain<'db>(
+    db: tsrs_ast::Db<'db>,
     b: &BuildInfoDiagnosticWithFileName,
-    p: &CompilerProgram,
-    file: Option<P<SourceFile>>,
-) -> P<Diagnostic> {
+    p: &CompilerProgram<'db>,
+    file: Option<P<'db, SourceFile<'db>>>,
+) -> P<'db, Diagnostic<'db>> {
     let info = b.repopulate_info.as_ref().unwrap();
     match info.kind {
-        RepopulateDiagnosticKind::ModeMismatch => repopulate_mode_mismatch_chain(b, p, file),
+        RepopulateDiagnosticKind::ModeMismatch => repopulate_mode_mismatch_chain(db, b, p, file),
         RepopulateDiagnosticKind::ModuleNotFound => {
-            repopulate_module_not_found_chain(b, p, file, info)
+            repopulate_module_not_found_chain(db, b, p, file, info)
         }
     }
 }
 
 // snapshot.go:225
-fn repopulate_mode_mismatch_chain(
+fn repopulate_mode_mismatch_chain<'db>(
+    db: tsrs_ast::Db<'db>,
     b: &BuildInfoDiagnosticWithFileName,
-    p: &CompilerProgram,
-    file: Option<P<SourceFile>>,
-) -> P<Diagnostic> {
+    p: &CompilerProgram<'db>,
+    file: Option<P<'db, SourceFile<'db>>>,
+) -> P<'db, Diagnostic<'db>> {
     let Some(file) = file else {
-        return b.to_diagnostic_without_repopulate(p, file);
+        return b.to_diagnostic_without_repopulate(db, p, file);
     };
 
     let details = tsrs_checker::create_mode_mismatch_details(p, file);
 
-    let next_chain: Vec<P<Diagnostic>> =
-        b.message_chain.iter().map(|msg| msg.to_diagnostic(p, Some(file))).collect();
+    let next_chain: Vec<P<'db, Diagnostic<'db>>> =
+        b.message_chain.iter().map(|msg| msg.to_diagnostic(db, p, Some(file))).collect();
 
     ast::new_diagnostic_from_serialized(
+        db,
         Some(file),
         new_text_range(b.pos, b.end),
         details.message.code(),
@@ -355,14 +366,15 @@ fn repopulate_mode_mismatch_chain(
 }
 
 // snapshot.go:252
-fn repopulate_module_not_found_chain(
+fn repopulate_module_not_found_chain<'db>(
+    db: tsrs_ast::Db<'db>,
     b: &BuildInfoDiagnosticWithFileName,
-    p: &CompilerProgram,
-    file: Option<P<SourceFile>>,
+    p: &CompilerProgram<'db>,
+    file: Option<P<'db, SourceFile<'db>>>,
     info: &RepopulateDiagnosticInfo,
-) -> P<Diagnostic> {
+) -> P<'db, Diagnostic<'db>> {
     let Some(file) = file else {
-        return b.to_diagnostic_without_repopulate(p, file);
+        return b.to_diagnostic_without_repopulate(db, p, file);
     };
 
     let mut package_name = info.package_name.as_str();
@@ -378,10 +390,11 @@ fn repopulate_module_not_found_chain(
         package_name,
     );
 
-    let next_chain: Vec<P<Diagnostic>> =
-        b.message_chain.iter().map(|msg| msg.to_diagnostic(p, Some(file))).collect();
+    let next_chain: Vec<P<'db, Diagnostic<'db>>> =
+        b.message_chain.iter().map(|msg| msg.to_diagnostic(db, p, Some(file))).collect();
 
     ast::new_diagnostic_from_serialized(
+        db,
         Some(file),
         new_text_range(b.pos, b.end),
         details.message.code(),
@@ -396,19 +409,23 @@ fn repopulate_module_not_found_chain(
     )
 }
 
-impl DiagnosticsOrBuildInfoDiagnosticsWithFileName {
+impl<'db> DiagnosticsOrBuildInfoDiagnosticsWithFileName<'db> {
     // snapshot.go:285
     pub(crate) fn get_diagnostics(
         &self,
-        p: &CompilerProgram,
-        file: Option<P<SourceFile>>,
-    ) -> Vec<P<Diagnostic>> {
+        db: tsrs_ast::Db<'db>,
+        p: &CompilerProgram<'db>,
+        file: Option<P<'db, SourceFile<'db>>>,
+    ) -> Vec<P<'db, Diagnostic<'db>>> {
         if let Some(diagnostics) = self.diagnostics.lock().unwrap().as_ref() {
             return diagnostics.clone();
         }
         // Convert and cache the diagnostics
-        let diagnostics: Vec<P<Diagnostic>> =
-            self.build_info_diagnostics.iter().map(|diag| diag.to_diagnostic(p, file)).collect();
+        let diagnostics: Vec<P<'db, Diagnostic<'db>>> = self
+            .build_info_diagnostics
+            .iter()
+            .map(|diag| diag.to_diagnostic(db, p, file))
+            .collect();
         *self.diagnostics.lock().unwrap() = Some(diagnostics.clone());
         diagnostics
     }
@@ -429,21 +446,21 @@ impl<T: Copy> SnapshotValue<T> {
     }
 }
 
-pub type DiagnosticsCache = Arc<DiagnosticsOrBuildInfoDiagnosticsWithFileName>;
+pub type DiagnosticsCache<'db> = Arc<DiagnosticsOrBuildInfoDiagnosticsWithFileName<'db>>;
 
 #[derive(Default)]
-pub struct Snapshot {
+pub struct Snapshot<'db> {
     // These are the fields that get serialized
 
     // Information of the file eg. its version, signature etc
     pub file_infos: SyncMap<Path, FileInfo>,
-    pub(crate) options: SnapshotValue<Option<P<CompilerOptions>>>,
+    pub(crate) options: SnapshotValue<Option<P<'db, CompilerOptions>>>,
     //  Contains the map of ReferencedSet=Referenced files of the file if module emit is enabled
     pub referenced_map: ReferenceMap,
     // Cache of semantic diagnostics for files with their Path being the key
-    pub semantic_diagnostics_per_file: SyncMap<Path, DiagnosticsCache>,
+    pub semantic_diagnostics_per_file: SyncMap<Path, DiagnosticsCache<'db>>,
     // Cache of dts emit diagnostics for files with their Path being the key
-    pub emit_diagnostics_per_file: SyncMap<Path, DiagnosticsCache>,
+    pub emit_diagnostics_per_file: SyncMap<Path, DiagnosticsCache<'db>>,
     // The map has key by source file's path that has been changed
     pub changed_files_set: SyncSet<Path>,
     // Files pending to be emitted
@@ -476,7 +493,7 @@ pub struct Snapshot {
     pub(crate) package_jsons_from_old_state: FrozenCell<Option<Vec<String>>>,
     pub(crate) missing_package_jsons_from_old_state: FrozenCell<Option<Vec<String>>>,
     //  Cache of all files excluding default library file for the current program
-    pub(crate) all_files_excluding_default_library_file: OnceLock<Vec<P<SourceFile>>>,
+    pub(crate) all_files_excluding_default_library_file: OnceLock<Vec<P<'db, SourceFile<'db>>>>,
     pub(crate) has_changed_dts_file: SnapshotValue<bool>,
     pub(crate) has_emit_diagnostics: SnapshotValue<bool>,
 
@@ -486,7 +503,7 @@ pub struct Snapshot {
     pub(crate) diagnostic_region: OnceLock<tsrs_core::arena::Region>,
 }
 
-impl Snapshot {
+impl<'db> Snapshot<'db> {
     /// Replace shared cache entries only in the new snapshot. Mutating a shared
     /// vector in place would leave the previous snapshot pointing into this one.
     pub(crate) fn copy_diagnostics(&self, region: tsrs_core::arena::Region) {
@@ -514,7 +531,7 @@ impl Snapshot {
         }
     }
 
-    pub(crate) fn options(&self) -> P<CompilerOptions> {
+    pub(crate) fn options(&self) -> P<'db, CompilerOptions> {
         self.options.get().unwrap()
     }
 
@@ -541,13 +558,13 @@ impl Snapshot {
     // snapshot.go:365
     pub(crate) fn get_all_files_excluding_default_library_file(
         &self,
-        program: &CompilerProgram,
-        first_source_file: Option<P<SourceFile>>,
-    ) -> &[P<SourceFile>] {
+        program: &CompilerProgram<'db>,
+        first_source_file: Option<P<'db, SourceFile<'db>>>,
+    ) -> &[P<'db, SourceFile<'db>>] {
         self.all_files_excluding_default_library_file.get_or_init(|| {
             let files = program.get_source_files();
             let mut all_files_excluding_default_library_file = Vec::with_capacity(files.len());
-            let mut add_source_file = |file: P<SourceFile>| {
+            let mut add_source_file = |file: P<'db, SourceFile<'db>>| {
                 if !program.is_source_file_default_library(file.path()) {
                     all_files_excluding_default_library_file.push(file);
                 }
@@ -567,9 +584,9 @@ impl Snapshot {
     // snapshot.go:404
     pub(crate) fn compute_signature_with_diagnostics(
         &self,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         text: &str,
-        data: &WriteFileData,
+        data: &WriteFileData<'db>,
     ) -> String {
         let mut builder = String::new();
         builder.push_str(get_text_handling_source_map_for_signature(text, data));
@@ -598,7 +615,7 @@ impl Snapshot {
 // snapshot.go:397
 pub(crate) fn get_text_handling_source_map_for_signature<'a>(
     text: &'a str,
-    data: &WriteFileData,
+    data: &WriteFileData<'_>,
 ) -> &'a str {
     if let Some(source_map_url_pos) = data.source_map_url_pos {
         return &text[..source_map_url_pos as usize];
@@ -607,9 +624,9 @@ pub(crate) fn get_text_handling_source_map_for_signature<'a>(
 }
 
 // snapshot.go:413
-pub fn diagnostic_to_string_builder(
-    diagnostic: Option<P<Diagnostic>>,
-    file: P<SourceFile>,
+pub fn diagnostic_to_string_builder<'db>(
+    diagnostic: Option<P<'db, Diagnostic<'db>>>,
+    file: P<'db, SourceFile<'db>>,
     builder: &mut String,
 ) {
     let Some(diagnostic) = diagnostic else {

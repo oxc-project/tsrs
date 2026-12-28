@@ -6,100 +6,110 @@ use tsrs_core::alloc_vec;
 
 #[test]
 fn compact_type_node_links_keep_nil_distinct_from_empty() {
-    let t1 = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
-    let t2 = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
+    let t1 =
+        Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
+    let t2 =
+        Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
     let links = TypeNodeLinks::default();
     links.resolved_type.set(Some(t1));
     assert!(links.outer_type_parameters().is_none());
-    links.set_outer_type_parameters(None);
+    links.set_outer_type_parameters(db, None);
     assert!(links.outer_type_parameters.get().is_none());
 
-    links.set_outer_type_parameters(Some(&[]));
+    links.set_outer_type_parameters(db, Some(&[]));
     assert_eq!(links.outer_type_parameters().unwrap().len(), 0);
     let header = links.outer_type_parameters.get().unwrap();
-    let list = alloc_vec(vec![t1, t2]);
-    links.set_outer_type_parameters(Some(list));
+    let list = alloc_vec(db, vec![t1, t2]);
+    links.set_outer_type_parameters(db, Some(list));
     assert_eq!(links.outer_type_parameters.get(), Some(header));
     assert_eq!(links.outer_type_parameters().unwrap().as_ptr(), list.as_ptr());
     for _ in 0..1024 {
         let other = TypeNodeLinks::default();
-        other.set_outer_type_parameters(Some(list));
+        other.set_outer_type_parameters(db, Some(list));
     }
     assert_eq!(links.outer_type_parameters(), Some(list));
     assert_eq!(links.resolved_type.get(), Some(t1));
-    links.set_outer_type_parameters(None);
+    links.set_outer_type_parameters(db, None);
     assert!(links.outer_type_parameters().is_none());
     assert_eq!(links.resolved_type.get(), Some(t1));
 }
 
 #[test]
 fn compact_signature_extra_keeps_optional_state_independent() {
-    let t1 = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
-    let t2 = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
-    let no_predicate = P::new(TypePredicate::default());
-    let predicate = P::new(TypePredicate::default());
-    let sig = P::new(Signature::default());
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
+    let t1 =
+        Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
+    let t2 =
+        Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
+    let no_predicate = P::new(db, TypePredicate::default());
+    let predicate = P::new(db, TypePredicate::default());
+    let sig = db.record(Signature::default());
     sig.flags.set(SignatureFlags::HasRestParameter);
     sig.resolved_return_type.set(Some(t1));
     assert!(sig.rare.tail().is_none());
     assert!(sig.type_parameters_option().is_none());
     assert_eq!(sig.type_parameters(), []);
-    sig.set_type_parameters(None);
-    sig.set_this_parameter(None);
-    sig.set_composite(None);
-    sig.set_resolved_type_predicate(None, no_predicate);
+    sig.set_type_parameters(db, None);
+    sig.set_this_parameter(db, None);
+    sig.set_composite(db, None);
+    sig.set_resolved_type_predicate(db, None, no_predicate);
     assert!(sig.rare.tail().is_none());
-    sig.set_resolved_type_predicate(Some(no_predicate), no_predicate);
+    sig.set_resolved_type_predicate(db, Some(no_predicate), no_predicate);
     assert!(sig.rare.tail().is_none());
     assert_eq!(sig.resolved_type_predicate(no_predicate), Some(no_predicate));
     assert_eq!(sig.flags(), SignatureFlags::HasRestParameter);
-    sig.set_type_parameters(Some(&[]));
+    sig.set_type_parameters(db, Some(&[]));
     assert_eq!(sig.resolved_type_predicate(no_predicate), Some(no_predicate));
-    sig.set_resolved_type_predicate(None, no_predicate);
+    sig.set_resolved_type_predicate(db, None, no_predicate);
     assert!(sig.resolved_type_predicate(no_predicate).is_none());
     assert!(sig.type_parameters_option().is_some());
     let tail = sig.rare.tail().unwrap();
-    let list = alloc_vec(vec![t1, t2]);
-    sig.set_type_parameters(Some(list));
+    let list = alloc_vec(db, vec![t1, t2]);
+    sig.set_type_parameters(db, Some(list));
     assert_eq!(sig.rare.tail(), Some(tail));
     assert_eq!(sig.type_parameters().as_ptr(), list.as_ptr());
-    let this_parameter = Symbol::new(SymbolFlags::None, "");
-    let composite = P::new(CompositeSignature::default());
-    sig.set_this_parameter(Some(this_parameter));
-    sig.set_composite(Some(composite));
-    sig.set_isolated_signature_type(Some(t2));
-    sig.set_resolved_type_predicate(Some(predicate), no_predicate);
+    let this_parameter = Symbol::new(db, SymbolFlags::None, "");
+    let composite = P::new(db, CompositeSignature::default());
+    sig.set_this_parameter(db, Some(this_parameter));
+    sig.set_composite(db, Some(composite));
+    sig.set_isolated_signature_type(db, Some(t2));
+    sig.set_resolved_type_predicate(db, Some(predicate), no_predicate);
     assert_eq!(sig.rare.tail(), Some(tail));
 
-    let clone = P::new(Signature::default());
-    clone.set_type_parameters(sig.type_parameters_option());
-    clone.set_this_parameter(sig.this_parameter());
-    clone.set_composite(sig.composite());
+    let clone = db.record(Signature::default());
+    clone.set_type_parameters(db, sig.type_parameters_option());
+    clone.set_this_parameter(db, sig.this_parameter());
+    clone.set_composite(db, sig.composite());
     assert_ne!(clone.rare.tail(), sig.rare.tail());
     assert_eq!(clone.type_parameters(), list);
     assert_eq!(clone.this_parameter(), Some(this_parameter));
     assert_eq!(clone.composite(), Some(composite));
     assert!(clone.isolated_signature_type().is_none());
     assert!(clone.resolved_type_predicate(no_predicate).is_none());
-    clone.set_this_parameter(None);
+    clone.set_this_parameter(db, None);
     assert_eq!(sig.this_parameter(), Some(this_parameter));
 
     for _ in 0..1024 {
-        let other = P::new(Signature::default());
-        other.set_type_parameters(Some(list));
-        other.set_resolved_type_predicate(Some(predicate), no_predicate);
+        let other = db.record(Signature::default());
+        other.set_type_parameters(db, Some(list));
+        other.set_resolved_type_predicate(db, Some(predicate), no_predicate);
     }
     assert_eq!(sig.rare.tail(), Some(tail));
     assert_eq!(sig.type_parameters(), list);
     assert_eq!(sig.isolated_signature_type(), Some(t2));
     assert_eq!(sig.resolved_type_predicate(no_predicate), Some(predicate));
-    sig.set_resolved_type_predicate(Some(no_predicate), no_predicate);
+    sig.set_resolved_type_predicate(db, Some(no_predicate), no_predicate);
     assert_eq!(sig.resolved_type_predicate(no_predicate), Some(no_predicate));
-    sig.set_resolved_type_predicate(None, no_predicate);
+    sig.set_resolved_type_predicate(db, None, no_predicate);
     assert!(sig.resolved_type_predicate(no_predicate).is_none());
-    sig.set_type_parameters(None);
-    sig.set_this_parameter(None);
-    sig.set_composite(None);
+    sig.set_type_parameters(db, None);
+    sig.set_this_parameter(db, None);
+    sig.set_composite(db, None);
     assert_eq!(sig.rare.tail(), Some(tail));
     assert!(sig.type_parameters_option().is_none());
     assert_eq!(sig.resolved_return_type.get(), Some(t1));
@@ -108,19 +118,22 @@ fn compact_signature_extra_keeps_optional_state_independent() {
 
 #[test]
 fn union_and_intersection_caches_keep_independent_tails() {
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
     let union = UnionType::default();
     let intersection = IntersectionType::default();
     assert!(union.property_cache(false).is_none());
     assert!(intersection.property_cache(true).is_none());
 
-    let first = union.property_cache_for_write(false);
-    let second = intersection.property_cache_for_write(true);
+    let first = union.property_cache_for_write(db, false);
+    let second = intersection.property_cache_for_write(db, true);
     assert_ne!(first, second);
     assert!(union.property_cache(true).is_none());
     assert!(intersection.property_cache(false).is_none());
 
-    let third = union.property_cache_for_write(true);
-    let fourth = intersection.property_cache_for_write(false);
+    let third = union.property_cache_for_write(db, true);
+    let fourth = intersection.property_cache_for_write(db, false);
     assert_ne!(first, third);
     assert_ne!(second, fourth);
     assert_eq!(union.property_cache(false), Some(first));
@@ -132,10 +145,14 @@ fn union_and_intersection_caches_keep_independent_tails() {
 
 #[test]
 fn typed_payloads_survive_arena_growth() {
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
     let mut next_id = 1;
     macro_rules! type_case {
         ($payload:ty, $cast:ident, $bases:expr) => {{
             let t = Type::alloc(
+                db,
                 TypeFlags::Any,
                 ObjectFlags::None,
                 TypeId(next_id),
@@ -231,6 +248,7 @@ fn typed_payloads_survive_arena_growth() {
     let first_payload = std::ptr::from_ref(first.as_intrinsic_type());
     for _ in 0..1024 {
         let _ = Type::alloc(
+            db,
             TypeFlags::Any,
             ObjectFlags::None,
             TypeId(next_id),
@@ -242,84 +260,97 @@ fn typed_payloads_survive_arena_growth() {
     assert_eq!(std::ptr::from_ref(first.as_intrinsic_type()), first_payload);
 }
 
+type SymbolFields<'db> = (
+    Option<P<'db, Symbol<'db>>>,
+    Option<P<'db, tsrs_checker::mapper::TypeMapper<'db>>>,
+    Option<P<'db, Type<'db>>>,
+    Option<P<'db, Type<'db>>>,
+    Option<P<'db, Type<'db>>>,
+);
+fn fields<'db>(l: &ValueSymbolLinks<'db>) -> SymbolFields<'db> {
+    (l.target(), l.mapper(), l.containing_type(), l.name_type(), l.write_type())
+}
+
 #[test]
 fn value_symbol_links_synthetic_mode_keeps_every_field() {
-    let t1 = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
-    let t2 = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
-    let s = Symbol::new(SymbolFlags::Property, "p");
-    let m = new_simple_type_mapper(t1, t2);
-    let fields = |l: &ValueSymbolLinks| {
-        (l.target(), l.mapper(), l.containing_type(), l.name_type(), l.write_type())
-    };
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
+    let t1 =
+        Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
+    let t2 =
+        Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
+    let s = Symbol::new(db, SymbolFlags::Property, "p");
+    let m = new_simple_type_mapper(db, t1, t2);
 
     // A synthetic property: containing and name type in the words of target and mapper, then a target moves them.
     let l = ValueSymbolLinks::default();
-    l.set_containing_type(Some(t1));
-    l.set_name_type(Some(t2));
-    l.set_target(None);
+    l.set_containing_type(db, Some(t1));
+    l.set_name_type(db, Some(t2));
+    l.set_target(db, None);
     assert_eq!(fields(&l), (None, None, Some(t1), Some(t2), None));
-    l.set_write_type(Some(t1));
+    l.set_write_type(db, Some(t1));
     assert_eq!(fields(&l), (None, None, Some(t1), Some(t2), Some(t1)));
-    l.set_mapper(Some(m));
+    l.set_mapper(db, Some(m));
     assert_eq!(fields(&l), (None, Some(m), Some(t1), Some(t2), Some(t1)));
-    l.set_target(Some(s));
-    l.set_containing_type(None);
+    l.set_target(db, Some(s));
+    l.set_containing_type(db, None);
     assert_eq!(fields(&l), (Some(s), Some(m), None, Some(t2), Some(t1)));
 
     // An instantiated symbol keeps containing/name types in the tail.
     let l = ValueSymbolLinks::default();
-    l.set_target(Some(s));
-    l.set_name_type(Some(t2));
-    l.set_target(None);
-    l.set_containing_type(Some(t1));
+    l.set_target(db, Some(s));
+    l.set_name_type(db, Some(t2));
+    l.set_target(db, None);
+    l.set_containing_type(db, Some(t1));
     assert_eq!(fields(&l), (None, None, Some(t1), Some(t2), None));
-    l.set_mapper(Some(m));
+    l.set_mapper(db, Some(m));
     assert_eq!(fields(&l), (None, Some(m), Some(t1), Some(t2), None));
 }
 
 #[test]
 fn forked_value_symbol_links_own_their_promoted_tail() {
-    let t1 = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
-    let t2 = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
-    let t3 = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(3), IntrinsicType::default());
-    let target = Symbol::new(SymbolFlags::Property, "p");
-    let mapper = new_simple_type_mapper(t1, t2);
-    let fields = |links: &ValueSymbolLinks| {
-        (
-            links.target(),
-            links.mapper(),
-            links.containing_type(),
-            links.name_type(),
-            links.write_type(),
-        )
-    };
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
+    let t1 =
+        Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
+    let t2 =
+        Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
+    let t3 =
+        Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(3), IntrinsicType::default());
+    let target = Symbol::new(db, SymbolFlags::Property, "p");
+    let mapper = new_simple_type_mapper(db, t1, t2);
 
     let mut seed = IdLinkStore::<ValueSymbolLinks>::default();
     let links = seed.get(1);
-    links.set_target(Some(target));
-    links.set_mapper(Some(mapper));
-    links.set_containing_type(Some(t1));
-    links.set_name_type(Some(t2));
-    links.set_write_type(Some(t3));
+    links.set_target(db, Some(target));
+    links.set_mapper(db, Some(mapper));
+    links.set_containing_type(db, Some(t1));
+    links.set_name_type(db, Some(t2));
+    links.set_write_type(db, Some(t3));
     let original = (Some(target), Some(mapper), Some(t1), Some(t2), Some(t3));
     assert_eq!(fields(links), original);
 
     let mut fork = seed.clone();
     let copied = fork.get(1);
     assert_eq!(fields(copied), original);
-    copied.set_target(None);
-    copied.set_mapper(None);
-    copied.set_containing_type(None);
-    copied.set_name_type(None);
-    copied.set_write_type(None);
+    copied.set_target(db, None);
+    copied.set_mapper(db, None);
+    copied.set_containing_type(db, None);
+    copied.set_name_type(db, None);
+    copied.set_write_type(db, None);
     assert_eq!(fields(copied), (None, None, None, None, None));
     assert_eq!(fields(seed.get(1)), original);
 }
 
 #[test]
 fn synthetic_types_preserve_seed_slots_when_forked() {
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
     let mut seed = SyntheticTypes::default();
-    let t = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
+    let t = Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
     let shared = seed.insert(t);
     let mut fork = seed.fork();
     assert_eq!(fork.get(shared), t);
@@ -333,8 +364,11 @@ fn synthetic_types_preserve_seed_slots_when_forked() {
 #[test]
 #[should_panic(expected = "synthetic expression belongs to another checker")]
 fn synthetic_types_reject_foreign_slot_with_same_index() {
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+
     let mut seed = SyntheticTypes::default();
-    let t = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
+    let t = Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
     let mut fork = seed.fork();
     fork.insert(t);
     let foreign = seed.insert(t);

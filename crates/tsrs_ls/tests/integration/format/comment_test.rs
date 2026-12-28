@@ -12,6 +12,9 @@ fn type_annotation(s: &mut tsrs_ls::lsutil::FormatCodeSettings) {
 // comment_test.go:15
 #[test]
 fn test_comment_formatting_issue_reproduction() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let ctx = with_format_code_settings(
         &FormatContext::default(),
         settings(4, 4, 4, Tristate::True, type_annotation),
@@ -21,7 +24,7 @@ fn test_comment_formatting_issue_reproduction() {
     // Original code that causes the bug
     let original_text = "class C {\n    /**\n     *\n    */\n    async x() {}\n}";
 
-    let source_file = parse_for_test("/test.ts", original_text, ScriptKind::TS);
+    let source_file = parse_for_test(db, "/test.ts", original_text, ScriptKind::TS);
 
     // Apply formatting once
     let edits = format_document(&ctx, source_file);
@@ -33,7 +36,7 @@ fn test_comment_formatting_issue_reproduction() {
     assert!(first_formatted.contains("async"), "should preserve async keyword");
 
     // Apply formatting a second time to test stability
-    let source_file2 = parse_for_test("/test.ts", &first_formatted, ScriptKind::TS);
+    let source_file2 = parse_for_test(db, "/test.ts", &first_formatted, ScriptKind::TS);
 
     let edits2 = format_document(&ctx, source_file2);
     let second_formatted = apply_bulk_edits(&first_formatted, &edits2);
@@ -45,6 +48,9 @@ fn test_comment_formatting_issue_reproduction() {
 
 #[test]
 fn test_comment_formatting_jsdoc_with_tab_indentation() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let ctx = with_format_code_settings(
         &FormatContext::default(),
         settings(4, 4, 0, Tristate::False, type_annotation),
@@ -54,7 +60,7 @@ fn test_comment_formatting_jsdoc_with_tab_indentation() {
     // Original code with tab indentation (tabs represented as \t)
     let original_text = "class Foo {\n\t/**\n\t * @param {string} argument - This is a param description.\n\t */\n\texample(argument) {\nconsole.log(argument);\n\t}\n}";
 
-    let source_file = parse_for_test("/test.ts", original_text, ScriptKind::TS);
+    let source_file = parse_for_test(db, "/test.ts", original_text, ScriptKind::TS);
 
     // Apply formatting
     let edits = format_document(&ctx, source_file);
@@ -72,6 +78,9 @@ fn test_comment_formatting_jsdoc_with_tab_indentation() {
 
 #[test]
 fn test_comment_formatting_inside_multi_line_argument_list() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let ctx = with_format_code_settings(
         &FormatContext::default(),
         settings(4, 4, 0, Tristate::False, type_annotation),
@@ -81,7 +90,7 @@ fn test_comment_formatting_inside_multi_line_argument_list() {
     // Original code with proper indentation
     let original_text = "console.log(\n\t\"a\",\n\t// the second arg\n\t\"b\"\n);";
 
-    let source_file = parse_for_test("/test.ts", original_text, ScriptKind::TS);
+    let source_file = parse_for_test(db, "/test.ts", original_text, ScriptKind::TS);
 
     // Apply formatting
     let edits = format_document(&ctx, source_file);
@@ -95,6 +104,9 @@ fn test_comment_formatting_inside_multi_line_argument_list() {
 
 #[test]
 fn test_comment_formatting_in_chained_method_calls() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let ctx = with_format_code_settings(
         &FormatContext::default(),
         settings(4, 4, 0, Tristate::False, type_annotation),
@@ -104,7 +116,7 @@ fn test_comment_formatting_in_chained_method_calls() {
     // Original code with proper indentation
     let original_text = "foo\n\t.bar()\n\t// A second call\n\t.baz();";
 
-    let source_file = parse_for_test("/test.ts", original_text, ScriptKind::TS);
+    let source_file = parse_for_test(db, "/test.ts", original_text, ScriptKind::TS);
 
     // Apply formatting
     let edits = format_document(&ctx, source_file);
@@ -122,6 +134,9 @@ fn test_comment_formatting_in_chained_method_calls() {
 // Regression test for issue #1928 - panic when formatting chained method call with comment
 #[test]
 fn test_comment_formatting_chained_method_call_with_comment_issue_1928() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let ctx = with_format_code_settings(
         &FormatContext::default(),
         settings(4, 4, 0, Tristate::False, type_annotation),
@@ -132,7 +147,7 @@ fn test_comment_formatting_chained_method_call_with_comment_issue_1928() {
     // because tokenIndentation was -1 and was being used directly for indentation
     let original_text = "foo\n\t.bar()\n\t// A second call\n\t.baz();";
 
-    let source_file = parse_for_test("/test.ts", original_text, ScriptKind::TS);
+    let source_file = parse_for_test(db, "/test.ts", original_text, ScriptKind::TS);
 
     // Apply formatting - should not panic
     let edits = format_document(&ctx, source_file);
@@ -148,6 +163,9 @@ fn test_comment_formatting_chained_method_call_with_comment_issue_1928() {
 
 #[test]
 fn test_comment_formatting_multiline_comment_inside_block_issue_2649() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let ctx = with_format_code_settings(
         &FormatContext::default(),
         settings(4, 4, 0, Tristate::False, |_| {}),
@@ -156,7 +174,7 @@ fn test_comment_formatting_multiline_comment_inside_block_issue_2649() {
 
     let original_text = "document.addEventListener('DOMContentLoaded', () => {\n    /** @type {NodeListOf<HTMLSpanElement>} */\n    const elements = document.querySelectorAll('.test')\n});";
 
-    let source_file = parse_for_test("/test.js", original_text, ScriptKind::JS);
+    let source_file = parse_for_test(db, "/test.js", original_text, ScriptKind::JS);
 
     let edits = format_document(&ctx, source_file);
     let formatted = apply_bulk_edits(original_text, &edits);
@@ -165,6 +183,9 @@ fn test_comment_formatting_multiline_comment_inside_block_issue_2649() {
 
 #[test]
 fn test_comment_formatting_single_line_comment_inside_block_issue_2649() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let ctx = with_format_code_settings(
         &FormatContext::default(),
         settings(4, 4, 0, Tristate::False, |_| {}),
@@ -173,7 +194,7 @@ fn test_comment_formatting_single_line_comment_inside_block_issue_2649() {
 
     let original_text = "document.addEventListener('DOMContentLoaded', () => {\n    // a comment\n    const x = 1\n});";
 
-    let source_file = parse_for_test("/test.ts", original_text, ScriptKind::TS);
+    let source_file = parse_for_test(db, "/test.ts", original_text, ScriptKind::TS);
 
     let edits = format_document(&ctx, source_file);
     let formatted = apply_bulk_edits(original_text, &edits);
@@ -183,6 +204,9 @@ fn test_comment_formatting_single_line_comment_inside_block_issue_2649() {
 // comment_test.go:251
 #[test]
 fn test_format_selection_preserves_comments_selection_ends_inside_comment() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let ctx = with_format_code_settings(
         &FormatContext::default(),
         settings(4, 4, 0, Tristate::True, |_| {}),
@@ -193,7 +217,7 @@ fn test_format_selection_preserves_comments_selection_ends_inside_comment() {
     // When selecting a range that ends inside the comment (before */), format selection should not delete the comment.
     let original_text = "const test/* comment */=5;";
 
-    let source_file = parse_for_test("/test.ts", original_text, ScriptKind::TS);
+    let source_file = parse_for_test(db, "/test.ts", original_text, ScriptKind::TS);
 
     // Select a range that starts at the beginning of the line and ends inside the block comment.
     // This covers `const test/* comment`, stopping before the closing `*/`.
@@ -214,6 +238,9 @@ fn test_format_selection_preserves_comments_selection_ends_inside_comment() {
 
 #[test]
 fn test_format_selection_preserves_comments_selection_starts_inside_comment() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let ctx = with_format_code_settings(
         &FormatContext::default(),
         settings(4, 4, 0, Tristate::True, |_| {}),
@@ -222,7 +249,7 @@ fn test_format_selection_preserves_comments_selection_starts_inside_comment() {
 
     let original_text = "const test/* comment */=5;";
 
-    let source_file = parse_for_test("/test.ts", original_text, ScriptKind::TS);
+    let source_file = parse_for_test(db, "/test.ts", original_text, ScriptKind::TS);
 
     // Select from inside the comment to the end
     let comment_start = original_text.find("/*").unwrap();
@@ -244,6 +271,9 @@ fn test_format_selection_preserves_comments_selection_starts_inside_comment() {
 
 #[test]
 fn test_format_selection_preserves_comments_full_document() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let ctx = with_format_code_settings(
         &FormatContext::default(),
         settings(4, 4, 0, Tristate::True, |s| {
@@ -254,7 +284,7 @@ fn test_format_selection_preserves_comments_full_document() {
 
     let original_text = "const test/* comment */=5;";
 
-    let source_file = parse_for_test("/test.ts", original_text, ScriptKind::TS);
+    let source_file = parse_for_test(db, "/test.ts", original_text, ScriptKind::TS);
 
     let edits = format_document(&ctx, source_file);
     let formatted = apply_bulk_edits(original_text, &edits);
@@ -269,6 +299,9 @@ fn test_format_selection_preserves_comments_full_document() {
 // comment_test.go:345
 #[test]
 fn test_slice_bounds_panic() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let ctx = with_format_code_settings(
         &FormatContext::default(),
         settings(4, 4, 4, Tristate::True, type_annotation),
@@ -278,7 +311,7 @@ fn test_slice_bounds_panic() {
     // Code from the issue that causes slice bounds panic
     let original_text = "const _enableDisposeWithListenerWarning = false\n\t// || Boolean(\"TRUE\") // causes a linter warning so that it cannot be pushed\n\t;\n";
 
-    let source_file = parse_for_test("/test.ts", original_text, ScriptKind::TS);
+    let source_file = parse_for_test(db, "/test.ts", original_text, ScriptKind::TS);
 
     // This should not panic
     let edits = format_document(&ctx, source_file);

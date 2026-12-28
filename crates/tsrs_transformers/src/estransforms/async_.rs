@@ -10,23 +10,23 @@ const ASYNC_CONTEXT_HAS_LEXICAL_THIS: AsyncContextFlags = 1 << 1;
 
 // async.go:20
 #[derive(Clone, Copy, Default)]
-struct LexicalArgumentsInfo {
-    binding: Option<P<Node>>,
+struct LexicalArgumentsInfo<'db> {
+    binding: Option<P<'db, Node<'db>>>,
     used: bool,
 }
 
 // async.go:25
-struct AsyncTransformer {
-    base: Transformer,
-    super_access_state: Rc<SuperAccessState>,
+struct AsyncTransformer<'db> {
+    base: Transformer<'db>,
+    super_access_state: Rc<SuperAccessState<'db>>,
 
     context_flags: Cell<AsyncContextFlags>,
 
     enclosing_function_parameter_names: RefCell<Option<FxHashSet<String>>>,
-    lexical_arguments: Cell<LexicalArgumentsInfo>,
+    lexical_arguments: Cell<LexicalArgumentsInfo<'db>>,
 
-    async_body_visitor: OnceCell<NodeVisitor>,
-    fallback_node_visitor: OnceCell<NodeVisitor>,
+    async_body_visitor: OnceCell<NodeVisitor<'db>>,
+    fallback_node_visitor: OnceCell<NodeVisitor<'db>>,
 }
 
 // async.go:37
@@ -34,7 +34,7 @@ struct AsyncTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_async_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_async_transformer<'db>(opt: &TransformOptions<'db>) -> Option<TransformerHandle<'db>> {
     let tx = Rc::new(AsyncTransformer {
         base: Transformer::default(),
         super_access_state: Rc::default(),
@@ -56,32 +56,32 @@ pub fn new_async_transformer(opt: &TransformOptions) -> Option<TransformerHandle
     Some(result)
 }
 
-impl AsyncTransformer {
-    fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> AsyncTransformer<'db> {
+    fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor {
+    fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
-    fn async_body_visitor(&self) -> NodeVisitor {
+    fn async_body_visitor(&self) -> NodeVisitor<'db> {
         self.async_body_visitor.get().unwrap().clone()
     }
 
-    fn fallback_node_visitor(&self) -> NodeVisitor {
+    fn fallback_node_visitor(&self) -> NodeVisitor<'db> {
         self.fallback_node_visitor.get().unwrap().clone()
     }
 
-    fn sas(&self) -> &SuperAccessState {
+    fn sas(&self) -> &SuperAccessState<'db> {
         &self.super_access_state
     }
 
-    fn new_super_binding_name(&self, text: &str) -> P<Node> {
+    fn new_super_binding_name(&self, text: &str) -> P<'db, Node<'db>> {
         self.factory().new_unique_name_ex(
             text,
             printer::AutoGenerateOptions {
@@ -92,7 +92,7 @@ impl AsyncTransformer {
     }
 
     // async.go:47
-    fn visit_source_file(&self, node: P<Node>) -> P<Node> {
+    fn visit_source_file(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if node.as_source_file().is_declaration_file.get() {
             return node;
         }
@@ -132,9 +132,9 @@ impl AsyncTransformer {
     fn do_with_context(
         &self,
         flags: AsyncContextFlags,
-        cb: fn(&AsyncTransformer, P<Node>) -> Option<P<Node>>,
-        node: P<Node>,
-    ) -> Option<P<Node>> {
+        cb: fn(&AsyncTransformer<'db>, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>>,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let flags_to_set = flags & !self.context_flags.get();
         if flags_to_set != 0 {
             self.set_context_flag(flags_to_set, true);
@@ -146,12 +146,12 @@ impl AsyncTransformer {
     }
 
     // async.go:90
-    fn visit_default(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_default(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         self.visitor().visit_each_child(Some(node))
     }
 
     // async.go:94
-    fn fallback_visitor(&self, node: P<Node>) -> Option<P<Node>> {
+    fn fallback_visitor(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if self.sas().captured_super_properties.borrow().is_none()
             && self.lexical_arguments.get().binding.is_none()
         {
@@ -186,12 +186,12 @@ impl AsyncTransformer {
     }
 
     // async.go:122
-    fn visit_fallback(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_fallback(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         self.fallback_visitor(node)
     }
 
     // async.go:126
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         // Go: `defer tx.setContextFlag(asyncContextHasLexicalThis, true)`
         if self.emit_context().emit_flags(node).intersects(EmitFlags::NoLexicalThis)
             && self.in_has_lexical_this_context()
@@ -205,7 +205,7 @@ impl AsyncTransformer {
     }
 
     // async.go:126 (body of visit after the deferred restore is set up)
-    fn visit_worker(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_worker(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if !node
             .subtree_facts()
             .intersects(SubtreeFacts::ContainsAnyAwait | SubtreeFacts::ContainsAwait)
@@ -265,7 +265,7 @@ impl AsyncTransformer {
     }
 
     // async.go:167
-    fn visit_async_body_node(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_async_body_node(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if is_node_with_possible_hoisted_declaration(node) {
             match node.kind() {
                 Kind::VariableStatement => {
@@ -299,7 +299,10 @@ impl AsyncTransformer {
     }
 
     // async.go:197
-    fn visit_catch_clause_in_async_body(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_catch_clause_in_async_body(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let mut catch_clause_names: FxHashSet<String> = FxHashSet::default();
         if let Some(variable_declaration) = node.as_catch_clause().variable_declaration {
             Self::record_declaration_name(variable_declaration, &mut catch_clause_names);
@@ -336,7 +339,10 @@ impl AsyncTransformer {
     }
 
     // async.go:225
-    fn visit_variable_statement_in_async_body(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_variable_statement_in_async_body(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let decl_list = node.as_variable_statement().declaration_list;
         if self.is_variable_declaration_list_with_colliding_name(Some(decl_list)) {
             let expression =
@@ -350,7 +356,7 @@ impl AsyncTransformer {
     }
 
     // async.go:237
-    fn visit_for_in_statement_in_async_body(&self, node: P<Node>) -> P<Node> {
+    fn visit_for_in_statement_in_async_body(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let n = node.as_for_in_or_of_statement();
         let visited_initializer =
             if self.is_variable_declaration_list_with_colliding_name(Some(n.initializer)) {
@@ -371,7 +377,7 @@ impl AsyncTransformer {
     }
 
     // async.go:253
-    fn visit_for_of_statement_in_async_body(&self, node: P<Node>) -> P<Node> {
+    fn visit_for_of_statement_in_async_body(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let n = node.as_for_in_or_of_statement();
         let visited_initializer =
             if self.is_variable_declaration_list_with_colliding_name(Some(n.initializer)) {
@@ -393,7 +399,7 @@ impl AsyncTransformer {
     }
 
     // async.go:269
-    fn visit_for_statement_in_async_body(&self, node: P<Node>) -> P<Node> {
+    fn visit_for_statement_in_async_body(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let n = node.as_for_statement();
         let initializer = n.initializer;
         let visited_initializer = if let Some(initializer) = initializer
@@ -420,7 +426,7 @@ impl AsyncTransformer {
     //
     // This function will be called any time a ES2017 await expression is encountered.
     // async.go:290
-    fn visit_await_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_await_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         // do not downlevel a top-level await as it is module syntax...
         if self.in_top_level_context() {
             return self.visitor().visit_each_child(Some(node)).unwrap();
@@ -439,7 +445,7 @@ impl AsyncTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_constructor_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_constructor_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let saved_lexical_arguments =
             self.lexical_arguments.replace(LexicalArgumentsInfo::default());
         let modifiers = self.visitor().visit_modifiers(node.modifiers());
@@ -468,7 +474,7 @@ impl AsyncTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_method_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_method_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let function_flags = ast::get_function_flags(Some(node));
         let saved_lexical_arguments =
             self.lexical_arguments.replace(LexicalArgumentsInfo::default());
@@ -506,7 +512,7 @@ impl AsyncTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_get_accessor_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_get_accessor_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let saved_lexical_arguments =
             self.lexical_arguments.replace(LexicalArgumentsInfo::default());
         let modifiers = self.visitor().visit_modifiers(node.modifiers());
@@ -532,7 +538,7 @@ impl AsyncTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_set_accessor_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_set_accessor_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let saved_lexical_arguments =
             self.lexical_arguments.replace(LexicalArgumentsInfo::default());
         let modifiers = self.visitor().visit_modifiers(node.modifiers());
@@ -562,7 +568,7 @@ impl AsyncTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_function_declaration(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_function_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let function_flags = ast::get_function_flags(Some(node));
         let saved_lexical_arguments =
             self.lexical_arguments.replace(LexicalArgumentsInfo::default());
@@ -604,7 +610,7 @@ impl AsyncTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_function_expression(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_function_expression(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let function_flags = ast::get_function_flags(Some(node));
         let saved_lexical_arguments =
             self.lexical_arguments.replace(LexicalArgumentsInfo::default());
@@ -642,7 +648,7 @@ impl AsyncTransformer {
     // This function will be called when one of the following conditions are met:
     // - The node is marked async
     // async.go:472
-    fn visit_arrow_function(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_arrow_function(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         // `arguments` in class static blocks is always an error, but we preserve Strada's emit
         // behavior for baseline compatibility. In Strada, checker-based `isArgumentsLocalBinding`
         // returns false for `arguments` in static blocks (since the binding doesn't exist due to
@@ -663,7 +669,7 @@ impl AsyncTransformer {
         clippy::unnecessary_wraps,
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
-    fn visit_arrow_function_worker(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_arrow_function_worker(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let function_flags = ast::get_function_flags(Some(node));
 
         let parameters;
@@ -691,7 +697,7 @@ impl AsyncTransformer {
     }
 
     // async.go:508
-    fn record_declaration_name(node: P<Node>, names: &mut FxHashSet<String>) {
+    fn record_declaration_name(node: P<'db, Node<'db>>, names: &mut FxHashSet<String>) {
         let Some(name) = node.name() else {
             return;
         };
@@ -707,7 +713,10 @@ impl AsyncTransformer {
     }
 
     // async.go:524
-    fn is_variable_declaration_list_with_colliding_name(&self, node: Option<P<Node>>) -> bool {
+    fn is_variable_declaration_list_with_colliding_name(
+        &self,
+        node: Option<P<'db, Node<'db>>>,
+    ) -> bool {
         let Some(node) = node else {
             return false;
         };
@@ -724,12 +733,12 @@ impl AsyncTransformer {
     // async.go:531
     fn visit_variable_declaration_list_with_colliding_names(
         &self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         has_receiver: bool,
-    ) -> Option<P<Node>> {
+    ) -> Option<P<'db, Node<'db>>> {
         self.hoist_variable_declaration_list(node);
 
-        let mut variables: Vec<P<Node>> = Vec::new();
+        let mut variables: Vec<P<'db, Node<'db>>> = Vec::new();
         variables.extend(
             node.as_variable_declaration_list().declarations.nodes().iter().filter_map(|&decl| {
                 if decl.as_variable_declaration().initializer().is_some() {
@@ -754,7 +763,7 @@ impl AsyncTransformer {
             return None;
         }
 
-        let mut expressions: Vec<P<Node>> = Vec::new();
+        let mut expressions: Vec<P<'db, Node<'db>>> = Vec::new();
         expressions.extend(
             variables.into_iter().map(|variable| self.transform_initialized_variable(variable)),
         );
@@ -762,14 +771,14 @@ impl AsyncTransformer {
     }
 
     // async.go:563
-    fn hoist_variable_declaration_list(&self, node: P<Node>) {
+    fn hoist_variable_declaration_list(&self, node: P<'db, Node<'db>>) {
         for &decl in node.as_variable_declaration_list().declarations.nodes() {
             self.hoist_variable(decl);
         }
     }
 
     // async.go:569
-    fn hoist_variable(&self, node: P<Node>) {
+    fn hoist_variable(&self, node: P<'db, Node<'db>>) {
         let Some(name) = node.name() else {
             return;
         };
@@ -785,7 +794,7 @@ impl AsyncTransformer {
     }
 
     // async.go:585
-    fn transform_initialized_variable(&self, node: P<Node>) -> P<Node> {
+    fn transform_initialized_variable(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let name = node.name().unwrap();
         let target = if ast::is_binding_pattern(name) {
             convert_binding_pattern_to_assignment_pattern(&self.emit_context(), name)
@@ -801,7 +810,7 @@ impl AsyncTransformer {
     }
 
     // async.go:597
-    fn collides_with_parameter_name(&self, node: P<Node>) -> bool {
+    fn collides_with_parameter_name(&self, node: P<'db, Node<'db>>) -> bool {
         let Some(name) = node.name() else {
             return false;
         };
@@ -823,7 +832,7 @@ impl AsyncTransformer {
     }
 
     // async.go:615
-    fn transform_method_body(&self, node: P<Node>) -> P<Node> {
+    fn transform_method_body(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let s = self.sas();
         let saved_captured_super_properties =
             s.captured_super_properties.replace(Some(OrderedSet::default()));
@@ -845,8 +854,9 @@ impl AsyncTransformer {
                 .contains(FunctionFlags::AsyncGenerator);
 
         if emit_super_helpers && captured_size > 0 {
-            self.emit_context()
-                .add_initialization_statement(s.create_super_access_variable_statement());
+            self.emit_context().add_initialization_statement(
+                s.create_super_access_variable_statement(self.base.factory().db),
+            );
         }
 
         let merged_statements = self
@@ -887,7 +897,7 @@ impl AsyncTransformer {
     }
 
     // async.go:667
-    fn create_capture_arguments_statement(&self) -> P<Node> {
+    fn create_capture_arguments_statement(&self) -> P<'db, Node<'db>> {
         let f = self.factory();
         let variable = f.new_variable_declaration(
             self.lexical_arguments.get().binding.unwrap(),
@@ -904,7 +914,10 @@ impl AsyncTransformer {
     }
 
     // async.go:680
-    fn transform_async_function_parameter_list(&self, node: P<Node>) -> P<NodeList> {
+    fn transform_async_function_parameter_list(
+        &self,
+        node: P<'db, Node<'db>>,
+    ) -> P<'db, NodeList<'db>> {
         if is_simple_parameter_list(node.parameters()) {
             return self
                 .emit_context()
@@ -913,7 +926,7 @@ impl AsyncTransformer {
         }
 
         let f = self.factory();
-        let mut new_parameters: Vec<P<Node>> = Vec::new();
+        let mut new_parameters: Vec<P<'db, Node<'db>>> = Vec::new();
         for &parameter in node.parameters() {
             let param = parameter.as_parameter_declaration();
             if param.initializer().is_some() || param.dot_dot_dot_token().is_some() {
@@ -964,9 +977,9 @@ impl AsyncTransformer {
     // async.go:725
     fn transform_async_function_body(
         &self,
-        node: P<Node>,
-        outer_parameters: P<NodeList>,
-    ) -> P<Node> {
+        node: P<'db, Node<'db>>,
+        outer_parameters: P<'db, NodeList<'db>>,
+    ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let s = self.sas();
         let is_arrow = node.kind() == Kind::ArrowFunction;
@@ -984,7 +997,7 @@ impl AsyncTransformer {
             s.super_index_binding.set(Some(self.new_super_binding_name("_superIndex")));
         }
 
-        let mut inner_parameters: Option<P<NodeList>> = None;
+        let mut inner_parameters: Option<P<'db, NodeList<'db>>> = None;
         if !is_simple_parameter_list(node.parameters()) {
             inner_parameters =
                 self.emit_context().visit_parameters(node.parameter_list(), &mut self.visitor());
@@ -999,12 +1012,12 @@ impl AsyncTransformer {
             });
         }
 
-        let mut arguments_expression: Option<P<Node>> = None;
+        let mut arguments_expression: Option<P<'db, Node<'db>>> = None;
         if inner_parameters.is_some() {
             if is_arrow {
                 // `node` does not have a simple parameter list, so `outerParameters` refers to placeholders that are
                 // forwarded to `innerParameters`, matching how they are introduced in `transformAsyncFunctionParameterList`.
-                let mut parameter_bindings: Vec<P<Node>> = Vec::new();
+                let mut parameter_bindings: Vec<P<'db, Node<'db>>> = Vec::new();
                 let outer_len = outer_parameters.nodes().len();
                 for (i, &param) in node.parameters().iter().enumerate() {
                     if i >= outer_len {
@@ -1096,8 +1109,9 @@ impl AsyncTransformer {
             if emit_super_helpers
                 && !s.captured_super_properties.borrow().as_ref().unwrap().is_empty()
             {
-                self.emit_context()
-                    .add_initialization_statement(s.create_super_access_variable_statement());
+                self.emit_context().add_initialization_statement(
+                    s.create_super_access_variable_statement(self.base.factory().db),
+                );
             }
 
             if capture_lexical_arguments && self.lexical_arguments.get().used {
@@ -1158,7 +1172,7 @@ impl AsyncTransformer {
     }
 
     // async.go:888
-    fn transform_async_function_body_worker(&self, body: P<Node>) -> P<Node> {
+    fn transform_async_function_body_worker(&self, body: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.factory();
         if ast::is_block(body) {
             return f.update_block(
@@ -1179,7 +1193,7 @@ impl AsyncTransformer {
     }
 
     // async.go:955
-    fn get_original_if_function_like(&self, node: P<Node>) -> P<Node> {
+    fn get_original_if_function_like(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let original = self.emit_context().most_original(Some(node));
         if let Some(original) = original
             && ast::is_function_like_declaration(original)
@@ -1195,7 +1209,7 @@ impl AsyncTransformer {
 // This avoids relying on parent pointers (IsAssignmentTarget) which may not be set
 // on synthesized AST nodes from prior transforms.
 // async.go:909
-pub fn assignment_target_contains_super_property(node: P<Node>) -> bool {
+pub fn assignment_target_contains_super_property<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
         Kind::PropertyAccessExpression | Kind::ElementAccessExpression => {
             return node.expression().unwrap().kind() == Kind::SuperKeyword;
@@ -1253,7 +1267,7 @@ pub fn assignment_target_contains_super_property(node: P<Node>) -> bool {
 
 // isUpdateExpression checks if a prefix/postfix unary expression is ++ or --.
 // async.go:942
-pub fn is_update_expression(node: P<Node>) -> bool {
+pub fn is_update_expression<'db>(node: P<'db, Node<'db>>) -> bool {
     if ast::is_prefix_unary_expression(node) {
         let op = node.as_prefix_unary_expression().operator;
         return op == Kind::PlusPlusToken || op == Kind::MinusMinusToken;
@@ -1267,7 +1281,7 @@ pub fn is_update_expression(node: P<Node>) -> bool {
 
 // isSimpleParameterList checks if every parameter has no initializer and an Identifier name.
 // async.go:963
-pub fn is_simple_parameter_list(params: &[P<Node>]) -> bool {
+pub fn is_simple_parameter_list<'db>(params: &[P<'db, Node<'db>>]) -> bool {
     !params.iter().any(|&param| {
         let p = param.as_parameter_declaration();
         p.initializer().is_some() || !ast::is_identifier(p.name())
@@ -1276,7 +1290,7 @@ pub fn is_simple_parameter_list(params: &[P<Node>]) -> bool {
 
 // isNodeWithPossibleHoistedDeclaration checks if a node could contain hoisted declarations.
 // async.go:975
-fn is_node_with_possible_hoisted_declaration(node: P<Node>) -> bool {
+fn is_node_with_possible_hoisted_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     matches!(
         node.kind(),
         Kind::Block

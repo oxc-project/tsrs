@@ -18,20 +18,20 @@ struct DocCommentTemplate {
 }
 
 // jsdoc_snippet.go:23
-struct CommentOwnerInfo {
-    comment_owner: P<Node>,
-    parameters: &'static [P<Node>],
+struct CommentOwnerInfo<'db> {
+    comment_owner: P<'db, Node<'db>>,
+    parameters: &'db [P<'db, Node<'db>>],
     has_return: bool,
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // jsdoc_snippet.go:29
     pub(crate) fn get_jsdoc_snippet_completion(
         &self,
         ctx: &Context,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         position: u32,
-    ) -> Option<CompletionList> {
+    ) -> Option<CompletionList<'db>> {
         if self.user_preferences().enable_jsdoc_completions.is_false() {
             return None;
         }
@@ -77,8 +77,8 @@ impl LanguageService {
 }
 
 // jsdoc_snippet.go:74
-pub fn is_potentially_valid_jsdoc_snippet_completion_position(
-    file: P<SourceFile>,
+pub fn is_potentially_valid_jsdoc_snippet_completion_position<'db>(
+    file: P<'db, SourceFile<'db>>,
     position: u32,
 ) -> bool {
     let text = file.text();
@@ -93,12 +93,12 @@ pub fn is_potentially_valid_jsdoc_snippet_completion_position(
     is_jsdoc_snippet_suffix(suffix)
 }
 
-impl LanguageService {
+impl<'db> LanguageService<'db> {
     // jsdoc_snippet.go:87
     fn get_jsdoc_snippet_completion_range(
         &self,
         ctx: &Context,
-        file: P<SourceFile>,
+        file: P<'db, SourceFile<'db>>,
         position: u32,
         new_text: &str,
     ) -> Option<lsproto::TextEditOrInsertReplaceEdit> {
@@ -143,8 +143,8 @@ impl LanguageService {
 }
 
 // jsdoc_snippet.go:124
-fn get_doc_comment_template_at_position(
-    source_file: P<SourceFile>,
+fn get_doc_comment_template_at_position<'db>(
+    source_file: P<'db, SourceFile<'db>>,
     position: u32,
     generate_return_in_doc_template: bool,
     new_line: &str,
@@ -164,6 +164,7 @@ fn get_doc_comment_template_at_position(
             + " */"
             + &source_file.text()[position as usize..];
         let reparse = parser::parse_source_file(
+            source_file.db,
             source_file.parse_options().clone(),
             &reparse_text,
             source_file.script_kind(),
@@ -229,7 +230,10 @@ fn get_doc_comment_template_at_position(
 }
 
 // jsdoc_snippet.go:181
-fn get_doc_comment_end_at_position(file: P<SourceFile>, position: u32) -> (u32, bool, bool) {
+fn get_doc_comment_end_at_position<'db>(
+    file: P<'db, SourceFile<'db>>,
+    position: u32,
+) -> (u32, bool, bool) {
     let text = file.text();
     let line_start = format::get_line_start_position_for_position(position, file);
     let line_end = get_line_end_of_position(file, position);
@@ -263,10 +267,10 @@ fn skip_whitespace(text: &str, position: u32) -> u32 {
 }
 
 // jsdoc_snippet.go:208
-fn get_comment_owner_info(
-    token_at_pos: P<Node>,
+fn get_comment_owner_info<'db>(
+    token_at_pos: P<'db, Node<'db>>,
     generate_return_in_doc_template: bool,
-) -> Option<CommentOwnerInfo> {
+) -> Option<CommentOwnerInfo<'db>> {
     let mut node = Some(token_at_pos);
     while let Some(n) = node {
         let (info, quit) = get_comment_owner_info_worker(Some(n), generate_return_in_doc_template);
@@ -279,14 +283,14 @@ fn get_comment_owner_info(
 }
 
 // jsdoc_snippet.go:218
-fn get_comment_owner_info_worker(
-    comment_owner: Option<P<Node>>,
+fn get_comment_owner_info_worker<'db>(
+    comment_owner: Option<P<'db, Node<'db>>>,
     generate_return_in_doc_template: bool,
-) -> (Option<CommentOwnerInfo>, bool) {
+) -> (Option<CommentOwnerInfo<'db>>, bool) {
     let Some(comment_owner) = comment_owner else {
         return (None, false);
     };
-    let plain = |comment_owner: P<Node>| CommentOwnerInfo {
+    let plain = |comment_owner: P<'db, Node<'db>>| CommentOwnerInfo {
         comment_owner,
         parameters: &[],
         has_return: false,
@@ -400,7 +404,7 @@ fn get_comment_owner_info_worker(
 }
 
 // jsdoc_snippet.go:270
-fn has_return(node: P<Node>, generate_return_in_doc_template: bool) -> bool {
+fn has_return<'db>(node: P<'db, Node<'db>>, generate_return_in_doc_template: bool) -> bool {
     if !generate_return_in_doc_template {
         return false;
     }
@@ -420,7 +424,9 @@ fn has_return(node: P<Node>, generate_return_in_doc_template: bool) -> bool {
 }
 
 // jsdoc_snippet.go:287
-fn get_right_hand_side_of_assignment(right_hand_side: Option<P<Node>>) -> Option<P<Node>> {
+fn get_right_hand_side_of_assignment<'db>(
+    right_hand_side: Option<P<'db, Node<'db>>>,
+) -> Option<P<'db, Node<'db>>> {
     let mut right_hand_side = right_hand_side?;
     while right_hand_side.kind() == Kind::ParenthesizedExpression {
         right_hand_side = right_hand_side.as_parenthesized_expression().expression();
@@ -435,8 +441,8 @@ fn get_right_hand_side_of_assignment(right_hand_side: Option<P<Node>>) -> Option
 }
 
 // jsdoc_snippet.go:304
-fn parameter_doc_comments(
-    parameters: &[P<Node>],
+fn parameter_doc_comments<'db>(
+    parameters: &[P<'db, Node<'db>>],
     is_java_script_file: bool,
     indentation: &str,
     new_line: &str,
@@ -470,7 +476,10 @@ fn returns_doc_comment(indentation: &str, new_line: &str) -> String {
 }
 
 // jsdoc_snippet.go:332
-fn get_indentation_string_at_position(source_file: P<SourceFile>, position: u32) -> String {
+fn get_indentation_string_at_position<'db>(
+    source_file: P<'db, SourceFile<'db>>,
+    position: u32,
+) -> String {
     let text = source_file.text();
     let line_start = format::get_line_start_position_for_position(position, source_file) as usize;
     let mut pos = line_start;
@@ -488,7 +497,7 @@ fn get_indentation_string_at_position(source_file: P<SourceFile>, position: u32)
 }
 
 // jsdoc_snippet.go:349
-fn is_non_empty_jsdoc(jsdoc: Option<P<Node>>) -> bool {
+fn is_non_empty_jsdoc<'db>(jsdoc: Option<P<'db, Node<'db>>>) -> bool {
     let Some(jsdoc) = jsdoc else {
         return false;
     };
@@ -497,7 +506,7 @@ fn is_non_empty_jsdoc(jsdoc: Option<P<Node>>) -> bool {
 }
 
 // jsdoc_snippet.go:357
-fn has_jsdoc_tags(node: P<Node>, file: P<SourceFile>) -> bool {
+fn has_jsdoc_tags<'db>(node: P<'db, Node<'db>>, file: P<'db, SourceFile<'db>>) -> bool {
     let jsdocs = node.jsdoc(Some(file.get()));
     if jsdocs.is_empty() {
         return false;

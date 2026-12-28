@@ -14,6 +14,9 @@ use tsrs_compiler::projectreferencefilemapper::{ProjectReferenceFileMapper, reso
 // not keep its records in that region.
 #[test]
 fn symlinked_directory_first_seen_in_a_region_is_not_kept_there() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(
         [
             ("/lib/src/deep/thing.ts", vfstest::MapFile::from("export {};")),
@@ -21,9 +24,10 @@ fn symlinked_directory_first_seen_in_a_region_is_not_kept_there() {
         ],
         true,
     ));
-    let host = resolution_host_for(tsrs_compiler::new_compiler_host("/", fs, "", None, None, None));
-    let config = P::new(tsrs_tsoptions::new_parsed_command_line(
-        P::new(CompilerOptions::default()),
+    let host =
+        resolution_host_for(tsrs_compiler::new_compiler_host(db, "/", fs, "", None, None, None));
+    let config = db.store_config(tsrs_tsoptions::new_parsed_command_line(
+        P::new_owned(db, CompilerOptions::default()),
         Vec::new(),
         Vec::new(),
         tsrs_core::tspath::ComparePathsOptions::default(),

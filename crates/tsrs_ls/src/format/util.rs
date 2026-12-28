@@ -5,7 +5,7 @@ use tsrs_scanner as scanner;
 use crate::astnav;
 
 // util.go:10
-pub(crate) fn range_is_on_one_line(node: TextRange, file: P<SourceFile>) -> bool {
+pub(crate) fn range_is_on_one_line<'db>(node: TextRange, file: P<'db, SourceFile<'db>>) -> bool {
     let start_line = scanner::get_ecma_line_of_position(
         file.get(),
         node.pos().expect_source("formatting ranges have source positions"),
@@ -18,7 +18,10 @@ pub(crate) fn range_is_on_one_line(node: TextRange, file: P<SourceFile>) -> bool
 }
 
 // util.go:16
-pub(crate) fn get_open_token_for_list(node: P<Node>, list: P<NodeList>) -> Kind {
+pub(crate) fn get_open_token_for_list<'db>(
+    node: P<'db, Node<'db>>,
+    list: P<'db, NodeList<'db>>,
+) -> Kind {
     match node.kind() {
         Kind::Constructor
         | Kind::FunctionDeclaration
@@ -81,7 +84,10 @@ pub(crate) fn get_close_token_for_open_token(kind: Kind) -> Kind {
 }
 
 // util.go:76
-pub fn get_line_start_position_for_position(position: u32, source_file: P<SourceFile>) -> u32 {
+pub fn get_line_start_position_for_position<'db>(
+    position: u32,
+    source_file: P<'db, SourceFile<'db>>,
+) -> u32 {
     let line_starts = scanner::get_ecma_line_starts(source_file.get());
     let line = scanner::get_ecma_line_of_position(source_file.get(), position);
     line_starts[line]
@@ -92,11 +98,11 @@ pub fn get_line_start_position_for_position(position: u32, source_file: P<Source
  * Validating `expectedTokenKind` ensures the token was typed in the context we expect (eg: not a comment).
  * @param expectedTokenKind The kind of the last token constituting the desired parent node.
  */
-pub(crate) fn find_immediately_preceding_token_of_kind(
+pub(crate) fn find_immediately_preceding_token_of_kind<'db>(
     end: u32,
     expected_token_kind: Kind,
-    source_file: P<SourceFile>,
-) -> Option<P<Node>> {
+    source_file: P<'db, SourceFile<'db>>,
+) -> Option<P<'db, Node<'db>>> {
     let preceding_token = astnav::find_preceding_token(source_file, end)?;
     if preceding_token.kind() != expected_token_kind
         || preceding_token.end().source_offset() != Some(end)
@@ -120,7 +126,9 @@ pub(crate) fn find_immediately_preceding_token_of_kind(
  * Upon typing the closing curly, we want to format the entire `while`-statement, but not the preceding
  * variable declaration.
  */
-pub(crate) fn find_outermost_node_within_list_level(node: Option<P<Node>>) -> Option<P<Node>> {
+pub(crate) fn find_outermost_node_within_list_level<'db>(
+    node: Option<P<'db, Node<'db>>>,
+) -> Option<P<'db, Node<'db>>> {
     let mut current = node;
     while let Some(c) = current {
         let Some(parent) = c.parent() else {
@@ -138,7 +146,7 @@ pub(crate) fn find_outermost_node_within_list_level(node: Option<P<Node>>) -> Op
 // util.go:121
 // Returns true if node is a element in some list in parent
 // i.e. parent is class declaration with the list of members and node is one of members.
-fn is_list_element(parent: P<Node>, node: P<Node>) -> bool {
+fn is_list_element<'db>(parent: P<'db, Node<'db>>, node: P<'db, Node<'db>>) -> bool {
     match parent.kind() {
         Kind::ClassDeclaration | Kind::InterfaceDeclaration => {
             node.loc().contained_by(parent.member_list().unwrap().loc.get())
@@ -161,7 +169,10 @@ fn is_list_element(parent: P<Node>, node: P<Node>) -> bool {
 }
 
 // util.go:137
-pub(crate) fn is_member_list_element(parent: P<Node>, node: P<Node>) -> bool {
+pub(crate) fn is_member_list_element<'db>(
+    parent: P<'db, Node<'db>>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     match parent.kind() {
         Kind::ClassDeclaration
         | Kind::ClassExpression

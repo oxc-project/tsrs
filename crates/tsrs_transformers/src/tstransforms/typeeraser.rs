@@ -1,10 +1,10 @@
 use super::*;
 
-struct TypeEraserTransformer {
-    base: Transformer,
-    compiler_options: P<CompilerOptions>,
-    parent_node: Cell<Option<P<Node>>>,
-    current_node: Cell<Option<P<Node>>>,
+struct TypeEraserTransformer<'db> {
+    base: Transformer<'db>,
+    compiler_options: P<'db, CompilerOptions>,
+    parent_node: Cell<Option<P<'db, Node<'db>>>>,
+    current_node: Cell<Option<P<'db, Node<'db>>>>,
 }
 
 // typeeraser.go:18
@@ -12,7 +12,9 @@ struct TypeEraserTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_type_eraser_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_type_eraser_transformer<'db>(
+    opt: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let compiler_options = opt.compiler_options;
     let emit_context = Rc::clone(&opt.context);
     let tx = Rc::new(TypeEraserTransformer {
@@ -24,22 +26,22 @@ pub fn new_type_eraser_transformer(opt: &TransformOptions) -> Option<Transformer
     Some(tx.base.new_transformer(&tx, TypeEraserTransformer::visit, emit_context))
 }
 
-impl TypeEraserTransformer {
-    fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> TypeEraserTransformer<'db> {
+    fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor {
+    fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
     // Pushes a new child node onto the ancestor tracking stack, returning the grandparent node to be restored later via `popNode`.
     // typeeraser.go:26
-    fn push_node(&self, node: P<Node>) -> Option<P<Node>> {
+    fn push_node(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let grandparent_node = self.parent_node.get();
         self.parent_node.set(self.current_node.get());
         self.current_node.set(Some(node));
@@ -48,18 +50,18 @@ impl TypeEraserTransformer {
 
     // Pops the last child node off the ancestor tracking stack, restoring the grandparent node.
     // typeeraser.go:34
-    fn pop_node(&self, grandparent_node: Option<P<Node>>) {
+    fn pop_node(&self, grandparent_node: Option<P<'db, Node<'db>>>) {
         self.current_node.set(self.parent_node.get());
         self.parent_node.set(grandparent_node);
     }
 
     // typeeraser.go:39
-    fn elide(&self, node: P<Node>) -> P<Node> {
+    fn elide(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         self.emit_context().new_not_emitted_statement(node)
     }
 
     // typeeraser.go:43
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if !node.subtree_facts().intersects(SubtreeFacts::ContainsTypeScript) {
             return Some(node);
         }
@@ -74,7 +76,7 @@ impl TypeEraserTransformer {
         result
     }
 
-    fn visit_worker(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit_worker(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let f = self.factory();
         let mut v = self.visitor();
         match node.kind() {
@@ -283,14 +285,14 @@ impl TypeEraserTransformer {
                 }
                 let n = node.as_parameter_declaration();
                 // preserve parameter property modifiers to be handled by the runtime transformer
-                let mut modifiers: Option<P<ModifierList>> = None;
+                let mut modifiers: Option<P<'db, ModifierList<'db>>> = None;
                 if ast::is_parameter_property_declaration(node, self.parent_node.get().unwrap()) {
                     modifiers = extract_modifiers(&self.emit_context(), node.modifiers(), ModifierFlags::ParameterPropertyModifier);
                 }
                 // preserve decorators for the decorator transforms
                 if ast::has_decorators(node) {
                     let decorators = node.decorators();
-                    let (visited, _) = v.visit_slice(alloc_vec(decorators));
+                    let (visited, _) = v.visit_slice(alloc_vec(self.base.factory().db, decorators));
                     modifiers = match modifiers {
                         None => Some(f.new_modifier_list(visited.to_vec())),
                         Some(modifiers) => {
@@ -424,7 +426,7 @@ impl TypeEraserTransformer {
                     // elide type-only exports
                     return None;
                 }
-                let mut export_clause: Option<P<Node>> = None;
+                let mut export_clause: Option<P<'db, Node<'db>>> = None;
                 if let Some(c) = n.export_clause {
                     export_clause = v.visit_node(Some(c));
                     export_clause?;

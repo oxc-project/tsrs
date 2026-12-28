@@ -13,9 +13,9 @@ use super::sys::TestSys;
 use super::watch_test::LIB;
 use super::{Scenario, ScenarioFile, execute_command, new_test_sys};
 
-pub(super) struct Watch {
+pub(super) struct Watch<'db> {
     pub(super) sys: &'static TestSys,
-    pub(super) watcher: Box<dyn tsc::Watcher>,
+    pub(super) watcher: Box<dyn tsc::Watcher<'db> + 'db>,
 }
 
 // Go `newTestSys(&tscInput{cwd, files}, false)`; it writes every default library, of which these tests need the one
@@ -54,30 +54,34 @@ pub(super) fn new_sys(cwd: &str, files: &[(&str, &str)]) -> &'static TestSys {
 }
 
 // Go `execute.CommandLine(ctx, sys, args, sys)`: the exit status line and the watcher, if any.
-pub(super) fn command_line(
+pub(super) fn command_line<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
     sys: &'static TestSys,
     args: &[&str],
-) -> (String, Option<Box<dyn tsc::Watcher>>) {
+) -> (String, Option<Box<dyn tsc::Watcher<'db> + 'db>>) {
     let mut baseline = String::new();
     let args: Vec<String> = args.iter().map(std::string::ToString::to_string).collect();
-    let watcher = execute_command(sys, &mut baseline, &args);
+    let watcher = execute_command(db, sys, &mut baseline, &args);
     let status = baseline.lines().last().unwrap_or_default().to_string();
     (status, watcher)
 }
 
-impl Watch {
-    pub(super) fn start(sys: &'static TestSys) -> Watch {
-        Watch { sys, watcher: command_line(sys, &["--watch"]).1.expect("a watcher") }
+impl<'db> Watch<'db> {
+    pub(super) fn start(db: tsrs_compiler::ProgramDb<'db>, sys: &'static TestSys) -> Watch<'db> {
+        Watch { sys, watcher: command_line(db, sys, &["--watch"]).1.expect("a watcher") }
     }
 
-    pub(super) fn new(cwd: &str, files: &[(&str, &str)]) -> Watch {
-        Watch::start(new_sys(cwd, files))
+    pub(super) fn new(
+        db: tsrs_compiler::ProgramDb<'db>,
+        cwd: &str,
+        files: &[(&str, &str)],
+    ) -> Watch<'db> {
+        Watch::start(db, new_sys(cwd, files))
     }
 
     // Go's `result.Watcher.(*execute.Watcher)`.
-    fn concrete(&self) -> &tsrs_execute::watcher::Watcher {
-        let watcher: &dyn std::any::Any = &*self.watcher;
-        watcher.downcast_ref().expect("the --watch watcher")
+    fn concrete(&self) -> &tsrs_execute::watcher::Watcher<'db> {
+        self.watcher.as_single_project().expect("the --watch watcher")
     }
 
     pub(super) fn full_builds(&self) -> usize {
@@ -143,11 +147,15 @@ const DELETE: EventKind = EventKind::DELETE;
 // watch_shallow_test.go:15
 #[test]
 fn watch_wildcard_filters_files() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for allow_js in [false, true] {
         let config = format!(
             r#"{{"compilerOptions":{{"allowJs":{allow_js},"declaration":true,"sourceMap":true,"outDir":"out","noLib":true}},"include":["**/*"]}}"#
         );
         let mut w = Watch::new(
+            db,
             "/app",
             &[("/app/tsconfig.json", &config), ("/app/index.ts", "export const x = 1;")],
         );
@@ -182,7 +190,11 @@ fn watch_wildcard_filters_files() {
 // watch_shallow_test.go:74
 #[test]
 fn watch_wildcard_directory_events() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let mut w = Watch::new(
+        db,
         "/app",
         &[
             (
@@ -215,7 +227,11 @@ fn watch_wildcard_directory_events() {
 // watch_shallow_test.go:104
 #[test]
 fn watch_wildcard_filters_same_directory_outputs() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let mut w = Watch::new(
+        db,
         "/app",
         &[
             (
@@ -239,7 +255,11 @@ fn watch_wildcard_filters_same_directory_outputs() {
 // watch_shallow_test.go:135
 #[test]
 fn watch_wildcard_unwritten_declaration_is_input() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let mut w = Watch::new(
+        db,
         "/app",
         &[
             (
@@ -271,7 +291,11 @@ fn watch_wildcard_unwritten_declaration_is_input() {
 // watch_shallow_test.go:162
 #[test]
 fn watch_wildcard_tracks_first_fast_path_outputs() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let mut w = Watch::new(
+        db,
         "/app",
         &[
             (
@@ -298,7 +322,11 @@ fn watch_wildcard_tracks_first_fast_path_outputs() {
 // watch_shallow_test.go:193
 #[test]
 fn watch_wildcard_retires_removed_source_outputs() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let mut w = Watch::new(
+        db,
         "/app",
         &[
             (
@@ -343,6 +371,9 @@ fn watch_wildcard_retires_removed_source_outputs() {
 // watch_shallow_test.go:235
 #[test]
 fn watch_wildcard_retires_reconfigured_outputs() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for (name, options) in [
         ("moved declaration directory", r#""declarationDir":"next""#),
         ("disabled emission", r#""declarationDir":"types","noEmit":true"#),
@@ -353,6 +384,7 @@ fn watch_wildcard_retires_reconfigured_outputs() {
             )
         };
         let mut w = Watch::new(
+            db,
             "/app",
             &[
                 ("/app/tsconfig.json", &config(r#""declarationDir":"types""#)),
@@ -381,7 +413,11 @@ fn watch_wildcard_retires_reconfigured_outputs() {
 // watch_shallow_test.go:276
 #[test]
 fn watch_replaced_directory_mixed_update() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let mut w = Watch::new(
+        db,
         "/app",
         &[
             ("/app/tsconfig.json", r#"{"compilerOptions":{"outDir":"out"},"include":["**/*"]}"#),
@@ -410,6 +446,9 @@ fn watch_replaced_directory_mixed_update() {
 // watch_shallow_test.go:305
 #[test]
 fn watch_directory_replaced_by_file() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for directory in ["lib", "lib.ts"] {
         for (roots, roots_config) in
             [("wildcard", r#""include":["**/*"]"#), ("explicit", r#""files":["main.ts"]"#)]
@@ -425,6 +464,7 @@ fn watch_directory_replaced_by_file() {
                 );
                 let package_json = format!("/app/{directory}/nested/package.json");
                 let mut w = Watch::new(
+                    db,
                     "/app",
                     &[
                         ("/app/tsconfig.json", &config),
@@ -474,6 +514,9 @@ fn watch_directory_replaced_by_file() {
 // watch_shallow_test.go:361
 #[test]
 fn watch_excluded_build_directory_events() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     for exclude in ["build", "build/**", "build/**/*"] {
         let config = format!(
             r#"{{
@@ -482,6 +525,7 @@ fn watch_excluded_build_directory_events() {
             }}"#
         );
         let mut w = Watch::new(
+            db,
             "/app",
             &[("/app/tsconfig.json", &config), ("/app/main.ts", "export const main = 1;")],
         );
@@ -500,7 +544,11 @@ fn watch_excluded_build_directory_events() {
 // watch_shallow_test.go:397
 #[test]
 fn watch_excluded_directory_keeps_imported_dependencies() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let mut w = Watch::new(
+        db,
         "/app",
         &[
             (
@@ -522,6 +570,9 @@ fn watch_excluded_directory_keeps_imported_dependencies() {
 // watch_shallow_test.go:421
 #[test]
 fn watch_restored_declaration_output_events() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let sys = new_sys(
         "/app",
         &[
@@ -532,12 +583,12 @@ fn watch_restored_declaration_output_events() {
             ("/app/main.ts", "export const main = 1;"),
         ],
     );
-    let (status, _) = command_line(sys, &[]);
+    let (status, _) = command_line(db, sys, &[]);
     assert_eq!(status, "ExitStatus:: Success");
     let fs = System::fs(sys);
     let mod_time = fs.stat("/app/main.d.ts").and_then(|s| s.mod_time());
     assert!(sys.fs_from_file_map().file_exists("/app/tsconfig.tsbuildinfo"));
-    let mut w = Watch::start(sys);
+    let mut w = Watch::start(db, sys);
     assert_eq!(
         w.mod_time("/app/main.d.ts"),
         mod_time,
@@ -550,6 +601,9 @@ fn watch_restored_declaration_output_events() {
 // watch_shallow_test.go:446
 #[test]
 fn watch_restored_unwritten_declaration_is_input() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let sys = new_sys(
         "/app",
         &[
@@ -564,11 +618,11 @@ fn watch_restored_unwritten_declaration_is_input() {
             ("/app/types/keep.txt", ""),
         ],
     );
-    let (status, _) = command_line(sys, &[]);
+    let (status, _) = command_line(db, sys, &[]);
     assert_eq!(status, "ExitStatus:: DiagnosticsPresent_OutputsSkipped");
     assert!(sys.fs_from_file_map().file_exists("/app/tsconfig.tsbuildinfo"));
     assert!(!sys.fs_from_file_map().file_exists("/app/types/a.d.ts"));
-    let mut w = Watch::start(sys);
+    let mut w = Watch::start(db, sys);
 
     w.write("/app/types/a.d.ts", "declare const suppliedExternally: true;");
     w.sys.clear_output();
@@ -617,7 +671,7 @@ fn assert_shallow_project_watches(sys: &TestSys) {
     assert!(!is_watched(sys, "/"), "/ must never be watched");
 }
 
-fn edit_shallow_project_files(w: &mut Watch) {
+fn edit_shallow_project_files(w: &mut Watch<'_>) {
     w.write("/shared/s.ts", "export const s = 2;");
     w.send(&[(UPDATE, "/shared/s.ts")]);
     let out = w.read("/app/out/shared/s.js");
@@ -632,7 +686,10 @@ fn edit_shallow_project_files(w: &mut Watch) {
 // watch_shallow_test.go:521
 #[test]
 fn watch_shallow_project_with_imported_file() {
-    let mut w = Watch::start(sys_of("/app", &shallow_project_files("")));
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let mut w = Watch::start(db, sys_of("/app", &shallow_project_files("")));
     assert_shallow_project_watches(w.sys);
     edit_shallow_project_files(&mut w);
 }
@@ -640,9 +697,14 @@ fn watch_shallow_project_with_imported_file() {
 // watch_shallow_test.go:533
 #[test]
 fn build_watch_shallow_project_with_imported_file() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let sys = sys_of("/app", &shallow_project_files(r#""composite":true,"#));
-    let mut w =
-        Watch { sys, watcher: command_line(sys, &["--build", "--watch"]).1.expect("a watcher") };
+    let mut w = Watch {
+        sys,
+        watcher: command_line(db, sys, &["--build", "--watch"]).1.expect("a watcher"),
+    };
     assert_shallow_project_watches(w.sys);
     edit_shallow_project_files(&mut w);
 }
@@ -663,7 +725,7 @@ fn shallow_root_file_project_files(compiler_options: &str) -> [(&'static str, St
 
 // Go `deleteAndRecreateShallowRootFile`. While the file is missing it is not part of the program, but it is still a
 // root file, so /shared must stay watched for the rebuild on recreation.
-fn delete_and_recreate_shallow_root_file(w: &mut Watch) {
+fn delete_and_recreate_shallow_root_file(w: &mut Watch<'_>) {
     assert!(
         is_watched(w.sys, "/shared"),
         "the directory of the root file /shared/root.ts must be watched"
@@ -686,16 +748,24 @@ fn delete_and_recreate_shallow_root_file(w: &mut Watch) {
 // watch_shallow_test.go:576
 #[test]
 fn watch_shallow_project_recreated_root_file() {
-    let mut w = Watch::start(sys_of("/app", &shallow_root_file_project_files("")));
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
+    let mut w = Watch::start(db, sys_of("/app", &shallow_root_file_project_files("")));
     delete_and_recreate_shallow_root_file(&mut w);
 }
 
 // watch_shallow_test.go:587
 #[test]
 fn build_watch_shallow_project_recreated_root_file() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let sys = sys_of("/app", &shallow_root_file_project_files(r#""composite":true,"#));
-    let mut w =
-        Watch { sys, watcher: command_line(sys, &["--build", "--watch"]).1.expect("a watcher") };
+    let mut w = Watch {
+        sys,
+        watcher: command_line(db, sys, &["--build", "--watch"]).1.expect("a watcher"),
+    };
     delete_and_recreate_shallow_root_file(&mut w);
 }
 
@@ -704,7 +774,11 @@ fn build_watch_shallow_project_recreated_root_file() {
 // a file the build read and reads it again, so its error is reported, and undoing the edit clears it.
 #[test]
 fn watch_same_timestamp_edit() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let mut w = Watch::new(
+        db,
         "/app",
         &[("/app/tsconfig.json", r#"{"files":["a.ts"]}"#), ("/app/a.ts", "let n: number = 1;")],
     );
@@ -897,6 +971,9 @@ fn build_watch_frees_replaced_configs() {
 // builds the project again and reads that file too.
 #[test]
 fn build_watch_same_timestamp_edit() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let sys = new_sys(
         "/app",
         &[
@@ -908,8 +985,10 @@ fn build_watch_same_timestamp_edit() {
             ("/app/b.ts", "let m = 1;"),
         ],
     );
-    let mut w =
-        Watch { sys, watcher: command_line(sys, &["--build", "--watch"]).1.expect("a watcher") };
+    let mut w = Watch {
+        sys,
+        watcher: command_line(db, sys, &["--build", "--watch"]).1.expect("a watcher"),
+    };
     assert!(w.output().contains("TS2322"), "{}", w.output());
     let mod_time = w.mod_time("/app/a.ts").unwrap();
     for content in ["let n: number = 1;", r#"let n: number = "x";"#] {
@@ -940,6 +1019,9 @@ fn build_watch_same_timestamp_edit() {
 // reports the new file's error.
 #[test]
 fn build_watch_new_root_file_with_old_time() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let sys = new_sys(
         "/app",
         &[
@@ -947,8 +1029,10 @@ fn build_watch_new_root_file_with_old_time() {
             ("/app/src/a.ts", "export const a = 1;"),
         ],
     );
-    let mut w =
-        Watch { sys, watcher: command_line(sys, &["--build", "--watch"]).1.expect("a watcher") };
+    let mut w = Watch {
+        sys,
+        watcher: command_line(db, sys, &["--build", "--watch"]).1.expect("a watcher"),
+    };
     assert!(w.output().contains("Found 0 errors"), "{}", w.output());
     let mod_time = w.mod_time("/app/src/a.ts").unwrap();
     w.write("/app/src/b.ts", r#"export const b: number = "x";"#);
@@ -972,6 +1056,9 @@ fn build_watch_new_root_file_with_old_time() {
 // the moved package.
 #[test]
 fn build_watch_moved_in_package_with_old_times() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let sys = new_sys(
         "/app",
         &[
@@ -984,8 +1071,10 @@ fn build_watch_moved_in_package_with_old_times() {
             ("/app/node_modules/pkg/index.d.ts", "export declare const value: number;"),
         ],
     );
-    let mut w =
-        Watch { sys, watcher: command_line(sys, &["--build", "--watch"]).1.expect("a watcher") };
+    let mut w = Watch {
+        sys,
+        watcher: command_line(db, sys, &["--build", "--watch"]).1.expect("a watcher"),
+    };
     assert!(w.output().contains("Found 0 errors"), "{}", w.output());
     let mod_time = w.mod_time("/app/src/a.ts").unwrap();
     for (path, content) in [
@@ -1017,7 +1106,11 @@ fn build_watch_moved_in_package_with_old_times() {
 // incremental compilation starts, builds the program again and finds nothing new.
 #[test]
 fn watch_new_unmatched_directory_starts_a_cycle() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+
     let mut w = Watch::new(
+        db,
         "/app",
         &[("/app/tsconfig.json", r#"{"files":["a.ts"]}"#), ("/app/a.ts", "export const a = 1;")],
     );

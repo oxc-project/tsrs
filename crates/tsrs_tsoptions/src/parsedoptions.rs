@@ -5,8 +5,8 @@ use tsrs_core::{CompilerOptions, P, ProjectReference, TypeAcquisition};
 use crate::contentmappers::Mapper;
 
 #[derive(Clone, Debug, Default)]
-pub struct ParsedOptions {
-    pub compiler_options: Option<P<CompilerOptions>>,
+pub struct ParsedOptions<'db> {
+    pub compiler_options: Option<P<'db, CompilerOptions>>,
     pub type_acquisition: Option<TypeAcquisition>,
 
     pub file_names: Vec<String>,
@@ -19,7 +19,7 @@ pub struct ParsedOptions {
     pub content_mappers: Arc<[Mapper]>,
 }
 
-impl ParsedOptions {
+impl ParsedOptions<'_> {
     // Go ParsedOptions.Equals delegates to each option type's equality semantics. In particular,
     // TypeAcquisition treats nil and empty include/exclude lists as equivalent.
     pub fn equals(&self, other: &Self) -> bool {

@@ -19,11 +19,11 @@ pub struct NoFloatingPromises {
     ignore_void: bool,
 }
 
-struct UnhandledPromise {
-    node: P<Node>,
-    ty: P<Type>,
+struct UnhandledPromise<'db> {
+    node: P<'db, Node<'db>>,
+    ty: P<'db, Type<'db>>,
     promise_array: bool,
-    non_function_handler: Option<P<Node>>,
+    non_function_handler: Option<P<'db, Node<'db>>>,
 }
 
 #[derive(Clone, Copy)]
@@ -78,7 +78,7 @@ impl MessageId {
     }
 }
 
-fn is_higher_precedence_than_unary(node: P<Node>) -> bool {
+fn is_higher_precedence_than_unary<'db>(node: P<'db, Node<'db>>) -> bool {
     let operator = if node.kind() == Kind::BinaryExpression {
         node.as_binary_expression().operator_token.kind()
     } else {
@@ -88,21 +88,20 @@ fn is_higher_precedence_than_unary(node: P<Node>) -> bool {
         > OperatorPrecedence::Unary
 }
 
-fn insert_before(context: &RuleContext<'_>, node: P<Node>, text: &str) -> Fix {
+fn insert_before<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>, text: &str) -> Fix {
     let pos = trim_node_range(context.source_file, node).pos;
     Fix { range: Range { pos, end: pos }, text: text.into() }
 }
 
-fn insert_after(node: P<Node>, text: &str) -> Fix {
+fn insert_after<'db>(node: P<'db, Node<'db>>, text: &str) -> Fix {
     let end = node.end().expect_source("parsed lint node");
     Fix { range: Range { pos: end, end }, text: text.into() }
 }
 
-fn add_await(
-    context: &RuleContext<'_>,
-    expression: P<Node>,
-    node: P<Node>,
-    raw_expression: P<Node>,
+fn add_await<'db>(
+    context: &RuleContext<'db, '_>,
+    expression: P<'db, Node<'db>>,
+    statement: P<'db, Node<'db>>,
 ) -> Vec<Fix> {
     if expression.kind() == Kind::VoidExpression {
         let range = tsrs_scanner::get_range_of_token_at_position(
@@ -120,7 +119,11 @@ fn add_await(
     vec![insert_before(context, node, "await ("), insert_after(expression, ")")]
 }
 
-fn is_function_param(context: &mut RuleContext<'_>, parameter: P<Symbol>, node: P<Node>) -> bool {
+fn is_function_param<'db>(
+    context: &mut RuleContext<'db, '_>,
+    parameter: P<'db, Symbol<'db>>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let t = context
         .checker
         .get_type_of_symbol_at_location(parameter, Some(node))
@@ -131,21 +134,24 @@ fn is_function_param(context: &mut RuleContext<'_>, parameter: P<Symbol>, node: 
         .any(|&part| !context.checker.get_signatures_of_type(part, SignatureKind::Call).is_empty())
 }
 
-fn is_async_iife(statement: P<Node>) -> bool {
-    let expression = ast::skip_parentheses(statement.expression().unwrap());
-    if expression.kind() != Kind::CallExpression || ast::is_optional_chain(expression) {
+fn is_async_iife<'db>(statement: P<'db, Node<'db>>) -> bool {
+    let expression = statement.expression().unwrap();
+    if expression.kind() != Kind::CallExpression {
         return false;
     }
     let callee = ast::skip_parentheses(expression.as_call_expression().expression);
     matches!(callee.kind(), Kind::ArrowFunction | Kind::FunctionExpression)
 }
 
-fn is_valid_rejection_handler(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+fn is_valid_rejection_handler<'db>(
+    context: &mut RuleContext<'db, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let t = context.checker.get_type_at_location(node);
     !context.checker.get_signatures_of_type(t, SignatureKind::Call).is_empty()
 }
 
-fn is_known_argument_at(arguments: &[P<Node>], index: usize) -> bool {
+fn is_known_argument_at<'db>(arguments: &[P<'db, Node<'db>>], index: usize) -> bool {
     arguments.len() > index
         && arguments[..=index].iter().all(|node| node.kind() != Kind::SpreadElement)
 }
@@ -178,7 +184,12 @@ impl NoFloatingPromises {
         })
     }
 
-    fn is_promise_like(&self, context: &mut RuleContext<'_>, node: P<Node>, t: P<Type>) -> bool {
+    fn is_promise_like<'db>(
+        &self,
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+        t: P<'db, Type<'db>>,
+    ) -> bool {
         if type_matches_some_specifier(t, &self.allow_for_known_safe_promises, context.program) {
             return false;
         }
@@ -216,7 +227,12 @@ impl NoFloatingPromises {
         false
     }
 
-    fn is_promise_array(&self, context: &mut RuleContext<'_>, node: P<Node>, t: P<Type>) -> bool {
+    fn is_promise_array<'db>(
+        &self,
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+        t: P<'db, Type<'db>>,
+    ) -> bool {
         for &part in union_type_parts(&t) {
             let apparent = context.checker.get_apparent_type(part);
             if context.checker.is_array_type(apparent) {
@@ -236,7 +252,11 @@ impl NoFloatingPromises {
         false
     }
 
-    fn is_known_safe_promise_return(&self, context: &mut RuleContext<'_>, node: P<Node>) -> bool {
+    fn is_known_safe_promise_return<'db>(
+        &self,
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+    ) -> bool {
         if self.allow_for_known_safe_calls.is_empty() || node.kind() != Kind::CallExpression {
             return false;
         }
@@ -253,12 +273,11 @@ impl NoFloatingPromises {
         type_matches_some_specifier(t, &self.allow_for_known_safe_calls, context.program)
     }
 
-    fn is_unhandled_promise(
+    fn is_unhandled_promise<'db>(
         &self,
-        context: &mut RuleContext<'_>,
-        node: P<Node>,
-        is_root: bool,
-    ) -> Option<UnhandledPromise> {
+        context: &mut RuleContext<'db, '_>,
+        node: P<'db, Node<'db>>,
+    ) -> Option<UnhandledPromise<'db>> {
         let node = ast::skip_parentheses(node);
         if ast::is_assignment_expression(node, false) {
             return None;
@@ -337,15 +356,13 @@ impl NoFloatingPromises {
         Some(result)
     }
 
-    fn check_node(
-        &self,
-        context: &mut RuleContext<'_>,
-        node: P<Node>,
-        raw_expression: P<Node>,
-        is_root: bool,
-    ) {
-        let expression = ast::skip_parentheses(raw_expression);
-        let Some(result) = self.is_unhandled_promise(context, expression, is_root) else {
+impl<'db> Rule<'db> for NoFloatingPromises {
+    fn listens_to(&self, listener: Listener) -> bool {
+        listener == Listener::Enter(Kind::ExpressionStatement)
+    }
+
+    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+        if self.ignore_iife && is_async_iife(node) {
             return;
         };
         if self.is_known_safe_promise_return(context, expression) {

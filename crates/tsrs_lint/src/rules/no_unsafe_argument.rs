@@ -10,20 +10,20 @@ use crate::utils;
 
 pub struct NoUnsafeArgument;
 
-enum RestType {
-    Single(Option<P<Type>>),
-    Tuple { index: usize, arguments: &'static [P<Type>] },
+enum RestType<'db> {
+    Single(Option<P<'db, Type<'db>>>),
+    Tuple { index: usize, arguments: &'db [P<'db, Type<'db>>] },
 }
 
-struct FunctionSignature {
+struct FunctionSignature<'db> {
     consumed_arguments: bool,
     parameter_index: usize,
-    parameter_types: Vec<Option<P<Type>>>,
-    rest_type: Option<RestType>,
+    parameter_types: Vec<Option<P<'db, Type<'db>>>>,
+    rest_type: Option<RestType<'db>>,
 }
 
-impl FunctionSignature {
-    fn new(context: &mut RuleContext<'_>, node: P<Node>) -> Self {
+impl<'db> FunctionSignature<'db> {
+    fn new(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> Self {
         let signature = context.checker.get_resolved_signature(node, None, CheckMode::Normal);
         let mut parameter_types = Vec::new();
         let mut rest_type = None;
@@ -50,7 +50,7 @@ impl FunctionSignature {
         Self { consumed_arguments: false, parameter_index: 0, parameter_types, rest_type }
     }
 
-    fn next_parameter_type(&mut self) -> Option<P<Type>> {
+    fn next_parameter_type(&mut self) -> Option<P<'db, Type<'db>>> {
         let index = self.parameter_index;
         self.parameter_index += 1;
         if index >= self.parameter_types.len() || self.consumed_arguments {
@@ -68,7 +68,7 @@ impl FunctionSignature {
     }
 }
 
-fn describe_type(context: &mut RuleContext<'_>, ty: P<Type>) -> String {
+fn describe_type<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db>>) -> String {
     if utils::is_intrinsic_error_type(ty) {
         "error typed".into()
     } else {
@@ -76,7 +76,7 @@ fn describe_type(context: &mut RuleContext<'_>, ty: P<Type>) -> String {
     }
 }
 
-fn describe_spread_type(context: &mut RuleContext<'_>, ty: P<Type>) -> String {
+fn describe_spread_type<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db>>) -> String {
     if context.checker.is_array_type(ty)
         && utils::is_intrinsic_error_type(context.checker.get_type_arguments(ty)[0])
     {
@@ -121,11 +121,11 @@ impl MessageId {
     }
 }
 
-fn check_arguments(
-    context: &mut RuleContext<'_>,
-    arguments: &[P<Node>],
-    callee: P<Node>,
-    node: P<Node>,
+fn check_arguments<'db>(
+    context: &mut RuleContext<'db, '_>,
+    arguments: &[P<'db, Node<'db>>],
+    callee: P<'db, Node<'db>>,
+    node: P<'db, Node<'db>>,
 ) {
     if arguments.is_empty()
         || context.checker.get_type_at_location(callee).flags().intersects(TypeFlags::Any)
@@ -210,7 +210,7 @@ fn check_arguments(
     }
 }
 
-impl Rule for NoUnsafeArgument {
+impl<'db> Rule<'db> for NoUnsafeArgument {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -219,7 +219,12 @@ impl Rule for NoUnsafeArgument {
             )
         )
     }
-    fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
+    fn visit(
+        &mut self,
+        listener: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut RuleContext<'db, '_>,
+    ) {
         match listener {
             Listener::Enter(Kind::CallExpression | Kind::NewExpression) => {
                 check_arguments(context, node.arguments(), node.expression().unwrap(), node);

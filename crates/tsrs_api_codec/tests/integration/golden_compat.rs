@@ -9,10 +9,12 @@ use tsrs_api_codec::*;
 
 #[test]
 fn encode_source_file_matches_pinned_go_encoder() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let mut failures = Vec::new();
     let mut checked = 0;
     for (name, text) in fixtures() {
-        let (region, file) = parse_like_server(&name, &text);
+        let file = parse_like_server(db, &name, &text);
         let (bytes, table) = encode_source_file(file.get()).unwrap();
         let expected = golden(&name);
         if let Some(diff) = first_difference(&expected, &bytes) {
@@ -20,7 +22,6 @@ fn encode_source_file_matches_pinned_go_encoder() {
         }
         assert_eq!(table.len(), dump(&bytes).len() + 1, "{name}: index table covers every record");
         checked += 1;
-        drop(region);
     }
     eprintln!("checked {checked} fixtures, {} mismatches", failures.len());
     assert!(failures.is_empty(), "{}", failures.join("\n"));
@@ -28,8 +29,10 @@ fn encode_source_file_matches_pinned_go_encoder() {
 
 #[test]
 fn leased_encoding_and_wire_indices_match_the_pinned_files() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     for (name, text) in fixtures() {
-        let (_region, file) = parse_like_server(&name, &text);
+        let file = parse_like_server(db, &name, &text);
         let leased = LeasedSource::new(&file);
         let bytes = leased.encode().unwrap();
         let mut expected = golden(&name);
@@ -49,10 +52,10 @@ fn leased_encoding_and_wire_indices_match_the_pinned_files() {
 }
 
 #[test]
-fn file_index_and_symbols_expire_with_the_region() {
-    let (region, file) = parse_like_server("members.ts", "interface A { z: number; a: string }");
-    let owner = region.weak();
-    let (name, declaration) = {
+fn file_index_and_symbols_expire_with_the_graph() {
+    let (name, declaration, owner) = {
+        let db = &tsrs_ast::FileStorage::new(8192);
+        let file = parse_like_server(db, "members.ts", "interface A { z: number; a: string }");
         let view = LeasedSource::new(&file);
         let table = build_node_index_table(&file);
         let declaration = file.statements().nodes()[0];
@@ -64,9 +67,12 @@ fn file_index_and_symbols_expire_with_the_region() {
         assert_eq!(members.len(), 2);
         assert_eq!(members[0].parent().unwrap().id(), symbol.id());
         assert!(members[1].owner().unwrap().same_file(view));
-        (members[0].name().to_string(), symbol.declarations().next().unwrap())
+        (
+            members[0].name().to_string(),
+            symbol.declarations().next().unwrap(),
+            std::sync::Arc::downgrade(file.api_version()),
+        )
     };
-    drop(region);
     assert!(owner.upgrade().is_none());
     assert_eq!(name, "z");
     assert!(declaration.ends_with("./fixtures/members.ts"));
@@ -74,8 +80,10 @@ fn file_index_and_symbols_expire_with_the_region() {
 
 #[test]
 fn build_node_index_table_matches_encode() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     for (name, text) in fixtures() {
-        let (_region, file) = parse_like_server(&name, &text);
+        let file = parse_like_server(db, &name, &text);
         let (_, encoded) = encode_source_file(file.get()).unwrap();
         let built = build_node_index_table(file.get());
         assert_eq!(built.len(), encoded.len(), "{name}");
@@ -92,7 +100,9 @@ fn build_node_index_table_matches_encode() {
 
 #[test]
 fn header_fields() {
-    let (_region, file) = parse_like_server("basic.ts", "let x = 1;");
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let file = parse_like_server(db, "basic.ts", "let x = 1;");
     let (mut bytes, _) = encode_source_file(file.get()).unwrap();
     assert_eq!(bytes[3], PROTOCOL_VERSION);
     set_source_file_id(&mut bytes, 0x0102_0304_0506_0708);
@@ -150,56 +160,78 @@ fn generated_code_is_fresh() {
 
 #[test]
 fn live_index_pins_only_its_source_version() {
-    let (owner, file) = parse_like_server("same.ts", "let x = 1;");
-    let (_other_owner, other) = parse_like_server("same.ts", "let x = 1;");
-    let weak = owner.weak();
-    let (_, table) = encode_source_file(file.get()).unwrap();
-    let cached = table.cache(|| {}).unwrap();
-    assert!(cached.for_file(other.get()).is_none());
-    let handle =
-        ParsedNodeHandle { index: 1, source_file_id: tsrs_ast::get_node_id(other.as_node()).0 };
-    assert!(handle.resolve(&table).is_none());
+    let db = &tsrs_ast::FileStorage::new(8192);
 
-    drop(owner);
-    let reopened = cached.for_file(file.get()).unwrap();
-    drop(table);
+    let other = parse_like_server(db, "same.ts", "let x = 1;");
+    let (cached, reopened, weak, expired, id) = {
+        let db = &tsrs_ast::FileStorage::new(8192);
+        let file = parse_like_server(db, "same.ts", "let x = 1;");
+        let weak = std::sync::Arc::downgrade(file.api_version());
+        let expired = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let signal = std::sync::Arc::clone(&expired);
+        let (_, table) = encode_source_file(file.get()).unwrap();
+        let cached =
+            table.cache(move || signal.store(true, std::sync::atomic::Ordering::Release)).unwrap();
+        assert!(cached.for_file(other.get()).is_none());
+        let handle =
+            ParsedNodeHandle { index: 1, source_file_id: tsrs_ast::get_node_id(other.as_node()).0 };
+        assert!(handle.resolve(&table).is_none());
+        drop(table);
+        let reopened = cached.for_file(file.get()).unwrap();
+        (cached, reopened, weak, expired, tsrs_ast::get_node_id(file.as_node()))
+    };
     assert!(weak.upgrade().is_some());
-    assert!(reopened.checked_node(1).unwrap().is(tsrs_ast::get_node_id(file.as_node())));
+    assert!(reopened.checked_node(1).unwrap().is(id));
     assert_eq!(reopened.checked_node(0), Err(NodeIndexError::OutOfRange));
     assert_eq!(reopened.checked_node(u32::MAX), Err(NodeIndexError::OutOfRange));
     assert_eq!(reopened.checked_node(2), Err(NodeIndexError::NotNode));
+    assert!(!expired.load(std::sync::atomic::Ordering::Acquire));
     drop(reopened);
+    assert!(expired.load(std::sync::atomic::Ordering::Acquire));
     assert!(weak.upgrade().is_none());
     assert!(cached.for_file(other.get()).is_none());
 }
 
 #[test]
 fn borrowed_nodes_follow_the_live_table_across_file_replacement() {
-    let (owner, file) = parse_like_server("changed.ts", "let x = 1;");
-    let (_, table) = encode_source_file(file.get()).unwrap();
-    let cached = table.cache(|| {}).unwrap();
-    let statement = file.statements().nodes()[0];
-    let handle = ParsedNodeHandle {
-        index: table.get_index(tsrs_ast::get_node_id(statement)),
-        source_file_id: tsrs_ast::get_node_id(file.as_node()).0,
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let (table, cached, handle, loc, flags, kind, id) = {
+        let db = &tsrs_ast::FileStorage::new(8192);
+        let file = parse_like_server(db, "changed.ts", "let x = 1;");
+        let (_, table) = encode_source_file(file.get()).unwrap();
+        let cached = table.cache(|| {}).unwrap();
+        let statement = file.statements().nodes()[0];
+        let handle = ParsedNodeHandle {
+            index: table.get_index(tsrs_ast::get_node_id(statement)),
+            source_file_id: tsrs_ast::get_node_id(file.as_node()).0,
+        };
+        (
+            table,
+            cached,
+            handle,
+            statement.loc(),
+            statement.flags(),
+            statement.kind(),
+            tsrs_ast::get_node_id(statement),
+        )
     };
     let old = handle.resolve(&table).unwrap();
-    drop(owner);
-    let (_replacement_owner, replacement) = parse_like_server("changed.ts", "let y = 2;");
+    let replacement = parse_like_server(db, "changed.ts", "let y = 2;");
     let next = build_node_index_table(replacement.get());
     assert!(next.node(handle.index).is_some());
     assert!(handle.resolve(&next).is_none());
     assert_eq!(old.index_in(&next), 0);
     assert!(cached.for_file(replacement.get()).is_none());
-    assert_eq!(old.loc(), statement.loc());
-    assert_eq!(old.flags(), statement.flags());
+    assert_eq!(old.loc(), loc);
+    assert_eq!(old.flags(), flags);
     let root = table.checked_node(1).unwrap();
     let mut visited = 0;
     assert!(root.for_each_child(|child| {
         visited += 1;
         assert_eq!(child, old);
-        assert_eq!(child.kind(), statement.kind());
-        child.is(tsrs_ast::get_node_id(statement))
+        assert_eq!(child.kind(), kind);
+        child.is(id)
     }));
     assert_eq!(visited, 1);
     drop(table);
@@ -208,14 +240,17 @@ fn borrowed_nodes_follow_the_live_table_across_file_replacement() {
 
 #[test]
 fn detaching_a_snapshot_allows_the_live_cache_to_expire() {
-    let (owner, file) = parse_like_server("detached.ts", "let x = 1;");
-    let weak = owner.weak();
-    let table = build_node_index_table(file.get());
-    let handle =
-        ParsedNodeHandle { index: 1, source_file_id: tsrs_ast::get_node_id(file.as_node()).0 };
-    let detached = table.into_detached();
+    let (detached, handle, weak) = {
+        let db = &tsrs_ast::FileStorage::new(8192);
+        let file = parse_like_server(db, "detached.ts", "let x = 1;");
+        let weak = std::sync::Arc::downgrade(file.api_version());
+        let table = build_node_index_table(file.get());
+        let handle =
+            ParsedNodeHandle { index: 1, source_file_id: tsrs_ast::get_node_id(file.as_node()).0 };
+        let detached = table.into_detached();
+        (detached, handle, weak)
+    };
     assert!(detached.cache(|| {}).is_none());
-    drop(owner);
     assert!(weak.upgrade().is_none());
     assert_eq!(handle.resolve(&detached).unwrap().kind(), tsrs_ast::Kind::SourceFile);
 }
@@ -226,8 +261,8 @@ fn indexed_children_match_the_ordinary_ast_walk() {
         table: NodeIndexTable,
         index: u32,
     }
-    impl encoder::SourceVisitor for Compare {
-        fn record(&mut self, node: Option<tsrs_core::P<tsrs_ast::Node>>) {
+    impl<'db> encoder::SourceVisitor<'db> for Compare {
+        fn record(&mut self, node: Option<tsrs_core::P<'db, tsrs_ast::Node<'db>>>) {
             let index = self.index;
             self.index += 1;
             let Some(node) = node else {
@@ -249,13 +284,15 @@ fn indexed_children_match_the_ordinary_ast_walk() {
             assert_eq!(actual, expected, "{view:?} at index {index}");
         }
     }
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let mut inputs = fixtures();
     inputs.push((
         "tags.js".into(),
         "/**\n * @param {string} first\n * @param second {number}\n */\nfunction f(first, second) {}".into(),
     ));
     for (name, text) in inputs {
-        let (_owner, file) = parse_like_server(&name, &text);
+        let file = parse_like_server(db, &name, &text);
         let (_, encoded) = encode_source_file(file.get()).unwrap();
         for table in [encoded, build_node_index_table(file.get())] {
             let compared = encoder::visit_source(file.get(), Compare { table, index: 0 });
@@ -266,24 +303,25 @@ fn indexed_children_match_the_ordinary_ast_walk() {
 
 #[test]
 fn scratch_file_views_outlive_the_parse_storage() {
-    let owner = tsrs_core::arena::Region::new_scratch(1 << 16);
-    let weak = owner.weak();
-    let (table, handle, statement_id, loc) = {
-        let _scope = owner.enter();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let (table, handle, statement_id, loc, weak) = {
+        let db = &tsrs_ast::FileStorage::new(8192);
         let options = tsrs_ast::SourceFileParseOptions {
             file_name: "/scratch.ts".into(),
             path: tsrs_core::tspath::Path::new("/scratch.ts"),
             ..Default::default()
         };
-        let file = tsrs_parser::parse_source_file(options, "let x = 1;", tsrs_core::ScriptKind::TS);
-        let table = build_node_index_table(file.get());
+        let file =
+            tsrs_parser::parse_source_file(db, options, "let x = 1;", tsrs_core::ScriptKind::TS);
+        let weak = std::sync::Arc::downgrade(file.api_version());
+        let table = build_node_index_table(file.get()).into_detached();
         assert!(table.cache(|| {}).is_none());
         let statement = file.statements().nodes()[0];
         let handle =
             ParsedNodeHandle { index: 1, source_file_id: tsrs_ast::get_node_id(file.as_node()).0 };
-        (table, handle, tsrs_ast::get_node_id(statement), statement.loc())
+        (table, handle, tsrs_ast::get_node_id(statement), statement.loc(), weak)
     };
-    drop(owner);
     assert!(weak.upgrade().is_none());
     let root = handle.resolve(&table).unwrap();
     let statement = table.checked_node(table.get_index(statement_id)).unwrap();
@@ -295,32 +333,21 @@ fn scratch_file_views_outlive_the_parse_storage() {
     }));
     assert_eq!(children[0], statement);
     assert_eq!(children[1].kind(), tsrs_ast::Kind::EndOfFile);
-    let (_replacement, file) = parse_like_server("scratch.ts", "let x = 1;");
+    let file = parse_like_server(db, "scratch.ts", "let x = 1;");
     let replacement = build_node_index_table(file.get());
     assert!(handle.resolve(&replacement).is_none());
     assert_eq!(statement.index_in(&replacement), 0);
 }
 
 #[test]
-fn synthesized_subtree_owns_children_from_other_regions() {
-    let child_owner = tsrs_core::arena::Region::new(4096);
-    let child_weak = child_owner.weak();
-    let child = {
-        let _scope = child_owner.enter();
-        tsrs_ast::NodeFactory::default().new_identifier("x")
+fn synthesized_subtree_owns_children_from_other_graphs() {
+    let (table, child_id) = {
+        let child_db = &tsrs_ast::FileStorage::new(4096);
+        let db = &tsrs_ast::FileStorage::new(4096);
+        let child = tsrs_ast::NodeFactory::fresh(child_db).new_identifier("x");
+        let node = tsrs_ast::NodeFactory::fresh(db).new_parenthesized_expression(child);
+        (encode_node(db, node, None).unwrap().1, tsrs_ast::get_node_id(child))
     };
-    let root_owner = tsrs_core::arena::Region::new(4096);
-    let root_weak = root_owner.weak();
-    let table = {
-        let _scope = root_owner.enter();
-        let node = tsrs_ast::NodeFactory::default().new_parenthesized_expression(child);
-        encode_node(node, None).unwrap().1
-    };
-    let child_id = tsrs_ast::get_node_id(child);
-    drop(root_owner);
-    drop(child_owner);
-    assert!(root_weak.upgrade().is_none());
-    assert!(child_weak.upgrade().is_none());
     let root = table.checked_node(1).unwrap();
     assert_eq!(root.kind(), tsrs_ast::Kind::ParenthesizedExpression);
     assert!(root.for_each_child(|child| {
@@ -332,8 +359,10 @@ fn synthesized_subtree_owns_children_from_other_regions() {
 
 #[test]
 fn subtree_indices_cannot_be_reopened_as_source_file_handles() {
-    let (_owner, file) = parse_like_server("subtree.ts", "let x = 1;");
-    let (_, table) = encode_node(file.statements().nodes()[0], Some(file.get())).unwrap();
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let file = parse_like_server(db, "subtree.ts", "let x = 1;");
+    let (_, table) = encode_node(db, file.statements().nodes()[0], Some(file.get())).unwrap();
     let handle =
         ParsedNodeHandle { index: 1, source_file_id: tsrs_ast::get_node_id(file.as_node()).0 };
     assert!(table.node(1).is_some());
@@ -343,8 +372,9 @@ fn subtree_indices_cannot_be_reopened_as_source_file_handles() {
 
 #[test]
 fn node_handles_round_trip() {
-    let (_region, file) =
-        parse_like_server("basic.ts", "export function foo(a: string) { return a; }");
+    let db = &tsrs_ast::FileStorage::new(8192);
+
+    let file = parse_like_server(db, "basic.ts", "export function foo(a: string) { return a; }");
     let table = build_node_index_table(file.get());
     let file_id = tsrs_ast::get_node_id(file.as_node()).0;
     let mut n = 0;
@@ -396,10 +426,12 @@ fn node_handles_round_trip() {
 #[test]
 #[ignore = "Manual encoding benchmark; run explicitly with --ignored."]
 fn bench_encode_large_file() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let text = std::fs::read_to_string(crate_dir().join("tests/fixtures/more_syntax.ts"))
         .unwrap()
         .repeat(400);
-    let (_region, file) = parse_like_server("large.ts", &text);
+    let file = parse_like_server(db, "large.ts", &text);
     let t = std::time::Instant::now();
     let (bytes, table) = encode_source_file(file.get()).unwrap();
     let encode = t.elapsed();
@@ -407,7 +439,7 @@ fn bench_encode_large_file() {
     let built = build_node_index_table(file.get());
     let index = t.elapsed();
     let t = std::time::Instant::now();
-    let decoded = decode_source_file(&bytes).unwrap();
+    let decoded = decode_source_file(db, &bytes).unwrap();
     let decode = t.elapsed();
     eprintln!(
         "{} bytes text, {} records, encoded {} bytes: encode {encode:?}, index {index:?}, decode {decode:?}",
@@ -424,11 +456,13 @@ fn bench_encode_large_file() {
 /// the pinned sources (gen/goprobe.sh).
 #[test]
 fn get_index_matches_pinned_go() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+
     let expected = std::fs::read_to_string(crate_dir().join("tests/golden/get_index.txt")).unwrap();
     let mut actual = String::new();
     let (mut repeated, mut total) = (0, 0);
     for (name, text) in fixtures() {
-        let (_region, file) = parse_like_server(&name, &text);
+        let file = parse_like_server(db, &name, &text);
         let table = build_node_index_table(file.get());
         for i in 0..table.len() as u32 {
             if let Some(n) = table.node(i) {

@@ -9,10 +9,10 @@ use tsrs_diagnostics as diagnostics;
 // Non-function declarations in checker.go:28300-30509 (hand-ported by checker-foundation):
 //   const (checker.go:29618): maxTemplateLiteralTypeLength, maxTemplateLiteralTypeSpans
 
-impl Checker {
+impl<'db> Checker<'db> {
     // checker.go:28300
-    pub(crate) fn compute_is_uniform_union_type(&mut self, types: &[P<Type>]) -> bool {
-        let mut enum_symbol: Option<P<Symbol>> = None;
+    pub(crate) fn compute_is_uniform_union_type(&mut self, types: &[P<'db, Type<'db>>]) -> bool {
+        let mut enum_symbol: Option<P<'db, Symbol<'db>>> = None;
         let mut has_string_or_number_literal = false;
         for &t in types {
             if t.flags().intersects(TypeFlags::EnumLike) {
@@ -36,7 +36,7 @@ impl Checker {
     }
 
     // checker.go:28324
-    pub(crate) fn contains_undefined_type(t: P<Type>) -> bool {
+    pub(crate) fn contains_undefined_type(t: P<'db, Type<'db>>) -> bool {
         let mut t = t;
         if t.flags().intersects(TypeFlags::Union) {
             t = t.types()[0];
@@ -45,7 +45,7 @@ impl Checker {
     }
 
     // checker.go:28331
-    pub(crate) fn type_has_call_or_construct_signatures(&mut self, t: P<Type>) -> bool {
+    pub(crate) fn type_has_call_or_construct_signatures(&mut self, t: P<'db, Type<'db>>) -> bool {
         t.flags().intersects(TypeFlags::StructuredType)
             && !self.resolve_structured_type_members(&t).signatures().is_empty()
     }
@@ -55,7 +55,11 @@ impl Checker {
     /// intersection, substitution or simplifiable type) return inline; the relater normalizes both sides of every
     /// relation (0.5G calls on the 38k-file codebase).
     #[inline]
-    pub(crate) fn get_normalized_type(&mut self, t: P<Type>, writing: bool) -> P<Type> {
+    pub(crate) fn get_normalized_type(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        writing: bool,
+    ) -> P<'db, Type<'db>> {
         let flags = t.flags();
         if flags.intersects(TypeFlags::Freshable) {
             // A regular literal points to itself, and its fresh partner points
@@ -82,10 +86,14 @@ impl Checker {
     }
 
     #[inline(never)]
-    fn get_normalized_type_worker(&mut self, t: P<Type>, writing: bool) -> P<Type> {
+    fn get_normalized_type_worker(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        writing: bool,
+    ) -> P<'db, Type<'db>> {
         let mut t = t;
         loop {
-            let n: P<Type>;
+            let n: P<'db, Type<'db>>;
             if is_fresh_literal_type(t) {
                 n = t.as_literal_type().regular_type().unwrap();
             } else if Self::is_generic_tuple_type(t) {
@@ -121,7 +129,11 @@ impl Checker {
     }
 
     // checker.go:28372
-    pub(crate) fn get_simplified_type(&mut self, t: P<Type>, writing: bool) -> P<Type> {
+    pub(crate) fn get_simplified_type(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        writing: bool,
+    ) -> P<'db, Type<'db>> {
         if t.flags().intersects(TypeFlags::IndexedAccess) {
             return self.get_simplified_indexed_access_type(t, writing);
         } else if t.flags().intersects(TypeFlags::Conditional) {
@@ -133,7 +145,7 @@ impl Checker {
     }
 
     // checker.go:28446
-    fn get_simplified_index_type(&mut self, t: P<Type>) -> P<Type> {
+    fn get_simplified_index_type(&mut self, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
         let target = t.as_index_type().target().unwrap();
         if self.is_generic_mapped_type(target)
             && self.get_name_type_from_mapped_type(target).is_some()
@@ -148,7 +160,11 @@ impl Checker {
     // the type itself if no transformation is possible. The writing flag indicates that the type is
     // the target of an assignment.
     // checker.go:28385
-    fn get_simplified_indexed_access_type(&mut self, t: P<Type>, writing: bool) -> P<Type> {
+    fn get_simplified_indexed_access_type(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        writing: bool,
+    ) -> P<'db, Type<'db>> {
         let key = CachedTypeKey {
             kind: if_else(
                 writing,
@@ -171,7 +187,11 @@ impl Checker {
     }
 
     // checker.go:28400
-    fn get_simplified_indexed_access_type_worker(&mut self, t: P<Type>, writing: bool) -> P<Type> {
+    fn get_simplified_indexed_access_type_worker(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        writing: bool,
+    ) -> P<'db, Type<'db>> {
         // We recursively simplify the object type as it may in turn be an indexed access type. For example, with
         // '{ [P in T]: { [Q in U]: number } }[T][U]' we want to first simplify the inner indexed access type.
         let object_type =
@@ -239,14 +259,14 @@ impl Checker {
     // checker.go:28445
     fn distribute_object_over_index_type(
         &mut self,
-        object_type: P<Type>,
-        index_type: P<Type>,
+        object_type: P<'db, Type<'db>>,
+        index_type: P<'db, Type<'db>>,
         writing: bool,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         // T[A | B] -> T[A] | T[B] (reading)
         // T[A | B] -> T[A] & T[B] (writing)
         if index_type.flags().intersects(TypeFlags::Union) {
-            let types: Vec<P<Type>> = index_type
+            let types: Vec<P<'db, Type<'db>>> = index_type
                 .types()
                 .iter()
                 .map(|&t| {
@@ -265,10 +285,10 @@ impl Checker {
     // checker.go:28460
     pub(crate) fn distribute_index_over_object_type(
         &mut self,
-        object_type: P<Type>,
-        index_type: P<Type>,
+        object_type: P<'db, Type<'db>>,
+        index_type: P<'db, Type<'db>>,
         writing: bool,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         // (T | U)[K] -> T[K] | U[K] (reading)
         // (T | U)[K] -> T[K] & U[K] (writing)
         // (T & U)[K] -> T[K] & U[K]
@@ -276,7 +296,7 @@ impl Checker {
             || object_type.flags().intersects(TypeFlags::Intersection)
                 && !self.should_defer_index_type(object_type, IndexFlags::None)
         {
-            let types: Vec<P<Type>> = object_type
+            let types: Vec<P<'db, Type<'db>>> = object_type
                 .types()
                 .iter()
                 .map(|&t| {
@@ -293,7 +313,11 @@ impl Checker {
     }
 
     // checker.go:28476
-    fn get_simplified_conditional_type(&mut self, t: P<Type>, writing: bool) -> P<Type> {
+    fn get_simplified_conditional_type(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        writing: bool,
+    ) -> P<'db, Type<'db>> {
         let key = CachedTypeKey {
             kind: if_else(
                 writing,
@@ -310,7 +334,11 @@ impl Checker {
         result
     }
 
-    fn get_simplified_conditional_type_worker(&mut self, t: P<Type>, writing: bool) -> P<Type> {
+    fn get_simplified_conditional_type_worker(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        writing: bool,
+    ) -> P<'db, Type<'db>> {
         let check_type = t.as_conditional_type().check_type.unwrap();
         let extends_type = t.as_conditional_type().extends_type.unwrap();
         let Some((true_type, false_type)) = self.get_simplification_branch_types(t, check_type)
@@ -358,9 +386,9 @@ impl Checker {
     /// order of instantiation.
     fn get_simplification_branch_types(
         &mut self,
-        t: P<Type>,
-        check_type: P<Type>,
-    ) -> Option<(P<Type>, P<Type>)> {
+        t: P<'db, Type<'db>>,
+        check_type: P<'db, Type<'db>>,
+    ) -> Option<(P<'db, Type<'db>>, P<'db, Type<'db>>)> {
         if !self.lazy_members {
             let true_type = self.get_true_type_from_conditional_type(t);
             return Some((true_type, self.get_false_type_from_conditional_type(t)));
@@ -417,9 +445,9 @@ impl Checker {
     /// `get_true_type_from_conditional_type`, reusing the true type node's type when the caller already resolved it.
     fn get_true_type_from_conditional_type_raw(
         &mut self,
-        t: P<Type>,
-        raw_true: Option<P<Type>>,
-    ) -> P<Type> {
+        t: P<'db, Type<'db>>,
+        raw_true: Option<P<'db, Type<'db>>>,
+    ) -> P<'db, Type<'db>> {
         let d = t.as_conditional_type();
         match (d.resolved_true_type.get(), raw_true) {
             (Some(true_type), _) => true_type,
@@ -434,7 +462,7 @@ impl Checker {
 
     /// `get_actual_type_variable` when it cannot allocate: `None` where it would intern an indexed access over
     /// substitution types, so a caller that wants to evaluate it earlier than Go does can fall back to Go's order.
-    fn actual_type_variable_without_interning(t: P<Type>) -> Option<P<Type>> {
+    fn actual_type_variable_without_interning(t: P<'db, Type<'db>>) -> Option<P<'db, Type<'db>>> {
         if t.flags().intersects(TypeFlags::Substitution) {
             return Self::actual_type_variable_without_interning(
                 t.as_substitution_type().base_type.unwrap(),
@@ -455,14 +483,21 @@ impl Checker {
 
     // Invokes union simplification logic to determine if an intersection is considered empty as a union constituent
     // checker.go:28499
-    fn is_intersection_empty(&mut self, type1: P<Type>, type2: P<Type>) -> bool {
+    fn is_intersection_empty(
+        &mut self,
+        type1: P<'db, Type<'db>>,
+        type2: P<'db, Type<'db>>,
+    ) -> bool {
         let intersection = self.intersect_types(Some(type1), Some(type2)).unwrap();
         let never_type = self.never_type;
         self.get_union_type(&[intersection, never_type]).flags().intersects(TypeFlags::Never)
     }
 
     // checker.go:28503
-    pub(crate) fn get_simplified_type_or_constraint(&mut self, t: P<Type>) -> Option<P<Type>> {
+    pub(crate) fn get_simplified_type_or_constraint(
+        &mut self,
+        t: P<'db, Type<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         let simplified = self.get_simplified_type(t, false /*writing*/);
         if simplified != t {
             return Some(simplified);
@@ -471,7 +506,11 @@ impl Checker {
     }
 
     // checker.go:28510
-    fn get_normalized_union_or_intersection_type(&mut self, t: P<Type>, writing: bool) -> P<Type> {
+    fn get_normalized_union_or_intersection_type(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        writing: bool,
+    ) -> P<'db, Type<'db>> {
         let reduced = self.get_reduced_type(t);
         if reduced != t {
             return reduced;
@@ -493,7 +532,7 @@ impl Checker {
     }
 
     // checker.go:28530
-    fn should_normalize_intersection(&mut self, t: P<Type>) -> bool {
+    fn should_normalize_intersection(&mut self, t: P<'db, Type<'db>>) -> bool {
         let flags = t.object_flags_lazy();
         if flags.intersects(ObjectFlags::ShouldNormalizeComputed) {
             return flags.intersects(ObjectFlags::ShouldNormalize);
@@ -507,7 +546,7 @@ impl Checker {
         result
     }
 
-    fn should_normalize_intersection_worker(&mut self, t: P<Type>) -> bool {
+    fn should_normalize_intersection_worker(&mut self, t: P<'db, Type<'db>>) -> bool {
         let mut has_instantiable = false;
         let mut has_nullable_or_empty = false;
         for &t in t.types() {
@@ -523,7 +562,11 @@ impl Checker {
     }
 
     // checker.go:28543
-    fn get_normalized_tuple_type(&mut self, t: P<Type>, writing: bool) -> P<Type> {
+    fn get_normalized_tuple_type(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        writing: bool,
+    ) -> P<'db, Type<'db>> {
         let elements = self.get_element_types(t);
         let normalized_elements = same_map(elements, |&t| {
             if t.flags().intersects(TypeFlags::Simplifiable) {
@@ -541,8 +584,8 @@ impl Checker {
     // checker.go:28557
     pub(crate) fn get_single_base_for_non_augmenting_subtype(
         &mut self,
-        t: P<Type>,
-    ) -> Option<P<Type>> {
+        t: P<'db, Type<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         if !t.object_flags().intersects(ObjectFlags::Reference)
             || !t.object_target().unwrap().object_flags().intersects(ObjectFlags::ClassOrInterface)
         {
@@ -584,15 +627,16 @@ impl Checker {
             // If the interface has any members, they may subtype members in the base, so we should do a full structural comparison
             return None;
         }
-        let mut instantiated_base: P<Type>;
+        let mut instantiated_base: P<'db, Type<'db>>;
         let type_parameters = target.as_interface_type().type_parameters();
         if type_parameters.is_empty() {
             instantiated_base = bases[0];
         } else {
             let type_arguments = self.get_type_arguments(t);
             let mapper = new_type_mapper(
+                self.db,
                 type_parameters,
-                alloc_slice(&type_arguments[..type_parameters.len()]),
+                alloc_slice(self.db, &type_arguments[..type_parameters.len()]),
             );
             instantiated_base = self.instantiate_type(bases[0], Some(mapper));
         }
@@ -610,7 +654,10 @@ impl Checker {
     }
 
     // checker.go:28597
-    pub(crate) fn get_modifiers_type_from_mapped_type(&mut self, t: P<Type>) -> P<Type> {
+    pub(crate) fn get_modifiers_type_from_mapped_type(
+        &mut self,
+        t: P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         let m = t.as_mapped_type();
         if m.modifiers_type.get().is_none() {
             if Self::is_mapped_type_with_keyof_constraint_declaration(t) {
@@ -652,12 +699,19 @@ impl Checker {
     }
 
     // checker.go:28625
-    pub(crate) fn extract_types_of_kind(&mut self, t: P<Type>, kind: TypeFlags) -> P<Type> {
+    pub(crate) fn extract_types_of_kind(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        kind: TypeFlags,
+    ) -> P<'db, Type<'db>> {
         self.filter_type(t, |_c, t| t.flags().intersects(kind))
     }
 
     // checker.go:28629
-    pub(crate) fn get_regular_type_of_object_literal(&mut self, t: P<Type>) -> P<Type> {
+    pub(crate) fn get_regular_type_of_object_literal(
+        &mut self,
+        t: P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         if !(is_object_literal_type(t) && t.object_flags().intersects(ObjectFlags::FreshLiteral)) {
             return t;
         }
@@ -691,10 +745,10 @@ impl Checker {
     // checker.go:28646
     fn transform_type_of_members(
         &mut self,
-        t: P<Type>,
-        mut f: impl FnMut(&mut Checker, P<Type>) -> P<Type>,
-    ) -> P<SymbolTable> {
-        let members = SymbolTable::new();
+        t: P<'db, Type<'db>>,
+        mut f: impl FnMut(&mut Checker<'db>, P<'db, Type<'db>>) -> P<'db, Type<'db>>,
+    ) -> P<'db, SymbolTable<'db>> {
+        let members = SymbolTable::new(self.db);
         for property in self.get_properties_of_object_type(t).iter().copied() {
             let mut property = property;
             let original = self.get_type_of_symbol(property);
@@ -702,7 +756,7 @@ impl Checker {
             if updated != original {
                 property = self.create_symbol_with_type(property, Some(updated));
             }
-            members.set(property.name(), property);
+            members.set(self.db, property.name(), property);
         }
         members
     }
@@ -710,10 +764,10 @@ impl Checker {
     // checker.go:28659
     pub(crate) fn mark_linked_references(
         &mut self,
-        location: P<Node>,
+        location: P<'db, Node<'db>>,
         hint: ReferenceHint,
-        prop_symbol: Option<P<Symbol>>,
-        parent_type: Option<P<Type>>,
+        prop_symbol: Option<P<'db, Symbol<'db>>>,
+        parent_type: Option<P<'db, Type<'db>>>,
     ) {
         if !self.can_collect_symbol_alias_accessibility_data {
             return;
@@ -962,7 +1016,7 @@ impl Checker {
 }
 
 // checker.go:28826
-fn is_export_or_export_expression(mut node: P<Node>) -> bool {
+fn is_export_or_export_expression<'db>(mut node: P<'db, Node<'db>>) -> bool {
     while let Some(parent) = node.parent() {
         match parent.kind() {
             Kind::ExportAssignment => {
@@ -982,7 +1036,7 @@ fn is_export_or_export_expression(mut node: P<Node>) -> bool {
 }
 
 // checker.go:28841
-pub(crate) fn should_mark_identifier_alias_referenced(node: P<Node>) -> bool {
+pub(crate) fn should_mark_identifier_alias_referenced<'db>(node: P<'db, Node<'db>>) -> bool {
     if let Some(parent) = node.parent() {
         // A property access expression LHS? checkPropertyAccessExpression will handle that.
         if is_property_access_expression(parent) && parent.expression() == Some(node) {
@@ -1004,42 +1058,15 @@ pub(crate) fn should_mark_identifier_alias_referenced(node: P<Node>) -> bool {
 }
 
 // checker.go:28862
-pub(crate) fn is_internal_module_import_equals_declaration(node: P<Node>) -> bool {
+pub(crate) fn is_internal_module_import_equals_declaration<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::ImportEqualsDeclaration
         && node.as_import_equals_declaration().module_reference.kind()
             != Kind::ExternalModuleReference
 }
 
-impl Checker {
-    // tsrs-only: whether the emit walk (`ReferenceHint::Unspecified`) would do nothing for this identifier, known
-    // without the walk's ancestor searches. After a check that is nearly every identifier of a file
-    // (the walk was a third of the JavaScript transform's time on vscode).
-    fn identifier_marks_no_alias(&self, location: P<Node>) -> bool {
-        let parent = location.parent().unwrap();
-        // The name is a property lookup, and the left side is marked with the property access.
-        if is_property_access_expression(parent) {
-            return true;
-        }
-        // Only these reach `mark_identifier_alias_referenced`.
-        self.resolves_to_settled_symbol(location)
-            || !(is_expression_node(location) || is_shorthand_property_assignment(parent))
-            || !should_mark_identifier_alias_referenced(location)
-    }
-
-    // tsrs-only: whether an identifier is resolved already, to a symbol that `mark_alias_referenced` leaves alone: one
-    // that is no alias, or an alias marked before.
-    fn resolves_to_settled_symbol(&self, identifier: P<Node>) -> bool {
-        self.symbol_node_links
-            .try_get_if_id_assigned(identifier)
-            .and_then(|links| links.resolved_symbol.get())
-            .is_some_and(|symbol| {
-                !is_non_local_alias(symbol, SymbolFlags::Value /*excludes*/)
-                    || self.is_alias_already_marked_referenced(symbol)
-            })
-    }
-
+impl<'db> Checker<'db> {
     // checker.go:28867
-    fn mark_identifier_alias_referenced(&mut self, location: P<Node>) {
+    fn mark_identifier_alias_referenced(&mut self, location: P<'db, Node<'db>>) {
         if is_this_in_type_query(location) {
             return;
         }
@@ -1050,7 +1077,7 @@ impl Checker {
     }
 
     #[inline]
-    fn is_alias_already_marked_referenced(&self, symbol: P<Symbol>) -> bool {
+    fn is_alias_already_marked_referenced(&self, symbol: P<'db, Symbol<'db>>) -> bool {
         self.alias_symbol_links.try_get(symbol).is_some_and(|links| {
             links.referenced.get()
                 && links.alias_target.get().is_some_and(|target| {
@@ -1062,9 +1089,9 @@ impl Checker {
     // checker.go:28877
     fn mark_property_alias_referenced(
         &mut self,
-        location: P<Node>,
-        prop_symbol: Option<P<Symbol>>,
-        parent_type: Option<P<Type>>,
+        location: P<'db, Node<'db>>,
+        prop_symbol: Option<P<'db, Symbol<'db>>>,
+        parent_type: Option<P<'db, Type<'db>>>,
     ) {
         let left = if is_property_access_expression(location) {
             location.expression().unwrap()
@@ -1133,7 +1160,7 @@ impl Checker {
             } else {
                 location.as_qualified_name().right
             };
-            let mut lexically_scoped_symbol: Option<P<Symbol>> = None;
+            let mut lexically_scoped_symbol: Option<P<'db, Symbol<'db>>> = None;
             if is_private_identifier(right) {
                 lexically_scoped_symbol =
                     Self::lookup_symbol_for_private_identifier_declaration(right.text(), right);
@@ -1169,7 +1196,7 @@ impl Checker {
 }
 
 // checker.go:28949
-fn is_part_of_import_equals_module_reference(location: P<Node>) -> bool {
+fn is_part_of_import_equals_module_reference<'db>(location: P<'db, Node<'db>>) -> bool {
     let Some(import_equals) = find_ancestor_kind(location, Kind::ImportEqualsDeclaration) else {
         return false;
     };
@@ -1186,9 +1213,9 @@ fn is_part_of_import_equals_module_reference(location: P<Node>) -> bool {
     false
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // checker.go:28962
-    fn mark_export_assignment_alias_referenced(&mut self, location: P<Node>) {
+    fn mark_export_assignment_alias_referenced(&mut self, location: P<'db, Node<'db>>) {
         let id = location.expression().unwrap();
         if is_identifier(id) {
             let resolved = self.resolve_entity_name(
@@ -1206,7 +1233,7 @@ impl Checker {
     }
 
     // checker.go:28972
-    pub(crate) fn mark_jsx_alias_referenced(&mut self, node: P<Node>) {
+    pub(crate) fn mark_jsx_alias_referenced(&mut self, node: P<'db, Node<'db>>) {
         if self.get_jsx_namespace_container_for_implicit_import(node).is_some() {
             return;
         }
@@ -1225,7 +1252,7 @@ impl Checker {
         let should_factory_ref_err = self.compiler_options.jsx != JsxEmit::PRESERVE
             && self.compiler_options.jsx != JsxEmit::REACT_NATIVE;
         // #38720/60122, allow null as jsxFragmentFactory
-        let mut jsx_factory_sym: Option<P<Symbol>> = None;
+        let mut jsx_factory_sym: Option<P<'db, Symbol<'db>>> = None;
         if !(is_jsx_opening_fragment(node) && jsx_factory_namespace == "null") {
             let mut flags = SymbolFlags::Value;
             if !should_factory_ref_err {
@@ -1275,14 +1302,14 @@ impl Checker {
     }
 
     // checker.go:29018
-    fn mark_import_equals_alias_referenced(&mut self, location: P<Node>) {
+    fn mark_import_equals_alias_referenced(&mut self, location: P<'db, Node<'db>>) {
         if has_syntactic_modifier(location, ModifierFlags::Export) {
             self.mark_export_as_referenced(location);
         }
     }
 
     // checker.go:29024
-    fn mark_export_specifier_alias_referenced(&mut self, location: P<Node>) {
+    fn mark_export_specifier_alias_referenced(&mut self, location: P<'db, Node<'db>>) {
         let grandparent = location.parent().unwrap().parent().unwrap();
         if grandparent.module_specifier().is_none()
             && !location.is_type_only()
@@ -1331,7 +1358,7 @@ impl Checker {
     // checker.go:29046
     pub(crate) fn check_external_emit_helpers(
         &mut self,
-        location: P<Node>,
+        location: P<'db, Node<'db>>,
         helpers: ExternalEmitHelpers,
     ) {
         if !self.compiler_options.import_helpers.is_true() {
@@ -1399,7 +1426,11 @@ impl Checker {
     }
 
     // checker.go:29084
-    fn has_signature_with_arity_greater_than(&mut self, symbol: P<Symbol>, arity: usize) -> bool {
+    fn has_signature_with_arity_greater_than(
+        &mut self,
+        symbol: P<'db, Symbol<'db>>,
+        arity: usize,
+    ) -> bool {
         self.get_signatures_of_symbol(Some(symbol))
             .into_iter()
             .any(|signature| self.get_parameter_count(signature) > arity)
@@ -1458,7 +1489,11 @@ impl Checker {
     }
 
     // checker.go:29143
-    fn resolve_helpers_module(&mut self, file: P<SourceFile>, error_node: P<Node>) -> P<Symbol> {
+    fn resolve_helpers_module(
+        &mut self,
+        file: P<'db, SourceFile<'db>>,
+        error_node: P<'db, Node<'db>>,
+    ) -> P<'db, Symbol<'db>> {
         let links = self.source_file_links.ensure(file);
         if self.source_file_links[links].external_helpers_module.get().is_none() {
             let location = self.program.get_import_helpers_import_specifier(file.path());
@@ -1472,7 +1507,7 @@ impl Checker {
     }
 
     // checker.go:29156
-    fn mark_decorator_alias_referenced(&mut self, node: P<Node>) {
+    fn mark_decorator_alias_referenced(&mut self, node: P<'db, Node<'db>>) {
         if self.compiler_options.emit_decorator_metadata.is_false_or_unknown() {
             return;
         }
@@ -1533,7 +1568,9 @@ impl Checker {
     }
 
     // checker.go:29204
-    fn get_parameter_type_node_for_decorator_check(node: P<Node>) -> Option<P<Node>> {
+    fn get_parameter_type_node_for_decorator_check(
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let type_node = node.type_node();
         if node.as_parameter_declaration().dot_dot_dot_token().is_some() {
             return get_rest_parameter_element_type(type_node);
@@ -1543,7 +1580,10 @@ impl Checker {
 
     // node Option<P<Node>>: Go passes getParameterTypeNodeForDecoratorCheck/Type() results, which can be nil
     // checker.go:29212
-    fn mark_decorator_medata_data_type_node_as_referenced(&mut self, node: Option<P<Node>>) {
+    fn mark_decorator_medata_data_type_node_as_referenced(
+        &mut self,
+        node: Option<P<'db, Node<'db>>>,
+    ) {
         let entity_name = self.get_entity_name_for_decorator_metadata(node);
         if let Some(entity_name) = entity_name
             && is_entity_name(entity_name)
@@ -1554,7 +1594,10 @@ impl Checker {
 
     // node Option<P<Node>>: Go checks node == nil
     // checker.go:29219
-    fn get_entity_name_for_decorator_metadata(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
+    fn get_entity_name_for_decorator_metadata(
+        &mut self,
+        node: Option<P<'db, Node<'db>>>,
+    ) -> Option<P<'db, Node<'db>>> {
         let node = node?;
         match node.kind() {
             Kind::IntersectionType => self.get_entity_name_for_decorator_metadata_from_type_list(
@@ -1583,9 +1626,9 @@ impl Checker {
     // checker.go:29240
     fn get_entity_name_for_decorator_metadata_from_type_list(
         &mut self,
-        type_nodes: &[P<Node>],
-    ) -> Option<P<Node>> {
-        let mut common_entity_name: Option<P<Node>> = None;
+        type_nodes: &[P<'db, Node<'db>>],
+    ) -> Option<P<'db, Node<'db>>> {
+        let mut common_entity_name: Option<P<'db, Node<'db>>> = None;
         for &type_node in type_nodes {
             if type_node.kind() == Kind::NeverKeyword {
                 continue; // Always elide `never` from the union/intersection if possible
@@ -1627,7 +1670,7 @@ impl Checker {
     }
 
     // checker.go:29272
-    fn mark_alias_referenced(&mut self, symbol: P<Symbol>, location: P<Node>) {
+    fn mark_alias_referenced(&mut self, symbol: P<'db, Symbol<'db>>, location: P<'db, Node<'db>>) {
         if !self.can_collect_symbol_alias_accessibility_data {
             return;
         }
@@ -1668,7 +1711,7 @@ impl Checker {
     // we reach a non-alias or an exported entity (which is always considered referenced). We do this by checking the target of
     // the alias as an expression (which recursively takes us back here if the target references another alias).
     // checker.go:29294
-    fn mark_alias_symbol_as_referenced(&mut self, symbol: P<Symbol>) {
+    fn mark_alias_symbol_as_referenced(&mut self, symbol: P<'db, Symbol<'db>>) {
         let links = self.alias_symbol_links.get(symbol);
         if !links.referenced.get() {
             links.referenced.set(true);
@@ -1694,7 +1737,7 @@ impl Checker {
     }
 
     // checker.go:29315
-    fn mark_export_as_referenced(&mut self, node: P<Node>) {
+    fn mark_export_as_referenced(&mut self, node: P<'db, Node<'db>>) {
         let symbol = self.get_symbol_of_declaration(node).unwrap();
         let target = self.resolve_alias(symbol);
         let mark_alias = target == self.unknown_symbol
@@ -1713,7 +1756,7 @@ impl Checker {
     // checker.go:29327
     fn mark_entity_name_or_entity_expression_as_reference(
         &mut self,
-        type_name: Option<P<Node>>,
+        type_name: Option<P<'db, Node<'db>>>,
         for_decorator_metadata: bool,
     ) {
         let Some(type_name) = type_name else {
@@ -1763,6 +1806,7 @@ impl Checker {
                     .find(|&decl| is_alias_symbol_declaration(decl));
                 if let Some(alias_declaration) = alias_declaration {
                     diag.set_related_info(&[create_diagnostic_for_node(
+                        self.db,
                         Some(alias_declaration),
                         &diagnostics::X_0_WAS_IMPORTED_HERE,
                         &[&root_name.text()],
@@ -1773,9 +1817,12 @@ impl Checker {
     }
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // checker.go:29389
-    pub fn get_promised_type_of_promise(&mut self, t: P<Type>) -> Option<P<Type>> {
+    pub fn get_promised_type_of_promise(
+        &mut self,
+        t: P<'db, Type<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         self.get_promised_type_of_promise_ex(t, None, None)
     }
 
@@ -1785,10 +1832,10 @@ impl Checker {
     // checker.go:29396
     pub(crate) fn get_promised_type_of_promise_ex(
         &mut self,
-        t: P<Type>,
-        error_node: Option<P<Node>>,
-        this_type_for_error_out: Option<&mut Option<P<Type>>>,
-    ) -> Option<P<Type>> {
+        t: P<'db, Type<'db>>,
+        error_node: Option<P<'db, Node<'db>>>,
+        this_type_for_error_out: Option<&mut Option<P<'db, Type<'db>>>>,
+    ) -> Option<P<'db, Type<'db>>> {
         //  { // type
         //      then( // thenFunction
         //          onfulfilled: ( // onfulfilledParameterType
@@ -1819,7 +1866,7 @@ impl Checker {
         if is_type_any(then_function) {
             return None;
         }
-        let mut then_signatures: &[P<Signature>] = &[];
+        let mut then_signatures: &[P<'db, Signature<'db>>] = &[];
         if let Some(then_function) = then_function {
             then_signatures = self.get_signatures_of_type(then_function, SignatureKind::Call);
         }
@@ -1829,8 +1876,8 @@ impl Checker {
             }
             return None;
         }
-        let mut this_type_for_error: Option<P<Type>> = None;
-        let mut candidates: Vec<P<Signature>> = Vec::new();
+        let mut this_type_for_error: Option<P<'db, Type<'db>>> = None;
+        let mut candidates: Vec<P<'db, Signature<'db>>> = Vec::new();
         for &then_signature in then_signatures {
             let this_type = self.get_this_type_of_signature(then_signature);
             if this_type.is_some_and(|this_type| {
@@ -1857,7 +1904,7 @@ impl Checker {
             }
             return None;
         }
-        let first_parameter_types: Vec<P<Type>> =
+        let first_parameter_types: Vec<P<'db, Type<'db>>> =
             candidates.iter().map(|&s| self.get_type_of_first_parameter_of_signature(s)).collect();
         let union = self.get_union_type(&first_parameter_types);
         let onfulfilled_parameter_type =
@@ -1873,7 +1920,7 @@ impl Checker {
             }
             return None;
         }
-        let types: Vec<P<Type>> = onfulfilled_parameter_signatures
+        let types: Vec<P<'db, Type<'db>>> = onfulfilled_parameter_signatures
             .iter()
             .map(|&s| self.get_type_of_first_parameter_of_signature(s))
             .collect();
@@ -1885,8 +1932,8 @@ impl Checker {
     // checker.go:29471
     pub(crate) fn get_type_of_first_parameter_of_signature(
         &mut self,
-        signature: P<Signature>,
-    ) -> P<Type> {
+        signature: P<'db, Signature<'db>>,
+    ) -> P<'db, Type<'db>> {
         let never_type = self.never_type;
         self.get_type_of_first_parameter_of_signature_with_fallback(signature, never_type)
     }
@@ -1894,9 +1941,9 @@ impl Checker {
     // checker.go:29475
     pub(crate) fn get_type_of_first_parameter_of_signature_with_fallback(
         &mut self,
-        signature: P<Signature>,
-        fallback_type: P<Type>,
-    ) -> P<Type> {
+        signature: P<'db, Signature<'db>>,
+        fallback_type: P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         if !signature.parameters.get().is_empty() {
             return self.get_type_at_position(signature, 0);
         }
@@ -1905,7 +1952,7 @@ impl Checker {
 }
 
 // checker.go:29482
-pub fn get_mapped_type_modifiers(t: P<Type>) -> MappedTypeModifiers {
+pub fn get_mapped_type_modifiers<'db>(t: P<'db, Type<'db>>) -> MappedTypeModifiers {
     let node = t.as_mapped_type().declaration.get().unwrap();
     let declaration = node.as_mapped_type_node();
     let mut modifiers = MappedTypeModifiers::empty();
@@ -1927,7 +1974,7 @@ pub fn get_mapped_type_modifiers(t: P<Type>) -> MappedTypeModifiers {
 }
 
 // checker.go:29496
-fn get_mapped_type_optionality(t: P<Type>) -> std::cmp::Ordering {
+fn get_mapped_type_optionality<'db>(t: P<'db, Type<'db>>) -> std::cmp::Ordering {
     let modifiers = get_mapped_type_modifiers(t);
     if modifiers.intersects(MappedTypeModifiers::ExcludeOptional) {
         return std::cmp::Ordering::Less;
@@ -1937,14 +1984,14 @@ fn get_mapped_type_optionality(t: P<Type>) -> std::cmp::Ordering {
     std::cmp::Ordering::Equal
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // Return -1, 0, or 1, for stripped, unchanged, or added optionality respectively. When a homomorphic mapped type doesn't
     // modify optionality, recursively consult the optionality of the type being mapped over to see if it strips or adds optionality.
     // For intersections, return -1 or 1 when all constituents strip or add optionality, otherwise return 0.
     // checker.go:29510
     pub(crate) fn get_combined_mapped_type_optionality(
         &mut self,
-        t: P<Type>,
+        t: P<'db, Type<'db>>,
     ) -> std::cmp::Ordering {
         if t.object_flags().intersects(ObjectFlags::Mapped) {
             let optionality = get_mapped_type_optionality(t);
@@ -1972,18 +2019,18 @@ impl Checker {
 }
 
 // checker.go:29530
-pub(crate) fn is_partial_mapped_type(t: P<Type>) -> bool {
+pub(crate) fn is_partial_mapped_type<'db>(t: P<'db, Type<'db>>) -> bool {
     t.object_flags().intersects(ObjectFlags::Mapped)
         && get_mapped_type_modifiers(t).intersects(MappedTypeModifiers::IncludeOptional)
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // checker.go:29534
     pub(crate) fn get_optional_expression_type(
         &mut self,
-        expr_type: P<Type>,
-        expression: P<Node>,
-    ) -> P<Type> {
+        expr_type: P<'db, Type<'db>>,
+        expression: P<'db, Node<'db>>,
+    ) -> P<'db, Type<'db>> {
         if is_expression_of_optional_chain_root(expression) {
             self.get_non_nullable_type(expr_type)
         } else if is_optional_chain(expression) {
@@ -1994,7 +2041,10 @@ impl Checker {
     }
 
     // checker.go:29545
-    pub(crate) fn remove_optional_type_marker(&mut self, t: P<Type>) -> P<Type> {
+    pub(crate) fn remove_optional_type_marker(
+        &mut self,
+        t: P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         if self.strict_null_checks {
             let optional_type = self.optional_type;
             return self.remove_type(t, optional_type);
@@ -2005,10 +2055,10 @@ impl Checker {
     // checker.go:29552
     pub(crate) fn propagate_optional_type_marker(
         &mut self,
-        t: P<Type>,
-        node: P<Node>,
+        t: P<'db, Type<'db>>,
+        node: P<'db, Node<'db>>,
         was_optional: bool,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         if was_optional {
             if is_outermost_optional_chain(node) {
                 return self.get_optional_type(t, false);
@@ -2019,7 +2069,11 @@ impl Checker {
     }
 
     // checker.go:29562
-    pub(crate) fn remove_missing_type(&mut self, t: P<Type>, is_optional: bool) -> P<Type> {
+    pub(crate) fn remove_missing_type(
+        &mut self,
+        t: P<'db, Type<'db>>,
+        is_optional: bool,
+    ) -> P<'db, Type<'db>> {
         if self.exact_optional_property_types && is_optional {
             let missing_type = self.missing_type;
             return self.remove_type(t, missing_type);
@@ -2028,7 +2082,10 @@ impl Checker {
     }
 
     // checker.go:29569
-    pub(crate) fn remove_missing_or_undefined_type(&mut self, t: P<Type>) -> P<Type> {
+    pub(crate) fn remove_missing_or_undefined_type(
+        &mut self,
+        t: P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         if self.exact_optional_property_types {
             let missing_type = self.missing_type;
             return self.remove_type(t, missing_type);
@@ -2037,17 +2094,17 @@ impl Checker {
     }
 
     // checker.go:29576
-    pub fn remove_definitely_falsy_types(&mut self, t: P<Type>) -> P<Type> {
+    pub fn remove_definitely_falsy_types(&mut self, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
         self.filter_type(t, |c, t| c.has_type_facts(t, TypeFacts::Truthy))
     }
 
     // checker.go:29580
-    pub fn extract_definitely_falsy_types(&mut self, t: P<Type>) -> P<Type> {
+    pub fn extract_definitely_falsy_types(&mut self, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
         self.map_type(t, |c, t| Some(c.get_definitely_falsy_part_of_type(t))).unwrap()
     }
 
     // checker.go:29584
-    fn get_definitely_falsy_part_of_type(&self, t: P<Type>) -> P<Type> {
+    fn get_definitely_falsy_part_of_type(&self, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
         if t.flags().intersects(TypeFlags::String) {
             self.empty_string_type
         } else if t.flags().intersects(TypeFlags::Number) {
@@ -2072,7 +2129,7 @@ impl Checker {
     }
 
     // checker.go:29602
-    pub(crate) fn get_constraint_declaration(t: P<Type>) -> Option<P<Node>> {
+    pub(crate) fn get_constraint_declaration(t: P<'db, Type<'db>>) -> Option<P<'db, Node<'db>>> {
         if let Some(symbol) = t.symbol()
             && let Some(result) = symbol.declarations().iter().find_map(|&d| {
                 if is_type_parameter_declaration(d)
@@ -2101,8 +2158,8 @@ impl Checker {
     pub(crate) fn get_template_literal_type(
         &mut self,
         texts: &[&str],
-        types: &[P<Type>],
-    ) -> P<Type> {
+        types: &[P<'db, Type<'db>>],
+    ) -> P<'db, Type<'db>> {
         let key = get_template_type_key(texts, types);
         if let Some(t) = self.template_literal_results.get(&key) {
             return t;
@@ -2119,7 +2176,11 @@ impl Checker {
     }
 
     /// Combinations of a union placeholder recurse here, so only the whole union is remembered.
-    fn get_template_literal_type_uncached(&mut self, texts: &[&str], types: &[P<Type>]) -> P<Type> {
+    fn get_template_literal_type_uncached(
+        &mut self,
+        texts: &[&str],
+        types: &[P<'db, Type<'db>>],
+    ) -> P<'db, Type<'db>> {
         let union_index =
             find_index(types, |t| t.flags().intersects(TypeFlags::Never | TypeFlags::Union));
         if let Some(union_index) = union_index {
@@ -2149,9 +2210,9 @@ impl Checker {
     fn get_template_literal_type_worker(
         &mut self,
         texts: &[&str],
-        types: &[P<Type>],
+        types: &[P<'db, Type<'db>>],
         sb: &mut String,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let mut state = TemplateSpansState {
             new_types: Vec::new(),
             new_texts: Vec::new(),
@@ -2205,7 +2266,7 @@ impl Checker {
 
     // checker.go:29702
     /// Go `getTemplateStringForType`, appended to `sb` (without a temporary `String` for string literals).
-    fn push_template_string_for_type(sb: &mut String, t: P<Type>) {
+    fn push_template_string_for_type(sb: &mut String, t: P<'db, Type<'db>>) {
         if t.flags().intersects(
             TypeFlags::StringLiteral
                 | TypeFlags::NumberLiteral
@@ -2222,7 +2283,11 @@ impl Checker {
     }
 
     // checker.go:29712
-    pub(crate) fn get_string_mapping_type(&mut self, symbol: P<Symbol>, t: P<Type>) -> P<Type> {
+    pub(crate) fn get_string_mapping_type(
+        &mut self,
+        symbol: P<'db, Symbol<'db>>,
+        t: P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         if t.flags().intersects(TypeFlags::Union | TypeFlags::Never) {
             self.map_type(t, |c, t| Some(c.get_string_mapping_type(symbol, t))).unwrap()
         } else if t.flags().intersects(TypeFlags::StringLiteral) {
@@ -2253,8 +2318,8 @@ impl Checker {
 }
 
 // Mutable state shared by the recursive `addSpans` closure of getTemplateLiteralType.
-struct TemplateSpansState {
-    new_types: Vec<P<Type>>,
+struct TemplateSpansState<'db> {
+    new_types: Vec<P<'db, Type<'db>>>,
     new_texts: Vec<String>,
     sb: String,
     text_length: usize, // Go bytes counted across completed segments and the measured prefix of sb
@@ -2263,11 +2328,11 @@ struct TemplateSpansState {
 }
 
 // checker.go:29645 (addSpans closure of getTemplateLiteralType)
-fn add_template_spans(
-    c: &mut Checker,
-    state: &mut TemplateSpansState,
+fn add_template_spans<'db>(
+    c: &mut Checker<'db>,
+    state: &mut TemplateSpansState<'db>,
     texts: &[&str],
-    types: &[P<Type>],
+    types: &[P<'db, Type<'db>>],
 ) -> bool {
     for (i, &t) in types.iter().enumerate() {
         if t.flags().intersects(TypeFlags::Literal | TypeFlags::Null | TypeFlags::Undefined) {
@@ -2312,7 +2377,7 @@ fn add_template_spans(
 }
 
 // checker.go:29731
-pub(crate) fn apply_string_mapping(symbol: P<Symbol>, str: &str) -> String {
+pub(crate) fn apply_string_mapping<'db>(symbol: P<'db, Symbol<'db>>, str: &str) -> String {
     match INTRINSIC_TYPE_KINDS.get(symbol.name()).copied().unwrap_or_default() {
         IntrinsicTypeKind::Uppercase => stringutil::to_upper_js(str),
         IntrinsicTypeKind::Lowercase => stringutil::to_lower_js(str),
@@ -2328,19 +2393,19 @@ pub(crate) fn apply_string_mapping(symbol: P<Symbol>, str: &str) -> String {
     }
 }
 
-impl Checker {
+impl<'db> Checker<'db> {
     // checker.go:29747
     fn apply_template_string_mapping(
         &mut self,
-        symbol: P<Symbol>,
+        symbol: P<'db, Symbol<'db>>,
         texts: &[&str],
-        types: &[P<Type>],
-    ) -> (Vec<String>, Vec<P<Type>>) {
+        types: &[P<'db, Type<'db>>],
+    ) -> (Vec<String>, Vec<P<'db, Type<'db>>>) {
         match INTRINSIC_TYPE_KINDS.get(symbol.name()).copied().unwrap_or_default() {
             IntrinsicTypeKind::Uppercase | IntrinsicTypeKind::Lowercase => {
                 let new_texts: Vec<String> =
                     texts.iter().map(|t| apply_string_mapping(symbol, t)).collect();
-                let new_types: Vec<P<Type>> =
+                let new_types: Vec<P<'db, Type<'db>>> =
                     types.iter().map(|&t| self.get_string_mapping_type(symbol, t)).collect();
                 (new_texts, new_types)
             }
@@ -2362,9 +2427,9 @@ impl Checker {
     // checker.go:29765
     fn get_string_mapping_type_for_generic_type(
         &mut self,
-        symbol: P<Symbol>,
-        t: P<Type>,
-    ) -> P<Type> {
+        symbol: P<'db, Symbol<'db>>,
+        t: P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         let key = StringMappingKey { s: symbol, t };
         if let Some(&result) = self.string_mapping_types.get(&key) {
             result
@@ -2383,11 +2448,12 @@ impl Checker {
     // checker.go:29780
     pub(crate) fn substitute_indexed_mapped_type(
         &mut self,
-        object_type: P<Type>,
-        index: P<Type>,
-    ) -> P<Type> {
+        object_type: P<'db, Type<'db>>,
+        index: P<'db, Type<'db>>,
+    ) -> P<'db, Type<'db>> {
         let type_parameter = self.get_type_parameter_from_mapped_type(object_type);
         let mapper = InstantiationMapper::compose(
+            self.db,
             object_type.as_mapped_type().mapper.get(),
             type_parameter,
             index,
@@ -2412,8 +2478,8 @@ impl Checker {
     // checker.go:29796
     fn could_access_optional_property(
         &mut self,
-        object_type: P<Type>,
-        index_type: P<Type>,
+        object_type: P<'db, Type<'db>>,
+        index_type: P<'db, Type<'db>>,
     ) -> bool {
         let Some(index_constraint) = self.get_base_constraint_of_type(index_type) else {
             return false;
@@ -2433,9 +2499,9 @@ impl Checker {
     // checker.go:29803
     pub fn get_type_of_property_or_index_signature_of_type(
         &mut self,
-        t: P<Type>,
+        t: P<'db, Type<'db>>,
         name: &str,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         let prop_type = self.get_type_of_property_of_type(t, name);
         if prop_type.is_some() {
             return prop_type;
@@ -2471,9 +2537,9 @@ impl Checker {
     // checker.go:29832
     pub fn get_contextual_type(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         if node.flags().intersects(NodeFlags::InWithStatement) {
             // We cannot answer semantic questions within a with block, do not proceed any further
             return None;
@@ -2575,9 +2641,9 @@ impl Checker {
     // checker.go:29912
     fn get_contextual_type_for_initializer_expression(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         let declaration = node.parent().unwrap();
         let initializer = declaration.initializer();
         if Some(node) == initializer {
@@ -2603,9 +2669,9 @@ impl Checker {
     // checker.go:29927
     fn get_contextual_type_for_variable_like_declaration(
         &mut self,
-        declaration: P<Node>,
+        declaration: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         if let Some(type_node) = declaration.type_node() {
             return Some(self.get_type_from_type_node(type_node));
         }
@@ -2630,8 +2696,8 @@ impl Checker {
     // checker.go:29947
     pub(crate) fn get_contextually_typed_parameter_type(
         &mut self,
-        parameter: P<Node>,
-    ) -> Option<P<Type>> {
+        parameter: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         let fn_ = parameter.parent().unwrap();
         if !self.is_context_sensitive_function_or_object_literal_method(fn_) {
             return None;
@@ -2656,7 +2722,7 @@ impl Checker {
             self.signature_links[links].resolved_signature.set(Some(self.any_signature));
             self.flow_memo.untyped_iife_parameters += 1;
 
-            let t: Option<P<Type>> = if index_of_parameter < args.len() {
+            let t: Option<P<'db, Type<'db>>> = if index_of_parameter < args.len() {
                 let arg_type = self.check_expression(args[index_of_parameter]);
                 Some(self.get_widened_literal_type(arg_type))
             } else if parameter.initializer().is_some() {
@@ -2687,7 +2753,7 @@ impl Checker {
     // checker.go:29985
     pub(crate) fn is_context_sensitive_function_or_object_literal_method(
         &mut self,
-        fn_: P<Node>,
+        fn_: P<'db, Node<'db>>,
     ) -> bool {
         (is_function_expression_or_arrow_function(fn_) || is_object_literal_method(fn_))
             && self.is_context_sensitive_function_like_declaration(fn_)
@@ -2696,13 +2762,13 @@ impl Checker {
     // checker.go:29989
     pub(crate) fn get_spread_argument_type(
         &mut self,
-        args: &[P<Node>],
+        args: &[P<'db, Node<'db>>],
         index: usize,
         arg_count: usize,
-        rest_type: P<Type>,
-        context: Option<P<InferenceContext>>,
+        rest_type: P<'db, Type<'db>>,
+        context: Option<P<'db, InferenceContext<'db>>>,
         check_mode: CheckMode,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         let in_const_context = self.is_const_type_variable(Some(rest_type), 0);
         if arg_count > 0 && index >= arg_count - 1 {
             let mut arg = args[arg_count - 1];
@@ -2735,10 +2801,10 @@ impl Checker {
                 return self.create_array_type_ex(element_type, in_const_context);
             }
         }
-        let mut types: Vec<P<Type>> = Vec::new();
-        let mut infos: Vec<TupleElementInfo> = Vec::new();
+        let mut types: Vec<P<'db, Type<'db>>> = Vec::new();
+        let mut infos: Vec<TupleElementInfo<'db>> = Vec::new();
         for (i, &arg) in args.iter().enumerate().take(arg_count).skip(index) {
-            let t: P<Type>;
+            let t: P<'db, Type<'db>>;
             let mut info = TupleElementInfo::default();
             if is_spread_argument(arg) {
                 let spread_type = if is_synthetic_expression(arg) {
@@ -2826,7 +2892,7 @@ impl Checker {
     }
 
     // checker.go:30060
-    fn get_mutable_array_or_tuple_type(&mut self, t: P<Type>) -> P<Type> {
+    fn get_mutable_array_or_tuple_type(&mut self, t: P<'db, Type<'db>>) -> P<'db, Type<'db>> {
         if t.flags().intersects(TypeFlags::Union) {
             return self.map_type(t, |c, t| Some(c.get_mutable_array_or_tuple_type(t))).unwrap();
         }
@@ -2854,9 +2920,9 @@ impl Checker {
     // checker.go:30072
     fn get_contextual_type_for_binding_element(
         &mut self,
-        declaration: P<Node>,
+        declaration: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         let name = declaration.property_name_or_name().unwrap();
         if is_binding_pattern(name) || is_computed_non_literal_name(name) {
             return None;
@@ -2903,9 +2969,9 @@ impl Checker {
     #[inline(never)]
     fn get_contextual_type_for_static_property_declaration(
         &mut self,
-        declaration: P<Node>,
+        declaration: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         let decl_parent = declaration.parent().unwrap();
         if is_expression(decl_parent) {
             // Don't contextually type a static property by its own class, its type might still be in-progress and that would cause spurious circularities
@@ -2922,9 +2988,9 @@ impl Checker {
     // checker.go:30110
     fn get_contextual_type_for_return_expression(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         let fn_ = get_containing_function(node);
         if let Some(fn_) = fn_ {
             let contextual_return_type = self.get_contextual_return_type(fn_, context_flags);
@@ -2974,8 +3040,8 @@ impl Checker {
     pub(crate) fn get_contextual_iteration_type(
         &mut self,
         kind: IterationTypeKind,
-        function_decl: P<Node>,
-    ) -> Option<P<Type>> {
+        function_decl: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         let is_async = get_function_flags(Some(function_decl)).intersects(FunctionFlags::Async);
         let contextual_return_type =
             self.get_contextual_return_type(function_decl, ContextFlags::None);
@@ -2992,9 +3058,9 @@ impl Checker {
     // checker.go:30154
     pub(crate) fn get_contextual_return_type(
         &mut self,
-        function_decl: P<Node>,
+        function_decl: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         // If the containing function has a return type annotation, is a constructor, or is a get accessor whose
         // corresponding set accessor has a type annotation, return statements in the function are contextually typed
         let return_type = self.get_return_type_from_annotation(function_decl);
@@ -3043,9 +3109,9 @@ impl Checker {
     // checker.go:30186
     pub(crate) fn check_generator_instantiation_assignability_to_return_type(
         &mut self,
-        return_type: P<Type>,
+        return_type: P<'db, Type<'db>>,
         function_flags: FunctionFlags,
-        error_node: Option<P<Node>>,
+        error_node: Option<P<'db, Node<'db>>>,
     ) -> bool {
         // Naively, one could check that Generator<any, any, any> is assignable to the return type annotation.
         // However, that would not catch the error in the following case.
@@ -3089,8 +3155,8 @@ impl Checker {
     // checker.go:30200
     pub(crate) fn get_contextual_signature_for_function_like_declaration(
         &mut self,
-        node: P<Node>,
-    ) -> Option<P<Signature>> {
+        node: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Signature<'db>>> {
         // Only function expressions, arrow functions, and object literal methods are contextually typed.
         if is_function_expression_or_arrow_function(node) || is_object_literal_method(node) {
             return self.get_contextual_signature(node);
@@ -3101,9 +3167,9 @@ impl Checker {
     // checker.go:30208
     fn get_contextual_type_for_yield_operand(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         let fn_ = get_containing_function(node);
         if let Some(fn_) = fn_ {
             let function_flags = get_function_flags(Some(fn_));
@@ -3163,9 +3229,9 @@ impl Checker {
     // checker.go:30239
     fn get_contextual_type_for_await_operand(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         let contextual_type = self.get_contextual_type(node, context_flags);
         if let Some(contextual_type) = contextual_type {
             let contextual_awaited_type = self.get_awaited_type_no_alias(contextual_type);
@@ -3181,9 +3247,9 @@ impl Checker {
     // checker.go:30251
     pub(crate) fn get_contextual_type_for_argument(
         &mut self,
-        call_target: P<Node>,
-        arg: P<Node>,
-    ) -> Option<P<Type>> {
+        call_target: P<'db, Node<'db>>,
+        arg: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         let args = self.get_effective_call_arguments(call_target);
         let arg_index = args.iter().position(|&a| a == arg);
         // -1 for e.g. the expression of a CallExpression, or the tag of a TaggedTemplateExpression
@@ -3194,9 +3260,9 @@ impl Checker {
     // checker.go:30261
     pub fn get_contextual_type_for_argument_at_index(
         &mut self,
-        call_target: P<Node>,
+        call_target: P<'db, Node<'db>>,
         arg_index: usize,
-    ) -> P<Type> {
+    ) -> P<'db, Type<'db>> {
         if is_import_call(call_target) {
             return if arg_index == 0 {
                 self.string_type
@@ -3239,7 +3305,10 @@ impl Checker {
     }
 
     // checker.go:30290
-    fn get_contextual_type_for_decorator(&mut self, decorator: P<Node>) -> Option<P<Type>> {
+    fn get_contextual_type_for_decorator(
+        &mut self,
+        decorator: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         let signature = self.get_decorator_call_signature(decorator);
         if let Some(signature) = signature {
             return Some(self.get_or_create_type_from_signature(signature));
@@ -3250,9 +3319,9 @@ impl Checker {
     // checker.go:30298
     fn get_contextual_type_for_binary_operand(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         let binary_node = node.parent().unwrap();
         let binary = binary_node.as_binary_expression();
         if let Some(t) = binary.type_.get() {
@@ -3302,8 +3371,8 @@ impl Checker {
     // checker.go:30332
     fn get_contextual_type_for_assignment_expression(
         &mut self,
-        binary: P<Node>,
-    ) -> Option<P<Type>> {
+        binary: P<'db, Node<'db>>,
+    ) -> Option<P<'db, Type<'db>>> {
         let left = binary.as_binary_expression().left;
         if is_access_expression(left) {
             let expr = left.expression().unwrap();
@@ -3354,7 +3423,7 @@ impl Checker {
                     }
                 }
                 Kind::ThisKeyword => {
-                    let mut symbol: Option<P<Symbol>> = None;
+                    let mut symbol: Option<P<'db, Symbol<'db>>> = None;
                     let this_type = self.get_type_of_expression(expr);
                     if is_property_access_expression(left) {
                         let name = left.name().unwrap();
@@ -3417,9 +3486,9 @@ impl Checker {
     // checker.go:30409
     pub(crate) fn get_contextual_type_for_object_literal_element(
         &mut self,
-        element: P<Node>,
+        element: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         if let Some(t) = element.type_node()
             && !is_object_literal_method(element)
         {
@@ -3481,9 +3550,9 @@ impl Checker {
     // checker.go:30453
     pub(crate) fn get_contextual_type_for_object_literal_method(
         &mut self,
-        node: P<Node>,
+        node: P<'db, Node<'db>>,
         context_flags: ContextFlags,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         if node.flags().intersects(NodeFlags::InWithStatement) {
             // We cannot answer semantic questions within a with block, do not proceed any further
             return None;
@@ -3495,12 +3564,12 @@ impl Checker {
     // checker.go:30461
     pub(crate) fn get_contextual_type_for_element_expression(
         &mut self,
-        t: Option<P<Type>>,
+        t: Option<P<'db, Type<'db>>>,
         index: usize,
         length: Option<usize>,
         first_spread_index: Option<usize>,
         last_spread_index: Option<usize>,
-    ) -> Option<P<Type>> {
+    ) -> Option<P<'db, Type<'db>>> {
         let t = t?;
         self.map_type_ex(
             t,

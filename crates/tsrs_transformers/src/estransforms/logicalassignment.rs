@@ -1,25 +1,25 @@
 use crate::*;
 
 // logicalassignment.go:8
-struct LogicalAssignmentTransformer {
-    base: Transformer,
+struct LogicalAssignmentTransformer<'db> {
+    base: Transformer<'db>,
 }
 
-impl LogicalAssignmentTransformer {
-    fn emit_context(&self) -> Rc<EmitContext> {
+impl<'db> LogicalAssignmentTransformer<'db> {
+    fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor {
+    fn visitor(&self) -> NodeVisitor<'db> {
         self.base.visitor()
     }
 
     // logicalassignment.go:12
-    fn visit(&self, node: P<Node>) -> Option<P<Node>> {
+    fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if !node.subtree_facts().intersects(SubtreeFacts::ContainsLogicalAssignments) {
             return Some(node);
         }
@@ -30,7 +30,7 @@ impl LogicalAssignmentTransformer {
     }
 
     // logicalassignment.go:24
-    fn visit_binary_expression(&self, node: P<Node>) -> P<Node> {
+    fn visit_binary_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.factory();
         let b = node.as_binary_expression();
         let non_assignment_operator = match b.operator_token.kind() {
@@ -118,7 +118,9 @@ impl LogicalAssignmentTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_logical_assignment_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+pub fn new_logical_assignment_transformer<'db>(
+    opt: &TransformOptions<'db>,
+) -> Option<TransformerHandle<'db>> {
     let tx = Rc::new(LogicalAssignmentTransformer { base: Transformer::default() });
     Some(tx.base.new_transformer(&tx, LogicalAssignmentTransformer::visit, Rc::clone(&opt.context)))
 }

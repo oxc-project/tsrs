@@ -12,8 +12,8 @@ use tsrs_ast::SourceFile;
 use crate::encoder::{NodeIndexTable, NodeView};
 
 /// Go `nodeHandleFrom` given the node's file and that file's index table.
-pub fn node_handle(table: &NodeIndexTable, file: &SourceFile, node: NodeView<'_>) -> String {
-    let file_id = tsrs_ast::get_node_id(file.as_node());
+pub fn node_handle(table: &NodeIndexTable, file: &SourceFile<'_>, node: NodeView<'_>) -> String {
+    let file_id = file.api_node_id();
     let index = if table.source_id() == Some(file_id) {
         node.index_in(table)
     } else {

@@ -37,8 +37,8 @@ fn grace() -> Duration {
 /// `holdCb {which}` holds it across a client call "cb"; `holdGate {which}` holds it until released;
 /// `cbOnly` makes a client call without holding anything; `waitOne {which}` acquires once;
 /// `twoWaits` acquires p then q (sequentially, releasing in between).
-struct H {
-    s: S,
+struct H<'db> {
+    s: S<'db>,
     caller: Arc<transport::LateCaller>,
     ctl: Arc<Ctl>,
 }
@@ -69,8 +69,8 @@ impl Ctl {
     }
 }
 
-impl H {
-    fn program(&self, which: &str) -> std::sync::Arc<tsrs_compiler::Program> {
+impl<'db> H<'db> {
+    fn program(&self, which: &str) -> std::sync::Arc<tsrs_compiler::Program<'db>> {
         let sd = self.s.session.snapshot_data(self.s.snapshot as u64).unwrap();
         let project = if which == "q" {
             sd.snapshot
@@ -84,7 +84,7 @@ impl H {
         sd.get_program(project).unwrap()
     }
 
-    fn acquire(&self, which: &str) -> Result<lease::ApiCheckerLease, transport::ApiError> {
+    fn acquire(&self, which: &str) -> Result<lease::ApiCheckerLease<'db>, transport::ApiError> {
         lease::acquire(self.program(which)).map_err(|e| transport::ApiError::internal(e.message))
     }
 }
@@ -103,7 +103,7 @@ fn which(params: &[u8]) -> String {
     }
 }
 
-impl transport::Handler for H {
+impl transport::Handler for H<'_> {
     fn handle_request(
         &self,
         _cx: &transport::RequestContext,
@@ -163,11 +163,11 @@ impl transport::Handler for H {
 fn bounded<T: Send + 'static>(
     what: &str,
     limit: Duration,
-    f: impl FnOnce() -> T + Send + 'static,
+    f: impl for<'db> FnOnce(tsrs_compiler::ProgramDb<'db>) -> T + Send + 'static,
 ) -> T {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
-        let _ = tx.send(catch_unwind(AssertUnwindSafe(f)));
+        let _ = tx.send(catch_unwind(AssertUnwindSafe(|| tsrs_compiler::with_session(f))));
     });
     match rx.recv_timeout(limit).unwrap_or_else(|_| panic!("{what}: hung (> {limit:?})")) {
         Ok(value) => value,
@@ -197,7 +197,7 @@ struct Async {
 }
 
 impl Async {
-    fn start(s: S, grace: Duration) -> Async {
+    fn start<'db>(db: tsrs_compiler::ProgramDb<'db>, s: S<'db>, grace: Duration) -> Async {
         let ctl = Arc::new(Ctl::default());
         let late = transport::LateCaller::new();
         let (server_r, client_w) = std::io::pipe().unwrap();
@@ -205,11 +205,10 @@ impl Async {
         let conn = transport::AsyncConn::new(
             Box::new(FrameReader::new(server_r)),
             Box::new(FrameWriter::new(server_w)),
-            Arc::new(H {
-                s,
-                caller: std::sync::Arc::clone(&late),
-                ctl: std::sync::Arc::clone(&ctl),
-            }),
+            Arc::new(tsrs_api::adapter::SessionHandler::scoped(
+                &db.workers,
+                H { s, caller: std::sync::Arc::clone(&late), ctl: std::sync::Arc::clone(&ctl) },
+            )),
             transport::ConnOptions { reentrancy_grace: grace, ..Default::default() },
             None,
         );
@@ -294,10 +293,10 @@ fn ms(v: &Value) -> u128 {
 #[test]
 fn async_genuine_reentry_fails_after_the_grace_period_and_lease_free_requests_proceed() {
     let g = grace();
-    bounded("async genuine re-entry", g * 20 + Duration::from_secs(30), move || {
-        let s = session_with(&[], &["/p/tsconfig.json"]);
+    bounded("async genuine re-entry", g * 20 + Duration::from_secs(30), move |db| {
+        let s = session_with(db, &[], &["/p/tsconfig.json"]);
         let (needs, free) = requests(&s);
-        let mut a = Async::start(s, g);
+        let mut a = Async::start(db, s, g);
         a.send(1, "holdCb", r#"{"which":"p"}"#);
         let (cb, _) = a.read_call("cb");
         let start = Instant::now();
@@ -323,10 +322,10 @@ fn async_genuine_reentry_fails_after_the_grace_period_and_lease_free_requests_pr
 #[test]
 fn async_ordinary_contention_waits_past_the_grace_period() {
     let g = grace();
-    bounded("async contention", g * 20 + Duration::from_secs(30), move || {
-        let s = session_with(&[], &["/p/tsconfig.json"]);
+    bounded("async contention", g * 20 + Duration::from_secs(30), move |db| {
+        let s = session_with(db, &[], &["/p/tsconfig.json"]);
         let (needs, _) = requests(&s);
-        let mut a = Async::start(s, g);
+        let mut a = Async::start(db, s, g);
         let events = a.ctl.subscribe();
         a.send(1, "holdGate", r#"{"which":"p"}"#);
         expect_event(&events, "holding");
@@ -355,9 +354,9 @@ fn async_unrelated_attributed_callback_does_not_reject_a_legitimate_wait() {
     // for three grace periods after the waiter has started contending. (A previous version slept a fixed
     // g/6 and measured the waiter against a timed holder, so a slow dispatch could shorten the measured wait.)
     let g = grace();
-    bounded("async unrelated callback", g * 20 + Duration::from_secs(30), move || {
-        let s = session_with(&[], &["/p/tsconfig.json"]);
-        let mut a = Async::start(s, g);
+    bounded("async unrelated callback", g * 20 + Duration::from_secs(30), move |db| {
+        let s = session_with(db, &[], &["/p/tsconfig.json"]);
+        let mut a = Async::start(db, s, g);
         let events = a.ctl.subscribe();
         a.send(1, "holdGate", r#"{"which":"p"}"#);
         expect_event(&events, "holding");
@@ -382,9 +381,9 @@ fn async_unrelated_attributed_callback_does_not_reject_a_legitimate_wait() {
 #[test]
 fn async_two_waits_in_one_request_each_get_the_full_grace_period() {
     let g = grace();
-    bounded("async two waits", g * 20 + Duration::from_secs(30), move || {
-        let s = session_with(Q_FILES, &["/p/tsconfig.json", "/q/tsconfig.json"]);
-        let mut a = Async::start(s, g);
+    bounded("async two waits", g * 20 + Duration::from_secs(30), move |db| {
+        let s = session_with(db, Q_FILES, &["/p/tsconfig.json", "/q/tsconfig.json"]);
+        let mut a = Async::start(db, s, g);
         // Two holders, each possibly stuck on its own client call (attributed to it).
         a.send(1, "holdCb", r#"{"which":"p"}"#);
         let (cb_p, _) = a.read_call("cb");
@@ -423,9 +422,9 @@ fn async_two_waits_in_one_request_each_get_the_full_grace_period() {
 #[test]
 fn async_waiter_exits_when_the_connection_closes() {
     // Grace far beyond the bound: only cancellation can end the wait in time.
-    bounded("async cancellation", Duration::from_secs(30), || {
-        let s = session_with(&[], &["/p/tsconfig.json"]);
-        let mut a = Async::start(s, Duration::from_secs(600));
+    bounded("async cancellation", Duration::from_secs(30), move |db| {
+        let s = session_with(db, &[], &["/p/tsconfig.json"]);
+        let mut a = Async::start(db, s, Duration::from_secs(600));
         a.send(1, "holdCb", r#"{"which":"p"}"#);
         let _ = a.read_call("cb");
         a.send(2, "waitOne", r#"{"which":"p"}"#);
@@ -446,8 +445,8 @@ fn async_waiter_exits_when_the_connection_closes() {
 #[test]
 fn sync_genuine_reentry_fails_immediately_and_lease_free_requests_proceed() {
     // Sync connections reject a provable re-entry at once, whatever the (async) grace setting.
-    bounded("sync genuine re-entry", Duration::from_secs(60), || {
-        let s = session_with(&[], &["/p/tsconfig.json"]);
+    bounded("sync genuine re-entry", Duration::from_secs(60), move |db| {
+        let s = session_with(db, &[], &["/p/tsconfig.json"]);
         let (needs, free) = requests(&s);
         let late = transport::LateCaller::new();
         let (server_r, client_w) = std::io::pipe().unwrap();
@@ -455,7 +454,10 @@ fn sync_genuine_reentry_fails_immediately_and_lease_free_requests_proceed() {
         let conn = transport::SyncConn::new(
             Box::new(MessagePackReader::new(server_r)),
             Box::new(MessagePackWriter::new(server_w)),
-            Arc::new(H { s, caller: std::sync::Arc::clone(&late), ctl: Arc::new(Ctl::default()) }),
+            Arc::new(tsrs_api::adapter::SessionHandler::scoped(
+                &db.workers,
+                H { s, caller: std::sync::Arc::clone(&late), ctl: Arc::new(Ctl::default()) },
+            )),
             transport::ConnOptions {
                 reentrancy_grace: Duration::from_secs(600),
                 ..Default::default()
@@ -500,21 +502,23 @@ fn sync_genuine_reentry_fails_immediately_and_lease_free_requests_proceed() {
 
 #[test]
 fn gate_entries_are_dropped_once_unused() {
-    let s = session_with(&[], &["/p/tsconfig.json"]);
-    let sd = s.session.snapshot_data(s.snapshot as u64).unwrap();
-    let program = sd.get_program(tsrs_project::Handle(s.project as u64)).unwrap();
-    let guard = lease::acquire(Arc::clone(&program)).unwrap();
-    assert!(lease::is_tracked(&program));
-    drop(guard);
-    assert!(!lease::is_tracked(&program));
+    tsrs_compiler::with_session(|db| {
+        let s = session_with(db, &[], &["/p/tsconfig.json"]);
+        let sd = s.session.snapshot_data(s.snapshot as u64).unwrap();
+        let program = sd.get_program(tsrs_project::Handle(s.project as u64)).unwrap();
+        let guard = lease::acquire(Arc::clone(&program)).unwrap();
+        assert!(lease::is_tracked(&program));
+        drop(guard);
+        assert!(!lease::is_tracked(&program));
+    });
 }
 
 #[test]
 fn sync_nested_request_reads_its_own_exact_uint64_literals() {
     // A request issued from inside a client callback is dispatched while the outer request's literals
     // are still current; it must look up its own exact values.
-    bounded("sync nested exact ids", Duration::from_secs(60), || {
-        let s = session_with(&[], &["/p/tsconfig.json"]);
+    bounded("sync nested exact ids", Duration::from_secs(60), move |db| {
+        let s = session_with(db, &[], &["/p/tsconfig.json"]);
         let project = s.project;
         let late = transport::LateCaller::new();
         let (server_r, client_w) = std::io::pipe().unwrap();
@@ -522,7 +526,10 @@ fn sync_nested_request_reads_its_own_exact_uint64_literals() {
         let conn = transport::SyncConn::new(
             Box::new(MessagePackReader::new(server_r)),
             Box::new(MessagePackWriter::new(server_w)),
-            Arc::new(H { s, caller: std::sync::Arc::clone(&late), ctl: Arc::new(Ctl::default()) }),
+            Arc::new(tsrs_api::adapter::SessionHandler::scoped(
+                &db.workers,
+                H { s, caller: std::sync::Arc::clone(&late), ctl: Arc::new(Ctl::default()) },
+            )),
             transport::ConnOptions::default(),
         );
         late.set(conn.caller());

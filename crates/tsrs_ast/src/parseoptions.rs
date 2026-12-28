@@ -62,14 +62,14 @@ fn is_file_forced_to_be_module_by_format(
         )
 }
 
-pub fn set_external_module_indicator(file: &SourceFile, opts: ExternalModuleIndicatorOptions) {
+pub fn set_external_module_indicator(file: &SourceFile<'_>, opts: ExternalModuleIndicatorOptions) {
     file.external_module_indicator.set(get_external_module_indicator(file, opts));
 }
 
-fn get_external_module_indicator(
-    file: &SourceFile,
+fn get_external_module_indicator<'db>(
+    file: &SourceFile<'db>,
     opts: ExternalModuleIndicatorOptions,
-) -> Option<P<Node>> {
+) -> Option<P<'db, Node<'db>>> {
     if file.script_kind.get() == ScriptKind::JSON {
         return None;
     }
@@ -95,7 +95,9 @@ fn get_external_module_indicator(
     None
 }
 
-fn is_file_probably_external_module(source_file: &SourceFile) -> Option<P<Node>> {
+fn is_file_probably_external_module<'db>(
+    source_file: &SourceFile<'db>,
+) -> Option<P<'db, Node<'db>>> {
     if let Some(result) = source_file.statements.nodes().iter().find_map(|&statement| {
         if is_an_external_module_indicator_node(statement) { Some(Some(statement)) } else { None }
     }) {
@@ -104,7 +106,7 @@ fn is_file_probably_external_module(source_file: &SourceFile) -> Option<P<Node>>
     get_import_meta_if_necessary(source_file)
 }
 
-fn is_an_external_module_indicator_node(node: P<Node>) -> bool {
+fn is_an_external_module_indicator_node<'db>(node: P<'db, Node<'db>>) -> bool {
     has_syntactic_modifier(node, ModifierFlags::Export)
         || is_import_equals_declaration(node)
             && is_external_module_reference(node.as_import_equals_declaration().module_reference)
@@ -113,15 +115,22 @@ fn is_an_external_module_indicator_node(node: P<Node>) -> bool {
         || is_export_declaration(node)
 }
 
-fn get_import_meta_if_necessary(source_file: &SourceFile) -> Option<P<Node>> {
+fn get_import_meta_if_necessary<'db>(source_file: &SourceFile<'db>) -> Option<P<'db, Node<'db>>> {
     if source_file.as_node().flags.get().intersects(NodeFlags::PossiblyContainsImportMeta) {
         return find_child_node(source_file.as_node(), is_import_meta);
     }
     None
 }
 
-fn find_child_node(root: P<Node>, check: fn(P<Node>) -> bool) -> Option<P<Node>> {
-    fn visit(node: P<Node>, check: fn(P<Node>) -> bool, result: &mut Option<P<Node>>) -> bool {
+fn find_child_node<'db>(
+    root: P<'db, Node<'db>>,
+    check: fn(P<'db, Node<'db>>) -> bool,
+) -> Option<P<'db, Node<'db>>> {
+    fn visit<'db>(
+        node: P<'db, Node<'db>>,
+        check: fn(P<'db, Node<'db>>) -> bool,
+        result: &mut Option<P<'db, Node<'db>>>,
+    ) -> bool {
         if check(node) {
             *result = Some(node);
             return true;
@@ -133,15 +142,15 @@ fn find_child_node(root: P<Node>, check: fn(P<Node>) -> bool) -> Option<P<Node>>
     result
 }
 
-fn is_file_module_from_using_jsx_tag(file: &SourceFile) -> Option<P<Node>> {
+fn is_file_module_from_using_jsx_tag<'db>(file: &SourceFile<'db>) -> Option<P<'db, Node<'db>>> {
     walk_tree_for_jsx_tags(file.as_node())
 }
 
 // This is a somewhat unavoidable full tree walk to locate a JSX tag - `import.meta` requires the same,
 // but we avoid that walk (or parts of it) if at all possible using the `PossiblyContainsImportMeta` node flag.
 // Unfortunately, there's no `NodeFlag` space to do the same for JSX.
-fn walk_tree_for_jsx_tags(node: P<Node>) -> Option<P<Node>> {
-    fn visitor(node: P<Node>, found: &mut Option<P<Node>>) -> bool {
+fn walk_tree_for_jsx_tags<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
+    fn visitor<'db>(node: P<'db, Node<'db>>, found: &mut Option<P<'db, Node<'db>>>) -> bool {
         if found.is_some() {
             return true;
         }

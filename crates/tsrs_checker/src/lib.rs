@@ -209,3 +209,6 @@ pub use utilities::{
     is_external_module_symbol, is_in_type_query, is_known_symbol, is_type_any, skip_alias,
     value_to_string,
 };
+
+mod storage;
+pub use storage::{CheckerDb, CheckerStorage};

@@ -6,7 +6,7 @@ use tsrs_checker::{Checker, Type};
 use tsrs_compiler::Program;
 use tsrs_core::collections::OrderedMap;
 use tsrs_core::context::Context;
-use tsrs_core::{P, TextRange, Tristate, tspath};
+use tsrs_core::{P, TextRange, Tristate, stringutil, tspath};
 use tsrs_diagnostics::{self as diagnostics, Message};
 use tsrs_lsproto as lsproto;
 
@@ -814,7 +814,7 @@ fn get_rename_info_success(
     }
     RenameInfo {
         can_rename: true,
-        display_name: display_name.to_string(),
+        display_name: stringutil::js_string_for_json(display_name).into_owned(),
         trigger_span,
         ..Default::default()
     }

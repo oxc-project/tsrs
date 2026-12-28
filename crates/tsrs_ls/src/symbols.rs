@@ -826,7 +826,8 @@ pub fn provide_workspace_symbols(
         let container = get_container_node(info.declaration);
         let mut container_name: Option<String> = None;
         if let Some(container) = container {
-            container_name = str_ptr_to(&ast::get_declaration_name(container));
+            container_name =
+                str_ptr_to(&stringutil::js_string_for_json(&ast::get_declaration_name(container)));
         }
         // Use the name node's span so that VS selects just the symbol name (matching
         // the TS5 navto behaviour). GetNameOfDeclaration is always non-nil here because
@@ -849,7 +850,7 @@ pub fn provide_workspace_symbols(
             return None;
         }
         let symbol = lsproto::SymbolInformation {
-            name: info.name.clone(),
+            name: stringutil::js_string_for_json(&info.name).into_owned(),
             kind: get_symbol_kind_from_node(info.declaration),
             location,
             container_name,

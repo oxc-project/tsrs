@@ -3352,7 +3352,10 @@ impl Parser {
             self.parse_error_at_current_token(blank_diagnostic, &[]);
         } else {
             let value = self.scanner.token_value();
-            self.parse_error_at_current_token(name_diagnostic, &[&value]);
+            if let Some(diagnostic) = self.parse_error_at_current_token(name_diagnostic, &[&value])
+            {
+                diagnostic.set_js_message_args(&[0]);
+            }
         }
     }
 

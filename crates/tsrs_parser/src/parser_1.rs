@@ -240,26 +240,6 @@ impl Parser {
 pub static VIABLE_KEYWORD_SUGGESTIONS: LazyLock<Vec<&'static str>> =
     LazyLock::new(scanner::get_viable_keyword_suggestions);
 
-#[repr(C)]
-struct MissingListNodes {
-    nodes: [P<Node>; 0],
-    // Nonzero storage gives the empty list a unique address, as Go's missingListNodes backing array does.
-    _identity: usize,
-}
-
-static MISSING_LIST_NODES_BACKING: MissingListNodes = MissingListNodes { nodes: [], _identity: 0 };
-
-pub fn missing_list_nodes() -> &'static [P<Node>] {
-    &MISSING_LIST_NODES_BACKING.nodes
-}
-
-pub fn is_missing_node_list(list: Option<P<NodeList>>) -> bool {
-    match list {
-        Some(list) => std::ptr::eq(list.nodes().as_ptr(), missing_list_nodes().as_ptr()),
-        None => false,
-    }
-}
-
 pub fn parse_source_file(
     opts: SourceFileParseOptions,
     source_text: &str,
@@ -1361,9 +1341,7 @@ impl Parser {
 
     pub(crate) fn create_missing_list(&self) -> P<NodeList> {
         let pos = self.node_pos();
-        let result = self.factory.new_node_list_from_static(missing_list_nodes());
-        result.loc.set(new_text_range(pos, pos));
-        result
+        self.factory.new_missing_node_list(new_text_range(pos, pos))
     }
 
     // Returns true if we should abort parsing.

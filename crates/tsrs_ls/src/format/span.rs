@@ -136,15 +136,15 @@ pub(crate) fn prepare_range_contains_error_function(
     }
 
     // pick only errors that fall in range
-    let mut sorted: Vec<(P<Diagnostic>, TextRange)> = errors
+    let mut sorted: Vec<TextRange> = errors
         .iter()
         .copied()
-        .filter_map(|d| d.loc().filter(|loc| original_range.overlaps(*loc)).map(|loc| (d, loc)))
+        .filter_map(|d| d.loc().filter(|loc| original_range.overlaps(*loc)))
         .collect();
     if sorted.is_empty() {
         return Box::new(range_has_no_errors);
     }
-    sorted.sort_by_key(|(_, loc)| loc.pos());
+    sorted.sort_by_key(|loc| loc.pos());
 
     let mut index = 0;
     Box::new(move |r: TextRange| -> bool {
@@ -157,7 +157,7 @@ pub(crate) fn prepare_range_contains_error_function(
                 return false;
             }
 
-            let (_, err_loc) = sorted[index];
+            let err_loc = sorted[index];
 
             if r.end() <= err_loc.pos() {
                 // specified range ends before the error referred by 'index' - no error in range

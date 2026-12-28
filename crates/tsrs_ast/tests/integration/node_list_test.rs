@@ -2,6 +2,25 @@ use tsrs_ast::{NodeFactory, NodeFlags, lazylist::LazyNodeList};
 use tsrs_core::{P, TextRange, alloc_vec};
 
 #[test]
+fn missing_and_present_empty_lists_stay_distinct_when_cloned() {
+    let factory = NodeFactory::default();
+    let loc = TextRange::new(12, 12);
+    let empty = factory.new_node_list_at(loc, &[]);
+    let missing = factory.new_missing_node_list(loc);
+    for (list, expected) in [(empty, false), (missing, true)] {
+        let cloned = list.clone_list(&factory);
+        for value in [list, cloned] {
+            assert_eq!(value.loc(), loc);
+            assert_eq!(value.is_missing(), expected);
+            assert_eq!(value.nodes(), []);
+            assert!(value.lazy_record().is_none());
+        }
+        cloned.loc.set(TextRange::new(5, 5));
+        assert_eq!(list.loc(), loc);
+    }
+}
+
+#[test]
 fn long_and_empty_slices_keep_their_identity_without_a_lazy_record() {
     let factory = NodeFactory::default();
     let item = factory.new_identifier("item");
@@ -27,7 +46,9 @@ fn pending_lists_share_the_record_but_keep_independent_locations() {
     let owner = factory.new_identifier("owner");
     record.set_owner(owner);
     for list in [first, second] {
+        assert!(!list.is_missing());
         assert_eq!(list.nodes().len(), 0);
+        assert!(!list.is_missing());
         assert_eq!(list.lazy_record(), Some(record));
         assert_eq!(list.lazy_record().unwrap().owner(), owner);
     }

@@ -253,21 +253,22 @@ impl LocationCell {
     }
 }
 
-/// Location of either an eager or a deferred list.
+/// Location of a node list, including lists missing during error recovery.
 pub struct NodeListLocation {
     pub loc: LocationCell,
 }
 
-// The non-null slice leaves a niche for the deferred variant. Its handle
-// fits in the space used by the eager location.
+// Keep ordinary lists inline. Lazy and missing lists use the slice's
+// non-null niche and keep the location in a separate record.
 enum NodeListData {
     Eager { nodes: ThinSlice<P<Node>>, location: NodeListLocation },
-    Deferred(P<DeferredNodeList>),
+    Indirect(P<IndirectNodeList>),
 }
 
-struct DeferredNodeList {
+struct IndirectNodeList {
     location: NodeListLocation,
-    record: P<crate::lazylist::LazyNodeList>,
+    // None marks a missing list. An ordinary empty list is eager.
+    record: Option<P<crate::lazylist::LazyNodeList>>,
 }
 
 impl std::ops::Deref for NodeList {
@@ -277,7 +278,7 @@ impl std::ops::Deref for NodeList {
     fn deref(&self) -> &NodeListLocation {
         match &self.0 {
             NodeListData::Eager { location, .. } => location,
-            NodeListData::Deferred(list) => &list.location,
+            NodeListData::Indirect(list) => &list.location,
         }
     }
 }
@@ -297,7 +298,7 @@ impl NodeFactory {
         P::new_in(self.scratch, NodeList::new(loc, self.alloc_nodes_slice(nodes)))
     }
 
-    /// Stores `nodes` without copying (keeps slice identity, e.g. for sentinel slices).
+    /// Store the existing slice without copying it.
     pub fn new_node_list_from_static(&self, nodes: &'static [P<Node>]) -> P<NodeList> {
         P::new_in(self.scratch, NodeList::new(undefined_text_range(), nodes))
     }
@@ -308,9 +309,22 @@ impl NodeFactory {
         loc: TextRange,
         record: P<crate::lazylist::LazyNodeList>,
     ) -> P<NodeList> {
+        self.indirect_node_list(loc, Some(record))
+    }
+
+    /// A syntactically required list omitted from the source.
+    pub fn new_missing_node_list(&self, loc: TextRange) -> P<NodeList> {
+        self.indirect_node_list(loc, None)
+    }
+
+    fn indirect_node_list(
+        &self,
+        loc: TextRange,
+        record: Option<P<crate::lazylist::LazyNodeList>>,
+    ) -> P<NodeList> {
         let location = NodeListLocation { loc: LocationCell::new(loc) };
-        let list = P::new_in(self.scratch, DeferredNodeList { location, record });
-        P::new_in(self.scratch, NodeList(NodeListData::Deferred(list)))
+        let list = P::new_in(self.scratch, IndirectNodeList { location, record });
+        P::new_in(self.scratch, NodeList(NodeListData::Indirect(list)))
     }
 }
 
@@ -325,7 +339,7 @@ impl NodeList {
     pub fn nodes(&self) -> &'static [P<Node>] {
         match &self.0 {
             NodeListData::Eager { nodes, .. } => nodes.get(),
-            NodeListData::Deferred(list) => list.record.force_nodes(),
+            NodeListData::Indirect(list) => list.record.map_or(&[], |record| record.force_nodes()),
         }
     }
 
@@ -334,7 +348,7 @@ impl NodeList {
     pub fn lazy_record(&self) -> Option<P<crate::lazylist::LazyNodeList>> {
         match &self.0 {
             NodeListData::Eager { .. } => None,
-            NodeListData::Deferred(list) => Some(list.record),
+            NodeListData::Indirect(list) => list.record,
         }
     }
     #[inline]
@@ -357,7 +371,15 @@ impl NodeList {
         last.has_trailing_comma_marker() || last.end() < self.end()
     }
 
+    /// Empty lists written in the source are present, even at a zero-width location.
+    pub fn is_missing(&self) -> bool {
+        matches!(&self.0, NodeListData::Indirect(list) if list.record.is_none())
+    }
+
     pub fn clone_list(&self, f: &NodeFactory) -> P<NodeList> {
+        if self.is_missing() {
+            return f.new_missing_node_list(self.loc());
+        }
         P::new_in(f.scratch, NodeList::new(self.loc.get(), self.nodes()))
     }
 }

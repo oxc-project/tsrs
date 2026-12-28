@@ -12,8 +12,7 @@ use tsrs_diagnostics::Message;
 use tsrs_scanner as scanner;
 
 use crate::parser_1::{
-    JsdocScannerInfo, Parser, ParsingContext, is_export_modifier, is_missing_node_list,
-    modifier_list_has_async,
+    JsdocScannerInfo, Parser, ParsingContext, is_export_modifier, modifier_list_has_async,
 };
 use crate::types::ParseFlags;
 use crate::utilities::{is_keyword_or_punctuation, token_is_identifier_or_keyword};
@@ -3960,7 +3959,11 @@ fn type_has_arrow_function_blocking_parse_error(node: P<Node>) -> bool {
     match node.kind() {
         Kind::TypeReference => ast::node_is_missing(Some(node.as_type_reference_node().type_name)),
         Kind::FunctionType | Kind::ConstructorType => {
-            is_missing_node_list(node.function_like_data().unwrap().parameters.get())
+            node.function_like_data()
+                .unwrap()
+                .parameters
+                .get()
+                .is_some_and(|list| list.is_missing())
                 || type_has_arrow_function_blocking_parse_error(node.type_node().unwrap())
         }
         Kind::ParenthesizedType => {

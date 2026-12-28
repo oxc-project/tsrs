@@ -39,9 +39,13 @@ type MapperWord = u64;
 
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<TypeMapper>() == 16);
-// The payload pointers leave the tag bits free.
+// The payload pointers leave the tag bits free. Compressed handles count 8-byte units, whatever their target's
+// alignment.
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::align_of::<Type>() >= 8 && std::mem::align_of::<TypeMapper>() >= 8);
+const _: () = assert!(
+    (tsrs_core::COMPRESSED_PTRS || std::mem::align_of::<Type>() >= 8)
+        && std::mem::align_of::<TypeMapper>() >= 8
+);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(
     std::mem::align_of::<InferenceContext>() >= 8 && std::mem::align_of::<RareTypeMapper>() >= 8

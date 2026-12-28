@@ -88,7 +88,10 @@ impl Checker {
                 new_return_signature
                     .set_type_parameters(Some(alloc_slice(inferred_type_parameters)));
                 let new_return_type = self.get_or_create_type_from_signature(new_return_signature);
-                new_return_type.as_object_type().mapper.set(instantiated_signature.mapper.get());
+                new_return_type
+                    .as_non_reference_object_type()
+                    .mapper
+                    .set(instantiated_signature.mapper.get());
                 let new_instantiated_signature = self.clone_signature(instantiated_signature);
                 new_instantiated_signature.resolved_return_type.set(Some(new_return_type));
                 return new_instantiated_signature;
@@ -2154,7 +2157,7 @@ impl Checker {
 
     // checker.go:20991
     pub(crate) fn resolve_anonymous_type_members(&mut self, t: P<Type>) {
-        let d = t.as_object_type();
+        let d = t.as_non_reference_object_type();
         if let Some(target) = d.target.get() {
             self.set_structured_type_members(t, None, &[], &[], &[]);
             let mapper = d.mapper.get().unwrap();

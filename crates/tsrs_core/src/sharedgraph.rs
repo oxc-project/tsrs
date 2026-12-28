@@ -455,6 +455,26 @@ impl RawWord {
     }
 }
 
+/// `ThinSliceCell` whose writes to a frozen address go to the overlay.
+pub struct OvThinSliceCell<T: 'static>(OvCell<crate::ThinSlice<T>>);
+
+impl<T> OvThinSliceCell<T> {
+    #[inline]
+    pub fn get(&self) -> &'static [T] {
+        self.0.get().get()
+    }
+    #[inline]
+    pub fn set(&self, s: &'static [T]) {
+        self.0.set(crate::ThinSlice::new(s));
+    }
+}
+
+impl<T> Default for OvThinSliceCell<T> {
+    fn default() -> Self {
+        OvThinSliceCell(OvCell::default())
+    }
+}
+
 /// `OptionThinSliceCell` whose writes to a frozen address go to the overlay.
 pub struct OvOptionThinSliceCell<T: 'static>(OvCell<Option<crate::ThinSlice<T>>>);
 

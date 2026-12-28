@@ -950,7 +950,7 @@ impl Checker {
                 && t.target()
                     .is_some_and(|target| target.object_flags().intersects(ObjectFlags::Tuple))
             {
-                if t.as_type_reference().node.get().is_some() {
+                if t.deferred_reference_node().is_some() {
                     return Err("deferred reference");
                 }
                 let tuple = t.target().unwrap().as_tuple_type();
@@ -969,7 +969,7 @@ impl Checker {
                 return Ok(Desc::Tuple { infos, readonly, args: args.into() });
             }
             if of.intersects(ObjectFlags::Reference) {
-                if t.as_type_reference().node.get().is_some() {
+                if t.deferred_reference_node().is_some() {
                     return Err("deferred reference");
                 }
                 let declaration = t

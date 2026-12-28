@@ -159,7 +159,11 @@ fn compact_type_payload_casts_survive_arena_growth() {
             [true, false, false, false, false, false]
         ),
         type_case!(ConditionalType, as_conditional_type, [true, false, false, false, false, false]),
-        type_case!(ObjectType, as_object_type, [false, true, true, false, false, false]),
+        type_case!(
+            NonReferenceObjectType,
+            as_object_type,
+            [false, true, true, false, false, false]
+        ),
         type_case!(TypeReference, as_type_reference, [false, true, true, true, false, false]),
         type_case!(InterfaceType, as_interface_type, [false, true, true, true, true, false]),
         type_case!(TupleType, as_tuple_type, [false, true, true, true, true, false]),

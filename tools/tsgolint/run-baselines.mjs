@@ -117,7 +117,7 @@ function treeContents(root) {
 
 // A case's sources reach the binary as overrides, never as files, so the tree on disk depends only on the selected
 // configuration. A worker prepares each one once: copying about 150 files for each of 9,000 cases took most of the
-// run. `remove` rejects a tree that a case changed, since the cases after it did not start from the fixtures.
+// run on macOS. `remove` rejects a tree that a case changed, since the cases after it did not start from the fixtures.
 class FixtureTrees {
     #trees = new Map();
 

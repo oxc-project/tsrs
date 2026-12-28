@@ -316,7 +316,7 @@ impl Program {
         // the emit context and the node builder's per-request state are allocated there and freed once the file is
         // printed and written; the checker escapes to its own arena (`CheckerSlot::with`), and so do diagnostics
         // and the program's caches (`EmitHost`).
-        let transform = |c: &mut tsrs_checker::Checker,
+        let transform = |c: &mut tsrs_checker::PooledChecker,
                          source_file: P<SourceFile>|
          -> Option<(Emitter, Region)> {
             if ctx.is_canceled() {
@@ -430,7 +430,7 @@ impl Program {
                 let file = source_files[index];
                 let e = {
                     let mut guard = self.get_type_checker_for_file(ctx, file);
-                    transform(&mut guard, file)
+                    transform(guard.pooled(), file)
                 };
                 if let Some(e) = e {
                     print(e, index);

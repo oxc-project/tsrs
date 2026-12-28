@@ -138,15 +138,15 @@ fn checker_slot_restores_the_outer_checker_after_nested_visits() {
     assert_ne!(outer_id, inner_id);
     let slot = tsrs_checker::CheckerSlot::default();
     let other = tsrs_checker::CheckerSlot::default();
-    slot.lend(&mut outer, || {
+    slot.lend(outer.pooled(), || {
         slot.with(|c| {
             let id = slot.lend(c, || slot.with(|nested| nested.owner_id()));
             assert_eq!(id, outer_id);
             assert_eq!(c.owner_id(), outer_id);
         });
-        assert_eq!(slot.lend(&mut inner, || slot.with(|c| c.owner_id())), inner_id);
+        assert_eq!(slot.lend(inner.pooled(), || slot.with(|c| c.owner_id())), inner_id);
         assert_eq!(slot.with(|c| c.owner_id()), outer_id);
-        assert_eq!(other.lend(&mut inner, || other.with(|c| c.owner_id())), inner_id);
+        assert_eq!(other.lend(inner.pooled(), || other.with(|c| c.owner_id())), inner_id);
         assert_eq!(slot.with(|c| c.owner_id()), outer_id);
     });
 }
@@ -161,18 +161,29 @@ fn checker_slot_recovers_from_reentry_and_unwinds_a_failed_lend() {
     let id = checker.owner_id();
     let slot = tsrs_checker::CheckerSlot::default();
     let other = tsrs_checker::CheckerSlot::default();
-    slot.lend(&mut checker, || {
-        assert!(catch_unwind(|| other.with(|_| ())).is_err());
-        assert!(catch_unwind(|| slot.with(|_| slot.with(|_| ()))).is_err());
+    slot.lend(checker.pooled(), || {
+        assert!(catch_unwind(AssertUnwindSafe(|| other.with(|_| ()))).is_err());
+        assert!(catch_unwind(AssertUnwindSafe(|| slot.with(|_| slot.with(|_| ())))).is_err());
+        assert!(
+            catch_unwind(AssertUnwindSafe(|| slot.with(|_| panic!("callback aborted")))).is_err()
+        );
         assert_eq!(slot.with(|c| c.owner_id()), id);
     });
 
+    let second = checker_program("export const b = 2");
+    let mut inner = second.get_type_checker(&Context::default());
+    slot.lend(checker.pooled(), || {
+        other.lend(inner.pooled(), || {
+            assert!(catch_unwind(AssertUnwindSafe(|| slot.with(|_| ()))).is_err());
+        });
+        assert_eq!(slot.with(|c| c.owner_id()), id);
+    });
     let failed = catch_unwind(AssertUnwindSafe(|| {
-        slot.lend(&mut checker, || panic!("visit aborted"));
+        slot.lend(checker.pooled(), || panic!("visit aborted"));
     }));
     assert!(failed.is_err());
-    assert!(catch_unwind(|| slot.with(|_| ())).is_err());
-    assert_eq!(slot.lend(&mut checker, || slot.with(|c| c.owner_id())), id);
+    assert!(catch_unwind(AssertUnwindSafe(|| slot.with(|_| ()))).is_err());
+    assert_eq!(slot.lend(checker.pooled(), || slot.with(|c| c.owner_id())), id);
 }
 
 #[test]

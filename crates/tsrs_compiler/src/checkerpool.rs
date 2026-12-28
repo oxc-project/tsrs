@@ -7,7 +7,7 @@ use tsrs_core::{P, cores};
 use crate::program::{Program, sort_and_deduplicate_diagnostics};
 use crate::splitcheck;
 
-pub use tsrs_checker::{Checker, Context};
+pub use tsrs_checker::{Checker, Context, PooledChecker};
 
 fn new_checker(program: &Program) -> Box<Checker> {
     tsrs_checker::new_checker(program.checker_host())
@@ -79,6 +79,13 @@ impl std::ops::Deref for CheckerHandle<'_> {
 
 impl std::ops::DerefMut for CheckerHandle<'_> {
     fn deref_mut(&mut self) -> &mut Checker {
+        self.pooled()
+    }
+}
+
+impl CheckerHandle<'_> {
+    /// Borrow the pool's owner when lending a checker to a resolver.
+    pub fn pooled(&mut self) -> &mut PooledChecker {
         match &mut self.kind {
             CheckerHandleKind::Locked { guard, .. } => &mut guard.checker,
             CheckerHandleKind::External(lease) => &mut lease.as_mut().unwrap().checker,
@@ -93,28 +100,6 @@ impl Drop for CheckerHandle<'_> {
         {
             release(checker);
         }
-    }
-}
-
-/// A boxed checker handed off between a pool slot and its exclusive holder.
-pub struct PooledChecker(Box<Checker>);
-
-impl PooledChecker {
-    pub fn new(checker: Box<Checker>) -> PooledChecker {
-        PooledChecker(checker)
-    }
-}
-
-impl std::ops::Deref for PooledChecker {
-    type Target = Checker;
-    fn deref(&self) -> &Checker {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for PooledChecker {
-    fn deref_mut(&mut self) -> &mut Checker {
-        &mut self.0
     }
 }
 
@@ -255,7 +240,7 @@ impl SlotChecker {
     fn new(program: &Program, in_region: bool) -> SlotChecker {
         if !in_region {
             return SlotChecker {
-                checker: PooledChecker(new_checker(program)),
+                checker: PooledChecker::new(new_checker(program)),
                 region: None,
                 diagnostics: None,
             };
@@ -271,7 +256,7 @@ impl SlotChecker {
             let _route = diagnostics.as_ref().map(tsrs_core::arena::Region::route_diagnostics);
             new_checker(program)
         };
-        SlotChecker { checker: PooledChecker(checker), region: Some(region), diagnostics }
+        SlotChecker { checker: PooledChecker::new(checker), region: Some(region), diagnostics }
     }
 
     // A replacement for a retired checker: a fork of the frozen shared-graph seed when there is one (it starts with the
@@ -288,7 +273,7 @@ impl SlotChecker {
             let fork = crate::sharedgraph::fresh_fork();
             fork.unwrap_or_else(|| new_checker(program))
         };
-        SlotChecker { checker: PooledChecker(checker), region: Some(region), diagnostics }
+        SlotChecker { checker: PooledChecker::new(checker), region: Some(region), diagnostics }
     }
 
     // Makes the checker's region the allocation target (and the thread's scratch region, so that lazily filled
@@ -1127,7 +1112,7 @@ impl CheckerPoolImpl {
         ctx: &Context,
         files: &[P<SourceFile>],
         single_threaded: bool,
-        cb: impl Fn(&mut Checker, usize, P<SourceFile>) + Sync,
+        cb: impl Fn(&mut PooledChecker, usize, P<SourceFile>) + Sync,
     ) {
         self.for_each_checker_group_do_ex(ctx, files, single_threaded, false, None, cb);
     }
@@ -1144,7 +1129,7 @@ impl CheckerPoolImpl {
         single_threaded: bool,
         allow_steal: bool,
         split_ctx: Option<&Context>,
-        cb: impl Fn(&mut Checker, usize, P<SourceFile>) + Sync,
+        cb: impl Fn(&mut PooledChecker, usize, P<SourceFile>) + Sync,
     ) {
         self.for_each_checker_group_do_inner(
             ctx,
@@ -1186,8 +1171,7 @@ impl CheckerPoolImpl {
         single_threaded: bool,
         allow_steal: bool,
         split_ctx: Option<&Context>,
-        cb: &(dyn Fn(&mut Checker, usize, P<SourceFile>) + Sync),
-        after_checker: Option<&(dyn Fn(&mut Checker, &[(usize, P<SourceFile>)]) + Sync)>,
+        cb: &(dyn Fn(&mut PooledChecker, usize, P<SourceFile>) + Sync),
     ) {
         if ctx.is_canceled() {
             return;
@@ -1370,7 +1354,7 @@ impl CheckerPoolImpl {
             // file boundary after the freeze (`switch_to_fork` below), so that the pool does not wait for the seed.
             if allow_steal && state.shared_graph && !state.recycle {
                 let _region = guard.enter();
-                crate::sharedgraph::fork_into(&mut guard.checker.0);
+                crate::sharedgraph::fork_into(&mut guard.checker);
             }
             let mut scope = guard.enter();
             let mut overlay = crate::sharedgraph::enter_checker(&guard);
@@ -1427,7 +1411,7 @@ impl CheckerPoolImpl {
                         break;
                     }
                 }
-                cb(&mut guard, i, file);
+                cb(&mut guard.checker, i, file);
                 if let Some(fi) = index_of[i] {
                     assignment.touch(fi);
                 }

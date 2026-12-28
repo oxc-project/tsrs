@@ -1390,7 +1390,7 @@ impl Program {
         &self,
         ctx: &Context,
         files: &[P<SourceFile>],
-        cb: impl Fn(&mut Checker, usize, P<SourceFile>) + Sync,
+        cb: impl Fn(&mut tsrs_checker::PooledChecker, usize, P<SourceFile>) + Sync,
     ) -> bool {
         let Some(pool) = self.compiler_checker_pool() else {
             return false;
@@ -2998,7 +2998,7 @@ impl Program {
     pub fn get_declaration_diagnostics_with_checker(
         &self,
         ctx: &Context,
-        c: &mut Checker,
+        c: &mut tsrs_checker::PooledChecker,
         source_file: P<SourceFile>,
     ) -> Vec<P<Diagnostic>> {
         filter_and_sort_diagnostics(&self.get_declaration_diagnostics_for_file(
@@ -3013,7 +3013,7 @@ impl Program {
     fn get_declaration_diagnostics_for_file(
         &self,
         ctx: &Context,
-        c: Option<&mut Checker>,
+        c: Option<&mut tsrs_checker::PooledChecker>,
         source_file: P<SourceFile>,
     ) -> Vec<P<Diagnostic>> {
         crate::fileregions::assert_not_freed(self, source_file);
@@ -3030,7 +3030,7 @@ impl Program {
             c
         } else {
             guard = self.get_type_checker_for_file(ctx, source_file);
-            &mut *guard
+            guard.pooled()
         };
         // The declaration transform runs in a scratch region of its own, freed once its diagnostics are collected
         // (notes/mem-emit-regions.md; the diagnostics themselves escape it).

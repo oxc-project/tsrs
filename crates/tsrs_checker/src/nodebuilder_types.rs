@@ -216,33 +216,6 @@ impl NodeBuilderImpl {
     }
 }
 
-/// Identity of a visitor borrowing a checker. The nonzero-sized field keeps
-/// simultaneously live slots distinguishable by address.
-#[derive(Default)]
-pub struct CheckerSlot {
-    _identity: u8,
-}
-
-scoped_tls_hkt::scoped_thread_local!(
-    static mut ACTIVE_CHECKER: for<'a> (&'a CheckerSlot, &'a mut Checker)
-);
-
-impl CheckerSlot {
-    /// Nest a visitor scope. Its mutable borrow is restored on return or unwind.
-    pub fn lend<R>(&self, c: &mut Checker, f: impl FnOnce() -> R) -> R {
-        ACTIVE_CHECKER.set((self, c), f)
-    }
-
-    /// Temporarily take the innermost borrow. Re-entry requires a nested lend.
-    pub fn with<R>(&self, f: impl FnOnce(&mut Checker) -> R) -> R {
-        let _outer = tsrs_core::arena::escape_scratch_one_level();
-        ACTIVE_CHECKER.with(|(slot, checker)| {
-            assert!(std::ptr::eq(self, slot), "visitor used another checker's slot");
-            f(checker)
-        })
-    }
-}
-
 pub(crate) const DEFAULT_MAXIMUM_TRUNCATION_LENGTH: usize = 160;
 pub(crate) const NO_TRUNCATION_MAXIMUM_TRUNCATION_LENGTH: usize = 1_000_000;
 

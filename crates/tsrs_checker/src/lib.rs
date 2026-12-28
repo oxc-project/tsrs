@@ -86,6 +86,8 @@ pub(crate) use direct_bitflags;
 
 // Data model (checker-foundation).
 pub mod checker;
+mod checker_slot;
+pub use checker_slot::{CheckerSlot, PooledChecker};
 pub mod evaluator;
 pub mod flow_types;
 pub mod inference_types;

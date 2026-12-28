@@ -182,12 +182,12 @@ pub fn try_base() -> Option<&'static Base> {
 
 /// At the start of the type-check pass without `--maxMemory`: replaces an unused plain pool checker by a fork of the
 /// frozen seed, waiting for it.
-pub fn fork_into(slot: &mut Box<crate::checkerpool::Checker>) {
+pub fn fork_into(slot: &mut PooledChecker) {
     // Relaxed: written by create_checkers before the pass's threads were spawned.
     if slot.is_fork || slot.type_count != FRESH_TYPES.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
-    *slot = fork_of(wait_base());
+    *slot = PooledChecker::new(fork_of(wait_base()));
 }
 
 /// A fork of the frozen seed if it is ready: the replacement for a checker `--maxMemory` retires.

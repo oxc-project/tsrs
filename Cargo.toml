@@ -35,7 +35,6 @@ atomic_refcell = "0.1.13"
 criterion2 = { version = "3.2.0", default-features = false } # Benchmarking
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 rustc-hash = "2"
-scoped-tls-hkt = "0.1.5"
 indexmap = "2"
 hashbrown = { version = "0.17", default-features = false, features = ["inline-more"] }
 smallvec = "2.0"

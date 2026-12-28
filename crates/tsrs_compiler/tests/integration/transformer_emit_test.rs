@@ -52,7 +52,7 @@ fn emit(files: &[(&str, &str)], file: &str, transforms: &[TransformerFactory]) -
     let context = printer::new_emit_context();
     let resolver = Resolver::new((*checker).new_emit_resolver(Rc::clone(&context)));
     let options = program.options();
-    resolver.r.checker_slot().lend(&mut checker, || {
+    resolver.r.checker_slot().lend(checker.pooled(), || {
         let opts = TransformOptions {
             context: Rc::clone(&context),
             compiler_options: options,

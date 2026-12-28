@@ -1,3 +1,5 @@
+// The pooled checker and its recursive type graph participate in the API session Send proof.
+#![recursion_limit = "256"]
 #![forbid(unsafe_code)]
 
 // Port of microsoft/TypeScript tsc/internal/api (session, proto, callbackfs, requestfilesystem,

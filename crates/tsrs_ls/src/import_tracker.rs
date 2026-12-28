@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{
     self as ast, FileReference, Kind, ModifierFlags, Node, SourceFile, Symbol, SymbolFlags,
@@ -8,6 +10,7 @@ use tsrs_core::P;
 use tsrs_core::collections::Set;
 use tsrs_core::context::Context;
 
+use crate::findallreferences::SearchCache;
 use crate::utilities::{
     get_property_symbol_of_object_binding_pattern_without_property_name,
     is_source_file_with_global_exports,
@@ -63,7 +66,7 @@ pub struct ImportsResult {
 pub struct ImportTracker<'a> {
     source_files: &'a [P<SourceFile>],
     source_files_set: &'a Set<String>,
-    all_direct_imports: FxHashMap<P<Symbol>, Vec<P<Node>>>,
+    all_direct_imports: Rc<FxHashMap<P<Symbol>, Vec<P<Node>>>>,
 }
 
 // importTracker.go:57
@@ -91,8 +94,10 @@ pub fn create_import_tracker<'a>(
     source_files: &'a [P<SourceFile>],
     source_files_set: &'a Set<String>,
     checker: &mut Checker,
+    search_cache: &SearchCache,
 ) -> ImportTracker<'a> {
-    let all_direct_imports = get_direct_imports_map(ctx, program, source_files, checker);
+    // The map comes from the request's cache: Go builds it for every tracker (#1470).
+    let all_direct_imports = search_cache.direct_imports(ctx, program, source_files, checker);
     ImportTracker { source_files, source_files_set, all_direct_imports }
 }
 

@@ -12,7 +12,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use tsrs_ast::{Diagnostic, SourceFile};
+use rustc_hash::FxHashSet;
+use tsrs_ast::{Diagnostic, Kind, Node, SourceFile};
 use tsrs_core::P;
 use tsrs_core::arena::Region;
 
@@ -179,6 +180,50 @@ impl EmitTimes {
 }
 
 impl Program {
+    /// Index bound names once before the emit workers start. Declaration inference and
+    /// diagnostic counters can observe the property checks skipped by JavaScript-only emit.
+    pub fn prepare_one_shot_js_emit(&self) {
+        fn visit(node: P<Node>, ambient: bool, names: &mut FxHashSet<&'static str>) -> bool {
+            if node.kind() == Kind::EnumDeclaration && tsrs_ast::is_enum_const(node) {
+                names.extend(node.members().iter().filter_map(|m| m.symbol()).map(|s| s.name()));
+            }
+            // In .d.ts files only descend into namespaces. Walking class and interface
+            // members would force their lazy lists even when the program never uses them.
+            if ambient
+                && !matches!(
+                    node.kind(),
+                    Kind::SourceFile | Kind::ModuleDeclaration | Kind::ModuleBlock
+                )
+            {
+                return false;
+            }
+            node.for_each_child(&mut |child| visit(child, ambient, names))
+        }
+        let options = self.options();
+        if !options.no_check.is_true()
+            || options.no_emit.is_true()
+            || options.list_files_only.is_true()
+            || options.is_incremental()
+            || options.get_emit_declarations()
+            || options.get_isolated_modules()
+            || options.diagnostics_enabled()
+            || !options.generate_trace.is_empty()
+        {
+            return;
+        }
+        self.bind_source_files();
+        self.js_emit_const_enum_names.get_or_init(|| {
+            let mut names = FxHashSet::default();
+            for &file in self.source_files() {
+                // The parser also accepts escaped keywords in error recovery.
+                if file.text().contains("enum") || file.text().contains("\\u") {
+                    visit(file.as_node(), file.is_declaration_file.get(), &mut names);
+                }
+            }
+            names
+        });
+    }
+
     // program.go:2059. None when ctx is cancelled.
     pub fn emit(&'static self, ctx: &Context, options: &EmitOptions) -> Option<EmitResult> {
         self.emit_with_map_data(ctx, options, true)

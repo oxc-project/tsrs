@@ -69,6 +69,11 @@ pub trait Program: Send + Sync {
         true
     }
 
+    /// Member names shared by all checkers during a one-shot, JavaScript-only `--noCheck` emit.
+    fn js_emit_const_enum_names(&self) -> Option<&FxHashSet<&'static str>> {
+        None
+    }
+
     /// Not in Go: where tsgo's compiler, at its default checker count, type checks `file`: the checker's index and the
     /// file's index in the program (each checker visits its files in program order). None when it does not type check
     /// the file, or for an external project/API pool with no fixed assignment (then every declaring file counts as

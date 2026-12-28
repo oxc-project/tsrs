@@ -1033,6 +1033,14 @@ impl Checker {
         if parent_symbol == self.unknown_symbol {
             return;
         }
+        // The emit walk only needs the type of the left side if marking its alias could keep an import.
+        if parent_type.is_none()
+            && self.program.js_emit_const_enum_names().is_some()
+            && (!is_non_local_alias(parent_symbol, SymbolFlags::Value)
+                || self.is_alias_already_marked_referenced(parent_symbol))
+        {
+            return;
+        }
         // In `Foo.Bar.Baz`, 'Foo' is not referenced if 'Bar' is a const enum or a module containing only const enums.
         // `Foo` is also not referenced in `enum FooCopy { Bar = Foo.Bar }`, because the enum member value gets inlined
         // here even if `Foo` is not a const enum.

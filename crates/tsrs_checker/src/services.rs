@@ -1061,32 +1061,64 @@ impl Checker {
         self.get_contextual_type_for_jsx_attribute(attribute, ContextFlags::None)
     }
 
+    // A property lookup can only find a const enum member under its bound name. The symbol-only
+    // fallback can follow a renamed alias (`export import B = E.A`). If it finds a member, let
+    // the normal property check decide which symbol takes precedence.
+    fn needs_constant_value_check(&mut self, node: P<Node>) -> bool {
+        let Some(names) = self.program.js_emit_const_enum_names() else {
+            return true;
+        };
+        if names.is_empty() {
+            return false;
+        }
+        match node.kind() {
+            Kind::PropertyAccessExpression => {
+                names.contains(node.as_property_access_expression().name.text())
+                    || self
+                        .constant_value_fallback(node)
+                        .is_some_and(|s| s.flags().intersects(SymbolFlags::EnumMember))
+            }
+            Kind::ElementAccessExpression => {
+                let key = node.as_element_access_expression().argument_expression;
+                key.kind() != Kind::StringLiteral || names.contains(key.text())
+            }
+            _ => true,
+        }
+    }
+
+    fn constant_value_fallback(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+        if !ast::is_entity_name_expression(node) {
+            return None;
+        }
+        self.resolve_entity_name(
+            node,
+            SymbolFlags::Value,
+            true,  /*ignoreErrors*/
+            false, /*dontResolveAlias*/
+            None,  /*location*/
+        )
+    }
+
     // services.go:870
     pub fn get_constant_value(&mut self, node: P<Node>) -> Option<LiteralValue> {
         if node.kind() == Kind::EnumMember {
             return self.get_enum_member_value(node).value;
         }
 
-        if self
-            .symbol_node_links
-            .try_get_if_id_assigned(node)
-            .and_then(|links| links.resolved_symbol.get())
-            .is_none()
-        {
-            self.check_expression_cached(node); // ensure cached resolved symbol is set
-        }
         let mut symbol = self
             .symbol_node_links
             .try_get_if_id_assigned(node)
             .and_then(|links| links.resolved_symbol.get());
-        if symbol.is_none() && ast::is_entity_name_expression(node) {
-            symbol = self.resolve_entity_name(
-                node,
-                SymbolFlags::Value,
-                true,  /*ignoreErrors*/
-                false, /*dontResolveAlias*/
-                None,  /*location*/
-            );
+        if symbol.is_none() {
+            if !self.needs_constant_value_check(node) {
+                return None;
+            }
+            self.check_expression_cached(node);
+            symbol = self
+                .symbol_node_links
+                .try_get_if_id_assigned(node)
+                .and_then(|links| links.resolved_symbol.get())
+                .or_else(|| self.constant_value_fallback(node));
         }
         if let Some(symbol) = symbol
             && symbol.flags().intersects(SymbolFlags::EnumMember)

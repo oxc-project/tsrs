@@ -284,6 +284,7 @@ pub struct Program {
     pub(crate) leaf_pass_started: std::sync::atomic::AtomicBool,
     // tsrs-only: set once every file is bound, so `bind_source_files_ctx` scans them only until then.
     pub(crate) all_files_bound: OnceLock<()>,
+    pub(crate) js_emit_const_enum_names: OnceLock<FxHashSet<&'static str>>,
     // tsrs-only: the files that can be leaves and that another file refers to (`fileregions::prepare`).
     pub(crate) leaf_referred: OnceLock<rustc_hash::FxHashSet<P<SourceFile>>>,
     // tsrs-only: `checkerpool::tsgo_default_check_slots`, built on first use.
@@ -640,6 +641,7 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
         leaf_files: opts.leaf_files,
         leaf_pass_started: std::sync::atomic::AtomicBool::new(false),
         all_files_bound: OnceLock::new(),
+        js_emit_const_enum_names: OnceLock::new(),
         leaf_referred: OnceLock::new(),
         tsgo_check_slots: OnceLock::new(),
         tsgo_import_adjacency: OnceLock::new(),
@@ -924,6 +926,7 @@ impl Program {
             leaf_files: crate::fileregions::LeafMode::Off,
             leaf_pass_started: std::sync::atomic::AtomicBool::new(false),
             all_files_bound: OnceLock::new(),
+            js_emit_const_enum_names: OnceLock::new(),
             leaf_referred: OnceLock::new(),
             tsgo_check_slots: OnceLock::new(),
             tsgo_import_adjacency: OnceLock::new(),

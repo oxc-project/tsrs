@@ -532,6 +532,9 @@ fn perform_compilation(
     if let Some(content_mapper_host) = &content_mapper_host {
         compile_times.content_mapper_times = content_mapper_host.timings();
     }
+    if testing.is_none() {
+        program.prepare_one_shot_js_emit();
+    }
     let (result, _) = emit_and_report_statistics(
         ctx,
         &EmitInput {

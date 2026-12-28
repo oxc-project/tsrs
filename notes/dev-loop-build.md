@@ -89,6 +89,15 @@ and had less test-runtime cost, so `ci` changes only the LTO setting. Warm confo
 9.70 s and fourslash 3.86-3.90 s against 4.01 s; all result lists were identical. With the generated-source change
 above as well, the final clean build took 33.56 s. Release remains unchanged.
 
+## 2026-12-28: test harness
+
+- `tools/tsgolint/run-baselines.mjs` copied about 150 fixture files for each of 8,969 cases. A worker now prepares one
+  tree per tsconfig and fails if a case changed it. On an arm64 Mac one rule's 196 cases went from 3.3 s to 0.5 s. CI
+  gains less: tsrs_lint's tests took 59 s against 63-76 s, so on Linux most of the time is not the copying.
+- `tools/regressions.sh` runs its cases in parallel: 13 s to 5 s on the Mac, 22 s to 4 s in CI.
+- The determinism driver polled for exit every 20 ms, for runs of 60 ms. Polling from 1 ms up took 240 runs from 14 s to
+  10 s on the Mac; CI's regression steps did not change measurably.
+
 ## `cargo test` (the CI "fast crates" list)
 
 | | before | after |

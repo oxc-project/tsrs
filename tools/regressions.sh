@@ -5,10 +5,9 @@
 # documented history prints something other than tsgo-ref, the case keeps that in expected.fast.txt and --fast is
 # checked against it; otherwise --fast is checked against expected.txt too.
 #   tools/regressions.sh [path/to/tsrs]   (default: target/release/tsrs)
+# Cases run in parallel (JOBS, default: every CPU) and are reported in name order.
 set -uo pipefail
 repo="$(cd "$(dirname "$0")/.." && pwd)"
-tsrs="$(cd "$(dirname "${1:-$repo/target/release/tsrs}")" && pwd)/$(basename "${1:-$repo/target/release/tsrs}")"
-fail=0
 # check <case dir> <label> <expected output file> [tsrs flags...]
 check() {
   local dir=$1 label=$2 expected=$3 want=0 here actual status
@@ -27,13 +26,31 @@ check() {
     echo "pass $label"
   fi
 }
-for dir in "$repo"/testdata/regressions/*/; do
-  name="$(basename "$dir")"
-  check "$dir" "$name" expected.txt
-  if [ -f "$dir/expected.fast.txt" ]; then
-    check "$dir" "$name --fast" expected.fast.txt --fast
-  else
-    check "$dir" "$name --fast" expected.txt --fast
-  fi
+if [ "${1:-}" = --case ]; then
+  tsrs=$2 out=$3 name=$4 fail=0
+  dir="$repo/testdata/regressions/$name/"
+  {
+    check "$dir" "$name" expected.txt
+    if [ -f "$dir/expected.fast.txt" ]; then
+      check "$dir" "$name --fast" expected.fast.txt --fast
+    else
+      check "$dir" "$name --fast" expected.txt --fast
+    fi
+  } > "$out/$name.log" 2>&1
+  [ "$fail" = 0 ] && : > "$out/$name.ok"
+  exit 0
+fi
+tsrs="$(cd "$(dirname "${1:-$repo/target/release/tsrs}")" && pwd)/$(basename "${1:-$repo/target/release/tsrs}")"
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+names=()
+for dir in "$repo"/testdata/regressions/*/; do names+=("$(basename "$dir")"); done
+jobs="${JOBS:-$(getconf _NPROCESSORS_ONLN)}"
+printf '%s\0' "${names[@]}" | xargs -0 -n 1 -P "$jobs" "$BASH" "$0" --case "$tsrs" "$out"
+fail=0
+for name in "${names[@]}"; do
+  cat "$out/$name.log" || echo "FAIL $name: did not run"
+  # Only a case that ran to the end and passed leaves this file.
+  [ -f "$out/$name.ok" ] || fail=1
 done
 exit $fail

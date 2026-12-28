@@ -22,8 +22,7 @@ const FIRST_CHUNK: usize = 64 << 10;
 #[derive(Default)]
 pub struct ProgramRegions(
     Mutex<FxHashMap<ThreadId, Region>>,
-    /// The regions of the program's own files, when files get one each (fileregions.rs). The files themselves are in
-    /// the loader regions above, so both go together.
+    /// Leaf candidates of this loader, including speculative parses.
     pub(crate) crate::fileregions::Registry,
 );
 

@@ -1952,12 +1952,11 @@ pub struct SourceFile<'db> {
     pattern_ambient_modules: OwnedCell<&'db [P<'db, PatternAmbientModule<'db>>]>,
     pub global_exports: OwnedCell<Option<P<'db, SymbolTable<'db>>>>,
 
-    // tsrs-only: set before the type-check pass when the CLI frees this file's tree once it is checked
-    // (`tsrs_compiler` fileregions.rs): `CHECK_LEAF`, with `CHECK_LEAF_EXPORTS` added when its export table has an
-    // entry, else 0. See `is_check_leaf`.
+    // The whole-program scans skip check leaves. The export bit preserves
+    // the information those scans need without looking at a retired tree.
     check_leaf: AtomicU8,
-    // A separately allocated syntax tree can be retired by its original
-    // program even when another program still owns the source header.
+    // The original program may retire this file even if a second program
+    // reuses its header and disables leaf tracking.
     tree_reclaimable: AtomicBool,
 
     // Fields set by ECMALineMap
@@ -2623,22 +2622,21 @@ impl<'db> SourceFile<'db> {
         self.is_bound.load(Ordering::Acquire)
     }
 
-    /// tsrs-only: no other file refers to this file and it declares nothing another file can reach, and its tree and
-    /// binder output are freed right after the checker that checks it is done with it (CLI `--noEmit`, `tsrs_compiler`
-    /// fileregions.rs). Only that checker, while checking it, may read its tree; whole-program scans skip it otherwise.
+    /// A checked module that no other file refers to or can reach through its declarations.
+    /// Only its designated checker reads the tree during the single-pass check.
     pub fn is_check_leaf(&self) -> bool {
         // Relaxed: written before the checker threads of the pass are spawned, which orders it before their reads.
         self.check_leaf.load(Ordering::Relaxed) != 0
     }
 
     /// tsrs-only: whether this check leaf's export table had an entry when it was classified (it cannot change after
-    /// binding). Scans that skip the leaf read this instead of the table, which may be freed by then.
+    /// binding). Scans that skip the leaf read this instead of the table after retirement.
     pub fn check_leaf_has_exports(&self) -> bool {
         // Relaxed: see `is_check_leaf`.
         self.check_leaf.load(Ordering::Relaxed) == CHECK_LEAF | CHECK_LEAF_EXPORTS
     }
 
-    /// Mark a file whose tree has an independent lifetime before publishing it.
+    /// Mark a file subject to the single-pass policy before publishing it.
     /// Reclassifying a file as a non-leaf cannot revoke this property.
     pub fn mark_tree_reclaimable(&self) {
         // Relaxed: file publication orders this write before readers.

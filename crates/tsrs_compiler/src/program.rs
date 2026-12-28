@@ -69,8 +69,8 @@ pub struct ProgramOptions<'db> {
     // AssignCheckers, for testing, returns the index of the checker for each
     // file of the program, in place of the usual checker count and assignment.
     pub assign_checkers: Option<AssignCheckers<'db>>,
-    /// tsrs-only: whether the type-check pass frees the tree of each leaf file once it is checked (fileregions.rs;
-    /// the CLI's `--noEmit` check, with file regions on). Nothing may read a leaf's tree after the pass.
+    /// Retire checked leaf registrations after collecting diagnostics. The file graph keeps
+    /// the records alive, but the single-pass policy excludes later tree queries.
     pub leaf_files: crate::fileregions::LeafMode,
     /// The one-shot CLI keeps every file's text alive for the lifetime of the resolution maps.
     /// Hosts that can replace files while reusing those maps must leave this off.
@@ -341,7 +341,7 @@ pub struct ProgramData<'db> {
     // tsrs-only (tsrs_modulespecifiers::ModuleNameCache)
     pub(crate) module_name_cache: tsrs_modulespecifiers::ModuleNameCache,
 
-    // tsrs-only: `ProgramOptions::leaf_files`, and whether the type-check pass that may free leaves has started.
+    // tsrs-only: `ProgramOptions::leaf_files`, and whether the type-check pass that may retire leaves has started.
     pub(crate) leaf_files: crate::fileregions::LeafMode,
     pub(crate) leaf_pass_started: std::sync::atomic::AtomicBool,
     // tsrs-only: set once every file is bound, so `bind_source_files_ctx` scans them only until then.
@@ -1360,7 +1360,7 @@ impl<'db> Program<'db> {
                 if ctx.is_canceled() {
                     return;
                 }
-                crate::fileregions::bind(file, self.opts.regions.as_deref());
+                crate::fileregions::bind(file);
             }
         } else {
             worker_pool().install(|| {
@@ -1369,7 +1369,7 @@ impl<'db> Program<'db> {
                         return;
                     }
                     let _regions = crate::programregions::enter(self.opts.regions.as_deref());
-                    crate::fileregions::bind(file, self.opts.regions.as_deref());
+                    crate::fileregions::bind(file);
                 });
             });
         }
@@ -1780,7 +1780,7 @@ impl<'db> Program<'db> {
             return Vec::new();
         }
         match source_file {
-            Some(file) => crate::fileregions::bind(file, self.opts.regions.as_deref()),
+            Some(file) => crate::fileregions::bind(file),
             None => self.bind_source_files_ctx(ctx),
         }
         self.collect_diagnostics(ctx, source_file, false /*concurrent*/, |_, file| {
@@ -1800,8 +1800,7 @@ impl<'db> Program<'db> {
         match source_file {
             // All files: the type-check pass, the one that may move files between checkers.
             None => {
-                // tsrs-only: the CLI's `--noEmit` check frees a leaf's tree and binder output once its diagnostics are
-                // collected (fileregions.rs).
+                // Retire each leaf registration after collecting its diagnostics.
                 let free_leaves = tsrs_core::phases::time(
                     self.options().diagnostics_enabled(),
                     "Checkers: leaf files",
@@ -3231,7 +3230,7 @@ impl<'db> Program<'db> {
 
     // With sharing, apply directives once to the complete set of diagnostics, including those
     // another checker found in this file while checking an earlier one. Leaves cannot be reached
-    // from other files. Finish them immediately so that their regions can still be freed.
+    // from other files. Finish them immediately so the registry can retire them.
     fn collect_semantic_diagnostics(
         &self,
         ctx: &Context,

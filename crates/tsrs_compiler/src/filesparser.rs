@@ -716,7 +716,7 @@ impl<'db> Speculation<'db, '_> {
         );
         festats::timed(Cat::Bind, || {
             if let Some(file) = file {
-                crate::fileregions::bind(file, ctx.opts.regions.as_deref());
+                crate::fileregions::bind(file);
             }
             let WalkedFile { file_name, path, is_lib } = walked;
             let parsed = parse_ahead(self.cancel, self.ctx, &file_name, &path, is_lib, false);
@@ -1057,7 +1057,7 @@ impl<'db> FilesParser<'db> {
                         // file on the same pool later (binding depends only on the file).
                         festats::timed(Cat::Bind, || {
                             if let Some(file) = file {
-                                crate::fileregions::bind(file, opts.regions.as_deref());
+                                crate::fileregions::bind(file);
                             }
                         });
                         if let Some(file) = file {

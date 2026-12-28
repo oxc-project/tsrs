@@ -50,21 +50,17 @@ preserves this upstream behavior; see the [known cases](../notes/open-history-de
 | Shared results | Off | One-shot compilations with more than one checker (not watch mode or `--build`): a checker builds an unannotated top-level variable's type from another checker's finished result instead of computing it again ([`TSRS_SHARED_RESULTS`](DEBUGGING.md#shared-declaration-results-between-checkers-tsrs_shared_results)) |
 | Type members | The reference's member layouts: class, interface and tuple members are instantiated on first use | The same, plus lazy `keyof` mapped-type members and shortcuts for conditional/inference mappers and tuple literal indexes |
 | Declaration parsing | Eager | Lazy `.d.ts` member parsing in batch/incremental compilation and non-watch builds when declaration checking is skipped |
-| Finished leaf files | Freed on eligible one-shot `--noEmit` runs, including cold and warm incremental checks | Freed on eligible non-incremental one-shot `--noEmit` runs |
+| Finished leaf files | Retired on eligible one-shot `--noEmit` runs, including incremental checks | Retired on eligible non-incremental one-shot `--noEmit` runs |
 
 The preset keeps compiler options such as `strict`, `skipLibCheck` and `noCheck` as configured. Lazy declaration
 parsing requires `skipLibCheck` or `noCheck`; in build mode every built project must qualify. Memory targets and
 persistent cost caches require their own size or path. Experimental shared type graphs remain off; see
 [internal switches](DEBUGGING.md#fast-mode-and-reference-defaults).
 
-Leaf freeing requires a Unix build with compressed pointers and a one-shot `--noEmit` run
-without declaration output or `--explainFiles`. With `--incremental`, only the default mode can free leaves,
-and only when the build info file is absent. By default, the checker upper bound
-computed before files are loaded must be at most 16; reducing the count later for a small program does not
-enable it. `TSRS_FREE_LEAVES=1` bypasses that count limit only. Lint requests free a leaf once its rules have
-run, with the request's thread count as the checker upper bound, unless they report type errors for a project
-with declaration output. See the
-[full eligibility rules](DEBUGGING.md#freeing-checked-leaf-files-tsrs_free_leaves).
+Eligible one-shot checks can retire a file after collecting its diagnostics if no other file
+can reach its declarations. This removes its registration and excludes later tree queries.
+The file graph retains its syntax and symbols until the graph drops. See the
+[eligibility rules and memory report](DEBUGGING.md#freeing-checked-leaf-files-tsrs_free_leaves).
 
 ### Side effects
 

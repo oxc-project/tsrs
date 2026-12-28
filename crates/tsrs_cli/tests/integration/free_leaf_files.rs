@@ -1,11 +1,6 @@
-// The CLI's `--noEmit` check frees the tree of each leaf file once it is checked (TSRS_FREE_LEAVES, tsrs_compiler
-// fileregions.rs, notes/mem-free-leaf-files.md). In testdata/regressions/leaf-alternative-containers, leaf.test.ts is
-// a leaf (predicted by its name) that is checked and freed before a.ts (one checker, program order: q.ts, m.ts,
-// leaf.test.ts, a.ts). a.ts's error prints `{ a: Q; }` with the object literal as the enclosing declaration; `Q` is
-// not imported there, so the node builder searches every module of the program for one that re-exports it
-// (getAlternativeContainingModules), which must pass over the freed leaf.test.ts (`Checker::is_unreadable_check_leaf`).
-// Without that guard the poison run (TSRS_ARENA_POISON=1: freed memory is filled with 0xA5 and kept) crashes, failing
-// this test. Each case runs in the default mode (Go's check history) and in fast mode: both free leaves.
+// The one-checker pass retires leaf.test.ts before checking a.ts. The
+// alternative-container search must still print the correct name for Q
+// when its whole-program scan skips the retired file.
 
 use std::path::Path;
 use std::process::Command;
@@ -64,7 +59,10 @@ fn freed_leaf_is_skipped_by_the_alternative_container_search() {
         if free_leaves == "stats" {
             assert!(
                 stderr.contains("leaf files: 1 of 4 checked files (1 more not predicted")
-                    && stderr.contains("freed 1 "),
+                    && stderr.contains(
+                        "freed 1 (registrations only, file graph retains syntax and symbols)"
+                    )
+                    && !stderr.contains("MB reserved"),
                 "{stderr}"
             );
         }

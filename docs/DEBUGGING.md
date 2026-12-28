@@ -488,61 +488,41 @@ walk to reach an entry computes it as `hasMatchingRecursionIdentity` would.
 
 ## Freeing checked leaf files: `TSRS_FREE_LEAVES`
 
-> The [graph migration](../notes/safe-storage-migration.md#borrowed-compiler-graphs) changed the ownership of these records.
-> The switches below still select and track leaves. Region byte counts exclude syntax and binder records that the
-> program graph keeps alive. The savings and poison behavior below describe the earlier region allocator.
+A one-shot check can stop querying a file once it has collected the file's diagnostics.
+The loader registers likely candidates among TypeScript roots, including tests, stories
+and mocks. After binding, the compiler checks incoming references and the declarations
+other files can reach. Whole-program scans skip classified leaves. A lint request keeps
+a leaf readable until its final rule, and keeps files visited under multiple names.
 
-In both modes, a CLI `--noEmit` check with a checker upper bound of at most 16 (`MAX_DEFAULT_CHECKERS`: above that
-it costs vscode 2.4-3.9% wall time, so it is off unless `TSRS_FREE_LEAVES=1`; notes/mem-leaf-regions-cost.md) parses each TypeScript
-root file whose path predicts a leaf (tests, specs, stories, mocks: `PREDICTED_LEAF_PATTERNS`) into a region of its
-own and frees the tree and binder output of each leaf
-among them as soon as its diagnostics are collected (`crates/tsrs_compiler/src/fileregions.rs`,
-notes/mem-free-leaf-files.md). A leaf is a checked TypeScript module that no other file refers to and that exports
-only its own declarations; on vscode 2,289 of the 2,337 leaves are predicted (99.2% of the leaves' nodes). Other files
-are parsed into the thread arenas as before. The text, the `SourceFile` and the diagnostics are kept, so the report is
-the same. It is off with declaration emit (`declaration`, `composite`), `--explainFiles`, `--build`,
-watch, in the language server, the API and the
-test harnesses, under the debug modes that walk files or checker tables after the check (`TSRS_FILE_TIMES` and the work census),
-and in builds without compressed pointers (`plain-ptrs`, non-unix): there a freed region's memory stays mapped and the heap its values owned is reused, so a stale read would see a live object, and nothing would be
-saved. The upper bound is computed before loading files: one for `--singleThreaded`, the explicit `--checkers`
-value, or the default count (4, or the machine-based fast count). A later reduction for a small program does not enable freeing.
-Asking a program for one freed leaf's diagnostics after the pass panics (the tree is gone); the CLI never does.
+**Retirement releases a registration.** The file graph still owns the syntax and symbols.
+They remain valid until the graph drops, including when a second program shares the file.
+The [original measurements](../notes/mem-free-leaf-files.md) used separate regions.
+For current memory use, inspect the file graph with `TSRS_MEM_SPLIT=1`.
 
-With `--incremental`, only a check in Go's check history without `--fast`, content mapping, tracing or
-diagnostic statistics qualifies. A cold run checks every file. A warm run checks the files that have no stored
-diagnostics, and frees the leaves among those; a leaf that keeps its stored diagnostics is not checked and stays.
-The builder records references, versions and signatures, and finishes its walk over the affected files, before
-checking. Writing build info can still query syntactic and include diagnostics, so the checker keeps leaves with
-comment directives or diagnostics.
-A warm run that checks little pays for the file regions without freeing much: no-edit runs peak up to 1.4% higher
-(16 KiB pages) for up to 0.8% more instructions.
+The CLI enables tracking for one-shot `--noEmit` checks on Unix builds with compressed
+pointers, without declaration output or `--explainFiles`. The default upper bound is
+16 checkers. Build mode, watch, the server, the API and diagnostic tools that inspect files
+after checking keep tracking off. The incremental path additionally requires default
+mode with Go-compatible history, checking enabled, and no content mapper, tracing or
+statistics. A warm incremental run retires only eligible files that need new diagnostics.
+Files needed to write build info keep their registrations. Lint uses the request thread
+count and keeps every tree if it needs declaration diagnostics.
 
-`tsrs --lint` and `tsrs-lint` free leaves in every program of a request. The checker upper bound is the request's
-thread count (`RAYON_NUM_THREADS`, else the available cores). A leaf is freed after its rules have run, the last
-pass over it, and the checker running them reads it until then (`Checker::set_readable_leaf`). A request that
-reports type errors for a project with declaration output keeps every tree, because the declaration pass reads them
-all. A file the request lists under two names is kept, and `--incremental` keeps every tree, because the signatures it
-stores are computed after linting. The linter frees each program when it is done, so a program
-with loader regions keeps its file regions with them instead of in the process-wide table, whose entries would
-outlive the files they are keyed by.
+Combine options with commas, for example `TSRS_FREE_LEAVES=all,stats`.
 
-| variable | values | effect |
-| --- | --- | --- |
-| `TSRS_FREE_LEAVES` | a comma list of: unset (free with a checker upper bound of at most 16), `1` (free at any count), `0`, `keep`, `stats`, `all` | `0`: no file regions (the layout before). `keep` (any count): file regions and the leaf marks, nothing freed (what the regions alone cost). `all` (any count): every TypeScript root file gets a region, not only the predicted ones (frees every leaf, but moves every tree out of the huge-page thread arenas: +6-9% wall time on vscode at 32 checkers on Linux against +2.5-5% predicted). `stats`: one line on stderr: the leaves freed and the ones the prediction missed (with their share of the leaves' nodes), the bytes their regions used, all file regions' bytes, and the arena address space the run used. Example: `TSRS_FREE_LEAVES=all,stats` |
+| Value | Effect |
+| --- | --- |
+| `0` | Disable registration and classification. |
+| `1` | Ignore the checker-count cutoff while preserving the other eligibility rules. |
+| `keep` | Classify leaves at any checker count and retain their registrations. |
+| `all` | Consider all TypeScript roots at any checker count. |
+| `stats` | Report checked files, leaves, missed candidates and their share of leaf nodes. The freed count covers registrations only. The address-space figure is the reservation high-water mark. |
 
-The variables above only apply when leaf freeing is eligible; `TSRS_FREE_LEAVES=1` does not bypass the other
-exclusions.
-
-After a change that reads a file after the check pass (a new report, a new whole-program loop in the checker, such as
-`getAlternativeContainingModules`'s), run a corpus in both modes with `TSRS_ARENA_POISON=1`: a freed region is then
-filled with `0xA5` and kept, so a read of a freed leaf crashes. The output must equal a `TSRS_FREE_LEAVES=0` run. `cargo test
--p tsrs_cli --test integration free_leaf_files` covers the checker's loop over every module
-(testdata/regressions/leaf-alternative-containers), the same loop inside an alias resolution
-(leaf-alias-resolution-scan) and a structurally identical instantiation after a freed leaf
-(leaf-structural-instantiation), in both modes. `cargo test -p tsrs_lint --test integration freeing_leaf_files`
-lints two tsconfig programs and a file outside both with poisoned arenas and compares the frames with a run that
-frees nothing. `shared_leaf_files` in the same binary lints two projects that both list a referenced project's built
-declaration file as a root: its source is shared by both programs and must outlive the first.
+Compare output with tracking off, enabled and forced for all roots after changing
+whole-program scans. Run `cargo test -p tsrs_cli --test integration free_leaf_files` and
+`cargo test -p tsrs_lint --test integration leaf_files` to check diagnostic output,
+incremental behavior and lint results. Arena poisoning still checks released regions.
+It cannot detect a read from a file retained by a live graph.
 
 ## Declaration-file member lists parsed on first use: `TSRS_LAZY_DTS`
 

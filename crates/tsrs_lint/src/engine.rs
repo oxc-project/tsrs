@@ -1314,15 +1314,7 @@ fn run_program<'db>(
         if pooled { Ok(()) } else { Err("the program has no checker pool".into()) }
     };
     let declarations = payload.report_semantic && program.options().get_emit_declarations();
-    // Prepare the checker pool ahead of `classify` so `fileregions::prepare` overlaps with checker creation and
-    // file assignment, as `tsrs --noEmit` does.
-    if !declarations && tsrs_compiler::fileregions::enabled_mode() != tsrs_compiler::LeafMode::Off {
-        program.prepare_checker_pool();
-    }
-    // As the CLI's `--noEmit` check does, a leaf file's tree and binder output go back to the system once nothing
-    // reads them any more (fileregions.rs): here after the file's rules, the last pass over it. No other file refers
-    // to a leaf, so no other file's check or rule reaches it, and the checkers' whole-program scans pass over it. The
-    // declaration pass reads every tree, so a request that runs it keeps them all.
+    // Retire a checked leaf after its last lint rule. A declaration pass needs every tree.
     let free_leaves = !declarations && tsrs_compiler::fileregions::classify(program);
     // A file listed under two names is visited twice, so it is kept.
     let mut visits: FxHashMap<P<'db, SourceFile<'db>>, u32> = FxHashMap::default();

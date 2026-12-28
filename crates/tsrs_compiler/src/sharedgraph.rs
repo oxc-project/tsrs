@@ -59,7 +59,7 @@ pub fn seed_positions<'db>(
         let f = files[i];
         !f.is_declaration_file()
             && !f.is_check_leaf()
-            && !crate::fileregions::has_region(program, f)
+            && !crate::fileregions::is_candidate(program, f)
             && !program.skip_type_checking(f, false)
             && weight(i as u32) > 0
     };

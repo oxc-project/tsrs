@@ -662,8 +662,8 @@ fn perform_incremental_compilation<'db>(
     } else {
         tsrs_compiler::LeafSettings::default()
     };
-    // A warm run frees leaves too: its type-check pass covers the files without stored diagnostics, and a hub edit
-    // leaves few files with any. Whether a build info file exists therefore does not matter here.
+    // A warm run can retire leaves that need new diagnostics. Files with stored
+    // diagnostics skip this pass and keep their registrations.
     let build_program = || {
         let start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
         let mut program_options = ProgramOptions::new(config, Arc::clone(&host));

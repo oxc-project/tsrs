@@ -152,16 +152,14 @@ impl<'db> CompilerHost<'db> for CompilerHostImpl<'db> {
         let text = tsrs_core::festats::timed(tsrs_core::festats::Cat::Read, || {
             self.fs().read_file(&opts.file_name)
         })?;
-        // tsrs-only: the CLI's `--noEmit` check parses each file that may be a leaf into a region of its own, freed
-        // once the file is checked if it is one (fileregions.rs).
-        if crate::fileregions::wants_region(&opts.file_name, script_kind) {
-            return Some(tsrs_core::festats::timed(tsrs_core::festats::Cat::Parse, || {
-                crate::fileregions::parse(db, opts, text, script_kind)
-            }));
-        }
-        Some(tsrs_core::festats::timed(tsrs_core::festats::Cat::Parse, || {
+        let track = crate::fileregions::wants_registration(&opts.file_name, script_kind);
+        let file = tsrs_core::festats::timed(tsrs_core::festats::Cat::Parse, || {
             tsrs_parser::parse_source_file_owned(db, opts, text, script_kind)
-        }))
+        });
+        if track {
+            crate::fileregions::register(file);
+        }
+        Some(file)
     }
 
     // host.go:101

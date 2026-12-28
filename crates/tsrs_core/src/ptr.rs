@@ -906,6 +906,7 @@ macro_rules! shared_pointer {
 }
 
 mod header;
+pub mod record;
 pub use header::HeaderLink;
 #[forbid(unsafe_code)]
 mod link;

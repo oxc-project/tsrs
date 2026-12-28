@@ -13,6 +13,8 @@
 //! released region storage with `POISON`, and leaves it allocated.
 
 mod graph;
+#[cfg(not(compressed_ptrs))]
+pub(crate) mod origins;
 pub use graph::{GraphArena, GraphBuffer};
 
 use std::alloc::Layout;
@@ -734,7 +736,10 @@ fn slab_base(size: usize) -> *mut u8 {
 
 fn new_slab(size: usize) -> Arc<Slab> {
     let size = size.checked_next_multiple_of(PAGE).expect("arena slab size overflow");
-    let base = AtomicPtr::new(slab_base(size));
+    let raw = slab_base(size);
+    #[cfg(not(compressed_ptrs))]
+    origins::register(raw, size);
+    let base = AtomicPtr::new(raw);
     Arc::new(Slab { base, size, retired: AtomicBool::new(false) })
 }
 
@@ -786,6 +791,8 @@ fn slab_trim(slab: &Arc<Slab>, end: usize, new_end: usize, large: bool) -> bool 
 impl Drop for Slab {
     fn drop(&mut self) {
         let base = *self.base.get_mut();
+        #[cfg(not(compressed_ptrs))]
+        origins::remove(base);
         if *self.retired.get_mut() {
             // Retired addresses must never be reused. Plain pointers keep the
             // allocation because returning it to the allocator permits reuse.
@@ -1105,6 +1112,11 @@ impl<T> RecordArena<T> {
         self.storage.arena.allocate(text).get().as_str()
     }
 
+    #[inline]
+    pub(crate) fn alloc_ref_dropless<U>(&self, value: U) -> &U {
+        self.storage.arena.allocate_dropless(value).get()
+    }
+
     /// The record can borrow other values, but cannot run code during teardown.
     /// This includes records containing cells that do not implement Copy.
     #[inline]
@@ -1139,6 +1151,11 @@ pub struct RecordWriter<'arena, T> {
 }
 
 impl<'arena, T: Send> RecordWriter<'arena, T> {
+    #[inline]
+    pub(crate) fn alloc_ref(&self, value: T) -> &'arena T {
+        self.arena.write_record(value).get()
+    }
+
     #[inline]
     pub fn alloc(&self, value: T) -> crate::ArenaPtr<'arena, T> {
         crate::ArenaPtr::from_allocation(self.arena.write_record(value))

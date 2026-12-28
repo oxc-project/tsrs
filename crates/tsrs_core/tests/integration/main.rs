@@ -38,6 +38,7 @@ mod json {
 mod linkstore_test;
 mod pattern_test;
 mod ptr_test;
+mod record_test;
 #[cfg(compressed_ptrs)]
 mod reserve_test;
 mod runslots_test;

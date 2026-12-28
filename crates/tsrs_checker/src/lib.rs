@@ -28,7 +28,7 @@ pub(crate) use tsrs_modulespecifiers as modulespecifiers;
 pub(crate) use tsrs_modulespecifiers::ModuleSpecifierGenerationHost;
 pub(crate) use tsrs_pseudochecker as pseudochecker;
 pub(crate) use tsrs_pseudochecker::{
-    PseudoChecker, PseudoParameter, PseudoType, new_pseudo_checker,
+    PseudoChecker, PseudoParameterRef, PseudoTypeRef, new_pseudo_checker,
 };
 pub(crate) use tsrs_scanner::Scanner;
 

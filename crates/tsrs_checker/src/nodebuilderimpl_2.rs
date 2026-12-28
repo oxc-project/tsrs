@@ -831,7 +831,7 @@ impl NodeBuilderImpl {
                     && contains_non_missing_undefined_type(c, t)
                     && !contains_non_missing_undefined_type(c, ptt)
                 {
-                    pt = Some(pseudochecker::new_pseudo_type_union(&[
+                    pt = Some(self.pc.new_pseudo_type_union(&[
                         pt.unwrap(),
                         *pseudochecker::PSEUDO_TYPE_UNDEFINED,
                     ]));
@@ -844,7 +844,7 @@ impl NodeBuilderImpl {
                 // pseudoTypeToNodeWithCheckerFallback provides).
                 reported_inference_fallback = report_errors
                     && pt.unwrap().kind == pseudochecker::PseudoTypeKind::Inferred
-                    && matches!(&pt.unwrap().data, pseudochecker::PseudoTypeData::Inferred(inferred) if !inferred.error_nodes.is_empty());
+                    && matches!(&pt.unwrap().data, pseudochecker::PseudoTypeData::Inferred(inferred) if !inferred.error_nodes().is_empty());
                 let mut should_add_undefined = false;
                 if requires_adding_undefined {
                     if let Some(ptt) = Self::pseudo_type_to_type(c, pt) {
@@ -855,7 +855,7 @@ impl NodeBuilderImpl {
                     }
                 }
                 if should_add_undefined {
-                    pt = Some(pseudochecker::new_pseudo_type_union(&[
+                    pt = Some(self.pc.new_pseudo_type_union(&[
                         pt.unwrap(),
                         *pseudochecker::PSEUDO_TYPE_UNDEFINED,
                     ]));

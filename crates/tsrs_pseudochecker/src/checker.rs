@@ -1,4 +1,5 @@
-use tsrs_core::P;
+use std::cell::OnceCell;
+use tsrs_core::arena::RecordArena;
 
 // TODO: Late binding/symbol merging?
 // In strada, `expressionToTypeNode` used many `resolver` methods whose net effect was just
@@ -10,11 +11,19 @@ use tsrs_core::P;
 // This is an area of active ~~feature-creep~~ development in ID output, prerequisite refactoring would include
 // extracting the `mergeSymbol` core checker logic into a reusable component.
 
-/// Go `PseudoChecker`, handled as `P<PseudoChecker>` (immutable; methods take `&self`).
+/// Temporary types and their lists live as long as this node builder's checker.
+/// Most builders never ask for one, so allocate storage on the first request.
 pub struct PseudoChecker {
     pub(crate) strict_null_checks: bool,
+    records: OnceCell<Box<RecordArena>>,
 }
 
-pub fn new_pseudo_checker(strict_null_checks: bool) -> P<PseudoChecker> {
-    P::new(PseudoChecker { strict_null_checks })
+impl PseudoChecker {
+    pub(crate) fn records(&self) -> &RecordArena {
+        self.records.get_or_init(|| Box::new(RecordArena::new(4096)))
+    }
+}
+
+pub fn new_pseudo_checker(strict_null_checks: bool) -> PseudoChecker {
+    PseudoChecker { strict_null_checks, records: OnceCell::new() }
 }

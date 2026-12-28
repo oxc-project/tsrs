@@ -2,11 +2,13 @@
 //! which trivially have type nodes). It has no dependency on the checker; the checker's node builder consumes it
 //! (pseudotypenodebuilder.rs). `checker.go`, `type.go` (data model) and `lookup.go` are hand-ported.
 
+#![forbid(unsafe_code)]
+
 mod checker;
 mod lookup;
 #[expect(
     clippy::redundant_pub_crate,
-    reason = "The root re-exports the public types; helper functions and singleton values stay crate-private."
+    reason = "The lookup module uses the keyword singletons, but only undefined is public."
 )]
 mod type_;
 

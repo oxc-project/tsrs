@@ -186,7 +186,7 @@ pub struct NodeBuilderImpl {
     /// marked synthesized). All factory methods take `&self`, so calls nest: `b.f.new_x(b.f.new_y())`.
     pub(crate) f: NodeFactory,
     pub(crate) e: Rc<EmitContext>,
-    pub(crate) pc: P<PseudoChecker>,
+    pub(crate) pc: PseudoChecker,
 
     // cache
     pub(crate) links: tsrs_core::LinkStore<Node, NodeBuilderLinks>,

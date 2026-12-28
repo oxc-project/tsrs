@@ -37,10 +37,18 @@ jobs:
           cargo miri test --locked -p tsrs_core --features plain-ptrs --test integration arena_test::
           # Require the known protected-borrow violation, not just any command failure.
           if cargo miri test --locked -p tsrs_core --features plain-ptrs --test integration \
-              arena_test::miri_rejects_freeing_a_reference_parameter -- --exact --ignored > "$RUNNER_TEMP/miri-negative.log" 2>&1; then
+              arena_test::miri_rejects_rewinding_borrowed_storage -- --exact --ignored > "$RUNNER_TEMP/miri-negative.log" 2>&1; then
             cat "$RUNNER_TEMP/miri-negative.log"
-            echo "::error::Miri accepted a free of a protected reference parameter"
+            echo "::error::Miri accepted a rewind under a protected reference parameter"
             exit 1
           fi
           cat "$RUNNER_TEMP/miri-negative.log"
           grep -q 'error: Undefined Behavior:.*strongly protected' "$RUNNER_TEMP/miri-negative.log"
+
+      - name: Typed checker payloads and lazy inference mappers
+        env:
+          MIRIFLAGS: -Zmiri-ignore-leaks -Zmiri-strict-provenance
+        run: |
+          cargo miri test --locked -p tsrs_checker --features tsrs_core/plain-ptrs --test integration -- \
+            types_test::typed_payloads types_test::union_and_intersection \
+            mapper_test::lazy_inference_mappers_follow_the_context_across_nested_regions

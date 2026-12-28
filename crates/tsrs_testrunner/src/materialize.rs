@@ -104,7 +104,7 @@ pub fn materialize(
     let split = compiler_runner::split_units(
         &payload,
         &mut harness_config,
-        ts_config.map(|t| t.get().parsed_config.file_names.as_slice()),
+        ts_config.as_deref().map(|t| t.parsed_config.file_names.as_slice()),
     );
     let cwd = split.current_directory.clone();
 

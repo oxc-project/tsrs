@@ -1,15 +1,15 @@
 // Port of execute/build/buildtask.go (the non-watch parts).
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::SystemTime;
 
 use rustc_hash::FxHashMap;
 
-use tsrs_ast::{Diagnostic, NodeFactory, detach_diagnostic_source_files, new_compiler_diagnostic};
+use tsrs_ast::{Diagnostic, new_compiler_diagnostic};
+use tsrs_compiler::diagnosticwriter::ErrorSummary;
 use tsrs_compiler::{Context, ProgramOptions, WriteFileData, new_program};
 use tsrs_core::P;
-use tsrs_core::arena::Region;
 use tsrs_core::collections::{Set, new_set_from_items};
 use tsrs_core::tspath::{self, Path};
 use tsrs_diagnostics::{self as diagnostics, Message};
@@ -52,7 +52,7 @@ pub enum BuildKind {
 }
 
 pub struct UpstreamTask {
-    pub task: P<BuildTask>,
+    pub task: Arc<BuildTask>,
     pub ref_index: usize,
 }
 
@@ -73,10 +73,11 @@ pub struct TaskResult {
     pub(crate) diagnostic_reporter: Option<DiagnosticReporter<'static>>,
     exit_status: ExitStatus,
     statistics: Option<Statistics>,
-    pub(crate) program: Option<P<tsrs_incremental::Program>>,
+    pub(crate) program: Option<Arc<tsrs_incremental::Program>>,
     // tsrs-only: what the program's file loader allocated, freed with the program
     // (`Orchestrator::frees_built_programs`).
     pub(crate) program_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
+    summary: ErrorSummary,
     build_kind: BuildKind,
     files_to_delete: Vec<String>,
 }
@@ -91,6 +92,7 @@ impl TaskResult {
             statistics: None,
             program: None,
             program_regions: None,
+            summary: ErrorSummary::default(),
             build_kind: BuildKind::None,
             files_to_delete: Vec::new(),
         }
@@ -144,7 +146,8 @@ pub struct BuildTask {
     pub config: String,
     pub(crate) resolved: Mutex<Option<P<ParsedCommandLine>>>,
     pub up_stream: Mutex<Vec<UpstreamTask>>,
-    pub(crate) down_stream: Mutex<Vec<P<BuildTask>>>, // Only set and used in watch mode
+    // Upstream edges form the acyclic build order. Watch notifications follow weak reverse edges.
+    pub(crate) down_stream: Mutex<Vec<Weak<BuildTask>>>,
     status: Mutex<Option<UpToDateStatus>>,
     pub(crate) done: CloseSignal,
 
@@ -166,14 +169,12 @@ pub struct BuildTask {
     content_mapper_project: OnceLock<Option<Arc<dyn tsrs_contentmapper::Project>>>,
     content_mapper_project_err: Mutex<Option<tsrs_contentmapper::Error>>,
 
-    // tsrs-only, watch mode: the program of the task's last build, freed when the task builds again (Go's GC).
-    watch_program: Mutex<Option<&'static tsrs_compiler::Program>>,
     // tsrs-only, watch mode: what the task's last full build allocated beside its program, which the programs
     // `reuse_program` made since share (`replace_watch_program`).
     watch_full_build: Mutex<Option<WatchFullBuild>>,
     // tsrs-only, watch mode: the incremental program of the task's last build, the old state of its next build
-    // (`old_watch_state`), and the region of the diagnostics its snapshot keeps (None under the test harness).
-    watch_incremental: Mutex<Option<(P<tsrs_incremental::Program>, Option<Region>)>>,
+    // (`old_watch_state`). Its snapshot owns the diagnostic region.
+    watch_incremental: Mutex<Option<Arc<tsrs_incremental::Program>>>,
     // tsrs-only, watch mode: the changed paths that made the task's inputs out of date this cycle, or None when
     // something else did (`single_changed_file`).
     watch_changes: Mutex<Option<Vec<(Path, tsrs_fswatch::EventKind)>>>,
@@ -186,11 +187,10 @@ pub struct BuildTask {
 }
 
 // tsrs-only (watch mode): what a task's full build allocated beside its program, which the programs `reuse_program`
-// made from it share (`BuildTask::replace_watch_program`): its processed-file data, the regions of what its file loader
+// made from it share (`BuildTask::replace_watch_program`): the regions of what its file loader
 // allocated (resolutions, include reasons, the processed-file data), and its files, which the processed-file data refers
 // to (`BuildTask::add_live_watch_files`).
 struct WatchFullBuild {
-    shared: tsrs_compiler::SharedProgramData,
     regions: Arc<tsrs_compiler::ProgramRegions>,
     files: Vec<P<tsrs_ast::SourceFile>>,
 }
@@ -219,7 +219,6 @@ impl BuildTask {
             down_stream_update_mu: Mutex::new(()),
             content_mapper_project: OnceLock::new(),
             content_mapper_project_err: Mutex::new(None),
-            watch_program: Mutex::new(None),
             watch_full_build: Mutex::new(None),
             watch_incremental: Mutex::new(None),
             watch_changes: Mutex::new(None),
@@ -238,13 +237,13 @@ impl BuildTask {
             .get_or_init(|| {
                 let content_mapper_host =
                     orchestrator.content_mapper_host.lock().unwrap().clone()?;
-                let resolved: &'static ParsedCommandLine = self.resolved_opt()?.get();
+                let resolved = self.resolved_opt()?;
                 if resolved.content_mappers().is_empty() {
                     return None;
                 }
                 content_mapper_host.project(tsrs_contentmapper::ProjectSpec {
                     config_file_name: resolved.config_name().to_string(),
-                    mappers: resolved.content_mappers().iter().collect(),
+                    mappers: resolved.shared_content_mappers(),
                     compiler_options: resolved.compiler_options(),
                 })
             })
@@ -337,8 +336,8 @@ impl BuildTask {
 
     // buildtask.go:104
     fn wait_on_upstream(&self, ctx: &Context, orchestrator: &Orchestrator) {
-        let upstream: Vec<P<BuildTask>> =
-            self.up_stream.lock().unwrap().iter().map(|u| u.task).collect();
+        let upstream: Vec<Arc<BuildTask>> =
+            self.up_stream.lock().unwrap().iter().map(|u| Arc::clone(&u.task)).collect();
         for task in upstream {
             assert!(
                 task.done.wait_or_cancel(&orchestrator.aborted, ctx),
@@ -370,12 +369,14 @@ impl BuildTask {
         orchestrator: &Orchestrator,
         _config_path: &Path,
         build_result: &mut OrchestratorResult,
+        summary: &mut ErrorSummary,
     ) {
         let errors = self.errors.lock().unwrap();
         if !errors.is_empty() {
             build_result.errors.get_or_insert_with(Vec::new).extend(errors.iter().copied());
         }
         let result = self.result.lock().unwrap().take().unwrap();
+        summary.append(result.summary);
         orchestrator.opts.sys.write(&result.builder.lock().unwrap());
         if result.exit_status as i32 > build_result.status() as i32 {
             build_result.status = Some(result.exit_status);
@@ -389,7 +390,7 @@ impl BuildTask {
             BuildKind::Program => {
                 if let (Some(testing), Some(program)) = (orchestrator.opts.testing, result.program)
                 {
-                    testing.on_program(program);
+                    testing.on_program(&program);
                 }
                 build_result.statistics.projects_built += 1;
             }
@@ -405,23 +406,13 @@ impl BuildTask {
     }
 
     // buildtask.go:152
-    pub(crate) fn build_project(
-        &'static self,
-        ctx: &Context,
-        orchestrator: &'static Orchestrator,
-        path: &Path,
-    ) {
+    pub(crate) fn build_project(&self, ctx: &Context, orchestrator: &Orchestrator, path: &Path) {
         // Go defers unblockDownstream: a cancelled build releases its downstream tasks too.
         self.build_project_worker(ctx, orchestrator, path);
         self.unblock_downstream();
     }
 
-    fn build_project_worker(
-        &'static self,
-        ctx: &Context,
-        orchestrator: &'static Orchestrator,
-        path: &Path,
-    ) {
+    fn build_project_worker(&self, ctx: &Context, orchestrator: &Orchestrator, path: &Path) {
         // Wait on upstream tasks to complete
         self.wait_on_upstream(ctx, orchestrator);
         if ctx.is_canceled() {
@@ -484,8 +475,9 @@ impl BuildTask {
         {
             return;
         }
-        let program = self.result.lock().unwrap().as_ref().and_then(|r| r.program);
-        let down_stream = self.down_stream.lock().unwrap().clone();
+        let program = self.result.lock().unwrap().as_ref().and_then(|r| r.program.clone());
+        let down_stream: Vec<_> =
+            self.down_stream.lock().unwrap().iter().filter_map(Weak::upgrade).collect();
         let Some(program) = program else {
             for down_stream in down_stream {
                 let _guard = down_stream.down_stream_update_mu.lock().unwrap();
@@ -546,135 +538,57 @@ impl BuildTask {
     }
 
     // tsrs-only: the program of the task's last build in watch mode.
-    pub(crate) fn watch_program(&self) -> Option<&'static tsrs_compiler::Program> {
-        *self.watch_program.lock().unwrap()
+    pub(crate) fn watch_program(&self) -> Option<Arc<tsrs_compiler::Program>> {
+        self.watch_incremental.lock().unwrap().as_ref()?.program.clone()
     }
 
-    // The incremental program the task's next build starts from (`Orchestrator::start_signature_job`).
-    pub(crate) fn watch_incremental_program(&self) -> Option<P<tsrs_incremental::Program>> {
-        self.watch_incremental.lock().unwrap().as_ref().map(|&(program, _)| program)
+    pub(crate) fn watch_incremental_program(&self) -> Option<Arc<tsrs_incremental::Program>> {
+        self.watch_incremental.lock().unwrap().clone()
     }
 
-    // tsrs-only (watch mode): makes `program` and `incremental` the task's program and old state, and frees the
-    // program it built last, the diagnostics the old state kept (`old_snapshot_diagnostics`) and, after a full build
-    // (`full_build_regions`), what the last full build allocated beside its program. Nothing else holds them: the cycle
-    // that built the last program has reported, and `incremental` copied the diagnostics it keeps into
-    // `snapshot_diagnostics`. A program
-    // `reuse_program` made shares the processed-file data and the file loader's regions of the full build it comes
-    // from; they go when a full build replaces them, after the programs that shared them (the frees run in order).
+    // Publish the two layers together. A cancelled build must leave the last
+    // successful version and its diagnostics available for the next cycle.
     fn replace_watch_program(
         &self,
         orchestrator: &Orchestrator,
-        program: &'static tsrs_compiler::Program,
-        incremental: P<tsrs_incremental::Program>,
-        snapshot_diagnostics: Option<Region>,
-        old_snapshot_diagnostics: Option<Region>,
+        incremental: Arc<tsrs_incremental::Program>,
         full_build_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
     ) {
-        *self.watch_incremental.lock().unwrap() = Some((incremental, snapshot_diagnostics));
         let old_full_build = full_build_regions.and_then(|regions| {
-            let full_build = WatchFullBuild {
-                shared: tsrs_compiler::shared_program_data(program),
-                regions,
-                files: program.get_source_files().to_vec(),
-            };
-            self.watch_full_build.lock().unwrap().replace(full_build)
+            let files = incremental.get_program().get_source_files().to_vec();
+            self.watch_full_build.lock().unwrap().replace(WatchFullBuild { regions, files })
         });
-        let previous = self.watch_program.lock().unwrap().replace(program);
+        let previous = self.watch_incremental.lock().unwrap().replace(incremental);
         orchestrator.freer.run(move || {
-            if let Some(previous) = previous {
-                // SAFETY: see above.
-                unsafe { tsrs_compiler::free_program(previous) };
-            }
-            drop(old_snapshot_diagnostics);
-            if let Some(old_full_build) = old_full_build {
-                // SAFETY: every program since that full build shared this data, and each was freed when the next one
-                // replaced it (above, for the last one, after the earlier ones); the new full build has its own.
-                unsafe { old_full_build.shared.free() };
-                // Last: the programs and the shared data above point into them.
-                drop(old_full_build.regions);
-            }
-        });
-    }
-
-    // tsrs-only (watch mode): frees what `replace_watch_program` would free on the task's next build, which it does not
-    // have: an edit of its config replaced the task, or its project left the graph.
-    pub(crate) fn free_watch_program(&self, orchestrator: &Orchestrator) {
-        let program = self.watch_program.lock().unwrap().take();
-        let full_build = self.watch_full_build.lock().unwrap().take();
-        let incremental = self.watch_incremental.lock().unwrap().take();
-        if program.is_none() && full_build.is_none() && incremental.is_none() {
-            return;
-        }
-        orchestrator.freer.run(move || {
-            // Without a region (the test harness) the snapshot is kept, as in `compile_and_emit`.
-            if let Some((incremental, Some(diagnostics))) = incremental {
-                // SAFETY: the task's kept state, taken above. The signature job, which reads it too, does not run
-                // during a cycle, and the next one starts from the tasks of the new graph.
-                unsafe { tsrs_incremental::Program::drop_replaced(incremental) };
-                drop(diagnostics);
-            }
-            if let Some(program) = program {
-                // SAFETY: only the task held it, and the cycle that built it has reported.
-                unsafe { tsrs_compiler::free_program(program) };
-            }
-            if let Some(full_build) = full_build {
-                // SAFETY: as in `replace_watch_program`; the last program that shared this data was freed above.
-                unsafe { full_build.shared.free() };
-                // Last: the program and the shared data above point into them.
+            drop(previous);
+            if let Some(full_build) = old_full_build {
                 drop(full_build.regions);
             }
         });
     }
 
-    // tsrs-only (Go's GC; `Orchestrator::frees_built_programs`): frees the program the task just built, its checkers
-    // (their regions) and its snapshot's heap, once nothing reads them: its outputs and build info are written, its
-    // report takes only the text, statistics and diagnostics already collected, and downstream programs read this
-    // project's outputs. Without this every program of a build stays to process exit, and a large project graph
-    // exhausts the arena reservation.
-    //
-    // The task's diagnostics stay (the build's error summary reads them): they escape the checker regions when made,
-    // but they point at their files, which the file loader parsed into `regions`.  Before the regions are freed,
-    // `detach_diagnostic_files` replaces those file references with minimal copies that hold only what the diagnostic
-    // writer needs (file name, text, line map).  The declaration and JSON files projects share are in regions of their
-    // own (`host::get_source_file`).
-    pub(crate) fn detach_diagnostic_files(&self) {
-        let _diag_scope = tsrs_core::arena::escape_for_diagnostic();
-        let factory = NodeFactory::default();
-        let mut cache = FxHashMap::default();
-        let mut errors = self.errors.lock().unwrap();
-        for i in 0..errors.len() {
-            errors[i] = detach_diagnostic_source_files(errors[i], &factory, &mut cache);
+    // A one-shot CLI task already formatted each error into its output buffer. Only the pretty summary can still
+    // need the files. Resolve it before releasing the program and keep no pointers into its regions.
+    pub(crate) fn finish_diagnostics(&self, pretty: bool) {
+        let errors = std::mem::take(&mut *self.errors.lock().unwrap());
+        if pretty && !errors.is_empty() {
+            self.result.lock().unwrap().as_mut().unwrap().summary =
+                ErrorSummary::from_diagnostics(&errors);
         }
-    }
-
-    pub(crate) fn free_built_program(
-        program: P<tsrs_incremental::Program>,
-        regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
-    ) {
-        let compiler_program = program.get_program();
-        // SAFETY: nothing reads the incremental program or its snapshot again (see above; it was not made for the test
-        // harness, `frees_built_programs`).
-        unsafe { tsrs_incremental::Program::drop_replaced(program) };
-        // SAFETY: a full build (`new_program`; batch builds never reuse a program), so it shares nothing with another
-        // version, and no checker handle of it is held once its task is built.
-        unsafe { tsrs_compiler::free_unshared_program(compiler_program) };
-        // The diagnostics were detached in `build_or_clean_project` before this runs, so the loader regions can be
-        // dropped regardless of whether any diagnostics were reported.
-        drop(regions);
     }
 
     // tsrs-only (watch mode): adds the files the task's program, its last full build's processed-file data and the
     // diagnostics its snapshot keeps refer to (`Orchestrator::free_unreachable_watch_data`).
     pub(crate) fn add_live_watch_files(&self, live: &mut rustc_hash::FxHashSet<usize>) {
-        if let Some(program) = *self.watch_program.lock().unwrap() {
+        if let Some(program) = self.watch_program() {
             live.extend(program.get_source_files().iter().map(|f| f.addr()));
         }
         if let Some(full_build) = &*self.watch_full_build.lock().unwrap() {
             live.extend(full_build.files.iter().map(|f| f.addr()));
         }
-        let kept = self.watch_incremental.lock().unwrap().as_ref().map(|&(program, _)| program);
-        let program = kept.or_else(|| self.result.lock().unwrap().as_ref().and_then(|r| r.program));
+        let kept = self.watch_incremental_program();
+        let program =
+            kept.or_else(|| self.result.lock().unwrap().as_ref().and_then(|r| r.program.clone()));
         if let Some(program) = program {
             program.for_each_diagnostic_file(&mut |f| {
                 live.insert(f.addr());
@@ -704,15 +618,14 @@ impl BuildTask {
     fn old_watch_state(
         &self,
         orchestrator: &Orchestrator,
-        kept: P<tsrs_incremental::Program>,
-    ) -> Option<&'static tsrs_compiler::Program> {
+        kept: &tsrs_incremental::Program,
+    ) -> Option<Arc<tsrs_compiler::Program>> {
         if orchestrator.opts.command.build_options.force.is_true()
             || !self.resolved().content_mappers().is_empty()
         {
             return None;
         }
-        let previous = self.watch_program()?;
-        kept.compiler_program().is_some_and(|p| std::ptr::eq(p, previous)).then_some(previous)
+        kept.program.clone()
     }
 
     // tsrs-only (watch mode): `previous` with the one file that changed reparsed (`reuse_program`), when the change
@@ -720,11 +633,11 @@ impl BuildTask {
     fn reuse_watch_program(
         &self,
         orchestrator: &Orchestrator,
-        previous: &'static tsrs_compiler::Program,
+        previous: &tsrs_compiler::Program,
         compiler_host: &Arc<dyn tsrs_compiler::CompilerHost>,
         changes: Option<&[(Path, tsrs_fswatch::EventKind)]>,
         unbuilt: Option<&FxHashMap<Path, tsrs_fswatch::EventKind>>,
-    ) -> Option<&'static tsrs_compiler::Program> {
+    ) -> Option<Arc<tsrs_compiler::Program>> {
         let changed =
             self.single_changed_file(orchestrator, previous, &**compiler_host, changes?, unbuilt?)?;
         // The config of a referenced project was read again since `previous` was built (`reset_config`, or a new file
@@ -760,7 +673,7 @@ impl BuildTask {
     fn single_changed_file(
         &self,
         orchestrator: &Orchestrator,
-        previous: &'static tsrs_compiler::Program,
+        previous: &tsrs_compiler::Program,
         compiler_host: &dyn tsrs_compiler::CompilerHost,
         changes: &[(Path, tsrs_fswatch::EventKind)],
         unbuilt: &FxHashMap<Path, tsrs_fswatch::EventKind>,
@@ -873,12 +786,7 @@ impl BuildTask {
     }
 
     // buildtask.go:225
-    fn compile_and_emit(
-        &'static self,
-        ctx: &Context,
-        orchestrator: &'static Orchestrator,
-        path: &Path,
-    ) {
+    fn compile_and_emit(&self, ctx: &Context, orchestrator: &Orchestrator, path: &Path) {
         self.errors.lock().unwrap().clear();
         let build_options = &orchestrator.opts.command.build_options;
         if build_options.verbose.is_true() {
@@ -893,7 +801,7 @@ impl BuildTask {
         let host = orchestrator.host();
         compile_times.config_time =
             host.config_times.lock().unwrap().get(path).copied().unwrap_or_default();
-        let sys = orchestrator.opts.sys;
+        let sys = &*orchestrator.opts.sys;
         let build_info_read_start = tsc::DiagnosticTimer::new(
             sys,
             self.resolved().compiler_options().unwrap().diagnostics_enabled(),
@@ -908,7 +816,7 @@ impl BuildTask {
         let builder = Arc::clone(&self.result.lock().unwrap().as_ref().unwrap().builder);
         let trace_builder = Arc::clone(&builder);
         let compiler_host: Arc<dyn tsrs_compiler::CompilerHost> = Arc::new(CompilerHostImpl {
-            host,
+            host: Arc::clone(&orchestrator.host),
             trace: tsc::get_trace_with_writer_from_sys(
                 Arc::new(move |t: &str| trace_builder.lock().unwrap().push_str(t)),
                 false,
@@ -917,13 +825,8 @@ impl BuildTask {
             content_mapper_project,
         });
         let watch = orchestrator.opts.command.compiler_options.watch.is_true();
-        // The region of the diagnostics the kept snapshot keeps goes after the new snapshot copied those it keeps.
-        let (kept, kept_diagnostics) =
-            match watch.then(|| self.watch_incremental.lock().unwrap().take()).flatten() {
-                Some((kept, region)) => (Some(kept), region),
-                None => (None, None),
-            };
-        let previous = kept.and_then(|kept| self.old_watch_state(orchestrator, kept));
+        let kept = watch.then(|| self.watch_incremental_program()).flatten();
+        let previous = kept.as_deref().and_then(|kept| self.old_watch_state(orchestrator, kept));
         let mut old_program = None;
         if !build_options.force.is_true() {
             old_program = match previous {
@@ -943,7 +846,7 @@ impl BuildTask {
         // Every build takes the cycle's changes; those of earlier cycles stay until a program is built.
         let changes = self.watch_changes.lock().unwrap().take();
         let unbuilt = self.unbuilt_watch_changes.lock().unwrap().clone();
-        let reused = previous.and_then(|previous| {
+        let reused = previous.as_deref().and_then(|previous| {
             self.reuse_watch_program(
                 orchestrator,
                 previous,
@@ -963,11 +866,11 @@ impl BuildTask {
                 program_options.canonical_diagnostics = orchestrator.uses_canonical_diagnostics();
                 // Watch mode frees the program when the task builds again (`replace_watch_program`), with the diagnostics
                 // its checkers make: the task's errors are cleared first, and the snapshot that keeps some copies them.
-                // Other CLI builds free it once the task is built (`free_built_program`); the diagnostics stay.
+                // One-shot CLI builds keep only formatted output and an owned summary (`finish_diagnostics`).
                 let frees = watch || orchestrator.frees_built_programs();
                 program_options.checker_regions = frees;
                 program_options.checker_diagnostic_regions =
-                    watch && orchestrator.opts.testing.is_none();
+                    frees && orchestrator.opts.testing.is_none();
                 regions = frees.then(|| Arc::new(tsrs_compiler::ProgramRegions::default()));
                 program_options.regions.clone_from(&regions);
                 if orchestrator.builder_count() > 1 {
@@ -999,40 +902,17 @@ impl BuildTask {
             sys,
             self.resolved().compiler_options().unwrap().diagnostics_enabled(),
         );
-        // The harness reads the old snapshot's diagnostics, which the new one shares (`copy_diagnostics`).
-        let snapshot_diagnostics =
-            (watch && orchestrator.opts.testing.is_none()).then(|| Region::new_scratch(64 << 10));
-        let incremental_program = {
-            // The diagnostics the snapshot recomputes for the new program (`repopulate_diagnostics_of_file`).
-            let _route = snapshot_diagnostics.as_ref().map(Region::route_diagnostics);
-            tsrs_incremental::new_program(
-                program,
-                old_program,
-                Box::new(IncrementalHost(host)),
-                Some(std::time::Instant::now),
-                orchestrator.opts.testing.is_some(),
-            )
-        };
-        if let Some(region) = &snapshot_diagnostics {
-            let _scope = region.enter();
-            incremental_program.copy_diagnostics();
-            if let Some(old_program) = old_program {
-                // SAFETY: `incremental_program` was made from it, and nothing else holds it: it is the task's kept
-                // state (taken above) or was read from the build info for this build alone.
-                unsafe { tsrs_incremental::Program::drop_replaced(old_program) };
-            }
-            if let Some(kept) = kept
-                && old_program != Some(kept)
-            {
-                // SAFETY: the task's kept state, taken above, which nothing else holds, and which this build did not
-                // use.
-                unsafe { tsrs_incremental::Program::drop_replaced(kept) };
-            }
-        }
+        let incremental_program = tsrs_incremental::new_program(
+            Arc::clone(&program),
+            old_program,
+            Box::new(IncrementalHost(Arc::clone(&orchestrator.host))),
+            Some(std::time::Instant::now),
+            orchestrator.opts.testing.is_some(),
+        );
         {
             let mut result = self.result.lock().unwrap();
             let result = result.as_mut().unwrap();
-            result.program = Some(incremental_program);
+            result.program = Some(Arc::clone(&incremental_program));
             if !watch {
                 result.program_regions.clone_from(&regions);
             }
@@ -1040,17 +920,10 @@ impl BuildTask {
         compile_times.changes_compute_time = changes_compute_start.elapsed();
         if watch {
             // After the incremental program is made: its snapshot reads the program it replaces.
-            self.replace_watch_program(
-                orchestrator,
-                program,
-                incremental_program,
-                snapshot_diagnostics,
-                kept_diagnostics,
-                regions,
-            );
+            self.replace_watch_program(orchestrator, Arc::clone(&incremental_program), regions);
         }
 
-        let this: &'static BuildTask = self;
+        let this = self;
         let report_diagnostic: tsc::DiagnosticReporter =
             Box::new(move |d| this.report_diagnostic(d));
         let report_error_summary = tsc::quiet_diagnostics_reporter();
@@ -1068,13 +941,13 @@ impl BuildTask {
             ctx,
             &EmitInput {
                 sys,
-                program,
+                program: &program,
                 config: self.resolved(),
                 report_diagnostic: &report_diagnostic,
                 format_diagnostic: None,
                 report_error_summary: &report_error_summary,
                 compile_times,
-                incremental: Some(incremental_program),
+                incremental: Some(&incremental_program),
                 writer: Some(&writer),
                 write_file: Some(&write_file),
                 testing: orchestrator.opts.testing,
@@ -1593,7 +1466,7 @@ impl BuildTask {
             }
 
             // Check if tsbuildinfo path is shared, then we need to rebuild
-            if self.has_conflicting_build_info(upstream.task) {
+            if self.has_conflicting_build_info(&upstream.task) {
                 // We have an output older than an upstream output - we are out of date
                 return UpToDateStatus::with(
                     UpToDateStatusType::InputFileNewer,
@@ -2002,7 +1875,7 @@ impl BuildTask {
     }
 
     // buildtask.go:870
-    fn has_conflicting_build_info(&self, upstream: P<BuildTask>) -> bool {
+    fn has_conflicting_build_info(&self, upstream: &BuildTask) -> bool {
         let a = self.build_info_entry.lock().unwrap();
         let b = upstream.build_info_entry.lock().unwrap();
         if let (Some(a), Some(b)) = (a.as_ref(), b.as_ref()) {
@@ -2054,6 +1927,7 @@ impl BuildTask {
                         .as_ref()
                         .unwrap()
                         .program
+                        .as_ref()
                         .unwrap()
                         .has_changed_dts_file();
                     self.on_build_info_emit(

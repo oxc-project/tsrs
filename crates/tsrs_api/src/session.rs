@@ -5,9 +5,9 @@
 //   reference; every in-flight request that resolves the handle holds another. The underlying
 //   `tsrs_project::Snapshot` reference is dropped (`Snapshot::deref`) only when the last `Arc` goes
 //   away, so a `release` racing with a query never frees regions the query is still reading.
-// - Programs, source files, symbols and types are region-owned (`P<T>` / `&'static`): they may only be
-//   reached through a live `SnapshotData` and are never exposed as addresses. Wire handles are the
-//   pinned Go IDs (snapshot ids, project handles, symbol/type/signature ids, node handles).
+// - Each program owns its compiler state and file regions. Checker requests retain the program,
+//   while standalone source-file requests hold a parse-cache lease. Wire handles identify the
+//   exact snapshot, file, symbol, type or signature using the pinned Go IDs.
 
 use rustc_hash::FxHashMap;
 use std::sync::Weak;
@@ -29,6 +29,7 @@ use crate::program::DiagnosticKind;
 use crate::wire::{Obj, Params};
 
 pub type SnapshotID = u64;
+type SnapshotRegistry = FxHashMap<SnapshotID, (Arc<SnapshotData>, usize)>;
 
 static SESSION_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -90,7 +91,7 @@ impl Drop for SnapshotData {
 
 impl SnapshotData {
     /// Go `snapshotData.getProgram`.
-    pub fn get_program(&self, project_handle: ProjectHandle) -> ApiResult<&'static Program> {
+    pub fn get_program(&self, project_handle: ProjectHandle) -> ApiResult<std::sync::Arc<Program>> {
         let proj = self.get_project(project_handle)?;
         proj.get_program().ok_or_else(|| ApiError::client("project has no program"))
     }
@@ -121,9 +122,9 @@ pub struct Session {
     pub(crate) parse_config_host: crate::config::ApiParseConfigHost,
     binary_responses: bool,
     /// Registered snapshots with their API reference count (Go `snapshotData.refCount`).
-    snapshots: RwLock<FxHashMap<SnapshotID, (Arc<SnapshotData>, usize)>>,
+    /// `None` after close. Publication and closing share the same lock.
+    snapshots: RwLock<Option<SnapshotRegistry>>,
     conn: Mutex<Option<Arc<dyn ClientConn>>>,
-    closed: Mutex<bool>,
     pub(crate) batch_pages: Mutex<FxHashMap<String, Vec<String>>>,
     pub(crate) module_resolvers: crate::module_resolution::ModuleResolvers,
     /// The session's base filesystem (Go `Session.FS()`), shared with resolver hosts.
@@ -206,9 +207,8 @@ impl Session {
             language_server: Mutex::new(LanguageServerState::default()),
             parse_config_host,
             binary_responses,
-            snapshots: RwLock::new(FxHashMap::default()),
+            snapshots: RwLock::new(Some(SnapshotRegistry::default())),
             conn: Mutex::new(None),
-            closed: Mutex::new(false),
             batch_pages: Mutex::new(FxHashMap::default()),
             next_batch_page: AtomicU64::new(0),
             module_resolvers: crate::module_resolution::ModuleResolvers::default(),
@@ -294,14 +294,13 @@ impl Session {
 
     /// Releases every registered snapshot (Go `Session.Close`). Idempotent; requests after close fail.
     pub fn close(&self) {
-        let mut closed = self.closed.lock().unwrap();
-        if *closed {
+        // Withdraw the registry before cleanup. An in-flight request cannot
+        // publish its snapshot after this point. Drop entries outside the lock.
+        let Some(all) = self.snapshots.write().unwrap().take() else {
             return;
-        }
-        *closed = true;
+        };
         self.release_language_server_refs();
         self.source_files.release_all_leases();
-        let all: Vec<_> = self.snapshots.write().unwrap().drain().collect();
         drop(all);
 
         // Go `ownsSnapshotHost`: only a standalone session (no project session) owns its snapshot host.
@@ -350,12 +349,20 @@ impl Session {
         state.created_programs.clear();
     }
 
+    pub(crate) fn ensure_open(&self) -> ApiResult<()> {
+        if self.snapshots.read().unwrap().is_none() {
+            return Err(ApiError::client("session is closed"));
+        }
+        Ok(())
+    }
+
     /// Go `getSnapshotData`: resolves a client snapshot handle, pinning it for the caller.
     pub fn snapshot_data(&self, handle: SnapshotID) -> ApiResult<Arc<SnapshotData>> {
         self.snapshots
             .read()
             .unwrap()
-            .get(&handle)
+            .as_ref()
+            .and_then(|snapshots| snapshots.get(&handle))
             .map(|(sd, _)| Arc::clone(sd))
             .ok_or_else(|| ApiError::client(format!("snapshot {handle} not found")))
     }
@@ -367,29 +374,32 @@ impl Session {
         snapshot: Arc<Snapshot>,
         open_state: OpenState,
         file_system: Option<Arc<crate::requestfs::RequestFileSystem>>,
-    ) -> SnapshotID {
+    ) -> ApiResult<()> {
         let handle = snapshot.id();
-        let mut snapshots = self.snapshots.write().unwrap();
+        // Acquire ownership before locking. Both a duplicate and a rejected
+        // registration release the incoming reference after unlocking.
+        let sd = SnapshotData {
+            snapshot,
+            file_system,
+            open_state,
+            checker_state: CheckerSnapshotState::default(),
+        };
+        let mut registry = self.snapshots.write().unwrap();
+        let snapshots = registry.as_mut().ok_or_else(|| ApiError::client("session is closed"))?;
         if let Some(entry) = snapshots.get_mut(&handle) {
-            // The stored data already holds a project reference; drop the caller's.
-            snapshot.deref();
             entry.1 += 1;
         } else {
-            let sd = Arc::new(SnapshotData {
-                snapshot,
-                file_system,
-                open_state,
-                checker_state: CheckerSnapshotState::default(),
-            });
-            snapshots.insert(handle, (sd, 1));
+            snapshots.insert(handle, (Arc::new(sd), 1));
         }
-        handle
+        Ok(())
     }
 
     /// Go `releaseSnapshot`. The project snapshot is dereferenced when the last in-flight user drops its `Arc`.
     pub(crate) fn release_snapshot(&self, handle: SnapshotID) -> ApiResult<()> {
         let removed = {
-            let mut snapshots = self.snapshots.write().unwrap();
+            let mut registry = self.snapshots.write().unwrap();
+            let snapshots =
+                registry.as_mut().ok_or_else(|| ApiError::client("session is closed"))?;
             let Some(entry) = snapshots.get_mut(&handle) else {
                 return Err(ApiError::client(format!("snapshot {handle} not found")));
             };
@@ -486,9 +496,7 @@ impl Session {
     ) -> ApiResult<Response> {
         // Raw payload and exact number literals of this request, for the objects of this params tree (by address).
         let _request = crate::predecode::enter_request(raw, lexemes, params);
-        if *self.closed.lock().unwrap() {
-            return Err(ApiError::client("session is closed"));
-        }
+        self.ensure_open()?;
         if owner == Owner::Checker {
             return checker::handle(self, method, params)
                 .unwrap_or_else(|| Err(ApiError::unsupported(method)));

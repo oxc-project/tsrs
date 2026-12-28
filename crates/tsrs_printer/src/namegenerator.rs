@@ -27,7 +27,7 @@ pub type GetTextOfNodeFn = Rc<dyn Fn(&mut NameGenerator, P<Node>) -> String>;
 
 #[derive(Default)]
 pub struct NameGenerator {
-    pub(crate) context: Option<P<EmitContext>>,
+    pub(crate) context: Option<Rc<EmitContext>>,
     pub(crate) is_file_level_unique_name_in_current_file: Option<IsFileLevelUniqueNameFn>, // callback for Printer.isFileLevelUniqueNameInCurrentFile
     pub(crate) get_text_of_node: Option<GetTextOfNodeFn>, // callback for Printer.getTextOfNode
     node_id_to_generated_name: Option<FxHashMap<NodeId, String>>, // Map of generated names for specific nodes
@@ -138,7 +138,7 @@ impl NameGenerator {
 
     // Generate the text for a generated identifier or private identifier
     pub(crate) fn generate_name(&mut self, name: P<Node>) -> String {
-        if let Some(context) = self.context
+        if let Some(context) = &self.context
             && let Some(auto_generate) = context.get_auto_generate_info(Some(name))
         {
             if auto_generate.flags.is_node() {
@@ -244,7 +244,7 @@ impl NameGenerator {
                     // NOTE: Go writes `!(g.Context == nil && g.Context.HasAutoGenerateInfo(name))`, which is always true
                     // when it does not panic.
                     if !(self.context.is_none()
-                        && self.context.unwrap().has_auto_generate_info(Some(name)))
+                        && self.context.as_ref().unwrap().has_auto_generate_info(Some(name)))
                     {
                         return self.generate_name_for_node(
                             name, false, /*privateName*/
@@ -378,7 +378,7 @@ impl NameGenerator {
     }
 
     fn make_name(&mut self, name: P<Node>) -> String {
-        if let Some(context) = self.context
+        if let Some(context) = &self.context
             && let Some(auto_generate) = context.get_auto_generate_info(Some(name))
         {
             match auto_generate.flags.kind() {

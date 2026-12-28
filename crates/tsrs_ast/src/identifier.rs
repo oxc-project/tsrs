@@ -1,337 +1,222 @@
 // Identifier node data (written by hand; tools/gen-ast/gen-ast.ts skips it).
 //
-// Go's `Identifier` holds `Text` and `FlowNodeBase.FlowNode`. Almost every identifier is made by the parser from a
-// token whose text is the slice of its file's text that ends where the identifier ends (on the private monorepo
-// 7.86M of 8.15M; the rest are missing identifiers, clones and synthesized names). Such an identifier keeps only the
-// text's length and the file's text index (`register_source_text`): the text is `source_text(index)[end - len..end]`
-// with `end` from the node's range. The index sits in the bits of the flow node until the binder sets one; from then
-// on it is read from the flow node (`FlowNode::text_index`: the binder made that flow node for the same file). So
-// flow node and text fit one word, and the node is 32 bytes instead of 40. Every other identifier stores its text
-// after the word (`IdentifierWithText`, 40 bytes as before).
-//
-// `text()` returns exactly the slice the parser had (same pointer and length), so nothing observable changes. The
-// range end of a compact identifier is fixed when it is created: `Node::set_loc` panics if it would change.
+// A source token is normally a slice ending at the node's end. Compressed
+// identifiers keep a typed handle to the file's slice and the length in six
+// spare header bits. Other names retain their own slice. Neither form needs
+// a process-wide registry or a particular flow node.
 
-use std::collections::hash_map::Entry;
-use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicUsize, Ordering::Relaxed};
-use std::sync::{LazyLock, Mutex};
+use tsrs_core::{OwnedCell, P, PackedStr, TextRange, undefined_text_range};
 
-use rustc_hash::FxHashMap;
-use tsrs_core::{OwnedCell, P, PackedStr, TextRange};
-
-use crate::ast::{Node, NodeAlloc, NodeFactory, NodePayload, clone_node};
+use crate::NodeDataTag;
+use crate::ast::{Node, NodeAlloc, NodeFactory, clone_node};
 use crate::flow::FlowNode;
-use crate::generated::NodeDataTag;
-use crate::kind::Kind;
 
-/// No source text: the text index of flow nodes the checker makes, and of parses whose text is not registered.
-pub const NO_SOURCE_TEXT: u32 = u32::MAX;
+/// A shared descriptor allocated with the source file. The parser can also
+/// run without one, for example when parsing an isolated entity name.
+#[derive(Clone, Copy, Default)]
+pub struct IdentifierSource(Option<P<&'static str>>);
 
-// Windows commits both tables up front, touched or not (2 MiB at this size, 16 MiB at the other).
-const SOURCE_TEXTS_CAP: usize = if cfg!(windows) { 1 << 17 } else { 1 << 20 };
-
-// Zero-initialized, so untouched pages cost nothing outside Windows. A text is registered by the thread that parses it,
-// before any identifier of it exists; other threads reach those identifiers only through the synchronization that
-// hands them the AST (end of the parse phase, the lazy JSDoc cache's lock), so relaxed accesses suffice.
-// Pointers and lengths live in separate arrays so `Identifier::text` packs 8 file pointers per cache line.
-static SOURCE_TEXT_PTRS: [AtomicPtr<u8>; SOURCE_TEXTS_CAP] =
-    [const { AtomicPtr::new(std::ptr::null_mut()) }; SOURCE_TEXTS_CAP];
-static SOURCE_TEXT_LENS: [AtomicUsize; SOURCE_TEXTS_CAP] =
-    [const { AtomicUsize::new(0) }; SOURCE_TEXTS_CAP];
-static SOURCE_TEXT_COUNT: AtomicU32 = AtomicU32::new(0);
-
-/// Registers a file's text for compact identifiers; `NO_SOURCE_TEXT` once the table is full (identifiers of later
-/// files then store their text).
-pub fn register_source_text(text: &'static str) -> u32 {
-    let Ok(index) = SOURCE_TEXT_COUNT
-        .try_update(Relaxed, Relaxed, |n| ((n as usize) < SOURCE_TEXTS_CAP).then(|| n + 1))
-    else {
-        return NO_SOURCE_TEXT;
-    };
-    SOURCE_TEXT_PTRS[index as usize].store(text.as_ptr().cast_mut(), Relaxed);
-    SOURCE_TEXT_LENS[index as usize].store(text.len(), Relaxed);
-    index
-}
-
-// Forgets the text of a file whose memory is about to be freed (language server regions): the table must not keep a
-// pointer into freed memory. The index is not reused.
-pub fn unregister_source_text(index: u32) {
-    if (index as usize) < SOURCE_TEXTS_CAP {
-        SOURCE_TEXT_LENS[index as usize].store(0, Relaxed);
-        SOURCE_TEXT_PTRS[index as usize].store(std::ptr::null_mut(), Relaxed);
+impl tsrs_core::frozen::SharedValue for IdentifierSource {
+    type Storage = tsrs_core::SharedCell<Option<P<&'static str>>>;
+    fn store_new(self) -> Self::Storage {
+        tsrs_core::SharedCell::new(self.0)
+    }
+    fn load_from(cell: &Self::Storage) -> Self {
+        Self(cell.get())
+    }
+    fn store_into(self, cell: &Self::Storage) {
+        cell.set(self.0);
+    }
+    fn swap_into(self, cell: &Self::Storage) -> Self {
+        Self(cell.replace(self.0))
     }
 }
 
-#[inline]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "from_utf8 re-validates the whole file text on every call: 291 G -> 1,247 G instructions, one checker (notes/lint-paydown-compiler.md)"
-)]
-fn source_text(index: u32) -> &'static str {
-    // SAFETY: the slot was stored from a `&'static str` by `register_source_text` (see the static's comment).
-    unsafe {
-        std::str::from_utf8_unchecked(std::slice::from_raw_parts(
-            // Relaxed: the source text is published before readers run (see the static's comment).
-            SOURCE_TEXT_PTRS[index as usize].load(Relaxed),
-            SOURCE_TEXT_LENS[index as usize].load(Relaxed),
-        ))
+impl IdentifierSource {
+    pub fn new(text: &'static str) -> Self {
+        Self(Some(P::new(text)))
     }
 }
 
-// The word: bits 0..45 the flow node (`P::pack`, like the node header's parent) or the text index, bits 45..62 the text length, bits 62..64 the mode.
-const SLOT_MASK: u64 = (1 << tsrs_core::PACK_BITS) - 1;
-const LEN_SHIFT: u32 = 45;
-const LEN_MAX: u64 = (1 << 17) - 1;
-const MODE_SHIFT: u32 = 62;
-/// Text from the source, no flow node; the slot is the text index.
-const MODE_SOURCE: u64 = 0;
-/// Text from the source; the slot is the flow node, which holds the text index.
-const MODE_SOURCE_FLOW: u64 = 1;
-/// Text stored after the word (`IdentifierWithText`); the slot is the flow node (0 = none).
-const MODE_TEXT: u64 = 2;
-/// Text from the source; the slot is the text index and the flow node (made for another text) is in `SIDE_FLOW`.
-const MODE_SOURCE_SIDE: u64 = 3;
+const STORED: u8 = 0;
+const STORED_FIXED: u8 = 63;
+// Preserve the range contract of the original 17-bit token length.
+const FIXED_END_LIMIT: usize = (1 << 17) - 1;
 
-// Flow nodes of compact identifiers whose text index differs from the identifier's, keyed by the identifier's
-// address. The binder only sets flow nodes it made for the file it binds, so this stays empty in practice.
-static SIDE_FLOW: LazyLock<Mutex<FxHashMap<usize, P<FlowNode>>>> = LazyLock::new(Default::default);
+trait IdentifierLayout {
+    type Text: IdentifierText;
+}
+
+impl IdentifierLayout for u32 {
+    type Text = P<&'static str>;
+}
+impl IdentifierLayout for usize {
+    type Text = PackedStr;
+}
+
+type Text = <tsrs_core::PKey as IdentifierLayout>::Text;
 
 pub struct Identifier {
-    word: OwnedCell<u64>,
+    flow: OwnedCell<Option<P<FlowNode>>>,
+    text: Text,
 }
 
-#[repr(C)]
-struct IdentifierWithText {
-    identifier: Identifier,
-    text: PackedStr,
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(
+    std::mem::size_of::<NodeAlloc<Identifier>>()
+        == if tsrs_core::COMPRESSED_PTRS { 32 } else { 40 }
+);
+
+#[cfg(target_pointer_width = "32")]
+const _: () = assert!(std::mem::size_of::<NodeAlloc<Identifier>>() <= 40);
+
+trait IdentifierText: Copy {
+    fn stored(text: &'static str, scratch: bool) -> Self;
+    fn source(file: P<&'static str>, text: &'static str, scratch: bool) -> (Self, u8);
+    fn read(self, node: &Node) -> &'static str;
+    fn len(self, node: &Node) -> usize;
 }
 
-impl NodePayload for IdentifierWithText {
-    const TAG: NodeDataTag = NodeDataTag::Identifier;
+impl IdentifierText for P<&'static str> {
+    #[inline]
+    fn stored(text: &'static str, scratch: bool) -> Self {
+        P::new_in(scratch, text)
+    }
+
+    #[inline]
+    fn source(file: P<&'static str>, text: &'static str, scratch: bool) -> (Self, u8) {
+        if (1..usize::from(STORED_FIXED)).contains(&text.len()) {
+            (file, text.len() as u8)
+        } else {
+            (Self::stored(text, scratch), STORED_FIXED)
+        }
+    }
+
+    #[inline]
+    fn read(self, node: &Node) -> &'static str {
+        let tag = node.identifier_text_tag();
+        let text = *self.get();
+        if tag == STORED || tag == STORED_FIXED {
+            return text;
+        }
+        let end = node.end().expect_source("source identifiers have source positions") as usize;
+        &text[end - tag as usize..end]
+    }
+
+    #[inline]
+    fn len(self, node: &Node) -> usize {
+        let tag = node.identifier_text_tag();
+        if tag == STORED || tag == STORED_FIXED { self.get().len() } else { tag as usize }
+    }
 }
 
-const _: () = assert!(std::mem::size_of::<NodeAlloc<Identifier>>() == 32);
+// A plain pointer occupies a full word. Use that word for the actual text.
+impl IdentifierText for PackedStr {
+    #[inline]
+    fn stored(text: &'static str, _: bool) -> Self {
+        Self::new(text)
+    }
 
-#[inline]
-fn flow_slot(flow: Option<P<FlowNode>>) -> u64 {
-    P::pack_opt(flow)
-}
+    #[inline]
+    fn source(_: P<&'static str>, text: &'static str, _: bool) -> (Self, u8) {
+        (Self::new(text), STORED_FIXED)
+    }
 
-#[inline]
-fn slot_flow(word: u64) -> Option<P<FlowNode>> {
-    // SAFETY: a nonzero flow slot was stored by `flow_slot` from a live `P<FlowNode>` (arena objects are never moved;
-    // a flow node is recycled only when nothing references it).
-    unsafe { P::unpack_opt(word) }
+    #[inline]
+    fn read(self, _: &Node) -> &'static str {
+        self.as_str()
+    }
+
+    #[inline]
+    fn len(self, _: &Node) -> usize {
+        self.as_str().len()
+    }
 }
 
 impl Identifier {
-    #[inline]
-    fn node(&self) -> &Node {
-        // SAFETY: identifiers are created only by `new_node` inside a `NodeAlloc` (`repr(C)`, header first), so the
-        // header lies at this offset before the data struct.
-        unsafe {
-            tsrs_core::ptr::arena_neighbor(
-                self,
-                -(std::mem::offset_of!(NodeAlloc<Identifier>, data) as isize),
-            )
-        }
-    }
-
-    #[inline]
-    fn mode(word: u64) -> u64 {
-        word >> MODE_SHIFT
-    }
-
-    /// The text index of a compact identifier (not `MODE_TEXT`).
-    #[inline]
-    fn text_index(word: u64) -> u32 {
-        if Self::mode(word) == MODE_SOURCE_FLOW {
-            slot_flow(word).unwrap().text_index()
-        } else {
-            (word & SLOT_MASK) as u32
-        }
-    }
-
-    #[inline]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "from_utf8 here: +1.6% instructions, one checker (notes/lint-paydown-compiler.md)"
-    )]
-    pub fn text(&self) -> &'static str {
-        let word = self.word.get();
-        if Self::mode(word) == MODE_TEXT {
-            return self.stored_text();
-        }
-        let Some(end) = self.node().end().source_offset() else {
-            self.text_slow();
-        };
-        let index = if Self::mode(word) == MODE_SOURCE_FLOW {
-            let Some(flow) = slot_flow(word) else {
-                self.text_slow();
-            };
-            flow.text_index()
-        } else {
-            (word & SLOT_MASK) as u32
-        };
-        let Some(slot) = SOURCE_TEXT_PTRS.get(index as usize) else {
-            self.text_slow();
-        };
-        let len = ((word >> LEN_SHIFT) & LEN_MAX) as usize;
-        let end = end as usize;
-        debug_assert!(end <= source_text(index).len() && len <= end);
-        // SAFETY: `new_source_identifier` checked that `end - len..end` is the token's text inside the registered
-        // text (so in bounds and on char boundaries), and `Node::set_loc` keeps the end from changing (the range of a
-        // node is written only there, or by the factory when it creates a node).
-        unsafe {
-            std::str::from_utf8_unchecked(std::slice::from_raw_parts(
-                // Relaxed: the source text is published before readers run (see `SOURCE_TEXT_PTRS`).
-                slot.load(Relaxed).add(end - len),
-                len,
-            ))
-        }
-    }
-
-    /// The cases `text` leaves out: a source identifier without a source end, without its flow node, or with an
-    /// unregistered text index. None can occur; kept out of line so `text` needs no stack frame.
-    #[cold]
-    #[inline(never)]
-    fn text_slow(&self) -> ! {
-        let word = self.word.get();
-        self.node().end().expect_source("source identifiers have source positions");
-        panic!("identifier text index {} is not registered", Self::text_index(word))
-    }
-
-    /// `text().len()`, without forming the text (a compact identifier keeps its length in the word).
-    #[inline]
-    pub fn text_len(&self) -> usize {
-        let word = self.word.get();
-        if Self::mode(word) == MODE_TEXT {
-            return self.stored_text().len();
-        }
-        ((word >> LEN_SHIFT) & LEN_MAX) as usize
-    }
-
-    #[cold]
-    fn stored_text(&self) -> &'static str {
-        // SAFETY: identifiers in `MODE_TEXT` were allocated as `IdentifierWithText` (`repr(C)`, identifier first).
-        unsafe { tsrs_core::ptr::arena_neighbor::<_, IdentifierWithText>(self, 0) }.text.as_str()
-    }
-
-    #[inline]
-    pub(crate) fn flow_node(&self) -> Option<P<FlowNode>> {
-        let word = self.word.get();
-        match Self::mode(word) {
-            MODE_SOURCE => None,
-            MODE_SOURCE_SIDE => self.side_flow(),
-            _ => slot_flow(word),
-        }
-    }
-
-    #[cold]
-    fn side_flow(&self) -> Option<P<FlowNode>> {
-        SIDE_FLOW.lock().unwrap().get(&(std::ptr::from_ref::<Identifier>(self) as usize)).copied()
-    }
-
-    pub(crate) fn set_flow_node(&self, flow: Option<P<FlowNode>>) {
-        let word = self.word.get();
-        let mode = Self::mode(word);
-        if mode == MODE_TEXT {
-            self.word.set(word & !SLOT_MASK | flow_slot(flow));
-            return;
-        }
-        let index = Self::text_index(word);
-        let len = word & (LEN_MAX << LEN_SHIFT);
-        if mode == MODE_SOURCE_SIDE {
-            SIDE_FLOW.lock().unwrap().remove(&(std::ptr::from_ref::<Identifier>(self) as usize));
-        }
-        let word = match flow {
-            None => (MODE_SOURCE << MODE_SHIFT) | len | index as u64,
-            Some(f) if f.text_index() == index => {
-                (MODE_SOURCE_FLOW << MODE_SHIFT) | len | flow_slot(flow)
-            }
-            Some(f) => {
-                match SIDE_FLOW
-                    .lock()
-                    .unwrap()
-                    .entry(std::ptr::from_ref::<Identifier>(self) as usize)
-                {
-                    Entry::Occupied(mut e) => *e.get_mut() = f,
-                    Entry::Vacant(e) => {
-                        e.insert(f);
-                    }
-                }
-                (MODE_SOURCE_SIDE << MODE_SHIFT) | len | index as u64
-            }
-        };
-        self.word.set(word);
-    }
-
-    /// Whether the text is derived from the node's range (see `Node::set_loc`).
-    #[inline]
-    fn is_source_text(&self) -> bool {
-        Self::mode(self.word.get()) != MODE_TEXT
-    }
-
     pub(crate) fn clone_node(&self, node: P<Node>, f: &NodeFactory) -> P<Node> {
-        clone_node(f.new_identifier(self.text()), node, &f.hooks)
+        clone_node(f.new_identifier(self.text.read(&node)), node, &f.hooks)
+    }
+}
+
+/// A checked view of an identifier. Keep its node so text decoding has the
+/// source range and the identifier payload stays reachable through the header.
+#[derive(Clone, Copy)]
+pub struct IdentifierRef<'a>(&'a Node);
+
+impl Node {
+    #[inline]
+    pub(crate) fn try_identifier(&self) -> Option<IdentifierRef<'_>> {
+        (self.data_tag() == NodeDataTag::Identifier).then_some(IdentifierRef(self))
+    }
+}
+
+impl<'a> IdentifierRef<'a> {
+    #[inline]
+    fn data(self) -> &'a Identifier {
+        self.0.payload::<Identifier>()
+    }
+
+    #[inline]
+    pub fn text(self) -> &'static str {
+        self.data().text.read(self.0)
+    }
+
+    #[inline]
+    pub fn text_len(self) -> usize {
+        IdentifierText::len(self.data().text, self.0)
+    }
+
+    #[inline]
+    pub(crate) fn flow_node(self) -> Option<P<FlowNode>> {
+        self.data().flow.get()
+    }
+
+    #[inline]
+    pub(crate) fn set_flow_node(self, flow: Option<P<FlowNode>>) {
+        self.data().flow.set(flow);
     }
 }
 
 impl NodeFactory {
     pub fn new_identifier(&self, text: &'static str) -> P<Node> {
         self.text_count.set(self.text_count.get() + 1);
-        self.new_identifier_with_text(text)
+        self.new_stored_identifier(text, undefined_text_range())
     }
 
     // NewToken(Identifier) makes a zero-valued Identifier without counting text.
     pub(crate) fn new_identifier_token(&self) -> P<Node> {
-        self.new_identifier_with_text("")
+        self.new_stored_identifier("", undefined_text_range())
     }
 
-    fn new_identifier_with_text(&self, text: &'static str) -> P<Node> {
-        self.new_node(
-            Kind::Identifier,
-            IdentifierWithText {
-                identifier: Identifier { word: OwnedCell::new(MODE_TEXT << MODE_SHIFT) },
-                text: PackedStr::new(text),
-            },
-        )
+    fn new_stored_identifier(&self, text: &'static str, loc: TextRange) -> P<Node> {
+        let text = Text::stored(text, self.is_scratch());
+        self.new_identifier_node(Identifier { text, flow: OwnedCell::new(None) }, STORED, loc)
     }
 
-    /// `new_identifier` for a token of the text registered as `text_index`, spanning `loc`: when `text` is the
-    /// slice of that text that ends at `loc.end()`, the identifier keeps only its length. Sets the range, which can
-    /// then not change its end.
+    /// Keep the source range end fixed when the text is the original token slice.
     pub fn new_source_identifier(
         &self,
         text: &'static str,
-        text_index: u32,
+        source: IdentifierSource,
         loc: TextRange,
     ) -> P<Node> {
         let end = loc.end().expect_source("source identifiers have source positions") as usize;
-        let from_source = text_index != NO_SOURCE_TEXT && text.len() as u64 <= LEN_MAX && {
-            let file = source_text(text_index);
-            end <= file.len()
-                && text.len() <= end
-                && std::ptr::eq(file.as_ptr().wrapping_add(end - text.len()), text.as_ptr())
-        };
-        if !from_source {
-            let node = self.new_identifier(text);
-            node.loc.set(loc);
-            return node;
-        }
         self.text_count.set(self.text_count.get() + 1);
-        let node = self.new_node(
-            Kind::Identifier,
-            Identifier {
-                word: OwnedCell::new(
-                    (MODE_SOURCE << MODE_SHIFT)
-                        | ((text.len() as u64) << LEN_SHIFT)
-                        | text_index as u64,
-                ),
-            },
-        );
-        node.loc.set(loc);
-        node
+        if let Some(file) = source.0
+            && text.len() <= FIXED_END_LIMIT
+            && end <= file.get().len()
+            && text.len() <= end
+            && std::ptr::eq(file.get().as_ptr().wrapping_add(end - text.len()), text.as_ptr())
+        {
+            let (text, tag) = Text::source(file, text, self.is_scratch());
+            return self.new_identifier_node(
+                Identifier { text, flow: OwnedCell::new(None) },
+                tag,
+                loc,
+            );
+        }
+        self.new_stored_identifier(text, loc)
     }
 }
 
@@ -339,7 +224,7 @@ impl NodeFactory {
 #[cold]
 pub(crate) fn check_source_identifier_loc(node: &Node, loc: TextRange) {
     assert!(
-        !node.as_identifier().is_source_text(),
+        node.identifier_text_tag() == STORED,
         "the range end of identifier {:?} cannot change ({:?} -> {:?})",
         node.as_identifier().text(),
         node.end(),

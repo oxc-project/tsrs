@@ -204,7 +204,8 @@ impl InlayHintState<'_> {
             if ast::is_spread_element(arg) {
                 let spread_type = self.checker.get_type_at_location(arg.expression().unwrap());
                 if spread_type.is_tuple_type() {
-                    let tuple_type = spread_type.target().unwrap().as_tuple_type();
+                    let target = spread_type.target().unwrap();
+                    let tuple_type = target.as_tuple_type();
                     spread_args = get_required_tuple_element_count(tuple_type);
                     // Optional or variable tuple elements make subsequent positional hints ambiguous.
                     has_uncertain_tuple_spread = has_uncertain_tuple_spread
@@ -1081,7 +1082,8 @@ impl InlayHintState<'_> {
 
         let rest_type = self.checker.get_type_of_symbol(rest_parameter);
         if rest_type.is_tuple_type() {
-            let tuple_type = rest_type.target().unwrap().as_tuple_type();
+            let target = rest_type.target().unwrap();
+            let tuple_type = target.as_tuple_type();
             let element_infos = tuple_type.element_infos();
             let mut index = pos - param_count;
             let rest_argument_count =
@@ -1200,7 +1202,7 @@ impl InlayHintState<'_> {
         }
 
         // Go ranges over the (possibly nil) sequence; arguments are never JsxText.
-        let ranges = get_leading_comment_ranges_of_node(node, self.file).unwrap();
+        let ranges = get_leading_comment_ranges_of_node(node, &self.file).unwrap();
         let file_text = self.file.text();
         ranges.into_iter().any(|r| {
             let comment_text =

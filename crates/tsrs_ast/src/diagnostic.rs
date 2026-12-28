@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::hash_map::Entry;
@@ -8,7 +10,11 @@ use tsrs_core::tspath::Path;
 use tsrs_core::{OwnedCell, P, ResolutionMode, TextRange, alloc_slice, alloc_str};
 use tsrs_diagnostics::{self as diagnostics, Category, Key, Message};
 
-use crate::{Kind, NodeFactory, SourceFile};
+use crate::SourceFile;
+
+#[derive(Clone, Copy, Debug)]
+struct DiagnosticCategory(Category);
+tsrs_core::shared_scalar!(DiagnosticCategory);
 
 // RepopulateDiagnosticKind indicates the kind of repopulation for a diagnostic chain entry.
 #[repr(i32)]
@@ -28,19 +34,41 @@ pub struct RepopulateDiagnosticInfo {
     pub package_name: String,
 }
 
-// Diagnostic
+// Retain a catalog entry directly. A runtime message belongs to the
+// diagnostic and can be shared by its shallow clones.
+#[derive(Clone)]
+pub enum DiagnosticMessage {
+    Catalog(&'static Message),
+    Runtime(std::sync::Arc<Message>),
+}
+
+impl From<&'static Message> for DiagnosticMessage {
+    fn from(message: &'static Message) -> Self {
+        Self::Catalog(message)
+    }
+}
+
+impl std::ops::Deref for DiagnosticMessage {
+    type Target = Message;
+    fn deref(&self) -> &Message {
+        match self {
+            Self::Catalog(message) => message,
+            Self::Runtime(message) => message,
+        }
+    }
+}
 
 pub struct Diagnostic {
     file: OwnedCell<Option<P<SourceFile>>>,
     loc: OwnedCell<Option<TextRange>>,
     code: i32,
-    category: OwnedCell<Category>,
+    category: OwnedCell<DiagnosticCategory>,
     // source, when non-empty, is a custom prefix (e.g. a content mapper's name) shown instead of "TS"
     // before the code. It marks the diagnostic as coming from an external source whose ranges point
     // into the file's original, untransformed text.
     source: OwnedCell<&'static str>,
     // Original message; may be nil.
-    message: Option<&'static Message>,
+    message: Option<DiagnosticMessage>,
     // messageText is an already-localized message used when message is nil, e.g. a diagnostic
     // deserialized from an external process that owns its own localization.
     message_text: OwnedCell<&'static str>,
@@ -53,7 +81,7 @@ pub struct Diagnostic {
     reports_unnecessary: bool,
     reports_deprecated: bool,
     skipped_on_no_emit: OwnedCell<bool>,
-    repopulate_info: OwnedCell<Option<&'static RepopulateDiagnosticInfo>>,
+    repopulate_info: OwnedCell<Option<P<RepopulateDiagnosticInfo>>>,
 }
 
 impl Diagnostic {
@@ -80,15 +108,15 @@ impl Diagnostic {
         self.code
     }
     pub fn category(&self) -> Category {
-        self.category.get()
+        self.category.get().0
     }
-    pub fn source(&self) -> &'static str {
+    pub fn source(&self) -> &str {
         self.source.get()
     }
-    pub fn message(&self) -> Option<&'static Message> {
-        self.message
+    pub fn message(&self) -> Option<&Message> {
+        self.message.as_deref()
     }
-    pub fn message_text(&self) -> &'static str {
+    pub fn message_text(&self) -> &str {
         self.message_text.get()
     }
     pub fn message_key(&self) -> Key {
@@ -97,10 +125,10 @@ impl Diagnostic {
     pub fn message_args(&self) -> &[String] {
         &self.message_args
     }
-    pub fn message_chain(&self) -> &'static [P<Diagnostic>] {
+    pub fn message_chain(&self) -> &[P<Diagnostic>] {
         self.message_chain.get()
     }
-    pub fn related_information(&self) -> &'static [P<Diagnostic>] {
+    pub fn related_information(&self) -> &[P<Diagnostic>] {
         self.related_information.get()
     }
     pub fn reports_unnecessary(&self) -> bool {
@@ -112,7 +140,7 @@ impl Diagnostic {
     pub fn skipped_on_no_emit(&self) -> bool {
         self.skipped_on_no_emit.get()
     }
-    pub fn repopulate_info(&self) -> Option<&'static RepopulateDiagnosticInfo> {
+    pub fn repopulate_info(&self) -> Option<P<RepopulateDiagnosticInfo>> {
         self.repopulate_info.get()
     }
 
@@ -123,7 +151,7 @@ impl Diagnostic {
         self.loc.set(loc.is_valid().then_some(loc));
     }
     pub fn set_category(&self, category: Category) {
-        self.category.set(category);
+        self.category.set(DiagnosticCategory(category));
     }
     pub fn set_skipped_on_no_emit(&self) {
         self.skipped_on_no_emit.set(true);
@@ -131,7 +159,7 @@ impl Diagnostic {
     pub fn set_repopulate_info(&self, info: RepopulateDiagnosticInfo) {
         // A later incremental build can read this record after the checker's scratch region is gone.
         let _outer = tsrs_core::arena::escape_for_diagnostic();
-        self.repopulate_info.set(Some(tsrs_core::alloc(info)));
+        self.repopulate_info.set(Some(P::new(info)));
     }
 }
 
@@ -218,7 +246,7 @@ impl DiagnosticExt for P<Diagnostic> {
             code: self.code,
             category: OwnedCell::new(self.category.get()),
             source: OwnedCell::new(self.source.get()),
-            message: self.message,
+            message: self.message.clone(),
             message_text: OwnedCell::new(self.message_text.get()),
             message_key: self.message_key,
             message_args: self.message_args.clone(),
@@ -240,15 +268,24 @@ impl DiagnosticExt for P<Diagnostic> {
             self.message_chain.get().iter().map(|d| d.copy_deep()).collect();
         let related_information: Vec<P<Diagnostic>> =
             self.related_information.get().iter().map(|d| d.copy_deep()).collect();
+        // Catalog messages are static. Ad hoc messages and keys read from build info can belong
+        // to the previous snapshot's region, even when their Rust types say `'static`.
+        let message = self
+            .message
+            .as_ref()
+            .map(|msg| if msg.code() == -1 { new_ad_hoc_message(msg.text()) } else { msg.clone() });
+        let message_key = message
+            .as_deref()
+            .map_or_else(|| Key(alloc_str(self.message_key.as_str())), Message::key);
         P::new(Diagnostic {
             file: OwnedCell::new(self.file.get()),
             loc: OwnedCell::new(self.loc.get()),
             code: self.code,
             category: OwnedCell::new(self.category.get()),
             source: OwnedCell::new(alloc_str(self.source.get())),
-            message: self.message,
+            message,
             message_text: OwnedCell::new(alloc_str(self.message_text.get())),
-            message_key: self.message_key,
+            message_key,
             message_args: self.message_args.clone(),
             js_arg_mask: OwnedCell::new(self.js_arg_mask.get()),
             message_chain: OwnedCell::new(alloc_slice(&message_chain)),
@@ -257,80 +294,10 @@ impl DiagnosticExt for P<Diagnostic> {
             reports_deprecated: self.reports_deprecated,
             skipped_on_no_emit: OwnedCell::new(self.skipped_on_no_emit.get()),
             repopulate_info: OwnedCell::new(
-                self.repopulate_info.get().map(|info| tsrs_core::alloc(info.clone())),
+                self.repopulate_info.get().map(|info| P::new((*info).clone())),
             ),
         })
     }
-}
-
-/// tsrs-only: a lightweight `SourceFile` copy that keeps only what the diagnostic writer and error summary
-/// need (file name, text, and the lazily-computed line map).  It does not keep the original AST, binder
-/// data, or checker state, so a project whose diagnostics are converted with this can have its loader
-/// regions freed.
-fn detached_source_file_for_diagnostic(
-    file: P<SourceFile>,
-    factory: &NodeFactory,
-    cache: &mut FxHashMap<P<SourceFile>, P<SourceFile>>,
-) -> P<SourceFile> {
-    if let Some(copy) = cache.get(&file) {
-        return *copy;
-    }
-    let text = alloc_str(file.original_text());
-    let opts = file.parse_options().clone();
-    let statements = factory.new_node_list(vec![]);
-    let end_of_file_token = factory.new_token(Kind::EndOfFile);
-    let copy =
-        factory.new_source_file(opts, text, statements, end_of_file_token).as_source_file_p();
-    cache.insert(file, copy);
-    copy
-}
-
-/// tsrs-only: detach a diagnostic from its original source files.
-///
-/// Replace every `SourceFile` reference in `diagnostic` (and its message chain / related information)
-/// with a minimal copy allocated in the current region.  After this the diagnostic no longer depends
-/// on the program region that originally parsed the file, so that region can be dropped.
-#[expect(
-    clippy::implicit_hasher,
-    reason = "FxHashMap is the project-wide hash map; callers always use it, and generalizing would add noise for this tsrs-only helper."
-)]
-pub fn detach_diagnostic_source_files(
-    diagnostic: P<Diagnostic>,
-    factory: &NodeFactory,
-    cache: &mut FxHashMap<P<SourceFile>, P<SourceFile>>,
-) -> P<Diagnostic> {
-    let file =
-        diagnostic.file().map(|file| detached_source_file_for_diagnostic(file, factory, cache));
-    let message_chain: Vec<P<Diagnostic>> = diagnostic
-        .message_chain()
-        .iter()
-        .map(|&d| detach_diagnostic_source_files(d, factory, cache))
-        .collect();
-    let related_information: Vec<P<Diagnostic>> = diagnostic
-        .related_information()
-        .iter()
-        .map(|&d| detach_diagnostic_source_files(d, factory, cache))
-        .collect();
-    P::new(Diagnostic {
-        file: OwnedCell::new(file),
-        loc: OwnedCell::new(diagnostic.loc()),
-        code: diagnostic.code(),
-        category: OwnedCell::new(diagnostic.category()),
-        source: OwnedCell::new(alloc_str(diagnostic.source())),
-        message: diagnostic.message(),
-        message_text: OwnedCell::new(alloc_str(diagnostic.message_text())),
-        message_key: diagnostic.message_key(),
-        message_args: diagnostic.message_args().to_vec(),
-        js_arg_mask: OwnedCell::new(diagnostic.js_arg_mask.get()),
-        message_chain: OwnedCell::new(alloc_slice(&message_chain)),
-        related_information: OwnedCell::new(alloc_slice(&related_information)),
-        reports_unnecessary: diagnostic.reports_unnecessary(),
-        reports_deprecated: diagnostic.reports_deprecated(),
-        skipped_on_no_emit: OwnedCell::new(diagnostic.skipped_on_no_emit()),
-        repopulate_info: OwnedCell::new(
-            diagnostic.repopulate_info().map(|info| tsrs_core::alloc(info.clone())),
-        ),
-    })
 }
 
 impl Diagnostic {
@@ -339,7 +306,7 @@ impl Diagnostic {
         if self.message.is_none() && !self.message_text.get().is_empty() {
             return self.message_text.get().to_string();
         }
-        diagnostics::localize(self.message, self.message_key, &self.display_message_args())
+        diagnostics::localize(self.message(), self.message_key, &self.display_message_args())
     }
 
     // Raw text and arguments read back from JSON must never be interpreted as cooked values.
@@ -420,15 +387,22 @@ pub fn new_diagnostic(
     message: &'static Message,
     args: &[&dyn fmt::Display],
 ) -> P<Diagnostic> {
-    // Diagnostics outlive a scratch region (one file's emit) they are reported in.
+    diagnostic_with_message(file, loc.into(), message.into(), args)
+}
+
+fn diagnostic_with_message(
+    file: Option<P<SourceFile>>,
+    loc: Option<TextRange>,
+    message: DiagnosticMessage,
+    args: &[&dyn fmt::Display],
+) -> P<Diagnostic> {
     let _outer = tsrs_core::arena::escape_for_diagnostic();
     P::new(Diagnostic {
         file: OwnedCell::new(file),
-        loc: OwnedCell::new(loc.into().filter(|loc| loc.is_valid())),
+        loc: OwnedCell::new(loc.filter(|loc| loc.is_valid())),
         code: message.code(),
-        category: OwnedCell::new(message.category()),
+        category: OwnedCell::new(DiagnosticCategory(message.category())),
         source: OwnedCell::new(""),
-        message: Some(message),
         message_text: OwnedCell::new(""),
         message_key: message.key(),
         message_args: diagnostics::stringify_args(args),
@@ -437,6 +411,7 @@ pub fn new_diagnostic(
         related_information: OwnedCell::new(&[]),
         reports_unnecessary: message.reports_unnecessary(),
         reports_deprecated: message.reports_deprecated(),
+        message: Some(message),
         skipped_on_no_emit: OwnedCell::new(false),
         repopulate_info: OwnedCell::new(None),
     })
@@ -462,7 +437,7 @@ pub fn new_diagnostic_from_serialized(
         file: OwnedCell::new(file),
         loc: OwnedCell::new(loc.is_valid().then_some(loc)),
         code,
-        category: OwnedCell::new(category),
+        category: OwnedCell::new(DiagnosticCategory(category)),
         source: OwnedCell::new(""),
         message: None,
         message_text: OwnedCell::new(""),
@@ -493,15 +468,16 @@ pub fn new_diagnostic_chain(
 
 /// A `Message` outside the catalog (code -1) with run-time text, allocated where the diagnostics that use it
 /// live, like their message text (`alloc_str`).
-pub fn new_ad_hoc_message(message: &str) -> &'static Message {
-    tsrs_core::alloc(Message::ad_hoc(alloc_str(message)))
+pub fn new_ad_hoc_message(message: &str) -> DiagnosticMessage {
+    let _outer = tsrs_core::arena::escape_for_diagnostic();
+    DiagnosticMessage::Runtime(std::sync::Arc::new(Message::ad_hoc(alloc_str(message))))
 }
 
 pub fn new_compiler_diagnostic(
-    message: &'static Message,
+    message: impl Into<DiagnosticMessage>,
     args: &[&dyn fmt::Display],
 ) -> P<Diagnostic> {
-    new_diagnostic(None, None, message, args)
+    diagnostic_with_message(None, None, message.into(), args)
 }
 
 // NewExternalDiagnostic creates a diagnostic reported by an external source such as a content mapper.
@@ -522,7 +498,7 @@ pub fn new_external_diagnostic(
         file: OwnedCell::new(file),
         loc: OwnedCell::new(loc.is_valid().then_some(loc)),
         code,
-        category: OwnedCell::new(category),
+        category: OwnedCell::new(DiagnosticCategory(category)),
         source: OwnedCell::new(alloc_str(source)),
         message: None,
         message_text: OwnedCell::new(alloc_str(message_text)),
@@ -673,7 +649,7 @@ impl PartialEq for DiagnosticLocationKey {
     fn eq(&self, other: &Self) -> bool {
         self.loc == other.loc
             && self.code == other.code
-            && self.file.map(|f| f.get().path()) == other.file.map(|f| f.get().path())
+            && self.file.as_ref().map(|f| f.path()) == other.file.as_ref().map(|f| f.path())
     }
 }
 
@@ -681,7 +657,7 @@ impl Eq for DiagnosticLocationKey {}
 
 impl std::hash::Hash for DiagnosticLocationKey {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.file.map(|f| f.get().path()).hash(state);
+        self.file.as_ref().map(|f| f.path()).hash(state);
         self.loc.hash(state);
         self.code.hash(state);
     }
@@ -695,9 +671,9 @@ fn get_diagnostic_location_key(diagnostic: P<Diagnostic>) -> DiagnosticLocationK
     }
 }
 
-fn get_diagnostic_path(d: P<Diagnostic>) -> &'static str {
-    match d.file() {
-        Some(file) => file.get().file_name(),
+fn get_diagnostic_path(d: Option<&SourceFile>) -> &str {
+    match d {
+        Some(file) => file.file_name(),
         None => "",
     }
 }
@@ -716,8 +692,15 @@ pub fn note_diagnostic_escape(d: P<Diagnostic>) {
             note_escape(s.as_ptr().addr());
         }
     }
+    if let Some(message) = d.message() {
+        if message.code() == -1 {
+            note_escape(message.text().as_ptr().addr());
+        }
+    } else if !d.message_key().is_empty() {
+        note_escape(d.message_key().as_ptr().addr());
+    }
     if let Some(info) = d.repopulate_info() {
-        note_escape(std::ptr::from_ref(info).addr());
+        note_escape(info.addr());
     }
     for list in [d.message_chain(), d.related_information()] {
         if !list.is_empty() {
@@ -741,12 +724,12 @@ pub fn equal_diagnostics_no_related_info(d1: P<Diagnostic>, d2: P<Diagnostic>) -
     if d1 == d2 {
         return true;
     }
-    get_diagnostic_path(d1) == get_diagnostic_path(d2)
+    get_diagnostic_path(d1.file().as_deref()) == get_diagnostic_path(d2.file().as_deref())
         && d1.loc() == d2.loc()
         && d1.code() == d2.code()
         && d1.category() == d2.category()
         && d1.source() == d2.source()
-        && get_diagnostic_message_identity(d1) == get_diagnostic_message_identity(d2)
+        && get_diagnostic_message_identity(&d1) == get_diagnostic_message_identity(&d2)
         && d1.message_args() == d2.message_args()
         && slices_equal_func(d1.message_chain(), d2.message_chain(), equal_message_chain)
 }
@@ -759,11 +742,11 @@ fn slices_equal_func(
     a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| eq(*x, *y))
 }
 
-fn get_diagnostic_message_identity(diagnostic: P<Diagnostic>) -> &'static str {
+fn get_diagnostic_message_identity(diagnostic: &Diagnostic) -> &str {
     if !diagnostic.message_text().is_empty() {
         return diagnostic.message_text();
     }
-    if let Some(message) = diagnostic.message
+    if let Some(message) = diagnostic.message()
         && diagnostic.code() == -1
     {
         return message.text();
@@ -838,7 +821,10 @@ pub fn compare_diagnostics(d1: P<Diagnostic>, d2: P<Diagnostic>) -> Ordering {
     if d1 == d2 {
         return Ordering::Equal;
     }
-    let mut c = compare_strings(get_diagnostic_path(d1), get_diagnostic_path(d2));
+    let mut c = compare_strings(
+        get_diagnostic_path(d1.file().as_deref()),
+        get_diagnostic_path(d2.file().as_deref()),
+    );
     if c != Ordering::Equal {
         return c;
     }
@@ -858,7 +844,7 @@ pub fn compare_diagnostics(d1: P<Diagnostic>, d2: P<Diagnostic>) -> Ordering {
     if c != Ordering::Equal {
         return c;
     }
-    c = compare_strings(get_diagnostic_message_identity(d1), get_diagnostic_message_identity(d2));
+    c = compare_strings(get_diagnostic_message_identity(&d1), get_diagnostic_message_identity(&d2));
     if c != Ordering::Equal {
         return c;
     }
@@ -894,7 +880,7 @@ pub fn new_diagnostic_from_text(
         file: OwnedCell::new(file),
         loc: OwnedCell::new(loc.is_valid().then_some(loc)),
         code,
-        category: OwnedCell::new(category),
+        category: OwnedCell::new(DiagnosticCategory(category)),
         source: OwnedCell::new(""),
         message: None,
         message_text: OwnedCell::new(alloc_str(message_text)),

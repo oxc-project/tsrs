@@ -7,6 +7,7 @@
 use crate::direct_bitflags as bitflags;
 
 use crate::*;
+use std::rc::Rc;
 
 // Seam to `tsrs_printer` (Go `internal/printer`): every use of the printer crate by the checker goes through these
 // names. `printer::NodeFactory` is deliberately not re-exported (it would clash with `tsrs_ast::NodeFactory` in the stub
@@ -191,11 +192,10 @@ pub struct AccessibleSymbolChainContext {
 
 // checker/symboltracker.go
 
-/// Go `SymbolTrackerImpl`, handled as `P<SymbolTrackerImpl>` and passed on as `&'static dyn SymbolTracker`
-/// (`p.get()`); the inherent methods (printer.rs) take `&self`.
+/// The context owns its tracker. The back-reference must not keep the context alive.
 pub struct SymbolTrackerImpl {
-    pub(crate) context: P<NodeBuilderContext>,
-    pub(crate) inner: Option<&'static dyn SymbolTracker>,
+    pub(crate) context: std::rc::Weak<NodeBuilderContext>,
+    pub(crate) inner: Option<Rc<dyn SymbolTracker>>,
     pub(crate) disable_track_symbol: Cell<bool>,
 }
 

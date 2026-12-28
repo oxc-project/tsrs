@@ -1,4 +1,4 @@
-// Tests that measure the process's RSS run alone in a fresh process of this test binary.
+// Tests that depend on process-wide state run alone in a fresh process of this test binary.
 
 use std::process::Command;
 
@@ -7,11 +7,17 @@ const CHILD: &str = "TSRS_ISOLATED_TEST";
 /// Returns whether the caller should run its body. In the child process it returns true; otherwise it runs `test`
 /// (its full name, as `--exact` takes it) alone in a child process, asserts that it passed and returns false.
 pub fn in_child(test: &str) -> bool {
+    in_child_with_env(test, &[])
+}
+
+/// Set process-wide options before any arena can read and cache them.
+pub fn in_child_with_env(test: &str, env: &[(&str, &str)]) -> bool {
     if std::env::var_os(CHILD).is_some_and(|name| name == test) {
         return true;
     }
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--test-threads=1"])
+        .envs(env.iter().copied())
         .env(CHILD, test)
         .output()
         .unwrap();

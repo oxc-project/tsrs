@@ -70,25 +70,37 @@ contributing `impl` blocks to the same type.
 ## Memory model (the important part)
 
 Go objects that are referenced by pointer, live long, reference each other cyclically and
-are compared by identity — AST nodes, symbols, types, signatures, links, flow nodes,
+are compared by identity — AST nodes, symbols, types, signatures, flow nodes,
 mappers, inference contexts … — are allocated in arenas and referenced through `tsrs_core::P<T>`.
 Batch allocations usually live until process exit; the language server uses owned regions to release old
-programs and file versions ([LSP.md](LSP.md#memory-management)). The rules are:
+programs and file versions ([LSP.md](LSP.md#memory-management)).
+
+Checker link stores own their records. Borrow links for an immediate read or write. Save the
+typed key from `ensure` across recursive calls and borrow from the same store afterwards.
+See [checker links](CHECKER.md#links). The values inside a record can still refer to arena objects.
 
 - `P<T>`: `Copy`, `Deref<Target = T>`, equality/hash/order **by identity** (like Go pointers).
-  Create with `P::new(value)`. `p.get()` returns `&'static T`. It is a 32-bit handle (an offset in 8-byte units into
+  Create with `P::new(value)`. Both `p.get()` and dereferencing borrow the handle. A copy of the handle
+  does not retain its arena. Keep the owning region alive until every copy is dead. The handle is 32 bits (an offset in 8-byte units into
   one reserved address range; `tsrs_core::reserve`, notes/mem-pointer-compression.md), or a plain pointer (a raw pointer, so a `P` argument is not a protected
   reference) with `--features tsrs_core/plain-ptrs` and on targets without `mmap`. So: `P::from_static(r)` only for references to arena objects (an object made
   with `P::new` / `alloc`, or a view that starts 8-aligned inside one); a Go package-level `*T` variable that is a
   Rust `static` is an `SP<T>`. Packed words store `p.to_bits()` / `p.key()`, never addresses.
 - Go `*T` that can be nil -> `Option<P<T>>`. Go `*T` that is never nil -> `P<T>`.
   Decide from the Go code (nil checks, `return nil`). When unsure, use `Option`.
-- There are **no lifetime parameters** anywhere in this codebase. Arena data is `'static`. One exception (issue #646):
-  `tsrs_module::DefaultResolver<'h>` borrows its resolution host and config parsing takes `&dyn ParseConfigHost`, so
-  the project system and content-mapper lookups pass hosts that live on the caller's stack instead of faking `'static`.
-- Arena objects remain live until their arena is released, unless an explicit recycling site proves them dead
-  (rolled-back parses, dropped flow labels, scratch mappers and inference contexts whose escape
-  bit is clear; `tsrs_core::arena`, notes/mem-recycle.md). A struct field that keeps a mapper must be a `MapperCell`.
+- Tie borrowed data to its owner. For example, `CheckerHandle<'_>` borrows its pool,
+  `tsrs_module::DefaultResolver<'h>` borrows its resolution host and config parsing takes
+  `&dyn ParseConfigHost`. The `'static` returned by existing arena APIs can outlast the
+  underlying allocation. A copied `P<T>` does not retain the owning region. Keep the
+  owner alive through the last use of every handle and derived reference.
+  A host that supplies a file from an inactive, unregistered allocation region can call
+  `ProgramOptions::retain_region` before loading. This shares the owner with edited
+  programs, checker hosts and pending resolver requests. The compiler tracks registered
+  source-file regions automatically.
+- The arena owns a record until region cleanup or an eligible parser rewind. The checker
+  reuses initialized inference contexts and mapper variants through private typed tokens.
+  Their fields are reset for each new use. A field that keeps a mapper must use a
+  `MapperCell` so the allocator cannot reuse a mapper retained by the graph.
   Emit runs each file in a scratch region that is freed after the file is written (notes/mem-emit-regions.md): code
   that emit calls and that stores what it allocates beyond the file (the checker, program caches, diagnostics)
   escapes it (`arena::escape_scratch`; `CheckerSlot::with` does it for the checker), and a checker cache keyed by a
@@ -112,14 +124,23 @@ programs and file versions ([LSP.md](LSP.md#memory-management)). The rules are:
 
 Parsing and binding run per file (in parallel) and finish before checking. Checking runs on N checkers
 (`--checkers N`, default 4; `--singleThreaded` = 1). Fast mode (`--fast` or `TSRS_FAST=1`) uses
-max(cores/2, min(cores, 16)), at most 32, and beyond 4 at most one checker per 32 type-checked files;
-build mode keeps 4 per project. All modes finally cap the count to the program's file count. Each checker has
-its own OS thread with a 512 MB stack (`tsrs_compiler::checkerpool`). Files use Go's assignment and history by default.
+max(cores/2, min(cores, 16)), clamped to 4..32, then capped at one checker per 32 type-checked files (floor 4);
+build mode keeps 4 per project. All modes finally cap the count to the program's file count. Each active parallel checker has
+its own worker with a 512 MiB stack (`tsrs_compiler::checkerpool`). A standalone one-shot CLI
+check without emit can reuse the parser workers if the whole group fits and the pool was
+created with checker-sized stacks. A scoped broadcast joins the group before returning.
+Other drivers use dedicated workers. Files use Go's assignment and history by default.
 In fast mode, files are assigned by directory locality; a checker that runs out steals unstarted files from the
 busiest one (notes/perf-checker-stealing.md). Canonical history removes selected order dependencies, but known
 exceptions remain (notes/open-history-dependence.md). Explicit `--checkerAssignment go` keeps Go's assignment and
-history; every named assignment disables stealing. Each thread allocates in its own leak arena; `P<T>` is
-`Send + Sync` by decree, so the compiler does not police sharing. The rules:
+history; every named assignment disables stealing. Threads allocate in their own arenas or in a scoped
+region. Sharing `P<T>` requires `T: Sync`. The compressed representation derives these bounds from
+`PhantomData<&'static T>`. Plain pointers have explicit implementations with the same bound.
+Node payloads must also implement `Sync`. Checker type records carry the concrete payload handles,
+so the compiler checks their bounds as part of `Type`. Arena values that register a destructor
+must implement `Send` since another worker can free the region. The pool moves each checker under exclusive access.
+The builder and emit resolver cache belongs to the thread and is replaced when the checker
+identity changes. Use `Rc` for the worker's emit context and `Weak` for callbacks into its owner.
 
 - **Shared, frozen after binding**: AST nodes and node lists, `SourceFile`, binder symbols and symbol tables,
   flow nodes, parse/bind diagnostics, `TsConfigSourceFile`. Their mutable fields are written by the parser/binder
@@ -135,20 +156,36 @@ history; every named assignment disables stealing. Each thread allocates in its 
 
 Cell types for shared objects (`tsrs_core::frozen`):
 
-- `OwnedCell<T>`: `Cell` API (`get`/`set`/`replace`) for `Copy` fields of shared objects. Only the owner writes:
-  the parser/binder before the file is bound, or a checker on objects it created.
-- `FrozenCell<T>`: `RefCell` API (`borrow`/`borrow_mut`) without a runtime borrow flag, for collections in shared
-  objects. `RefCell` cannot be used there: its flag is written by `borrow()`, so concurrent readers race. Same owner
-  rule for `borrow_mut`. Never hold a `borrow_mut` guard across a call that reads the same cell. Its one user is
-  `SymbolTable`; shared data that is written after binding uses std locks instead (the `SourceFile` JSDoc caches,
-  `TsConfigSourceFile`).
-- `Cell`/`RefCell` stay fine for checker-owned objects (types, links, checker state).
+- `SharedCell<T>` selects storage through `SharedValue`. Store actual pointers in
+  `AtomicPtr` so they retain provenance. Compressed handles use `AtomicU32`. The
+  `shared_scalar!` macro requires a fully initialized, pointer-free scalar with a native
+  atomic layout. A size assertion alone cannot check these requirements. Use
+  `shared_fallback!` for wide records and values with pointers or padding.
+- Use `shared_flags!` for independent 32-bit bitsets. Its relaxed atomic operations are
+  sufficient when the enclosing phase publishes the record. Keep pointer publication,
+  ready signals and cross-field coordination on their own synchronization paths.
+- The scalar storage uses `ManuallyDrop<AtomicCell<T>>` for `Copy` values. In the pinned
+  Crossbeam version these values have empty destructors. Registering the enclosing node
+  for destruction still grows the drop list and prevents speculative rewinds. Keep the
+  `needs_drop` assertions on nodes and node lists.
+- `OwnedCell<T>` adds overlay routing and owner checks to the synchronized value. Use
+  `get` and `set` to access a frozen seed through the current checker's overlay. Preserve
+  the single-writer discipline for updates involving several fields.
+- A checker overlay stores fields by concrete Rust type and address. A frozen write requires
+  `T: Copy + Send + 'static`. Each thread keeps a stack of weak references while running checkers.
+  The owning checker retains the data across acquisitions, including when work moves to another thread.
+- `FrozenCell<T>` uses an atomic borrow counter in every build. It admits multiple readers
+  or one exclusive writer and panics on a conflicting borrow. Drop a write guard before
+  calling code that might reenter the same cell. A checker must copy a frozen table before
+  writing it. The optional shared graph rejects direct writes to frozen cells. Its pages stay
+  writable for borrow counts and [atomic loads](https://doc.rust-lang.org/std/sync/atomic/index.html#atomic-accesses-to-read-only-memory).
+- Use `Cell` or `RefCell` for state held exclusively by one checker, such as flow and
+  inference walks. A semantic type reachable through a shared handle must support
+  concurrent reads, even if only its creating checker writes it.
 
 Checking the contract: build with `--features tsrs_core/checked-cells` (or a debug build) and run with
 `TSRS_CHECK_SHARED=1`. The pool then binds all files, records every arena allocation made so far as shared, and
 any `OwnedCell::set` / `FrozenCell::borrow_mut` on such an object panics with a backtrace pointing at the write.
-Checked builds also keep an atomic borrow counter in `FrozenCell` to catch aliasing like `RefCell` does. That
-counter is only in checked builds because readers pay for it (notes/unsafe-audit.md has the measurement).
 CI also runs the [ThreadSanitizer gate](DEBUGGING.md#data-races-threadsanitizer-tasksthread_sanitizer) on Linux.
 Use that gate to check cross-thread accesses; macOS sanitizer availability depends on the installed toolchain.
 
@@ -181,8 +218,8 @@ offset. Construct ordinary ranges with `TextRange::new(u32, u32)` and synthetic 
 `TextRange::synthetic()`.
 
 Method receivers: types with a big mutable state machine (`Checker`, `Parser`, `Scanner`,
-`Binder`, `Relater`, `Program` while loading) take `&mut self` and keep plain (non-`Cell`)
-fields. Arena objects (`Node`, `Symbol`, `Type`, …) take `&self`.
+`Binder`, `Program` while loading) take `&mut self` and keep plain fields.
+Arena objects (`Node`, `Symbol`, `Type`, `Relater`, …) take `&self`.
 
 Callbacks invoked by a `&mut self` method receive the receiver back as their first
 argument instead of capturing it:
@@ -291,9 +328,18 @@ unreachable part.
 - Go `String()` methods are `string()` + `Display`. `get_spelling_suggestion_for_strings` is at the crate root.
 - json: `tsrs_core::json::Value` with `marshal*`/`unmarshal` (key order preserved).
 
+## Speculative allocations
+
+A checkpoint is single-use and thread-bound. Dropping it retains the allocations.
+Only the innermost unpinned mark in its original scope can rewind. Changes of chunk,
+frees and destructor registrations invalidate earlier marks. The parser must also
+discard every reference into the region being reclaimed, including scanner text and
+diagnostic attachments. This last obligation is the unsafe contract of `arena_rewind`.
+Pin the mark before publishing a value that must survive rollback.
+
 ## `P::get` shadows `T::get`
 
-`P<T>` has an inherent `get(self) -> &'static T`. Method lookup finds it before any `get` defined on `T`, so
+`P<T>` has an inherent `get(&self) -> &T`. Method lookup finds it before any `get` defined on `T`, so
 `p.get(key)` on a `P<SymbolTable>`/`P<Relation>`-like value does not compile. Arena types therefore do not name
 methods `get`: use `lookup` (`SymbolTable::lookup(name)`), or call through the deref explicitly: `(*p).get(key)`.
 Field access is unaffected (`p.field.get()` is `Cell::get`).

@@ -9,11 +9,13 @@ pub(crate) fn get_rules(
     context: &FormattingContext,
     mut rules: Vec<&'static RuleImpl>,
 ) -> Vec<&'static RuleImpl> {
-    let bucket = &get_rules_map()
+    let map = get_rules_map();
+    let bucket = &map.buckets
         [get_rule_bucket_index(context.current_token_span.kind, context.next_token_span.kind)];
     if !bucket.is_empty() {
         let mut rule_action_mask = RuleAction::NONE;
-        'outer: for &rule in bucket {
+        'outer: for &id in bucket {
+            let rule = &map.rules[usize::from(id)];
             let accept_rule_actions = !get_rule_action_exclusion(rule_action_mask);
             if rule.action() & accept_rule_actions != RuleAction::NONE {
                 let preds = rule.context();
@@ -65,36 +67,42 @@ fn get_rule_action_exclusion(rule_action: RuleAction) -> RuleAction {
     mask
 }
 
+// Every bucket indexes the same immutable rules, including their owned context predicates.
+struct RulesMap {
+    rules: Vec<RuleImpl>,
+    buckets: Vec<Vec<u16>>,
+}
+
 // rulesmap.go:66
-fn get_rules_map() -> &'static Vec<Vec<&'static RuleImpl>> {
-    static RULES_MAP: OnceLock<Vec<Vec<&'static RuleImpl>>> = OnceLock::new();
+fn get_rules_map() -> &'static RulesMap {
+    static RULES_MAP: OnceLock<RulesMap> = OnceLock::new();
     RULES_MAP.get_or_init(build_rules_map)
 }
 
 // rulesmap.go:68
-fn build_rules_map() -> Vec<Vec<&'static RuleImpl>> {
-    let rules = get_all_rules();
-    // Map from bucket index to array of rules
-    let mut m: Vec<Vec<&'static RuleImpl>> = vec![Vec::new(); MAP_ROW_LENGTH * MAP_ROW_LENGTH];
-    // This array is used only during construction of the rulesbucket in the map
-    let mut rules_bucket_construction_state_list: Vec<u32> = vec![0; m.len()];
-    for rule in &rules {
-        let specific_rule = rule.left_token_range.is_specific && rule.right_token_range.is_specific;
-
-        for &left in &rule.left_token_range.tokens {
-            for &right in &rule.right_token_range.tokens {
+fn build_rules_map() -> RulesMap {
+    let specs = get_all_rules();
+    let mut rules = Vec::with_capacity(specs.len());
+    let mut buckets = vec![Vec::new(); MAP_ROW_LENGTH * MAP_ROW_LENGTH];
+    let mut construction_state = vec![0; buckets.len()];
+    for spec in specs {
+        let specific = spec.left_token_range.is_specific && spec.right_token_range.is_specific;
+        let id = u16::try_from(rules.len()).expect("too many formatting rules");
+        for &left in &spec.left_token_range.tokens {
+            for &right in &spec.right_token_range.tokens {
                 let index = get_rule_bucket_index(left, right);
                 add_rule(
-                    &mut m[index],
-                    rule.rule,
-                    specific_rule,
-                    &mut rules_bucket_construction_state_list,
-                    index,
+                    &mut buckets[index],
+                    id,
+                    &spec.rule,
+                    specific,
+                    &mut construction_state[index],
                 );
             }
         }
+        rules.push(spec.rule);
     }
-    m
+    RulesMap { rules, buckets }
 }
 
 // rulesmap.go:87
@@ -128,11 +136,11 @@ impl RulesPosition {
 // In order to insert a rule to the end of sub-bucket (3), we get the index by adding
 // the values in the bitmap segments 3rd, 2nd, and 1st.
 fn add_rule(
-    rules: &mut Vec<&'static RuleImpl>,
-    rule: &'static RuleImpl,
+    rules: &mut Vec<u16>,
+    id: u16,
+    rule: &RuleImpl,
     specific_tokens: bool,
-    construction_state: &mut [u32],
-    rules_bucket_index: usize,
+    construction_state: &mut u32,
 ) {
     let position = if rule.action() & RuleAction::STOP_ACTION != RuleAction::NONE {
         if specific_tokens {
@@ -152,10 +160,10 @@ fn add_rule(
         RulesPosition::NO_CONTEXT_RULES_ANY
     };
 
-    let state = construction_state[rules_bucket_index];
+    let state = *construction_state;
 
-    rules.insert(get_rule_insertion_index(state, position), rule);
-    construction_state[rules_bucket_index] = increase_insertion_index(state, position);
+    rules.insert(get_rule_insertion_index(state, position), id);
+    *construction_state = increase_insertion_index(state, position);
 }
 
 // rulesmap.go:143

@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use crate::*;
 use smallvec::SmallVec;
 use tsrs_ast::*;
@@ -65,17 +67,19 @@ impl Checker {
                                     // the instantiated constraint for U is X, so we discard that inference.
                                     let type_parameters: &'static [P<Type>] =
                                         alloc_vec(type_parameters);
-                                    let targets: Vec<Box<dyn Fn(&mut Checker) -> P<Type>>> = (0
-                                        ..type_parameters.len())
+                                    let targets: Vec<
+                                        Box<dyn Fn(&mut Checker) -> P<Type> + Send + Sync>,
+                                    > = (0..type_parameters.len())
                                         .map(|index| {
-                                            let f: Box<dyn Fn(&mut Checker) -> P<Type>> =
-                                                Box::new(move |c: &mut Checker| {
-                                                    c.get_effective_type_argument_at_index(
-                                                        parent,
-                                                        type_parameters,
-                                                        index,
-                                                    )
-                                                });
+                                            let f: Box<
+                                                dyn Fn(&mut Checker) -> P<Type> + Send + Sync,
+                                            > = Box::new(move |c: &mut Checker| {
+                                                c.get_effective_type_argument_at_index(
+                                                    parent,
+                                                    type_parameters,
+                                                    index,
+                                                )
+                                            });
                                             f
                                         })
                                         .collect();
@@ -226,9 +230,9 @@ impl Checker {
     // checker.go:17742
     fn compute_constraint_from_indexed_access(&mut self, t: P<Type>) -> Option<P<Type>> {
         let d = t.as_indexed_access_type();
-        let object_type = d.object_type.get().unwrap();
-        let index_type = d.index_type.get().unwrap();
-        let access_flags = d.access_flags.get();
+        let object_type = d.object_type.unwrap();
+        let index_type = d.index_type.unwrap();
+        let access_flags = d.access_flags;
         if self.is_mapped_type_generic_indexed_access(t) {
             // For indexed access types of the form { [P in K]: E }[X], where K is non-generic and X is generic,
             // we substitute an instantiation of E where P is replaced with X.
@@ -321,8 +325,8 @@ impl Checker {
             // Please note: the distributive constraint is a kludge for emulating what a negated type could to do filter
             // a union - once negated types exist and are applied to the conditional false branch, this "constraint"
             // likely doesn't need to exist.
-            let root = d.root.get().unwrap();
-            if root.is_distributive.get()
+            let root = d.root.unwrap();
+            if root.is_distributive
                 && self
                     .cached_types
                     .get(&CachedTypeKey {
@@ -332,7 +336,7 @@ impl Checker {
                     .copied()
                     != Some(t)
             {
-                let check_type = d.check_type.get().unwrap();
+                let check_type = d.check_type.unwrap();
                 let mut constraint = Some(self.get_simplified_type(check_type, false /*writing*/));
                 if constraint == Some(check_type) {
                     constraint = self.get_constraint_of_type(constraint.unwrap());
@@ -340,17 +344,12 @@ impl Checker {
                 if let Some(constraint) = constraint
                     && constraint != check_type
                 {
-                    let mapper = prepend_type_mapping(
-                        root.check_type.get().unwrap(),
+                    let mapper = InstantiationMapper::prepend(
+                        root.check_type.unwrap(),
                         constraint,
                         d.mapper.get(),
                     );
-                    let instantiated = self.get_conditional_type_instantiation(
-                        t, mapper, true, /*forConstraint*/
-                        None,
-                    );
-                    // SAFETY: made here for this one instantiation; kept if the result stored it.
-                    unsafe { recycle_mapping(mapper, false) };
+                    let instantiated = mapper.constraint(self, t);
                     if !instantiated.flags().intersects(TypeFlags::Never) {
                         d.resolved_constraint_of_distributive.set(Some(instantiated));
                         return Some(instantiated);
@@ -367,15 +366,15 @@ impl Checker {
 
     // checker.go:17643
     pub(crate) fn get_declared_type_of_class_or_interface(&mut self, symbol: P<Symbol>) -> P<Type> {
-        let links = self.declared_type_links.get(symbol);
-        if links.declared_type.get().is_none() {
+        let links = self.declared_type_links.ensure(symbol);
+        if self.declared_type_links[links].declared_type.get().is_none() {
             let kind = if symbol.flags().intersects(SymbolFlags::Class) {
                 ObjectFlags::Class
             } else {
                 ObjectFlags::Interface
             };
             let t = self.new_object_type(kind, Some(symbol));
-            links.declared_type.set(Some(t));
+            self.declared_type_links[links].declared_type.set(Some(t));
             let outer_type_parameters =
                 self.get_outer_type_parameters_of_class_or_interface(symbol);
             let outer_type_parameter_count = outer_type_parameters.len();
@@ -393,7 +392,7 @@ impl Checker {
                 || kind == ObjectFlags::Class
                 || !self.is_thisless_interface(symbol)
             {
-                t.object_flags.set(t.object_flags.get_lazy() | ObjectFlags::Reference);
+                t.set_object_flags(t.object_flags_lazy() | ObjectFlags::Reference);
                 let d = t.as_interface_type();
                 let this_type = self.new_type_parameter(Some(symbol));
                 d.this_type.set(Some(this_type));
@@ -408,7 +407,7 @@ impl Checker {
                 d.target.set(Some(t));
             }
         }
-        links.declared_type.get().unwrap()
+        self.declared_type_links[links].declared_type.get().unwrap()
     }
 
     // Returns true if the interface given by the symbol is free of "this" references.
@@ -616,7 +615,9 @@ impl KeyBuilder {
     fn write_some_alias_arg(&mut self, alias: AliasArg<'_>) {
         let (symbol, type_arguments) = match alias {
             AliasArg::None => unreachable!("write_alias_arg writes a missing alias"),
-            AliasArg::Some(alias) => (alias.symbol.get(), alias.type_arguments.get()),
+            AliasArg::Some(alias) | AliasArg::DeclaredEnum(alias) => {
+                (alias.symbol, alias.type_arguments.get())
+            }
             AliasArg::Pending(pending) => (pending.symbol, pending.type_arguments.as_slice()),
         };
         self.write_byte(1);
@@ -1001,8 +1002,7 @@ fn is_type_reference_with_generic_arguments(c: &mut Checker, t: P<Type>) -> bool
 
 // checker.go:17986
 pub fn is_non_deferred_type_reference(t: P<Type>) -> bool {
-    t.object_flags().intersects(ObjectFlags::Reference)
-        && t.as_type_reference().node.get().is_none()
+    t.object_flags().intersects(ObjectFlags::Reference) && t.as_type_reference().node.is_none()
 }
 
 impl Checker {
@@ -1295,7 +1295,7 @@ impl Checker {
         }
         let index_infos = self.get_index_infos_of_type(source);
         let result = self.new_anonymous_type(symbol, Some(members), &[], &[], index_infos);
-        result.object_flags.set(result.object_flags.get_lazy() | ObjectFlags::ObjectRestType);
+        result.set_object_flags(result.object_flags_lazy() | ObjectFlags::ObjectRestType);
         result
     }
 
@@ -1331,15 +1331,16 @@ impl Checker {
         {
             let (prop_name, ok) = self.get_destructuring_property_name(node);
             if ok {
-                let literal =
-                    self.factory.new_string_literal(alloc_str(&prop_name), TokenFlags::None);
+                let literal = crate::checker::checker_factory()
+                    .new_string_literal(alloc_str(&prop_name), TokenFlags::None);
                 literal.set_loc(node.loc());
                 let mut lhs_expr = parent_access;
                 if !is_left_hand_side_expression(parent_access) {
-                    lhs_expr = self.factory.new_parenthesized_expression(parent_access);
+                    lhs_expr = crate::checker::checker_factory()
+                        .new_parenthesized_expression(parent_access);
                     lhs_expr.set_loc(node.loc());
                 }
-                let result = self.factory.new_element_access_expression(
+                let result = crate::checker::checker_factory().new_element_access_expression(
                     lhs_expr,
                     None,
                     literal,
@@ -1454,12 +1455,12 @@ impl Checker {
             None => Vec::new(),
         };
         let result = self.new_anonymous_type(None, Some(members), &[], &[], &index_infos);
-        result.object_flags.set(result.object_flags.get_lazy() | object_flags);
+        result.set_object_flags(result.object_flags_lazy() | object_flags);
         if include_pattern_in_type {
             self.pattern_for_type.insert(result, pattern);
-            result
-                .object_flags
-                .set(result.object_flags.get_lazy() | ObjectFlags::ContainsObjectOrArrayLiteral);
+            result.set_object_flags(
+                result.object_flags_lazy() | ObjectFlags::ContainsObjectOrArrayLiteral,
+            );
         }
         result
     }
@@ -1523,9 +1524,9 @@ impl Checker {
         if include_pattern_in_type {
             result = self.clone_type_reference(result);
             self.pattern_for_type.insert(result, pattern);
-            result
-                .object_flags
-                .set(result.object_flags.get_lazy() | ObjectFlags::ContainsObjectOrArrayLiteral);
+            result.set_object_flags(
+                result.object_flags_lazy() | ObjectFlags::ContainsObjectOrArrayLiteral,
+            );
         }
         result
     }
@@ -2072,13 +2073,11 @@ impl Checker {
             } else if is_object_literal_type(t) {
                 result = Some(self.get_widened_type_of_object_literal(t, context));
             } else if t.flags().intersects(TypeFlags::Union) {
-                let union_context = match context {
-                    Some(context) => context,
-                    None => P::new(WideningContext {
-                        siblings: Cell::new(Some(t.types())),
-                        ..Default::default()
-                    }),
-                };
+                let union_context = context.unwrap_or_else(|| {
+                    let context = P::new(WideningContext::default());
+                    context.siblings.set(Some(t.types()));
+                    context
+                });
                 let widened_types: Vec<P<Type>> = t
                     .types()
                     .iter()
@@ -2159,14 +2158,14 @@ impl Checker {
             .collect();
         let result = self.new_anonymous_type(t.symbol(), Some(members), &[], &[], &index_infos);
         // Retain js literal flag through widening
-        result.object_flags.set(
-            result.object_flags.get_lazy()
+        result.set_object_flags(
+            result.object_flags_lazy()
                 | (t.object_flags_lazy()
                     & (ObjectFlags::JSLiteral | ObjectFlags::NonInferrableType)),
         );
         // Only cache in child contexts since the root context never widens a particular object literal type more than once
         if let Some(context) = context
-            && context.parent.get().is_some()
+            && context.parent.is_some()
         {
             if context.widened_types.is_nil() {
                 context.widened_types.make();
@@ -2205,12 +2204,12 @@ impl WideningContext {
     // context stores a pointer to its parent.
     // checker.go:18794
     fn get_child_context(w: P<WideningContext>, property_name: &str) -> P<WideningContext> {
-        if let Some(cached) = w.child_contexts.get(&property_name.to_string()) {
+        if let Some(cached) = w.child_contexts.get(property_name) {
             return cached;
         }
         let result = P::new(WideningContext {
-            parent: Cell::new(Some(w)),
-            property_name: Cell::new(alloc_str(property_name)),
+            parent: Some(w),
+            property_name: alloc_str(property_name),
             ..Default::default()
         });
         if w.child_contexts.is_nil() {
@@ -2249,12 +2248,11 @@ impl Checker {
         if context.siblings.get().is_none() {
             let mut siblings: Vec<P<Type>> = Vec::new();
             siblings.extend(
-                self.get_siblings_of_context(context.parent.get().unwrap())
+                self.get_siblings_of_context(context.parent.unwrap())
                     .into_iter()
                     .filter_map(|t| {
                         if is_object_literal_type(t) {
-                            let prop =
-                                self.get_property_of_object_type(t, context.property_name.get());
+                            let prop = self.get_property_of_object_type(t, context.property_name);
                             if let Some(prop) = prop {
                                 let prop_type = self.get_type_of_symbol(prop);
                                 Some(prop_type.distributed_iter())
@@ -2285,19 +2283,23 @@ impl Checker {
 
     // checker.go:18847
     pub(crate) fn get_type_of_enum_member(&mut self, symbol: P<Symbol>) -> P<Type> {
-        let links = self.value_symbol_links.get(symbol);
-        if links.resolved_type.get().is_none() {
+        let links = self.value_symbol_links.ensure(symbol);
+        if self.value_symbol_links[links].resolved_type.get().is_none() {
             let t = self.get_declared_type_of_enum_member(symbol);
-            self.remember_type(&links.resolved_type, t);
+            self.remember_symbol_type(links, t);
         }
-        links.resolved_type.get().unwrap()
+        self.value_symbol_links[links].resolved_type.get().unwrap()
     }
 
     // checker.go:18855
     pub(crate) fn get_type_of_accessors(&mut self, symbol: P<Symbol>) -> P<Type> {
-        let links = self.value_symbol_links.get(symbol);
-        if links.resolved_type.get().is_none() {
-            if !self.push_type_resolution(symbol.into(), TypeSystemPropertyName::Type) {
+        let links = self.value_symbol_links.ensure(symbol);
+        if self.value_symbol_links[links].resolved_type.get().is_none() {
+            if !self.push_type_resolution_with_links(
+                symbol.into(),
+                TypeSystemPropertyName::Type,
+                Some(links),
+            ) {
                 return self.error_type;
             }
             let getter = get_declaration_of_kind(symbol, Kind::GetAccessor);
@@ -2376,18 +2378,22 @@ impl Checker {
                 }
                 t = Some(self.any_type);
             }
-            if links.resolved_type.get().is_none() {
-                links.resolved_type.set(t);
+            if self.value_symbol_links[links].resolved_type.get().is_none() {
+                self.value_symbol_links[links].resolved_type.set(t);
             }
         }
-        links.resolved_type.get().unwrap()
+        self.value_symbol_links[links].resolved_type.get().unwrap()
     }
 
     // checker.go:18910
     pub(crate) fn get_write_type_of_accessors(&mut self, symbol: P<Symbol>) -> P<Type> {
-        let links = self.value_symbol_links.get(symbol);
-        if links.write_type().is_none() {
-            if !self.push_type_resolution(symbol.into(), TypeSystemPropertyName::WriteType) {
+        let links = self.value_symbol_links.ensure(symbol);
+        if self.value_symbol_links[links].write_type().is_none() {
+            if !self.push_type_resolution_with_links(
+                symbol.into(),
+                TypeSystemPropertyName::WriteType,
+                Some(links),
+            ) {
                 return self.error_type;
             }
             let mut setter = get_declaration_of_kind(symbol, Kind::SetAccessor);
@@ -2408,23 +2414,27 @@ impl Checker {
                 write_type = Some(self.any_type);
             }
             // Absent an explicit setter type annotation we use the read type of the accessor.
-            if links.write_type().is_none() {
+            if self.value_symbol_links[links].write_type().is_none() {
                 if write_type.is_some() {
-                    links.set_write_type(write_type);
+                    self.value_symbol_links[links].set_write_type(write_type);
                 } else {
                     let t = self.get_type_of_accessors(symbol);
-                    links.set_write_type(Some(t));
+                    self.value_symbol_links[links].set_write_type(Some(t));
                 }
             }
         }
-        links.write_type().unwrap()
+        self.value_symbol_links[links].write_type().unwrap()
     }
 
     // checker.go:18942
     pub(crate) fn get_type_of_alias(&mut self, symbol: P<Symbol>) -> P<Type> {
-        let links = self.value_symbol_links.get(symbol);
-        if links.resolved_type.get().is_none() {
-            if !self.push_type_resolution(symbol.into(), TypeSystemPropertyName::Type) {
+        let links = self.value_symbol_links.ensure(symbol);
+        if self.value_symbol_links[links].resolved_type.get().is_none() {
+            if !self.push_type_resolution_with_links(
+                symbol.into(),
+                TypeSystemPropertyName::Type,
+                Some(links),
+            ) {
                 return self.error_type;
             }
             let target_symbol = self.resolve_alias(symbol);
@@ -2438,23 +2448,23 @@ impl Checker {
             // type symbol, call getDeclaredTypeOfSymbol.
             // This check is important because without it, a call to getTypeOfSymbol could end
             // up recursively calling getTypeOfAlias, causing a stack overflow.
-            if links.resolved_type.get().is_none() {
+            if self.value_symbol_links[links].resolved_type.get().is_none() {
                 if self.get_symbol_flags(target_symbol).intersects(SymbolFlags::Value) {
                     let t = self.get_type_of_symbol(target_symbol);
-                    self.remember_type(&links.resolved_type, t);
+                    self.remember_symbol_type(links, t);
                 } else {
-                    links.resolved_type.set(Some(self.error_type));
+                    self.value_symbol_links[links].resolved_type.set(Some(self.error_type));
                 }
             }
             if !self.pop_type_resolution() {
                 self.report_circularity_error(export_symbol.unwrap_or(symbol));
-                if links.resolved_type.get().is_none() {
-                    links.resolved_type.set(Some(self.error_type));
+                if self.value_symbol_links[links].resolved_type.get().is_none() {
+                    self.value_symbol_links[links].resolved_type.set(Some(self.error_type));
                 }
-                return links.resolved_type.get().unwrap();
+                return self.value_symbol_links[links].resolved_type.get().unwrap();
             }
         }
-        links.resolved_type.get().unwrap()
+        self.value_symbol_links[links].resolved_type.get().unwrap()
     }
 
     // checker.go:18973
@@ -2562,18 +2572,18 @@ impl Checker {
         }
         if is_computed_property_name(node) {
             // This is cached so `getTypeOfExpression` isn't constantly reinvoked for every property name lookup
-            let links = self.computed_name_links.get(node);
-            if !links.has_name.get().is_unknown() {
+            let links = self.computed_name_links.ensure(node);
+            if !self.computed_name_links[links].has_name.get().is_unknown() {
                 return (
-                    std::borrow::Cow::Borrowed(links.name.get()),
-                    links.has_name.get().is_true(),
+                    std::borrow::Cow::Borrowed(self.computed_name_links[links].name.get()),
+                    self.computed_name_links[links].has_name.get().is_true(),
                 );
             }
             let expr_type = self.get_type_of_expression(node.expression().unwrap());
             let (name, exists) = Self::try_get_name_from_type(expr_type);
             let interned = alloc_str(&name);
-            links.name.set(interned);
-            links.has_name.set(bool_to_tristate(exists));
+            self.computed_name_links[links].name.set(interned);
+            self.computed_name_links[links].has_name.set(bool_to_tristate(exists));
             return (std::borrow::Cow::Borrowed(interned), exists);
         }
         (std::borrow::Cow::Borrowed(""), false)
@@ -2582,7 +2592,7 @@ impl Checker {
     // checker.go:19066
     fn try_get_name_from_type(t: P<Type>) -> (String, bool) {
         if t.flags().intersects(TypeFlags::UniqueESSymbol) {
-            (t.as_unique_es_symbol_type().name.get().to_string(), true)
+            (t.as_unique_es_symbol_type().name().to_string(), true)
         } else if t.flags().intersects(TypeFlags::StringLiteral) {
             let s = get_string_literal_value(t).to_string();
             (s, true)
@@ -2620,6 +2630,22 @@ impl Checker {
         target: TypeSystemEntity,
         property_name: TypeSystemPropertyName,
     ) -> bool {
+        self.push_type_resolution_with_links(target, property_name, None)
+    }
+
+    pub(crate) fn push_type_resolution_with_links(
+        &mut self,
+        target: TypeSystemEntity,
+        property_name: TypeSystemPropertyName,
+        links: Option<LinkId<ValueSymbolLinks>>,
+    ) -> bool {
+        debug_assert_eq!(
+            links.is_some(),
+            matches!(
+                property_name,
+                TypeSystemPropertyName::Type | TypeSystemPropertyName::WriteType
+            )
+        );
         if let Some(resolution_cycle_start_index) =
             self.find_resolution_cycle_start_index(target, property_name)
         {
@@ -2631,7 +2657,13 @@ impl Checker {
         }
         self.keyof_memo.outside_uses = self.keyof_memo.outside_uses.wrapping_add(1);
         let serial = self.flow_memo.source_now();
-        self.type_resolutions.push(TypeResolution { target, property_name, result: true, serial });
+        self.type_resolutions.push(TypeResolution {
+            target,
+            property_name,
+            value_link: links.map(ResolutionLink::from),
+            result: true,
+            serial,
+        });
         true
     }
 
@@ -2670,8 +2702,8 @@ impl Checker {
     // checker.go:19140
     fn type_resolution_has_property(&mut self, r: &TypeResolution) -> bool {
         match (r.property_name, r.target) {
-            (TypeSystemPropertyName::Type, TypeSystemEntity::Symbol(s)) => {
-                self.value_symbol_links.get(s).resolved_type.get().is_some()
+            (TypeSystemPropertyName::Type, TypeSystemEntity::Symbol(_)) => {
+                self.value_symbol_links[r.value_link.unwrap().id()].resolved_type.get().is_some()
             }
             (TypeSystemPropertyName::DeclaredType, TypeSystemEntity::Symbol(s)) => {
                 self.type_alias_links.get(s).declared_type.get().is_some()
@@ -2697,8 +2729,8 @@ impl Checker {
                 .flags
                 .get()
                 .intersects(NodeCheckFlags::InitializerIsUndefinedComputed),
-            (TypeSystemPropertyName::WriteType, TypeSystemEntity::Symbol(s)) => {
-                self.value_symbol_links.get(s).write_type().is_some()
+            (TypeSystemPropertyName::WriteType, TypeSystemEntity::Symbol(_)) => {
+                self.value_symbol_links[r.value_link.unwrap().id()].write_type().is_some()
             }
             (TypeSystemPropertyName::AliasTarget, TypeSystemEntity::Symbol(s)) => {
                 self.alias_symbol_links.get(s).alias_target.get().is_some()
@@ -2758,7 +2790,7 @@ impl Checker {
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub(crate) fn get_properties_of_object_type(&mut self, t: P<Type>) -> &'static [P<Symbol>] {
         if t.flags().intersects(TypeFlags::Object) {
-            self.resolve_structured_type_members(t);
+            self.resolve_structured_type_members(&t);
             return self.get_properties(t);
         }
         &[]
@@ -2801,7 +2833,7 @@ impl Checker {
     // checker.go:19322
     pub(crate) fn get_lazy_state_of_type(&mut self, t: P<Type>) -> Option<P<LazyState>> {
         if t.flags().intersects(TypeFlags::Object) {
-            self.resolve_structured_type_members(t);
+            self.resolve_structured_type_members(&t);
             return get_lazy_state(t);
         }
         None
@@ -2946,14 +2978,15 @@ impl Checker {
                 {
                     return Some(symbol);
                 }
-                self.get_member_of_unresolved_structured_type(t, name)
+                self.get_member_of_unresolved_structured_type(t, key)
             };
             if let Some(symbol) = symbol {
                 if !include_type_only_members
-                    && t.symbol().is_some_and(|s| s.flags().intersects(SymbolFlags::ValueModule))
+                    && let Some(module) = t.symbol()
+                    && module.flags().intersects(SymbolFlags::ValueModule)
                     && self
                         .module_symbol_links
-                        .get(t.symbol().unwrap())
+                        .get(module)
                         .type_only_export_star_map
                         .get(name)
                         .is_some()
@@ -3033,7 +3066,7 @@ impl Checker {
             && base.as_structured_type().members().is_none()
             && !base.symbol().is_some_and(|s| s.flags().intersects(SymbolFlags::ValueModule))
         {
-            match self.get_property_at(base, base_slot) {
+            match self.get_lazy_property_at(lazy, base_slot) {
                 Some(symbol) if self.symbol_is_value(symbol) => return Some(symbol),
                 // The slot is filled now, so the full lookup below reads it without instantiating anything again.
                 Some(_) => {}
@@ -3093,7 +3126,7 @@ impl Checker {
                     .and_then(|members| members.get(name));
                 if resolved.is_none() {
                     let declared_members = self
-                        .resolve_declared_members(get_target_type(t).unwrap())
+                        .resolve_declared_members(&get_target_type(t).unwrap())
                         .declared_members
                         .get();
                     if let Some(symbol) = declared_members.and_then(|members| members.lookup(name))
@@ -3129,8 +3162,13 @@ impl Checker {
     /// `t` with resolved members, for a loop that looks up many names in `t` with `get_resolved_property` (the
     /// relater's walks over a target's properties): `t` must be a plain object type (its own reduced apparent type)
     /// with resolved members and no module symbol, so that `get_property_of_type` answers from its members alone.
+    #[inline]
     pub(crate) fn resolved_property_source(&self, t: P<Type>) -> Option<ResolvedPropertySource> {
-        if !Self::has_plain_member_table(t) {
+        if t.flags() != TypeFlags::Object
+            || t.object_flags_lazy() & (ObjectFlags::Mapped | ObjectFlags::MembersResolved)
+                != ObjectFlags::MembersResolved
+            || t.symbol().is_some_and(|s| s.flags().intersects(SymbolFlags::ValueModule))
+        {
             return None;
         }
         Some(ResolvedPropertySource { t, epoch: self.members_reset_epoch })
@@ -3187,8 +3225,8 @@ impl Checker {
         layout_prop: P<Symbol>,
     ) -> Option<P<Symbol>> {
         if target.epoch == self.members_reset_epoch {
-            let member = if get_lazy_state(target.t).is_some() {
-                self.get_property_at(target.t, index)
+            let member = if let Some(lazy) = get_lazy_state(target.t) {
+                self.get_lazy_property_at(lazy, index)
             } else {
                 Some(layout_prop)
             };
@@ -3227,9 +3265,7 @@ impl Checker {
         key: HashedName<'_>,
         skip_object_function_property_augment: bool,
     ) -> Option<Option<P<Symbol>>> {
-        if !Self::has_plain_member_table(t) {
-            return None;
-        }
+        self.resolved_property_source(t)?;
         match self.get_member_hashed(t, key) {
             Some(symbol) if symbol.flags().intersects(SymbolFlags::Value) => Some(Some(symbol)),
             None if skip_object_function_property_augment || !self.may_be_augment_member(key) => {
@@ -3292,10 +3328,10 @@ impl Checker {
                 continue; // get_property_of_object_type finds nothing in it
             }
             // A type with a member layout has the names of its layout (all `get_member` can find).
-            if let Some(members) = self.resolve_structured_type_members(t).members() {
+            if let Some(members) = self.resolve_structured_type_members(&t).members() {
                 filter.add_keys(&members);
             } else if let Some(lazy) = get_lazy_state(t) {
-                filter.add_keys(&lazy.layout.members);
+                filter.add_layout_keys(&lazy.layout.members);
             }
         }
         self.augment_filter = Some(filter);
@@ -3344,8 +3380,9 @@ impl Checker {
         kind: SignatureKind,
     ) -> &'static [P<Signature>] {
         if t.flags().intersects(TypeFlags::StructuredType)
-            && t.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
-            && !t.object_flags().intersects(ObjectFlags::Mapped | ObjectFlags::ReverseMapped)
+            && t.object_flags_lazy()
+                & (ObjectFlags::Mapped | ObjectFlags::ReverseMapped | ObjectFlags::MembersResolved)
+                == ObjectFlags::MembersResolved
         {
             let resolved = t.as_structured_type();
             return if kind == SignatureKind::Call {
@@ -3369,7 +3406,7 @@ impl Checker {
         {
             return &[];
         }
-        let resolved = self.resolve_structured_type_members(t);
+        let resolved = self.resolve_structured_type_members(&t);
         if kind == SignatureKind::Call {
             return resolved.call_signatures();
         }
@@ -3409,10 +3446,10 @@ impl Checker {
             {
                 return &[];
             }
-            if let Some(lazy) = self.get_lazy_mapped_table(t) {
-                return self.get_lazy_mapped_type_index_infos(t, &lazy);
+            if let Some(infos) = self.get_lazy_mapped_type_index_infos(t) {
+                return infos;
             }
-            return self.resolve_structured_type_members(t).index_infos();
+            return self.resolve_structured_type_members(&t).index_infos();
         }
         &[]
     }
@@ -3435,7 +3472,7 @@ impl Checker {
     pub fn get_index_type_of_type(&mut self, t: P<Type>, key_type: P<Type>) -> Option<P<Type>> {
         let info = self.get_index_info_of_type(t, key_type);
         if let Some(info) = info {
-            return info.value_type.get();
+            return info.value_type;
         }
         None
     }
@@ -3495,7 +3532,7 @@ impl Checker {
         let mut applicable_types: SmallVec<P<Type>, 4> = SmallVec::new();
         let mut is_readonly = true;
         for &info in index_infos {
-            if info.key_type.get() == Some(self.string_type) {
+            if info.key_type == Some(self.string_type) {
                 string_index_info = Some(info);
             } else if self.is_applicable_index_type(key_type, info.key_type()) {
                 match applicable_info {
@@ -3545,10 +3582,11 @@ impl Checker {
     // checker.go:19406
     #[cfg_attr(feature = "site-counts", track_caller)]
     #[inline]
-    pub(crate) fn resolve_structured_type_members(
+    pub(crate) fn resolve_structured_type_members<'t>(
         &mut self,
-        t: P<Type>,
-    ) -> &'static StructuredType {
+        typ: &'t P<Type>,
+    ) -> &'t StructuredType {
+        let t = *typ;
         #[cfg(feature = "site-counts")]
         if !t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
             // Exclusive symbol/signature counts created by this resolution, attributed to the code that asked for it.
@@ -3583,7 +3621,7 @@ impl Checker {
             };
             let before = self.symbol_count as u64 + self.signature_count as u64;
             NESTED.with(|n| n.borrow_mut().push(0));
-            let r = self.resolve_structured_type_members_worker(t);
+            self.resolve_structured_type_members_worker(t);
             let inner = NESTED.with(|n| n.borrow_mut().pop().unwrap());
             let delta = self.symbol_count as u64 + self.signature_count as u64 - before;
             NESTED.with(|n| {
@@ -3595,17 +3633,17 @@ impl Checker {
             for _ in 0..(delta - inner) {
                 crate::sitecount::hit("first-resolve-created", label);
             }
-            return r;
+            return typ.as_structured_type();
         }
-        if t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
-            return t.as_structured_type();
+        if !t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
+            self.resolve_structured_type_members_worker(t);
         }
-        self.resolve_structured_type_members_worker(t)
+        typ.as_structured_type()
     }
 
     #[cfg_attr(feature = "site-counts", track_caller)]
     #[inline(never)]
-    fn resolve_structured_type_members_worker(&mut self, t: P<Type>) -> &'static StructuredType {
+    fn resolve_structured_type_members_worker(&mut self, t: P<Type>) {
         if !t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
             self.note_layout_part_resolution(t);
             self.members_resolving += 1;
@@ -3632,7 +3670,6 @@ impl Checker {
             }
             self.end_members_resolving();
         }
-        t.as_structured_type()
     }
 
     // checker.go:19450
@@ -3651,7 +3688,7 @@ impl Checker {
                 type_arguments = alloc_vec([type_arguments, &[t]].concat());
             }
         }
-        let resolved = self.resolve_declared_members(source);
+        let resolved = self.resolve_declared_members(&source);
         if type_parameters == type_arguments {
             call_signatures = resolved.declared_call_signatures.get().to_vec();
             construct_signatures = resolved.declared_construct_signatures.get().to_vec();
@@ -3723,7 +3760,7 @@ impl Checker {
             mapper: MapperCell::new(mapper),
             base_types: ThinSlice::new(instantiated_base_types),
             properties_resolved: tsrs_core::sharedgraph::OvCell::default(),
-            slots: tsrs_core::sharedgraph::OvOptionThinSliceCell::default(),
+            slots: tsrs_core::sharedgraph::OvCell::default(),
         });
         t.as_type_reference().lazy.set(Some(lazy_state));
         self.propagate_resolved_declared_members();
@@ -3836,7 +3873,7 @@ impl Checker {
                 .object_flags()
                 .intersects(ObjectFlags::Reference | ObjectFlags::ClassOrInterface)
             {
-                self.resolve_structured_type_members(base_type);
+                self.resolve_structured_type_members(&base_type);
                 result.push(base_type);
                 continue;
             }
@@ -4168,7 +4205,7 @@ impl Checker {
         b.write_usize(base_types.len());
         for &base_type in base_types {
             if base_type.object_flags().intersects(ObjectFlags::Reference) {
-                self.resolve_structured_type_members(base_type);
+                self.resolve_structured_type_members(&base_type);
                 b.write_byte(b'+');
                 b.write_uint32(base_type.as_type_reference().lazy.get().unwrap().layout.id);
             } else {
@@ -4182,12 +4219,12 @@ impl Checker {
     // checker.go:19656
     fn create_member_layout(&mut self, t: P<Type>, base_types: &[P<Type>]) -> P<MemberLayout> {
         // Reuse self.layout_members, self.layout_base_indices and self.layout_base_slots to avoid repeated allocations
-        let layout_members = std::mem::take(&mut self.layout_members);
+        let mut layout_members = std::mem::take(&mut self.layout_members);
         let mut layout_base_indices = std::mem::take(&mut self.layout_base_indices);
         let mut base_slots = std::mem::take(&mut self.layout_base_slots);
         let mut has_layout_base = false;
         let mut add_member = |symbol: P<Symbol>, base_index: i32, base_slot: u16| {
-            if layout_members.insert_if_absent(symbol.name(), symbol).is_ok() {
+            if layout_members.insert(symbol) {
                 layout_base_indices.push(base_index);
                 base_slots.push(base_slot);
             }
@@ -4206,7 +4243,7 @@ impl Checker {
                 .object_flags()
                 .intersects(ObjectFlags::Reference | ObjectFlags::ClassOrInterface)
             {
-                self.resolve_structured_type_members(base_type);
+                self.resolve_structured_type_members(&base_type);
                 has_layout_base = true;
                 let base_members =
                     &base_type.as_type_reference().lazy.get().unwrap().layout.members;
@@ -4226,7 +4263,7 @@ impl Checker {
         }
         let layout = P::new(MemberLayout {
             id: self.member_layout_count,
-            members: layout_members.clone_value(),
+            members: layout_members.clone(),
             base_indices: ThinSlice::new(alloc_slice(&layout_base_indices)),
             base_slots: if has_layout_base {
                 ThinSlice::new(alloc_slice(&base_slots))
@@ -4251,9 +4288,10 @@ pub(crate) fn find_index_info(
     index_infos: &[P<IndexInfo>],
     key_type: P<Type>,
 ) -> Option<P<IndexInfo>> {
-    if let Some(result) = index_infos.iter().find_map(|&info| {
-        if info.key_type.get() == Some(key_type) { Some(Some(info)) } else { None }
-    }) {
+    if let Some(result) = index_infos
+        .iter()
+        .find_map(|&info| if info.key_type == Some(key_type) { Some(Some(info)) } else { None })
+    {
         return result;
     }
     None
@@ -4271,24 +4309,24 @@ impl Checker {
         if t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
             return self.get_member(t, name);
         }
-        self.get_member_of_unresolved_structured_type(t, name)
+        self.get_member_of_unresolved_structured_type(t, HashedName::new(name))
     }
 
     #[cfg_attr(feature = "site-counts", track_caller)]
     fn get_member_of_unresolved_structured_type(
         &mut self,
         t: P<Type>,
-        name: &str,
+        key: HashedName<'_>,
     ) -> Option<P<Symbol>> {
+        let name = key.as_str();
         if t.object_flags().intersects(ObjectFlags::Mapped)
             && !is_reserved_member_name(name)
-            && let Some(lazy) = self.get_lazy_mapped_table(t)
-            && let Some(member) = self.get_lazy_mapped_type_member(t, &lazy, name)
+            && let Some(member) = self.get_lazy_mapped_type_member(t, name)
         {
             return member;
         }
-        self.resolve_structured_type_members(t);
-        self.get_member(t, name)
+        self.resolve_structured_type_members(&t);
+        self.get_member_hashed(t, key)
     }
 }
 
@@ -4345,8 +4383,8 @@ impl Checker {
             // for resolution of type parameter defaults to cause circularity errors, possibly leaving
             // members partially resolved. Here we ensure any such partial resolution is reset.
             // See https://github.com/microsoft/TypeScript/issues/16861 for an example.
-            let flags = t.object_flags.get_lazy();
-            t.object_flags.set(flags & !(ObjectFlags::MembersResolved | ObjectFlags::WeakTypeMemo));
+            let flags = t.object_flags_lazy();
+            t.set_object_flags(flags & !(ObjectFlags::MembersResolved | ObjectFlags::WeakTypeMemo));
             // Nearly always the members are not resolved yet, and nothing is reset.
             if flags.intersects(ObjectFlags::MembersResolved) {
                 self.forget_indexed_access_memo();
@@ -4408,9 +4446,8 @@ impl Checker {
             let data = r.as_interface_type();
             data.base_types_resolved.set(false);
             data.resolved_base_types.set(&[]);
-            r.object_flags.set(
-                r.object_flags.get_lazy()
-                    & !(ObjectFlags::MembersResolved | ObjectFlags::WeakTypeMemo),
+            r.set_object_flags(
+                r.object_flags_lazy() & !(ObjectFlags::MembersResolved | ObjectFlags::WeakTypeMemo),
             );
         }
         self.members_reset_epoch += 1;
@@ -4475,7 +4512,7 @@ impl Checker {
             }
         }));
         let u = self.get_union_type(&element_types);
-        self.create_array_type_ex(u, t.as_tuple_type().readonly.get())
+        self.create_array_type_ex(u, t.as_tuple_type().readonly)
     }
 
     // checker.go:19561

@@ -510,22 +510,9 @@ fn run_with_mode(
 }
 
 struct ProgramOwner {
-    program: &'static Program,
-    free_on_drop: bool,
+    program: Arc<Program>,
     // Dropped after the program is freed.
     _content_mappers: Option<ContentMappers>,
-}
-
-impl Drop for ProgramOwner {
-    fn drop(&mut self) {
-        if !self.free_on_drop {
-            return;
-        }
-        // SAFETY: each program is created once here, is never shared with another version, and all checker handles have been dropped.
-        unsafe {
-            tsrs_compiler::free_unshared_program(self.program);
-        }
-    }
 }
 
 // A program's content mapper project and host, closed in that order as the CLI's `ContentMapperCloser` does: a host
@@ -710,12 +697,48 @@ fn run_in_region(
     if had_dropped {
         unmatched.sort();
     }
-    if let Some((result, output, pre_timings)) = pre_unmatched {
-        writer.write_all(&output).map_err(|error| error.to_string())?;
-        merge_timings(&mut timings, pre_timings);
-        result?;
-    } else if !unmatched.is_empty() {
-        lint_unmatched(
+    if !unmatched.is_empty() {
+        let _scope = request_region.enter();
+        let config = tsrs_tsoptions::new_parsed_command_line(
+            P::new(CompilerOptions {
+                allow_js: Tristate::True,
+                module: ModuleKind::ES_NEXT,
+                module_resolution: ModuleResolutionKind::BUNDLER,
+                target: ScriptTarget::ES2022,
+                jsx: JsxEmit::REACT_JSX,
+                allow_importing_ts_extensions: Tristate::True,
+                strict_null_checks: Tristate::True,
+                strict_function_types: Tristate::True,
+                source_map: Tristate::True,
+                es_module_interop: Tristate::True,
+                allow_non_ts_extensions: Tristate::True,
+                resolve_json_module: Tristate::True,
+                ..Default::default()
+            }),
+            unmatched.clone(),
+            Vec::new(),
+            tspath::ComparePathsOptions {
+                current_directory: cwd.into(),
+                use_case_sensitive_file_names: fs.use_case_sensitive_file_names(),
+            },
+        );
+        let unmatched_concurrency = ProgramConcurrency {
+            checkers: rayon_num_threads().map(|n| n as i64),
+            multi_program: false,
+            min_parallel_round_files: 2,
+        };
+        let program = create_program(
+            config,
+            fs,
+            cwd,
+            cwd,
+            false,
+            unmatched_concurrency,
+            Arc::clone(&regions.loaders),
+            &shared,
+        );
+        run_program(
+            &program.program,
             &unmatched,
             payload,
             options,
@@ -985,9 +1008,7 @@ fn lint_program(
         shared,
         false,
     );
-    let program_ref = program.program;
-    // A mapper's reports depend on more than the program's files. The mappers can be those of a referenced project.
-    let session = session.filter(|_| program_ref.host().content_mapper_project().is_none());
+    let program_ref = &program.program;
     let mut program_files = Vec::with_capacity(files.len());
     let unmatched_before = unmatched.len();
     for (name, candidate) in files {
@@ -1170,13 +1191,10 @@ fn create_program(
     options.single_threaded = single_threaded;
     options.min_parallel_round_files = concurrency.min_parallel_round_files;
     options.use_source_of_project_reference = references;
-    options.regions = loader_regions;
-    options.borrow_import_names = !free_on_drop;
-    options.suggestions = false;
-    options.leaf_files = leaf_files;
-    // The checkers' memory goes back with the program (`free_unshared_program`), before the next program's is built.
-    options.checker_regions = free_on_drop;
-    options.parallel_pool_drop = true;
+    options.regions = Some(loader_regions);
+    options.leaf_files = tsrs_compiler::fileregions::enabled_mode();
+    // The checkers' memory goes back with the program, before the next program's is built.
+    options.checker_regions = true;
     // A content mapper changes the files a resolution sees, so its program keeps its resolutions to itself.
     let shared_resolutions = (share_module_resolution() && content_mappers.is_none()).then(|| {
         let mut project_references: Vec<&str> =
@@ -1230,7 +1248,7 @@ fn rayon_num_threads() -> Option<usize> {
 // and stealing remaining work under the fast preset so every checker stays busy while keeping stolen files on the
 // checker that already built their types. Output keeps the order of `files`.
 fn run_program(
-    program: &'static Program,
+    program: &Program,
     files: &[String],
     payload: &Payload,
     options: Options,
@@ -1877,7 +1895,7 @@ thread_local! {
 }
 
 fn lint_file(
-    program: &'static Program,
+    program: &Program,
     file: P<SourceFile>,
     configured: &[ConfiguredRule],
     options: Options,

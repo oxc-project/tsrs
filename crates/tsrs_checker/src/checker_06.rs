@@ -66,7 +66,7 @@ fn get_instantiated_type_part(
     t: P<Type>,
 ) -> P<Type> {
     if t.flags().intersects(TypeFlags::Object) {
-        let resolved = c.resolve_structured_type_members(t);
+        let resolved = c.resolve_structured_type_members(&t);
         let call_signatures = get_instantiated_signatures(c, st, resolved.call_signatures());
         let construct_signatures =
             get_instantiated_signatures(c, st, resolved.construct_signatures());
@@ -654,7 +654,7 @@ impl Checker {
 
     // checker.go:11234
     pub(crate) fn check_synthetic_expression(&mut self, node: P<Node>) -> P<Type> {
-        let t = synthetic_expression_type(node);
+        let t = self.synthetic_expression_type(node);
         if node.as_synthetic_expression().is_spread {
             let number_type = self.number_type;
             return self.get_indexed_access_type(t, number_type);
@@ -962,8 +962,12 @@ impl Checker {
 
     // checker.go:11419
     fn parameter_initializer_contains_undefined(&mut self, declaration: P<Node>) -> bool {
-        let links = self.node_links.get(declaration);
-        if !links.flags.get().intersects(NodeCheckFlags::InitializerIsUndefinedComputed) {
+        let links = self.node_links.ensure(declaration);
+        if !self.node_links[links]
+            .flags
+            .get()
+            .intersects(NodeCheckFlags::InitializerIsUndefinedComputed)
+        {
             if !self.push_type_resolution(
                 declaration.into(),
                 TypeSystemPropertyName::InitializerIsUndefined,
@@ -978,9 +982,13 @@ impl Checker {
                 self.report_circularity_error(declaration.symbol().unwrap());
                 return true;
             }
-            if !links.flags.get().intersects(NodeCheckFlags::InitializerIsUndefinedComputed) {
-                links.flags.set(
-                    links.flags.get()
+            if !self.node_links[links]
+                .flags
+                .get()
+                .intersects(NodeCheckFlags::InitializerIsUndefinedComputed)
+            {
+                self.node_links[links].flags.set(
+                    self.node_links[links].flags.get()
                         | NodeCheckFlags::InitializerIsUndefinedComputed
                         | if contains_undefined {
                             NodeCheckFlags::InitializerIsUndefined
@@ -990,7 +998,7 @@ impl Checker {
                 );
             }
         }
-        links.flags.get().intersects(NodeCheckFlags::InitializerIsUndefined)
+        self.node_links[links].flags.get().intersects(NodeCheckFlags::InitializerIsUndefined)
     }
 
     // checker.go:11438
@@ -1228,7 +1236,7 @@ impl Checker {
                     }
                     return self.error_type;
                 };
-                if index_info.is_readonly.get()
+                if index_info.is_readonly
                     && (ast::is_assignment_target(node) || is_delete_target(node))
                 {
                     let type_string = self.type_to_string_exported(apparent_type);
@@ -1238,7 +1246,7 @@ impl Checker {
                         &[&type_string],
                     );
                 }
-                let mut pt = index_info.value_type.get().unwrap();
+                let mut pt = index_info.value_type.unwrap();
                 if self.compiler_options.no_unchecked_indexed_access == Tristate::True
                     && get_assignment_target_kind(node) != AssignmentKind::Definite
                 {
@@ -1251,7 +1259,7 @@ impl Checker {
                     self.error(Some(right), &diagnostics::PROPERTY_0_COMES_FROM_AN_INDEX_SIGNATURE_SO_IT_MUST_BE_ACCESSED_WITH_0, &[&right.text()]);
                 }
                 if self.wants_suggestions
-                    && let Some(declaration) = index_info.declaration.get()
+                    && let Some(declaration) = index_info.declaration
                     && self.is_deprecated_declaration(declaration)
                 {
                     self.add_deprecated_suggestion(right, &[declaration], right.text());

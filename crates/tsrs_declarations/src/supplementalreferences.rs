@@ -5,17 +5,17 @@ use crate::*;
 
 // supplementalreferences.go:19
 pub fn new_supplemental_references_transformer(
-    host: &'static dyn DeclarationEmitHost,
+    host: Rc<dyn DeclarationEmitHost>,
     source_file: P<SourceFile>,
     declaration_file_path: &str,
     force_declaration_paths: bool,
-) -> P<SupplementalReferencesTransformer> {
-    P::new(SupplementalReferencesTransformer {
+) -> SupplementalReferencesTransformer {
+    SupplementalReferencesTransformer {
         host,
         supplemental_files: source_file.supplemental_source_files(),
         declaration_file_path: declaration_file_path.to_string(),
         force_declaration_paths,
-    })
+    }
 }
 
 impl SupplementalReferencesTransformer {
@@ -45,7 +45,7 @@ impl SupplementalReferencesTransformer {
                 resolution_mode: tsrs_core::ResolutionMode::default(),
                 preserve: false,
             }));
-            source_file.referenced_files.set(alloc_vec(referenced_files));
+            source_file.set_referenced_files(referenced_files);
         }
         source_file
     }

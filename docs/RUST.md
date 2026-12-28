@@ -70,18 +70,18 @@ clippy cannot express:
 
 - **`unsafe impl Send` / `Sync`.** `tools/lint/send_sync.tsv` lists all of them (31 on 2026-10-10). Adding or removing
   one fails until `tools/lint/source.mjs --update` records it, so every new cross-thread escape is a reviewed line in a
-  diff. `P<T>` is `Send + Sync` by decree (PORTING.md, "Threading"), so the compiler does not police these. After Bun's
-  `vm-thread-door` inventory.
+  diff. Sharing `P<T>` now requires `T: Sync`. Check any hidden payload as well as the header, and verify
+  that the region outlives all readers (PORTING.md, "Threading").
 - **Weakened atomic orderings.** A `Relaxed`, `Acquire`, `Release` or `AcqRel` needs a `//` comment on its line or in
   the three lines above saying why the ordering is enough (Bun: "default to seq_cst and comment any weakened
   ordering"). `tools/lint/atomics.tsv` counts the ones without a comment per file (79 in 24 files on 2026-10-10); a file may not
   go above its count.
-- **Arena frees of reference parameters.** `free!`, `free_slice!`, `free_raw` or `free_slice_ptr` of the enclosing
-  function's own reference parameter (`x: &T`, `x: &[T]`, `self` of a `&self` method) fails. A reference parameter is
-  a protected borrow for the whole call (`noalias readonly`), so writing the free-list link into it is undefined
-  behaviour; LLVM deleted that write in `panic = "abort"` builds and every such build crashed
-  (`notes/fix-arena-recycle-uaf.md`). Take the block as a `P<T>`, an address or a raw slice (`*const [T]`). No
-  baseline. The arena tests in `.github/workflows/miri.yml` use Miri for the forms a source check cannot see.
+- **Reusing arena records.** Keep an initialized record in its original allocator and use a private,
+  typed token to identify it. Only a completed operation may return a token. Escaped and frozen
+  records stay live. The allocator keeps the original destructor and invalidates outstanding marks
+  on reuse. The old raw block and slice frees have been removed. The source lint still guards
+  against reintroducing them on protected reference parameters. The Miri workflow checks
+  that rewinding a borrowed slice triggers a protected-borrow violation.
 - **Every `unsafe` site and lifetime escape.** `tools/lint/unsafe_sites.tsv` lists each `unsafe` block, `unsafe fn`,
   `unsafe impl`, `unsafe extern`, `Box::leak`, `Box::from_raw`, `mem::forget`, `transmute` and `assume_static`
   (498 on 2026-10-21), keyed by file, enclosing item, kind and the first line of its `SAFETY` comment (not by line
@@ -178,7 +178,7 @@ In place:
 | ThinLTO for the PGO instrumented build, through RUSTFLAGS so Cargo's profile and symbol metadata stay identical to the final fat-LTO build | `notes/perf-pgo.md`, 2026-10-10: recording build -37.5%, paired PGO comparison pipeline -18.5%; matching metadata and test outcomes, no consistent runtime regression observed | Charlie Marsh's PGO training-build experiment |
 | BOLT on top of PGO for the Linux release binaries (`.github/scripts/bolt.sh`, gates run on the BOLT-optimized glibc binaries) | `notes/perf-build-level.md`: -2.7% / -3.2% / -1.0% wall at 1 / 4 / 8 checkers on the 38k-file codebase, -3.4 to -4.0% on vscode; instruction-cache misses -20%. PGO and BOLT on musl: `notes/perf-musl-pgo-bolt.md` | rustc (its Linux toolchain builds), CPython (`--enable-bolt`) |
 | mimalloc as the global allocator | `notes/perf-build-level.md`: mimalloc v3 beats mimalloc v2, jemalloc and glibc by 3-14% wall; `notes/perf-mimalloc-safe.md` | oxc, Rolldown, Turborepo, Bun |
-| Leak arenas, one per thread; exact frees of provably dead objects | PORTING.md "Memory model", `notes/mem-recycle.md` | oxc and Bun (arenas with no `Drop`) |
+| Thread arenas, owned regions and typed reuse | PORTING.md "Memory model", `notes/safe-storage-migration.md` | oxc and Bun (arenas with no `Drop`) |
 | 32-bit handles with a niche (`Option<P<T>>` is 4 bytes) | `notes/mem-pointer-compression.md`: -14 to -15% peak memory, +6.5% instructions | oxc and Ruff (`NonMax`/`NonZero` u32 ids), Bun (`StoreRef`) |
 | Packed layouts with size assertions | `notes/mem-layout3.md`, `mem-round2.md`, `mem-round3.md`, `mem-small.md` | oxc, ty, rust-analyzer, Bun |
 | Fx hashing everywhere | `notes/perf-checker-cpu2.md` | oxc, Rolldown, Ruff, rust-analyzer |
@@ -224,7 +224,7 @@ Not tried. Each needs a measurement before it is adopted; none is applied yet:
 | Candidate | Who does it | What it would give | What it needs |
 | --- | --- | --- | --- |
 | Allocation-count snapshot gate | oxc `tasks/track_memory_allocations` (`cargo allocs`, then `git diff --exit-code` in CI), Rolldown | A stray heap allocation on a hot path becomes a diff in a checked-in snapshot. Counts are exact on one thread. | A fixed corpus, one checker, and a new allocation-counting tool. |
-| Miri on all of `tsrs_core` | oxc (strict provenance, allocator and AST crates), rust-analyzer (`intern`), Bun (tree borrows, 17 crates) | Soundness of the handle and region code, where a third of the `unsafe` is. The focused arena free-list checks run in `.github/workflows/miri.yml` (`notes/fix-arena-recycle-uaf.md`). | Nightly and `--features plain-ptrs` (Miri does not support the compressed handles' `PROT_NONE` reservation). |
+| Miri on all of `tsrs_core` | oxc (strict provenance, allocator and AST crates), rust-analyzer (`intern`), Bun (tree borrows, 17 crates) | Soundness of the handle and region code, where a third of the `unsafe` is. The arena lifetime, rewind and strict-provenance checker payload checks run in `.github/workflows/miri.yml` (`notes/fix-arena-recycle-uaf.md`). | Nightly and `--features plain-ptrs` (Miri does not support the compressed handles' `PROT_NONE` reservation). |
 | A symbol order file at link time | Bun (order file from a function-entry trace) | Part of BOLT's gain without a post-link step, on every platform. | A function-entry trace and `-Wl,--symbol-ordering-file` / `-order_file`. |
 | Arena-backed temporaries | oxc (arena `Vec` and `HashMap`), Bun (hashbrown on its arenas through `allocator-api2`, the stable stand-in for the nightly `Allocator` API) | Scratch vectors and maps skip malloc and free. | A scratch allocator whose reset point is provable; scope regions were rejected (above), so per-call scratch is the experiment. |
 | Inline small vectors beyond the measured checker buffers | `smallvec` in oxc, Rolldown, Ruff, Bun | No heap allocation for short temporaries. | A size/allocation profile and whole-project measurements for each additional site; `notes/data-structure-review.md` and `notes/data-structure-followups.md` cover the seven adopted buffers and rejected trials. |
@@ -235,5 +235,5 @@ Not pursued: a binary-size check (Bun fails a pull request that grows the binary
 goal here (owner decision, 2026-10-05).
 
 Does not transfer: nightly-only flags (Bun's `-Zbuild-std`, `-Zlocation-detail=none`, `-Zshare-generics`; the release
-toolchain is stable), lifetime-carrying arenas such as bumpalo's `&'a T` (PORTING.md: no lifetime parameters), oxc's
+toolchain is stable), a single borrow lifetime for the entire graph (edits share records across versions), oxc's
 compile-time ban on `Drop` types in the arena (arena objects here own `Vec`s and maps on purpose).

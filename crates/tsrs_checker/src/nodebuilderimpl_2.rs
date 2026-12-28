@@ -337,12 +337,12 @@ fn expand_signature_parameters_with_tuple_members(
                 CheckFlags::None
             };
             let symbol = c.new_symbol_ex(SymbolFlags::FunctionScopedVariable, name, check_flags);
-            let links = c.value_symbol_links.get(symbol);
+            let links = c.value_symbol_links.ensure(symbol);
             if flags.intersects(ElementFlags::Rest) {
                 let array_type = c.create_array_type(t);
-                links.resolved_type.set(Some(array_type));
+                c.value_symbol_links[links].resolved_type.set(Some(array_type));
             } else {
-                links.resolved_type.set(Some(t));
+                c.value_symbol_links[links].resolved_type.set(Some(t));
             }
             symbol
         })
@@ -373,12 +373,11 @@ impl Checker {
                 )];
             } else if !skip_union_expanding
                 && rest_type.flags().intersects(TypeFlags::Union)
-                && rest_type.as_union_type().types.get().iter().all(|&t| is_tuple_type(t))
+                && rest_type.as_union_type().types().iter().all(|&t| is_tuple_type(t))
             {
                 return rest_type
                     .as_union_type()
-                    .types
-                    .get()
+                    .types()
                     .iter()
                     .map(|&t| {
                         expand_signature_parameters_with_tuple_members(
@@ -572,7 +571,7 @@ impl NodeBuilderImpl {
                                 self.ctx().enclosing_declaration.get(),
                             );
                             let mut mods: Option<P<ModifierList>> = None;
-                            if index_info.is_readonly.get() {
+                            if index_info.is_readonly {
                                 mods = Some(self.f.new_modifier_list(vec![
                                     self.f.new_modifier(Kind::ReadonlyKeyword),
                                 ]));
@@ -617,7 +616,7 @@ impl NodeBuilderImpl {
         type_node: Option<P<Node>>,
     ) -> P<Node> {
         let name = get_name_from_index_info(index_info);
-        let indexer_type_node = self.type_to_type_node(c, index_info.key_type.get());
+        let indexer_type_node = self.type_to_type_node(c, index_info.key_type);
 
         let indexing_parameter = self.f.new_parameter_declaration(
             None,
@@ -629,20 +628,20 @@ impl NodeBuilderImpl {
         );
         let mut type_node = type_node;
         if type_node.is_none() {
-            if index_info.value_type.get().is_none() {
+            if index_info.value_type.is_none() {
                 type_node = Some(self.f.new_keyword_type_node(Kind::AnyKeyword));
             } else {
-                type_node = self.type_to_type_node(c, index_info.value_type.get());
+                type_node = self.type_to_type_node(c, index_info.value_type);
             }
         }
-        if index_info.value_type.get().is_none()
+        if index_info.value_type.is_none()
             && !self.ctx().flags.get().intersects(Flags::AllowEmptyIndexInfoType)
         {
             self.ctx().encountered_error.set(true);
         }
         add_approximate_length(self, name.len() + 4);
         let mut modifiers: Option<P<ModifierList>> = None;
-        if index_info.is_readonly.get() {
+        if index_info.is_readonly {
             add_approximate_length(self, 9);
             modifiers =
                 Some(self.f.new_modifier_list(vec![self.f.new_modifier(Kind::ReadonlyKeyword)]));
@@ -1125,11 +1124,7 @@ impl NodeBuilderImpl {
         string_named: bool,
         is_method: bool,
     ) -> Option<P<Node>> {
-        if !c.value_symbol_links.has(symbol) {
-            return None;
-        }
-        let name_type = c.value_symbol_links.try_get(symbol).unwrap().name_type();
-        let name_type = name_type?;
+        let name_type = c.get_name_type_of_symbol(symbol)?;
         let mut enum_enclosing_declaration = enclosing_declaration;
         if enum_enclosing_declaration.is_none()
             && let Some(enclosing_file) = self.ctx().enclosing_file.get()
@@ -1158,7 +1153,7 @@ impl NodeBuilderImpl {
             }
         }
         if name_type.flags().intersects(TypeFlags::StringOrNumberLiteral) {
-            let name: String = match name_type.as_literal_type().value.get() {
+            let name: String = match name_type.as_literal_type().value() {
                 Some(LiteralValue::Number(n)) => n.string(),
                 Some(LiteralValue::String(s)) => s.to_string(),
                 _ => String::new(),
@@ -1512,7 +1507,7 @@ impl NodeBuilderImpl {
 
         let mut i: usize = 0;
         for &property_symbol in properties {
-            if is_expanding(self.ctx())
+            if is_expanding(&self.ctx())
                 && property_symbol.flags().intersects(SymbolFlags::Prototype)
             {
                 continue;
@@ -1574,7 +1569,7 @@ impl NodeBuilderImpl {
             return Some(self.create_mapped_type_node_from_type(c, t));
         }
 
-        let resolved = c.resolve_structured_type_members(t);
+        let resolved = c.resolve_structured_type_members(&t);
         let call_sigs = resolved.call_signatures();
         let ctor_sigs = resolved.construct_signatures();
         if c.get_properties(t).is_empty() && resolved.index_infos().is_empty() {
@@ -1932,12 +1927,12 @@ impl NodeBuilderImpl {
             return self.create_elided_information_placeholder(c);
         }
         let t = typ.as_conditional_type();
-        let root = t.root.get().unwrap();
-        let check_type_node = self.type_to_type_node(c, t.check_type.get());
+        let root = t.root.unwrap();
+        let check_type_node = self.type_to_type_node(c, t.check_type);
         add_approximate_length(self, 15);
         if self.ctx().flags.get().intersects(Flags::GenerateNamesForShadowedTypeParams)
-            && root.is_distributive.get()
-            && !t.check_type.get().unwrap().flags().intersects(TypeFlags::TypeParameter)
+            && root.is_distributive
+            && !t.check_type.unwrap().flags().intersects(TypeFlags::TypeParameter)
         {
             let new_param_symbol =
                 c.new_symbol(SymbolFlags::TypeParameter, "T" /* as __String */);
@@ -1947,14 +1942,13 @@ impl NodeBuilderImpl {
             add_approximate_length(self, 37);
             // 15 each for two added conditionals, 7 for an added infer type
             let new_mapper =
-                prepend_type_mapping(root.check_type.get().unwrap(), new_param, t.mapper.get());
+                prepend_type_mapping(root.check_type.unwrap(), new_param, t.mapper.get());
             let save_infer_type_parameters = self.ctx().infer_type_parameters.get();
             self.ctx().infer_type_parameters.set(root.infer_type_parameters.get());
-            let extends_type =
-                c.instantiate_type(root.extends_type.get().unwrap(), Some(new_mapper));
+            let extends_type = c.instantiate_type(root.extends_type.unwrap(), Some(new_mapper));
             let extends_type_node = self.type_to_type_node(c, Some(extends_type));
             self.ctx().infer_type_parameters.set(save_infer_type_parameters);
-            let root_node = root.node.get().unwrap();
+            let root_node = root.node.unwrap();
             let true_type_from_node = self
                 .get_type_from_type_node(c, root_node.as_conditional_type_node().true_type, false)
                 .unwrap();
@@ -2001,7 +1995,7 @@ impl NodeBuilderImpl {
         }
         let save_infer_type_parameters = self.ctx().infer_type_parameters.get();
         self.ctx().infer_type_parameters.set(root.infer_type_parameters.get());
-        let extends_type_node = self.type_to_type_node(c, t.extends_type.get());
+        let extends_type_node = self.type_to_type_node(c, t.extends_type);
         self.ctx().infer_type_parameters.set(save_infer_type_parameters);
         let true_type = c.get_true_type_from_conditional_type(typ);
         let true_type_node = self.type_to_type_node_or_circularity_elision(c, true_type);
@@ -2122,7 +2116,7 @@ impl NodeBuilderImpl {
                     node_list.loc.set(tuple_constituent_nodes.loc.get());
                     let tuple_type_node = self.f.new_tuple_type_node(node_list);
                     self.e.set_emit_flags(tuple_type_node, EmitFlags::SingleLine);
-                    if target.as_tuple_type().readonly.get() {
+                    if target.as_tuple_type().readonly {
                         return Some(
                             self.f.new_type_operator_node(Kind::ReadonlyKeyword, tuple_type_node),
                         );
@@ -2135,7 +2129,7 @@ impl NodeBuilderImpl {
             {
                 let tuple_type_node = self.f.new_tuple_type_node(self.f.new_node_list(vec![]));
                 self.e.set_emit_flags(tuple_type_node, EmitFlags::SingleLine);
-                if target.as_tuple_type().readonly.get() {
+                if target.as_tuple_type().readonly {
                     return Some(
                         self.f.new_type_operator_node(Kind::ReadonlyKeyword, tuple_type_node),
                     );
@@ -2251,7 +2245,7 @@ impl NodeBuilderImpl {
                         );
                     }
                     if is_iterable_reference {
-                        let node = t.as_type_reference().node.get();
+                        let node = t.as_type_reference().node;
                         if node.is_none()
                             || !ast::is_type_reference_node(node.unwrap())
                             || node.unwrap().type_arguments().len() < type_parameter_count
@@ -2303,7 +2297,7 @@ impl NodeBuilderImpl {
         &self,
         c: &mut Checker,
         t: P<Type>,
-        mut transform: impl FnMut(&mut Checker, P<NodeBuilderImpl>, P<Type>) -> Option<P<Node>>,
+        mut transform: impl FnMut(&mut Checker, &NodeBuilderImpl, P<Type>) -> Option<P<Node>>,
     ) -> Option<P<Node>> {
         if self.check_truncation_length(c) {
             return Some(self.create_elided_information_placeholder(c));
@@ -2327,22 +2321,20 @@ impl NodeBuilderImpl {
             && t.symbol().unwrap().flags().intersects(SymbolFlags::Class);
         let id: Option<CompositeSymbolIdentity> =
             if t.object_flags().intersects(ObjectFlags::Reference)
-                && t.as_type_reference().node.get().is_some()
+                && t.as_type_reference().node.is_some()
             {
                 // A deferred reference, array and tuple ones included, nests through its
                 // node, which is how a recursive type nests without end.
                 Some(CompositeSymbolIdentity {
                     is_constructor_node: false,
                     symbol_id: SymbolId(0),
-                    node_id: ast::get_node_id(t.as_type_reference().node.get().unwrap()),
+                    node_id: ast::get_node_id(t.as_type_reference().node.unwrap()),
                 })
             } else if t.flags().intersects(TypeFlags::Conditional) {
                 Some(CompositeSymbolIdentity {
                     is_constructor_node: false,
                     symbol_id: SymbolId(0),
-                    node_id: ast::get_node_id(
-                        t.as_conditional_type().root.get().unwrap().node.get().unwrap(),
-                    ),
+                    node_id: ast::get_node_id(t.as_conditional_type().root.unwrap().node.unwrap()),
                 })
             } else if is_array_or_tuple {
                 // Do not bound finite container nesting by the shared Array symbol or tuple origin.
@@ -2441,7 +2433,7 @@ impl NodeBuilderImpl {
         self.ctx().visited_types.borrow_mut().add(type_id);
         let prev_tracked_symbols = std::mem::take(&mut *self.ctx().tracked_symbols.borrow_mut());
         let start_length = self.ctx().approximate_length.get();
-        let result = transform(c, self.as_p(), t);
+        let result = transform(c, self, t);
         let added_length = self.ctx().approximate_length.get() - start_length;
         if can_use_cache
             && !self.ctx().reported_diagnostic.get()
@@ -2515,7 +2507,7 @@ impl NodeBuilderImpl {
         // Push type onto typeStack for expansion depth tracking
         let _pop_type_stack = if self.ctx().max_expansion_depth.get().is_some() {
             self.ctx().type_stack.borrow_mut().push(Some(t));
-            let b = self.as_p();
+            let b = self.as_rc();
             Some(Defer(Box::new(move || {
                 b.ctx().type_stack.borrow_mut().pop();
             })))
@@ -2529,7 +2521,7 @@ impl NodeBuilderImpl {
 
         if t.flags().intersects(TypeFlags::Any) {
             if let Some(alias) = t.alias() {
-                return Some(alias.to_type_reference_node(c, self.as_p()));
+                return Some(alias.to_type_reference_node(c, self));
             }
             if t == c.unresolved_type {
                 return Some(self.e.add_synthetic_leading_comment(
@@ -2633,7 +2625,7 @@ impl NodeBuilderImpl {
             expanding_enum = true;
         }
         if t.flags().intersects(TypeFlags::StringLiteral) {
-            let Some(LiteralValue::String(value)) = t.as_literal_type().value.get() else {
+            let Some(LiteralValue::String(value)) = t.as_literal_type().value() else {
                 panic!("string literal type without a string value");
             };
             add_approximate_length(self, stringutil::js_string_wire_len(value) + 2);
@@ -2642,7 +2634,7 @@ impl NodeBuilderImpl {
             return Some(self.f.new_literal_type_node(lit));
         }
         if t.flags().intersects(TypeFlags::NumberLiteral) {
-            let Some(LiteralValue::Number(value)) = t.as_literal_type().value.get() else {
+            let Some(LiteralValue::Number(value)) = t.as_literal_type().value() else {
                 panic!("number literal type without a number value");
             };
             let value_text = value.string();
@@ -2673,8 +2665,7 @@ impl NodeBuilderImpl {
             )));
         }
         if t.flags().intersects(TypeFlags::BooleanLiteral) {
-            let value =
-                matches!(t.as_literal_type().value.get(), Some(LiteralValue::Boolean(true)));
+            let value = matches!(t.as_literal_type().value(), Some(LiteralValue::Boolean(true)));
             if value {
                 add_approximate_length(self, 4);
                 return Some(
@@ -2780,7 +2771,7 @@ impl NodeBuilderImpl {
             }
             // Expanding: increment depth and process the underlying type
             self.ctx().depth.set(self.ctx().depth.get() + 1);
-            let b = self.as_p();
+            let b = self.as_rc();
             Some(Defer(Box::new(move || {
                 b.ctx().depth.set(b.ctx().depth.get() - 1);
             })))
@@ -2805,7 +2796,7 @@ impl NodeBuilderImpl {
             if c.is_array_or_tuple_type(t) {
                 return self
                     .visit_and_transform_type(c, t, |c, b, t| b.array_or_tuple_type_to_node(c, t));
-            } else if t.as_type_reference().node.get().is_some() {
+            } else if t.as_type_reference().node.is_some() {
                 return self
                     .visit_and_transform_type(c, t, |c, b, t| b.type_reference_to_type_node(c, t));
             }
@@ -2888,9 +2879,9 @@ impl NodeBuilderImpl {
         }
         if t.flags().intersects(TypeFlags::Union | TypeFlags::Intersection) {
             let types: Vec<P<Type>> = if t.flags().intersects(TypeFlags::Union) {
-                c.format_union_types(t.as_union_type().types.get(), expanding_enum)
+                c.format_union_types(t.as_union_type().types(), expanding_enum)
             } else {
-                t.as_intersection_type().types.get().to_vec()
+                t.as_intersection_type().types().to_vec()
             };
             if types.len() == 1 {
                 return self.type_to_type_node(c, Some(types[0]));
@@ -2918,7 +2909,7 @@ impl NodeBuilderImpl {
             return self.create_anonymous_type_node(c, t);
         }
         if t.flags().intersects(TypeFlags::Index) {
-            let indexed_type = t.as_index_type().target.get();
+            let indexed_type = t.as_index_type().target;
             add_approximate_length(self, 6);
             let index_type_node = self.type_to_type_node(c, indexed_type);
             return Some(
@@ -2949,7 +2940,7 @@ impl NodeBuilderImpl {
             return Some(self.f.new_template_literal_type_node(template_head, template_spans));
         }
         if t.flags().intersects(TypeFlags::StringMapping) {
-            let type_node = self.type_to_type_node(c, t.as_string_mapping_type().target.get());
+            let type_node = self.type_to_type_node(c, t.as_string_mapping_type().target);
             return self.symbol_to_type_node(
                 c,
                 t.symbol().unwrap(),
@@ -2959,9 +2950,8 @@ impl NodeBuilderImpl {
         }
         if t.flags().intersects(TypeFlags::IndexedAccess) {
             let object_type_node =
-                self.type_to_type_node(c, t.as_indexed_access_type().object_type.get());
-            let index_type_node =
-                self.type_to_type_node(c, t.as_indexed_access_type().index_type.get());
+                self.type_to_type_node(c, t.as_indexed_access_type().object_type);
+            let index_type_node = self.type_to_type_node(c, t.as_indexed_access_type().index_type);
             add_approximate_length(self, 2);
             return Some(self.f.new_indexed_access_type_node(
                 object_type_node.unwrap(),
@@ -2974,7 +2964,7 @@ impl NodeBuilderImpl {
             });
         }
         if t.flags().intersects(TypeFlags::Substitution) {
-            let type_node = self.type_to_type_node(c, t.as_substitution_type().base_type.get());
+            let type_node = self.type_to_type_node(c, t.as_substitution_type().base_type);
             if !checker::Checker::is_no_infer_type(t) {
                 return type_node;
             }
@@ -3033,7 +3023,7 @@ impl NodeBuilderImpl {
 
 impl TypeAlias {
     // nodebuilderimpl.go:3639
-    fn to_type_reference_node(&self, c: &mut Checker, b: P<NodeBuilderImpl>) -> P<Node> {
+    fn to_type_reference_node(&self, c: &mut Checker, b: &NodeBuilderImpl) -> P<Node> {
         let type_name = b.symbol_to_entity_name_node(c, self.symbol().unwrap());
         let type_arguments =
             b.map_to_type_nodes(c, self.type_arguments(), false /*isBareList*/);

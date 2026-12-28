@@ -4,7 +4,6 @@ use crate::*;
 
 // modifiervisitor.go:8
 struct ModifierVisitor {
-    base: Transformer,
     allowed_modifiers: ModifierFlags,
 }
 
@@ -25,15 +24,13 @@ impl ModifierVisitor {
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
 pub(crate) fn extract_modifiers(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     modifiers: Option<P<ModifierList>>,
     allowed: ModifierFlags,
 ) -> Option<P<ModifierList>> {
     let modifiers = modifiers?;
-    let tx = P::new(ModifierVisitor { base: Transformer::default(), allowed_modifiers: allowed });
-    tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)),
-        Some(emit_context),
-    );
-    tx.base.visitor().visit_modifiers(Some(modifiers))
+    let filter = ModifierVisitor { allowed_modifiers: allowed };
+    emit_context
+        .new_node_visitor(Rc::new(move |_, n| filter.visit(n)))
+        .visit_modifiers(Some(modifiers))
 }

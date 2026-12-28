@@ -5,16 +5,13 @@ use crate::*;
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_use_strict_transformer(opts: &TransformOptions) -> Option<P<Transformer>> {
-    let tx = P::new(UseStrictTransformer {
+pub fn new_use_strict_transformer(opts: &TransformOptions) -> Option<TransformerHandle> {
+    let tx = Rc::new(UseStrictTransformer {
         base: Transformer::default(),
         compiler_options: opts.compiler_options,
         get_emit_module_format_of_file: Rc::clone(&opts.get_emit_module_format_of_file),
     });
-    Some(tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| Some(tx.visit(n))),
-        Some(opts.context),
-    ))
+    Some(tx.base.new_transformer(&tx, |tx, n| Some(tx.visit(n)), Rc::clone(&opts.context)))
 }
 
 // usestrict.go:17

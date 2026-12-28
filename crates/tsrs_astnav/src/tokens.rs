@@ -1037,7 +1037,7 @@ fn get_node_visitor(
         let wrapped_visit_nodes = wrapped_visit_nodes.clone();
         Rc::new(move |modifiers: Option<P<ModifierList>>, visitor: &mut NodeVisitor| {
             if let Some(m) = modifiers {
-                wrapped_visit_nodes.as_ref().unwrap()(Some(P::from_static(&m.get().list)), visitor);
+                wrapped_visit_nodes.as_ref().unwrap()(Some(m.list), visitor);
             }
             modifiers
         })

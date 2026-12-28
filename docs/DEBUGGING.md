@@ -266,7 +266,7 @@ anything that writes (mutation testing, scripts that create files) uses the disp
 
 ## Arena recycling checks
 
-`TSRS_ARENA_POISON=1` fills freed arena blocks, rewound ranges and released regions with poison and keeps their
+`TSRS_ARENA_POISON=1` disables typed reuse, fills rewound ranges and released regions with poison and keeps their
 memory mapped. Run the recycling and language-server lifetime regressions after changes to arena ownership:
 
 ```sh
@@ -297,10 +297,9 @@ while those threads are parked). A watch session (`--watch`, `-b --watch`) also 
 watcher's threads keep running: its reports have the other lines, and the Linux split shows `?` for the heap parts. The
 language server (`--lsp`) and the API server (`--api`) print no reports, since their request threads allocate at any time.
 Run the project once without `--watch` for the heap numbers.
-The thread arena line also gives the bytes on their free lists. A checker that runs in a region of its own (watch mode,
-`--maxMemory`, or `TSRS_CHECKER_REGIONS=1`) gets a line of its own: the region's capacity, used and resident bytes, its
-drop list (the values whose type needs drop, and the heap the list takes), its free lists, and the frees of such values
-it could not take back because their entry was too far back on the list.
+Each checker with its own region (watch mode, `--maxMemory`, or `TSRS_CHECKER_REGIONS=1`) gets a
+line showing capacity, used and resident bytes, destructor entries and the space used by the
+destructor lists. Reusable objects remain initialized and count toward used bytes.
 
 `TSRS_CHECKER_REGIONS=1` runs every checker of a one-shot run in a region of its own, as watch mode and the language
 server do, so that what regions cost can be measured against the thread arenas on the same run. The output does not

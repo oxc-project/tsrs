@@ -35,6 +35,7 @@ tsrs_modulespecifiers.workspace = true
 tsrs_printer.workspace = true
 tsrs_astnav.workspace = true
 rustc-hash.workspace = true
+scoped-tls-hkt.workspace = true
 hashbrown.workspace = true
 smallvec.workspace = true
 smallbitvec.workspace = true

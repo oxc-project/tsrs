@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 // Port of Go's execute/incremental package: incremental programs, tsbuildinfo read/write and affected-file
 // tracking.
 

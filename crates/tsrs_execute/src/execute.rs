@@ -18,39 +18,17 @@ use crate::tsc::{
 };
 
 // The system doubles as the config-parsing host (Go's tsc.System satisfies tsoptions.ParseConfigHost).
-pub struct SysParseConfigHost {
-    sys: &'static dyn System,
+pub struct SysParseConfigHost<'a> {
+    sys: &'a dyn System,
     fs: Arc<dyn FS>,
     listings: Option<Arc<listingvfs::FS<Arc<dyn FS>>>>,
 }
 
-/// The config parse host for `sys` (leaked: tsoptions keeps it for the parsed command line's lifetime).
-pub fn parse_config_host(sys: &'static dyn System) -> &'static SysParseConfigHost {
-    Box::leak(Box::new(SysParseConfigHost { sys, fs: sys.fs(), listings: None }))
+pub fn parse_config_host(sys: &dyn System) -> SysParseConfigHost<'_> {
+    SysParseConfigHost { sys, fs: sys.fs() }
 }
 
-/// The config parse host of a command that is not a build.
-///
-/// tsrs-only (notes/perf-windows-directory-listings.md): on Windows, config parsing and program construction share the
-/// directories they read. Watch mode calls `stop_sharing_listings` before it starts.
-fn one_shot_parse_config_host(sys: &'static dyn System) -> &'static SysParseConfigHost {
-    if !cfg!(windows) {
-        return parse_config_host(sys);
-    }
-    let listings = Arc::new(listingvfs::from(sys.fs()));
-    let fs: Arc<dyn FS> = Arc::<listingvfs::FS<_>>::clone(&listings);
-    Box::leak(Box::new(SysParseConfigHost { sys, fs, listings: Some(listings) }))
-}
-
-impl SysParseConfigHost {
-    fn stop_sharing_listings(&self) {
-        if let Some(listings) = &self.listings {
-            listings.disable();
-        }
-    }
-}
-
-impl ParseConfigHost for SysParseConfigHost {
+impl ParseConfigHost for SysParseConfigHost<'_> {
     fn fs(&self) -> &dyn FS {
         &*self.fs
     }
@@ -88,12 +66,12 @@ pub fn command_line_with_testing(
         match tsrs_core::stringutil::go_strings_to_lower(first).as_str() {
             "-b" | "--b" | "-build" | "--build" => {
                 let host = parse_config_host(sys);
-                let mut command = tsoptions::parse_build_command_line(&command_line_args, host);
+                let mut command = tsoptions::parse_build_command_line(&command_line_args, &host);
                 configure_performance(&command.raw);
                 if tsrs_core::NO_THREADS {
                     command.compiler_options.single_threaded = tsrs_core::Tristate::True;
                 }
-                return tsc_build_compilation(ctx, sys, P::new(command), testing);
+                return tsc_build_compilation(ctx, sys, Arc::new(command), testing);
             }
             _ => {}
         }
@@ -155,13 +133,13 @@ pub fn command_line_with_testing(
         tsrs_compiler::set_max_memory_from_cli(bytes);
         args.drain(pos..pos + 2);
     }
-    let host = one_shot_parse_config_host(sys);
-    let mut command = tsoptions::parse_command_line(&args, host);
+    let host = parse_config_host(sys);
+    let mut command = tsoptions::parse_command_line(&args, &host);
     configure_performance(&command.raw);
     if tsrs_core::NO_THREADS {
         force_single_threaded(&mut command);
     }
-    tsc_compilation(ctx, sys, host, P::new(command), testing)
+    tsc_compilation(ctx, sys, &host, P::new(command), testing)
 }
 
 fn configure_performance(raw: &CompilerOptionsValue) {
@@ -185,7 +163,7 @@ fn force_single_threaded(command: &mut ParsedCommandLine) {
 fn tsc_compilation(
     ctx: &Context,
     sys: &'static dyn System,
-    host: &'static SysParseConfigHost,
+    host: &SysParseConfigHost<'_>,
     command_line: P<ParsedCommandLine>,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> CommandLineResult {
@@ -325,7 +303,13 @@ fn tsc_compilation(
         // tsrs-only: parsed on the compiler's worker pool, so that the include glob's parallel listing prefetch runs on
         // the pool program construction uses next instead of starting rayon's global pool (one thread per vCPU, which
         // nothing else in a run needs).
-        let (config_parse_result, errors) = tsrs_compiler::worker_pool().install(|| {
+        let workers =
+            if testing.is_none() && !compiler_options_from_command_line.single_threaded.is_true() {
+                tsrs_compiler::cli_worker_pool()
+            } else {
+                tsrs_compiler::worker_pool()
+            };
+        let (config_parse_result, errors) = workers.install(|| {
             tsoptions::get_parsed_command_line_of_config_file(
                 &config_file_name,
                 Some(&compiler_options_from_command_line),
@@ -475,8 +459,11 @@ fn perform_compilation(
     mut compile_times: CompileTimes,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> CommandLineResult {
-    let content_mapper_host =
-        tsc::new_content_mapper_host(ctx, sys, &config.compiler_options().unwrap());
+    let content_mapper_host = tsc::new_content_mapper_host(
+        ctx,
+        tsc::SystemRef::Borrowed(sys),
+        &config.compiler_options().unwrap(),
+    );
     let content_mapper_project = get_content_mapper_project(content_mapper_host.as_ref(), config);
     let _close_content_mappers = tsc::ContentMapperCloser {
         host: content_mapper_host.clone(),
@@ -526,41 +513,45 @@ fn perform_compilation(
     program_options.checker_recycling =
         leaf_freeing_allowed && !tsrs_core::compat::go_compatible_history();
 
-    start_tracing_if_needed(sys, &config);
-    let parse_start =
-        tsc::DiagnosticTimer::new(sys, config.compiler_options().unwrap().diagnostics_enabled());
-    let Ok(program) = new_program(ctx, program_options) else {
-        return CommandLineResult { watcher: None, status: ExitStatus::Cancelled };
-    };
-    compile_times.parse_time = parse_start.elapsed();
-    if let Some(content_mapper_host) = &content_mapper_host {
-        compile_times.content_mapper_times = content_mapper_host.timings();
-    }
-    if testing.is_none() {
-        program.prepare_one_shot_js_emit();
-    }
-    let (result, _) = emit_and_report_statistics(
-        ctx,
-        &EmitInput {
-            sys,
-            program,
-            config,
-            report_diagnostic,
-            format_diagnostic,
-            report_error_summary,
-            compile_times,
-            incremental: None,
-            writer: None,
-            write_file: None,
-            testing,
-            testing_m_times_cache: None,
-        },
-    );
-    if let Some(line) = tsrs_compiler::leaf_stats_report() {
-        eprint!("{line}");
-    }
+    tsrs_compiler::checkerpool::with_cli_workers(
+        leaf_freeing_allowed && !options.single_threaded.is_true(),
+        || {
+            start_tracing_if_needed(sys, &config);
+            let parse_start = tsc::DiagnosticTimer::new(
+                sys,
+                config.compiler_options().unwrap().diagnostics_enabled(),
+            );
+            let Ok(program) = new_program(ctx, program_options) else {
+                return CommandLineResult { watcher: None, status: ExitStatus::Cancelled };
+            };
+            compile_times.parse_time = parse_start.elapsed();
+            if let Some(content_mapper_host) = &content_mapper_host {
+                compile_times.content_mapper_times = content_mapper_host.timings();
+            }
+            let (result, _) = emit_and_report_statistics(
+                ctx,
+                &EmitInput {
+                    sys,
+                    program: &program,
+                    config,
+                    report_diagnostic,
+                    format_diagnostic,
+                    report_error_summary,
+                    compile_times,
+                    incremental: None,
+                    writer: None,
+                    write_file: None,
+                    testing,
+                    testing_m_times_cache: None,
+                },
+            );
+            if let Some(line) = tsrs_compiler::leaf_stats_report() {
+                eprint!("{line}");
+            }
 
-    CommandLineResult { watcher: None, status: result.status }
+            CommandLineResult { watcher: None, status: result.status }
+        },
+    )
 }
 
 // tsc.go:308
@@ -576,8 +567,11 @@ fn perform_incremental_compilation(
     mut compile_times: CompileTimes,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> CommandLineResult {
-    let content_mapper_host =
-        tsc::new_content_mapper_host(ctx, sys, &config.compiler_options().unwrap());
+    let content_mapper_host = tsc::new_content_mapper_host(
+        ctx,
+        tsc::SystemRef::Borrowed(sys),
+        &config.compiler_options().unwrap(),
+    );
     let content_mapper_project = get_content_mapper_project(content_mapper_host.as_ref(), config);
     let _close_content_mappers = tsc::ContentMapperCloser {
         host: content_mapper_host.clone(),
@@ -689,7 +683,7 @@ fn perform_incremental_compilation(
             format_diagnostic,
             report_error_summary,
             compile_times,
-            incremental: Some(incremental_program),
+            incremental: Some(&incremental_program),
             writer: None,
             write_file: None,
             testing,
@@ -698,7 +692,7 @@ fn perform_incremental_compilation(
     );
 
     if let Some(testing) = testing {
-        testing.on_program(incremental_program);
+        testing.on_program(&incremental_program);
     }
     if let Some(line) = tsrs_compiler::leaf_stats_report() {
         eprint!("{line}");
@@ -718,14 +712,12 @@ pub(crate) fn get_content_mapper_project(
     config: P<ParsedCommandLine>,
 ) -> Option<Arc<dyn tsrs_contentmapper::Project>> {
     let host = host?;
-    // References into the command line's own list (an arena object): the host keys the project by their addresses.
-    let config: &'static ParsedCommandLine = config.get();
     if config.content_mappers().is_empty() {
         return None;
     }
     host.project(tsrs_contentmapper::ProjectSpec {
         config_file_name: config.config_name().to_string(),
-        mappers: config.content_mappers().iter().collect(),
+        mappers: config.shared_content_mappers(),
         compiler_options: config.compiler_options(),
     })
 }
@@ -742,7 +734,7 @@ fn show_config(sys: &dyn System, config: &ParsedCommandLine, config_file_name: &
 fn tsc_build_compilation(
     ctx: &Context,
     sys: &'static dyn System,
-    build_command: P<tsoptions::ParsedBuildCommandLine>,
+    build_command: Arc<tsoptions::ParsedBuildCommandLine>,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> CommandLineResult {
     // tsrs-only: build mode has its own reporters (task output buffers, build status), which a sink does not cover.
@@ -777,12 +769,14 @@ fn tsc_build_compilation(
     {
         return not_supported(sys, "watch mode (--watch) on this platform");
     }
-    let orchestrator = crate::build::new_orchestrator(crate::build::Options {
-        sys,
-        command: build_command,
-        testing,
-    });
-    orchestrator.start(ctx)
+    crate::build::orchestrator::run_cli(
+        ctx,
+        crate::build::Options {
+            sys: tsc::SystemRef::Borrowed(sys),
+            command: build_command,
+            testing,
+        },
+    )
 }
 
 // tsc.go getTraceFromSys / tsc.GetTraceWithWriterFromSys

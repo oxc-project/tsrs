@@ -27,7 +27,7 @@ fn common_source_directory_does_not_mutate_errors() {
             tspath::to_path("/dev/tsconfig.json", "/dev", true /*useCaseSensitiveFileNames*/),
             config_text,
         ),
-        host,
+        &host,
         "/dev",
         None,
         None,

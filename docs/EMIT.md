@@ -223,9 +223,9 @@ builder counts 1, 4 and 8, dependency errors, cycles, `--stopBuildOnErrors`, `--
 [the measurement note](../notes/emit-incremental.md) records the results.
 
 Non-watch CLI builds free each completed program and its private arenas, with at most four outstanding frees.
-Diagnostics retain detached source text for later reporting, while shared declaration and JSON files remain
-owned by their cache generations. API builds also free finished programs' heap data with `free_unshared_program`
-and release their arenas with the orchestrator's task regions.
+The CLI renders diagnostics and, when needed, saves an owned error summary before the program
+is released. Shared declarations and JSON files stay with their cache generations. API builds
+release finished programs when the last owner drops. The orchestrator retains its task regions.
 
 ### Shape signatures
 

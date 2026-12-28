@@ -467,7 +467,7 @@ fn check_assertions(
     outcome: &mut CompilerOutcome,
 ) -> Result<()> {
     fn visit(
-        node: P<Node>,
+        node: tsrs_api_codec::DecodedView<'_>,
         api: &mut Api,
         ast: &SourceAst,
         snapshot: u64,
@@ -489,16 +489,14 @@ fn check_assertions(
         let line = positions.line_at(byte_start);
         if let Some(expected) = assertions.remove(&line) {
             let target = match node.kind() {
-                Kind::ExpressionStatement => node.as_expression_statement().expression(),
+                Kind::ExpressionStatement => node.expression().expect("expression statement"),
                 Kind::VariableStatement => {
-                    let declarations = node
-                        .as_variable_statement()
-                        .declaration_list()
-                        .as_variable_declaration_list()
-                        .declarations()
-                        .nodes();
+                    let mut declarations = node.variable_declarations();
                     if declarations.len() == 1 {
-                        declarations[0].as_variable_declaration().initializer().unwrap_or(node)
+                        declarations
+                            .next()
+                            .and_then(tsrs_api_codec::DecodedView::initializer)
+                            .unwrap_or(node)
                     } else {
                         node
                     }
@@ -578,7 +576,7 @@ fn check_assertions(
         });
     }
     let mut roots = Vec::new();
-    ast.file().as_node().for_each_child(&mut |child| {
+    ast.file().for_each_child(&mut |child| {
         roots.push(child);
         false
     });

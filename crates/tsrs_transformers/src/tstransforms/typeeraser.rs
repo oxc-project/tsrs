@@ -12,27 +12,24 @@ struct TypeEraserTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_type_eraser_transformer(opt: &TransformOptions) -> Option<P<Transformer>> {
+pub fn new_type_eraser_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
     let compiler_options = opt.compiler_options;
-    let emit_context = opt.context;
-    let tx = P::new(TypeEraserTransformer {
+    let emit_context = Rc::clone(&opt.context);
+    let tx = Rc::new(TypeEraserTransformer {
         base: Transformer::default(),
         compiler_options,
         parent_node: Cell::new(None),
         current_node: Cell::new(None),
     });
-    Some(tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)),
-        Some(emit_context),
-    ))
+    Some(tx.base.new_transformer(&tx, TypeEraserTransformer::visit, emit_context))
 }
 
 impl TypeEraserTransformer {
-    fn emit_context(&self) -> P<EmitContext> {
+    fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &'static printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory {
         self.base.factory()
     }
 
@@ -288,7 +285,7 @@ impl TypeEraserTransformer {
                 // preserve parameter property modifiers to be handled by the runtime transformer
                 let mut modifiers: Option<P<ModifierList>> = None;
                 if ast::is_parameter_property_declaration(node, self.parent_node.get().unwrap()) {
-                    modifiers = extract_modifiers(self.emit_context(), node.modifiers(), ModifierFlags::ParameterPropertyModifier);
+                    modifiers = extract_modifiers(&self.emit_context(), node.modifiers(), ModifierFlags::ParameterPropertyModifier);
                 }
                 // preserve decorators for the decorator transforms
                 if ast::has_decorators(node) {

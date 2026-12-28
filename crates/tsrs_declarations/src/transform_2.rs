@@ -385,7 +385,7 @@ impl DeclarationTransformer {
         {
             let all_rewrites = self.host.content_mapper_extension_rewrites();
             let use_case_sensitive_file_names = self.host.use_case_sensitive_file_names();
-            let host = self.host;
+            let host = &self.host;
             let rewrites = tsrs_tsoptions::filematcher::rewrites_for_import(
                 &all_rewrites,
                 self.state.current_source_file.get().unwrap().file_name(),
@@ -426,9 +426,8 @@ impl DeclarationTransformer {
         if !original.flags().intersects(NodeFlags::Reparsed) {
             return;
         }
-        let Some(&jsdoc) = original
-            .eager_jsdoc(ast::get_source_file_of_node(original).map(tsrs_core::P::get))
-            .first()
+        let Some(&jsdoc) =
+            original.eager_jsdoc(ast::get_source_file_of_node(original).as_deref()).first()
         else {
             return;
         };
@@ -488,8 +487,8 @@ impl DeclarationTransformer {
                     node.type_node().unwrap(),
                     self.enclosing_declaration.get(),
                     js_flags,
-                    self.internal_flags(),
-                    self.tracker.get(),
+                    DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+                    Rc::<SymbolTrackerImpl>::clone(&self.tracker),
                 );
                 if res.is_some() {
                     return res;
@@ -519,16 +518,16 @@ impl DeclarationTransformer {
                 node,
                 self.enclosing_declaration.get(),
                 flags,
-                self.internal_flags(),
-                self.tracker.get(),
+                DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+                Rc::<SymbolTrackerImpl>::clone(&self.tracker),
             )
         } else if ast::is_function_like(node) {
             self.resolver.create_return_type_of_signature_declaration(
                 node,
                 self.enclosing_declaration.get(),
                 flags,
-                self.internal_flags(),
-                self.tracker.get(),
+                DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+                Rc::<SymbolTrackerImpl>::clone(&self.tracker),
             )
         } else {
             panic!("Unhandled node kind in ensureType: {:?}", node.kind());
@@ -546,7 +545,7 @@ impl DeclarationTransformer {
 
     // transform.go:1708
     pub(crate) fn should_print_with_initializer(&self, node: P<Node>) -> bool {
-        can_have_literal_initializer(self.resolver, node)
+        can_have_literal_initializer(&self.resolver, node)
             && node.initializer().is_some()
             && self.resolver.is_literal_const_declaration(
                 self.emit_context().most_original(Some(node)).unwrap(),
@@ -597,7 +596,7 @@ impl DeclarationTransformer {
             return res;
         }
         if ast::is_declaration(input)
-            && is_declaration_and_not_visible(self.emit_context(), self.resolver, input)
+            && is_declaration_and_not_visible(&self.emit_context(), &self.resolver, input)
         {
             return None;
         }
@@ -685,8 +684,7 @@ impl DeclarationTransformer {
     // transform.go:1820
     fn transform_function_declaration(&self, input: P<Node>) -> P<Node> {
         if self.resolver.is_expando_function_declaration(input) {
-            self.resolver
-                .lock(|c| (self.state.report_expando_function_errors.get().unwrap())(c, input));
+            self.resolver.lock(|c| self.state.report_expando_function_errors(c, input));
         }
         let modifiers = self.ensure_modifiers(input);
         let type_parameters = self.ensure_type_params(input, input.type_parameter_list());
@@ -871,8 +869,8 @@ impl DeclarationTransformer {
             class_node,
             self.enclosing_declaration.get(),
             DECLARATION_EMIT_NODE_BUILDER_FLAGS,
-            self.internal_flags(),
-            self.tracker.get(),
+            DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+            Rc::<SymbolTrackerImpl>::clone(&self.tracker),
         );
 
         let mut member_nodes = Vec::with_capacity(members.nodes().len());
@@ -948,8 +946,8 @@ impl DeclarationTransformer {
                             extends_clause.expression().unwrap(),
                             Some(input),
                             DECLARATION_EMIT_NODE_BUILDER_FLAGS,
-                            self.internal_flags(),
-                            self.tracker.get(),
+                            DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+                            Rc::<SymbolTrackerImpl>::clone(&self.tracker),
                         ),
                         None,
                     );
@@ -1181,7 +1179,7 @@ impl DeclarationTransformer {
         let declaration_list = input.as_variable_statement().declaration_list;
         let mut visible = false;
         for &decl in declaration_list.as_variable_declaration_list().declarations.nodes() {
-            visible = get_binding_name_visible(self.resolver, decl);
+            visible = get_binding_name_visible(&self.resolver, decl);
             if visible {
                 break;
             }
@@ -1213,7 +1211,7 @@ impl DeclarationTransformer {
             for n in partial_imports {
                 // match visitDeclarationSubtree's @internal and visibility checks
                 if self.should_strip_internal(Some(n))
-                    || is_declaration_and_not_visible(self.emit_context(), self.resolver, n)
+                    || is_declaration_and_not_visible(&self.emit_context(), &self.resolver, n)
                 {
                     continue;
                 }

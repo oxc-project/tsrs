@@ -2,13 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use rustc_hash::FxHashMap;
-use tsrs_core::P;
-use tsrs_lint::engine::{
-    ConfigHost, Options, find_tsconfig, original_lint_range, run, without_run_external_code_error,
-};
-use tsrs_lint::payload::{Config, ConfiguredRule, Payload};
-use tsrs_lint::protocol::Range;
-use tsrs_spanmap::{Kind, Segment};
+use tsrs_lint::engine::{ConfigHost, find_tsconfig};
 use tsrs_vfs::{FS, vfstest, wrapvfs};
 
 #[test]
@@ -39,11 +33,11 @@ fn shared_project_discovery_reads_each_config_once() {
             files.push((format!("/project/{directory}/file{index}.ts"), "export {};".to_owned()));
         }
     }
-    let fs = P::new(vfstest::from_map(files, true)).get();
+    let fs = Arc::new(vfstest::from_map(files, true));
     let reads = Arc::new(Mutex::new(BTreeMap::<String, usize>::new()));
     let count_reads = Arc::clone(&reads);
     let fs = wrapvfs::wrap(
-        fs,
+        Arc::clone(&fs),
         wrapvfs::Replacements {
             read_file: Some(Box::new(move |path| {
                 *count_reads.lock().unwrap().entry(path.to_owned()).or_default() += 1;
@@ -102,11 +96,11 @@ fn project_discovery_reads_each_extended_config_once() {
         ));
         files.push((format!("/project/{project}/index.ts"), "export {};".to_owned()));
     }
-    let fs = P::new(vfstest::from_map(files, true)).get();
+    let fs = Arc::new(vfstest::from_map(files, true));
     let reads = Arc::new(Mutex::new(BTreeMap::<String, usize>::new()));
     let count_reads = Arc::clone(&reads);
     let fs = wrapvfs::wrap(
-        fs,
+        Arc::clone(&fs),
         wrapvfs::Replacements {
             read_file: Some(Box::new(move |path| {
                 *count_reads.lock().unwrap().entry(path.to_owned()).or_default() += 1;

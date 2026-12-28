@@ -30,13 +30,13 @@ use crate::file_include::{
     AutomaticTypeDirectiveFileData, FileIncludeKind, FileIncludeReason, ReferenceKind,
     SyntheticImportKind,
 };
-use crate::filesparser::{FilesParser, ParseTask, ResolvedRef, TaskId, package_id_ref};
+use crate::filesparser::{FilesParser, PackageSource, ParseTask, ResolvedRef, TaskId};
 use crate::host::CompilerHost;
 use crate::includeprocessor::FileIncludeData;
 use crate::processing_diagnostic::{IncludeExplainingDiagnostic, ProcessingDiagnostic};
 use crate::program::{ProgramConfig, ProgramOptions};
 use crate::projectreferencefilemapper::{
-    ProjectReferenceFileMapper, ProjectReferenceFileMapperBuilder, resolution_host_for,
+    ProjectReferenceFileMapper, ProjectReferenceFileMapperBuilder, loader_resolution_host,
 };
 use crate::projectreferenceparser::ProjectReferenceParser;
 
@@ -120,15 +120,14 @@ pub struct DuplicateSourceFile {
     pub script_kind: ScriptKind,
     // ContentMapper is the identity of the content mapper that produced this file,
     // or "" if the file is not content-mapped.
-    pub content_mapper: &'static str,
+    pub content_mapper: String,
     // IsContentMapperFailureStub reports whether the file is an empty placeholder
     // from a failed transform.
     pub is_content_mapper_failure_stub: bool,
 }
 
-#[derive(Default)]
 pub struct ProcessedFiles {
-    pub(crate) files: &'static [P<SourceFile>],
+    pub(crate) files: Box<[P<SourceFile>]>,
     // duplicateSourceFiles tracks parsed files loaded during program construction
     // that were later dropped from the final program, such as losing filename
     // casing variants for the same path or files hidden behind package redirect
@@ -136,7 +135,9 @@ pub struct ProcessedFiles {
     // the program is disposed.
     pub(crate) duplicate_source_files: Vec<DuplicateSourceFile>,
     pub(crate) files_by_path: FxHashMap<Path, P<SourceFile>>,
-    pub(crate) project_reference_file_mapper: Option<&'static ProjectReferenceFileMapper>,
+    pub(crate) project_reference_file_mapper: Arc<ProjectReferenceFileMapper>,
+    pub(crate) loader_host: Arc<dyn module::ResolutionHost>,
+    pub(crate) base_region: Option<tsrs_core::arena::Region>,
     pub(crate) missing_files: Vec<String>,
     pub(crate) resolved_modules: FxHashMap<Path, ModeAwareCache<P<ResolvedModule>>>,
     pub(crate) type_resolutions_in_file:
@@ -175,21 +176,14 @@ fn add_project_reference_tasks(
 ) -> ProjectReferenceFileMapperBuilder {
     let mut mapper =
         ProjectReferenceFileMapper::new(opts.config, opts.can_use_project_reference_source());
-    let resolution_host = resolution_host_for(Arc::clone(host));
-    mapper.loader_host = Some(resolution_host);
+    let resolution_host = loader_resolution_host(Arc::clone(host), Some(opts));
     let project_references = opts.config.resolved_project_reference_paths();
-    if project_references.is_empty() {
-        return ProjectReferenceFileMapperBuilder {
-            mapper: Box::leak(Box::new(mapper)),
-            host: resolution_host,
-        };
+    if !project_references.is_empty() {
+        let mut parser = ProjectReferenceParser::new(&**host);
+        let mut root_tasks = parser.create_project_reference_parse_tasks(project_references);
+        parser.parse(ctx, &mut root_tasks, &mut mapper);
     }
-
-    let mut parser = ProjectReferenceParser::new(&**host);
-    let mut root_tasks = parser.create_project_reference_parse_tasks(project_references);
-    parser.parse(ctx, &mut root_tasks, &mut mapper);
-    let mapper: &'static ProjectReferenceFileMapper = Box::leak(Box::new(mapper));
-    ProjectReferenceFileMapperBuilder { mapper, host: mapper.resolution_host(resolution_host) }
+    ProjectReferenceFileMapperBuilder::new(mapper, resolution_host)
 }
 
 pub(crate) fn process_all_program_files(
@@ -197,25 +191,6 @@ pub(crate) fn process_all_program_files(
     opts: &ProgramOptions,
     single_threaded: bool,
 ) -> Result<(ProcessedFiles, P<module::ResolutionData>, Option<String>), ContextError> {
-    // The mapper (with its resolution hosts) is leaked for the program to own (`SharedProgramData`). If loading
-    // unwinds (a panic while loading, e.g. the module resolver's `Unexpected moduleResolution`, which the API turns
-    // into an error) or is cancelled, no program will own it: free it then. Declared before the resolver and loader,
-    // so it is dropped after them.
-    struct FreeMapperOnUnwind(&'static ProjectReferenceFileMapper, std::cell::Cell<bool>);
-    impl Drop for FreeMapperOnUnwind {
-        fn drop(&mut self) {
-            if std::thread::panicking() || self.1.get() {
-                // SAFETY: loading unwound or was cancelled, so no program was created from this mapper; the resolver
-                // and loader that referred to it were dropped first.
-                unsafe {
-                    crate::program::free_project_reference_file_mapper(
-                        std::ptr::from_ref::<ProjectReferenceFileMapper>(self.0).cast_mut(),
-                    );
-                };
-            }
-        }
-    }
-
     let _regions = crate::programregions::enter(opts.regions.as_deref());
     let compiler_options = opts.config.compiler_options().unwrap();
     let root_files = opts.config.file_names();
@@ -231,19 +206,17 @@ pub(crate) fn process_all_program_files(
     let host = Arc::clone(&opts.host);
     let project_references =
         add_project_reference_tasks(ctx, &opts.program_config(), &host, single_threaded);
-    let free_mapper = FreeMapperOnUnwind(project_references.mapper, std::cell::Cell::new(false));
     if let Some(err) = ctx.err() {
-        free_mapper.1.set(true);
         return Err(err);
     }
     let resolver_options = module::ResolverOptions {
-        host: project_references.host,
+        host: module::ResolverHost::Shared(Arc::clone(&project_references.host)),
         compiler_options,
         typings_location: opts.typings_location.clone(),
         project_name: opts.project_name.clone(),
         mapped_project_sources: project_references.mapper.content_mapped_sources(),
-        extra_extensions: content_mapper_extensions,
-        content_mapper_file_matcher: Some(opts.config.get().content_mapper_file_matcher()),
+        extra_extensions: content_mapper_extensions.clone(),
+        content_mapper_file_matcher: Some(opts.config.shared_content_mapper_file_matcher()),
         package_json_cache: None,
         shared_module_resolution_cache: None,
     };
@@ -371,7 +344,6 @@ pub(crate) fn process_all_program_files(
         },
     );
     if let Some(err) = ctx.err() {
-        free_mapper.1.set(true);
         return Err(err);
     }
 
@@ -381,7 +353,6 @@ pub(crate) fn process_all_program_files(
         || FilesParser::get_processed_files(ctx, &mut loader),
     );
     let Some(processed) = processed else {
-        free_mapper.1.set(true);
         return Err(ctx.err().unwrap_or(ContextError::Canceled));
     };
     let resolution_data = loader.resolver.get_resolution_data();
@@ -471,6 +442,73 @@ impl FileLoader {
         self.root_tasks.push(id);
     }
 
+    pub(crate) fn resolve_automatic_type_directives(
+        &self,
+        ctx: &Context,
+        containing_file_name: &str,
+    ) -> (
+        Vec<ResolvedRef>,
+        ModeAwareCache<P<ResolvedTypeReferenceDirective>>,
+        Vec<DiagAndArgs>,
+        Vec<ProcessingDiagnostic>,
+    ) {
+        let mut to_parse = Vec::new();
+        let mut type_resolutions_in_file = ModeAwareCache::default();
+        let mut type_resolutions_trace = Vec::new();
+        let mut p_diagnostics = Vec::new();
+        let automatic_type_directive_names = module::get_automatic_type_directive_names(
+            &self.opts.config.compiler_options().unwrap(),
+            self.host.get_current_directory(),
+            self.host.fs(),
+        );
+        for name in automatic_type_directive_names {
+            if ctx.is_canceled() {
+                break;
+            }
+            // Under node16/nodenext module resolution, load `types`/ata include names as cjs resolution results by passing an `undefined` mode.
+            // Under bundler module resolution, this also triggers the "import" condition to be used.
+            let resolution_mode = ModuleKind::NONE;
+            let (resolved, trace) = self.resolver.resolve_type_reference_directive(
+                &name,
+                containing_file_name,
+                resolution_mode,
+                None,
+            );
+            type_resolutions_in_file
+                .insert(ModeAwareCacheKey::new(alloc_str(&name), resolution_mode), resolved);
+            type_resolutions_trace.extend(trace);
+            if resolved.is_resolved() {
+                let reason = FileIncludeReason::new(FileIncludeKind::AutomaticTypeDirectiveFile(
+                    P::new(AutomaticTypeDirectiveFileData {
+                        type_reference: name,
+                        package_id: resolved.package_id,
+                    }),
+                ));
+                to_parse.push(ResolvedRef {
+                    file_name: std::borrow::Cow::Borrowed(resolved.resolved_file_name),
+                    increase_depth: resolved.is_external_library_import,
+                    elide_on_depth: false,
+                    include_reason: P::new(reason),
+                    package_id: PackageSource::Directive(resolved).nonempty(),
+                });
+            } else {
+                let reason = FileIncludeReason::new(FileIncludeKind::AutomaticTypeDirectiveFile(
+                    P::new(AutomaticTypeDirectiveFileData {
+                        type_reference: name.clone(),
+                        package_id: tsrs_module::PackageId::default(),
+                    }),
+                ));
+                p_diagnostics.push(ProcessingDiagnostic::explaining(IncludeExplainingDiagnostic {
+                    file: None,
+                    diagnostic_reason: Some(P::new(reason)),
+                    message: &diagnostics::CANNOT_FIND_TYPE_DEFINITION_FILE_FOR_0,
+                    args: vec![name],
+                }));
+            }
+        }
+        (to_parse, type_resolutions_in_file, type_resolutions_trace, p_diagnostics)
+    }
+
     pub(crate) fn sort_libs(&self, lib_files: &mut [P<SourceFile>]) {
         // Replacement libraries share a priority, so preserve their discovery order.
         // This is the stable counterpart of Go's slices.SortStableFunc.
@@ -529,7 +567,7 @@ impl FileLoader {
 
     fn source_file_parser(&self) -> SourceFileParser<'_> {
         SourceFileParser {
-            project_references: self.project_references.mapper,
+            project_references: &self.project_references.mapper,
             host: &*self.host,
             content_mapper_mu: &self.content_mapper_mu,
         }
@@ -573,7 +611,7 @@ impl SourceFileParser<'_> {
         &self,
         opts: SourceFileParseOptions,
         config: &tsoptions::ParsedCommandLine,
-        mapper: &'static Mapper,
+        mapper: &Mapper,
     ) -> Option<P<SourceFile>> {
         let label = mapper.diagnostic_name();
         let transform_identity = self.get_content_mapper_transform_identity(config, mapper);
@@ -1031,11 +1069,11 @@ pub(crate) fn source_file_meta_data(
         };
     }
 
-    let package_json_scope = resolver
-        .get_resolution_data()
-        .get()
-        .new_resolver(project_references.host)
-        .get_package_scope_for_path(&tspath::get_directory_path_cow(file_name));
+    let package_json_scope = module::ResolutionData::new_resolver(
+        resolver.get_resolution_data(),
+        project_references.host.as_ref(),
+    )
+    .get_package_scope_for_path(&tspath::get_directory_path_cow(file_name));
     let module_resolution_kind =
         opts.config.compiler_options().unwrap().get_module_resolution_kind();
 
@@ -1182,11 +1220,11 @@ pub(crate) struct PrefetchedImport {
 pub(crate) struct PreparedSubTask {
     pub(crate) normalized_file_path: Arc<str>,
     pub(crate) path: Path,
-    data_id: u32,
+    pub(crate) data_id: u32,
     include_reason: P<FileIncludeReason>,
     increase_depth: bool,
     pub(crate) elide_on_depth: bool,
-    package_id: Option<&'static tsrs_module::PackageId>,
+    package_id: Option<PackageSource>,
 }
 
 // The parts of the file loader that the parallel prefetch reads (the loader itself is not Sync).
@@ -1225,7 +1263,7 @@ impl FileLoader {
 impl PrefetchContext<'_> {
     pub(crate) fn source_file_parser(&self) -> SourceFileParser<'_> {
         SourceFileParser {
-            project_references: self.project_references.mapper,
+            project_references: &self.project_references.mapper,
             host: self.host,
             content_mapper_mu: self.content_mapper_mu,
         }
@@ -1411,18 +1449,18 @@ pub(crate) fn prefetch_resolutions(
     let compiler_options = opts.config.compiler_options().unwrap();
     let (redirect, file_name) =
         project_references.get_redirect_for_resolution(file.file_name(), file.path());
-    let redirect = redirect.map(crate::projectreferencefilemapper::as_resolved_project_reference);
+    let redirect =
+        redirect.as_deref().map(crate::projectreferencefilemapper::as_resolved_project_reference);
     let options_for_file = module::get_compiler_options_with_redirect(compiler_options, redirect);
     let mut referenced_files = Vec::new();
     let mut type_references = Vec::new();
     if !compiler_options.no_resolve.is_true() && !opts.skip_module_resolution {
         referenced_files.extend(
-            file.referenced_files
-                .get()
+            file.referenced_files()
                 .iter()
                 .map(|ref_| tripleslash_reference_lookup(ctx, &ref_.file_name, file.file_name()).1),
         );
-        type_references.extend(file.type_reference_directives.get().iter().map(|ref_| {
+        type_references.extend(file.type_reference_directives().iter().map(|ref_| {
             let resolution_mode =
                 get_mode_for_type_reference_directive_in_file(*ref_, file, meta, &options_for_file);
             resolver.resolve_type_reference_directive(
@@ -1438,32 +1476,26 @@ pub(crate) fn prefetch_resolutions(
     let reason_path: OnceLock<&'static str> = OnceLock::new();
     let synthetic_imports = SyntheticImports::new(file, &options_for_file);
     if !opts.skip_module_resolution {
-        // The module names of resolve_imports_and_module_augmentations: a synthetic import's kind, or `None`.
-        let entries: Vec<(P<Node>, SyntheticImportKind)> = synthetic_imports
-            .specifiers()
-            .chain(
-                file.imports()
-                    .iter()
-                    .copied()
-                    .chain(
-                        file.module_augmentations
-                            .get()
-                            .iter()
-                            .copied()
-                            .filter(|imp| imp.kind() == Kind::StringLiteral),
-                    )
-                    .map(|entry| (entry, SyntheticImportKind::None)),
-            )
-            .collect();
-        let imports_start = synthetic_imports.specifiers().count();
-        let prefetch_import = |index: usize, (entry, synthetic): (P<Node>, SyntheticImportKind)| {
-            let import_index = index.checked_sub(imports_start);
+        let imports_of_file = file.imports();
+        imports.reserve_exact(imports_of_file.len());
+        let augmentations = file
+            .module_augmentations
+            .get()
+            .iter()
+            .copied()
+            .filter(|imp| imp.kind() == Kind::StringLiteral);
+        for (import_index, entry) in
+            imports_of_file.iter().copied().chain(augmentations).enumerate()
+        {
+            if cancel.is_canceled() {
+                return None;
+            }
             let module_name = entry.text();
             if module_name.is_empty() || entry.parent().is_some_and(ast::is_source_phase_import) {
                 return None;
             }
             let mode = get_mode_for_usage_location(
-                get_module_format_file_name(file),
+                get_module_format_file_name(&file),
                 meta,
                 entry,
                 Some(&options_for_file),
@@ -1578,38 +1610,59 @@ fn prepare_sub_task(
     include_reason: P<FileIncludeReason>,
     elide_on_depth: bool,
 ) -> PreparedSubTask {
-    let normalized_file_path = tspath::normalize_path(resolved.resolved_file_name);
-    let mut path = tspath::to_path(
-        &normalized_file_path,
+    // A hit needs neither a new path nor a copy of the file name. Preserve
+    // the original casing even when the canonical key is shared.
+    let name = tspath::normalize_path_cow(resolved.resolved_file_name);
+    let key = tspath::to_path_cow(
+        &name,
         ctx.host.get_current_directory(),
         ctx.host.fs().use_case_sensitive_file_names(),
     );
-    // A reference to a file that already has a task shares that task's strings (one copy per file name, as Go's
-    // strings are shared); the values are equal either way.
-    let mut shared_name: Option<Arc<str>> = None;
-    let mut data_id = crate::filesparser::NO_DATA;
-    if let Some((known_path, &data)) = ctx.task_data_by_path.get_key_value(&path) {
-        path = known_path.clone();
-        shared_name = ctx.datas[data]
-            .tasks
-            .get_key_value(&normalized_file_path)
-            .map(|(name, _)| Arc::clone(name));
-        data_id = data as u32;
-    }
+    let (path, normalized_file_path, data_id) =
+        if let Some((path, &data)) = ctx.task_data_by_path.get_key_value(key.as_ref()) {
+            let name = ctx.datas[data]
+                .tasks
+                .get_key_value(&name)
+                .map_or_else(|| Arc::from(name.as_ref()), |(known, _)| Arc::clone(known));
+            (path.clone(), name, data as u32)
+        } else {
+            let path = Path::from(key.as_ref());
+            let name = if key == name { Arc::clone(&path.0) } else { Arc::from(name.as_ref()) };
+            (path, name, crate::filesparser::NO_DATA)
+        };
     PreparedSubTask {
-        normalized_file_path: shared_name.unwrap_or_else(|| Arc::from(normalized_file_path)),
+        normalized_file_path,
         path,
         data_id,
         include_reason,
         increase_depth: resolved.is_external_library_import,
         elide_on_depth,
-        package_id: package_id_ref(&resolved.get().package_id),
+        package_id: PackageSource::Module(resolved).nonempty(),
     }
 }
 
 impl FileLoader {
     pub(crate) fn is_supported_extension(&self, canonical_file_name: &str) -> bool {
-        self.prefetch_context().is_supported_extension(canonical_file_name)
+        let config = self
+            .project_references
+            .mapper
+            .get_content_mapper_config_for_source(canonical_file_name);
+        if *config != self.opts.config {
+            let options = config.compiler_options();
+            let extensions = tsoptions::get_supported_extensions(
+                options.as_deref(),
+                &config.content_mapper_extensions(),
+            );
+            let extensions = tsoptions::get_supported_extensions_with_json_if_resolve_json_module(
+                options.as_deref(),
+                &extensions,
+            );
+            return is_supported_extension(&extensions, canonical_file_name);
+        }
+        is_supported_extension(
+            &self.supported_extensions_with_json_if_resolve_json_module,
+            canonical_file_name,
+        )
     }
 
     // `prefetched` is the lookup computed ahead by the prefetch (tripleslash_reference_lookup), if any.
@@ -1665,7 +1718,7 @@ impl FileLoader {
 
     pub(crate) fn resolve_type_reference_directives(&mut self, ctx: &Context, t: TaskId) {
         let file = self.tasks[t].file.unwrap();
-        let type_reference_directives = file.type_reference_directives.get();
+        let type_reference_directives = file.type_reference_directives();
         if type_reference_directives.is_empty() {
             return;
         }
@@ -1685,8 +1738,9 @@ impl FileLoader {
             }
             let (redirect, file_name) =
                 self.project_references.get_redirect_for_resolution(file.file_name(), file.path());
-            let redirect =
-                redirect.map(crate::projectreferencefilemapper::as_resolved_project_reference);
+            let redirect = redirect
+                .as_deref()
+                .map(crate::projectreferencefilemapper::as_resolved_project_reference);
             let resolution_mode = get_mode_for_type_reference_directive_in_file(
                 *ref_,
                 file,
@@ -1727,7 +1781,7 @@ impl FileLoader {
                         increase_depth: resolved.is_external_library_import,
                         elide_on_depth: false,
                         include_reason,
-                        package_id: package_id_ref(&resolved.get().package_id),
+                        package_id: PackageSource::Directive(resolved).nonempty(),
                     },
                     None,
                 );
@@ -1772,40 +1826,76 @@ impl FileLoader {
         // Not prefetched (`--singleThreaded`, `--traceResolution` or a round of one file). Keep the loop in sync with
         // prefetch_resolutions.
         let file = self.tasks[t].file.unwrap();
+
+        let imports = file.imports();
+        let mut helpers = None;
+        let mut jsx_runtime = None;
+
+        let is_java_script_file = ast::is_source_file_js(file);
+        let is_external_module_file = ast::is_external_module(file);
+
         let (redirect, file_name) =
             self.project_references.get_redirect_for_resolution(file.file_name(), file.path());
-        let redirect =
-            redirect.map(crate::projectreferencefilemapper::as_resolved_project_reference);
+        let redirect = redirect
+            .as_deref()
+            .map(crate::projectreferencefilemapper::as_resolved_project_reference);
         let options_for_file = module::get_compiler_options_with_redirect(
             self.opts.config.compiler_options().unwrap(),
             redirect,
         );
-        let synthetic_imports = SyntheticImports::new(file, &options_for_file);
-        let data = self.tasks[t].data();
-        data.import_helpers_import_specifier = synthetic_imports.helpers;
-        data.jsx_runtime_import_specifier = synthetic_imports.jsx_runtime;
+        if (is_java_script_file
+            || (!file.is_declaration_file.get()
+                && (options_for_file.get_isolated_modules() || is_external_module_file)))
+            && options_for_file.import_helpers.is_true()
+        {
+            let specifier = self.create_synthetic_import(EXTERNAL_HELPERS_MODULE_NAME_TEXT, file);
+            helpers = Some(specifier);
+            self.tasks[t].data().import_helpers_import_specifier = Some(specifier);
+        }
+
+        if is_java_script_file || file.script_kind.get() == tsrs_core::ScriptKind::TSX {
+            let jsx_import = ast::get_jsx_runtime_import(
+                &ast::get_jsx_implicit_import_base(&options_for_file, Some(file)),
+                &options_for_file,
+            );
+            if !jsx_import.is_empty() {
+                let specifier = self.create_synthetic_import(&jsx_import, file);
+                jsx_runtime = Some(specifier);
+                self.tasks[t].data().jsx_runtime_import_specifier =
+                    Some(P::new(JsxRuntimeImportSpecifier {
+                        module_reference: jsx_import,
+                        specifier,
+                    }));
+            }
+        }
+
         if self.opts.skip_module_resolution {
             return;
         }
 
-        let imports = file.imports();
-        let mut module_names: Vec<(P<Node>, SyntheticImportKind)> =
-            Vec::with_capacity(imports.len() + file.module_augmentations.get().len() + 2);
-        module_names.extend(synthetic_imports.specifiers());
-        let imports_start = module_names.len();
-        module_names.extend(imports.iter().map(|&imp| (imp, SyntheticImportKind::None)));
-        module_names.extend(file.module_augmentations.get().iter().filter_map(|&imp| {
-            // Do nothing if it's an Identifier; we don't need to do module resolution for `declare global`.
-            (imp.kind() == Kind::StringLiteral).then_some((imp, SyntheticImportKind::None))
-        }));
+        // Synthetic entries precede the imports. A prefetch without them
+        // needs only the first name to tell whether there is work to do.
+        let imports_start = usize::from(helpers.is_some()) + usize::from(jsx_runtime.is_some());
+        let mut module_names = helpers
+            .into_iter()
+            .chain(jsx_runtime)
+            .chain(imports.iter().copied())
+            .chain(
+                file.module_augmentations
+                    .get()
+                    .iter()
+                    .copied()
+                    .filter(|imp| imp.kind() == Kind::StringLiteral),
+            )
+            .peekable();
 
-        if !module_names.is_empty() {
+        if module_names.peek().is_some() {
             let mut resolutions_in_file: ModeAwareCache<P<ResolvedModule>> =
                 ModeAwareCache::default();
             let mut resolutions_trace = Vec::new();
             let meta = self.tasks[t].metadata();
 
-            for (index, &(entry, synthetic)) in module_names.iter().enumerate() {
+            for (index, entry) in module_names.enumerate() {
                 if ctx.is_canceled() {
                     break;
                 }
@@ -1815,25 +1905,14 @@ impl FileLoader {
                     continue;
                 }
 
-                let mode = get_mode_for_usage_location(
-                    get_module_format_file_name(file),
-                    &meta,
-                    entry,
-                    Some(&options_for_file),
-                );
-                if file.ambient_module_names().contains(&module_name) {
-                    let trace = if options_for_file.trace_resolution.is_true() {
-                        vec![DiagAndArgs {
-                            message: &diagnostics::MODULE_0_WAS_RESOLVED_AS_LOCALLY_DECLARED_AMBIENT_MODULE_IN_FILE_1,
-                            args: vec![module_name.to_string(), file.file_name().to_string()],
-                        }]
-                    } else {
-                        Vec::new()
-                    };
-                    let resolved_module = P::new(ResolvedModule::default());
-                    resolutions_in_file.insert(
-                        import_cache_key(&self.opts, file, module_name, mode),
-                        resolved_module,
+                let (resolution, mode, prepared) = if let Some(prefetched) = prefetched_resolution {
+                    (prefetched.resolution, prefetched.mode, Some(prefetched.prepared))
+                } else {
+                    let mode = get_mode_for_usage_location(
+                        get_module_format_file_name(&file),
+                        meta.as_ref().expect("metadata"),
+                        entry,
+                        Some(&options_for_file),
                     );
                     resolutions_trace.extend(trace);
                     continue;
@@ -1892,6 +1971,40 @@ impl FileLoader {
                         None,
                         None,
                     );
+                    if should_add_file {
+                        let mut synthetic = SyntheticImportKind::None;
+                        if import_index.is_none() {
+                            synthetic = if self.tasks[t].data().import_helpers_import_specifier
+                                == Some(entry)
+                            {
+                                SyntheticImportKind::Helpers
+                            } else {
+                                SyntheticImportKind::JSXRuntime
+                            };
+                        }
+                        let include_reason = FileIncludeReason::new_referenced(
+                            ReferenceKind::Import,
+                            self.tasks[t].reason_path(),
+                            import_index,
+                            synthetic,
+                        );
+                        self.add_sub_task_normalized(
+                            t,
+                            &ResolvedRef {
+                                file_name: std::borrow::Cow::Borrowed(resolved_file_name),
+                                increase_depth: resolved_module.is_external_library_import,
+                                elide_on_depth: is_js_file_from_node_modules,
+                                include_reason,
+                                package_id: PackageSource::Module(resolved_module).nonempty(),
+                            },
+                            None,
+                            None,
+                        );
+                    }
+                    continue;
+                };
+                if let Some(prepared) = prepared {
+                    self.add_prepared_sub_task(t, prepared);
                 }
             }
 
@@ -2192,7 +2305,8 @@ fn is_supported_extension(
 ) -> bool {
     supported_extensions_with_json
         .iter()
-        .any(|group| tspath::file_extension_is_one_of(canonical_file_name, &str_slice(group)))
+        .flatten()
+        .any(|extension| tspath::file_extension_is(canonical_file_name, extension))
 }
 
 fn supported_extensions_display(supported_extensions: &[Vec<String>]) -> String {
@@ -2248,19 +2362,19 @@ fn get_mode_for_type_reference_directive_in_file(
     options: &CompilerOptions,
 ) -> ResolutionMode {
     if ref_.resolution_mode == ModuleKind::NONE {
-        get_default_resolution_mode_for_file(get_module_format_file_name(file), meta, options)
+        get_default_resolution_mode_for_file(get_module_format_file_name(&file), meta, options)
     } else {
         ref_.resolution_mode
     }
 }
 
 // fileloader.go:1036 (Go takes any `ast.HasFileName` and checks for a source file; every caller here has one.)
-pub(crate) fn get_module_format_file_name(file: P<SourceFile>) -> &'static str {
+pub(crate) fn get_module_format_file_name(file: &SourceFile) -> &str {
     let virtual_file_name = file.virtual_file_name();
     if !virtual_file_name.is_empty() {
         return virtual_file_name;
     }
-    file.get().file_name()
+    file.file_name()
 }
 
 pub(crate) fn get_default_resolution_mode_for_file(

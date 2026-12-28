@@ -6,9 +6,10 @@
 //! The declaration transformer (`transformers/declarations`) lives in `tsrs_declarations`, which depends on this
 //! crate and re-exports its base types.
 //!
-//! Handles (docs/EMIT.md section 10): a Go `*transformers.Transformer` is a `P<Transformer>` that points at the
-//! `base` field of an arena-allocated concrete transformer (`P<XTransformer>`); the visit closure captures the
-//! `P<XTransformer>`. Factories (`TransformerFactory`) are plain `fn(&TransformOptions) -> Option<P<Transformer>>`.
+//! Transformer handles own their visitors and concrete state on the current thread.
+//! Recursive callbacks refer weakly to their owner.
+
+#![forbid(unsafe_code)]
 
 pub(crate) use std::cell::{Cell, OnceCell, RefCell};
 pub(crate) use std::rc::Rc;
@@ -16,7 +17,7 @@ pub(crate) use std::rc::Rc;
 pub(crate) use rustc_hash::{FxHashMap, FxHashSet};
 pub(crate) use tsrs_ast::{self as ast, *};
 pub(crate) use tsrs_checker::{
-    self as checker, Checker, CheckerSlot, EmitResolver, SymbolAccessibilityResult, SymbolTracker,
+    self as checker, Checker, EmitResolver, SymbolAccessibilityResult, SymbolTracker,
 };
 pub(crate) use tsrs_core::collections::{MultiMap, OrderedSet, Set};
 pub(crate) use tsrs_core::jsnum::{self, Number};

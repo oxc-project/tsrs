@@ -322,8 +322,9 @@ impl Checker {
     pub(crate) fn initialize_checker(&mut self) {
         // Initialize global symbol table
         let mut ambient_module_symbols: Vec<P<Symbol>> = Vec::new();
-        let mut augmentations: Vec<&'static [P<Node>]> = Vec::with_capacity(self.files.len());
-        let files = self.files;
+        let program = std::sync::Arc::clone(&self.program);
+        let files = program.source_files();
+        let mut augmentations: Vec<&'static [P<Node>]> = Vec::with_capacity(files.len());
         for &file in files {
             if !ast::is_external_or_common_js_module(file) {
                 // It is an error for a non-external-module (i.e. script) to declare its own `globalThis`.
@@ -386,17 +387,15 @@ impl Checker {
             .get(self.undefined_symbol)
             .resolved_type
             .set(Some(self.undefined_widening_type));
-        let links = self.value_symbol_links.get(self.arguments_symbol);
-        links.resolved_type.set(Some(self.get_global_type(
-            "IArguments",
-            0,    /*arity*/
-            true, /*reportErrors*/
-        )));
+        let links = self.value_symbol_links.ensure(self.arguments_symbol);
+        let resolved_type =
+            self.get_global_type("IArguments", 0 /*arity*/, true /*reportErrors*/);
+        self.value_symbol_links[links].resolved_type.set(Some(resolved_type));
         self.value_symbol_links.get(self.unknown_symbol).resolved_type.set(Some(self.error_type));
-        let links = self.value_symbol_links.get(self.global_this_symbol);
-        links
-            .resolved_type
-            .set(Some(self.new_object_type(ObjectFlags::Anonymous, Some(self.global_this_symbol))));
+        let links = self.value_symbol_links.ensure(self.global_this_symbol);
+        let resolved_type =
+            self.new_object_type(ObjectFlags::Anonymous, Some(self.global_this_symbol));
+        self.value_symbol_links[links].resolved_type.set(Some(resolved_type));
         // Initialize special types
         self.global_array_type =
             self.get_global_type("Array", 1 /*arity*/, true /*reportErrors*/);
@@ -642,7 +641,7 @@ impl Checker {
             get_symbol_of_declaration: Some(super::checker::Checker::get_symbol_of_declaration),
             error: Some(|c, location, message, args| c.error(location, message, args)),
             globals: Some(self.globals),
-            arguments_symbol: Cell::new(Some(self.arguments_symbol)),
+            arguments_symbol: tsrs_core::SharedCell::new(Some(self.arguments_symbol)),
             require_symbol: Some(self.require_symbol),
             lookup: Some(super::checker::Checker::get_symbol),
             symbol_referenced: Some(super::checker::Checker::symbol_referenced),
@@ -700,7 +699,7 @@ impl Checker {
             get_symbol_of_declaration: Some(super::checker::Checker::get_symbol_of_declaration),
             error: Some(|c, location, message, args| c.error(location, message, args)),
             globals: Some(self.globals),
-            arguments_symbol: Cell::new(Some(self.arguments_symbol)),
+            arguments_symbol: tsrs_core::SharedCell::new(Some(self.arguments_symbol)),
             require_symbol: Some(self.require_symbol),
             lookup: Some(super::checker::Checker::get_suggestion_for_symbol_name_lookup),
             symbol_referenced: Some(super::checker::Checker::symbol_referenced),

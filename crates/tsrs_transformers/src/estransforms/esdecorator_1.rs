@@ -26,43 +26,43 @@ pub(crate) struct LexicalEntry {
     kind: LexicalEntryKind,
     next: Option<P<LexicalEntry>>,
     class_info_data: Option<P<ClassInfo>>,
-    saved_pending_expressions: RefCell<Option<Vec<P<Node>>>>,
-    class_this_data: Cell<Option<P<Node>>>,
-    class_super_data: Cell<Option<P<Node>>>,
-    depth: Cell<u32>,
+    saved_pending_expressions: tsrs_core::FrozenCell<Option<Vec<P<Node>>>>,
+    class_this_data: tsrs_core::SharedCell<Option<P<Node>>>,
+    class_super_data: tsrs_core::SharedCell<Option<P<Node>>>,
+    depth: tsrs_core::SharedCell<u32>,
 }
 
 // esdecorator.go:70
 // memberInfo stores decoration-related data for a single class element.
 #[derive(Default)]
 pub struct MemberInfo {
-    pub(crate) member_decorators_name: Cell<Option<P<Node>>>, // used in class definition step 4.a
-    pub(crate) member_initializers_name: Cell<Option<P<Node>>>, // used in class definition step 12 and constructor evaluation step 2.a
-    pub(crate) member_extra_initializers_name: Cell<Option<P<Node>>>, // used in class definition step 12 and constructor evaluation step 2.b
-    pub(crate) member_descriptor_name: Cell<Option<P<Node>>>,
+    pub(crate) member_decorators_name: tsrs_core::SharedCell<Option<P<Node>>>, // used in class definition step 4.a
+    pub(crate) member_initializers_name: tsrs_core::SharedCell<Option<P<Node>>>, // used in class definition step 12 and constructor evaluation step 2.a
+    pub(crate) member_extra_initializers_name: tsrs_core::SharedCell<Option<P<Node>>>, // used in class definition step 12 and constructor evaluation step 2.b
+    pub(crate) member_descriptor_name: tsrs_core::SharedCell<Option<P<Node>>>,
 }
 
 // esdecorator.go:78
 // classInfo stores all transformation data for a single decorated class.
 pub(crate) struct ClassInfo {
-    class_decorators_name: Cell<Option<P<Node>>>, // used in class definition step 2
-    class_descriptor_name: Cell<Option<P<Node>>>, // used in class definition step 10
-    class_extra_initializers_name: Cell<Option<P<Node>>>, // used in class definition step 13
-    pub(crate) class_this: Cell<Option<P<Node>>>, // `_classThis`, if needed.
-    class_super: Cell<Option<P<Node>>>,           // `_classSuper`, if needed.
-    pub(crate) metadata_reference: Cell<Option<P<Node>>>,
-    pub(crate) member_infos: RefCell<OrderedMap<P<Node>, P<MemberInfo>>>, // used in class definition step 4.a, 12, and constructor evaluation
-    pub(crate) instance_method_extra_initializers_name: Cell<Option<P<Node>>>, // used in constructor evaluation step 1
-    pub(crate) static_method_extra_initializers_name: Cell<Option<P<Node>>>, // used in class definition step 11
-    pub(crate) static_non_field_decoration_statements: RefCell<Vec<P<Node>>>,
-    pub(crate) non_static_non_field_decoration_statements: RefCell<Vec<P<Node>>>,
-    pub(crate) static_field_decoration_statements: RefCell<Vec<P<Node>>>,
-    pub(crate) non_static_field_decoration_statements: RefCell<Vec<P<Node>>>,
-    pub(crate) has_static_initializers: Cell<bool>,
-    has_non_ambient_instance_fields: Cell<bool>,
-    has_static_private_class_elements: Cell<bool>,
-    pub(crate) pending_static_initializers: RefCell<Vec<P<Node>>>,
-    pub(crate) pending_instance_initializers: RefCell<Vec<P<Node>>>,
+    class_decorators_name: tsrs_core::SharedCell<Option<P<Node>>>, // used in class definition step 2
+    class_descriptor_name: tsrs_core::SharedCell<Option<P<Node>>>, // used in class definition step 10
+    class_extra_initializers_name: tsrs_core::SharedCell<Option<P<Node>>>, // used in class definition step 13
+    pub(crate) class_this: tsrs_core::SharedCell<Option<P<Node>>>, // `_classThis`, if needed.
+    class_super: tsrs_core::SharedCell<Option<P<Node>>>,           // `_classSuper`, if needed.
+    pub(crate) metadata_reference: tsrs_core::SharedCell<Option<P<Node>>>,
+    pub(crate) member_infos: tsrs_core::FrozenCell<OrderedMap<P<Node>, P<MemberInfo>>>, // used in class definition step 4.a, 12, and constructor evaluation
+    pub(crate) instance_method_extra_initializers_name: tsrs_core::SharedCell<Option<P<Node>>>, // used in constructor evaluation step 1
+    pub(crate) static_method_extra_initializers_name: tsrs_core::SharedCell<Option<P<Node>>>, // used in class definition step 11
+    pub(crate) static_non_field_decoration_statements: tsrs_core::FrozenCell<Vec<P<Node>>>,
+    pub(crate) non_static_non_field_decoration_statements: tsrs_core::FrozenCell<Vec<P<Node>>>,
+    pub(crate) static_field_decoration_statements: tsrs_core::FrozenCell<Vec<P<Node>>>,
+    pub(crate) non_static_field_decoration_statements: tsrs_core::FrozenCell<Vec<P<Node>>>,
+    pub(crate) has_static_initializers: tsrs_core::SharedCell<bool>,
+    has_non_ambient_instance_fields: tsrs_core::SharedCell<bool>,
+    has_static_private_class_elements: tsrs_core::SharedCell<bool>,
+    pub(crate) pending_static_initializers: tsrs_core::FrozenCell<Vec<P<Node>>>,
+    pub(crate) pending_instance_initializers: tsrs_core::FrozenCell<Vec<P<Node>>>,
 }
 
 // esdecorator.go:100
@@ -90,7 +90,7 @@ pub(crate) struct EsDecoratorTransformer {
 }
 
 // esdecorator.go:124
-pub(crate) fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<P<Transformer>> {
+pub(crate) fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<TransformerHandle> {
     // When experimentalDecorators is set, the legacy decorator transformer handles all
     // decorators. When targeting ESNext with useDefineForClassFields, there's nothing to
     // transform. In either case every node would be returned unchanged, so skip entirely.
@@ -100,7 +100,7 @@ pub(crate) fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<P<
     {
         return None;
     }
-    let tx = P::new(EsDecoratorTransformer {
+    let tx = Rc::new(EsDecoratorTransformer {
         base: Transformer::default(),
         top: Cell::new(None),
         class_info_stack: Cell::new(None),
@@ -122,13 +122,11 @@ pub(crate) fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<P<
         async_only_modifier_visitor: OnceCell::new(),
         accessor_stripping_modifier_visitor: OnceCell::new(),
     });
-    let result = tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)),
-        Some(opts.context),
-    );
+    let result =
+        tx.base.new_transformer(&tx, EsDecoratorTransformer::visit, Rc::clone(&opts.context));
     let ec = tx.base.emit_context();
     let mk = |f: fn(&EsDecoratorTransformer, P<Node>) -> Option<P<Node>>| {
-        ec.get().new_node_visitor(Rc::new(move |_: &mut NodeVisitor, n: P<Node>| f(&tx, n)))
+        ec.new_node_visitor(weak_visit(&tx, f))
     };
     let _ = tx.outer_this_visitor.set(mk(EsDecoratorTransformer::outer_this_visit));
     let _ = tx.discarded_visitor.set(mk(EsDecoratorTransformer::discarded_value_visit));
@@ -177,10 +175,10 @@ impl EsDecoratorTransformer {
             kind,
             next: self.top.get(),
             class_info_data,
-            saved_pending_expressions: RefCell::new(saved_pending_expressions),
-            class_this_data: Cell::new(None),
-            class_super_data: Cell::new(None),
-            depth: Cell::new(0),
+            saved_pending_expressions: tsrs_core::FrozenCell::new(saved_pending_expressions),
+            class_this_data: tsrs_core::SharedCell::new(None),
+            class_super_data: tsrs_core::SharedCell::new(None),
+            depth: tsrs_core::SharedCell::new(0),
         })
     }
 
@@ -491,7 +489,7 @@ impl EsDecoratorTransformer {
 }
 
 // esdecorator.go:431
-fn get_helper_variable_name(ec: P<EmitContext>, node: P<Node>) -> String {
+fn get_helper_variable_name(ec: &EmitContext, node: P<Node>) -> String {
     let name = node.name();
     let mut declaration_name: String = if let Some(name) =
         name.filter(|n| ast::is_identifier(*n) && !is_generated_identifier(ec, *n))
@@ -532,7 +530,7 @@ impl EsDecoratorTransformer {
     // esdecorator.go:464
     pub(crate) fn create_helper_variable(&self, node: P<Node>, suffix: &str) -> P<Node> {
         self.base.factory().new_unique_name_ex(
-            &format!("{}_{}", get_helper_variable_name(self.base.emit_context(), node), suffix),
+            &format!("{}_{}", get_helper_variable_name(&self.base.emit_context(), node), suffix),
             printer::AutoGenerateOptions {
                 flags: printer::GeneratedIdentifierFlags::Optimistic
                     | printer::GeneratedIdentifierFlags::ReservedInNestedScopes,
@@ -565,24 +563,26 @@ impl EsDecoratorTransformer {
             ..Default::default()
         };
         let ci = P::new(ClassInfo {
-            class_decorators_name: Cell::new(None),
-            class_descriptor_name: Cell::new(None),
-            class_extra_initializers_name: Cell::new(None),
-            class_this: Cell::new(None),
-            class_super: Cell::new(None),
-            metadata_reference: Cell::new(Some(f.new_unique_name_ex("_metadata", file_level))),
-            member_infos: RefCell::new(OrderedMap::default()),
-            instance_method_extra_initializers_name: Cell::new(None),
-            static_method_extra_initializers_name: Cell::new(None),
-            static_non_field_decoration_statements: RefCell::new(Vec::new()),
-            non_static_non_field_decoration_statements: RefCell::new(Vec::new()),
-            static_field_decoration_statements: RefCell::new(Vec::new()),
-            non_static_field_decoration_statements: RefCell::new(Vec::new()),
-            has_static_initializers: Cell::new(false),
-            has_non_ambient_instance_fields: Cell::new(false),
-            has_static_private_class_elements: Cell::new(false),
-            pending_static_initializers: RefCell::new(Vec::new()),
-            pending_instance_initializers: RefCell::new(Vec::new()),
+            class_decorators_name: tsrs_core::SharedCell::new(None),
+            class_descriptor_name: tsrs_core::SharedCell::new(None),
+            class_extra_initializers_name: tsrs_core::SharedCell::new(None),
+            class_this: tsrs_core::SharedCell::new(None),
+            class_super: tsrs_core::SharedCell::new(None),
+            metadata_reference: tsrs_core::SharedCell::new(Some(
+                f.new_unique_name_ex("_metadata", file_level),
+            )),
+            member_infos: tsrs_core::FrozenCell::new(OrderedMap::default()),
+            instance_method_extra_initializers_name: tsrs_core::SharedCell::new(None),
+            static_method_extra_initializers_name: tsrs_core::SharedCell::new(None),
+            static_non_field_decoration_statements: tsrs_core::FrozenCell::new(Vec::new()),
+            non_static_non_field_decoration_statements: tsrs_core::FrozenCell::new(Vec::new()),
+            static_field_decoration_statements: tsrs_core::FrozenCell::new(Vec::new()),
+            non_static_field_decoration_statements: tsrs_core::FrozenCell::new(Vec::new()),
+            has_static_initializers: tsrs_core::SharedCell::new(false),
+            has_non_ambient_instance_fields: tsrs_core::SharedCell::new(false),
+            has_static_private_class_elements: tsrs_core::SharedCell::new(false),
+            pending_static_initializers: tsrs_core::FrozenCell::new(Vec::new()),
+            pending_instance_initializers: tsrs_core::FrozenCell::new(Vec::new()),
         });
 
         // Before visiting we perform a first pass to collect information we'll need
@@ -651,7 +651,7 @@ impl EsDecoratorTransformer {
             }
 
             if ast::is_class_static_block_declaration(member) {
-                if !is_class_named_evaluation_helper_block(ec, member) {
+                if !is_class_named_evaluation_helper_block(&ec, member) {
                     ci.has_static_initializers.set(true);
                 }
             } else if ast::is_property_declaration(member) {
@@ -707,11 +707,11 @@ impl EsDecoratorTransformer {
         // When a class has class decorators we end up transforming it into a statement that would otherwise give it an
         // assigned name. If the class doesn't have an assigned name, we'll give it an assigned name of `""`.
         let mut node = node;
-        if !class_has_declared_or_explicitly_assigned_name(ec, node)
+        if !class_has_declared_or_explicitly_assigned_name(&ec, node)
             && ast::class_or_constructor_parameter_is_decorated(false, node)
         {
             node = inject_class_named_evaluation_helper_block_if_missing(
-                ec,
+                &ec,
                 node,
                 f.new_string_literal("", TokenFlags::None),
                 None,
@@ -1111,7 +1111,7 @@ impl EsDecoratorTransformer {
 
             // Find the existing NamedEvaluation helper block index
             let existing_named_evaluation_helper_block_index =
-                nodes.iter().position(|m| is_class_named_evaluation_helper_block(ec, *m));
+                nodes.iter().position(|m| is_class_named_evaluation_helper_block(&ec, *m));
 
             // add the leading `static {}` block
             if let Some(leading_static_block) = leading_static_block {
@@ -1155,7 +1155,7 @@ impl EsDecoratorTransformer {
             ec.set_original(class_expression, node);
             if let Some(class_this) = ci.class_this.get() {
                 class_expression =
-                    inject_class_this_assignment_if_missing(ec, f, class_expression, class_this);
+                    inject_class_this_assignment_if_missing(&ec, f, class_expression, class_this);
             }
 
             // We use `var` instead of `let` so we can leverage NamedEvaluation to define the class name
@@ -1255,7 +1255,7 @@ impl EsDecoratorTransformer {
             let mut class_node = node;
             if node.name().is_none() {
                 class_node = inject_class_named_evaluation_helper_block_if_missing(
-                    ec, class_node, class_name, None,
+                    &ec, class_node, class_name, None,
                 );
             }
 

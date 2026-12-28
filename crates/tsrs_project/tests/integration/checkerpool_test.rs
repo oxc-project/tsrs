@@ -5,26 +5,34 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tsrs_core::arena::Region;
 
-use tsrs_compiler::{Checker, CheckerHandle, Program};
+use tsrs_compiler::{CheckerHandle, Program};
 use tsrs_core::context::{CheckerLifetime, Context, with_checker_lifetime, with_request_id};
 use tsrs_core::tspath::Path;
 use tsrs_lsproto as lsproto;
 use tsrs_vfs::{FS, bundled, vfstest};
 
 use tsrs_project::checkerpool::*;
+use tsrs_project::dirty::Shared;
 use tsrs_project::logging::new_test_logger;
+use tsrs_project::project::Project;
 use tsrs_project::session::{Session, SessionInit, SessionOptions, new_session};
-
-fn ptr(c: &CheckerHandle) -> *const Checker {
-    &raw const **c
-}
 
 fn ctx_with(request_id: &str, lifetime: CheckerLifetime) -> Context {
     with_checker_lifetime(&with_request_id(&Context::background(), request_id), lifetime)
 }
 
+// Keep the project that owns this pool's program even if the session replaces its snapshot.
+struct SessionPool(Shared<Project>);
+
+impl std::ops::Deref for SessionPool {
+    type Target = CheckerPoolImpl;
+    fn deref(&self) -> &CheckerPoolImpl {
+        self.0.checker_pool.as_deref().expect("expected checker pool")
+    }
+}
+
 // checkerpool_test.go:20
-fn setup_checker_pool_session(opts: CheckerPoolOptions) -> (Arc<Session>, Arc<CheckerPoolImpl>) {
+fn setup_checker_pool_session(opts: CheckerPoolOptions) -> (Arc<Session>, SessionPool) {
     let files = [
         ("/src/tsconfig.json", r#"{ "compilerOptions": { "noLib": true } }"#),
         ("/src/index.ts", "export const x: number = 1;"),
@@ -63,14 +71,10 @@ fn setup_checker_pool_session(opts: CheckerPoolOptions) -> (Arc<Session>, Arc<Ch
         .project_collection
         .configured_project(&Path::from("/src/tsconfig.json"))
         .expect("expected configured project");
-    let pool = project.checker_pool.clone().expect("expected checker pool");
-    // Go's GC keeps the program alive through the pool's program pointer for as long as the test uses the pool; here
-    // the project values own it (memregions.rs), and the session may replace this project's snapshot meanwhile.
-    let _ = std::mem::ManuallyDrop::new(project);
-    (session, pool)
+    (session, SessionPool(project))
 }
 
-fn program_of(session: &Session) -> &'static Program {
+fn program_of(session: &Session) -> std::sync::Arc<Program> {
     session
         .get_language_service(
             &Context::background(),
@@ -78,13 +82,11 @@ fn program_of(session: &Session) -> &'static Program {
         )
         .unwrap()
         .get_program()
+        .to_arc()
 }
 
 // checkerpool_test.go:55
-fn new_test_checker_pool(
-    program: &'static Program,
-    opts: CheckerPoolOptions,
-) -> Arc<CheckerPoolImpl> {
+fn new_test_checker_pool(program: &Program, opts: CheckerPoolOptions) -> Arc<CheckerPoolImpl> {
     new_checker_pool(opts, program, Some(Box::new(|_: &str| {})))
 }
 
@@ -100,7 +102,7 @@ fn checker_pool_diagnostics_routing() {
 
     // Diagnostics requests should get checker at index 0.
     let c = pool.get_checker(&ctx_with("diag-req-1", CheckerLifetime::Diagnostics), None);
-    assert_eq!(pool.checker_ptr(0), Some(ptr(&c)), "diagnostics should use checker index 0");
+    assert_eq!(pool.checker_id(0), Some(c.owner_id()), "diagnostics should use checker index 0");
     drop(c);
 }
 
@@ -114,7 +116,7 @@ fn checker_pool_query_routing() {
     let c = pool.get_checker(&ctx_with("query-req-1", CheckerLifetime::Temporary), None);
 
     // Verify it's not the diagnostics checker slot.
-    assert_ne!(pool.checker_ptr(0), Some(ptr(&c)), "query should not use checker index 0");
+    assert_ne!(pool.checker_id(0), Some(c.owner_id()), "query should not use checker index 0");
 }
 
 // checkerpool_test.go:87
@@ -129,12 +131,12 @@ fn checker_pool_request_affinity() {
 
     // First call acquires.
     let c1 = pool.get_checker(&ctx, None);
-    let p1 = ptr(&c1);
+    let p1 = c1.owner_id();
     drop(c1);
 
     // After release, same request should still get the same checker (cross-release affinity).
     let c2 = pool.get_checker(&ctx, None);
-    assert_eq!(p1, ptr(&c2), "same request ID should return the same checker after release");
+    assert_eq!(p1, c2.owner_id(), "same request ID should return the same checker after release");
     drop(c2);
     cancel.call();
 }
@@ -148,20 +150,20 @@ fn checker_pool_same_request_contention() {
     for lifetime in [CheckerLifetime::Diagnostics, CheckerLifetime::Temporary, CheckerLifetime::API]
     {
         let pool = new_test_checker_pool(
-            program,
+            &program,
             CheckerPoolOptions { max_checkers: 2, ..Default::default() },
         );
         let (ctx, cancel) = Context::background().with_cancel();
         let ctx = with_checker_lifetime(&with_request_id(&ctx, "same-request"), lifetime);
 
         let c1 = pool.get_checker(&ctx, None);
-        let p1 = ptr(&c1) as usize;
+        let p1 = c1.owner_id();
         let acquired = Arc::new(AtomicBool::new(false));
         std::thread::scope(|s| {
             let (pool, ctx, acquired2) = (&pool, &ctx, std::sync::Arc::clone(&acquired));
             s.spawn(move || {
                 let c2 = pool.get_checker(ctx, None);
-                assert_eq!(p1, ptr(&c2) as usize);
+                assert_eq!(p1, c2.owner_id());
                 acquired2.store(true, Ordering::SeqCst);
             });
             std::thread::sleep(Duration::from_millis(100));
@@ -186,10 +188,22 @@ fn checker_pool_same_request_concurrent_queries() {
 
     let c1 = pool.get_checker(&ctx, None);
     let c2 = pool.get_checker(&ctx, None);
-    assert_ne!(ptr(&c1), ptr(&c2), "overlapping acquisitions must use different checkers");
+    assert_ne!(
+        c1.owner_id(),
+        c2.owner_id(),
+        "overlapping acquisitions must use different checkers"
+    );
     assert_eq!(pool.query_sem_used(), 2, "each acquisition must hold its own slot");
+    let first_id = c1.owner_id();
+    let index = pool.test_state(|st| st.request_associations["same-request"]);
+    assert_eq!(pool.checker_id(index), Some(first_id));
     drop(c1);
+    let c3 = pool.get_checker(&ctx, None);
+    assert_eq!(c3.owner_id(), first_id, "the first slot kept its request affinity");
+    assert_ne!(c3.owner_id(), c2.owner_id());
+    drop(c3);
     drop(c2);
+    assert_eq!(pool.query_sem_used(), 0);
     cancel.call();
 }
 
@@ -200,7 +214,7 @@ fn checker_pool_idle_cleanup() {
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 2, idle_timeout: secs(10) });
     let program = program_of(&session);
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 4, idle_timeout: Duration::from_millis(200) },
     );
 
@@ -233,7 +247,7 @@ fn checker_pool_file_association_cleanup() {
     let program = program_of(&session);
     let source_file = program.get_source_file("/src/index.ts").unwrap();
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 4, idle_timeout: Duration::from_millis(200) },
     );
 
@@ -288,13 +302,13 @@ fn checker_pool_canceled_checker_disposal() {
     let program = program_of(&session);
     let source_file = program.get_source_file("/src/index.ts").expect("source file");
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
     // Acquire a query checker and cancel it.
     let mut c = pool.get_checker(&ctx_with("cancel-test", CheckerLifetime::Temporary), None);
-    let p = ptr(&c);
+    let p = c.owner_id();
 
     let (canceled_ctx, cancel) = Context::background().with_cancel();
     cancel.call();
@@ -306,7 +320,7 @@ fn checker_pool_canceled_checker_disposal() {
 
     // Next request should get a fresh checker.
     let c2 = pool.get_checker(&ctx_with("after-cancel", CheckerLifetime::Temporary), None);
-    assert_ne!(ptr(&c2), p, "should get a new checker, not the canceled one");
+    assert_ne!(c2.owner_id(), p, "should get a new checker, not the canceled one");
 }
 
 // checkerpool_test.go:389
@@ -316,7 +330,7 @@ fn checker_pool_request_association_cleanup_on_disposal() {
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 2, idle_timeout: secs(10) });
     let program = program_of(&session);
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(5) },
     );
 
@@ -351,7 +365,7 @@ fn checker_pool_request_association_cleanup_on_context_done() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 2, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
@@ -399,7 +413,7 @@ fn checker_pool_diagnostics_cross_release_affinity() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
@@ -410,13 +424,17 @@ fn checker_pool_diagnostics_cross_release_affinity() {
     );
 
     let c1 = pool.get_checker(&ctx, None);
-    let p1 = ptr(&c1);
-    assert_eq!(pool.checker_ptr(0), Some(p1), "should be the diagnostics checker");
+    let p1 = c1.owner_id();
+    assert_eq!(pool.checker_id(0), Some(p1), "should be the diagnostics checker");
     drop(c1);
 
     // Same request reacquiring diagnostics should get the same checker.
     let c2 = pool.get_checker(&ctx, None);
-    assert_eq!(ptr(&c2), p1, "same diagnostics request should get the same checker after release");
+    assert_eq!(
+        c2.owner_id(),
+        p1,
+        "same diagnostics request should get the same checker after release"
+    );
     drop(c2);
     req_cancel.call();
 }
@@ -427,30 +445,30 @@ fn checker_pool_discard_still_functional() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 2, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
     pool.discard();
 
     // Pool should still work — GetChecker should create a fresh checker.
     let c = pool.get_checker(&ctx_with("post-obs", CheckerLifetime::Temporary), None);
-    let p = ptr(&c);
+    let p = c.owner_id();
 
     // Find the slot.
-    let idx = (1..4).find(|&i| pool.checker_ptr(i) == Some(p)).unwrap_or(0);
+    let idx = (1..4).find(|&i| pool.checker_id(i) == Some(p)).unwrap_or(0);
     assert!(idx > 0, "checker should be in a query slot");
 
     // Release — checker should persist on discarded pool (no cleanup timer).
     drop(c);
     assert_eq!(
-        pool.checker_ptr(idx),
+        pool.checker_id(idx),
         Some(p),
         "checker should persist after release on discarded pool"
     );
 
     // Re-acquire — should get the same checker back.
     let c2 = pool.get_checker(&ctx_with("post-obs-2", CheckerLifetime::Temporary), None);
-    assert_eq!(ptr(&c2), p, "should get the same checker on discarded pool");
+    assert_eq!(c2.owner_id(), p, "should get the same checker on discarded pool");
 }
 
 // checkerpool_test.go:792
@@ -459,17 +477,21 @@ fn checker_pool_diagnostics_checker_stable_identity() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
     let c1 = pool.get_checker(&ctx_with("diag-stable-1", CheckerLifetime::Diagnostics), None);
-    let p1 = ptr(&c1);
+    let p1 = c1.owner_id();
     drop(c1);
 
     // Re-acquire before idle timeout — should be the same instance.
     let c2 = pool.get_checker(&ctx_with("diag-stable-2", CheckerLifetime::Diagnostics), None);
-    assert_eq!(ptr(&c2), p1, "diagnostics checker should be the same instance before idle timeout");
+    assert_eq!(
+        c2.owner_id(),
+        p1,
+        "diagnostics checker should be the same instance before idle timeout"
+    );
 }
 
 // checkerpool_test.go:819
@@ -478,22 +500,22 @@ fn checker_pool_diagnostics_checker_survives_discard() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
     let c = pool.get_checker(&ctx_with("diag-discard", CheckerLifetime::Diagnostics), None);
-    let p = ptr(&c);
+    let p = c.owner_id();
     drop(c);
 
     pool.discard();
 
     // Diagnostics checker should survive Discard.
-    assert_eq!(pool.checker_ptr(0), Some(p), "diagnostics checker should survive Discard");
+    assert_eq!(pool.checker_id(0), Some(p), "diagnostics checker should survive Discard");
 
     // Should still be acquirable and be the same instance.
     let c2 = pool.get_checker(&ctx_with("diag-discard-2", CheckerLifetime::Diagnostics), None);
-    assert_eq!(ptr(&c2), p, "diagnostics checker identity should be stable after Discard");
+    assert_eq!(c2.owner_id(), p, "diagnostics checker identity should be stable after Discard");
 }
 
 // checkerpool_test.go:853
@@ -502,7 +524,7 @@ fn checker_pool_diagnostics_checker_independent_from_query() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
@@ -510,7 +532,11 @@ fn checker_pool_diagnostics_checker_independent_from_query() {
     let query_c = pool.get_checker(&ctx_with("query-indep", CheckerLifetime::Temporary), None);
 
     // They should be different checker instances.
-    assert_ne!(ptr(&diag_c), ptr(&query_c), "diagnostics and query checkers should be different");
+    assert_ne!(
+        diag_c.owner_id(),
+        query_c.owner_id(),
+        "diagnostics and query checkers should be different"
+    );
 }
 
 // checkerpool_test.go:880
@@ -519,24 +545,24 @@ fn checker_pool_api_checker_stable_identity() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: Duration::from_millis(100) },
     );
 
     let ctx = with_checker_lifetime(&Context::background(), CheckerLifetime::API);
     let c1 = pool.get_checker(&ctx, None);
-    let p1 = ptr(&c1);
+    let p1 = c1.owner_id();
     drop(c1);
 
     let c2 = pool.get_checker(&ctx, None);
-    assert_eq!(ptr(&c2), p1, "API checker should be the same instance");
+    assert_eq!(c2.owner_id(), p1, "API checker should be the same instance");
     drop(c2);
 
     // Should survive idle timeout.
     std::thread::sleep(Duration::from_millis(400));
 
     let c3 = pool.get_checker(&ctx, None);
-    assert_eq!(ptr(&c3), p1, "API checker should survive idle timeout");
+    assert_eq!(c3.owner_id(), p1, "API checker should survive idle timeout");
 }
 
 // checkerpool_test.go:908
@@ -545,21 +571,21 @@ fn checker_pool_api_checker_survives_discard() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
     let ctx = with_checker_lifetime(&Context::background(), CheckerLifetime::API);
     let c = pool.get_checker(&ctx, None);
-    let p = ptr(&c);
+    let p = c.owner_id();
     drop(c);
 
     pool.discard();
 
-    assert_eq!(pool.persistent_ptr(), Some(p), "API checker should survive Discard");
+    assert_eq!(pool.persistent_id(), Some(p), "API checker should survive Discard");
 
     let c2 = pool.get_checker(&ctx, None);
-    assert_eq!(ptr(&c2), p, "API checker identity should be stable after Discard");
+    assert_eq!(c2.owner_id(), p, "API checker identity should be stable after Discard");
 }
 
 // checkerpool_test.go:935
@@ -568,7 +594,7 @@ fn checker_pool_all_three_independent() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
@@ -577,9 +603,9 @@ fn checker_pool_all_three_independent() {
     let per_c = pool
         .get_checker(&with_checker_lifetime(&Context::background(), CheckerLifetime::API), None);
 
-    assert_ne!(ptr(&ded_c), ptr(&tmp_c), "diagnostics and temporary should be different");
-    assert_ne!(ptr(&ded_c), ptr(&per_c), "diagnostics and API should be different");
-    assert_ne!(ptr(&tmp_c), ptr(&per_c), "temporary and API should be different");
+    assert_ne!(ded_c.owner_id(), tmp_c.owner_id(), "diagnostics and temporary should be different");
+    assert_ne!(ded_c.owner_id(), per_c.owner_id(), "diagnostics and API should be different");
+    assert_ne!(tmp_c.owner_id(), per_c.owner_id(), "temporary and API should be different");
 }
 
 // checkerpool_test.go:965
@@ -590,20 +616,20 @@ fn checker_pool_file_affinity() {
     let program = program_of(&session);
     let source_file = program.get_source_file("/src/index.ts").unwrap();
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
     // First query with a file should create a checker and associate it.
     let c1 =
         pool.get_checker(&ctx_with("file-aff-1", CheckerLifetime::Temporary), Some(source_file));
-    let p1 = ptr(&c1);
+    let p1 = c1.owner_id();
     drop(c1);
 
     // Second query with the same file (different request) should get the same checker via file affinity.
     let c2 =
         pool.get_checker(&ctx_with("file-aff-2", CheckerLifetime::Temporary), Some(source_file));
-    assert_eq!(ptr(&c2), p1, "same file should return the same checker via file affinity");
+    assert_eq!(c2.owner_id(), p1, "same file should return the same checker via file affinity");
 }
 
 // checkerpool_test.go:1078
@@ -619,7 +645,7 @@ fn checker_pool_discard_idempotent() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 2, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
     drop(pool.get_checker(&ctx_with("idem", CheckerLifetime::Temporary), None));
@@ -647,13 +673,13 @@ fn checker_pool_api_checker_disposed_on_cancel() {
     let program = program_of(&session);
     let source_file = program.get_source_file("/src/index.ts").expect("source file");
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
     let ctx = with_checker_lifetime(&Context::background(), CheckerLifetime::API);
     let mut c = pool.get_checker(&ctx, None);
-    let p = ptr(&c);
+    let p = c.owner_id();
 
     // Cancel the API checker.
     let (canceled_ctx, cancel) = Context::background().with_cancel();
@@ -671,7 +697,7 @@ fn checker_pool_api_checker_disposed_on_cancel() {
 
     // Next API acquisition gets a fresh, usable checker rather than panicking.
     let c2 = pool.get_checker(&ctx, None);
-    assert_ne!(ptr(&c2), p, "should get a fresh API checker after cancellation");
+    assert_ne!(c2.owner_id(), p, "should get a fresh API checker after cancellation");
 }
 
 // checkerpool_test.go:1272
@@ -680,7 +706,7 @@ fn checker_pool_non_cancelable_context_no_affinity() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
@@ -690,7 +716,61 @@ fn checker_pool_non_cancelable_context_no_affinity() {
     assert!(pool.test_state(|st| st.request_associations.is_empty()));
 }
 
-fn cancel_checker(c: &mut CheckerHandle, source_file: tsrs_core::P<tsrs_ast::SourceFile>) {
+#[test]
+fn request_lease_outlives_the_last_pool_owner() {
+    let (session, _) = setup_checker_pool_session(CheckerPoolOptions::default());
+    let program = program_of(&session);
+    let pool = new_test_checker_pool(&program, CheckerPoolOptions::default());
+    let ctx = with_checker_data_lease(&ctx_with("lease", CheckerLifetime::Temporary));
+    let checker = pool.get_checker(&ctx, None);
+    let released = Arc::new(AtomicBool::new(false));
+    let notify = Arc::clone(&released);
+    let region = Region::containing(tsrs_core::P::new(1u64).addr()).unwrap();
+    region.on_free(Box::new(move || notify.store(true, Ordering::SeqCst)));
+    drop(region);
+    drop(checker);
+    pool.discard();
+    drop(pool);
+    drop(program);
+    session.close();
+    drop(session);
+    assert!(!released.load(Ordering::SeqCst));
+    drop(ctx);
+    assert!(released.load(Ordering::SeqCst));
+}
+
+#[test]
+fn interrupted_check_does_not_keep_its_request_lease_alive() {
+    let (session, _) = setup_checker_pool_session(CheckerPoolOptions::default());
+    let program = program_of(&session);
+    let pool = new_test_checker_pool(&program, CheckerPoolOptions::default());
+    let weak_pool = Arc::downgrade(&pool);
+    let ctx = with_checker_data_lease(&ctx_with("unwind", CheckerLifetime::Temporary));
+    let file = tsrs_parser::parse_source_file(
+        tsrs_ast::SourceFileParseOptions {
+            file_name: "/src/empty.d.ts".to_string(),
+            path: Path::from("/src/empty.d.ts"),
+            ..Default::default()
+        },
+        "",
+        tsrs_core::ScriptKind::TS,
+    );
+    assert!(file.is_declaration_file());
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut checker = pool.get_checker(&ctx, None);
+        // Force an unwind after the checker has retained its request context.
+        let _ = checker.check_source_file_piece(&ctx, file, 0..1);
+    }));
+    assert!(result.is_err());
+    assert_eq!(pool.region_counts(), (1, 1, 0));
+    drop(pool);
+    assert!(weak_pool.upgrade().is_some());
+    drop(ctx);
+    assert!(weak_pool.upgrade().is_none());
+    session.close();
+}
+
+fn cancel_checker(c: &mut CheckerHandle<'_>, source_file: tsrs_core::P<tsrs_ast::SourceFile>) {
     let (canceled_ctx, cancel) = Context::background().with_cancel();
     cancel.call();
     c.get_diagnostics_exported(&canceled_ctx, source_file);
@@ -706,7 +786,7 @@ fn checker_pool_disposed_checker_freed_after_last_lease() {
     let program = program_of(&session);
     let source_file = program.get_source_file("/src/index.ts").expect("source file");
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 2, idle_timeout: secs(30) },
     );
 
@@ -731,7 +811,7 @@ fn checker_pool_disposed_checker_freed_after_last_lease() {
 
     // Idle disposal of a checker no request holds frees it right away.
     let idle_pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 2, idle_timeout: Duration::from_millis(100) },
     );
     let ctx = with_checker_data_lease(&ctx_with("lease-idle", CheckerLifetime::Temporary));
@@ -751,12 +831,17 @@ fn checker_pool_disposed_checker_parked_when_data_escaped() {
     let program = program_of(&session);
     let source_file = program.get_source_file("/src/index.ts").expect("source file");
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
     // Held without a lease (a caller outside a request): pinned.
     let mut c = pool.get_checker(&ctx_with("no-lease", CheckerLifetime::Temporary), None);
+    let freed = Arc::new(AtomicBool::new(false));
+    let on_free = Arc::clone(&freed);
+    Region::containing(tsrs_core::P::new(1u64).addr())
+        .expect("checker region active")
+        .on_free(Box::new(move || on_free.store(true, Ordering::Relaxed)));
     cancel_checker(&mut c, source_file);
     drop(c);
     assert_eq!(pool.region_counts(), (1, 0, 1), "checker held without a lease is parked");
@@ -784,8 +869,10 @@ fn checker_pool_disposed_checker_parked_when_data_escaped() {
         "diagnostics checker whose global diagnostics the pool keeps is parked"
     );
 
-    pool.free_checkers();
-    assert_eq!(pool.region_counts(), (0, 0, 0));
+    assert!(!freed.load(Ordering::Relaxed));
+    pool.discard();
+    drop(pool);
+    assert!(freed.load(Ordering::Relaxed));
 }
 
 // tsrs-only (memory regions): a checker taken with `context.Background()` inside a request handler (call hierarchy,
@@ -797,7 +884,7 @@ fn checker_pool_thread_lease_for_background_context() {
     let program = program_of(&session);
     let source_file = program.get_source_file("/src/index.ts").expect("source file");
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 2, idle_timeout: secs(30) },
     );
 

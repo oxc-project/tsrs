@@ -231,14 +231,13 @@ pub fn report(what: &str) {
     }
     let _ = writeln!(
         out,
-        "  thread arenas: {} arenas, {} MiB capacity, {} MiB used, unused resident {} MiB in current chunks + {} MiB in retired chunks, {} huge current chunks, {} MiB on free lists",
+        "  thread arenas: {} arenas, {} MiB capacity, {} MiB used, unused resident {} MiB in current chunks + {} MiB in retired chunks, {} huge current chunks",
         arenas.count,
         mib(arenas.capacity),
         mib(arenas.used),
         mib(arenas.tail_resident),
         mib(arenas.retired_resident),
         arenas.huge_current,
-        mib(ARENAS.lock().unwrap().iter().map(|a| a.0.free_listed_bytes()).sum()),
     );
     for (what, region) in REGIONS.lock().unwrap().iter() {
         let Some(region) = crate::arena::Region::upgrade(region) else {
@@ -247,16 +246,13 @@ pub fn report(what: &str) {
         let r = region.split_stats();
         let _ = writeln!(
             out,
-            "  {what} region: {} chunks, {} MiB capacity, {} MiB used ({} MiB resident), drop list {} entries in {} MiB, {} MiB on free lists, {} frees of {} MiB not taken back",
+            "  {what} region: {} chunks, {} MiB capacity, {} MiB used ({} MiB resident), drop list {} entries in {} MiB",
             r.chunks,
             mib(r.capacity),
             mib(r.used),
             mib(r.used_resident),
             r.drops,
             mib(r.drops_capacity),
-            mib(r.free_listed),
-            r.skipped_frees.0,
-            mib(r.skipped_frees.1),
         );
     }
     #[cfg(compressed_ptrs)]

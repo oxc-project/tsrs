@@ -18,8 +18,7 @@ use tsrs_tsoptions::commandlineparser::{
 };
 use tsrs_tsoptions::declscompiler::OPTIONS_DECLARATIONS;
 use tsrs_tsoptions::diagnostics::{
-    COMPILER_OPTIONS_DID_YOU_MEAN_DIAGNOSTICS, ParseCommandLineWorkerDiagnostics,
-    get_parse_command_line_worker_diagnostics,
+    COMPILER_OPTIONS_DID_YOU_MEAN_DIAGNOSTICS, get_parse_command_line_worker_diagnostics,
 };
 use tsrs_tsoptions::namemap::get_name_map_from_list;
 use tsrs_tsoptions::tsconfigparsing::stringify_json;
@@ -57,33 +56,24 @@ struct TestCommandLineParser {
     errors: Vec<P<Diagnostic>>,
 }
 
-fn get_test_parse_command_line_worker_diagnostics(
-    decls: &[&'static CommandLineOption],
-) -> &'static ParseCommandLineWorkerDiagnostics {
-    if decls.is_empty() {
-        return &COMPILER_OPTIONS_DID_YOU_MEAN_DIAGNOSTICS;
-    }
-    P::new(get_parse_command_line_worker_diagnostics(decls)).get()
-}
-
 fn parse_command_line_test_worker(
     decls: &[&'static CommandLineOption],
     command_line: &[String],
     fs: Option<&dyn FS>,
     current_directory: &str,
 ) -> TestCommandLineParser {
+    let diagnostics = (!decls.is_empty()).then(|| get_parse_command_line_worker_diagnostics(decls));
     let mut parser = CommandLineParser {
         current_directory: current_directory.to_string(),
-        worker_diagnostics: &COMPILER_OPTIONS_DID_YOU_MEAN_DIAGNOSTICS,
+        worker_diagnostics: diagnostics
+            .as_ref()
+            .unwrap_or(&COMPILER_OPTIONS_DID_YOU_MEAN_DIAGNOSTICS),
         options_map: get_name_map_from_list(&[]),
         file_names: Vec::new(),
         options: OrderedMap::default(),
         errors: Vec::new(),
         response_file_stack: FxHashSet::default(),
     };
-    if !decls.is_empty() {
-        parser.worker_diagnostics = get_test_parse_command_line_worker_diagnostics(decls);
-    }
 
     parser.options_map = get_name_map_from_list(parser.options_declarations());
     parser.parse_strings(command_line, fs);
@@ -186,7 +176,7 @@ fn assert_build_parse_result(failures: &mut Vec<String>, name: &str, command_lin
         &tspath::normalize_slashes(&testdata.to_string_lossy()),
         true,
     );
-    let parsed = parse_build_command_line(command_line, host);
+    let parsed = parse_build_command_line(command_line, &host);
 
     let new_baseline_projects = parsed.projects.join(",");
     let o = json::marshal(&build_options_to_json(&parsed.build_options)).unwrap();
@@ -312,10 +302,10 @@ fn test_removed_watch_options() {
         "excludeFiles",
     ] {
         let command_line = args(&["--watch", &format!("--{option}")]);
-        let parsed = parse_command_line(&command_line, host);
+        let parsed = parse_command_line(&command_line, &host);
         assert!(parsed.compiler_options().unwrap().watch.is_true());
         assert_eq!(parsed.errors.len(), 1);
-        let build = parse_build_command_line(&command_line, host);
+        let build = parse_build_command_line(&command_line, &host);
         assert!(build.compiler_options.watch.is_true());
         assert_eq!(build.errors.len(), 1);
         let output = format!(
@@ -352,7 +342,7 @@ fn test_response_file_parsing() {
     for value in ["", "true", "false", "null"] {
         let text = format!("--runExternalCode {value} --strict");
         let host = new_vfs_parse_config_host(&[("/project/args.txt", &text)], "/project", true);
-        let parsed = parse_command_line(&args(&["@args.txt"]), host);
+        let parsed = parse_command_line(&args(&["@args.txt"]), &host);
         assert_eq!(parsed.errors.len(), 1);
         assert_eq!(parsed.errors[0].code(), 6266);
         assert!(parsed.compiler_options().unwrap().strict.is_true());
@@ -364,7 +354,7 @@ fn test_response_file_parsing() {
         "/project",
         true,
     );
-    let parsed = parse_command_line(&args(&["@args.txt"]), host);
+    let parsed = parse_command_line(&args(&["@args.txt"]), &host);
     assert_eq!(parsed.errors.len(), 0);
     assert!(parsed.compiler_options().unwrap().strict.is_true());
     assert_eq!(parsed.compiler_options().unwrap().out_dir, "/project/dist");
@@ -382,7 +372,7 @@ fn test_response_file_parsing() {
         "/project",
         true,
     );
-    let parsed = parse_command_line(&args(&["@args.txt"]), host);
+    let parsed = parse_command_line(&args(&["@args.txt"]), &host);
     assert_eq!(parsed.errors.len(), 1);
     assert_eq!(parsed.errors[0].code(), diagnostics::NETWORK_PATH_0_IS_NOT_SUPPORTED.code());
     assert_eq!(parsed.compiler_options().unwrap().pprof_dir, "");
@@ -397,7 +387,7 @@ fn test_response_file_parsing() {
         "/project",
         true,
     );
-    let parsed = parse_command_line(&args(&["@a.txt"]), host);
+    let parsed = parse_command_line(&args(&["@a.txt"]), &host);
     assert_eq!(parsed.errors.len(), 0);
     assert!(parsed.compiler_options().unwrap().strict.is_true());
     assert_eq!(parsed.compiler_options().unwrap().out_dir, "/project/dist");
@@ -407,7 +397,7 @@ fn test_response_file_parsing() {
 fn test_parse_command_line_type_roots_relative_path() {
     let host =
         new_vfs_parse_config_host(&[("/home/project/bug.ts", "let x = 1;")], "/home/project", true);
-    let cmd_line = parse_command_line(&args(&["--typeRoots", "t", "bug.ts"]), host);
+    let cmd_line = parse_command_line(&args(&["--typeRoots", "t", "bug.ts"]), &host);
     let options = cmd_line.compiler_options().unwrap();
     let type_roots = options.type_roots.as_ref().expect("typeRoots should not be nil");
     assert_eq!(type_roots.len(), 1);
@@ -432,10 +422,16 @@ struct VerifyNull {
 
 fn create_verify_null_for_non_null_included(
     sub_scenario: &'static str,
-    kind: CommandLineOptionKind,
+    extra: &'static CommandLineOption,
     non_null_value: &'static str,
 ) -> VerifyNull {
-    let extra: &'static CommandLineOption = P::new(CommandLineOption {
+    let mut opt_decls = OPTIONS_DECLARATIONS.clone();
+    opt_decls.push(extra);
+    VerifyNull { sub_scenario, option_name: "optionName", non_null_value, opt_decls }
+}
+
+const fn extra_option(kind: CommandLineOptionKind) -> CommandLineOption {
+    CommandLineOption {
         name: "optionName",
         kind,
         is_tsconfig_only: true,
@@ -443,15 +439,13 @@ fn create_verify_null_for_non_null_included(
         description: Some(&diagnostics::ENABLE_PROJECT_COMPILATION),
         default_value_description: DefaultValueDescription::None,
         ..CommandLineOption::DEFAULT
-    })
-    .get();
-    let mut opt_decls = OPTIONS_DECLARATIONS.clone();
-    opt_decls.push(extra);
-    VerifyNull { sub_scenario, option_name: "optionName", non_null_value, opt_decls }
+    }
 }
 
 #[test]
 fn test_parse_command_line_verify_null() {
+    static STRING_OPTION: CommandLineOption = extra_option(CommandLineOptionKind::String);
+    static NUMBER_OPTION: CommandLineOption = extra_option(CommandLineOptionKind::Number);
     let mut failures = Vec::new();
     // run test for boolean
     assert_parse_result(
@@ -481,16 +475,8 @@ fn test_parse_command_line_verify_null() {
             non_null_value: "abc,xyz",
             opt_decls: Vec::new(),
         },
-        create_verify_null_for_non_null_included(
-            "option of type string",
-            CommandLineOptionKind::String,
-            "hello",
-        ),
-        create_verify_null_for_non_null_included(
-            "option of type number",
-            CommandLineOptionKind::Number,
-            "10",
-        ),
+        create_verify_null_for_non_null_included("option of type string", &STRING_OPTION, "hello"),
+        create_verify_null_for_non_null_included("option of type number", &NUMBER_OPTION, "10"),
         // todo: make the following work for tests -- currently it is difficult to do extra options of enum type
         // createVerifyNullForNonNullIncluded("option of type custom map", CommandLineOptionTypeEnum, "node"),
     ];

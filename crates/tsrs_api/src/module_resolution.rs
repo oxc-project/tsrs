@@ -146,32 +146,32 @@ pub(crate) struct ProgramResolutionContext {
 /// The parts of `module.ResolverOptions` needed to build another resolver for the same program.
 #[derive(Clone)]
 struct ResolverOptionsTemplate {
-    host: &'static dyn ResolutionHost,
+    host: tsrs_module::ResolverHost<'static>,
     typings_location: String,
     project_name: String,
     extra_extensions: Vec<String>,
     mapped_project_sources: Option<Arc<tsrs_module::MappedProjectSources>>,
-    content_mapper_file_matcher: Option<&'static dyn tsrs_module::ContentMapperFileMatcher>,
+    content_mapper_file_matcher: Option<Arc<dyn tsrs_module::ContentMapperFileMatcher>>,
 }
 
 impl ResolverOptionsTemplate {
     fn from(o: &ResolverOptions<'static>) -> Self {
         ResolverOptionsTemplate {
-            host: o.host,
+            host: o.host.clone(),
             typings_location: o.typings_location.clone(),
             project_name: o.project_name.clone(),
             extra_extensions: o.extra_extensions.clone(),
             mapped_project_sources: o.mapped_project_sources.clone(),
-            content_mapper_file_matcher: o.content_mapper_file_matcher,
+            content_mapper_file_matcher: o.content_mapper_file_matcher.clone(),
         }
     }
     fn with_options(&self, compiler_options: P<CompilerOptions>) -> ResolverOptions<'static> {
-        let mut o = ResolverOptions::new(self.host, compiler_options);
+        let mut o = ResolverOptions::with_host(self.host.clone(), compiler_options);
         o.typings_location.clone_from(&self.typings_location);
         o.project_name.clone_from(&self.project_name);
         o.extra_extensions.clone_from(&self.extra_extensions);
         o.mapped_project_sources.clone_from(&self.mapped_project_sources);
-        o.content_mapper_file_matcher = self.content_mapper_file_matcher;
+        o.content_mapper_file_matcher.clone_from(&self.content_mapper_file_matcher);
         o
     }
 }
@@ -219,31 +219,17 @@ struct CallbackResolver<'a> {
     snapshot: u64,
     context_id: u64,
     fallback: Box<dyn Resolver + 'a>,
-    /// Set on the resolver a program build owns: its in-progress context, released if the build unwinds.
-    release_on_unwind: Option<ContextRelease>,
 }
 
-impl Drop for CallbackResolver<'_> {
-    fn drop(&mut self) {
-        // A program build that unwinds (an unrooted path option reaching the VFS) drops this resolver and then frees
-        // the resolver host its context refers to (fileloader.rs `FreeMapperOnUnwind`), so the context goes first.
-        if std::thread::panicking()
-            && let Some(release) = &self.release_on_unwind
-        {
-            release.release();
-        }
-    }
-}
-
-/// Removes a program build's in-progress resolution context from its session.
-#[derive(Clone)]
+/// The cleanup callback owns this registration. Dropping the callback also unregisters it
+/// if the build fails or unwinds before normal cleanup.
 struct ContextRelease {
     session: Weak<Session>,
     id: u64,
 }
 
-impl ContextRelease {
-    fn release(&self) {
+impl Drop for ContextRelease {
+    fn drop(&mut self) {
         if let Some(s) = self.session.upgrade() {
             // May run while unwinding, where a poisoned lock must not panic again.
             s.module_resolvers
@@ -461,18 +447,15 @@ impl ModuleResolverFactory for Factory {
             );
             ContextRelease { session: Weak::clone(&self.session), id }
         });
-        let release: Box<dyn FnOnce() + Send> = match context.clone() {
-            Some(context) => Box::new(move || context.release()),
-            None => Box::new(|| {}),
-        };
+        let context_id = context.as_ref().map_or(0, |context| context.id);
+        let release = Box::new(move || drop(context));
         let mut resolver: Box<dyn Resolver> = Box::new(CallbackResolver {
             registration: Arc::clone(&self.registration),
             conn: Arc::clone(conn),
             current_directory: self.current_directory.clone(),
             snapshot: 0,
-            context_id: context.as_ref().map_or(0, |context| context.id),
+            context_id,
             fallback: Box::new(SharedResolver(shared)),
-            release_on_unwind: context,
         });
         if let Some(res) = &self.registration.resolutions {
             resolver =
@@ -628,24 +611,21 @@ impl Session {
         let dir = p.document("containingDirectory")?;
         let containing_directory =
             tspath::get_normalized_absolute_path(&dir.to_absolute_file_name(&cwd), &cwd);
-        let result = self.with_module_resolver_for_request(
+        self.with_module_resolver_for_request(
             p.u64("resolver")?,
             p.u64("snapshot")?,
             p.u64("inProgressSnapshot")?,
             |resolver| {
-                resolver.resolve_module_name_from_directory(
-                    module_name,
-                    &containing_directory,
-                    mode,
-                )
+                let (resolved, trace) = resolver
+                    .resolve_module_name_from_directory(module_name, &containing_directory, mode)
+                    .map_err(ApiError::internal)?;
+                let trace = module_resolution_trace_to_strings(&trace);
+                Ok(Obj::new()
+                    .set_omitempty("resolvedModule", resolved_module_response(&resolved))
+                    .set_opt("trace", (!trace.is_empty()).then(|| strings(trace)))
+                    .build())
             },
-        )?;
-        let (resolved, trace) = result.map_err(ApiError::internal)?;
-        let trace = module_resolution_trace_to_strings(&trace);
-        Ok(Obj::new()
-            .set_omitempty("resolvedModule", resolved_module_response(&resolved))
-            .set_opt("trace", (!trace.is_empty()).then(|| strings(trace)))
-            .build())
+        )
     }
 
     pub(crate) fn handle_resolve_type_reference_directive(&self, p: Params) -> ApiResult<Value> {
@@ -659,35 +639,39 @@ impl Session {
         }
         let mode = parse_resolution_mode(p.get("resolutionMode"))?;
         let containing_file = containing_file.to_file_name(self.current_directory());
-        let (resolved, trace) = self.with_module_resolver_for_request(
+        self.with_module_resolver_for_request(
             p.u64("resolver")?,
             p.u64("snapshot")?,
             p.u64("inProgressSnapshot")?,
             |resolver| {
-                resolver.resolve_type_reference_directive(
+                let (resolved, trace) = resolver.resolve_type_reference_directive(
                     type_reference_directive_name,
                     &containing_file,
                     mode,
                     None,
-                )
+                );
+                let trace = module_resolution_trace_to_strings(&trace);
+                Ok(Obj::new()
+                    .set_omitempty(
+                        "resolvedTypeReferenceDirective",
+                        type_ref_response(Some(resolved)),
+                    )
+                    .set_opt("trace", (!trace.is_empty()).then(|| strings(trace)))
+                    .build())
             },
-        )?;
-        let trace = module_resolution_trace_to_strings(&trace);
-        Ok(Obj::new()
-            .set_omitempty("resolvedTypeReferenceDirective", type_ref_response(Some(resolved)))
-            .set_opt("trace", (!trace.is_empty()).then(|| strings(trace)))
-            .build())
+        )
     }
 
     /// Go `moduleResolverForRequest`. The resolver can borrow a host that lives on this frame (issue #646), so it
-    /// is handed to `f` instead of returned.
-    fn with_module_resolver_for_request<R>(
+    /// is handed to `f` instead of returned. Convert results to owned JSON while the resolver
+    /// still holds the loader regions, even if the program build has already finished.
+    fn with_module_resolver_for_request(
         &self,
         id: u64,
         snapshot: u64,
         in_progress_snapshot: u64,
-        f: impl FnOnce(&dyn Resolver) -> R,
-    ) -> ApiResult<R> {
+        f: impl FnOnce(&dyn Resolver) -> ApiResult<Value>,
+    ) -> ApiResult<Value> {
         let data = self.registration(id)?;
         if snapshot != 0 && in_progress_snapshot != 0 {
             return Err(ApiError::client("snapshot and inProgressSnapshot are mutually exclusive"));
@@ -724,8 +708,7 @@ impl Session {
                     )
                 {
                     extra_extensions = config.content_mapper_extensions();
-                    content_mapper_file_matcher = Some(config.get().content_mapper_file_matcher()
-                        as &'static dyn tsrs_module::ContentMapperFileMatcher);
+                    content_mapper_file_matcher = Some(config.shared_content_mapper_file_matcher());
                 }
                 _sd_pin = sd;
                 fs
@@ -749,15 +732,12 @@ impl Session {
                 snapshot,
                 context_id: in_progress_snapshot,
                 fallback: resolver,
-                release_on_unwind: None,
             });
         }
         if let Some(res) = &data.resolutions {
             resolver =
                 Box::new(StaticResolver { fallback: resolver, resolutions: Arc::clone(res) });
         }
-        let result = f(&*resolver);
-        drop(resolver);
-        Ok(result)
+        f(&*resolver)
     }
 }

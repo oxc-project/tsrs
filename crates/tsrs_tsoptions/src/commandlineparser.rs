@@ -36,12 +36,12 @@ static FAST_OPTION: CommandLineOption = CommandLineOption {
     ..CommandLineOption::DEFAULT
 };
 
-impl CommandLineParser {
-    pub(crate) fn alternate_mode(&self) -> Option<&'static AlternateModeDiagnostics> {
+impl CommandLineParser<'_> {
+    pub(crate) fn alternate_mode(&self) -> Option<&AlternateModeDiagnostics> {
         self.worker_diagnostics.did_you_mean.alternate_mode.as_ref()
     }
 
-    pub fn options_declarations(&self) -> &'static [&'static CommandLineOption] {
+    pub fn options_declarations(&self) -> &[&'static CommandLineOption] {
         &self.worker_diagnostics.did_you_mean.option_declarations
     }
 
@@ -55,8 +55,8 @@ impl CommandLineParser {
 }
 
 // The Go struct also holds the file system; here it is passed to the methods that read response files.
-pub struct CommandLineParser {
-    pub worker_diagnostics: &'static ParseCommandLineWorkerDiagnostics,
+pub struct CommandLineParser<'a> {
+    pub worker_diagnostics: &'a ParseCommandLineWorkerDiagnostics,
     pub options_map: NameMap,
     pub current_directory: String,
     pub options: OrderedMap<String, CompilerOptionsValue>,
@@ -178,12 +178,12 @@ pub fn parse_build_command_line(
     result
 }
 
-fn parse_command_line_worker(
-    parse_command_line_with_diagnostics: &'static ParseCommandLineWorkerDiagnostics,
+fn parse_command_line_worker<'a>(
+    parse_command_line_with_diagnostics: &'a ParseCommandLineWorkerDiagnostics,
     command_line: &[String],
     fs: Option<&dyn FS>,
     current_directory: &str,
-) -> CommandLineParser {
+) -> CommandLineParser<'a> {
     let mut parser = CommandLineParser {
         current_directory: current_directory.to_string(),
         worker_diagnostics: parse_command_line_with_diagnostics,
@@ -198,7 +198,7 @@ fn parse_command_line_worker(
     parser
 }
 
-impl CommandLineParser {
+impl CommandLineParser<'_> {
     pub fn parse_strings(&mut self, args: &[String], fs: Option<&dyn FS>) {
         let mut i = 0;
         while i < args.len() {
@@ -249,7 +249,7 @@ fn get_input_option_name(input: &str) -> &str {
     input.strip_prefix('-').unwrap_or(input)
 }
 
-impl CommandLineParser {
+impl CommandLineParser<'_> {
     fn parse_response_file(&mut self, file_name: &str, fs: Option<&dyn FS>) {
         let typed_file_name =
             tspath::get_normalized_absolute_path(file_name, &self.current_directory);
@@ -332,7 +332,7 @@ pub(crate) fn try_read_file(
     (text, errors)
 }
 
-impl CommandLineParser {
+impl CommandLineParser<'_> {
     fn parse_option_value(
         &mut self,
         args: &[String],

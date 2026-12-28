@@ -33,7 +33,10 @@ fn snapshot_file_system_removes_explicit_tombstone_descendants() {
         assert!(target_program.get_source_file("/removed/keep.ts").is_some(), "{kind}");
         let itself =
             id(&lsp.update(target, &snapshot_change(target, r#","ensurePrograms":true"#)).unwrap());
-        assert!(std::ptr::eq(lsp.program(itself, "/tsconfig.json"), target_program), "{kind}");
+        assert!(
+            std::sync::Arc::ptr_eq(&lsp.program(itself, "/tsconfig.json"), &target_program),
+            "{kind}"
+        );
 
         let rebased =
             id(&lsp.update(target, &snapshot_change(source, r#","ensurePrograms":true"#)).unwrap());
@@ -213,7 +216,7 @@ fn snapshot_file_system_generated_files_are_relative_to_target() {
             "{name}"
         );
         assert!(
-            std::ptr::eq(lsp.program(id(&rebased), "/other/tsconfig.json"), unrelated),
+            std::sync::Arc::ptr_eq(&lsp.program(id(&rebased), "/other/tsconfig.json"), &unrelated),
             "{name}"
         );
         assert_eq!(

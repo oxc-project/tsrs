@@ -121,6 +121,7 @@ fn main() -> std::process::ExitCode {
     let status =
         signals::run_with_signals(512 << 20, tsc::ExitStatus::NotImplemented as i32, move |ctx| {
             let sys: &'static sys::OsSys = Box::leak(Box::new(sys::new_system()));
+            tsrs_compiler::checkerpool::register_cli_driver();
             let result = execute::command_line(ctx, sys, args);
             tsc::System::flush(sys);
             tsrs_compiler::dump_site_counts();

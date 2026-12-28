@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 // Port of microsoft/TypeScript tsc/internal/api (session, proto, callbackfs, requestfilesystem,
 // module_resolution) at the commit pinned in the workspace Cargo.toml. See docs/NODE_API.md for the
 // integration contract, lane ownership and the per-method coverage matrix.

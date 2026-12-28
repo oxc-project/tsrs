@@ -66,7 +66,7 @@ fn get_code_actions_to_fix_class_incorrectly_implements_interface(
             fix_context.ls.format_options(),
             Arc::clone(&fix_context.ls.converters),
         );
-        let mut import_adder = create_import_adder(context, fix_context, &mut type_checker)?;
+        let mut import_adder = create_import_adder(context, fix_context)?;
 
         add_changes(
             context,
@@ -109,7 +109,7 @@ fn get_all_code_actions_to_fix_class_incorrectly_implements_interface(
         fix_context.ls.format_options(),
         Arc::clone(&fix_context.ls.converters),
     );
-    let mut import_adder = create_import_adder(context, fix_context, &mut type_checker)?;
+    let mut import_adder = create_import_adder(context, fix_context)?;
 
     let mut seen_class_declarations: Set<P<Node>> = Set::new();
 
@@ -373,16 +373,11 @@ fn get_inherited_members(
 fn create_import_adder(
     context: &Context,
     fix_context: &CodeFixContext,
-    type_checker: &mut Checker,
 ) -> Result<Option<Box<dyn ImportAdder>>, lsproto::Error> {
-    let view =
-        fix_context.ls.get_prepared_auto_import_view(fix_context.source_file, type_checker)?;
+    let view = fix_context.ls.get_prepared_auto_import_view(fix_context.source_file)?;
     // Go returns a nil adder for a nil view; a prepared view is never nil.
     Ok(Some(autoimport::new_import_adder(
         context,
-        fix_context.program,
-        type_checker,
-        fix_context.source_file,
         view,
         fix_context.ls.format_options(),
         Arc::clone(&fix_context.ls.converters),

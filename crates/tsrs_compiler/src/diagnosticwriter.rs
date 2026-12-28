@@ -18,7 +18,7 @@ pub enum FileLike {
     // The diagnostic's source file.
     SourceFile(P<SourceFile>),
     // diagnosticwriter.go:135 renamedFile
-    Renamed { file: P<SourceFile>, file_name: &'static str },
+    Renamed { file: P<SourceFile> },
     // diagnosticwriter.go:116 originalTextFile
     OriginalText(OriginalTextFile),
 }
@@ -27,8 +27,8 @@ impl FileLike {
     pub fn file_name(&self) -> &str {
         match self {
             FileLike::SourceFile(file) => file.get().file_name(),
-            FileLike::Renamed { file_name, .. } => file_name,
-            FileLike::OriginalText(file) => file.file_name,
+            FileLike::Renamed { file } => file.original_file_name(),
+            FileLike::OriginalText(file) => file.source.original_file_name(),
         }
     }
 
@@ -44,16 +44,14 @@ impl FileLike {
 impl SourceFileLike for FileLike {
     fn text(&self) -> &str {
         match self {
-            FileLike::SourceFile(file) | FileLike::Renamed { file, .. } => file.get().text(),
-            FileLike::OriginalText(file) => file.text,
+            FileLike::SourceFile(file) | FileLike::Renamed { file } => file.get().text(),
+            FileLike::OriginalText(file) => file.source.original_text(),
         }
     }
 
     fn ecma_line_map(&self) -> &[u32] {
         match self {
-            FileLike::SourceFile(file) | FileLike::Renamed { file, .. } => {
-                file.get().ecma_line_map()
-            }
+            FileLike::SourceFile(file) | FileLike::Renamed { file } => file.get().ecma_line_map(),
             FileLike::OriginalText(file) => &file.line_map,
         }
     }
@@ -63,18 +61,14 @@ impl SourceFileLike for FileLike {
 pub fn diagnostic_file(d: P<Diagnostic>) -> Option<FileLike> {
     d.loc()?;
     let file = d.file()?;
-    let mut file_name = file.get().file_name();
-    if let Some(canonical) = file.canonical_source_file() {
-        file_name = canonical.get().file_name();
-    }
     if resolve(d).use_original {
         // The mapper's own diagnostics (Source != "") already carry original ranges; compiler
         // diagnostics have their transformed ranges mapped back. Both render against the original,
         // untransformed text. Diagnostics in synthesized code (see resolve) keep the virtual text.
-        return Some(FileLike::OriginalText(new_original_text_file(file, file_name)));
+        return Some(FileLike::OriginalText(new_original_text_file(file)));
     }
-    if file_name != file.file_name() {
-        return Some(FileLike::Renamed { file, file_name });
+    if file.original_file_name() != file.file_name() {
+        return Some(FileLike::Renamed { file });
     }
     Some(FileLike::SourceFile(file))
 }
@@ -130,15 +124,14 @@ fn resolve(d: P<Diagnostic>) -> ResolvedLocation {
 // diagnostics whose ranges point into that text render at the correct locations.
 // diagnosticwriter.go:116
 pub struct OriginalTextFile {
-    file_name: &'static str,
-    text: &'static str,
+    source: P<SourceFile>,
     line_map: Vec<u32>,
 }
 
 // diagnosticwriter.go:122
-fn new_original_text_file(file: P<SourceFile>, file_name: &'static str) -> OriginalTextFile {
+fn new_original_text_file(file: P<SourceFile>) -> OriginalTextFile {
     let text = file.original_text();
-    OriginalTextFile { file_name, text, line_map: tsrs_core::compute_ecma_line_starts(text) }
+    OriginalTextFile { source: file, line_map: tsrs_core::compute_ecma_line_starts(text) }
 }
 
 // diagnosticwriter.go:144 (ASTDiagnostic).MessageChain
@@ -156,6 +149,93 @@ pub fn diagnostic_message_chain(d: P<Diagnostic>) -> Vec<P<Diagnostic>> {
         result.push(note);
     }
     result
+}
+
+/// A diagnostic as rendered against its original source. Neither its file nor related
+/// diagnostics can escape the borrow of the build that owns the diagnostic.
+#[derive(Clone, Copy)]
+pub struct DiagnosticView<'a>(&'a P<Diagnostic>);
+
+impl<'a> DiagnosticView<'a> {
+    pub fn new(diagnostic: &'a P<Diagnostic>) -> Self {
+        Self(diagnostic)
+    }
+
+    pub fn file(self) -> Option<DiagnosticFile<'a>> {
+        diagnostic_file(*self.0).map(|file| DiagnosticFile { file, diagnostic: self.0 })
+    }
+
+    pub fn pos(self) -> Option<u32> {
+        self.0.pos()
+    }
+
+    pub fn end(self) -> Option<u32> {
+        self.0.end()
+    }
+
+    pub fn code(self) -> i32 {
+        self.0.code()
+    }
+
+    pub fn category(self) -> Category {
+        self.0.category()
+    }
+
+    pub fn source(self) -> &'a str {
+        self.0.source()
+    }
+
+    pub fn localize(self) -> String {
+        self.0.localize()
+    }
+
+    pub fn reports_unnecessary(self) -> bool {
+        self.0.reports_unnecessary()
+    }
+
+    pub fn reports_deprecated(self) -> bool {
+        self.0.reports_deprecated()
+    }
+
+    pub fn map_message_chain<R>(self, map: impl FnMut(DiagnosticView<'_>) -> R) -> Vec<R> {
+        diagnostic_message_chain(*self.0).iter().map(DiagnosticView::new).map(map).collect()
+    }
+
+    pub fn related_information(self) -> impl ExactSizeIterator<Item = DiagnosticView<'a>> {
+        self.0.related_information().iter().map(DiagnosticView::new)
+    }
+}
+
+pub struct DiagnosticFile<'a> {
+    file: FileLike,
+    diagnostic: &'a P<Diagnostic>,
+}
+
+impl DiagnosticFile<'_> {
+    pub fn file_name(&self) -> &str {
+        self.file.file_name()
+    }
+
+    pub fn loc(&self) -> TextRange {
+        diagnostic_loc(*self.diagnostic)
+    }
+
+    pub fn utf16_position(&self, pos: u32) -> u32 {
+        match &self.file {
+            FileLike::SourceFile(file) => file.get_position_map().utf8_to_utf16(pos),
+            _ => tsrs_core::utf16_len_bytes(&self.file.text().as_bytes()[..pos as usize]),
+        }
+    }
+}
+
+impl SourceFileLike for DiagnosticFile<'_> {
+    fn text(&self) -> &str {
+        self.file.text()
+    }
+
+    fn ecma_line_map(&self) -> &[u32] {
+        self.file.ecma_line_map()
+    }
 }
 
 pub struct FormattingOptions {
@@ -201,7 +281,7 @@ pub fn format_diagnostic_with_color_and_context(
         output,
         "{} {}{}: {}",
         FOREGROUND_COLOR_ESCAPE_GREY,
-        diagnostic_prefix(diagnostic),
+        diagnostic_prefix(&diagnostic),
         diagnostic.code(),
         RESET_ESCAPE_SEQUENCE
     );
@@ -393,7 +473,7 @@ fn flatten_diagnostic_message_chain(
 
 // diagnosticPrefix returns the prefix shown before a diagnostic's code, e.g. "TS" for compiler
 // diagnostics or an external source's custom prefix.
-fn diagnostic_prefix(diagnostic: P<Diagnostic>) -> &'static str {
+fn diagnostic_prefix(diagnostic: &Diagnostic) -> &str {
     let source = diagnostic.source();
     if !source.is_empty() {
         return source;
@@ -460,11 +540,58 @@ fn write_location(
 
 // Some of these lived in watch.ts, but they're not specific to the watch API.
 
-struct ErrorSummary {
+/// The complete information a pretty error summary needs after a build's project has been freed.
+/// Each row uses the first reported location for one source file identity, including mapper wrappers.
+#[derive(Default)]
+pub struct ErrorSummary {
     total_error_count: usize,
-    global_errors: Vec<P<Diagnostic>>,
-    // Go's ErrorsByFile in SortedFiles order.
-    errors_by_file: Vec<(FileLike, Vec<P<Diagnostic>>)>,
+    errors_by_file: Vec<FileErrorSummary>,
+}
+
+struct FileErrorSummary {
+    name: String,
+    first_line: usize,
+    count: usize,
+}
+
+impl ErrorSummary {
+    /// Capture all positions while the files and any source mappings are still available.
+    pub fn from_diagnostics(diags: &[P<Diagnostic>]) -> Self {
+        let mut summary = Self::default();
+        let mut index_by_file = rustc_hash::FxHashMap::<P<SourceFile>, usize>::default();
+        for &diagnostic in diags {
+            if diagnostic.category() != Category::Error {
+                continue;
+            }
+            summary.total_error_count += 1;
+            let Some(file) = diagnostic_file(diagnostic) else {
+                continue;
+            };
+            // Wrappers have no key. Each creates a new row, as in Go.
+            if let Some(key) = file.key() {
+                let index = *index_by_file.entry(key).or_insert(summary.errors_by_file.len());
+                if let Some(row) = summary.errors_by_file.get_mut(index) {
+                    row.count += 1;
+                    continue;
+                }
+            }
+            summary.errors_by_file.push(FileErrorSummary {
+                name: file.file_name().to_owned(),
+                first_line: tsrs_scanner::get_ecma_line_of_position(
+                    &file,
+                    diagnostic_pos(diagnostic),
+                ),
+                count: 1,
+            });
+        }
+        summary
+    }
+
+    /// Preserve distinct source file identities across independently built projects, even for equal paths.
+    pub fn append(&mut self, other: Self) {
+        self.total_error_count += other.total_error_count;
+        self.errors_by_file.extend(other.errors_by_file);
+    }
 }
 
 pub fn write_error_summary_text(
@@ -472,24 +599,29 @@ pub fn write_error_summary_text(
     all_diagnostics: &[P<Diagnostic>],
     format_opts: &FormattingOptions,
 ) {
-    // Roughly corresponds to 'getErrorSummaryText' from watch.ts
+    write_error_summary(output, ErrorSummary::from_diagnostics(all_diagnostics), format_opts);
+}
 
-    let error_summary = get_error_summary(all_diagnostics);
+pub fn write_error_summary(
+    output: &mut dyn Write,
+    mut error_summary: ErrorSummary,
+    format_opts: &FormattingOptions,
+) {
     let total_error_count = error_summary.total_error_count;
     if total_error_count == 0 {
         return;
     }
 
-    let first_file = error_summary.errors_by_file.first();
-    let first_file_name = match first_file {
-        Some((file, errors)) => pretty_path_for_file_error(Some(file), errors, format_opts),
-        None => String::new(),
-    };
+    error_summary.errors_by_file.sort_by(|a, b| a.name.cmp(&b.name));
+    let first_file_name = error_summary
+        .errors_by_file
+        .first()
+        .map_or_else(String::new, |file| pretty_path_for_file_error(file, format_opts));
     let num_erroring_files = error_summary.errors_by_file.len();
 
     let message = if total_error_count == 1 {
         // Special-case a single error.
-        if !error_summary.global_errors.is_empty() || first_file_name.is_empty() {
+        if first_file_name.is_empty() {
             diagnostics::FOUND_1_ERROR.localize(&[])
         } else {
             diagnostics::FOUND_1_ERROR_IN_0.localize(&[&first_file_name])
@@ -516,50 +648,12 @@ pub fn write_error_summary_text(
     }
 }
 
-fn get_error_summary(diags: &[P<Diagnostic>]) -> ErrorSummary {
-    let mut total_error_count = 0;
-    let mut global_errors = Vec::new();
-    let mut errors_by_file: Vec<(FileLike, Vec<P<Diagnostic>>)> = Vec::new();
-    let mut index_by_file: rustc_hash::FxHashMap<P<SourceFile>, usize> =
-        rustc_hash::FxHashMap::default();
-
-    for &diagnostic in diags {
-        if diagnostic.category() != Category::Error {
-            continue;
-        }
-
-        total_error_count += 1;
-        match diagnostic_file(diagnostic) {
-            None => global_errors.push(diagnostic),
-            Some(file) => {
-                // A wrapper (`FileLike::key` is None) is a new map key each time, as in Go.
-                let idx = if let Some(key) = file.key() {
-                    *index_by_file.entry(key).or_insert_with(|| {
-                        errors_by_file.push((file, Vec::new()));
-                        errors_by_file.len() - 1
-                    })
-                } else {
-                    errors_by_file.push((file, Vec::new()));
-                    errors_by_file.len() - 1
-                };
-                errors_by_file[idx].1.push(diagnostic);
-            }
-        }
-    }
-
-    // !!!
-    // Need an ordered map here, but sorting for consistency.
-    errors_by_file.sort_by(|a, b| a.0.file_name().cmp(b.0.file_name()));
-
-    ErrorSummary { total_error_count, global_errors, errors_by_file }
-}
-
 fn write_tabular_errors_display(
     output: &mut dyn Write,
     error_summary: &ErrorSummary,
     format_opts: &FormattingOptions,
 ) {
-    let max_errors = error_summary.errors_by_file.iter().map(|(_, e)| e.len()).max().unwrap_or(0);
+    let max_errors = error_summary.errors_by_file.iter().map(|row| row.count).max().unwrap_or(0);
 
     // !!!
     // TODO (drosen): This was never localized.
@@ -574,34 +668,22 @@ fn write_tabular_errors_display(
     w!(output, "{}", header_row);
     w!(output, "{}", format_opts.new_line);
 
-    for (file, file_errors) in &error_summary.errors_by_file {
-        let error_count = file_errors.len();
-
-        w!(output, "{:>width$}  ", error_count, width = left_padding_goal);
-        w!(output, "{}", pretty_path_for_file_error(Some(file), file_errors, format_opts));
+    for file in &error_summary.errors_by_file {
+        w!(output, "{:>width$}  ", file.count, width = left_padding_goal);
+        w!(output, "{}", pretty_path_for_file_error(file, format_opts));
         w!(output, "{}", format_opts.new_line);
     }
 }
 
-fn pretty_path_for_file_error(
-    file: Option<&FileLike>,
-    file_errors: &[P<Diagnostic>],
-    format_opts: &FormattingOptions,
-) -> String {
-    let Some(file) = file else {
-        return String::new();
-    };
-    if file_errors.is_empty() {
-        return String::new();
-    }
-    let line = tsrs_scanner::get_ecma_line_of_position(file, diagnostic_pos(file_errors[0]));
-    let mut file_name = file.file_name().to_string();
-    if tspath::path_is_absolute(&file_name)
+fn pretty_path_for_file_error(file: &FileErrorSummary, format_opts: &FormattingOptions) -> String {
+    let line = file.first_line;
+    let file_name = if tspath::path_is_absolute(&file.name)
         && tspath::path_is_absolute(&format_opts.compare_paths_options.current_directory)
     {
-        file_name =
-            format_file_name_relative_to(file.file_name(), &format_opts.compare_paths_options);
-    }
+        format_file_name_relative_to(&file.name, &format_opts.compare_paths_options)
+    } else {
+        file.name.clone()
+    };
     format!("{}{}:{}{}", file_name, FOREGROUND_COLOR_ESCAPE_GREY, line + 1, RESET_ESCAPE_SEQUENCE)
 }
 
@@ -625,7 +707,7 @@ pub fn write_format_diagnostic(
         output,
         "{} {}{}: ",
         diagnostic.category().name(),
-        diagnostic_prefix(diagnostic),
+        diagnostic_prefix(&diagnostic),
         diagnostic.code()
     );
     write_flattened_diagnostic_message(output, diagnostic, &format_opts.new_line);

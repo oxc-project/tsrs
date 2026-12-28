@@ -24,16 +24,16 @@ pub struct Replacements {
 }
 
 // wrapvfs.go:23
-pub fn wrap(fs: &'static dyn FS, replacements: Replacements) -> WrappedFS {
+pub fn wrap<F: FS>(fs: F, replacements: Replacements) -> WrappedFS<F> {
     WrappedFS { fs, replacements }
 }
 
-pub struct WrappedFS {
-    fs: &'static dyn FS,
+pub struct WrappedFS<F> {
+    fs: F,
     replacements: Replacements,
 }
 
-impl FS for WrappedFS {
+impl<F: FS> FS for WrappedFS<F> {
     // wrapvfs.go:36
     fn use_case_sensitive_file_names(&self) -> bool {
         if let Some(f) = &self.replacements.use_case_sensitive_file_names {

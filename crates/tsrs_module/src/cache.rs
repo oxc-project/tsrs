@@ -244,6 +244,7 @@ pub fn module_resolution_inputs_key(opts: &ResolverOptions<'_>) -> String {
                 &opts.extra_extensions,
                 &opts.mapped_project_sources,
                 opts.content_mapper_file_matcher
+                    .as_deref()
                     .map(ContentMapperFileMatcher::resolution_inputs_key),
             ),
         )
@@ -316,7 +317,7 @@ pub struct ResolutionData {
     pub(crate) extra_extensions: Vec<String>,
     pub(crate) all_content_mapper_extensions: Vec<String>,
     pub(crate) mapped_project_sources: Option<std::sync::Arc<crate::MappedProjectSources>>,
-    pub(crate) content_mapper_file_matcher: Option<&'static dyn ContentMapperFileMatcher>,
+    pub(crate) content_mapper_file_matcher: Option<std::sync::Arc<dyn ContentMapperFileMatcher>>,
 
     pub(crate) package_json_info_cache: P<InfoCache>,
 }
@@ -359,7 +360,7 @@ impl ResolutionData {
             extra_extensions: self.extra_extensions.clone(),
             all_content_mapper_extensions: self.all_content_mapper_extensions.clone(),
             mapped_project_sources: self.mapped_project_sources.clone(),
-            content_mapper_file_matcher: self.content_mapper_file_matcher,
+            content_mapper_file_matcher: self.content_mapper_file_matcher.clone(),
             package_json_info_cache: P::new(self.package_json_info_cache.clone_cache()),
         })
     }
@@ -368,8 +369,8 @@ impl ResolutionData {
         self.package_json_info_cache.range(f);
     }
 
-    pub fn new_resolver<'h>(&'static self, host: &'h dyn ResolutionHost) -> DefaultResolver<'h> {
-        DefaultResolver::new_from_resolution_data(P::from_static(self), host)
+    pub fn new_resolver(data: P<Self>, host: &dyn ResolutionHost) -> DefaultResolver<'_> {
+        DefaultResolver::new_from_resolution_data(data, crate::ResolverHost::Borrowed(host))
     }
 }
 

@@ -7,20 +7,20 @@
 //! Resolving the source-file id to a file and the index to a node is the session's job (it owns the snapshot
 //! that keeps the file alive).
 
-use tsrs_ast::{Node, SourceFile};
-use tsrs_core::P;
+use tsrs_ast::SourceFile;
 
-use crate::encoder::NodeIndexTable;
+use crate::encoder::{NodeIndexTable, NodeView};
 
 /// Go `nodeHandleFrom` given the node's file and that file's index table.
-pub fn node_handle(table: &NodeIndexTable, file: &SourceFile, node: P<Node>) -> String {
-    format!(
-        "{}.{}.#{}.{}",
-        table.get_index(node),
-        node.kind() as u32,
-        tsrs_ast::get_node_id(file.as_node()).0,
-        &*file.path().0
-    )
+pub fn node_handle(table: &NodeIndexTable, file: &SourceFile, node: NodeView<'_>) -> String {
+    let file_id = tsrs_ast::get_node_id(file.as_node());
+    let index = if table.source_id() == Some(file_id) {
+        node.index_in(table)
+    } else {
+        // A mismatched tree cannot supply a local index for this file.
+        0
+    };
+    format!("{}.{}.#{}.{}", index, node.kind() as u32, file_id.0, &*file.path().0)
 }
 
 /// The parts of a request node handle as `resolveNodeHandle` parses them.
@@ -28,6 +28,16 @@ pub fn node_handle(table: &NodeIndexTable, file: &SourceFile, node: P<Node>) -> 
 pub struct ParsedNodeHandle {
     pub index: u32,
     pub source_file_id: u64,
+}
+
+impl ParsedNodeHandle {
+    /// The wire index is local to one AST, even when two files have identical text and paths.
+    pub fn resolve<'table>(&self, table: &'table NodeIndexTable) -> Option<NodeView<'table>> {
+        if table.source_id()?.0 != self.source_file_id {
+            return None;
+        }
+        table.node(self.index)
+    }
 }
 
 /// Why `resolveNodeHandle` rejected a request node handle.
@@ -85,6 +95,6 @@ fn parse_uint(s: &str, bit_size: u32) -> Result<u64, String> {
 }
 
 /// Go `resolveNodeHandle` after the file lookup: the node at the handle's index, if any.
-pub fn resolve_node_index(table: &NodeIndexTable, index: u32) -> Option<P<Node>> {
+pub fn resolve_node_index(table: &NodeIndexTable, index: u32) -> Option<NodeView<'_>> {
     table.node(index)
 }

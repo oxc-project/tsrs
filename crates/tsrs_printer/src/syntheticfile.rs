@@ -17,7 +17,7 @@ pub fn print_and_position_node(
     source_file: Option<P<SourceFile>>,
     new_line: &str,
     indent_size: usize,
-    emit_context: Option<P<EmitContext>>,
+    emit_context: Option<std::rc::Rc<EmitContext>>,
 ) -> (String, P<Node>) {
     let mut writer = new_change_tracker_writer(new_line, Some(indent_size));
     new_printer(

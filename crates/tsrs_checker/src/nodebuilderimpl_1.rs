@@ -20,42 +20,34 @@ use tsrs_core::*;
 // nodebuilderimpl.go:125
 pub(crate) fn new_node_builder_impl(
     ch: &Checker,
-    e: P<EmitContext>,
+    e: Rc<EmitContext>,
     id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
-) -> P<NodeBuilderImpl> {
-    // A builder whose emit context is a per-file scratch one (emit's requests) dies with that file, and so do its
-    // state and caches (notes/mem-emit-regions.md).
-    let scratch = e.factory.is_scratch();
-    let b = P::new_in(
-        scratch,
+) -> Rc<NodeBuilderImpl> {
+    Rc::new_cyclic(|this: &std::rc::Weak<NodeBuilderImpl>| {
+        let weak = std::rc::Weak::clone(this);
+        let visit: VisitFn = Rc::new(move |_v: &mut NodeVisitor, node: P<Node>| {
+            let b = weak.upgrade().expect("binding visitor used outside builder");
+            Some(b.checker_slot.with(|c| b.clone_binding_name(c, node)))
+        });
         NodeBuilderImpl {
             f: e.factory.as_node_factory().clone(),
             e,
             pc: new_pseudo_checker(ch.strict_null_checks),
-            links: tsrs_core::LinkStore::new_scratch(scratch),
-            symbol_links: tsrs_core::LinkStore::new_scratch(scratch),
-            ctx: Cell::new(None),
-            shape_types: Cell::new(0),
-            clone_binding_name_visitor: std::cell::OnceCell::new(),
+            links: tsrs_core::LinkStore::default(),
+            symbol_links: tsrs_core::LinkStore::default(),
+            ctx: RefCell::new(None),
+            clone_binding_name_visitor: visit,
             id_to_symbol,
-            checker_slot: P::new_in(scratch, CheckerSlot::default()),
-            this: std::cell::OnceCell::new(),
-        },
-    );
-    let _ = b.this.set(b);
-    // Go: b.cloneBindingNameVisitor = ast.NewNodeVisitor(b.cloneBindingName, b.f, ast.NodeVisitorHooks{})
-    let slot = b.checker_slot;
-    let visit: VisitFn = Rc::new(move |_v: &mut NodeVisitor, node: P<Node>| {
-        Some(slot.with(|c| b.clone_binding_name(c, node)))
-    });
-    let _ = b.clone_binding_name_visitor.set(visit);
-    b
+            checker_slot: CheckerSlot::default(),
+            this: std::rc::Weak::clone(this),
+        }
+    })
 }
 
 impl NodeBuilderImpl {
     // Go `b.ctx.tracker` (always set while a node builder entry point runs).
-    pub(crate) fn tracker(&self) -> &'static dyn SymbolTracker {
-        self.ctx().tracker.get().unwrap()
+    pub(crate) fn tracker(&self) -> Rc<dyn SymbolTracker> {
+        self.ctx().tracker()
     }
 
     // nodebuilderimpl.go:134
@@ -64,7 +56,7 @@ impl NodeBuilderImpl {
         let internal_flags = self.ctx().internal_flags.get();
         let depth = self.ctx().depth.get();
 
-        let b = self.as_p();
+        let b = self.as_rc();
         Box::new(move |_c: &mut Checker| {
             b.ctx().flags.set(flags);
             b.ctx().internal_flags.set(internal_flags);
@@ -697,23 +689,20 @@ impl NodeBuilderImpl {
                     return name;
                 }
             }
-            if c.value_symbol_links.has(symbol) {
-                let name_type = c.value_symbol_links.get(symbol).name_type();
-                if let Some(name_type) = name_type
-                    && name_type
-                        .flags()
-                        .intersects(TypeFlags::EnumLiteral | TypeFlags::UniqueESSymbol)
-                {
-                    let old_enclosing = self.ctx().enclosing_declaration.get();
-                    self.ctx()
-                        .enclosing_declaration
-                        .set(name_type.symbol().unwrap().value_declaration());
-                    let result = self.f.new_computed_property_name(
-                        self.symbol_to_expression_worker(c, name_type.symbol().unwrap(), meaning),
-                    );
-                    self.ctx().enclosing_declaration.set(old_enclosing);
-                    return result;
-                }
+            if let Some(name_type) = c.get_name_type_of_symbol(symbol)
+                && name_type.flags().intersects(TypeFlags::EnumLiteral | TypeFlags::UniqueESSymbol)
+            {
+                let old_enclosing = self.ctx().enclosing_declaration.get();
+                self.ctx()
+                    .enclosing_declaration
+                    .set(name_type.symbol().unwrap().value_declaration());
+                let result = self.f.new_computed_property_name(self.symbol_to_expression_worker(
+                    c,
+                    name_type.symbol().unwrap(),
+                    meaning,
+                ));
+                self.ctx().enclosing_declaration.set(old_enclosing);
+                return result;
             }
         }
         self.symbol_to_expression(c, symbol, meaning)
@@ -878,7 +867,7 @@ impl NodeBuilderImpl {
                         self.ctx().encountered_error.set(true);
                     }
                     self.tracker().report_likely_unsafe_import_required_error(
-                        old_specifier_result.specifier,
+                        &old_specifier_result.specifier,
                         symbol.name(),
                     );
                 }
@@ -891,8 +880,7 @@ impl NodeBuilderImpl {
             );
             let lit = self
                 .f
-                .new_literal_type_node(self.new_string_literal(c, specifier_result.specifier));
-            self.mark_module(lit, chain[0], chain.get(1).copied());
+                .new_literal_type_node(self.new_string_literal(c, &specifier_result.specifier));
             let ctx = self.ctx();
             ctx.approximate_length
                 .set(ctx.approximate_length.get() + specifier_result.specifier.len() + 10); // specifier + import("")
@@ -1185,7 +1173,7 @@ impl NodeBuilderImpl {
             let ctx = self.ctx();
             ctx.approximate_length
                 .set(ctx.approximate_length.get() + 2 + specifier_result.specifier.len());
-            return self.new_string_literal(c, specifier_result.specifier);
+            return self.new_string_literal(c, &specifier_result.specifier);
         }
 
         if index == 0 || can_use_property_access(&symbol_name) {
@@ -1277,32 +1265,27 @@ fn is_default_binding_context(location: P<Node>) -> bool {
 
 impl NodeBuilderImpl {
     // nodebuilderimpl.go:936
-    fn get_name_of_symbol_from_name_type(&self, c: &mut Checker, symbol: P<Symbol>) -> String {
-        if c.value_symbol_links.has(symbol) {
-            let Some(name_type) = c.value_symbol_links.get(symbol).name_type() else {
-                return String::new();
+    fn get_name_of_symbol_from_name_type(&self, c: &mut Checker, name_type: P<Type>) -> String {
+        if name_type.flags().intersects(TypeFlags::StringOrNumberLiteral) {
+            let value = name_type.as_literal_type().value();
+            let name = match value {
+                Some(LiteralValue::String(v)) => v.to_string(),
+                Some(LiteralValue::Number(v)) => v.string(),
+                _ => String::new(),
             };
-            if name_type.flags().intersects(TypeFlags::StringOrNumberLiteral) {
-                let value = name_type.as_literal_type().value.get();
-                let name = match value {
-                    Some(LiteralValue::String(v)) => v.to_string(),
-                    Some(LiteralValue::Number(v)) => v.string(),
-                    _ => String::new(),
-                };
-                if !tsrs_scanner::is_identifier_text(&name, LanguageVariant::Standard)
-                    && !jsnum::is_numeric_literal_name(&name)
-                {
-                    return checker::Checker::value_to_string(value.unwrap());
-                }
-                if jsnum::is_numeric_literal_name(&name) && name.starts_with('-') {
-                    return format!("[{name}]");
-                }
-                return name;
+            if !tsrs_scanner::is_identifier_text(&name, LanguageVariant::Standard)
+                && !jsnum::is_numeric_literal_name(&name)
+            {
+                return checker::Checker::value_to_string(value.unwrap());
             }
-            if name_type.flags().intersects(TypeFlags::UniqueESSymbol) {
-                let text = self.get_name_of_symbol_as_written(c, name_type.symbol().unwrap());
-                return format!("[{text}]");
+            if jsnum::is_numeric_literal_name(&name) && name.starts_with('-') {
+                return format!("[{name}]");
             }
+            return name;
+        }
+        if name_type.flags().intersects(TypeFlags::UniqueESSymbol) {
+            let text = self.get_name_of_symbol_as_written(c, name_type.symbol().unwrap());
+            return format!("[{text}]");
         }
         String::new()
     }
@@ -1345,16 +1328,10 @@ impl NodeBuilderImpl {
                 // }
                 if is_computed_property_name(name)
                     && !symbol.check_flags().intersects(CheckFlags::Late)
-                    && c.value_symbol_links.has(symbol)
-                    && c.value_symbol_links.get(symbol).name_type().is_some()
-                    && c.value_symbol_links
-                        .get(symbol)
-                        .name_type()
-                        .unwrap()
-                        .flags()
-                        .intersects(TypeFlags::StringOrNumberLiteral)
+                    && let Some(name_type) = c.get_name_type_of_symbol(symbol)
+                    && name_type.flags().intersects(TypeFlags::StringOrNumberLiteral)
                 {
-                    let result = self.get_name_of_symbol_from_name_type(c, symbol);
+                    let result = self.get_name_of_symbol_from_name_type(c, name_type);
                     if !result.is_empty() {
                         return result;
                     }
@@ -1373,7 +1350,7 @@ impl NodeBuilderImpl {
                 || is_function_expression(declaration)
                 || is_arrow_function(declaration)
             {
-                if self.ctx.get().is_some()
+                if self.ctx.borrow().is_some()
                     && !ctx.encountered_error.get()
                     && !ctx.flags.get().intersects(Flags::AllowAnonymousIdentifier)
                 {
@@ -1388,9 +1365,11 @@ impl NodeBuilderImpl {
                 }
             }
         }
-        let name = self.get_name_of_symbol_from_name_type(c, symbol);
-        if !name.is_empty() {
-            return name;
+        if let Some(name_type) = c.get_name_type_of_symbol(symbol) {
+            let name = self.get_name_of_symbol_from_name_type(c, name_type);
+            if !name.is_empty() {
+                return name;
+            }
         }
         escape_internal_symbol_name(symbol.name())
     }
@@ -1752,25 +1731,31 @@ impl NodeBuilderImpl {
                     )
                 {
                     return ModuleSpecifierResult {
-                        specifier,
+                        specifier: ModuleSpecifier::Text(specifier),
                         import_attributes_type: original_import_attributes_type,
                     };
                 }
                 return ModuleSpecifierResult {
-                    specifier,
+                    specifier: ModuleSpecifier::Text(specifier),
                     import_attributes_type: Some(c.get_type_of_module_import_attributes(symbol)),
                 };
             }
             if let Some(specifier) = try_get_ambient_module_name_from_symbol_name(symbol.name()) {
-                return ModuleSpecifierResult { specifier, import_attributes_type: None };
+                return ModuleSpecifierResult {
+                    specifier: ModuleSpecifier::Text(specifier),
+                    import_attributes_type: None,
+                };
             }
         }
         if self.ctx().enclosing_file.get().is_none() {
             if let Some(specifier) = try_get_ambient_module_name_from_symbol_name(symbol.name()) {
-                return ModuleSpecifierResult { specifier, import_attributes_type: None };
+                return ModuleSpecifierResult {
+                    specifier: ModuleSpecifier::Text(specifier),
+                    import_attributes_type: None,
+                };
             }
             return ModuleSpecifierResult {
-                specifier: get_source_file_of_module(symbol).unwrap().get().file_name(),
+                specifier: ModuleSpecifier::File(get_source_file_of_module(symbol).unwrap()),
                 import_attributes_type: None,
             };
         }
@@ -1785,10 +1770,7 @@ impl NodeBuilderImpl {
         } else if resolution_mode == RESOLUTION_MODE_NONE {
             resolution_mode = c.program.get_default_resolution_mode_for_file(context_file);
         }
-        let cache_key = tsrs_module::ModeAwareCacheKey::new(
-            context_file.get().path().as_str(),
-            resolution_mode,
-        );
+        let cache_key = (context_file.path().clone(), resolution_mode);
         let links = self.symbol_links.get(symbol);
         if links.specifier_cache.is_nil() {
             links.specifier_cache.make();
@@ -1805,7 +1787,8 @@ impl NodeBuilderImpl {
         // just like how the declaration emitter does for the ambient module declarations - we can easily accomplish this
         // using the `baseUrl` compiler option (which we would otherwise never use in declaration emit) and a non-relative
         // specifier preference
-        let host = self.ctx().host;
+        let program = std::sync::Arc::clone(&c.program);
+        let host = program.as_module_specifier_generation_host();
         let specifier_compiler_options = c.compiler_options;
         let specifier_pref = modulespecifiers::ImportModuleSpecifierPreference::ProjectRelative;
         let mut ending_pref = modulespecifiers::ImportModuleSpecifierEndingPreference::None;
@@ -1828,7 +1811,9 @@ impl NodeBuilderImpl {
         );
         assert_ne!(module_specifiers_result.specifiers, [] as [std::string::String; 0]);
         let mut result = ModuleSpecifierResult {
-            specifier: self.f.alloc_text(&module_specifiers_result.specifiers[0]),
+            specifier: ModuleSpecifier::Text(
+                self.f.alloc_text(&module_specifiers_result.specifiers[0]),
+            ),
             import_attributes_type: None,
         };
         if let Some(ambient_module_symbol) = module_specifiers_result.ambient_module_symbol {
@@ -1851,15 +1836,16 @@ impl NodeBuilderImpl {
         if let Some(import_attributes_type) = import_attributes_type
             && self.module_specifier_resolves_to_symbol(
                 c,
-                result.specifier,
+                &result.specifier,
                 import_attributes_type,
                 symbol,
             )
         {
             result.import_attributes_type = Some(import_attributes_type);
         }
-        if let Some(specifier) = self.rewrite_content_mapped_module_specifier(c, result.specifier) {
-            result.specifier = self.f.alloc_text(&specifier);
+        if let Some(specifier) = self.rewrite_content_mapped_module_specifier(c, &result.specifier)
+        {
+            result.specifier = ModuleSpecifier::Text(self.f.alloc_text(&specifier));
         }
         result
     }
@@ -1875,11 +1861,11 @@ impl NodeBuilderImpl {
         {
             return None;
         }
-        let all_rewrites = ctx.host.content_mapper_extension_rewrites();
-        let case_sensitive = ctx.host.use_case_sensitive_file_names();
+        let host = c.program.as_module_specifier_generation_host();
+        let all_rewrites = host.content_mapper_extension_rewrites();
+        let case_sensitive = host.use_case_sensitive_file_names();
         let mut rewrites: &[tspath::ExtensionRewrite] = &all_rewrites;
         if let Some(enclosing_file) = ctx.enclosing_file.get() {
-            let host = ctx.host;
             rewrites = tsrs_tsoptions::filematcher::rewrites_for_import(
                 rewrites,
                 enclosing_file.file_name(),
@@ -2392,20 +2378,20 @@ impl NodeBuilderImpl {
         c: &mut Checker,
         predicate: P<TypePredicate>,
     ) -> P<Node> {
-        let kind = predicate.kind.get();
+        let kind = predicate.kind;
         let mut asserts_modifier: Option<P<Node>> = None;
         if kind == TypePredicateKind::AssertsIdentifier || kind == TypePredicateKind::AssertsThis {
             asserts_modifier = Some(self.f.new_token(Kind::AssertsKeyword));
         }
         let parameter_name: P<Node>;
         if kind == TypePredicateKind::Identifier || kind == TypePredicateKind::AssertsIdentifier {
-            parameter_name = self.f.new_identifier(predicate.parameter_name.get());
+            parameter_name = self.f.new_identifier(predicate.parameter_name);
             self.e.add_emit_flags(parameter_name, EmitFlags::NoAsciiEscaping);
         } else {
             parameter_name = self.f.new_this_type_node();
         }
         let mut type_node: Option<P<Node>> = None;
-        if let Some(t) = predicate.t.get() {
+        if let Some(t) = predicate.t {
             type_node = self.type_to_type_node(c, Some(t));
         }
         self.f.new_type_predicate_node(asserts_modifier, parameter_name, type_node)
@@ -2618,7 +2604,7 @@ impl NodeBuilderImpl {
         }
 
         let mut visitor = new_node_visitor(
-            Some(Rc::clone(self.clone_binding_name_visitor.get().unwrap())),
+            Some(Rc::clone(&self.clone_binding_name_visitor)),
             Some(self.f.clone()),
             NodeVisitorHooks::default(),
         );
@@ -2690,7 +2676,7 @@ impl NodeBuilderImpl {
         c: &mut Checker,
         type_predicate: P<TypePredicate>,
     ) -> P<Node> {
-        let kind = type_predicate.kind.get();
+        let kind = type_predicate.kind;
         let asserts_modifier: Option<P<Node>> = if kind == TypePredicateKind::AssertsThis
             || kind == TypePredicateKind::AssertsIdentifier
         {
@@ -2701,13 +2687,13 @@ impl NodeBuilderImpl {
         let parameter_name: P<Node>;
         if kind == TypePredicateKind::Identifier || kind == TypePredicateKind::AssertsIdentifier {
             parameter_name =
-                self.new_identifier(c, type_predicate.parameter_name.get(), None /*symbol*/);
+                self.new_identifier(c, type_predicate.parameter_name, None /*symbol*/);
             self.e.set_emit_flags(parameter_name, EmitFlags::NoAsciiEscaping);
         } else {
             parameter_name = self.f.new_this_type_node();
         }
         let mut type_node: Option<P<Node>> = None;
-        if let Some(t) = type_predicate.t.get() {
+        if let Some(t) = type_predicate.t {
             type_node = self.type_to_type_node(c, Some(t));
         }
         self.f.new_type_predicate_node(asserts_modifier, parameter_name, type_node)

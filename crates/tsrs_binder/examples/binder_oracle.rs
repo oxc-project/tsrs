@@ -166,7 +166,8 @@ impl Dumper {
     fn flow_node(&mut self, id: usize, f: P<FlowNode>) {
         let _ = write!(self.sb, "F #{} {:x} ", id, f.flags.get().bits());
         if f.flags.get().intersects(FlowFlags::SwitchClause) {
-            let data = f.node.get().unwrap().as_flow_switch_clause_data();
+            let node = f.node.get().unwrap();
+            let data = node.as_flow_switch_clause_data();
             let _ = write!(
                 self.sb,
                 "SW({},{},{})",
@@ -175,7 +176,8 @@ impl Dumper {
                 data.clause_end
             );
         } else if f.flags.get().intersects(FlowFlags::ReduceLabel) {
-            let data = f.node.get().unwrap().as_flow_reduce_label_data();
+            let node = f.node.get().unwrap();
+            let data = node.as_flow_reduce_label_data();
             let target = self.flow_ref(Some(data.target));
             let list = self.flow_list(data.antecedents);
             let _ = write!(self.sb, "RL({target},{list})");
@@ -267,12 +269,8 @@ fn dump_unit(out: &mut String, name: &str, text: &str) {
         }
         d.sb.push('\n');
     }
-    let _ = writeln!(
-        d.sb,
-        "C {} {}",
-        file.symbol_count.get(),
-        file.pattern_ambient_modules.get().len()
-    );
+    let _ =
+        writeln!(d.sb, "C {} {}", file.symbol_count.get(), file.pattern_ambient_modules().len());
     out.push_str(&d.sb);
 }
 

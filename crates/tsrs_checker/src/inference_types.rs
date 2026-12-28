@@ -24,31 +24,28 @@ impl std::hash::Hash for InferenceKey {
     }
 }
 
-/// Arena handle (`P<InferenceState>`), pooled through `Checker::freeinference_state` like Go.
+pub(crate) type InferenceStacks = RecursionStacks<FxHashMap<InferenceKey, InferencePriority>>;
+
+/// One inference walk borrows the caller's list. Only the empty scratch
+/// collections are pooled, so no handle to the state can escape the walk.
 #[derive(Default)]
-pub struct InferenceState {
-    pub(crate) inferences: RefCell<Vec<P<InferenceInfo>>>,
-    pub(crate) original_source: Cell<Option<P<Type>>>,
-    pub(crate) original_target: Cell<Option<P<Type>>>,
-    pub(crate) priority: Cell<InferencePriority>,
-    pub(crate) inference_priority: Cell<InferencePriority>,
-    pub(crate) contravariant: Cell<bool>,
-    pub(crate) bivariant: Cell<bool>,
-    pub(crate) expanding_flags: Cell<ExpandingFlags>,
-    pub(crate) propagation_type: Cell<Option<P<Type>>>,
-    // Scratch owned by this checker's inference-state pool. Forks start with an empty pool, so a
-    // frozen seed's unused states are never reused and this table needs no shared-graph overlay.
-    pub(crate) visited: RefCell<FxHashMap<InferenceKey, InferencePriority>>,
-    pub(crate) source_stack: RefCell<Vec<RelaterStackEntry>>,
-    pub(crate) target_stack: RefCell<Vec<RelaterStackEntry>>,
-    pub(crate) next: Cell<Option<P<InferenceState>>>,
+pub struct InferenceState<'a> {
+    pub(crate) inferences: &'a [P<InferenceInfo>],
+    pub(crate) original_source: std::cell::Cell<Option<P<Type>>>,
+    pub(crate) original_target: std::cell::Cell<Option<P<Type>>>,
+    pub(crate) priority: std::cell::Cell<InferencePriority>,
+    pub(crate) inference_priority: std::cell::Cell<InferencePriority>,
+    pub(crate) contravariant: std::cell::Cell<bool>,
+    pub(crate) bivariant: std::cell::Cell<bool>,
+    pub(crate) propagation_type: std::cell::Cell<Option<P<Type>>>,
+    pub(crate) stacks: std::cell::RefCell<InferenceStacks>,
     /// The walk called `clear_cached_inferences` (the inference memo, infermemo.rs).
-    pub(crate) cleared_inferences: Cell<bool>,
+    pub(crate) cleared_inferences: std::cell::Cell<bool>,
     /// A walk's budget of `inferFromTypes` steps (deadreturn.rs), 0 for none, and the steps it has taken, counted only
     /// with a budget. Only the walk's own steps count, not those of other walks that run while it does (resolving a
     /// member's type for the first time, a nested `inferTypes`).
-    pub(crate) step_budget: Cell<u32>,
-    pub(crate) steps: Cell<u32>,
+    pub(crate) step_budget: std::cell::Cell<u32>,
+    pub(crate) steps: std::cell::Cell<u32>,
     /// The walk ran out of its budget.
-    pub(crate) out_of_steps: Cell<bool>,
+    pub(crate) out_of_steps: std::cell::Cell<bool>,
 }

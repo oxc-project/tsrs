@@ -78,8 +78,8 @@ impl DeclarationTransformer {
                 node,
                 self.enclosing_declaration.get(),
                 DECLARATION_EMIT_NODE_BUILDER_FLAGS,
-                self.internal_flags(),
-                self.tracker.get(),
+                DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+                Rc::<SymbolTrackerImpl>::clone(&self.tracker),
             )
         {
             type_parameters = Some(P::new(NodeList::new(node.loc(), alloc_vec(nodes))));
@@ -140,7 +140,7 @@ impl DeclarationTransformer {
             }
             return self.resolver.create_literal_const_value(
                 self.emit_context().parse_node(Some(node)).unwrap(),
-                self.tracker.get(),
+                Rc::<SymbolTrackerImpl>::clone(&self.tracker),
             );
         }
         None
@@ -574,7 +574,7 @@ impl DeclarationTransformer {
         let host_id = self.get_expando_host_id(declaration);
 
         if ast::is_declaration(declaration)
-            && is_declaration_and_not_visible(self.emit_context(), self.resolver, declaration)
+            && is_declaration_and_not_visible(&self.emit_context(), &self.resolver, declaration)
         {
             // The host isn't visible (yet) - printing the type of a visible declaration may still
             // late-mark it as visible (e.g. an exported variable whose type prints as `typeof host`),
@@ -792,9 +792,7 @@ impl DeclarationTransformer {
             return;
         }
 
-        let report_expando_function_errors =
-            Rc::clone(self.state.report_expando_function_errors.get().unwrap());
-        self.resolver.lock(|c| report_expando_function_errors(c, declaration));
+        self.resolver.lock(|c| self.state.report_expando_function_errors(c, declaration));
 
         if default_export {
             if ast::is_source_file(declaration.parent().unwrap()) {

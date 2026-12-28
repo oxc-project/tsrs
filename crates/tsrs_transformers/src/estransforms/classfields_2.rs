@@ -129,7 +129,7 @@ impl ClassFieldsTransformer {
 
         if !statements.is_empty() && is_export && is_default {
             modifiers =
-                extract_modifiers(self.emit_context(), modifiers, !ModifierFlags::ExportDefault);
+                extract_modifiers(&self.emit_context(), modifiers, !ModifierFlags::ExportDefault);
             let export_assignment = self.factory().new_export_assignment(
                 None,
                 false, /*isExportEquals*/
@@ -609,10 +609,10 @@ impl ClassFieldsTransformer {
 
             // Find and preserve classThis assignment block and named evaluation helper block at the top
             let class_this_idx =
-                nodes.iter().position(|&n| is_class_this_assignment_block(self.emit_context(), n));
+                nodes.iter().position(|&n| is_class_this_assignment_block(&self.emit_context(), n));
             let named_eval_idx = nodes
                 .iter()
-                .position(|&n| is_class_named_evaluation_helper_block(self.emit_context(), n));
+                .position(|&n| is_class_named_evaluation_helper_block(&self.emit_context(), n));
 
             if let Some(class_this_idx) = class_this_idx {
                 members_array.push(nodes[class_this_idx]);
@@ -1140,11 +1140,11 @@ impl ClassFieldsTransformer {
         let emit_assignment = !self.compiler_options.get_use_define_for_class_fields();
 
         if is_named_evaluation_and(
-            self.emit_context(),
+            &self.emit_context(),
             property,
             Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
         ) {
-            property = transform_named_evaluation(self.emit_context(), property, false, "");
+            property = transform_named_evaluation(&self.emit_context(), property, false, "");
         }
 
         let mut property_name = property.name().unwrap();
@@ -1256,7 +1256,7 @@ impl ClassFieldsTransformer {
         if emit_assignment || ast::is_private_identifier(property_name) {
             let member_access = create_member_access_for_property_name(
                 self.factory(),
-                self.emit_context(),
+                &self.emit_context(),
                 receiver,
                 property_name,
                 property_name,
@@ -1382,7 +1382,7 @@ impl ClassFieldsTransformer {
             return None;
         }
         let cache_assignment =
-            find_computed_property_name_cache_assignment(self.emit_context(), name);
+            find_computed_property_name_cache_assignment(&self.emit_context(), name);
         // Switch to outer lex env for computed property name expressions, matching
         // Strada reference's onEmitNode behavior for ComputedPropertyName.
         let saved_lexical_environment = self.lexical_environment.get();
@@ -1402,7 +1402,7 @@ impl ClassFieldsTransformer {
                 true, /*excludeCompoundAssignment*/
             ) && ast::is_identifier(inner_expression.as_binary_expression().left)
                 && is_generated_identifier(
-                    self.emit_context(),
+                    &self.emit_context(),
                     inner_expression.as_binary_expression().left,
                 ));
         if !already_transformed && !inlinable && should_hoist {
@@ -1424,8 +1424,8 @@ impl ClassFieldsTransformer {
     pub(crate) fn start_class_lexical_environment(&self) {
         self.lexical_environment.set(Some(P::new(ClassLexicalEnv {
             previous: self.lexical_environment.get(),
-            data: Cell::new(None),
-            private_env: Cell::new(None),
+            data: tsrs_core::SharedCell::new(None),
+            private_env: tsrs_core::SharedCell::new(None),
         })));
     }
 
@@ -1487,8 +1487,8 @@ impl ClassFieldsTransformer {
                     variable_name: Some(variable_name),
                     is_valid,
                     method_name: None,
-                    getter_name: Cell::new(None),
-                    setter_name: Cell::new(None),
+                    getter_name: tsrs_core::SharedCell::new(None),
+                    setter_name: tsrs_core::SharedCell::new(None),
                 }),
             );
         } else {
@@ -1503,8 +1503,8 @@ impl ClassFieldsTransformer {
                     is_valid,
                     variable_name: None,
                     method_name: None,
-                    getter_name: Cell::new(None),
-                    setter_name: Cell::new(None),
+                    getter_name: tsrs_core::SharedCell::new(None),
+                    setter_name: tsrs_core::SharedCell::new(None),
                 }),
             );
             self.add_pending_expressions(&[self.factory().new_assignment_expression(
@@ -1548,8 +1548,8 @@ impl ClassFieldsTransformer {
                 is_static,
                 is_valid,
                 variable_name: None,
-                getter_name: Cell::new(None),
-                setter_name: Cell::new(None),
+                getter_name: tsrs_core::SharedCell::new(None),
+                setter_name: tsrs_core::SharedCell::new(None),
             }),
         );
     }
@@ -1592,13 +1592,13 @@ impl ClassFieldsTransformer {
                 name,
                 P::new(PrivateIdentifierInfo {
                     kind: PrivateIdentifierKind::Accessor,
-                    getter_name: Cell::new(Some(getter_name)),
+                    getter_name: tsrs_core::SharedCell::new(Some(getter_name)),
                     brand_check_identifier,
                     is_static,
                     is_valid,
                     variable_name: None,
                     method_name: None,
-                    setter_name: Cell::new(None),
+                    setter_name: tsrs_core::SharedCell::new(None),
                 }),
             );
         }
@@ -1642,13 +1642,13 @@ impl ClassFieldsTransformer {
                 name,
                 P::new(PrivateIdentifierInfo {
                     kind: PrivateIdentifierKind::Accessor,
-                    setter_name: Cell::new(Some(setter_name)),
+                    setter_name: tsrs_core::SharedCell::new(Some(setter_name)),
                     brand_check_identifier,
                     is_static,
                     is_valid,
                     variable_name: None,
                     method_name: None,
-                    getter_name: Cell::new(None),
+                    getter_name: tsrs_core::SharedCell::new(None),
                 }),
             );
         }
@@ -1687,8 +1687,8 @@ impl ClassFieldsTransformer {
             name,
             P::new(PrivateIdentifierInfo {
                 kind: PrivateIdentifierKind::Accessor,
-                getter_name: Cell::new(Some(getter_name)),
-                setter_name: Cell::new(Some(setter_name)),
+                getter_name: tsrs_core::SharedCell::new(Some(getter_name)),
+                setter_name: tsrs_core::SharedCell::new(Some(setter_name)),
                 brand_check_identifier,
                 is_static,
                 is_valid,
@@ -1917,12 +1917,12 @@ impl ClassFieldsTransformer {
         //     ...
 
         if is_named_evaluation_and(
-            self.emit_context(),
+            &self.emit_context(),
             node,
             Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
         ) {
             node = transform_named_evaluation(
-                self.emit_context(),
+                &self.emit_context(),
                 node,
                 false, /*ignoreEmptyStringLiteral*/
                 "",    /*assignedName*/
@@ -2016,12 +2016,12 @@ impl ClassFieldsTransformer {
         //     ...
 
         if is_named_evaluation_and(
-            self.emit_context(),
+            &self.emit_context(),
             node,
             Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
         ) {
             node = transform_named_evaluation(
-                self.emit_context(),
+                &self.emit_context(),
                 node,
                 false, /*ignoreEmptyStringLiteral*/
                 "",    /*assignedName*/
@@ -2190,7 +2190,7 @@ impl ClassFieldsTransformer {
 
 // classfields.go:3423
 // classHasClassThisAssignment checks if a class has a static block that is a class-this assignment.
-pub fn class_has_class_this_assignment(emit_context: P<EmitContext>, node: P<Node>) -> bool {
+pub fn class_has_class_this_assignment(emit_context: &EmitContext, node: P<Node>) -> bool {
     node.members().iter().any(|member| is_class_this_assignment_block(emit_context, *member))
 }
 
@@ -2205,7 +2205,7 @@ pub fn is_non_static_method_or_accessor_with_private_name(member: P<Node>) -> bo
 // classfields.go:3438
 pub fn create_member_access_for_property_name(
     factory: &printer::NodeFactory,
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     receiver: P<Node>,
     name: P<Node>,
     location: P<Node>,
@@ -2371,7 +2371,7 @@ fn flatten_comma_list_worker(node: P<Node>, yield_: &mut dyn FnMut(P<Node>) -> b
 // classfields.go:3564
 // Returns the BinaryExpression node (Go returns `*ast.BinaryExpression`).
 pub fn find_computed_property_name_cache_assignment(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     name: P<Node>,
 ) -> Option<P<Node>> {
     let _ = emit_context;
@@ -2397,7 +2397,7 @@ pub fn find_computed_property_name_cache_assignment(
 // classfields.go:3580
 pub fn expand_pre_or_postfix_increment_or_decrement_expression(
     factory: &printer::NodeFactory,
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     node: P<Node>,
     expression: P<Node>,
     result_variable: Option<P<Node>>,
@@ -2450,7 +2450,7 @@ pub fn new_private_identifier_info(kind: PrivateIdentifierKind) -> P<PrivateIden
         is_valid: false,
         variable_name: None,
         method_name: None,
-        getter_name: Cell::new(None),
-        setter_name: Cell::new(None),
+        getter_name: tsrs_core::SharedCell::new(None),
+        setter_name: tsrs_core::SharedCell::new(None),
     })
 }

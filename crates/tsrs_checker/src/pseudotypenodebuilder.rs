@@ -19,13 +19,11 @@ impl NodeBuilderImpl {
             if !ctx.suppress_report_inference_fallback.get() {
                 let error_nodes = t.as_pseudo_type_inferred().error_nodes;
                 if error_nodes.is_empty() {
-                    ctx.tracker
-                        .get()
-                        .unwrap()
+                    ctx.tracker()
                         .report_inference_fallback(c, t.as_pseudo_type_inferred().expression);
                 } else {
                     for &n in error_nodes {
-                        ctx.tracker.get().unwrap().report_inference_fallback(c, n);
+                        ctx.tracker().report_inference_fallback(c, n);
                     }
                 }
             }
@@ -39,7 +37,7 @@ impl NodeBuilderImpl {
             if !Self::can_reuse_existing_js_type_node(c, existing, checker_type) {
                 let ctx = self.ctx();
                 if !ctx.suppress_report_inference_fallback.get() {
-                    ctx.tracker.get().unwrap().report_inference_fallback(c, existing);
+                    ctx.tracker().report_inference_fallback(c, existing);
                 }
                 let old_suppress = ctx.suppress_report_inference_fallback.get();
                 ctx.suppress_report_inference_fallback.set(true);
@@ -64,17 +62,13 @@ impl NodeBuilderImpl {
                 let error_nodes = inferred.error_nodes;
                 if !error_nodes.is_empty() {
                     for &n in error_nodes {
-                        self.ctx().tracker.get().unwrap().report_inference_fallback(c, n);
+                        self.ctx().tracker().report_inference_fallback(c, n);
                     }
                 } else if is_entity_name_expression(node) && is_declaration(node.parent().unwrap())
                 {
-                    self.ctx()
-                        .tracker
-                        .get()
-                        .unwrap()
-                        .report_inference_fallback(c, node.parent().unwrap());
+                    self.ctx().tracker().report_inference_fallback(c, node.parent().unwrap());
                 } else {
-                    self.ctx().tracker.get().unwrap().report_inference_fallback(c, node);
+                    self.ctx().tracker().report_inference_fallback(c, node);
                 }
                 if inferred.is_signature_return {
                     let sig = c.get_signature_from_declaration(node);
@@ -115,7 +109,7 @@ impl NodeBuilderImpl {
             }
             PseudoTypeKind::NoResult => {
                 let node = t.as_pseudo_type_no_result().declaration;
-                self.ctx().tracker.get().unwrap().report_inference_fallback(c, node);
+                self.ctx().tracker().report_inference_fallback(c, node);
                 if is_function_like(node) && !is_accessor(node) {
                     let sig = c.get_signature_from_declaration(node);
                     return self.serialize_return_type_for_signature(c, sig, false);
@@ -527,16 +521,14 @@ impl NodeBuilderImpl {
                 if !error_nodes.is_empty() {
                     if report_errors {
                         for &n in error_nodes {
-                            self.ctx().tracker.get().unwrap().report_inference_fallback(c, n);
+                            self.ctx().tracker().report_inference_fallback(c, n);
                         }
                     }
                     return false;
                 }
                 if report_errors {
                     self.ctx()
-                        .tracker
-                        .get()
-                        .unwrap()
+                        .tracker()
                         .report_inference_fallback(c, t.as_pseudo_type_inferred().expression);
                 }
                 false
@@ -590,9 +582,7 @@ impl NodeBuilderImpl {
                         if target_prop.is_none() {
                             if report_errors {
                                 self.ctx()
-                                    .tracker
-                                    .get()
-                                    .unwrap()
+                                    .tracker()
                                     .report_inference_fallback(c, e.name.parent().unwrap());
                             }
                             return false;
@@ -603,9 +593,7 @@ impl NodeBuilderImpl {
                     if e.optional != target_is_optional {
                         if report_errors {
                             self.ctx()
-                                .tracker
-                                .get()
-                                .unwrap()
+                                .tracker()
                                 .report_inference_fallback(c, e.name.parent().unwrap());
                         }
                         return false;
@@ -628,17 +616,11 @@ impl NodeBuilderImpl {
                                     {
                                         // Re-report the fine-grained error nodes; the recursive call used reportErrors=false
                                         for &n in d.type_.as_pseudo_type_inferred().error_nodes {
-                                            self.ctx()
-                                                .tracker
-                                                .get()
-                                                .unwrap()
-                                                .report_inference_fallback(c, n);
+                                            self.ctx().tracker().report_inference_fallback(c, n);
                                         }
                                     } else if !is_structural_pseudo_type(d.type_) {
                                         self.ctx()
-                                            .tracker
-                                            .get()
-                                            .unwrap()
+                                            .tracker()
                                             .report_inference_fallback(c, e.name.parent().unwrap());
                                     }
                                 }
@@ -671,9 +653,7 @@ impl NodeBuilderImpl {
                                 ) {
                                     if report_errors {
                                         self.ctx()
-                                            .tracker
-                                            .get()
-                                            .unwrap()
+                                            .tracker()
                                             .report_inference_fallback(c, e.name.parent().unwrap());
                                     }
                                     return false;
@@ -689,9 +669,7 @@ impl NodeBuilderImpl {
                                 ) {
                                     if report_errors {
                                         self.ctx()
-                                            .tracker
-                                            .get()
-                                            .unwrap()
+                                            .tracker()
                                             .report_inference_fallback(c, e.name.parent().unwrap());
                                     }
                                     return false;
@@ -709,9 +687,7 @@ impl NodeBuilderImpl {
                             ) {
                                 if report_errors {
                                     self.ctx()
-                                        .tracker
-                                        .get()
-                                        .unwrap()
+                                        .tracker()
                                         .report_inference_fallback(c, e.name.parent().unwrap());
                                 }
                                 return false;
@@ -729,9 +705,7 @@ impl NodeBuilderImpl {
                             ) {
                                 if report_errors {
                                     self.ctx()
-                                        .tracker
-                                        .get()
-                                        .unwrap()
+                                        .tracker()
                                         .report_inference_fallback(c, e.name.parent().unwrap());
                                 }
                                 return false;
@@ -752,7 +726,7 @@ impl NodeBuilderImpl {
                 let tuple_target = undefined_stripped.target_tuple_type();
                 // Pseudo-tuples come from `as const` array literals, so they only ever have required elements.
                 // If the target tuple has optional, rest, or variadic elements, the structures can't match.
-                if tuple_target.combined_flags.get().intersects(ElementFlags::NonRequired) {
+                if tuple_target.combined_flags.intersects(ElementFlags::NonRequired) {
                     return false;
                 }
                 let element_types = c.get_type_arguments(undefined_stripped);
@@ -777,11 +751,7 @@ impl NodeBuilderImpl {
                 let pt = t.as_pseudo_type_single_call_signature();
                 if target_sig.type_parameters().len() != pt.type_parameters.len() {
                     if report_errors {
-                        self.ctx()
-                            .tracker
-                            .get()
-                            .unwrap()
-                            .report_inference_fallback(c, pt.signature);
+                        self.ctx().tracker().report_inference_fallback(c, pt.signature);
                     }
                     return false;
                 }
@@ -803,11 +773,7 @@ impl NodeBuilderImpl {
                         target_predicate,
                     ) {
                         if report_errors {
-                            self.ctx()
-                                .tracker
-                                .get()
-                                .unwrap()
-                                .report_inference_fallback(c, pt.signature);
+                            self.ctx().tracker().report_inference_fallback(c, pt.signature);
                         }
                         return false;
                     }
@@ -829,9 +795,7 @@ impl NodeBuilderImpl {
             PseudoTypeKind::NoResult => {
                 if report_errors {
                     self.ctx()
-                        .tracker
-                        .get()
-                        .unwrap()
+                        .tracker()
                         .report_inference_fallback(c, t.as_pseudo_type_no_result().declaration);
                 }
                 false
@@ -853,11 +817,7 @@ impl NodeBuilderImpl {
         let this_parameter = target_sig.this_parameter();
         if this_parameter.is_some() && params.is_empty() {
             if report_errors {
-                self.ctx()
-                    .tracker
-                    .get()
-                    .unwrap()
-                    .report_inference_fallback(c, non_param_error_location); // missing `this` param
+                self.ctx().tracker().report_inference_fallback(c, non_param_error_location); // missing `this` param
             }
             return false;
         } else if this_parameter.is_some() && is_this_identifier(params[0].name) {
@@ -872,9 +832,7 @@ impl NodeBuilderImpl {
             ) {
                 if report_errors {
                     self.ctx()
-                        .tracker
-                        .get()
-                        .unwrap()
+                        .tracker()
                         .report_inference_fallback(c, params[0].name.parent().unwrap());
                 }
                 return false;
@@ -882,22 +840,14 @@ impl NodeBuilderImpl {
             params = &params[1..];
         } else if this_parameter.is_some() {
             if report_errors {
-                self.ctx()
-                    .tracker
-                    .get()
-                    .unwrap()
-                    .report_inference_fallback(c, non_param_error_location);
+                self.ctx().tracker().report_inference_fallback(c, non_param_error_location);
             }
             return false;
         }
         let target_params = target_sig.parameters.get();
         if target_params.len() != params.len() {
             if report_errors {
-                self.ctx()
-                    .tracker
-                    .get()
-                    .unwrap()
-                    .report_inference_fallback(c, non_param_error_location);
+                self.ctx().tracker().report_inference_fallback(c, non_param_error_location);
             }
             return false; // TODO: spread tuple params may mess with this check
         }
@@ -905,11 +855,7 @@ impl NodeBuilderImpl {
             let target_param = target_params[i];
             if p.optional != c.is_optional_parameter(target_param.value_declaration().unwrap()) {
                 if report_errors {
-                    self.ctx()
-                        .tracker
-                        .get()
-                        .unwrap()
-                        .report_inference_fallback(c, p.name.parent().unwrap());
+                    self.ctx().tracker().report_inference_fallback(c, p.name.parent().unwrap());
                 }
                 return false;
             }
@@ -922,11 +868,7 @@ impl NodeBuilderImpl {
                 false,
             ) {
                 if report_errors {
-                    self.ctx()
-                        .tracker
-                        .get()
-                        .unwrap()
-                        .report_inference_fallback(c, p.name.parent().unwrap());
+                    self.ctx().tracker().report_inference_fallback(c, p.name.parent().unwrap());
                 }
                 return false;
             }
@@ -969,7 +911,7 @@ impl NodeBuilderImpl {
         let tp = node.as_type_predicate_node();
         // Check asserts modifier matches
         let is_asserts = tp.asserts_modifier.is_some();
-        let kind = predicate.kind.get();
+        let kind = predicate.kind;
         let predicate_is_asserts =
             kind == TypePredicateKind::AssertsThis || kind == TypePredicateKind::AssertsIdentifier;
         if is_asserts != predicate_is_asserts {
@@ -983,11 +925,11 @@ impl NodeBuilderImpl {
             return false;
         }
         // For identifier predicates, check parameter name matches
-        if !is_this && tp.parameter_name.text() != predicate.parameter_name.get() {
+        if !is_this && tp.parameter_name.text() != predicate.parameter_name {
             return false;
         }
         // Check the narrowed type, if any
-        if let Some(predicate_t) = predicate.t.get() {
+        if let Some(predicate_t) = predicate.t {
             let Some(tp_type) = tp.type_ else {
                 return false;
             };

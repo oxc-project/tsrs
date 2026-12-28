@@ -17,6 +17,40 @@ fn children(node: P<Node>) -> Vec<P<Node>> {
 }
 
 #[test]
+fn optional_fields_stay_with_their_scratch_nodes() {
+    let scratch = tsrs_core::arena::Region::new_scratch(4096);
+    let _scope = scratch.enter_scratch();
+    let f = new_node_factory_ex(NodeFactoryHooks::default(), true);
+    let name = f.new_identifier("x");
+    let token = f.new_token(Kind::QuestionDotToken);
+    let dots = f.new_token(Kind::DotDotDotToken);
+    let args = f.new_node_list(vec![]);
+    let types = f.new_node_list(vec![name]);
+    let count = f.node_count();
+    let (call, parameter, binding) = {
+        let _escape = tsrs_core::arena::escape_scratch().unwrap();
+        let before = tsrs_core::ptr::arena_used_bytes();
+        let call = f.new_call_expression(name, Some(token), Some(types), args, NodeFlags::None);
+        let parameter = f.new_parameter_declaration(None, Some(dots), name, None, None, Some(name));
+        let binding = f.new_binding_element(None, Some(name), Some(name), Some(name));
+        assert_eq!(tsrs_core::ptr::arena_used_bytes(), before);
+        (call, parameter, binding)
+    };
+    assert_eq!(f.node_count(), count + 3);
+    assert_eq!(call.as_call_expression().question_dot_token(), Some(token));
+    assert_eq!(call.as_call_expression().type_arguments(), Some(types));
+    assert_eq!(parameter.as_parameter_declaration().dot_dot_dot_token(), Some(dots));
+    assert_eq!(parameter.as_parameter_declaration().initializer(), Some(name));
+    assert_eq!(binding.as_binding_element().property_name(), Some(name));
+    assert_eq!(binding.as_binding_element().initializer(), Some(name));
+    let plain = f.new_call_expression(name, None, None, args, NodeFlags::None);
+    assert!(plain.as_call_expression().question_dot_token().is_none());
+    assert!(plain.as_call_expression().type_arguments().is_none());
+    let new_expr = f.new_new_expression(name, Some(types), None);
+    assert_eq!(new_expr.as_new_expression().type_arguments(), Some(types));
+}
+
+#[test]
 fn build_walk_and_cast() {
     let f = NodeFactory::default();
     let a = f.new_identifier("a");

@@ -723,7 +723,8 @@ fn get_operator_and_nodes_inside_test_expression(
                 return None;
             }
             let left = binary.left.as_binary_expression();
-            let right = binary.right().as_binary_expression();
+            let right_node = binary.right();
+            let right = right_node.as_binary_expression();
             let left_left = ast::skip_parentheses(left.left);
             let left_right = ast::skip_parentheses(left.right());
             let right_left = ast::skip_parentheses(right.left);

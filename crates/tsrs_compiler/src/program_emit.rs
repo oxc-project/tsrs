@@ -97,33 +97,6 @@ const EMIT_WRITERS: usize = 4;
 /// median file on the 38k-file codebase allocates about 20 KB during emit.
 const EMIT_REGION_FIRST_CHUNK: usize = 64 << 10;
 
-/// Transformed files waiting to be printed and written, at most (`Program::emit`). Each keeps its region and its
-/// emit contexts' tables. The 38k-file codebase is write-bound and had up to 7,000 files waiting (0.35 GiB); a
-/// bound of 256 made emit about 8% slower on vscode (the checker threads stall), 2,048 costs no measurable time
-/// and keeps 0.24 GiB of the 0.35 (notes/mem-emit-regions.md).
-const EMIT_MAX_PENDING_PRINTS: usize = 2048;
-
-#[derive(Default)]
-struct PendingPrints {
-    count: Mutex<usize>,
-    done: Condvar,
-}
-
-impl PendingPrints {
-    fn acquire(&self) {
-        let mut count = self.count.lock().unwrap();
-        while *count >= EMIT_MAX_PENDING_PRINTS {
-            count = self.done.wait(count).unwrap();
-        }
-        *count += 1;
-    }
-
-    fn release(&self) {
-        *self.count.lock().unwrap() -= 1;
-        self.done.notify_one();
-    }
-}
-
 #[derive(Default)]
 pub struct EmitTimes {
     enabled: bool,
@@ -229,13 +202,13 @@ impl Program {
     }
 
     // program.go:2059. None when ctx is cancelled.
-    pub fn emit(&'static self, ctx: &Context, options: &EmitOptions) -> Option<EmitResult> {
+    pub fn emit(&self, ctx: &Context, options: &EmitOptions) -> Option<EmitResult> {
         self.emit_with_map_data(ctx, options, true)
     }
 
     /// Set `collect_map_data` when the caller consumes the raw maps in `EmitResult::source_maps`.
     pub fn emit_with_map_data(
-        &'static self,
+        &self,
         ctx: &Context,
         options: &EmitOptions,
         collect_map_data: bool,
@@ -245,7 +218,7 @@ impl Program {
         }
         if !options.force_emit && options.emit_only != EmitOnly::EmitOnlyBuilderSignature {
             let result =
-                handle_no_emit_options(ctx, &self, options.target_source_files.as_deref(), None);
+                handle_no_emit_options(ctx, self, options.target_source_files.as_deref(), None);
             if let Some(result) = result {
                 return Some(result);
             }
@@ -310,7 +283,7 @@ impl Program {
     /// checkers' threads, so one call over many files is the parallel equivalent of a call per file (the incremental
     /// emit). None when ctx is cancelled.
     pub fn emit_each_file(
-        &'static self,
+        &self,
         ctx: &Context,
         options: &EmitOptions,
     ) -> Option<Vec<(P<SourceFile>, EmitResult)>> {
@@ -318,7 +291,7 @@ impl Program {
     }
 
     fn emit_each_file_with_map_data(
-        &'static self,
+        &self,
         ctx: &Context,
         options: &EmitOptions,
         collect_map_data: bool,
@@ -354,13 +327,12 @@ impl Program {
             let e = {
                 let _scratch = region.enter_scratch();
                 let emit_context = tsrs_printer::new_scratch_emit_context();
-                let emit_resolver = c.new_emit_resolver(emit_context);
-                let checker_slot = P::new(tsrs_checker::CheckerSlot::default());
-                let host = crate::emithost::new_emit_host(self, emit_resolver, checker_slot);
+                let emit_resolver = c.new_emit_resolver(std::rc::Rc::clone(&emit_context));
+                let host = crate::emithost::new_emit_host(self, std::rc::Rc::clone(&emit_resolver));
                 let paths = outputpaths::get_output_paths_for(
                     source_file,
                     &self.options(),
-                    host,
+                    &*host,
                     ForceEmitPaths {
                         dts: force_dts_emit,
                         js: force_js_emit,
@@ -385,7 +357,7 @@ impl Program {
                     pending_declaration: None,
                     emit_context,
                 };
-                checker_slot.lend(c, || e.transform());
+                emit_resolver.checker_slot().lend(c, || e.transform());
                 e
             };
             c.forget_scratch_keyed_caches();
@@ -431,64 +403,37 @@ impl Program {
         // Both checker-pool paths visit the files last first (`count - 1 - index` is a position in `source_files`).
         let last_first: Vec<P<SourceFile>> = source_files.iter().rev().copied().collect();
         let count = source_files.len();
-        match self.compiler_checker_pool() {
-            // Transform the files of each checker in one task. Transforming can create types and resolve symbols, so a
-            // checker shared by concurrent tasks would do that work in an order that depends on scheduling. Files are
-            // transformed in reverse program order, the order in which a single-threaded work group runs per-file
-            // tasks, so that a program with one checker produces the same output whether or not it is single-threaded.
-            // Printing does not use the checker, so it runs in tasks of its own. Single-threaded programs emit file by
-            // file instead, since queued prints would only run after every file is transformed.
-            // `for_each_checker_group_do` does Go's `groupFilesByChecker` (files keep their order within each group)
-            // and runs each group on its checker's thread; the prints run on the worker pool. At most
-            // `EMIT_MAX_PENDING_PRINTS` transformed files wait to be printed: writing is the slower stage on large
-            // projects, and every waiting file keeps its region.
-            Some(pool) if !self.single_threaded() => {
-                let pending = PendingPrints::default();
-                crate::program::worker_pool().in_place_scope(|scope| {
-                    pool.for_each_checker_group_do(ctx, &last_first, false, |c, index, file| {
-                        let Some(e) = transform(c, file) else {
-                            return;
-                        };
-                        if ctx.is_canceled() {
-                            return;
-                        }
-                        pending.acquire();
-                        let (print, pending) = (&print, &pending);
-                        scope.spawn(move |_| {
-                            print(e, count - 1 - index);
-                            pending.release();
-                        });
-                    });
-                });
-            }
-            // Go's single-threaded work group runs the queued files last first (`singleThreadedWorkGroup.pop`), which
-            // decides what the emit resolver resolves first. It gets a checker per file, so without files it neither
-            // binds the program nor creates one.
-            Some(_) if source_files.is_empty() => {}
-            Some(pool) => {
-                pool.for_each_checker_group_do(ctx, &last_first, true, |c, index, file| {
-                    if let Some(e) = transform(c, file) {
+        if let Some(pool) = self.compiler_checker_pool() {
+            // Each group owns its transform and printer until the output is
+            // materialized. Only completed results cross worker boundaries.
+            pool.for_each_checker_group_do(
+                ctx,
+                &last_first,
+                self.single_threaded(),
+                |c, index, file| {
+                    if let Some(e) = transform(c, file)
+                        && !ctx.is_canceled()
+                    {
                         print(e, count - 1 - index);
                     }
-                });
+                },
+            );
+        } else {
+            let mut order: Vec<usize> = (0..source_files.len()).collect();
+            if self.single_threaded() {
+                order.reverse();
             }
-            None => {
-                let mut order: Vec<usize> = (0..source_files.len()).collect();
-                if self.single_threaded() {
-                    order.reverse();
+            for index in order {
+                if ctx.is_canceled() {
+                    break;
                 }
-                for index in order {
-                    if ctx.is_canceled() {
-                        break;
-                    }
-                    let file = source_files[index];
-                    let e = {
-                        let mut guard = self.get_type_checker_for_file(ctx, file);
-                        transform(&mut guard, file)
-                    };
-                    if let Some(e) = e {
-                        print(e, index);
-                    }
+                let file = source_files[index];
+                let e = {
+                    let mut guard = self.get_type_checker_for_file(ctx, file);
+                    transform(&mut guard, file)
+                };
+                if let Some(e) = e {
+                    print(e, index);
                 }
             }
         }

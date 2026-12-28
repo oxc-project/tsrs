@@ -75,7 +75,7 @@ impl CommonJSModuleTransformer {
             let name = variable.name().unwrap();
             let initializer = variable.initializer();
 
-            if ast::is_identifier(name) && is_local_name(emit_context, name) {
+            if ast::is_identifier(name) && is_local_name(&emit_context, name) {
                 // A "local name" generally means a variable declaration that *shouldn't* be
                 // converted to `exports.x = ...`, even if the declaration is exported. This
                 // usually indicates a class or function declaration that was converted into
@@ -85,7 +85,7 @@ impl CommonJSModuleTransformer {
 
                 if st.modifiers.is_none() {
                     st.modifiers = extract_modifiers(
-                        emit_context,
+                        &emit_context,
                         node.modifiers(),
                         !ModifierFlags::ExportDefault,
                     );
@@ -152,7 +152,7 @@ impl CommonJSModuleTransformer {
                 // For binding patterns, we can't do exports.{pattern} = value
                 // Just emit the assignment and let appendExportsOfVariableStatement handle the exports
                 if let Some(expression) =
-                    convert_variable_declaration_to_assignment_expression(emit_context, variable)
+                    convert_variable_declaration_to_assignment_expression(&emit_context, variable)
                 {
                     push_expression(&mut st, v.visit_node(Some(expression)).unwrap());
                 }
@@ -179,7 +179,7 @@ impl CommonJSModuleTransformer {
             // re-aliased or multi-exported names (where native destructuring cannot update all
             // targets) does `visitDestructuringAssignment` fall back to flattening.
             let assignment =
-                convert_variable_declaration_to_assignment_expression(self.emit_context(), node)
+                convert_variable_declaration_to_assignment_expression(&self.emit_context(), node)
                     .unwrap();
             let grandparent_node = self.push_node(assignment);
             let result =

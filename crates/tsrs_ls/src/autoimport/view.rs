@@ -1,6 +1,4 @@
 use std::cell::OnceCell;
-use std::ptr::NonNull;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
@@ -25,18 +23,14 @@ pub struct View {
     registry: Option<Arc<Registry>>,
     pub(crate) importing_file: P<SourceFile>,
     pub(crate) importing_file_path: Path,
-    pub(crate) program: &'static Program,
-    // Go shares the `*checker.Checker` between the caller, the view and the import adder built from it. The caller
-    // holds the checker's pool lease for the whole request and keeps using it while the view is alive, so the view
-    // keeps the checker's address (see `checker()`).
-    checker: NonNull<Checker>,
+    pub(crate) program: Arc<Program>,
     pub(crate) preferences: modulespecifiers::UserPreferences,
     project_id: ProjectID,
 
     allowed_endings: OnceCell<Vec<ModuleSpecifierEnding>>,
     pub(crate) conditions: Set<String>,
     pub(crate) should_use_uri_style_node_core_modules: Tristate,
-    existing_imports: OnceCell<Rc<FxHashMap<ModuleID, Vec<ExistingImport>>>>,
+    existing_imports: OnceCell<FxHashMap<ModuleID, Vec<ExistingImport>>>,
     should_use_require_for_fixes: OnceCell<bool>,
 }
 
@@ -45,8 +39,7 @@ pub fn new_view(
     registry: Option<Arc<Registry>>,
     importing_file: P<SourceFile>,
     project_id: ProjectID,
-    program: &'static Program,
-    type_checker: &mut Checker,
+    program: &Program,
     preferences: modulespecifiers::UserPreferences,
 ) -> View {
     let mut importing_file_path = importing_file.path().clone();
@@ -57,8 +50,7 @@ pub fn new_view(
         registry,
         importing_file,
         importing_file_path,
-        program,
-        checker: NonNull::from(type_checker),
+        program: program.to_arc(),
         project_id,
         preferences,
         conditions: new_set_from_items(tsrs_module::get_conditions(
@@ -76,18 +68,6 @@ pub fn new_view(
 }
 
 impl View {
-    // Go's `v.checker`.
-    #[expect(
-        clippy::mut_from_ref,
-        reason = "Go shares the checker pointer; the SAFETY comment states the one-user-at-a-time contract"
-    )]
-    pub(crate) fn checker(&self) -> &mut Checker {
-        // SAFETY: the checker outlives the view (the caller's pool lease covers the request that built the view),
-        // and the view, the import adder and the caller use it on one thread, one call at a time, exactly as Go
-        // shares the pointer: no other reference to the checker is in use while the returned one is.
-        unsafe { &mut *self.checker.as_ptr() }
-    }
-
     pub(crate) fn registry(&self) -> &Registry {
         // Go dereferences the registry pointer; a view without a registry is never searched.
         self.registry.as_deref().expect("nil registry")
@@ -100,7 +80,7 @@ impl View {
                 self.program.get_default_resolution_mode_for_file(self.importing_file);
             modulespecifiers::get_allowed_endings_in_preferred_order(
                 &self.preferences,
-                self.program,
+                self.program.as_ref(),
                 &self.program.options(),
                 self.importing_file,
                 "",
@@ -221,6 +201,7 @@ impl View {
     // view.go:180
     pub(crate) fn get_completions(
         &self,
+        checker: &mut Checker,
         prefix: &str,
         position: lsproto::Position,
         for_jsx: bool,
@@ -305,7 +286,7 @@ impl View {
         for exps in grouped.values() {
             let mut fixes_for_group: Vec<FixAndExport> = Vec::with_capacity(exps.len());
             fixes_for_group.extend(exps.iter().flat_map(|e| {
-                self.get_fixes(e, for_jsx, is_type_only_location, Some(position))
+                self.get_fixes(checker, e, for_jsx, is_type_only_location, Some(position))
                     .into_iter()
                     .map(move |fix| FixAndExport { fix, export: Arc::clone(e) })
             }));
@@ -325,7 +306,7 @@ impl View {
 
     pub(crate) fn existing_imports_cell(
         &self,
-    ) -> &OnceCell<Rc<FxHashMap<ModuleID, Vec<ExistingImport>>>> {
+    ) -> &OnceCell<FxHashMap<ModuleID, Vec<ExistingImport>>> {
         &self.existing_imports
     }
 

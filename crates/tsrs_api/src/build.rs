@@ -10,15 +10,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tsrs_core::context::Context;
 
-use tsrs_ast::Diagnostic;
 use tsrs_core::json::Value;
-use tsrs_core::{BuildOptions, CompilerOptions, P};
-use tsrs_execute::build::{Options, new_orchestrator};
+use tsrs_core::{BuildOptions, CompilerOptions};
+use tsrs_execute::build::{ApiBuildResult, ApiOrchestrator};
 use tsrs_execute::tsc::System;
 use tsrs_tsoptions::{ParseConfigHost, gojson};
 use tsrs_vfs::FS;
 
-use crate::diagnostics::diagnostic_responses;
+use crate::diagnostics::diagnostic_view_response;
 use crate::handler::{ApiError, ApiResult};
 use crate::session::Session;
 use crate::wire::{Obj, Params, strings};
@@ -27,7 +26,8 @@ use crate::wire::{Obj, Params, strings};
 #[derive(Default)]
 pub struct BuildOutcome {
     status: i32,
-    diagnostics: Vec<P<Diagnostic>>,
+    // Own the complete wire diagnostics, including source excerpts, chains and related locations.
+    diagnostics: Option<Value>,
     projects: usize,
     projects_built: usize,
     timestamp_updates: usize,
@@ -73,10 +73,7 @@ fn outcome_response(o: BuildOutcome, clean: bool) -> Value {
         .build();
     let mut r = Obj::new()
         .set("status", Value::Number(o.status as f64))
-        .set_opt(
-            "diagnostics",
-            (!o.diagnostics.is_empty()).then(|| diagnostic_responses(&o.diagnostics)),
-        )
+        .set_opt("diagnostics", o.diagnostics)
         .set("statistics", stats);
     if clean {
         r = r.set_opt(
@@ -253,41 +250,26 @@ pub(crate) struct ExecuteBuildBackend;
 /// recheck leaves) whose allocations live in collectable regions; it is kept for later cleans and freed when the
 /// next build replaces it or the handle is disposed, so memory stays bounded by one build.
 struct ExecuteOrchestrator {
-    sys: &'static ApiBuildSystem,
-    command: P<tsrs_tsoptions::ParsedBuildCommandLine>,
-    orchestrator: Option<ApiOrchestratorOwner>,
-}
-
-// Owns one API-mode orchestrator and its regions. A successful build keeps this owner until the next successful
-// build or disposal, so its diagnostics remain alive while the API serializes the response and cleans use its graph.
-struct ApiOrchestratorOwner(&'static tsrs_execute::build::Orchestrator);
-
-impl Drop for ApiOrchestratorOwner {
-    fn drop(&mut self) {
-        // SAFETY: `fresh` creates and enables this orchestrator exclusively for one serialized API handle.
-        // Its build/clean call has returned or unwound (joining scoped workers), and no result outlives the owner.
-        unsafe { tsrs_execute::build::free_api_orchestrator(self.0) };
-    }
+    sys: Arc<ApiBuildSystem>,
+    command: Arc<tsrs_tsoptions::ParsedBuildCommandLine>,
+    orchestrator: Option<ApiOrchestrator>,
 }
 
 impl ExecuteOrchestrator {
-    fn fresh(&self) -> ApiOrchestratorOwner {
-        let o = new_orchestrator(Options { sys: self.sys, command: self.command, testing: None });
-        o.enable_api_mode();
-        ApiOrchestratorOwner(o)
+    fn fresh(&self) -> ApiOrchestrator {
+        ApiOrchestrator::new(Arc::<ApiBuildSystem>::clone(&self.sys), Arc::clone(&self.command))
     }
 }
 
 impl BuildBackend for ExecuteBuildBackend {
     fn create(&self, request: BuildRequest) -> Box<dyn BuildOrchestrator> {
-        // `&'static` system and command line: the CLI build module requires them (one small leak per orchestrator).
-        let sys: &'static ApiBuildSystem = Box::leak(Box::new(ApiBuildSystem {
+        let sys = Arc::new(ApiBuildSystem {
             fs: request.fs,
             default_library_path: request.default_library_path,
             current_directory: request.current_directory,
             start: Instant::now(),
-        }));
-        let mut command = tsrs_tsoptions::parse_build_command_line(&request.root_names, sys);
+        });
+        let mut command = tsrs_tsoptions::parse_build_command_line(&request.root_names, &*sys);
         if let Some(options) = request.compiler_options {
             command.compiler_options = options;
         }
@@ -297,25 +279,25 @@ impl BuildBackend for ExecuteBuildBackend {
         // API builds allocate in per-task regions (ExecuteOrchestrator); program construction and checking must stay on
         // the task's thread so their allocations land there, not in the compiler worker pool's thread arenas.
         command.compiler_options.single_threaded = tsrs_core::Tristate::True;
-        Box::new(ExecuteOrchestrator { sys, command: P::new(command), orchestrator: None })
+        Box::new(ExecuteOrchestrator { sys, command: Arc::new(command), orchestrator: None })
     }
 }
 
-fn outcome(result: tsrs_execute::build::OrchestratorResult) -> BuildOutcome {
+fn outcome(result: ApiBuildResult<Value>) -> BuildOutcome {
     BuildOutcome {
         status: result.status.unwrap_or(tsrs_execute::tsc::ExitStatus::Success) as i32,
-        diagnostics: result.errors.unwrap_or_default(),
+        diagnostics: (!result.diagnostics.is_empty()).then_some(Value::Array(result.diagnostics)),
         projects: result.statistics.projects,
         projects_built: result.statistics.projects_built,
         timestamp_updates: result.statistics.timestamp_updates,
-        files_deleted: result.files_to_delete.unwrap_or_default(),
+        files_deleted: result.files_to_delete,
     }
 }
 
 impl BuildOrchestrator for ExecuteOrchestrator {
     fn build(&mut self, ctx: &Context, project: &str, only_references: bool) -> BuildOutcome {
-        let o = self.fresh();
-        let result = outcome(o.0.build_for_api(ctx, project, only_references));
+        let mut o = self.fresh();
+        let result = outcome(o.build(ctx, project, only_references, diagnostic_view_response));
         self.orchestrator = Some(o);
         result
     }
@@ -323,7 +305,7 @@ impl BuildOrchestrator for ExecuteOrchestrator {
         if self.orchestrator.is_none() {
             self.orchestrator = Some(self.fresh());
         }
-        let o = self.orchestrator.as_ref().unwrap();
-        outcome(o.0.clean_for_api(ctx, project, only_references))
+        let o = self.orchestrator.as_mut().unwrap();
+        outcome(o.clean(ctx, project, only_references, diagnostic_view_response))
     }
 }

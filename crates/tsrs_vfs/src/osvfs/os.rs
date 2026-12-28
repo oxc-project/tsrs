@@ -435,6 +435,20 @@ fn native_realpath(path: &str) -> io::Result<String> {
 #[cfg(not(any(target_os = "linux", windows)))]
 fn walk_symlinks(path: &str) -> io::Result<String> {
     let is_sep = |b: u8| b == b'/';
+    // A missing file has no realpath. The build-info pass asks for many
+    // package.json paths whose directory exists but whose file does not.
+    // Probe the leaf before allocating walk buffers or querying every parent.
+    // Keep the component walk for other errors (including kernel link limits)
+    // and for paths where .. must be interpreted after symlink expansion.
+    let leaf = if cfg!(target_os = "macos") && path.starts_with('/') && !path.contains("/..") {
+        match fs::symlink_metadata(path) {
+            Ok(info) => Some(info.file_type()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(error),
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
     let mut path = path.to_string();
     let mut vol_len = 0usize;
 
@@ -499,10 +513,18 @@ fn walk_symlinks(path: &str) -> io::Result<String> {
         dest.push_str(&path[start..end]);
 
         // Resolve symlink.
-        let fi = fs::symlink_metadata(&dest)?;
+        // Only the unchanged final component may use the original probe.
+        let file_type = if let Some(leaf) = leaf
+            && links_walked == 0
+            && end == path.len()
+        {
+            leaf
+        } else {
+            fs::symlink_metadata(&dest)?.file_type()
+        };
 
-        if !fi.file_type().is_symlink() {
-            if !fi.is_dir() && end < path.len() {
+        if !file_type.is_symlink() {
+            if !file_type.is_dir() && end < path.len() {
                 return Err(io::Error::from_raw_os_error(20 /* ENOTDIR */));
             }
             start = end;

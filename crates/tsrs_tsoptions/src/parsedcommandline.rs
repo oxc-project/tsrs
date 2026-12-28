@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::Diagnostic;
@@ -69,7 +69,7 @@ pub struct ParsedCommandLine {
     pub extension_shadowed_file_names: Vec<String>,
     pub extension_shadowed_file_names_by_path: OnceLock<FxHashMap<Path, String>>,
     pub content_mapper_extension_rewrites: OnceLock<Vec<ExtensionRewrite>>,
-    pub content_mapper_file_matcher: OnceLock<FileMatcher>,
+    pub content_mapper_file_matcher: OnceLock<Arc<FileMatcher>>,
 }
 
 impl ParsedCommandLine {
@@ -146,9 +146,9 @@ impl ParsedCommandLine {
     }
 
     pub fn config_name(&self) -> &str {
-        match self.config_file {
+        match &self.config_file {
             None => "",
-            Some(config_file) => config_file.get().source_file.get().file_name(),
+            Some(config_file) => config_file.source_file.file_name(),
         }
     }
 
@@ -426,6 +426,11 @@ impl ParsedCommandLine {
         &self.parsed_config.content_mappers
     }
 
+    /// Share the original list so project leases can keep using mapper addresses as identities.
+    pub fn shared_content_mappers(&self) -> Arc<[Mapper]> {
+        Arc::clone(&self.parsed_config.content_mappers)
+    }
+
     // ContentMapperExtensions returns the flattened list of file extensions registered by the
     // config's content mappers.
     pub fn content_mapper_extensions(&self) -> Vec<String> {
@@ -486,14 +491,21 @@ impl ParsedCommandLine {
     }
 
     // parsedcommandline.go:446
-    pub fn content_mapper_file_matcher(&self) -> &FileMatcher {
+    pub fn content_mapper_file_matcher(&self) -> &Arc<FileMatcher> {
         self.content_mapper_file_matcher.get_or_init(|| {
-            new_file_matcher(
-                std::sync::Arc::clone(&self.parsed_config.content_mappers),
+            Arc::new(new_file_matcher(
+                Arc::clone(&self.parsed_config.content_mappers),
                 self.get_current_directory(),
                 self.use_case_sensitive_file_names(),
-            )
+            ))
         })
+    }
+
+    pub fn shared_content_mapper_file_matcher(
+        &self,
+    ) -> Arc<dyn tsrs_module::ContentMapperFileMatcher> {
+        Arc::clone(self.content_mapper_file_matcher())
+            as Arc<dyn tsrs_module::ContentMapperFileMatcher>
     }
 
     // parsedcommandline.go:453
@@ -712,7 +724,7 @@ impl tsrs_module::ResolvedProjectReference for ParsedCommandLine {
         self.content_mapper_extensions()
     }
     fn mapper_matcher(&self) -> Option<&dyn tsrs_module::ContentMapperFileMatcher> {
-        Some(self.content_mapper_file_matcher())
+        Some(self.content_mapper_file_matcher().as_ref())
     }
 
     fn config_name(&self) -> &str {

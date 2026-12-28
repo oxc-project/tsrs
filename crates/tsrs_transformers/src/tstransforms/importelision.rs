@@ -12,34 +12,31 @@ struct ImportElisionTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_import_elision_transformer(opt: &TransformOptions) -> Option<P<Transformer>> {
+pub fn new_import_elision_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
     let compiler_options = opt.compiler_options;
-    let emit_context = opt.context;
+    let emit_context = Rc::clone(&opt.context);
     assert!(
         !compiler_options.verbatim_module_syntax.is_true(),
         "ImportElisionTransformer should not be used with VerbatimModuleSyntax"
     );
-    let tx = P::new(ImportElisionTransformer {
+    let tx = Rc::new(ImportElisionTransformer {
         base: Transformer::default(),
         compiler_options,
         current_source_file: Cell::new(None),
-        emit_resolver: opt.emit_resolver,
+        emit_resolver: opt.emit_resolver.clone(),
     });
-    Some(tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)),
-        Some(emit_context),
-    ))
+    Some(tx.base.new_transformer(&tx, ImportElisionTransformer::visit, emit_context))
 }
 
 impl ImportElisionTransformer {
-    fn emit_context(&self) -> P<EmitContext> {
+    fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
     // importelision.go:27
     fn visit(&self, node: P<Node>) -> Option<P<Node>> {
         if ast::is_source_file(node)
-            && let Some(emit_resolver) = self.emit_resolver
+            && let Some(emit_resolver) = &self.emit_resolver
         {
             emit_resolver.mark_linked_references_recursively(
                 self.emit_context().most_original(Some(node)).unwrap().as_source_file_p(),
@@ -174,7 +171,7 @@ impl ImportElisionTransformer {
         let Some(node) = self.emit_context().parse_node(Some(node)) else {
             return true;
         };
-        self.emit_resolver.unwrap().is_referenced_alias_declaration(node)
+        self.emit_resolver.as_ref().unwrap().is_referenced_alias_declaration(node)
     }
 
     // importelision.go:140
@@ -182,7 +179,7 @@ impl ImportElisionTransformer {
         let Some(node) = self.emit_context().parse_node(Some(node)) else {
             return true;
         };
-        self.emit_resolver.unwrap().is_value_alias_declaration(node)
+        self.emit_resolver.as_ref().unwrap().is_value_alias_declaration(node)
     }
 
     // importelision.go:145
@@ -190,6 +187,6 @@ impl ImportElisionTransformer {
         let Some(node) = self.emit_context().parse_node(Some(node)) else {
             return false;
         };
-        self.emit_resolver.unwrap().is_top_level_value_import_equals_with_entity_name(node)
+        self.emit_resolver.as_ref().unwrap().is_top_level_value_import_equals_with_entity_name(node)
     }
 }

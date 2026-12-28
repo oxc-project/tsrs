@@ -12,6 +12,24 @@ use tsrs_contentmapper as contentmapper;
 use tsrs_core::{CompilerOptions, Locale, P};
 use tsrs_vfs::FS;
 
+/// A command may borrow the CLI system or share ownership of an embedding host.
+#[derive(Clone)]
+pub enum SystemRef<'a> {
+    Borrowed(&'a dyn System),
+    Shared(Arc<dyn System + Send>),
+}
+
+impl<'a> std::ops::Deref for SystemRef<'a> {
+    type Target = dyn System + 'a;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Borrowed(sys) => *sys,
+            Self::Shared(sys) => &**sys,
+        }
+    }
+}
+
 pub trait System: Sync {
     fn fs(&self) -> Arc<dyn FS>;
     fn default_library_path(&self) -> &str;
@@ -71,7 +89,7 @@ impl<'a> DiagnosticTimer<'a> {
 }
 
 // compile.go:37
-fn new_content_mapper_logger(sys: &'static dyn System) -> Option<contentmapper::Logger> {
+fn new_content_mapper_logger(sys: SystemRef<'static>) -> Option<contentmapper::Logger> {
     if sys.get_environment_variable("TS_CONTENT_MAPPER_DEBUG").unwrap_or_default().is_empty() {
         return None;
     }
@@ -91,13 +109,14 @@ fn new_content_mapper_logger(sys: &'static dyn System) -> Option<contentmapper::
 // canonicalize BCP 47 tags.)
 pub(crate) fn new_content_mapper_host(
     ctx: &tsrs_core::context::Context,
-    sys: &'static dyn System,
+    sys: SystemRef<'static>,
     options: &CompilerOptions,
 ) -> Option<Arc<dyn contentmapper::Host>> {
     if !options.run_external_code.is_true() {
         return None;
     }
     let diagnostic_locale = Locale(options.locale.clone());
+    let logger = new_content_mapper_logger(sys.clone());
     let spawner: Arc<dyn contentmapper::Spawner> = Arc::new(contentmapper::SpawnerFunc(
         move |command: &[String], dir: &str, stderr: Option<Box<dyn Write + Send>>| {
             sys.spawn(command, dir, stderr)
@@ -107,7 +126,7 @@ pub(crate) fn new_content_mapper_host(
         ctx,
         spawner,
         diagnostic_locale,
-        contentmapper::HostOptions { logger: new_content_mapper_logger(sys) },
+        contentmapper::HostOptions { logger },
     ))
 }
 
@@ -195,7 +214,7 @@ pub trait CommandLineTesting: Sync {
         _m_times_cache: Option<&MTimesCache>,
     ) {
     }
-    fn on_program(&self, _program: P<tsrs_incremental::Program>) {}
+    fn on_program(&self, _program: &tsrs_incremental::Program) {}
     // tsrs-only: the watch computes placeholder signatures after each cycle (watcher.rs `start_signature_job`), on the
     // cycle's thread, before the next edit. Off by default, as Go has no such step.
     fn run_signature_job(&self) -> bool {

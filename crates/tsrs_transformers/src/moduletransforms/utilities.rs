@@ -1,10 +1,7 @@
 use super::*;
 
 // utilities.go:12
-pub fn is_declaration_name_of_enum_or_namespace(
-    emit_context: P<EmitContext>,
-    node: P<Node>,
-) -> bool {
+pub fn is_declaration_name_of_enum_or_namespace(emit_context: &EmitContext, node: P<Node>) -> bool {
     if let Some(original) = emit_context.most_original(Some(node))
         && let Some(parent) = original.parent()
         && let Kind::EnumDeclaration | Kind::ModuleDeclaration = parent.kind()
@@ -16,7 +13,7 @@ pub fn is_declaration_name_of_enum_or_namespace(
 
 // utilities.go:22
 pub fn rewrite_module_specifier(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     node: Option<P<Node>>,
     compiler_options: &CompilerOptions,
     rewrites: &[tspath::ExtensionRewrite],
@@ -32,7 +29,7 @@ pub fn rewrite_module_specifier(
     }
     let rewrites = tsrs_tsoptions::filematcher::rewrites_for_import(
         rewrites,
-        source_file.map_or("", |source_file| source_file.get().file_name()),
+        source_file.as_deref().map_or("", SourceFile::file_name),
         node.text(),
         get_mapper_extension,
         use_case_sensitive_file_names,
@@ -171,7 +168,7 @@ pub fn try_rename_external_module(
 
 // utilities.go:107
 pub fn is_file_level_reserved_generated_identifier(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     name: P<Node>,
 ) -> bool {
     let info = emit_context.get_auto_generate_info(Some(name));

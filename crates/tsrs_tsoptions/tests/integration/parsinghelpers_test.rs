@@ -31,7 +31,7 @@ fn test_parse_config_circularity_preserves_raw() {
             let (got, errors) = parse_config(
                 input,
                 source,
-                host,
+                &host,
                 "/project",
                 FILE_NAME,
                 std::slice::from_ref(&path),

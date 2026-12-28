@@ -34,7 +34,7 @@ tsrs_contentmapper.workspace = true
 rustc-hash.workspace = true
 tsrs_scanner.workspace = true
 tsrs_printer.workspace = true
-tsrs_api_codec.workspace = true
+tsrs_api_codec = { workspace = true, features = ["insertion"] }
 # Session/transport adapters and re-entrancy context shared by the CLI and LSP server.
 tsrs_api_transport.workspace = true
 

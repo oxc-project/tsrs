@@ -5,22 +5,22 @@
 use crate::*;
 
 // utilities.go:12
-pub(crate) fn is_generated_identifier(emit_context: P<EmitContext>, name: P<Node>) -> bool {
+pub(crate) fn is_generated_identifier(emit_context: &EmitContext, name: P<Node>) -> bool {
     emit_context.has_auto_generate_info(Some(name))
 }
 
 // utilities.go:16
-pub(crate) fn is_helper_name(emit_context: P<EmitContext>, name: P<Node>) -> bool {
+pub(crate) fn is_helper_name(emit_context: &EmitContext, name: P<Node>) -> bool {
     emit_context.emit_flags(name).intersects(EmitFlags::HelperName)
 }
 
 // utilities.go:20
-pub(crate) fn is_local_name(emit_context: P<EmitContext>, name: P<Node>) -> bool {
+pub(crate) fn is_local_name(emit_context: &EmitContext, name: P<Node>) -> bool {
     emit_context.emit_flags(name).intersects(EmitFlags::LocalName)
 }
 
 // utilities.go:24
-pub(crate) fn is_export_name(emit_context: P<EmitContext>, name: P<Node>) -> bool {
+pub(crate) fn is_export_name(emit_context: &EmitContext, name: P<Node>) -> bool {
     emit_context.emit_flags(name).intersects(EmitFlags::ExportName)
 }
 
@@ -111,10 +111,10 @@ pub(crate) fn is_identifier_reference(name: P<Node>, parent: P<Node>) -> bool {
 
 // utilities.go:112
 fn convert_binding_element_to_array_assignment_element(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     element: P<Node>,
 ) -> P<Node> {
-    let f = &emit_context.get().factory;
+    let f = &emit_context.factory;
     let Some(name) = element.name() else {
         let elision = f.new_omitted_expression();
         emit_context.set_original(elision, element);
@@ -140,10 +140,10 @@ fn convert_binding_element_to_array_assignment_element(
 
 // utilities.go:135
 fn convert_binding_element_to_object_assignment_element(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     element: P<Node>,
 ) -> P<Node> {
-    let f = &emit_context.get().factory;
+    let f = &emit_context.factory;
     let e = element.as_binding_element();
     if e.dot_dot_dot_token().is_some() {
         let spread = f.new_spread_assignment(convert_binding_name_to_assignment_element_target(
@@ -190,7 +190,7 @@ fn convert_binding_element_to_object_assignment_element(
 
 // utilities.go:169
 pub(crate) fn convert_binding_pattern_to_assignment_pattern(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     element: P<Node>,
 ) -> P<Node> {
     match element.kind() {
@@ -206,10 +206,10 @@ pub(crate) fn convert_binding_pattern_to_assignment_pattern(
 
 // utilities.go:180
 fn convert_binding_element_to_object_assignment_pattern(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     element: P<Node>,
 ) -> P<Node> {
-    let f = &emit_context.get().factory;
+    let f = &emit_context.factory;
     let mut properties: Vec<P<Node>> = Vec::new();
     let elements = element.as_binding_pattern().elements;
     properties.extend(
@@ -228,10 +228,10 @@ fn convert_binding_element_to_object_assignment_pattern(
 
 // utilities.go:193
 fn convert_binding_element_to_array_assignment_pattern(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     element: P<Node>,
 ) -> P<Node> {
-    let f = &emit_context.get().factory;
+    let f = &emit_context.factory;
     let mut out: Vec<P<Node>> = Vec::new();
     let elements = element.as_binding_pattern().elements;
     out.extend(
@@ -250,7 +250,7 @@ fn convert_binding_element_to_array_assignment_pattern(
 
 // utilities.go:206
 fn convert_binding_name_to_assignment_element_target(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     element: P<Node>,
 ) -> P<Node> {
     if ast::is_binding_pattern(element) {
@@ -261,7 +261,7 @@ fn convert_binding_name_to_assignment_element_target(
 
 // utilities.go:213
 pub(crate) fn convert_variable_declaration_to_assignment_expression(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     element: P<Node>,
 ) -> Option<P<Node>> {
     let initializer = element.initializer()?;
@@ -294,7 +294,7 @@ pub fn is_simple_copiable_expression(expression: P<Node>) -> bool {
 }
 
 // utilities.go:248
-pub fn is_original_node_single_line(emit_context: P<EmitContext>, node: Option<P<Node>>) -> bool {
+pub fn is_original_node_single_line(emit_context: &EmitContext, node: Option<P<Node>>) -> bool {
     let Some(node) = node else {
         return false;
     };

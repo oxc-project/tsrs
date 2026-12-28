@@ -49,16 +49,15 @@ fn emit(files: &[(&str, &str)], file: &str, transforms: &[TransformerFactory]) -
     let ctx = Context::default();
     let source_file = program.get_source_file(file).unwrap();
     let mut checker = program.get_type_checker_for_file(&ctx, source_file);
-    let slot = P::new(tsrs_checker::CheckerSlot::default());
     let context = printer::new_emit_context();
-    let resolver = Resolver::new((*checker).new_emit_resolver(context), slot);
+    let resolver = Resolver::new((*checker).new_emit_resolver(Rc::clone(&context)));
     let options = program.options();
-    slot.lend(&mut checker, || {
+    resolver.r.checker_slot().lend(&mut checker, || {
         let opts = TransformOptions {
-            context,
+            context: Rc::clone(&context),
             compiler_options: options,
-            resolver: ReferenceResolverRef::Emit(resolver),
-            emit_resolver: Some(resolver),
+            resolver: ReferenceResolverRef::Emit(resolver.clone()),
+            emit_resolver: Some(resolver.clone()),
             get_emit_module_format_of_file: Rc::new(|_| tsrs_core::ModuleKind::ES_NEXT),
             content_mapper_extension_rewrites: Vec::new(),
             content_mapper_extension_for_file_name: None,

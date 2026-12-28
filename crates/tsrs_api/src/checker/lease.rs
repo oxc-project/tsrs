@@ -15,9 +15,8 @@
 //   this acquisition only).
 // Outside a transport request (tests, in-process callers) it is a plain blocking lock.
 //
-// The gate map is keyed by the program's address. Entries are only created and used while the
-// requesting snapshot keeps that program alive, and an entry is removed as soon as no lease or waiter
-// refers to it, so a key never outlives its program while in use. Keys never leave this module.
+// The map key is the program's address. Each waiter or lease owns the program, so that address
+// cannot be reused until the last user removes the entry. Keys never leave this module.
 
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -51,17 +50,16 @@ fn lock_gates() -> std::sync::MutexGuard<'static, Option<FxHashMap<usize, Arc<Ga
 
 /// Exclusive right to acquire the program's API checker; released on drop.
 pub struct ApiCheckerLease {
-    key: usize,
+    pub(super) program: Arc<Program>,
     gate: Arc<Gate>,
 }
 
 const RESOURCE: &str = "the program's API checker";
 
-pub fn acquire(program: &'static Program) -> CheckerResult<ApiCheckerLease> {
-    let key = std::ptr::from_ref::<Program>(program) as usize;
+pub fn acquire(program: Arc<Program>) -> CheckerResult<ApiCheckerLease> {
+    let key = Arc::as_ptr(&program) as usize;
     let gate =
         Arc::clone(lock_gates().get_or_insert_with(FxHashMap::default).entry(key).or_default());
-    let lease = |gate: Arc<Gate>| ApiCheckerLease { key, gate };
     let result = (|| {
         let mut st = gate.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // One contention state per acquisition (created on first contention, dropped when this
@@ -104,7 +102,7 @@ pub fn acquire(program: &'static Program) -> CheckerResult<ApiCheckerLease> {
         }
     })();
     match result {
-        Ok(()) => Ok(lease(gate)),
+        Ok(()) => Ok(ApiCheckerLease { program, gate }),
         Err(e) => {
             forget_if_unused(key, &gate);
             Err(e)
@@ -135,11 +133,11 @@ impl Drop for ApiCheckerLease {
         if waiters > 0 {
             self.gate.released.notify_all();
         }
-        forget_if_unused(self.key, &self.gate);
+        forget_if_unused(Arc::as_ptr(&self.program) as usize, &self.gate);
     }
 }
 
-pub fn is_tracked(program: &'static Program) -> bool {
+pub fn is_tracked(program: &Program) -> bool {
     lock_gates()
         .as_ref()
         .is_some_and(|m| m.contains_key(&(std::ptr::from_ref::<Program>(program) as usize)))

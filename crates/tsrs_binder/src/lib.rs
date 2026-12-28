@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 mod binder;
 mod nameresolver;
 mod referenceresolver;

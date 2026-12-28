@@ -12,11 +12,11 @@ struct ObjectRestSpreadTransformer {
 }
 
 impl ObjectRestSpreadTransformer {
-    fn emit_context(&self) -> P<EmitContext> {
+    fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &'static printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory {
         self.base.factory()
     }
 
@@ -722,16 +722,13 @@ impl ObjectRestSpreadTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_object_rest_spread_transformer(opt: &TransformOptions) -> Option<P<Transformer>> {
-    let tx = P::new(ObjectRestSpreadTransformer {
+pub fn new_object_rest_spread_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+    let tx = Rc::new(ObjectRestSpreadTransformer {
         base: Transformer::default(),
         compiler_options: opt.compiler_options,
         in_exported_variable_statement: Cell::new(false),
         expression_result_is_unused: Cell::new(false),
         parameters_with_preceding_object_rest_or_spread: RefCell::new(None),
     });
-    Some(tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)),
-        Some(opt.context),
-    ))
+    Some(tx.base.new_transformer(&tx, ObjectRestSpreadTransformer::visit, Rc::clone(&opt.context)))
 }

@@ -1,3 +1,6 @@
+// The compiler graph now includes the concrete checker payloads in its Send and Sync proofs.
+#![recursion_limit = "256"]
+
 // The tsc driver (Go's internal/execute): `tsc` and `tsc -b` over a `tsc::System`. The `tsrs` binary
 // (crates/tsrs_cli) runs it over the OS file system; crates/tsrs_wasm runs it over a host file system.
 

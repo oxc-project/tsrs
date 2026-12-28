@@ -32,9 +32,9 @@ fn parse_js(text: &str) -> P<SourceFile> {
     file
 }
 
-fn erase_types(file: P<SourceFile>) -> P<SourceFile> {
+fn type_eraser_options() -> TransformOptions {
     let compiler_options = P::new(CompilerOptions::default());
-    let opts = TransformOptions {
+    TransformOptions {
         context: printer::new_emit_context(),
         compiler_options,
         resolver: ReferenceResolverRef::Plain(tsrs_binder::new_reference_resolver(
@@ -46,8 +46,27 @@ fn erase_types(file: P<SourceFile>) -> P<SourceFile> {
         content_mapper_extension_rewrites: Vec::new(),
         content_mapper_extension_for_file_name: None,
         use_case_sensitive_file_names: true,
-    };
-    tstransforms::new_type_eraser_transformer(&opts).unwrap().transform_source_file(file)
+    }
+}
+
+fn erase_types(file: P<SourceFile>) -> P<SourceFile> {
+    tstransforms::new_type_eraser_transformer(&type_eraser_options())
+        .unwrap()
+        .transform_source_file(file)
+}
+
+#[test]
+fn recursive_transformer_releases_emit_context_with_last_handle() {
+    let opts = type_eraser_options();
+    let context = Rc::downgrade(&opts.context);
+    let transform = tstransforms::new_type_eraser_transformer(&opts).unwrap();
+    drop(opts);
+    let file = parse("/main.ts", "function f(x: number) { return x; }", ScriptKind::TS);
+    let output = transform.transform_source_file(file);
+    assert!(context.upgrade().is_some());
+    drop(transform);
+    assert!(context.upgrade().is_none());
+    check_emit("after dropping the transformer", output, "function f(x) { return x; }");
 }
 
 // Go emittestutil.CheckEmit: prints with LF newlines, trims the trailing newline, and checks that the output reparses

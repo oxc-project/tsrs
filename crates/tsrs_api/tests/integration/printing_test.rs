@@ -18,10 +18,9 @@ mod print_node {
     use tsrs_ast::{Kind, Node, SourceFileParseOptions};
     use tsrs_core::collections::OrderedMap;
     use tsrs_core::tspath::Path;
-    use tsrs_core::{P, ScriptKind, TextRange};
-    use tsrs_printer::emitcontext::{EmitContext, SynthesizedComment};
+    use tsrs_core::{P, ScriptKind};
+    use tsrs_printer::PrinterOptions;
     use tsrs_printer::emitflags::EmitFlags;
-    use tsrs_printer::{PrintHandlers, PrinterOptions, new_printer};
 
     fn encode_print_node_for_test() -> String {
         encode_statement_for_test("type T = { a: string; b: number };")
@@ -65,7 +64,7 @@ mod print_node {
                 ..Default::default()
             },
         ];
-        let (decoded, emit_context) = decode_print_node(
+        let decoded = decode_print_node(
             &encode_print_node_for_test(),
             &emit_nodes([(
                 1,
@@ -75,24 +74,18 @@ mod print_node {
                     trailing_comments: comments.clone(),
                 }),
             )]),
-            &OrderedMap::default(),
         )
         .unwrap();
-        let _scope = decoded.region().enter();
-        let node = decoded.root();
-        assert_eq!(node.kind(), Kind::TypeAliasDeclaration);
-        assert_eq!(emit_context.emit_flags(node), EmitFlags::SingleLine);
-        assert_eq!(emit_context.get_synthetic_leading_comments(node).len(), comments.len());
-        assert_eq!(emit_context.get_synthetic_trailing_comments(node).len(), comments.len());
+        assert_eq!(decoded.tree().root().kind(), Kind::TypeAliasDeclaration);
+        assert_eq!(decoded.emit_flags(1), Some(EmitFlags::SingleLine));
+        assert_eq!(decoded.leading_comments(1).unwrap().len(), comments.len());
+        assert_eq!(decoded.trailing_comments(1).unwrap().len(), comments.len());
     }
 
     #[test]
     fn decode_print_node_rejects_null_emit_node() {
-        let Err(err) = decode_print_node(
-            &encode_print_node_for_test(),
-            &emit_nodes([(1, None)]),
-            &OrderedMap::default(),
-        ) else {
+        let Err(err) = decode_print_node(&encode_print_node_for_test(), &emit_nodes([(1, None)]))
+        else {
             panic!("a null emit node must be rejected");
         };
         assert_eq!(err.kind, ErrorKind::ClientError);
@@ -103,7 +96,6 @@ mod print_node {
         let Err(err) = decode_print_node(
             &encode_print_node_for_test(),
             &emit_nodes([(1 << 20, Some(PrintEmitNode::default()))]),
-            &OrderedMap::default(),
         ) else {
             panic!("an emit node index outside the tree must be rejected");
         };
@@ -133,7 +125,6 @@ mod print_node {
                 let Err(err) = decode_print_node(
                     &encode_print_node_for_test(),
                     &emit_nodes([(1, Some(emit_node))]),
-                    &OrderedMap::default(),
                 ) else {
                     panic!("{name}/{position}: an invalid comment kind must be rejected");
                 };
@@ -158,68 +149,66 @@ mod print_node {
         );
         let statement = parsed.statements.nodes()[0];
         // Index 1 is the encoded statement and index 2 its call expression.
-        let originals: OrderedMap<i64, P<Node>> =
-            [(1, statement), (2, statement)].into_iter().collect();
-        let (decoded, emit_context) = decode_print_node(
-            &encode_statement_for_test("foo(1);"),
-            &OrderedMap::default(),
-            &originals,
-        )
-        .unwrap();
-        let _scope = decoded.region().enter();
-        let root = decoded.root();
-        assert_eq!(emit_context.original(root), Some(statement));
-        let call = root.as_expression_statement().expression;
+        let decoded =
+            decode_print_node(&encode_statement_for_test("foo(1);"), &OrderedMap::default())
+                .unwrap();
+        assert!(decoded.accepts_original(1, statement.kind()));
+        let call = decoded.tree().root().expression().unwrap();
         assert_eq!(call.kind(), Kind::CallExpression);
-        assert_eq!(emit_context.original(call), None);
+        assert_eq!(call.index(), Some(2));
+        assert!(!decoded.accepts_original(2, statement.kind()));
+        let originals = [(1, statement), (2, statement)].into_iter().collect();
+        assert_eq!(decoded.print(PrinterOptions::default(), &originals), "foo(1);");
 
         let (data, _) = tsrs_api_codec::encode_source_file(parsed.get()).unwrap();
-        let originals: OrderedMap<i64, P<Node>> = std::iter::once((1, parsed.as_node())).collect();
-        let (decoded, emit_context) = decode_print_node(
-            &tsrs_api::checker::base64_encode(&data),
-            &OrderedMap::default(),
-            &originals,
-        )
-        .unwrap();
-        let _scope = decoded.region().enter();
-        assert_eq!(decoded.root().kind(), Kind::SourceFile);
-        assert_eq!(emit_context.original(decoded.root()), None);
+        let decoded =
+            decode_print_node(&tsrs_api::checker::base64_encode(&data), &OrderedMap::default())
+                .unwrap();
+        assert_eq!(decoded.tree().root().kind(), Kind::SourceFile);
+        assert!(!decoded.accepts_original(1, parsed.as_node().kind()));
     }
 
-    // printStatementWithComments decodes a statement the way handlePrintNode does, lets the caller
-    // attach synthetic comments to one of its nodes, and prints it without a source file.
+    // Attach comments by the same wire index a client sends in emitNodes.
     fn print_statement_with_comments(
         text: &str,
-        attach: impl FnOnce(P<Node>, P<EmitContext>),
+        select: impl FnOnce(P<Node>) -> P<Node>,
+        comment: &str,
+        leading: bool,
     ) -> String {
-        let (decoded, emit_context) = decode_print_node(
-            &encode_statement_for_test(text),
-            &OrderedMap::default(),
-            &OrderedMap::default(),
+        let file = tsrs_parser::parse_source_file(
+            SourceFileParseOptions {
+                file_name: "/test.ts".to_string(),
+                path: Path::new("/test.ts".to_string()),
+                external_module_indicator_options:
+                    tsrs_ast::parseoptions::ExternalModuleIndicatorOptions::default(),
+            },
+            text,
+            ScriptKind::TS,
+        );
+        let statement = file.statements.nodes()[0];
+        let (data, table) = tsrs_api_codec::encode_node(statement, Some(file.get())).unwrap();
+        let index = table.get_index(tsrs_ast::get_node_id(select(statement)));
+        let mut emit = PrintEmitNode::default();
+        let comments =
+            if leading { &mut emit.leading_comments } else { &mut emit.trailing_comments };
+        comments.push(PrintSynthesizedComment {
+            kind: Kind::SingleLineCommentTrivia as i32,
+            text: comment.to_string(),
+            ..Default::default()
+        });
+        decode_print_node(
+            &tsrs_api::checker::base64_encode(&data),
+            &emit_nodes([(i64::from(index), Some(emit))]),
         )
-        .unwrap();
-        let _scope = decoded.region().enter();
-        let node = decoded.root();
-        attach(node, emit_context);
-        new_printer(PrinterOptions::default(), PrintHandlers::default(), Some(emit_context))
-            .emit(node, None)
-    }
-
-    fn single_line_comment(text: &str) -> Vec<SynthesizedComment> {
-        vec![SynthesizedComment {
-            kind: Kind::SingleLineCommentTrivia,
-            loc: TextRange::synthetic(),
-            has_leading_new_line: false,
-            has_trailing_new_line: false,
-            text: text.to_string(),
-        }]
+        .unwrap()
+        .print(PrinterOptions::default(), &OrderedMap::default())
     }
 
     #[test]
     fn print_node_trailing_single_line_comment_in_single_line_object() {
         let output = print_statement_with_comments(
             "const o = { a: 1, b: 2 };",
-            |statement, emit_context| {
+            |statement| {
                 let object = statement
                     .as_variable_statement()
                     .declaration_list
@@ -228,11 +217,10 @@ mod print_node {
                     .nodes()[0]
                     .initializer()
                     .unwrap();
-                emit_context.set_synthetic_trailing_comments(
-                    object.as_object_literal_expression().properties.nodes()[0],
-                    single_line_comment(" note"),
-                );
+                object.as_object_literal_expression().properties.nodes()[0]
             },
+            " note",
+            false,
         );
         assert_eq!(output, "const o = { a: 1 // note\n    , b: 2 };");
     }
@@ -241,13 +229,12 @@ mod print_node {
     fn print_node_leading_single_line_comment_on_return_operand() {
         let output = print_statement_with_comments(
             "function f() { return 1; }",
-            |statement, emit_context| {
+            |statement| {
                 let return_statement = statement.body().unwrap().as_block().statements.nodes()[0];
-                emit_context.set_synthetic_leading_comments(
-                    return_statement.expression().unwrap(),
-                    single_line_comment(" comment"),
-                );
+                return_statement.expression().unwrap()
             },
+            " comment",
+            true,
         );
         assert_eq!(output, "function f() { return (\n// comment\n1); }");
     }
@@ -256,13 +243,12 @@ mod print_node {
     fn print_node_leading_single_line_comment_on_throw_operand() {
         let output = print_statement_with_comments(
             "function f() { throw e; }",
-            |statement, emit_context| {
+            |statement| {
                 let throw_statement = statement.body().unwrap().as_block().statements.nodes()[0];
-                emit_context.set_synthetic_leading_comments(
-                    throw_statement.expression().unwrap(),
-                    single_line_comment(" comment"),
-                );
+                throw_statement.expression().unwrap()
             },
+            " comment",
+            true,
         );
         assert_eq!(output, "function f() { throw (\n// comment\ne); }");
     }
@@ -271,13 +257,12 @@ mod print_node {
     fn print_node_leading_single_line_comment_on_return_leftmost_operand() {
         let output = print_statement_with_comments(
             "function f() { return a.b; }",
-            |statement, emit_context| {
+            |statement| {
                 let return_statement = statement.body().unwrap().as_block().statements.nodes()[0];
-                emit_context.set_synthetic_leading_comments(
-                    return_statement.expression().unwrap().expression().unwrap(),
-                    single_line_comment(" comment"),
-                );
+                return_statement.expression().unwrap().expression().unwrap()
             },
+            " comment",
+            true,
         );
         assert_eq!(output, "function f() { return (\n// comment\na).b; }");
     }

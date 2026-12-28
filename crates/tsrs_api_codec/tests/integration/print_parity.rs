@@ -7,17 +7,13 @@ use crate::common;
 
 use common::*;
 use tsrs_api_codec::*;
-use tsrs_ast::Kind;
-use tsrs_printer::{PrintHandlers, PrinterOptions, new_printer};
+use tsrs_printer::PrinterOptions;
 
 /// Rust side of Go `handlePrintNode`: `Ok(text)`, or the error / panic message.
 fn print_node(bytes: &[u8]) -> Result<String, String> {
     let decoded = decode_nodes(bytes).map_err(|e| format!("decode: {e}"))?;
-    let root = decoded.root();
     let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _scope = decoded.region().enter();
-        let sf = (root.kind() == Kind::SourceFile).then(|| root.as_source_file_p());
-        new_printer(PrinterOptions::default(), PrintHandlers::default(), None).emit(root, sf)
+        decoded.print(PrinterOptions::default())
     }));
     r.map_err(|p| {
         format!(

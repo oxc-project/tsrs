@@ -81,7 +81,7 @@ static ACTIVE: Mutex<(usize, usize)> = Mutex::new((0, 0));
 /// The program whose checker pool has a single checker (`Checker::note_shared_results_checker_count`), 0 if none.
 static ONE_CHECKER_PROGRAM: AtomicUsize = AtomicUsize::new(0);
 
-fn program_addr(program: &'static dyn Program) -> usize {
+fn program_addr(program: &dyn Program) -> usize {
     std::ptr::from_ref(program).cast::<()>() as usize
 }
 
@@ -133,7 +133,7 @@ impl Track {
 /// uses the store, which is keyed by declaration addresses: the first checker of a program after every checker of
 /// the previous one is gone empties it; a checker of a second program alive at the same time gets `Off`. Checkers
 /// that are never dropped keep their program's store, so later programs in the process run without sharing.
-pub fn join(program: &'static dyn Program) -> (SharedResultsMode, Box<Track>) {
+pub fn join(program: &dyn Program) -> (SharedResultsMode, Box<Track>) {
     let mode = configured_mode();
     let addr = program_addr(program);
     // Relaxed: the pool sets it before it creates the program's checkers.
@@ -406,7 +406,7 @@ impl Checker {
     /// `tag` 0 is the type of a variable, 1 the return type of a function (declarations are at least 2-byte aligned).
     fn shared_results_key(&self, declaration: P<Node>, tag: usize) -> (usize, usize) {
         // One program at a time uses the store (`join`); the program is in the key as a second guard.
-        (std::ptr::from_ref(self.program).cast::<()>() as usize, declaration.addr() | tag)
+        (std::ptr::from_ref(self.program.as_ref()).cast::<()>() as usize, declaration.addr() | tag)
     }
 
     /// What `shared_results_exit` needs after the worker computes the result of an eligible declaration.
@@ -905,7 +905,7 @@ impl Checker {
             TypeFlags::StringLiteral | TypeFlags::NumberLiteral | TypeFlags::BigIntLiteral,
         ) {
             let lit = t.as_literal_type();
-            let fresh = lit.regular_type.get() != Some(t);
+            let fresh = lit.regular_type() != Some(t);
             return match lit.value() {
                 Some(LiteralValue::String(s)) => Ok(Desc::String { value: s.into(), fresh }),
                 Some(LiteralValue::Number(n)) => Ok(Desc::Number { value: n.0, fresh }),
@@ -950,15 +950,16 @@ impl Checker {
                 && t.target()
                     .is_some_and(|target| target.object_flags().intersects(ObjectFlags::Tuple))
             {
-                if t.as_type_reference().node.get().is_some() {
+                if t.as_type_reference().node.is_some() {
                     return Err("deferred reference");
                 }
-                let tuple = t.target().unwrap().as_tuple_type();
+                let target = t.target().unwrap();
+                let tuple = target.as_tuple_type();
                 let infos: Box<[TupleElementInfo]> = tuple.element_infos.get().into();
                 if infos.iter().any(|i| i.labeled_declaration.is_some_and(node_in_leaf_file)) {
                     return Err("tuple leaf label");
                 }
-                let readonly = tuple.readonly.get();
+                let readonly = tuple.readonly;
                 let type_args = self.get_type_arguments(t);
                 let mut args = Vec::with_capacity(type_args.len());
                 for &a in type_args {
@@ -969,7 +970,7 @@ impl Checker {
                 return Ok(Desc::Tuple { infos, readonly, args: args.into() });
             }
             if of.intersects(ObjectFlags::Reference) {
-                if t.as_type_reference().node.get().is_some() {
+                if t.as_type_reference().node.is_some() {
                     return Err("deferred reference");
                 }
                 let declaration = t
@@ -1077,7 +1078,7 @@ impl Checker {
 
     /// Records how many checkers `program`'s pool creates. A program with one checker stays out of the store, whatever
     /// the mode: no other checker could import what it publishes. The pool calls it before creating the checkers.
-    pub fn note_shared_results_checker_count(program: &'static dyn Program, count: usize) {
+    pub fn note_shared_results_checker_count(program: &dyn Program, count: usize) {
         let addr = program_addr(program);
         if count == 1 {
             // Relaxed: see `join`.

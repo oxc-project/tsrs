@@ -45,9 +45,9 @@ pub struct PrivateIdentifierInfo {
     // methodName is the identifier for a variable that will contain the private method implementation.
     pub(crate) method_name: Option<P<Node>>,
     // getterName is the identifier for a variable that will contain the private get accessor implementation, if any.
-    pub(crate) getter_name: Cell<Option<P<Node>>>,
+    pub(crate) getter_name: tsrs_core::SharedCell<Option<P<Node>>>,
     // setterName is the identifier for a variable that will contain the private set accessor implementation, if any.
-    pub(crate) setter_name: Cell<Option<P<Node>>>,
+    pub(crate) setter_name: tsrs_core::SharedCell<Option<P<Node>>>,
 }
 
 // classfields.go:54
@@ -55,9 +55,9 @@ pub struct PrivateIdentifierInfo {
 #[derive(Default)]
 pub struct PrivateEnvironmentData {
     // className is used for prefixing generated variable names.
-    pub(crate) class_name: Cell<Option<P<Node>>>,
+    pub(crate) class_name: tsrs_core::SharedCell<Option<P<Node>>>,
     // weakSetName is used for brand check on private methods.
-    pub(crate) weak_set_name: Cell<Option<P<Node>>>,
+    pub(crate) weak_set_name: tsrs_core::SharedCell<Option<P<Node>>>,
 }
 
 // classfields.go:65
@@ -68,28 +68,29 @@ pub struct PrivateEnvironmentData {
 #[derive(Default)]
 pub struct PrivateEnvironment {
     pub(crate) data: PrivateEnvironmentData,
-    pub(crate) members: RefCell<FxHashMap<String, P<PrivateIdentifierInfo>>>,
-    pub(crate) generated_identifiers: RefCell<FxHashMap<P<Node>, P<PrivateIdentifierInfo>>>,
+    pub(crate) members: tsrs_core::FrozenCell<FxHashMap<String, P<PrivateIdentifierInfo>>>,
+    pub(crate) generated_identifiers:
+        tsrs_core::FrozenCell<FxHashMap<P<Node>, P<PrivateIdentifierInfo>>>,
 }
 
 // classfields.go:72
 // classLexicalEnvironment stores information about the lexical environment of a class.
 #[derive(Default)]
 pub struct ClassLexicalEnvironment {
-    pub(crate) facts: Cell<classFacts>,
+    pub(crate) facts: tsrs_core::SharedCell<classFacts>,
     // classConstructor is used for brand checks on static members, and `this` references in static initializers.
-    pub(crate) class_constructor: Cell<Option<P<Node>>>,
-    pub(crate) class_this: Cell<Option<P<Node>>>,
+    pub(crate) class_constructor: tsrs_core::SharedCell<Option<P<Node>>>,
+    pub(crate) class_this: tsrs_core::SharedCell<Option<P<Node>>>,
     // superClassReference is used for `super` references in static initializers.
-    super_class_reference: Cell<Option<P<Node>>>,
+    super_class_reference: tsrs_core::SharedCell<Option<P<Node>>>,
 }
 
 // classfields.go:82
 // classLexicalEnv is a linked list of class lexical environments.
 pub(crate) struct ClassLexicalEnv {
     pub(crate) previous: Option<P<ClassLexicalEnv>>,
-    pub(crate) data: Cell<Option<P<ClassLexicalEnvironment>>>,
-    pub(crate) private_env: Cell<Option<P<PrivateEnvironment>>>,
+    pub(crate) data: tsrs_core::SharedCell<Option<P<ClassLexicalEnvironment>>>,
+    pub(crate) private_env: tsrs_core::SharedCell<Option<P<PrivateEnvironment>>>,
 }
 
 // classfields.go:88
@@ -144,7 +145,7 @@ pub(crate) struct ClassFieldsTransformer {
 }
 
 // classfields.go:140
-pub(crate) fn new_class_fields_transformer(opts: &TransformOptions) -> Option<P<Transformer>> {
+pub(crate) fn new_class_fields_transformer(opts: &TransformOptions) -> Option<TransformerHandle> {
     let language_version = opts.compiler_options.get_emit_script_target();
     let use_define_for_class_fields = opts.compiler_options.get_use_define_for_class_fields();
 
@@ -155,10 +156,10 @@ pub(crate) fn new_class_fields_transformer(opts: &TransformOptions) -> Option<P<
         return None;
     }
 
-    let tx = P::new(ClassFieldsTransformer {
+    let tx = Rc::new(ClassFieldsTransformer {
         base: Transformer::default(),
         compiler_options: opts.compiler_options,
-        resolver: opts.resolver,
+        resolver: opts.resolver.clone(),
         should_transform_initializers_using_set: Cell::new(false),
         should_transform_initializers_using_define: Cell::new(false),
         should_transform_initializers: Cell::new(false),
@@ -219,49 +220,49 @@ pub(crate) fn new_class_fields_transformer(opts: &TransformOptions) -> Option<P<
     tx.should_transform_super_in_static_initializers
         .set(tx.should_transform_this_in_static_initializers.get());
 
-    let result = tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)),
-        Some(opts.context),
-    );
+    let result =
+        tx.base.new_transformer(&tx, ClassFieldsTransformer::visit, Rc::clone(&opts.context));
     let ec = tx.emit_context();
+    let _ = tx
+        .modifier_visitor
+        .set(ec.new_node_visitor(weak_visit(&tx, ClassFieldsTransformer::visit_modifier)));
+    let _ = tx
+        .discarded_value_visitor
+        .set(ec.new_node_visitor(weak_visit(&tx, ClassFieldsTransformer::visit_discarded_value)));
+    let _ = tx
+        .heritage_clause_visitor
+        .set(ec.new_node_visitor(weak_visit(&tx, ClassFieldsTransformer::visit_heritage_clause)));
+    let _ = tx
+        .assignment_target_visitor
+        .set(ec.new_node_visitor(weak_visit(&tx, ClassFieldsTransformer::visit_assignment_target)));
+    let _ = tx
+        .class_element_visitor
+        .set(ec.new_node_visitor(weak_visit(&tx, ClassFieldsTransformer::visit_class_element)));
+    let _ = tx.accessor_field_result_visitor.set(
+        ec.new_node_visitor(weak_visit(&tx, ClassFieldsTransformer::visit_accessor_field_result)),
+    );
     let _ =
-        tx.modifier_visitor.set(ec.get().new_node_visitor(Rc::new(
-            move |_: &mut NodeVisitor, n: P<Node>| tx.visit_modifier(n),
+        tx.array_assignment_element_visitor.set(ec.new_node_visitor(weak_visit(
+            &tx,
+            ClassFieldsTransformer::visit_array_assignment_element,
         )));
-    let _ = tx.discarded_value_visitor.set(ec.get().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| tx.visit_discarded_value(n),
+    let _ = tx.object_assignment_element_visitor.set(ec.new_node_visitor(weak_visit(
+        &tx,
+        ClassFieldsTransformer::visit_object_assignment_element,
     )));
-    let _ = tx.heritage_clause_visitor.set(ec.get().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| tx.visit_heritage_clause(n),
-    )));
-    let _ = tx.assignment_target_visitor.set(ec.get().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| tx.visit_assignment_target(n),
-    )));
-    let _ = tx.class_element_visitor.set(ec.get().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| tx.visit_class_element(n),
-    )));
-    let _ = tx.accessor_field_result_visitor.set(ec.get().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| tx.visit_accessor_field_result(n),
-    )));
-    let _ = tx.array_assignment_element_visitor.set(ec.get().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| tx.visit_array_assignment_element(n),
-    )));
-    let _ = tx.object_assignment_element_visitor.set(ec.get().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| tx.visit_object_assignment_element(n),
-    )));
-    let _ = tx.substitution_visitor.set(ec.get().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| tx.visit_for_substitution(n),
-    )));
+    let _ = tx
+        .substitution_visitor
+        .set(ec.new_node_visitor(weak_visit(&tx, ClassFieldsTransformer::visit_for_substitution)));
 
     Some(result)
 }
 
 impl ClassFieldsTransformer {
-    pub(crate) fn emit_context(&self) -> P<EmitContext> {
+    pub(crate) fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
-    pub(crate) fn factory(&self) -> &'static printer::NodeFactory {
+    pub(crate) fn factory(&self) -> &printer::NodeFactory {
         self.base.factory()
     }
 
@@ -700,12 +701,12 @@ impl ClassFieldsTransformer {
         //     ...
 
         if is_named_evaluation_and(
-            self.emit_context(),
+            &self.emit_context(),
             node,
             Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
         ) {
             node = transform_named_evaluation(
-                self.emit_context(),
+                &self.emit_context(),
                 node,
                 false, /*ignoreEmptyStringLiteral*/
                 "",    /*assignedName*/
@@ -752,11 +753,11 @@ impl ClassFieldsTransformer {
         //     ...
 
         if is_named_evaluation_and(
-            self.emit_context(),
+            &self.emit_context(),
             node,
             Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
         ) {
-            node = transform_named_evaluation(self.emit_context(), node, false, "");
+            node = transform_named_evaluation(&self.emit_context(), node, false, "");
         }
         self.visitor().visit_each_child(Some(node))
     }
@@ -780,11 +781,11 @@ impl ClassFieldsTransformer {
         //     ...
 
         if is_named_evaluation_and(
-            self.emit_context(),
+            &self.emit_context(),
             node,
             Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
         ) {
-            node = transform_named_evaluation(self.emit_context(), node, false, "");
+            node = transform_named_evaluation(&self.emit_context(), node, false, "");
         }
         self.visitor().visit_each_child(Some(node))
     }
@@ -808,11 +809,11 @@ impl ClassFieldsTransformer {
         //     ...
 
         if is_named_evaluation_and(
-            self.emit_context(),
+            &self.emit_context(),
             node,
             Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
         ) {
-            node = transform_named_evaluation(self.emit_context(), node, false, "");
+            node = transform_named_evaluation(&self.emit_context(), node, false, "");
         }
         self.visitor().visit_each_child(Some(node))
     }
@@ -829,7 +830,7 @@ impl ClassFieldsTransformer {
         // is `""`.
 
         if is_named_evaluation_and(
-            self.emit_context(),
+            &self.emit_context(),
             node,
             Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
         ) {
@@ -838,7 +839,7 @@ impl ClassFieldsTransformer {
                 assigned_name = "default";
             }
             node = transform_named_evaluation(
-                self.emit_context(),
+                &self.emit_context(),
                 node,
                 true, /*ignoreEmptyStringLiteral*/
                 assigned_name,
@@ -975,7 +976,7 @@ impl ClassFieldsTransformer {
     // classfields.go:714
     fn extract_non_static_non_accessor_modifiers(&self, node: P<Node>) -> Option<P<ModifierList>> {
         extract_modifiers(
-            self.emit_context(),
+            &self.emit_context(),
             node.modifiers(),
             !(ModifierFlags::Static | ModifierFlags::Accessor),
         )
@@ -1139,7 +1140,7 @@ impl ClassFieldsTransformer {
             && !is_simple_inlineable_expression(name.expression().unwrap())
         {
             let cache_assignment =
-                find_computed_property_name_cache_assignment(self.emit_context(), name);
+                find_computed_property_name_cache_assignment(&self.emit_context(), name);
             if let Some(cache_assignment) = cache_assignment {
                 getter_name = self.factory().update_computed_property_name(
                     name,
@@ -1272,11 +1273,11 @@ impl ClassFieldsTransformer {
         }
 
         if is_named_evaluation_and(
-            self.emit_context(),
+            &self.emit_context(),
             node,
             Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
         ) {
-            node = transform_named_evaluation(self.emit_context(), node, false, "");
+            node = transform_named_evaluation(&self.emit_context(), node, false, "");
         }
 
         Some(self.factory().update_property_declaration(
@@ -1586,7 +1587,7 @@ impl ClassFieldsTransformer {
                     }
                     expression = expand_pre_or_postfix_increment_or_decrement_expression(
                         self.factory(),
-                        self.emit_context(),
+                        &self.emit_context(),
                         node,
                         expression,
                         temp,
@@ -1685,7 +1686,7 @@ impl ClassFieldsTransformer {
                         }
                         expression = expand_pre_or_postfix_increment_or_decrement_expression(
                             self.factory(),
-                            self.emit_context(),
+                            &self.emit_context(),
                             node,
                             expression,
                             temp,
@@ -1941,7 +1942,7 @@ impl ClassFieldsTransformer {
         if self.should_transform_private_elements_or_class_static_blocks.get() {
             let body_statements =
                 node.as_class_static_block_declaration().body.as_block().statements;
-            if is_class_this_assignment_block(self.emit_context(), node) {
+            if is_class_this_assignment_block(&self.emit_context(), node) {
                 let result = self.visitor().visit_node(body_statements.nodes()[0].expression());
                 // If the generated `_classThis` assignment is a noop (i.e., `_classThis = _classThis`), we can
                 // eliminate the expression
@@ -1956,7 +1957,7 @@ impl ClassFieldsTransformer {
                 return result;
             }
 
-            if is_class_named_evaluation_helper_block(self.emit_context(), node) {
+            if is_class_named_evaluation_helper_block(&self.emit_context(), node) {
                 return self.visitor().visit_node(body_statements.nodes()[0].expression());
             }
 
@@ -2010,7 +2011,7 @@ impl ClassFieldsTransformer {
                 Self::get_static_properties_and_class_static_block(node);
             if static_properties_or_class_static_blocks
                 .iter()
-                .any(|n| is_class_named_evaluation_helper_block(self.emit_context(), *n))
+                .any(|n| is_class_named_evaluation_helper_block(&self.emit_context(), *n))
             {
                 return false;
             }
@@ -2085,11 +2086,11 @@ impl ClassFieldsTransformer {
             //     ...
 
             if is_named_evaluation_and(
-                self.emit_context(),
+                &self.emit_context(),
                 node,
                 Some(&|n| self.is_anonymous_class_needing_assigned_name(n)),
             ) {
-                node = transform_named_evaluation(self.emit_context(), node, false, "");
+                node = transform_named_evaluation(&self.emit_context(), node, false, "");
                 assert!(ast::is_assignment_expression(node, false));
             }
             let b = node.as_binary_expression();
@@ -2429,8 +2430,8 @@ impl ClassFieldsTransformer {
         }
 
         if self.should_transform_private_elements_or_class_static_blocks.get()
-            && (class_has_class_this_assignment(self.emit_context(), node)
-                || class_has_explicitly_assigned_name(self.emit_context(), node))
+            && (class_has_class_this_assignment(&self.emit_context(), node)
+                || class_has_explicitly_assigned_name(&self.emit_context(), node))
         {
             facts |= classFacts::NeedsClassConstructorReference;
         }
@@ -2622,3 +2623,5 @@ impl ClassFieldsTransformer {
         result
     }
 }
+
+tsrs_core::shared_flags!(classFacts);

@@ -24,11 +24,9 @@ const SURFACE = [
     ["","field","BigIntLiteral","literal_like_node_base"],
     ["","field","BinaryExpression","declaration_base modifiers_base"],
     ["","field","BindingElement","declaration_base exportable_base flow_node_base"],
-    ["","field","BindingElementRare","dot_dot_dot_token initializer property_name"],
     ["","field","Block","flow_node_base locals_container_base"],
     ["","field","BreakStatement","flow_node_base"],
     ["","field","CallExpression","declaration_base"],
-    ["","field","CallExpressionRare","question_dot_token type_arguments"],
     ["","field","CallSignatureDeclaration","declaration_base function_like_base"],
     ["","field","CaseBlock","locals_container_base"],
     ["","field","CatchClause","locals_container_base"],
@@ -44,8 +42,7 @@ const SURFACE = [
     ["","field","ContinueStatement","flow_node_base"],
     ["","field","DebuggerStatement","flow_node_base"],
     ["","field","DoStatement","iteration_statement_base"],
-    ["","field","ElementAccessExpression","flow_node_base"],
-    ["","field","ElementAccessExpressionRare","question_dot_token"],
+    ["","field","ElementAccessExpression","flow_node_base question_dot_token"],
     ["","field","EmptyStatement","flow_node_base"],
     ["","field","EnumDeclaration","declaration_base exportable_base flow_node_base modifiers_base"],
     ["","field","EnumMember","declaration_base named_member_base"],
@@ -63,11 +60,9 @@ const SURFACE = [
     ["","field","IfStatement","flow_node_base"],
     ["","field","ImportAttributes","multi_line"],
     ["","field","ImportClause","declaration_base exportable_base"],
-    ["","field","ImportDeclaration","declaration_base flow_node_base modifiers_base"],
-    ["","field","ImportDeclarationRare","attributes"],
+    ["","field","ImportDeclaration","attributes declaration_base flow_node_base modifiers_base"],
     ["","field","ImportEqualsDeclaration","declaration_base exportable_base flow_node_base modifiers_base"],
-    ["","field","ImportSpecifier","declaration_base exportable_base name"],
-    ["","field","ImportSpecifierRare","property_name"],
+    ["","field","ImportSpecifier","declaration_base exportable_base name property_name"],
     ["","field","ImportTypeNode","node_with_type_arguments_base"],
     ["","field","IndexSignatureDeclaration","declaration_base modifiers_base"],
     ["","field","InterfaceDeclaration","declaration_base exportable_base flow_node_base modifiers_base"],
@@ -101,21 +96,18 @@ const SURFACE = [
     ["","field","NamespaceExport","declaration_base name"],
     ["","field","NamespaceExportDeclaration","declaration_base flow_node_base modifiers_base name"],
     ["","field","NamespaceImport","declaration_base exportable_base name"],
-    ["","field","NewExpressionRare","type_arguments"],
+    ["","field","NewExpression","type_arguments"],
     ["","field","NodeWithTypeArgumentsBase","type_arguments"],
     ["","field","NoSubstitutionTemplateLiteral","declaration_base template_literal_like_node_base"],
     ["","field","NotEmittedStatement","flow_node_base"],
     ["","field","NotEmittedTypeElement","declaration_base"],
     ["","field","ObjectLiteralExpression","declaration_base"],
     ["","field","ParameterDeclaration","declaration_base modifiers_base"],
-    ["","field","ParameterDeclarationRare","dot_dot_dot_token initializer"],
     ["","field","PrivateIdentifier","text"],
-    ["","field","PropertyAccessExpression","flow_node_base"],
-    ["","field","PropertyAccessExpressionRare","question_dot_token"],
+    ["","field","PropertyAccessExpression","flow_node_base question_dot_token"],
     ["","field","PropertyAssignment","declaration_base"],
     ["","field","PropertyDeclaration","declaration_base"],
-    ["","field","PropertySignatureDeclaration","named_member_base"],
-    ["","field","PropertySignatureDeclarationRare","initializer"],
+    ["","field","PropertySignatureDeclaration","initializer named_member_base"],
     ["","field","QualifiedName","flow_node_base"],
     ["","field","RegularExpressionLiteral","literal_like_node_base"],
     ["","field","ReturnStatement","flow_node_base"],
@@ -134,8 +126,7 @@ const SURFACE = [
     ["","field","TypeParameterDeclaration","declaration_base modifiers_base"],
     ["","field","TypeQueryNode","node_with_type_arguments_base"],
     ["","field","TypeReferenceNode","node_with_type_arguments_base"],
-    ["","field","VariableDeclaration","declaration_base exportable_base"],
-    ["","field","VariableDeclarationRare","exclamation_token"],
+    ["","field","VariableDeclaration","declaration_base exclamation_token exportable_base"],
     ["","field","VariableStatement","flow_node_base modifiers_base"],
     ["","field","WhileStatement","iteration_statement_base"],
     ["","field","WithStatement","flow_node_base"],
@@ -498,7 +489,6 @@ const SURFACE = [
     ["pub(crate)","fn","Node","as_jsdoc_text"],
     ["pub(crate)","fn","NodeFactory","update_jsdoc_parameter_or_property_tag"],
     ["pub(crate)","fn","SetAccessorDeclaration","postfix_token"],
-    ["pub(crate)","struct","","BindingElementRare CallExpressionRare ElementAccessExpressionRare ImportDeclarationRare ImportSpecifierRare NewExpressionRare ParameterDeclarationRare PropertyAccessExpressionRare PropertySignatureDeclarationRare VariableDeclarationRare"],
 ];
 
 // ── naming ───────────────────────────────────────────────────────────────────
@@ -571,28 +561,16 @@ interface Field {
     rust: string; // Rust field name
     ty: string; // Rust value type (without Cell)
     cell: boolean;
-    rare: boolean; // stored in the struct's rare tail (RARE_FIELDS)
+    rare: boolean; // stored in the optional record (RARE_FIELDS)
     member: MemberInfo;
 }
 
-// Own fields that are almost never set, stored in a tail allocated after the data struct only when one of them is set
-// at construction (`NodeAllocRare` in ast.rs; the getter reads None otherwise). Only nil-able fields that nothing
-// writes after construction (not Cells, not Go-only bookkeeping). Occupancy on the private monorepo (notes/mem-frontend.md):
-// CallExpression ?. 0.1% and type arguments 0.5% of 1.24M, PropertyAccessExpression ?. 2.7% of 1.27M, Parameter
-// `...` 1.8% and initializer 1.4% of 374K, PropertySignature initializer 0% of 401K, VariableDeclaration `!` 0.02%
-// of 344K, ImportSpecifier property name 3.2% of 184K, BindingElement `...` / property name / initializer
-// 1.3 / 5.9 / 2.2% of 76K, ImportDeclaration attributes 0.02% of 148K, NewExpression type arguments 5.3% of 60K.
+// Group infrequent, immutable optional fields behind a typed handle. A
+// single field fits in the same space as the handle, so keep it inline.
 const RARE_FIELDS = new Map<string, string[]>([
     ["CallExpression", ["QuestionDotToken", "TypeArguments"]],
-    ["PropertyAccessExpression", ["QuestionDotToken"]],
-    ["ElementAccessExpression", ["QuestionDotToken"]],
     ["ParameterDeclaration", ["DotDotDotToken", "Initializer"]],
-    ["PropertySignatureDeclaration", ["Initializer"]],
-    ["VariableDeclaration", ["ExclamationToken"]],
-    ["ImportSpecifier", ["PropertyName"]],
     ["BindingElement", ["DotDotDotToken", "PropertyName", "Initializer"]],
-    ["ImportDeclaration", ["Attributes"]],
-    ["NewExpression", ["TypeArguments"]],
 ]);
 
 interface Layout {
@@ -646,7 +624,8 @@ function rustType(m: MemberInfo): string {
                 case "ModifierFlags":
                     return name;
                 case "any":
-                    return "&'static dyn Any";
+                    if (m.name === "Type") return "SyntheticTypeId";
+                    throw new Error("unexpected untyped field " + m.name);
             }
             throw new Error(`unknown primitive ${name} for ${m.name}`);
         }
@@ -840,14 +819,14 @@ function findFlat(l: Layout, name: string): FlatField {
 
 function header() {
     w("// Code generated by tools/gen-ast/gen-ast.ts from ts-ref/tools/scripts/tsc/ast.json. DO NOT EDIT.");
+    w("#![forbid(unsafe_code)]");
     w();
-    w("use std::any::Any;");
     w();
     w("use tsrs_core::{OwnedCell, PackedStr, P};");
     w();
     w("use crate::ast::*;");
     w("use crate::flow::*;");
-    w("use crate::identifier::Identifier;");
+    w("use crate::identifier::{Identifier, IdentifierRef};");
     w("use crate::kind::Kind;");
     w("use crate::nodeflags::NodeFlags;");
     w("use crate::symbol::{Symbol, SymbolTable};");
@@ -879,7 +858,7 @@ function genGetters(l: Layout) {
         const fnName = f.rust;
         w(`    #[inline]`);
         w(`    pub fn ${fnName}(&self) -> ${f.ty} {`);
-        if (f.rare) w(`        rare_tail(self)?.${f.rust}`);
+        if (f.rare) w(`        self.rare?.${f.rust}`);
         else w(`        self.${f.path}${f.cell ? ".get()" : isPackedStr(f) ? ".as_str()" : ""}`);
         w(`    }`);
         if (f.cell) {
@@ -901,20 +880,16 @@ function genStruct(node: NodeType) {
         w();
         return;
     }
+    const rare = l.fields.filter(f => f.rare);
     w(`pub struct ${node.name} {`);
+    if (rare.length > 0) w(`    rare: Option<P<${node.name}Rare>>,`);
     for (const e of l.embeds) w(`    pub ${snake(e)}: ${e},`);
     for (const f of l.fields) if (!f.rare) w(`    pub ${f.rust}: ${fieldDecl(f)},`);
     w("}");
     w();
-    const rare = l.fields.filter(f => f.rare);
     if (rare.length > 0) {
-        w(`/// The rare tail of \`${node.name}\` (\`NodeAllocRare\`): allocated only when one of these is set.`);
-        w(`pub struct ${node.name}Rare {`);
-        for (const f of rare) w(`    pub ${f.rust}: ${fieldDecl(f)},`);
-        w("}");
-        w();
-        w(`impl NodeRareTail for ${node.name} {`);
-        w(`    type Rare = ${node.name}Rare;`);
+        w(`struct ${node.name}Rare {`);
+        for (const f of rare) w(`    ${f.rust}: ${fieldDecl(f)},`);
         w("}");
         w();
     }
@@ -934,11 +909,13 @@ function structLiteral(l: Layout, values: Map<string, string>, indent: string): 
         const value = f.cell ? `OwnedCell::new(${v})` : isPackedStr(f) ? `PackedStr::new(${v})` : v;
         lines.push(value === f.rust ? `${indent}    ${f.rust},` : `${indent}    ${f.rust}: ${value},`);
     }
+    const rare = rareLiteral(l, values, indent + "    ");
+    if (rare) lines.push(`${indent}    rare: if ${rare.cond} { Some(P::new_in(self.is_scratch(), ${rare.lit})) } else { None },`);
     lines.push(`${indent}}`);
     return lines.join("\n");
 }
 
-// The rare tail literal of a node layout and the condition under which it is allocated.
+// The optional record literal of a node layout and the condition under which it is allocated.
 function rareLiteral(l: Layout, values: Map<string, string>, indent: string): { cond: string; lit: string; } | undefined {
     const rare = l.fields.filter(f => f.rare);
     if (rare.length === 0) return undefined;
@@ -992,12 +969,10 @@ function genNewTokenFactory(token: NodeType) {
         if (kinds.length === 0 || node === token) continue;
         const payload = node.name === "Identifier"
             ? "self.new_identifier_token()"
-            : isEmptyLayout(layouts.get(node.name)!)
-            ? `self.new_empty_node(kind, NodeDataTag::${node.name})`
             : `self.new_node(kind, ${structLiteral(layouts.get(node.name)!, new Map(), "                ")})`;
         w(`            ${kinds.map(kind => `Kind::${kind}`).join(" | ")} => ${payload},`);
     }
-    w("            _ => self.new_empty_node(kind, NodeDataTag::Token),");
+    w("            _ => self.new_node(kind, Token),");
     w("        }");
     w("    }");
     w();
@@ -1030,12 +1005,7 @@ function genNewFactory(node: NodeType) {
         }
         if (hasTextContent(node)) w(`        self.text_count.set(self.text_count.get() + 1);`);
         const kindArg = kindMember ? "kind" : `Kind::${kindName}`;
-        const rare = rareLiteral(l, values, "            ");
-        const newNode = isEmptyLayout(l)
-            ? `self.new_empty_node(${kindArg}, NodeDataTag::${node.name})`
-            : rare
-            ? `if ${rare.cond} {\n            self.new_node_with_rare(${kindArg}, ${structLiteral(l, values, "            ")}, ${rare.lit})\n        } else {\n            self.new_node(${kindArg}, ${structLiteral(l, values, "            ")})\n        }`
-            : `self.new_node(${kindArg}, ${structLiteral(l, values, "        ")})`;
+        const newNode = `self.new_node(${kindArg}, ${structLiteral(l, values, "        ")})`;
         if (flagsMembers.length > 0) {
             w(`        let node = ${newNode};`);
             for (const f of flagsMembers) {
@@ -1056,7 +1026,6 @@ function genNewFactory(node: NodeType) {
 
 function diffExpr(ty: string, a: string, b: string): string {
     if (ty.startsWith("&'static [")) return `!same_slice(${a}, ${b})`;
-    if (ty === "&'static dyn Any") return `!std::ptr::addr_eq(std::ptr::from_ref::<dyn Any>(${a}), std::ptr::from_ref::<dyn Any>(${b}))`;
     return `${a} != ${b}`;
 }
 
@@ -1245,12 +1214,13 @@ function genNodeDataEnum() {
     w();
     w("/// The node's data struct, as returned by `Node::data()` (the data itself lives right after the header).");
     w("#[derive(Clone, Copy)]");
-    w("pub enum NodeData {");
+    w("pub enum NodeData<'a> {");
     for (const n of nodes) {
         if (isEmptyLayout(layouts.get(n.name)!)) w(`    ${n.name},`);
-        else w(`    ${n.name}(&'static ${n.name}),`);
+        else if (n.name === "Identifier") w("    Identifier(IdentifierRef<'a>),");
+        else w(`    ${n.name}(&'a ${n.name}),`);
     }
-    for (const e of EXTRA_DATA) w(`    ${e}(&'static ${e}),`);
+    for (const e of EXTRA_DATA) w(`    ${e}(&'a ${e}),`);
     w("}");
     w();
     w("/// Which data struct follows a node's header (one variant per `NodeData` variant).");
@@ -1261,22 +1231,34 @@ function genNodeDataEnum() {
     for (const e of EXTRA_DATA) w(`    ${e},`);
     w("}");
     w();
+    w('#[cfg(target_pointer_width = "64")]');
     w("impl NodeDataTag {");
-    w("    /// The number of variants: every `u8` below it is a tag (`NodeHeaderWord::data_tag` checks this in debug builds).");
-    w(`    pub(crate) const COUNT: u8 = ${nodes.length + EXTRA_DATA.length};`);
+    w("    /// Decode the payload tag stored beside a plain 64-bit parent.");
+    w("    #[inline]");
+    w("    pub(crate) fn from_u8(tag: u8) -> Self {");
+    w("        match tag {");
+    const tags = [...nodes.map(n => n.name), ...EXTRA_DATA];
+    tags.forEach((name, index) => w(`            ${index} => Self::${name},`));
+    w('            _ => panic!("invalid node data tag {tag}"),');
+    w("        }");
+    w("    }");
     w("}");
     w();
-    for (const n of nodes) {
-        if (isEmptyLayout(layouts.get(n.name)!)) continue;
-        w(`impl NodePayload for ${n.name} {`);
-        w(`    const TAG: NodeDataTag = NodeDataTag::${n.name};`);
-        w(`}`);
+    w(`mod sealed {
+        pub trait Sealed {}
     }
-    for (const e of EXTRA_DATA) {
-        w(`impl NodePayload for ${e} {`);
-        w(`    const TAG: NodeDataTag = NodeDataTag::${e};`);
-        w(`}`);
+    pub(crate) trait NodePayload: sealed::Sealed + Sized + Send + Sync + 'static {
+        const TAG: NodeDataTag;
     }
+    macro_rules! payload {
+        ($name:ident) => {
+            impl sealed::Sealed for $name {}
+            impl NodePayload for $name {
+                const TAG: NodeDataTag = NodeDataTag::$name;
+            }
+        };
+    }`);
+    for (const name of tags) w(`payload!(${name});`);
     w();
 }
 
@@ -1291,10 +1273,11 @@ function genNodeImpl() {
     w();
     w("impl Node {");
     w(`    /// The node's data struct.`);
-    w(`    pub fn data(&self) -> NodeData {`);
+    w(`    pub fn data(&self) -> NodeData<'_> {`);
     w(`        match self.data_tag() {`);
     for (const n of nodes) {
         if (isEmptyLayout(layouts.get(n.name)!)) w(`            NodeDataTag::${n.name} => NodeData::${n.name},`);
+        else if (n.name === "Identifier") w("            NodeDataTag::Identifier => NodeData::Identifier(self.as_identifier()),");
         else w(`            NodeDataTag::${n.name} => NodeData::${n.name}(self.payload()),`);
     }
     for (const e of EXTRA_DATA) w(`            NodeDataTag::${e} => NodeData::${e}(self.payload()),`);
@@ -1305,7 +1288,13 @@ function genNodeImpl() {
         const fn = `as_${snake(n.name)}`;
         const empty = isEmptyLayout(layouts.get(n.name)!);
         w(`    #[inline]`);
-        w(`    pub fn ${fn}(&self) -> &'static ${n.name} {`);
+        if (n.name === "Identifier") {
+            w("    pub fn as_identifier(&self) -> IdentifierRef<'_> {");
+            w('        self.try_identifier().unwrap_or_else(|| panic!("as_identifier called on {:?}", self.kind()))');
+            w("    }");
+            continue;
+        }
+        w(`    pub fn ${fn}(&self) -> &${n.name} {`);
         w(`        assert!(self.data_tag() == NodeDataTag::${n.name}, "${fn} called on {:?}", self.kind());`);
         w(empty ? `        &${n.name}` : `        self.payload()`);
         w(`    }`);
@@ -1313,7 +1302,7 @@ function genNodeImpl() {
     for (const e of EXTRA_DATA) {
         const fn = `as_${snake(e)}`;
         w(`    #[inline]`);
-        w(`    pub fn ${fn}(&self) -> &'static ${e} {`);
+        w(`    pub fn ${fn}(&self) -> &${e} {`);
         w(`        assert!(self.data_tag() == NodeDataTag::${e}, "${fn} called on {:?}", self.kind());`);
         w(`        self.payload()`);
         w(`    }`);
@@ -1367,47 +1356,6 @@ function genNodeImpl() {
     // Name() / Modifiers()
     const withField = (fieldName: string) =>
         nodes.filter(n => n.name !== "SourceFile" && promoted(layouts.get(n.name)!).some(f => f.name === fieldName));
-    // A match of constant offsets is lowered back to a jump table by LLVM. An explicit constant array
-    // keeps dispatch a data lookup; Rust computes each offset for the target's actual field layout.
-    const offsetTable = (entries: [string, string][], tuple = false) => {
-        w(`        const OFFSETS: [${tuple ? "(usize, bool)" : "usize"}; ${nodes.length + EXTRA_DATA.length}] = {`);
-        w(`            let mut offsets = [${tuple ? "(0, false)" : "0"}; ${nodes.length + EXTRA_DATA.length}];`);
-        for (const [name, value] of entries) w(`            offsets[NodeDataTag::${name} as usize] = ${value};`);
-        w(`            offsets`);
-        w(`        };`);
-        w(`        let ${tuple ? "(offset, optional)" : "offset"} = OFFSETS[self.data_tag() as usize];`);
-    };
-    w(`    pub fn name(&self) -> Option<P<Node>> {`);
-    offsetTable(withField("name").map(n => {
-        const f = findFlat(layouts.get(n.name)!, "name");
-        if (f.cell || f.rare || !["P<Node>", "Option<P<Node>>"].includes(f.ty)) {
-            throw new Error(`name offset needs an immutable inline node field: ${n.name}`);
-        }
-        return [n.name, `(std::mem::offset_of!(NodeAlloc<${n.name}>, data.${f.path}), ${f.ty.startsWith("Option")})`];
-    }), true);
-    w(`        if offset == 0 { return None; }`);
-    w(`        if optional {`);
-    w(`            // SAFETY: the tag selects this allocation's optional name field. Both allocation forms`);
-    w(`            // have the same data offset, and the arena keeps the field alive.`);
-    w(`            unsafe { *tsrs_core::ptr::arena_neighbor::<_, Option<P<Node>>>(self, offset as isize) }`);
-    w(`        } else {`);
-    w(`            // SAFETY: as above, but the selected field is a required name, stored as P<Node>.`);
-    w(`            Some(unsafe { *tsrs_core::ptr::arena_neighbor::<_, P<Node>>(self, offset as isize) })`);
-    w(`        }`);
-    w(`    }`);
-    w();
-    w(`    pub fn modifiers(&self) -> Option<P<ModifierList>> {`);
-    offsetTable(withField("modifiers").map(n => {
-        const f = findFlat(layouts.get(n.name)!, "modifiers");
-        if (!f.cell || f.rare || f.ty !== "Option<P<ModifierList>>") throw new Error(`unexpected modifiers field: ${n.name}`);
-        return [n.name, `std::mem::offset_of!(NodeAlloc<${n.name}>, data.${f.path})`];
-    }));
-    w(`        if offset == 0 { return None; }`);
-    w(`        // SAFETY: the tag selects the concrete allocation and its modifiers cell. Both allocation`);
-    w(`        // forms have the same data offset; read through OwnedCell to preserve its access checks.`);
-    w(`        unsafe { tsrs_core::ptr::arena_neighbor::<_, OwnedCell<Option<P<ModifierList>>>>(self, offset as isize) }.get()`);
-    w(`    }`);
-    w();
     w(`    pub(crate) fn set_modifiers_data(&self, modifiers: Option<P<ModifierList>>) {`);
     w(`        match self.data_tag() {`);
     for (const n of withField("modifiers")) w(arm(n.name, `{ d.set_modifiers(modifiers); }`));
@@ -1416,6 +1364,93 @@ function genNodeImpl() {
     w(`    }`);
     w();
 
+    w("}");
+    w();
+    w(`/// Only generated field paths and checked payloads can construct a projection.
+pub(crate) mod projection {
+    use super::*;
+    use std::marker::PhantomData;
+    use std::mem::{align_of, offset_of};
+
+    pub struct Projection<'a, T> {
+        node: &'a Node,
+        offset: usize,
+        field: PhantomData<&'a T>,
+    }
+
+    impl<'a, T> Projection<'a, T> {
+        #[inline]
+        pub(crate) fn parts(self) -> (&'a Node, usize) {
+            (self.node, self.offset)
+        }
+    }
+
+    // Each entry uses the same payload type for both tag and offset.
+    // Checking a raw pointer type prevents an implicit deref coercion
+    // from changing the type of a field at the selected offset.
+    macro_rules! project {
+        ($node:expr, $field:ty, $( $payload:ident => $($path:ident).+ ),+ $(,)?) => {{
+            const OFFSETS: [u16; ${nodes.length + EXTRA_DATA.length}] = {
+                let mut table = [0; ${nodes.length + EXTRA_DATA.length}];
+                $(
+                    let _: fn(&$payload) -> *const $field = |v| &raw const v.$($path).+;
+                    let offset = offset_of!(NodeAlloc<$payload>, data.$($path).+);
+                    assert!(offset != 0 && offset <= u16::MAX as usize);
+                    assert!(offset.is_multiple_of(align_of::<$field>()));
+                    assert!(align_of::<NodeAlloc<$payload>>() >= align_of::<$field>());
+                    table[<$payload as NodePayload>::TAG as usize] = offset as u16;
+                )+
+                table
+            };
+            let node = $node;
+            let offset = usize::from(OFFSETS[node.data_tag() as usize]);
+            if offset == 0 {
+                None
+            } else {
+                Some(Projection::<$field> { node, offset, field: PhantomData }.get())
+            }
+        }};
+    }
+
+    impl Node {
+        #[inline]
+        pub(crate) fn payload<T: NodePayload>(&self) -> &T {
+            assert_eq!(self.data_tag(), T::TAG);
+            Projection::<T> {
+                node: self,
+                offset: offset_of!(NodeAlloc<T>, data),
+                field: PhantomData,
+            }.get()
+        }`);
+    w();
+    function fieldTable(ty: string, entries: [string, string][], suffix: string) {
+        w(`            project!(self, ${ty},`);
+        for (const [name, path] of entries) w(`                ${name} => ${path},`);
+        w(`            )${suffix}`);
+    }
+    const names = withField("name").map(n => {
+        const f = findFlat(layouts.get(n.name)!, "name");
+        if (f.cell || f.rare || !["P<Node>", "Option<P<Node>>"].includes(f.ty)) {
+            throw new Error(`expected an immutable inline name: ${n.name}`);
+        }
+        return { name: n.name, path: f.path, optional: f.ty.startsWith("Option") };
+    });
+    w(`        #[inline]`);
+    w(`        pub fn name(&self) -> Option<P<Node>> {`);
+    fieldTable("P<Node>", names.filter(n => !n.optional).map(n => [n.name, n.path]), ".copied().or_else(|| {");
+    fieldTable("Option<P<Node>>", names.filter(n => n.optional).map(n => [n.name, n.path]), ".copied().flatten()");
+    w(`            })`);
+    w(`        }`);
+    w();
+    w(`        #[inline]`);
+    w(`        pub fn modifiers(&self) -> Option<P<ModifierList>> {`);
+    fieldTable("OwnedCell<Option<P<ModifierList>>>", withField("modifiers").map(n => {
+        const f = findFlat(layouts.get(n.name)!, "modifiers");
+        if (!f.cell || f.rare || f.ty !== "Option<P<ModifierList>>") throw new Error(`unexpected modifiers field: ${n.name}`);
+        return [n.name, f.path];
+    }), "?.get()");
+    w(`        }`);
+    w();
     // The flow node of every kind is read and written through `Node::flow_node()` / `set_flow_node()`
     // (identifiers keep theirs packed, without a `FlowNodeBase`), so this one is crate-private.
     const baseAccessors: [string, string][] = [
@@ -1431,21 +1466,19 @@ function genNodeImpl() {
         ["template_literal_like_data", "TemplateLiteralLikeNodeBase"],
     ];
     for (const [fn, base] of baseAccessors) {
-        w(`    ${fn === "flow_node_base" ? "pub(crate)" : "pub"} fn ${fn}(&self) -> Option<&'static ${base}> {`);
+        w(`        #[inline]`);
+        w(`        ${fn === "flow_node_base" ? "pub(crate)" : "pub"} fn ${fn}(&self) -> Option<&${base}> {`);
         const entries: [string, string][] = [];
         for (const n of nodes) {
             if (HAND_WRITTEN_DATA.has(n.name)) continue;
             const p = basePath(layouts.get(n.name)!, base);
-            if (p) entries.push([n.name, `std::mem::offset_of!(NodeAlloc<${n.name}>, data.${p})`]);
+            if (p) entries.push([n.name, p]);
         }
-        offsetTable(entries);
-        w(`        if offset == 0 { return None; }`);
-        w(`        // SAFETY: the tag selects the concrete allocation and its embedded ${base}. Both`);
-        w(`        // allocation forms have the same data offset, and the arena keeps the field alive.`);
-        w(`        Some(unsafe { tsrs_core::ptr::arena_neighbor(self, offset as isize) })`);
-        w(`    }`);
+        fieldTable(base, entries, "");
+        w(`        }`);
         w();
     }
+    w("    }");
     w("}");
     w();
 }

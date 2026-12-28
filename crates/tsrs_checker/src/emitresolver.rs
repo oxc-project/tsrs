@@ -1,4 +1,5 @@
 use crate::*;
+use std::rc::Rc;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 
@@ -10,32 +11,35 @@ use tsrs_ast::*;
 //   type EmitResolver (emitresolver.go:34)
 
 // emitresolver.go:45
-pub(crate) fn new_emit_resolver(
-    checker: &Checker,
-    emit_context: P<EmitContext>,
-) -> P<EmitResolver> {
+pub(crate) fn new_emit_resolver(emit_context: Rc<EmitContext>) -> Rc<EmitResolver> {
     // Go also wires `isValueAliasDeclaration` / `aliasMarkingVisitor` (method values of the `...Worker` methods, which
     // Rust calls directly) and `checkerMu` (dropped: the caller serializes checker access, see nodebuilder_types.rs).
-    P::new_in(
-        emit_context.factory.is_scratch(),
-        EmitResolver {
-            reference_resolver: std::cell::OnceCell::new(),
-            emit_context,
-            request_node_builder: std::cell::OnceCell::new(),
-            links: checker.emit_resolver_links,
-        },
-    )
+    Rc::new(EmitResolver {
+        reference_resolver: std::cell::OnceCell::new(),
+        emit_context,
+        request_node_builder: std::cell::OnceCell::new(),
+        checker_slot: CheckerSlot::default(),
+    })
 }
 
 impl EmitResolver {
-    pub fn emit_context(&self) -> P<EmitContext> {
-        self.emit_context
+    /// The identity used when a transform lends this resolver its checker.
+    pub fn checker_slot(&self) -> &CheckerSlot {
+        &self.checker_slot
     }
 
-    fn node_builder(&self, c: &Checker) -> P<NodeBuilder> {
+    pub fn emit_context(&self) -> Rc<EmitContext> {
+        Rc::clone(&self.emit_context)
+    }
+
+    fn node_builder(&self, c: &Checker) -> &NodeBuilder {
         // Declaration transforms consume the printed nodes, with no reverse identifier lookup.
-        *self.request_node_builder.get_or_init(|| {
-            crate::nodebuilder::new_node_builder_with_symbol_map(c, self.emit_context, None)
+        self.request_node_builder.get_or_init(|| {
+            crate::nodebuilder::new_node_builder_with_symbol_map(
+                c,
+                Rc::clone(&self.emit_context),
+                None,
+            )
         })
     }
 
@@ -120,15 +124,12 @@ impl EmitResolver {
             return false;
         }
 
-        let links = self.links.declaration_links.get(node);
-        if links.is_visible.get() == Tristate::Unknown {
-            if self.determine_if_declaration_is_visible(c, node) {
-                links.is_visible.set(Tristate::True);
-            } else {
-                links.is_visible.set(Tristate::False);
-            }
+        if let Some(&visible) = c.emit_resolver_links.visible.get(&node) {
+            return visible;
         }
-        links.is_visible.get() == Tristate::True
+        let visible = self.determine_if_declaration_is_visible(c, node);
+        c.emit_resolver_links.visible.insert(node, visible);
+        visible
     }
 
     // emitresolver.go:131
@@ -228,15 +229,18 @@ impl EmitResolver {
     }
 
     // emitresolver.go:236
+    #[expect(
+        clippy::unused_self,
+        reason = "The resolver API takes an instance even for checker-owned links."
+    )]
     pub fn precalculate_declaration_emit_visibility(&self, c: &mut Checker, file: P<SourceFile>) {
-        if self.links.declaration_file_links.get(file.as_node()).aliases_marked.get() {
+        if !c.emit_resolver_links.aliases_marked.insert(file.as_node()) {
             return;
         }
-        self.links.declaration_file_links.get(file.as_node()).aliases_marked.set(true);
         // TODO: Does this even *have* to be an upfront walk? If it's not possible for a
         // import a = a.b.c statement to chain into exposing a statement in a sibling scope,
         // it could at least be pushed into scope entry -  then it wouldn't need to be recursive.
-        file.as_node().for_each_child(&mut |n| self.alias_marking_visitor_worker(c, n));
+        file.as_node().for_each_child(&mut |n| Self::alias_marking_visitor_worker(c, n));
     }
 }
 
@@ -261,32 +265,32 @@ fn is_common_js_module_exports(node: P<Node>) -> bool {
 
 impl EmitResolver {
     // emitresolver.go:260
-    fn alias_marking_visitor_worker(&self, c: &mut Checker, node: P<Node>) -> bool {
+    fn alias_marking_visitor_worker(c: &mut Checker, node: P<Node>) -> bool {
         match node.kind() {
             Kind::BinaryExpression => {
                 if is_common_js_module_exports(node)
                     && ast::is_identifier(node.as_binary_expression().right())
                 {
-                    self.mark_linked_aliases(c, node.as_binary_expression().right());
+                    Self::mark_linked_aliases(c, node.as_binary_expression().right());
                 }
             }
             Kind::ExportAssignment => {
                 if node.expression().unwrap().kind() == Kind::Identifier {
-                    self.mark_linked_aliases(c, node.expression().unwrap());
+                    Self::mark_linked_aliases(c, node.expression().unwrap());
                 }
             }
             Kind::ExportSpecifier => {
-                self.mark_linked_aliases(c, node.property_name_or_name().unwrap());
+                Self::mark_linked_aliases(c, node.property_name_or_name().unwrap());
             }
             _ => {}
         }
-        node.for_each_child(&mut |n| self.alias_marking_visitor_worker(c, n))
+        node.for_each_child(&mut |n| Self::alias_marking_visitor_worker(c, n))
     }
 
     // Sets the isVisible link on statements the Identifier or ExportName node points at
     // Follows chains of import d = a.b.c
     // emitresolver.go:278
-    fn mark_linked_aliases(&self, c: &mut Checker, node: P<Node>) {
+    fn mark_linked_aliases(c: &mut Checker, node: P<Node>) {
         let mut export_symbol: Option<P<Symbol>> = None;
         if node.kind() != Kind::StringLiteral
             && node
@@ -323,7 +327,7 @@ impl EmitResolver {
 
             let mut next_symbol: Option<P<Symbol>> = None;
             for &declaration in symbol.declarations() {
-                self.links.declaration_links.get(declaration).is_visible.set(Tristate::True);
+                c.emit_resolver_links.visible.insert(declaration, true);
 
                 if ast::is_internal_module_import_equals_declaration(declaration) {
                     // Add the referenced top container visible
@@ -466,11 +470,6 @@ impl EmitResolver {
     }
 }
 
-// emitresolver.go:382
-fn noop_add_visible_alias(declaration: P<Node>, aliasing_statement: P<Node>) {
-    let _ = (declaration, aliasing_statement);
-}
-
 impl EmitResolver {
     // emitresolver.go:384
     pub(crate) fn has_visible_declarations(
@@ -484,24 +483,18 @@ impl EmitResolver {
         let mut aliases_to_make_visible_set: Option<Vec<(NodeId, P<Node>)>> = None;
 
         {
-            let mut add_visible_alias: Box<dyn FnMut(P<Node>, P<Node>) + '_> =
-                if should_compute_alias_to_make_visible {
-                    let aliases_to_make_visible_set = &mut aliases_to_make_visible_set;
-                    Box::new(move |declaration: P<Node>, aliasing_statement: P<Node>| {
-                        self.links
-                            .declaration_links
-                            .get(declaration)
-                            .is_visible
-                            .set(Tristate::True);
-                        let set = aliases_to_make_visible_set.get_or_insert_with(Vec::new);
-                        let id = ast::get_node_id(declaration);
-                        match set.iter_mut().find(|(k, _)| *k == id) {
-                            Some(entry) => entry.1 = aliasing_statement,
-                            None => set.push((id, aliasing_statement)),
-                        }
-                    })
-                } else {
-                    Box::new(noop_add_visible_alias)
+            let mut add_visible_alias =
+                |c: &mut Checker, declaration: P<Node>, aliasing_statement: P<Node>| {
+                    if !should_compute_alias_to_make_visible {
+                        return;
+                    }
+                    c.emit_resolver_links.visible.insert(declaration, true);
+                    let set = aliases_to_make_visible_set.get_or_insert_with(Vec::new);
+                    let id = ast::get_node_id(declaration);
+                    match set.iter_mut().find(|(k, _)| *k == id) {
+                        Some(entry) => entry.1 = aliasing_statement,
+                        None => set.push((id, aliasing_statement)),
+                    }
                 };
 
             let declarations = symbol.declarations().to_vec();
@@ -517,7 +510,7 @@ impl EmitResolver {
                         && !ast::has_syntactic_modifier(any_import_syntax, ModifierFlags::Export) && // import clause without export
                             self.is_declaration_visible(c, any_import_syntax.parent())
                     {
-                        add_visible_alias(declaration, any_import_syntax);
+                        add_visible_alias(c, declaration, any_import_syntax);
                         continue;
                     }
                     if ast::is_variable_declaration(declaration) {
@@ -526,7 +519,7 @@ impl EmitResolver {
                             && !ast::has_syntactic_modifier(variable_statement, ModifierFlags::Export) // unexported variable statement
                             && self.is_declaration_visible(c, variable_statement.parent())
                         {
-                            add_visible_alias(declaration, variable_statement);
+                            add_visible_alias(c, declaration, variable_statement);
                             continue;
                         }
                     }
@@ -534,7 +527,7 @@ impl EmitResolver {
                         && !ast::has_syntactic_modifier(declaration, ModifierFlags::Export)
                         && self.is_declaration_visible(c, declaration.parent())
                     {
-                        add_visible_alias(declaration, declaration);
+                        add_visible_alias(c, declaration, declaration);
                         continue;
                     }
                     if ast::is_binding_element(declaration) {
@@ -554,7 +547,7 @@ impl EmitResolver {
                                     // check if the thing containing the variable statement is visible (ie, the file)
                                     let p5 = p4.parent();
                                     if p5.is_some() && self.is_declaration_visible(c, p5) {
-                                        add_visible_alias(declaration, p4);
+                                        add_visible_alias(c, declaration, p4);
                                         continue;
                                     }
                                 }
@@ -580,7 +573,7 @@ impl EmitResolver {
                             if !self.is_declaration_visible(c, variable_statement.parent()) {
                                 return None; // not visible
                             }
-                            add_visible_alias(declaration, variable_statement);
+                            add_visible_alias(c, declaration, variable_statement);
                             continue;
                         }
                     }
@@ -1144,23 +1137,26 @@ impl EmitResolver {
     }
 
     // emitresolver.go:869
-    pub fn set_referenced_import_declaration(
-        &self,
-        _c: &mut Checker,
-        node: P<Node>,
-        ref_: P<Node>,
-    ) {
-        self.links.jsx_links.get(node).import_ref.set(Some(ref_));
+    #[expect(
+        clippy::unused_self,
+        reason = "The resolver API takes an instance even for checker-owned links."
+    )]
+    pub fn set_referenced_import_declaration(&self, c: &mut Checker, node: P<Node>, ref_: P<Node>) {
+        c.emit_resolver_links.jsx_links.insert(node, ref_);
     }
 
     // emitresolver.go:875
+    #[expect(
+        clippy::unused_self,
+        reason = "The resolver API takes an instance even for checker-owned links."
+    )]
     pub fn get_referenced_import_declaration(
         &self,
         c: &mut Checker,
         node: P<Node>,
     ) -> Option<P<Node>> {
         if !ast::is_parse_tree_node(node) {
-            return self.links.jsx_links.get(node).import_ref.get();
+            return c.emit_resolver_links.jsx_links.get(&node).copied();
         }
 
         let symbol = c.get_referenced_value_or_alias_symbol(node);
@@ -1268,9 +1264,9 @@ impl EmitResolver {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: &'static dyn SymbolTracker,
+        tracker: Rc<dyn SymbolTracker>,
     ) -> Option<P<Node>> {
-        let emit_context = self.emit_context;
+        let emit_context = &self.emit_context;
         let Some(original) = emit_context.parse_node(Some(signature_declaration)) else {
             return Some(emit_context.factory.new_keyword_type_node(Kind::AnyKeyword));
         };
@@ -1294,9 +1290,9 @@ impl EmitResolver {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: &'static dyn SymbolTracker,
+        tracker: Rc<dyn SymbolTracker>,
     ) -> Option<Vec<P<Node>>> {
-        let emit_context = self.emit_context;
+        let emit_context = &self.emit_context;
         let original = emit_context.parse_node(Some(signature_declaration))?;
 
         let request_node_builder = self.node_builder(c);
@@ -1324,9 +1320,9 @@ impl EmitResolver {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: &'static dyn SymbolTracker,
+        tracker: Rc<dyn SymbolTracker>,
     ) -> Option<P<Node>> {
-        let emit_context = self.emit_context;
+        let emit_context = &self.emit_context;
         if emit_context.parse_node(Some(declaration)).is_none() {
             return Some(emit_context.factory.new_keyword_type_node(Kind::AnyKeyword));
         }
@@ -1350,9 +1346,9 @@ impl EmitResolver {
         &self,
         c: &mut Checker,
         node: P<Node>,
-        tracker: &'static dyn SymbolTracker,
+        tracker: Rc<dyn SymbolTracker>,
     ) -> Option<P<Node>> {
-        let emit_context = self.emit_context;
+        let emit_context = &self.emit_context;
         let node = emit_context.parse_node(Some(node)).unwrap();
         let symbol = c.get_symbol_of_declaration(node).unwrap();
         // Go checks `t == nil` here ("TODO: How!? Maybe this should be a panic. All symbols should have a type."); the
@@ -1385,7 +1381,7 @@ impl EmitResolver {
         if !t.flags().intersects(TypeFlags::Literal) {
             return None; // non-literal type
         }
-        match t.as_literal_type().value.get() {
+        match t.as_literal_type().value() {
             Some(LiteralValue::String(value)) => {
                 Some(f.new_string_literal(value, TokenFlags::None))
             }
@@ -1431,9 +1427,9 @@ impl EmitResolver {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: &'static dyn SymbolTracker,
+        tracker: Rc<dyn SymbolTracker>,
     ) -> Option<P<Node>> {
-        let emit_context = self.emit_context;
+        let emit_context = &self.emit_context;
         let Some(expression) = emit_context.parse_node(Some(expression)) else {
             return Some(emit_context.factory.new_keyword_type_node(Kind::AnyKeyword));
         };
@@ -1450,6 +1446,10 @@ impl EmitResolver {
     }
 
     // emitresolver.go:1061
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "Use the same owned tracker interface for every declaration builder entry point, including those that emit multiple signatures."
+    )]
     pub fn create_late_bound_index_signatures(
         &self,
         c: &mut Checker,
@@ -1457,9 +1457,9 @@ impl EmitResolver {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: &'static dyn SymbolTracker,
+        tracker: Rc<dyn SymbolTracker>,
     ) -> Vec<P<Node>> {
-        let emit_context = self.emit_context;
+        let emit_context = &self.emit_context;
         let container = emit_context.parse_node(Some(container)).unwrap();
 
         let sym = container.symbol().unwrap();
@@ -1483,7 +1483,7 @@ impl EmitResolver {
                 continue;
             }
             for info in info_list {
-                if info.declaration.get().is_some() {
+                if info.declaration.is_some() {
                     continue;
                 }
                 if info == c.any_base_type_index_info {
@@ -1539,7 +1539,7 @@ impl EmitResolver {
                             let static_modifier = f.new_modifier(Kind::StaticKeyword);
                             let mut mods: Option<Vec<P<Node>>> =
                                 if is_static { Some(vec![static_modifier]) } else { None };
-                            if info.is_readonly.get() {
+                            if info.is_readonly {
                                 mods.get_or_insert_with(Vec::new)
                                     .push(f.new_modifier(Kind::ReadonlyKeyword));
                             }
@@ -1558,7 +1558,7 @@ impl EmitResolver {
                                     enclosing_declaration,
                                     flags,
                                     internal_flags,
-                                    Some(tracker),
+                                    Some(Rc::clone(&tracker)),
                                 ),
                                 None,
                             );
@@ -1573,7 +1573,7 @@ impl EmitResolver {
                     enclosing_declaration,
                     flags,
                     internal_flags,
-                    Some(tracker),
+                    Some(Rc::clone(&tracker)),
                 );
                 if let Some(n) = node
                     && is_static
@@ -1779,9 +1779,9 @@ impl EmitResolver {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: &'static dyn SymbolTracker,
+        tracker: Rc<dyn SymbolTracker>,
     ) -> Option<P<Node>> {
-        let emit_context = self.emit_context;
+        let emit_context = &self.emit_context;
         let type_node = emit_context.parse_node(Some(type_node)).unwrap();
 
         let request_node_builder = self.node_builder(c);

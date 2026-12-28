@@ -1,6 +1,9 @@
 //! Non-function declarations of `relater.go`.
 
+#![forbid(unsafe_code)]
+
 use std::fmt::Display;
+use std::num::NonZeroU32;
 
 use crate::direct_bitflags as bitflags;
 
@@ -99,13 +102,30 @@ impl From<P<Type>> for RecursionId {
     }
 }
 
+/// Selects a cache and its relater pool in the current checker. These
+/// discriminants also index the work census.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Relation {
+    #[default]
+    Assignable,
+    Comparable,
+    Subtype,
+    StrictSubtype,
+    Identity,
+}
+
+impl Relation {
+    pub(crate) const COUNT: usize = Self::Identity as usize + 1;
+}
+
 /// Go's relation cache, `map[CacheHashKey]RelationComparisonResult`, in two tables by key form (see `RelationKey`).
 #[derive(Default)]
-pub struct Relation {
+pub(crate) struct RelationTable {
     /// `RelationKey::Pair` keys: each slot is `key << RELATION_RESULT_BITS | result bits` (8 bytes).
-    pub(crate) pairs: RefCell<hashbrown::HashTable<u64>>,
+    pub(crate) pairs: hashbrown::HashTable<u64>,
     /// `RelationKey::Hashed` keys -> result bits.
-    pub(crate) hashed: RefCell<FxHashMap<PackedHashKey, u8>>,
+    pub(crate) hashed: FxHashMap<PackedHashKey, u8>,
 }
 
 /// The places in a list of properties that a walk visits, in order (`Checker::pick_properties`).
@@ -225,10 +245,10 @@ pub trait Discriminator {
     fn matches(&mut self, c: &mut Checker, index: usize, t: P<Type>) -> bool; // True if index-th discriminator matches the given type
 }
 
-#[derive(Default, Clone)]
+#[derive(Default, Clone, Copy)]
 pub struct ErrorState {
     pub(crate) error_chain: Option<P<ErrorChain>>,
-    pub(crate) related_info: Vec<P<Diagnostic>>,
+    pub(crate) related_head: Option<NonZeroU32>,
 }
 
 pub struct ErrorChain {
@@ -237,65 +257,172 @@ pub struct ErrorChain {
     pub(crate) args: Vec<String>,
 }
 
-/// An entry of a relater's source or target stack: the type, and the recursion identity of its recursion identity
-/// target once a deeply-nested test has computed it (`is_deeply_nested_on_stack`; 0 before).
+/// An intersection matches an identity of any constituent. Keep its target until
+/// a walk actually asks about it, so computing identity preserves Go's order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RecursionTarget {
+    Empty,
+    Node(P<Node>),
+    Symbol(P<Symbol>),
+    Type(P<Type>),
+    Intersection(P<Type>),
+}
+
+impl From<RecursionId> for RecursionTarget {
+    #[inline]
+    fn from(id: RecursionId) -> Self {
+        match id {
+            RecursionId::Node(p) => Self::Node(p),
+            RecursionId::Symbol(p) => Self::Symbol(p),
+            RecursionId::Type(p) => Self::Type(p),
+        }
+    }
+}
+
+const _: () = assert!(!tsrs_core::COMPRESSED_PTRS || std::mem::size_of::<RecursionTarget>() == 8);
+
 pub struct RelaterStackEntry {
     pub(crate) t: P<Type>,
-    pub(crate) identity_key: Cell<u64>,
+    pub(crate) identity: RecursionTarget,
 }
 
 impl RelaterStackEntry {
     pub(crate) fn new(t: P<Type>) -> RelaterStackEntry {
-        RelaterStackEntry { t, identity_key: Cell::new(0) }
+        RelaterStackEntry { t, identity: RecursionTarget::Empty }
     }
+}
+
+/// The pending keys and both recursion paths change together. Release their
+/// guard before entering a recursive comparison or inference action.
+#[derive(Default)]
+pub(crate) struct RecursionStacks<T> {
+    pub(crate) pending: T,
+    pub(crate) source: Vec<RelaterStackEntry>,
+    pub(crate) target: Vec<RelaterStackEntry>,
+    pub(crate) expanding: ExpandingFlags,
+}
+
+impl<T> RecursionStacks<T> {
+    pub(crate) fn clear_paths(&mut self) {
+        self.source.clear();
+        self.target.clear();
+        self.expanding = ExpandingFlags::None;
+    }
+}
+
+/// Pending relation keys and the lookup table that mirrors a long stack.
+/// Borrow them together so a push or reset uses one checked write guard.
+#[derive(Default)]
+pub(crate) struct MaybeStack {
+    pub(crate) keys: Vec<RelationKey>,
+    pub(crate) set: Set<RelationKey>,
 }
 
 /// Go `Relater`. An arena handle (`P<Relater>`, pooled through `Checker::free_relater` like Go); the `c` field is
 /// dropped and every method takes `c: &mut Checker`.
 #[derive(Default)]
 pub struct Relater {
-    pub(crate) relation: Cell<Option<P<Relation>>>,
-    pub(crate) error_node: Cell<Option<P<Node>>>,
-    pub(crate) error_chain: Cell<Option<P<ErrorChain>>>,
-    pub(crate) related_info: RefCell<Vec<P<Diagnostic>>>,
-    pub(crate) maybe_keys: RefCell<Vec<RelationKey>>,
-    pub(crate) maybe_keys_set: RefCell<Set<RelationKey>>,
-    pub(crate) source_stack: RefCell<Vec<RelaterStackEntry>>,
-    pub(crate) target_stack: RefCell<Vec<RelaterStackEntry>>,
-    pub(crate) maybe_count: Cell<usize>,
-    pub(crate) source_depth: Cell<usize>,
-    pub(crate) target_depth: Cell<usize>,
-    pub(crate) expanding_flags: Cell<ExpandingFlags>,
-    pub(crate) overflow: Cell<bool>,
+    this: std::sync::OnceLock<P<Self>>,
+    pub(crate) relation: Relation,
+    pub(crate) error_node: tsrs_core::SharedCell<Option<P<Node>>>,
+    pub(crate) error_chain: tsrs_core::SharedCell<Option<P<ErrorChain>>>,
+    // A branch can restore an earlier head and append more diagnostics. Keep
+    // every branch intact until all snapshots of this comparison are gone.
+    pub(crate) related_head: tsrs_core::SharedCell<Option<NonZeroU32>>,
+    related_info: tsrs_core::FrozenCell<Vec<(Option<NonZeroU32>, P<Diagnostic>)>>,
+    related_info_used: tsrs_core::SharedCell<bool>,
+    pub(crate) stacks: tsrs_core::FrozenCell<RecursionStacks<MaybeStack>>,
+    pub(crate) overflow: tsrs_core::SharedCell<bool>,
     // A remaining budget, not a collection length: Go keeps decrementing it
     // below zero while unwinding a relation and treats every value <= 0 as exhausted.
-    pub(crate) relation_count: Cell<isize>,
-    pub(crate) next: Cell<Option<P<Relater>>>,
-    // The `'static` comparers that wrap this relater's methods (Go passes the method values). They capture only the
-    // relater handle (and the intersection state), so they are built once per relater instead of leaking one per call.
-    worker_comparer: Cell<Option<TypeComparer>>,
-    pub(crate) signature_comparers: RefCell<Vec<(IntersectionState, TypeComparer)>>,
+    pub(crate) relation_count: tsrs_core::SharedCell<isize>,
+    pub(crate) next: tsrs_core::SharedCell<Option<P<Relater>>>,
 }
 
 impl Relater {
-    /// The arena handle of this relater, for closures that must be `'static` (`TypeComparer`), where Go passes
-    /// `r.isRelatedToWorker` & co. as values.
-    pub(crate) fn as_p(&self) -> P<Relater> {
-        // SAFETY: relaters are only created with `P::new` (`Checker::get_relater`) and never freed or moved.
-        unsafe { P::from_arena(&*std::ptr::from_ref::<Relater>(self)) }
+    pub(crate) fn alloc(relation: Relation) -> P<Self> {
+        let relater = P::new(Self { relation, ..Self::default() });
+        relater.this.set(relater).unwrap();
+        relater
     }
 
-    /// `type_comparer` over `r.isRelatedToWorker`.
-    pub(crate) fn worker_comparer(&self) -> TypeComparer {
-        if let Some(f) = self.worker_comparer.get() {
-            return f;
+    pub(crate) fn push_related_info(&self, diagnostic: P<Diagnostic>) {
+        let mut entries = self.related_info.borrow_mut();
+        // Heads are one-based. None denotes an empty branch.
+        let index = u32::try_from(entries.len()).expect("too many related diagnostics");
+        let head = NonZeroU32::MIN.checked_add(index).expect("too many related diagnostics");
+        entries.push((self.related_head.get(), diagnostic));
+        self.related_info_used.set(true);
+        self.related_head.set(Some(head));
+    }
+
+    pub(crate) fn collect_related_info(&self) -> Vec<P<Diagnostic>> {
+        let mut head = self.related_head.get();
+        let mut result = Vec::new();
+        if head.is_some() {
+            let entries = self.related_info.borrow();
+            while let Some(index) = head {
+                let (previous, diagnostic) = entries[index.get() as usize - 1];
+                result.push(diagnostic);
+                head = previous;
+            }
+            result.reverse();
         }
-        let r = self.as_p();
-        let f = type_comparer(move |c, s, t, report_errors| {
-            r.is_related_to_worker(c, s, t, report_errors)
-        });
-        self.worker_comparer.set(Some(f));
-        f
+        result
+    }
+
+    pub(crate) fn clear_related_info(&self) {
+        // Restoring an empty snapshot can hide previously appended entries.
+        if self.related_info_used.get() {
+            let mut entries = self.related_info.borrow_mut();
+            self.related_head.set(None);
+            entries.clear();
+            self.related_info_used.set(false);
+        }
+    }
+
+    /// Both Go comparer methods call isRelatedToEx with the same flags.
+    /// Only a signature comparison can carry an outer intersection state.
+    #[inline]
+    pub(crate) fn comparer(&self, state: IntersectionState) -> TypeComparison {
+        // Keep the public flags and hashed key at their original width.
+        const _: () = assert!(IntersectionState::all().bits() <= u8::MAX as u32);
+        let bits = u8::try_from(state.bits()).expect("intersection state fits in one byte");
+        TypeComparison::Related(*self.this.get().expect("a pooled relater"), bits)
+    }
+}
+
+/// The hot inference and signature paths carry the operation directly.
+/// Only an external callback needs storage for a trait object.
+#[derive(Clone, Copy)]
+pub(crate) enum TypeComparison {
+    Assignable,
+    Related(P<Relater>, u8),
+    External(P<TypeComparer>),
+}
+
+impl TypeComparison {
+    #[inline]
+    pub(crate) fn compare(
+        self,
+        c: &mut Checker,
+        source: P<Type>,
+        target: P<Type>,
+        report_errors: bool,
+    ) -> Ternary {
+        match self {
+            Self::Assignable => c.compare_types_assignable_worker(source, target, report_errors),
+            Self::Related(r, state) => r.is_related_to_ex(
+                c,
+                source,
+                target,
+                RecursionFlags::Both,
+                report_errors,
+                None,
+                IntersectionState::from_bits_retain(u32::from(state)),
+            ),
+            Self::External(callback) => callback.get()(c, source, target, report_errors),
+        }
     }
 }
 

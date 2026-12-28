@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use tsrs_core::SharedCell as Cell;
 use tsrs_core::ptr::*;
 
 struct Thing {
@@ -23,17 +23,36 @@ fn identity_and_mutation() {
 }
 
 #[test]
+fn pointer_pair_keeps_both_referents_through_publication() {
+    type Pair = PointerPair<u16, u64>;
+    let direct = P::new(71u16);
+    let indirect = P::new(89u64);
+    let cell = Cell::<Pair>::default();
+    if !tsrs_core::COMPRESSED_PTRS {
+        assert_eq!(std::mem::size_of_val(&cell), std::mem::size_of::<usize>());
+    }
+    assert!(matches!(cell.get(), Pair::Direct(None)));
+    cell.set(Pair::Direct(Some(direct)));
+    let Pair::Direct(Some(first)) = cell.replace(Pair::Indirect(indirect)) else {
+        panic!("lost direct pointer");
+    };
+    assert_eq!(first, direct);
+    assert_eq!(*first, 71);
+    let Pair::Indirect(second) = cell.take() else {
+        panic!("lost indirect pointer");
+    };
+    assert_eq!(second, indirect);
+    assert_eq!(*second, 89);
+    assert!(matches!(cell.get(), Pair::Direct(None)));
+}
+
+#[test]
 fn slices_and_strings() {
     let s = alloc_slice(&[1, 2, 3]);
     assert_eq!(s, &[1, 2, 3]);
     let v = alloc_vec(vec![String::from("a"), String::from("b")]);
     assert_eq!(v.len(), 2);
     assert_eq!(alloc_str("hello"), "hello");
-    let mut builder = ArenaStringBuilder::with_capacity(2);
-    builder.push_str("hello");
-    builder.push(' ');
-    builder.push_str("🦀");
-    assert_eq!(builder.into_str(), "hello 🦀");
 }
 
 #[test]
@@ -52,16 +71,16 @@ fn thin_slices_keep_identity() {
         [0usize, 1, 3, u16::MAX as usize - 1, u16::MAX as usize, u16::MAX as usize + 1, 200_000]
     {
         let s: &'static [u32] = Box::leak((0..len as u32).collect::<Vec<_>>().into_boxed_slice());
-        let c = SliceCell::new(s);
+        let c = ThinSliceCell::new(s);
         assert!(std::ptr::eq(c.get(), s), "len {len}");
-        let o: OptionSliceCell<u32> = OptionSliceCell::default();
+        let o: OptionThinSliceCell<u32> = OptionThinSliceCell::default();
         o.set(Some(s));
         assert!(std::ptr::eq(o.get().unwrap(), s), "len {len}");
         o.set(None);
         assert_eq!(o.get(), None);
     }
     let empty: &'static [u64] = &[];
-    assert!(std::ptr::eq(SliceCell::new(empty).get(), empty));
+    assert!(std::ptr::eq(ThinSliceCell::new(empty).get(), empty));
 }
 
 #[test]
@@ -70,7 +89,63 @@ fn packed_str() {
     assert!(std::ptr::eq(PackedStr::new(short).as_str(), short));
     assert_eq!(PackedStr::new("").as_str(), "");
     let long: &'static str = Box::leak("x".repeat(u16::MAX as usize + 3).into_boxed_str());
-    assert_eq!(PackedStr::new(long).as_str(), long);
-    let exact: &'static str = Box::leak("é".repeat(u16::MAX as usize / 2 + 1).into_boxed_str());
-    assert_eq!(PackedStr::new(exact).as_str(), exact);
+    assert!(std::ptr::eq(PackedStr::new(long).as_str(), long));
+    let exact: &'static str = Box::leak(("é".repeat(u16::MAX as usize / 2) + "x").into_boxed_str());
+    assert!(std::ptr::eq(PackedStr::new(exact).as_str(), exact));
+
+    let cell = Cell::new(PackedStr::new(short));
+    assert!(std::ptr::eq(cell.replace(PackedStr::new(long)).as_str(), short));
+    assert!(std::ptr::eq(cell.get().as_str(), long));
+    cell.set(PackedStr::new(exact));
+    assert!(std::ptr::eq(cell.get().as_str(), exact));
+}
+
+#[test]
+fn overflow_descriptors_outlive_the_allocating_region() {
+    static ITEMS: [u16; 1 << 16] = [17; 1 << 16];
+    let long: &'static str = Box::leak("x".repeat(1 << 16).into_boxed_str());
+    let (text, slice) = {
+        let region = tsrs_core::arena::Region::new_scratch(4096);
+        let _entered = region.enter();
+        (PackedStr::new(long), ThinSlice::new(&ITEMS))
+    };
+    assert!(std::ptr::eq(text.as_str(), long));
+    let items: &[u16] = &ITEMS;
+    assert!(std::ptr::eq(slice.get(), items));
+}
+
+#[test]
+fn tagged_link_replaces_flags_and_target_together() {
+    type Link = TaggedLink<u16, u64, { 1 << 29 }>;
+    let parent = P::new(71u16);
+    let record = P::new(89u64);
+    let empty = Link::new(0, PointerPair::Direct(None));
+    let cell = Cell::new(empty);
+    if tsrs_core::COMPRESSED_PTRS {
+        assert_eq!(std::mem::size_of_val(&cell), 8);
+        assert_eq!(std::mem::size_of::<Link>(), 8);
+    }
+    cell.set(Link::new(1 << 31, PointerPair::Direct(Some(parent))));
+    let old = cell.replace(Link::new(0x25, PointerPair::Indirect(record)));
+    assert_eq!(old.flags(), 1 << 31);
+    assert!(matches!(old.target(), PointerPair::Direct(Some(p)) if *p == 71));
+    let mut snapshot = cell.get();
+    assert_eq!(snapshot.flags(), 0x25);
+    snapshot.set_flags(snapshot.flags() | (1 << 30));
+    cell.set(snapshot);
+    let tail = cell.replace(empty);
+    assert_eq!(tail.flags(), (1 << 30) | 0x25);
+    assert_eq!(*tail.indirect().unwrap(), 89);
+    assert!(matches!(cell.get().target(), PointerPair::Direct(None)));
+}
+
+#[test]
+fn link_flags_cannot_forge_a_different_pointer_type() {
+    type Link = TaggedLink<u16, u64, 1>;
+    let direct = P::new(17u16);
+    let target = PointerPair::Direct(Some(direct));
+    assert!(std::panic::catch_unwind(|| Link::new(1, target)).is_err());
+    let mut link = Link::new(0, target);
+    assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| link.set_flags(1))).is_err());
+    assert!(matches!(link.target(), PointerPair::Direct(Some(p)) if p == direct));
 }

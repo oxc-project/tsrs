@@ -16,12 +16,19 @@ fn case() -> PathBuf {
 }
 
 fn tsrs(args: &[&str]) -> String {
+    tsrs_with_pool(args, None)
+}
+
+fn tsrs_with_pool(args: &[&str], workers: Option<&str>) -> String {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_tsrs"));
     cmd.current_dir(case()).args(["-p", ".", "--pretty", "false"]).args(args);
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("TSRS_") {
             cmd.env_remove(name);
         }
+    }
+    if let Some(width) = workers {
+        cmd.env("RAYON_NUM_THREADS", width);
     }
     let out = cmd.output().unwrap();
     assert_eq!(out.status.code(), Some(2), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
@@ -46,5 +53,16 @@ fn fast_checkers_do_not_share_a_return_type_that_reported_diagnostics() {
                 "--checkerAssignment {assignment}"
             );
         }
+    }
+}
+
+#[test]
+fn two_checkers_report_the_same_diagnostics_with_different_parser_pool_widths() {
+    let expected = std::fs::read_to_string(case().join("expected.txt")).unwrap();
+    // Under capacity the driver needs dedicated workers. A wider parser pool
+    // must dispatch exactly the two requested checker indices.
+    for width in ["1", "2", "4"] {
+        let args = ["--fast", "--noEmit", "--checkers", "2", "--checkerAssignment", "random:34"];
+        assert_eq!(tsrs_with_pool(&args, Some(width)), expected, "parser pool width {width}");
     }
 }

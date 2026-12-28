@@ -155,7 +155,7 @@ fn is_type_readonly_object(
         if !info.is_readonly() {
             return Readonlyness::Mutable;
         }
-        let Some(value_type) = info.value_type.get() else {
+        let Some(value_type) = info.value_type else {
             continue;
         };
         if value_type == t || seen_types.contains(&value_type) {

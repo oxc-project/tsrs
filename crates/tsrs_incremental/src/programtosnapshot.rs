@@ -18,26 +18,16 @@ use crate::snapshot::{
 
 // programtosnapshot.go:16
 pub fn program_to_snapshot(
-    program: &'static CompilerProgram,
-    old_program: Option<P<Program>>,
+    program: &CompilerProgram,
+    old_program: Option<&Program>,
     hash_with_text: bool,
-) -> P<Snapshot> {
-    program_to_snapshot_with_options(program, old_program, hash_with_text, true)
-}
-
-pub fn program_to_snapshot_with_options(
-    program: &'static CompilerProgram,
-    old_program: Option<P<Program>>,
-    hash_with_text: bool,
-    include_ambient_references: bool,
-) -> P<Snapshot> {
+) -> Arc<Snapshot> {
     if let Some(old_program) = old_program
-        && old_program.program.is_some_and(|p| std::ptr::eq(p, program))
+        && old_program.compiler_program().is_some_and(|p| std::ptr::eq(p, program))
     {
-        return old_program.snapshot;
+        return Arc::clone(&old_program.snapshot);
     }
-    // Recycled: a watch session frees the snapshot it replaces (`Program::drop_replaced`).
-    let snapshot = P::new_recycled(Snapshot {
+    let snapshot = Arc::new(Snapshot {
         hash_with_text,
         file_order: program.get_source_files().iter().map(|file| file.path().clone()).collect(),
         ..Default::default()
@@ -47,8 +37,7 @@ pub fn program_to_snapshot_with_options(
     let mut to = ToProgramSnapshot {
         program,
         old_program,
-        snapshot,
-        include_ambient_references,
+        snapshot: &snapshot,
         global_file_removed: false,
         has_deleted_files: false,
         global_scope_lost: false,
@@ -78,11 +67,10 @@ struct FileChange {
     declares_interface_before_or_after: bool,
 }
 
-struct ToProgramSnapshot {
-    program: &'static CompilerProgram,
-    old_program: Option<P<Program>>,
-    snapshot: P<Snapshot>,
-    include_ambient_references: bool,
+struct ToProgramSnapshot<'a> {
+    program: &'a CompilerProgram,
+    old_program: Option<&'a Program>,
+    snapshot: &'a Snapshot,
     global_file_removed: bool,
     // Files of the old state that the new program does not have (compute_program_file_changes).
     has_deleted_files: bool,
@@ -135,11 +123,11 @@ pub fn global_file_order_changed(old_snapshot: &Snapshot, new_snapshot: &Snapsho
     false
 }
 
-impl ToProgramSnapshot {
+impl ToProgramSnapshot<'_> {
     // programtosnapshot.go:50
     fn reuse_from_old_program(&self) {
         if let Some(old_program) = self.old_program {
-            let old = old_program.snapshot;
+            let old = &old_program.snapshot;
             if self.snapshot.options().composite.is_true() {
                 self.snapshot
                     .latest_changed_dts_file
@@ -181,7 +169,7 @@ impl ToProgramSnapshot {
 
     // programtosnapshot.go:75
     fn compute_program_file_changes(&mut self) {
-        let old = self.old_program.map(|p| p.snapshot);
+        let old = self.old_program.map(|p| p.snapshot.as_ref());
         let can_copy_semantic_diagnostics = old.is_some_and(|old| {
             !tsrs_tsoptions::compiler_options_affect_semantic_diagnostics(
                 Some(&old.options()),
@@ -209,12 +197,12 @@ impl ToProgramSnapshot {
                 == old.unwrap().options().skip_default_lib_check.is_true();
 
         let files = self.program.get_source_files();
-        let old_options = old.map(|old| old.options());
+        let old_options = old.map(Snapshot::options);
         let ambient_module_files_by_checker = AmbientModuleFilesByChecker::default();
         // Files of the old state that the new program does not have.
         let mut deleted_files: rustc_hash::FxHashSet<Path> = rustc_hash::FxHashSet::default();
         if let Some(old) = old
-            && !self.old_program.and_then(|p| p.program).is_some_and(|old_program| {
+            && !self.old_program.and_then(Program::compiler_program).is_some_and(|old_program| {
                 same_file_paths(old_program, self.program, old.file_infos.size())
             })
         {
@@ -229,7 +217,7 @@ impl ToProgramSnapshot {
         self.has_deleted_files = !deleted_files.is_empty();
         // The file of each path in the old compiler program, to reuse the versions of the files the new program shares
         // with it (`reused_version`).
-        let old_compiler_program = self.old_program.and_then(|p| p.program);
+        let old_compiler_program = self.old_program.and_then(Program::compiler_program);
         let shared_ambient_paths = SharedAmbientPaths::default();
         // tsrs-only: in a program `reuse_program` made from the old state's program, the files it did not reparse keep
         // their references. A file's references are the files declaring the module symbols of its imports and module
@@ -579,7 +567,7 @@ impl ToProgramSnapshot {
         let Some(old_program) = self.old_program else {
             return;
         };
-        if !global_file_order_changed(&old_program.snapshot, &self.snapshot) {
+        if !global_file_order_changed(&old_program.snapshot, self.snapshot) {
             return;
         }
         for &file in self.program.get_source_files() {
@@ -834,7 +822,7 @@ fn checker_references_of(
 // an unchanged file then allocates nothing (on the 38k-file codebase every file references the ~390 files declaring
 // ambient modules, ~15 M paths in all).
 fn referenced_files_of(
-    program: &'static CompilerProgram,
+    program: &CompilerProgram,
     file: P<SourceFile>,
     checker_references: CheckerReferences,
     old: Option<&std::sync::Arc<RefSet>>,
@@ -1030,7 +1018,7 @@ fn references_equal(
 // programtosnapshot.go:339
 fn repopulate_diagnostics_of_file(
     diags: &DiagnosticsCache,
-    p: &'static CompilerProgram,
+    p: &CompilerProgram,
     file: P<SourceFile>,
 ) -> DiagnosticsCache {
     if let Some(diagnostics) = diags.diagnostics() {
@@ -1048,7 +1036,7 @@ fn repopulate_diagnostics_of_file(
 // programtosnapshot.go:353
 fn repopulate_diagnostics_list(
     diags: &[P<Diagnostic>],
-    p: &'static CompilerProgram,
+    p: &CompilerProgram,
     file: P<SourceFile>,
 ) -> Option<Vec<P<Diagnostic>>> {
     let mut changed = false;
@@ -1077,7 +1065,7 @@ fn repopulate_diagnostics_list(
 // programtosnapshot.go:375
 fn repopulate_diagnostic_message_chain(
     chain: &[P<Diagnostic>],
-    p: &'static CompilerProgram,
+    p: &CompilerProgram,
     file: P<SourceFile>,
 ) -> Option<Vec<P<Diagnostic>>> {
     if chain.is_empty() {
@@ -1086,7 +1074,7 @@ fn repopulate_diagnostic_message_chain(
     let mut changed = false;
     let mut result = Vec::with_capacity(chain.len());
     for &c in chain {
-        if let Some(info) = c.repopulate_info() {
+        if let Some(info) = c.repopulate_info().as_deref() {
             // Convert to buildInfoDiagnosticWithFileName and repopulate
             let mut b = BuildInfoDiagnosticWithFileName {
                 pos: c.pos().unwrap_or(0),
@@ -1136,7 +1124,7 @@ fn ast_diag_to_build_info_diag(d: P<Diagnostic>) -> BuildInfoDiagnosticWithFileN
         message_text: d.message_text().to_string(),
         message_key: d.message_key().0.to_string(),
         message_args: d.message_args().to_vec(),
-        repopulate_info: d.repopulate_info().cloned(),
+        repopulate_info: d.repopulate_info().as_deref().cloned(),
         ..Default::default()
     };
     b.message_chain

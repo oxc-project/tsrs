@@ -1,27 +1,23 @@
 //! Non-function declarations of nodebuilder.go, nodebuilderimpl.go and nodebuilderscopes.go (the node builder data
 //! model). See docs/CHECKER.md, "Node builder".
 
-use std::cell::OnceCell;
-
 use tsrs_ast::{NodeFactory, VisitFn};
 use tsrs_core::collections::{CopyOnWriteMap, CopyOnWriteSet};
-use tsrs_module::ModeAwareCacheKey;
+use tsrs_core::tspath::Path;
 
 use crate::*;
+use std::rc::Rc;
 
 // nodebuilder.go
 
 /// Go `NodeBuilder`: the public entry points (`TypeToTypeNode`, `SymbolToEntityName`, …) that push/pop a
 /// `NodeBuilderContext` around a `NodeBuilderImpl` call.
 ///
-/// An arena handle (`P<NodeBuilder>`, `&self` methods), because the checker caches one
-/// (`Checker::type_to_string_nodebuilder`) and serialization re-enters it (a diagnostic reported during lazy
+/// The checker caches a shared builder per thread
+/// (`Checker::get_node_builder`) and serialization re-enters it (a diagnostic reported during lazy
 /// resolution formats a type with the same builder, pushing a new context).
 pub struct NodeBuilder {
-    /// Go pushes `b.impl.ctx`, which is nil for the outermost call.
-    pub(crate) ctx_stack: RefCell<Vec<Option<P<NodeBuilderContext>>>>,
-    pub(crate) host: &'static dyn ModuleSpecifierGenerationHost, // Go `Host`
-    pub(crate) impl_: P<NodeBuilderImpl>,
+    pub(crate) impl_: Rc<NodeBuilderImpl>,
     pub(crate) verbosity: Cell<Option<P<VerbosityContext>>>, // nil for non-hover callers
 }
 
@@ -65,26 +61,50 @@ pub struct NodeBuilderLinks {
     pub(crate) fake_scope_for_signature_declaration: Cell<Option<&'static str>>, // If present, this is a fake scope injected into an enclosing declaration chain.
 }
 
-/// Go `module.ModeAwareCache[moduleSpecifierResult]` is `map[ModeAwareCacheKey]moduleSpecifierResult`.
+/// Keep the shared path and resolution mode as the key across requests.
 #[derive(Default)]
 pub struct NodeBuilderSymbolLinks {
-    pub(crate) specifier_cache: GoMap<ModeAwareCacheKey, ModuleSpecifierResult>,
+    pub(crate) specifier_cache: GoMap<(Path, ResolutionMode), ModuleSpecifierResult>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ModuleSpecifierResult {
-    pub(crate) specifier: &'static str,
+    pub(crate) specifier: ModuleSpecifier,
     pub(crate) import_attributes_type: Option<P<Type>>,
+}
+
+/// A module name normally comes from a literal or generated text. When there is
+/// no enclosing file the name belongs to the source file itself.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ModuleSpecifier {
+    Text(&'static str),
+    File(P<SourceFile>),
+}
+
+impl Default for ModuleSpecifier {
+    fn default() -> Self {
+        Self::Text("")
+    }
+}
+
+impl std::ops::Deref for ModuleSpecifier {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        match self {
+            Self::Text(text) => text,
+            Self::File(file) => file.file_name(),
+        }
+    }
 }
 
 /// Go `NodeBuilderContext`: the per-call state of a node builder invocation.
 ///
-/// Handled as `P<NodeBuilderContext>` (Go swaps `b.impl.ctx` pointers, `SymbolTrackerImpl` and the
+/// Handled as `Rc<NodeBuilderContext>` (Go swaps `b.impl.ctx` pointers, `SymbolTrackerImpl` and the
 /// `cloneNodeBuilderContext` restore closure hold it); every field Go assigns is a `Cell`/`RefCell`. Build
-/// with `NodeBuilderContext { …, ..NodeBuilderContext::new(host) }`.
+/// with `NodeBuilderContext { …, ..NodeBuilderContext::new(tracker) }`.
 pub struct NodeBuilderContext {
-    pub(crate) host: &'static dyn ModuleSpecifierGenerationHost, // Go `Host`
-    pub(crate) tracker: Cell<Option<&'static dyn SymbolTracker>>, // never None after NodeBuilder::enter_context
+    pub(crate) tracker: RefCell<Rc<SymbolTrackerImpl>>,
     pub(crate) approximate_length: Cell<usize>,
     pub(crate) max_truncation_length: Cell<usize>,
     pub(crate) encountered_error: Cell<bool>,
@@ -120,11 +140,13 @@ pub struct NodeBuilderContext {
 }
 
 impl NodeBuilderContext {
-    /// The Go zero value (with the one field that has no zero value).
-    pub(crate) fn new(host: &'static dyn ModuleSpecifierGenerationHost) -> NodeBuilderContext {
+    pub(crate) fn tracker(&self) -> Rc<SymbolTrackerImpl> {
+        Rc::clone(&self.tracker.borrow())
+    }
+
+    pub(crate) fn new(tracker: Rc<SymbolTrackerImpl>) -> NodeBuilderContext {
         NodeBuilderContext {
-            host,
-            tracker: Cell::new(None),
+            tracker: RefCell::new(tracker),
             approximate_length: Cell::new(0),
             max_truncation_length: Cell::new(0),
             encountered_error: Cell::new(false),
@@ -156,14 +178,14 @@ impl NodeBuilderContext {
     }
 }
 
-/// Go `NodeBuilderImpl`. An arena handle (`P<NodeBuilderImpl>`) whose methods take `&self` plus `c: &mut Checker`
+/// Go `NodeBuilderImpl`. Its methods take `&self` plus `c: &mut Checker`
 /// (Go's `ch` field is dropped: `b.ch.foo()` -> `c.foo()`).
 pub struct NodeBuilderImpl {
     // host members
     /// Go `f = e.Factory.AsNodeFactory()`: a handle to the emit context's factory (same hooks, so created nodes are
     /// marked synthesized). All factory methods take `&self`, so calls nest: `b.f.new_x(b.f.new_y())`.
     pub(crate) f: NodeFactory,
-    pub(crate) e: P<EmitContext>,
+    pub(crate) e: Rc<EmitContext>,
     pub(crate) pc: P<PseudoChecker>,
 
     // cache
@@ -171,83 +193,63 @@ pub struct NodeBuilderImpl {
     pub(crate) symbol_links: tsrs_core::LinkStore<Symbol, NodeBuilderSymbolLinks>,
 
     // state
-    pub(crate) ctx: Cell<Option<P<NodeBuilderContext>>>,
-    /// tsrs-only: how many object types `InternalFlags::ShapeText` has numbered (shapetext.rs).
-    pub(crate) shape_types: Cell<u32>,
+    pub(crate) ctx: RefCell<Option<Rc<NodeBuilderContext>>>,
 
     // reusable visitor
     /// Go's `cloneBindingNameVisitor` (visit callback `b.cloneBindingName`), kept as its callback: a `NodeVisitor`
     /// holds nothing but the callback, the factory and hooks, and a visit re-enters it, so `clone_binding_name` builds
     /// `new_node_visitor(Some(visit.clone()), Some(b.f.clone()), NodeVisitorHooks::default())` per call and runs it
     /// under `b.checker_slot.lend(c, ..)`. Set by `new_node_builder_impl`.
-    pub(crate) clone_binding_name_visitor: OnceCell<VisitFn>,
+    pub(crate) clone_binding_name_visitor: VisitFn,
 
     // symbols for synthesized identifiers, needed for e.g. inlay hints
     pub(crate) id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
 
     /// Rust only: lends the checker to visitor callbacks (`cloneBindingName`, `getExistingNodeTreeVisitor`), which
     /// Go writes as closures over `b.ch`. See `CheckerSlot`.
-    pub(crate) checker_slot: P<CheckerSlot>,
-    /// Rust only: this builder's own handle, for closures that capture `b` (`b.as_p()`). Set by `new_node_builder_impl`.
-    pub(crate) this: OnceCell<P<NodeBuilderImpl>>,
+    pub(crate) checker_slot: CheckerSlot,
+    /// Rust only: this builder's own handle, for closures that capture `b` (`b.as_rc()`). Set by `new_node_builder_impl`.
+    pub(crate) this: std::rc::Weak<NodeBuilderImpl>,
 }
 
 impl NodeBuilderImpl {
     /// Go `b.ctx` (always set while a `NodeBuilder` entry point runs).
     #[inline]
-    pub(crate) fn ctx(&self) -> P<NodeBuilderContext> {
-        self.ctx.get().unwrap()
+    pub(crate) fn ctx(&self) -> Rc<NodeBuilderContext> {
+        Rc::clone(self.ctx.borrow().as_ref().unwrap())
     }
 
-    /// `b` as a copyable handle, for closures (Go captures the `*NodeBuilderImpl`).
+    /// `b` as a shared handle, for closures (Go captures the `*NodeBuilderImpl`).
     #[inline]
-    pub(crate) fn as_p(&self) -> P<NodeBuilderImpl> {
-        *self.this.get().unwrap()
+    pub(crate) fn as_rc(&self) -> Rc<NodeBuilderImpl> {
+        self.this.upgrade().expect("node builder is alive while visiting")
     }
 }
 
-/// Rust only: gives `ast::NodeVisitor` callbacks access to the checker.
-///
-/// Go's visitor callbacks are closures over `b.ch`; a Rust `VisitFn` is a `'static` `Rc<dyn Fn(&mut
-/// NodeVisitor, P<Node>)>` and cannot capture `&mut Checker`. The code that starts a visit lends its checker
-/// for the duration (`slot.lend(c, || v.visit_node(n))`); a callback borrows it back with `slot.with(|c|
-/// ..)`, and must `lend` its own `c` again before re-entering the visitor (`slot.with(|c| { ..; slot.lend(c,
-/// || v.visit_each_child(Some(n))) })`), so every checker reference is derived from the one live above it.
-/// Like a `RefCell`, a second `with` without an intervening `lend` panics, and so does `with` outside any
-/// `lend`.
+/// Identity of a visitor borrowing a checker. The nonzero-sized field keeps
+/// simultaneously live slots distinguishable by address.
 #[derive(Default)]
 pub struct CheckerSlot {
-    ptr: Cell<Option<std::ptr::NonNull<Checker>>>,
-    in_use: Cell<bool>,
+    _identity: u8,
 }
 
+scoped_tls_hkt::scoped_thread_local!(
+    static mut ACTIVE_CHECKER: for<'a> (&'a CheckerSlot, &'a mut Checker)
+);
+
 impl CheckerSlot {
-    /// Makes `c` available to `with` while `f` runs (nests; the previous state is restored afterwards).
+    /// Nest a visitor scope. Its mutable borrow is restored on return or unwind.
     pub fn lend<R>(&self, c: &mut Checker, f: impl FnOnce() -> R) -> R {
-        let saved =
-            (self.ptr.replace(Some(std::ptr::NonNull::from(c))), self.in_use.replace(false));
-        let result = f();
-        self.ptr.set(saved.0);
-        self.in_use.set(saved.1);
-        result
+        ACTIVE_CHECKER.set((self, c), f)
     }
 
-    /// Calls `f` with the checker lent by the innermost `lend`.
+    /// Temporarily take the innermost borrow. Re-entry requires a nested lend.
     pub fn with<R>(&self, f: impl FnOnce(&mut Checker) -> R) -> R {
-        // The checker's allocations (types, symbols, caches) outlive a scratch region (one file's emit) the caller
-        // may have entered (notes/mem-emit-regions.md), and stay in the checker's own region if it has one.
         let _outer = tsrs_core::arena::escape_scratch_one_level();
-        let mut ptr = self.ptr.get().expect("CheckerSlot::with outside CheckerSlot::lend");
-        assert!(
-            !self.in_use.replace(true),
-            "CheckerSlot::with re-entered without CheckerSlot::lend"
-        );
-        // SAFETY: `ptr` comes from the `&mut Checker` passed to the innermost active `lend`, which is borrowed for
-        // the whole `lend` call and not otherwise usable while `f` runs; `in_use` guarantees that at most one
-        // reference derived from it is live (a nested `with` needs a nested `lend`, which derives from this one).
-        let result = f(unsafe { ptr.as_mut() });
-        self.in_use.set(false);
-        result
+        ACTIVE_CHECKER.with(|(slot, checker)| {
+            assert!(std::ptr::eq(self, slot), "visitor used another checker's slot");
+            f(checker)
+        })
     }
 }
 
@@ -304,13 +306,13 @@ impl modulespecifiers::CheckerShape for Checker {
 
 // nodecopy.go
 
-/// Go `recoveryBoundary`, handled as `P<recoveryBoundary>` (the wrapping tracker holds it). Fields Go sets at
+/// Go `recoveryBoundary`, handled as `Rc<RecoveryBoundary>` (the wrapping tracker holds it). Fields Go sets at
 /// construction and only reads are plain; the rest are `Cell`/`RefCell`.
 pub struct RecoveryBoundary {
-    pub(crate) ctx: P<NodeBuilderContext>,
+    pub(crate) ctx: std::rc::Weak<NodeBuilderContext>,
     pub(crate) had_error: Cell<bool>,
     pub(crate) deferred_reports: RefCell<Vec<Box<dyn FnOnce()>>>,
-    pub(crate) old_tracker: Option<&'static dyn SymbolTracker>,
+    pub(crate) old_tracker: Rc<SymbolTrackerImpl>,
     /// `finalizeBoundary` moves it back into the context (`take()`).
     pub(crate) old_tracked_symbols: RefCell<Vec<TrackedSymbolArgs>>,
     pub(crate) tracked_symbols: RefCell<Vec<TrackedSymbolArgs>>,
@@ -325,14 +327,13 @@ pub struct OriginalRecoveryScopeState {
     pub(crate) had_error: bool,
 }
 
-/// Go `wrappingTracker`, handled as `P<wrappingTracker>` and used as `&'static dyn SymbolTracker`; the
+/// Go `wrappingTracker`, handled as `Rc<WrappingTracker>` and used as `Rc<dyn SymbolTracker>`; the
 /// inherent methods are in nodecopy.rs.
 ///
-/// `markError(w.wrapped.ReportX)` passes `Some(Box::new(move || wrapped.report_x()))` with `let wrapped =
-/// self.wrapped;`.
+/// A deferred report clones the wrapped tracker so it can run after the boundary is restored.
 pub struct WrappingTracker {
-    pub(crate) wrapped: &'static dyn SymbolTracker,
-    pub(crate) bound: P<RecoveryBoundary>,
+    pub(crate) wrapped: Rc<dyn SymbolTracker>,
+    pub(crate) bound: Rc<RecoveryBoundary>,
 }
 
 impl SymbolTracker for WrappingTracker {
@@ -392,33 +393,16 @@ impl SymbolTracker for WrappingTracker {
 
 // emitresolver.go (the data; the functions are in emitresolver.rs)
 
-// Links for jsx
-#[derive(Default)]
-pub struct JSXLinks {
-    pub(crate) import_ref: Cell<Option<P<Node>>>,
-}
-
-// Links for declarations
-
-#[derive(Default)]
-pub struct DeclarationLinks {
-    pub(crate) is_visible: Cell<Tristate>, // if declaration is depended upon by exported declarations
-}
-
-#[derive(Default)]
-pub struct DeclarationFileLinks {
-    pub(crate) aliases_marked: Cell<bool>, // if file has had alias visibility marked
-}
-
-/// Go `EmitResolverLinks`: visibility and JSX links outlive a single file's emit resolver.
+/// Shared by all file resolvers using one checker. The declaration cache only
+/// contains parse nodes. Synthesized JSX keys are cleared after each file.
 #[derive(Default)]
 pub struct EmitResolverLinks {
-    pub(crate) jsx_links: tsrs_core::LinkStore<Node, JSXLinks>,
-    pub(crate) declaration_links: tsrs_core::LinkStore<Node, DeclarationLinks>,
-    pub(crate) declaration_file_links: tsrs_core::LinkStore<Node, DeclarationFileLinks>,
+    pub(crate) jsx_links: rustc_hash::FxHashMap<P<Node>, P<Node>>,
+    pub(crate) visible: rustc_hash::FxHashMap<P<Node>, bool>,
+    pub(crate) aliases_marked: rustc_hash::FxHashSet<P<Node>>,
 }
 
-/// Go `EmitResolver`, handled as `P<EmitResolver>`, a checker holder (`&self, c: &mut Checker`).
+/// Go `EmitResolver`, handled as `Rc<EmitResolver>`, a checker holder (`&self, c: &mut Checker`).
 ///
 /// Go's `checker` field is dropped and so is `checkerMu`: the exported methods that lock it in Go
 /// (`IsDeclarationVisible`, ...) are the `_exported`/unsuffixed `pub` methods, and the declaration
@@ -427,7 +411,7 @@ pub struct EmitResolverLinks {
 /// / `aliasMarkingVisitorWorker`; Rust calls those methods directly.
 pub struct EmitResolver {
     pub(crate) reference_resolver: std::cell::OnceCell<P<tsrs_binder::ReferenceResolver<Checker>>>,
-    pub(crate) emit_context: P<EmitContext>,
-    pub(crate) request_node_builder: std::cell::OnceCell<P<NodeBuilder>>,
-    pub(crate) links: P<EmitResolverLinks>,
+    pub(crate) emit_context: Rc<EmitContext>,
+    pub(crate) request_node_builder: std::cell::OnceCell<Rc<NodeBuilder>>,
+    pub(crate) checker_slot: CheckerSlot,
 }

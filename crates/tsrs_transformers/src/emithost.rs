@@ -3,11 +3,10 @@
 
 use crate::*;
 
-// NOTE: EmitHost operations must be thread-safe
+// The host stays on the checker worker that owns the file's emit context.
 // emithost.go:11
 pub trait EmitHost {
     fn options(&self) -> P<CompilerOptions>;
-    fn source_files(&self) -> &'static [P<SourceFile>];
     fn content_mapper_extension_rewrites(&self) -> Vec<tsrs_core::tspath::ExtensionRewrite>;
     fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String;
     fn use_case_sensitive_file_names(&self) -> bool;

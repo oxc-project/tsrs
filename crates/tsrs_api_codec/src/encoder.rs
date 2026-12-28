@@ -1,19 +1,19 @@
 //! Port of the pinned `tsc/internal/api/encoder/encoder.go` (hand-written part). The per-kind tables live in
 //! `generated.rs`.
 //!
-//! Ownership: everything returned here is plain bytes or [`NodeIndexTable`], whose `P<Node>` entries are valid
-//! only while the region that owns the encoded source file (its parse-cache region or the program/snapshot that
-//! keeps it alive) is alive. The codec never extends that lifetime; the session that stores a table must drop it
-//! with the snapshot/lease it was built from.
+//! The public index owns a snapshot. A session can also visit each record
+//! during the original walk for use with its live checker and printer.
 
+use crate::index::Records;
+pub use crate::index::{CachedNodeIndexTable, NodeIndexError, NodeIndexTable, NodeView};
 use std::cell::RefCell;
+use std::num::NonZeroU32;
 use std::rc::Rc;
-use std::sync::OnceLock;
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::*;
 use tsrs_core::goslices::sort_func;
-use tsrs_core::{P, TextPos, binary_search_unique_func};
+use tsrs_core::{P, TextPos};
 use tsrs_spanmap::{Feature, SpanMap};
 
 use crate::format::*;
@@ -46,57 +46,41 @@ impl std::fmt::Display for EncodeError {
 
 impl std::error::Error for EncodeError {}
 
-/// Go `NodeIndexTable`: encoder index → node (index 0 is the nil sentinel, `NodeList` records map to `None`).
-pub struct NodeIndexTable {
-    nodes: Vec<Option<P<Node>>>,
-    sorted: OnceLock<Vec<u32>>,
+/// A visitor for a caller that already has the original AST.
+///
+/// Called synchronously
+/// during encoding, once for each record including the nil sentinel and lists.
+/// Any retained AST handles still require their original owners.
+pub trait SourceVisitor: 'static {
+    fn record(&mut self, node: Option<P<Node>>);
+
+    /// The next record begins an attached `JSDoc` tree, outside the ordinary children.
+    fn attachment(&mut self) {}
+
+    /// The subtree of this wire index is complete.
+    fn finish(&mut self, _index: u32) {}
 }
 
-impl NodeIndexTable {
-    fn new(nodes: Vec<Option<P<Node>>>) -> NodeIndexTable {
-        NodeIndexTable { nodes, sorted: OnceLock::new() }
-    }
-
-    /// Go `GetIndex`, ported exactly: on the first call the non-nil indices are sorted by node id with Go's
-    /// `slices.SortFunc` (pdqsort, `tsrs_core::goslices::sort_func`), assigning ids lazily in comparison
-    /// order like `ast.GetNodeId`, then looked up with `core.BinarySearchUniqueFunc`. A node can occur at
-    /// several indices (a `JSDoc` comment hosting `@typedef`/`@callback` is encoded under every declaration
-    /// it is attached to); which of them is returned is decided by that sort and search exactly as in Go, so
-    /// the handles sent to clients match. Returns 0 when the node is not in the table.
-    pub fn get_index(&self, node: P<Node>) -> u32 {
-        let sorted = self.sorted.get_or_init(|| {
-            let mut idx: Vec<u32> = (0..self.nodes.len() as u32)
-                .filter(|&i| self.nodes[i as usize].is_some())
-                .collect();
-            let nodes = &self.nodes;
-            sort_func(&mut idx, |&a, &b| {
-                let (ia, ib) = (
-                    get_node_id(nodes[a as usize].unwrap()),
-                    get_node_id(nodes[b as usize].unwrap()),
-                );
-                ia.cmp(&ib)
-            });
-            idx
-        });
-        let target = get_node_id(node);
-        let (i, found) = binary_search_unique_func(sorted, |_, &el| {
-            get_node_id(self.nodes[el as usize].unwrap()).cmp(&target)
-        });
-        if found { sorted[i] } else { 0 }
-    }
-
-    /// The node at encoder index `index` (`None` for 0, `NodeList` records and out-of-range indices).
-    pub fn node(&self, index: u32) -> Option<P<Node>> {
-        self.nodes.get(index as usize).copied().flatten()
-    }
-
-    #[expect(
-        clippy::len_without_is_empty,
-        reason = "Index zero is reserved; the table is never empty."
-    )]
-    pub fn len(&self) -> usize {
-        self.nodes.len()
-    }
+/// Go `GetIndex` sorts non-nil records by node ID. IDs are assigned lazily
+/// in comparison order.
+///
+/// A shared `JSDoc` node can occur at several indices.
+/// Both this sort and the binary search decide which occurrence Go returns.
+pub fn sorted_node_indices(nodes: &[Option<P<Node>>]) -> Vec<NonZeroU32> {
+    let mut indices: Vec<_> = nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, node)| {
+            node.as_ref()?;
+            NonZeroU32::new(u32::try_from(i).expect("encoder index exceeds uint32"))
+        })
+        .collect();
+    sort_func(&mut indices, |&a, &b| {
+        let ia = get_node_id(nodes[a.get() as usize].unwrap());
+        let ib = get_node_id(nodes[b.get() as usize].unwrap());
+        ia.cmp(&ib)
+    });
+    indices
 }
 
 /// Mutable state threaded through the generated `record_extended_data` dispatch.
@@ -181,21 +165,46 @@ fn encode_parse_options(opts: ExternalModuleIndicatorOptions) -> u32 {
 
 /// Go `EncodeSourceFile`.
 ///
-/// Returns the encoded bytes and the node index table (same indices as the bytes). The caller owns caching
-/// the table for the source file's lifetime (Go stores it in the file's data map).
-pub fn encode_source_file(
-    file: &'static SourceFile,
-) -> Result<(Vec<u8>, NodeIndexTable), EncodeError> {
-    encode_tree(file.as_node(), Some(file))
+/// The returned index owns the node properties and child links it exposes.
+pub fn encode_source_file(file: &SourceFile) -> Result<(Vec<u8>, NodeIndexTable), EncodeError> {
+    encode_node(file.as_node(), Some(file))
 }
 
-/// Go `EncodeNode`: encodes an arbitrary subtree. `source_file` supplies `JSDoc` and the position map; pass
-/// `None` for synthesized nodes (e.g. a checker `typeToTypeNode` result), as the pinned session does.
+/// Go `EncodeNode`. The optional file supplies `JSDoc` and the position map.
+///
+/// Synthesized nodes can refer to more than one arena. Only the walk needs
+/// those arenas, even when the caller keeps the resulting table.
 pub fn encode_node(
     node: P<Node>,
-    source_file: Option<&'static SourceFile>,
+    source_file: Option<&SourceFile>,
 ) -> Result<(Vec<u8>, NodeIndexTable), EncodeError> {
-    encode_tree(node, source_file)
+    let records = Records::new(source_file.map_or(0, |f| f.node_count.get()) + 2);
+    let (bytes, records) = encode_tree(node, source_file, records)?;
+    Ok((bytes, NodeIndexTable::new(records, source_file)))
+}
+
+/// Encode a synthesized node without retaining an index.
+pub fn encode_node_bytes(node: P<Node>) -> Result<Vec<u8>, EncodeError> {
+    encode_bytes(node, None)
+}
+
+pub(crate) fn encode_bytes(
+    node: P<Node>,
+    file: Option<&SourceFile>,
+) -> Result<Vec<u8>, EncodeError> {
+    struct Ignore;
+    impl SourceVisitor for Ignore {
+        fn record(&mut self, _: Option<P<Node>>) {}
+    }
+    encode_tree(node, file, Ignore).map(|(bytes, _)| bytes)
+}
+
+/// Encode a source file and visit its records in the same walk.
+pub fn encode_source_with<V: SourceVisitor>(
+    file: &SourceFile,
+    visitor: V,
+) -> Result<(Vec<u8>, V), EncodeError> {
+    encode_tree(file.as_node(), Some(file), visitor)
 }
 
 /// Walks `root` in exactly the order of the pinned encoder: Go `visitChildrenInEncodingOrder` (`VisitEachChild`
@@ -205,6 +214,7 @@ pub fn encode_node(
 trait Walker {
     fn enter_node(&mut self, node: P<Node>) -> (u32, u32);
     fn enter_list(&mut self, list: &NodeList) -> (u32, u32);
+    fn attachment(&mut self);
     fn leave(&mut self, saved: (u32, u32));
 }
 
@@ -228,17 +238,21 @@ fn visit_children_in_encoding_order(v: &mut NodeVisitor, node: P<Node>) {
 
 fn walk_children<W: Walker + 'static>(
     root: P<Node>,
-    file: Option<&'static SourceFile>,
-    state: Rc<RefCell<W>>,
+    file: Option<&SourceFile>,
+    state: &Rc<RefCell<W>>,
 ) {
+    // Visitor hooks own their captures. Copy the existing arena handle for the
+    // synchronous walk so the caller need only lend its file for this call.
+    let file = file.map(SourceFile::as_p);
     let visit: VisitFn = {
-        let state = Rc::clone(&state);
+        let state = Rc::clone(state);
         Rc::new(move |v: &mut NodeVisitor, node: P<Node>| -> Option<P<Node>> {
             let saved = state.borrow_mut().enter_node(node);
             visit_children_in_encoding_order(v, node);
             if let Some(file) = file {
                 let visit = v.visit.clone().unwrap();
-                for &jsdoc in node.jsdoc(Some(file)) {
+                for &jsdoc in node.jsdoc(Some(file.get())) {
+                    state.borrow_mut().attachment();
                     visit(v, jsdoc);
                 }
             }
@@ -247,6 +261,7 @@ fn walk_children<W: Walker + 'static>(
         })
     };
     let visit_list = {
+        let state = Rc::clone(state);
         move |list: &NodeList, v: &mut NodeVisitor| {
             let saved = state.borrow_mut().enter_list(list);
             v.visit_slice(list.nodes());
@@ -281,16 +296,17 @@ fn walk_children<W: Walker + 'static>(
     visit_children_in_encoding_order(&mut visitor, root);
     if let Some(file) = file {
         let visit = visitor.visit.clone().unwrap();
-        for &jsdoc in root.jsdoc(Some(file)) {
+        for &jsdoc in root.jsdoc(Some(file.get())) {
+            state.borrow_mut().attachment();
             visit(&mut visitor, jsdoc);
         }
     }
 }
 
-struct EncodeState {
+struct EncodeState<R> {
     cx: EncodeContext,
     nodes: Vec<u8>,
-    table: Vec<Option<P<Node>>>,
+    table: R,
     node_index_map: Option<FxHashMap<P<Node>, u32>>,
     parent_index: u32,
     node_count: u32,
@@ -298,7 +314,7 @@ struct EncodeState {
     error: Option<EncodeError>,
 }
 
-impl EncodeState {
+impl<R> EncodeState<R> {
     /// Go: `saveParentIndex := parentIndex; currentIndex := nodeCount; prevIndex = 0; parentIndex = currentIndex`.
     fn descend(&mut self) -> (u32, u32) {
         let saved = (self.parent_index, self.node_count);
@@ -315,10 +331,10 @@ impl EncodeState {
     }
 }
 
-impl Walker for EncodeState {
+impl<R: SourceVisitor> Walker for EncodeState<R> {
     fn enter_list(&mut self, list: &NodeList) -> (u32, u32) {
         self.node_count += 1;
-        self.table.push(None);
+        self.table.record(None);
         self.link_prev();
         let pos = self.cx.utf16(list.pos());
         let end = if list.nodes().last().is_some_and(|node| node.has_trailing_comma_marker()) {
@@ -341,7 +357,7 @@ impl Walker for EncodeState {
 
     fn enter_node(&mut self, node: P<Node>) -> (u32, u32) {
         self.node_count += 1;
-        self.table.push(Some(node));
+        self.table.record(Some(node));
         self.link_prev();
         let data = match get_node_data(node, &mut self.cx) {
             Ok(d) => d,
@@ -368,7 +384,12 @@ impl Walker for EncodeState {
         self.descend()
     }
 
+    fn attachment(&mut self) {
+        self.table.attachment();
+    }
+
     fn leave(&mut self, (saved_parent, current): (u32, u32)) {
+        self.table.finish(current);
         self.prev_index = current;
         self.parent_index = saved_parent;
     }
@@ -397,10 +418,11 @@ fn get_node_data(node: P<Node>, cx: &mut EncodeContext) -> Result<u32, EncodeErr
     })
 }
 
-fn encode_tree(
+fn encode_tree<R: SourceVisitor>(
     root: P<Node>,
-    source_file: Option<&'static SourceFile>,
-) -> Result<(Vec<u8>, NodeIndexTable), EncodeError> {
+    source_file: Option<&SourceFile>,
+    table: R,
+) -> Result<(Vec<u8>, R), EncodeError> {
     let is_source_file = root.kind() == Kind::SourceFile;
     let file_text = if is_source_file && root.as_source_file().text_has_lone_surrogates.get() {
         tsrs_core::stringutil::js_string_as_wtf8(root.as_source_file().text())
@@ -421,16 +443,14 @@ fn encode_tree(
         let sf = root.as_source_file();
         let emi = sf.external_module_indicator.get();
         let common_js = sf.common_js_module_indicator();
-        let mut total = sf.imports.get().len() + sf.module_augmentations.get().len();
+        let mut total = sf.imports().len() + sf.module_augmentations.get().len();
         total += usize::from(common_js.is_some());
         if emi.is_some_and(|e| e != root) {
             total += 1;
         }
         if total > 0 {
             let mut map = FxHashMap::with_capacity_and_hasher(total, rustc_hash::FxBuildHasher);
-            map.extend(
-                sf.imports.get().iter().chain(sf.module_augmentations.get()).map(|&n| (n, 0)),
-            );
+            map.extend(sf.imports().iter().chain(sf.module_augmentations.get()).map(|&n| (n, 0)));
             if let Some(e) = emi.filter(|&e| e != root) {
                 map.insert(e, 0);
             }
@@ -451,19 +471,19 @@ fn encode_tree(
             structured_data: Vec::new(),
         },
         nodes: Vec::with_capacity((initial + 2) * NODE_SIZE),
-        table: Vec::with_capacity(initial + 2),
+        table,
         node_index_map,
         parent_index: 0,
         node_count: 0,
         prev_index: 0,
         error: None,
     };
-    state.table.push(None); // index 0 = nil sentinel
+    state.table.record(None); // index 0 = nil sentinel
     append_u32s(&mut state.nodes, &[0, 0, 0, 0, 0, 0, 0]);
 
     state.node_count += 1;
     state.parent_index += 1;
-    state.table.push(Some(root)); // index 1 = root node
+    state.table.record(Some(root)); // index 1 = root node
     let sf_extended_data_offset = state.cx.extended_data.len();
     let data = get_node_data(root, &mut state.cx)?;
     let values = [
@@ -478,7 +498,7 @@ fn encode_tree(
     append_u32s(&mut state.nodes, &values);
 
     let state = Rc::new(RefCell::new(state));
-    walk_children(root, source_file, Rc::clone(&state));
+    walk_children(root, source_file, &state);
     let mut state = Rc::try_unwrap(state).ok().expect("visitor released").into_inner();
     if let Some(e) = state.error.take() {
         return Err(e);
@@ -492,7 +512,7 @@ fn encode_tree(
         parse_opts = encode_parse_options(sf.parse_options().external_module_indicator_options);
         let map = state.node_index_map.take().unwrap_or_default();
         let imports_offset =
-            encode_node_index_array(sf.imports.get(), &map, &mut state.cx.structured_data);
+            encode_node_index_array(sf.imports(), &map, &mut state.cx.structured_data);
         let augmentations_offset = encode_node_index_array(
             sf.module_augmentations.get(),
             &map,
@@ -555,34 +575,46 @@ fn encode_tree(
     out.extend_from_slice(&state.cx.extended_data);
     out.extend_from_slice(&state.cx.structured_data);
     out.extend_from_slice(&state.nodes);
-    Ok((out, NodeIndexTable::new(state.table)))
+    state.table.finish(1);
+    Ok((out, state.table))
 }
 
 /// Go `BuildNodeIndexTable`: the index table of `encode_source_file` without encoding. Indices are guaranteed to
 /// match because both use the same walk.
-pub fn build_node_index_table(file: &'static SourceFile) -> NodeIndexTable {
-    struct Indexer {
-        table: Vec<Option<P<Node>>>,
-    }
-    impl Walker for Indexer {
+pub fn build_node_index_table(file: &SourceFile) -> NodeIndexTable {
+    let records = Records::new(file.node_count.get() + 2);
+    NodeIndexTable::new(visit_source(file, records), Some(file))
+}
+
+/// Visit exactly the same records as `encode_source_with`, without encoding.
+pub fn visit_source<V: SourceVisitor>(file: &SourceFile, mut visitor: V) -> V {
+    struct Indexer<V>(V, u32);
+    impl<V: SourceVisitor> Walker for Indexer<V> {
         fn enter_node(&mut self, node: P<Node>) -> (u32, u32) {
-            self.table.push(Some(node));
-            (0, 0)
+            self.0.record(Some(node));
+            self.1 += 1;
+            (0, self.1)
         }
         fn enter_list(&mut self, _: &NodeList) -> (u32, u32) {
-            self.table.push(None);
-            (0, 0)
+            self.0.record(None);
+            self.1 += 1;
+            (0, self.1)
         }
-        fn leave(&mut self, _: (u32, u32)) {}
+        fn attachment(&mut self) {
+            self.0.attachment();
+        }
+        fn leave(&mut self, (_, index): (u32, u32)) {
+            self.0.finish(index);
+        }
     }
     let root = file.as_node();
-    let mut table = Vec::with_capacity(file.node_count.get() + 2);
-    table.push(None);
-    table.push(Some(root));
-    let state = Rc::new(RefCell::new(Indexer { table }));
-    walk_children(root, Some(file), Rc::clone(&state));
-    let Indexer { table } = Rc::try_unwrap(state).ok().expect("visitor released").into_inner();
-    NodeIndexTable::new(table)
+    visitor.record(None);
+    visitor.record(Some(root));
+    let state = Rc::new(RefCell::new(Indexer(visitor, 1)));
+    walk_children(root, Some(file), &state);
+    let mut visitor = Rc::try_unwrap(state).ok().expect("visitor released").into_inner().0;
+    visitor.finish(1);
+    visitor
 }
 
 // ── hand-written extended data (Go recordExtendedData_*) ──────────────────────
@@ -604,11 +636,11 @@ pub(crate) fn record_extended_data_source_file(
     let file_name_index = cx.strs.add(sf.file_name(), Kind::Unknown, 0u32, 0u32);
     let path_index = cx.strs.add(&sf.path().0, Kind::Unknown, 0u32, 0u32);
     let pm = &cx.position_map;
-    let referenced = encode_file_references(sf.referenced_files.get(), pm, &mut cx.structured_data);
+    let referenced = encode_file_references(sf.referenced_files(), pm, &mut cx.structured_data);
     let type_refs =
-        encode_file_references(sf.type_reference_directives.get(), pm, &mut cx.structured_data);
+        encode_file_references(sf.type_reference_directives(), pm, &mut cx.structured_data);
     let lib_refs =
-        encode_file_references(sf.lib_reference_directives.get(), pm, &mut cx.structured_data);
+        encode_file_references(sf.lib_reference_directives(), pm, &mut cx.structured_data);
     let mut span_map_offset = NO_STRUCTURED_DATA;
     if let Some(span_map) = sf.span_map() {
         span_map_offset = encode_span_map(

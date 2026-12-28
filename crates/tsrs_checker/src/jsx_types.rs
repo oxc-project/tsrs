@@ -25,7 +25,7 @@ pub enum JsxReferenceKind {
     Mixed,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct JsxElementLinks {
     pub(crate) jsx_flags: Cell<JsxFlags>, // Flags for the JSX element
     pub(crate) resolved_jsx_element_attributes_type: Cell<Option<P<Type>>>, // Resolved element attributes type of a JSX opening-like element

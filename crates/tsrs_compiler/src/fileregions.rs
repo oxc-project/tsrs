@@ -172,12 +172,8 @@ pub(crate) fn force_shared_lists(program: &crate::program::Program) {
     }
     let mut lists: Vec<P<tsrs_ast::lazylist::LazyNodeList>> = Vec::new();
     if std::env::var_os("TSRS_LAZY_DTS_SHARED").is_none_or(|v| v != "0") {
-        lists.extend(global_library_files(program).into_iter().flat_map(|file| {
-            file.lazy_lists
-                .get()
-                .iter()
-                .copied()
-                .filter(|l| l.state() == tsrs_ast::lazylist::DEFERRED)
+        lists.extend(global_library_files(program).iter().flat_map(|file| {
+            file.lazy_lists().iter().copied().filter(|l| l.state() == tsrs_ast::lazylist::DEFERRED)
         }));
     }
     let mut by_name: FxHashMap<&'static str, Vec<P<tsrs_ast::Symbol>>> = FxHashMap::default();
@@ -186,7 +182,7 @@ pub(crate) fn force_shared_lists(program: &crate::program::Program) {
             table.for_each(|name, symbol| by_name.entry(name).or_default().push(symbol));
         }
     };
-    for &file in program.files {
+    for &file in &program.files {
         if !ast::is_external_or_common_js_module(file) {
             add(file.locals());
         }
@@ -483,7 +479,7 @@ pub fn classify(program: &Program) -> bool {
     // CLI has bound every file by now (its bind diagnostics come first); creating the checkers would bind them next
     // anyway, in the same order.
     program.bind_source_files();
-    let files = program.files;
+    let files = &program.files;
     let own = program.opts.regions.as_deref();
     let regions = registry(own).lock().unwrap();
     let referred = leaf_referred(program, |file| regions.contains_key(&file));
@@ -691,7 +687,7 @@ fn adds_nothing(program: &Program, file: P<SourceFile>) -> bool {
         || !ast::is_external_module(file)
         || !file.module_augmentations.get().is_empty()
         || !file.ambient_module_names.get().is_empty()
-        || !file.pattern_ambient_modules.get().is_empty()
+        || !file.pattern_ambient_modules().is_empty()
         || file.global_exports.get().is_some_and(|g| !g.is_empty())
         || file.check_js_directive.get().is_some()
     {

@@ -53,6 +53,14 @@ fn test_realpath_relative_symlink_and_missing() {
     // A path that does not exist is returned unchanged.
     let missing = format!("{tmp}/does/not/exist.ts");
     assert_eq!(fs.realpath(&missing), missing);
+
+    // A missing file below a symlink keeps the caller's spelling. Once
+    // created, the same lookup must see the change and resolve the link.
+    let package = format!("{tmp}/rel/package.json");
+    assert_eq!(fs.realpath(&package), package);
+    let target = format!("{tmp}/real/sub/package.json");
+    std::fs::write(&target, "{}").unwrap();
+    assert_eq!(fs.realpath(&package), fs.realpath(&target));
 }
 
 #[test]

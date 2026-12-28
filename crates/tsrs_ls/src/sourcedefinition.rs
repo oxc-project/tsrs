@@ -6,14 +6,14 @@ use tsrs_ast::{
     SourceFileParseOptions,
 };
 use tsrs_checker::{self as checker, Checker};
-use tsrs_compiler::{CompilerHost, Program};
+use tsrs_compiler::{Program, projectreferencefilemapper::resolution_host_for};
 use tsrs_core::context::Context;
 use tsrs_core::{
     CompilerOptions, ModuleKind, P, ResolutionMode, TextPos, TextRange, Tristate, tspath,
 };
 use tsrs_lsproto as lsproto;
+use tsrs_module as module;
 use tsrs_module::packagejson::InfoCacheEntryExt as _;
-use tsrs_module::{self as module, ResolutionHost};
 use tsrs_vfs::FS;
 
 use crate::astnav;
@@ -62,7 +62,7 @@ impl LanguageService {
     fn provide_source_definition_at_position(
         &self,
         ctx: &Context,
-        program: &'static Program,
+        program: &Program,
         file: P<SourceFile>,
         text_pos: u32,
     ) -> Result<lsproto::DefinitionResponse, lsproto::Error> {
@@ -224,19 +224,6 @@ impl LanguageService {
     }
 }
 
-// Go passes `program.Host()` (a compiler.CompilerHost, which has the FS/GetCurrentDirectory methods of
-// module.ResolutionHost) to module.NewResolver; Rust needs the explicit adapter.
-struct CompilerHostResolutionHost(&'static dyn CompilerHost);
-
-impl ResolutionHost for CompilerHostResolutionHost {
-    fn fs(&self) -> &dyn FS {
-        self.0.fs()
-    }
-    fn get_current_directory(&self) -> &str {
-        self.0.get_current_directory()
-    }
-}
-
 // sourceDefResolver resolves source definitions by mapping .d.ts declarations
 // to their implementation files (.js/.ts). It uses the NoDts module resolver
 // and file parsing for resolution, but never acquires the type checker or
@@ -245,9 +232,9 @@ impl ResolutionHost for CompilerHostResolutionHost {
 // sourcedefinition.go:132
 struct SourceDefResolver<'a> {
     ls: &'a LanguageService,
-    fs: &'static dyn FS,
+    fs: &'a dyn FS,
     options: P<CompilerOptions>,
-    program: &'static Program, // Go `getSourceFile func(string) *ast.SourceFile` (program.GetSourceFile)
+    program: &'a Program, // Go `getSourceFile func(string) *ast.SourceFile` (program.GetSourceFile)
     resolve_from: String,
     resolver: module::DefaultResolver<'static>,
     parsed_files: RefCell<FxHashMap<String, Option<P<SourceFile>>>>,
@@ -255,17 +242,15 @@ struct SourceDefResolver<'a> {
 
 impl LanguageService {
     // sourcedefinition.go:142
-    fn new_source_def_resolver(
-        &self,
-        program: &'static Program,
+    fn new_source_def_resolver<'a>(
+        &'a self,
+        program: &'a Program,
         resolve_from: &str,
-    ) -> SourceDefResolver<'_> {
+    ) -> SourceDefResolver<'a> {
         let options = program.options();
         let mut no_dts_options: CompilerOptions = (*options).clone();
         no_dts_options.no_dts_resolution = Tristate::True;
-        let host: &'static dyn CompilerHost = &**program.host();
-        let resolution_host: &'static CompilerHostResolutionHost =
-            tsrs_core::alloc(CompilerHostResolutionHost(host));
+        let host = program.host();
         SourceDefResolver {
             ls: self,
             fs: host.fs(),
@@ -273,14 +258,16 @@ impl LanguageService {
             program,
             resolve_from: resolve_from.to_string(),
             resolver: module::new_resolver(module::ResolverOptions {
-                host: resolution_host,
+                host: module::ResolverHost::Shared(resolution_host_for(std::sync::Arc::clone(
+                    host,
+                ))),
                 compiler_options: P::new(no_dts_options),
                 typings_location: program.get_global_typings_cache_location().to_string(),
                 project_name: String::new(),
                 mapped_project_sources: None,
                 extra_extensions: program.command_line().content_mapper_extensions(),
                 content_mapper_file_matcher: Some(
-                    program.command_line().get().content_mapper_file_matcher(),
+                    program.command_line().shared_content_mapper_file_matcher(),
                 ),
                 package_json_cache: None,
                 shared_module_resolution_cache: None,
@@ -342,7 +329,7 @@ impl SourceDefResolver<'_> {
 // sourcedefinition.go:203
 fn get_source_def_checker_info(
     ctx: &Context,
-    program: &'static Program,
+    program: &Program,
     file: P<SourceFile>,
     node: P<Node>,
 ) -> (Vec<P<Node>>, String) {
@@ -414,7 +401,7 @@ impl SourceDefResolver<'_> {
         &self,
         file: P<SourceFile>,
         pos: u32,
-        program: &'static Program,
+        program: &Program,
     ) -> (Vec<P<Node>>, Option<P<FileReference>>) {
         let Some(ref_) = get_reference_at_position(file, pos, program) else {
             return (Vec::new(), None);

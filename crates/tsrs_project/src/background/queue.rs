@@ -35,12 +35,13 @@ struct WorkerPool {
     reason = "background worker threads serve the process-wide queue until process exit"
 )]
 fn worker_pool() -> &'static WorkerPool {
-    static POOL: OnceLock<&'static WorkerPool> = OnceLock::new();
-    POOL.get_or_init(|| {
-        let pool: &'static WorkerPool = Box::leak(Box::new(WorkerPool {
-            tasks: Mutex::new(VecDeque::new()),
-            available: Condvar::new(),
-        }));
+    static POOL: OnceLock<WorkerPool> = OnceLock::new();
+    static START: OnceLock<()> = OnceLock::new();
+    let pool = POOL.get_or_init(|| WorkerPool {
+        tasks: Mutex::new(VecDeque::new()),
+        available: Condvar::new(),
+    });
+    START.get_or_init(|| {
         for i in 0..WORKER_COUNT {
             std::thread::Builder::new()
                 .name(format!("project-background-{i}"))
@@ -63,8 +64,8 @@ fn worker_pool() -> &'static WorkerPool {
                 })
                 .expect("failed to spawn background worker thread");
         }
-        pool
-    })
+    });
+    pool
 }
 
 // Go `go f()` for work that is not tracked by a Queue (timer callbacks): runs `f` on the shared workers.

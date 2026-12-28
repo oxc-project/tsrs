@@ -1,5 +1,4 @@
 # Weakened atomic orderings without a comment, per file (tools/lint/source.mjs). Counts only go down.
-1	crates/tsrs_checker/src/checker.rs
 1	crates/tsrs_compiler/src/program_emit.rs
 1	crates/tsrs_fswatch/src/kqueue.rs
 1	crates/tsrs_fswatch/src/watcher.rs
@@ -15,6 +14,5 @@
 2	crates/tsrs_ls/src/autoimport/extract.rs
 3	crates/tsrs_ast/src/identifier.rs
 3	crates/tsrs_compiler/src/program.rs
-4	crates/tsrs_core/src/frozen.rs
 4	crates/tsrs_ls/src/autoimport/registry.rs
 7	crates/tsrs_projectutil/src/logging/logtree.rs

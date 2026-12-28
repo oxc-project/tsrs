@@ -16,7 +16,7 @@ description = "Core types and utilities for the tsrs TypeScript compiler"
 workspace = true
 
 [features]
-# Atomic borrow checking for FrozenCell in release builds (always on with debug_assertions).
+# Compatibility flag. Borrow checking is always enabled.
 checked-cells = []
 # Opt out of Unix pointer compression (build.rs; for comparisons: `--features tsrs_core/plain-ptrs`).
 plain-ptrs = []
@@ -25,6 +25,8 @@ plain-ptrs = []
 shared-graph = []
 
 [dependencies]
+crossbeam-utils.workspace = true
+atomic_refcell.workspace = true
 rustc-hash.workspace = true
 hashbrown.workspace = true
 indexmap.workspace = true

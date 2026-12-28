@@ -209,7 +209,9 @@ fn make_key(
 ) -> Option<([PKey; MAX_WORDS], u16, usize)> {
     let (symbol, type_arguments): (Option<P<Symbol>>, &[P<Type>]) = match alias {
         AliasArg::None => (None, &[]),
-        AliasArg::Some(alias) => (alias.symbol.get(), alias.type_arguments.get()),
+        AliasArg::Some(alias) | AliasArg::DeclaredEnum(alias) => {
+            (alias.symbol, alias.type_arguments.get())
+        }
         AliasArg::Pending(pending) => (pending.symbol, pending.type_arguments.as_slice()),
     };
     let has_alias = !alias.is_none();
@@ -249,7 +251,9 @@ fn make_long_key(
 ) -> Option<(u16, u64)> {
     let (symbol, type_arguments): (Option<P<Symbol>>, &[P<Type>]) = match alias {
         AliasArg::None => (None, &[]),
-        AliasArg::Some(alias) => (alias.symbol.get(), alias.type_arguments.get()),
+        AliasArg::Some(alias) | AliasArg::DeclaredEnum(alias) => {
+            (alias.symbol, alias.type_arguments.get())
+        }
         AliasArg::Pending(pending) => (pending.symbol, pending.type_arguments.as_slice()),
     };
     let has_alias = !alias.is_none();

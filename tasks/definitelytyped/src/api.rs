@@ -3,12 +3,9 @@ use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use base64::Engine;
-use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use tsrs_api_codec::format::HEADER_OFFSET_SOURCE_FILE_ID;
-use tsrs_api_codec::{DecodedNode, decode_nodes_with_callback};
-use tsrs_ast::{Kind, Node, SourceFile};
-use tsrs_core::P;
+use tsrs_api_codec::{DecodedNode, DecodedView, decode_source_file};
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
@@ -23,20 +20,18 @@ pub struct Api {
 
 pub(crate) struct SourceAst {
     decoded: DecodedNode,
-    /// Each node's record index in the encoded AST, which request node handles must name.
-    indices: FxHashMap<P<Node>, usize>,
     /// The server's node id for this file, which request node handles must also name.
     source_file_id: u64,
 }
 
 impl SourceAst {
-    pub(crate) fn file(&self) -> P<SourceFile> {
-        self.decoded.root().as_source_file_p()
+    pub(crate) fn file(&self) -> DecodedView<'_> {
+        self.decoded.root()
     }
 
     /// The request form of a node handle, `"<index>.#<sourceFileID>"`.
-    pub(crate) fn handle(&self, node: P<Node>) -> String {
-        format!("{}.#{}", self.indices.get(&node).copied().unwrap_or(0), self.source_file_id)
+    pub(crate) fn handle(&self, node: DecodedView<'_>) -> String {
+        format!("{}.#{}", node.index().unwrap_or(0), self.source_file_id)
     }
 }
 
@@ -117,17 +112,8 @@ impl Api {
             .and_then(|bytes| bytes.try_into().ok())
             .map(u64::from_le_bytes)
             .ok_or("source file AST has no header")?;
-        let mut indices = FxHashMap::default();
-        let decoded = decode_nodes_with_callback(
-            &data,
-            Some(&mut |node, index| {
-                indices.entry(node).or_insert(index);
-            }),
-        )?;
-        if decoded.root().kind() != Kind::SourceFile {
-            return Err("source file AST has no SourceFile root".into());
-        }
-        Ok(SourceAst { decoded, indices, source_file_id })
+        let decoded = decode_source_file(&data)?;
+        Ok(SourceAst { decoded, source_file_id })
     }
 }
 

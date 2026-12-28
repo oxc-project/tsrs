@@ -36,7 +36,7 @@ use crate::fileloader::{
 use crate::host::CompilerHost;
 use crate::includeprocessor::IncludeProcessor;
 use crate::processing_diagnostic::{IncludeExplainingDiagnostic, ProcessingDiagnostic};
-use crate::projectreferencefilemapper::ProjectReferenceFileMapper;
+use crate::programregions::FileOwners;
 use tsrs_core::collections::Set;
 use tsrs_module::ResolutionHost;
 use tsrs_module::symlinks::{self, KnownSymlinks};
@@ -46,7 +46,7 @@ pub type CreateModuleResolver =
     Arc<dyn Fn(ResolverOptions<'static>) -> Box<dyn Resolver> + Send + Sync>;
 
 // Go `ProgramFactories.CreateCheckerPool func(*Program) CheckerPool`.
-pub type CreateCheckerPool = Arc<dyn Fn(&'static Program) -> Box<dyn CheckerPool> + Send + Sync>;
+pub type CreateCheckerPool = Arc<dyn Fn(&Program) -> Box<dyn CheckerPool> + Send + Sync>;
 
 // Go `ProgramFactories.AssignCheckers func(files []*ast.SourceFile) []int`.
 pub type AssignCheckers = Arc<dyn Fn(&[P<SourceFile>]) -> Vec<usize> + Send + Sync>;
@@ -54,6 +54,7 @@ pub type AssignCheckers = Arc<dyn Fn(&[P<SourceFile>]) -> Vec<usize> + Send + Sy
 // Go `ProgramOptions` (= ProgramConfig + ProgramHosts + ProgramFactories, flattened; tracing is not ported).
 pub struct ProgramOptions {
     pub(crate) config: P<ParsedCommandLine>,
+    config_regions: Option<Arc<[tsrs_core::arena::Region]>>,
     pub use_source_of_project_reference: bool,
     pub single_threaded: Tristate,
     pub typings_location: String,
@@ -85,16 +86,15 @@ pub struct ProgramOptions {
     /// tsrs-only: use virtual four-checker reporting sites and their incremental cache proof. API builds
     /// disable this to retain per-file diagnostics and Go-shaped build info; external pools opt out too.
     pub canonical_diagnostics: bool,
-    /// tsrs-only: each checker of the built-in pool allocates in a region of its own, which `free_program` gives
+    /// tsrs-only: each checker of the built-in pool allocates in a region of its own, which program teardown gives
     /// back (watch mode, which replaces its program every cycle, and `tsc -b`, which frees each project's program once
-    /// it is built; the CLI's single build leaks its checkers).
+    /// it is built). One-shot checks drop their checkers and leave arena allocations in thread storage.
     pub checker_regions: bool,
     /// tsrs-only, with `checker_regions`: the diagnostics each checker makes go to a region of its own, which
-    /// `free_program` gives back too (checkerpool.rs `SlotChecker`): the caller copies those it keeps (watch
+    /// program teardown gives back too (checkerpool.rs `SlotChecker`): the caller copies those it keeps (watch
     /// mode's snapshot, `tsrs_incremental` `Program::copy_diagnostics`).
     pub checker_diagnostic_regions: bool,
-    /// tsrs-only: what the file loader allocates goes to these regions (programregions.rs), which the caller frees
-    /// once nothing uses the program's processed-file and resolution data (watch mode, `tsc -b`).
+    /// Loader regions shared by the program, its edited versions and resolution requests.
     pub regions: Option<std::sync::Arc<crate::programregions::ProgramRegions>>,
     /// tsrs-only: the smallest loader round (files to parse at one dependency level) that goes to the worker pool;
     /// a smaller round is parsed on the calling thread (filesparser.rs `prefetch`). `tsc -b` raises it when several
@@ -123,6 +123,7 @@ impl ProgramOptions {
     pub fn new(config: P<ParsedCommandLine>, host: Arc<dyn CompilerHost>) -> ProgramOptions {
         ProgramOptions {
             config,
+            config_regions: crate::programregions::config_regions(config),
             use_source_of_project_reference: false,
             single_threaded: Tristate::Unknown,
             typings_location: String::new(),
@@ -148,6 +149,18 @@ impl ProgramOptions {
         }
     }
 
+    /// Retain a host input from an otherwise unregistered region. Supply it
+    /// before loading so detached resolvers, edits and checker hosts share
+    /// the same ownership as the command line.
+    pub fn retain_region(&mut self, region: tsrs_core::arena::Region) {
+        let existing = self.config_regions.as_deref().unwrap_or_default();
+        if !existing.iter().any(|owner| owner.ptr_eq(&region)) {
+            let mut owners = existing.to_vec();
+            owners.push(region);
+            self.config_regions = Some(owners.into());
+        }
+    }
+
     // Go `ProgramOptions{ProgramConfig: config, Host: host, CreateCheckerPool: ..., CreateModuleResolver: ...}`.
     fn from_config(
         config: ProgramConfig,
@@ -157,6 +170,7 @@ impl ProgramOptions {
     ) -> ProgramOptions {
         ProgramOptions {
             config: config.config,
+            config_regions: config.config_regions,
             use_source_of_project_reference: config.use_source_of_project_reference,
             single_threaded: config.single_threaded,
             typings_location: config.typings_location,
@@ -185,6 +199,7 @@ impl ProgramOptions {
     pub(crate) fn program_config(&self) -> ProgramConfig {
         ProgramConfig {
             config: self.config,
+            config_regions: self.config_regions.clone(),
             use_source_of_project_reference: self.use_source_of_project_reference,
             single_threaded: self.single_threaded,
             typings_location: self.typings_location.clone(),
@@ -201,6 +216,7 @@ impl ProgramOptions {
 #[derive(Clone)]
 pub struct ProgramConfig {
     pub(crate) config: P<ParsedCommandLine>,
+    pub(crate) config_regions: Option<Arc<[tsrs_core::arena::Region]>>,
     use_source_of_project_reference: bool,
     single_threaded: Tristate,
     typings_location: String,
@@ -235,22 +251,25 @@ pub struct PackageNamesInfo {
 // Go `checkerPool CheckerPool` + `compilerCheckerPool *checkerPool`: the built-in pool is set only when
 // `CreateCheckerPool` was not provided; it enables grouped parallel iteration, non-exclusive access for emit,
 // and direct global diagnostics collection.
-#[expect(
-    clippy::large_enum_variant,
-    reason = "one per program; the built-in pool, the usual variant, is reached on every checker request and stays inline"
-)]
 enum ProgramCheckerPool {
-    Compiler(CheckerPoolImpl),
+    Compiler(Box<CheckerPoolImpl>),
     External(Box<dyn CheckerPool>),
 }
 
 pub struct Program {
+    // The pools must be dropped before their inputs. Only the public program owns its pool.
+    checker_pool: OnceLock<ProgramCheckerPool>,
+    checker_host: OnceLock<Arc<Program>>,
+    owner: OnceLock<std::sync::Weak<Program>>,
+    data: Arc<ProgramData>,
+}
+
+/// Compiler state shared with checkers. It has no owning link to the checker pool.
+pub struct ProgramData {
     pub(crate) opts: ProgramConfig,
     host: Arc<dyn CompilerHost>,
-    resolution_host: &'static dyn ResolutionHost,
+    resolution_host: Arc<dyn ResolutionHost>,
     pub resolution_data: P<module::ResolutionData>,
-    // Always set once the program is constructed (see `init_checker_pool`).
-    checker_pool: OnceLock<ProgramCheckerPool>,
     pub(crate) include_processor: IncludeProcessor,
     module_resolution_error: Option<String>,
 
@@ -258,10 +277,9 @@ pub struct Program {
 
     // Go's embedded `processedFiles`: `files` and `filesByPath` are per program (ReuseProgram replaces one file);
     // the rest is shared by the programs ReuseProgram derives from this one, as Go's shallow struct copy shares it.
-    pub(crate) files: &'static [P<SourceFile>],
+    pub(crate) files: Box<[P<SourceFile>]>,
     pub(crate) files_by_path: FxHashMap<Path, P<SourceFile>>,
-    processed: &'static ProcessedFiles,
-    project_reference_file_mapper: &'static ProjectReferenceFileMapper,
+    processed: Arc<ProcessedFiles>,
     processing_diagnostics: Mutex<Vec<ProcessingDiagnostic>>,
 
     // Go: sourceFilesByNodeIDOnce + sourceFilesByNodeID.
@@ -323,23 +341,76 @@ pub struct Program {
     // (parented to the full build's versions), to the ones made for this program's versions
     // (`replace_synthetic_imports`).
     replaced_synthetic_imports: FxHashMap<P<Node>, P<Node>>,
-    // tsrs-only: the address of the program `reuse_program` made this one from, 0 for a program built in full
-    // (`is_reuse_of`). An address, not a reference: the watch frees that program once this one has replaced it.
-    reused_from: usize,
-    // tsrs-only: what `reuse_program` allocated for this program when its programs are freed (`checker_regions`):
-    // the file list and the resolution data with its copy of the package.json cache table, about 40 KB per edit on a
-    // 4k-file project. Last: the fields above point into it.
-    own_region: Option<tsrs_core::arena::Region>,
+    // Keep the predecessor identity for `is_reuse_of` without retaining any old program data.
+    reused_from: std::sync::Weak<Program>,
+    // Keep the version's resolution data and parsed files alive until its last
+    // checker host releases this data. The full build's owner is on ProcessedFiles.
+    _own_region: Option<tsrs_core::arena::Region>,
+    file_owners: FileOwners,
 }
 
 impl std::ops::Deref for Program {
-    type Target = ProcessedFiles;
-    fn deref(&self) -> &ProcessedFiles {
-        self.processed
+    type Target = ProgramData;
+    fn deref(&self) -> &ProgramData {
+        &self.data
     }
 }
 
 impl Program {
+    fn data_mut(&mut self) -> &mut ProgramData {
+        Arc::get_mut(&mut self.data).expect("program data already shared")
+    }
+}
+
+impl std::ops::Deref for ProgramData {
+    type Target = ProcessedFiles;
+    fn deref(&self) -> &ProcessedFiles {
+        &self.processed
+    }
+}
+
+impl Program {
+    fn unpublished(data: ProgramData) -> Self {
+        Self {
+            data: Arc::new(data),
+            checker_pool: OnceLock::new(),
+            checker_host: OnceLock::new(),
+            owner: OnceLock::new(),
+        }
+    }
+
+    fn publish(self) -> Arc<Self> {
+        let program = Arc::new(self);
+        assert!(program.owner.set(Arc::downgrade(&program)).is_ok());
+        program
+    }
+
+    /// Backreference for pools and checker adapters that cannot own the program.
+    pub fn downgrade(&self) -> std::sync::Weak<Self> {
+        std::sync::Weak::clone(self.owner.get().expect("program has not been published"))
+    }
+
+    pub(crate) fn owner(&self) -> Option<Arc<Self>> {
+        self.owner.get()?.upgrade()
+    }
+
+    /// Retain this program for use after the current borrow ends.
+    pub fn to_arc(&self) -> Arc<Self> {
+        self.owner().expect("program owner unavailable")
+    }
+
+    /// All checkers for this program see the same compiler state without retaining their own pool.
+    pub fn checker_host(&self) -> Arc<dyn tsrs_checker::Program> {
+        Arc::clone(self.checker_host.get_or_init(|| {
+            Arc::new(Program {
+                data: Arc::clone(&self.data),
+                owner: self.owner.clone(),
+                checker_pool: OnceLock::new(),
+                checker_host: OnceLock::new(),
+            })
+        })) as Arc<dyn tsrs_checker::Program>
+    }
+
     pub fn uses_canonical_diagnostics(&self) -> bool {
         self.canonical_diagnostics
             && !tsrs_core::compat::go_compatible_history()
@@ -383,10 +454,8 @@ impl Program {
         }
     }
 
-    fn new_resolver(&self) -> module::DefaultResolver<'static> {
-        self.resolution_data
-            .get()
-            .new_resolver(self.project_reference_file_mapper.resolution_host(self.resolution_host))
+    fn new_resolver(&self) -> module::DefaultResolver<'_> {
+        module::ResolutionData::new_resolver(self.resolution_data, self.resolution_host.as_ref())
     }
 
     // GetRedirectTargets returns the list of file paths that redirect to the given path.
@@ -566,26 +635,51 @@ const PARSE_THREAD_CAP: usize = 32;
 /// thread: once rayon's global pool has started there, building it fails with "The current thread is already
 /// part of another thread pool", so an embedder calls `worker_pool()` before anything else.
 pub fn worker_pool() -> &'static rayon::ThreadPool {
-    static POOL: OnceLock<rayon::ThreadPool> = OnceLock::new();
+    &full_pool(false).0
+}
+
+/// Request checker-sized stacks for config parsing and the subsequent one-shot check.
+pub fn cli_worker_pool() -> &'static rayon::ThreadPool {
+    &full_pool(true).0
+}
+
+pub fn checker_workers() -> Option<&'static rayon::ThreadPool> {
+    let (pool, deep_stacks) = full_pool(true);
+    deep_stacks.then_some(pool)
+}
+
+// Record the stacks actually reserved. An embedder may have initialized
+// the same pool for parsing before invoking the CLI.
+fn full_pool(for_cli: bool) -> &'static (rayon::ThreadPool, bool) {
+    static POOL: OnceLock<(rayon::ThreadPool, bool)> = OnceLock::new();
     POOL.get_or_init(|| {
         if tsrs_core::NO_THREADS {
-            return rayon::ThreadPoolBuilder::new()
-                .num_threads(1)
-                .use_current_thread()
-                .build()
-                .unwrap();
+            return (
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(1)
+                    .use_current_thread()
+                    .build()
+                    .unwrap(),
+                false,
+            );
         }
         let threads = std::env::var("RAYON_NUM_THREADS")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .filter(|&n| n > 0)
-            .unwrap_or_else(|| tsrs_core::cores::available().min(PARSE_THREAD_CAP));
-        build_worker_pool(threads)
+            .unwrap_or_else(|| {
+                std::thread::available_parallelism()
+                    .map_or(1, std::num::NonZero::get)
+                    .min(PARSE_THREAD_CAP)
+            });
+        let deep_stacks = for_cli && usize::BITS == 64 && crate::checkerpool::is_cli_driver();
+        let stack = if deep_stacks { crate::checkerpool::CHECKER_STACK_SIZE } else { 256 << 20 };
+        (build_worker_pool(threads, stack), deep_stacks)
     })
 }
 
-fn build_worker_pool(threads: usize) -> rayon::ThreadPool {
-    rayon::ThreadPoolBuilder::new().num_threads(threads).stack_size(256 << 20).build().unwrap()
+fn build_worker_pool(threads: usize, stack: usize) -> rayon::ThreadPool {
+    rayon::ThreadPoolBuilder::new().num_threads(threads).stack_size(stack).build().unwrap()
 }
 
 // tsrs-only: files per thread of a sized loader step (`load_pool`). On 16 cores (Graviton4), in API requests that open
@@ -604,13 +698,14 @@ pub fn load_pool(files: usize) -> &'static rayon::ThreadPool {
     if threads >= full.current_num_threads().min(PARSE_THREAD_CAP) {
         return full;
     }
-    POOLS[threads.trailing_zeros() as usize - 1].get_or_init(|| build_worker_pool(threads))
+    POOLS[threads.trailing_zeros() as usize - 1]
+        .get_or_init(|| build_worker_pool(threads, 256 << 20))
 }
 
 // program.go:317
 // NewProgram stops loading new source files when ctx is cancelled.
 // An in-progress file read, parse, or module resolution must finish first.
-pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Program, ContextError> {
+pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<Arc<Program>, ContextError> {
     if let Some(err) = ctx.err() {
         return Err(err);
     }
@@ -621,14 +716,14 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
             .is_true();
     let (mut processed, resolution_data, module_resolution_error) =
         process_all_program_files(ctx, &opts, single_threaded)?;
-    let project_reference_file_mapper: &'static ProjectReferenceFileMapper =
-        processed.project_reference_file_mapper.take().unwrap();
     let processing_diagnostics =
         std::mem::take(&mut processed.file_include_data.processing_diagnostics);
     let files = std::mem::take(&mut processed.files);
     let files_by_path = std::mem::take(&mut processed.files_by_path);
+    processed.base_region = tsrs_core::arena::current_region();
+    let file_owners = FileOwners::new(&files, processed.base_region.as_ref());
     let host = Arc::clone(&opts.host);
-    let mut p = Program {
+    let mut p = Program::unpublished(ProgramData {
         opts: opts.program_config(),
         // Go's NewProgram compares paths with the host's case sensitivity (`caseSensitivity`), which has no current
         // directory. So IsGlobalTypingsFile is false when no typings location is set.
@@ -636,16 +731,14 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
             use_case_sensitive_file_names: host.fs().use_case_sensitive_file_names(),
             current_directory: String::new(),
         },
-        resolution_host: crate::projectreferencefilemapper::resolution_host_for(Arc::clone(&host)),
+        resolution_host: Arc::clone(&processed.loader_host),
         host,
         resolution_data,
-        checker_pool: OnceLock::new(),
         include_processor: IncludeProcessor::default(),
         module_resolution_error,
         files,
         files_by_path,
-        processed: Box::leak(Box::new(processed)),
-        project_reference_file_mapper,
+        processed: Arc::new(processed),
         processing_diagnostics: Mutex::new(processing_diagnostics),
         source_files_by_node_id: OnceLock::new(),
         uses_uri_style_node_core_modules: Tristate::Unknown,
@@ -675,119 +768,22 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
         work_stealing: opts.work_stealing,
         parallel_pool_drop: opts.parallel_pool_drop,
         replaced_synthetic_imports: FxHashMap::default(),
-        reused_from: 0,
-        own_region: None,
-    };
-    // Go initializes the checker pool before verifying options; the pool factory takes the program by
-    // `&'static`, so here it runs after verification, once the program is leaked. Neither pool reads anything
-    // verification writes (checkers are created lazily).
+        reused_from: std::sync::Weak::new(),
+        _own_region: None,
+        file_owners,
+    });
+    // Complete option verification before publishing the shared state.
     tsrs_core::phases::time(p.options().diagnostics_enabled(), "Program: verify options", || {
         p.verify_compiler_options();
     });
     p.collect_content_mapper_option_diagnostics();
-    let p: &'static Program = Box::leak(Box::new(p));
-    // Go checks the context once the checker pool exists and leaves the program to the GC. The pool of a program no
-    // one receives is never used, so the check comes first here, and a cancelled program is freed with the data it
-    // made (its processed files and project reference mapper).
+    // Check for cancellation before publishing the program. Its owned data drops on error.
     if let Some(err) = ctx.err() {
-        // SAFETY: the program has not left this function, and it shares nothing with another version.
-        unsafe { free_unshared_program(p) };
         return Err(err);
     }
+    let p = p.publish();
     p.init_checker_pool(opts.create_checker_pool, opts.assign_checkers.as_ref(), None);
     Ok(p)
-}
-
-/// Releases a program after every external reference to it has ended.
-///
-/// Frees a program made by `new_program` or `update_program` (language server; Go's GC). The caller
-/// guarantees that nothing uses it any more: no checker of its pool is held, and no snapshot or language
-/// service refers to it. What it shares with other versions (`processed`, the project reference file mapper)
-/// stays.
-///
-/// # Safety
-/// `program` came from `new_program` / `update_program` and is not used afterwards.
-pub unsafe fn free_program(program: &'static Program) {
-    let resolution_host: *const dyn ResolutionHost = program.resolution_host;
-    // SAFETY: both functions leak the program from a `Box`, and nothing uses it afterwards (this function's contract).
-    drop(unsafe { Box::from_raw(std::ptr::from_ref::<Program>(program).cast_mut()) });
-    // Per program (`resolution_host_for`); it keeps the compiler host alive.
-    // SAFETY: `resolution_host_for` leaked it from a `Box` for this program alone, which is gone.
-    drop(unsafe { Box::from_raw(resolution_host as *mut dyn ResolutionHost) });
-}
-
-/// Releases a program that never shared data with another version.
-///
-/// Frees a program from `new_program` that never shared data with another version (it was not the source or
-/// the result of `update_program`), including its processed-file data and project reference file mapper,
-/// which `free_program` keeps because language-server program versions share them. Used for one-shot programs
-/// (the native API's transpileModule / transpileDeclaration).
-///
-/// # Safety
-/// As `free_program`, and additionally: no other program refers to `program`'s processed files or mapper.
-pub unsafe fn free_unshared_program(program: &'static Program) {
-    let shared = shared_program_data(program);
-    // SAFETY: this function's contract includes `free_program`'s.
-    unsafe { free_program(program) };
-    // SAFETY: the only program that shared this data was just freed (this function's contract).
-    unsafe { shared.free() };
-}
-
-/// Keeps data shared between program versions alive together.
-///
-/// The data program versions share (`processed`, the project reference file mapper, the file loader's
-/// resolution host and the mapper's dts-faking host), as an address pair that can be moved into a region's
-/// `on_free` hook.
-pub struct SharedProgramData {
-    processed: usize,
-    mapper: usize,
-}
-
-/// See `SharedProgramData`.
-pub fn shared_program_data(program: &'static Program) -> SharedProgramData {
-    SharedProgramData {
-        processed: std::ptr::from_ref::<ProcessedFiles>(program.processed) as usize,
-        mapper: std::ptr::from_ref::<ProjectReferenceFileMapper>(
-            program.project_reference_file_mapper,
-        ) as usize,
-    }
-}
-
-impl SharedProgramData {
-    /// # Safety
-    /// Every program that shares this data has been freed, and nothing else refers to it.
-    pub unsafe fn free(self) {
-        // SAFETY: the file loader leaked the mapper from a `Box`, and nothing refers to it (this function's contract).
-        unsafe {
-            free_project_reference_file_mapper(self.mapper as *mut ProjectReferenceFileMapper);
-        };
-        // SAFETY: `new_program` leaked `processed` from a `Box`, and nothing refers to it (this function's contract).
-        drop(unsafe { Box::from_raw(self.processed as *mut ProcessedFiles) });
-    }
-}
-
-/// Frees a leaked project reference file mapper with its loader and dts-faking resolution hosts.
-///
-/// # Safety
-/// `mapper` came from `Box::leak` in the file loader, and nothing refers to it or its hosts any more.
-pub unsafe fn free_project_reference_file_mapper(mapper: *mut ProjectReferenceFileMapper) {
-    // SAFETY: `mapper` is a live leaked `Box` (this function's contract).
-    let (dts_faking_host, loader_host) =
-        unsafe { ((*mapper).dts_faking_host.get().copied(), (*mapper).loader_host) };
-    // SAFETY: it came from `Box::leak`, and nothing refers to it any more (this function's contract).
-    drop(unsafe { Box::from_raw(mapper) });
-    if let Some(h) = dts_faking_host {
-        // SAFETY: `new_project_reference_dts_faking_host` leaked it from a `Box` for this mapper, which is gone.
-        drop(unsafe {
-            Box::from_raw(std::ptr::from_ref::<dyn ResolutionHost>(h) as *mut dyn ResolutionHost)
-        });
-    }
-    if let Some(h) = loader_host {
-        // SAFETY: `resolution_host_for` leaked it from a `Box` for this mapper's loader, which is gone.
-        drop(unsafe {
-            Box::from_raw(std::ptr::from_ref::<dyn ResolutionHost>(h) as *mut dyn ResolutionHost)
-        });
-    }
 }
 
 impl Program {
@@ -800,13 +796,13 @@ impl Program {
     // reused, even if a fallback rebuild was cancelled, since it was acquired speculatively
     // before that decision was made.
     pub fn update_program(
-        &'static self,
+        &self,
         ctx: &Context,
         changed_file_path: &Path,
         new_host: Arc<dyn CompilerHost>,
         create_checker_pool: Option<CreateCheckerPool>,
         create_module_resolver: Option<CreateModuleResolver>,
-    ) -> (Result<&'static Program, ContextError>, Option<P<SourceFile>>, bool) {
+    ) -> (Result<Arc<Program>, ContextError>, Option<P<SourceFile>>, bool) {
         if let Some(err) = ctx.err() {
             return (Err(err), None, false);
         }
@@ -840,12 +836,12 @@ impl Program {
     // full fallback program, so callers that build their own fallback (e.g. with a
     // different host) do not pay for a discarded program build.
     pub fn reuse_program(
-        &'static self,
+        &self,
         changed_file_path: &Path,
         new_host: Arc<dyn CompilerHost>,
         create_checker_pool: Option<CreateCheckerPool>,
         _create_module_resolver: Option<CreateModuleResolver>,
-    ) -> (Option<&'static Program>, Option<P<SourceFile>>, bool) {
+    ) -> (Option<Arc<Program>>, Option<P<SourceFile>>, bool) {
         let old_file = self.files_by_path[changed_file_path];
         let new_file;
         let mut old_supplemental_files: &[P<SourceFile>] = &[];
@@ -910,27 +906,28 @@ impl Program {
             return result;
         }
         // TODO: reverify compiler options when config has changed?
-        let own_region =
-            self.checker_regions.then(|| tsrs_core::arena::Region::new_scratch(64 << 10));
+        let own_region = tsrs_core::arena::current_region().or_else(|| {
+            self.checker_regions.then(|| tsrs_core::arena::Region::new_scratch(64 << 10))
+        });
         let resolution_data = {
             let _scope = own_region.as_ref().map(tsrs_core::arena::Region::enter);
             self.resolution_data.clone_data()
         };
-        let mut result = Program {
+        let mut result = Program::unpublished(ProgramData {
             opts: self.opts.clone(),
-            resolution_host: crate::projectreferencefilemapper::resolution_host_for(Arc::clone(
-                &new_host,
-            )),
+            resolution_host: if self.project_reference_file_mapper.needs_dts_host() {
+                Arc::clone(&self.processed.loader_host)
+            } else {
+                crate::projectreferencefilemapper::resolution_host_for(Arc::clone(&new_host))
+            },
             host: new_host,
             resolution_data,
-            checker_pool: OnceLock::new(),
             include_processor: IncludeProcessor::default(),
             module_resolution_error: None,
             compare_paths_options: self.compare_paths_options.clone(),
-            files: self.files,
-            files_by_path: FxHashMap::default(),
-            processed: self.processed,
-            project_reference_file_mapper: self.project_reference_file_mapper,
+            files: self.files.clone(),
+            files_by_path: self.files_by_path.clone(),
+            processed: Arc::clone(&self.processed),
             processing_diagnostics: Mutex::new(self.processing_diagnostics().clone()),
             source_files_by_node_id: OnceLock::new(),
             uses_uri_style_node_core_modules: self.uses_uri_style_node_core_modules,
@@ -961,32 +958,28 @@ impl Program {
             work_stealing: self.work_stealing,
             parallel_pool_drop: self.parallel_pool_drop,
             replaced_synthetic_imports: self.replaced_synthetic_imports.clone(),
-            reused_from: std::ptr::from_ref(self) as usize,
-            own_region,
-        };
+            reused_from: self.downgrade(),
+            _own_region: own_region,
+            file_owners: self.file_owners.clone(),
+        });
         try_reuse(&result.unresolved_imports, &self.unresolved_imports);
         try_reuse(&result.tsgo_import_adjacency, &self.tsgo_import_adjacency);
         try_reuse(&result.known_symlinks, &self.known_symlinks);
         try_reuse(&result.package_names, &self.package_names);
         let index =
             result.files.iter().position(|file| file.path() == new_file_some.path()).unwrap();
-        let mut files = result.files.to_vec();
-        files[index] = new_file_some;
-        result.files_by_path.clone_from(&self.files_by_path);
-        result.files_by_path.insert(new_file_some.path().clone(), new_file_some);
+        let data = result.data_mut();
+        data.file_owners.replace(&mut data.files, index, new_file_some);
+        data.files_by_path.insert(new_file_some.path().clone(), new_file_some);
         for (i, &old_supplemental) in old_supplemental_files.iter().enumerate() {
             let new_supplemental = new_supplemental_files[i];
             let supplemental_index =
-                files.iter().position(|&file| file == old_supplemental).unwrap();
-            files[supplemental_index] = new_supplemental;
-            result.files_by_path.insert(new_supplemental.path().clone(), new_supplemental);
+                data.files.iter().position(|&file| file == old_supplemental).unwrap();
+            data.file_owners.replace(&mut data.files, supplemental_index, new_supplemental);
+            data.files_by_path.insert(new_supplemental.path().clone(), new_supplemental);
         }
-        result.files = {
-            let _scope = result.own_region.as_ref().map(tsrs_core::arena::Region::enter);
-            tsrs_core::alloc_vec(files)
-        };
         result.replace_synthetic_imports(new_file_some, &new_supplemental_files);
-        let result: &'static Program = Box::leak(Box::new(result));
+        let result = result.publish();
         result.init_checker_pool(create_checker_pool, None, self.compiler_checker_pool());
         (Some(result), new_file, true)
     }
@@ -995,7 +988,7 @@ impl Program {
     /// supplemental files), reparsed with the same imports, references, module augmentation and ambient module names,
     /// and the module resolution of `other`. Only meaningful while `other` is alive.
     pub fn is_reuse_of(&self, other: &Program) -> bool {
-        self.reused_from == std::ptr::from_ref(other) as usize
+        self.reused_from.ptr_eq(&other.downgrade())
     }
 
     // This program's node for the file loader's synthetic import `import` (Go reads its maps, which
@@ -1007,7 +1000,7 @@ impl Program {
     // program.go:443
     // `previous`: the pool of the program this one reuses (`reuse_program`), whose file assignment it may take over.
     fn init_checker_pool(
-        &'static self,
+        &self,
         create: Option<CreateCheckerPool>,
         assign: Option<&AssignCheckers>,
         previous: Option<&CheckerPoolImpl>,
@@ -1019,11 +1012,11 @@ impl Program {
 
         let pool = match create {
             Some(create) => ProgramCheckerPool::External(create(self)),
-            None => ProgramCheckerPool::Compiler(CheckerPoolImpl::new_with_assignment(
+            None => ProgramCheckerPool::Compiler(Box::new(CheckerPoolImpl::new_with_assignment(
                 self,
                 previous,
                 assign.map(|assign| &**assign),
-            )),
+            ))),
         };
         assert!(self.checker_pool.set(pool).is_ok(), "checker pool initialized twice");
     }
@@ -1032,7 +1025,7 @@ impl Program {
     // GetCheckerPool returns the checker pool associated with this program.
     fn get_checker_pool(&self) -> &dyn CheckerPool {
         match self.checker_pool.get().unwrap() {
-            ProgramCheckerPool::Compiler(pool) => pool,
+            ProgramCheckerPool::Compiler(pool) => pool.as_ref(),
             ProgramCheckerPool::External(pool) => &**pool,
         }
     }
@@ -1080,13 +1073,13 @@ impl Program {
             && file1.ambient_module_names() == file2.ambient_module_names()
             && equal_func(file1.referenced_files(), file2.referenced_files(), equal_file_references)
             && equal_func(
-                file1.type_reference_directives.get(),
-                file2.type_reference_directives.get(),
+                file1.type_reference_directives(),
+                file2.type_reference_directives(),
                 equal_file_references,
             )
             && equal_func(
-                file1.lib_reference_directives.get(),
-                file2.lib_reference_directives.get(),
+                file1.lib_reference_directives(),
+                file2.lib_reference_directives(),
                 equal_file_references,
             )
             && equal_check_js_directives(
@@ -1124,7 +1117,7 @@ impl Program {
         new_supplemental_files: &[P<SourceFile>],
     ) {
         let factory = NodeFactory::default();
-        let processed = self.processed;
+        let processed = Arc::clone(&self.processed);
         for &file in std::iter::once(&new_file).chain(new_supplemental_files) {
             // In the file's memory: the nodes live as long as their parent.
             let _owner = tsrs_core::arena::enter_owner(file.addr());
@@ -1132,11 +1125,11 @@ impl Program {
             if let Some(&import) = processed.import_helpers_import_specifiers.get(path) {
                 let specifier =
                     new_synthetic_import(&factory, EXTERNAL_HELPERS_MODULE_NAME_TEXT, file);
-                self.replaced_synthetic_imports.insert(import, specifier);
+                self.data_mut().replaced_synthetic_imports.insert(import, specifier);
             }
             if let Some(&jsx_import) = processed.jsx_runtime_import_specifiers.get(path) {
                 let specifier = new_synthetic_import(&factory, &jsx_import.module_reference, file);
-                self.replaced_synthetic_imports.insert(jsx_import.specifier, specifier);
+                self.data_mut().replaced_synthetic_imports.insert(jsx_import.specifier, specifier);
             }
         }
     }
@@ -1144,8 +1137,9 @@ impl Program {
     // program.go:480
     fn needs_import_helpers_import_specifier(&self, file: P<SourceFile>) -> bool {
         let redirect = self.get_redirect_for_resolution(file);
-        let redirect =
-            redirect.map(crate::projectreferencefilemapper::as_resolved_project_reference);
+        let redirect = redirect
+            .as_deref()
+            .map(crate::projectreferencefilemapper::as_resolved_project_reference);
         let options_for_file = module::get_compiler_options_with_redirect(
             self.opts.config.compiler_options().unwrap(),
             redirect,
@@ -1166,8 +1160,9 @@ impl Program {
             return String::new();
         }
         let redirect = self.get_redirect_for_resolution(file);
-        let redirect =
-            redirect.map(crate::projectreferencefilemapper::as_resolved_project_reference);
+        let redirect = redirect
+            .as_deref()
+            .map(crate::projectreferencefilemapper::as_resolved_project_reference);
         let options_for_file = module::get_compiler_options_with_redirect(
             self.opts.config.compiler_options().unwrap(),
             redirect,
@@ -1179,8 +1174,8 @@ impl Program {
     }
 
     // program.go:519
-    pub fn source_files(&self) -> &'static [P<SourceFile>] {
-        self.files
+    pub fn source_files(&self) -> &[P<SourceFile>] {
+        &self.files
     }
 
     // program.go:520
@@ -1196,7 +1191,7 @@ impl Program {
     // GetContentMapper returns the content mapper that produced the given source file, or nil if the
     // file was not produced by a content mapper.
     // program.go:578
-    pub fn get_content_mapper(&self, file: P<SourceFile>) -> Option<&'static tsoptions::Mapper> {
+    pub fn get_content_mapper(&self, file: P<SourceFile>) -> Option<&tsoptions::Mapper> {
         if file.content_mapper().is_empty() {
             return None;
         }
@@ -1245,7 +1240,7 @@ impl Program {
     fn extract_unresolved_imports(&self) -> Set<String> {
         let mut unresolved_set = Set::default();
 
-        for &source_file in self.files {
+        for &source_file in &self.files {
             let unresolved_imports = self.extract_unresolved_imports_from_source_file(source_file);
             unresolved_set.m.extend(unresolved_imports);
         }
@@ -1306,7 +1301,7 @@ impl Program {
     }
 
     // program.go:662 bindSourceFiles (named apart from BindSourceFiles, which has the same snake_case name)
-    pub(crate) fn bind_source_files_ctx(&self, ctx: &Context) {
+    pub fn bind_source_files_ctx(&self, ctx: &Context) {
         if self.all_files_bound.get().is_some() {
             return;
         }
@@ -1344,7 +1339,7 @@ impl Program {
 
     // program.go:598
     // Return the type checker associated with the program.
-    pub fn get_type_checker(&self, ctx: &Context) -> CheckerHandle {
+    pub fn get_type_checker(&self, ctx: &Context) -> CheckerHandle<'_> {
         if let Some(pool) = self.compiler_checker_pool() {
             return pool.get_checker_non_exclusive();
         }
@@ -1422,7 +1417,11 @@ impl Program {
     // method returns the checker that was tasked with checking the file. Note that it isn't possible to mix
     // types obtained from different checkers, so only non-type data (such as diagnostics or string
     // representations of types) should be obtained from checkers returned by this method.
-    pub fn get_type_checker_for_file(&self, ctx: &Context, file: P<SourceFile>) -> CheckerHandle {
+    pub fn get_type_checker_for_file(
+        &self,
+        ctx: &Context,
+        file: P<SourceFile>,
+    ) -> CheckerHandle<'_> {
         if let Some(pool) = self.compiler_checker_pool() {
             return pool.get_checker_for_file_non_exclusive(file);
         }
@@ -1436,7 +1435,7 @@ impl Program {
         &self,
         ctx: &Context,
         file: P<SourceFile>,
-    ) -> CheckerHandle {
+    ) -> CheckerHandle<'_> {
         if let Some(pool) = self.compiler_checker_pool() {
             return pool.get_checker_for_file_exclusive(file);
         }
@@ -1523,7 +1522,7 @@ impl Program {
             collect(ctx, file)
         } else {
             let diagnostics =
-                self.collect_diagnostics_from_files(ctx, self.files, concurrent, &collect);
+                self.collect_diagnostics_from_files(ctx, &self.files, concurrent, &collect);
             diagnostics.concat()
         };
         filter_and_sort_diagnostics(&result)
@@ -1557,7 +1556,7 @@ impl Program {
     // processed in parallel with one task per checker, reducing contention and improving
     // cache locality. Otherwise, falls back to per-file concurrent collection.
     fn collect_checker_diagnostics(
-        &'static self,
+        &self,
         ctx: &Context,
         source_file: Option<P<SourceFile>>,
         collect: impl Fn(&Context, &mut Checker, P<SourceFile>) -> Vec<P<Diagnostic>> + Sync,
@@ -1579,14 +1578,14 @@ impl Program {
             return filter_and_sort_diagnostics(&result);
         }
         filter_and_sort_diagnostics(
-            &self.collect_checker_diagnostics_from_files(ctx, self.files, &collect).concat(),
+            &self.collect_checker_diagnostics_from_files(ctx, &self.files, &collect).concat(),
         )
     }
 
     // program.go:728
     // collectCheckerDiagnosticsFromFiles collects checker diagnostics for a list of files.
     fn collect_checker_diagnostics_from_files(
-        &'static self,
+        &self,
         ctx: &Context,
         source_files: &[P<SourceFile>],
         collect: &(impl Fn(&Context, &mut Checker, P<SourceFile>) -> Vec<P<Diagnostic>> + Sync),
@@ -1596,7 +1595,7 @@ impl Program {
 
     // `allow_steal`: files may move between checkers while they are checked (checkerPool::for_each_checker_group_do_ex).
     fn collect_checker_diagnostics_from_files_ex<T: Default + Send>(
-        &'static self,
+        &self,
         ctx: &Context,
         source_files: &[P<SourceFile>],
         allow_steal: bool,
@@ -1678,8 +1677,8 @@ impl Program {
         let redirect = self.get_redirect_for_resolution(file);
         let options =
             redirect.map_or_else(|| self.options(), |config| config.compiler_options().unwrap());
-        let host: &dyn outputpaths::OutputPathsHost = match redirect {
-            Some(config) => config.get(),
+        let host: &dyn outputpaths::OutputPathsHost = match redirect.as_deref() {
+            Some(config) => config,
             None => self,
         };
         // Declaration paths depend on the complete source graph, so validate here rather than during loading.
@@ -1705,18 +1704,17 @@ impl Program {
 
     // program.go:852
     fn get_content_mapped_file_module_format(&self, file_name: &str) -> ModuleKind {
-        let mut package_json_type = "";
         if !self.opts.skip_module_resolution {
             let scope = self
                 .new_resolver()
                 .get_package_scope_for_path(&tspath::get_directory_path_cow(file_name));
             if let Some(scope) = scope.filter(|scope| scope.exists())
-                && let Some(value) = scope.contents.unwrap().get().fields.type_.get_value()
+                && let Some(value) = scope.contents.as_ref().unwrap().fields.type_.get_value()
             {
-                package_json_type = value;
+                return ast::get_implied_node_format_for_file(file_name, value);
             }
         }
-        ast::get_implied_node_format_for_file(file_name, package_json_type)
+        ast::get_implied_node_format_for_file(file_name, "")
     }
 
     // program.go:795
@@ -1739,7 +1737,7 @@ impl Program {
 
     // program.go:806
     pub fn get_semantic_diagnostics(
-        &'static self,
+        &self,
         ctx: &Context,
         source_file: Option<P<SourceFile>>,
     ) -> Vec<P<Diagnostic>> {
@@ -1756,8 +1754,9 @@ impl Program {
                     "Checkers: leaf files",
                     || crate::fileregions::classify(self),
                 );
-                let diagnostics =
-                    self.collect_semantic_diagnostics(ctx, self.files, false, free_leaves).concat();
+                let diagnostics = self
+                    .collect_semantic_diagnostics(ctx, &self.files, false, free_leaves)
+                    .concat();
                 if free_leaves {
                     crate::fileregions::pass_done();
                 }
@@ -1771,7 +1770,7 @@ impl Program {
     // GetSemanticDiagnosticsForIncremental includes newly discovered globals in each
     // file's cached diagnostics and leaves noEmit filtering to the builder.
     pub fn get_semantic_diagnostics_for_incremental(
-        &'static self,
+        &self,
         ctx: &Context,
         source_files: &[P<SourceFile>],
     ) -> FxHashMap<P<SourceFile>, Vec<P<Diagnostic>>> {
@@ -1798,7 +1797,7 @@ impl Program {
 
     // program.go:823
     pub fn get_suggestion_diagnostics(
-        &'static self,
+        &self,
         ctx: &Context,
         source_file: Option<P<SourceFile>>,
     ) -> Vec<P<Diagnostic>> {
@@ -1808,7 +1807,7 @@ impl Program {
     }
 
     // program.go:827
-    pub fn get_program_diagnostics(&'static self) -> Vec<P<Diagnostic>> {
+    pub fn get_program_diagnostics(&self) -> Vec<P<Diagnostic>> {
         let mut all = self.program_diagnostics.clone();
         all.extend_from_slice(&self.content_mapper_diagnostics);
         all.extend_from_slice(&self.content_mapper_option_diagnostics);
@@ -1819,7 +1818,7 @@ impl Program {
     }
 
     // program.go:896
-    pub fn get_options_diagnostics(&'static self) -> Vec<P<Diagnostic>> {
+    pub fn get_options_diagnostics(&self) -> Vec<P<Diagnostic>> {
         let mut config_files: FxHashMap<Path, P<SourceFile>> = FxHashMap::default();
         let mut add_config = |config: Option<P<ParsedCommandLine>>| {
             if let Some(config_file) = config.and_then(|config| config.config_file) {
@@ -1858,7 +1857,7 @@ impl Program {
             return;
         };
         let option_diagnostics = project.diagnostics();
-        self.content_mapper_option_diagnostics = option_diagnostics
+        self.data_mut().content_mapper_option_diagnostics = option_diagnostics
             .iter()
             .map(|diagnostic| {
                 let mut config = self.opts.config;
@@ -1869,7 +1868,7 @@ impl Program {
                                 && reference
                                     .content_mappers()
                                     .iter()
-                                    .any(|mapper| std::ptr::eq(mapper, diagnostic.mapper))
+                                    .any(|mapper| std::ptr::eq(mapper, diagnostic.mapper()))
                             {
                                 config = reference;
                                 return false;
@@ -1880,7 +1879,7 @@ impl Program {
                 }
                 let (file, loc) = tsoptions::get_content_mapper_option_diagnostic_location(
                     Some(&config),
-                    diagnostic.mapper,
+                    diagnostic.mapper(),
                     &diagnostic.path,
                 );
                 ast::new_external_diagnostic(
@@ -1896,7 +1895,7 @@ impl Program {
     }
 
     pub fn get_include_processor_diagnostics(
-        &'static self,
+        &self,
         source_file: P<SourceFile>,
     ) -> Vec<P<Diagnostic>> {
         if self.skip_type_checking(source_file, false) {
@@ -2221,7 +2220,7 @@ impl Program {
             );
         }
 
-        self.program_diagnostics.append(&mut diags);
+        self.data_mut().program_diagnostics.append(&mut diags);
         self.verify_project_references();
 
         if options.composite.is_true() {
@@ -2230,11 +2229,9 @@ impl Program {
                 self.opts.config.file_names().iter().map(|file_name| self.to_path(file_name)),
             );
 
-            for &file in self.files {
-                let mut root_path = file.path();
-                if let Some(canonical) = file.canonical_source_file() {
-                    root_path = canonical.get().path();
-                }
+            for &file in &self.files {
+                let canonical = file.canonical_source_file().unwrap_or(file);
+                let root_path = canonical.path();
                 if source_file_may_be_emitted(file, self, false, false)
                     && !root_paths.contains(root_path)
                 {
@@ -2483,7 +2480,7 @@ impl Program {
             );
         }
 
-        self.program_diagnostics.append(&mut diags);
+        self.data_mut().program_diagnostics.append(&mut diags);
 
         if !options.out_dir.is_empty()
             || !options.root_dir.is_empty()
@@ -2751,7 +2748,7 @@ impl Program {
             );
         }
 
-        self.program_diagnostics.append(&mut diags);
+        self.data_mut().program_diagnostics.append(&mut diags);
 
         // !!! The below needs filesByName, which is not equivalent to p.filesByPath.
 
@@ -2842,8 +2839,8 @@ impl Program {
 
     fn block_emitting_of_file(&mut self, emit_file_name: &str, diag: P<Diagnostic>) {
         let path = self.to_path(emit_file_name);
-        self.has_emit_blocking_diagnostics.insert(path);
-        self.program_diagnostics.push(diag);
+        self.data_mut().has_emit_blocking_diagnostics.insert(path);
+        self.data_mut().program_diagnostics.push(diag);
     }
 
     pub fn is_emit_blocked(&self, emit_file_name: &str) -> bool {
@@ -2899,15 +2896,19 @@ impl Program {
             }
             true
         });
-        self.program_diagnostics.extend(program_diagnostics);
+        self.data_mut().program_diagnostics.extend(program_diagnostics);
         for file_name in emit_blocking {
             let path = self.to_path(&file_name);
-            self.has_emit_blocking_diagnostics.insert(path);
+            self.data_mut().has_emit_blocking_diagnostics.insert(path);
         }
     }
 
     // program.go:1463
-    pub fn get_global_diagnostics(&'static self, ctx: &Context) -> Vec<P<Diagnostic>> {
+    pub fn get_global_diagnostics(&self, ctx: &Context) -> Vec<P<Diagnostic>> {
+        self.collect_globals(ctx, false)
+    }
+
+    fn collect_globals(&self, ctx: &Context, globals_only: bool) -> Vec<P<Diagnostic>> {
         if self.files.is_empty() || ctx.is_canceled() {
             return Vec::new();
         }
@@ -2916,7 +2917,7 @@ impl Program {
             if ctx.is_canceled() {
                 return Vec::new();
             }
-            return pool.get_global_diagnostics();
+            return pool.get_global_diagnostics(globals_only);
         }
         // For external pools (project system), global diagnostics are collected
         // incrementally as checkers are used, not via a bulk query.
@@ -2931,7 +2932,7 @@ impl Program {
     // checker gives the same diagnostics whether or not it is single-threaded. With an external pool each file takes
     // its checker from the pool, as in Go.
     pub fn get_declaration_diagnostics(
-        &'static self,
+        &self,
         ctx: &Context,
         source_file: Option<P<SourceFile>>,
     ) -> Vec<P<Diagnostic>> {
@@ -2956,7 +2957,7 @@ impl Program {
             (None, None) => {
                 self.collect_diagnostics_from_files(
                     ctx,
-                    self.files,
+                    &self.files,
                     true, /*concurrent*/
                     &|ctx: &Context, file: P<SourceFile>| {
                         self.get_declaration_diagnostics_for_file(ctx, None, file)
@@ -2972,7 +2973,7 @@ impl Program {
     // checker that owns it.
     /// Collects a file's declaration diagnostics using an exclusively borrowed checker for this program.
     pub fn get_declaration_diagnostics_with_checker(
-        &'static self,
+        &self,
         ctx: &Context,
         c: &mut Checker,
         source_file: P<SourceFile>,
@@ -2987,7 +2988,7 @@ impl Program {
     // program.go:1626. `c` is the file's checker when the caller already holds it (Go `newEmitHost` takes it from
     // the pool); with `None` it is taken here.
     fn get_declaration_diagnostics_for_file(
-        &'static self,
+        &self,
         ctx: &Context,
         c: Option<&mut Checker>,
         source_file: P<SourceFile>,
@@ -3015,9 +3016,9 @@ impl Program {
             let _scratch = region.enter_scratch();
             let emit_context = tsrs_printer::new_scratch_emit_context();
             let emit_resolver = c.new_emit_resolver(emit_context);
-            let checker_slot = P::new(tsrs_checker::CheckerSlot::default());
-            let host = crate::emithost::new_emit_host(self, emit_resolver, checker_slot);
-            checker_slot
+            let host = crate::emithost::new_emit_host(self, std::rc::Rc::clone(&emit_resolver));
+            emit_resolver
+                .checker_slot()
                 .lend(c, || crate::emitter::get_declaration_diagnostics(host, self, source_file))
         };
         c.forget_scratch_keyed_caches();
@@ -3035,7 +3036,7 @@ impl Program {
     // program.go:1488
     /// Collects a file's semantic diagnostics using an exclusively borrowed checker for this program.
     pub fn get_semantic_diagnostics_with_checker(
-        &'static self,
+        &self,
         ctx: &Context,
         c: &mut Checker,
         source_file: P<SourceFile>,
@@ -3053,7 +3054,7 @@ impl Program {
 
     // The rest of `get_semantic_diagnostics_with_checker`, from the file's bind and check diagnostics.
     fn semantic_diagnostics_from(
-        &'static self,
+        &self,
         source_file: P<SourceFile>,
         bind_and_check: Vec<P<Diagnostic>>,
     ) -> Vec<P<Diagnostic>> {
@@ -3167,7 +3168,7 @@ impl Program {
     // another checker found in this file while checking an earlier one. Leaves cannot be reached
     // from other files. Finish them immediately so that their regions can still be freed.
     fn collect_semantic_diagnostics(
-        &'static self,
+        &self,
         ctx: &Context,
         files: &[P<SourceFile>],
         incremental: bool,
@@ -3193,7 +3194,7 @@ impl Program {
                 if !incremental {
                     crate::fileregions::free(self, file);
                 } else if diagnostics.is_empty()
-                    && file.comment_directives.get().is_empty()
+                    && file.comment_directives().is_empty()
                     && file.diagnostics().is_empty()
                     && file.js_diagnostics().is_empty()
                     && !ctx.is_canceled()
@@ -3258,7 +3259,7 @@ impl Program {
 
     // An ignored report cannot affect output. An expected one can still prevent TS2578.
     pub(crate) fn ts_ignore_hides(&self, file: P<SourceFile>, diagnostic: P<Diagnostic>) -> bool {
-        let directives = file.comment_directives.get();
+        let directives = file.comment_directives();
         if directives.is_empty() || ast::is_plain_js_file(Some(file), self.options().check_js) {
             return false;
         }
@@ -3299,7 +3300,7 @@ impl Program {
         source_file: P<SourceFile>,
         diags: Vec<P<Diagnostic>>,
     ) -> (Vec<P<Diagnostic>>, Option<FxHashMap<usize, ast::CommentDirective>>) {
-        let comment_directives = source_file.comment_directives.get();
+        let comment_directives = source_file.comment_directives();
         if comment_directives.is_empty() {
             return (diags, None);
         }
@@ -3350,7 +3351,7 @@ impl Program {
         self.files.iter().map(|f| f.identifier_count.get()).sum()
     }
 
-    pub fn symbol_count(&'static self) -> usize {
+    pub fn symbol_count(&self) -> usize {
         let count: usize = self.files.iter().map(|f| f.symbol_count.get()).sum();
         let val =
             std::sync::atomic::AtomicUsize::new(count + self.retired_checkers(|r| r.symbol_count));
@@ -3360,7 +3361,7 @@ impl Program {
         val.into_inner()
     }
 
-    pub fn type_count(&'static self) -> usize {
+    pub fn type_count(&self) -> usize {
         let val = std::sync::atomic::AtomicUsize::new(self.retired_checkers(|r| r.type_count));
         self.for_each_checker_parallel(|_, c| {
             val.fetch_add(c.type_count as usize, std::sync::atomic::Ordering::Relaxed);
@@ -3368,7 +3369,7 @@ impl Program {
         val.into_inner()
     }
 
-    pub fn instantiation_count(&'static self) -> usize {
+    pub fn instantiation_count(&self) -> usize {
         let val =
             std::sync::atomic::AtomicUsize::new(self.retired_checkers(|r| r.instantiation_count));
         self.for_each_checker_parallel(|_, c| {
@@ -3380,10 +3381,10 @@ impl Program {
         val.into_inner()
     }
 
-    pub fn lazy_member_stats(&'static self) -> tsrs_core::lazymembers::LazyMemberStats {
+    pub fn lazy_member_stats(&self) -> tsrs_core::lazymembers::LazyMemberStats {
         let mut retired = tsrs_core::lazymembers::LazyMemberStats::default();
         if let Some(pool) = self.compiler_checker_pool() {
-            retired.add(&pool.state().retired.lock().unwrap().lazy_member_stats);
+            retired.add(&pool.retired().lock().unwrap().lazy_member_stats);
         }
         let total = std::sync::Mutex::new(retired);
         self.for_each_checker_parallel(|_, c| {
@@ -3394,8 +3395,7 @@ impl Program {
 
     // tsrs-only: a counter of the checkers the type-check pass retired (checkerpool.rs `RetiredCheckers`).
     fn retired_checkers(&self, f: impl Fn(&crate::checkerpool::RetiredCheckers) -> u64) -> usize {
-        self.compiler_checker_pool()
-            .map_or(0, |pool| f(&pool.state().retired.lock().unwrap()) as usize)
+        self.compiler_checker_pool().map_or(0, |pool| f(&pool.retired().lock().unwrap()) as usize)
     }
 
     /// Go returns the struct by value (sharing its strings); a reference here, so the hot callers (module mode
@@ -3408,7 +3408,7 @@ impl Program {
 
     pub fn get_emit_module_format_of_file(&self, source_file: P<SourceFile>) -> ModuleKind {
         ast::get_emit_module_format_of_file_worker(
-            get_module_format_file_name(source_file),
+            get_module_format_file_name(&source_file),
             &self
                 .project_reference_file_mapper
                 .get_compiler_options_for_file(source_file.file_name(), source_file.path()),
@@ -3422,7 +3422,7 @@ impl Program {
         location: P<Node>,
     ) -> ResolutionMode {
         get_emit_syntax_for_usage_location_worker(
-            get_module_format_file_name(source_file),
+            get_module_format_file_name(&source_file),
             self.get_source_file_meta_data(source_file.path()),
             location,
             &self
@@ -3433,7 +3433,7 @@ impl Program {
 
     pub fn get_implied_node_format_for_emit(&self, source_file: P<SourceFile>) -> ResolutionMode {
         ast::get_implied_node_format_for_emit_worker(
-            get_module_format_file_name(source_file),
+            get_module_format_file_name(&source_file),
             self.project_reference_file_mapper
                 .get_compiler_options_for_file(source_file.file_name(), source_file.path())
                 .get_emit_module_kind(),
@@ -3447,7 +3447,7 @@ impl Program {
         location: P<Node>,
     ) -> ResolutionMode {
         get_mode_for_usage_location(
-            get_module_format_file_name(source_file),
+            get_module_format_file_name(&source_file),
             self.get_source_file_meta_data(source_file.path()),
             location,
             Some(
@@ -3485,7 +3485,7 @@ impl Program {
         source_file: P<SourceFile>,
     ) -> ResolutionMode {
         get_default_resolution_mode_for_file(
-            get_module_format_file_name(source_file),
+            get_module_format_file_name(&source_file),
             self.get_source_file_meta_data(source_file.path()),
             &self
                 .project_reference_file_mapper
@@ -3621,6 +3621,15 @@ impl Program {
 
     // program.go:2137
     pub fn get_source_file_by_node_id(&self, id: ast::NodeId) -> Option<P<SourceFile>> {
+        self.source_file_handle_by_node_id(id).copied()
+    }
+
+    /// Anchor a node index in the program that owns its source version.
+    pub fn source_file_by_node_id(&self, id: ast::NodeId) -> Option<&SourceFile> {
+        self.source_file_handle_by_node_id(id).map(P::get)
+    }
+
+    fn source_file_handle_by_node_id(&self, id: ast::NodeId) -> Option<&P<SourceFile>> {
         self.source_files_by_node_id
             .get_or_init(|| {
                 let mut source_files_by_node_id = FxHashMap::with_capacity_and_hasher(
@@ -3633,7 +3642,6 @@ impl Program {
                 source_files_by_node_id
             })
             .get(&id)
-            .copied()
     }
 
     // program.go:2103
@@ -3650,8 +3658,8 @@ impl Program {
     }
 
     // program.go:2112
-    pub fn get_source_files(&self) -> &'static [P<SourceFile>] {
-        self.files
+    pub fn get_source_files(&self) -> &[P<SourceFile>] {
+        &self.files
     }
 
     // Testing only
@@ -3851,7 +3859,7 @@ impl Program {
                 unresolved: Set::default(),
                 deep_import_packages: Set::default(),
             };
-            for &file in self.files {
+            for &file in &self.files {
                 if self.is_source_file_default_library(file.path())
                     || self.is_source_file_from_external_library(file)
                     || file.file_name().contains("/node_modules/")
@@ -3885,7 +3893,8 @@ impl Program {
                                     && package_scope.exists()
                                     && let Some(scope_name) = package_scope
                                         .contents
-                                        .and_then(|c| c.get().name.get_value())
+                                        .as_deref()
+                                        .and_then(|c| c.name.get_value())
                                 {
                                     name.clone_from(scope_name);
                                 }
@@ -3940,6 +3949,13 @@ impl Program {
         if let Some(&k) = self.known_symlinks.get() {
             return k;
         }
+        // `UpdateProgram` hands the cache to the next program version, which shares `processed`: in the language
+        // server it lives in the region that owns `processed` (the full build's), not in this version's.
+        let _region = self
+            .processed
+            .base_region
+            .as_ref()
+            .map_or_else(tsrs_core::arena::enter_thread_arena, tsrs_core::arena::Region::enter);
         *self.known_symlinks.get_or_init(|| {
             // `UpdateProgram` hands the cache to the next program version, so it must not go to a region of this
             // version. The versions share the full build's loader regions (`opts.regions`), which are freed after the
@@ -4324,7 +4340,7 @@ fn compact_and_merge_related_infos(diagnostics: Vec<P<Diagnostic>>) -> Vec<P<Dia
 // program.go:2018
 pub fn get_diagnostics_of_any_program(
     ctx: &Context,
-    program: &'static Program,
+    program: &Program,
     files: Option<&[P<SourceFile>]>,
     skip_no_emit_check_for_dts_diagnostics: bool,
     get_bind_diagnostics: &mut dyn FnMut(&Context, Option<P<SourceFile>>) -> Vec<P<Diagnostic>>,
@@ -4385,10 +4401,15 @@ pub fn get_diagnostics_of_any_program(
         append_diagnostics_for_all_files(&mut Vec::new(), get_bind_diagnostics);
 
         if program.options().list_files_only.is_false_or_unknown() {
+            // Program errors already rule out the semantic and declaration passes below.
+            // Leave file assignment lazy in a no-emit check. Statistics still time every phase.
+            let globals_only = all_diagnostics.len() != config_file_parsing_diagnostics_length
+                && program.options().no_emit.is_true()
+                && !program.options().diagnostics_enabled();
             all_diagnostics.extend(tsrs_core::phases::time(
                 program.options().diagnostics_enabled(),
                 "Diagnostics: global (first)",
-                || program.get_global_diagnostics(ctx),
+                || program.collect_globals(ctx, globals_only),
             ));
 
             if all_diagnostics.len() == config_file_parsing_diagnostics_length {

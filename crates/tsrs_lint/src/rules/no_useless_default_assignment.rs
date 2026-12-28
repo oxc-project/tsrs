@@ -347,7 +347,8 @@ fn check_assignment(context: &mut RuleContext<'_>, node: P<Node>) {
             if index >= arguments.len() {
                 return;
             }
-            let target = ty.target().unwrap().as_tuple_type();
+            let target = ty.target().unwrap();
+            let target = target.as_tuple_type();
             if index >= target.min_length() {
                 return;
             }

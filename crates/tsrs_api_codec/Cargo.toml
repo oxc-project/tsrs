@@ -15,7 +15,12 @@ include = ["/src", "/build.rs", "/LICENSE", "/NOTICE"]
 [lints]
 workspace = true
 
+[features]
+insertion = ["dep:tsrs_ls"]
+
 [dependencies]
+tsrs_ls = { workspace = true, optional = true }
+tsrs_printer.workspace = true
 tsrs_core.workspace = true
 tsrs_ast.workspace = true
 tsrs_spanmap.workspace = true
@@ -24,7 +29,6 @@ rustc-hash.workspace = true
 [dev-dependencies]
 tsrs_parser.workspace = true
 tsrs_binder.workspace = true
-tsrs_printer.workspace = true
 xxhash-rust.workspace = true
 
 [lib]

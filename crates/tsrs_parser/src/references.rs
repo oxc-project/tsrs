@@ -109,5 +109,5 @@ fn collect_module_references(
 
 // Go ast.SetImportsOfSourceFile.
 fn set_imports_of_source_file(file: P<SourceFile>, imports: Vec<P<Node>>) {
-    file.imports.set(alloc_vec(imports));
+    file.set_imports(imports);
 }

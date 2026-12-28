@@ -557,7 +557,7 @@ fn get_previous_non_whitespace_position(
 }
 
 pub(crate) fn sibling_node_positions_are_comparable(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     previous_node: P<Node>,
     next_node: P<Node>,
 ) -> bool {
@@ -588,7 +588,7 @@ pub(crate) fn sibling_node_positions_are_comparable(
 }
 
 fn modifier_node_list(modifiers: P<ModifierList>) -> P<NodeList> {
-    P::from_static(&modifiers.get().list)
+    modifiers.list
 }
 
 fn get_containing_node_array(node: P<Node>) -> Option<P<NodeList>> {
@@ -721,7 +721,7 @@ fn can_have_decorators(node: P<Node>) -> bool {
 }
 
 pub(crate) fn original_nodes_have_same_parent(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     node_a: P<Node>,
     node_b: P<Node>,
 ) -> bool {
@@ -1108,9 +1108,9 @@ pub(crate) fn calculate_indent(text: &str, pos: u32, end: u32) -> i32 {
 //
 // Character offsets are measured in UTF-16 code units per the source map specification.
 #[derive(Clone, Copy)]
-pub struct LineCharacterCache {
-    line_map: &'static [u32],
-    text: &'static str,
+pub struct LineCharacterCache<'a> {
+    line_map: &'a [u32],
+    text: &'a str,
     cached_line: usize,
     cached_pos: u32,
     cached_char: UTF16Offset,
@@ -1122,8 +1122,8 @@ pub struct LineCharacterCache {
 
 // utilities.go:903
 pub(crate) fn new_line_character_cache(
-    source: &'static dyn tsrs_sourcemap::Source,
-) -> LineCharacterCache {
+    source: &dyn tsrs_sourcemap::Source,
+) -> LineCharacterCache<'_> {
     LineCharacterCache {
         line_map: source.ecma_line_map(),
         text: source.text(),
@@ -1135,7 +1135,7 @@ pub(crate) fn new_line_character_cache(
     }
 }
 
-impl LineCharacterCache {
+impl LineCharacterCache<'_> {
     // utilities.go:912
     // getLineAndCharacter returns the 0-based line number and UTF-16 code unit
     // offset from the start of that line for the given byte position.

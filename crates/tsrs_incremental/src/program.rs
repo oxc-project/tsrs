@@ -1,10 +1,10 @@
 // Port of execute/incremental/program.go.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rustc_hash::FxHashMap;
-use tsrs_ast::{Diagnostic, DiagnosticExt, SourceFile, new_compiler_diagnostic};
+use tsrs_ast::{Diagnostic, SourceFile, new_compiler_diagnostic};
 use tsrs_compiler::{Context, Program as CompilerProgram, filter_no_emit_semantic_diagnostics};
 use tsrs_core::tspath::{self, ComparePathsOptions, Path};
 use tsrs_core::{CompilerOptions, P, Tristate};
@@ -35,8 +35,8 @@ struct NestedEmitState {
 }
 
 pub struct Program {
-    pub snapshot: P<Snapshot>,
-    pub program: Option<&'static CompilerProgram>,
+    pub snapshot: Arc<Snapshot>,
+    pub program: Option<Arc<CompilerProgram>>,
     pub(crate) host: Option<Box<dyn Host + Send + Sync>>,
 
     // Testing data
@@ -48,29 +48,43 @@ pub struct Program {
 
 // program.go:46
 pub fn new_program(
-    program: &'static CompilerProgram,
-    old_program: Option<P<Program>>,
+    program: Arc<CompilerProgram>,
+    old_program: Option<Arc<Program>>,
     host: Box<dyn Host + Send + Sync>,
     nested_emit_now: Option<fn() -> Instant>,
     testing: bool,
-) -> P<Program> {
-    let snapshot = program_to_snapshot(program, old_program, testing);
+) -> Arc<Program> {
+    // Reused diagnostics can point into the previous checker's region. Copy
+    // them while the previous version is pinned. The harness keeps its old
+    // snapshot and intentionally compares identity instead.
+    let copy = !testing
+        && old_program.as_ref().is_some_and(|old| {
+            old.program.as_ref().is_some_and(|previous| !Arc::ptr_eq(previous, &program))
+        });
+    let region = copy.then(|| tsrs_core::arena::Region::new_scratch(64 << 10));
+    let snapshot = {
+        let _route = region.as_ref().map(tsrs_core::arena::Region::route_diagnostics);
+        program_to_snapshot(&program, old_program.as_deref(), testing)
+    };
+    if let Some(region) = region {
+        snapshot.copy_diagnostics(region);
+    }
     let testing_data = if testing {
         let testing_data = TestingData {
-            old_snapshot: old_program.map(|p| p.snapshot),
+            old_snapshot: old_program.map(|p| Arc::clone(&p.snapshot)),
             updated_signature_kinds: FxHashMap::default(),
         };
         Some(Mutex::new(testing_data))
     } else {
         None
     };
-    // Recycled: see `drop_replaced`.
-    P::new_recycled(Program {
+    let nested_emit_now = nested_emit_now.filter(|_| program.options().diagnostics_enabled());
+    Arc::new(Program {
         snapshot,
         program: Some(program),
         host: Some(host),
         testing_data,
-        nested_emit_now: nested_emit_now.filter(|_| program.options().diagnostics_enabled()),
+        nested_emit_now,
         nested_emit: Mutex::new(NestedEmitState::default()),
     })
 }
@@ -97,7 +111,7 @@ pub fn new_program_without_ambient_references(
 // Go's TestingData holds pointers to the program's and the old program's semantic diagnostics maps; Rust keeps the
 // old snapshot and answers the questions the harness asks (Program::testing_semantic_diagnostics_state).
 pub struct TestingData {
-    old_snapshot: Option<P<Snapshot>>,
+    old_snapshot: Option<Arc<Snapshot>>,
     pub(crate) updated_signature_kinds: FxHashMap<Path, SignatureUpdateKind>,
 }
 
@@ -110,8 +124,8 @@ pub enum SemanticDiagnosticsState {
 }
 
 impl Program {
-    pub(crate) fn new_from_snapshot(snapshot: P<Snapshot>) -> P<Program> {
-        P::new(Program {
+    pub(crate) fn new_from_snapshot(snapshot: Arc<Snapshot>) -> Arc<Program> {
+        Arc::new(Program {
             snapshot,
             program: None,
             host: None,
@@ -127,8 +141,10 @@ impl Program {
             return SemanticDiagnosticsState::NotCached;
         };
         let testing_data = self.testing_data.as_ref().unwrap().lock().unwrap();
-        let old =
-            testing_data.old_snapshot.and_then(|s| s.semantic_diagnostics_per_file.load(path));
+        let old = testing_data
+            .old_snapshot
+            .as_ref()
+            .and_then(|s| s.semantic_diagnostics_per_file.load(path));
         match old {
             Some(old) if std::sync::Arc::ptr_eq(&old, &diagnostics) => {
                 SemanticDiagnosticsState::Reused
@@ -186,8 +202,8 @@ impl Program {
 
     // program.go:119
     /// The compiler program, `None` for one read from a build info.
-    pub fn compiler_program(&self) -> Option<&'static CompilerProgram> {
-        self.program
+    pub fn compiler_program(&self) -> Option<&CompilerProgram> {
+        self.program.as_deref()
     }
 
     /// tsrs-only: replaces the signatures that stand in for a file's declaration shape with the signature of its
@@ -204,7 +220,7 @@ impl Program {
     /// concurrently with anything else that uses this program or its snapshot. Returns the number of signatures
     /// stored.
     pub fn compute_placeholder_signatures(&self, ctx: &Context, chunk: usize) -> usize {
-        let snapshot = self.snapshot;
+        let snapshot = &self.snapshot;
         if !snapshot.can_use_incremental_state()
             || snapshot.changed_files_set.size() != 0
             || ctx.err().is_some()
@@ -266,37 +282,6 @@ impl Program {
         stored
     }
 
-    /// tsrs-only (watch mode, Go's GC): runs the destructors of a program nothing reads any more and of its
-    /// snapshot, giving back the heap they own (the snapshot's maps, the host and its file system caches, about 13 MB
-    /// per full build on a 9.4k-file project). Their arena blocks stay (`free_replaced` gives them back too).
-    ///
-    /// # Safety
-    /// Nothing reads `program` or its snapshot afterwards: the program made from it (if any) has been created, and it
-    /// was not created for the test harness (whose next program keeps the snapshot, `TestingData`).
-    pub unsafe fn drop_replaced(program: P<Program>) {
-        let snapshot = program.snapshot;
-        // SAFETY: both are arena values the thread arenas never drop, and nothing uses them any more (this function's
-        // contract), so each is dropped once.
-        unsafe {
-            std::ptr::drop_in_place(std::ptr::from_ref::<Program>(program.get()).cast_mut());
-            std::ptr::drop_in_place(std::ptr::from_ref::<Snapshot>(snapshot.get()).cast_mut());
-        }
-    }
-
-    /// `drop_replaced`, and gives their arena blocks to the thread's free list, for the next ones (`new_program`).
-    ///
-    /// # Safety
-    /// As `drop_replaced`; both were allocated on this thread in its own arena.
-    pub unsafe fn free_replaced(program: P<Program>) {
-        let snapshot = program.snapshot;
-        // SAFETY: this function's contract; the blocks are dead once dropped.
-        unsafe {
-            Program::drop_replaced(program);
-            tsrs_core::free!(program);
-            tsrs_core::free!(snapshot);
-        }
-    }
-
     /// tsrs-only (a watch session's file regions, `tsrs_execute` watchmem.rs): calls `f` with each source
     /// file that the diagnostics the snapshot keeps refer to, related information and message chains
     /// included. Diagnostics copied from an older snapshot refer to the file versions they were reported for,
@@ -311,10 +296,10 @@ impl Program {
                 visit(d.related_information(), f);
             }
         }
-        let mut snapshots = vec![self.snapshot];
+        let mut snapshots = vec![Arc::clone(&self.snapshot)];
         // The test harness reads the previous snapshot's diagnostics too.
         if let Some(testing_data) = &self.testing_data
-            && let Some(old) = testing_data.lock().unwrap().old_snapshot
+            && let Some(old) = testing_data.lock().unwrap().old_snapshot.clone()
         {
             snapshots.push(old);
         }
@@ -332,29 +317,9 @@ impl Program {
         }
     }
 
-    /// tsrs-only (watch mode): replaces every diagnostic the snapshot keeps with a copy in the current
-    /// allocation target (`DiagnosticExt::copy_deep`), so that the regions of the diagnostics it copied from
-    /// the old snapshot and of those the replaced program's checkers made (`tsrs_compiler` checkerpool.rs
-    /// `SlotChecker`) can be freed. Not for the test harness, which reads the old snapshot's diagnostics too:
-    /// some are shared with this one.
-    pub fn copy_diagnostics(&self) {
-        for map in
-            [&self.snapshot.semantic_diagnostics_per_file, &self.snapshot.emit_diagnostics_per_file]
-        {
-            map.range(|_, cache| {
-                if let Some(diagnostics) = cache.diagnostics.lock().unwrap().as_mut() {
-                    for d in diagnostics.iter_mut() {
-                        *d = d.copy_deep();
-                    }
-                }
-                true
-            });
-        }
-    }
-
-    pub fn get_program(&self) -> &'static CompilerProgram {
+    pub fn get_program(&self) -> &CompilerProgram {
         self.panic_if_no_program("GetProgram");
-        self.program.unwrap()
+        self.program.as_deref().unwrap()
     }
 
     // program.go:120
@@ -388,8 +353,8 @@ impl Program {
         self.snapshot.has_changed_dts_file.get()
     }
 
-    pub(crate) fn p(&self) -> &'static CompilerProgram {
-        self.program.unwrap()
+    pub(crate) fn p(&self) -> &CompilerProgram {
+        self.program.as_deref().unwrap()
     }
 
     // program.go:160
@@ -621,7 +586,7 @@ impl Program {
     }
 
     // program.go:368
-    fn ensure_has_errors_for_state(&self, ctx: &Context, program: &'static CompilerProgram) {
+    fn ensure_has_errors_for_state(&self, ctx: &Context, program: &CompilerProgram) {
         let mut has_include_processing_diagnostics: Option<bool> = None;
         let mut has_emit_diagnostics = false;
         let snapshot = &self.snapshot;
@@ -773,8 +738,7 @@ fn normalize_package_jsons(mut package_jsons: Vec<String>) -> Vec<String> {
     package_jsons
 }
 
-// `&'static Program` (not `P<Program>`: the orphan rule forbids a foreign trait on the foreign `P`).
-impl ProgramLike for &'static Program {
+impl ProgramLike for Program {
     // Options implements compiler.AnyProgram interface.
     fn options(&self) -> P<CompilerOptions> {
         self.snapshot.options()
@@ -787,7 +751,7 @@ impl ProgramLike for &'static Program {
     }
 
     // GetSourceFiles implements compiler.AnyProgram interface.
-    fn get_source_files(&self) -> &'static [P<SourceFile>] {
+    fn get_source_files(&self) -> &[P<SourceFile>] {
         self.panic_if_no_program("GetSourceFiles");
         self.p().get_source_files()
     }
@@ -846,7 +810,7 @@ impl ProgramLike for &'static Program {
         self.panic_if_no_program("GetDeclarationDiagnostics");
         let result = emit_files(
             ctx,
-            P::from_static(*self),
+            self,
             &EmitOptions { target_source_files: file.map(|f| vec![f]), ..Default::default() },
             true,
         );
@@ -897,7 +861,7 @@ impl ProgramLike for &'static Program {
             }
             return Some(result);
         }
-        emit_files(ctx, P::from_static(*self), &options, false)
+        emit_files(ctx, self, &options, false)
     }
 
     // CommonSourceDirectory implements compiler.AnyProgram interface.
@@ -913,7 +877,7 @@ impl ProgramLike for &'static Program {
     }
 
     // Program implements compiler.AnyProgram interface.
-    fn program(&self) -> &'static CompilerProgram {
+    fn program(&self) -> &CompilerProgram {
         self.panic_if_no_program("Program");
         self.p()
     }

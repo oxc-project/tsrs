@@ -404,7 +404,7 @@ impl EsDecoratorTransformer {
         let ec = self.base.emit_context();
 
         let mut result: P<Node>;
-        if is_class_named_evaluation_helper_block(ec, node) {
+        if is_class_named_evaluation_helper_block(&ec, node) {
             result = self.base.visitor().visit_each_child(Some(node)).unwrap();
             // Transfer AssignedName metadata to the new node so isClassNamedEvaluationHelperBlock
             // can still find it after visiting (visiting may create a new node when this->_classThis)
@@ -413,7 +413,7 @@ impl EsDecoratorTransformer {
             {
                 ec.set_assigned_name(result, assigned_name);
             }
-        } else if is_class_this_assignment_block(ec, node) {
+        } else if is_class_this_assignment_block(&ec, node) {
             let saved_class_this = self.class_this.get();
             self.class_this.set(None);
             result = self.base.visitor().visit_each_child(Some(node)).unwrap();
@@ -467,9 +467,9 @@ impl EsDecoratorTransformer {
         let ec = self.base.emit_context();
         let f = self.base.factory();
         let mut node = node;
-        if is_named_evaluation_and(ec, node, Some(&is_anonymous_class_needing_assigned_name)) {
+        if is_named_evaluation_and(&ec, node, Some(&is_anonymous_class_needing_assigned_name)) {
             node = transform_named_evaluation(
-                ec,
+                &ec,
                 node,
                 can_ignore_empty_string_literal_in_assigned_name(node.initializer()),
                 "",
@@ -566,7 +566,7 @@ impl EsDecoratorTransformer {
                 && !is_simple_inlineable_expression(prop_name.expression().unwrap())
             {
                 if let Some(cache_assignment) =
-                    find_computed_property_name_cache_assignment(ec, prop_name)
+                    find_computed_property_name_cache_assignment(&ec, prop_name)
                 {
                     getter_name = f.update_computed_property_name(
                         prop_name,
@@ -733,10 +733,10 @@ impl EsDecoratorTransformer {
     pub(crate) fn visit_parameter_declaration(&self, node: P<Node>) -> P<Node> {
         let ec = self.base.emit_context();
         let mut param_node = node;
-        if is_named_evaluation_and(ec, param_node, Some(&is_anonymous_class_needing_assigned_name))
+        if is_named_evaluation_and(&ec, param_node, Some(&is_anonymous_class_needing_assigned_name))
         {
             param_node = transform_named_evaluation(
-                ec,
+                &ec,
                 param_node,
                 can_ignore_empty_string_literal_in_assigned_name(param_node.initializer()),
                 "",
@@ -775,9 +775,9 @@ impl EsDecoratorTransformer {
     ) -> P<Node> {
         let ec = self.base.emit_context();
         let mut node = node;
-        if is_named_evaluation_and(ec, node, Some(&is_anonymous_class_needing_assigned_name)) {
+        if is_named_evaluation_and(&ec, node, Some(&is_anonymous_class_needing_assigned_name)) {
             node = transform_named_evaluation(
-                ec,
+                &ec,
                 node,
                 can_ignore_empty_string_literal_in_assigned_name(class_expr),
                 "",
@@ -849,9 +849,9 @@ impl EsDecoratorTransformer {
 
         if ast::is_assignment_expression(node, false) {
             // 13.15.2 RS: Evaluation (see esdecorator.go for the spec steps)
-            if is_named_evaluation_and(ec, node, Some(&is_anonymous_class_needing_assigned_name)) {
+            if is_named_evaluation_and(&ec, node, Some(&is_anonymous_class_needing_assigned_name)) {
                 let node = transform_named_evaluation(
-                    ec,
+                    &ec,
                     node,
                     can_ignore_empty_string_literal_in_assigned_name(Some(bin.right())),
                     "",
@@ -1004,7 +1004,7 @@ impl EsDecoratorTransformer {
                     }
 
                     expression = expand_pre_or_postfix_increment_or_decrement_expression(
-                        f, ec, node, expression, temp,
+                        f, &ec, node, expression, temp,
                     );
 
                     expression =
@@ -1122,12 +1122,12 @@ impl EsDecoratorTransformer {
             let f = self.base.factory();
             let mut node = node;
             if is_named_evaluation_and(
-                self.base.emit_context(),
+                &self.base.emit_context(),
                 node,
                 Some(&is_anonymous_class_needing_assigned_name),
             ) {
                 node = transform_named_evaluation(
-                    self.base.emit_context(),
+                    &self.base.emit_context(),
                     node,
                     can_ignore_empty_string_literal_in_assigned_name(Some(
                         node.as_binary_expression().right(),
@@ -1195,12 +1195,12 @@ impl EsDecoratorTransformer {
         // AssignmentProperty : IdentifierReference Initializer? (see esdecorator.go for the spec steps)
         let mut node = node;
         if is_named_evaluation_and(
-            self.base.emit_context(),
+            &self.base.emit_context(),
             node,
             Some(&is_anonymous_class_needing_assigned_name),
         ) {
             node = transform_named_evaluation(
-                self.base.emit_context(),
+                &self.base.emit_context(),
                 node,
                 can_ignore_empty_string_literal_in_assigned_name(
                     node.as_shorthand_property_assignment().object_assignment_initializer(),
@@ -1872,7 +1872,7 @@ impl EsDecoratorTransformer {
 
 // esdecorator.go:2719
 pub fn inject_class_this_assignment_if_missing(
-    ec: P<EmitContext>,
+    ec: &EmitContext,
     f: &printer::NodeFactory,
     node: P<Node>,
     class_this: P<Node>,

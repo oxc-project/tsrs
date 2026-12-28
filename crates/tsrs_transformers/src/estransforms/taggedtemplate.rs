@@ -20,24 +20,21 @@ struct TaggedTemplateTransformer {
 )]
 pub fn new_tagged_template_lift_restriction_transformer(
     opt: &TransformOptions,
-) -> Option<P<Transformer>> {
-    let tx = P::new(TaggedTemplateTransformer {
+) -> Option<TransformerHandle> {
+    let tx = Rc::new(TaggedTemplateTransformer {
         base: Transformer::default(),
         current_source_file: Cell::new(None),
         tagged_template_string_declarations: RefCell::new(Vec::new()),
     });
-    Some(tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)),
-        Some(opt.context),
-    ))
+    Some(tx.base.new_transformer(&tx, TaggedTemplateTransformer::visit, Rc::clone(&opt.context)))
 }
 
 impl TaggedTemplateTransformer {
-    fn emit_context(&self) -> P<EmitContext> {
+    fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &'static printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory {
         self.base.factory()
     }
 

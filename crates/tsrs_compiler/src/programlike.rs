@@ -13,7 +13,7 @@ use crate::program_emit::{EmitOptions, EmitResult};
 pub trait ProgramLike {
     fn options(&self) -> P<CompilerOptions>;
     fn get_source_file(&self, path: &str) -> Option<P<SourceFile>>;
-    fn get_source_files(&self) -> &'static [P<SourceFile>];
+    fn get_source_files(&self) -> &[P<SourceFile>];
     fn get_config_file_parsing_diagnostics(&self) -> Vec<P<Diagnostic>>;
     fn get_syntactic_diagnostics(
         &self,
@@ -45,19 +45,19 @@ pub trait ProgramLike {
     fn emit(&self, ctx: &Context, options: EmitOptions) -> Option<EmitResult>;
     fn common_source_directory(&self) -> String;
     fn is_source_file_default_library(&self, path: &tsrs_core::tspath::Path) -> bool;
-    fn program(&self) -> &'static CompilerProgram;
+    fn program(&self) -> &CompilerProgram;
     // Go's `program.(*compiler.Program)` type assertion in GetDiagnosticsOfAnyProgram.
     fn is_compiler_program(&self) -> bool;
 }
 
-impl ProgramLike for &'static CompilerProgram {
+impl ProgramLike for CompilerProgram {
     fn options(&self) -> P<CompilerOptions> {
         CompilerProgram::options(self)
     }
     fn get_source_file(&self, path: &str) -> Option<P<SourceFile>> {
         CompilerProgram::get_source_file(self, path)
     }
-    fn get_source_files(&self) -> &'static [P<SourceFile>] {
+    fn get_source_files(&self) -> &[P<SourceFile>] {
         CompilerProgram::get_source_files(self)
     }
     fn get_config_file_parsing_diagnostics(&self) -> Vec<P<Diagnostic>> {
@@ -113,7 +113,7 @@ impl ProgramLike for &'static CompilerProgram {
     fn is_source_file_default_library(&self, path: &tsrs_core::tspath::Path) -> bool {
         CompilerProgram::is_source_file_default_library(self, path)
     }
-    fn program(&self) -> &'static CompilerProgram {
+    fn program(&self) -> &CompilerProgram {
         self
     }
     fn is_compiler_program(&self) -> bool {

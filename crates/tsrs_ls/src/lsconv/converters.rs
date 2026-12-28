@@ -78,7 +78,7 @@ impl Script for SourceFile {
         SourceFile::text(self)
     }
     fn span_map(&self) -> Option<&SpanMap> {
-        SourceFile::span_map(self).map(P::get)
+        self.span_map_ref()
     }
     fn original_text(&self) -> &str {
         SourceFile::original_text(self)
@@ -905,7 +905,7 @@ fn diagnostic_to_lsp(
         related_information.extend(diagnostic.related_information().iter().map(|&related| {
             let related_file = related.file().expect("related information without a file");
             let (script, loc) = diagnostic_script_and_range(
-                related_file,
+                related_file.get(),
                 related.loc().unwrap_or_else(|| new_text_range(0, 0)),
                 related.source(),
             );
@@ -946,7 +946,7 @@ fn diagnostic_to_lsp(
     let mut lsp_range = lsproto::Range::default();
     if let Some(file) = diagnostic.file() {
         let (script, loc) = diagnostic_script_and_range(
-            file,
+            file.get(),
             diagnostic.loc().unwrap_or_else(|| new_text_range(0, 0)),
             diagnostic.source(),
         );
@@ -994,12 +994,11 @@ fn diagnostic_to_lsp(
 // surfaced at the top of the file. Non-mapped files are returned unchanged.
 // converters.go:577 (Go also accepts a nil file and returns it; both callers pass a non-nil file or dereference
 // it right after)
-fn diagnostic_script_and_range(
-    file: P<SourceFile>,
+fn diagnostic_script_and_range<'a>(
+    file: &'a SourceFile,
     loc: TextRange,
     source: &str,
-) -> (AnyScript<'static>, TextRange) {
-    let file: &'static SourceFile = file.get();
+) -> (AnyScript<'a>, TextRange) {
     let Some(span_map) = Script::span_map(file) else {
         return (AnyScript::Script(file), loc);
     };

@@ -8,7 +8,7 @@ use super::*;
  * call's second argument is the value stored in the `assignedName` property of the block's `EmitNode`.
  * @internal
  */
-pub fn is_class_named_evaluation_helper_block(emit_context: P<EmitContext>, node: P<Node>) -> bool {
+pub fn is_class_named_evaluation_helper_block(emit_context: &EmitContext, node: P<Node>) -> bool {
     if !ast::is_class_static_block_declaration(node)
         || node.as_class_static_block_declaration().body.statements().len() != 1
     {
@@ -33,7 +33,7 @@ pub fn is_class_named_evaluation_helper_block(emit_context: P<EmitContext>, node
  * `__setFunctionName` helper.
  * @internal
  */
-pub fn class_has_explicitly_assigned_name(emit_context: P<EmitContext>, node: P<Node>) -> bool {
+pub fn class_has_explicitly_assigned_name(emit_context: &EmitContext, node: P<Node>) -> bool {
     emit_context.assigned_name(node).is_some()
         && node
             .members()
@@ -48,7 +48,7 @@ pub fn class_has_explicitly_assigned_name(emit_context: P<EmitContext>, node: P<
  * @internal
  */
 pub fn class_has_declared_or_explicitly_assigned_name(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     node: P<Node>,
 ) -> bool {
     node.name().is_some() || class_has_explicitly_assigned_name(emit_context, node)
@@ -59,7 +59,7 @@ pub fn class_has_declared_or_explicitly_assigned_name(
 //
 // See https://tc39.es/ecma262/#sec-isanonymousfunctiondefinition
 pub fn is_anonymous_function_definition(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     node: P<Node>,
     cb: Option<&dyn Fn(P<Node>) -> bool>,
 ) -> bool {
@@ -87,13 +87,13 @@ pub fn is_anonymous_function_definition(
 }
 
 // namedevaluation.go:85
-pub fn is_named_evaluation(emit_context: P<EmitContext>, node: P<Node>) -> bool {
+pub fn is_named_evaluation(emit_context: &EmitContext, node: P<Node>) -> bool {
     is_named_evaluation_and(emit_context, node, None)
 }
 
 // namedevaluation.go:89
 pub fn is_named_evaluation_and(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     node: P<Node>,
     cb: Option<&dyn Fn(P<Node>) -> bool>,
 ) -> bool {
@@ -126,7 +126,7 @@ pub fn is_named_evaluation_and(
 // namedevaluation.go:109
 // Gets a string literal to use as the assigned name of an anonymous class or function declaration.
 pub fn get_assigned_name_of_identifier(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     name: P<Node>,
     expression: P<Node>, /*WrappedExpression<AnonymousFunctionDefinition>*/
 ) -> P<Node> {
@@ -144,7 +144,7 @@ pub fn get_assigned_name_of_identifier(
 
 // namedevaluation.go:118
 pub fn get_assigned_name_of_property_name(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     name: P<Node>,
     assigned_name_text: &str,
 ) -> (P<Node>, P<Node>) {
@@ -185,7 +185,7 @@ pub fn get_assigned_name_of_property_name(
 // The thisExpression parameter overrides the expression to use for the actual `this` reference. This can be used to provide an
 // expression that has already had its `EmitFlags` set or may have been tracked to prevent substitution.
 pub fn create_class_named_evaluation_helper_block(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     assigned_name: P<Node>,
     this_expression: Option<P<Node>>,
 ) -> P<Node> {
@@ -213,7 +213,7 @@ pub fn create_class_named_evaluation_helper_block(
 // namedevaluation.go:176
 // Injects a class `static {}` block used to dynamically set the name of a class, if one does not already exist.
 pub fn inject_class_named_evaluation_helper_block_if_missing(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     node: P<Node>,
     assigned_name: P<Node>,
     this_expression: Option<P<Node>>,
@@ -294,7 +294,7 @@ pub fn inject_class_named_evaluation_helper_block_if_missing(
 
 // namedevaluation.go:250
 pub fn finish_transform_named_evaluation(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     expression: P<Node>, // WrappedExpression<AnonymousFunctionDefinition>,
     assigned_name: P<Node>,
     ignore_empty_string_literal: bool,
@@ -325,7 +325,7 @@ pub fn finish_transform_named_evaluation(
 
 // namedevaluation.go:273
 pub fn transform_named_evaluation_of_property_assignment(
-    context: P<EmitContext>,
+    context: &EmitContext,
     node: P<Node>, /*NamedEvaluation & PropertyAssignment*/
     ignore_empty_string_literal: bool,
     assigned_name_text: &str,
@@ -358,7 +358,7 @@ pub fn transform_named_evaluation_of_property_assignment(
 
 // namedevaluation.go:287
 pub fn transform_named_evaluation_of_shorthand_assignment_property(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     node: P<Node>, /*NamedEvaluation & ShorthandPropertyAssignment*/
     ignore_empty_string_literal: bool,
     assigned_name_text: &str,
@@ -402,7 +402,7 @@ pub fn transform_named_evaluation_of_shorthand_assignment_property(
 
 // namedevaluation.go:315
 pub fn transform_named_evaluation_of_variable_declaration(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     node: P<Node>, /*NamedEvaluation & VariableDeclaration*/
     ignore_empty_string_literal: bool,
     assigned_name_text: &str,
@@ -448,7 +448,7 @@ pub fn transform_named_evaluation_of_variable_declaration(
 
 // namedevaluation.go:347
 pub fn transform_named_evaluation_of_parameter_declaration(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     node: P<Node>, /*NamedEvaluation & ParameterDeclaration*/
     ignore_empty_string_literal: bool,
     assigned_name_text: &str,
@@ -498,7 +498,7 @@ pub fn transform_named_evaluation_of_parameter_declaration(
 
 // namedevaluation.go:383
 pub fn transform_named_evaluation_of_binding_element(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     node: P<Node>, /*NamedEvaluation & BindingElement*/
     ignore_empty_string_literal: bool,
     assigned_name_text: &str,
@@ -547,7 +547,7 @@ pub fn transform_named_evaluation_of_binding_element(
 
 // namedevaluation.go:417
 pub fn transform_named_evaluation_of_property_declaration(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     node: P<Node>, /*NamedEvaluation & PropertyDeclaration*/
     ignore_empty_string_literal: bool,
     assigned_name_text: &str,
@@ -580,7 +580,7 @@ pub fn transform_named_evaluation_of_property_declaration(
 
 // namedevaluation.go:438
 pub fn transform_named_evaluation_of_assignment_expression(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     node: P<Node>, /*NamedEvaluation & BinaryExpression*/
     ignore_empty_string_literal: bool,
     assigned_name_text: &str,
@@ -636,7 +636,7 @@ pub fn transform_named_evaluation_of_assignment_expression(
 
 // namedevaluation.go:483
 pub fn transform_named_evaluation_of_export_assignment(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     node: P<Node>, /*NamedEvaluation & ExportAssignment*/
     ignore_empty_string_literal: bool,
     assigned_name_text: &str,
@@ -677,7 +677,7 @@ pub fn transform_named_evaluation_of_export_assignment(
 // namedevaluation.go:513
 // Performs a shallow transformation of a `NamedEvaluation` node, such that a valid name will be assigned.
 pub fn transform_named_evaluation(
-    context: P<EmitContext>,
+    context: &EmitContext,
     node: P<Node>, /*NamedEvaluation*/
     ignore_empty_string_literal: bool,
     assigned_name: &str,

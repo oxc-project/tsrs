@@ -39,17 +39,17 @@ impl Checker {
     // checker.go:2196
     pub fn get_immediate_aliased_symbol(&mut self, symbol: P<Symbol>) -> Option<P<Symbol>> {
         assert!(symbol.flags().intersects(SymbolFlags::Alias), "Should only get Alias here.");
-        let links = self.alias_symbol_links.get(symbol);
-        if links.immediate_target.get().is_none() {
+        let links = self.alias_symbol_links.ensure(symbol);
+        if self.alias_symbol_links[links].immediate_target.get().is_none() {
             let node = Self::get_declaration_of_alias_symbol(symbol);
             let Some(node) = node else {
                 panic!("Unexpected nil in getImmediateAliasedSymbol");
             };
             let target = self
                 .get_target_of_alias_declaration(Some(node), true /*dontRecursivelyResolve*/);
-            links.immediate_target.set(target);
+            self.alias_symbol_links[links].immediate_target.set(target);
         }
-        links.immediate_target.get()
+        self.alias_symbol_links[links].immediate_target.get()
     }
 
     // checker.go:2209
@@ -130,8 +130,8 @@ impl Checker {
         check_unused: bool,
     ) {
         self.ctx = Some(ctx.clone());
-        let links = self.source_file_links.get(source_file);
-        if !links.type_checked.get() {
+        let links = self.source_file_links.ensure(source_file);
+        if !self.source_file_links[links].type_checked.get() {
             // tsrs-only: TSRS_TRACE_UNION_REDUCTION (uniontrace.rs) prints each checker's file order.
             if crate::uniontrace::enabled() {
                 crate::uniontrace::report_check_file(self, source_file, None);
@@ -153,15 +153,16 @@ impl Checker {
             }
             self.produce_deferred_diagnostics();
             self.reported_unreachable_nodes.clear();
-            links.type_checked.set(true);
+            self.source_file_links[links].type_checked.set(true);
         }
-        if check_unused && !links.unused_checked.get() {
+        if check_unused && !self.source_file_links[links].unused_checked.get() {
             // The unused identifiers check relies on a full type check having first been performed
             if !source_file.is_declaration_file() && !self.is_canceled() {
-                let identifier_check_nodes = links.identifier_check_nodes.borrow().clone();
+                let identifier_check_nodes =
+                    self.source_file_links[links].identifier_check_nodes.clone();
                 self.check_unused_identifiers(&identifier_check_nodes);
             }
-            links.unused_checked.set(true);
+            self.source_file_links[links].unused_checked.set(true);
         }
         if self.is_canceled() {
             self.was_canceled = true;
@@ -477,26 +478,23 @@ impl Checker {
         let enclosing_file = ast::get_source_file_of_node(node).unwrap();
         let links = self.source_file_links.get(enclosing_file);
         if !links.type_checked.get() {
-            links.deferred_nodes.borrow_mut().insert(node);
+            links.deferred_nodes.insert(node);
         }
     }
 
     // checker.go:2533
     fn check_deferred_nodes(&mut self, context: P<SourceFile>) {
-        let links = self.source_file_links.get(context);
+        let links = self.source_file_links.ensure(context);
         // Go's OrderedSet.Values() enumerates items added during iteration.
         let mut i = 0;
-        loop {
-            let Some(&node) = links.deferred_nodes.borrow().get_index(i) else {
-                break;
-            };
+        while let Some(&node) = self.source_file_links[links].deferred_nodes.get_index(i) {
             if self.is_canceled() {
                 break;
             }
             self.check_deferred_node(node);
             i += 1;
         }
-        *links.deferred_nodes.borrow_mut() = OrderedSet::default();
+        self.source_file_links[links].deferred_nodes = OrderedSet::default();
     }
 
     // checker.go:2544
@@ -1420,10 +1418,10 @@ impl Checker {
             return;
         };
         let parameter_name = node.as_type_predicate_node().parameter_name;
-        if type_predicate.kind.get() != TypePredicateKind::This
-            && type_predicate.kind.get() != TypePredicateKind::AssertsThis
+        if type_predicate.kind != TypePredicateKind::This
+            && type_predicate.kind != TypePredicateKind::AssertsThis
         {
-            if let Some(parameter_index) = type_predicate.parameter_index.get() {
+            if let Some(parameter_index) = type_predicate.parameter_index {
                 if signature_has_rest_parameter(signature)
                     && parameter_index == signature.parameters.get().len() - 1
                 {
@@ -1432,7 +1430,7 @@ impl Checker {
                         &diagnostics::A_TYPE_PREDICATE_CANNOT_REFERENCE_A_REST_PARAMETER,
                         &[],
                     );
-                } else if let Some(predicate_type) = type_predicate.t.get() {
+                } else if let Some(predicate_type) = type_predicate.t {
                     let mut diags: Vec<P<Diagnostic>> = Vec::new();
                     let parameter_type =
                         self.get_type_of_symbol(signature.parameters.get()[parameter_index]);
@@ -1455,7 +1453,7 @@ impl Checker {
                         && self.check_if_type_predicate_variable_is_declared_in_binding_pattern(
                             name,
                             parameter_name,
-                            type_predicate.parameter_name.get(),
+                            type_predicate.parameter_name,
                         )
                     {
                         has_reported_error = true;
@@ -1466,7 +1464,7 @@ impl Checker {
                     self.error(
                         Some(parameter_name),
                         &diagnostics::CANNOT_FIND_PARAMETER_0,
-                        &[&type_predicate.parameter_name.get()],
+                        &[&type_predicate.parameter_name],
                     );
                 }
             }
@@ -1716,7 +1714,7 @@ impl Checker {
                 }
                 if self.is_array_type(t)
                     || is_tuple_type(t)
-                        && t.target_tuple_type().combined_flags.get().intersects(ElementFlags::Rest)
+                        && t.target_tuple_type().combined_flags.intersects(ElementFlags::Rest)
                 {
                     flags |= ElementFlags::Rest;
                 }
@@ -2406,16 +2404,8 @@ impl Checker {
         let source_return_type = self.get_return_type_of_signature(erased_source);
         let target_return_type = self.get_return_type_of_signature(erased_target);
         if target_return_type == self.void_type
-            || self.is_type_related_to(
-                target_return_type,
-                source_return_type,
-                self.assignable_relation,
-            )
-            || self.is_type_related_to(
-                source_return_type,
-                target_return_type,
-                self.assignable_relation,
-            )
+            || self.is_type_related_to(target_return_type, source_return_type, Relation::Assignable)
+            || self.is_type_related_to(source_return_type, target_return_type, Relation::Assignable)
         {
             return self.is_signature_assignable_to(
                 erased_source,
@@ -2617,7 +2607,7 @@ impl Checker {
         {
             // EnumLiteral type at condition with known value is always truthy or always falsy, likely an error
             let value = if_else(
-                evaluator::is_truthy(t.as_literal_type().value.get().unwrap()),
+                evaluator::is_truthy(t.as_literal_type().value().unwrap()),
                 "true",
                 "false",
             );

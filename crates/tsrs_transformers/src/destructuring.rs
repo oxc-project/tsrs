@@ -113,7 +113,7 @@ struct RestIdElemPair {
 }
 
 impl Flattener<'_> {
-    fn factory(&self) -> &'static printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory {
         self.tx.factory()
     }
 
@@ -266,7 +266,7 @@ impl Flattener<'_> {
         value: P<Node>,
         property_name: P<Node>,
     ) -> P<Node> {
-        let f = self.factory();
+        let f = self.factory().clone();
         if ast::is_computed_property_name(property_name) {
             let visited = self.visit_node(property_name.expression()).unwrap();
             let argument_expression = self.ensure_identifier(visited, false, property_name.loc());
@@ -274,7 +274,7 @@ impl Flattener<'_> {
         } else if ast::is_string_or_numeric_literal_like(property_name)
             || ast::is_big_int_literal(property_name)
         {
-            let argument_expression = property_name.clone_node(f);
+            let argument_expression = property_name.clone_node(&f);
             f.new_element_access_expression(value, None, argument_expression, NodeFlags::None)
         } else {
             let name = f.new_identifier(property_name.text());
@@ -372,7 +372,7 @@ impl Flattener<'_> {
         self.flatten_binding_or_assignment_element(node, rval, node.loc(), skip_initializer);
 
         if !self.expressions.is_empty() {
-            let f = self.factory();
+            let f = self.factory().clone();
             let temp = f.new_temp_variable();
             if self.hoist_temp_variables {
                 let value = f.inline_expressions(&self.expressions).unwrap();

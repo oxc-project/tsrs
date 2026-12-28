@@ -10,7 +10,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 use rustc_hash::FxHashMap;
 use tsrs_compiler::Context;
-use tsrs_core::P;
 use tsrs_core::context::CancelFunc;
 use tsrs_execute::build::{Options, new_orchestrator};
 use tsrs_execute::tsc::{CommandLineTesting, ExitStatus, System};
@@ -285,8 +284,8 @@ fn build_cancellation_across_references_and_retry() {
             }
             let host = tsrs_execute::execute::parse_config_host(hooked);
             let orchestrator = new_orchestrator(Options {
-                sys: hooked,
-                command: P::new(tsrs_tsoptions::parse_build_command_line(&build_args, host)),
+                sys: tsrs_execute::tsc::SystemRef::Borrowed(hooked),
+                command: Arc::new(tsrs_tsoptions::parse_build_command_line(&build_args, &host)),
                 testing: Some(sys as &'static dyn CommandLineTesting),
             });
             let result = orchestrator.build_for_api(&ctx, "", false);
@@ -442,8 +441,8 @@ fn clean_cancellation() {
             let clean_args = args(&["--clean", "--singleThreaded", "--extendedDiagnostics", "a"]);
             let host = tsrs_execute::execute::parse_config_host(hooked);
             let orchestrator = new_orchestrator(Options {
-                sys: hooked,
-                command: P::new(tsrs_tsoptions::parse_build_command_line(&clean_args, host)),
+                sys: tsrs_execute::tsc::SystemRef::Borrowed(hooked),
+                command: Arc::new(tsrs_tsoptions::parse_build_command_line(&clean_args, &host)),
                 testing: None,
             });
             let status = match entrypoint {

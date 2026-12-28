@@ -18,7 +18,7 @@ use crate::*;
 
 // parseJSDocForNode is the package-level function for lazily parsing JSDoc.
 // It is set by the parser crate via set_parse_jsdoc_for_node.
-pub type ParseJSDocForNodeFn = fn(&'static SourceFile, P<Node>) -> &'static [P<Node>];
+pub type ParseJSDocForNodeFn = fn(&SourceFile, P<Node>) -> &'static [P<Node>];
 
 static PARSE_JSDOC_FOR_NODE: OnceLock<ParseJSDocForNodeFn> = OnceLock::new();
 
@@ -120,34 +120,16 @@ pub fn new_node_factory_ex(hooks: NodeFactoryHooks, scratch: bool) -> NodeFactor
 
 fn node_header(kind: Kind, data_tag: NodeDataTag) -> Node {
     Node {
-        header: OwnedCell::new(NodeHeaderWord::new(kind, data_tag)),
+        header: NodeHeader::new(kind, data_tag),
         flags: OwnedCell::new(NodeFlags::None),
         id: AtomicU32::new(0),
-        loc: OwnedCell::new(undefined_text_range()),
+        loc: LocationCell::new(undefined_text_range()),
     }
 }
 
 /// Creates a node that no factory makes (flow data), whose data struct is `data`.
 pub(crate) fn new_node<T: NodePayload>(kind: Kind, data: T) -> P<Node> {
     P::new(NodeAlloc { node: node_header(kind, T::TAG), data }).get().node.as_p()
-}
-
-/// The rare tail of the node whose data struct is `data`, if it was allocated with one.
-#[inline]
-pub(crate) fn rare_tail<T: NodeRareTail>(data: &T) -> Option<&'static T::Rare> {
-    let () = T::SAME_OFFSET;
-    // SAFETY: data structs are created only inside a `NodeAlloc<T>` or `NodeAllocRare<T, _>` (both `repr(C)`, header
-    // first, data at the same offset: asserted in `NodeRareTail`), which is never moved or freed while reachable.
-    let node: &Node = unsafe {
-        tsrs_core::ptr::arena_neighbor(data, -(std::mem::offset_of!(NodeAlloc<T>, data) as isize))
-    };
-    if !node.header.get().has_rare_tail() {
-        return None;
-    }
-    let off = std::mem::offset_of!(NodeAllocRare<T, T::Rare>, rare)
-        - std::mem::offset_of!(NodeAllocRare<T, T::Rare>, data);
-    // SAFETY: the rare bit is set only by `new_node_with_rare`, which allocated the tail at this offset.
-    Some(unsafe { tsrs_core::ptr::arena_neighbor(data, off as isize) })
 }
 
 impl NodeFactory {
@@ -158,14 +140,14 @@ impl NodeFactory {
     /// Allocates what one node consists of (its header alone, or a struct that starts with the header) where this
     /// factory's nodes live.
     #[inline]
-    fn alloc<A>(&self, allocation: A) -> &'static A {
+    fn alloc<A: Send>(&self, allocation: A) -> P<A> {
         self.node_count.set(self.node_count.get() + 1);
-        P::new_in(self.scratch, allocation).get()
+        P::new_in(self.scratch, allocation)
     }
 
     /// The node whose header `alloc` made, reported to the create hook.
     #[inline]
-    fn created(&self, header: &'static Node) -> P<Node> {
+    fn created(&self, header: &Node) -> P<Node> {
         let node = header.as_p();
         if let Some(on_create) = &self.hooks.on_create {
             on_create(node);
@@ -179,26 +161,14 @@ impl NodeFactory {
         self.created(&self.alloc(NodeAlloc { node: node_header(kind, T::TAG), data }).node)
     }
 
-    /// Creates a node whose data struct `data` is followed by its rare tail `rare` (`NodeAllocRare`; the header's
-    /// rare bit says the tail is there). The generated constructors use it when one of the struct's rare fields is
-    /// set.
+    /// Initialize both the source range and the identifier's storage tag before
+    /// any creation hook can read the name.
     #[inline]
-    pub(crate) fn new_node_with_rare<T: NodeRareTail>(
-        &self,
-        kind: Kind,
-        data: T,
-        rare: T::Rare,
-    ) -> P<Node> {
-        let () = T::SAME_OFFSET;
-        let mut node = node_header(kind, T::TAG);
-        node.header = OwnedCell::new(node.header.get().with_rare_tail());
-        self.created(&self.alloc(NodeAllocRare { node, data, rare }).node)
-    }
-
-    /// Creates a node whose data struct has no fields (`Token`, `KeywordTypeNode`, ...): just the header.
-    #[inline]
-    pub(crate) fn new_empty_node(&self, kind: Kind, data_tag: NodeDataTag) -> P<Node> {
-        self.created(self.alloc(node_header(kind, data_tag)))
+    pub(crate) fn new_identifier_node(&self, data: Identifier, tag: u8, loc: TextRange) -> P<Node> {
+        let mut node = node_header(Kind::Identifier, NodeDataTag::Identifier);
+        node.header = node.header.with_identifier_text_tag(tag);
+        node.loc = LocationCell::new(loc);
+        self.created(&self.alloc(NodeAlloc { node, data }).node)
     }
 
     pub fn node_count(&self) -> usize {
@@ -260,10 +230,64 @@ pub(crate) fn clone_node(updated: P<Node>, original: P<Node>, hooks: &NodeFactor
 
 // NodeList
 
-/// `nodes` is a `ThinSlice` (pointer and length in one word): 16 bytes, 4.2M lists on the private monorepo.
-pub struct NodeList {
-    pub loc: OwnedCell<TextRange>,
-    nodes: ThinSlice<P<Node>>,
+pub struct NodeList(NodeListData);
+
+// TextRange is two four-byte positions. An atomic cell must see an eight-byte
+// aligned value to read and write the whole range without a fallback lock.
+// Keep that alignment local to shared locations in the AST.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(align(8))]
+struct AlignedRange(TextRange);
+tsrs_core::shared_scalar!(AlignedRange, crate::Kind);
+tsrs_core::shared_flags!(crate::NodeFlags, crate::TokenFlags, crate::SymbolFlags, crate::FlowFlags);
+
+#[derive(Debug, Default)]
+pub struct LocationCell(OwnedCell<AlignedRange>);
+
+impl LocationCell {
+    #[inline]
+    fn new(loc: TextRange) -> Self {
+        Self(OwnedCell::new(AlignedRange(loc)))
+    }
+
+    #[inline]
+    pub fn get(&self) -> TextRange {
+        self.0.get().0
+    }
+
+    #[inline]
+    pub fn set(&self, loc: TextRange) {
+        self.0.set(AlignedRange(loc));
+    }
+}
+
+/// Location of either an eager or a deferred list.
+pub struct NodeListLocation {
+    pub loc: LocationCell,
+}
+
+// The non-null slice leaves a niche for the deferred variant. Its handle
+// fits in the space used by the eager location.
+enum NodeListData {
+    Eager { nodes: ThinSlice<P<Node>>, location: NodeListLocation },
+    Deferred(P<DeferredNodeList>),
+}
+
+struct DeferredNodeList {
+    location: NodeListLocation,
+    record: P<crate::lazylist::LazyNodeList>,
+}
+
+impl std::ops::Deref for NodeList {
+    type Target = NodeListLocation;
+
+    #[inline]
+    fn deref(&self) -> &NodeListLocation {
+        match &self.0 {
+            NodeListData::Eager { location, .. } => location,
+            NodeListData::Deferred(list) => &list.location,
+        }
+    }
 }
 
 const _: () = assert!(std::mem::size_of::<NodeList>() == 16);
@@ -274,7 +298,11 @@ impl NodeFactory {
     }
 
     pub fn new_node_list_from_slice(&self, nodes: &[P<Node>]) -> P<NodeList> {
-        self.new_node_list_from_static(self.alloc_nodes_slice(nodes))
+        self.new_node_list_at(undefined_text_range(), nodes)
+    }
+
+    pub fn new_node_list_at(&self, loc: TextRange, nodes: &[P<Node>]) -> P<NodeList> {
+        P::new_in(self.scratch, NodeList::new(loc, self.alloc_nodes_slice(nodes)))
     }
 
     /// Stores `nodes` without copying (keeps slice identity, e.g. for sentinel slices).
@@ -286,9 +314,11 @@ impl NodeFactory {
     pub fn new_lazy_node_list(
         &self,
         loc: TextRange,
-        record: &'static crate::lazylist::LazyNodeList,
+        record: P<crate::lazylist::LazyNodeList>,
     ) -> P<NodeList> {
-        P::new_in(self.scratch, NodeList::new_lazy(loc, record))
+        let location = NodeListLocation { loc: LocationCell::new(loc) };
+        let list = P::new_in(self.scratch, DeferredNodeList { location, record });
+        P::new_in(self.scratch, NodeList(NodeListData::Deferred(list)))
     }
 }
 
@@ -296,38 +326,24 @@ impl NodeList {
     /// A list value (callers allocate it with `P::new`); `nodes()` returns `nodes` (same slice).
     #[inline]
     pub fn new(loc: TextRange, nodes: &'static [P<Node>]) -> NodeList {
-        NodeList { loc: OwnedCell::new(loc), nodes: ThinSlice::new(nodes) }
+        let location = NodeListLocation { loc: LocationCell::new(loc) };
+        NodeList(NodeListData::Eager { nodes: ThinSlice::new(nodes), location })
     }
     #[inline]
     pub fn nodes(&self) -> &'static [P<Node>] {
-        if self.nodes.is_long() {
-            return self.nodes_long();
-        }
-        self.nodes.get()
-    }
-
-    /// A list of 2^16 nodes or more, or a lazily parsed member list (`lazylist`).
-    #[cold]
-    #[inline(never)]
-    fn nodes_long(&self) -> &'static [P<Node>] {
-        match self.lazy_record() {
-            Some(record) => record.force_nodes(),
-            None => self.nodes.get(),
+        match &self.0 {
+            NodeListData::Eager { nodes, .. } => nodes.get(),
+            NodeListData::Deferred(list) => list.record.force_nodes(),
         }
     }
 
-    /// A list whose members are parsed on first use (`lazylist`), with its loc.
-    fn new_lazy(loc: TextRange, record: &'static crate::lazylist::LazyNodeList) -> NodeList {
-        NodeList { loc: OwnedCell::new(loc), nodes: ThinSlice::from_ref(record.head_ref()) }
-    }
-
-    /// The lazy-list record of a list made by `new_lazy` (forced or not).
+    /// The record of a list made by `new_lazy_node_list`, even after forcing.
     #[inline]
-    pub fn lazy_record(&self) -> Option<&'static crate::lazylist::LazyNodeList> {
-        let head = self.nodes.long_ref()?;
-        // SAFETY: a long-form slice whose data is the lazy head was made by `new_lazy` from a record's `head`.
-        crate::lazylist::is_lazy_head(head)
-            .then(|| unsafe { crate::lazylist::LazyNodeList::from_head(head) })
+    pub fn lazy_record(&self) -> Option<P<crate::lazylist::LazyNodeList>> {
+        match &self.0 {
+            NodeListData::Eager { .. } => None,
+            NodeListData::Deferred(list) => Some(list.record),
+        }
     }
     #[inline]
     pub fn loc(&self) -> TextRange {
@@ -350,33 +366,39 @@ impl NodeList {
     }
 
     pub fn clone_list(&self, f: &NodeFactory) -> P<NodeList> {
-        let result = f.new_node_list_from_static(self.nodes());
-        result.loc.set(self.loc.get());
-        result
+        P::new_in(f.scratch, NodeList::new(self.loc.get(), self.nodes()))
     }
 }
 
 // ModifierList
 
 pub struct ModifierList {
-    pub list: NodeList,
+    pub list: P<NodeList>,
     pub modifier_flags: ModifierFlags,
 }
 
 impl NodeFactory {
     pub fn new_modifier_list(&self, nodes: Vec<P<Node>>) -> P<ModifierList> {
-        self.new_modifier_list_from_static(self.alloc_nodes_vec(nodes))
+        self.new_modifier_list_from_static(undefined_text_range(), self.alloc_nodes_vec(nodes))
     }
 
     pub fn new_modifier_list_from_slice(&self, nodes: &[P<Node>]) -> P<ModifierList> {
-        self.new_modifier_list_from_static(self.alloc_nodes_slice(nodes))
+        self.new_modifier_list_at(undefined_text_range(), nodes)
     }
 
-    fn new_modifier_list_from_static(&self, nodes: &'static [P<Node>]) -> P<ModifierList> {
+    pub fn new_modifier_list_at(&self, loc: TextRange, nodes: &[P<Node>]) -> P<ModifierList> {
+        self.new_modifier_list_from_static(loc, self.alloc_nodes_slice(nodes))
+    }
+
+    fn new_modifier_list_from_static(
+        &self,
+        loc: TextRange,
+        nodes: &'static [P<Node>],
+    ) -> P<ModifierList> {
         P::new_in(
             self.scratch,
             ModifierList {
-                list: NodeList::new(undefined_text_range(), nodes),
+                list: P::new_in(self.scratch, NodeList::new(loc, nodes)),
                 modifier_flags: modifiers_to_flags(nodes),
             },
         )
@@ -409,7 +431,7 @@ impl ModifierList {
         P::new_in(
             f.scratch,
             ModifierList {
-                list: NodeList::new(self.list.loc.get(), self.list.nodes()),
+                list: P::new_in(f.scratch, NodeList::new(self.list.loc.get(), self.list.nodes())),
                 modifier_flags: self.modifier_flags,
             },
         )
@@ -417,6 +439,13 @@ impl ModifierList {
 }
 
 // AST Node
+/// A synthetic argument type belongs to one checker. Forks can read the
+/// prefix inherited from their seed, but cannot exchange newly created IDs.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SyntheticTypeId {
+    pub checker: u32,
+    pub slot: u32,
+}
 
 /// Go `ast.Node`.
 ///
@@ -425,96 +454,184 @@ impl ModifierList {
 /// `NodeData`, `as_*()` and the generated accessors read it in place. Data structs without fields (`Token`,
 /// `KeywordTypeNode`, ...) allocate only the header.
 ///
-/// The header is 24 bytes: the kind, the data tag and the parent pointer share one word (`NodeHeaderWord`),
+/// The header is 24 bytes: the kind, the data tag and the parent pointer share one word (`NodeHeader`),
 /// and the id is stored in 32 bits (ordinary ids are 31-bit; the high bit tags ids from a checker's reserved
 /// 64-bit block range, decoded by `get_node_id`).
 pub struct Node {
-    header: OwnedCell<NodeHeaderWord>,
+    header: NodeHeader,
     pub flags: OwnedCell<NodeFlags>,
     pub(crate) id: AtomicU32,
-    pub(crate) loc: OwnedCell<TextRange>, // set_loc() (compact identifiers derive their text from the end)
+    pub(crate) loc: LocationCell, // set_loc() (compact identifiers derive their text from the end)
 }
 
-const _: () = assert!(std::mem::size_of::<Node>() == 24);
+const _: () = {
+    assert!(std::mem::size_of::<Node>() == 24);
+    // Node allocations must stay off the region's destructor list.
+    assert!(!std::mem::needs_drop::<Node>());
+    assert!(!std::mem::needs_drop::<NodeList>());
+};
 
-/// A node's kind, data tag and parent in one word: the parent in the low 45 bits (`P::pack`), the kind in the next 9 bits, the data
-/// tag in the 8 above, the rare bit (the data struct is followed by its rare tail, `NodeRareTail`) and the
-/// trailing-comma bit. The latter replaces the old `-2` synthetic-position sentinel. Only the parent and
-/// trailing-comma bits change after creation.
-#[derive(Clone, Copy)]
-struct NodeHeaderWord(u64);
+// A four-byte parent leaves room for both enum values and two marker bits.
+// Use the handle key type selected by tsrs_core so feature unification cannot
+// put the AST and allocator in different pointer modes.
+trait ParentLayout {
+    type Header: HeaderFields;
+}
 
+impl ParentLayout for u32 {
+    type Header = DirectHeader;
+}
+impl ParentLayout for usize {
+    #[cfg(target_pointer_width = "32")]
+    type Header = DirectHeader;
+    #[cfg(target_pointer_width = "64")]
+    type Header = NodeHeaderWord;
+}
+
+type NodeHeader = <tsrs_core::PKey as ParentLayout>::Header;
+
+trait HeaderFields: Sized {
+    fn new(kind: Kind, data_tag: NodeDataTag) -> Self;
+    fn kind(&self) -> Kind;
+    fn data_tag(&self) -> NodeDataTag;
+    fn parent(&self) -> Option<P<Node>>;
+    fn set_parent(&self, parent: Option<P<Node>>);
+    fn with_identifier_text_tag(self, tag: u8) -> Self;
+    fn identifier_text_tag(&self) -> u8;
+    fn mark_trailing_comma(&self);
+    fn has_trailing_comma(&self) -> bool;
+}
+
+#[repr(C, align(8))]
+struct DirectHeader {
+    parent: OwnedCell<Option<P<Node>>>,
+    kind: Kind,
+    data_tag: NodeDataTag,
+    markers: OwnedCell<u8>,
+}
+
+impl DirectHeader {
+    const TRAILING_COMMA: u8 = 2;
+}
+
+impl HeaderFields for DirectHeader {
+    #[inline]
+    fn new(kind: Kind, data_tag: NodeDataTag) -> Self {
+        Self { parent: OwnedCell::new(None), kind, data_tag, markers: OwnedCell::new(0) }
+    }
+    #[inline]
+    fn kind(&self) -> Kind {
+        self.kind
+    }
+    #[inline]
+    fn data_tag(&self) -> NodeDataTag {
+        self.data_tag
+    }
+    #[inline]
+    fn parent(&self) -> Option<P<Node>> {
+        self.parent.get()
+    }
+    #[inline]
+    fn set_parent(&self, parent: Option<P<Node>>) {
+        self.parent.set(parent);
+    }
+    #[inline]
+    fn with_identifier_text_tag(self, tag: u8) -> Self {
+        debug_assert!(tag < 64 && self.markers.get() == 0);
+        Self { markers: OwnedCell::new(tag << 2), ..self }
+    }
+    #[inline]
+    fn identifier_text_tag(&self) -> u8 {
+        self.markers.get() >> 2
+    }
+    #[inline]
+    fn mark_trailing_comma(&self) {
+        self.markers.set(self.markers.get() | Self::TRAILING_COMMA);
+    }
+    #[inline]
+    fn has_trailing_comma(&self) -> bool {
+        self.markers.get() & Self::TRAILING_COMMA != 0
+    }
+}
+
+// Plain 64-bit parents leave 19 bits for kind, payload tag and two markers.
+// Keep their publication together when changing a parent or a comma marker.
+#[cfg(target_pointer_width = "64")]
+struct NodeHeaderWord(OwnedCell<tsrs_core::ptr::HeaderLink<Node>>);
+
+#[cfg(target_pointer_width = "64")]
 impl NodeHeaderWord {
-    const PARENT_BITS: u32 = tsrs_core::PACK_BITS;
-    const PARENT_MASK: u64 = (1 << Self::PARENT_BITS) - 1;
-    const KIND_SHIFT: u32 = Self::PARENT_BITS;
     const KIND_BITS: u32 = 9;
-    const TAG_SHIFT: u32 = Self::KIND_SHIFT + Self::KIND_BITS;
-    const RARE_BIT: u64 = 1 << (Self::TAG_SHIFT + 8);
-    const TRAILING_COMMA_BIT: u64 = 1 << 63;
+    const KIND_MASK: u32 = (1 << Self::KIND_BITS) - 1;
+    const FIXED_END_BIT: u32 = 1 << (Self::KIND_BITS + 8);
+    const TRAILING_COMMA_BIT: u32 = Self::FIXED_END_BIT << 1;
+}
 
+#[cfg(target_pointer_width = "64")]
+impl HeaderFields for NodeHeaderWord {
     #[inline]
-    fn new(kind: Kind, data_tag: NodeDataTag) -> NodeHeaderWord {
-        NodeHeaderWord(
-            ((kind as u16 as u64) << Self::KIND_SHIFT)
-                | ((data_tag as u8 as u64) << Self::TAG_SHIFT),
-        )
-    }
-
-    /// Decoded without a range check: `Kind::from_i16`'s check measured +3% instructions on webpack here
-    /// (notes/unsafe-audit.md, "Enum-from-integer decodes").
-    #[inline]
-    fn kind(self) -> Kind {
-        let v = (self.0 >> Self::KIND_SHIFT) as u16 & ((1 << Self::KIND_BITS) - 1);
-        debug_assert!(v <= Kind::Count as u16);
-        // SAFETY: the bits were stored from a `Kind` (repr(i16), contiguous discriminants 0..=Count < 2^9).
-        unsafe { std::mem::transmute::<i16, Kind>(v as i16) }
+    fn new(kind: Kind, data_tag: NodeDataTag) -> Self {
+        let metadata = (kind as u32) | ((data_tag as u32) << Self::KIND_BITS);
+        Self(OwnedCell::new(tsrs_core::ptr::HeaderLink::new(None, metadata)))
     }
 
     #[inline]
-    fn with_rare_tail(self) -> NodeHeaderWord {
-        NodeHeaderWord(self.0 | Self::RARE_BIT)
+    fn kind(&self) -> Kind {
+        Kind::from_i16((self.0.get().metadata() & Self::KIND_MASK) as i16)
     }
 
     #[inline]
-    fn has_rare_tail(self) -> bool {
-        self.0 & Self::RARE_BIT != 0
+    fn data_tag(&self) -> NodeDataTag {
+        NodeDataTag::from_u8((self.0.get().metadata() >> Self::KIND_BITS) as u8)
     }
 
     #[inline]
-    fn with_trailing_comma(self) -> NodeHeaderWord {
-        NodeHeaderWord(self.0 | Self::TRAILING_COMMA_BIT)
+    fn parent(&self) -> Option<P<Node>> {
+        self.0.get().parent()
     }
 
     #[inline]
-    fn has_trailing_comma(self) -> bool {
-        self.0 & Self::TRAILING_COMMA_BIT != 0
-    }
-
-    /// Decoded without a range check: a checked identity match measured +2% instructions on webpack here
-    /// (notes/unsafe-audit.md, "Enum-from-integer decodes").
-    #[inline]
-    fn data_tag(self) -> NodeDataTag {
-        let v = (self.0 >> Self::TAG_SHIFT) as u8;
-        debug_assert!(v < NodeDataTag::COUNT);
-        // SAFETY: the bits were stored from a `NodeDataTag` (repr(u8)).
-        unsafe { std::mem::transmute::<u8, NodeDataTag>(v) }
+    fn set_parent(&self, parent: Option<P<Node>>) {
+        self.0.set(tsrs_core::ptr::HeaderLink::new(parent, self.0.get().metadata()));
     }
 
     #[inline]
-    fn parent(self) -> Option<P<Node>> {
-        // SAFETY: the low bits were stored by `with_parent` from a live `P<Node>` (arena nodes are never freed or moved).
-        unsafe { P::unpack_opt(self.0) }
+    fn with_identifier_text_tag(self, tag: u8) -> Self {
+        if tag == 0 {
+            return self;
+        }
+        let link = self.0.get();
+        Self(OwnedCell::new(tsrs_core::ptr::HeaderLink::new(
+            link.parent(),
+            link.metadata() | Self::FIXED_END_BIT,
+        )))
     }
 
     #[inline]
-    fn with_parent(self, parent: Option<P<Node>>) -> NodeHeaderWord {
-        NodeHeaderWord(self.0 & !Self::PARENT_MASK | P::pack_opt(parent))
+    fn identifier_text_tag(&self) -> u8 {
+        u8::from(self.0.get().metadata() & Self::FIXED_END_BIT != 0)
+    }
+
+    #[inline]
+    fn mark_trailing_comma(&self) {
+        let link = self.0.get();
+        self.0.set(tsrs_core::ptr::HeaderLink::new(
+            link.parent(),
+            link.metadata() | Self::TRAILING_COMMA_BIT,
+        ));
+    }
+
+    #[inline]
+    fn has_trailing_comma(&self) -> bool {
+        self.0.get().metadata() & Self::TRAILING_COMMA_BIT != 0
     }
 }
 
-const _: () = assert!((Kind::Count as u64) < 1 << NodeHeaderWord::KIND_BITS);
-const _: () = assert!(NodeHeaderWord::TAG_SHIFT + 9 == 63);
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    assert!((Kind::Count as u32) <= NodeHeaderWord::KIND_MASK);
+    assert!(NodeHeaderWord::KIND_BITS + 10 == tsrs_core::ptr::HeaderLink::<Node>::METADATA_BITS);
+};
 
 /// One arena allocation per node: the header, then the data struct. `repr(C)` puts the header at offset 0 and
 /// the data at `offset_of!(NodeAlloc<T>, data)` (24 for every data struct: none is aligned to more than 8).
@@ -528,30 +645,15 @@ pub struct NodeAlloc<T> {
     pub(crate) data: T,
 }
 
-/// A node data struct with fields, stored after the header of nodes tagged `TAG` (impls are generated).
-pub(crate) trait NodePayload: Sized + 'static {
-    const TAG: NodeDataTag;
-}
-
-/// `NodeAlloc` for a node with a rare tail: fields that are almost never set (on the private monorepo, e.g. 0.1%
-/// of call expressions have a `?.` token and 0.5% type arguments) live in `rare`, allocated only when one of them is
-/// set at construction, and read as `None` otherwise. Only fields that are never written after construction can be
-/// rare (tools/gen-ast/gen-ast.ts `RARE_FIELDS`).
-#[repr(C)]
-struct NodeAllocRare<T, R> {
-    node: Node,
-    data: T,
-    rare: R,
-}
-
-/// A node data struct with a rare tail (impls are generated).
-pub(crate) trait NodeRareTail: NodePayload {
-    type Rare: 'static;
-    /// Compile-time check that the data struct sits at the same offset in both allocations.
-    const SAME_OFFSET: () = assert!(
-        std::mem::offset_of!(NodeAlloc<Self>, data)
-            == std::mem::offset_of!(NodeAllocRare<Self, Self::Rare>, data)
-    );
+impl<'a, T> crate::generated::projection::Projection<'a, T> {
+    #[inline]
+    pub(crate) fn get(self) -> &'a T {
+        let (node, offset) = self.parts();
+        // SAFETY: only the projection module constructs a token, pairing the
+        // borrowed node with the checked payload or field of that allocation.
+        // The factory derives its tag from the same sealed payload type.
+        unsafe { tsrs_core::ptr::arena_neighbor(node, offset as isize) }
+    }
 }
 
 // Node accessors. Accessors that dispatch over the node data (name(), modifiers(), *_data(), as_*(),
@@ -560,33 +662,22 @@ pub(crate) trait NodeRareTail: NodePayload {
 impl Node {
     #[inline]
     pub fn kind(&self) -> Kind {
-        self.header.get().kind()
+        self.header.kind()
     }
 
     /// Which data struct follows this node's header.
     #[inline]
     pub fn data_tag(&self) -> NodeDataTag {
-        self.header.get().data_tag()
+        self.header.data_tag()
     }
 
-    /// The data struct after this node's header. Callers check `data_tag() == T::TAG` first.
-    #[inline]
-    pub(crate) fn payload<T: NodePayload>(&self) -> &'static T {
-        debug_assert_eq!(self.data_tag(), T::TAG);
-        // SAFETY: a node tagged `T::TAG` was allocated by `new_node::<T>` as a `NodeAlloc<T>` whose header is
-        // `self`, so its data struct lives at this offset from the header, for the rest of the process.
-        unsafe {
-            tsrs_core::ptr::arena_neighbor(self, std::mem::offset_of!(NodeAlloc<T>, data) as isize)
-        }
-    }
-
-    /// The arena pointer for this node. Every `Node` is created by `NodeFactory`/`new_node` in the leak
-    /// arena (Node has a crate-private field, so it cannot be constructed elsewhere), so `&self` is
-    /// always a reference to a `'static` arena value.
+    /// The arena pointer for this node. As with other graph handles, the
+    /// caller must keep the owning region live while using it.
     #[inline]
     pub(crate) fn as_p(&self) -> P<Node> {
-        // SAFETY: see above; nodes are never freed or moved.
-        unsafe { P::from_arena(&*std::ptr::from_ref::<Node>(self)) }
+        // SAFETY: the factory and new_node put the header first in the
+        // arena allocation. Graph users retain the corresponding region.
+        unsafe { P::from_arena(self) }
     }
 
     #[inline]
@@ -600,6 +691,11 @@ impl Node {
     #[inline]
     pub fn loc(&self) -> TextRange {
         self.loc.get()
+    }
+    #[inline]
+    pub(crate) fn identifier_text_tag(&self) -> u8 {
+        debug_assert_eq!(self.data_tag(), NodeDataTag::Identifier);
+        self.header.identifier_text_tag()
     }
     #[inline]
     pub fn set_loc(&self, loc: TextRange) {
@@ -618,21 +714,21 @@ impl Node {
     }
     #[inline]
     pub fn parent(&self) -> Option<P<Node>> {
-        self.header.get().parent()
+        self.header.parent()
     }
     #[inline]
     pub fn set_parent(&self, parent: Option<P<Node>>) {
-        self.header.set(self.header.get().with_parent(parent));
+        self.header.set_parent(parent);
     }
 
     #[inline]
     pub fn has_trailing_comma_marker(&self) -> bool {
-        self.header.get().has_trailing_comma()
+        self.header.has_trailing_comma()
     }
 
     #[inline]
     pub fn mark_trailing_comma(&self) {
-        self.header.set(self.header.get().with_trailing_comma());
+        self.header.mark_trailing_comma();
     }
 
     /// Go `IterChildren`: the children in `for_each_child` order.
@@ -709,8 +805,8 @@ impl Node {
     /// Go `node.FlowNodeData().FlowNode` (nil when the node has no flow node data).
     #[inline]
     pub fn flow_node(&self) -> Option<P<FlowNode>> {
-        if self.data_tag() == NodeDataTag::Identifier {
-            return self.as_identifier().flow_node();
+        if let Some(identifier) = self.try_identifier() {
+            return identifier.flow_node();
         }
         match self.flow_node_base() {
             Some(data) => data.flow_node.get(),
@@ -721,8 +817,8 @@ impl Node {
     /// Go `node.FlowNodeData().FlowNode = flow`; panics when the node has no flow node data (Go: nil dereference).
     #[inline]
     pub fn set_flow_node(&self, flow: Option<P<FlowNode>>) {
-        if self.data_tag() == NodeDataTag::Identifier {
-            return self.as_identifier().set_flow_node(flow);
+        if let Some(identifier) = self.try_identifier() {
+            return identifier.set_flow_node(flow);
         }
         self.flow_node_base().expect("node has no flow node data").flow_node.set(flow);
     }
@@ -738,8 +834,8 @@ impl Node {
     /// (most calls) inline; the other kinds out of line.
     #[inline]
     pub fn text(&self) -> &'static str {
-        if self.data_tag() == NodeDataTag::Identifier {
-            return self.payload::<Identifier>().text();
+        if let Some(identifier) = self.try_identifier() {
+            return identifier.text();
         }
         self.text_of_non_identifier()
     }
@@ -1123,7 +1219,7 @@ impl Node {
         }
     }
 
-    fn jsdoc_tag_base(&self) -> &'static JSDocTagBase {
+    fn jsdoc_tag_base(&self) -> &JSDocTagBase {
         match self.data() {
             NodeData::JSDocUnknownTag(d) => &d.jsdoc_tag_base,
             NodeData::JSDocAugmentsTag(d) => &d.jsdoc_tag_base,
@@ -1208,7 +1304,7 @@ impl Node {
         }
     }
 
-    pub fn comments(&self) -> &'static [P<Node>] {
+    pub fn comments(&self) -> &[P<Node>] {
         match self.comment_list() {
             Some(list) => list.nodes(),
             None => &[],
@@ -1410,16 +1506,17 @@ impl Node {
     }
 
     // if you provide nil for file, this code will walk to the root of the tree to find the file
-    pub fn jsdoc(&self, file: Option<&'static SourceFile>) -> &'static [P<Node>] {
+    pub fn jsdoc<'a>(&'a self, file: Option<&'a SourceFile>) -> &'a [P<Node>] {
         if !self.flags.get().intersects(NodeFlags::HasJSDoc) {
             return &[];
         }
-        let file = match file {
-            Some(file) => file,
-            None => match get_source_file_of_node(self.as_p()) {
-                Some(file) => file.get(),
-                None => return &[],
-            },
+        let owner;
+        let file = if let Some(file) = file {
+            file
+        } else {
+            owner = get_source_file_of_node(self.as_p());
+            let Some(file) = owner.as_deref() else { return &[] };
+            file
         };
         if file.has_lazy_jsdoc.get() {
             return file.resolve_jsdoc(self.as_p());
@@ -1429,16 +1526,17 @@ impl Node {
 
     // EagerJSDoc returns JSDoc nodes that have already been parsed and cached,
     // without triggering lazy JSDoc parsing.
-    pub fn eager_jsdoc(&self, file: Option<&'static SourceFile>) -> &'static [P<Node>] {
+    pub fn eager_jsdoc<'a>(&'a self, file: Option<&'a SourceFile>) -> &'a [P<Node>] {
         if !self.flags.get().intersects(NodeFlags::HasJSDoc) {
             return &[];
         }
-        let file = match file {
-            Some(file) => file,
-            None => match get_source_file_of_node(self.as_p()) {
-                Some(file) => file.get(),
-                None => return &[],
-            },
+        let owner;
+        let file = if let Some(file) = file {
+            file
+        } else {
+            owner = get_source_file_of_node(self.as_p());
+            let Some(file) = owner.as_deref() else { return &[] };
+            file
         };
         if file.has_lazy_jsdoc.get() {
             return file.lazy_jsdoc_cache.read().unwrap().get(&self.as_p()).copied().unwrap_or(&[]);
@@ -1856,7 +1954,7 @@ pub struct SourceFile {
     /// Ordinary source text always retains its original UTF-8 bytes.
     pub text_has_lone_surrogates: OwnedCell<bool>,
     // Written once by the file loader (SetContentMapperInfo) before the file is published.
-    content_mapper_info: OwnedCell<Option<P<ContentMapperSourceFileInfo>>>,
+    content_mapper_info: OnceLock<P<ContentMapperSourceFileInfo>>,
     pub statements: P<NodeList>,    // NodeList[*Statement]
     pub end_of_file_token: P<Node>, // TokenNode[*EndOfFileToken]
 
@@ -1869,27 +1967,24 @@ pub struct SourceFile {
     pub is_declaration_file: OwnedCell<bool>,
     pub uses_uri_style_node_core_modules: OwnedCell<Tristate>,
     pub identifier_count: OwnedCell<usize>,
-    pub text_index: OwnedCell<u32>, // `register_source_text` index of `text` (compact identifiers, identifier.rs)
-    pub imports: OwnedCell<&'static [P<Node>]>, // []LiteralLikeNode
+    pub identifier_source: OwnedCell<IdentifierSource>,
+    imports: OwnedCell<&'static [P<Node>]>, // []LiteralLikeNode
     pub module_augmentations: OwnedCell<&'static [P<Node>]>, // []ModuleName
     pub ambient_module_names: OwnedCell<&'static [&'static str]>,
-    pub comment_directives: OwnedCell<&'static [CommentDirective]>,
+    comment_directives: OwnedCell<&'static [CommentDirective]>,
     // Go `jsdocCache`, in one of two forms per file. Without lazy JSDoc (JS files): the JSDoc the parser attached,
     // set once by `set_jsdoc_cache` and read without a lock. With lazy JSDoc: the parser's entries plus the ones
     // `resolve_jsdoc` parses on demand from any checker thread, under the lock (Go `jsdocMu`).
     jsdoc_cache: OnceLock<FxHashMap<P<Node>, &'static [P<Node>]>>,
     lazy_jsdoc_cache: RwLock<FxHashMap<P<Node>, &'static [P<Node>]>>,
     has_lazy_jsdoc: OwnedCell<bool>,
-    identifiers: OnceLock<Set<&'static str>>,
-    // ast.go:2517 nameTableOnce/nameTable (Go map, random order; insertion order here)
-    name_table: OnceLock<tsrs_core::collections::OrderedMap<&'static str, NameTableEntry>>,
-    pub reparsed_clones: OwnedCell<&'static [P<Node>]>,
+    reparsed_clones: OwnedCell<&'static [P<Node>]>,
     // tsrs-only: the member lists of this declaration file that are parsed and bound on first use (`lazylist`).
-    pub lazy_lists: OwnedCell<&'static [P<crate::lazylist::LazyNodeList>]>,
+    lazy_lists: OwnedCell<&'static [P<crate::lazylist::LazyNodeList>]>,
     pub pragmas: OwnedCell<&'static [Pragma]>,
-    pub referenced_files: OwnedCell<&'static [P<FileReference>]>,
-    pub type_reference_directives: OwnedCell<&'static [P<FileReference>]>,
-    pub lib_reference_directives: OwnedCell<&'static [P<FileReference>]>,
+    referenced_files: OwnedCell<&'static [P<FileReference>]>,
+    type_reference_directives: OwnedCell<&'static [P<FileReference>]>,
+    lib_reference_directives: OwnedCell<&'static [P<FileReference>]>,
     pub check_js_directive: OwnedCell<Option<P<CheckJsDirective>>>,
     pub node_count: OwnedCell<usize>,
     pub text_count: OwnedCell<usize>,
@@ -1905,7 +2000,7 @@ pub struct SourceFile {
     bind_once: Once,
     bind_diagnostics: OwnedCell<&'static [P<Diagnostic>]>,
     pub symbol_count: OwnedCell<usize>,
-    pub pattern_ambient_modules: OwnedCell<&'static [P<PatternAmbientModule>]>,
+    pattern_ambient_modules: OwnedCell<&'static [P<PatternAmbientModule>]>,
     pub global_exports: OwnedCell<Option<P<SymbolTable>>>,
     // tsrs-only: whether the binder gave an assignment such as `f.x = 1` a symbol. Without one, the declaration
     // transformer skips its search for them, except in a CommonJS file.
@@ -1921,6 +2016,16 @@ pub struct SourceFile {
 
     // Fields for UTF-8 to UTF-16 position mapping
     position_map: OnceLock<P<PositionMap>>,
+
+    // Most files in a type check never need the printer, language service or API indexes.
+    indexes: OnceLock<Box<SourceFileIndexes>>,
+}
+
+#[derive(Default)]
+struct SourceFileIndexes {
+    identifiers: OnceLock<Set<&'static str>>,
+    // ast.go:2517 nameTableOnce/nameTable (Go map, random order; insertion order here)
+    name_table: OnceLock<tsrs_core::collections::OrderedMap<&'static str, NameTableEntry>>,
 
     // Language service token cache (Go `tokenCacheMu`, `tokenCache`), see get_or_create_token
     token_cache: std::sync::Mutex<FxHashMap<TokenCacheKey, P<Node>>>,
@@ -1964,7 +2069,7 @@ impl NodeFactory {
                 parse_options: opts,
                 text,
                 text_has_lone_surrogates: OwnedCell::new(false),
-                content_mapper_info: OwnedCell::new(None),
+                content_mapper_info: OnceLock::new(),
                 statements,
                 end_of_file_token,
                 diagnostics: OwnedCell::new(&[]),
@@ -1975,7 +2080,7 @@ impl NodeFactory {
                 is_declaration_file: OwnedCell::new(false),
                 uses_uri_style_node_core_modules: OwnedCell::new(Tristate::Unknown),
                 identifier_count: OwnedCell::new(0),
-                text_index: OwnedCell::new(crate::identifier::NO_SOURCE_TEXT),
+                identifier_source: OwnedCell::default(),
                 imports: OwnedCell::new(&[]),
                 module_augmentations: OwnedCell::new(&[]),
                 ambient_module_names: OwnedCell::new(&[]),
@@ -1983,8 +2088,6 @@ impl NodeFactory {
                 jsdoc_cache: OnceLock::new(),
                 lazy_jsdoc_cache: RwLock::new(FxHashMap::default()),
                 has_lazy_jsdoc: OwnedCell::new(false),
-                identifiers: OnceLock::new(),
-                name_table: OnceLock::new(),
                 reparsed_clones: OwnedCell::new(&[]),
                 lazy_lists: OwnedCell::new(&[]),
                 pragmas: OwnedCell::new(&[]),
@@ -2007,9 +2110,7 @@ impl NodeFactory {
                 check_leaf: AtomicU8::new(0),
                 ecma_line_map: OnceLock::new(),
                 position_map: OnceLock::new(),
-                token_cache: std::sync::Mutex::new(FxHashMap::default()),
-                declaration_map: OnceLock::new(),
-                api_symbol_index: OnceLock::new(),
+                indexes: OnceLock::new(),
             },
         );
         node.as_source_file().node.set(Some(node));
@@ -2050,8 +2151,10 @@ impl SourceFile {
     // OriginalFileName returns the canonical filename associated with a supplemental source file, or FileName() otherwise.
     // ast.go:2556
     pub fn original_file_name(&self) -> &str {
-        if let Some(canonical) = self.canonical_source_file() {
-            return canonical.get().file_name();
+        if let Some(canonical) =
+            self.content_mapper_info.get().and_then(|info| info.canonical_source_file.as_deref())
+        {
+            return canonical.file_name();
         }
         self.file_name()
     }
@@ -2063,6 +2166,10 @@ impl SourceFile {
     pub fn span_map(&self) -> Option<P<SpanMap>> {
         let info = self.content_mapper_info.get()?;
         info.span_map
+    }
+
+    pub fn span_map_ref(&self) -> Option<&SpanMap> {
+        self.content_mapper_info.get()?.span_map.as_deref()
     }
 
     // IsContentMapped reports whether this file was produced by a content mapper.
@@ -2153,10 +2260,9 @@ impl SourceFile {
     // ast.go:2644
     pub fn set_content_mapper_info(&self, info: ContentMapperSourceFileInfo) {
         assert!(
-            self.content_mapper_info.get().is_none(),
+            self.content_mapper_info.set(P::new(info)).is_ok(),
             "content mapper source file info already set"
         );
-        self.content_mapper_info.set(Some(P::new(info)));
     }
 
     // ast.go:2651
@@ -2188,20 +2294,26 @@ impl SourceFile {
         self.canonical_source_file().is_some()
     }
 
+    // Initialize only the empty containers here. Each index is populated under
+    // its own lock after the caller has entered the file's region.
+    fn indexes(&self) -> &SourceFileIndexes {
+        self.indexes.get_or_init(Box::default)
+    }
+
     // GetNameTable returns a map of all names in the file to their positions.
     // If the name appears more than once, the value is `Multiple`.
     // ast.go:2857
     pub fn get_name_table(
         &self,
     ) -> &tsrs_core::collections::OrderedMap<&'static str, NameTableEntry> {
-        if let Some(t) = self.name_table.get() {
+        if let Some(t) = self.indexes.get().and_then(|indexes| indexes.name_table.get()) {
             return t;
         }
         let _region = self.owner_region();
-        self.name_table.get_or_init(|| {
+        self.indexes().name_table.get_or_init(|| {
             fn walk(
                 node: P<Node>,
-                file: &'static SourceFile,
+                file: &SourceFile,
                 name_table: &mut tsrs_core::collections::OrderedMap<&'static str, NameTableEntry>,
             ) -> bool {
                 if is_identifier(node) && !is_tag_name(node) && !node.text().is_empty()
@@ -2230,18 +2342,18 @@ impl SourceFile {
 
             let mut name_table: tsrs_core::collections::OrderedMap<&'static str, NameTableEntry> =
                 tsrs_core::collections::OrderedMap::default();
-            let file: &'static SourceFile = self.as_node().as_source_file();
-            self.as_node().for_each_child(&mut |c| walk(c, file, &mut name_table));
+            self.as_node().for_each_child(&mut |c| walk(c, self, &mut name_table));
             name_table
         })
     }
 
     pub fn has_identifier(&self, name: &str) -> bool {
-        if let Some(ids) = self.identifiers.get() {
+        if let Some(ids) = self.indexes.get().and_then(|indexes| indexes.identifiers.get()) {
             return ids.keys().contains(name);
         }
         let _region = self.owner_region();
-        self.identifiers
+        self.indexes()
+            .identifiers
             .get_or_init(|| collect_identifiers_for_source_file(self))
             .keys()
             .contains(name)
@@ -2263,11 +2375,37 @@ impl SourceFile {
         &self.parse_options.path
     }
 
-    pub fn imports(&self) -> &'static [P<Node>] {
+    #[inline]
+    pub fn imports(&self) -> &[P<Node>] {
         self.imports.get()
     }
 
-    pub fn diagnostics(&self) -> &'static [P<Diagnostic>] {
+    #[inline]
+    pub fn set_imports(&self, imports: Vec<P<Node>>) {
+        self.imports.set(alloc_vec(imports));
+    }
+
+    #[inline]
+    pub fn comment_directives(&self) -> &[CommentDirective] {
+        self.comment_directives.get()
+    }
+
+    #[inline]
+    pub fn set_comment_directives(&self, comment_directives: &[CommentDirective]) {
+        self.comment_directives.set(alloc_slice(comment_directives));
+    }
+
+    #[inline]
+    pub fn lazy_lists(&self) -> &[P<crate::lazylist::LazyNodeList>] {
+        self.lazy_lists.get()
+    }
+
+    #[inline]
+    pub fn set_lazy_lists(&self, lazy_lists: &[P<crate::lazylist::LazyNodeList>]) {
+        self.lazy_lists.set(alloc_slice(lazy_lists));
+    }
+
+    pub fn diagnostics(&self) -> &[P<Diagnostic>] {
         self.diagnostics.get()
     }
 
@@ -2275,7 +2413,7 @@ impl SourceFile {
         self.diagnostics.set(alloc_slice(diags));
     }
 
-    pub fn js_diagnostics(&self) -> &'static [P<Diagnostic>] {
+    pub fn js_diagnostics(&self) -> &[P<Diagnostic>] {
         self.js_diagnostics.get()
     }
 
@@ -2283,7 +2421,7 @@ impl SourceFile {
         self.js_diagnostics.set(alloc_slice(diags));
     }
 
-    pub fn jsdoc_diagnostics(&self) -> &'static [P<Diagnostic>] {
+    pub fn jsdoc_diagnostics(&self) -> &[P<Diagnostic>] {
         self.jsdoc_diagnostics.get()
     }
 
@@ -2315,7 +2453,7 @@ impl SourceFile {
         self.has_lazy_jsdoc.set(lazy);
     }
 
-    fn resolve_jsdoc(&'static self, n: P<Node>) -> &'static [P<Node>] {
+    fn resolve_jsdoc(&self, n: P<Node>) -> &'static [P<Node>] {
         let Some(parse) = PARSE_JSDOC_FOR_NODE.get() else {
             panic!(
                 "resolveJSDoc called but parseJSDocForNode is not registered; ensure the parser package is imported"
@@ -2340,7 +2478,7 @@ impl SourceFile {
         jsdocs
     }
 
-    pub fn bind_diagnostics(&self) -> &'static [P<Diagnostic>] {
+    pub fn bind_diagnostics(&self) -> &[P<Diagnostic>] {
         self.bind_diagnostics.get()
     }
 
@@ -2365,7 +2503,7 @@ impl SourceFile {
     fn copy_from(&self, other: &SourceFile) {
         // Do not copy fields set by NewSourceFile (Text, FileName, Path, or Statements)
         if let Some(info) = other.content_mapper_info.get() {
-            self.set_content_mapper_info(ContentMapperSourceFileInfo::clone(&info));
+            self.set_content_mapper_info(ContentMapperSourceFileInfo::clone(info));
         }
         self.text_has_lone_surrogates.set(other.text_has_lone_surrogates.get());
         self.language_variant.set(other.language_variant.get());
@@ -2407,7 +2545,7 @@ impl SourceFile {
         tsrs_core::count_ecma_line_starts(self.text)
     }
 
-    pub fn ecma_line_map(&self) -> &'static [u32] {
+    pub fn ecma_line_map(&self) -> &[u32] {
         if let Some(&m) = self.ecma_line_map.get() {
             return m;
         }
@@ -2488,20 +2626,44 @@ impl SourceFile {
         self.ambient_module_names.get()
     }
 
-    pub(crate) fn reparsed_clones(&self) -> &'static [P<Node>] {
+    #[inline]
+    pub fn reparsed_clones(&self) -> &[P<Node>] {
         self.reparsed_clones.get()
+    }
+
+    #[inline]
+    pub fn set_reparsed_clones(&self, reparsed_clones: &[P<Node>]) {
+        self.reparsed_clones.set(alloc_slice(reparsed_clones));
     }
     pub fn pragmas(&self) -> &'static [Pragma] {
         self.pragmas.get()
     }
-    pub fn referenced_files(&self) -> &'static [P<FileReference>] {
+    #[inline]
+    pub fn referenced_files(&self) -> &[P<FileReference>] {
         self.referenced_files.get()
     }
-    pub fn type_reference_directives(&self) -> &'static [P<FileReference>] {
+
+    #[inline]
+    pub fn set_referenced_files(&self, referenced_files: Vec<P<FileReference>>) {
+        self.referenced_files.set(alloc_vec(referenced_files));
+    }
+    #[inline]
+    pub fn type_reference_directives(&self) -> &[P<FileReference>] {
         self.type_reference_directives.get()
     }
-    pub fn lib_reference_directives(&self) -> &'static [P<FileReference>] {
+
+    #[inline]
+    pub fn set_type_reference_directives(&self, type_reference_directives: Vec<P<FileReference>>) {
+        self.type_reference_directives.set(alloc_vec(type_reference_directives));
+    }
+    #[inline]
+    pub fn lib_reference_directives(&self) -> &[P<FileReference>] {
         self.lib_reference_directives.get()
+    }
+
+    #[inline]
+    pub fn set_lib_reference_directives(&self, lib_reference_directives: Vec<P<FileReference>>) {
+        self.lib_reference_directives.set(alloc_vec(lib_reference_directives));
     }
     pub fn check_js_directive(&self) -> Option<P<CheckJsDirective>> {
         self.check_js_directive.get()
@@ -2516,8 +2678,14 @@ impl SourceFile {
     pub fn symbol_count(&self) -> usize {
         self.symbol_count.get()
     }
-    pub fn pattern_ambient_modules(&self) -> &'static [P<PatternAmbientModule>] {
+    #[inline]
+    pub fn pattern_ambient_modules(&self) -> &[P<PatternAmbientModule>] {
         self.pattern_ambient_modules.get()
+    }
+
+    #[inline]
+    pub fn set_pattern_ambient_modules(&self, pattern_ambient_modules: &[P<PatternAmbientModule>]) {
+        self.pattern_ambient_modules.set(alloc_slice(pattern_ambient_modules));
     }
     pub fn global_exports(&self) -> Option<P<SymbolTable>> {
         self.global_exports.get()
@@ -2620,7 +2788,7 @@ impl SourceFile {
         flags: TokenFlags,
     ) -> P<Node> {
         let _region = self.owner_region();
-        let mut token_cache = self.token_cache.lock().unwrap();
+        let mut token_cache = self.indexes().token_cache.lock().unwrap();
         let loc = TextRange::new(pos, end);
         let key = TokenCacheKey { parent, loc };
         match token_cache.entry(key) {
@@ -2653,11 +2821,11 @@ impl SourceFile {
 impl SourceFile {
     // ast.go:2973
     pub fn get_declaration_map(&self) -> &FxHashMap<String, Vec<P<Node>>> {
-        if let Some(m) = self.declaration_map.get() {
+        if let Some(m) = self.indexes.get().and_then(|indexes| indexes.declaration_map.get()) {
             return m;
         }
         let _region = self.owner_region();
-        self.declaration_map.get_or_init(|| self.compute_declaration_map())
+        self.indexes().declaration_map.get_or_init(|| self.compute_declaration_map())
     }
 
     // Go `GetOrComputeData(sourceFileSymbolIndexKey, ...)`: the API's file-owned symbols by id, computed once.
@@ -2665,11 +2833,11 @@ impl SourceFile {
         &self,
         compute: impl FnOnce() -> FxHashMap<u64, P<Symbol>>,
     ) -> &FxHashMap<u64, P<Symbol>> {
-        if let Some(m) = self.api_symbol_index.get() {
+        if let Some(m) = self.indexes.get().and_then(|indexes| indexes.api_symbol_index.get()) {
             return m;
         }
         let _region = self.owner_region();
-        self.api_symbol_index.get_or_init(compute)
+        self.indexes().api_symbol_index.get_or_init(compute)
     }
 
     // ast.go:2982

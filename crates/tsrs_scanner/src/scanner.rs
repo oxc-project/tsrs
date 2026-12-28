@@ -42,8 +42,7 @@ use tsrs_ast::{
     SourceFileLike, TokenFlags,
 };
 use tsrs_core::{
-    ArenaStringBuilder, LanguageVariant, P, ScriptTarget, TextPos, TextRange, UTF16Offset,
-    alloc_str, jsnum,
+    LanguageVariant, P, ScriptTarget, TextRange, UTF16Offset, alloc_str, jsnum,
     stringutil::{self, Rune},
 };
 use tsrs_diagnostics as diagnostics;
@@ -357,6 +356,8 @@ pub struct Scanner {
     skip_trivia: bool,
     pub(crate) state: ScannerState,
     comment_directives: Vec<CommentDirective>,
+    // Only unfinished tokens use this buffer. ScannerState never borrows it.
+    token_buffer: String,
 }
 
 // Like Oxc's byte handlers, dispatch out of the token loop so simple tokens do not
@@ -411,13 +412,24 @@ static BYTE_HANDLERS: [ByteHandler; 256] = {
 
 const RUNE_SELF: Rune = 0x80;
 
-/// `IS_ASCII_IDENTIFIER_PART` reports whether a byte is `[A-Za-z0-9_$]`, with one load instead of a chain of range
-/// checks.
-static IS_ASCII_IDENTIFIER_PART: [bool; 256] = {
-    let mut table = [false; 256];
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+enum IdentifierByte {
+    Part,
+    End,
+    UnicodeOrEscape,
+}
+
+// The byte that ends the ASCII run also tells us whether to restart the Unicode scanner.
+static IDENTIFIER_BYTES: [IdentifierByte; 256] = {
+    let mut table = [IdentifierByte::End; 256];
     let mut b = 0;
     while b < table.len() {
-        table[b] = matches!(b as u8, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'$');
+        table[b] = match b as u8 {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'$' => IdentifierByte::Part,
+            b'\\' | 0x80..=0xff => IdentifierByte::UnicodeOrEscape,
+            _ => IdentifierByte::End,
+        };
         b += 1;
     }
     table
@@ -618,6 +630,18 @@ impl Scanner {
     /// [`stringutil::code_point_to_surrogate_pair`], every other result one code unit.
     pub fn token_value(&self) -> &'static str {
         self.state.token_value
+    }
+
+    /// Drop a previous token’s cooked text before discarding a parsed member list.
+    /// Neither a closing brace nor EOF has a value of its own. Their scanners leave
+    /// the preceding value in the snapshot, potentially pointing into that list.
+    #[inline]
+    pub fn discard_member_list_value(&mut self) -> bool {
+        if !matches!(self.state.token, Kind::CloseBraceToken | Kind::EndOfFile) {
+            return false;
+        }
+        self.state.token_value = "";
+        true
     }
 
     pub fn token_range(&self) -> TextRange {
@@ -845,29 +869,33 @@ impl Scanner {
         self.state.pos += i as u32;
     }
 
-    /// Go `s.scanASCIIWhile(func(b byte) bool { return isASCIIIdentifierPart[b] })`, in 32-byte batches: the table is
-    /// false for every byte from 0x80, so no byte needs a separate ASCII test, and a full batch needs no end test.
+    /// Returns true if the ASCII run completes the identifier. Full batches need no per-byte end test.
     #[inline]
-    fn scan_ascii_identifier_parts(&mut self) {
+    fn scan_ascii_identifier_parts(&mut self) -> bool {
         let text = &self.bytes[self.state.pos as usize..self.end as usize];
         let (batches, tail) = text.as_chunks::<32>();
         let mut scanned = 0;
         for batch in batches {
             for (i, &byte) in batch.iter().enumerate() {
-                if !IS_ASCII_IDENTIFIER_PART[byte as usize] {
+                let class = IDENTIFIER_BYTES[byte as usize];
+                if class != IdentifierByte::Part {
                     self.state.pos += (scanned + i) as u32;
-                    return;
+                    return class == IdentifierByte::End;
                 }
             }
             scanned += batch.len();
         }
         for &byte in tail {
-            if !IS_ASCII_IDENTIFIER_PART[byte as usize] {
-                break;
+            let class = IDENTIFIER_BYTES[byte as usize];
+            if class != IdentifierByte::Part {
+                self.state.pos += scanned as u32;
+                return class == IdentifierByte::End;
             }
             scanned += 1;
         }
-        self.state.pos += scanned as u32;
+        // The regular expression parser can temporarily set end before the end of the byte slice.
+        self.state.pos = self.end;
+        self.char().is_none_or(|ch| ch < RUNE_SELF as u8 && ch != b'\\')
     }
 
     #[inline]
@@ -899,9 +927,26 @@ impl Scanner {
         stringutil::slice_go_text_static(self.text, start as usize, end as usize)
     }
 
+    /// Take the buffer so scanning a fragment can borrow the scanner again.
+    #[inline]
+    fn start_value(&mut self, capacity: usize) -> String {
+        let mut value = std::mem::take(&mut self.token_buffer);
+        value.clear();
+        value.reserve(capacity);
+        value
+    }
+
+    /// Saved tokens and AST literals keep the exact bytes in the current arena.
+    /// The scanner owns the spare capacity and reuses it across tokens and rewinds.
+    #[inline]
+    fn finish_value(&mut self, value: String) -> &'static str {
+        self.token_buffer = value;
+        alloc_str(&self.token_buffer)
+    }
+
     /// Go `a + b` for two token-value fragments: when `b` directly follows `a` in the source
     /// text the result is the covering text slice, otherwise it is arena-allocated.
-    fn concat_value(&self, a: &'static str, b: &str) -> &'static str {
+    fn concat_value(&mut self, a: &'static str, b: &str) -> &'static str {
         if b.is_empty() {
             return a;
         }
@@ -916,10 +961,10 @@ impl Scanner {
             let start = a_start - base;
             return &self.text[start..start + a.len() + b.len()];
         }
-        let mut s = ArenaStringBuilder::with_capacity(a.len() + b.len());
+        let mut s = self.start_value(a.len() + b.len());
         s.push_str(a);
         s.push_str(b);
-        s.into_str()
+        self.finish_value(s)
     }
 
     /// Returns `s` as a `'static` value without copying if it already is a slice of the text.
@@ -1323,7 +1368,7 @@ impl Scanner {
                         self.error(&diagnostics::HEXADECIMAL_DIGIT_EXPECTED);
                         "0x0"
                     } else {
-                        Self::canonical_hex_number(self.slice(start, self.state.pos), digits)
+                        self.canonical_hex_number(self.slice(start, self.state.pos), digits)
                     };
                     self.state.token_flags |= TokenFlags::HexSpecifier;
                     break 'digit self.scan_big_int_suffix();
@@ -1570,9 +1615,7 @@ impl Scanner {
         debug_assert!(matches!(self.char(), Some(b'A'..=b'Z' | b'a'..=b'z' | b'$' | b'_')));
         let start = self.state.pos;
         self.state.pos += 1;
-        self.scan_ascii_identifier_parts();
-        let ch = self.char();
-        if ch.is_none_or(|ch| ch < RUNE_SELF as u8 && ch != b'\\') {
+        if self.scan_ascii_identifier_parts() {
             self.state.token_value = self.slice(start, self.state.pos);
             return Some(get_identifier_token(self.state.token_value));
         }
@@ -2085,8 +2128,8 @@ impl Scanner {
             // Do note that this means that `scanJsxIdentifier` effectively _mutates_ the visible token without advancing to a new token
             // Any caller should be expecting this behavior and should only read the pos or token value after calling it.
             // Here scanIdentifierParts is reused to ensure Unicode escapes are handled.
-            let parts = self.scan_identifier_parts(IdentifierVariant::JSX);
-            self.state.token_value = self.concat_value(self.state.token_value, parts);
+            self.state.token_value =
+                self.scan_identifier_parts(IdentifierVariant::JSX, self.state.token_value, None);
             self.state.token = get_identifier_token(self.state.token_value);
         }
         self.state.token
@@ -2250,9 +2293,7 @@ impl Scanner {
             })
         {
             self.state.pos += 1;
-            self.scan_ascii_identifier_parts();
-            let ch = self.char();
-            if ch.is_none_or(|ch| ch < RUNE_SELF as u8 && ch != b'\\') {
+            if self.scan_ascii_identifier_parts() {
                 self.state.token_value = self.slice(start, self.state.pos);
                 return true;
             }
@@ -2274,8 +2315,8 @@ impl Scanner {
             }
             self.state.token_value = self.slice(start, self.state.pos);
             if ch == '\\' as Rune {
-                let parts = self.scan_identifier_parts(variant);
-                self.state.token_value = self.concat_value(self.state.token_value, parts);
+                self.state.token_value =
+                    self.scan_identifier_parts(variant, self.state.token_value, None);
             }
             return true;
         }
@@ -2285,19 +2326,30 @@ impl Scanner {
                 variant == IdentifierVariant::RegExpGroupName,
             )
         {
-            let mut value =
-                ArenaStringBuilder::with_capacity((self.state.pos - start) as usize * 2);
-            value.push_str(self.slice(start, identifier_start));
-            value.push(rune_to_char(escaped));
-            value.push_str(self.scan_identifier_parts(variant));
-            self.state.token_value = value.into_str();
+            self.state.token_value = self.scan_identifier_parts(
+                variant,
+                self.slice(start, identifier_start),
+                Some(rune_to_char(escaped)),
+            );
             return true;
         }
         false
     }
 
-    fn scan_identifier_parts(&mut self, variant: IdentifierVariant) -> &'static str {
-        let mut sb: Option<ArenaStringBuilder> = None;
+    // Combine the prefix and any escapes in a single buffer so the suffix
+    // never needs a separate arena allocation.
+    fn scan_identifier_parts(
+        &mut self,
+        variant: IdentifierVariant,
+        prefix: &'static str,
+        first_escape: Option<char>,
+    ) -> &'static str {
+        let mut sb = first_escape.map(|ch| {
+            let mut value = self.start_value(prefix.len() + 16);
+            value.push_str(prefix);
+            value.push(ch);
+            value
+        });
         let mut start = self.state.pos;
         let language_variant = if variant == IdentifierVariant::JSX {
             LanguageVariant::JSX
@@ -2318,7 +2370,9 @@ impl Scanner {
                 ) {
                     let so_far = (escape_start - start) as usize;
                     let sb = sb.get_or_insert_with(|| {
-                        ArenaStringBuilder::with_capacity((so_far * 2).max(16))
+                        let mut value = self.start_value(prefix.len() + so_far + 16);
+                        value.push_str(prefix);
+                        value
                     });
                     sb.push_str(self.slice(start, escape_start));
                     sb.push(rune_to_char(escaped));
@@ -2329,10 +2383,10 @@ impl Scanner {
             break;
         }
         match sb {
-            None => self.slice(start, self.state.pos),
+            None => self.concat_value(prefix, self.slice(start, self.state.pos)),
             Some(mut sb) => {
                 sb.push_str(self.slice(start, self.state.pos));
-                sb.into_str()
+                self.finish_value(sb)
             }
         }
     }
@@ -2430,11 +2484,7 @@ impl Scanner {
     #[cold]
     #[inline(never)]
     fn scan_string_slow(&mut self, quote: u8, mut start: u32, table: &[bool; 256]) -> &'static str {
-        // Keep the original first-quote capacity estimate on the allocating path.
-        let rest = &self.bytes[self.state.pos as usize..];
-        let capacity = memchr::memchr(quote, rest)
-            .map_or(16, |offset| (self.state.pos - start) as usize + offset);
-        let mut sb = ArenaStringBuilder::with_capacity(capacity);
+        let mut sb = self.start_value((self.state.pos - start) as usize + 16);
         loop {
             sb.push_str(&stringutil::encode_js_string(self.slice(start, self.state.pos)));
             let Some(ch) = self.char() else {
@@ -2460,7 +2510,7 @@ impl Scanner {
             self.error(&diagnostics::UNTERMINATED_STRING_LITERAL);
             break;
         }
-        sb.into_str()
+        self.finish_value(sb)
     }
 
     fn scan_template_and_set_token_value(
@@ -2471,7 +2521,7 @@ impl Scanner {
         self.state.pos += 1;
         let mut start = self.state.pos;
         // Go collects the parts in a slice and joins them; a single untouched part is a text slice.
-        let mut parts: Option<ArenaStringBuilder> = None;
+        let mut parts: Option<String> = None;
         let token;
         loop {
             self.scan_ascii_while(|b| b != b'`' && b != b'$' && b != b'\\' && b != b'\r');
@@ -2502,8 +2552,7 @@ impl Scanner {
             }
             if ch == Some(b'\\') {
                 let so_far = (self.state.pos - start) as usize;
-                let buf = parts
-                    .get_or_insert_with(|| ArenaStringBuilder::with_capacity((so_far * 2).max(16)));
+                let buf = parts.get_or_insert_with(|| self.start_value(so_far + 16));
                 buf.push_str(&stringutil::encode_js_string(self.slice(start, self.state.pos)));
                 let flags = EscapeSequenceScanningFlags::String
                     | if should_emit_invalid_escape_error {
@@ -2520,8 +2569,7 @@ impl Scanner {
             // <CR><LF> and <CR> LineTerminatorSequences are normalized to <LF> for Template Values
             if ch == Some(b'\r') {
                 let so_far = (self.state.pos - start) as usize;
-                let buf = parts
-                    .get_or_insert_with(|| ArenaStringBuilder::with_capacity((so_far * 2).max(16)));
+                let buf = parts.get_or_insert_with(|| self.start_value(so_far + 16));
                 buf.push_str(&stringutil::encode_js_string(self.slice(start, self.state.pos)));
                 self.state.pos += 1;
                 if self.char() == Some(b'\n') {
@@ -2536,17 +2584,12 @@ impl Scanner {
         token
     }
 
-    fn finish_template_parts(
-        &mut self,
-        parts: &mut Option<ArenaStringBuilder>,
-        start: u32,
-        end: u32,
-    ) {
+    fn finish_template_parts(&mut self, parts: &mut Option<String>, start: u32, end: u32) {
         self.state.token_value = match parts.take() {
             None => self.cooked_text(start, end),
             Some(mut buf) => {
                 buf.push_str(&stringutil::encode_js_string(self.slice(start, end)));
-                buf.into_str()
+                self.finish_value(buf)
             }
         };
     }
@@ -2867,9 +2910,9 @@ impl Scanner {
                     fixed_part = Cow::Borrowed(digits);
                 } else {
                     let val = parse_int_64(digits, 8);
-                    let mut value = ArenaStringBuilder::with_capacity(digits.len());
+                    let mut value = self.start_value(digits.len());
                     write!(value, "{val}").unwrap();
-                    self.state.token_value = value.into_str();
+                    self.state.token_value = self.finish_value(value);
                     self.state.token_flags |= TokenFlags::Octal;
                     let with_minus = self.state.token == Kind::MinusToken;
                     let literal = format!("{}0o{:o}", if with_minus { "-" } else { "" }, val);
@@ -2918,7 +2961,7 @@ impl Scanner {
                 + fractional_part.len()
                 + exponent_preamble.len()
                 + exponent_part.len();
-            let mut value = ArenaStringBuilder::with_capacity(capacity);
+            let mut value = self.start_value(capacity);
             value.push_str(&fixed_part);
             if !fractional_part.is_empty() {
                 value.push('.');
@@ -2928,7 +2971,7 @@ impl Scanner {
                 value.push_str(exponent_preamble);
                 value.push_str(&exponent_part);
             }
-            self.state.token_value = value.into_str();
+            self.state.token_value = self.finish_value(value);
         } else {
             self.state.token_value = self.slice(start, end);
         }
@@ -2952,7 +2995,7 @@ impl Scanner {
         let (ch, _) = self.char_and_size();
         if is_identifier_start(ch) {
             let id_start = self.state.pos;
-            let id = self.scan_identifier_parts(IdentifierVariant::Standard);
+            let id = self.scan_identifier_parts(IdentifierVariant::Standard, "", None);
             if result != Kind::BigIntLiteral
                 && id.len() == 1
                 && self.bytes[id_start as usize] == b'n'
@@ -3136,20 +3179,20 @@ impl Scanner {
     /// `0x` and the `digits` of the literal `raw` in lowercase without separators, reusing `raw` when it is already
     /// canonical. Go caches this and `canonical_number` per file; here a canonical literal is its source slice, and a
     /// cached string would have to pin the arena against a rolled-back parse (notes/perf-scanner-numeric-identity.md).
-    fn canonical_hex_number(raw: &'static str, digits: &str) -> &'static str {
+    fn canonical_hex_number(&mut self, raw: &'static str, digits: &str) -> &'static str {
         if raw.starts_with("0x") && !digits.bytes().any(|b| b == b'_' || b.is_ascii_uppercase()) {
             return raw;
         }
-        let mut value = ArenaStringBuilder::with_capacity(raw.len());
+        let mut value = self.start_value(raw.len());
         value.push_str("0x");
         for byte in digits.bytes().filter(|&b| b != b'_') {
             value.push(byte.to_ascii_lowercase() as char);
         }
-        value.into_str()
+        self.finish_value(value)
     }
 
     fn scan_binary_or_octal_digits(&mut self, base: u8, prefix: &str) -> (&'static str, bool) {
-        let mut sb = ArenaStringBuilder::with_capacity(16);
+        let mut sb = self.start_value(16);
         sb.push_str(prefix);
         let mut has_digits = false;
         let mut allow_separator = false;
@@ -3194,7 +3237,7 @@ impl Scanner {
                 &[],
             );
         }
-        (sb.into_str(), has_digits)
+        (self.finish_value(sb), has_digits)
     }
 
     fn scan_big_int_suffix(&mut self) -> Kind {
@@ -4029,11 +4072,11 @@ fn new_comment_range(kind: Kind, pos: u32, end: u32, has_trailing_new_line: bool
     CommentRange { text_range: TextRange::new(pos, end), kind, has_trailing_new_line }
 }
 
-pub fn get_leading_comment_ranges(text: &'static str, pos: u32) -> CommentRangeIter {
+pub fn get_leading_comment_ranges(text: &str, pos: u32) -> CommentRangeIter<'_> {
     iterate_comment_ranges(text, pos, false)
 }
 
-pub fn get_trailing_comment_ranges(text: &'static str, pos: u32) -> CommentRangeIter {
+pub fn get_trailing_comment_ranges(text: &str, pos: u32) -> CommentRangeIter<'_> {
     iterate_comment_ranges(text, pos, true)
 }
 
@@ -4043,7 +4086,7 @@ Single-line comment ranges include the leading double-slash characters but not t
 line break. Multi-line comment ranges include the leading slash-asterisk and trailing
 asterisk-slash characters.
 */
-fn iterate_comment_ranges(text: &'static str, pos: u32, trailing: bool) -> CommentRangeIter {
+fn iterate_comment_ranges(text: &str, pos: u32, trailing: bool) -> CommentRangeIter<'_> {
     let mut pos = pos;
     let mut collecting = trailing;
     if pos == 0 {
@@ -4068,8 +4111,8 @@ fn iterate_comment_ranges(text: &'static str, pos: u32, trailing: bool) -> Comme
 
 /// The Go `iter.Seq[ast.CommentRange]` returned by `GetLeadingCommentRanges` /
 /// `GetTrailingCommentRanges`, as an explicit state machine.
-pub struct CommentRangeIter {
-    text: &'static str,
+pub struct CommentRangeIter<'text> {
+    text: &'text str,
     pos: u32,
     trailing: bool,
     collecting: bool,
@@ -4081,7 +4124,7 @@ pub struct CommentRangeIter {
     done: bool,
 }
 
-impl Iterator for CommentRangeIter {
+impl Iterator for CommentRangeIter<'_> {
     type Item = CommentRange;
 
     fn next(&mut self) -> Option<CommentRange> {

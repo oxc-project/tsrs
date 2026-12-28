@@ -198,7 +198,8 @@ impl DocumentSymbolsVisitor<'_> {
             return true;
         }
         if !node.flags().intersects(NodeFlags::Reparsed) {
-            let jsdocs = node.jsdoc(Some(self.file.get()));
+            let file = self.file;
+            let jsdocs = node.jsdoc(Some(file.get()));
             for &jsdoc in jsdocs {
                 if let Some(tag_list) = jsdoc.as_jsdoc().tags {
                     for &tag in tag_list.nodes() {
@@ -770,7 +771,7 @@ struct DeclarationInfo {
 )]
 pub fn provide_workspace_symbols(
     ctx: &Context,
-    programs: &[&'static Program],
+    programs: &[std::sync::Arc<Program>],
     converters: &Converters,
     preferences: &UserPreferences,
     query: &str,

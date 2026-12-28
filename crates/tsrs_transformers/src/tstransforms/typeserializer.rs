@@ -10,8 +10,7 @@ pub(crate) struct MetadataSerializer {
     resolver: Resolver,
     language_version: ScriptTarget,
     strict_null_checks: bool,
-    f: &'static printer::NodeFactory,
-    ec: P<EmitContext>,
+    ec: Rc<EmitContext>,
     c: Cell<MetadataSerializerContext>,
 }
 
@@ -25,19 +24,17 @@ pub struct MetadataSerializerContext {
 // typeserializer.go:26
 pub(crate) fn new_metadata_serializer(
     resolver: Resolver,
-    f: &'static printer::NodeFactory,
-    ec: P<EmitContext>,
+    ec: Rc<EmitContext>,
     language_version: ScriptTarget,
     strict_null_checks: bool,
-) -> P<MetadataSerializer> {
-    P::new(MetadataSerializer {
+) -> MetadataSerializer {
+    MetadataSerializer {
         resolver,
         language_version,
-        f,
         ec,
         strict_null_checks,
         c: Cell::new(MetadataSerializerContext::default()),
-    })
+    }
 }
 
 impl MetadataSerializer {
@@ -140,9 +137,9 @@ impl MetadataSerializer {
                 self.serialize_type_node(get_accessor_type_node(node, container.unwrap()))
             }
             Kind::ClassDeclaration | Kind::ClassExpression | Kind::MethodDeclaration => {
-                self.f.new_identifier("Function")
+                self.ec.factory.new_identifier("Function")
             }
-            _ => self.f.new_void_zero_expression(),
+            _ => self.ec.factory.new_void_zero_expression(),
         }
     }
 
@@ -164,7 +161,10 @@ impl MetadataSerializer {
         }
 
         let Some(value_declaration) = value_declaration else {
-            return self.f.new_array_literal_expression(self.f.new_node_list(vec![]), false);
+            return self
+                .ec
+                .factory
+                .new_array_literal_expression(self.ec.factory.new_node_list(vec![]), false);
         };
 
         let mut expressions: Vec<P<Node>> = Vec::new();
@@ -189,7 +189,9 @@ impl MetadataSerializer {
                 },
             ),
         );
-        self.f.new_array_literal_expression(self.f.new_node_list(expressions), false)
+        self.ec
+            .factory
+            .new_array_literal_expression(self.ec.factory.new_node_list(expressions), false)
     }
 }
 
@@ -219,9 +221,9 @@ impl MetadataSerializer {
         if ast::is_function_like(node) && node.type_node().is_some() {
             return self.serialize_type_node(node.type_node());
         } else if ast::is_async_function(node) {
-            return self.f.new_identifier("Promise");
+            return self.ec.factory.new_identifier("Promise");
         }
-        self.f.new_void_zero_expression()
+        self.ec.factory.new_void_zero_expression()
     }
 
     // typeserializer.go:178
@@ -245,36 +247,36 @@ impl MetadataSerializer {
      */
     fn serialize_type_node(&self, node: Option<P<Node>>) -> P<Node> {
         let Some(node) = node else {
-            return self.f.new_identifier("Object");
+            return self.ec.factory.new_identifier("Object");
         };
 
         let node = ast::skip_type_parentheses(node);
 
         match node.kind() {
             Kind::VoidKeyword | Kind::UndefinedKeyword | Kind::NeverKeyword => {
-                return self.f.new_void_zero_expression();
+                return self.ec.factory.new_void_zero_expression();
             }
-            Kind::FunctionType | Kind::ConstructorType => return self.f.new_identifier("Function"),
-            Kind::ArrayType | Kind::TupleType => return self.f.new_identifier("Array"),
+            Kind::FunctionType | Kind::ConstructorType => return self.ec.factory.new_identifier("Function"),
+            Kind::ArrayType | Kind::TupleType => return self.ec.factory.new_identifier("Array"),
             Kind::TypePredicate => {
                 if node.as_type_predicate_node().asserts_modifier.is_some() {
-                    return self.f.new_void_zero_expression();
+                    return self.ec.factory.new_void_zero_expression();
                 }
-                return self.f.new_identifier("Boolean");
+                return self.ec.factory.new_identifier("Boolean");
             }
-            Kind::BooleanKeyword => return self.f.new_identifier("Boolean"),
+            Kind::BooleanKeyword => return self.ec.factory.new_identifier("Boolean"),
             Kind::TemplateLiteralType | Kind::StringKeyword => {
-                return self.f.new_identifier("String");
+                return self.ec.factory.new_identifier("String");
             }
-            Kind::ObjectKeyword => return self.f.new_identifier("Object"),
+            Kind::ObjectKeyword => return self.ec.factory.new_identifier("Object"),
             Kind::LiteralType => {
                 return self
                     .serialize_literal_of_literal_type_node(node.as_literal_type_node().literal)
                     .unwrap();
             }
-            Kind::NumberKeyword => return self.f.new_identifier("Number"),
+            Kind::NumberKeyword => return self.ec.factory.new_identifier("Number"),
             Kind::BigIntKeyword => return self.serialize_big_int_constructor(),
-            Kind::SymbolKeyword => return self.f.new_identifier("Symbol"),
+            Kind::SymbolKeyword => return self.ec.factory.new_identifier("Symbol"),
             Kind::TypeReference => return self.serialize_type_reference_node(node),
             Kind::IntersectionType => {
                 return self.serialize_union_or_intersection_constituents(
@@ -328,7 +330,7 @@ impl MetadataSerializer {
             }
             _ => panic!("Unexpected node kind: {:?}", node.kind()),
         }
-        self.f.new_identifier("Object")
+        self.ec.factory.new_identifier("Object")
     }
 
     // typeserializer.go:242
@@ -343,20 +345,20 @@ impl MetadataSerializer {
             let type_node = ast::skip_type_parentheses(*type_node);
             if type_node.kind() == Kind::NeverKeyword {
                 if is_intersection {
-                    return self.f.new_void_zero_expression(); // Reduce to `never` in an intersection
+                    return self.ec.factory.new_void_zero_expression(); // Reduce to `never` in an intersection
                 }
                 continue; // Elide `never` in a union
             }
 
             if type_node.kind() == Kind::UnknownKeyword {
                 if !is_intersection {
-                    return self.f.new_identifier("Object"); // Reduce to `unknown` in a union
+                    return self.ec.factory.new_identifier("Object"); // Reduce to `unknown` in a union
                 }
                 continue; // Elide `unknown` in an intersection
             }
 
             if type_node.kind() == Kind::AnyKeyword {
-                return self.f.new_identifier("Object"); // Reduce to `any` in a union or intersection
+                return self.ec.factory.new_identifier("Object"); // Reduce to `any` in a union or intersection
             }
 
             if !self.strict_null_checks
@@ -380,7 +382,7 @@ impl MetadataSerializer {
             if let Some(serialized_type) = serialized_type {
                 // Different types
                 if !self.equate_serialized_type_nodes(serialized_type, serialized_constituent) {
-                    return self.f.new_identifier("Object");
+                    return self.ec.factory.new_identifier("Object");
                 }
             } else {
                 // Initialize the union type
@@ -392,14 +394,14 @@ impl MetadataSerializer {
         if let Some(serialized_type) = serialized_type {
             return serialized_type;
         }
-        self.f.new_void_zero_expression() // Fallback is only hit if all union constituents are null/undefined/never
+        self.ec.factory.new_void_zero_expression() // Fallback is only hit if all union constituents are null/undefined/never
     }
 
     // typeserializer.go:295
     fn serialize_literal_of_literal_type_node(&self, node: P<Node>) -> Option<P<Node>> {
         match node.kind() {
             Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral => {
-                Some(self.f.new_identifier("String"))
+                Some(self.ec.factory.new_identifier("String"))
             }
             Kind::PrefixUnaryExpression => {
                 let operand = node.as_prefix_unary_expression().operand;
@@ -410,10 +412,12 @@ impl MetadataSerializer {
                     _ => panic!("Unexpected node kind: {:?}", operand.kind()),
                 }
             }
-            Kind::NumericLiteral => Some(self.f.new_identifier("Number")),
+            Kind::NumericLiteral => Some(self.ec.factory.new_identifier("Number")),
             Kind::BigIntLiteral => Some(self.serialize_big_int_constructor()),
-            Kind::TrueKeyword | Kind::FalseKeyword => Some(self.f.new_identifier("Boolean")),
-            Kind::NullKeyword => Some(self.f.new_void_zero_expression()),
+            Kind::TrueKeyword | Kind::FalseKeyword => {
+                Some(self.ec.factory.new_identifier("Boolean"))
+            }
+            Kind::NullKeyword => Some(self.ec.factory.new_void_zero_expression()),
             _ => panic!("Unexpected node kind: {:?}", node.kind()),
         }
     }
@@ -435,54 +439,64 @@ impl MetadataSerializer {
             TypeReferenceSerializationKind::Unknown => {
                 // From conditional type type reference that cannot be resolved is Similar to any or unknown
                 if c.serializing_conditional_type_branch {
-                    return self.f.new_identifier("Object");
+                    return self.ec.factory.new_identifier("Object");
                 }
 
                 let serialized = self.serialize_entity_name_as_expression_fallback(type_name);
-                let temp = self.f.new_temp_variable();
+                let temp = self.ec.factory.new_temp_variable();
                 self.ec.add_variable_declaration(temp);
-                self.f.new_conditional_expression(
-                    self.f.new_type_check(
-                        self.f.new_assignment_expression(temp, serialized),
+                self.ec.factory.new_conditional_expression(
+                    self.ec.factory.new_type_check(
+                        self.ec.factory.new_assignment_expression(temp, serialized),
                         "function",
                     ),
-                    self.f.new_token(Kind::QuestionToken),
+                    self.ec.factory.new_token(Kind::QuestionToken),
                     temp,
-                    self.f.new_token(Kind::ColonToken),
-                    self.f.new_identifier("Object"),
+                    self.ec.factory.new_token(Kind::ColonToken),
+                    self.ec.factory.new_identifier("Object"),
                 )
             }
             TypeReferenceSerializationKind::TypeWithConstructSignatureAndValue => {
                 self.serialize_entity_name_as_expression(type_name).unwrap()
             }
             TypeReferenceSerializationKind::VoidNullableOrNeverType => {
-                self.f.new_void_zero_expression()
+                self.ec.factory.new_void_zero_expression()
             }
             TypeReferenceSerializationKind::BigIntLikeType => self.serialize_big_int_constructor(),
-            TypeReferenceSerializationKind::BooleanType => self.f.new_identifier("Boolean"),
-            TypeReferenceSerializationKind::NumberLikeType => self.f.new_identifier("Number"),
-            TypeReferenceSerializationKind::StringLikeType => self.f.new_identifier("String"),
-            TypeReferenceSerializationKind::ArrayLikeType => self.f.new_identifier("Array"),
-            TypeReferenceSerializationKind::ESSymbolType => self.f.new_identifier("Symbol"),
-            TypeReferenceSerializationKind::TypeWithCallSignature => {
-                self.f.new_identifier("Function")
+            TypeReferenceSerializationKind::BooleanType => {
+                self.ec.factory.new_identifier("Boolean")
             }
-            TypeReferenceSerializationKind::Promise => self.f.new_identifier("Promise"),
-            TypeReferenceSerializationKind::ObjectType => self.f.new_identifier("Object"),
+            TypeReferenceSerializationKind::NumberLikeType => {
+                self.ec.factory.new_identifier("Number")
+            }
+            TypeReferenceSerializationKind::StringLikeType => {
+                self.ec.factory.new_identifier("String")
+            }
+            TypeReferenceSerializationKind::ArrayLikeType => {
+                self.ec.factory.new_identifier("Array")
+            }
+            TypeReferenceSerializationKind::ESSymbolType => {
+                self.ec.factory.new_identifier("Symbol")
+            }
+            TypeReferenceSerializationKind::TypeWithCallSignature => {
+                self.ec.factory.new_identifier("Function")
+            }
+            TypeReferenceSerializationKind::Promise => self.ec.factory.new_identifier("Promise"),
+            TypeReferenceSerializationKind::ObjectType => self.ec.factory.new_identifier("Object"),
         }
     }
 
     // typeserializer.go:388
     fn serialize_big_int_constructor(&self) -> P<Node> {
         if self.language_version >= ScriptTarget::ES2020 {
-            return self.f.new_identifier("BigInt");
+            return self.ec.factory.new_identifier("BigInt");
         }
-        self.f.new_conditional_expression(
-            self.f.new_type_check(self.f.new_identifier("BigInt"), "function"),
-            self.f.new_token(Kind::QuestionToken),
-            self.f.new_identifier("BigInt"),
-            self.f.new_token(Kind::ColonToken),
-            self.f.new_identifier("Object"),
+        self.ec.factory.new_conditional_expression(
+            self.ec.factory.new_type_check(self.ec.factory.new_identifier("BigInt"), "function"),
+            self.ec.factory.new_token(Kind::QuestionToken),
+            self.ec.factory.new_identifier("BigInt"),
+            self.ec.factory.new_token(Kind::ColonToken),
+            self.ec.factory.new_identifier("Object"),
         )
     }
 
@@ -496,7 +510,7 @@ impl MetadataSerializer {
             Kind::Identifier => {
                 // Create a clone of the name with a new parent, and treat it as if it were
                 // a source tree node for the purposes of the checker.
-                let name = node.clone_node(self.f.as_node_factory());
+                let name = node.clone_node(self.ec.factory.as_node_factory());
                 name.set_loc(node.loc());
                 self.ec.unset_original(name); // make this identifier emulate a parse node, making it behave correctly when inspected by the module transforms
                 name.set_parent(self.ec.parse_node(self.c.get().current_lexical_scope)); // ensure the parent is set to a parse tree node.
@@ -514,7 +528,7 @@ impl MetadataSerializer {
      */
     fn serialize_qualified_name_as_expression(&self, node: P<Node>) -> P<Node> {
         let qn = node.as_qualified_name();
-        self.f.new_property_access_expression(
+        self.ec.factory.new_property_access_expression(
             self.serialize_entity_name_as_expression(qn.left).unwrap(),
             None,
             qn.right,
@@ -543,18 +557,18 @@ impl MetadataSerializer {
         }
         // A.B.C -> typeof A !== "undefined" && (_a = A.B) !== void 0 && _a.C
         let left = self.serialize_entity_name_as_expression_fallback(qn.left);
-        let temp = self.f.new_temp_variable();
+        let temp = self.ec.factory.new_temp_variable();
         self.ec.add_variable_declaration(temp);
         let lb = left.as_binary_expression();
-        self.f.new_logical_and_expression(
-            self.f.new_logical_and_expression(
+        self.ec.factory.new_logical_and_expression(
+            self.ec.factory.new_logical_and_expression(
                 lb.left,
-                self.f.new_strict_inequality_expression(
-                    self.f.new_assignment_expression(temp, lb.right()),
-                    self.f.new_void_zero_expression(),
+                self.ec.factory.new_strict_inequality_expression(
+                    self.ec.factory.new_assignment_expression(temp, lb.right()),
+                    self.ec.factory.new_void_zero_expression(),
                 ),
             ),
-            self.f.new_property_access_expression(temp, None, qn.right, NodeFlags::None),
+            self.ec.factory.new_property_access_expression(temp, None, qn.right, NodeFlags::None),
         )
     }
 
@@ -571,10 +585,10 @@ impl MetadataSerializer {
      * further checked by any containing expression.
      */
     fn create_checked_value(&self, left: P<Node>, right: P<Node>) -> P<Node> {
-        self.f.new_logical_and_expression(
-            self.f.new_strict_inequality_expression(
-                self.f.new_type_of_expression(left),
-                self.f.new_string_literal("undefined", TokenFlags::None),
+        self.ec.factory.new_logical_and_expression(
+            self.ec.factory.new_strict_inequality_expression(
+                self.ec.factory.new_type_of_expression(left),
+                self.ec.factory.new_string_literal("undefined", TokenFlags::None),
             ),
             right,
         )
@@ -583,8 +597,8 @@ impl MetadataSerializer {
     // typeserializer.go:474
     fn equate_serialized_type_nodes(&self, left: P<Node>, right: P<Node>) -> bool {
         // temp vars used in fallback
-        if is_generated_identifier(self.ec, left) {
-            return is_generated_identifier(self.ec, right);
+        if is_generated_identifier(&self.ec, left) {
+            return is_generated_identifier(&self.ec, right);
         }
         // entity names
         if ast::is_identifier(left) {
@@ -628,11 +642,13 @@ impl MetadataSerializer {
         }
         // conditionals used in fallback
         if ast::is_conditional_expression(left) {
-            let (l, r) = (left.as_conditional_expression(), right_conditional(right));
-            return ast::is_conditional_expression(right)
-                && self.equate_serialized_type_nodes(l.condition, r.unwrap().condition)
-                && self.equate_serialized_type_nodes(l.when_true, r.unwrap().when_true)
-                && self.equate_serialized_type_nodes(l.when_false, r.unwrap().when_false);
+            if !ast::is_conditional_expression(right) {
+                return false;
+            }
+            let (l, r) = (left.as_conditional_expression(), right.as_conditional_expression());
+            return self.equate_serialized_type_nodes(l.condition, r.condition)
+                && self.equate_serialized_type_nodes(l.when_true, r.when_true)
+                && self.equate_serialized_type_nodes(l.when_false, r.when_false);
         }
         // logical binary and assignments used in fallback
         if ast::is_binary_expression(left) {
@@ -645,13 +661,5 @@ impl MetadataSerializer {
                 && self.equate_serialized_type_nodes(l.right(), r.right());
         }
         false
-    }
-}
-
-fn right_conditional(right: P<Node>) -> Option<&'static ast::ConditionalExpression> {
-    if ast::is_conditional_expression(right) {
-        Some(right.as_conditional_expression())
-    } else {
-        None
     }
 }

@@ -3,9 +3,8 @@
 // every program and exhausts the arena reservation. The runs below use TSRS_ARENA_POISON=1 (freed arena memory is
 // filled and kept), so a read of a freed program's data crashes or prints garbage instead of passing by luck.
 //
-// Diagnostics that outlive the program used to keep the program's whole loader region alive.  They are now "detached"
-// before the region is freed: each retained diagnostic gets a minimal copy of the source file it points to (just name,
-// text, and line map).  The error-summary tests below exercise those detached copies.
+// Each task finishes formatting its diagnostics and captures the summary's counts, paths and first lines before its
+// program is freed. The final report can run after all the task's checker and source file regions have gone away.
 // Graph: a; b references a; c references a and b. One builder, so the projects build in that order.
 
 use std::path::{Path, PathBuf};
@@ -69,10 +68,8 @@ fn stdout(out: &Output) -> String {
     plain
 }
 
-// The error summary reads the files of the errors after their programs were freed.  The diagnostics are detached
-// before the program's loader regions are dropped, so their lightweight source-file copies must satisfy the summary.
 #[test]
-fn error_summary_reads_the_files_of_freed_programs() {
+fn error_summary_outlives_freed_programs() {
     let dir = graph(
         "errors",
         "export interface A { x: number }\nexport const a: number = \"one\";\n",
@@ -88,6 +85,11 @@ fn error_summary_reads_the_files_of_freed_programs() {
         "{text}"
     );
     assert!(text.contains("export const b: A = { x: a, y: 1 };"), "{text}");
+    let plain = build(&dir, &["--force", "--pretty", "false"]);
+    assert_eq!(plain.status.code(), Some(2), "{}", String::from_utf8_lossy(&plain.stderr));
+    let text = stdout(&plain);
+    assert_eq!(text.matches("error TS").count(), 2, "{text}");
+    assert!(!text.contains("Found 2 errors"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

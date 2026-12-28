@@ -123,7 +123,7 @@ fn is_source_file_not_json(file: P<SourceFile>) -> bool {
 
 // emitter.go:566. Runs inside the caller's `CheckerSlot::lend` (the host's resolver borrows the checker from it).
 pub fn get_declaration_diagnostics(
-    host: &'static crate::emithost::EmitHost,
+    host: std::rc::Rc<crate::emithost::EmitHost>,
     program: &Program,
     file: P<SourceFile>,
 ) -> Vec<P<tsrs_ast::Diagnostic>> {
@@ -138,13 +138,9 @@ pub fn get_declaration_diagnostics(
         return Vec::new();
     }
     let options = program.options();
-    // The caller creates the resolver and context together in the file's scratch region.
-    let transform = tsrs_declarations::new_declaration_transformer(
-        host,
-        tsrs_transformers::EmitHost::get_emit_resolver(host),
-        options,
-        "",
-    );
+    // The resolver shares the context used to create this file's scratch nodes.
+    let resolver = tsrs_transformers::EmitHost::get_emit_resolver(&*host);
+    let transform = tsrs_declarations::new_declaration_transformer(host, resolver, options, "");
     transform.base.transform_source_file(file);
     transform.get_diagnostics()
 }
@@ -157,6 +153,8 @@ pub fn get_declaration_diagnostics(
 pub use self::emit::*;
 
 mod emit {
+    use std::rc::Rc;
+
     use tsrs_ast::{
         self as ast, Diagnostic, DiagnosticsCollection, SourceFile, new_compiler_diagnostic,
     };
@@ -170,8 +168,8 @@ mod emit {
         SourceMapGenerator,
     };
     use tsrs_transformers::{
-        EmitHost as _, ReferenceResolverRef, TransformOptions, Transformer, estransforms, inliners,
-        jsxtransforms, moduletransforms, tstransforms,
+        EmitHost as _, ReferenceResolverRef, TransformOptions, TransformerHandle, estransforms,
+        inliners, jsxtransforms, moduletransforms, tstransforms,
     };
     use tsrs_tsoptions::outputpaths::{self, OutputPaths};
 
@@ -197,7 +195,7 @@ mod emit {
 
     // emitter.go:33
     pub struct Emitter<'a> {
-        pub(crate) host: &'static EmitHost,
+        pub(crate) host: Rc<EmitHost>,
         pub(crate) emit_only: EmitOnly,
         pub(crate) emitter_diagnostics: DiagnosticsCollection,
         pub(crate) paths: OutputPaths,
@@ -213,7 +211,7 @@ mod emit {
         pub(crate) times: &'a EmitTimes,
         pub(crate) pending_js: Option<PendingPrint>,
         pub(crate) pending_declaration: Option<PendingPrint>,
-        pub(crate) emit_context: P<EmitContext>,
+        pub(crate) emit_context: Rc<EmitContext>,
     }
 
     /// `TSRS_EMIT_MEM=1`: per file, the arena bytes its emit used in its region and outside it (stderr, `emitmem`).
@@ -226,7 +224,7 @@ mod emit {
     // `emitDeclarationFile` queue for `print`.
     pub struct PendingPrint {
         source_file: P<SourceFile>,
-        emit_context: P<EmitContext>,
+        emit_context: Rc<EmitContext>,
         printer_options: PrinterOptions,
         file_path: String,
         source_map_file_path: String,
@@ -234,13 +232,8 @@ mod emit {
         map_options: Option<CompilerOptions>,
         should_emit_source_maps: bool,
         // Go `PrintHandlers.MapSourcePosition` (emitDeclarationFile, for a content-mapped file).
-        map_source_position: Option<MapSourcePosition>,
+        map_source_position: Option<Box<dyn printer::MapSourcePosition>>,
     }
-
-    // `Send`: the pending print may run on the thread that writes the files (program_emit.rs).
-    type MapSourcePosition = Box<
-        dyn Fn(printer::SourceMapSource, u32) -> Option<(printer::SourceMapSource, u32)> + Send,
-    >;
 
     impl Emitter<'_> {
         // emitter.go:49
@@ -279,19 +272,14 @@ mod emit {
 
         fn print_pending(
             &mut self,
-            mut pending: PendingPrint,
+            pending: PendingPrint,
             writer: &mut (dyn EmitTextWriter + 'static),
         ) {
             // create a printer to print the nodes
-            let map_source_position = pending.map_source_position.take().map(
-                |handler| -> Box<
-                    dyn Fn(
-                        printer::SourceMapSource,
-                        u32,
-                    ) -> Option<(printer::SourceMapSource, u32)>,
-                > { handler },
-            );
-            let print_handlers = PrintHandlers { map_source_position, ..Default::default() };
+            let print_handlers = PrintHandlers {
+                map_source_position: pending.map_source_position,
+                ..Default::default()
+            };
             let printer = printer::new_printer(
                 pending.printer_options,
                 print_handlers,
@@ -329,7 +317,7 @@ mod emit {
             }
             // getDeclarationTransformers (emitter.go:62)
             let declaration = tsrs_declarations::new_declaration_transformer(
-                self.host,
+                Rc::<EmitHost>::clone(&self.host),
                 self.host.get_emit_resolver(),
                 options,
                 declaration_file_path,
@@ -338,7 +326,7 @@ mod emit {
                 declaration.emit_shape_text();
             }
             let supplemental = tsrs_declarations::new_supplemental_references_transformer(
-                self.host,
+                Rc::<EmitHost>::clone(&self.host),
                 source_file,
                 declaration_file_path,
                 force_dts_emit,
@@ -357,10 +345,10 @@ mod emit {
         // emitter.go:71
         fn run_script_transformers(
             &self,
-            emit_context: P<EmitContext>,
+            emit_context: Rc<EmitContext>,
             mut source_file: P<SourceFile>,
         ) -> P<SourceFile> {
-            let host = self.host;
+            let host = &self.host;
             self.times.time(EmitPhase::ScriptTransform, || {
                 source_file = get_script_transformers(emit_context, host, source_file)
                     .into_iter()
@@ -398,9 +386,9 @@ mod emit {
                 return;
             }
 
-            let emit_context = self.emit_context;
+            let emit_context = Rc::clone(&self.emit_context);
 
-            let source_file = self.run_script_transformers(emit_context, source_file);
+            let source_file = self.run_script_transformers(Rc::clone(&emit_context), source_file);
 
             let printer_options = PrinterOptions {
                 remove_comments: options.remove_comments.is_true(),
@@ -446,7 +434,7 @@ mod emit {
                 && options.declaration_map.is_true();
             let content_mapped_source = source_file;
 
-            let emit_context = self.emit_context;
+            let emit_context = Rc::clone(&self.emit_context);
             let (source_file, diags) =
                 self.run_declaration_transformers(source_file, declaration_file_path);
 
@@ -489,25 +477,19 @@ mod emit {
             };
 
             // create a printer to print the nodes (`print_pending`, with these handlers)
-            let mut map_source_position: Option<MapSourcePosition> = None;
-            if let Some(span_map) =
-                content_mapped_source.span_map().filter(|_| emit_declaration_map)
-            {
-                let original_source: &'static DeclarationMapSource =
-                    new_declaration_map_source(content_mapped_source);
-                let content_mapped_file_name = content_mapped_source.get().file_name();
-                map_source_position =
-                    Some(Box::new(move |source: printer::SourceMapSource, pos: u32| {
-                        if source.file_name() != content_mapped_file_name {
-                            return Some((source, pos));
-                        }
-                        let (mapped, ok) = span_map.virtual_to_original_position_exact(pos);
-                        if !ok {
-                            return None;
-                        }
-                        Some((original_source, mapped))
-                    }));
-            }
+            let map_source_position = content_mapped_source
+                .span_map()
+                .filter(|_| emit_declaration_map)
+                .map(|span_map| -> Box<dyn printer::MapSourcePosition> {
+                    Box::new(DeclarationMapSource {
+                        _host: Rc::clone(&self.host),
+                        source_file: content_mapped_source,
+                        span_map,
+                        line_map: tsrs_core::compute_ecma_line_starts(
+                            content_mapped_source.original_text(),
+                        ),
+                    })
+                });
 
             let declaration_map_options = CompilerOptions {
                 source_map: if emit_declaration_map { Tristate::True } else { Tristate::False },
@@ -762,31 +744,37 @@ mod emit {
 
     // emitter.go:295
     // Go `declarationMapSource`: the original (content-mapped) source a declaration map points at.
-    pub struct DeclarationMapSource {
-        file_name: String,
-        text: &'static str,
+    struct DeclarationMapSource {
+        // Retain the program and its content-mapped input for the lifetime
+        // of the mapper. The line table drops with the printer.
+        _host: Rc<EmitHost>,
+        source_file: P<SourceFile>,
+        span_map: P<tsrs_spanmap::SpanMap>,
         line_map: Vec<u32>,
     }
 
-    // emitter.go:301
-    pub fn new_declaration_map_source(source_file: P<SourceFile>) -> &'static DeclarationMapSource {
-        let text = source_file.original_text();
-        P::new(DeclarationMapSource {
-            file_name: source_file.original_file_name().to_string(),
-            text,
-            line_map: tsrs_core::compute_ecma_line_starts(text),
-        })
-        .get()
+    impl printer::MapSourcePosition for DeclarationMapSource {
+        fn map<'a>(
+            &'a self,
+            source: printer::SourceMapSource<'a>,
+            pos: u32,
+        ) -> Option<(printer::SourceMapSource<'a>, u32)> {
+            if source.file_name() != self.source_file.file_name() {
+                return Some((source, pos));
+            }
+            let (mapped, ok) = self.span_map.virtual_to_original_position_exact(pos);
+            ok.then_some((self, mapped))
+        }
     }
 
     impl tsrs_sourcemap::Source for DeclarationMapSource {
         // emitter.go:310
         fn file_name(&self) -> &str {
-            &self.file_name
+            self.source_file.original_file_name()
         }
         // emitter.go:311
         fn text(&self) -> &str {
-            self.text
+            self.source_file.original_text()
         }
         // emitter.go:312
         fn ecma_line_map(&self) -> &[u32] {
@@ -795,7 +783,7 @@ mod emit {
     }
 
     // emitter.go:93
-    fn get_module_transformer(opts: &TransformOptions) -> Option<P<Transformer>> {
+    fn get_module_transformer(opts: &TransformOptions) -> Option<TransformerHandle> {
         match opts.compiler_options.get_emit_module_kind() {
             ModuleKind::PRESERVE => {
                 // `ESModuleTransformer` contains logic for preserving CJS input syntax in `--module preserve`
@@ -816,11 +804,11 @@ mod emit {
 
     // emitter.go:116
     pub fn get_script_transformers(
-        emit_context: P<EmitContext>,
-        host: &'static EmitHost,
+        emit_context: Rc<EmitContext>,
+        host: &Rc<EmitHost>,
         source_file: P<SourceFile>,
-    ) -> Vec<P<Transformer>> {
-        let mut tx: Vec<P<Transformer>> = Vec::new();
+    ) -> Vec<TransformerHandle> {
+        let mut tx: Vec<TransformerHandle> = Vec::new();
         let options = host.options();
 
         // JS files don't use reference calculations as they don't do import elision, no need to calculate it
@@ -836,7 +824,7 @@ mod emit {
             || !options.get_isolated_modules()
             || options.emit_decorator_metadata.is_true()
         {
-            ReferenceResolverRef::Emit(emit_resolver)
+            ReferenceResolverRef::Emit(emit_resolver.clone())
         } else {
             ReferenceResolverRef::Plain(tsrs_binder::new_reference_resolver(
                 options,
@@ -844,17 +832,21 @@ mod emit {
             ))
         };
 
+        let module_host = Rc::clone(host);
+        let extension_host = Rc::clone(host);
         let opts = TransformOptions {
             context: emit_context,
             compiler_options: options,
             resolver: reference_resolver,
             emit_resolver: Some(emit_resolver),
             get_emit_module_format_of_file: std::rc::Rc::new(move |file| {
-                host.get_emit_module_format_of_file(file)
+                module_host.get_emit_module_format_of_file(file)
             }),
             content_mapper_extension_rewrites: host.content_mapper_extension_rewrites(),
             content_mapper_extension_for_file_name: Some(std::rc::Rc::new(
-                move |file_name: &str| host.content_mapper_extension_for_file_name(file_name),
+                move |file_name: &str| {
+                    extension_host.content_mapper_extension_for_file_name(file_name)
+                },
             )),
             use_case_sensitive_file_names: host.use_case_sensitive_file_names(),
         };

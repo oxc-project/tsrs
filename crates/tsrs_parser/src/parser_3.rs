@@ -1906,7 +1906,7 @@ impl Parser {
                     && ast::is_expression_with_type_arguments(expression)
                 {
                     let original = expression.as_expression_with_type_arguments();
-                    expression = self.parse_tagged_template_rest(
+                    let tagged = self.parse_tagged_template_rest(
                         pos,
                         original.expression,
                         question_dot_token,
@@ -1915,8 +1915,9 @@ impl Parser {
                     Self::unparse_expression_with_type_arguments(
                         Some(original.expression),
                         original.type_arguments.get(),
-                        expression,
+                        tagged,
                     );
+                    expression = tagged;
                 } else {
                     expression = self.parse_tagged_template_rest(
                         pos,
@@ -2711,10 +2712,11 @@ impl Parser {
                 self.node_pos()
             };
             let text = self.scanner.token_value();
-            let end = self.scanner.token_end();
             self.next_token_without_check();
-            let id = self.new_source_identifier(text, TextRange::new(pos, end));
-            return self.finish_leaf_node(id, pos);
+            // The factory sets this leaf's range to recover its text from the source.
+            let id = self.new_source_identifier(text, TextRange::new(pos, self.node_pos()));
+            self.finish_node_flags(id);
+            return id;
         }
         self.create_missing_identifier_with_diagnostic(
             diagnostic_message,
@@ -2776,15 +2778,11 @@ impl Parser {
     }
 
     pub(crate) fn new_node_list(&self, loc: TextRange, nodes: &[P<Node>]) -> P<NodeList> {
-        let list = self.factory.new_node_list_from_slice(nodes);
-        list.loc.set(loc);
-        list
+        self.factory.new_node_list_at(loc, nodes)
     }
 
     pub(crate) fn new_modifier_list(&self, loc: TextRange, nodes: &[P<Node>]) -> P<ModifierList> {
-        let list = self.factory.new_modifier_list_from_slice(nodes);
-        list.list.loc.set(loc);
-        list
+        self.factory.new_modifier_list_at(loc, nodes)
     }
 
     pub(crate) fn finish_node(&mut self, node: P<Node>, pos: u32) -> P<Node> {
@@ -2792,73 +2790,59 @@ impl Parser {
         self.finish_node_with_end(node, pos, end)
     }
 
-    /// `finish_node` for a node kind without children (names, tokens, literals): no parent pass.
-    pub(crate) fn finish_leaf_node(&mut self, node: P<Node>, pos: u32) -> P<Node> {
-        if cfg!(debug_assertions) {
-            let has_child = node.for_each_child_static(&mut |_: P<Node>| true);
-            assert!(!has_child, "finish_leaf_node: {:?} has children", node.kind());
+    #[inline]
+    fn finish_node_flags(&mut self, node: P<Node>) {
+        let mut flags = self.context_flags;
+        if self.has_parse_error {
+            flags |= NodeFlags::ThisNodeHasError;
+            self.has_parse_error = false;
         }
-        let end = self.node_pos();
-        self.set_finished_node_data(node, pos, end);
-        node
+        if !flags.is_empty() {
+            node.set_flags(node.flags() | flags);
+        }
     }
 
     pub(crate) fn finish_node_with_end(&mut self, node: P<Node>, pos: u32, end: u32) -> P<Node> {
-        self.set_finished_node_data(node, pos, end);
-        self.override_parent_in_immediate_children(node);
+        node.set_loc(TextRange::new(pos, end));
+        self.finish_node_flags(node);
+        Self::override_parent_in_immediate_children(node);
         node
     }
 
-    #[inline]
-    fn set_finished_node_data(&mut self, node: P<Node>, pos: u32, end: u32) {
-        node.set_loc(TextRange::new(pos, end));
-        node.set_flags(node.flags() | self.context_flags);
-        if self.has_parse_error {
-            node.set_flags(node.flags() | NodeFlags::ThisNodeHasError);
-            self.has_parse_error = false;
-        }
-    }
-
-    pub(crate) fn override_parent_in_immediate_children(&mut self, node: P<Node>) {
-        self.current_parent = Some(node);
-        let current_parent = self.current_parent;
+    pub(crate) fn override_parent_in_immediate_children(node: P<Node>) {
         node.for_each_child_static(&mut |n: P<Node>| {
-            n.set_parent(current_parent);
+            n.set_parent(Some(node));
             false
         });
-        self.current_parent = None;
     }
 
     pub(crate) fn next_token_is_slash(&mut self) -> bool {
         self.next_token() == Kind::SlashToken
     }
 
-    /// Go `p.lookAhead((*Parser).scanTypeMemberStart)`. Decides without the lookahead when the current token, or a
-    /// property name and the byte after it, already gives the answer.
     pub(crate) fn is_type_member_start(&mut self) -> bool {
+        // Avoid a speculative parse when the token or its immediately following
+        // punctuation decides the answer. Whitespace and ambiguous operators
+        // still go through the scanner.
         match self.token {
             Kind::OpenParenToken
             | Kind::LessThanToken
+            | Kind::OpenBracketToken
             | Kind::GetKeyword
-            | Kind::SetKeyword
-            | Kind::OpenBracketToken => true,
-            _ if !self.is_literal_property_name() => false,
-            _ => {
-                matches!(self.scanner.byte_after_token(), Some(b':' | b'(' | b',' | b';'))
-                    || self.look_ahead(Parser::scan_type_member_start)
+            | Kind::SetKeyword => true,
+            Kind::Identifier
+                if matches!(
+                    self.scanner.text().as_bytes().get(self.scanner.token_end() as usize..),
+                    Some([b':' | b'(' | b',' | b';' | b'}', ..] | [b'?', b':' | b'(', ..])
+                ) =>
+            {
+                true
             }
+            _ => self.look_ahead(Parser::scan_type_member_start),
         }
     }
 
     fn scan_type_member_start(&mut self) -> bool {
-        // Return true if we have the start of a signature member
-        if self.token == Kind::OpenParenToken
-            || self.token == Kind::LessThanToken
-            || self.token == Kind::GetKeyword
-            || self.token == Kind::SetKeyword
-        {
-            return true;
-        }
         let mut id_token = false;
         // Eat up all modifiers, but hold on to the last one in case it is actually an identifier
         while ast::is_modifier_kind(self.token) {
@@ -3061,33 +3045,8 @@ impl Parser {
     }
 
     pub(crate) fn is_start_of_declaration(&mut self) -> bool {
-        // Skip the lookahead when the current token, or the byte that starts the next one, decides it.
-        match self.token {
-            Kind::VarKeyword
-            | Kind::LetKeyword
-            | Kind::ConstKeyword
-            | Kind::FunctionKeyword
-            | Kind::ClassKeyword
-            | Kind::EnumKeyword => return true,
-            // A string, `{`, or any identifier or keyword.
-            Kind::ImportKeyword
-                if self.scanner.byte_after_token_and_space().is_some_and(|b| {
-                    scanner::is_ascii_identifier_start(b) || matches!(b, b'"' | b'\'' | b'{')
-                }) =>
-            {
-                return true;
-            }
-            // An identifier on the same line; no keyword starts with these.
-            Kind::InterfaceKeyword | Kind::TypeKeyword
-                if self.scanner.byte_after_token_and_space().is_some_and(|b| {
-                    scanner::is_ascii_identifier_start(b) && !b.is_ascii_lowercase()
-                }) =>
-            {
-                return true;
-            }
-            _ => {}
-        }
-        self.look_ahead(Parser::scan_start_of_declaration)
+        matches!(self.token, Kind::ConstKeyword | Kind::EnumKeyword)
+            || self.look_ahead(Parser::scan_start_of_declaration)
     }
 
     fn scan_start_of_declaration(&mut self) -> bool {
@@ -3621,9 +3580,9 @@ impl Parser {
             }
         }
         context.check_js_directive.set(check_js_directive);
-        context.referenced_files.set(tsrs_core::alloc_vec(referenced_files));
-        context.type_reference_directives.set(tsrs_core::alloc_vec(type_reference_directives));
-        context.lib_reference_directives.set(tsrs_core::alloc_vec(lib_reference_directives));
+        context.set_referenced_files(referenced_files);
+        context.set_type_reference_directives(type_reference_directives);
+        context.set_lib_reference_directives(lib_reference_directives);
     }
 
     fn parse_resolution_mode(
@@ -4018,10 +3977,7 @@ pub fn attach_file_to_diagnostics(
     diagnostics.to_vec()
 }
 
-pub fn get_comment_pragmas(
-    _f: &mut ast::NodeFactory,
-    source_text: &'static str,
-) -> Vec<ast::Pragma> {
+pub fn get_comment_pragmas(_f: &mut ast::NodeFactory, source_text: &str) -> Vec<ast::Pragma> {
     let mut pragmas = Vec::new();
     pragmas.extend(scanner::get_leading_comment_ranges(source_text, 0).flat_map(|comment_range| {
         let comment = &source_text[comment_range.pos() as usize..comment_range.end() as usize];

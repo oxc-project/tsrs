@@ -1,3 +1,6 @@
+// The compiler graph now includes the concrete checker payloads in its Send and Sync proofs.
+#![recursion_limit = "256"]
+
 mod dynamic_queue_test;
 mod lsptestutil;
 mod lspwatcher_test;

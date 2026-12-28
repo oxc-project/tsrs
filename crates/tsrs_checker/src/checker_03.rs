@@ -372,12 +372,10 @@ impl Checker {
     // checker.go:4571
     fn get_type_without_signatures(&mut self, t: P<Type>) -> P<Type> {
         if t.flags().intersects(TypeFlags::Object) {
-            let resolved = self.resolve_structured_type_members(t);
+            let resolved = self.resolve_structured_type_members(&t);
             if !resolved.signatures().is_empty() {
                 let result = self.new_object_type(ObjectFlags::Anonymous, t.symbol());
-                result
-                    .object_flags
-                    .set(result.object_flags.get_lazy() | ObjectFlags::MembersResolved);
+                result.set_object_flags(result.object_flags_lazy() | ObjectFlags::MembersResolved);
                 let members = self.get_members(t);
                 result.as_object_type().set_members(members);
                 let properties = self.get_properties(t);
@@ -1188,8 +1186,9 @@ impl Checker {
         if static_blocks.iter().any(|&static_block| {
             // static block must be within the provided range as they are evaluated in document order (unlike constructors)
             if static_block.pos() >= start_pos && static_block.pos() <= end_pos {
-                let this_keyword = self.factory.new_keyword_expression(Kind::ThisKeyword);
-                let reference = self.factory.new_property_access_expression(
+                let this_keyword =
+                    crate::checker::checker_factory().new_keyword_expression(Kind::ThisKeyword);
+                let reference = crate::checker::checker_factory().new_property_access_expression(
                     this_keyword,
                     None,
                     prop_name,
@@ -1228,16 +1227,18 @@ impl Checker {
         constructor: P<Node>,
     ) -> bool {
         let reference = if is_computed_property_name(prop_name) {
-            let this_keyword = self.factory.new_keyword_expression(Kind::ThisKeyword);
-            self.factory.new_element_access_expression(
+            let this_keyword =
+                crate::checker::checker_factory().new_keyword_expression(Kind::ThisKeyword);
+            crate::checker::checker_factory().new_element_access_expression(
                 this_keyword,
                 None,
                 prop_name.expression().unwrap(),
                 NodeFlags::None,
             )
         } else {
-            let this_keyword = self.factory.new_keyword_expression(Kind::ThisKeyword);
-            self.factory.new_property_access_expression(
+            let this_keyword =
+                crate::checker::checker_factory().new_keyword_expression(Kind::ThisKeyword);
+            crate::checker::checker_factory().new_property_access_expression(
                 this_keyword,
                 None,
                 prop_name,
@@ -1353,7 +1354,7 @@ impl Checker {
             return true;
         }
         let mut seen: FxHashMap<&'static str, InheritanceInfo> = FxHashMap::default();
-        let declared_members = self.resolve_declared_members(t).declared_members.get();
+        let declared_members = self.resolve_declared_members(&t).declared_members.get();
         if let Some(declared_members) = declared_members {
             seen.extend(declared_members.entries().into_iter().filter_map(|(id, p)| {
                 if self.is_named_member(p, id) {
@@ -2004,8 +2005,8 @@ impl Checker {
 
     // checker.go:5579
     pub(crate) fn check_import_attributes_expression(&mut self, node: P<Node>) -> P<Type> {
-        let links = self.type_node_links.get(node);
-        if links.resolved_type.get().is_none() {
+        let links = self.type_node_links.ensure(node);
+        if self.type_node_links[links].resolved_type.get().is_none() {
             let symbol =
                 self.new_symbol(SymbolFlags::ObjectLiteral, INTERNAL_SYMBOL_NAME_IMPORT_ATTRIBUTES);
             let members = SymbolTable::new();
@@ -2019,14 +2020,12 @@ impl Checker {
                 members.set(member.name(), member);
             }
             let t = self.new_anonymous_type(Some(symbol), Some(members), &[], &[], &[]);
-            t.object_flags.set(
-                t.object_flags.get_lazy()
-                    | ObjectFlags::ObjectLiteral
-                    | ObjectFlags::NonInferrableType,
+            t.set_object_flags(
+                t.object_flags_lazy() | ObjectFlags::ObjectLiteral | ObjectFlags::NonInferrableType,
             );
-            links.resolved_type.set(Some(t));
+            self.type_node_links[links].resolved_type.set(Some(t));
         }
-        links.resolved_type.get().unwrap()
+        self.type_node_links[links].resolved_type.get().unwrap()
     }
 
     // checker.go:5596
@@ -2511,8 +2510,8 @@ impl Checker {
     // checker.go:5858
     pub(crate) fn check_external_module_exports(&mut self, node: P<Node>) {
         let module_symbol = self.get_symbol_of_declaration(node).unwrap();
-        let links = self.module_symbol_links.get(module_symbol);
-        if !links.exports_checked.get() {
+        let links = self.module_symbol_links.ensure(module_symbol);
+        if !self.module_symbol_links[links].exports_checked.get() {
             let export_equals_symbol =
                 module_symbol.exports().and_then(|e| e.lookup(INTERNAL_SYMBOL_NAME_EXPORT_EQUALS));
             // An export assignment is in error if (a) the module exports value members or (b) if the module exports type or
@@ -2570,7 +2569,7 @@ impl Checker {
                     }
                 }
             }
-            links.exports_checked.set(true);
+            self.module_symbol_links[links].exports_checked.set(true);
         }
     }
 

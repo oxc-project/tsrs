@@ -2,7 +2,7 @@
 // offsets (pos/end) plus ECMA line / UTF-16 character pairs, converted from tsrs' UTF-8 offsets.
 
 use tsrs_ast::{Diagnostic, SourceFileLike};
-use tsrs_compiler::diagnosticwriter::{self, FileLike};
+use tsrs_compiler::diagnosticwriter::DiagnosticView;
 use tsrs_core::json::Value;
 use tsrs_core::{P, TextRange};
 use tsrs_diagnostics::Category;
@@ -61,12 +61,16 @@ fn source_lines(
 /// Go `NewDiagnosticResponse` / `newDiagnosticResponse`. Go reads the diagnostic through diagnosticwriter's
 /// `ASTDiagnostic`, so one on a content-mapped file reports the original file, text and positions.
 pub(crate) fn diagnostic_response(d: P<Diagnostic>) -> Value {
-    let file = diagnosticwriter::diagnostic_file(d);
-    let loc = diagnosticwriter::diagnostic_loc(d);
+    diagnostic_view_response(DiagnosticView::new(&d))
+}
+
+pub(crate) fn diagnostic_view_response(d: DiagnosticView<'_>) -> Value {
+    let file = d.file();
     let mut file_name = None;
     let mut positions = None;
     let mut o = Obj::new();
     if let Some(file) = &file {
+        let loc = file.loc();
         let len = u32::try_from(file.text().len()).expect("source length exceeds u32");
         let pos = loc.source_pos().unwrap_or(0).min(len);
         let end = loc.source_end().unwrap_or(pos).min(len).max(pos);
@@ -86,15 +90,7 @@ pub(crate) fn diagnostic_response(d: P<Diagnostic>) -> Value {
                 .build(),
             source_lines(file, start_line, end_line),
         ));
-        o = match file {
-            FileLike::SourceFile(source_file) => {
-                let map = source_file.get_position_map();
-                o.set("pos", n(map.utf8_to_utf16(pos))).set("end", n(map.utf8_to_utf16(end)))
-            }
-            _ => o
-                .set("pos", n(tsrs_core::utf16_len_bytes(&file.text().as_bytes()[..pos as usize])))
-                .set("end", n(tsrs_core::utf16_len_bytes(&file.text().as_bytes()[..end as usize]))),
-        };
+        o = o.set("pos", n(file.utf16_position(pos))).set("end", n(file.utf16_position(end)));
     } else {
         o = o
             .set("pos", n(d.pos().map_or(-1, |value| i32::try_from(value).unwrap_or(i32::MAX))))
@@ -115,18 +111,15 @@ pub(crate) fn diagnostic_response(d: P<Diagnostic>) -> Value {
     if d.reports_deprecated() {
         o = o.set("reportsDeprecated", b(true));
     }
-    let chain = diagnosticwriter::diagnostic_message_chain(d);
+    let chain = d.map_message_chain(diagnostic_view_response);
     if !chain.is_empty() {
-        o = o.set(
-            "messageChain",
-            Value::Array(chain.iter().map(|&c| diagnostic_response(c)).collect()),
-        );
+        o = o.set("messageChain", Value::Array(chain));
     }
     let related = d.related_information();
-    if !related.is_empty() {
+    if related.len() != 0 {
         o = o.set(
             "relatedInformation",
-            Value::Array(related.iter().map(|&r| diagnostic_response(r)).collect()),
+            Value::Array(related.map(diagnostic_view_response).collect()),
         );
     }
     o.build()

@@ -1081,7 +1081,7 @@ impl Checker {
         }
 
         let details = crate::create_module_not_found_chain(
-            self.program,
+            self.program.as_ref(),
             ast::get_source_file_of_node(error_node).unwrap(),
             module_reference,
             mode,
@@ -1104,7 +1104,7 @@ impl Checker {
         source_file: P<SourceFile>,
         error_node: P<Node>,
     ) -> P<Diagnostic> {
-        let details = crate::create_mode_mismatch_details(self.program, source_file);
+        let details = crate::create_mode_mismatch_details(self.program.as_ref(), source_file);
         let args: Vec<&dyn Display> = details.args.iter().map(|a| a as &dyn Display).collect();
         let result = new_diagnostic_for_node(Some(error_node), Some(details.message), &args);
         result.set_repopulate_info(RepopulateDiagnosticInfo {
@@ -1492,7 +1492,7 @@ impl Checker {
         let links = self.export_type_links.get(result);
         links.target.set(Some(symbol));
         links.originating_import.set(Some(reference_parent));
-        let resolved_module_type = self.resolve_structured_type_members(module_type);
+        let resolved_module_type = self.resolve_structured_type_members(&module_type);
         let members = self.get_members(module_type);
         let t = self.new_anonymous_type(
             Some(result),
@@ -1864,9 +1864,9 @@ impl Checker {
         symbol: P<Symbol>,
         resolution_kind: MembersOrExportsResolutionKind,
     ) -> Option<P<SymbolTable>> {
-        let links = self.members_and_exports_links.get(symbol);
+        let links = self.members_and_exports_links.ensure(symbol);
         let kind = resolution_kind as usize;
-        if links[kind].get().is_none() {
+        if self.members_and_exports_links[links][kind].get().is_none() {
             self.member_tables_resolving += 1;
             let is_static = resolution_kind == MembersOrExportsResolutionKind::ResolvedExports;
             let mut early_symbols = symbol.exports();
@@ -1875,7 +1875,7 @@ impl Checker {
             } else if symbol.flags().intersects(SymbolFlags::Module) {
                 early_symbols = Some(self.get_exports_of_module_worker(Some(symbol)).0);
             }
-            links[kind].set(early_symbols);
+            self.members_and_exports_links[links][kind].set(early_symbols);
             // fill in any as-yet-unresolved late-bound members.
             let mut late_symbols: Option<P<SymbolTable>> = None;
             let declarations = symbol.declarations();
@@ -1906,10 +1906,10 @@ impl Checker {
                 }
             }
             let combined = self.combine_symbol_tables(early_symbols, late_symbols);
-            links[kind].set(combined);
+            self.members_and_exports_links[links][kind].set(combined);
             self.member_tables_resolving -= 1;
         }
-        links[kind].get()
+        self.members_and_exports_links[links][kind].get()
     }
 
     // Performs late-binding of a dynamic member. This performs the same function for
@@ -1948,11 +1948,11 @@ impl Checker {
     ) -> Option<P<Symbol>> {
         assert!(decl.symbol().is_some(), "The member is expected to have a symbol.");
         let decl_symbol = decl.symbol().unwrap();
-        let links = self.symbol_node_links.get(decl);
-        if links.resolved_symbol.get().is_none() {
+        let links = self.symbol_node_links.ensure(decl);
+        if self.symbol_node_links[links].resolved_symbol.get().is_none() {
             // In the event we attempt to resolve the late-bound name of this member recursively,
             // fall back to the early-bound name of this member.
-            links.resolved_symbol.set(Some(decl_symbol));
+            self.symbol_node_links[links].resolved_symbol.set(Some(decl_symbol));
             let decl_name = if ast::is_binary_expression(decl) {
                 decl.as_binary_expression().left()
             } else {
@@ -2021,10 +2021,10 @@ impl Checker {
                 if late_symbol.parent().is_none() {
                     late_symbol.set_parent(Some(parent));
                 }
-                links.resolved_symbol.set(Some(late_symbol));
+                self.symbol_node_links[links].resolved_symbol.set(Some(late_symbol));
             }
         }
-        links.resolved_symbol.get()
+        self.symbol_node_links[links].resolved_symbol.get()
     }
 
     // checker.go:16391
@@ -2136,22 +2136,26 @@ impl Checker {
 
     // checker.go:16454
     pub(crate) fn get_exports_of_module(&mut self, module_symbol: P<Symbol>) -> P<SymbolTable> {
-        let links = self.module_symbol_links.get(module_symbol);
-        if links.resolved_exports.get().is_none() {
+        let links = self.module_symbol_links.ensure(module_symbol);
+        if self.module_symbol_links[links].resolved_exports.get().is_none() {
             // A nested computation of the same table (export * cycles) caches its result, which this one then replaces.
             self.alias_cache_blockers += 1;
             let (exports, type_only_export_star_map) =
                 self.get_exports_of_module_worker(Some(module_symbol));
-            links.resolved_exports.set(Some(exports));
+            self.module_symbol_links[links].resolved_exports.set(Some(exports));
             match type_only_export_star_map {
                 // A cached barrel's map, which other modules' links can share too (nothing writes to it).
-                Some(TypeOnlyLayer::Shared(m)) => links.type_only_export_star_map.set_ref(Some(m)),
-                Some(TypeOnlyLayer::Owned(m)) => links.type_only_export_star_map.assign(m),
-                None => links.type_only_export_star_map.set_ref(None),
+                Some(TypeOnlyLayer::Shared(m)) => {
+                    self.module_symbol_links[links].type_only_export_star_map.set_ref(Some(m));
+                }
+                Some(TypeOnlyLayer::Owned(m)) => {
+                    self.module_symbol_links[links].type_only_export_star_map.assign(m);
+                }
+                None => self.module_symbol_links[links].type_only_export_star_map.set_ref(None),
             }
             self.alias_cache_blockers -= 1;
         }
-        links.resolved_exports.get().unwrap()
+        self.module_symbol_links[links].resolved_exports.get().unwrap()
     }
 
     // checker.go:16471
@@ -2254,9 +2258,10 @@ impl Checker {
                 TypeOnlyAcc::Clean(layer, _) => layer.into_owned(),
                 TypeOnlyAcc::Dirty(m) => m,
             };
-            m.reserve(table.len());
-            for i in 0..table.len() {
-                m.insert(table.entry(i).0, export_star);
+            let entries = table.read_entries();
+            m.reserve(entries.len());
+            for (name, _) in entries {
+                m.insert(name, export_star);
             }
             st.type_only = TypeOnlyAcc::Dirty(m);
         }
@@ -2276,8 +2281,8 @@ impl Checker {
         }
 
         fn remove_table_names(layer: &mut TypeOnlyLayer, table: P<SymbolTable>) {
-            for i in 0..table.len() {
-                layer.remove(table.entry(i).0);
+            for (name, _) in table.read_entries() {
+                layer.remove(name);
             }
         }
 
@@ -2682,8 +2687,8 @@ impl Checker {
     // checker.go:16589
     pub(crate) fn resolve_alias(&mut self, symbol: P<Symbol>) -> P<Symbol> {
         assert!(symbol.flags().intersects(SymbolFlags::Alias), "Should only get alias here");
-        let links = self.alias_symbol_links.get(symbol);
-        if links.alias_target.get().is_none() {
+        let links = self.alias_symbol_links.ensure(symbol);
+        if self.alias_symbol_links[links].alias_target.get().is_none() {
             // Counted until the target is final (the circularity report below prints with the provisional target).
             self.alias_cache_blockers += 1;
             if !self.push_type_resolution(symbol.into(), TypeSystemPropertyName::AliasTarget) {
@@ -2705,7 +2710,9 @@ impl Checker {
                 // When the target is a pure alias, we transitively resolve and propagate any typeOnlyDeclaration
                 target = Some(self.resolve_indirection_alias(symbol, target.unwrap()));
             }
-            links.alias_target.set(Some(target.unwrap_or(self.unknown_symbol)));
+            self.alias_symbol_links[links]
+                .alias_target
+                .set(Some(target.unwrap_or(self.unknown_symbol)));
             if !self.pop_type_resolution() {
                 let name = self.symbol_to_string(symbol);
                 self.error(
@@ -2713,11 +2720,11 @@ impl Checker {
                     &diagnostics::CIRCULAR_DEFINITION_OF_IMPORT_ALIAS_0,
                     &[&name],
                 );
-                links.alias_target.set(Some(self.unknown_symbol));
+                self.alias_symbol_links[links].alias_target.set(Some(self.unknown_symbol));
             }
             self.alias_cache_blockers -= 1;
         }
-        links.alias_target.get().unwrap()
+        self.alias_symbol_links[links].alias_target.get().unwrap()
     }
 
     // checker.go:16616
@@ -2866,34 +2873,48 @@ impl Checker {
 
     // checker.go:16724
     fn get_type_of_symbol_with_deferred_type(&mut self, symbol: P<Symbol>) -> P<Type> {
-        let links = self.value_symbol_links.get(symbol);
-        if links.resolved_type.get().is_none() {
-            let deferred = self.deferred_symbol_links.get(symbol);
-            let t = if deferred.parent.get().unwrap().flags().intersects(TypeFlags::Union) {
-                self.get_union_type(deferred.constituents.get())
+        let links = self.value_symbol_links.ensure(symbol);
+        if self.value_symbol_links[links].resolved_type.get().is_none() {
+            let deferred = self.deferred_symbol_links.ensure(symbol);
+            let t = if self.deferred_symbol_links[deferred]
+                .parent
+                .get()
+                .unwrap()
+                .flags()
+                .intersects(TypeFlags::Union)
+            {
+                self.get_union_type(self.deferred_symbol_links[deferred].constituents.get())
             } else {
-                self.get_intersection_type(deferred.constituents.get())
+                self.get_intersection_type(self.deferred_symbol_links[deferred].constituents.get())
             };
-            self.remember_type(&links.resolved_type, t);
+            self.remember_symbol_type(links, t);
         }
-        links.resolved_type.get().unwrap()
+        self.value_symbol_links[links].resolved_type.get().unwrap()
     }
 
     // checker.go:16737
     fn get_write_type_of_symbol_with_deferred_type(&mut self, symbol: P<Symbol>) -> P<Type> {
-        let links = self.value_symbol_links.get(symbol);
-        if links.write_type().is_none() {
-            let deferred = self.deferred_symbol_links.get(symbol);
-            let t = if deferred.write_constituents.get().is_empty() {
+        let links = self.value_symbol_links.ensure(symbol);
+        if self.value_symbol_links[links].write_type().is_none() {
+            let deferred = self.deferred_symbol_links.ensure(symbol);
+            let t = if self.deferred_symbol_links[deferred].write_constituents.get().is_empty() {
                 self.get_type_of_symbol_with_deferred_type(symbol)
-            } else if deferred.parent.get().unwrap().flags().intersects(TypeFlags::Union) {
-                self.get_union_type(deferred.write_constituents.get())
+            } else if self.deferred_symbol_links[deferred]
+                .parent
+                .get()
+                .unwrap()
+                .flags()
+                .intersects(TypeFlags::Union)
+            {
+                self.get_union_type(self.deferred_symbol_links[deferred].write_constituents.get())
             } else {
-                self.get_intersection_type(deferred.write_constituents.get())
+                self.get_intersection_type(
+                    self.deferred_symbol_links[deferred].write_constituents.get(),
+                )
             };
-            links.set_write_type(Some(t));
+            self.value_symbol_links[links].set_write_type(Some(t));
         }
-        links.write_type().unwrap()
+        self.value_symbol_links[links].write_type().unwrap()
     }
 
     // Distinct write types come only from set accessors, but synthetic union and intersection
@@ -2994,15 +3015,9 @@ impl Checker {
     // checker.go:16816
     #[inline]
     pub fn get_type_of_symbol(&mut self, symbol: P<Symbol>) -> P<Type> {
-        let check_flags = symbol.check_flags();
         // Every branch of the worker but the last returns `value_symbol_links.resolved_type` when it is set: read it
         // here, inlined, so that this hit returns without a call.
-        let cached_kind = check_flags.intersects(
-            CheckFlags::DeferredType
-                | CheckFlags::Instantiated
-                | CheckFlags::Mapped
-                | CheckFlags::ReverseMapped,
-        ) || symbol.flags().intersects(
+        let cached_kind = symbol.flags().intersects(
             SymbolFlags::Accessor
                 | SymbolFlags::Variable
                 | SymbolFlags::Property
@@ -3013,6 +3028,11 @@ impl Checker {
                 | SymbolFlags::ValueModule
                 | SymbolFlags::EnumMember
                 | SymbolFlags::Alias,
+        ) || symbol.check_flags().intersects(
+            CheckFlags::DeferredType
+                | CheckFlags::Instantiated
+                | CheckFlags::Mapped
+                | CheckFlags::ReverseMapped,
         );
         if cached_kind && let Some(t) = self.resolved_type_of_value_symbol(symbol) {
             return t;
@@ -3079,44 +3099,54 @@ impl Checker {
         let check_flags = symbol.check_flags();
         let value_symbol = !check_flags.intersects(CheckFlags::DeferredType)
             && (check_flags.intersects(CheckFlags::Instantiated | CheckFlags::Mapped)
-                || !check_flags.intersects(CheckFlags::ReverseMapped)
-                    && !symbol.flags().intersects(SymbolFlags::Accessor)
-                    && symbol.flags().intersects(SymbolFlags::Variable | SymbolFlags::Property));
+                || !check_flags.intersects(CheckFlags::ReverseMapped) && {
+                    let flags = symbol.flags();
+                    !flags.intersects(SymbolFlags::Accessor)
+                        && flags.intersects(SymbolFlags::Variable | SymbolFlags::Property)
+                });
         if value_symbol { self.resolved_type_of_value_symbol(symbol) } else { None }
     }
 
     // checker.go:16851
     #[inline(never)]
     fn get_type_of_instantiated_symbol(&mut self, symbol: P<Symbol>) -> P<Type> {
-        let links = self.value_symbol_links.get(symbol);
-        if links.resolved_type.get().is_none() {
-            #[cfg(feature = "site-counts")]
-            if let Some(loc) = self.inst_symbol_sites.remove(&symbol) {
-                crate::sitecount::hit_at("inst-symbol-type-resolved", "", loc);
-            }
-            let target_type = self.get_type_of_symbol(links.target().unwrap());
-            let t = self.instantiate_type(target_type, links.mapper());
-            self.remember_type(&links.resolved_type, t);
+        // The caller has already checked the cache. Keep the slot number across
+        // recursive resolution, never a borrow into a page that can grow.
+        let links = self.value_symbol_links.ensure(symbol);
+        let record = &self.value_symbol_links[links];
+        debug_assert!(record.resolved_type.get().is_none());
+        #[cfg(feature = "site-counts")]
+        if let Some(loc) = self.inst_symbol_sites.remove(&symbol) {
+            crate::sitecount::hit_at("inst-symbol-type-resolved", "", loc);
         }
-        links.resolved_type.get().unwrap()
+        let target = record.target().unwrap();
+        let mapper = record.mapper();
+        let target_type = self.get_type_of_symbol(target);
+        let t = self.instantiate_type(target_type, mapper);
+        self.remember_symbol_type(links, t);
+        t
     }
 
     // checker.go:16859
     fn get_write_type_of_instantiated_symbol(&mut self, symbol: P<Symbol>) -> P<Type> {
-        let links = self.value_symbol_links.get(symbol);
-        if links.write_type().is_none() {
-            let target_type = self.get_write_type_of_symbol(links.target().unwrap()).unwrap();
-            let t = self.instantiate_type(target_type, links.mapper());
-            links.set_write_type(Some(t));
+        let links = self.value_symbol_links.ensure(symbol);
+        let record = &self.value_symbol_links[links];
+        if let Some(t) = record.write_type() {
+            return t;
         }
-        links.write_type().unwrap()
+        let target = record.target().unwrap();
+        let mapper = record.mapper();
+        let target_type = self.get_write_type_of_symbol(target).unwrap();
+        let t = self.instantiate_type(target_type, mapper);
+        self.value_symbol_links[links].set_write_type(Some(t));
+        t
     }
 
     // checker.go:16867
     #[inline(never)]
     fn get_type_of_variable_or_parameter_or_property(&mut self, symbol: P<Symbol>) -> P<Type> {
-        let links = self.value_symbol_links.get(symbol);
-        if links.resolved_type.get().is_none() {
+        let links = self.value_symbol_links.ensure(symbol);
+        if self.value_symbol_links[links].resolved_type.get().is_none() {
             let shared = if self.shared_results == crate::sharedresults::SharedResultsMode::Off {
                 crate::sharedresults::SharedEnter::Plain
             } else {
@@ -3125,7 +3155,8 @@ impl Checker {
             let t = match shared {
                 crate::sharedresults::SharedEnter::Imported(t) => t,
                 shared => {
-                    let t = self.get_type_of_variable_or_parameter_or_property_worker(symbol);
+                    let t =
+                        self.get_type_of_variable_or_parameter_or_property_worker(symbol, links);
                     if let crate::sharedresults::SharedEnter::Compute(pending) = shared {
                         self.shared_results_exit(symbol, *pending, t);
                     }
@@ -3137,18 +3168,18 @@ impl Checker {
             // to preserve this type. In fact, we need to _prefer_ that type, but it won't
             // be assigned until contextual typing is complete, so we need to defer in
             // cases where contextual typing may take place.
-            if links.resolved_type.get().is_none()
+            if self.value_symbol_links[links].resolved_type.get().is_none()
                 && !self.is_parameter_of_context_sensitive_signature(symbol)
             {
-                links.resolved_type.set(Some(t));
+                self.value_symbol_links[links].resolved_type.set(Some(t));
             }
-            if links.resolved_type.get() != Some(t) {
+            if self.value_symbol_links[links].resolved_type.get() != Some(t) {
                 // `t` was not cached as `resolved_type`, so a later lookup may get a different type (flow memo).
                 self.flow_memo.taint(0);
             }
             return t;
         }
-        links.resolved_type.get().unwrap()
+        self.value_symbol_links[links].resolved_type.get().unwrap()
     }
 
     // checker.go:16887
@@ -3170,6 +3201,7 @@ impl Checker {
     fn get_type_of_variable_or_parameter_or_property_worker(
         &mut self,
         symbol: P<Symbol>,
+        links: LinkId<ValueSymbolLinks>,
     ) -> P<Type> {
         // Handle prototype property
         if symbol.flags().intersects(SymbolFlags::Prototype) {
@@ -3193,7 +3225,11 @@ impl Checker {
             return self.get_widened_type(t);
         }
         // Handle variable, parameter or property
-        if !self.push_type_resolution(symbol.into(), TypeSystemPropertyName::Type) {
+        if !self.push_type_resolution_with_links(
+            symbol.into(),
+            TypeSystemPropertyName::Type,
+            Some(links),
+        ) {
             return self.report_circularity_error(symbol);
         }
         if symbol.flags().intersects(SymbolFlags::ModuleExports) {
@@ -3564,7 +3600,7 @@ impl Checker {
         }
         let index_infos = self.get_index_infos_of_type(t);
         let result = self.new_anonymous_type(t.symbol(), Some(members), &[], &[], index_infos);
-        result.object_flags.set(t.object_flags_lazy() & !ObjectFlags::WeakTypeMemo);
+        result.set_object_flags(t.object_flags_lazy() & !ObjectFlags::WeakTypeMemo);
         result
     }
 
@@ -3581,7 +3617,7 @@ impl Checker {
     // checker.go:17182
     fn pad_tuple_type(&mut self, t: P<Type>, pattern: P<Node>) -> P<Type> {
         let pattern_elements = pattern.elements();
-        if t.target_tuple_type().combined_flags.get().intersects(ElementFlags::Variable)
+        if t.target_tuple_type().combined_flags.intersects(ElementFlags::Variable)
             || Self::get_type_reference_arity(t) >= pattern_elements.len()
         {
             return t;
@@ -3614,7 +3650,7 @@ impl Checker {
             }
             i += 1;
         }
-        let readonly = t.target_tuple_type().readonly.get();
+        let readonly = t.target_tuple_type().readonly;
         self.create_tuple_type_ex(&element_types, &element_infos, readonly)
     }
 
@@ -3656,12 +3692,12 @@ impl Checker {
 
     // checker.go:17228
     fn get_type_of_func_class_enum_module(&mut self, symbol: P<Symbol>) -> P<Type> {
-        let links = self.value_symbol_links.get(symbol);
-        if links.resolved_type.get().is_none() {
+        let links = self.value_symbol_links.ensure(symbol);
+        if self.value_symbol_links[links].resolved_type.get().is_none() {
             let t = self.get_type_of_func_class_enum_module_worker(symbol);
-            self.remember_type(&links.resolved_type, t);
+            self.remember_symbol_type(links, t);
         }
-        links.resolved_type.get().unwrap()
+        self.value_symbol_links[links].resolved_type.get().unwrap()
     }
 
     // checker.go:17236
@@ -3737,7 +3773,7 @@ impl Checker {
         if base_constructor_type.flags().intersects(TypeFlags::Object | TypeFlags::Intersection) {
             // Resolving the members of a class requires us to resolve the base class of that class.
             // We force resolution here such that we catch circularities now.
-            self.resolve_structured_type_members(base_constructor_type);
+            self.resolve_structured_type_members(&base_constructor_type);
         }
         if !self.pop_type_resolution() {
             let t_symbol = t.symbol().unwrap();
@@ -3953,7 +3989,7 @@ impl TypeOnlyLayer {
     fn into_shared(self) -> TypeOnlyExportStarMap {
         match self {
             Self::Shared(m) => m,
-            Self::Owned(m) => P::new(std::cell::RefCell::new(m)),
+            Self::Owned(m) => P::new(tsrs_core::FrozenCell::new(m)),
         }
     }
 

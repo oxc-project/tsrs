@@ -1,14 +1,13 @@
-use std::mem::MaybeUninit;
-
 use bitflags::bitflags;
 use rustc_hash::FxHashSet;
+use std::cell::OnceCell;
 use tsrs_ast as ast;
 use tsrs_ast::lazylist::{self, LazyBindContext, LazyNodeList};
 use tsrs_ast::{
     Diagnostic, DiagnosticExt, FlowFlags, FlowList, FlowNode, Kind, ModifierFlags, Node, NodeFlags,
     NodeList, SourceFile, Symbol, SymbolFlags, SymbolTable,
 };
-use tsrs_core::{OwnedCell, P, PatternKind, alloc_str, alloc_uninit_slice, tspath};
+use tsrs_core::{OwnedCell, P, PatternKind, alloc_str, tspath};
 use tsrs_diagnostics as diagnostics;
 use tsrs_diagnostics::Message;
 use tsrs_scanner as scanner;
@@ -53,17 +52,20 @@ struct Binder {
     file: P<SourceFile>,
     has_parse_diagnostics: bool,
     unreachable_flow: P<FlowNode>,
+    // Reuse the predecessor buffers at each nesting depth across the file.
+    local_labels: Vec<Vec<P<FlowNode>>>,
+    local_depth: usize,
 
     container: Option<P<Node>>,
     this_container: Option<P<Node>>,
     block_scope_container: Option<P<Node>>,
     last_container: Option<P<Node>>,
     current_flow: Option<P<FlowNode>>,
-    current_break_target: Option<P<FlowNode>>,
-    current_continue_target: Option<P<FlowNode>>,
+    current_break_target: Option<BranchTarget>,
+    current_continue_target: Option<BranchTarget>,
     current_return_target: Option<P<FlowNode>>,
-    current_true_target: Option<P<FlowNode>>,
-    current_false_target: Option<P<FlowNode>>,
+    current_true_target: Option<BranchTarget>,
+    current_false_target: Option<BranchTarget>,
     current_exception_target: Option<P<FlowNode>>,
     pre_switch_case_flow: Option<P<FlowNode>>,
     // Go keeps a linked list of ActiveLabel; the head of the list is the last element here.
@@ -85,7 +87,15 @@ struct Binder {
 
     /// Unused slots for one-element `symbol.declarations` slices. The arena aligns most allocations to 8 bytes, so
     /// a slice that holds a single 4-byte handle would waste as much again.
-    single_declarations: &'static mut [MaybeUninit<P<Node>>],
+    single_declarations: &'static [OnceCell<P<Node>>],
+}
+
+// Loop back-edges and named labels can refer to an existing node. A forward branch
+// local to a statement or expression only needs a node if distinct paths join.
+#[derive(Clone, Copy)]
+enum BranchTarget {
+    Existing(P<FlowNode>),
+    Local(u32),
 }
 
 struct ActiveLabel {
@@ -117,7 +127,7 @@ fn bind_source_file_worker(file: P<SourceFile>) {
         b.bind_deferred_expando_assignments();
         file.set_bind_diagnostics(&b.bind_diagnostics);
         file.symbol_count.set(b.symbol_count);
-        for &lazy in file.lazy_lists.get() {
+        for &lazy in file.lazy_lists() {
             lazy.mark_unbound();
         }
     });
@@ -133,7 +143,7 @@ pub fn enable_lazy_dts() {
 /// binder state recorded at the list. Its bind diagnostics and symbol count are dropped: the CLI does not report bind
 /// diagnostics of files it does not check (only lists of such files are lazy), and `--extendedDiagnostics` counts only
 /// the symbols of lists bound while their file was bound (lists bound here, on first read, are not counted).
-fn bind_lazy_list(record: &LazyNodeList, file: P<SourceFile>, nodes: &'static [P<Node>]) {
+fn bind_lazy_list(record: &LazyNodeList, file: P<SourceFile>, nodes: &[P<Node>]) {
     let ctx = record.bind_context().expect("a deferred list's binder state");
     Binder::new_for_lazy_list(file, &ctx).bind_each(nodes);
 }
@@ -142,9 +152,8 @@ fn new_flow_node_value(
     flags: FlowFlags,
     node: Option<P<Node>>,
     antecedent: Option<P<FlowNode>>,
-    text_index: u32,
 ) -> P<FlowNode> {
-    P::new_recycled(FlowNode::new(flags, node, antecedent, text_index))
+    P::new(FlowNode::new(flags, node, antecedent))
 }
 
 impl Binder {
@@ -164,8 +173,7 @@ impl Binder {
     }
 
     fn new(file: P<SourceFile>) -> Binder {
-        let unreachable_flow =
-            new_flow_node_value(FlowFlags::Unreachable, None, None, file.text_index.get());
+        let unreachable_flow = new_flow_node_value(FlowFlags::Unreachable, None, None);
         Binder::new_with(file, unreachable_flow, file.bind_diagnostics().to_vec())
     }
 
@@ -178,6 +186,8 @@ impl Binder {
             file,
             has_parse_diagnostics: !file.diagnostics().is_empty(),
             unreachable_flow,
+            local_labels: Vec::new(),
+            local_depth: 0,
             container: None,
             this_container: None,
             block_scope_container: None,
@@ -202,16 +212,22 @@ impl Binder {
             expando_assignments: Vec::new(),
             bind_diagnostics,
             seen_common_js_module_indicator: false,
-            single_declarations: &mut [],
+            single_declarations: &[],
         }
     }
 
-    fn new_single_declaration(&mut self, declaration: P<Node>) -> &'static [P<Node>] {
+    fn new_single_declaration(&mut self, declaration: P<Node>) -> &'static P<Node> {
         if self.single_declarations.is_empty() {
-            self.single_declarations = alloc_uninit_slice::<_, 8>();
+            const {
+                assert!(std::mem::size_of::<OnceCell<P<Node>>>() == std::mem::size_of::<P<Node>>());
+            }
+            self.single_declarations = tsrs_core::alloc([const { OnceCell::new() }; 8]);
         }
-        let slot = self.single_declarations.split_off_first_mut().unwrap();
-        std::slice::from_ref(slot.write(declaration))
+        // Only the binder sees the cells. Publish an immutable reference
+        // after consuming a fresh slot from this block.
+        let slot = self.single_declarations.split_off_first().unwrap();
+        assert!(slot.set(declaration).is_ok());
+        slot.get().unwrap()
     }
 
     fn container(&self) -> P<Node> {
@@ -280,10 +296,8 @@ impl Binder {
         if name == ast::INTERNAL_SYMBOL_NAME_MISSING {
             symbol = self.new_symbol(SymbolFlags::None, ast::INTERNAL_SYMBOL_NAME_MISSING);
         } else {
-            // Check and see if the symbol table already has a symbol with this name.  If not,
-            // create a new symbol with this name and add it to the table.  Note that we don't
-            // give the new symbol any flags *yet*.  This ensures that it will not conflict
-            // with the 'excludes' flags we pass in.
+            // A vacant name has no flags to check for conflicts. Its symbol
+            // can be fully initialized before the table publishes it.
             //
             // If we do get an existing symbol, see if it conflicts with the new symbol we're
             // creating.  For example, a 'var' symbol and a 'class' symbol will conflict within
@@ -303,31 +317,38 @@ impl Binder {
             // Otherwise, we'll be merging into a compatible existing symbol (for example when
             // you have multiple 'vars' with the same name in the same container).  In this case
             // just add this node into the declarations list of the symbol.
-            match (*symbol_table).get(name) {
-                None => {
-                    symbol = self.new_symbol(SymbolFlags::None, name);
-                    symbol_table.set(name, symbol);
-                    if is_replaceable_by_method {
-                        symbol.flags.set(symbol.flags.get() | SymbolFlags::ReplaceableByMethod);
-                    }
+            let flags = if is_replaceable_by_method {
+                includes | SymbolFlags::ReplaceableByMethod
+            } else {
+                includes
+            };
+            match symbol_table
+                .declare_if_absent(name, flags, parent, || self.new_single_declaration(node))
+            {
+                Ok(symbol) => {
+                    self.symbol_count += 1;
+                    node.declaration_data().unwrap().symbol.set(Some(symbol));
+                    self.check_const_enum_module(symbol, flags);
+                    return symbol;
                 }
-                Some(existing) => {
+                Err(existing) => {
                     symbol = existing;
+                    let flags = existing.flags.get();
                     if is_replaceable_by_method
-                        && !symbol.flags.get().intersects(SymbolFlags::ReplaceableByMethod)
+                        && !flags.intersects(SymbolFlags::ReplaceableByMethod)
                     {
                         // A symbol already exists, so don't add this as a declaration.
                         return symbol;
-                    } else if symbol.flags.get().intersects(excludes) {
-                        if symbol.flags.get().intersects(SymbolFlags::ReplaceableByMethod) {
+                    } else if flags.intersects(excludes) {
+                        if flags.intersects(SymbolFlags::ReplaceableByMethod) {
                             // Javascript constructor-declared symbols can be discarded in favor of
                             // prototype symbols like methods.
                             symbol = self.new_symbol(SymbolFlags::None, name);
                             symbol_table.set(name, symbol);
                         } else if !(includes.intersects(SymbolFlags::Variable)
-                            && symbol.flags.get().intersects(SymbolFlags::Assignment)
+                            && flags.intersects(SymbolFlags::Assignment)
                             || includes.intersects(SymbolFlags::Assignment)
-                                && symbol.flags.get().intersects(SymbolFlags::Variable))
+                                && flags.intersects(SymbolFlags::Variable))
                         {
                             // Assignment declarations are allowed to merge with variables, no matter what other flags they have.
                             // Report errors every position with duplicate declaration
@@ -345,14 +366,10 @@ impl Binder {
             }
         }
         self.add_declaration_to_symbol(symbol, node, includes);
-        match symbol.parent() {
-            None => symbol.set_parent(parent),
-            Some(existing_parent) => {
-                assert!(
-                    Some(existing_parent) == parent,
-                    "Existing symbol parent should match new one"
-                );
-            }
+        if let Some(existing_parent) = symbol.parent() {
+            assert!(Some(existing_parent) == parent, "Existing symbol parent should match new one");
+        } else if parent.is_some() {
+            symbol.set_parent(parent);
         }
         symbol
     }
@@ -770,34 +787,24 @@ impl Binder {
         }
     }
 
-    fn new_flow_node(&self, flags: FlowFlags) -> P<FlowNode> {
-        new_flow_node_value(flags, None, None, self.file.text_index.get())
+    fn new_flow_node(flags: FlowFlags) -> P<FlowNode> {
+        new_flow_node_value(flags, None, None)
     }
 
-    fn new_flow_node_ex(
-        &self,
-        flags: FlowFlags,
-        node: Option<P<Node>>,
-        antecedent: Option<P<FlowNode>>,
-    ) -> P<FlowNode> {
-        new_flow_node_value(flags, node, antecedent, self.file.text_index.get())
+    fn create_loop_label() -> P<FlowNode> {
+        Self::new_flow_node(FlowFlags::LoopLabel)
     }
 
-    fn create_loop_label(&self) -> P<FlowNode> {
-        self.new_flow_node(FlowFlags::LoopLabel)
-    }
-
-    fn create_branch_label(&self) -> P<FlowNode> {
-        self.new_flow_node(FlowFlags::BranchLabel)
+    fn create_branch_label() -> P<FlowNode> {
+        Self::new_flow_node(FlowFlags::BranchLabel)
     }
 
     fn create_reduce_label(
-        &self,
         target: P<FlowNode>,
         antecedents: Option<P<FlowList>>,
         antecedent: P<FlowNode>,
     ) -> P<FlowNode> {
-        self.new_flow_node_ex(
+        new_flow_node_value(
             FlowFlags::ReduceLabel,
             Some(ast::new_flow_reduce_label_data(target, antecedents)),
             Some(antecedent),
@@ -831,7 +838,7 @@ impl Binder {
             return antecedent;
         }
         set_flow_node_referenced(antecedent);
-        self.new_flow_node_ex(flags, Some(expression), Some(antecedent))
+        new_flow_node_value(flags, Some(expression), Some(antecedent))
     }
 
     fn create_flow_mutation(
@@ -842,7 +849,7 @@ impl Binder {
     ) -> P<FlowNode> {
         set_flow_node_referenced(antecedent);
         self.has_flow_effects = true;
-        let result = self.new_flow_node_ex(flags, Some(node), Some(antecedent));
+        let result = new_flow_node_value(flags, Some(node), Some(antecedent));
         if self.current_exception_target.is_some() {
             Self::add_antecedent(self.current_exception_target, result);
         }
@@ -850,14 +857,13 @@ impl Binder {
     }
 
     fn create_flow_switch_clause(
-        &self,
         antecedent: P<FlowNode>,
         switch_statement: P<Node>,
         clause_start: usize,
         clause_end: usize,
     ) -> P<FlowNode> {
         set_flow_node_referenced(antecedent);
-        self.new_flow_node_ex(
+        new_flow_node_value(
             FlowFlags::SwitchClause,
             Some(ast::new_flow_switch_clause_data(switch_statement, clause_start, clause_end)),
             Some(antecedent),
@@ -867,11 +873,11 @@ impl Binder {
     fn create_flow_call(&mut self, antecedent: P<FlowNode>, node: P<Node>) -> P<FlowNode> {
         set_flow_node_referenced(antecedent);
         self.has_flow_effects = true;
-        self.new_flow_node_ex(FlowFlags::Call, Some(node), Some(antecedent))
+        new_flow_node_value(FlowFlags::Call, Some(node), Some(antecedent))
     }
 
     fn new_flow_list(head: P<FlowNode>, tail: Option<P<FlowList>>) -> P<FlowList> {
-        P::new_recycled(FlowList { flow: head, next: OwnedCell::new(tail) })
+        P::new(FlowList { flow: head, next: OwnedCell::new(tail) })
     }
 
     fn combine_flow_lists(
@@ -888,10 +894,13 @@ impl Binder {
 
 fn set_flow_node_referenced(flow: P<FlowNode>) {
     // On first reference we set the Referenced flag, thereafter we set the Shared flag
-    if flow.flags.get().intersects(FlowFlags::Referenced) {
-        flow.flags.set(flow.flags.get() | FlowFlags::Shared);
+    let flags = flow.flags.get();
+    if flags.intersects(FlowFlags::Referenced) {
+        if !flags.intersects(FlowFlags::Shared) {
+            flow.flags.set(flags | FlowFlags::Shared);
+        }
     } else {
-        flow.flags.set(flow.flags.get() | FlowFlags::Referenced);
+        flow.flags.set(flags | FlowFlags::Referenced);
     }
 }
 
@@ -929,51 +938,59 @@ impl Binder {
         label
     }
 
-    /// `finishFlowLabel` for a branch label that only its creator and the binder's target fields have seen (if
-    /// statements, loops, conditional and logical expressions): a dropped label is recycled (notes/mem-recycle.md).
-    fn finish_local_flow_label(&mut self, label: P<FlowNode>) -> P<FlowNode> {
-        let result = self.finish_flow_label(label);
-        if result != label {
-            self.recycle_flow_label(label);
+    /// Reserve local labels in the order in which the enclosing construct will finish them.
+    /// Nested constructs use higher slots, even when they target an outer branch.
+    fn create_local_labels<const N: usize>(&mut self) -> [BranchTarget; N] {
+        self.local_depth += N;
+        if self.local_depth > self.local_labels.len() {
+            self.local_labels.resize_with(self.local_depth, Vec::new);
         }
-        result
+        std::array::from_fn(|i| {
+            let slot = self.local_depth - 1 - i;
+            self.local_labels[slot].clear();
+            BranchTarget::Local(u32::try_from(slot).expect("branch depth overflow"))
+        })
     }
 
-    /// Gives a branch label that nothing references any more (and its antecedent list cells, not the antecedents)
-    /// back to the arena. Kept when it was ever used as an antecedent or a binder field still holds it.
-    #[expect(
-        clippy::needless_pass_by_ref_mut,
-        reason = "Recycling frees binder-owned flow nodes and requires exclusive access to the binder."
-    )]
-    fn recycle_flow_label(&mut self, label: P<FlowNode>) {
-        debug_assert!(label.flags.get().intersects(FlowFlags::BranchLabel));
-        let held = |t: Option<P<FlowNode>>| t == Some(label);
-        if label.flags.get().intersects(FlowFlags::Referenced)
-            || label == self.unreachable_flow
-            || held(self.current_flow)
-            || held(self.current_break_target)
-            || held(self.current_continue_target)
-            || held(self.current_return_target)
-            || held(self.current_true_target)
-            || held(self.current_false_target)
-            || held(self.current_exception_target)
-            || held(self.pre_switch_case_flow)
-            || self
-                .active_label_list
-                .iter()
-                .any(|l| held(l.break_target) || held(l.continue_target))
-        {
+    fn add_branch_antecedent(&mut self, target: Option<BranchTarget>, antecedent: P<FlowNode>) {
+        if antecedent.flags.get().intersects(FlowFlags::Unreachable) {
             return;
         }
-        let mut list = label.antecedents();
-        while let Some(l) = list {
-            list = l.next.get();
-            // SAFETY: a label's antecedent list cells are referenced only by the label (combineFlowLists copies
-            // them; only try/finally labels, which are never recycled, hand their lists to reduce labels).
-            unsafe { tsrs_core::free!(l) };
+        match target.unwrap() {
+            BranchTarget::Existing(label) => Self::add_antecedent(Some(label), antecedent),
+            BranchTarget::Local(slot) => {
+                let incoming = &mut self.local_labels[slot as usize];
+                if !incoming.contains(&antecedent) {
+                    incoming.push(antecedent);
+                    // Go marks the edge immediately, even if the label is later discarded.
+                    set_flow_node_referenced(antecedent);
+                }
+            }
         }
-        // SAFETY: never an antecedent (no Referenced flag), not held by the binder, and its creator dropped it.
-        unsafe { tsrs_core::free!(label) };
+    }
+
+    fn discard_local_label(&mut self, label: BranchTarget) {
+        let BranchTarget::Local(slot) = label else { unreachable!() };
+        self.local_depth -= 1;
+        assert_eq!(slot as usize, self.local_depth, "branch labels finished out of order");
+    }
+
+    /// Match finishFlowLabel without allocating a label or list for a zero- or one-way branch.
+    fn finish_local_flow_label(&mut self, label: BranchTarget) -> P<FlowNode> {
+        self.discard_local_label(label);
+        match self.local_labels[self.local_depth].as_slice() {
+            [] => self.unreachable_flow,
+            [only] => *only,
+            incoming => {
+                let label = Self::create_branch_label();
+                let mut list = None;
+                for &flow in incoming.iter().rev() {
+                    list = Some(Self::new_flow_list(flow, list));
+                }
+                label.set_antecedents(list);
+                label
+            }
+        }
     }
 
     fn bind(&mut self, node: impl Into<Option<P<Node>>>) -> bool {
@@ -1282,12 +1299,10 @@ impl Binder {
                         );
                     } else if matches!(pattern.kind, PatternKind::Wildcard(_)) {
                         let mut pattern_ambient_modules =
-                            self.file.pattern_ambient_modules.get().to_vec();
+                            self.file.pattern_ambient_modules().to_vec();
                         pattern_ambient_modules
                             .push(P::new(ast::PatternAmbientModule { pattern, symbol }));
-                        self.file
-                            .pattern_ambient_modules
-                            .set(tsrs_core::alloc_slice(&pattern_ambient_modules));
+                        self.file.set_pattern_ambient_modules(&pattern_ambient_modules);
                     } else if attributes.is_some() {
                         self.error_on_node(
                             name,
@@ -2411,7 +2426,7 @@ impl Binder {
             // A non-async, non-generator IIFE is considered part of the containing control flow. Return statements behave
             // similarly to break statements that exit to a label just past the statement body.
             if !is_immediately_invoked {
-                let flow_start = self.new_flow_node(FlowFlags::Start);
+                let flow_start = Self::new_flow_node(FlowFlags::Start);
                 self.current_flow = Some(flow_start);
                 if container_flags.intersects(
                     ContainerFlags::IsFunctionExpression
@@ -2423,7 +2438,7 @@ impl Binder {
             // We create a return control flow graph for IIFEs and constructors. For constructors
             // we use the return control flow graph in strict property initialization checks.
             if is_immediately_invoked || node.kind() == Kind::Constructor {
-                self.current_return_target = Some(self.new_flow_node(FlowFlags::BranchLabel));
+                self.current_return_target = Some(Self::new_flow_node(FlowFlags::BranchLabel));
             } else {
                 self.current_return_target = None;
             }
@@ -2528,7 +2543,7 @@ impl Binder {
         if (*locals).get(name).is_none() {
             let symbol = self
                 .new_symbol(SymbolFlags::FunctionScopedVariable | SymbolFlags::ModuleExports, name);
-            symbol.set_declarations_static(self.new_single_declaration(self.file.as_node()));
+            symbol.set_declarations(&[self.file.as_node()]);
             symbol.set_value_declaration(Some(self.file.as_node()));
             if name == "module" {
                 let exports_property =
@@ -2685,7 +2700,7 @@ impl Binder {
             unreachable_flow: self.unreachable_flow,
         });
         record.defer(ctx);
-        symbol.unwrap().set_lazy_list(Some(P::from_static(record)));
+        symbol.unwrap().set_lazy_list(Some(record));
     }
 
     /// A declaration is about to merge into a symbol whose earlier declaration has a deferred member list: bind that
@@ -2693,7 +2708,7 @@ impl Binder {
     /// members are bound by a binder of their own in the state recorded at the list (as a later reader's would be,
     /// `bind_lazy_list`); containers they add to the container chain are linked in where the list is, before the
     /// containers bound after it, and their symbols and bind diagnostics count as this binder's.
-    fn force_pending_lazy_list(&mut self, record: &'static LazyNodeList) {
+    fn force_pending_lazy_list(&mut self, record: &LazyNodeList) {
         let file = self.file;
         record.force_inline(file, &mut |nodes| {
             let ctx = record.bind_context().expect("a deferred list's binder state");
@@ -2767,8 +2782,8 @@ impl Binder {
         &mut self,
         action: fn(&mut Binder, Option<P<Node>>) -> bool,
         value: Option<P<Node>>,
-        true_target: Option<P<FlowNode>>,
-        false_target: Option<P<FlowNode>>,
+        true_target: Option<BranchTarget>,
+        false_target: Option<BranchTarget>,
     ) {
         let saved_true_target = self.current_true_target;
         let saved_false_target = self.current_false_target;
@@ -2782,8 +2797,8 @@ impl Binder {
     fn bind_condition(
         &mut self,
         node: Option<P<Node>>,
-        true_target: Option<P<FlowNode>>,
-        false_target: Option<P<FlowNode>>,
+        true_target: Option<BranchTarget>,
+        false_target: Option<BranchTarget>,
     ) {
         self.do_with_conditional_branches(Binder::bind, node, true_target, false_target);
         let is_logical_like = match node {
@@ -2797,18 +2812,18 @@ impl Binder {
         if node.is_none() || !is_logical_like {
             let true_condition =
                 self.create_flow_condition(FlowFlags::TrueCondition, self.current_flow(), node);
-            Self::add_antecedent(true_target, true_condition);
+            self.add_branch_antecedent(true_target, true_condition);
             let false_condition =
                 self.create_flow_condition(FlowFlags::FalseCondition, self.current_flow(), node);
-            Self::add_antecedent(false_target, false_condition);
+            self.add_branch_antecedent(false_target, false_condition);
         }
     }
 
     fn bind_iterative_statement(
         &mut self,
         node: P<Node>,
-        break_target: Option<P<FlowNode>>,
-        continue_target: Option<P<FlowNode>>,
+        break_target: Option<BranchTarget>,
+        continue_target: Option<BranchTarget>,
     ) {
         let save_break_target = self.current_break_target;
         let save_continue_target = self.current_continue_target;
@@ -2876,10 +2891,9 @@ impl Binder {
 
     fn bind_while_statement(&mut self, node: P<Node>) {
         let stmt = node.as_while_statement();
-        let loop_label = self.create_loop_label();
+        let loop_label = Self::create_loop_label();
         let pre_while_label = self.set_continue_target(node, loop_label);
-        let pre_body_label = self.create_branch_label();
-        let post_while_label = self.create_branch_label();
+        let [pre_body_label, post_while_label] = self.create_local_labels();
         Self::add_antecedent(Some(pre_while_label), self.current_flow());
         self.current_flow = Some(pre_while_label);
         self.bind_condition(Some(stmt.expression()), Some(pre_body_label), Some(post_while_label));
@@ -2887,7 +2901,7 @@ impl Binder {
         self.bind_iterative_statement(
             stmt.statement(),
             Some(post_while_label),
-            Some(pre_while_label),
+            Some(BranchTarget::Existing(pre_while_label)),
         );
         Self::add_antecedent(Some(pre_while_label), self.current_flow());
         self.current_flow = Some(self.finish_local_flow_label(post_while_label));
@@ -2895,20 +2909,24 @@ impl Binder {
 
     fn bind_do_statement(&mut self, node: P<Node>) {
         let stmt = node.as_do_statement();
-        let pre_do_label = self.create_loop_label();
-        let branch_label = self.create_branch_label();
+        let pre_do_label = Self::create_loop_label();
+        let branch_label = Self::create_branch_label();
         let pre_condition_label = self.set_continue_target(node, branch_label);
-        let post_do_label = self.create_branch_label();
+        let [post_do_label] = self.create_local_labels();
         Self::add_antecedent(Some(pre_do_label), self.current_flow());
         self.current_flow = Some(pre_do_label);
         self.bind_iterative_statement(
             stmt.statement(),
             Some(post_do_label),
-            Some(pre_condition_label),
+            Some(BranchTarget::Existing(pre_condition_label)),
         );
         Self::add_antecedent(Some(pre_condition_label), self.current_flow());
-        self.current_flow = Some(self.finish_local_flow_label(pre_condition_label));
-        self.bind_condition(Some(stmt.expression()), Some(pre_do_label), Some(post_do_label));
+        self.current_flow = Some(self.finish_flow_label(pre_condition_label));
+        self.bind_condition(
+            Some(stmt.expression()),
+            Some(BranchTarget::Existing(pre_do_label)),
+            Some(post_do_label),
+        );
         self.current_flow = Some(self.finish_local_flow_label(post_do_label));
     }
 
@@ -2926,11 +2944,9 @@ impl Binder {
             self.bind(stmt.incrementor());
             return;
         }
-        let loop_label = self.create_loop_label();
+        let loop_label = Self::create_loop_label();
         let pre_loop_label = self.set_continue_target(node, loop_label);
-        let pre_body_label = self.create_branch_label();
-        let pre_incrementor_label = self.create_branch_label();
-        let post_loop_label = self.create_branch_label();
+        let [pre_body_label, pre_incrementor_label, post_loop_label] = self.create_local_labels();
         Self::add_antecedent(Some(pre_loop_label), self.current_flow());
         self.current_flow = Some(pre_loop_label);
         self.bind_condition(stmt.condition(), Some(pre_body_label), Some(post_loop_label));
@@ -2940,7 +2956,7 @@ impl Binder {
             Some(post_loop_label),
             Some(pre_incrementor_label),
         );
-        Self::add_antecedent(Some(pre_incrementor_label), self.current_flow());
+        self.add_branch_antecedent(Some(pre_incrementor_label), self.current_flow());
         self.current_flow = Some(self.finish_local_flow_label(pre_incrementor_label));
         self.bind(stmt.incrementor());
         Self::add_antecedent(Some(pre_loop_label), self.current_flow());
@@ -2960,15 +2976,15 @@ impl Binder {
             self.bind(stmt.statement());
             return;
         }
-        let loop_label = self.create_loop_label();
+        let loop_label = Self::create_loop_label();
         let pre_loop_label = self.set_continue_target(node, loop_label);
-        let post_loop_label = self.create_branch_label();
+        let [post_loop_label] = self.create_local_labels();
         Self::add_antecedent(Some(pre_loop_label), self.current_flow());
         self.current_flow = Some(pre_loop_label);
         if node.kind() == Kind::ForOfStatement {
             self.bind(stmt.await_modifier());
         }
-        Self::add_antecedent(Some(post_loop_label), self.current_flow());
+        self.add_branch_antecedent(Some(post_loop_label), self.current_flow());
         self.bind(stmt.initializer());
         if stmt.initializer().kind() != Kind::VariableDeclarationList {
             self.bind_assignment_target_flow(stmt.initializer());
@@ -2976,7 +2992,7 @@ impl Binder {
         self.bind_iterative_statement(
             stmt.statement(),
             Some(post_loop_label),
-            Some(pre_loop_label),
+            Some(BranchTarget::Existing(pre_loop_label)),
         );
         Self::add_antecedent(Some(pre_loop_label), self.current_flow());
         self.current_flow = Some(self.finish_local_flow_label(post_loop_label));
@@ -2984,16 +3000,14 @@ impl Binder {
 
     fn bind_if_statement(&mut self, node: P<Node>) {
         let stmt = node.as_if_statement();
-        let then_label = self.create_branch_label();
-        let else_label = self.create_branch_label();
-        let post_if_label = self.create_branch_label();
+        let [then_label, else_label, post_if_label] = self.create_local_labels();
         self.bind_condition(Some(stmt.expression()), Some(then_label), Some(else_label));
         self.current_flow = Some(self.finish_local_flow_label(then_label));
         self.bind(stmt.then_statement());
-        Self::add_antecedent(Some(post_if_label), self.current_flow());
+        self.add_branch_antecedent(Some(post_if_label), self.current_flow());
         self.current_flow = Some(self.finish_local_flow_label(else_label));
         self.bind(stmt.else_statement());
-        Self::add_antecedent(Some(post_if_label), self.current_flow());
+        self.add_branch_antecedent(Some(post_if_label), self.current_flow());
         self.current_flow = Some(self.finish_local_flow_label(post_if_label));
     }
 
@@ -3032,7 +3046,7 @@ impl Binder {
     fn bind_break_or_continue_statement(
         &mut self,
         label: Option<P<Node>>,
-        current_target: Option<P<FlowNode>>,
+        current_target: Option<BranchTarget>,
         get_target: fn(&ActiveLabel) -> Option<P<FlowNode>>,
     ) {
         self.bind(label);
@@ -3040,7 +3054,7 @@ impl Binder {
             if let Some(index) = self.find_active_label(label.text()) {
                 self.active_label_list[index].referenced = true;
                 let target = get_target(&self.active_label_list[index]);
-                self.bind_break_or_continue_flow(target);
+                self.bind_break_or_continue_flow(target.map(BranchTarget::Existing));
             }
         } else {
             self.bind_break_or_continue_flow(current_target);
@@ -3052,9 +3066,9 @@ impl Binder {
         self.active_label_list.iter().rposition(|label| label.name == name)
     }
 
-    fn bind_break_or_continue_flow(&mut self, flow_label: Option<P<FlowNode>>) {
+    fn bind_break_or_continue_flow(&mut self, flow_label: Option<BranchTarget>) {
         if flow_label.is_some() {
-            Self::add_antecedent(flow_label, self.current_flow());
+            self.add_branch_antecedent(flow_label, self.current_flow());
             self.current_flow = Some(self.unreachable_flow);
             self.has_flow_effects = true;
         }
@@ -3070,9 +3084,9 @@ impl Binder {
         let stmt = node.as_try_statement();
         let save_return_target = self.current_return_target;
         let save_exception_target = self.current_exception_target;
-        let normal_exit_label = self.create_branch_label();
-        let return_label = self.create_branch_label();
-        let mut exception_label = self.create_branch_label();
+        let normal_exit_label = Self::create_branch_label();
+        let return_label = Self::create_branch_label();
+        let mut exception_label = Self::create_branch_label();
         if stmt.finally_block().is_some() {
             self.current_return_target = Some(return_label);
         }
@@ -3086,7 +3100,7 @@ impl Binder {
             // The currentExceptionTarget now represents control flows from exceptions in the catch clause.
             // Effectively, in a try-catch-finally, if an exception occurs in the try block, the catch block
             // acts like a second try block.
-            exception_label = self.create_branch_label();
+            exception_label = Self::create_branch_label();
             Self::add_antecedent(Some(exception_label), self.current_flow());
             self.current_exception_target = Some(exception_label);
             self.bind(stmt.catch_clause());
@@ -3109,7 +3123,7 @@ impl Binder {
             // inject a ReduceLabel node into the control flow graph. This node contains an alternate reduced
             // set of antecedents for the pre-finally label. As control flow analysis passes by a ReduceLabel
             // node, the pre-finally label is temporarily switched to the reduced antecedent set.
-            let finally_label = self.create_branch_label();
+            let finally_label = Self::create_branch_label();
             let rest =
                 Self::combine_flow_lists(exception_label.antecedents(), return_label.antecedents());
             let combined = Self::combine_flow_lists(normal_exit_label.antecedents(), rest);
@@ -3123,7 +3137,7 @@ impl Binder {
                 // If we have an IIFE return target and return statements in the try or catch blocks, add a control
                 // flow that goes back through the finally block and back through only the return statements.
                 if self.current_return_target.is_some() && return_label.antecedents().is_some() {
-                    let reduce = self.create_reduce_label(
+                    let reduce = Self::create_reduce_label(
                         finally_label,
                         return_label.antecedents(),
                         self.current_flow(),
@@ -3135,7 +3149,7 @@ impl Binder {
                 if self.current_exception_target.is_some()
                     && exception_label.antecedents().is_some()
                 {
-                    let reduce = self.create_reduce_label(
+                    let reduce = Self::create_reduce_label(
                         finally_label,
                         exception_label.antecedents(),
                         self.current_flow(),
@@ -3146,7 +3160,7 @@ impl Binder {
                 // convert the current flow to unreachable. For example, 'try { return 1; } finally { ... }' should
                 // result in an unreachable current control flow.
                 if normal_exit_label.antecedents().is_some() {
-                    self.current_flow = Some(self.create_reduce_label(
+                    self.current_flow = Some(Self::create_reduce_label(
                         finally_label,
                         normal_exit_label.antecedents(),
                         self.current_flow(),
@@ -3162,11 +3176,11 @@ impl Binder {
 
     fn bind_switch_statement(&mut self, node: P<Node>) {
         let stmt = node.as_switch_statement();
-        let post_switch_label = self.create_branch_label();
+        let post_switch_label = Self::create_branch_label();
         self.bind(stmt.expression());
         let save_break_target = self.current_break_target;
         let save_pre_switch_case_flow = self.pre_switch_case_flow;
-        self.current_break_target = Some(post_switch_label);
+        self.current_break_target = Some(BranchTarget::Existing(post_switch_label));
         self.pre_switch_case_flow = self.current_flow;
         self.bind(stmt.case_block());
         Self::add_antecedent(Some(post_switch_label), self.current_flow());
@@ -3179,7 +3193,7 @@ impl Binder {
             .any(|c| c.kind() == Kind::DefaultClause);
         if !has_default {
             let clause =
-                self.create_flow_switch_clause(self.pre_switch_case_flow.unwrap(), node, 0, 0);
+                Self::create_flow_switch_clause(self.pre_switch_case_flow.unwrap(), node, 0, 0);
             Self::add_antecedent(Some(post_switch_label), clause);
         }
         self.current_break_target = save_break_target;
@@ -3204,10 +3218,10 @@ impl Binder {
                 self.bind(clauses[i]);
                 i += 1;
             }
-            let pre_case_label = self.create_branch_label();
+            let pre_case_label = Self::create_branch_label();
             let mut pre_case_flow = self.pre_switch_case_flow.unwrap();
             if is_narrowing_switch {
-                pre_case_flow = self.create_flow_switch_clause(
+                pre_case_flow = Self::create_flow_switch_clause(
                     self.pre_switch_case_flow.unwrap(),
                     switch_statement,
                     clause_start,
@@ -3262,7 +3276,7 @@ impl Binder {
 
     fn bind_labeled_statement(&mut self, node: P<Node>) {
         let stmt = node.as_labeled_statement();
-        let post_statement_label = self.create_branch_label();
+        let post_statement_label = Self::create_branch_label();
         self.active_label_list.push(ActiveLabel {
             name: stmt.label().text(),
             break_target: Some(post_statement_label),
@@ -3329,7 +3343,7 @@ impl Binder {
             || ast::is_logical_or_coalescing_assignment_operator(operator)
         {
             if is_top_level_logical_expression(node) {
-                let post_expression_label = self.create_branch_label();
+                let [post_expression_label] = self.create_local_labels();
                 let save_current_flow = self.current_flow;
                 let save_has_flow_effects = self.has_flow_effects;
                 self.has_flow_effects = false;
@@ -3342,7 +3356,7 @@ impl Binder {
                     self.current_flow = Some(self.finish_local_flow_label(post_expression_label));
                 } else {
                     self.current_flow = save_current_flow;
-                    self.recycle_flow_label(post_expression_label);
+                    self.discard_local_label(post_expression_label);
                 }
                 self.has_flow_effects = self.has_flow_effects || save_has_flow_effects;
             } else {
@@ -3364,11 +3378,10 @@ impl Binder {
                 self.maybe_bind_expression_flow_if_call(expr.right());
             }
             if ast::is_assignment_operator(operator) && !ast::is_assignment_target(node) {
-                self.bind_assignment_target_flow(expr.left());
-                if operator == Kind::EqualsToken
-                    && expr.left().kind() == Kind::ElementAccessExpression
-                {
-                    let element_access = expr.left().as_element_access_expression();
+                let left = expr.left();
+                self.bind_assignment_target_flow(left);
+                if operator == Kind::EqualsToken && left.kind() == Kind::ElementAccessExpression {
+                    let element_access = left.as_element_access_expression();
                     if is_narrowable_operand(element_access.expression()) {
                         self.current_flow = Some(self.create_flow_mutation(
                             FlowFlags::ArrayMutation,
@@ -3384,11 +3397,11 @@ impl Binder {
     fn bind_logical_like_expression(
         &mut self,
         node: P<Node>,
-        true_target: Option<P<FlowNode>>,
-        false_target: Option<P<FlowNode>>,
+        true_target: Option<BranchTarget>,
+        false_target: Option<BranchTarget>,
     ) {
         let expr = node.as_binary_expression();
-        let pre_right_label = self.create_branch_label();
+        let [pre_right_label] = self.create_local_labels();
         if expr.operator_token().kind() == Kind::AmpersandAmpersandToken
             || expr.operator_token().kind() == Kind::AmpersandAmpersandEqualsToken
         {
@@ -3411,13 +3424,13 @@ impl Binder {
                 self.current_flow(),
                 Some(node),
             );
-            Self::add_antecedent(true_target, true_condition);
+            self.add_branch_antecedent(true_target, true_condition);
             let false_condition = self.create_flow_condition(
                 FlowFlags::FalseCondition,
                 self.current_flow(),
                 Some(node),
             );
-            Self::add_antecedent(false_target, false_condition);
+            self.add_branch_antecedent(false_target, false_condition);
         } else {
             self.bind_condition(Some(expr.right()), true_target, false_target);
         }
@@ -3433,9 +3446,7 @@ impl Binder {
 
     fn bind_conditional_expression_flow(&mut self, node: P<Node>) {
         let expr = node.as_conditional_expression();
-        let true_label = self.create_branch_label();
-        let false_label = self.create_branch_label();
-        let post_expression_label = self.create_branch_label();
+        let [true_label, false_label, post_expression_label] = self.create_local_labels();
         let save_current_flow = self.current_flow;
         let save_has_flow_effects = self.has_flow_effects;
         self.has_flow_effects = false;
@@ -3443,16 +3454,16 @@ impl Binder {
         self.current_flow = Some(self.finish_local_flow_label(true_label));
         self.bind(expr.question_token());
         self.bind(expr.when_true());
-        Self::add_antecedent(Some(post_expression_label), self.current_flow());
+        self.add_branch_antecedent(Some(post_expression_label), self.current_flow());
         self.current_flow = Some(self.finish_local_flow_label(false_label));
         self.bind(expr.colon_token());
         self.bind(expr.when_false());
-        Self::add_antecedent(Some(post_expression_label), self.current_flow());
+        self.add_branch_antecedent(Some(post_expression_label), self.current_flow());
         if self.has_flow_effects {
             self.current_flow = Some(self.finish_local_flow_label(post_expression_label));
         } else {
             self.current_flow = save_current_flow;
-            self.recycle_flow_label(post_expression_label);
+            self.discard_local_label(post_expression_label);
         }
         self.has_flow_effects = self.has_flow_effects || save_has_flow_effects;
     }
@@ -3491,7 +3502,7 @@ impl Binder {
 
     fn bind_optional_chain_flow(&mut self, node: P<Node>) {
         if is_top_level_logical_expression(node) {
-            let post_expression_label = self.create_branch_label();
+            let [post_expression_label] = self.create_local_labels();
             let save_current_flow = self.current_flow;
             let save_has_flow_effects = self.has_flow_effects;
             self.bind_optional_chain(
@@ -3503,7 +3514,7 @@ impl Binder {
                 self.current_flow = Some(self.finish_local_flow_label(post_expression_label));
             } else {
                 self.current_flow = save_current_flow;
-                self.recycle_flow_label(post_expression_label);
+                self.discard_local_label(post_expression_label);
             }
             self.has_flow_effects = self.has_flow_effects || save_has_flow_effects;
         } else {
@@ -3514,8 +3525,8 @@ impl Binder {
     fn bind_optional_chain(
         &mut self,
         node: P<Node>,
-        true_target: Option<P<FlowNode>>,
-        false_target: Option<P<FlowNode>>,
+        true_target: Option<BranchTarget>,
+        false_target: Option<BranchTarget>,
     ) {
         // For an optional chain, we emulate the behavior of a logical expression:
         //
@@ -3528,13 +3539,11 @@ impl Binder {
         // and build it's CFA graph as if it were the first condition (`a && ...`). Then we bind the rest
         // of the node as part of the "true" branch, and continue to do so as we ascend back up to the outermost
         // chain node. We then treat the entire node as the right side of the expression.
-        let mut pre_chain_label: Option<P<FlowNode>> = None;
-        if ast::is_optional_chain_root(node) {
-            pre_chain_label = Some(self.create_branch_label());
-        }
+        let pre_chain_label =
+            ast::is_optional_chain_root(node).then(|| self.create_local_labels::<1>()[0]);
         self.bind_optional_expression(
             node.expression().unwrap(),
-            if pre_chain_label.is_some() { pre_chain_label } else { true_target },
+            pre_chain_label.or(true_target),
             false_target,
         );
         if let Some(pre_chain_label) = pre_chain_label {
@@ -3552,21 +3561,21 @@ impl Binder {
                 self.current_flow(),
                 Some(node),
             );
-            Self::add_antecedent(true_target, true_condition);
+            self.add_branch_antecedent(true_target, true_condition);
             let false_condition = self.create_flow_condition(
                 FlowFlags::FalseCondition,
                 self.current_flow(),
                 Some(node),
             );
-            Self::add_antecedent(false_target, false_condition);
+            self.add_branch_antecedent(false_target, false_condition);
         }
     }
 
     fn bind_optional_expression(
         &mut self,
         node: P<Node>,
-        true_target: Option<P<FlowNode>>,
-        false_target: Option<P<FlowNode>>,
+        true_target: Option<BranchTarget>,
+        false_target: Option<BranchTarget>,
     ) {
         self.do_with_conditional_branches(Binder::bind, Some(node), true_target, false_target);
         if !ast::is_optional_chain(node) || ast::is_outermost_optional_chain(node) {
@@ -3575,13 +3584,13 @@ impl Binder {
                 self.current_flow(),
                 Some(node),
             );
-            Self::add_antecedent(true_target, true_condition);
+            self.add_branch_antecedent(true_target, true_condition);
             let false_condition = self.create_flow_condition(
                 FlowFlags::FalseCondition,
                 self.current_flow(),
                 Some(node),
             );
-            Self::add_antecedent(false_target, false_condition);
+            self.add_branch_antecedent(false_target, false_condition);
         }
     }
 
@@ -3625,9 +3634,10 @@ impl Binder {
                 }
             }
         }
-        if ast::is_property_access_expression(call.expression()) {
-            let access = call.expression().as_property_access_expression();
-            let access_name = call.expression().name().unwrap();
+        let callee = call.expression();
+        if ast::is_property_access_expression(callee) {
+            let access = callee.as_property_access_expression();
+            let access_name = callee.name().unwrap();
             if ast::is_identifier(access_name)
                 && is_narrowable_operand(access.expression())
                 && ast::is_push_or_unshift_identifier(access_name)
@@ -3682,7 +3692,7 @@ impl Binder {
         if entry_flow == Some(self.unreachable_flow) || entry_flow == self.current_flow {
             return;
         }
-        let exit_flow = self.create_branch_label();
+        let exit_flow = Self::create_branch_label();
         Self::add_antecedent(Some(exit_flow), entry_flow.unwrap());
         Self::add_antecedent(Some(exit_flow), self.current_flow());
         self.current_flow = Some(self.finish_flow_label(exit_flow));
@@ -3744,25 +3754,29 @@ impl Binder {
         {
             self.force_pending_lazy_list(lazy.get());
         }
-        symbol.flags.set(symbol.flags.get() | symbol_flags);
+        let flags = symbol.flags.get() | symbol_flags;
+        symbol.flags.set(flags);
         node.declaration_data().unwrap().symbol.set(Some(symbol));
-        if symbol.declarations().is_empty() {
-            symbol.set_declarations_static(self.new_single_declaration(node));
-        } else if !symbol.declarations().contains(&node) {
+        let declarations = symbol.declarations();
+        if declarations.is_empty() {
+            symbol.set_declarations_static(std::slice::from_ref(self.new_single_declaration(node)));
+        } else if !declarations.contains(&node) {
             symbol.append_declarations(&[node]);
         }
-        // On merge of const enum module with class or function, reset const enum only flag (namespaces will already recalculate)
-        if symbol.flags.get().intersects(SymbolFlags::ConstEnumOnlyModule)
-            && symbol
-                .flags
-                .get()
-                .intersects(SymbolFlags::Function | SymbolFlags::Class | SymbolFlags::RegularEnum)
-        {
-            symbol.flags.set(symbol.flags.get() & !SymbolFlags::ConstEnumOnlyModule);
-            self.not_const_enum_only_modules.insert(symbol);
-        }
+        self.check_const_enum_module(symbol, flags);
         if symbol_flags.intersects(SymbolFlags::Value) {
             set_value_declaration(symbol, node);
+        }
+    }
+
+    fn check_const_enum_module(&mut self, symbol: P<Symbol>, flags: SymbolFlags) {
+        // A merge with a class, function or regular enum clears the const-enum-only marker.
+        if flags.intersects(SymbolFlags::ConstEnumOnlyModule)
+            && flags
+                .intersects(SymbolFlags::Function | SymbolFlags::Class | SymbolFlags::RegularEnum)
+        {
+            symbol.flags.set(flags & !SymbolFlags::ConstEnumOnlyModule);
+            self.not_const_enum_only_modules.insert(symbol);
         }
     }
 }

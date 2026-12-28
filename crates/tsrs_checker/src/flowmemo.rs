@@ -585,7 +585,7 @@ impl Checker {
     /// from such a reference (matching, the Start node's continuation rules, the accessed names) is a function of
     /// that structure. Computing it has no side effects: it reads a resolved symbol only if one is cached and
     /// assigns no node or symbol ids.
-    pub(crate) fn flow_memo_key(&mut self, f: P<FlowState>) -> Option<u128> {
+    pub(crate) fn flow_memo_key(&mut self, f: &FlowState) -> Option<u128> {
         match f.memo_key_state.get() {
             1 => return None,
             2 => return Some(f.memo_key.get()),
@@ -606,7 +606,7 @@ impl Checker {
     /// declared type id | initial type id | flow container], with bit 63 clear. Wider pointers and property access
     /// chains are hashed (xxh3-128 of the serialized key, as Go hashes its flow cache keys) with bit 63 set, so they
     /// never equal a packed key.
-    fn compute_flow_memo_key(&mut self, f: P<FlowState>) -> Option<u128> {
+    fn compute_flow_memo_key(&mut self, f: &FlowState) -> Option<u128> {
         let reference = f.reference.get().unwrap();
         let declared = f.declared_type.get().unwrap().id.0;
         let initial = f.initial_type.get().unwrap().id.0;
@@ -628,7 +628,7 @@ impl Checker {
         }
     }
 
-    fn compute_hashed_flow_memo_key(&mut self, f: P<FlowState>) -> Option<u128> {
+    fn compute_hashed_flow_memo_key(&mut self, f: &FlowState) -> Option<u128> {
         let mut key = StackKey { bytes: [0; 128], len: 0 };
         if self.serialize_flow_memo_key(&mut key, f) {
             return Some(xxhash_rust::xxh3::xxh3_128(&key.bytes[..key.len]) | (1 << 63));
@@ -644,7 +644,7 @@ impl Checker {
 
     /// The full key a hashed or packed memo key stands for (shadow mode compares these). False if the reference has
     /// no key or the sink is full.
-    pub(crate) fn serialize_flow_memo_key(&self, sink: &mut impl KeySink, f: P<FlowState>) -> bool {
+    pub(crate) fn serialize_flow_memo_key(&self, sink: &mut impl KeySink, f: &FlowState) -> bool {
         sink.reset();
         self.write_flow_memo_reference(sink, f.reference.get().unwrap())
             && sink.put(&f.declared_type.get().unwrap().id.0.to_le_bytes())
@@ -693,7 +693,7 @@ impl Checker {
     /// `sharedFlows` values, the loop analysis in progress, another `flowTypeCache` when the memo's walk read it, an
     /// active instantiation's cache), or leave the instantiation count elsewhere.
     #[inline]
-    pub(crate) fn flow_memo_consult_ok(&self, f: P<FlowState>, hit: MemoHit) -> bool {
+    pub(crate) fn flow_memo_consult_ok(&self, f: &FlowState, hit: MemoHit) -> bool {
         let cache_ok = hit.epoch == 0 || hit.epoch == self.flow_memo.type_cache_epoch;
         let counters_ok =
             self.active_mappers.is_empty() && (!hit.count_reset || self.instantiation_count == 0);
@@ -706,10 +706,18 @@ impl Checker {
             && f.impure_shared.get() == 0
     }
 
-    /// Caches a resolved type and invalidates memos if it replaces a different one.
+    /// Publish the resolved type after a recursive check. The link id remains valid even
+    /// when the check grew the owning store.
     #[inline]
-    pub(crate) fn remember_type(&mut self, remembered: &Cell<Option<P<Type>>>, t: P<Type>) {
-        self.note_replaced_type(remembered.replace(Some(t)), t);
+    pub(crate) fn remember_node_type(&mut self, links: LinkId<TypeNodeLinks>, t: P<Type>) {
+        let previous = self.type_node_links[links].resolved_type.replace(Some(t));
+        self.note_replaced_type(previous, t);
+    }
+
+    #[inline]
+    pub(crate) fn remember_symbol_type(&mut self, links: LinkId<ValueSymbolLinks>, t: P<Type>) {
+        let previous = self.value_symbol_links[links].resolved_type.replace(Some(t));
+        self.note_replaced_type(previous, t);
     }
 
     /// Invalidates memos if `t` replaces a different `previous` type: a re-entrant resolution finishes the inner call

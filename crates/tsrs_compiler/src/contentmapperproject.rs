@@ -19,7 +19,7 @@ struct ContentMapperProjects {
 }
 
 // contentmapperproject.go:30. Mappers are matched by address, so `get_reference` must return the command lines the
-// program's own host returns from `get_resolved_project_reference`, and they must outlive the returned project.
+// program's own host returns from `get_resolved_project_reference`, so the projects share the same mapper lists.
 pub fn new_content_mapper_projects(
     host: &dyn Host,
     root: P<ParsedCommandLine>,
@@ -30,13 +30,13 @@ pub fn new_content_mapper_projects(
     let mut pending = vec![root];
     while let Some(config) = pending.pop() {
         let config = config.get();
-        if !seen.insert(config.config_name()) {
+        if !seen.insert(config.config_name().to_owned()) {
             continue;
         }
         if !config.content_mappers().is_empty() {
             let Some(project) = host.project(ProjectSpec {
                 config_file_name: config.config_name().to_string(),
-                mappers: config.content_mappers().iter().collect(),
+                mappers: config.shared_content_mappers(),
                 compiler_options: config.compiler_options(),
             }) else {
                 // `host.project` returns `None` only once the host is closed; drop partial projects rather than

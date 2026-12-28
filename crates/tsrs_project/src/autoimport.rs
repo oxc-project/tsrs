@@ -67,7 +67,7 @@ impl FileSource for AutoImportBuilderFS {
 pub struct AutoImportRegistryCloneHost {
     project_collection: Arc<ProjectCollection>,
     parse_cache: Arc<ParseCache>,
-    fs: SourceFS,
+    fs: Arc<SourceFS>,
     current_directory: String,
 
     // Go: filesMu + files.
@@ -85,14 +85,14 @@ pub fn new_auto_import_registry_clone_host(
     AutoImportRegistryCloneHost {
         project_collection,
         parse_cache,
-        fs: new_source_fs(
+        fs: Arc::new(new_source_fs(
             false,
             Arc::new(AutoImportBuilderFS {
                 snapshot_fs_builder,
                 untracked_files: SyncMap::default(),
             }),
             to_path,
-        ),
+        )),
         current_directory: current_directory.to_string(),
         files: Mutex::new(Vec::new()),
     }
@@ -111,8 +111,11 @@ impl ResolutionHost for AutoImportRegistryCloneHost {
 }
 
 impl RegistryCloneHost for AutoImportRegistryCloneHost {
+    fn shared_fs(&self) -> Arc<dyn FS> {
+        Arc::<SourceFS>::clone(&self.fs)
+    }
     // autoimport.go:99
-    fn get_default_project(&self, path: &Path) -> (Option<ProjectID>, Option<&'static Program>) {
+    fn get_default_project(&self, path: &Path) -> (Option<ProjectID>, Option<Arc<Program>>) {
         let Some(project) = self.project_collection.get_default_project(path) else {
             return (None, None);
         };
@@ -120,7 +123,7 @@ impl RegistryCloneHost for AutoImportRegistryCloneHost {
     }
 
     // autoimport.go:139
-    fn get_program_for_project(&self, project_id: &ProjectID) -> Option<&'static Program> {
+    fn get_program_for_project(&self, project_id: &ProjectID) -> Option<Arc<Program>> {
         let id = ID(project_id.0.clone());
         let project = self.project_collection.get_project(&id)?;
         project.get_program()

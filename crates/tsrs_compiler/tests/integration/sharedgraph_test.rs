@@ -1,0 +1,140 @@
+use std::process::Command;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use tsrs_checker::Checker;
+use tsrs_compiler::{Context, Program, ProgramOptions, new_compiler_host, new_program};
+use tsrs_core::sharedgraph::{enter_overlay, frozen, set_seed_thread};
+use tsrs_core::{CompilerOptions, P, Tristate, tspath};
+use tsrs_tsoptions::new_parsed_command_line;
+use tsrs_vfs::vfstest;
+
+fn in_child(test: &str) -> bool {
+    const CHILD: &str = "TSRS_SHARED_GRAPH_TEST";
+    if !tsrs_core::sharedgraph::COMPILED_IN || tsrs_core::NO_THREADS {
+        return false;
+    }
+    // The seed lives for the whole process.
+    if std::env::var_os(CHILD).is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture"])
+            .env(CHILD, "1")
+            .env("TSRS_SHARED_GRAPH", "1")
+            .env("TSRS_SHARED_GRAPH_SEED_PERCENT", "100")
+            .env("RAYON_NUM_THREADS", "2")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
+        assert!(stdout.contains("1 passed;"), "{stdout}");
+        return false;
+    }
+    true
+}
+
+fn bind_program<const N: usize>(ctx: &Context, files: [(&str, &str); N]) -> Arc<Program> {
+    let config = new_parsed_command_line(
+        P::new(CompilerOptions {
+            no_lib: Tristate::True,
+            checkers: Some(2),
+            types: Some(Vec::new()),
+            ..Default::default()
+        }),
+        files.iter().map(|(path, _)| (*path).to_string()).collect(),
+        Vec::new(),
+        tspath::ComparePathsOptions::default(),
+    );
+    let host =
+        new_compiler_host("/", Arc::new(vfstest::from_map(files, true)), "", None, None, None);
+    let mut options = ProgramOptions::new(P::new(config), host);
+    options.single_threaded = Tristate::False;
+    let program = new_program(ctx, options).unwrap();
+    program.bind_source_files();
+    program
+}
+
+#[test]
+fn checker_forks_share_a_frozen_seed() {
+    if !in_child("sharedgraph_test::checker_forks_share_a_frozen_seed") {
+        return;
+    }
+    let files = [
+        ("/seed.ts", "const seed = 'seed';"),
+        ("/defs.ts", "type Wrap<T> = { [K in keyof T]: { value: T[K] } };"),
+        ("/data.ts", "interface Row { name: 'x' | 'y'; id: number }"),
+        ("/a.ts", "const a: Wrap<Row> = { name: { value: 'x' }, id: { value: 1 } };"),
+        ("/b.ts", "const b: Wrap<Row> = { name: { value: 'y' }, id: { value: 2 } };"),
+    ];
+    let ctx = Context::default();
+    let program = bind_program(&ctx, files);
+    for _ in 0..2 {
+        let diagnostics = program.get_semantic_diagnostics(&ctx, None);
+        assert_eq!(diagnostics, []);
+        assert!(tsrs_core::sharedgraph::any_frozen());
+        let forks = AtomicUsize::new(0);
+        program.for_each_checker_parallel(|index, checker| {
+            assert!(checker.is_fork);
+            let shared = checker.get_string_literal_type_exported("seed");
+            assert!(frozen(shared.get()));
+            let local = checker.get_string_literal_type_exported(&format!("fork-{index}"));
+            assert!(!frozen(local.get()));
+            forks.fetch_add(1, Ordering::Relaxed);
+        });
+        assert_eq!(forks.load(Ordering::Relaxed), 2);
+    }
+}
+
+#[test]
+fn lazy_member_slots_are_local_to_each_fork() {
+    if !in_child("sharedgraph_test::lazy_member_slots_are_local_to_each_fork") {
+        return;
+    }
+    let files = [(
+        "/pair.ts",
+        "interface Pair<T> { ready: T; pending: T } declare const pair: Pair<string>;",
+    )];
+    let program = bind_program(&Context::default(), files);
+    let file = program.get_source_file("/pair.ts").unwrap();
+    let annotation = file.statements().nodes()[1]
+        .as_variable_statement()
+        .declaration_list
+        .as_variable_declaration_list()
+        .declarations
+        .nodes()[0]
+        .type_node()
+        .unwrap();
+
+    // Resolve just one member so the seed owns a partially filled slot array.
+    let region = tsrs_core::arena::Region::new_scratch(1 << 20);
+    let (seed, pair, ready) = {
+        let _scope = region.enter();
+        set_seed_thread(true);
+        let mut seed = tsrs_checker::new_checker(program.checker_host());
+        seed.seed_mode = true;
+        let _overlay = enter_overlay(&seed.overlay);
+        let pair = seed.get_type_from_type_node(annotation);
+        let ready = seed.get_property_of_type(pair, "ready").unwrap();
+        seed.seed_mode = false;
+        set_seed_thread(false);
+        (seed, pair, ready)
+    };
+    drop(region);
+    let mut seed = seed.freeze_seed();
+    assert!(frozen(pair.get()));
+    assert!(frozen(ready.get()));
+
+    let lookup = |fork: &mut Checker| {
+        let _overlay = enter_overlay(&fork.overlay);
+        assert_eq!(fork.get_property_of_type(pair, "ready"), Some(ready));
+        let pending = fork.get_property_of_type(pair, "pending").unwrap();
+        assert!(!frozen(pending.get()));
+        pending
+    };
+    let mut first = Checker::fork(&mut seed);
+    let mut second = Checker::fork(&mut seed);
+    let a = lookup(&mut first);
+    let b = lookup(&mut second);
+    assert_ne!(a, b, "a fork reused another fork's instantiated member");
+    assert_eq!(lookup(&mut first), a);
+    assert_eq!(lookup(&mut second), b);
+}

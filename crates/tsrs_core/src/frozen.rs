@@ -1,115 +1,43 @@
-//! `FrozenCell<T>`: interior mutability for arena objects that are shared between checker threads.
-//!
-//! Go's AST nodes and binder symbols are written while a file is parsed and bound and are then read
-//! concurrently by every checker, with no synchronization: they are frozen by convention. `RefCell`
-//! cannot express that, because its borrow counter is written even by `borrow()`, so concurrent readers
-//! race on it. `FrozenCell` has the same `borrow()` / `borrow_mut()` surface without a runtime flag.
-//!
-//! Its one user is `SymbolTable` (`tsrs_ast/src/symbol.rs`). Shared data that is still written after binding
-//! does not use it: a `SourceFile`'s `JSDoc` cache is a `OnceLock` map (files without lazy `JSDoc`) or an
-//! `RwLock`ed map (files with it), and `TsConfigSourceFile` keeps its two filled-in fields in `Mutex`es (#646).
-//!
-//! Contract (see "Threading" in docs/PORTING.md):
-//! - `borrow_mut()` is only called by the thread that owns the object: the binder while the file is being
-//!   bound, or a checker on tables it created itself. Once a file is bound, its binder symbol tables are
-//!   never written again.
-//! - A `borrow_mut()` guard is never held across a call that may read or write the same cell (same rule
-//!   as for `RefCell`).
-//!
-//! Builds with `debug_assertions` or the `checked-cells` feature keep an atomic borrow counter and panic
-//! on aliasing violations, like `RefCell` but without a data race; release builds do no bookkeeping.
+//! Checked access to mutable symbol tables and fields of legacy arena records.
 
-use std::cell::{Cell, UnsafeCell};
+#![forbid(unsafe_code)]
+
+use atomic_refcell::{AtomicRef, AtomicRefCell, AtomicRefMut};
 use std::fmt;
-use std::ops::{Deref, DerefMut};
+use std::marker::PhantomData;
 
-#[cfg(any(debug_assertions, feature = "checked-cells"))]
-use std::sync::atomic::{AtomicUsize, Ordering};
+pub type FrozenRef<'a, T> = AtomicRef<'a, T>;
+pub type FrozenRefMut<'a, T> = AtomicRefMut<'a, T>;
 
-#[cfg(any(debug_assertions, feature = "checked-cells"))]
-const EXCLUSIVE_BORROW: usize = usize::MAX;
-
+/// Shared readers and one exclusive writer. Conflicts are programming errors.
+/// Waiting for another guard here would deadlock on reentrant compiler calls.
+#[derive(Default)]
 pub struct FrozenCell<T> {
-    value: UnsafeCell<T>,
-    #[cfg(any(debug_assertions, feature = "checked-cells"))]
-    state: AtomicUsize, // 1..EXCLUSIVE_BORROW: shared borrow count; EXCLUSIVE_BORROW: exclusive borrow
+    value: AtomicRefCell<T>,
 }
-
-// SAFETY: shared access is read-only except through `borrow_mut`, whose callers follow the ownership
-// contract in the module docs (only the owning thread writes, and never while other threads can read).
-unsafe impl<T: Send + Sync> Sync for FrozenCell<T> {}
 
 impl<T> FrozenCell<T> {
     #[inline]
-    pub const fn new(value: T) -> FrozenCell<T> {
-        FrozenCell {
-            value: UnsafeCell::new(value),
-            #[cfg(any(debug_assertions, feature = "checked-cells"))]
-            state: AtomicUsize::new(0),
-        }
+    pub fn new(value: T) -> Self {
+        Self { value: AtomicRefCell::new(value) }
     }
 
     #[inline]
     pub fn borrow(&self) -> FrozenRef<'_, T> {
-        #[cfg(any(debug_assertions, feature = "checked-cells"))]
-        {
-            let mut state = self.state.load(Ordering::Acquire);
-            loop {
-                assert!(state != EXCLUSIVE_BORROW, "FrozenCell already mutably borrowed");
-                assert!(state < EXCLUSIVE_BORROW - 1, "FrozenCell shared borrow count overflow");
-                state = match self.state.compare_exchange_weak(
-                    state,
-                    state + 1,
-                    Ordering::Acquire,
-                    // A failed comparison only supplies the next borrow-state value to retry.
-                    Ordering::Relaxed,
-                ) {
-                    Ok(_) => break,
-                    Err(current) => current,
-                };
-            }
-        }
-        FrozenRef {
-            // SAFETY: see the module contract; no exclusive borrow is live.
-            value: unsafe { &*self.value.get() },
-            #[cfg(any(debug_assertions, feature = "checked-cells"))]
-            state: &self.state,
-        }
+        self.value.try_borrow().expect("FrozenCell already mutably borrowed")
     }
 
     #[inline]
     pub fn borrow_mut(&self) -> FrozenRefMut<'_, T> {
-        #[cfg(any(debug_assertions, feature = "checked-cells"))]
-        {
-            crate::ptr::shared_check::assert_not_shared(self, "FrozenCell");
-            if self
-                .state
-                // Failure only reports that another borrow is active; it does not expose the value.
-                .compare_exchange(0, EXCLUSIVE_BORROW, Ordering::Acquire, Ordering::Relaxed)
-                .is_err()
-            {
-                panic!("FrozenCell already borrowed");
-            }
-        }
-        FrozenRefMut {
-            // SAFETY: see the module contract; only the owning thread writes, and no other borrow is live.
-            value: unsafe { &mut *self.value.get() },
-            #[cfg(any(debug_assertions, feature = "checked-cells"))]
-            state: &self.state,
-        }
+        crate::ptr::shared_check::assert_not_shared(self, "FrozenCell");
+        #[cfg(feature = "shared-graph")]
+        assert!(!crate::sharedgraph::frozen(self), "write to a frozen seed table");
+        self.value.try_borrow_mut().expect("FrozenCell already borrowed")
     }
 
-    /// Replaces the value (owner thread only, like `borrow_mut`).
     #[inline]
     pub fn replace(&self, value: T) -> T {
         std::mem::replace(&mut *self.borrow_mut(), value)
-    }
-}
-
-impl<T: Default> Default for FrozenCell<T> {
-    #[inline]
-    fn default() -> Self {
-        FrozenCell::new(T::default())
     }
 }
 
@@ -119,191 +47,227 @@ impl<T: fmt::Debug> fmt::Debug for FrozenCell<T> {
     }
 }
 
-pub struct FrozenRef<'a, T> {
-    value: &'a T,
-    #[cfg(any(debug_assertions, feature = "checked-cells"))]
-    state: &'a AtomicUsize,
-}
-
-impl<T> Deref for FrozenRef<'_, T> {
-    type Target = T;
-    #[inline]
-    fn deref(&self) -> &T {
-        self.value
-    }
-}
-
-#[cfg(any(debug_assertions, feature = "checked-cells"))]
-impl<T> Drop for FrozenRef<'_, T> {
-    #[inline]
-    fn drop(&mut self) {
-        self.state.fetch_sub(1, Ordering::Release);
-    }
-}
-
-pub struct FrozenRefMut<'a, T> {
-    value: &'a mut T,
-    #[cfg(any(debug_assertions, feature = "checked-cells"))]
-    state: &'a AtomicUsize,
-}
-
-impl<T> Deref for FrozenRefMut<'_, T> {
-    type Target = T;
-    #[inline]
-    fn deref(&self) -> &T {
-        self.value
-    }
-}
-
-impl<T> DerefMut for FrozenRefMut<'_, T> {
-    #[inline]
-    fn deref_mut(&mut self) -> &mut T {
-        self.value
-    }
-}
-
-#[cfg(any(debug_assertions, feature = "checked-cells"))]
-impl<T> Drop for FrozenRefMut<'_, T> {
-    #[inline]
-    fn drop(&mut self) {
-        self.state.store(0, Ordering::Release);
-    }
-}
-
 /// `Cell<T>` for fields of shared arena objects (binder symbols) that only their owner writes: after binding,
 /// checkers write these fields only on objects they created themselves (transient symbols).
 ///
-/// Checked builds verify that with `shared_check` (`TSRS_CHECK_SHARED=1`); otherwise it is a plain `Cell`.
+/// Checked builds verify that with `shared_check` (`TSRS_CHECK_SHARED=1`); fields are synchronized even without these extra checks.
 #[repr(transparent)]
 #[derive(Default)]
-pub struct OwnedCell<T>(Cell<T>);
+pub struct OwnedCell<T: SharedValue>(SharedCell<T>);
 
-impl<T> OwnedCell<T> {
+impl<T: SharedValue> OwnedCell<T> {
     #[inline]
-    pub const fn new(value: T) -> OwnedCell<T> {
-        OwnedCell(Cell::new(value))
+    pub fn new(value: T) -> OwnedCell<T> {
+        OwnedCell(SharedCell::new(value))
     }
 }
 
 // Shared graph (`sharedgraph`): a checker-created symbol or node of the frozen seed is read through the
 // current checker's overlay, and its writes go there.
-impl<T: Copy> OwnedCell<T> {
+impl<T: SharedValue> OwnedCell<T> {
     #[inline]
-    pub fn set(&self, value: T) {
+    pub fn set(&self, value: T)
+    where
+        T: Send + 'static,
+    {
         crate::ptr::shared_check::assert_not_shared(self, "OwnedCell");
-        if crate::sharedgraph::any_frozen() && crate::sharedgraph::owned_set_if_frozen(self, value)
-        {
+        if crate::sharedgraph::any_frozen() && crate::sharedgraph::set_if_frozen(self, value) {
             return;
         }
         self.0.set(value);
     }
 
     #[inline]
-    pub fn get(&self) -> T {
-        self.0.get()
+    pub fn get(&self) -> T
+    where
+        T: 'static,
+    {
+        let seed = self.0.get();
+        let addr = std::ptr::from_ref(self).addr();
+        if crate::sharedgraph::dirty(addr) {
+            crate::sharedgraph::overlay_get_frozen(addr, seed)
+        } else {
+            seed
+        }
     }
 }
 
-/// Read access for helpers written against `&Cell<T>` (they must not write through it after binding).
-impl<T> std::ops::Deref for OwnedCell<T> {
-    type Target = Cell<T>;
-    #[inline]
-    fn deref(&self) -> &Cell<T> {
-        &self.0
-    }
-}
-
-impl<T: Copy + fmt::Debug> fmt::Debug for OwnedCell<T> {
+impl<T: SharedValue + fmt::Debug> fmt::Debug for OwnedCell<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.get().fmt(f)
     }
 }
 
-/// `OwnedCell<&'static str>` in 8 bytes with two tag bits for the owner (`tags` / `set_tags`; `set` keeps
-/// them): the address in the low 48 bits, the length in the next 14, the tags in the top 2.
-///
-/// A string of `0x3FFF` bytes or more (or at an address above 2^48) is copied into the arena after a `u32`
-/// length (`PackedStr`'s long form).
-pub struct OwnedTaggedStrCell(Cell<u64>);
+/// Shared storage must preserve provenance as well as the value. Pointer-like
+/// records supply their own storage in ptr.rs. Wide fields use checked borrows.
+pub trait SharedValue: Copy {
+    type Storage;
+    fn store_new(self) -> Self::Storage;
+    fn load_from(cell: &Self::Storage) -> Self;
+    fn store_into(self, cell: &Self::Storage);
+    #[must_use]
+    fn swap_into(self, cell: &Self::Storage) -> Self;
+}
 
-const TAGGED_LEN_SHIFT: u32 = 48;
-const TAGGED_LEN_MASK: u64 = (1 << 14) - 1;
-const TAGGED_TAG_SHIFT: u32 = 62;
-const TAGGED_ADDR: u64 = (1 << TAGGED_LEN_SHIFT) - 1;
+#[repr(transparent)]
+pub struct SharedCell<T: SharedValue>(T::Storage, PhantomData<T>);
 
-impl OwnedTaggedStrCell {
+impl<T: SharedValue> SharedCell<T> {
     #[inline]
-    pub fn new(value: &'static str) -> OwnedTaggedStrCell {
-        OwnedTaggedStrCell(Cell::new(Self::pack(value)))
+    pub fn new(value: T) -> Self {
+        Self(value.store_new(), PhantomData)
     }
-
     #[inline]
-    fn pack(s: &'static str) -> u64 {
-        let a = s.as_ptr().expose_provenance() as u64;
-        if (s.len() as u64) < TAGGED_LEN_MASK && a >> TAGGED_LEN_SHIFT == 0 {
-            return a | ((s.len() as u64) << TAGGED_LEN_SHIFT);
-        }
-        Self::pack_long(s)
+    pub fn set(&self, value: T) {
+        #[cfg(feature = "shared-graph")]
+        assert!(!crate::sharedgraph::frozen(self), "direct write to a frozen seed cell");
+        value.store_into(&self.0);
     }
-
-    #[cold]
-    fn pack_long(s: &str) -> u64 {
-        let len = u32::try_from(s.len()).expect("string longer than u32::MAX");
-        let mut bytes = Vec::with_capacity(4 + s.len());
-        bytes.extend_from_slice(&len.to_ne_bytes());
-        bytes.extend_from_slice(s.as_bytes());
-        let copy = crate::alloc_slice_aligned4(&bytes);
-        let a = copy.as_ptr().expose_provenance() as u64;
-        assert!(a >> TAGGED_LEN_SHIFT == 0, "arena address above 2^48");
-        a | (TAGGED_LEN_MASK << TAGGED_LEN_SHIFT)
-    }
-
     #[inline]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "from_utf8 here and in PackedStr::as_str: +5% instructions, one checker (notes/lint-paydown-compiler.md)"
-    )]
-    pub fn get(&self) -> &'static str {
-        let w = self.0.get();
-        debug_assert_ne!(w, 0, "resolve the shared string before reading it");
-        let p = std::ptr::with_exposed_provenance::<u8>((w & TAGGED_ADDR) as usize);
-        let len = (w >> TAGGED_LEN_SHIFT) & TAGGED_LEN_MASK;
-        // SAFETY: built by `pack` from a `&'static str` of this length, or by `pack_long` (length prefix + bytes).
-        unsafe {
-            let (p, len) = if len == TAGGED_LEN_MASK {
-                (p.add(4), p.cast::<u32>().read_unaligned() as usize)
-            } else {
-                (p, len as usize)
-            };
-            std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, len))
-        }
+    pub fn replace(&self, value: T) -> T {
+        #[cfg(feature = "shared-graph")]
+        assert!(!crate::sharedgraph::frozen(self), "direct write to a frozen seed cell");
+        value.swap_into(&self.0)
     }
-
     #[inline]
-    pub fn set(&self, value: &'static str) {
-        crate::ptr::shared_check::assert_not_shared(self, "OwnedTaggedStrCell");
-        self.0.set(
-            Self::pack(value)
-                | self.0.get() & !(TAGGED_ADDR | (TAGGED_LEN_MASK << TAGGED_LEN_SHIFT)),
-        );
+    pub fn take(&self) -> T
+    where
+        T: Default,
+    {
+        self.replace(T::default())
     }
-
-    /// The two tag bits.
     #[inline]
-    pub fn tags(&self) -> u8 {
-        (self.0.get() >> TAGGED_TAG_SHIFT) as u8
-    }
-
-    #[inline]
-    pub fn set_tags(&self, tags: u8) {
-        crate::ptr::shared_check::assert_not_shared(self, "OwnedTaggedStrCell");
-        debug_assert!(tags < 4);
-        self.0.set(self.0.get() & !(3 << TAGGED_TAG_SHIFT) | ((tags as u64) << TAGGED_TAG_SHIFT));
+    pub fn get(&self) -> T {
+        T::load_from(&self.0)
     }
 }
 
-impl Default for OwnedTaggedStrCell {
+impl<T: SharedValue + Default> Default for SharedCell<T> {
     fn default() -> Self {
-        OwnedTaggedStrCell::new("")
+        Self::new(T::default())
     }
+}
+
+impl<T: SharedValue> Clone for SharedCell<T> {
+    fn clone(&self) -> Self {
+        Self::new(self.get())
+    }
+}
+
+impl<T: SharedValue + fmt::Debug> fmt::Debug for SharedCell<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.get().fmt(f)
+    }
+}
+
+/// Checked storage for records that do not have a native atomic representation.
+#[macro_export]
+macro_rules! shared_fallback {
+    ($ty:ty) => { impl $crate::frozen::SharedValue for $ty { $crate::shared_fallback!(@body); } };
+    (@body) => {
+        type Storage = $crate::FrozenCell<Self>;
+        #[inline]
+        fn store_new(self) -> Self::Storage { $crate::FrozenCell::new(self) }
+        #[inline]
+        fn load_from(cell: &Self::Storage) -> Self { *cell.borrow() }
+        #[inline]
+        fn store_into(self, cell: &Self::Storage) { *cell.borrow_mut() = self; }
+        #[inline]
+        fn swap_into(self, cell: &Self::Storage) -> Self { cell.replace(self) }
+    };
+}
+
+impl<T> SharedValue for &'static [T] {
+    crate::shared_fallback!(@body);
+}
+crate::shared_fallback!(&'static str);
+crate::shared_fallback!(u128);
+crate::shared_fallback!(Option<crate::TextRange>);
+
+/// A 32-bit bitset with no payload or pointer.
+///
+/// These flags are independent metadata. Ownership transfer and publication happen at the enclosing
+/// compiler phase boundary. Never use this for a ready bit or a pointer.
+#[macro_export]
+macro_rules! shared_flags {
+    ($($ty:ty),+ $(,)?) => {$(
+        impl $crate::frozen::SharedValue for $ty {
+            type Storage = std::sync::atomic::AtomicU32;
+            #[inline]
+            fn store_new(self) -> Self::Storage { Self::Storage::new(self.bits()) }
+            #[inline]
+            fn load_from(cell: &Self::Storage) -> Self {
+                // The enclosing phase publishes objects independently of these bits.
+                Self::from_bits_retain(cell.load(std::sync::atomic::Ordering::Relaxed))
+            }
+            #[inline]
+            fn store_into(self, cell: &Self::Storage) {
+                // A flag change never publishes a reference or signals readiness.
+                cell.store(self.bits(), std::sync::atomic::Ordering::Relaxed);
+            }
+            #[inline]
+            fn swap_into(self, cell: &Self::Storage) -> Self {
+                // Only the flag word itself needs to be exchanged atomically.
+                Self::from_bits_retain(cell.swap(self.bits(), std::sync::atomic::Ordering::Relaxed))
+            }
+        }
+    )+};
+}
+
+// Use only for fully initialized scalar values without pointer provenance.
+#[doc(hidden)]
+pub use crossbeam_utils::atomic::AtomicCell as ScalarCell;
+
+#[macro_export]
+macro_rules! shared_scalar {
+    ($($ty:ty),+ $(,)?) => {$(
+        const _: () = assert!($crate::frozen::ScalarCell::<$ty>::is_lock_free());
+        impl $crate::frozen::SharedValue for $ty {
+            // AtomicCell implements Drop even for Copy scalars. Here its
+            // destructor is empty. Suppress it so an arena need not record
+            // a destructor or invalidate a rewind for each enclosing object.
+            type Storage = std::mem::ManuallyDrop<$crate::frozen::ScalarCell<Self>>;
+            #[inline]
+            fn store_new(self) -> Self::Storage {
+                std::mem::ManuallyDrop::new($crate::frozen::ScalarCell::new(self))
+            }
+            #[inline]
+            fn load_from(cell: &Self::Storage) -> Self { cell.load() }
+            #[inline]
+            fn store_into(self, cell: &Self::Storage) { cell.store(self); }
+            #[inline]
+            fn swap_into(self, cell: &Self::Storage) -> Self { cell.swap(self) }
+        }
+    )+};
+}
+crate::shared_scalar!(
+    crate::Tristate,
+    crate::LanguageVariant,
+    crate::ScriptKind,
+    u8,
+    u16,
+    u32,
+    u64,
+    usize,
+    i32,
+    isize,
+    bool,
+    Option<std::num::NonZeroU32>
+);
+
+// A tag and one compressed handle make one initialized word. The plain
+// representation contains a real pointer, which must stay typed.
+#[cfg(compressed_ptrs)]
+#[macro_export]
+macro_rules! shared_record {
+    ($ty:ty) => {
+        $crate::shared_scalar!($ty);
+    };
+}
+#[cfg(not(compressed_ptrs))]
+#[macro_export]
+macro_rules! shared_record {
+    ($ty:ty) => {
+        $crate::shared_fallback!($ty);
+    };
 }

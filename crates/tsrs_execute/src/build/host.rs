@@ -1,6 +1,6 @@
 // Port of execute/build/host.go.
 
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, RwLock, Weak};
 use std::time::{Duration, SystemTime};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -21,7 +21,9 @@ use crate::tsc::ExtendedConfigCache;
 pub type MTimeCache = Arc<SyncMap<Path, Option<SystemTime>>>;
 
 pub struct HostImpl {
-    pub(crate) orchestrator: OnceLock<&'static Orchestrator>,
+    pub(crate) orchestrator: Weak<Orchestrator>,
+    pub(crate) compare_paths_options: tspath::ComparePathsOptions,
+    pub(crate) frees_built_programs: bool,
     pub(crate) host: Arc<dyn CompilerHost>,
     // The caching filesystem under `host` (Go `o.host.host.FS().(*cachedvfs.FS)`), cleared by `resetCaches`.
     pub(crate) cached_fs: Arc<tsrs_vfs::cachedvfs::FS<Arc<dyn tsrs_vfs::FS>>>,
@@ -109,7 +111,7 @@ impl HostImpl {
     // tsrs-only, watch mode: a build wrote `file_name` (`get_watch_source_file`).
     pub(crate) fn note_watch_write(&self, file_name: &str) {
         if self.watch_source_files.is_some() {
-            *self.watch_writes.lock().unwrap().entry(self.o().to_path(file_name)).or_default() += 1;
+            *self.watch_writes.lock().unwrap().entry(self.to_path(file_name)).or_default() += 1;
         }
     }
 
@@ -128,8 +130,16 @@ impl HostImpl {
         }
     }
 
-    fn o(&self) -> &'static Orchestrator {
-        self.orchestrator.get().unwrap()
+    fn to_path(&self, file: &str) -> Path {
+        tspath::to_path(
+            file,
+            &self.compare_paths_options.current_directory,
+            self.compare_paths_options.use_case_sensitive_file_names,
+        )
+    }
+
+    fn o(&self) -> Arc<Orchestrator> {
+        self.orchestrator.upgrade().expect("orchestrator no longer available")
     }
 
     // host.go:118
@@ -139,7 +149,7 @@ impl HostImpl {
         old_cache: Option<&MTimeCache>,
         store: bool,
     ) -> Option<SystemTime> {
-        let path = self.o().to_path(file);
+        let path = self.to_path(file);
         let m_times = self.m_times.read().unwrap().clone();
         if let Some(existing) = m_times.load(&path) {
             return existing;
@@ -157,13 +167,13 @@ impl HostImpl {
 
     // host.go:137
     pub(crate) fn store_m_time(&self, file: &str, m_time: SystemTime) {
-        let path = self.o().to_path(file);
+        let path = self.to_path(file);
         self.m_times.read().unwrap().store(path, Some(m_time));
     }
 
     // host.go:142
     pub(crate) fn store_m_time_from_old_cache(&self, file: &str, old_cache: &MTimeCache) {
-        let path = self.o().to_path(file);
+        let path = self.to_path(file);
         if let Some(m_time) = old_cache.load(&path) {
             self.m_times.read().unwrap().store(path, m_time);
         }
@@ -221,12 +231,11 @@ impl CompilerHost for HostImpl {
             return self.source_files.load_or_store(
                 &opts,
                 |opts| {
-                    if !self.o().frees_built_programs() {
+                    if !self.frees_built_programs {
                         return self.host.get_source_file(opts.clone());
                     }
                     // tsrs-only: every project that reads the file shares it, so it must outlive the program that
-                    // parsed it, which is freed once built (`BuildTask::free_built_program`): a region of its own,
-                    // where it is bound and its lazily filled data goes too. Kept for the build, as the cache is.
+                    // parsed it. Bind it and keep its lazy data in a separate region owned by the build cache.
                     let size = self
                         .host
                         .fs()
@@ -267,7 +276,7 @@ impl CompilerHost for HostImpl {
             |path| {
                 let o = self.o();
                 let config_start = crate::tsc::DiagnosticTimer::new(
-                    o.opts.sys,
+                    &*o.opts.sys,
                     o.opts.command.compiler_options.diagnostics_enabled(),
                 );
                 // Wrap command line options in "compilerOptions" key to match tsconfig.json structure
@@ -279,14 +288,13 @@ impl CompilerHost for HostImpl {
                     }
                     _ => None,
                 };
-                let this: &'static HostImpl = o.host();
                 let extended_config_cache = self.extended_config_cache.lock().unwrap().clone();
                 let (command_line, _) = tsoptions::get_parsed_command_line_of_config_file_path(
                     file_name,
                     path.clone(),
                     Some(&o.opts.command.compiler_options),
                     command_line_raw.as_ref(),
-                    this,
+                    self,
                     Some(&*extended_config_cache),
                 );
                 let config_time = config_start.elapsed();
@@ -315,17 +323,14 @@ impl BuildInfoReader for HostImpl {
         let o = self.o();
         let config_path = o.to_path(config.config_name());
         let task = o.get_task(&config_path);
-        let (build_info, _) = task.load_or_store_build_info(
-            o,
-            &o.to_path(config.config_name()),
-            &config.get_build_info_file_name(),
-        );
+        let (build_info, _) =
+            task.load_or_store_build_info(&o, &config_path, &config.get_build_info_file_name());
         build_info.map(|b| (*b).clone())
     }
 }
 
 // `incremental.Host` over the orchestrator's host (Go passes `orchestrator.host` itself).
-pub struct IncrementalHost(pub(crate) &'static HostImpl);
+pub struct IncrementalHost(pub(crate) Arc<HostImpl>);
 
 impl tsrs_incremental::Host for IncrementalHost {
     fn fs(&self) -> &dyn FS {

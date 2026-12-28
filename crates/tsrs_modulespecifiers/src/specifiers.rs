@@ -1152,13 +1152,10 @@ fn try_directory_with_package_json(
         }
     }
 
-    let mut version_paths: Option<&packagejson::VersionPaths> = None;
-    if let Some(content) =
-        package_json_content.filter(|c| c.fields.types_versions.type_() == JSONValueType::Object)
-    {
-        version_paths = Some(content.get().get_version_paths(None));
-    }
-    let version_paths_paths = version_paths.and_then(|v| v.get_paths());
+    let version_paths_paths = package_json_content
+        .as_deref()
+        .filter(|c| c.fields.types_versions.type_() == JSONValueType::Object)
+        .and_then(|content| content.get_version_paths(None).get_paths());
     if let Some(paths) = version_paths_paths {
         let sub_module_name = &path_obj.file_name[package_root_path.len() + 1..];
         let from_paths = try_get_module_name_from_paths(

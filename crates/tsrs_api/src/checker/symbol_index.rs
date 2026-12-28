@@ -47,7 +47,8 @@ impl Index {
             self.visit(child);
             false
         });
-        for jsdoc in node.jsdoc(Some(self.file.get())) {
+        let file = self.file;
+        for jsdoc in node.jsdoc(Some(file.get())) {
             self.visit(*jsdoc);
         }
     }

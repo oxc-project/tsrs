@@ -14,6 +14,8 @@
 //! - transform_{1,2,3}.rs (transform.go 1–1339, 1340–2327, 2328–end), diagnostics_.rs, tracker.rs, util.rs,
 //!   supplementalreferences.rs: hand-ported function bodies.
 
+#![forbid(unsafe_code)]
+
 pub(crate) use std::cell::{Cell, OnceCell, RefCell};
 pub(crate) use std::fmt::Display;
 pub(crate) use std::rc::Rc;

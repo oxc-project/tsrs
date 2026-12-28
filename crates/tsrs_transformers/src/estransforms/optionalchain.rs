@@ -6,11 +6,11 @@ struct OptionalChainTransformer {
 }
 
 impl OptionalChainTransformer {
-    fn emit_context(&self) -> P<EmitContext> {
+    fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &'static printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory {
         self.base.factory()
     }
 
@@ -320,7 +320,7 @@ impl OptionalChainTransformer {
         let mut target = if is_delete {
             f.new_conditional_expression(
                 create_not_null_condition(
-                    self.emit_context(),
+                    &self.emit_context(),
                     left_expression,
                     captured_left,
                     true,
@@ -333,7 +333,7 @@ impl OptionalChainTransformer {
         } else {
             f.new_conditional_expression(
                 create_not_null_condition(
-                    self.emit_context(),
+                    &self.emit_context(),
                     left_expression,
                     captured_left,
                     true,
@@ -358,10 +358,7 @@ impl OptionalChainTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_optional_chain_transformer(opt: &TransformOptions) -> Option<P<Transformer>> {
-    let tx = P::new(OptionalChainTransformer { base: Transformer::default() });
-    Some(tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)),
-        Some(opt.context),
-    ))
+pub fn new_optional_chain_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+    let tx = Rc::new(OptionalChainTransformer { base: Transformer::default() });
+    Some(tx.base.new_transformer(&tx, OptionalChainTransformer::visit, Rc::clone(&opt.context)))
 }

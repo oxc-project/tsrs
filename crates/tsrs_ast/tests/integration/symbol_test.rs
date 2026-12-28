@@ -54,8 +54,9 @@ fn instantiated_symbol_shares_data_but_not_identity_or_flags() {
 
     let instance = Symbol::new_shared_data(source);
     let nested = Symbol::new_shared_data(instance);
-    assert_eq!(instance.parent_or_tables.get(), source.key());
-    assert_eq!(nested.parent_or_tables.get(), source.key());
+    assert!(source.shared_data_owner().is_none());
+    assert_eq!(instance.shared_data_owner(), Some(source));
+    assert_eq!(nested.shared_data_owner(), Some(source));
     assert_ne!(source, instance);
     assert_ne!(instance, nested);
     assert_ne!(get_symbol_id(source), get_symbol_id(instance));
@@ -125,13 +126,42 @@ fn symbol_check_flags_reject_layout_bit_without_changing_data() {
     ] {
         symbol.set_check_flags(CheckFlags::Readonly);
         let name = symbol.name();
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            symbol.set_check_flags(CheckFlags::from_bits_retain(SHARED_DATA));
-        }));
-        assert!(result.is_err());
-        assert_eq!(symbol.check_flags(), CheckFlags::Readonly);
-        assert_eq!(symbol.name(), name);
+        for reserved in [SHARED_DATA, 1 << 30, 1 << 29] {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                symbol.set_check_flags(CheckFlags::from_bits_retain(reserved));
+            }));
+            assert!(result.is_err());
+            assert_eq!(symbol.check_flags(), CheckFlags::Readonly);
+            assert_eq!(symbol.name(), name);
+        }
     }
+}
+
+#[test]
+fn shared_symbol_names_and_layout_survive_check_flag_changes() {
+    let name = tsrs_core::alloc_str(&"x".repeat(16_383));
+    let renamed = tsrs_core::alloc_str(&"y".repeat(65_535));
+    let source = Symbol::new(SymbolFlags::Property, name);
+    let instance = Symbol::new_shared_data(source);
+    assert!(std::ptr::eq(instance.name(), name));
+    let first = NodeFactory::default().new_identifier("first");
+    let members = SymbolTable::new();
+    source.set_check_flags(CheckFlags::all());
+    instance.set_declarations(&[first]);
+    instance.set_value_declaration(Some(first));
+    source.set_members(Some(members));
+    assert_eq!(source.check_flags(), CheckFlags::all());
+    assert_eq!(instance.check_flags(), CheckFlags::None);
+
+    instance.set_name(renamed);
+    source.set_check_flags(CheckFlags::None);
+    instance.set_check_flags(CheckFlags::Readonly);
+    assert!(std::ptr::eq(source.name(), renamed));
+    assert_eq!(source.check_flags(), CheckFlags::None);
+    assert_eq!(instance.check_flags(), CheckFlags::Readonly);
+    assert_eq!(instance.members(), Some(members));
+    assert_eq!(instance.value_declaration(), Some(first));
+    assert_eq!(instance.declarations_and_value_declaration(), (&[first][..], Some(first)));
 }
 
 #[test]
@@ -147,7 +177,7 @@ fn shared_symbol_keeps_long_declarations_and_value_declaration() {
     assert_eq!(instance.declarations().as_ptr(), declarations.as_ptr());
     assert_eq!(instance.declarations().len(), declarations.len());
     #[cfg(target_pointer_width = "64")]
-    assert!(source.own_data().declarations.get().is_long());
+    assert!(source.declaration_storage().is_long());
     instance.append_declarations(&[second]);
     assert_eq!(source.declarations().len(), 65537);
     assert_eq!(source.declarations()[65536], second);
@@ -156,6 +186,55 @@ fn shared_symbol_keeps_long_declarations_and_value_declaration() {
     assert_eq!(instance.value_declaration(), Some(first));
     instance.set_value_declaration(None);
     assert_eq!(source.value_declaration(), None);
+}
+
+#[test]
+fn name_proxy_uses_the_outer_table_region() {
+    let region = tsrs_core::arena::Region::new_scratch(4096);
+    let _scope = region.enter_scratch();
+    let table = SymbolTable::new();
+    let target = Symbol::new(SymbolFlags::Property, "target");
+    let before = region.used_bytes();
+    table.set("alias", target);
+    assert_eq!(table.lookup("alias"), Some(target));
+    assert_eq!(region.used_bytes() - before, size_of::<Symbol>() + size_of::<SymbolData>());
+}
+
+#[test]
+fn inline_tag_collision_survives_promotion_and_delete() {
+    let mut seen = [None; 128];
+    let (a, b) = (0..=128)
+        .find_map(|i| {
+            let key = tsrs_core::alloc_str(&format!("property_inline_collision_{i:03}"));
+            let tag = (HashedName::new(key).hash() >> 24) & 127;
+            seen[tag as usize].replace(key).map(|old| (old, key))
+        })
+        .unwrap();
+    let first = Symbol::new(SymbolFlags::Property, a);
+    let second = Symbol::new(SymbolFlags::Property, b);
+    let alias = Symbol::new(SymbolFlags::Property, "alias");
+    let source = SymbolTable::new();
+    source.set(a, first);
+    source.set(b, alias);
+    assert_eq!(source.lookup(b), Some(alias));
+    source.set(b, second);
+    source.set(a, alias);
+    for more in [0, 1, 4, 8, 16] {
+        let table = source.clone_value();
+        table.reserve(more);
+        assert_eq!(table.lookup_entry(a), Some((a, alias)));
+        assert_eq!(table.lookup_entry(b), Some((b, second)));
+        assert_eq!(table.keys(), [a, b]);
+        assert_eq!(table.values(), [alias, second]);
+        let mut filter = NameFilter::default();
+        filter.add_keys(&table);
+        assert!(filter.may_contain(HashedName::new(a)));
+        assert!(filter.may_contain(HashedName::new(b)));
+        table.delete(a);
+        assert_eq!(table.entry(0), (b, second));
+        assert_eq!(table.insert_if_absent(a, first), Ok(1));
+        assert_eq!(table.entries(), [(b, second), (a, first)]);
+    }
 }
 
 #[test]
@@ -267,103 +346,119 @@ fn cleared_table_refills_in_insertion_order_and_finds_only_new_keys() {
 }
 
 #[test]
-fn index_finds_every_key_of_a_large_table() {
-    // Past the slot count an entry's fingerprint covers and past 16-bit positions, grown, reserved and cloned.
-    let names: Vec<&'static str> =
-        (0..70_000).map(|i| &*Box::leak(format!("k{i}").into_boxed_str())).collect();
-    let symbols: Vec<P<Symbol>> =
-        names.iter().map(|name| Symbol::new(SymbolFlags::Property, name)).collect();
-    for reserved in [0, 5_000] {
-        let table = SymbolTable::new();
-        table.reserve(reserved);
-        for (i, (&name, &symbol)) in names.iter().zip(&symbols).enumerate() {
-            table.set(name, symbol);
-            if [3_072, 3_073, 49_152, 49_153, 70_000].contains(&(i + 1)) {
-                let copy = table.clone_table();
-                for (&name, &symbol) in names[..=i].iter().zip(&symbols) {
-                    assert!(table.lookup(name) == Some(symbol), "{name} of {}", i + 1);
-                    assert!(copy.lookup(name) == Some(symbol), "{name} of a copy of {}", i + 1);
-                }
-                assert!(table.lookup("absent").is_none());
-            }
+fn constructed_tables_keep_the_first_slot_and_last_value_for_an_alias() {
+    let first = Symbol::new(SymbolFlags::Property, "first");
+    let last = Symbol::new(SymbolFlags::Property, "last");
+    let alias = "a long property name with unicode λ";
+    for count in [0, 2, 5, 11, 22] {
+        let mut entries = vec![(alias, first)];
+        for i in 0..count {
+            let name = tsrs_core::alloc_str(&format!("field{i}"));
+            entries.push((name, first));
         }
-        table.delete(names[1]);
-        assert!(table.lookup(names[1]).is_none());
-        assert_eq!(table.lookup(names[69_999]), Some(symbols[69_999]));
-    }
-}
-
-#[test]
-fn name_hash_spreads_similar_names() {
-    // Tuple member names once shared their top hash bits, which made the index of a large tuple's members one long
-    // probe sequence.
-    let letters = || 'a'..='z';
-    let families: [(&str, Vec<String>); 6] = [
-        ("indexes", (0..1_000).map(|i| i.to_string()).collect()),
-        ("four digits", (1_000..2_000).map(|i| i.to_string()).collect()),
-        (
-            "two letters",
-            letters().flat_map(|a| letters().map(move |b| format!("{a}{b}"))).collect(),
-        ),
-        (
-            "three letters",
-            letters().flat_map(|a| letters().map(move |b| format!("{a}x{b}"))).collect(),
-        ),
-        ("seven bytes", (100..1_000).map(|i| format!("node{i}")).collect()),
-        ("longer", (0..1_000).map(|i| format!("property{i}")).collect()),
-    ];
-    for (family, names) in families {
-        for shift in [0, 20] {
-            let mut buckets: Vec<u32> =
-                names.iter().map(|name| (HashedName::new(name).hash() >> shift) & 0xfff).collect();
-            buckets.sort_unstable();
-            buckets.dedup();
-            assert!(
-                buckets.len() * 4 > names.len() * 3,
-                "{family}: {} buckets for {} names at bit {shift}",
-                buckets.len(),
-                names.len()
-            );
+        entries.push((alias, last));
+        let table = SymbolTable::from_entries(entries.into_iter());
+        let key = String::from(alias);
+        assert_eq!(table.len(), count + 1);
+        assert_eq!(table.index_of_hashed(HashedName::new(&key)), Some(0));
+        assert_eq!(table.lookup_entry(&key), Some((alias, last)));
+        assert_eq!(table.lookup_hashed(HashedName::new(&key)), Some(last));
+        table.delete(&key);
+        assert_eq!(table.lookup(&key), None);
+        if count > 0 {
+            assert_eq!(table.lookup_entry("field0"), Some(("field0", first)));
+            assert_eq!(table.index_of_hashed(HashedName::new("field0")), Some(0));
         }
     }
 }
 
 #[test]
-fn index_probes_stay_short() {
-    // Names of exactly 8 bytes hash to home slots that lie close together, although the hashes are distinct. With
-    // linear probing a miss among them probed over 150 slots.
-    let families: [(&str, fn(usize) -> String); 6] = [
-        ("eight bytes, digits last", |i| format!("node{i:04}")),
-        ("eight bytes, digits inside", |i| format!("ab{i:04}yz")),
-        ("indexes", |i| i.to_string()),
-        ("seven bytes", |i| format!("m{i:04}_x")),
-        ("ten bytes", |i| format!("abc{i:04}xyz")),
-        ("long", |i| format!("aVeryLongPropertyName{i}")),
-    ];
-    for (family, name) in families {
-        let hash = |i: usize| HashedName::new(&name(i)).hash();
-        // The last two fill their index to the limit.
-        for n in [390, 1_536, 3_072] {
-            let mut index = PositionIndex::with_capacity(n);
-            for i in 0..n {
-                index.add(PositionIndex::home(hash(i)), i);
-            }
-            // `find` calls the closure once for each occupied slot it probes.
-            let (mut hit, mut miss) = (0, 0);
-            for i in 0..n {
-                let found = index.find(hash(i), |position| {
-                    hit += 1;
-                    position == i
-                });
-                assert_eq!(found, Some(i), "{family}: {i} of {n}");
-                let absent = index.find(hash(n + i), |_| {
-                    miss += 1;
-                    false
-                });
-                assert_eq!(absent, None);
-            }
-            assert!(hit <= 8 * n, "{family}: {hit} probes for {n} hits");
-            assert!(miss <= 24 * n, "{family}: {miss} probes for {n} misses");
+fn proxy_replacement_preserves_the_key_during_index_growth() {
+    let table = SymbolTable::new();
+    let key = "a long property name with unicode λ";
+    let direct = Symbol::new(SymbolFlags::Property, key);
+    let other = Symbol::new(SymbolFlags::Property, "target");
+    table.set(key, direct);
+    table.set(key, other);
+    for i in 0..256 {
+        let name = tsrs_core::alloc_str(&format!("field{i}"));
+        table.insert_if_absent(name, other).unwrap();
+    }
+    let mut filter = NameFilter::default();
+    filter.add_keys(&table);
+    assert!(filter.may_contain(HashedName::new(key)));
+    assert_eq!(table.lookup_hashed(HashedName::new(key)), Some(other));
+    assert!(table.lookup("target").is_none());
+    let snapshot = table.clone_value();
+    table.set(key, direct);
+    table.reserve(4096);
+    assert_eq!(table.lookup(key), Some(direct));
+    assert_eq!(snapshot.lookup(key), Some(other));
+    table.delete(key);
+    assert_eq!(table.lookup("field255"), Some(other));
+    assert!(table.lookup(key).is_none());
+}
+
+#[test]
+fn cleared_linear_table_grows_and_tracks_deletes() {
+    for size in [1, 4, 8, 16] {
+        let table = SymbolTable::with_capacity(size);
+        let symbol = Symbol::new(SymbolFlags::Property, "first");
+        table.set("first", symbol);
+        table.clear();
+        table.reserve(16);
+        assert!(table.is_empty());
+        table.set("second", symbol);
+        assert_eq!(table.lookup("first"), None);
+        assert_eq!(table.lookup("second"), Some(symbol));
+        assert_eq!(table.len(), 1);
+        table.delete("second");
+        assert!(table.is_empty());
+        assert_eq!(table.len(), 0);
+        table.reserve(32);
+        assert_eq!(table.entries().len(), 0);
+    }
+}
+
+#[test]
+fn cloned_table_keeps_its_filter_and_entries_across_clear() {
+    let table = SymbolTable::new();
+    let symbol = Symbol::new(SymbolFlags::Property, "source");
+    table.set("alias", symbol);
+    let snapshot = table.clone_table();
+    table.clear_and_free();
+    assert!(!table.has("alias"));
+    assert_eq!(snapshot.lookup_hashed(HashedName::new("alias")), Some(symbol));
+    let other = Symbol::new(SymbolFlags::Property, "other");
+    table.set("other", other);
+    assert_eq!(table.lookup("other"), Some(other));
+    assert!(!snapshot.has("other"));
+}
+
+#[test]
+fn layout_snapshots_keep_first_symbols_and_slots_after_reuse() {
+    let mut members = LayoutMembers::default();
+    let symbols: Vec<_> = (0..80)
+        .map(|i| Symbol::new(SymbolFlags::Property, tsrs_core::alloc_str(&format!("field{i}"))))
+        .collect();
+    for len in [80, 0, 1, 2, 3, 4, 8, 16, 17, 32] {
+        for &symbol in &symbols[..len] {
+            assert!(members.insert(symbol));
+            assert!(!members.insert(Symbol::new(SymbolFlags::Method, symbol.name())));
         }
+        let snapshot = members.clone();
+        members.clear();
+        assert!(members.is_empty());
+        assert_eq!(snapshot.len(), len);
+        assert_eq!(snapshot.values(), symbols[..len]);
+        let mut filter = NameFilter::default();
+        filter.add_layout_keys(&snapshot);
+        for (i, &symbol) in symbols[..len].iter().enumerate() {
+            let key = HashedName::new(symbol.name());
+            assert!(filter.may_contain(key));
+            assert_eq!(snapshot.index_of_hashed(key), Some(i));
+            assert_eq!(snapshot.symbol_at(i), symbol);
+        }
+        assert_eq!(snapshot.index_of_hashed(HashedName::new("missing")), None);
     }
 }

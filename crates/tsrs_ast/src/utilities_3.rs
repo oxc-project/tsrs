@@ -1442,7 +1442,7 @@ pub fn is_whitespace_only_jsx_text(node: P<Node>) -> bool {
 // utilities.go:3056
 pub fn for_each_child_and_jsdoc(
     node: P<Node>,
-    source_file: &'static SourceFile,
+    source_file: &SourceFile,
     v: &mut dyn FnMut(P<Node>) -> bool,
 ) -> bool {
     if node.jsdoc(Some(source_file)).iter().any(|&jsdoc| v(jsdoc)) {

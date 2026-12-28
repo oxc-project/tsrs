@@ -802,7 +802,8 @@ fn content_mapper_package_manifest_change_reloads_config() {
     session.get_language_service(&ctx, &main).unwrap();
     let configured_project = session.snapshot().get_default_project(&main);
     assert!(configured_project.is_some());
-    let mappers = configured_project.unwrap().command_line.unwrap().get().content_mappers();
+    let command_line = configured_project.unwrap().command_line.unwrap();
+    let mappers = command_line.content_mappers();
     assert_eq!(mappers.len(), 1);
     assert_eq!(mappers[0].package_directory, "/home/mapper");
     session.wait_for_background_tasks();
@@ -889,7 +890,8 @@ fn relative_symlinked_content_mapper_package_manifest_change_reloads_config() {
     session.get_language_service(&ctx, &main).unwrap();
     let configured_project = session.snapshot().get_default_project(&main);
     assert!(configured_project.is_some());
-    let mappers = configured_project.unwrap().command_line.unwrap().get().content_mappers();
+    let command_line = configured_project.unwrap().command_line.unwrap();
+    let mappers = command_line.content_mappers();
     assert_eq!(mappers.len(), 1);
     assert_eq!(mappers[0].package_directory, "/home/mapper");
     session.wait_for_background_tasks();

@@ -118,7 +118,7 @@ impl Api {
 fn handle(node: P<Node>) -> String {
     let file = tsrs_ast::get_source_file_of_node(node).unwrap();
     let table = tsrs_api_codec::build_node_index_table(file.get());
-    format!("{}.#{}", table.get_index(node), get_node_id(file.as_node()).0)
+    format!("{}.#{}", table.get_index(get_node_id(node)), get_node_id(file.as_node()).0)
 }
 
 fn reference(symbol: &Value) -> String {

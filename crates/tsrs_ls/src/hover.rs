@@ -674,7 +674,7 @@ const CLASSIFIED_NODE_BUILDER_FLAGS: Flags = Flags::IgnoreErrors
 // receives the checker first (PORTING.md callback rule).
 struct QuickInfoWriter {
     dpw: DisplayPartsWriter,
-    display_emit_context: Cell<Option<P<printer::EmitContext>>>,
+    display_emit_context: std::cell::OnceCell<std::rc::Rc<printer::EmitContext>>,
     vs_capability: bool,
     vc: P<VerbosityContext>,
     source_file: Option<P<SourceFile>>,
@@ -693,13 +693,8 @@ fn node_builder_flags(flags: TypeFormatFlags) -> Flags {
 }
 
 impl QuickInfoWriter {
-    fn emit_context(&self) -> P<printer::EmitContext> {
-        if let Some(context) = self.display_emit_context.get() {
-            return context;
-        }
-        let context = printer::new_emit_context();
-        self.display_emit_context.set(Some(context));
-        context
+    fn emit_context(&self) -> std::rc::Rc<printer::EmitContext> {
+        std::rc::Rc::clone(self.display_emit_context.get_or_init(printer::new_emit_context))
     }
 
     // writeTypeClassified writes a type to dpw with proper classification (punctuation, symbols, keywords).
@@ -721,7 +716,8 @@ impl QuickInfoWriter {
         let emit_context = self.emit_context();
         let id_to_symbol: P<RefCell<FxHashMap<P<Node>, P<Symbol>>>> =
             P::new(RefCell::new(FxHashMap::default()));
-        let nb = checker::new_node_builder_ex(c, emit_context, Some(id_to_symbol));
+        let nb =
+            checker::new_node_builder_ex(c, std::rc::Rc::clone(&emit_context), Some(id_to_symbol));
         let combined_flags = node_builder_flags(flags);
         let Some(type_node) =
             nb.type_to_type_node(c, t, enclosing, combined_flags, InternalFlags::None, None)
@@ -768,7 +764,8 @@ impl QuickInfoWriter {
         let emit_context = self.emit_context();
         let id_to_symbol: P<RefCell<FxHashMap<P<Node>, P<Symbol>>>> =
             P::new(RefCell::new(FxHashMap::default()));
-        let nb = checker::new_node_builder_ex(c, emit_context, Some(id_to_symbol));
+        let nb =
+            checker::new_node_builder_ex(c, std::rc::Rc::clone(&emit_context), Some(id_to_symbol));
         let combined_flags = node_builder_flags(flags);
         let Some(sig_node) = nb.signature_to_signature_declaration(
             c,
@@ -1467,7 +1464,7 @@ pub fn get_quick_info_and_declaration_at_location(
     let source_file = ast::get_source_file_of_node(node);
 
     let mut w = QuickInfoWriter {
-        display_emit_context: Cell::new(None),
+        display_emit_context: std::cell::OnceCell::new(),
         dpw,
         vs_capability,
         vc,

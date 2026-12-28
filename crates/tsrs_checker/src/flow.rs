@@ -69,17 +69,16 @@ impl Checker {
 
     // flow.go:52
     #[inline]
-    fn get_flow_state(&mut self) -> P<FlowState> {
-        let f = match self.free_flow_state {
-            Some(f) => f,
-            None => new_flow_state(),
+    fn get_flow_state(&mut self) -> Box<FlowState> {
+        let Some(mut f) = self.free_flow_state.take() else {
+            return new_flow_state();
         };
-        self.free_flow_state = f.next.get();
+        self.free_flow_state = f.next.take();
         f
     }
 
     // flow.go:61
-    fn put_flow_state(&mut self, f: P<FlowState>) {
+    fn put_flow_state(&mut self, mut f: Box<FlowState>) {
         f.reference.set(None);
         f.declared_type.set(None);
         f.initial_type.set(None);
@@ -94,7 +93,7 @@ impl Checker {
         f.memo_faithful.set(false);
         f.impure_shared.set(0);
         f.reduce_depth.set(0);
-        f.next.set(self.free_flow_state);
+        f.next = self.free_flow_state.take();
         self.free_flow_state = Some(f);
     }
 }
@@ -211,11 +210,11 @@ impl Checker {
             crate::workcensus::CKey::OptNode(census_container)
         });
         if self.flow_memo.mode != FlowMemoMode::Off {
-            self.flow_memo_key(f);
+            self.flow_memo_key(&f);
         }
         // A nested walk counts its depth from 0: its frames' heights are not this frame's.
         let saved_height = self.flow_memo.save_height();
-        let mut flow_type = self.get_type_at_flow_node(f, flow_node);
+        let mut flow_type = self.get_type_at_flow_node(&f, flow_node);
         if f.memo_aborted.get() {
             // The walk used memo results and then reached the depth limit. Go's walk computes those sub-walks and
             // keeps their shared nodes in sharedFlows, so it may not be this deep here: walk again without the memo.
@@ -225,7 +224,7 @@ impl Checker {
             f.memo_faithful.set(true);
             f.impure_shared.set(0);
             f.depth.set(0);
-            flow_type = self.get_type_at_flow_node(f, flow_node);
+            flow_type = self.get_type_at_flow_node(&f, flow_node);
         }
         self.flow_memo.restore_height(saved_height);
         let evolved_type = flow_type.t.unwrap();
@@ -289,7 +288,7 @@ impl Checker {
     }
 
     // flow.go:117
-    fn get_type_at_flow_node(&mut self, f: P<FlowState>, flow: P<FlowNode>) -> FlowType {
+    fn get_type_at_flow_node(&mut self, f: &FlowState, flow: P<FlowNode>) -> FlowType {
         let entry_flow = flow;
         let mut flow = flow;
         if f.depth.get() == FLOW_DEPTH_LIMIT {
@@ -454,7 +453,7 @@ impl Checker {
     #[inline(always)]
     fn get_type_at_flow_node_step(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         flow: P<FlowNode>,
         flags: FlowFlags,
     ) -> FlowStep {
@@ -533,8 +532,8 @@ impl Checker {
     /// Replays sub-walks that hit the memo so far before descending past a reduce label: Go populates `sharedFlows`
     /// for those shared nodes without the label and reuses them below. Loop types along the way are already cached,
     /// so this is short; restarting the whole walk would miss nodes inside loops where Go recorded incomplete types.
-    fn flow_memo_catch_up(&mut self, f: P<FlowState>) {
-        let answered = f.memo_used.take();
+    fn flow_memo_catch_up(&mut self, f: &FlowState) {
+        let answered = f.memo_used.replace(Vec::new());
         if answered.is_empty() {
             return;
         }
@@ -555,7 +554,7 @@ impl Checker {
     /// pass the type on).
     fn flow_memo_at_node(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         entry_flow: P<FlowNode>,
         flow: P<FlowNode>,
         flags: FlowFlags,
@@ -582,7 +581,7 @@ impl Checker {
 
     fn flow_memo_lookup(
         &self,
-        f: P<FlowState>,
+        f: &FlowState,
         flow: P<FlowNode>,
         key: u128,
         entry_depth: u32,
@@ -621,7 +620,7 @@ impl Checker {
     /// iterated past (the type is the same at all of them; so is the height, iteration adds no depth).
     fn flow_memo_fill(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         memo: FrameMemo,
         entry_flow: P<FlowNode>,
         final_flow: P<FlowNode>,
@@ -662,7 +661,7 @@ impl Checker {
     #[inline(always)]
     fn flow_memo_shadow_settle(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         memo: FrameMemo,
         entry_depth: u32,
         t: FlowType,
@@ -676,7 +675,7 @@ impl Checker {
     #[cold]
     fn flow_memo_shadow_settle_hits(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         memo: FrameMemo,
         entry_depth: u32,
         t: FlowType,
@@ -691,7 +690,7 @@ impl Checker {
     #[cold]
     fn flow_memo_shadow_check(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         entry_depth: u32,
         t: FlowType,
         taint: FrameTaint,
@@ -724,7 +723,7 @@ impl Checker {
     }
 
     /// Shadow mode: the walk's full memo key in `flow_memo.key_buf`.
-    fn flow_memo_shadow_key_bytes(&mut self, f: P<FlowState>) {
+    fn flow_memo_shadow_key_bytes(&mut self, f: &FlowState) {
         let mut buf = std::mem::take(&mut self.flow_memo.key_buf);
         let ok = self.serialize_flow_memo_key(&mut buf, f);
         assert!(ok, "TSRS_FLOW_MEMO=shadow: a keyed walk's key does not serialize");
@@ -734,8 +733,8 @@ impl Checker {
 
 #[cold]
 #[inline(never)]
-fn new_flow_state() -> P<FlowState> {
-    P::new(FlowState::default())
+fn new_flow_state() -> Box<FlowState> {
+    Box::default()
 }
 
 /// The shared nodes that one `isReachableFlowNode` walk found unreachable under reduce labels. Go caches reachability
@@ -774,7 +773,7 @@ fn get_branch_label_antecedents(
 
 impl Checker {
     // flow.go:220
-    fn get_type_at_flow_assignment(&mut self, f: P<FlowState>, flow: P<FlowNode>) -> FlowType {
+    fn get_type_at_flow_assignment(&mut self, f: &FlowState, flow: P<FlowNode>) -> FlowType {
         let node = flow.node().unwrap();
         // Assignments only narrow the computed type if the declared type is a union type. Thus, we
         // only need to evaluate the assigned type if the declared type is a union type.
@@ -853,7 +852,7 @@ impl Checker {
     }
 
     // flow.go:276
-    fn get_initial_or_assigned_type(&mut self, f: P<FlowState>, flow: P<FlowNode>) -> P<Type> {
+    fn get_initial_or_assigned_type(&mut self, f: &FlowState, flow: P<FlowNode>) -> P<Type> {
         let node = flow.node().unwrap();
         let t = if ast::is_variable_declaration(node) || ast::is_binding_element(node) {
             self.get_initial_type(node)
@@ -871,7 +870,7 @@ impl Checker {
 
     /// `isConstantReference(f.reference)`. For an access expression it reads the property symbol that the reference
     /// node resolved to, which another reference with the same key may not share.
-    fn is_constant_reference_of_walk(&mut self, f: P<FlowState>) -> bool {
+    fn is_constant_reference_of_walk(&mut self, f: &FlowState) -> bool {
         let reference = f.ref_node();
         if ast::is_access_expression(reference) {
             self.flow_memo.taint_reference(f.walk_floor.get());
@@ -890,26 +889,26 @@ impl Checker {
     }
 
     // flow.go:288
-    fn get_type_at_flow_call(&mut self, f: P<FlowState>, flow: P<FlowNode>) -> FlowType {
+    fn get_type_at_flow_call(&mut self, f: &FlowState, flow: P<FlowNode>) -> FlowType {
         let node = flow.node().unwrap();
         let signature = self.get_effects_signature(node);
         if let Some(signature) = signature {
             let predicate = self.get_type_predicate_of_signature(signature);
             if let Some(predicate) = predicate
-                && (predicate.kind.get() == TypePredicateKind::AssertsThis
-                    || predicate.kind.get() == TypePredicateKind::AssertsIdentifier)
+                && (predicate.kind == TypePredicateKind::AssertsThis
+                    || predicate.kind == TypePredicateKind::AssertsIdentifier)
             {
                 let flow_type = self.get_type_at_flow_node(f, flow.antecedent().unwrap());
                 if f.memo_aborted.get() {
                     return flow_type;
                 }
                 let t = self.finalize_evolving_array_type(flow_type.t.unwrap());
-                let parameter_index = predicate.parameter_index.get();
-                let narrowed_type = if predicate.t.get().is_some() {
+                let parameter_index = predicate.parameter_index;
+                let narrowed_type = if predicate.t.is_some() {
                     self.narrow_type_by_type_predicate(
                         f, t, predicate, node, true, /*assumeTrue*/
                     )
-                } else if predicate.kind.get() == TypePredicateKind::AssertsIdentifier
+                } else if predicate.kind == TypePredicateKind::AssertsIdentifier
                     && parameter_index
                         .is_some_and(|parameter_index| parameter_index < node.arguments().len())
                 {
@@ -932,7 +931,7 @@ impl Checker {
     // flow.go:316
     fn narrow_type_by_type_predicate(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         t: P<Type>,
         predicate: P<TypePredicate>,
         call_expression: P<Node>,
@@ -940,7 +939,7 @@ impl Checker {
     ) -> P<Type> {
         let mut t = t;
         // Don't narrow from 'any' if the predicate type is exactly 'Object' or 'Function'
-        if let Some(predicate_type) = predicate.t.get()
+        if let Some(predicate_type) = predicate.t
             && !(is_type_any(Some(t))
                 && (predicate_type == self.global_object_type
                     || predicate_type == self.global_function_type))
@@ -984,7 +983,7 @@ impl Checker {
     }
 
     // flow.go:338
-    fn narrow_type_by_assertion(&mut self, f: P<FlowState>, t: P<Type>, expr: P<Node>) -> P<Type> {
+    fn narrow_type_by_assertion(&mut self, f: &FlowState, t: P<Type>, expr: P<Node>) -> P<Type> {
         let node = ast::skip_parentheses(expr);
         if node.kind() == Kind::FalseKeyword {
             return self.unreachable_never_type;
@@ -1005,7 +1004,7 @@ impl Checker {
     }
 
     // flow.go:354
-    fn get_type_at_flow_condition(&mut self, f: P<FlowState>, flow: P<FlowNode>) -> FlowType {
+    fn get_type_at_flow_condition(&mut self, f: &FlowState, flow: P<FlowNode>) -> FlowType {
         let flow_type = self.get_type_at_flow_node(f, flow.antecedent().unwrap());
         if f.memo_aborted.get() || flow_type.t.unwrap().flags().intersects(TypeFlags::Never) {
             return flow_type;
@@ -1032,7 +1031,7 @@ impl Checker {
     // flow.go:377
     fn narrow_type(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         t: P<Type>,
         expr: P<Node>,
         assume_true: bool,
@@ -1117,7 +1116,7 @@ impl Checker {
     // flow.go:415
     fn narrow_type_by_optionality(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         t: P<Type>,
         expr: P<Node>,
         assume_present: bool,
@@ -1151,7 +1150,7 @@ impl Checker {
     // flow.go:428
     fn narrow_type_by_truthiness(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         t: P<Type>,
         expr: P<Node>,
         assume_true: bool,
@@ -1184,7 +1183,7 @@ impl Checker {
     // flow.go:444
     fn narrow_type_by_call_expression(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         t: P<Type>,
         call_expression: P<Node>,
         assume_true: bool,
@@ -1198,8 +1197,8 @@ impl Checker {
                 }
             }
             if let Some(predicate) = predicate
-                && (predicate.kind.get() == TypePredicateKind::This
-                    || predicate.kind.get() == TypePredicateKind::Identifier)
+                && (predicate.kind == TypePredicateKind::This
+                    || predicate.kind == TypePredicateKind::Identifier)
             {
                 return self.narrow_type_by_type_predicate(
                     f,
@@ -1238,7 +1237,7 @@ impl Checker {
     // flow.go:469
     fn narrow_type_by_binary_expression(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         t: P<Type>,
         expr: P<Node>,
         assume_true: bool,
@@ -1499,7 +1498,7 @@ impl Checker {
     // flow.go:614
     fn narrow_type_by_typeof(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         t: P<Type>,
         type_of_expr: P<Node>,
         operator: Kind,
@@ -1631,7 +1630,7 @@ impl Checker {
         facts: TypeFacts,
     ) -> P<Type> {
         self.map_type(t, move |c, t| {
-            if c.is_type_related_to(t, implied_type, c.strict_subtype_relation) {
+            if c.is_type_related_to(t, implied_type, Relation::StrictSubtype) {
                 if c.has_type_facts(t, facts) {
                     return Some(t);
                 }
@@ -1726,7 +1725,7 @@ impl Checker {
     }
 
     // flow.go:750
-    fn is_matching_constructor_reference(&mut self, f: P<FlowState>, expr: P<Node>) -> bool {
+    fn is_matching_constructor_reference(&mut self, f: &FlowState, expr: P<Node>) -> bool {
         let mut name: Option<P<Node>> = None;
         if ast::is_property_access_expression(expr) {
             name = expr.name();
@@ -1811,7 +1810,7 @@ impl Checker {
     // flow.go:806
     fn narrow_type_by_boolean_comparison(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         t: P<Type>,
         expr: P<Node>,
         bool_value: P<Node>,
@@ -1827,7 +1826,7 @@ impl Checker {
     // flow.go:811
     fn narrow_type_by_instanceof(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         t: P<Type>,
         expr: P<Node>,
         assume_true: bool,
@@ -1856,12 +1855,12 @@ impl Checker {
             predicate = self.get_type_predicate_of_signature(signature);
         }
         if let Some(predicate) = predicate
-            && predicate.kind.get() == TypePredicateKind::Identifier
-            && predicate.parameter_index.get() == Some(0)
+            && predicate.kind == TypePredicateKind::Identifier
+            && predicate.parameter_index == Some(0)
         {
             return self.get_narrowed_type(
                 t,
-                predicate.t.get().unwrap(),
+                predicate.t.unwrap(),
                 assume_true,
                 true, /*checkDerived*/
             );
@@ -2046,7 +2045,7 @@ impl Checker {
     // flow.go:982
     fn narrow_type_by_private_identifier_in_in_expression(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         t: P<Type>,
         expr: P<Node>,
         assume_true: bool,
@@ -2071,7 +2070,7 @@ impl Checker {
     // flow.go:1001
     fn narrow_type_by_in_keyword(
         &mut self,
-        _f: P<FlowState>,
+        _f: &FlowState,
         t: P<Type>,
         name_type: P<Type>,
         assume_true: bool,
@@ -2121,7 +2120,7 @@ impl Checker {
     // flow.go:1032
     fn narrow_type_by_optional_chain_containment(
         &mut self,
-        _f: P<FlowState>,
+        _f: &FlowState,
         t: P<Type>,
         operator: Kind,
         value: P<Node>,
@@ -2159,7 +2158,7 @@ impl Checker {
     }
 
     // flow.go:1059
-    fn get_type_at_switch_clause(&mut self, f: P<FlowState>, flow: P<FlowNode>) -> FlowType {
+    fn get_type_at_switch_clause(&mut self, f: &FlowState, flow: P<FlowNode>) -> FlowType {
         let data = flow.node().unwrap();
         let expr = ast::skip_parentheses(
             data.as_flow_switch_clause_data().switch_statement.expression().unwrap(),
@@ -2313,7 +2312,7 @@ impl Checker {
     // flow.go:1187
     fn narrow_type_by_switch_on_true(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         t: P<Type>,
         data: P<Node>,
     ) -> P<Type> {
@@ -2422,7 +2421,7 @@ impl Checker {
     // flow.go:1253
     fn get_type_at_flow_branch_label(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         _flow: P<FlowNode>,
         antecedents: P<FlowList>,
     ) -> FlowType {
@@ -2515,7 +2514,7 @@ impl Checker {
     // flow.go:1314
     fn get_union_or_evolving_array_type(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         types: &[P<Type>],
         subtype_reduction: UnionReduction,
     ) -> P<Type> {
@@ -2542,7 +2541,7 @@ impl Checker {
     }
 
     // flow.go:1325
-    fn get_type_at_flow_loop_label(&mut self, f: P<FlowState>, flow: P<FlowNode>) -> FlowType {
+    fn get_type_at_flow_loop_label(&mut self, f: &FlowState, flow: P<FlowNode>) -> FlowType {
         if f.ref_key.get().is_zero() {
             let ref_key = self.get_flow_reference_key(f);
             f.ref_key.set(ref_key);
@@ -2656,7 +2655,7 @@ impl Checker {
     }
 
     // flow.go:1404
-    fn get_type_at_flow_array_mutation(&mut self, f: P<FlowState>, flow: P<FlowNode>) -> FlowType {
+    fn get_type_at_flow_array_mutation(&mut self, f: &FlowState, flow: P<FlowNode>) -> FlowType {
         if f.declared() == self.auto_type || f.declared() == self.auto_array_type {
             let node = flow.node().unwrap();
             let expr = if ast::is_call_expression(node) {
@@ -2707,7 +2706,7 @@ impl Checker {
     // flow.go:1436
     fn get_discriminant_property_access(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         expr: P<Node>,
         computed_type: P<Type>,
     ) -> Option<P<Node>> {
@@ -2740,7 +2739,7 @@ impl Checker {
     // flow.go:1457
     fn get_candidate_discriminant_property_access(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         expr: P<Node>,
     ) -> Option<P<Node>> {
         let reference = f.ref_node();
@@ -2938,7 +2937,7 @@ impl Checker {
     }
 
     // flow.go:1573
-    fn get_final_array_type(&mut self, t: &'static EvolvingArrayType) -> P<Type> {
+    fn get_final_array_type(&mut self, t: &EvolvingArrayType) -> P<Type> {
         if t.final_array_type.get().is_none() {
             let final_array_type = self.create_final_array_type(t.element_type.get().unwrap());
             t.final_array_type.set(Some(final_array_type));
@@ -3210,7 +3209,7 @@ impl Checker {
     // leftmost identifier followed by zero or more property names separated by dots.
     // The result is nonDottedNameCacheKey if the reference isn't a dotted name.
     // flow.go:1657
-    fn get_flow_reference_key(&mut self, f: P<FlowState>) -> CacheHashKey {
+    fn get_flow_reference_key(&mut self, f: &FlowState) -> CacheHashKey {
         let mut b = KeyBuilder::default();
         if self.write_flow_cache_key(
             &mut b,
@@ -3452,9 +3451,9 @@ impl Checker {
 // flow.go:1782
 fn try_get_name_from_type(t: P<Type>) -> (String, bool) {
     if t.flags().intersects(TypeFlags::UniqueESSymbol) {
-        return (t.as_unique_es_symbol_type().name.get().to_string(), true);
+        return (t.as_unique_es_symbol_type().name().to_string(), true);
     } else if t.flags().intersects(TypeFlags::StringOrNumberLiteral) {
-        return (evaluator::any_to_string(t.as_literal_type().value.get().unwrap()), true);
+        return (evaluator::any_to_string(t.as_literal_type().value().unwrap()), true);
     }
     (String::new(), false)
 }
@@ -3485,7 +3484,7 @@ impl Checker {
     fn get_literal_property_name_text(&mut self, name: P<Node>) -> (String, bool) {
         let t = self.get_literal_type_from_property_name(name);
         if t.flags().intersects(TypeFlags::StringLiteral | TypeFlags::NumberLiteral) {
-            return (evaluator::any_to_string(t.as_literal_type().value.get().unwrap()), true);
+            return (evaluator::any_to_string(t.as_literal_type().value().unwrap()), true);
         }
         (String::new(), false)
     }
@@ -3691,23 +3690,27 @@ fn is_coercible_under_double_equals(source: P<Type>, target: P<Type>) -> bool {
 impl Checker {
     // flow.go:1933
     fn is_exhaustive_switch_statement(&mut self, node: P<Node>) -> bool {
-        let links = self.switch_statement_links.get(node);
-        if links.exhaustive_state.get() == ExhaustiveState::Unknown {
+        let links = self.switch_statement_links.ensure(node);
+        if self.switch_statement_links[links].exhaustive_state.get() == ExhaustiveState::Unknown {
             // Indicate resolution is in process
-            links.exhaustive_state.set(ExhaustiveState::Computing);
+            self.switch_statement_links[links].exhaustive_state.set(ExhaustiveState::Computing);
             let is_exhaustive = self.compute_exhaustive_switch_statement(node);
-            if links.exhaustive_state.get() == ExhaustiveState::Computing {
-                links.exhaustive_state.set(if is_exhaustive {
+            if self.switch_statement_links[links].exhaustive_state.get()
+                == ExhaustiveState::Computing
+            {
+                self.switch_statement_links[links].exhaustive_state.set(if is_exhaustive {
                     ExhaustiveState::True
                 } else {
                     ExhaustiveState::False
                 });
             }
-        } else if links.exhaustive_state.get() == ExhaustiveState::Computing {
+        } else if self.switch_statement_links[links].exhaustive_state.get()
+            == ExhaustiveState::Computing
+        {
             // Resolve circularity to false
-            links.exhaustive_state.set(ExhaustiveState::False);
+            self.switch_statement_links[links].exhaustive_state.set(ExhaustiveState::False);
         }
-        links.exhaustive_state.get() == ExhaustiveState::True
+        self.switch_statement_links[links].exhaustive_state.get() == ExhaustiveState::True
     }
 
     // flow.go:1949
@@ -3807,15 +3810,15 @@ impl Checker {
 
     // flow.go:2026
     fn get_switch_clause_types(&mut self, node: P<Node>) -> Vec<P<Type>> {
-        let links = self.switch_statement_links.get(node);
-        if !links.switch_types_computed.get() {
+        let links = self.switch_statement_links.ensure(node);
+        if !self.switch_statement_links[links].switch_types_computed.get() {
             let clauses = node.as_switch_statement().case_block.as_case_block().clauses.nodes();
             let mut types = Vec::with_capacity(clauses.len());
             types.extend(clauses.iter().map(|&clause| self.get_type_of_switch_clause(clause)));
-            links.switch_types.set(alloc_vec(types));
-            links.switch_types_computed.set(true);
+            self.switch_statement_links[links].switch_types.set(alloc_vec(types));
+            self.switch_statement_links[links].switch_types_computed.set(true);
         }
-        links.switch_types.get().to_vec()
+        self.switch_statement_links[links].switch_types.get().to_vec()
     }
 
     // flow.go:2040
@@ -3829,9 +3832,8 @@ impl Checker {
 
     // flow.go:2047
     pub(crate) fn get_effects_signature(&mut self, node: P<Node>) -> Option<P<Signature>> {
-        let links = self.signature_links.get(node);
-        let effects_signature = links.effects_signature(node);
-        let mut signature = effects_signature.get();
+        let links = self.signature_links.ensure(node);
+        let mut signature = self.signature_links[links].effects_signature(node).get();
         if signature.is_none() {
             // A call expression parented by an expression statement is a potential assertion. Other call
             // expressions are potential type predicate function calls. In order to avoid triggering
@@ -3874,7 +3876,7 @@ impl Checker {
             {
                 signature = Some(self.unknown_signature);
             }
-            effects_signature.set(signature);
+            self.signature_links[links].effects_signature(node).set(signature);
         }
         if signature == Some(self.unknown_signature) {
             return None;
@@ -4299,7 +4301,7 @@ impl Checker {
             return prop_type;
         }
         if let Some(index_info) = self.get_applicable_index_info_for_name(t, &text) {
-            return self.include_undefined_in_index_signature(index_info.value_type.get().unwrap());
+            return self.include_undefined_in_index_signature(index_info.value_type.unwrap());
         }
         self.error_type
     }
@@ -4403,11 +4405,11 @@ impl Checker {
         predicate: P<TypePredicate>,
         call_expression: P<Node>,
     ) -> Option<P<Node>> {
-        if predicate.kind.get() == TypePredicateKind::Identifier
-            || predicate.kind.get() == TypePredicateKind::AssertsIdentifier
+        if predicate.kind == TypePredicateKind::Identifier
+            || predicate.kind == TypePredicateKind::AssertsIdentifier
         {
             let arguments = call_expression.arguments();
-            let parameter_index = predicate.parameter_index.get();
+            let parameter_index = predicate.parameter_index;
             if let Some(parameter_index) =
                 parameter_index.filter(|&parameter_index| parameter_index < arguments.len())
             {
@@ -4432,12 +4434,14 @@ impl Checker {
         let access_name =
             if symbol_name.starts_with(&format!("{}#", ast::INTERNAL_SYMBOL_NAME_PREFIX)) {
                 let start = symbol_name.find('@').map_or(0, |i| i + 1);
-                self.factory.new_private_identifier(alloc_str(&symbol_name[start..]))
+                crate::checker::checker_factory()
+                    .new_private_identifier(alloc_str(&symbol_name[start..]))
             } else {
-                self.factory.new_identifier(symbol_name)
+                crate::checker::checker_factory().new_identifier(symbol_name)
             };
-        let this_keyword = self.factory.new_keyword_expression(Kind::ThisKeyword);
-        let reference = self.factory.new_property_access_expression(
+        let this_keyword =
+            crate::checker::checker_factory().new_keyword_expression(Kind::ThisKeyword);
+        let reference = crate::checker::checker_factory().new_property_access_expression(
             this_keyword,
             None,
             access_name,
@@ -4475,13 +4479,15 @@ impl Checker {
         let access_name =
             if symbol_name.starts_with(&format!("{}#", ast::INTERNAL_SYMBOL_NAME_PREFIX)) {
                 let start = symbol_name.find('@').map_or(0, |i| i + 1);
-                self.factory.new_private_identifier(alloc_str(&symbol_name[start..]))
+                crate::checker::checker_factory()
+                    .new_private_identifier(alloc_str(&symbol_name[start..]))
             } else {
-                self.factory.new_identifier(symbol_name)
+                crate::checker::checker_factory().new_identifier(symbol_name)
             };
         if let Some(result) = static_blocks.iter().find_map(|&static_block| {
-            let this_keyword = self.factory.new_keyword_expression(Kind::ThisKeyword);
-            let reference = self.factory.new_property_access_expression(
+            let this_keyword =
+                crate::checker::checker_factory().new_keyword_expression(Kind::ThisKeyword);
+            let reference = crate::checker::checker_factory().new_property_access_expression(
                 this_keyword,
                 None,
                 access_name,
@@ -4589,11 +4595,11 @@ impl Checker {
                 let node = flow.node().unwrap();
                 if let Some(signature) = self.get_effects_signature(node) {
                     if let Some(predicate) = self.get_type_predicate_of_signature(signature)
-                        && predicate.kind.get() == TypePredicateKind::AssertsIdentifier
-                        && predicate.t.get().is_none()
+                        && predicate.kind == TypePredicateKind::AssertsIdentifier
+                        && predicate.t.is_none()
                     {
                         let arguments = node.arguments();
-                        let parameter_index = predicate.parameter_index.get();
+                        let parameter_index = predicate.parameter_index;
                         if let Some(parameter_index) = parameter_index
                             .filter(|&parameter_index| parameter_index < arguments.len())
                             && Self::is_false_expression(arguments[parameter_index])
@@ -4642,7 +4648,8 @@ impl Checker {
             } else if flags.intersects(FlowFlags::SwitchClause) {
                 // The control flow path representing an unmatched value in a switch statement with
                 // no default clause is unreachable if the switch statement is exhaustive.
-                let data = flow.node().unwrap().as_flow_switch_clause_data();
+                let node = flow.node().unwrap();
+                let data = node.as_flow_switch_clause_data();
                 if data.clause_start == data.clause_end
                     && self.is_exhaustive_switch_statement(data.switch_statement)
                 {
@@ -4697,7 +4704,7 @@ impl Checker {
         no_cache_check: bool,
     ) -> bool {
         let f = self.get_flow_state();
-        let result = self.is_post_super_flow_node_worker(f, flow, no_cache_check);
+        let result = self.is_post_super_flow_node_worker(&f, flow, no_cache_check);
         self.put_flow_state(f);
         result
     }
@@ -4705,7 +4712,7 @@ impl Checker {
     // flow.go:2611
     fn is_post_super_flow_node_worker(
         &mut self,
-        f: P<FlowState>,
+        f: &FlowState,
         flow: P<FlowNode>,
         no_cache_check: bool,
     ) -> bool {

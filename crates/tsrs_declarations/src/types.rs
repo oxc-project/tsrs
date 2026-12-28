@@ -7,8 +7,8 @@
 // diagnostics.go and supplementalreferences.go). Function bodies live in the per-file modules.
 //
 // Conventions (see also docs/CHECKER.md "Node builder" for the checker side):
-// - Transformers, the tracker and its shared state are arena handles (`P<…>`, `&self` methods, `Cell`/`RefCell`
-//   fields), because node visitor callbacks (`Rc<dyn Fn>`) capture them, like Go closures capture `tx`.
+// - The transformer, tracker and shared state are owned by one worker. Visitor callbacks hold weak
+//   references to the transformer so its last owner releases the entire graph.
 // - The checker is reached through `Resolver` (tsrs_transformers/src/resolver.rs); only the symbol tracker's
 //   `track_symbol` / `report_inference_fallback` receive it directly (they run inside node-builder calls, where Go
 //   holds the lock).
@@ -52,10 +52,10 @@ pub struct ThisPropertyAssignmentKey {
 // transform.go:63
 pub struct DeclarationTransformer {
     pub base: Transformer, // Go embeds transformers.Transformer
-    pub(crate) host: &'static dyn DeclarationEmitHost,
+    pub(crate) host: Rc<dyn DeclarationEmitHost>,
     pub(crate) compiler_options: P<CompilerOptions>,
-    pub(crate) tracker: P<SymbolTrackerImpl>,
-    pub(crate) state: P<SymbolTrackerSharedState>,
+    pub(crate) tracker: Rc<SymbolTrackerImpl>,
+    pub(crate) state: Rc<SymbolTrackerSharedState>,
     pub(crate) resolver: Resolver,
     pub(crate) declaration_file_path: String,
 
@@ -94,7 +94,7 @@ pub struct DeclarationTransformer {
 impl DeclarationTransformer {
     // Go's promoted `Transformer` methods and visitor fields. Visitors are handed out as copies (they are stateless).
 
-    pub(crate) fn emit_context(&self) -> P<EmitContext> {
+    pub(crate) fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
@@ -102,7 +102,7 @@ impl DeclarationTransformer {
         self.base.visitor()
     }
 
-    pub(crate) fn factory(&self) -> &'static printer::NodeFactory {
+    pub(crate) fn factory(&self) -> &printer::NodeFactory {
         self.base.factory()
     }
 
@@ -165,7 +165,7 @@ pub(crate) const DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS: nodebuilder::Inte
 // tracker.go:12
 pub struct SymbolTrackerImpl {
     pub(crate) resolver: Resolver,
-    pub(crate) state: P<SymbolTrackerSharedState>,
+    pub(crate) state: Rc<SymbolTrackerSharedState>,
     pub(crate) fallback_stack: RefCell<Vec<Option<P<Node>>>>,
 
     // For detecting class expression self-references during member serialization.
@@ -190,10 +190,6 @@ pub struct SymbolTrackerSharedState {
     pub(crate) strip_internal: bool,
     pub(crate) current_source_file: Cell<Option<P<SourceFile>>>,
     pub(crate) resolver: Resolver,
-    /// Go `reportExpandoFunctionErrors func(node *ast.Node)`, assigned by `NewDeclarationTransformer`. It calls the
-    /// non-locking `GetPropertiesOfContainerFunction`, so it receives the checker (callers outside a node-builder call
-    /// pass `resolver.lock(..)`'s).
-    pub(crate) report_expando_function_errors: OnceCell<Rc<dyn Fn(&mut Checker, P<Node>)>>,
 }
 
 // diagnostics.go:10
@@ -223,7 +219,7 @@ pub(crate) struct SymbolAccessibilityDiagnosticContext {
 // canonical declaration output to the declaration files emitted for its supplemental files.
 // This ensures that consumers loading the canonical declaration also include the supplemental types.
 pub struct SupplementalReferencesTransformer {
-    pub(crate) host: &'static dyn DeclarationEmitHost,
+    pub(crate) host: Rc<dyn DeclarationEmitHost>,
     pub(crate) supplemental_files: &'static [P<SourceFile>],
     pub(crate) declaration_file_path: String,
     pub(crate) force_declaration_paths: bool,

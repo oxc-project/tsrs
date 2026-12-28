@@ -3,84 +3,50 @@ use std::hash::BuildHasher;
 use std::sync::atomic::AtomicU32;
 
 use rustc_hash::FxBuildHasher;
-use tsrs_core::{FrozenCell, OwnedCell, OwnedTaggedStrCell, P, PKey, ThinSlice};
+use tsrs_core::{FrozenCell, OwnedCell, P, PackedStr, ThinSlice};
 
 use crate::*;
 
 // Symbol
 //
-// Go's `Symbol` holds `Members`, `Exports` and `ExportSymbol` inline. Few symbols have any of them (on the private monorepo 5%
-// of 15.3M: binder symbols of classes, interfaces, modules and exported locals; almost no transient symbols), so
-// they live in a tail allocated on the first write of a non-nil value (`members()` / `set_members()` & co.).
-// Reads of an absent tail return nil, like the unset Go field. The tail shares a field with `parent`
-// (`parent_or_tables`): the field holds the parent until a tail exists, then the tail (which holds the parent).
-// `ValueDeclaration` is the first declaration in 82% of the symbols and nil in 17.5% (on the private monorepo:
-// 10.88M / 2.31M of 13.2M; another node in 23K), so a bit says "the first declaration" and only another node is
-// kept in the tail (`value_declaration()` / `set_value_declaration()`; a declarations write that replaces the
-// first declaration moves it to the tail first). Both bits (`TAG_TABLES`, `TAG_VALUE_FIRST`) are the tag bits of
-// the name word (`OwnedTaggedStrCell`: pointer, length and tags in one word).
-// Ordinary symbols allocate a header and an inline SymbolData payload. Instantiated symbols allocate
-// only the header and store their ordinary data owner's key in parent_or_tables. The private high bit
-// of check_flags_and_kind selects that layout independently of the semantic flags and symbol id.
-// A symbol that a checker makes has the checker's links in front of the header (`LinksRoom`); the next bit says so.
+// Most symbols need only a parent. A symbol with members, exports or an export
+// symbol gets a separate table record on the first write. At that point the
+// record takes over storage for the parent. A value declaration can use a bit
+// when it is the first declaration (a declarations write that replaces the
+// first declaration moves it to the tail first). Both tags share the check flags word with the immutable
+// bit that marks an instance sharing another symbol's data. Ordinary symbols allocate a header and
+// a SymbolData payload. Instantiated symbols allocate only the header and store the ordinary owner in
+// the link. The owner holds the table and declaration tags for all its instances.
 
 #[repr(C, align(8))]
 pub struct Symbol {
     pub flags: OwnedCell<SymbolFlags>,
-    check_flags_and_kind: OwnedCell<u32>,
     pub(crate) id: AtomicU32, // Low 31 bits for ordinary ids; high bit tags Go's reserved block range.
-    pub parent_or_tables: OwnedCell<PKey>, // parent, table tail, or shared data owner; 0 = none
+    link: LinkFields,
 }
 
 #[repr(C)]
-#[derive(Default)]
 pub struct SymbolData {
-    name: OwnedTaggedStrCell,
+    name: OwnedCell<PackedStr>,
     // Go slice: shared by copies, replaced (not mutated) on append. ThinSlice keeps this 8 bytes
     // with compressed and plain pointers, with a long form for unusually large declaration lists.
-    pub declarations: OwnedCell<ThinSlice<P<Node>>>,
+    declarations: OwnedCell<ThinSlice<P<Node>>>,
 }
 
-#[repr(C)]
-struct SymbolWithData {
-    symbol: Symbol,
-    data: SymbolData,
-}
-
-/// Room for a checker's links of a symbol that it has made (`ValueSymbolLinks` of `tsrs_checker`), in front of the symbol.
-///
-/// The links are zeros to begin with. The state says from the start whose they are.
-#[repr(C, align(8))]
-pub struct LinksRoom {
-    links: [Cell<u32>; if std::mem::size_of::<Option<P<()>>>() == 4 { 3 } else { 6 }],
-    pub state: AtomicU32,
-}
-
-impl LinksRoom {
+impl SymbolData {
     #[inline]
-    fn new(state: u32) -> LinksRoom {
-        LinksRoom { links: Default::default(), state: AtomicU32::new(state) }
+    fn new(name: &'static str) -> Self {
+        Self { name: OwnedCell::new(PackedStr::new(name)), declarations: OwnedCell::default() }
     }
 }
 
-/// Room for the second kind of links that a member of a mapped type has (`MappedSymbolLinks`). Zeros to begin with.
-#[repr(C, align(8))]
-#[derive(Default)]
-pub struct MappedLinksRoom(
-    [Cell<u32>; if std::mem::size_of::<Option<P<()>>>() == 4 { 2 } else { 4 }],
-);
-
-#[repr(C)]
-struct MemberRoom {
-    mapped: MappedLinksRoom,
-    links: LinksRoom,
+impl Default for SymbolData {
+    fn default() -> Self {
+        Self::new("")
+    }
 }
 
-#[repr(C)]
-struct BehindLinks<R, T> {
-    room: R,
-    symbol: T,
-}
+type SymbolWithData = tsrs_core::ptr::WithHeader<Symbol, SymbolData>;
 
 #[derive(Default)]
 pub struct SymbolTables {
@@ -95,38 +61,147 @@ pub struct SymbolTables {
 }
 
 pub const SHARED_DATA: u32 = 1 << 31;
-const BEHIND_LINKS: u32 = 1 << 30;
-const BEHIND_MAPPED_LINKS: u32 = 1 << 29;
-/// The bits of `check_flags_and_kind` that tell the layout.
-const LAYOUT: u32 = SHARED_DATA | BEHIND_LINKS | BEHIND_MAPPED_LINKS;
-const _: () = assert!(CheckFlags::all().bits() & LAYOUT == 0);
-const _: () = {
-    use std::mem::offset_of;
-    assert!(offset_of!(BehindLinks<LinksRoom, SymbolWithData>, symbol) == size_of::<LinksRoom>());
-    assert!(offset_of!(BehindLinks<LinksRoom, Symbol>, symbol) == size_of::<LinksRoom>());
-    assert!(offset_of!(BehindLinks<MemberRoom, SymbolWithData>, symbol) == size_of::<MemberRoom>());
-    assert!(offset_of!(MemberRoom, mapped) == 0);
-    assert!(offset_of!(MemberRoom, links) + size_of::<LinksRoom>() == size_of::<MemberRoom>());
-};
-const _: () = assert!(std::mem::offset_of!(SymbolWithData, symbol) == 0);
+/// The value declaration is the first declaration.
+const TAG_VALUE_FIRST: u32 = 1 << 30;
+/// The indirect variant holds the `SymbolTables` tail.
+const TAG_TABLES: u32 = 1 << 29;
+const LAYOUT_MASK: u32 = SHARED_DATA | TAG_TABLES | TAG_VALUE_FIRST;
+const _: () = assert!(CheckFlags::all().bits() & LAYOUT_MASK == 0);
 const _: () = assert!(std::mem::offset_of!(SymbolWithData, data) == std::mem::size_of::<Symbol>());
 #[cfg(target_pointer_width = "64")]
 const _: () = {
-    assert!(std::mem::size_of::<Symbol>() == if tsrs_core::COMPRESSED_PTRS { 16 } else { 24 });
-    assert!(
-        std::mem::size_of::<SymbolWithData>() == if tsrs_core::COMPRESSED_PTRS { 32 } else { 40 }
-    );
+    // Wide headers have room for a typed payload pointer.
+    let header = if tsrs_core::COMPRESSED_PTRS { 16 } else { 32 };
+    assert!(std::mem::size_of::<Symbol>() == header);
+    assert!(std::mem::size_of::<SymbolWithData>() == header + 16);
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = {
+    // A fat string and a fat slice each need a four-byte borrow counter.
     assert!(std::mem::size_of::<Symbol>() == 16);
-    assert!(std::mem::size_of::<SymbolWithData>() == 32);
+    assert!(std::mem::size_of::<SymbolWithData>() == 40);
 };
 
-/// `parent_or_tables` holds the `SymbolTables` tail.
-const TAG_TABLES: u8 = 1;
-/// The value declaration is the first declaration.
-const TAG_VALUE_FIRST: u8 = 2;
+// A parent and its replacement table always share one atomic slot.
+type SymbolLink = tsrs_core::ptr::TaggedLink<Symbol, SymbolTables, TAG_TABLES>;
+
+type LinkFields = <tsrs_core::PKey as SymbolLayout>::Fields;
+
+trait SymbolLayout {
+    type Fields: SymbolFields;
+}
+impl SymbolLayout for u32 {
+    type Fields = OwnedCell<SymbolLink>;
+}
+impl SymbolLayout for usize {
+    type Fields = PointerFields;
+}
+
+trait SymbolFields: Sized {
+    type Tail: Send + Sync + 'static;
+    fn ordinary(link: SymbolLink, data: SymbolData) -> (Self, Self::Tail);
+    fn shared(owner: P<Symbol>) -> Self;
+    fn payload(&self) -> Option<&SymbolData>;
+    fn snapshot(&self) -> SymbolLink;
+    fn publish(&self, link: SymbolLink);
+}
+
+impl SymbolFields for OwnedCell<SymbolLink> {
+    type Tail = SymbolData;
+
+    #[inline]
+    fn ordinary(link: SymbolLink, data: SymbolData) -> (Self, SymbolData) {
+        (Self::new(link), data)
+    }
+
+    #[inline]
+    fn shared(owner: P<Symbol>) -> Self {
+        Self::new(SymbolLink::new(SHARED_DATA, Target::Direct(Some(owner))))
+    }
+
+    #[inline]
+    fn payload(&self) -> Option<&SymbolData> {
+        None
+    }
+
+    #[inline]
+    fn snapshot(&self) -> SymbolLink {
+        self.get()
+    }
+
+    #[inline]
+    fn publish(&self, link: SymbolLink) {
+        self.set(link);
+    }
+}
+
+// Wide pointers leave enough space in the former checked link for a typed
+// payload pointer. Only the target selects its pointee type. It travels with
+// that discriminant in one atomic pointer, independently of the symbol flags.
+type Target = tsrs_core::ptr::PointerPair<Symbol, SymbolTables>;
+
+struct PointerFields {
+    #[cfg(target_pointer_width = "64")]
+    data: Option<P<SymbolData>>,
+    target: OwnedCell<Target>,
+    flags: OwnedCell<u32>,
+}
+
+impl SymbolFields for PointerFields {
+    #[cfg(target_pointer_width = "64")]
+    type Tail = ();
+    #[cfg(target_pointer_width = "32")]
+    type Tail = SymbolData;
+
+    #[inline]
+    fn ordinary(link: SymbolLink, data: SymbolData) -> (Self, Self::Tail) {
+        let flags = link.flags();
+        (
+            Self {
+                #[cfg(target_pointer_width = "64")]
+                data: Some(P::new(data)),
+                target: OwnedCell::new(link.target()),
+                flags: OwnedCell::new(flags),
+            },
+            #[cfg(target_pointer_width = "64")]
+            (),
+            #[cfg(target_pointer_width = "32")]
+            data,
+        )
+    }
+
+    #[inline]
+    fn shared(owner: P<Symbol>) -> Self {
+        Self {
+            #[cfg(target_pointer_width = "64")]
+            data: None,
+            target: OwnedCell::new(Target::Direct(Some(owner))),
+            flags: OwnedCell::new(SHARED_DATA),
+        }
+    }
+
+    #[inline]
+    fn payload(&self) -> Option<&SymbolData> {
+        #[cfg(target_pointer_width = "32")]
+        return None;
+        #[cfg(target_pointer_width = "64")]
+        Some(self.data.as_deref().expect("instance has no ordinary payload"))
+    }
+
+    #[inline]
+    fn snapshot(&self) -> SymbolLink {
+        let flags = self.flags.get();
+        SymbolLink::new(flags, self.target.get())
+    }
+
+    #[inline]
+    fn publish(&self, link: SymbolLink) {
+        // As on compressed targets, the binder or the creating checker is the
+        // only writer. Shared instances never replace their data owner.
+        self.flags.set(link.flags());
+        self.target.set(link.target());
+    }
+}
 
 impl SymbolWithData {
     #[inline]
@@ -144,9 +219,54 @@ impl SymbolWithData {
 }
 
 impl Symbol {
+    #[inline]
+    fn link_owner(link: SymbolLink) -> Option<P<Symbol>> {
+        if link.flags() & SHARED_DATA == 0 {
+            return None;
+        }
+        let Target::Direct(Some(owner)) = link.target() else {
+            panic!("instantiated symbol has no shared data");
+        };
+        Some(owner)
+    }
+
+    #[inline]
+    fn link_parent(link: SymbolLink) -> Option<P<Symbol>> {
+        debug_assert_eq!(link.flags() & SHARED_DATA, 0);
+        match link.target() {
+            Target::Direct(parent) => parent,
+            Target::Indirect(tables) => tables.parent.get(),
+        }
+    }
+
     /// Allocates a fresh symbol (Go `&ast.Symbol{Flags: flags, Name: name}`).
     pub fn new(flags: SymbolFlags, name: &'static str) -> P<Symbol> {
-        let s = Symbol::alloc(flags, name);
+        let s =
+            Symbol::alloc(flags, SymbolData::new(name), SymbolLink::new(0, Target::Direct(None)));
+        if tsrs_core::sharedgraph::on_seed_thread() {
+            crate::get_symbol_id(s);
+        }
+        s
+    }
+
+    /// Construct a binder symbol with its first declaration and parent already
+    /// installed. A new symbol cannot have lazy members or a prior value.
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "the declaration list borrows this exact arena slot"
+    )]
+    pub fn new_declared(
+        flags: SymbolFlags,
+        name: &'static str,
+        parent: Option<P<Symbol>>,
+        declaration: &'static P<Node>,
+    ) -> P<Symbol> {
+        let data = SymbolData {
+            declarations: OwnedCell::new(ThinSlice::new(std::slice::from_ref(declaration))),
+            ..SymbolData::new(name)
+        };
+        let tags = if flags.intersects(SymbolFlags::Value) { TAG_VALUE_FIRST } else { 0 };
+        let s = Symbol::alloc(flags, data, SymbolLink::new(tags, Target::Direct(parent)));
         if tsrs_core::sharedgraph::on_seed_thread() {
             crate::get_symbol_id(s);
         }
@@ -162,18 +282,19 @@ impl Symbol {
     #[inline(never)]
     fn new_name_proxy(name: &'static str, target: P<Symbol>, table: usize) -> P<Symbol> {
         let _owner = tsrs_core::arena::enter_table_owner(table);
-        let proxy = Symbol::alloc(SymbolFlags::NameProxy, name);
-        // Read back by `SymbolMapEntry::proxy_target`.
-        proxy.parent_or_tables.set(target.key());
-        proxy
+        // Read back by SymbolMapEntry::proxy_target.
+        Symbol::alloc(
+            SymbolFlags::NameProxy,
+            SymbolData::new(name),
+            SymbolLink::new(0, Target::Direct(Some(target))),
+        )
     }
 
     /// An ordinary data owner without an id.
     #[inline]
-    fn alloc(flags: SymbolFlags, name: &'static str) -> P<Symbol> {
-        let allocation = P::new(SymbolWithData::new(flags, 0, name));
-        // SAFETY: SymbolWithData is repr(C) with the 8-aligned Symbol header first.
-        unsafe { allocation.cast::<Symbol>() }
+    fn alloc(flags: SymbolFlags, data: SymbolData, link: SymbolLink) -> P<Symbol> {
+        let (link, tail) = LinkFields::ordinary(link, data);
+        P::new_with_data(Symbol { flags: OwnedCell::new(flags), id: AtomicU32::new(0), link }, tail)
     }
 
     /// `new` with the links of the checker that makes the symbol in front of it (`links_offset`), `state` in them.
@@ -225,50 +346,32 @@ impl Symbol {
     /// A transient symbol with its own flags, check flags and id, sharing the source's data.
     /// Go `newSharedDataSymbol` stores the same `symbolData` pointer on both symbols.
     pub fn new_shared_data(source: P<Symbol>) -> P<Symbol> {
-        let s = P::new(Symbol::sharing_data(source, 0));
+        let data = source.shared_data_owner().unwrap_or(source);
+        let s = P::new(Symbol {
+            flags: OwnedCell::new(source.flags() | SymbolFlags::Transient),
+            id: AtomicU32::new(0),
+            link: SymbolFields::shared(data),
+        });
         if tsrs_core::sharedgraph::on_seed_thread() {
             crate::get_symbol_id(s);
-        }
-        s
-    }
-
-    /// `new_shared_data` with the links of the checker that makes the symbol in front of it (`links_offset`), `state` in them.
-    #[inline]
-    pub fn new_shared_data_behind_links(source: P<Symbol>, state: u32) -> P<Symbol> {
-        if tsrs_core::sharedgraph::COMPILED_IN {
-            return Symbol::new_shared_data(source); // as in `new_behind_links`
-        }
-        let symbol = Symbol::sharing_data(source, BEHIND_LINKS);
-        P::from_static(&P::new(BehindLinks { room: LinksRoom::new(state), symbol }).get().symbol)
-    }
-
-    #[inline]
-    fn sharing_data(source: P<Symbol>, layout: u32) -> Symbol {
-        let data = if source.shares_data() {
-            // SAFETY: a shared symbol stores its live data owner's key here.
-            unsafe { P::from_key(source.parent_or_tables.get()) }
-        } else {
-            source
-        };
-        Symbol {
-            flags: OwnedCell::new(source.flags() | SymbolFlags::Transient),
-            check_flags_and_kind: OwnedCell::new(SHARED_DATA | layout),
-            id: AtomicU32::new(0),
-            parent_or_tables: OwnedCell::new(data.key()),
         }
     }
 
     #[inline]
     pub fn shares_data(&self) -> bool {
-        self.check_flags_and_kind.get() & SHARED_DATA != 0
+        self.link.snapshot().flags() & SHARED_DATA != 0
     }
 
-    /// Inline payload of an ordinary data owner; shared instances never call this on themselves.
+    /// Payload of an ordinary data owner; shared instances never call this on themselves.
     #[inline]
-    pub fn own_data(&self) -> &SymbolData {
+    fn own_data(&self) -> &SymbolData {
         debug_assert!(!self.shares_data());
-        // SAFETY: only SymbolWithData::new and sharing_data construct Symbol. An ordinary header is the first field of
-        // SymbolWithData, whose live payload is at this offset in the same arena allocation.
+        if let Some(data) = self.link.payload() {
+            return data;
+        }
+        // SAFETY: only alloc (behind new and new_name_proxy) and new_shared_data construct Symbol. An ordinary compact
+        // header is the first field of SymbolWithData, whose live payload is at this offset in the same arena
+        // allocation.
         unsafe {
             tsrs_core::ptr::arena_neighbor(
                 self,
@@ -277,17 +380,20 @@ impl Symbol {
         }
     }
 
+    /// The ordinary owner shared by instantiated symbols. Nested instances
+    /// refer directly to this owner, which holds the data payload.
     #[inline]
-    fn data_owner(&self) -> &Symbol {
-        if self.shares_data() {
-            let key = self.parent_or_tables.get();
-            // `assert_ne!` would store both sides in memory, and every read of a name comes through here.
-            assert!(key != 0, "instantiated symbol has no shared data");
-            // SAFETY: `new_shared_data` stores the key of the live data owner, flattening
-            // nested instances. The arena object outlives this instance.
-            unsafe { P::<Symbol>::from_key(key) }.get()
-        } else {
-            self
+    pub fn shared_data_owner(&self) -> Option<P<Symbol>> {
+        Self::link_owner(self.link.snapshot())
+    }
+
+    /// Read the link of the ordinary data owner, following at most one shared link.
+    #[inline]
+    fn data_link(&self) -> (Option<P<Symbol>>, SymbolLink) {
+        let link = self.link.snapshot();
+        match Self::link_owner(link) {
+            Some(owner) => (Some(owner), owner.link.snapshot()),
+            None => (None, link),
         }
     }
 
@@ -301,26 +407,36 @@ impl Symbol {
     }
     #[inline]
     pub fn check_flags(&self) -> CheckFlags {
-        CheckFlags::from_bits_retain(self.check_flags_and_kind.get() & !LAYOUT)
+        CheckFlags::from_bits_retain(self.link.snapshot().flags() & !LAYOUT_MASK)
     }
-    /// Updates semantic check flags without changing the immutable allocation layout.
+    /// Updating semantic check flags preserves the allocation, table and declaration tags.
     #[inline]
     pub fn set_check_flags(&self, flags: CheckFlags) {
-        assert_eq!(flags.bits() & LAYOUT, 0, "check flags overlap the symbol layout tag");
-        let kind = self.check_flags_and_kind.get() & LAYOUT;
-        self.check_flags_and_kind.set(flags.bits() | kind);
+        assert_eq!(flags.bits() & LAYOUT_MASK, 0, "check flags overlap the symbol layout tags");
+        let mut link = self.link.snapshot();
+        link.set_flags(flags.bits() | (link.flags() & LAYOUT_MASK));
+        self.link.publish(link);
     }
     #[inline]
     pub fn name(&self) -> &'static str {
-        self.data_owner().own_data().name.get()
+        self.shared_data_owner().as_deref().unwrap_or(self).own_data().name.get().as_str()
     }
     #[inline]
     pub fn set_name(&self, name: &'static str) {
-        self.data_owner().own_data().name.set(name);
+        self.shared_data_owner()
+            .as_deref()
+            .unwrap_or(self)
+            .own_data()
+            .name
+            .set(PackedStr::new(name));
     }
     #[inline]
     pub fn declarations(&self) -> &'static [P<Node>] {
-        self.data_owner().own_data().declarations.get().get()
+        self.declaration_storage().get()
+    }
+    #[inline]
+    pub fn declaration_storage(&self) -> ThinSlice<P<Node>> {
+        self.shared_data_owner().as_deref().unwrap_or(self).own_data().declarations.get()
     }
     /// Go `symbol.Declarations = slices.Clone(declarations)`-like: stores a copy.
     #[inline]
@@ -329,12 +445,13 @@ impl Symbol {
     }
     /// Go `symbol.Declarations = declarations` (shares the slice).
     pub fn set_declarations_static(&self, declarations: &'static [P<Node>]) {
-        let data = self.data_owner();
-        let tags = data.own_data().name.tags();
-        if tags & TAG_VALUE_FIRST != 0 {
+        let (owner, mut link) = self.data_link();
+        let data = owner.as_deref().unwrap_or(self);
+        if link.flags() & TAG_VALUE_FIRST != 0 {
             let value_declaration = data.own_data().declarations.get().get()[0];
             if declarations.first() != Some(&value_declaration) {
-                data.own_data().name.set_tags(tags & !TAG_VALUE_FIRST);
+                link.set_flags(link.flags() & !TAG_VALUE_FIRST);
+                data.link.publish(link);
                 data.tables_for_write().value_declaration.set(Some(value_declaration));
             }
         }
@@ -345,88 +462,73 @@ impl Symbol {
         if declarations.is_empty() {
             return;
         }
-        if self.declarations().is_empty() {
+        let current = self.declarations();
+        if current.is_empty() {
             self.set_declarations(declarations);
             return;
         }
-        let mut result = Vec::with_capacity(self.declarations().len() + declarations.len());
-        result.extend_from_slice(self.declarations());
+        let mut result = Vec::with_capacity(current.len() + declarations.len());
+        result.extend_from_slice(current);
         result.extend_from_slice(declarations);
         self.set_declarations_static(tsrs_core::alloc_vec(result));
     }
     #[inline]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "indexing with a bounds check: +0.7% instructions, one checker (notes/mem-small.md)"
-    )]
     pub fn value_declaration(&self) -> Option<P<Node>> {
-        let data = self.data_owner();
-        if data.own_data().name.tags() & TAG_VALUE_FIRST != 0 {
-            let declarations = data.own_data().declarations.get().get();
-            debug_assert_ne!(declarations, []);
-            // SAFETY: the bit is set only while the declarations are non-empty (`set_value_declaration`,
-            // `set_declarations_static`).
-            return Some(unsafe { *declarations.get_unchecked(0) });
+        let (owner, link) = self.data_link();
+        if link.flags() & TAG_VALUE_FIRST != 0 {
+            let data = owner.as_deref().unwrap_or(self);
+            return data.own_data().declarations.get().get().first().copied();
         }
-        data.own_tables()?.value_declaration.get()
+        link.indirect()?.value_declaration.get()
     }
     #[inline]
     pub fn declarations_and_value_declaration(&self) -> (&'static [P<Node>], Option<P<Node>>) {
-        let data = self.data_owner();
-        let own = data.own_data();
-        let declarations = own.declarations.get().get();
-        let tags = own.name.tags();
-        let value_declaration = if tags & TAG_VALUE_FIRST != 0 {
+        let (owner, link) = self.data_link();
+        let data = owner.as_deref().unwrap_or(self);
+        let declarations = data.own_data().declarations.get().get();
+        let value_declaration = if link.flags() & TAG_VALUE_FIRST != 0 {
             declarations.first().copied()
-        } else if tags & TAG_TABLES != 0 {
-            data.own_tables().and_then(|t| t.value_declaration.get())
         } else {
-            None
+            link.indirect().and_then(|t| t.value_declaration.get())
         };
         (declarations, value_declaration)
     }
     pub fn set_value_declaration(&self, value_declaration: Option<P<Node>>) {
-        let data = self.data_owner();
-        let tags = data.own_data().name.tags();
+        let (owner, mut link) = self.data_link();
+        let data = owner.as_deref().unwrap_or(self);
         if value_declaration.is_some()
             && data.own_data().declarations.get().get().first().copied() == value_declaration
         {
-            data.own_data().name.set_tags(tags | TAG_VALUE_FIRST);
-            if let Some(tables) = data.own_tables() {
+            link.set_flags(link.flags() | TAG_VALUE_FIRST);
+            data.link.publish(link);
+            if let Some(tables) = link.indirect() {
                 tables.value_declaration.set(None);
             }
             return;
         }
-        data.own_data().name.set_tags(tags & !TAG_VALUE_FIRST);
-        if value_declaration.is_some() || data.own_tables().is_some() {
+        link.set_flags(link.flags() & !TAG_VALUE_FIRST);
+        data.link.publish(link);
+        if value_declaration.is_some() || link.indirect().is_some() {
             data.tables_for_write().value_declaration.set(value_declaration);
         }
     }
     #[inline]
-    fn own_tables(&self) -> Option<P<SymbolTables>> {
-        debug_assert!(!self.shares_data());
-        // SAFETY: with the tag, the field holds the key of the tail made by `tables_for_write` (never freed).
-        (self.own_data().name.tags() & TAG_TABLES != 0)
-            .then(|| unsafe { P::from_key(self.parent_or_tables.get()) })
-    }
-    #[inline]
     pub fn tables(&self) -> Option<P<SymbolTables>> {
-        self.data_owner().own_tables()
+        self.data_link().1.indirect()
     }
     #[inline]
     fn tables_for_write(&self) -> P<SymbolTables> {
-        let data = self.data_owner();
-        if let Some(tables) = data.own_tables() {
-            tables
-        } else {
-            let tables = P::new(SymbolTables {
-                parent: OwnedCell::new(data.parent()),
-                ..Default::default()
-            });
-            data.parent_or_tables.set(tables.key());
-            data.own_data().name.set_tags(data.own_data().name.tags() | TAG_TABLES);
-            tables
+        let (owner, link) = self.data_link();
+        if let Some(tables) = link.indirect() {
+            return tables;
         }
+        let tables = P::new(SymbolTables {
+            parent: OwnedCell::new(Self::link_parent(link)),
+            ..Default::default()
+        });
+        let data = owner.as_deref().unwrap_or(self);
+        data.link.publish(SymbolLink::new(link.flags(), Target::Indirect(tables)));
+        tables
     }
     #[inline]
     pub fn members(&self) -> Option<P<SymbolTable>> {
@@ -473,19 +575,16 @@ impl Symbol {
     }
     #[inline]
     pub fn parent(&self) -> Option<P<Symbol>> {
-        let data = self.data_owner();
-        match data.tables() {
-            Some(tables) => tables.parent.get(),
-            // SAFETY: without the tag, the field is 0 or the key of the parent (a live symbol).
-            None => unsafe { P::from_key_opt(data.parent_or_tables.get()) },
-        }
+        Self::link_parent(self.data_link().1)
     }
     #[inline]
     pub fn set_parent(&self, parent: Option<P<Symbol>>) {
-        let data = self.data_owner();
-        match data.tables() {
-            Some(tables) => tables.parent.set(parent),
-            None => data.parent_or_tables.set(P::key_opt(parent)),
+        let (owner, mut link) = self.data_link();
+        if let Some(tables) = link.indirect() {
+            tables.parent.set(parent);
+        } else {
+            link = SymbolLink::new(link.flags(), Target::Direct(parent));
+            owner.as_deref().unwrap_or(self).link.publish(link);
         }
     }
     #[inline]
@@ -550,198 +649,101 @@ pub fn get_source_file_of_symbol(symbol: P<Symbol>) -> Option<P<SourceFile>> {
 // Go's `SymbolTable` is a `*SymbolMap` that iterates in insertion order. Here it is an arena object handled as
 // `P<SymbolTable>`; a Go nil table is `None`. Iteration is in insertion order and returns snapshots.
 //
-// Representation: the entries in insertion order in a `Vec`, plus a hash index of entry positions once a table
-// has more than `SYMBOL_TABLE_LINEAR_MAX` entries (most tables are tiny: on the private monorepo 82% of the 3.9M tables hold at
-// most 8 entries); smaller tables are searched linearly, which compares only the entries' stored lengths and hashes
-// until one matches (16 rather than 8 entries: -0.03 GiB on the private monorepo, the same instructions). Same observable behavior as the insertion-ordered map it
-// replaces (`IndexMap`): `set` of an existing name keeps the entry's position and stored key, `delete` shifts the
-// later entries down.
+// Store the first two entries inline. Linear tables own a short buffer. Above
+// the linear limit a boxed vector and hash index preserve insertion order.
+// Replacing a name keeps its position. Deletion shifts later entries down.
 //
-// An entry does not store its key: the key is almost always the symbol's own name (on the private monorepo all but 1 of 16.7M
-// inserts; symbol names never change), so an entry is one word: the symbol plus a fingerprint of the key (its
-// length up to 63 and 12 bits of its hash), which rejects non-matching entries without reading the symbol (see
-// `SymbolMapEntry`). A key with other text than its symbol's name is stored as a name proxy: a symbol named by the
-// key whose parent is the symbol (Go `SymbolFlagsNameProxy`), marked by a bit of the entry, so a lookup reads the
-// proxy only for such a key. Keys are compared by text, so returning the symbol's name where the caller stored an
-// equal string is unobservable.
-
+// Entries cache a fingerprint and a typed symbol handle. A proxy represents a key
+// that differs from the symbol's name. Each lookup checks the full text on a hit.
 #[derive(Default)]
 pub struct SymbolTable(FrozenCell<SymbolMap>);
 
 const SYMBOL_TABLE_LINEAR_MAX: usize = 16;
 
-#[derive(Default, Clone)]
-struct SymbolMap {
-    entries: EntryVec,
-    extra: ExtraSlot,
+// Keep the filter at the same offset for every variant. For the two inline entries,
+// store just the high byte of the metadata (proxy and seven fingerprint bits).
+// On promotion recover the entire fingerprint from the key. Fixed-size linear
+// buffers have thin box pointers and use the same full entries as the index.
+#[repr(u8)]
+enum SymbolMap {
+    Empty { reserve: u8, filter: u32 },
+    Inline { len: u8, tags: [u8; 2], filter: u32, stored: [P<Symbol>; 2] },
+    Four { len: u8, filter: u32, entries: Box<[SymbolMapEntry; 4]> },
+    Eight { len: u8, filter: u32, entries: Box<[SymbolMapEntry; 8]> },
+    Sixteen { len: u8, filter: u32, entries: Box<[SymbolMapEntry; 16]> },
+    Indexed { filter: u32, map: Box<IndexedMap> },
 }
 
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<SymbolMap>() == 24);
-#[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<SymbolMap>() == 16);
-
-/// `Vec<SymbolMapEntry>` with a `u32` length and capacity (16 bytes instead of 24; 3.5M symbol tables on the private monorepo).
-/// Grows like `Vec` (`push` doubles from 4; `reserve_exact` adds exactly).
-struct EntryVec {
-    ptr: std::ptr::NonNull<SymbolMapEntry>,
-    len: u32,
-    cap: u32,
+#[derive(Clone)]
+struct IndexedMap {
+    entries: Vec<SymbolMapEntry>,
+    index: HashTable<u32>,
 }
 
-impl Default for EntryVec {
-    fn default() -> Self {
-        EntryVec { ptr: std::ptr::NonNull::dangling(), len: 0, cap: 0 }
-    }
-}
-
-impl EntryVec {
-    fn with_capacity(n: usize) -> EntryVec {
-        let mut v = EntryVec::default();
-        v.reserve_exact(n);
-        v
-    }
-
-    #[inline]
-    fn capacity(&self) -> usize {
-        self.cap as usize
-    }
-
-    fn layout(cap: usize) -> std::alloc::Layout {
-        std::alloc::Layout::array::<SymbolMapEntry>(cap).expect("symbol table too large")
-    }
-
-    /// Makes room for at least `additional` more entries, allocating exactly that much when it grows.
-    fn reserve_exact(&mut self, additional: usize) {
-        let needed = self.len as usize + additional;
-        if needed > self.cap as usize {
-            self.set_capacity(needed);
+impl Clone for SymbolMap {
+    fn clone(&self) -> Self {
+        // The checker refills a scratch table for every member layout. Its
+        // high-water mark can be hundreds of times the size of a snapshot.
+        if let Self::Inline { len, tags, filter, stored } = *self {
+            return Self::Inline { len, tags, filter, stored };
         }
-    }
-
-    fn set_capacity(&mut self, cap: usize) {
-        let cap32 = u32::try_from(cap).expect("symbol table with more than u32::MAX entries");
-        let ptr = if self.cap == 0 {
-            // SAFETY: `cap` > 0 entries of a non-zero-sized type.
-            unsafe { std::alloc::alloc(Self::layout(cap)) }
-        } else {
-            // SAFETY: `ptr` was allocated with the layout of `self.cap` entries.
-            unsafe {
-                std::alloc::realloc(
-                    self.ptr.as_ptr().cast(),
-                    Self::layout(self.cap as usize),
-                    Self::layout(cap).size(),
-                )
+        let entries = self.full_entries();
+        let filter = self.filter();
+        match entries {
+            [] => Self::default(),
+            [one] => Self::inline(*one, *one, 1, filter),
+            [a, b] => Self::inline(*a, *b, 2, filter),
+            _ if entries.len() <= SYMBOL_TABLE_LINEAR_MAX => {
+                Self::linear(entries, entries.len(), filter)
             }
-        };
-        self.ptr = std::ptr::NonNull::new(ptr.cast())
-            .unwrap_or_else(|| std::alloc::handle_alloc_error(Self::layout(cap)));
-        self.cap = cap32;
-    }
-
-    #[inline]
-    fn push(&mut self, e: SymbolMapEntry) {
-        if self.len == self.cap {
-            self.set_capacity((self.cap as usize * 2).max(4));
-        }
-        // SAFETY: `len` < `cap`.
-        unsafe { self.ptr.as_ptr().add(self.len as usize).write(e) };
-        self.len += 1;
-    }
-
-    /// Drops every entry, keeping the buffer (entries are plain words).
-    #[inline]
-    fn clear(&mut self) {
-        self.len = 0;
-    }
-
-    fn remove(&mut self, i: usize) {
-        let len = self.len as usize;
-        assert!(i < len, "removal index out of bounds");
-        // SAFETY: `i` < `len`; the entries are `Copy`.
-        unsafe {
-            std::ptr::copy(self.ptr.as_ptr().add(i + 1), self.ptr.as_ptr().add(i), len - i - 1);
-        };
-        self.len -= 1;
-    }
-}
-
-impl std::ops::Deref for EntryVec {
-    type Target = [SymbolMapEntry];
-    #[inline]
-    fn deref(&self) -> &[SymbolMapEntry] {
-        // SAFETY: the first `len` entries are initialized (dangling and empty when `cap` is 0).
-        unsafe { std::slice::from_raw_parts(self.ptr.as_ptr(), self.len as usize) }
-    }
-}
-
-impl std::ops::DerefMut for EntryVec {
-    #[inline]
-    fn deref_mut(&mut self) -> &mut [SymbolMapEntry] {
-        // SAFETY: as in `deref`, and `&mut self` is unique.
-        unsafe { std::slice::from_raw_parts_mut(self.ptr.as_ptr(), self.len as usize) }
-    }
-}
-
-impl Clone for EntryVec {
-    /// Like `Vec::clone`: capacity equal to the length.
-    fn clone(&self) -> EntryVec {
-        let mut v = EntryVec::with_capacity(self.len as usize);
-        for &e in self.iter() {
-            v.push(e);
-        }
-        v
-    }
-}
-
-impl Drop for EntryVec {
-    fn drop(&mut self) {
-        if self.cap != 0 {
-            // SAFETY: allocated with the layout of `cap` entries.
-            unsafe {
-                std::alloc::dealloc(self.ptr.as_ptr().cast(), Self::layout(self.cap as usize));
-            };
+            _ => {
+                let Self::Indexed { map, .. } = self else { unreachable!() };
+                if map.index.capacity() < entries.len() * 2 {
+                    return Self::Indexed { filter, map: map.clone() };
+                }
+                let index = Self::make_index(entries, entries.len());
+                Self::Indexed {
+                    filter,
+                    map: Box::new(IndexedMap { entries: entries.into(), index }),
+                }
+            }
         }
     }
 }
 
-// SAFETY: an `EntryVec` owns its buffer like a `Vec` (entries are plain words).
-unsafe impl Send for EntryVec {}
-// SAFETY: as for the `Vec` it stands for: through `&EntryVec` the plain-word entries are only read.
-unsafe impl Sync for EntryVec {}
+impl Default for SymbolMap {
+    fn default() -> Self {
+        Self::Empty { reserve: 0, filter: 0 }
+    }
+}
 
-/// One word: the symbol in the low 45 bits (`P::pack`), then the proxy flag (the stored symbol is a name proxy for the
-/// key), the key length capped at 63 (6 bits)
-/// and the top 12 bits of `hash_name(key)`. 8 bytes instead of 16 (pointer + 32-bit hash + length): symbol table
-/// entries are 465 MB of capacity on the private monorepo.
+const _: () = {
+    const COMPACT: bool = tsrs_core::COMPRESSED_PTRS || usize::BITS == 32;
+    assert!(size_of::<SymbolMap>() == if COMPACT { 16 } else { 24 });
+    assert!(size_of::<SymbolTable>() == size_of::<SymbolMap>() + size_of::<usize>());
+};
+
+/// Keep the symbol handle typed through every lookup. The fingerprint lets
+/// misses skip reading the symbol. A proxy carries the key for a renamed entry.
 #[derive(Clone, Copy)]
-struct SymbolMapEntry(u64);
+#[repr(C, packed(4))]
+struct SymbolMapEntry {
+    stored: P<Symbol>,
+    metadata: u32,
+}
 
-const _: () = assert!(std::mem::size_of::<SymbolMapEntry>() == 8);
+const _: () = assert!(
+    std::mem::size_of::<SymbolMapEntry>()
+        == if tsrs_core::COMPRESSED_PTRS || usize::BITS == 32 { 8 } else { 12 }
+);
 
-/// The key fingerprint stored in an entry (above the address bits): length capped at 63, then 12 hash bits above it.
-/// One word, so testing an entry is one shift and one compare.
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct KeyPrint(u64);
+struct KeyPrint(u32);
 
 impl KeyPrint {
     #[inline]
-    fn len_bits(name: &str) -> u64 {
-        name.len().min(SymbolMapEntry::LEN_MASK as usize) as u64
-    }
-
-    #[inline]
-    fn hash_bits(hash: u32) -> u64 {
-        (hash >> (32 - SymbolMapEntry::HASH_BITS)) as u64
-    }
-
-    #[inline]
-    fn of(name: &str, hash: u32) -> KeyPrint {
-        KeyPrint(
-            Self::len_bits(name)
-                | (Self::hash_bits(hash)
-                    << (SymbolMapEntry::HASH_SHIFT - SymbolMapEntry::LEN_SHIFT)),
-        )
+    fn of(hash: u32) -> KeyPrint {
+        KeyPrint(hash & !SymbolMapEntry::PROXY)
     }
 
     /// The key's top `HASH_BITS` hash bits.
@@ -752,270 +754,110 @@ impl KeyPrint {
 }
 
 impl SymbolMapEntry {
-    const ADDR_BITS: u32 = tsrs_core::PACK_BITS;
-    const ADDR_MASK: u64 = (1 << Self::ADDR_BITS) - 1;
-    const PROXY_BIT: u64 = 1 << Self::ADDR_BITS;
-    const LEN_SHIFT: u32 = Self::ADDR_BITS + 1;
-    const LEN_MASK: u64 = (1 << 6) - 1;
-    const HASH_SHIFT: u32 = Self::LEN_SHIFT + 6;
-    const HASH_BITS: u32 = 64 - Self::HASH_SHIFT;
+    const PROXY: u32 = 1 << 31;
 
-    #[inline]
-    fn addr_bits(symbol: P<Symbol>) -> u64 {
-        symbol.pack()
-    }
-
-    /// An entry for `symbol` under `key`, through a name proxy when the key is not the symbol's name.
     #[inline]
     fn new(key: &'static str, symbol: P<Symbol>, print: KeyPrint, table: usize) -> SymbolMapEntry {
-        let mut e = SymbolMapEntry(print.0 << Self::LEN_SHIFT);
+        let mut e = SymbolMapEntry { stored: symbol, metadata: print.0 };
         e.set_symbol(key, symbol, table);
         e
     }
 
-    /// The symbol stored in the entry: the entry's symbol, or the name proxy standing for it.
-    #[inline]
-    fn stored(self) -> P<Symbol> {
-        // SAFETY: the low bits were stored from a live `P<Symbol>` (arena symbols are never freed or moved).
-        unsafe { P::unpack(self.0 & Self::ADDR_MASK) }
-    }
-
-    /// The entry's symbol.
-    #[inline]
-    fn symbol(self) -> P<Symbol> {
-        let stored = self.stored();
-        if self.is_proxy() {
-            return Self::proxy_target(stored);
-        }
-        stored
-    }
-
-    /// The symbol a name proxy stands for, out of line: lookups and iteration keep only the bit test.
     #[cold]
-    #[inline(never)]
     fn proxy_target(proxy: P<Symbol>) -> P<Symbol> {
-        // SAFETY: `new_name_proxy` stores the key of the symbol it stands for (a live symbol) here, and a proxy never
-        // leaves its table, so nothing gives it a tables tail or shared data that would reuse the field. Not
-        // `parent()`, whose shared-data and tables checks inlined into every lookup cost about 1% of instructions.
-        unsafe { P::from_key(proxy.parent_or_tables.get()) }
+        proxy.parent().expect("name proxy has a target")
     }
 
-    /// The entry's key: the stored symbol's name, which is the key for a name proxy too.
+    #[inline]
+    fn handle(self) -> EntryHandle {
+        EntryHandle { stored: self.stored, tag: (self.metadata >> 24) as u8 }
+    }
+
     #[inline]
     fn key(self) -> &'static str {
-        self.stored().name()
+        let stored = self.stored;
+        stored.name()
     }
 
-    /// Stores `symbol` for `key`, through a name proxy when the key is not the symbol's name. `table` is the address
-    /// of the table holding the entry.
     #[inline]
     fn set_symbol(&mut self, key: &'static str, symbol: P<Symbol>, table: usize) {
-        let (stored, proxy) = if same_text(symbol.name(), key) {
-            (symbol, 0)
+        if same_text(symbol.name(), key) {
+            self.stored = symbol;
+            self.metadata &= !Self::PROXY;
         } else {
-            (Symbol::new_name_proxy(key, symbol, table), Self::PROXY_BIT)
-        };
-        self.0 = self.0 & !(Self::ADDR_MASK | Self::PROXY_BIT) | Self::addr_bits(stored) | proxy;
-    }
-
-    #[inline]
-    fn is_proxy(self) -> bool {
-        self.0 & Self::PROXY_BIT != 0
+            self.stored = Symbol::new_name_proxy(key, symbol, table);
+            self.metadata |= Self::PROXY;
+        }
     }
 
     #[inline]
     fn print(self) -> KeyPrint {
-        // The length and hash bits are the top bits of the word.
-        const { assert!(SymbolMapEntry::HASH_SHIFT + SymbolMapEntry::HASH_BITS == 64) };
-        KeyPrint(self.0 >> Self::LEN_SHIFT)
+        KeyPrint(self.metadata & !Self::PROXY)
     }
 }
 
-/// `SymbolMap::extra`: one word holding either the hash index of entry positions (`PositionIndex`, an even address; a
-/// table gets one once it has more than `SYMBOL_TABLE_LINEAR_MAX` entries) or, in a linear table (nearly every table),
-/// a 64-bit Bloom filter of its keys' hashes (two bits per key) whose bit 0 is set as the tag. A lookup the filter
-/// rejects returns without reading the entries, which are a second cache line: over half of all lookups are misses in
-/// small tables (a property lookup tries each type on the apparent-type chain, down to `Object`'s members), and the
-/// entries of a table looked up once in a while are rarely in cache. Deleting a key leaves its bits set (a superset is
-/// still a valid filter).
-struct ExtraSlot(*mut PositionIndex);
+/// The common part of inline and full entries. The filter uses different bits
+/// from this tag, so most misses can skip both name reads.
+#[derive(Clone, Copy)]
+struct EntryHandle {
+    stored: P<Symbol>,
+    tag: u8,
+}
 
-impl ExtraSlot {
-    const EMPTY_FILTER: usize = 1;
+impl EntryHandle {
+    const PROXY: u8 = (SymbolMapEntry::PROXY >> 24) as u8;
 
     #[inline]
-    fn boxed(index: PositionIndex) -> ExtraSlot {
-        ExtraSlot(Box::into_raw(Box::new(index)))
+    fn key(self) -> &'static str {
+        self.stored.name()
     }
 
     #[inline]
-    fn is_filter(&self) -> bool {
-        self.0.addr() & 1 != 0
-    }
-
-    #[inline]
-    fn get(&self) -> Option<&PositionIndex> {
-        // SAFETY: an even word is the pointer `boxed` created, owned by this slot.
-        (!self.is_filter()).then(|| unsafe { &*self.0 })
-    }
-
-    #[inline]
-    fn get_mut(&mut self) -> Option<&mut PositionIndex> {
-        // SAFETY: as in `get`, and `&mut self` is unique.
-        (!self.is_filter()).then(|| unsafe { &mut *self.0 })
-    }
-
-    #[inline]
-    fn filter_bits(hash: u32) -> usize {
-        (1usize << (hash & (usize::BITS - 1))) | (1usize << ((hash >> 6) & (usize::BITS - 1)))
-    }
-
-    /// False if no key with this hash is in a table whose slot holds a filter.
-    #[inline]
-    fn may_contain(&self, hash: u32) -> bool {
-        let bits = Self::filter_bits(hash);
-        !self.is_filter() || self.0.addr() & bits == bits
-    }
-
-    #[inline]
-    fn add_to_filter(&mut self, hash: u32) {
-        if self.is_filter() {
-            self.0 = std::ptr::without_provenance_mut(self.0.addr() | Self::filter_bits(hash));
+    fn symbol(self) -> P<Symbol> {
+        if self.tag & Self::PROXY != 0 {
+            return SymbolMapEntry::proxy_target(self.stored);
         }
+        self.stored
+    }
+
+    fn full(self) -> SymbolMapEntry {
+        let print = KeyPrint::of(hash_name(self.key()));
+        let proxy = ((self.tag as u32) << 24) & SymbolMapEntry::PROXY;
+        SymbolMapEntry { stored: self.stored, metadata: print.0 | proxy }
     }
 }
 
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(usize::BITS == 64);
-
-impl Default for ExtraSlot {
-    #[inline]
-    fn default() -> ExtraSlot {
-        ExtraSlot(std::ptr::without_provenance_mut(Self::EMPTY_FILTER))
-    }
+/// A successful search only needs the proxy bit of the fingerprint.
+/// Every index into a non-zero-sized entry slice fits in `isize::MAX`.
+/// Keeping that bit with the index lets search return two scalars, while
+/// the symbol stays a typed handle in both pointer representations.
+#[derive(Clone, Copy)]
+struct FoundEntry {
+    stored: P<Symbol>,
+    position: usize,
 }
 
-impl Clone for ExtraSlot {
-    fn clone(&self) -> ExtraSlot {
-        match self.get() {
-            Some(index) => ExtraSlot::boxed(index.clone()),
-            None => ExtraSlot(self.0),
-        }
-    }
-}
+impl FoundEntry {
+    const PROXY: usize = 1 << (usize::BITS - 1);
 
-impl Drop for ExtraSlot {
-    fn drop(&mut self) {
-        if !self.is_filter() {
-            // SAFETY: an even word is the pointer `boxed` created, owned by this slot.
-            drop(unsafe { Box::from_raw(self.0) });
-        }
-    }
-}
-
-// SAFETY: an `ExtraSlot` owns its index like a `Box` (or holds plain bits).
-unsafe impl Send for ExtraSlot {}
-// SAFETY: as for the `Box` it stands for: the index has no interior mutability, and through `&ExtraSlot` it is only
-// read.
-unsafe impl Sync for ExtraSlot {}
-
-/// The hash index of a table's entries.
-///
-/// Open addressing over a power-of-two number of slots, at most three quarters full. A slot holds an entry's position
-/// plus one (0: empty), in 16 bits while every slot number fits them.
-///
-/// Probing is triangular (steps of 1, 2, 3, ..., which reach every slot): each probe of a miss reads an entry, and with
-/// linear probing names whose home slots lie close together made runs of hundreds of slots.
-///
-/// A slot keeps nothing of the key: the entry it names has the key's fingerprint. The home slot comes from the
-/// fingerprint's hash bits first (`home`), so an index of up to `2^HASH_BITS` slots is rebuilt from the entries alone,
-/// without reading a symbol or its name.
-#[derive(Clone)]
-pub enum PositionIndex {
-    Narrow(Box<[u16]>),
-    Wide(Box<[u32]>),
-}
-
-impl PositionIndex {
-    /// An empty index with room for `n` entries.
-    pub fn with_capacity(n: usize) -> PositionIndex {
-        let slots = (n * 4).div_ceil(3).next_power_of_two();
-        if slots <= 1 << u16::BITS {
-            PositionIndex::Narrow(vec![0; slots].into_boxed_slice())
-        } else {
-            PositionIndex::Wide(vec![0; slots].into_boxed_slice())
-        }
+    #[inline]
+    fn new(index: usize, entry: EntryHandle) -> Self {
+        debug_assert!(isize::try_from(index).is_ok());
+        let proxy = usize::from(entry.tag & EntryHandle::PROXY) << (usize::BITS - 8);
+        Self { stored: entry.stored, position: index | proxy }
     }
 
     #[inline]
-    fn slots(&self) -> usize {
-        match self {
-            PositionIndex::Narrow(slots) => slots.len(),
-            PositionIndex::Wide(slots) => slots.len(),
+    fn index(self) -> usize {
+        self.position & !Self::PROXY
+    }
+
+    #[inline]
+    fn symbol(self) -> P<Symbol> {
+        if self.position & Self::PROXY != 0 {
+            return SymbolMapEntry::proxy_target(self.stored);
         }
-    }
-
-    /// The number of entries the index has room for.
-    #[inline]
-    fn capacity(&self) -> usize {
-        self.slots() / 4 * 3
-    }
-
-    /// The name hash with the bits an entry's fingerprint keeps moved to the bottom: masked, a key's first slot.
-    #[inline]
-    pub fn home(hash: u32) -> usize {
-        hash.rotate_left(SymbolMapEntry::HASH_BITS) as usize
-    }
-
-    /// The first position `matches` accepts among the entries with `hash`'s probe sequence.
-    #[inline]
-    pub fn find(&self, hash: u32, matches: impl FnMut(usize) -> bool) -> Option<usize> {
-        match self {
-            PositionIndex::Narrow(slots) => Self::find_in(slots, hash, matches),
-            PositionIndex::Wide(slots) => Self::find_in(slots, hash, matches),
-        }
-    }
-
-    #[inline]
-    fn find_in<S: Copy + TryInto<usize>>(
-        slots: &[S],
-        hash: u32,
-        mut matches: impl FnMut(usize) -> bool,
-    ) -> Option<usize> {
-        let mask = slots.len() - 1;
-        let mut i = Self::home(hash) & mask;
-        let mut step = 0;
-        loop {
-            let position = slots[i].try_into().ok()?.checked_sub(1)?;
-            if matches(position) {
-                return Some(position);
-            }
-            step += 1;
-            i = (i + step) & mask;
-        }
-    }
-
-    /// Adds `position` under `home`. The index has room for it.
-    #[inline]
-    pub fn add(&mut self, home: usize, position: usize) {
-        match self {
-            PositionIndex::Narrow(slots) => {
-                *Self::empty_slot(slots, home) = (position + 1) as u16;
-            }
-            PositionIndex::Wide(slots) => *Self::empty_slot(slots, home) = (position + 1) as u32,
-        }
-    }
-
-    #[inline]
-    fn empty_slot<S: Copy + Default + PartialEq>(slots: &mut [S], home: usize) -> &mut S {
-        let mask = slots.len() - 1;
-        let mut i = home & mask;
-        let mut step = 0;
-        while slots[i] != S::default() {
-            step += 1;
-            i = (i + step) & mask;
-        }
-        &mut slots[i]
+        self.stored
     }
 }
 
@@ -1079,102 +921,226 @@ fn short_text_eq(a: &[u8], b: &[u8]) -> bool {
     }
 }
 
+/// Hashbrown selects the bucket from the low bits and its tag from bits 13..20.
+#[inline]
+fn index_hash(hash: u32) -> u64 {
+    let h = KeyPrint::of(hash).0 as u64;
+    h | (h << 44)
+}
+
 impl SymbolMap {
     fn with_capacity(n: usize) -> SymbolMap {
-        let extra = if n > SYMBOL_TABLE_LINEAR_MAX {
-            ExtraSlot::boxed(PositionIndex::with_capacity(n))
+        if n <= SYMBOL_TABLE_LINEAR_MAX {
+            // Reserve on the first insertion, when we have a valid handle for each slot.
+            Self::Empty { reserve: n as u8, filter: 0 }
         } else {
-            ExtraSlot::default()
-        };
-        SymbolMap { entries: EntryVec::with_capacity(n), extra }
+            Self::Indexed {
+                filter: 0,
+                map: Box::new(IndexedMap {
+                    entries: Vec::with_capacity(n),
+                    index: HashTable::with_capacity(n),
+                }),
+            }
+        }
+    }
+
+    fn inline(a: SymbolMapEntry, b: SymbolMapEntry, len: u8, filter: u32) -> Self {
+        Self::Inline {
+            len,
+            tags: [a.handle().tag, b.handle().tag],
+            filter,
+            stored: [a.stored, b.stored],
+        }
+    }
+
+    fn linear(old: &[SymbolMapEntry], capacity: usize, filter: u32) -> Self {
+        fn copy<const N: usize>(old: &[SymbolMapEntry]) -> Box<[SymbolMapEntry; N]> {
+            let mut entries = Box::new([old[0]; N]);
+            entries[..old.len()].copy_from_slice(old);
+            entries
+        }
+        let len = old.len() as u8;
+        match capacity {
+            0..=4 => Self::Four { len, filter, entries: copy(old) },
+            5..=8 => Self::Eight { len, filter, entries: copy(old) },
+            9..=16 => Self::Sixteen { len, filter, entries: copy(old) },
+            _ => unreachable!(),
+        }
     }
 
     #[inline]
-    fn index(&self) -> Option<&PositionIndex> {
-        self.extra.get()
+    fn len(&self) -> usize {
+        match self {
+            Self::Empty { .. } => 0,
+            Self::Inline { len, .. }
+            | Self::Four { len, .. }
+            | Self::Eight { len, .. }
+            | Self::Sixteen { len, .. } => *len as usize,
+            Self::Indexed { map, .. } => map.entries.len(),
+        }
     }
 
-    /// The stored key of entry `i`.
     #[inline]
-    fn key(&self, i: usize) -> &'static str {
-        self.entries[i].key()
+    fn entry(&self, i: usize) -> EntryHandle {
+        match self {
+            Self::Inline { len, tags, stored, .. } => {
+                assert!(i < *len as usize);
+                EntryHandle { stored: stored[i], tag: tags[i] }
+            }
+            _ => self.full_entries()[i].handle(),
+        }
     }
 
-    /// Whether entry `i`'s key is `name` (whose fingerprint is `print`).
+    /// Entries of tables with full fingerprints. Inline tables use `entry` for
+    /// reads and `with_full_entries` for promotion or a combined name filter.
     #[inline]
-    fn entry_matches(&self, i: usize, name: &str, print: KeyPrint) -> bool {
-        self.entries[i].print() == print && same_text(self.key(i), name)
+    fn full_entries(&self) -> &[SymbolMapEntry] {
+        match self {
+            Self::Empty { .. } => &[],
+            Self::Inline { .. } => unreachable!(),
+            Self::Four { len, entries, .. } => &entries[..*len as usize],
+            Self::Eight { len, entries, .. } => &entries[..*len as usize],
+            Self::Sixteen { len, entries, .. } => &entries[..*len as usize],
+            Self::Indexed { map, .. } => &map.entries,
+        }
     }
 
-    /// The hash of entry `i`'s key.
-    #[inline]
-    fn entry_hash(&self, i: usize) -> u32 {
-        hash_name(self.key(i))
+    fn with_full_entries<R>(&self, f: impl FnOnce(&[SymbolMapEntry]) -> R) -> R {
+        match self {
+            Self::Inline { len: 0, .. } => f(&[]),
+            Self::Inline { len: 1, .. } => f(&[self.entry(0).full()]),
+            Self::Inline { .. } => f(&[self.entry(0).full(), self.entry(1).full()]),
+            _ => f(self.full_entries()),
+        }
     }
 
-    /// The position of `name`. Over half of all lookups end at the filter (a miss in a small table), so that test is
-    /// all this function does before the search, which is out of line: with the search inlined, every call saved
-    /// the search's registers first.
     #[inline]
-    fn position(&self, name: &str) -> Option<usize> {
-        self.position_hashed(name, hash_name(name))
+    fn linear_buffer(&mut self) -> (&mut u8, &mut u32, &mut [SymbolMapEntry]) {
+        match self {
+            Self::Four { len, filter, entries } => (len, filter, &mut entries[..]),
+            Self::Eight { len, filter, entries } => (len, filter, &mut entries[..]),
+            Self::Sixteen { len, filter, entries } => (len, filter, &mut entries[..]),
+            _ => unreachable!(),
+        }
     }
 
-    /// `position` of a name hashed beforehand (`hash` = `hash_name(name)`).
     #[inline]
-    fn position_hashed(&self, name: &str, hash: u32) -> Option<usize> {
-        if !self.extra.may_contain(hash) {
+    fn index(&self) -> Option<&HashTable<u32>> {
+        match self {
+            Self::Indexed { map, .. } => Some(&map.index),
+            _ => None,
+        }
+    }
+
+    // Putting the filter at the same offset in each variant keeps misses on
+    // the table's cache line. Deletes leave a superset until the next clear.
+    #[inline]
+    fn bits(hash: u32) -> u32 {
+        (1 << (hash & 31)) | (1 << ((hash >> 6) & 31))
+    }
+
+    #[inline]
+    fn filter(&self) -> u32 {
+        match self {
+            Self::Empty { filter, .. }
+            | Self::Inline { filter, .. }
+            | Self::Four { filter, .. }
+            | Self::Eight { filter, .. }
+            | Self::Sixteen { filter, .. }
+            | Self::Indexed { filter, .. } => *filter,
+        }
+    }
+
+    #[inline]
+    fn filter_mut(&mut self) -> &mut u32 {
+        match self {
+            Self::Empty { filter, .. }
+            | Self::Inline { filter, .. }
+            | Self::Four { filter, .. }
+            | Self::Eight { filter, .. }
+            | Self::Sixteen { filter, .. }
+            | Self::Indexed { filter, .. } => filter,
+        }
+    }
+
+    #[inline]
+    fn find(&self, name: &str, hash: u32) -> Option<FoundEntry> {
+        let bits = Self::bits(hash);
+        if self.filter() & bits != bits {
             return None;
         }
         self.search(name, hash)
     }
 
-    /// The symbol stored for a name hashed beforehand (`hash` = `hash_name(name)`).
     #[inline]
-    fn symbol_hashed(&self, name: &str, hash: u32) -> Option<P<Symbol>> {
-        if !self.extra.may_contain(hash) {
-            return None;
+    fn insert(
+        &mut self,
+        key: HashedName<'static>,
+        symbol: P<Symbol>,
+        replace: bool,
+        table: usize,
+    ) -> Result<usize, (usize, P<Symbol>)> {
+        let HashedName { name, hash } = key;
+        if let Some(entry) = self.find(name, hash) {
+            let i = entry.index();
+            if !replace {
+                return Err((i, entry.symbol()));
+            }
+            match self {
+                Self::Inline { tags, stored, .. } => {
+                    let e = SymbolMapEntry::new(name, symbol, KeyPrint::of(hash), table);
+                    tags[i] = e.handle().tag;
+                    stored[i] = e.stored;
+                }
+                Self::Indexed { map, .. } => map.entries[i].set_symbol(name, symbol, table),
+                _ => self.linear_buffer().2[i].set_symbol(name, symbol, table),
+            }
+            return Ok(i);
         }
-        self.search_symbol(name, hash)
+        let entry = SymbolMapEntry::new(name, symbol, KeyPrint::of(hash), table);
+        Ok(self.push(entry, hash))
     }
 
-    /// Like `search`, but returns the symbol, which nearly all callers want. Going through the position would read the
-    /// entry twice.
+    /// Return the position and the entry together so callers need only one variant lookup.
+    /// `position` past the filter (`hash` = `hash_name(name)`): the first entry with the key's fingerprint, returned
+    /// at once when its key has the looked-up text and at most 16 bytes; anything else goes to `search_text`. Nearly
+    /// every search ends here (a miss, or a hit on a short name), and without a call on this path the function saves
+    /// no registers.
     #[inline(never)]
-    fn search_symbol(&self, name: &str, hash: u32) -> Option<P<Symbol>> {
-        let print = KeyPrint::of(name, hash);
-        let entries: &[SymbolMapEntry] = &self.entries;
-        let entry = match self.index() {
-            None => *entries.iter().find(|entry| entry.print() == print)?,
-            Some(index) => entries[index.find(hash, |i| entries[i].print() == print)?],
+    fn search(&self, name: &str, hash: u32) -> Option<FoundEntry> {
+        let print = KeyPrint::of(hash);
+        let (i, entry) = match self {
+            Self::Empty { .. } => return None,
+            Self::Inline { len, tags, stored, .. } => {
+                let tag = (print.0 >> 24) as u8;
+                let i = if *len > 0 && tags[0] & !EntryHandle::PROXY == tag {
+                    0
+                } else if *len == 2 && tags[1] & !EntryHandle::PROXY == tag {
+                    1
+                } else {
+                    return None;
+                };
+                (i, EntryHandle { stored: stored[i], tag: tags[i] })
+            }
+            Self::Four { .. } | Self::Eight { .. } | Self::Sixteen { .. } => {
+                let (i, entry) =
+                    self.full_entries().iter().enumerate().find(|(_, e)| e.print() == print)?;
+                (i, entry.handle())
+            }
+            Self::Indexed { map, .. } => {
+                let i = *map
+                    .index
+                    .find(index_hash(hash), |&i| map.entries[i as usize].print() == print)?
+                    as usize;
+                (i, map.entries[i].handle())
+            }
         };
         let key = entry.key();
         if key.len() == name.len()
             && (std::ptr::eq(key.as_ptr(), name.as_ptr())
                 || name.len() <= 16 && short_text_eq(key.as_bytes(), name.as_bytes()))
         {
-            return Some(entry.symbol());
-        }
-        self.search(name, hash).map(|i| self.entries[i].symbol())
-    }
-
-    /// `position` past the filter (`hash` = `hash_name(name)`): the first entry with the key's fingerprint, returned
-    /// at once when its key has the looked-up text and at most 16 bytes; anything else goes to `search_text`. Nearly
-    /// every search ends here (a miss, or a hit on a short name), and without a call on this path the function saves
-    /// no registers.
-    #[inline(never)]
-    fn search(&self, name: &str, hash: u32) -> Option<usize> {
-        let print = KeyPrint::of(name, hash);
-        let i = match self.index() {
-            None => (0..self.entries.len()).find(|&i| self.entries[i].print() == print)?,
-            Some(index) => index.find(hash, |i| self.entries[i].print() == print)?,
-        };
-        let key = self.entries[i].key();
-        if key.len() == name.len()
-            && (std::ptr::eq(key.as_ptr(), name.as_ptr())
-                || name.len() <= 16 && short_text_eq(key.as_bytes(), name.as_bytes()))
-        {
-            return Some(i);
+            return Some(FoundEntry::new(i, entry));
         }
         self.search_text(name, hash, i)
     }
@@ -1183,121 +1149,196 @@ impl SymbolMap {
     /// unique, so a candidate with the same text is the answer; after a fingerprint collision the linear scan goes on
     /// past `i` and the index is probed again.
     #[inline(never)]
-    fn search_text(&self, name: &str, hash: u32, i: usize) -> Option<usize> {
-        let print = KeyPrint::of(name, hash);
-        if same_text(self.key(i), name) {
-            return Some(i);
+    fn search_text(&self, name: &str, hash: u32, i: usize) -> Option<FoundEntry> {
+        if let Self::Inline { len, .. } = self {
+            // Both entries may have the same seven-bit fingerprint.
+            let at = (i..*len as usize).find(|&j| same_text(self.entry(j).key(), name))?;
+            return Some(FoundEntry::new(at, self.entry(at)));
         }
-        match self.index() {
-            None => (i + 1..self.entries.len()).find(|&j| self.entry_matches(j, name, print)),
-            Some(index) => index.find(hash, |j| self.entry_matches(j, name, print)),
+        let print = KeyPrint::of(hash);
+        let entries = self.full_entries();
+        if same_text(entries[i].key(), name) {
+            return Some(FoundEntry::new(i, entries[i].handle()));
         }
-    }
-
-    fn insert(&mut self, name: &'static str, symbol: P<Symbol>) {
-        let table = std::ptr::from_ref(self) as usize;
-        let hash = hash_name(name);
-        if let Some(i) = if self.extra.may_contain(hash) { self.search(name, hash) } else { None } {
-            // Go keeps the stored key; it is no longer the new symbol's name when that differs. `name` has the
-            // stored key's text.
-            self.entries[i].set_symbol(name, symbol, table);
-            return;
-        }
-        let i = self.entries.len();
-        if i == self.entries.capacity() && i >= 8 {
-            // Grow by half instead of doubling: most large tables stop growing soon after (member tables,
-            // property caches), and the slack of a doubled Vec is the larger part of their memory.
-            self.entries.reserve_exact(i / 2);
-        } else if i == self.entries.capacity() && i < 2 {
-            // Capacity 1, then 2, then doubling from 4 (`push`): over half of the binder's tables hold one or two
-            // symbols (locals of small functions, members of small object literals).
-            self.entries.reserve_exact(1);
-        }
-        self.entries.push(SymbolMapEntry::new(name, symbol, KeyPrint::of(name, hash), table));
-        self.extra.add_to_filter(hash);
-        self.index_last(hash);
+        let matches = |j: usize| entries[j].print() == print && same_text(entries[j].key(), name);
+        let at = match self.index() {
+            None => (i + 1..entries.len()).find(|&j| matches(j)),
+            Some(index) => {
+                index.find(index_hash(hash), |&j| matches(j as usize)).map(|&j| j as usize)
+            }
+        }?;
+        Some(FoundEntry::new(at, entries[at].handle()))
     }
 
     fn reserve(&mut self, additional: usize) {
         if additional == 0 {
             return;
         }
-        let needed = self.entries.len().saturating_add(additional);
-        if needed > self.entries.capacity() {
-            let grown = self.entries.capacity().saturating_mul(2).max(needed);
-            self.entries.reserve_exact(grown - self.entries.len());
+        if let Self::Indexed { map, .. } = self {
+            map.entries.reserve(additional);
+            let entries = &map.entries;
+            map.index.reserve(additional, |&i| index_hash(entries[i as usize].print().0));
+            return;
         }
-        if needed > SYMBOL_TABLE_LINEAR_MAX
-            && self.index().is_none_or(|index| index.capacity() < needed)
-        {
+        let needed = self.len().saturating_add(additional);
+        if needed > SYMBOL_TABLE_LINEAR_MAX {
             self.build_index(needed);
-        }
-    }
-
-    fn insert_if_absent(
-        &mut self,
-        name: &'static str,
-        symbol: P<Symbol>,
-    ) -> Result<usize, (usize, P<Symbol>)> {
-        let table = std::ptr::from_ref(self) as usize;
-        let hash = hash_name(name);
-        if let Some(i) = if self.extra.may_contain(hash) { self.search(name, hash) } else { None } {
-            return Err((i, self.entries[i].symbol()));
-        }
-        let i = self.entries.len();
-        if i == self.entries.capacity() && i >= 8 {
-            self.entries.reserve_exact(i / 2);
-        } else if i == self.entries.capacity() && i < 2 {
-            self.entries.reserve_exact(1);
-        }
-        self.entries.push(SymbolMapEntry::new(name, symbol, KeyPrint::of(name, hash), table));
-        self.extra.add_to_filter(hash);
-        self.index_last(hash);
-        Ok(i)
-    }
-
-    /// Adds the entry just pushed, whose key has `hash`, to the index of a table that has or now needs one.
-    #[inline]
-    fn index_last(&mut self, hash: u32) {
-        let len = self.entries.len();
-        match self.extra.get_mut() {
-            Some(index) if len <= index.capacity() => {
-                index.add(PositionIndex::home(hash), len - 1);
+        } else if let Self::Empty { reserve, .. } = self {
+            *reserve = (*reserve).max(needed as u8);
+        } else {
+            let capacity = match self {
+                Self::Inline { .. } => 2,
+                _ => self.linear_buffer().2.len(),
+            };
+            if needed > capacity {
+                self.grow_linear((2 * capacity).max(needed).min(SYMBOL_TABLE_LINEAR_MAX));
             }
-            None if len <= SYMBOL_TABLE_LINEAR_MAX => {}
-            _ => self.build_index(len),
+        }
+    }
+
+    fn grow_linear(&mut self, capacity: usize) {
+        *self = self.with_full_entries(|old| {
+            if old.is_empty() {
+                Self::with_capacity(capacity)
+            } else {
+                Self::linear(old, capacity, self.filter())
+            }
+        });
+    }
+
+    fn push(&mut self, entry: SymbolMapEntry, hash: u32) -> usize {
+        let bits = Self::bits(hash);
+        // Only growth can change the representation. In the common case read the
+        // length, publish the entry and update the filter in a single match.
+        loop {
+            match self {
+                Self::Empty { reserve, .. } => {
+                    *self = if *reserve > 2 {
+                        Self::linear(&[entry], *reserve as usize, bits)
+                    } else {
+                        Self::inline(entry, entry, 1, bits)
+                    };
+                    return 0;
+                }
+                Self::Inline { len, filter, tags, stored } => {
+                    let i = *len as usize;
+                    if i < stored.len() {
+                        tags[i] = entry.handle().tag;
+                        stored[i] = entry.stored;
+                        *len += 1;
+                        *filter |= bits;
+                        return i;
+                    }
+                    self.grow_linear(4);
+                }
+                Self::Four { .. } | Self::Eight { .. } | Self::Sixteen { .. } => {
+                    let (len, filter, entries) = self.linear_buffer();
+                    let i = *len as usize;
+                    if i < entries.len() {
+                        entries[i] = entry;
+                        *len += 1;
+                        *filter |= bits;
+                        return i;
+                    }
+                    if i == SYMBOL_TABLE_LINEAR_MAX {
+                        self.build_index(i + i / 2);
+                    } else {
+                        self.grow_linear(2 * i);
+                    }
+                }
+                Self::Indexed { filter, map } => {
+                    let entries = &mut map.entries;
+                    let i = entries.len();
+                    let position = u32::try_from(i).expect("symbol table position overflow");
+                    if i == entries.capacity() && i >= 8 {
+                        entries.reserve_exact(i / 2);
+                    }
+                    entries.push(entry);
+                    map.index.insert_unique(index_hash(hash), position, |&j| {
+                        index_hash(entries[j as usize].print().0)
+                    });
+                    *filter |= bits;
+                    return i;
+                }
+            }
         }
     }
 
     /// Replaces the index with one of every entry that has room for `capacity` entries.
     #[cold]
-    #[inline(never)]
     fn build_index(&mut self, capacity: usize) {
-        let mut index = PositionIndex::with_capacity(capacity);
-        let from_prints = index.slots() <= 1 << SymbolMapEntry::HASH_BITS;
-        for (i, entry) in self.entries.iter().enumerate() {
-            let home = if from_prints {
-                entry.print().hash()
-            } else {
-                PositionIndex::home(hash_name(entry.key()))
-            };
-            index.add(home, i);
+        let mut entries = Vec::with_capacity(capacity);
+        self.with_full_entries(|old| entries.extend_from_slice(old));
+        let index = Self::make_index(&entries, capacity);
+        *self =
+            Self::Indexed { filter: self.filter(), map: Box::new(IndexedMap { entries, index }) };
+    }
+
+    fn make_index(entries: &[SymbolMapEntry], capacity: usize) -> HashTable<u32> {
+        let mut index = HashTable::with_capacity(capacity);
+        for (i, entry) in entries.iter().enumerate() {
+            index.insert_unique(index_hash(entry.print().0), i as u32, |&j| {
+                index_hash(entries[j as usize].print().0)
+            });
         }
-        self.extra = ExtraSlot::boxed(index);
+        index
     }
 
     fn shift_remove(&mut self, name: &str) {
-        let Some(i) = self.position(name) else {
+        let hash = hash_name(name);
+        let Some(i) = self.search(name, hash).map(FoundEntry::index) else {
             return;
         };
-        self.entries.remove(i);
-        if let Some(capacity) = self.index().map(PositionIndex::capacity) {
-            self.build_index(capacity);
+        if let Self::Indexed { map, .. } = self {
+            if let Ok(entry) = map.index.find_entry(index_hash(hash), |&j| j as usize == i) {
+                entry.remove();
+            }
+            for j in &mut map.index {
+                if *j as usize > i {
+                    *j -= 1;
+                }
+            }
+            map.entries.remove(i);
+            return;
+        }
+        if let Self::Inline { len, stored, tags, .. } = self {
+            stored.copy_within(i + 1..*len as usize, i);
+            tags.copy_within(i + 1..*len as usize, i);
+            *len -= 1;
+        } else {
+            let (len, _, entries) = self.linear_buffer();
+            entries.copy_within(i + 1..*len as usize, i);
+            *len -= 1;
         }
     }
 
-    fn pairs(&self) -> Vec<(&'static str, P<Symbol>)> {
-        (0..self.entries.len()).map(|i| (self.key(i), self.entries[i].symbol())).collect()
+    fn clear(&mut self) {
+        *self.filter_mut() = 0;
+        match self {
+            Self::Empty { .. } => {}
+            Self::Inline { len, .. }
+            | Self::Four { len, .. }
+            | Self::Eight { len, .. }
+            | Self::Sixteen { len, .. } => *len = 0,
+            Self::Indexed { map, .. } => {
+                // The checker reuses a scratch table for layouts of very different
+                // sizes. Avoid clearing a large old index on every small layout.
+                if map.index.capacity() > 4 * map.entries.len().max(SYMBOL_TABLE_LINEAR_MAX) {
+                    *self = Self::default();
+                } else {
+                    map.entries.clear();
+                    map.index.clear();
+                }
+            }
+        }
+    }
+
+    fn collect_entries<T>(&self, f: impl Fn(EntryHandle) -> T) -> Vec<T> {
+        if let Self::Inline { .. } = self {
+            (0..self.len()).map(|i| f(self.entry(i))).collect()
+        } else {
+            self.full_entries().iter().map(|e| f(e.handle())).collect()
+        }
     }
 }
 
@@ -1313,6 +1354,11 @@ impl<'a> HashedName<'a> {
     #[inline]
     pub fn new(name: &'a str) -> HashedName<'a> {
         HashedName { name, hash: hash_name(name) }
+    }
+
+    #[inline]
+    pub fn as_str(self) -> &'a str {
+        self.name
     }
 
     /// The name's 32-bit hash (the one symbol tables use).
@@ -1353,12 +1399,21 @@ impl NameFilter {
     }
 
     pub fn add_keys(&mut self, table: &SymbolTable) {
-        let m = table.0.borrow();
-        for i in 0..m.entries.len() {
-            for b in Self::bit_positions(m.entry_hash(i)) {
-                self.0[(b >> 6) as usize] |= 1 << (b & 63);
+        self.add_map(&table.0.borrow());
+    }
+
+    pub fn add_layout_keys(&mut self, members: &LayoutMembers) {
+        self.add_map(&members.0);
+    }
+
+    fn add_map(&mut self, m: &SymbolMap) {
+        m.with_full_entries(|entries| {
+            for entry in entries {
+                for b in Self::bit_positions(entry.print().0) {
+                    self.0[(b >> 6) as usize] |= 1 << (b & 63);
+                }
             }
-        }
+        });
     }
 
     #[inline]
@@ -1369,18 +1424,90 @@ impl NameFilter {
     }
 }
 
+/// Members built by one checker before publishing a layout or mapped type.
+///
+/// Every key is its symbol's own name, so these entries never need proxies.
+#[derive(Default, Clone)]
+pub struct LayoutMembers(SymbolMap);
+
+impl LayoutMembers {
+    /// Return an existing member, or insert a new one with the given name.
+    /// Exclusive access keeps the vacant slot valid across recursive checking.
+    #[inline]
+    pub fn insert_with(
+        &mut self,
+        name: &str,
+        create: impl FnOnce() -> P<Symbol>,
+    ) -> Option<P<Symbol>> {
+        let hash = hash_name(name);
+        if let Some(entry) = self.0.find(name, hash) {
+            return Some(entry.stored);
+        }
+        let symbol = create();
+        assert!(same_text(symbol.name(), name));
+        self.0.push(SymbolMapEntry { stored: symbol, metadata: KeyPrint::of(hash).0 }, hash);
+        None
+    }
+
+    /// Move a completed member map into a shared symbol table.
+    pub fn into_table(self) -> P<SymbolTable> {
+        P::new(SymbolTable(FrozenCell::new(self.0)))
+    }
+
+    /// Keep the first symbol at its insertion slot, including across base layouts.
+    #[inline]
+    pub fn insert(&mut self, symbol: P<Symbol>) -> bool {
+        let name = symbol.name();
+        let hash = hash_name(name);
+        if self.0.find(name, hash).is_some() {
+            return false;
+        }
+        let entry = SymbolMapEntry { stored: symbol, metadata: KeyPrint::of(hash).0 };
+        self.0.push(entry, hash);
+        true
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    #[inline]
+    pub fn index_of_hashed(&self, key: HashedName<'_>) -> Option<usize> {
+        self.0.find(key.name, key.hash).map(FoundEntry::index)
+    }
+
+    #[inline]
+    pub fn symbol_at(&self, i: usize) -> P<Symbol> {
+        self.0.entry(i).stored
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn values(&self) -> Vec<P<Symbol>> {
+        self.0.collect_entries(|e| e.stored)
+    }
+}
+
 impl SymbolTable {
     /// `lookup` of a name hashed beforehand.
     #[inline]
     pub fn lookup_hashed(&self, key: HashedName<'_>) -> Option<P<Symbol>> {
         let m = self.0.borrow();
-        m.symbol_hashed(key.name, key.hash)
+        m.find(key.name, key.hash).map(FoundEntry::symbol)
     }
 
     /// The position of `key`'s entry, the index `entry` takes (entries keep their insertion order).
     #[inline]
     pub fn index_of_hashed(&self, key: HashedName<'_>) -> Option<usize> {
-        self.0.borrow().position_hashed(key.name, key.hash)
+        self.0.borrow().find(key.name, key.hash).map(FoundEntry::index)
     }
 
     /// Go `make(ast.SymbolTable)`.
@@ -1393,6 +1520,22 @@ impl SymbolTable {
         P::new(SymbolTable(FrozenCell::new(SymbolMap::with_capacity(n))))
     }
 
+    /// Build a private table in insertion order, replacing duplicate keys as in `set`.
+    pub fn from_entries(
+        entries: impl ExactSizeIterator<Item = (&'static str, P<Symbol>)>,
+    ) -> P<SymbolTable> {
+        // Allocate first so name proxies use the table's region. No caller can
+        // see this table while the iterator produces the entries.
+        let table = Self::with_capacity(entries.len());
+        {
+            let mut map = table.get().0.borrow_mut();
+            for (name, symbol) in entries {
+                let _ = map.insert(HashedName::new(name), symbol, true, table.addr());
+            }
+        }
+        table
+    }
+
     /// An inline table pre-sized for `n` entries (no arena allocation until promoted with `P::new`).
     pub fn with_capacity_value(n: usize) -> SymbolTable {
         SymbolTable(FrozenCell::new(SymbolMap::with_capacity(n)))
@@ -1403,6 +1546,27 @@ impl SymbolTable {
         self.0.borrow_mut().reserve(additional);
     }
 
+    /// Bind the first declaration of a name, or return the existing symbol for merging.
+    /// The slot allocator runs under the table guard and must not reenter the table.
+    #[inline]
+    pub fn declare_if_absent(
+        &self,
+        name: &'static str,
+        flags: SymbolFlags,
+        parent: Option<P<Symbol>>,
+        allocate_slot: impl FnOnce() -> &'static P<Node>,
+    ) -> Result<P<Symbol>, P<Symbol>> {
+        let mut map = self.0.borrow_mut();
+        let hash = hash_name(name);
+        if let Some(entry) = map.find(name, hash) {
+            return Err(entry.symbol());
+        }
+        // The new symbol's own name is the key, so it never needs a proxy.
+        let symbol = Symbol::new_declared(flags, name, parent, allocate_slot());
+        map.push(SymbolMapEntry { stored: symbol, metadata: KeyPrint::of(hash).0 }, hash);
+        Ok(symbol)
+    }
+
     /// Inserts `symbol` under `name` if absent (returning its entry index), or returns the existing entry's
     /// index and symbol without modifying the table.
     #[inline]
@@ -1411,7 +1575,13 @@ impl SymbolTable {
         name: &'static str,
         symbol: P<Symbol>,
     ) -> Result<usize, (usize, P<Symbol>)> {
-        self.0.borrow_mut().insert_if_absent(name, symbol)
+        // The guarded map can be boxed. Proxy allocations follow the outer table.
+        self.0.borrow_mut().insert(
+            HashedName::new(name),
+            symbol,
+            false,
+            std::ptr::from_ref(self).addr(),
+        )
     }
 
     /// A copy of the table as a value (shared graph: a checker's copy of a frozen table held inline).
@@ -1425,13 +1595,9 @@ impl SymbolTable {
         P::new(SymbolTable(FrozenCell::new(self.0.borrow().clone())))
     }
 
-    /// Go `SymbolMap.Clear`: empties the table and keeps its entry buffer for refilling. The hash index is dropped
-    /// (Go keeps it cleared), so a refilled table is indexed again only once it grows past `SYMBOL_TABLE_LINEAR_MAX`
-    /// entries, and a clone of it (`clone_value`) carries an index only then, as Go's `Clone` does.
+    /// Keep storage for refilling unless the index is much larger than the live set.
     pub fn clear(&self) {
-        let mut m = self.0.borrow_mut();
-        m.entries.clear();
-        m.extra = ExtraSlot::default();
+        self.0.borrow_mut().clear();
     }
 
     /// Empties the table and frees its heap buffers (an arena table no one reads again: arena objects are never
@@ -1450,19 +1616,34 @@ impl SymbolTable {
     #[inline]
     pub fn lookup(&self, name: &str) -> Option<P<Symbol>> {
         let m = self.0.borrow();
-        m.symbol_hashed(name, hash_name(name))
+        m.find(name, hash_name(name)).map(FoundEntry::symbol)
     }
 
     /// `lookup` that also returns the stored key.
     #[inline]
     pub fn lookup_entry(&self, name: &str) -> Option<(&'static str, P<Symbol>)> {
         let m = self.0.borrow();
-        m.position(name).map(|i| (m.key(i), m.entries[i].symbol()))
+        m.find(name, hash_name(name)).map(|entry| (entry.stored.name(), entry.symbol()))
     }
 
     #[inline]
     pub fn set(&self, name: &'static str, symbol: P<Symbol>) {
-        self.0.borrow_mut().insert(name, symbol);
+        let _ = self.0.borrow_mut().insert(
+            HashedName::new(name),
+            symbol,
+            true,
+            std::ptr::from_ref(self).addr(),
+        );
+    }
+
+    /// Cache a property under a previously hashed lookup key. Recursive calls
+    /// can populate the table, so check the current entries before inserting.
+    #[inline]
+    pub fn cache_property(&self, key: HashedName<'_>, symbol: P<Symbol>) {
+        let name = symbol.name();
+        let name = if same_text(name, key.name) { name } else { tsrs_core::alloc_str(key.name) };
+        let key = HashedName { name, hash: key.hash };
+        let _ = self.0.borrow_mut().insert(key, symbol, true, std::ptr::from_ref(self).addr());
     }
 
     pub fn delete(&self, name: &str) {
@@ -1471,17 +1652,17 @@ impl SymbolTable {
 
     #[inline]
     pub fn has(&self, name: &str) -> bool {
-        self.0.borrow().position(name).is_some()
+        self.0.borrow().find(name, hash_name(name)).is_some()
     }
 
     #[inline]
     pub fn len(&self) -> usize {
-        self.0.borrow().entries.len()
+        self.0.borrow().len()
     }
 
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.0.borrow().entries.is_empty()
+        self.0.borrow().len() == 0
     }
 
     /// Iterates over a snapshot, so `f` may mutate the table.
@@ -1492,7 +1673,18 @@ impl SymbolTable {
     }
 
     pub fn entries(&self) -> Vec<(&'static str, P<Symbol>)> {
-        self.0.borrow().pairs()
+        self.0.borrow().collect_entries(|e| (e.key(), e.symbol()))
+    }
+
+    /// Visit entries with one shared borrow. Drop the iterator before any
+    /// callback that might mutate this table, including recursive resolution.
+    #[inline]
+    pub fn read_entries(&self) -> impl ExactSizeIterator<Item = (&'static str, P<Symbol>)> + '_ {
+        let map = self.0.borrow();
+        (0..map.len()).map(move |i| {
+            let entry = map.entry(i);
+            (entry.key(), entry.symbol())
+        })
     }
 
     /// The `i`-th entry in insertion order (`entries()[i]` without the snapshot). Iterating `0..len()` with the
@@ -1501,7 +1693,8 @@ impl SymbolTable {
     #[inline]
     pub fn entry(&self, i: usize) -> (&'static str, P<Symbol>) {
         let m = self.0.borrow();
-        (m.key(i), m.entries[i].symbol())
+        let entry = m.entry(i);
+        (entry.key(), entry.symbol())
     }
 
     /// The key of the `i`-th entry in insertion order (`entry(i).0`), with its hash.
@@ -1513,16 +1706,16 @@ impl SymbolTable {
     /// Go `SymbolMap.SymbolAt`: the symbol of the `i`-th entry in insertion order (`entry(i).1`).
     #[inline]
     pub fn symbol_at(&self, i: usize) -> P<Symbol> {
-        self.0.borrow().entries[i].symbol()
+        self.0.borrow().entry(i).symbol()
     }
 
     pub fn keys(&self) -> Vec<&'static str> {
         let m = self.0.borrow();
-        (0..m.entries.len()).map(|i| m.key(i)).collect()
+        m.collect_entries(EntryHandle::key)
     }
 
     pub fn values(&self) -> Vec<P<Symbol>> {
-        self.0.borrow().entries.iter().map(|e| e.symbol()).collect()
+        self.0.borrow().collect_entries(EntryHandle::symbol)
     }
 }
 

@@ -9,7 +9,7 @@ pub fn needs_scope_marker(result: P<Node>) -> bool {
 }
 
 // util.go:13
-pub fn can_have_literal_initializer(resolver: Resolver, node: P<Node>) -> bool {
+pub fn can_have_literal_initializer(resolver: &Resolver, node: P<Node>) -> bool {
     match node.kind() {
         Kind::PropertyDeclaration | Kind::PropertySignature => {
             resolver.get_effective_declaration_flags(node, ModifierFlags::Private).is_empty()
@@ -59,8 +59,8 @@ pub fn can_reuse_modifier_nodes(nodes: &[P<Node>]) -> bool {
 
 // util.go:61
 pub fn is_declaration_and_not_visible(
-    emit_context: P<EmitContext>,
-    resolver: Resolver,
+    emit_context: &EmitContext,
+    resolver: &Resolver,
     node: P<Node>,
 ) -> bool {
     let node = emit_context.parse_node(Some(node)).unwrap();
@@ -80,7 +80,7 @@ pub fn is_declaration_and_not_visible(
 }
 
 // util.go:87
-pub fn get_binding_name_visible(resolver: Resolver, elem: P<Node>) -> bool {
+pub fn get_binding_name_visible(resolver: &Resolver, elem: P<Node>) -> bool {
     if ast::is_omitted_expression(elem) {
         return false;
     }
@@ -144,7 +144,7 @@ pub fn unwrap_parenthesized_expression(o: P<Node>) -> P<Node> {
 }
 
 // util.go:149
-pub fn is_private_method_type_parameter(resolver: Resolver, node: P<Node>) -> bool {
+pub fn is_private_method_type_parameter(resolver: &Resolver, node: P<Node>) -> bool {
     let parent = node.parent().unwrap();
     parent.kind() == Kind::MethodDeclaration
         && !resolver.get_effective_declaration_flags(parent, ModifierFlags::Private).is_empty()

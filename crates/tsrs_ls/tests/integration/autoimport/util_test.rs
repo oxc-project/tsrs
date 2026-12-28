@@ -1,4 +1,4 @@
-use tsrs_vfs::FS;
+use std::sync::Arc;
 use tsrs_vfs::vfstest;
 
 use tsrs_ls::autoimport::util::{get_package_realpath_funcs, word_indices};
@@ -44,16 +44,12 @@ fn test_word_indices() {
     }
 }
 
-fn leak_fs(fs: impl FS + 'static) -> &'static dyn FS {
-    Box::leak(Box::new(fs))
-}
-
 // util_test.go:101
 // TestGetPackageRealpathFuncs_FollowsNodeModulesSymlinks tests that toRealpath correctly
 // follows symlinks for files outside the package directory (e.g. node_modules entries).
 #[test]
 fn test_get_package_realpath_funcs_follows_node_modules_symlinks() {
-    let fs = leak_fs(vfstest::from_map(
+    let fs = Arc::new(vfstest::from_map(
         [
             ("/symlink-bin/pkg", vfstest::symlink("/real/bin/pkg")),
             ("/real/bin/pkg/index.d.ts", "export declare const a: number;".into()),
@@ -129,7 +125,7 @@ fn test_get_package_realpath_funcs_follows_node_modules_symlinks() {
 // util_test.go:197
 #[test]
 fn test_get_package_realpath_funcs_duplicate_cache_keys() {
-    let fs = leak_fs(vfstest::from_map(
+    let fs: Arc<dyn tsrs_vfs::FS> = Arc::new(vfstest::from_map(
         [
             ("/workspace/packages/app-a", vfstest::symlink("/store/app-a")),
             ("/workspace/packages/app-b", vfstest::symlink("/store/app-b")),
@@ -142,7 +138,8 @@ fn test_get_package_realpath_funcs_duplicate_cache_keys() {
         true,
     ));
 
-    let (to_realpath_a, _) = get_package_realpath_funcs(fs, "/workspace/packages/app-a");
+    let (to_realpath_a, _) =
+        get_package_realpath_funcs(Arc::clone(&fs), "/workspace/packages/app-a");
     let (to_realpath_b, _) = get_package_realpath_funcs(fs, "/workspace/packages/app-b");
 
     let resolved_a = to_realpath_a("/store/app-a/node_modules/shared-lib/index.d.ts");
@@ -164,7 +161,7 @@ fn test_get_package_realpath_funcs_duplicate_cache_keys() {
 // util_test.go:237
 #[test]
 fn test_get_package_realpath_funcs_non_symlinked_package_with_symlinked_deps() {
-    let fs = leak_fs(vfstest::from_map(
+    let fs = Arc::new(vfstest::from_map(
         [
             ("/real/my-pkg/index.d.ts", "export declare const a: number;".into()),
             ("/real/my-pkg/node_modules/dep", vfstest::symlink("/real/dep")),

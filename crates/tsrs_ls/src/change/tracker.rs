@@ -94,7 +94,7 @@ pub struct Tracker {
     pub(crate) new_line: String,
     pub(crate) converters: Arc<Converters>,
     pub(crate) ctx: Context,
-    pub(crate) emit_context: P<EmitContext>,
+    pub(crate) emit_context: std::rc::Rc<EmitContext>,
 
     pub(crate) node_factory: NodeFactory,
 

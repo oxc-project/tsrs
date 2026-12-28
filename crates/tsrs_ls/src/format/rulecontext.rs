@@ -138,43 +138,45 @@ pub(crate) fn insert_space_before_type_annotation_option(options: &FormatCodeSet
 pub(crate) fn option_equals<T: PartialEq + Copy + Send + Sync + 'static>(
     option_name: fn(&FormatCodeSettings) -> T,
     option_value: T,
-) -> ContextPredicate {
-    Box::leak(Box::new(move |context: &FormattingContext| {
-        option_name(&context.options) == option_value
-    }))
+) -> impl Fn(&FormattingContext) -> bool + Send + Sync + 'static {
+    move |context: &FormattingContext| option_name(&context.options) == option_value
 }
 
 // rulecontext.go:108
-pub(crate) fn is_option_enabled(option_name: OptionSelector) -> ContextPredicate {
-    Box::leak(Box::new(move |context: &FormattingContext| option_name(&context.options).is_true()))
+pub(crate) fn is_option_enabled(
+    option_name: OptionSelector,
+) -> impl Fn(&FormattingContext) -> bool + Send + Sync + 'static {
+    move |context: &FormattingContext| option_name(&context.options).is_true()
 }
 
 // rulecontext.go:114
-pub(crate) fn is_option_disabled(option_name: OptionSelector) -> ContextPredicate {
-    Box::leak(Box::new(move |context: &FormattingContext| option_name(&context.options).is_false()))
+pub(crate) fn is_option_disabled(
+    option_name: OptionSelector,
+) -> impl Fn(&FormattingContext) -> bool + Send + Sync + 'static {
+    move |context: &FormattingContext| option_name(&context.options).is_false()
 }
 
 // rulecontext.go:120
-pub(crate) fn is_option_disabled_or_undefined(option_name: OptionSelector) -> ContextPredicate {
-    Box::leak(Box::new(move |context: &FormattingContext| {
-        option_name(&context.options).is_false_or_unknown()
-    }))
+pub(crate) fn is_option_disabled_or_undefined(
+    option_name: OptionSelector,
+) -> impl Fn(&FormattingContext) -> bool + Send + Sync + 'static {
+    move |context: &FormattingContext| option_name(&context.options).is_false_or_unknown()
 }
 
 // rulecontext.go:126
 pub(crate) fn is_option_disabled_or_undefined_or_tokens_on_same_line(
     option_name: OptionSelector,
-) -> ContextPredicate {
-    Box::leak(Box::new(move |context: &FormattingContext| {
+) -> impl Fn(&FormattingContext) -> bool + Send + Sync + 'static {
+    move |context: &FormattingContext| {
         option_name(&context.options).is_false_or_unknown() || context.tokens_are_on_same_line()
-    }))
+    }
 }
 
 // rulecontext.go:132
-pub(crate) fn is_option_enabled_or_undefined(option_name: OptionSelector) -> ContextPredicate {
-    Box::leak(Box::new(move |context: &FormattingContext| {
-        option_name(&context.options).is_true_or_unknown()
-    }))
+pub(crate) fn is_option_enabled_or_undefined(
+    option_name: OptionSelector,
+) -> impl Fn(&FormattingContext) -> bool + Send + Sync + 'static {
+    move |context: &FormattingContext| option_name(&context.options).is_true_or_unknown()
 }
 
 // rulecontext.go:138

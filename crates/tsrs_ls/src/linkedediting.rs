@@ -41,7 +41,8 @@ impl LanguageService {
         };
 
         if ast::is_jsx_fragment(token.parent().unwrap().parent().unwrap()) {
-            let fragment = token.parent().unwrap().parent().unwrap().as_jsx_fragment();
+            let fragment_node = token.parent().unwrap().parent().unwrap();
+            let fragment = fragment_node.as_jsx_fragment();
             let open_fragment = fragment.opening_fragment;
             let close_fragment = fragment.closing_fragment;
             if open_fragment.flags().intersects(NodeFlags::ThisNodeOrAnySubNodesHasError)
@@ -95,7 +96,8 @@ impl LanguageService {
                 "tag should be opening or closing element"
             );
 
-            let jsx_element = tag.parent().unwrap().as_jsx_element();
+            let jsx_element_node = tag.parent().unwrap();
+            let jsx_element = jsx_element_node.as_jsx_element();
             let open_tag = jsx_element.opening_element;
             let close_tag = jsx_element.closing_element;
 

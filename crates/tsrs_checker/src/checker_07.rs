@@ -73,17 +73,17 @@ fn create_object_literal_type(c: &mut Checker, node: P<Node>, st: &ObjectLiteral
     }
     let result =
         c.new_anonymous_type(node.symbol(), Some(st.properties_table()), &[], &[], &index_infos);
-    result.object_flags.set(
+    result.set_object_flags(
         result.object_flags_lazy()
             | st.object_flags
             | ObjectFlags::ObjectLiteral
             | ObjectFlags::ContainsObjectOrArrayLiteral,
     );
     if st.contextual_type.is_none() && ast::is_in_js_file(node) && !ast::is_in_json_file(node) {
-        result.object_flags.set(result.object_flags_lazy() | ObjectFlags::JSLiteral);
+        result.set_object_flags(result.object_flags_lazy() | ObjectFlags::JSLiteral);
     }
     if st.pattern_with_computed_properties {
-        result.object_flags.set(
+        result.set_object_flags(
             result.object_flags_lazy() | ObjectFlags::ObjectLiteralPatternWithComputedProperties,
         );
     }
@@ -568,7 +568,7 @@ impl Checker {
             let symbol = node.symbol().unwrap();
             let result = self.new_anonymous_type(Some(symbol), symbol.exports(), &[], &[], &[]);
             if ast::is_in_js_file(node) && !ast::is_in_json_file(node) {
-                result.object_flags.set(result.object_flags_lazy() | ObjectFlags::JSLiteral);
+                result.set_object_flags(result.object_flags_lazy() | ObjectFlags::JSLiteral);
             }
             // An expando object literal has no property children (len == 0), so there
             // is nothing to check here.
@@ -663,9 +663,9 @@ impl Checker {
                         check_flags,
                     )
                 };
-                let links = self.value_symbol_links.get(prop);
+                let links = self.value_symbol_links.ensure(prop);
                 if name_type.is_some() {
-                    links.set_name_type(name_type);
+                    self.value_symbol_links[links].set_name_type(name_type);
                 }
                 if in_destructuring_pattern && Self::has_default_value(member_decl) {
                     // If object literal is an assignment pattern and if the assignment pattern specifies a default value
@@ -697,8 +697,8 @@ impl Checker {
                 prop.set_declarations_static(member_symbol.declarations());
                 prop.set_parent(member_symbol.parent());
                 prop.set_value_declaration(member_symbol.value_declaration());
-                links.resolved_type.set(Some(t));
-                links.set_target(Some(member_symbol));
+                self.value_symbol_links[links].resolved_type.set(Some(t));
+                self.value_symbol_links[links].set_target(Some(member_symbol));
                 member = Some(prop);
                 if let Some(all_properties_table) = &all_properties_table {
                     all_properties_table.set(prop.name(), prop);
@@ -999,9 +999,10 @@ impl Checker {
         let left_len = if left.flags().intersects(TypeFlags::Object)
             && left.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
         {
-            get_lazy_state(left).map_or(left.as_structured_type().properties().len(), |lazy| {
-                lazy.layout.members.len()
-            })
+            get_lazy_state(left).map_or_else(
+                || left.as_structured_type().properties().len(),
+                |lazy| lazy.layout.members.len(),
+            )
         } else {
             0
         };
@@ -1030,7 +1031,7 @@ impl Checker {
                     declarations.extend(right_prop.declarations().iter().copied());
                     let flags = SymbolFlags::Property | (left_prop.flags() & SymbolFlags::Optional);
                     let result = self.new_symbol(flags, left_prop.name());
-                    let links = self.value_symbol_links.get(result);
+                    let links = self.value_symbol_links.ensure(result);
                     // Optimization: avoid calculating the union type if spreading into the exact same type.
                     // This is common, e.g. spreading one options bag into another where the bags have the
                     // same type, or have properties which overlap. If the unions are large, it may turn out
@@ -1041,7 +1042,7 @@ impl Checker {
                     let right_type_without_undefined =
                         self.remove_missing_or_undefined_type(right_type);
                     if left_type_without_undefined == right_type_without_undefined {
-                        links.resolved_type.set(Some(left_type));
+                        self.value_symbol_links[links].resolved_type.set(Some(left_type));
                     } else {
                         let u = self.get_union_type_ex(
                             &[left_type, right_type_without_undefined],
@@ -1049,12 +1050,13 @@ impl Checker {
                             AliasArg::None,
                             None,
                         );
-                        links.resolved_type.set(Some(u));
+                        self.value_symbol_links[links].resolved_type.set(Some(u));
                     }
                     self.spread_links.get(result).left_spread.set(Some(left_prop));
                     self.spread_links.get(result).right_spread.set(Some(right_prop));
                     result.set_declarations(&declarations);
-                    links.set_name_type(self.value_symbol_links.get(left_prop).name_type());
+                    let name_type = self.value_symbol_links.get(left_prop).name_type();
+                    self.value_symbol_links[links].set_name_type(name_type);
                     members.set(left_prop.name(), result);
                 }
             } else {
@@ -1067,7 +1069,7 @@ impl Checker {
             .map(|&info| Self::get_index_info_with_readonly(info, readonly))
             .collect();
         let spread = self.new_anonymous_type(symbol, Some(members), &[], &[], &spread_index_infos);
-        spread.object_flags.set(
+        spread.set_object_flags(
             spread.object_flags()
                 | ObjectFlags::ObjectLiteral
                 | ObjectFlags::ContainsObjectOrArrayLiteral
@@ -1079,12 +1081,12 @@ impl Checker {
 
     // checker.go:13715
     fn get_index_info_with_readonly(info: P<IndexInfo>, readonly: bool) -> P<IndexInfo> {
-        if info.is_readonly.get() != readonly {
+        if info.is_readonly != readonly {
             return Self::new_index_info(
-                info.key_type.get().unwrap(),
-                info.value_type.get().unwrap(),
+                info.key_type.unwrap(),
+                info.value_type.unwrap(),
                 readonly,
-                info.declaration.get(),
+                info.declaration,
                 info.components.get(),
             );
         }
@@ -1109,16 +1111,16 @@ impl Checker {
         let source_infos = self.get_index_infos_of_type(types[0]);
         let mut result = Vec::new();
         result.extend(source_infos.iter().filter_map(|info| {
-            let index_type = info.key_type.get().unwrap();
+            let index_type = info.key_type.unwrap();
             if types.iter().all(|&t| self.get_index_info_of_type(t, index_type).is_some()) {
                 let value_types: Vec<P<Type>> = types
                     .iter()
                     .map(|&t| self.get_index_type_of_type(t, index_type).unwrap())
                     .collect();
                 let value_type = self.get_union_type(&value_types);
-                let is_readonly = types.iter().any(|&t| {
-                    self.get_index_info_of_type(t, index_type).unwrap().is_readonly.get()
-                });
+                let is_readonly = types
+                    .iter()
+                    .any(|&t| self.get_index_info_of_type(t, index_type).unwrap().is_readonly);
                 Some(Self::new_index_info(index_type, value_type, is_readonly, None, &[]))
             } else {
                 None
@@ -1179,26 +1181,28 @@ impl Checker {
                     prop.check_flags() & CheckFlags::Late
                         | if readonly { CheckFlags::Readonly } else { CheckFlags::empty() },
                 );
-                let links = self.value_symbol_links.get(result);
+                let links = self.value_symbol_links.ensure(result);
                 if is_setonly_accessor {
-                    links.resolved_type.set(Some(self.undefined_type));
+                    self.value_symbol_links[links].resolved_type.set(Some(self.undefined_type));
                 } else {
                     let prop_type = self.get_type_of_symbol(prop);
-                    links.resolved_type.set(Some(self.add_optionality_ex(
+                    let resolved_type = self.add_optionality_ex(
                         prop_type, true, /*isProperty*/
                         true, /*isOptional*/
-                    )));
+                    );
+                    self.value_symbol_links[links].resolved_type.set(Some(resolved_type));
                 }
                 result.set_declarations_static(prop.declarations());
-                links.set_name_type(self.value_symbol_links.get(prop).name_type());
-                self.value_symbol_links.mapped(result).synthetic_origin.set(Some(prop));
+                let name_type = self.value_symbol_links.get(prop).name_type();
+                self.value_symbol_links[links].set_name_type(name_type);
+                self.mapped_symbol_links.get(result).synthetic_origin.set(Some(prop));
                 members.set(prop.name(), result);
             }
         }
         let index_infos = self.get_index_infos_of_type(first_type);
         let spread =
             self.new_anonymous_type(first_type.symbol(), Some(members), &[], &[], index_infos);
-        spread.object_flags.set(
+        spread.set_object_flags(
             spread.object_flags_lazy()
                 | ObjectFlags::ObjectLiteral
                 | ObjectFlags::ContainsObjectOrArrayLiteral,
@@ -1233,15 +1237,17 @@ impl Checker {
             prop.check_flags() & CheckFlags::Late
                 | if readonly { CheckFlags::Readonly } else { CheckFlags::empty() },
         );
-        let links = self.value_symbol_links.get(result);
+        let links = self.value_symbol_links.ensure(result);
         if is_setonly_accessor {
-            links.resolved_type.set(Some(self.undefined_type));
+            self.value_symbol_links[links].resolved_type.set(Some(self.undefined_type));
         } else {
-            links.resolved_type.set(Some(self.get_type_of_symbol(prop)));
+            let resolved_type = self.get_type_of_symbol(prop);
+            self.value_symbol_links[links].resolved_type.set(Some(resolved_type));
         }
         result.set_declarations_static(prop.declarations());
-        links.set_name_type(self.value_symbol_links.get(prop).name_type());
-        self.value_symbol_links.mapped(result).synthetic_origin.set(Some(prop));
+        let name_type = self.value_symbol_links.get(prop).name_type();
+        self.value_symbol_links[links].set_name_type(name_type);
+        self.mapped_symbol_links.get(result).synthetic_origin.set(Some(prop));
         result
     }
 
@@ -1450,13 +1456,12 @@ impl Checker {
             }
             return false;
         } else if t.flags().intersects(TypeFlags::IndexedAccess) {
-            return self
-                .is_const_type_variable(t.as_indexed_access_type().object_type.get(), depth + 1);
+            return self.is_const_type_variable(t.as_indexed_access_type().object_type, depth + 1);
         } else if t.flags().intersects(TypeFlags::Conditional) {
             let constraint = self.get_constraint_of_conditional_type(t);
             return self.is_const_type_variable(constraint, depth + 1);
         } else if t.flags().intersects(TypeFlags::Substitution) {
-            return self.is_const_type_variable(t.as_substitution_type().base_type.get(), depth);
+            return self.is_const_type_variable(t.as_substitution_type().base_type, depth);
         } else if t.object_flags().intersects(ObjectFlags::Mapped) {
             let type_variable = self.get_homomorphic_type_variable(t);
             return type_variable.is_some() && self.is_const_type_variable(type_variable, depth);
@@ -1636,12 +1641,19 @@ impl Checker {
                             .intersects(NodeFlags::Constant)
                         || ast::is_parameter_declaration(root_declaration)
                     {
-                        let links = self.node_links.get(parent);
-                        if links.flags.get().intersects(NodeCheckFlags::InCheckIdentifier) {
+                        let links = self.node_links.ensure(parent);
+                        if self.node_links[links]
+                            .flags
+                            .get()
+                            .intersects(NodeCheckFlags::InCheckIdentifier)
+                        {
                             // Narrowing is skipped only while the parent type is still being resolved (flow memo).
                             self.flow_memo.taint(0);
                         } else {
-                            links.flags.set(links.flags.get() | NodeCheckFlags::InCheckIdentifier);
+                            self.node_links[links].flags.set(
+                                self.node_links[links].flags.get()
+                                    | NodeCheckFlags::InCheckIdentifier,
+                            );
                             let parent_type =
                                 self.get_type_for_binding_element_parent(parent, CheckMode::Normal);
                             let mut parent_type_constraint: Option<P<Type>> = None;
@@ -1651,7 +1663,10 @@ impl Checker {
                                 });
                             }
                             // Guard parent-type resolution only; flow analysis should allow re-entrant narrowing
-                            links.flags.set(links.flags.get() & !NodeCheckFlags::InCheckIdentifier);
+                            self.node_links[links].flags.set(
+                                self.node_links[links].flags.get()
+                                    & !NodeCheckFlags::InCheckIdentifier,
+                            );
                             if let Some(parent_type_constraint) = parent_type_constraint
                                 && parent_type_constraint.flags().intersects(TypeFlags::Union)
                                 && !(ast::is_parameter_declaration(root_declaration)
@@ -1914,8 +1929,8 @@ impl Checker {
 
     #[inline(never)]
     fn get_resolved_symbol_worker(&mut self, node: P<Node>) -> P<Symbol> {
-        let links = self.symbol_node_links.get(node);
-        if links.resolved_symbol.get().is_none() {
+        let links = self.symbol_node_links.ensure(node);
+        if self.symbol_node_links[links].resolved_symbol.get().is_none() {
             let mut symbol: Option<P<Symbol>> = None;
             if !ast::node_is_missing(node) {
                 symbol = self.resolve_name_lazy(
@@ -1927,9 +1942,11 @@ impl Checker {
                     false, /*excludeGlobals*/
                 );
             }
-            links.resolved_symbol.set(Some(symbol.unwrap_or(self.unknown_symbol)));
+            self.symbol_node_links[links]
+                .resolved_symbol
+                .set(Some(symbol.unwrap_or(self.unknown_symbol)));
         }
-        links.resolved_symbol.get().unwrap()
+        self.symbol_node_links[links].resolved_symbol.get().unwrap()
     }
 
     // checker.go:14138
@@ -2066,11 +2083,11 @@ impl Checker {
     }
 
     // checker.go:14210
-    // the callback is stored in `deferred_diagnostic_callbacks: Vec<Box<dyn FnOnce(&mut Checker)>>`, so it must be
+    // the callback is stored in `deferred_diagnostic_callbacks: Vec<Box<dyn FnOnce(&mut Checker) + Send>>`, so it must be
     // `FnOnce + 'static`.
     pub(crate) fn add_deferred_diagnostic(
         &mut self,
-        callback: impl FnOnce(&mut Checker) + 'static,
+        callback: impl FnOnce(&mut Checker) + Send + 'static,
     ) {
         self.deferred_diagnostic_callbacks.push(Box::new(callback));
     }
@@ -2341,7 +2358,7 @@ impl Checker {
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub(crate) fn new_parameter(&mut self, name: &'static str, t: P<Type>) -> P<Symbol> {
         let symbol = self.new_symbol(SymbolFlags::FunctionScopedVariable, name);
-        self.value_symbol_links.get(symbol).resolved_type.set(Some(t));
+        self.value_symbol_links.insert_new(symbol, ValueSymbolLinks::resolved(t));
         symbol
     }
 
@@ -2349,7 +2366,7 @@ impl Checker {
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub(crate) fn new_property(&mut self, name: &'static str, t: P<Type>) -> P<Symbol> {
         let symbol = self.new_symbol(SymbolFlags::Property, name);
-        self.value_symbol_links.get(symbol).resolved_type.set(Some(t));
+        self.value_symbol_links.insert_new(symbol, ValueSymbolLinks::resolved(t));
         symbol
     }
 
@@ -2810,8 +2827,8 @@ impl Checker {
 
     #[inline(never)]
     fn get_late_bound_symbol_worker(&mut self, symbol: P<Symbol>) -> P<Symbol> {
-        let links = self.late_bound_links.get(symbol);
-        if links.late_symbol.get().is_none() && {
+        let links = self.late_bound_links.ensure(symbol);
+        if self.late_bound_links[links].late_symbol.get().is_none() && {
             let declarations = symbol.declarations();
             declarations.iter().any(|&d| self.has_late_bindable_name(d))
         } {
@@ -2824,10 +2841,10 @@ impl Checker {
                 self.get_members_of_symbol(parent);
             }
         }
-        if links.late_symbol.get().is_none() {
-            links.late_symbol.set(Some(symbol));
+        if self.late_bound_links[links].late_symbol.get().is_none() {
+            self.late_bound_links[links].late_symbol.set(Some(symbol));
         }
-        links.late_symbol.get().unwrap()
+        self.late_bound_links[links].late_symbol.get().unwrap()
     }
 
     // checker.go:14657
@@ -3025,16 +3042,16 @@ impl Checker {
     pub(crate) fn get_target_of_import_clause(&mut self, node: P<Node>) -> Option<P<Symbol>> {
         if node.as_import_clause().phase_modifier.get() == Kind::SourceKeyword {
             let alias = self.get_symbol_of_declaration(node)?;
-            let links = self.alias_symbol_links.get(alias);
-            if links.immediate_target.get().is_none() {
+            let links = self.alias_symbol_links.ensure(alias);
+            if self.alias_symbol_links[links].immediate_target.get().is_none() {
                 let symbol = self
                     .new_symbol(SymbolFlags::FunctionScopedVariable, node.name().unwrap().text());
                 symbol.set_declarations_static(alias.declarations());
                 let source_type = self.get_global_abstract_module_source_type();
                 self.value_symbol_links.get(symbol).resolved_type.set(Some(source_type));
-                links.immediate_target.set(Some(symbol));
+                self.alias_symbol_links[links].immediate_target.set(Some(symbol));
             }
-            return links.immediate_target.get();
+            return self.alias_symbol_links[links].immediate_target.get();
         }
         let module_specifier = get_module_specifier_from_node(node.parent().unwrap()).unwrap();
         let import_attributes_type = self

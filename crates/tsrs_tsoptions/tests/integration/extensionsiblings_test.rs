@@ -103,7 +103,7 @@ fn run_get_file_names(
     json.insert("compilerOptions".to_string(), CompilerOptionsValue::Object(compiler_options));
     let parsed = parse_json_config_file_content(
         CompilerOptionsValue::Object(json),
-        host,
+        &host,
         "/p",
         None,
         "/p/tsconfig.json",
@@ -113,7 +113,7 @@ fn run_get_file_names(
     let got = parsed.file_names().to_vec();
 
     let options = CompilerOptions { allow_js: bool_to_tristate(allow_js), ..Default::default() };
-    let want = reference_get_file_names(host.vfs, literals, include, &options);
+    let want = reference_get_file_names(host.vfs.as_ref(), literals, include, &options);
     (got, want)
 }
 

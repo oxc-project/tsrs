@@ -390,7 +390,7 @@ pub fn get_range_of_enclosing_comment(
             token.end().expect_source("parsed tokens have source positions"),
         )
     });
-    let leading_ranges_of_next_token = get_leading_comment_ranges_of_node(token_at_position, file);
+    let leading_ranges_of_next_token = get_leading_comment_ranges_of_node(token_at_position, &file);
     let comment_ranges = trailing_ranges_of_previous_token
         .into_iter()
         .flatten()

@@ -207,7 +207,7 @@ for server data; see [the memory design](../notes/lsp-mem.md) and
 | --- | --- | --- |
 | a parsed file version (text, AST, symbols, flow nodes, and its lazily filled data) | until neither the parse cache nor a live program refers to it | **file region**: the parse cache's parse function runs parse + bind in a fresh region; the cache entry owns it until its final `Deref`, and so does every program owner whose program contains the file |
 | types, signatures, links, transient symbols, synthetic nodes of a program's checkers | until nothing refers to the checker or its data | **checker region** per pooled checker: the holder's allocation target while it is created and while it is held; a disposed checker (idle timeout, cancellation) is freed once the requests that held it are done, or with the pool when its data may outlive them (see below) |
-| `Program` (file lists, maps, resolution data; cloned per edit by `ReuseProgram`) | GC | **program owner** (`tsrs_project` memregions.rs), held by every `Project` value that refers to the program; what `CreateProgram` allocates is in the version's region, the full build's region is shared by its clones (they share its processed-file data); dropping the owner frees the checkers, the `Program` (`tsrs_compiler::free_program`) and the regions |
+| `Program` (file lists, maps, resolution data; cloned per edit by `ReuseProgram`) | GC | **shared program** held by each project version. The program data retains the version and file regions. The processed files retain the full build’s base region across updates. Checkers share the program data without owning their own pool. |
 | auto-import registry update scratch (module and alias resolvers, extraction checkers, resolution caches) | GC | **scratch region** per `Registry::clone_registry`, freed before it returns; files the update acquired are released at the end of the snapshot clone as in Go (and freed when nothing else holds them) |
 | auto-import registry versions (buckets, indexes, entrypoints: heap; directories' package.json entries: arena) | GC | heap values by Rust ownership; the package.json entries an update reads for `directories` go to a **package.json region** of that update, held by every registry version whose directories still refer into it (`Registry::regions`) |
 | package.json cache entries of a program's resolution data (copied to its clones) | GC | the original cache's region when added while that region is the allocation target (the full build); otherwise the thread arena (`arena::enter_table_owner`) |
@@ -238,8 +238,8 @@ Two ownership constraints matter when changing this code:
 - A disposed checker (idle timeout, cancellation) is freed with its region once no request that held it can still
   use its data: Go's language service keeps using results after releasing the checker (diagnostics are converted
   after `GetSemanticDiagnostics` returned), so the dispatch loop gives every message a lease
-  (`tsrs_project::checkerDataLease`, in the request context and, while the handler runs, the thread's), each
-  acquisition registers it with the checker, and the free waits for the checker's last lease to end. A checker held
+  (`CheckerDataLease` in `tsrs_project`). Each acquisition registers the checker and keeps its pool alive.
+  The checker drops its request context before check-in. The pool waits for the last lease to end. A checker held
   without a lease (outside the server's dispatch loop; the API checker, whose handles outlive requests) is pinned,
   and a checker whose data was stored in a pool- or program-lifetime structure is marked escaped
   (`arena::note_escape`: the pool's accumulated global diagnostics, the program's declaration diagnostics cache, the

@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 // Go internal/ls (+ lsconv, lsutil, change), astnav, format, sourcemap (docs/LSP.md).
 
 pub mod astnav;

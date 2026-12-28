@@ -105,7 +105,7 @@ pub(crate) fn compile_files_with_host_emit(
     config: P<ParsedCommandLine>,
     harness_options: &HarnessOptions,
     create_program: &crate::compile::CreateProgram,
-) -> (Vec<P<tsrs_ast::Diagnostic>>, &'static compiler::Program, compiler::EmitResult) {
+) -> (Vec<P<tsrs_ast::Diagnostic>>, Arc<compiler::Program>, compiler::EmitResult) {
     let ctx = &compiler::Context::default();
 
     let mut pre_errors = Vec::new();
@@ -133,7 +133,7 @@ pub(crate) fn compile_files_with_host_emit(
         ctx,
         host,
         pre_config,
-        pre_program,
+        pre_program.as_ref(),
         &harness_options.check_order,
         create_program,
     ));
@@ -151,7 +151,7 @@ pub(crate) fn compile_files_with_host_emit(
         ctx,
         host,
         config,
-        post_program,
+        post_program.as_ref(),
         &harness_options.check_order,
         create_program,
     );
@@ -163,7 +163,7 @@ pub(crate) fn compile_files_with_host_emit(
         ctx,
         host,
         config,
-        post_program,
+        post_program.as_ref(),
         &harness_options.check_order,
         create_program,
     ));
@@ -203,13 +203,13 @@ pub(crate) fn compile_files_with_host_emit(
         errors.push(diag);
     }
 
-    (errors, post_program.program(), emit_result)
+    (errors, post_program.program().to_arc(), emit_result)
 }
 
 // harnessutil.go:746 (the output part of newCompilationResult)
 pub(crate) fn new_emit_outputs(
     recorder: &OutputRecorderFS,
-    program: &'static compiler::Program,
+    program: &compiler::Program,
     options: &CompilerOptions,
     host: &dyn CompilerHost,
     emit_result: compiler::EmitResult,
@@ -291,7 +291,7 @@ pub(crate) fn new_emit_outputs(
 
 // harnessutil.go:836
 fn get_output_path(
-    program: &'static compiler::Program,
+    program: &compiler::Program,
     options: &CompilerOptions,
     host: &dyn CompilerHost,
     path: &str,
@@ -537,7 +537,7 @@ fn prepare_declaration_compilation_context(
     options: &CompilerOptions,
 ) -> Result<Option<(Vec<TestFile>, Vec<TestFile>)>, String> {
     let outputs = result.emit.as_ref().unwrap();
-    let program = result.program;
+    let program = &*result.program;
     if options.declaration.is_true() && result.diagnostics.is_empty() {
         if options.emit_declaration_only.is_true() {
             if !outputs.js.is_empty() {

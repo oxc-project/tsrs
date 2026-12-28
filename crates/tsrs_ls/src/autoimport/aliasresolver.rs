@@ -27,8 +27,8 @@ pub type OnFailedAmbientModuleLookup = Box<dyn Fn(P<SourceFile>, &str) + Send + 
 // aliasresolver.go:21
 pub struct AliasResolver {
     to_path: ToPathFunc,
-    host: &'static dyn RegistryCloneHost,
-    module_resolver: &'static DefaultResolver<'static>,
+    host: Arc<dyn RegistryCloneHost>,
+    module_resolver: Arc<DefaultResolver<'static>>,
 
     pub(crate) root_files: Vec<P<SourceFile>>,
     // symlinks maps from realpath to symlinked path and file name
@@ -37,7 +37,6 @@ pub struct AliasResolver {
     resolved_modules: Mutex<FxHashMap<Path, Arc<Mutex<ModeAwareCache<P<ResolvedModule>>>>>>,
 
     options: P<CompilerOptions>,
-    root_files_static: &'static [P<SourceFile>],
     empty_resolved_modules: FxHashMap<Path, ModeAwareCache<P<ResolvedModule>>>,
     empty_packages_map: FxHashMap<String, bool>,
 }
@@ -47,12 +46,11 @@ pub struct AliasResolver {
 pub fn new_alias_resolver(
     root_files: Vec<P<SourceFile>>,
     symlinks: FxHashMap<Path, PathAndFileName>,
-    host: &'static dyn RegistryCloneHost,
-    module_resolver: &'static DefaultResolver<'static>,
+    host: Arc<dyn RegistryCloneHost>,
+    module_resolver: Arc<DefaultResolver<'static>>,
     to_path: ToPathFunc,
     on_failed_ambient_module_lookup: OnFailedAmbientModuleLookup,
 ) -> AliasResolver {
-    let root_files_static = tsrs_core::alloc_slice(&root_files);
     AliasResolver {
         to_path,
         host,
@@ -63,7 +61,6 @@ pub fn new_alias_resolver(
         resolved_modules: Mutex::new(FxHashMap::default()),
         // aliasresolver.go:61: `Options` returns a fresh `&core.CompilerOptions{NoCheck: core.TSTrue}`.
         options: P::new(CompilerOptions { no_check: Tristate::True, ..Default::default() }),
-        root_files_static,
         empty_resolved_modules: FxHashMap::default(),
         empty_packages_map: FxHashMap::default(),
     }
@@ -87,8 +84,8 @@ impl checker::Program for AliasResolver {
     }
 
     // aliasresolver.go:56
-    fn source_files(&self) -> &'static [P<SourceFile>] {
-        self.root_files_static
+    fn source_files(&self) -> &[P<SourceFile>] {
+        &self.root_files
     }
 
     // Not in Go (see `checker::Program::source_files_complete`): files are loaded on demand.

@@ -8,7 +8,7 @@ use tsrs_core::*;
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) fn is_expanding(ctx: P<NodeBuilderContext>) -> bool {
+pub(crate) fn is_expanding(ctx: &NodeBuilderContext) -> bool {
     ctx.max_expansion_depth.get().is_some()
 }
 
@@ -332,7 +332,7 @@ impl NodeBuilderImpl {
         }
 
         // Members: reuse existing serialization functions
-        let resolved = c.resolve_structured_type_members(interface_type);
+        let resolved = c.resolve_structured_type_members(&interface_type);
         let mut members: Vec<P<Node>> = Vec::new();
 
         // Index signatures, filtering those identical to base
@@ -543,11 +543,11 @@ impl NodeBuilderImpl {
         let mut result: Vec<P<Node>> = Vec::new();
         result.extend(c.get_index_infos_of_type(input).iter().copied().filter_map(|info| {
             if let Some(base_type) = base_type {
-                let base_info = c.get_index_info_of_type(base_type, info.key_type.get().unwrap());
+                let base_info = c.get_index_info_of_type(base_type, info.key_type.unwrap());
                 if let Some(base_info) = base_info
                     && c.is_type_identical_to(
-                        info.value_type.get().unwrap(),
-                        base_info.value_type.get().unwrap(),
+                        info.value_type.unwrap(),
+                        base_info.value_type.unwrap(),
                     )
                 {
                     return None;

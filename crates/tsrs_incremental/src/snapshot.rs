@@ -1,8 +1,8 @@
 // Port of execute/incremental/snapshot.go.
 
-use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, OnceLock};
+use tsrs_core::FrozenCell;
 
 use tsrs_ast::{
     self as ast, Diagnostic, DiagnosticExt, RepopulateDiagnosticInfo, RepopulateDiagnosticKind,
@@ -243,11 +243,7 @@ fn key_of(key: &str) -> Key {
 
 impl BuildInfoDiagnosticWithFileName {
     // snapshot.go:150
-    fn to_diagnostic(
-        &self,
-        p: &'static CompilerProgram,
-        file: Option<P<SourceFile>>,
-    ) -> P<Diagnostic> {
+    fn to_diagnostic(&self, p: &CompilerProgram, file: Option<P<SourceFile>>) -> P<Diagnostic> {
         let file_for_diagnostic = if !self.file.is_empty() {
             p.get_source_file_by_path(&self.file)
         } else if !self.no_file {
@@ -292,7 +288,7 @@ impl BuildInfoDiagnosticWithFileName {
     // snapshot.go:203
     fn to_diagnostic_without_repopulate(
         &self,
-        p: &'static CompilerProgram,
+        p: &CompilerProgram,
         file: Option<P<SourceFile>>,
     ) -> P<Diagnostic> {
         let message_chain: Vec<P<Diagnostic>> =
@@ -320,7 +316,7 @@ impl BuildInfoDiagnosticWithFileName {
 // snapshot.go:189
 pub(crate) fn repopulate_diagnostic_chain(
     b: &BuildInfoDiagnosticWithFileName,
-    p: &'static CompilerProgram,
+    p: &CompilerProgram,
     file: Option<P<SourceFile>>,
 ) -> P<Diagnostic> {
     let info = b.repopulate_info.as_ref().unwrap();
@@ -335,15 +331,14 @@ pub(crate) fn repopulate_diagnostic_chain(
 // snapshot.go:225
 fn repopulate_mode_mismatch_chain(
     b: &BuildInfoDiagnosticWithFileName,
-    p: &'static CompilerProgram,
+    p: &CompilerProgram,
     file: Option<P<SourceFile>>,
 ) -> P<Diagnostic> {
     let Some(file) = file else {
         return b.to_diagnostic_without_repopulate(p, file);
     };
 
-    let details =
-        tsrs_checker::create_mode_mismatch_details(p as &'static dyn tsrs_checker::Program, file);
+    let details = tsrs_checker::create_mode_mismatch_details(p, file);
 
     let next_chain: Vec<P<Diagnostic>> =
         b.message_chain.iter().map(|msg| msg.to_diagnostic(p, Some(file))).collect();
@@ -366,7 +361,7 @@ fn repopulate_mode_mismatch_chain(
 // snapshot.go:252
 fn repopulate_module_not_found_chain(
     b: &BuildInfoDiagnosticWithFileName,
-    p: &'static CompilerProgram,
+    p: &CompilerProgram,
     file: Option<P<SourceFile>>,
     info: &RepopulateDiagnosticInfo,
 ) -> P<Diagnostic> {
@@ -380,7 +375,7 @@ fn repopulate_module_not_found_chain(
     }
 
     let details = tsrs_checker::create_module_not_found_chain(
-        p as &'static dyn tsrs_checker::Program,
+        p,
         file,
         &info.module_reference,
         info.mode,
@@ -409,7 +404,7 @@ impl DiagnosticsOrBuildInfoDiagnosticsWithFileName {
     // snapshot.go:285
     pub(crate) fn get_diagnostics(
         &self,
-        p: &'static CompilerProgram,
+        p: &CompilerProgram,
         file: Option<P<SourceFile>>,
     ) -> Vec<P<Diagnostic>> {
         if let Some(diagnostics) = self.diagnostics.lock().unwrap().as_ref() {
@@ -423,6 +418,21 @@ impl DiagnosticsOrBuildInfoDiagnosticsWithFileName {
     }
 }
 
+/// Small mutable fields shared between the incremental worker and its owner.
+/// No guard is held during a nested emit or a callback.
+#[derive(Default)]
+pub struct SnapshotValue<T>(Mutex<T>);
+
+impl<T: Copy> SnapshotValue<T> {
+    pub fn get(&self) -> T {
+        *self.0.lock().unwrap()
+    }
+
+    pub fn set(&self, value: T) {
+        *self.0.lock().unwrap() = value;
+    }
+}
+
 pub type DiagnosticsCache = Arc<DiagnosticsOrBuildInfoDiagnosticsWithFileName>;
 
 #[derive(Default)]
@@ -431,7 +441,7 @@ pub struct Snapshot {
 
     // Information of the file eg. its version, signature etc
     pub file_infos: SyncMap<Path, FileInfo>,
-    pub(crate) options: Cell<Option<P<CompilerOptions>>>,
+    pub(crate) options: SnapshotValue<Option<P<CompilerOptions>>>,
     //  Contains the map of ReferencedSet=Referenced files of the file if module emit is enabled
     pub referenced_map: ReferenceMap,
     // Cache of semantic diagnostics for files with their Path being the key
@@ -443,18 +453,18 @@ pub struct Snapshot {
     // Files pending to be emitted
     pub affected_files_pending_emit: SyncMap<Path, FileEmitKind>,
     // Name of the file whose dts was the latest to change
-    pub(crate) latest_changed_dts_file: RefCell<String>,
+    pub(crate) latest_changed_dts_file: FrozenCell<String>,
     // Hash of d.ts emitted for the file, use to track when emit of d.ts changes
     pub(crate) emit_signatures: SyncMap<Path, EmitSignature>,
     // Recorded if program had errors that need to be reported even with --noCheck
-    pub(crate) has_errors: Cell<Tristate>,
+    pub(crate) has_errors: SnapshotValue<Tristate>,
     // Recorded if program had semantic errors only for non incremental build
-    pub(crate) has_semantic_errors: Cell<bool>,
+    pub(crate) has_semantic_errors: SnapshotValue<bool>,
     // If semantic diagnostic check is pending
-    pub(crate) check_pending: Cell<bool>,
+    pub(crate) check_pending: SnapshotValue<bool>,
     // Looked up package.json files from
-    pub(crate) package_jsons: RefCell<Option<Vec<String>>>,
-    pub(crate) missing_package_jsons: RefCell<Option<Vec<String>>>,
+    pub(crate) package_jsons: FrozenCell<Option<Vec<String>>>,
+    pub(crate) missing_package_jsons: FrozenCell<Option<Vec<String>>>,
     // tsrs-only, versioned proof of canonical report placement; absent in Go-compatible history.
     pub canonical_check_signature: OnceLock<String>,
 
@@ -464,21 +474,50 @@ pub struct Snapshot {
     // history-dependent diagnostics.
     pub file_order: Vec<Path>,
     // true if build info emit is pending
-    pub build_info_emit_pending: Cell<bool>,
-    pub(crate) has_errors_from_old_state: Cell<Tristate>,
-    pub(crate) has_semantic_errors_from_old_state: Cell<bool>,
-    pub(crate) package_jsons_from_old_state: RefCell<Option<Vec<String>>>,
-    pub(crate) missing_package_jsons_from_old_state: RefCell<Option<Vec<String>>>,
+    pub build_info_emit_pending: SnapshotValue<bool>,
+    pub(crate) has_errors_from_old_state: SnapshotValue<Tristate>,
+    pub(crate) has_semantic_errors_from_old_state: SnapshotValue<bool>,
+    pub(crate) package_jsons_from_old_state: FrozenCell<Option<Vec<String>>>,
+    pub(crate) missing_package_jsons_from_old_state: FrozenCell<Option<Vec<String>>>,
     //  Cache of all files excluding default library file for the current program
     pub(crate) all_files_excluding_default_library_file: OnceLock<Vec<P<SourceFile>>>,
-    pub(crate) has_changed_dts_file: Cell<bool>,
-    pub(crate) has_emit_diagnostics: Cell<bool>,
+    pub(crate) has_changed_dts_file: SnapshotValue<bool>,
+    pub(crate) has_emit_diagnostics: SnapshotValue<bool>,
 
     // Used with testing to add text of hash for better comparison
     pub(crate) hash_with_text: bool,
+    // Own the diagnostics copied from preceding versions until the final reader leaves.
+    pub(crate) diagnostic_region: OnceLock<tsrs_core::arena::Region>,
 }
 
 impl Snapshot {
+    /// Replace shared cache entries only in the new snapshot. Mutating a shared
+    /// vector in place would leave the previous snapshot pointing into this one.
+    pub(crate) fn copy_diagnostics(&self, region: tsrs_core::arena::Region) {
+        let region = self.diagnostic_region.get_or_init(|| region);
+        let _scope = region.enter();
+        for map in [&self.semantic_diagnostics_per_file, &self.emit_diagnostics_per_file] {
+            let mut copies = Vec::new();
+            map.range(|path, cache| {
+                if let Some(diagnostics) = cache.diagnostics()
+                    && !diagnostics.is_empty()
+                {
+                    let copy = DiagnosticsOrBuildInfoDiagnosticsWithFileName {
+                        diagnostics: Mutex::new(Some(
+                            diagnostics.iter().map(|d| d.copy_deep()).collect(),
+                        )),
+                        build_info_diagnostics: cache.build_info_diagnostics.clone(),
+                    };
+                    copies.push((path.clone(), Arc::new(copy)));
+                }
+                true
+            });
+            for (path, cache) in copies {
+                map.store(path, cache);
+            }
+        }
+    }
+
     pub(crate) fn options(&self) -> P<CompilerOptions> {
         self.options.get().unwrap()
     }
@@ -506,7 +545,7 @@ impl Snapshot {
     // snapshot.go:365
     pub(crate) fn get_all_files_excluding_default_library_file(
         &self,
-        program: &'static CompilerProgram,
+        program: &CompilerProgram,
         first_source_file: Option<P<SourceFile>>,
     ) -> &[P<SourceFile>] {
         self.all_files_excluding_default_library_file.get_or_init(|| {

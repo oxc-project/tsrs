@@ -12,22 +12,19 @@ struct ConstEnumInliningTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_const_enum_inlining_transformer(opt: &TransformOptions) -> Option<P<Transformer>> {
+pub fn new_const_enum_inlining_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
     let compiler_options = opt.compiler_options;
-    let emit_context = opt.context;
+    let emit_context = Rc::clone(&opt.context);
     assert!(
         !compiler_options.get_isolated_modules(),
         "const enums are not inlined under isolated modules"
     );
-    let tx = P::new(ConstEnumInliningTransformer {
+    let tx = Rc::new(ConstEnumInliningTransformer {
         base: Transformer::default(),
         compiler_options,
-        emit_resolver: opt.emit_resolver,
+        emit_resolver: opt.emit_resolver.clone(),
     });
-    Some(tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)),
-        Some(emit_context),
-    ))
+    Some(tx.base.new_transformer(&tx, ConstEnumInliningTransformer::visit, emit_context))
 }
 
 impl ConstEnumInliningTransformer {
@@ -39,7 +36,7 @@ impl ConstEnumInliningTransformer {
             let Some(parse) = emit_context.parse_node(Some(node)) else {
                 return self.base.visitor().visit_each_child(Some(node));
             };
-            let value = self.emit_resolver.unwrap().get_constant_value(parse);
+            let value = self.emit_resolver.as_ref().unwrap().get_constant_value(parse);
             if let Some(value) = value {
                 let mut replacement: Option<P<Node>> = None;
                 match value {

@@ -2,6 +2,10 @@
 //!
 //! Every module does `use crate::*;`, which brings the data model and the common imports below into scope.
 
+#![forbid(unsafe_code)]
+// Auto-trait checking follows the concrete type graph through its payloads.
+#![recursion_limit = "256"]
+
 // Common imports for all checker modules.
 pub(crate) use std::cell::{Cell, RefCell};
 
@@ -16,7 +20,7 @@ pub(crate) use tsrs_core::collections::{OrderedMap, OrderedSet, Set};
 pub(crate) use tsrs_core::jsnum::{self, Number, PseudoBigInt};
 pub(crate) use tsrs_core::{
     CompilerOptions, ModuleKind, ModuleResolutionKind, P, ResolutionMode, ScriptTarget, Tristate,
-    alloc, alloc_slice, alloc_str, alloc_vec,
+    alloc_slice, alloc_str, alloc_vec,
 };
 pub(crate) use tsrs_diagnostics::{self as diagnostics, Message};
 pub(crate) use tsrs_module::ResolvedModule;
@@ -150,6 +154,7 @@ mod unioncache;
 mod uniontrace;
 pub(crate) use flow::*;
 pub mod basedmap;
+pub mod clearablemap;
 pub mod flowmemo;
 pub mod packedmap;
 pub use packedmap::{GoPackedMap, PackedMap, StringLiteralTypes};

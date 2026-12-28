@@ -131,7 +131,7 @@ pub fn parse_result(
             content_mapper: mapper_identity,
             transform_identity,
             parse_options: base_parse_options.clone(),
-            virtual_file_name: file.get().file_name(),
+            virtual_file_name: alloc_str(file.file_name()),
             original_text,
             span_map: Some(span_map),
             diagnostic_directives: alloc_slice(&diagnostic_directives),

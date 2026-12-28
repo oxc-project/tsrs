@@ -86,7 +86,7 @@ fn test_content_mapper_selector_includes() {
             &config_path,
             Some(&CompilerOptions { run_external_code: Tristate::True, ..Default::default() }),
             None,
-            host,
+            &host,
             None,
         );
         let mut config = config.unwrap();

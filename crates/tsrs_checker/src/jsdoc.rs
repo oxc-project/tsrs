@@ -120,7 +120,7 @@ impl Checker {
             return;
         }
         let file = ast::get_source_file_of_node(node);
-        for &j in node.eager_jsdoc(file.map(tsrs_core::P::get)) {
+        for &j in node.eager_jsdoc(file.as_deref()) {
             let Some(tags) = j.as_jsdoc().tags else {
                 continue;
             };

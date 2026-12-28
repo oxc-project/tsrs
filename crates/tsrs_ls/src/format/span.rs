@@ -1366,7 +1366,8 @@ impl FormatSpanWorker {
         line2: usize,
         r: TextRangeWithKind,
     ) {
-        let line_starts = scanner::get_ecma_line_starts(self.source_file.get());
+        let source_file = self.source_file;
+        let line_starts = scanner::get_ecma_line_starts(source_file.get());
         for (line, &line_start_position) in line_starts.iter().enumerate().take(line2).skip(line1) {
             let Some(line_end_position) =
                 scanner::get_ecma_end_line_position(self.source_file, line)

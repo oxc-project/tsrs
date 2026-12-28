@@ -26,12 +26,6 @@ use tsrs_contentmapper::{
     UnusedExpectDirectiveDiagnostic, new_host, new_host_with_options, unmarshal,
 };
 
-// The tests build their mappers as Go does, with `&contentmapper.Mapper{...}`; the host keys them by address and holds
-// `&'static Mapper`s (the command line's arena list in the compiler), so a test mapper is leaked.
-fn leak(mapper: Mapper) -> &'static Mapper {
-    Box::leak(Box::new(mapper))
-}
-
 // Go `&contentmapper.Mapper{Package: package, Extensions: extensions, Name: name, Version: version, Exec: exec}`.
 fn new_mapper(
     package: &str,
@@ -453,7 +447,7 @@ impl Closer for CountingReadWriteCloser {
 fn test_runner_transform() {
     let r = new_host(&Context::background(), fake_spawner(None), Locale::DEFAULT);
 
-    let mapper = leak(new_mapper("", &[".vue"], "vue", "1.0.0", &["vue-mapper"]));
+    let mapper = &new_mapper("", &[".vue"], "vue", "1.0.0", &["vue-mapper"]);
     let result = r.transform(mapper, request("/a.vue", "export const x = 1;")).unwrap();
     assert_eq!(result.text, "export const x = 1;");
     assert_eq!(result.virtual_extension, ".ts");
@@ -486,7 +480,7 @@ fn test_host_logging() {
         Locale::DEFAULT,
         HostOptions { logger: Some(logger) },
     );
-    let mapper = leak(new_mapper("configured", &[".vue"], "resolved", "1.0.0", &["mapper"]));
+    let mapper = &new_mapper("configured", &[".vue"], "resolved", "1.0.0", &["mapper"]);
     host.transform(mapper, request("/a.vue", "export const x = 1;")).unwrap();
 
     let joined = lock(&logs).join("\n");
@@ -516,7 +510,7 @@ fn test_host_discards_stderr_without_logging() {
         },
     ));
     let host = new_host(&Context::background(), spawner, Locale::DEFAULT);
-    let mapper = leak(new_mapper("configured", &[".vue"], "resolved", "1.0.0", &["mapper"]));
+    let mapper = &new_mapper("configured", &[".vue"], "resolved", "1.0.0", &["mapper"]);
     host.transform(mapper, request("/a.vue", "export const x = 1;")).unwrap();
     host.close().unwrap();
 }
@@ -526,7 +520,7 @@ fn test_host_discards_stderr_without_logging() {
 // host_test.go:356
 #[test]
 fn test_runner_transform_response_validation() {
-    let mapper = leak(new_mapper("", &[".vue"], "mapper", "", &["mapper"]));
+    let mapper = &new_mapper("", &[".vue"], "mapper", "", &["mapper"]);
 
     // malformed result fails the request
     let host = new_host(
@@ -653,7 +647,7 @@ fn test_runner_transform_reads_integers_from_their_literals() {
             Err(r#"json: cannot unmarshal JSON string into Go []jsontext.Value within "/diagnosticDirectives/directives/0""#.to_string()),
         ),
     ];
-    let mapper = leak(new_mapper("", &[".vue"], "mapper", "", &["mapper"]));
+    let mapper = &new_mapper("", &[".vue"], "mapper", "", &["mapper"]);
     for (body, want) in tests {
         let response = format!(r#"{{"text":"x","extension":".ts",{body}}}"#);
         let host = new_host(
@@ -758,8 +752,8 @@ fn test_host_closes_process_when_read_loop_fails() {
             Ok(ReadWriteCloser { reader: client.reader, writer: client.writer, closer })
         }));
     let host = new_host(&Context::background(), spawner, Locale::DEFAULT);
-    let mapper = leak(new_mapper("", &[], "mapper", "", &["mapper"]));
-    host.transform(mapper, request("/a.vue", "")).unwrap_err();
+    let mapper = &new_mapper("", &[], "mapper", "", &["mapper"]);
+    assert!(host.transform(mapper, request("/a.vue", "")).is_err());
     // Go waits without a deadline in a synctest bubble, which reports a deadlock rather than slowness; the long
     // deadline only keeps a regression from hanging the test.
     closed
@@ -811,7 +805,7 @@ fn test_host_reports_initialization_timeout_before_closing_process() {
             Ok(ReadWriteCloser { reader: client.reader, writer: client.writer, closer })
         }));
     let host = new_host(&Context::background(), spawner, Locale::DEFAULT);
-    let mapper = leak(new_mapper("", &[], "mapper", "", &["mapper"]));
+    let mapper = &new_mapper("", &[], "mapper", "", &["mapper"]);
     let err = host.transform(mapper, request("/a.vue", "")).unwrap_err();
     let initialize_error =
         err.as_initialize_error().unwrap_or_else(|| panic!("expected InitializeError, got {err}"));
@@ -849,7 +843,7 @@ fn test_host_reports_process_exit_before_initialization() {
             Ok(ReadWriteCloser { reader: client.reader, writer: client.writer, closer })
         }));
     let host = new_host(&Context::background(), spawner, Locale::DEFAULT);
-    let mapper = leak(new_mapper("", &[], "mapper", "", &["mapper"]));
+    let mapper = &new_mapper("", &[], "mapper", "", &["mapper"]);
     let err = host.transform(mapper, request("/a.vue", "")).unwrap_err();
     let initialize_error =
         err.as_initialize_error().unwrap_or_else(|| panic!("expected InitializeError, got {err}"));
@@ -861,7 +855,7 @@ fn test_host_reports_process_exit_before_initialization() {
 // host_test.go:476
 #[test]
 fn test_runner_transform_diagnostic_directives() {
-    let mapper = leak(new_mapper("", &[".vue"], "mapper", "", &["mapper"]));
+    let mapper = &new_mapper("", &[".vue"], "mapper", "", &["mapper"]);
     let transform = |output: MappedOutput| -> Result<TransformResultFiles, Error> {
         let host = new_host(
             &Context::background(),
@@ -1121,7 +1115,7 @@ fn test_runner_transform_supplemental_outputs() {
         })))),
         Locale::DEFAULT,
     );
-    let mapper = leak(new_mapper("", &[".vue"], "mapper", "", &["mapper"]));
+    let mapper = &new_mapper("", &[".vue"], "mapper", "", &["mapper"]);
     let result = host.transform(mapper, request("/component.vue", "component")).unwrap();
     assert_eq!(result.supplemental.len(), 2);
     assert_eq!(result.supplemental[0].text, "declare const first: string;");
@@ -1169,7 +1163,7 @@ fn test_runner_transform_invalid_supplemental_diagnostic_directive() {
         })))),
         Locale::DEFAULT,
     );
-    let mapper = leak(new_mapper("", &[".vue"], "mapper", "", &["mapper"]));
+    let mapper = &new_mapper("", &[".vue"], "mapper", "", &["mapper"]);
     let err = host.transform(mapper, request("/component.vue", "component")).unwrap_err();
     let directive_error = err.as_diagnostic_directive_error().unwrap_or_else(|| panic!("{err}"));
     assert_eq!(directive_error.kind, DiagnosticDirectiveErrorKind::ExpectMissingUnusedDiagnostic);
@@ -1209,7 +1203,7 @@ fn test_runner_transform_span_map_tuples() {
             })))),
             Locale::DEFAULT,
         );
-        let mapper = leak(new_mapper("", &[], "mapper", "", &["mapper"]));
+        let mapper = &new_mapper("", &[], "mapper", "", &["mapper"]);
         let err = host.transform(mapper, request("/a.vue", "abcde")).unwrap_err();
         assert!(
             err.to_string().contains("span map segment 0: expected 5 or 6 values, got 4"),
@@ -1252,7 +1246,7 @@ fn test_runner_rejects_invalid_virtual_extension() {
                 })))),
                 Locale::DEFAULT,
             );
-            let mapper = leak(new_mapper("", &[".vue"], "mapper", "", &["mapper"]));
+            let mapper = &new_mapper("", &[".vue"], "mapper", "", &["mapper"]);
             let err = host.transform(mapper, request("/component.vue", "component")).unwrap_err();
             assert!(
                 err.to_string().contains("invalid virtual extension"),
@@ -1275,7 +1269,7 @@ fn test_runner_position_encodings() {
             }))),
             Locale::DEFAULT,
         );
-        let mapper = leak(new_mapper("", &[], &encoding.0, "", &["mapper"]));
+        let mapper = &new_mapper("", &[], &encoding.0, "", &["mapper"]);
         let result = r.transform(mapper, request("/a.vue", "éx")).unwrap();
         let mappings = result.mappings.unwrap();
         let segments = mappings.segments();
@@ -1309,7 +1303,7 @@ fn test_runner_rejects_unsupported_position_encoding() {
         fake_spawner(Some(Arc::new(UnicodeMapper { encoding, source: None }))),
         Locale::DEFAULT,
     );
-    let mapper = leak(new_mapper("", &[], "invalid", "", &["mapper"]));
+    let mapper = &new_mapper("", &[], "invalid", "", &["mapper"]);
     let err = r.transform(mapper, request("/a.vue", "x")).unwrap_err();
     assert!(err.to_string().contains("unsupported position encoding"), "{err}");
     r.close().unwrap();
@@ -1326,7 +1320,7 @@ fn test_runner_rejects_invalid_diagnostic_source() {
             fake_spawner(Some(Arc::new(handler))),
             Locale::DEFAULT,
         );
-        let mapper = leak(new_mapper("", &[], "invalid", "", &["mapper"]));
+        let mapper = &new_mapper("", &[], "invalid", "", &["mapper"]);
         let err = r.transform(mapper, request("/a.vue", "x")).unwrap_err().to_string();
         if source.trim().is_empty() {
             assert!(err.contains("diagnostic source must not be empty"), "{source:?}: {err}");
@@ -1346,7 +1340,7 @@ fn test_runner_rejects_positions_inside_unicode_characters() {
             fake_spawner(Some(Arc::new(InvalidDiagnosticMapper { encoding: encoding.clone() }))),
             Locale::DEFAULT,
         );
-        let mapper = leak(new_mapper("", &[], &encoding.0, "", &["mapper"]));
+        let mapper = &new_mapper("", &[], &encoding.0, "", &["mapper"]);
         let err = r.transform(mapper, request("/a.vue", content)).unwrap_err();
         assert!(err.to_string().contains("splits a Unicode code point"), "{encoding}: {err}");
         r.close().unwrap();
@@ -1361,23 +1355,90 @@ fn test_runner_consolidates_by_identity() {
         new_host(&Context::background(), Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
 
     // Two logically-separate mappers with the same identity share one process.
-    let vue_a = leak(new_mapper("a", &[], "vue", "1.0.0", &["vue-mapper"]));
-    let vue_b = leak(new_mapper("b", &[], "vue", "1.0.0", &["vue-mapper"]));
-    let svelte = leak(new_mapper("", &[], "svelte", "2.0.0", &["svelte-mapper"]));
+    let mappers: Arc<[Mapper]> = Arc::from([
+        new_mapper("a", &[], "vue", "1.0.0", &["vue-mapper"]),
+        new_mapper("b", &[], "vue", "1.0.0", &["vue-mapper"]),
+        new_mapper("", &[], "svelte", "2.0.0", &["svelte-mapper"]),
+    ]);
     let project = r
         .project(ProjectSpec {
-            mappers: vec![vue_a, vue_b, svelte],
+            mappers: Arc::clone(&mappers),
             compiler_options: Some(compiler_options(tsrs_core::CompilerOptions::default())),
             ..Default::default()
         })
         .unwrap();
 
-    for m in [vue_a, vue_b, vue_a, svelte] {
-        project.transform(m, request("/x", "y")).unwrap();
+    for i in [0, 1, 0, 2] {
+        project.transform(&mappers[i], request("/x", "y")).unwrap();
     }
     assert_eq!(spawner.spawns.load(SeqCst), 2, "expected one process per identity");
     project.close().unwrap();
     r.close().unwrap();
+}
+
+#[test]
+fn option_diagnostic_keeps_the_original_mapper_after_close() {
+    let mapper_process = RecordingMapper {
+        option_diagnostics: vec![OptionDiagnosticResult {
+            code: 42,
+            message_text: "bad option".to_string(),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let host = new_host(
+        &Context::background(),
+        fake_spawner(Some(Arc::new(mapper_process))),
+        Locale::DEFAULT,
+    );
+    let mappers: Arc<[Mapper]> = Arc::from([
+        new_mapper("a", &[], "vue", "1.0.0", &["vue-mapper"]),
+        new_mapper("b", &[], "vue", "1.0.0", &["vue-mapper"]),
+    ]);
+    let weak_mappers = Arc::downgrade(&mappers);
+    let project =
+        host.project(ProjectSpec { mappers: Arc::clone(&mappers), ..Default::default() }).unwrap();
+    project.transform(&mappers[1], request("/x", "y")).unwrap();
+    let diagnostics = project.diagnostics();
+    assert_eq!(diagnostics.len(), 1);
+    assert!(std::ptr::eq(std::ptr::from_ref(&mappers[1]), diagnostics[0].mapper()));
+    project.close().unwrap();
+    drop(project);
+    drop(mappers);
+    host.close().unwrap();
+    assert_eq!(diagnostics[0].mapper().definition.package, "b");
+    drop(diagnostics);
+    assert!(weak_mappers.upgrade().is_none());
+}
+
+#[test]
+fn project_handles_release_on_unwind() {
+    let spawner = fake_spawner(None);
+    let host =
+        new_host(&Context::background(), Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
+    let weak_host = Arc::downgrade(&host);
+    let mappers: Arc<[Mapper]> = Arc::from([new_mapper("", &[], "vue", "1.0.0", &["vue-mapper"])]);
+    let weak_mappers = Arc::downgrade(&mappers);
+    let spec = ProjectSpec { mappers, ..Default::default() };
+    let first = host.project(spec.clone()).unwrap();
+    let second = host.project(spec).unwrap();
+    let clone = Arc::clone(&second);
+    drop(host);
+    drop(first);
+    drop(second);
+    {
+        let list = weak_mappers.upgrade().unwrap();
+        clone.transform(&list[0], request("/x", "y")).unwrap();
+    }
+    assert_eq!(spawner.closes.load(SeqCst), 0);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _last = clone;
+        panic!("unwind the final project handle");
+    }));
+    assert!(result.is_err());
+    assert!(weak_host.upgrade().is_none());
+    assert!(weak_mappers.upgrade().is_none());
+    assert_eq!(spawner.closes.load(SeqCst), 1);
 }
 
 // host_test.go:902
@@ -1387,9 +1448,9 @@ fn test_runner_lease_lifecycle() {
     let r =
         new_host(&Context::background(), Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
 
-    let vue_a = leak(new_mapper("a", &[], "vue", "1.0.0", &["vue-mapper"]));
-    let vue_b = leak(new_mapper("b", &[], "vue", "1.0.0", &["vue-mapper"]));
-    let svelte = leak(new_mapper("", &[], "svelte", "2.0.0", &["svelte-mapper"]));
+    let vue_a = &new_mapper("a", &[], "vue", "1.0.0", &["vue-mapper"]);
+    let vue_b = &new_mapper("b", &[], "vue", "1.0.0", &["vue-mapper"]);
+    let svelte = &new_mapper("", &[], "svelte", "2.0.0", &["svelte-mapper"]);
 
     let release_vue_a = r.acquire(&[vue_a, vue_a]);
     let release_vue_b = r.acquire(&[vue_b]);
@@ -1576,13 +1637,13 @@ fn project_mapper(
     name: &str,
     compiler_options: &[&str],
     dynamic_config: bool,
-) -> &'static Mapper {
+) -> Mapper {
     let mut mapper = new_mapper("", &[], name, "1.0.0", &["mapper"]);
     mapper.definition.options = options.to_string();
     mapper.manifest.compiler_options =
         compiler_options.iter().map(std::string::ToString::to_string).collect();
     mapper.manifest.dynamic_config = dynamic_config;
-    leak(mapper)
+    mapper
 }
 
 // host_test.go:1041
@@ -1597,7 +1658,7 @@ fn test_project_lifecycle() {
     let static_project = host
         .project(ProjectSpec {
             config_file_name: "/repo/tsconfig.json".to_string(),
-            mappers: vec![static_mapper],
+            mappers: Arc::from([static_mapper]),
             compiler_options: Some(compiler_options(tsrs_core::CompilerOptions::default())),
         })
         .unwrap();
@@ -1608,9 +1669,10 @@ fn test_project_lifecycle() {
 
     let dynamic_a = project_mapper(r#"{"mode":"a"}"#, "dynamic", &["jsx"], true);
     let dynamic_b = project_mapper(r#"{"mode":"b"}"#, "dynamic", &[], true);
+    let mappers: Arc<[Mapper]> = Arc::from([dynamic_a, dynamic_b]);
     let dynamic_a_options = compiler_options(tsrs_core::CompilerOptions::default());
     let project = |config_file_name: &str,
-                   mappers: Vec<&'static Mapper>,
+                   mappers: Arc<[Mapper]>,
                    compiler_options: Option<P<CompilerOptions>>| {
         host.project(ProjectSpec {
             config_file_name: config_file_name.to_string(),
@@ -1619,25 +1681,24 @@ fn test_project_lifecycle() {
         })
         .unwrap()
     };
-    let project_a =
-        project("/repo/a/tsconfig.json", vec![dynamic_a, dynamic_b], Some(dynamic_a_options));
+    let project_a = project("/repo/a/tsconfig.json", Arc::clone(&mappers), Some(dynamic_a_options));
     let project_a_reversed = project(
         "/repo/reversed/tsconfig.json",
-        vec![dynamic_b, dynamic_a],
+        Arc::from([mappers[1].clone(), mappers[0].clone()]),
         Some(dynamic_a_options),
     );
     let project_different_options = project(
         "/repo/options/tsconfig.json",
-        vec![dynamic_a],
+        Arc::from([mappers[0].clone()]),
         Some(compiler_options(CompilerOptions { jsx: JsxEmit::REACT, ..Default::default() })),
     );
     let project_b = project(
         "/repo/b/tsconfig.json",
-        vec![dynamic_a],
+        Arc::from([mappers[0].clone()]),
         Some(compiler_options(tsrs_core::CompilerOptions::default())),
     );
     let project_a_again =
-        project("/repo/a/tsconfig.json", vec![dynamic_a, dynamic_b], Some(dynamic_a_options));
+        project("/repo/a/tsconfig.json", Arc::clone(&mappers), Some(dynamic_a_options));
     assert_eq!(
         spawner.spawns.load(SeqCst),
         0,
@@ -1659,7 +1720,7 @@ fn test_project_lifecycle() {
     assert_eq!(project_a_watched_files.len(), 1);
     assert_eq!(project_b_watched_files.len(), 1);
 
-    project_a.transform(dynamic_b, request("/repo/a/file.ext", "x")).unwrap();
+    project_a.transform(&mappers[1], request("/repo/a/file.ext", "x")).unwrap();
     {
         let state = lock(&mapper_process.mu);
         assert!(state.project_handles[..2].contains(&state.transform_handle));
@@ -1671,7 +1732,7 @@ fn test_project_lifecycle() {
     project_different_options.close().unwrap();
     project_b.close().unwrap();
     let timings = host.timings();
-    let dynamic_timings = timings.mappers[&dynamic_a.identity()];
+    let dynamic_timings = timings.mappers[&mappers[0].identity()];
     assert_eq!(dynamic_timings.spawn.count, 1);
     assert_eq!(dynamic_timings.initialize.count, 1);
     assert_eq!(dynamic_timings.open_project.count, 6);
@@ -1691,14 +1752,15 @@ fn test_project_methods_after_host_close() {
     let host =
         new_host(&Context::background(), fake_spawner(Some(mapper_process)), Locale::DEFAULT);
     let mapper = project_mapper("", "dynamic", &[], true);
+    let mappers: Arc<[Mapper]> = Arc::from([mapper]);
     let project = host
         .project(ProjectSpec {
             config_file_name: "/repo/tsconfig.json".to_string(),
-            mappers: vec![mapper],
+            mappers: Arc::clone(&mappers),
             compiler_options: Some(compiler_options(tsrs_core::CompilerOptions::default())),
         })
         .unwrap();
-    project.transform(mapper, request("/repo/file.ext", "x")).unwrap();
+    project.transform(&mappers[0], request("/repo/file.ext", "x")).unwrap();
     let identity = project.identity(&Mapper::default()).unwrap();
     assert_eq!(identity, "");
     host.close().unwrap();
@@ -1706,14 +1768,14 @@ fn test_project_methods_after_host_close() {
     project.refresh().unwrap();
     let identities = project.identities().unwrap();
     assert_eq!(identities.len(), 0);
-    let identity = project.identity(mapper).unwrap();
+    let identity = project.identity(&mappers[0]).unwrap();
     assert_eq!(identity, "");
     let identity = project.identity(&Mapper::default()).unwrap();
     assert_eq!(identity, "");
     let watched_files = project.watched_files().unwrap();
     assert_eq!(watched_files.len(), 0);
     assert_eq!(project.diagnostics().len(), 0);
-    let err = project.transform(mapper, request("/repo/file.ext", "x")).unwrap_err();
+    let err = project.transform(&mappers[0], request("/repo/file.ext", "x")).unwrap_err();
     assert!(err.to_string().contains("content mapper project is closed"), "{err}");
     let _ = project.close();
 }
@@ -1738,10 +1800,10 @@ fn test_host_close_cancels_pending_requests() {
             Arc::clone(&spawner) as Arc<dyn Spawner>,
             Locale::DEFAULT,
         );
-        let definition = leak(new_mapper("", &[], "mapper", "", &["mapper"]));
+        let definition = new_mapper("", &[], "mapper", "", &["mapper"]);
         let transform_done = {
             let host = Arc::clone(&host);
-            thread::spawn(move || host.transform(definition, request("/a.vue", "x")).map(|_| ()))
+            thread::spawn(move || host.transform(&definition, request("/a.vue", "x")).map(|_| ()))
         };
         let _ = started.recv();
 
@@ -1787,13 +1849,13 @@ fn test_host_context_cancel_cancels_pending_requests() {
         let spawner = fake_spawner(Some(mapper));
         let (ctx, cancel) = Context::background().with_cancel();
         let host = new_host(&ctx, Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
-        let definition = leak(new_mapper("", &[], "mapper", "", &["mapper"]));
+        let definition = new_mapper("", &[], "mapper", "", &["mapper"]);
         let (transform_done_tx, transform_done) = mpsc::channel();
         {
             let host = Arc::clone(&host);
             thread::spawn(move || {
                 let _ = transform_done_tx
-                    .send(host.transform(definition, request("/a.vue", "x")).map(|_| ()));
+                    .send(host.transform(&definition, request("/a.vue", "x")).map(|_| ()));
             });
         }
         let _ = started.recv();
@@ -1822,21 +1884,22 @@ fn test_host_context_cancel_cancels_pending_requests() {
 // errors.AsType of a *TransformError, then of a *ProjectError in it).
 fn project_error_kind(
     mapper_process: RecordingMapper,
-    project_mapper_: &'static Mapper,
+    project_mapper_: Mapper,
 ) -> ProjectErrorKind {
     let host = new_host(
         &Context::background(),
         fake_spawner(Some(Arc::new(mapper_process))),
         Locale::DEFAULT,
     );
+    let mappers: Arc<[Mapper]> = Arc::from([project_mapper_]);
     let project = host
         .project(ProjectSpec {
             config_file_name: "/repo/tsconfig.json".to_string(),
-            mappers: vec![project_mapper_],
+            mappers: Arc::clone(&mappers),
             compiler_options: Some(compiler_options(tsrs_core::CompilerOptions::default())),
         })
         .unwrap();
-    let err = project.transform(project_mapper_, request("/repo/file.ext", "x")).unwrap_err();
+    let err = project.transform(&mappers[0], request("/repo/file.ext", "x")).unwrap_err();
     let transform_error =
         err.as_transform_error().unwrap_or_else(|| panic!("expected TransformError, got {err}"));
     let project_error = Error::Transform(transform_error.clone())
@@ -1849,10 +1912,10 @@ fn project_error_kind(
 }
 
 // Go `&contentmapper.Mapper{Package: "dynamic", Name: "dynamic", Version: "1.0.0", Exec: []string{"mapper"}, DynamicConfig: true}`.
-fn dynamic_package_mapper() -> &'static Mapper {
+fn dynamic_package_mapper() -> Mapper {
     let mut mapper = new_mapper("dynamic", &[], "dynamic", "1.0.0", &["mapper"]);
     mapper.manifest.dynamic_config = true;
-    leak(mapper)
+    mapper
 }
 
 // host_test.go:1233
@@ -1902,7 +1965,7 @@ fn test_static_mapper_rejects_dynamic_project_response_fields() {
         ),
     ];
     for (name, mapper, kind) in tests {
-        let project_mapper = leak(new_mapper("", &[], "static", "1.0.0", &["mapper"]));
+        let project_mapper = new_mapper("", &[], "static", "1.0.0", &["mapper"]);
         assert_eq!(project_error_kind(mapper, project_mapper), kind, "{name}");
     }
 }
@@ -1923,15 +1986,16 @@ fn test_project_rejects_invalid_option_diagnostic_path() {
         fake_spawner(Some(Arc::new(mapper_process))),
         Locale::DEFAULT,
     );
-    let project_mapper = leak(new_mapper("", &[], "mapper", "1.0.0", &["mapper"]));
+    let project_mapper = new_mapper("", &[], "mapper", "1.0.0", &["mapper"]);
+    let mappers: Arc<[Mapper]> = Arc::from([project_mapper]);
     let project = host
         .project(ProjectSpec {
-            mappers: vec![project_mapper],
+            mappers: Arc::clone(&mappers),
             compiler_options: Some(compiler_options(tsrs_core::CompilerOptions::default())),
             ..Default::default()
         })
         .unwrap();
-    let err = project.transform(project_mapper, request("/repo/file.ext", "x")).unwrap_err();
+    let err = project.transform(&mappers[0], request("/repo/file.ext", "x")).unwrap_err();
     let transform_error =
         err.as_transform_error().unwrap_or_else(|| panic!("expected TransformError, got {err}"));
     let project_error =
@@ -1959,14 +2023,15 @@ fn test_runner_forwards_project_options() {
         strict: Tristate::True,
         ..Default::default()
     });
+    let mappers: Arc<[Mapper]> = Arc::from([mapper_definition]);
     let project = r
         .project(ProjectSpec {
-            mappers: vec![mapper_definition],
+            mappers: Arc::clone(&mappers),
             compiler_options: Some(options),
             ..Default::default()
         })
         .unwrap();
-    project.transform(mapper_definition, request("/a.vue", "x")).unwrap();
+    project.transform(&mappers[0], request("/a.vue", "x")).unwrap();
 
     let want = json::marshal(&compiler_options_to_go_json(&options)).unwrap();
     {
@@ -1989,16 +2054,16 @@ fn test_host_set_locale_restarts_mapper() {
     let r =
         new_host(&Context::background(), Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
 
-    let definition = leak(new_mapper("", &[], "vue", "1.0.0", &["vue-mapper"]));
-    let release = r.acquire(&[definition]);
+    let definition = new_mapper("", &[], "vue", "1.0.0", &["vue-mapper"]);
+    let release = r.acquire(&[&definition]);
 
-    r.transform(definition, request("/a.vue", "x")).unwrap();
+    r.transform(&definition, request("/a.vue", "x")).unwrap();
     assert_eq!(spawner.spawns.load(SeqCst), 1);
 
     r.set_locale(Locale("fr".to_string()));
     assert_eq!(spawner.closes.load(SeqCst), 1);
 
-    r.transform(definition, request("/a.vue", "x")).unwrap();
+    r.transform(&definition, request("/a.vue", "x")).unwrap();
     assert_eq!(spawner.spawns.load(SeqCst), 2);
     assert_eq!(lock(&mapper.mu).received_locale, "fr");
     release();
@@ -2019,11 +2084,11 @@ fn test_host_set_locale_waits_for_transform() {
     let spawner = fake_spawner(Some(mapper));
     let r =
         new_host(&Context::background(), Arc::clone(&spawner) as Arc<dyn Spawner>, Locale::DEFAULT);
-    let definition = leak(new_mapper("", &[], "vue", "1.0.0", &["vue-mapper"]));
+    let definition = new_mapper("", &[], "vue", "1.0.0", &["vue-mapper"]);
 
     let transform_done = {
         let r = Arc::clone(&r);
-        thread::spawn(move || r.transform(definition, request("/a.vue", "x")).map(|_| ()))
+        thread::spawn(move || r.transform(&definition, request("/a.vue", "x")).map(|_| ()))
     };
     let _ = started.recv();
 

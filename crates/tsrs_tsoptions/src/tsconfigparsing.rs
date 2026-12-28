@@ -1581,7 +1581,7 @@ fn get_extended_config(
     resolution_stack: &[Path],
     extended_config_cache: Option<&dyn ExtendedConfigCache>,
     result: &mut ExtendsResult,
-) -> (Option<&'static ParsedTsconfig>, Vec<P<Diagnostic>>) {
+) -> (P<ExtendedConfigCacheEntry>, Vec<P<Diagnostic>>) {
     let mut errors: Vec<P<Diagnostic>> = Vec::new();
     let extended_config_path = tspath::to_path(
         extended_config_file_name,
@@ -1627,7 +1627,7 @@ fn get_extended_config(
                 .map(std::clone::Clone::clone),
         );
     }
-    (cache_entry.get().extended_config.as_ref(), errors)
+    (cache_entry, errors)
 }
 
 pub fn parse_extended_config(
@@ -1834,7 +1834,7 @@ fn apply_extended_config(
     extended_config_cache: Option<&dyn ExtendedConfigCache>,
     errors: &mut Vec<P<Diagnostic>>,
 ) {
-    let (extended_config, extended_errors) = get_extended_config(
+    let (cache_entry, extended_errors) = get_extended_config(
         source_file,
         extended_config_path,
         host,
@@ -1843,7 +1843,7 @@ fn apply_extended_config(
         result,
     );
     errors.extend(extended_errors);
-    let Some(extended_config) = extended_config else {
+    let Some(extended_config) = &cache_entry.extended_config else {
         return;
     };
     if extended_config.options.is_none() {

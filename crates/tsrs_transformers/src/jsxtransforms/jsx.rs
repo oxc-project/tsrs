@@ -21,31 +21,28 @@ struct JSXTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_jsx_transformer(opts: &TransformOptions) -> Option<P<Transformer>> {
+pub fn new_jsx_transformer(opts: &TransformOptions) -> Option<TransformerHandle> {
     let compiler_options = opts.compiler_options;
-    let emit_context = opts.context;
-    let tx = P::new(JSXTransformer {
+    let emit_context = Rc::clone(&opts.context);
+    let tx = Rc::new(JSXTransformer {
         base: Transformer::default(),
         compiler_options,
-        emit_resolver: opts.emit_resolver.unwrap(),
+        emit_resolver: opts.emit_resolver.clone().unwrap(),
         import_specifier: RefCell::new(String::new()),
         filename_declaration: Cell::new(None),
         utilized_implicit_runtime_imports: RefCell::new(OrderedMap::default()),
         in_jsx_child: Cell::new(false),
         current_source_file: Cell::new(None),
     });
-    Some(tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(Some(n))),
-        Some(emit_context),
-    ))
+    Some(tx.base.new_transformer(&tx, |tx, n| tx.visit(Some(n)), emit_context))
 }
 
 impl JSXTransformer {
-    fn emit_context(&self) -> P<EmitContext> {
+    fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &'static printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory {
         self.base.factory()
     }
 

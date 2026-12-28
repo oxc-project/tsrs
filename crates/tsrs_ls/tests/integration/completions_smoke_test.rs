@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use tsrs_compiler::{CompilerHost, Program, ProgramOptions, new_compiler_host, new_program};
+use tsrs_compiler::{CompilerHost, ProgramOptions, new_compiler_host, new_program};
 use tsrs_core::P;
 use tsrs_core::context::Context;
 use tsrs_core::json::{self, JsonMap, Value};
@@ -132,7 +132,7 @@ fn setup(spec: &Value, files: &[(String, String)]) -> (LanguageService, Context)
     assert_eq!(diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
     let host: Arc<dyn CompilerHost> =
         new_compiler_host("/", std::sync::Arc::clone(&fs), &bundled::lib_path(), None, None, None);
-    let program: &'static Program = new_program(
+    let program = new_program(
         &tsrs_compiler::Context::default(),
         ProgramOptions::new(P::new(config.unwrap()), host),
     )
@@ -148,7 +148,7 @@ fn setup(spec: &Value, files: &[(String, String)]) -> (LanguageService, Context)
     let preferences = parse_user_preferences(&items);
     let host = Arc::new(TestHost { fs, converters, preferences });
     let ls =
-        new_language_service(ProjectID("/tsconfig.json".to_string()), program, host, "/index.ts");
+        new_language_service(ProjectID("/tsconfig.json".to_string()), &program, host, "/index.ts");
     let caps = lsproto::ClientCapabilities::from_json(field(spec, "capabilities")).unwrap();
     let ctx = lsproto::with_client_capabilities(&Context::background(), Arc::new(caps.resolve()));
     (ls, ctx)

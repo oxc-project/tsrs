@@ -2876,7 +2876,7 @@ impl Server {
         let mut resp = lsproto::WorkspaceSymbolResponse::default();
         let mut ls_err: Option<Error> = None;
         let mut provide_symbols =
-            |snapshot: &Arc<project::Snapshot>, programs: Vec<&'static tsrs_compiler::Program>| {
+            |snapshot: &Arc<project::Snapshot>, programs: Vec<Arc<tsrs_compiler::Program>>| {
                 let _ = self.with_recover(req_msg, || {
                     match tsrs_ls::provide_workspace_symbols(
                         ctx,

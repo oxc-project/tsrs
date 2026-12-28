@@ -1666,8 +1666,8 @@ pub fn find_containing_list(node: P<Node>, file: P<SourceFile>) -> Option<P<Node
 // utilities.go:1210
 pub fn get_leading_comment_ranges_of_node(
     node: P<Node>,
-    file: P<SourceFile>,
-) -> Option<scanner::CommentRangeIter> {
+    file: &SourceFile,
+) -> Option<scanner::CommentRangeIter<'_>> {
     if node.kind() == Kind::JsxText {
         return None;
     }

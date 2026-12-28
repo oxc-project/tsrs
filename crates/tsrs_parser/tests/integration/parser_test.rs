@@ -12,6 +12,25 @@ fn parse(source: &str) -> P<SourceFile> {
 }
 
 #[test]
+fn source_and_escaped_identifiers_keep_their_spans_and_context() {
+    let source = r"async function f() { /*lead*/ f; \u0066  ; }";
+    let file = parse(source);
+    assert_eq!(file.diagnostics(), []);
+    let function = file.statements().nodes()[0];
+    let statements = function.body().unwrap().as_block().statements.nodes();
+    assert_eq!(statements.len(), 2);
+    for (&statement, expected) in statements.iter().zip([" /*lead*/ f", r" \u0066"]) {
+        let name = statement.as_expression_statement().expression;
+        assert_eq!(name.as_identifier().text(), "f");
+        assert_eq!(name.parent(), Some(statement));
+        assert!(name.flags().contains(NodeFlags::AwaitContext));
+        let pos = name.loc().source_pos().unwrap() as usize;
+        let end = name.loc().source_end().unwrap() as usize;
+        assert_eq!(&source[pos..end], expected);
+    }
+}
+
+#[test]
 fn jsdoc_parameter_tag_has_type_annotation_node() {
     let file = parse("/** @param {{ value: number }} options */\nfunction take(options) {}");
     let function = file.statements().nodes()[0];
@@ -103,7 +122,8 @@ fn test_parse_static_source_phase_import() {
         assert_eq!(statements.len(), 1, "{source}");
         let import = statements[0].as_import_declaration();
         assert_eq!(tsrs_ast::is_source_phase_import(statements[0]), phase == Kind::SourceKeyword);
-        let clause = import.import_clause().unwrap().as_import_clause();
+        let clause_node = import.import_clause().unwrap();
+        let clause = clause_node.as_import_clause();
         assert_eq!(clause.phase_modifier(), phase, "{source}");
         assert_eq!(clause.name().unwrap().text(), binding, "{source}");
     }
@@ -120,7 +140,8 @@ fn test_parse_invalid_static_source_phase_import_shape() {
         let file = parse(source);
         assert!(file.diagnostics().is_empty(), "{source}");
         let import = file.statements().nodes()[0].as_import_declaration();
-        let clause = import.import_clause().unwrap().as_import_clause();
+        let clause_node = import.import_clause().unwrap();
+        let clause = clause_node.as_import_clause();
         assert_eq!(clause.phase_modifier(), Kind::SourceKeyword, "{source}");
         assert_eq!(clause.name().is_some(), has_name, "{source}");
         assert_eq!(clause.named_bindings().is_some(), has_named_bindings, "{source}");

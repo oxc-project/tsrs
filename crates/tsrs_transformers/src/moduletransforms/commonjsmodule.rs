@@ -33,17 +33,17 @@ pub(crate) struct CommonJSModuleTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_common_js_module_transformer(opts: &TransformOptions) -> Option<P<Transformer>> {
+pub fn new_common_js_module_transformer(opts: &TransformOptions) -> Option<TransformerHandle> {
     let compiler_options = opts.compiler_options;
-    let emit_context = opts.context;
-    let tx = P::new(CommonJSModuleTransformer {
+    let emit_context = Rc::clone(&opts.context);
+    let tx = Rc::new(CommonJSModuleTransformer {
         base: Transformer::default(),
         top_level_visitor: OnceCell::new(),
         top_level_nested_visitor: OnceCell::new(),
         discarded_value_visitor: OnceCell::new(),
         assignment_pattern_visitor: OnceCell::new(),
         compiler_options,
-        resolver: opts.resolver,
+        resolver: opts.resolver.clone(),
         get_emit_module_format_of_file: Rc::clone(&opts.get_emit_module_format_of_file),
         module_kind: compiler_options.get_emit_module_kind(),
         language_version: compiler_options.get_emit_script_target(),
@@ -55,31 +55,30 @@ pub fn new_common_js_module_transformer(opts: &TransformOptions) -> Option<P<Tra
         content_mapper_extension_for_file_name: opts.content_mapper_extension_for_file_name.clone(),
         use_case_sensitive_file_names: opts.use_case_sensitive_file_names,
     });
-    let _ =
-        tx.top_level_visitor.set(emit_context.get().new_node_visitor(Rc::new(
-            move |_: &mut NodeVisitor, n: P<Node>| tx.visit_top_level(n),
-        )));
-    let _ = tx.top_level_nested_visitor.set(emit_context.get().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| tx.visit_top_level_nested(n),
-    )));
-    let _ = tx.discarded_value_visitor.set(emit_context.get().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| tx.visit_discarded_value(n),
-    )));
-    let _ = tx.assignment_pattern_visitor.set(emit_context.get().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| tx.visit_assignment_pattern(n),
-    )));
-    Some(tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)),
-        Some(emit_context),
-    ))
+    let _ = tx.top_level_visitor.set(
+        emit_context.new_node_visitor(weak_visit(&tx, CommonJSModuleTransformer::visit_top_level)),
+    );
+    let _ = tx.top_level_nested_visitor.set(
+        emit_context
+            .new_node_visitor(weak_visit(&tx, CommonJSModuleTransformer::visit_top_level_nested)),
+    );
+    let _ = tx.discarded_value_visitor.set(
+        emit_context
+            .new_node_visitor(weak_visit(&tx, CommonJSModuleTransformer::visit_discarded_value)),
+    );
+    let _ = tx.assignment_pattern_visitor.set(
+        emit_context
+            .new_node_visitor(weak_visit(&tx, CommonJSModuleTransformer::visit_assignment_pattern)),
+    );
+    Some(tx.base.new_transformer(&tx, CommonJSModuleTransformer::visit, emit_context))
 }
 
 impl CommonJSModuleTransformer {
-    pub(crate) fn emit_context(&self) -> P<EmitContext> {
+    pub(crate) fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
-    pub(crate) fn factory(&self) -> &'static printer::NodeFactory {
+    pub(crate) fn factory(&self) -> &printer::NodeFactory {
         self.base.factory()
     }
 
@@ -294,7 +293,7 @@ impl CommonJSModuleTransformer {
             node,
             self.compiler_options,
             self.emit_context(),
-            self.resolver,
+            self.resolver.clone(),
         )));
         let updated = self.transform_common_js_module(node);
         self.current_source_file.set(None);
@@ -442,7 +441,7 @@ impl CommonJSModuleTransformer {
 
         let external_helpers_import_declaration =
             create_external_helpers_import_declaration_if_needed(
-                emit_context,
+                &emit_context,
                 result,
                 &self.compiler_options,
                 (self.get_emit_module_format_of_file)(node),
@@ -609,7 +608,7 @@ impl CommonJSModuleTransformer {
                     );
                 }
             }
-        } else if !is_generated_identifier(self.emit_context(), name)
+        } else if !is_generated_identifier(&self.emit_context(), name)
             && (!ast::is_variable_declaration(decl)
                 || decl.initializer().is_some()
                 || is_for_in_or_of_initializer)

@@ -44,8 +44,8 @@ impl Closer for ProcessStdio {
 }
 
 // mapper_test.go:38
-fn test_mapper() -> &'static Mapper {
-    Box::leak(Box::new(Mapper {
+fn test_mapper() -> Mapper {
+    Mapper {
         definition: Definition {
             package: PACKAGE_NAME.to_string(),
             extensions: vec![".box".to_string()],
@@ -63,7 +63,7 @@ fn test_mapper() -> &'static Mapper {
         },
         package_directory: format!("/node_modules/{PACKAGE_NAME}"),
         ..Default::default()
-    }))
+    }
 }
 
 // mapper_test.go:50
@@ -76,19 +76,19 @@ fn transform_request() -> Request<'static> {
 // mapper_test.go:59
 fn test_out_of_process() {
     let host = new_host(&Context::background(), Arc::new(ExecSpawner), Locale::DEFAULT);
-    let mapper = test_mapper();
+    let mappers: Arc<[Mapper]> = Arc::from([test_mapper()]);
     let request = transform_request();
     let compiler_options =
         P::new(CompilerOptions { target: ScriptTarget::ES2020, ..Default::default() });
     let project = host
         .project(ProjectSpec {
             config_file_name: "/tsconfig.json".to_string(),
-            mappers: vec![mapper],
+            mappers: Arc::clone(&mappers),
             compiler_options: Some(compiler_options),
         })
         .unwrap();
 
-    let result = project.transform(mapper, request).unwrap();
+    let result = project.transform(&mappers[0], request).unwrap();
     assert!(result.text.contains("export const version = 7;"), "got {:?}", result.text);
     assert!(result.mappings.is_some());
     project.close().unwrap();

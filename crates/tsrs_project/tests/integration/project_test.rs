@@ -61,7 +61,7 @@ fn project_program_update_kind_cloned_on_change_to_file_with_unchanged_synthetic
                 ..Default::default()
             }],
         );
-        session.get_language_service(&ctx(), &uri).unwrap().get_program()
+        session.get_language_service(&ctx(), &uri).unwrap().get_program().to_arc()
     };
     let update_kind = || {
         session

@@ -15,13 +15,13 @@ mod imp {
     static COUNTS: Mutex<Option<FxHashMap<Key, u64>>> = Mutex::new(None);
 
     #[track_caller]
-    pub(crate) fn hit(kind: &'static str, label: &'static str) {
+    pub fn hit(kind: &'static str, label: &'static str) {
         let loc = Location::caller();
         let mut guard = COUNTS.lock().unwrap();
         *guard.get_or_insert_with(FxHashMap::default).entry((kind, label, loc)).or_insert(0) += 1;
     }
 
-    pub(crate) fn hit_at(kind: &'static str, label: &'static str, loc: &'static Location<'static>) {
+    pub fn hit_at(kind: &'static str, label: &'static str, loc: &'static Location<'static>) {
         let mut guard = COUNTS.lock().unwrap();
         *guard.get_or_insert_with(FxHashMap::default).entry((kind, label, loc)).or_insert(0) += 1;
     }

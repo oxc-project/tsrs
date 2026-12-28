@@ -137,8 +137,8 @@ enum Compiled {
 
 pub(crate) struct CompilationResult {
     pub(crate) diagnostics: Vec<P<Diagnostic>>,
-    options: &'static CompilerOptions,
-    pub(crate) program: &'static compiler::Program,
+    options: P<CompilerOptions>,
+    pub(crate) program: Arc<compiler::Program>,
     harness_options: HarnessOptions,
     pub(crate) host: Arc<dyn CompilerHost>,
     pub(crate) tsconfig: Option<P<ParsedCommandLine>>,
@@ -340,7 +340,7 @@ fn compile_files_ex(
     let project = mapper_host.as_ref().and_then(|host| {
         host.project(tsrs_contentmapper::ProjectSpec {
             config_file_name: config.config_name().to_string(),
-            mappers: config.get().content_mappers().iter().collect(),
+            mappers: config.shared_content_mappers(),
             compiler_options: config.compiler_options(),
         })
     });
@@ -359,9 +359,9 @@ fn compile_files_ex(
         harness_options,
         &create_program_like,
     );
-    let options = program.options().get();
+    let options = program.options();
     let emit =
-        crate::emit_harness::new_emit_outputs(&recorder, program, options, &*host, emit_result);
+        crate::emit_harness::new_emit_outputs(&recorder, &program, &options, &*host, emit_result);
     let result = CompilationResult {
         diagnostics,
         options,
@@ -399,7 +399,7 @@ impl tsrs_incremental::BuildInfoReader for TestBuildInfoReader {
 fn create_program_like(
     host: Arc<dyn CompilerHost>,
     config: P<ParsedCommandLine>,
-) -> &'static dyn compiler::ProgramLike {
+) -> Arc<dyn compiler::ProgramLike> {
     create_program_with_checkers(host, config, None, false)
 }
 
@@ -411,7 +411,7 @@ pub(crate) fn create_program_with_checkers(
     config: P<ParsedCommandLine>,
     assign_checkers: Option<compiler::AssignCheckers>,
     checker_regions: bool,
-) -> &'static dyn compiler::ProgramLike {
+) -> Arc<dyn compiler::ProgramLike> {
     let program = create_program(Arc::clone(&host), config, assign_checkers, checker_regions);
     if config.compiler_options().unwrap().incremental.is_true() {
         let reader = TestBuildInfoReader {
@@ -425,9 +425,9 @@ pub(crate) fn create_program_with_checkers(
             None,
             false,
         );
-        return Box::leak(Box::new(incremental_program.get()));
+        return incremental_program;
     }
-    Box::leak(Box::new(program))
+    program
 }
 
 // harnessutil.go:1153 (createProgramWithCheckers) without the incremental wrapper.
@@ -436,7 +436,7 @@ fn create_program(
     config: P<ParsedCommandLine>,
     assign_checkers: Option<compiler::AssignCheckers>,
     checker_regions: bool,
-) -> &'static compiler::Program {
+) -> Arc<compiler::Program> {
     let mut opts = compiler::ProgramOptions::new(config, host);
     if program_is_single_threaded() {
         opts.single_threaded = Tristate::True;
@@ -450,7 +450,7 @@ fn create_program(
 // How the harness makes a program: createProgram (an `incremental` program is wrapped in the emit harness, see
 // `create_program_like`).
 pub(crate) type CreateProgram =
-    dyn Fn(Arc<dyn CompilerHost>, P<ParsedCommandLine>) -> &'static dyn compiler::ProgramLike;
+    dyn Fn(Arc<dyn CompilerHost>, P<ParsedCommandLine>) -> Arc<dyn compiler::ProgramLike>;
 
 // harnessutil.go:740
 // getCheckerDiagnostics returns the semantic and global diagnostics of
@@ -582,7 +582,7 @@ pub(crate) fn emit_in_order(
                 let isolated_file = isolated
                     .get_source_file(file.file_name())
                     .expect("a program over the same files has the file");
-                emit_file(isolated, isolated_file);
+                emit_file(isolated.as_ref(), isolated_file);
             }
         }
         _ => panic!("unknown check order {order}"),
@@ -682,7 +682,7 @@ fn run_single_config_test(item: &TestItem, table: &OptionTable) -> Outcome {
     let split = compiler_runner::split_units(
         &payload,
         &mut harness_config,
-        ts_config.map(|t| t.get().parsed_config.file_names.as_slice()),
+        ts_config.as_deref().map(|t| t.parsed_config.file_names.as_slice()),
     );
     let compiler_runner::SplitUnits {
         current_directory,
@@ -833,7 +833,7 @@ fn verify_javascript_output(
     let run = std::panic::AssertUnwindSafe(|| {
         crate::emit_harness::do_js_emit_baseline(
             &header,
-            result.options,
+            &result.options,
             result,
             ts_config_files,
             to_be_compiled,
@@ -858,7 +858,7 @@ fn verify_types_and_symbols(
     if crate::extra_baselines() == 0 || result.harness_options.no_types_and_symbols {
         return None;
     }
-    let program = result.program;
+    let program = &*result.program;
     let all_files: Vec<TestFile> = to_be_compiled
         .iter()
         .chain(other_files)
@@ -887,7 +887,7 @@ fn verify_source_maps(result: &CompilationResult) -> Option<compiler_runner::Sou
         return None;
     }
     let outputs = result.emit.as_ref()?;
-    let program = result.program;
+    let program = &*result.program;
     let get_program_source_text =
         |name: &str| program.get_source_file(name).map(|f| f.original_text().to_string());
     let get_source_map_record = || {
@@ -935,7 +935,7 @@ fn verify_source_maps(result: &CompilationResult) -> Option<compiler_runner::Sou
         catch(&|| {
             crate::sourcemap_baseline::do_sourcemap_baseline(
                 "",
-                result.options,
+                &result.options,
                 &sm,
                 &result.harness_options,
             )
@@ -947,7 +947,7 @@ fn verify_source_maps(result: &CompilationResult) -> Option<compiler_runner::Sou
     let sourcemap = if want & crate::EXTRA_SOURCEMAP != 0 {
         catch(&|| {
             Ok(Some(
-                crate::sourcemap_baseline::do_sourcemap_record_baseline("", result.options, &sm).1,
+                crate::sourcemap_baseline::do_sourcemap_record_baseline("", &result.options, &sm).1,
             ))
         })
     } else {

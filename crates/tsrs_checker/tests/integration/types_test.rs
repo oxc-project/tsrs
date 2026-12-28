@@ -53,9 +53,10 @@ fn compact_signature_extra_keeps_optional_state_independent() {
     assert!(sig.rare.tail().is_none());
     assert_eq!(sig.resolved_type_predicate(no_predicate), Some(no_predicate));
     assert_eq!(sig.flags(), SignatureFlags::HasRestParameter);
-    sig.set_resolved_type_predicate(None, no_predicate);
-
     sig.set_type_parameters(Some(&[]));
+    assert_eq!(sig.resolved_type_predicate(no_predicate), Some(no_predicate));
+    sig.set_resolved_type_predicate(None, no_predicate);
+    assert!(sig.resolved_type_predicate(no_predicate).is_none());
     assert!(sig.type_parameters_option().is_some());
     let tail = sig.rare.tail().unwrap();
     let list = alloc_vec(vec![t1, t2]);
@@ -92,6 +93,10 @@ fn compact_signature_extra_keeps_optional_state_independent() {
     assert_eq!(sig.type_parameters(), list);
     assert_eq!(sig.isolated_signature_type(), Some(t2));
     assert_eq!(sig.resolved_type_predicate(no_predicate), Some(predicate));
+    sig.set_resolved_type_predicate(Some(no_predicate), no_predicate);
+    assert_eq!(sig.resolved_type_predicate(no_predicate), Some(no_predicate));
+    sig.set_resolved_type_predicate(None, no_predicate);
+    assert!(sig.resolved_type_predicate(no_predicate).is_none());
     sig.set_type_parameters(None);
     sig.set_this_parameter(None);
     sig.set_composite(None);
@@ -102,7 +107,31 @@ fn compact_signature_extra_keeps_optional_state_independent() {
 }
 
 #[test]
-fn compact_type_payload_casts_survive_arena_growth() {
+fn union_and_intersection_caches_keep_independent_tails() {
+    let union = UnionType::default();
+    let intersection = IntersectionType::default();
+    assert!(union.property_cache(false).is_none());
+    assert!(intersection.property_cache(true).is_none());
+
+    let first = union.property_cache_for_write(false);
+    let second = intersection.property_cache_for_write(true);
+    assert_ne!(first, second);
+    assert!(union.property_cache(true).is_none());
+    assert!(intersection.property_cache(false).is_none());
+
+    let third = union.property_cache_for_write(true);
+    let fourth = intersection.property_cache_for_write(false);
+    assert_ne!(first, third);
+    assert_ne!(second, fourth);
+    assert_eq!(union.property_cache(false), Some(first));
+    assert_eq!(intersection.property_cache(true), Some(second));
+    assert_eq!(union.property_cache(true), Some(third));
+    assert_eq!(intersection.property_cache(false), Some(fourth));
+    assert!(union.origin().is_none());
+}
+
+#[test]
+fn typed_payloads_survive_arena_growth() {
     let mut next_id = 1;
     macro_rules! type_case {
         ($payload:ty, $cast:ident, $bases:expr) => {{
@@ -114,12 +143,9 @@ fn compact_type_payload_casts_survive_arena_growth() {
             );
             next_id += 1;
             let payload = std::ptr::from_ref(t.$cast()).addr();
-            let expected = std::ptr::from_ref(t.get()).addr()
-                + std::mem::offset_of!(TypeAlloc<$payload>, data);
-            assert_eq!(payload, expected);
             assert_eq!(t.data_tag(), <$payload as TypePayload>::TAG);
-            // The kind must not be inferred from mutable semantic flags.
-            t.flags.set(TypeFlags::Never);
+            // All payloads share the same semantic flags. Only the record variant chooses the view.
+            assert_eq!(t.flags(), TypeFlags::Any);
             assert_eq!(std::ptr::from_ref(t.$cast()).addr(), payload);
             (t, $bases)
         }};
@@ -249,4 +275,68 @@ fn value_symbol_links_synthetic_mode_keeps_every_field() {
     assert_eq!(fields(&l), (None, None, Some(t1), Some(t2), None));
     l.set_mapper(Some(m));
     assert_eq!(fields(&l), (None, Some(m), Some(t1), Some(t2), None));
+}
+
+#[test]
+fn forked_value_symbol_links_own_their_promoted_tail() {
+    let t1 = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
+    let t2 = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
+    let t3 = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(3), IntrinsicType::default());
+    let target = Symbol::new(SymbolFlags::Property, "p");
+    let mapper = new_simple_type_mapper(t1, t2);
+    let fields = |links: &ValueSymbolLinks| {
+        (
+            links.target(),
+            links.mapper(),
+            links.containing_type(),
+            links.name_type(),
+            links.write_type(),
+        )
+    };
+
+    let mut seed = IdLinkStore::<ValueSymbolLinks>::default();
+    let links = seed.get(1);
+    links.set_target(Some(target));
+    links.set_mapper(Some(mapper));
+    links.set_containing_type(Some(t1));
+    links.set_name_type(Some(t2));
+    links.set_write_type(Some(t3));
+    let original = (Some(target), Some(mapper), Some(t1), Some(t2), Some(t3));
+    assert_eq!(fields(links), original);
+
+    let mut fork = seed.clone();
+    let copied = fork.get(1);
+    assert_eq!(fields(copied), original);
+    copied.set_target(None);
+    copied.set_mapper(None);
+    copied.set_containing_type(None);
+    copied.set_name_type(None);
+    copied.set_write_type(None);
+    assert_eq!(fields(copied), (None, None, None, None, None));
+    assert_eq!(fields(seed.get(1)), original);
+}
+
+#[test]
+fn synthetic_types_preserve_seed_slots_when_forked() {
+    let mut seed = SyntheticTypes::default();
+    let t = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
+    let shared = seed.insert(t);
+    let mut fork = seed.fork();
+    assert_eq!(fork.get(shared), t);
+    let seed_id = seed.insert(t);
+    let fork_id = fork.insert(t);
+    assert_eq!(seed_id.slot, fork_id.slot);
+    assert_ne!(seed_id.checker, fork_id.checker);
+    assert_eq!(fork.get(fork_id), t);
+}
+
+#[test]
+#[should_panic(expected = "synthetic expression belongs to another checker")]
+fn synthetic_types_reject_foreign_slot_with_same_index() {
+    let mut seed = SyntheticTypes::default();
+    let t = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
+    let mut fork = seed.fork();
+    fork.insert(t);
+    let foreign = seed.insert(t);
+    fork.get(foreign);
 }

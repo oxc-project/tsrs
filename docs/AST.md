@@ -16,38 +16,45 @@ Import everything with `use tsrs_ast::*;` (or `use tsrs_ast as ast;` and `ast::i
 
 ```rust
 pub struct Node {                         // 24 bytes; the data struct is allocated right after it (NodeAlloc)
-    header: OwnedCell<NodeHeaderWord>,    // kind (never changes), data tag and parent in one word:
+    header: NodeHeader,                   // kind, data tag, markers and parent in eight bytes
                                           // node.kind(), node.data_tag() (crate), node.parent() / set_parent()
-    pub flags: OwnedCell<NodeFlags>,     // OwnedCell = Cell written only by the node's owner, see PORTING.md "Threading"
+    pub flags: OwnedCell<NodeFlags>,     // synchronized field written only by the node's owner, see PORTING.md "Threading"
     pub(crate) id: AtomicU32,             // lazily assigned, see get_node_id (utilities); NodeId is still u64
-    pub(crate) loc: OwnedCell<TextRange>, // node.loc() / set_loc()
+    pub(crate) loc: LocationCell, // node.loc() / set_loc()
 }
 
 // node.data() -> NodeData: a Copy view of the data struct to match on
 #[derive(Clone, Copy)]
-pub enum NodeData {
+pub enum NodeData<'a> {
     Token,                                // payload-less: the struct has no Rust fields
-    Identifier(&'static Identifier),
-    BinaryExpression(&'static BinaryExpression),
-    SourceFile(&'static SourceFile),
+    Identifier(IdentifierRef<'a>),
+    BinaryExpression(&'a BinaryExpression),
+    SourceFile(&'a SourceFile),
     // … one variant per Go node data struct (not per Kind: ForInOrOfStatement serves ForIn/ForOf,
     // BindingPattern serves ArrayBindingPattern/ObjectBindingPattern, TypeAliasDeclaration serves
     // JSTypeAliasDeclaration, …)
-    FlowSwitchClauseData(&'static FlowSwitchClauseData),
-    FlowReduceLabelData(&'static FlowReduceLabelData),
+    FlowSwitchClauseData(&'a FlowSwitchClauseData),
+    FlowReduceLabelData(&'a FlowReduceLabelData),
 }
 ```
 
-Payload-less variants (structs with no Rust fields; `as_x()` still returns `&'static X` of the unit
-struct): `Token`, `OmittedExpression`, `KeywordTypeNode`, `ThisTypeNode`, `JsxOpeningFragment`,
-`JsxClosingFragment`, `JSDocAllType`. Their nodes allocate only the 24-byte header; every other node is one
-arena allocation `NodeAlloc<T> { node: Node, data: T }` (`repr(C)`), and `as_x()` / the generated dispatchers
-check `data_tag()` and read the data struct at `offset_of!(NodeAlloc<T>, data)` from the header (Go has the
-same single allocation: the data struct embeds `NodeBase`).
+Generated payload and base accessors borrow the node. For `Token`, `OmittedExpression`,
+`KeywordTypeNode`, `ThisTypeNode`, `JsxOpeningFragment`, `JsxClosingFragment` and `JSDocAllType`,
+the payload is a unit struct. These nodes allocate only the 24-byte header.
+Other nodes have a payload in the same allocation. Its sealed type selects
+the tag at construction. The generated accessors borrow typed fields. A
+projection pairs the node borrow with either the complete payload or a
+field selected by its tag. A table entry uses the same payload type for
+the tag, field type check and `offset_of!` expression. Whole payload
+access checks the tag in release builds too.
+
+The generated module forbids unsafe code. The handwritten `Projection::get`
+helper uses the arena's exposed provenance. The allocation owner must
+remain live through the last use of the node and its borrowed data.
 
 Nodes are always handled as `P<Node>`. A Go function that takes a typed data pointer
 (`*ast.BinaryExpression`) takes `P<Node>` in Rust. `Node` can only be created by `NodeFactory`, so
-`node.as_p() -> P<Node>` turns any `&Node` back into its arena pointer.
+the crate-private `node.as_p()` recovers the original `P<Node>` from a borrowed node.
 
 `TextRange` is 8 bytes and stores two `TextPos` values. A `TextPos` is either `Synthetic` or
 `Source(SourcePos)`; source positions and offsets are `u32` UTF-8 byte offsets. Use `source_offset()` when absence is
@@ -60,7 +67,7 @@ Methods on `Node` (all `&self`), hand-written in `ast.rs` unless noted:
 - `pos()`, `end()`, `loc()`, `set_loc(TextRange)`, `flags()`, `set_flags(NodeFlags)`, `parent()`,
   `set_parent(Option<P<Node>>)`, `as_p()`/`as_node()`, `kind_string()`, `kind_value()`.
   Go `node.Parent.Kind` (Go assumes non-nil) -> `node.parent().unwrap().kind()`.
-- Casts (generated): `as_<snake_case struct name>() -> &'static <Struct>` for every node struct, e.g.
+- Casts (generated): `as_<snake_case struct name>() -> &<Struct>` for every node struct, e.g.
   `as_binary_expression()`, `as_identifier()`, `as_type_assertion()` (struct `TypeAssertion`, kind
   `TypeAssertionExpression`), `as_jsdoc_parameter_or_property_tag()`, `as_source_file()`. Panics on
   mismatch like the Go type assertion. `as_source_file_p() -> P<SourceFile>` for the pointer form.
@@ -84,14 +91,15 @@ Methods on `Node` (all `&self`), hand-written in `ast.rs` unless noted:
   - `text() -> &'static str` (joined texts for JsxNamespacedName/JSDoc text are arena-allocated),
     `raw_text() -> &'static str`, `is_type_only()`, `can_have_statements()`, `is_jsdoc()`,
     `contains(Option<P<Node>>) -> bool`, `iter_children() -> Vec<P<Node>>`
-  - `jsdoc(file: Option<&'static SourceFile>) -> &'static [P<Node>]`, `eager_jsdoc(file)`
-- Base-struct accessors (generated) return `Option<&'static XxxBase>`: `case_or_default_clause_data()`,
+  - `jsdoc<'a>(&'a self, file: Option<&'a SourceFile>) -> &'a [P<Node>]` and `eager_jsdoc(file)` borrow the node and any supplied file.
+- Base-struct accessors (generated) return `Option<&XxxBase>`: `case_or_default_clause_data()`,
   `declaration_data()`, `exportable_data()`, `locals_container_data()`, `function_like_data()`, `class_like_data()`,
   `body_data()`, `literal_like_data()`, `template_literal_like_data()`. The flow node is read and written only through
-  the node-level accessors above: `Identifier` (hand-written, `identifier.rs`) packs its flow node and its text into
-  one word. A parser identifier keeps only its text's length and its file's text index (`register_source_text`;
-  `SourceFile.text_index`, `FlowNode.text_index`): the text is the source slice ending at the node's end, so the end
-  of such an identifier cannot change (`set_loc` panics). `as_identifier().text()` returns the same slice as before.
+  the node-level accessors above. Compressed identifiers keep a typed flow link and a
+  handle to a string descriptor. For a source token of 1–62 bytes, six spare header bits
+  store the byte length and the descriptor is shared with its source file. Longer tokens
+  and synthetic names keep their own slice. Plain pointers use a packed string. A verified
+  source token of up to 131,071 bytes keeps its original end in either layout.
 - Mutators (Go `node.AsMutable().SetX`; `as_mutable()` exists and returns `&Node`):
   `set_modifiers(Option<P<ModifierList>>)`, `set_type(Option<P<Node>>)`, `set_expression(P<Node>)`,
   `set_initializer(P<Node>)`. Only the kinds the reparser mutates are supported (see the Cell list);
@@ -131,15 +139,17 @@ Field types:
 - Child list: `P<NodeList>` / `Option<P<NodeList>>`. Modifiers: `Option<P<ModifierList>>`.
 - Raw lists (Go `[]*Node`, `[]string`): `&'static [P<Node>]`, `&'static [&'static str]`.
 - Strings: `&'static str`. Kinds (e.g. `operator`, `token`, `keyword`, `phase_modifier`): `Kind`
-  (`Kind::Unknown` for Go's zero value). Flags: `TokenFlags`. `SyntheticExpression.type_` (Go `any`,
-  a checker `*Type`): `&'static dyn Any`.
-- Go-only bookkeeping fields: `symbol`, `local_symbol` (`Cell<Option<P<Symbol>>>`), `locals`
-  (`Cell<Option<P<SymbolTable>>>`), `next_container` (`Cell<Option<P<Node>>>`), `flow_node`,
-  `end_flow_node`, `return_flow_node`, `fallthrough_flow_node` (`Cell<Option<P<FlowNode>>>`).
+  (`Kind::Unknown` for Go's zero value). Flags: `TokenFlags`. The checker encodes `SyntheticExpression.type_`
+  as a `SyntheticTypeId` with a checker ID and slot.
+- Go's bookkeeping fields use `OwnedCell<Option<P<T>>>`. The fields `symbol` and
+  `local_symbol` point to a `Symbol`, `locals` to a `SymbolTable`, and `next_container` to
+  a `Node`. The fields `flow_node`, `end_flow_node`, `return_flow_node` and
+  `fallthrough_flow_node` point to a `FlowNode`.
 
-**Cell fields.** Besides the bookkeeping fields above, exactly the fields the parser's reparser
-writes after construction are `Cell`s (everything else is a plain immutable field). All of these are
-`tsrs_core::OwnedCell` (same API as `Cell`), because checkers read them concurrently (PORTING.md, "Threading"):
+**Cell fields.** The parser's reparser can update the following fields after construction.
+Each uses `tsrs_core::OwnedCell` for synchronized reads and writes. See the threading
+section of [PORTING.md](PORTING.md#threading).
+
 `ModifiersBase.modifiers`; `FunctionLikeBase.{type_parameters, parameters, type_, full_signature}`;
 `ClassLikeBase.{type_parameters, heritage_clauses}`; `VariableDeclaration.{type_, initializer}`;
 `ParameterDeclaration.{type_, question_token}`; `PropertyDeclaration.{type_, initializer}`;
@@ -155,14 +165,14 @@ the reparser builds a new list with the old list's `loc` and stores it in the ow
 (`heritage_clause.set_types(...)`, `class.heritage_clauses.set(...)`). A Go `*NodeList` is only ever held by its
 owning node, so nothing else can observe the difference.
 
-**Rare fields.** A few nil-able, never-reassigned fields that are almost never set (`tools/gen-ast/gen-ast.ts`
-`RARE_FIELDS`: the `?.` token of call / property / element access, call and `new` type arguments, a parameter's `...`
-and initializer, a property signature's initializer, a variable declaration's `!`, an import specifier's property
-name, a binding element's `...` / property name / initializer, import attributes) are not fields of the data struct:
-they live in `<Struct>Rare`, allocated right after the data struct (`NodeAllocRare`) only when the factory gets a
-non-nil value for one of them; a header bit says the tail is there. Read them through the getter
-(`call.question_dot_token()`); there is no field and no setter. A field can be made rare only if nothing writes it
-after construction (the generator rejects Cell fields).
+**Optional fields.** The generated constructors store individual optional fields
+directly in the payload. Three payloads group fields that are seldom present into
+a separate typed record. A call groups the `?.` token and type arguments, a
+parameter groups `...` and the initializer, and a binding element groups `...`,
+the property name and the initializer. The factory allocates a record only when
+one of its fields is present and uses the same scratch setting as the node.
+Use the regular getters, such as `call.question_dot_token()`. The generator
+rejects mutable fields in these records.
 
 **Getter methods — prefer these.** Every data struct (and every base struct) has one getter per Go
 field it has, *including fields promoted from embedded bases* (Go-style: `decl.body()` works on
@@ -202,31 +212,32 @@ at every node they visit). Outside it, calling `subtree_facts()` on every node o
 transformers, they prune the JSX module-indicator walk (`parseoptions.rs`) and the JS parameter-decorator walk in the
 compiler; both prune exactly like Go (the pruning is observable: e.g. a function without a body reports only `ContainsTypeScript`).
 
-```rust
-pub struct NodeList { pub loc: OwnedCell<TextRange>, nodes: ThinSlice<P<Node>> }   // 16 bytes; P<NodeList>; .nodes(), .pos(), .end(), .has_trailing_comma(), .clone_list(f)
-pub struct ModifierList { pub list: NodeList, pub modifier_flags: ModifierFlags } // P<ModifierList>; .nodes(), .loc(), .pos(), .end()
-```
+A `NodeList` takes 16 bytes with compressed pointers. Its eager variant contains a `ThinSlice<P<Node>>` and
+the location. The deferred variant points to a record containing its own location and a reference to the
+lazy parser and binder state. Access `loc` through the list and read its contents with `nodes()`. The
+`lazy_record()` method distinguishes deferred lists from ordinary lists of any length.
+`ModifierList` holds a `P<NodeList>` and its `ModifierFlags`.
 
 ## SourceFile
 
-`SourceFile` is a node data struct (`node.as_source_file() -> &'static SourceFile`), but Go code that
-holds `*ast.SourceFile` uses `P<SourceFile>` (`P::from_static(node.as_source_file())`,
-`node.as_source_file_p()`, `file.as_p()`). It has a back pointer set by the factory:
-`file.as_node() -> P<Node>`. No other data struct has one.
+`node.as_source_file()` borrows a `SourceFile` from the node. For a `P<SourceFile>`, use
+`node.as_source_file_p()` or `file.as_p()`. The back pointer installed by the factory
+lets `file.as_node()` return the original `P<Node>`.
 
 Fields set by `new_source_file` are plain (`statements: P<NodeList>`, `end_of_file_token: P<Node>`,
-private `text`, `parse_options`); everything the parser/binder/program set later is a `pub` `Cell`
-(`language_variant`, `script_kind`, `is_declaration_file`, `imports`, `module_augmentations`,
+private `text`, `parse_options`). The parser, binder and program use `OwnedCell` for
+`language_variant`, `script_kind`, `is_declaration_file`, `imports`, `module_augmentations`,
 `ambient_module_names`, `comment_directives`, `pragmas`, `referenced_files`,
 `type_reference_directives`, `lib_reference_directives`, `check_js_directive`, `node_count`,
 `text_count`, `identifier_count`, `reparsed_clones`, `common_js_module_indicator`,
 `external_module_indicator`, `symbol_count`, `pattern_ambient_modules`, `global_exports`, the three
-diagnostics lists and `bind_diagnostics`) with a same-named getter. Slices are
-`Cell<&'static [T]>`; `set_diagnostics(&[P<Diagnostic>])` etc. copy into the arena. Other methods:
+diagnostic lists and `bind_diagnostics`. Some slice fields use `OwnedCell<&'static [T]>` internally.
+Access imports, diagnostics, references and comment directives through the file's borrowing accessors.
+`set_diagnostics(&[P<Diagnostic>])` copies the slice into the arena. Other methods include
 `text()`, `file_name() -> &str`, `path() -> &Path`, `parse_options() -> &SourceFileParseOptions`,
-`ecma_line_map() -> &'static [u32]`, `get_position_map()`, `has_identifier(&str)`, `is_js()`,
+`ecma_line_map() -> &[u32]`, `get_position_map()`, `has_identifier(&str)`, `is_js()`,
 `bind_once(impl FnOnce())`, `is_bound()`, `set_jsdoc_cache(map)`, `set_has_lazy_jsdoc(bool)`,
-`symbol()`, `locals()`. Lazy JSDoc: the parser registers `set_parse_jsdoc_for_node(fn(&'static SourceFile, P<Node>) -> Vec<P<Node>>)`.
+`symbol()`, `locals()`. Lazy JSDoc: the parser registers `set_parse_jsdoc_for_node(fn(&SourceFile, P<Node>) -> &'static [P<Node>])`.
 A content-mapped file carries its mapper state in `content_mapper_info`, set once by the file loader
 (`set_content_mapper_info`); `original_text()`, `span_map()` and `is_content_mapped()` read it (notes/contentmappers.md).
 
@@ -273,34 +284,50 @@ shared pointer). As in Go (`requiredChild`), `visit_each_child` panics when visi
 
 ## Symbols
 
-```rust
-pub struct Symbol {                                  // 32 bytes (40 with plain-ptrs)
-    pub flags: OwnedCell<SymbolFlags>,
-    pub check_flags: OwnedCell<CheckFlags>,
-    pub name: OwnedTaggedStrCell,                    // pointer, length and tag bits in one word
-    declarations: OwnedPSliceCell<P<Node>>,
-    pub(crate) id: AtomicU32,
-    parent_or_tables: OwnedCell<PKey>,               // `P::key` of the parent, or (name tag `TAG_TABLES`) of a
-                                                     // tail {parent, members, exports, export_symbol,
-                                                     // value_declaration, lazy}; name tag `TAG_VALUE_FIRST`:
-                                                     // value declaration = declarations[0]
-}
-```
+The symbol header contains the flags, an atomic ID and a private link. A link stores the
+check flags and the key together, so a reader always sees a matching tag and key. An ordinary
+allocation puts the name and declaration slice after the header. Its link points to the parent
+or to the optional tables. A shared symbol has only a header and its link names the ordinary owner.
 
-`Symbol: Default`; `Symbol::new(flags, name) -> P<Symbol>`; getters `flags()`, `name()`,
-`declarations()`, `value_declaration()`, `members()`, `exports()`, `parent()`,
-`export_symbol()` and setters `set_parent()`, `set_members()`, `set_exports()`, `set_export_symbol()`,
-`set_value_declaration()`, `set_declarations(&[_])` (copies), `set_declarations_static(&'static [_])` (shares, Go
-`s.Declarations = other.Declarations`), `append_declarations()`; `is_external_module()`, `is_static()`, `combined_local_and_export_symbol_flags()`.
-Free: `get_source_file_of_symbol`, `symbol_name`, `escape_symbol_name`, … `get_symbol_id` is in utilities.
+| Target | Ordinary symbol | Shared symbol |
+| --- | ---: | ---: |
+| Compressed 64-bit | 32 bytes | 16 bytes |
+| Plain 64-bit | 48 bytes | 32 bytes |
+| 32-bit | 40 bytes | 16 bytes |
 
-`pub struct SymbolTable(FrozenCell<SymbolMap>)` (an insertion-ordered map with one-word entries, see symbol.rs), handled
-as `P<SymbolTable>`
+A plain 64-bit key and its tags need a checked borrow. On 32-bit targets the string and
+declaration slice each have a borrow counter. The table excludes optional data and backing storage.
+
+Use `Symbol::new(flags, name)` or `Symbol::new_shared_data(source)`. The latter resolves nested
+instances to the same ordinary owner. `shared_data_owner()` returns that owner on an instance.
+Use `set_check_flags` for semantic bits and `set_declarations` (copy) or `set_declarations_static`
+(share) to preserve the value declaration when the list changes. The owner stores a tag when
+the first entry is the value declaration. The three high bits of the check flags word encode shared
+data, first declaration and table storage. Updating semantic flags preserves these bits. Symbol
+names use the same `PackedStr` representation as other static strings. All mutation of the link
+and declaration storage goes through the symbol methods.
+
+The insertion-ordered `SymbolTable` keeps two entries inline and searches linearly through 16
+entries. Larger tables own a vector and a hash index. Each entry keeps a typed symbol handle
+and a fingerprint. A name proxy preserves a key that differs from its symbol's name. Lookups
+check the full key on a fingerprint hit. A snapshot copies live entries and rebuilds an oversized
+index. The table uses `FrozenCell` to check exclusive writes and concurrent reads.
+The binder uses `declare_if_absent` when it can initialize a first declaration in place.
+The slot allocator runs under the table's write guard and must not reenter the table.
+The guard ends before the binder processes conflicts or updates nodes.
+A checker builds its own `LayoutMembers` with an exclusive borrow. The completed layout
+exposes read access without a borrow counter.
+
+Handle tables as `P<SymbolTable>`
 (`SymbolTable: Default`, `SymbolTable::new()`, `with_capacity(n)`, `clone_table()` = Go `maps.Clone`),
 methods `get(name)` (**on a `P<SymbolTable>` receiver `.get(name)` resolves to `P::get` — write
 `table.lookup(name)`, identical semantics**), `set(name, symbol)`, `delete(name)`, `len()`, `is_empty()`, `has(name)`,
 `for_each(FnMut(&'static str, P<Symbol>))`, `entries()`, `keys()`, `values()` (iteration returns a
 snapshot so callers may mutate while iterating). A Go nil table is `None`. Insertion order.
+
+A compressed map entry stores the symbol handle and 31 bits of the key hash alongside
+the name-proxy flag. Growing the index can reuse the stored hash. Plain pointers keep a
+length and hash fingerprint. Both layouts compare the text to confirm a match.
 
 Internal symbol names: Go's prefix byte `0xFE` is invalid UTF-8, so the port uses `"\u{7f}"` (one byte,
 not valid in identifiers). Constants keep Go names: `InternalSymbolNamePrefix`, `InternalSymbolNameCall`,
@@ -310,11 +337,13 @@ working byte-for-byte. (Sort order differs from Go only against non-ASCII names.
 
 ## Flow (flow.go)
 
-`FlowFlags` bitflags; `pub struct FlowNode { pub flags: OwnedCell<FlowFlags>, pub text_index: u32, pub node:
-OwnedCell<Option<P<Node>>>, link }` (16 bytes with compressed pointers): the antecedent (non-labels) and the
-antecedents (labels) share `link`; read them with `antecedent()` / `antecedents()`, set the latter with
-`set_antecedents()`. `pub struct FlowList { pub flow: P<FlowNode>, pub next: OwnedCell<Option<P<FlowList>>> }`;
-`FlowLabel = FlowNode`.
+Read `FlowNode.flags` and `FlowNode.node` through their cells. Call `antecedent()` for a single predecessor,
+and `antecedents()` or `set_antecedents()` for a label's list. A `FlowList` holds a flow and the next list cell.
+With compressed pointers, `FlowNode` has separate typed handles for the two links and occupies 16 bytes.
+With plain 64-bit pointers, an enum distinguishes the link kinds and stores the source index alongside
+the tag. Temporary branch labels collect distinct predecessors in the binder and materialize a graph
+node only for a join. Loop and exception targets that need an identity retain their own nodes.
+
 `new_flow_switch_clause_data(switch_statement, clause_start: usize, clause_end: usize) -> P<Node>` and
 `new_flow_reduce_label_data(target, antecedents) -> P<Node>` create `Kind::Unknown` nodes;
 `as_flow_switch_clause_data()`, `as_flow_reduce_label_data()`.

@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use bitflags::bitflags;
 use tsrs_core::{OwnedCell, P, PKey};
 
@@ -30,22 +32,129 @@ bitflags! {
 
 // FlowNode
 
-/// Shares storage between mutually exclusive flow antecedent forms.
-///
-/// Go's `Antecedent` (all but labels; set at creation) and `Antecedents` (labels; Go's binder creates labels
-/// without an antecedent and gives antecedents only to labels) are never both set, so they share one field
-/// (`link`, the `P::key` of either): a node whose flags have `Label` holds the antecedents, any other node
-/// the antecedent.
-///
-/// Label bits never change after creation (only `Referenced` / `Shared` are added). 24 bytes, 16 with
-/// compressed pointers; 1.9M flow nodes on the private monorepo.
+// Predecessor storage is independent of the identifier text and of changes to flow flags.
 pub struct FlowNode {
+    pub node: OwnedCell<Option<P<Node>>>,
+    links: Links,
+}
+
+pub struct FlowNodeFlags {
     pub flags: OwnedCell<FlowFlags>,
-    // Not in Go: the text index of the file whose binder made this flow node (`NO_SOURCE_TEXT` for the checker's);
-    // compact identifiers read their text index from their flow node (identifier.rs).
-    text_index: u32,
-    pub node: OwnedCell<Option<P<Node>>>, // Associated AST node
-    link: OwnedCell<PKey>,
+}
+
+impl std::ops::Deref for FlowNode {
+    type Target = FlowNodeFlags;
+
+    #[inline]
+    fn deref(&self) -> &FlowNodeFlags {
+        self.links.header()
+    }
+}
+
+trait FlowLayout {
+    type Links: FlowLinks;
+}
+
+impl FlowLayout for u32 {
+    type Links = DirectLinks;
+}
+
+impl FlowLayout for usize {
+    type Links = PlainLinks;
+}
+
+type Links = <PKey as FlowLayout>::Links;
+
+trait FlowLinks: Sized {
+    fn new(flags: FlowFlags, antecedent: Option<P<FlowNode>>) -> Self;
+    fn header(&self) -> &FlowNodeFlags;
+    fn antecedent(&self) -> Option<P<FlowNode>>;
+    fn antecedents(&self) -> Option<P<FlowList>>;
+    fn set_antecedents(&self, list: Option<P<FlowList>>);
+}
+
+struct DirectLinks {
+    header: FlowNodeFlags,
+    antecedent: Option<P<FlowNode>>,
+    antecedents: OwnedCell<Option<P<FlowList>>>,
+}
+
+impl FlowLinks for DirectLinks {
+    #[inline]
+    fn new(flags: FlowFlags, antecedent: Option<P<FlowNode>>) -> Self {
+        let header = FlowNodeFlags { flags: OwnedCell::new(flags) };
+        Self { header, antecedent, antecedents: OwnedCell::new(None) }
+    }
+
+    #[inline]
+    fn header(&self) -> &FlowNodeFlags {
+        &self.header
+    }
+
+    #[inline]
+    fn antecedent(&self) -> Option<P<FlowNode>> {
+        self.antecedent
+    }
+
+    #[inline]
+    fn antecedents(&self) -> Option<P<FlowList>> {
+        self.antecedents.get()
+    }
+
+    #[inline]
+    fn set_antecedents(&self, list: Option<P<FlowList>>) {
+        self.antecedents.set(list);
+    }
+}
+
+// In the plain layout a label and a single predecessor share one word.
+#[repr(u8)]
+enum PlainLinks {
+    Single(FlowNodeFlags, Option<P<FlowNode>>),
+    Label(FlowNodeFlags, OwnedCell<Option<P<FlowList>>>),
+}
+
+impl FlowLinks for PlainLinks {
+    #[inline]
+    fn new(flags: FlowFlags, antecedent: Option<P<FlowNode>>) -> Self {
+        let header = FlowNodeFlags { flags: OwnedCell::new(flags) };
+        if flags.intersects(FlowFlags::Label) {
+            Self::Label(header, OwnedCell::new(None))
+        } else {
+            Self::Single(header, antecedent)
+        }
+    }
+
+    #[inline]
+    fn header(&self) -> &FlowNodeFlags {
+        match self {
+            Self::Single(header, _) | Self::Label(header, _) => header,
+        }
+    }
+
+    #[inline]
+    fn antecedent(&self) -> Option<P<FlowNode>> {
+        match self {
+            Self::Single(_, link) => *link,
+            Self::Label(..) => None,
+        }
+    }
+
+    #[inline]
+    fn antecedents(&self) -> Option<P<FlowList>> {
+        match self {
+            Self::Single(..) => None,
+            Self::Label(_, links) => links.get(),
+        }
+    }
+
+    #[inline]
+    fn set_antecedents(&self, list: Option<P<FlowList>>) {
+        let Self::Label(_, links) = self else {
+            panic!("antecedents on a flow node that is not a label");
+        };
+        links.set(list);
+    }
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -59,18 +168,13 @@ impl FlowNode {
         flags: FlowFlags,
         node: Option<P<Node>>,
         antecedent: Option<P<FlowNode>>,
-        text_index: u32,
     ) -> FlowNode {
         assert!(
             antecedent.is_none() || !flags.intersects(FlowFlags::Label),
             "flow label created with an antecedent"
         );
-        FlowNode {
-            flags: OwnedCell::new(flags),
-            text_index,
-            node: OwnedCell::new(node),
-            link: OwnedCell::new(P::key_opt(antecedent)),
-        }
+        let links = Links::new(flags, antecedent);
+        FlowNode { node: OwnedCell::new(node), links }
     }
     pub fn flags(&self) -> FlowFlags {
         self.flags.get()
@@ -78,35 +182,24 @@ impl FlowNode {
     pub fn node(&self) -> Option<P<Node>> {
         self.node.get()
     }
-    #[inline]
-    pub(crate) fn text_index(&self) -> u32 {
-        self.text_index
-    }
-    /// Go `Antecedent` (antecedent for all but `FlowLabel`).
+
     #[inline]
     pub fn antecedent(&self) -> Option<P<FlowNode>> {
-        // SAFETY: a non-label's link is 0 or the antecedent stored by `new`.
-        (!self.flags.get().intersects(FlowFlags::Label))
-            .then(|| unsafe { P::from_key_opt(self.link.get()) })
-            .flatten()
+        self.links.antecedent()
     }
-    /// Go `Antecedents` (linked list of antecedents for `FlowLabel`).
+
     #[inline]
     pub fn antecedents(&self) -> Option<P<FlowList>> {
-        // SAFETY: a label's link is 0 or the list stored by `set_antecedents`.
-        self.flags
-            .get()
-            .intersects(FlowFlags::Label)
-            .then(|| unsafe { P::from_key_opt(self.link.get()) })
-            .flatten()
+        self.links.antecedents()
     }
+
     /// Go `Antecedents = list`. Panics on a flow node that is not a label (Go gives antecedents only to labels).
     pub fn set_antecedents(&self, list: Option<P<FlowList>>) {
         assert!(
             self.flags.get().intersects(FlowFlags::Label),
             "antecedents on a flow node that is not a label"
         );
-        self.link.set(P::key_opt(list));
+        self.links.set_antecedents(list);
     }
 }
 

@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 // Go internal/project (+ dirty, logging, background) (docs/LSP.md).
 
 pub mod background;

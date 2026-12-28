@@ -297,7 +297,7 @@ impl Tracker {
             Some(source_file),
             &self.new_line,
             usize::try_from(self.format_settings.indent_size).unwrap_or(0),
-            Some(self.emit_context),
+            Some(std::rc::Rc::clone(&self.emit_context)),
         )
     }
 

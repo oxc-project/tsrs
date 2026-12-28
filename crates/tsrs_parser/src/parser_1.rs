@@ -8,8 +8,7 @@ use tsrs_ast::{
     NodeFactory, NodeFlags, NodeList, SourceFile, SourceFileParseOptions, TokenFlags,
 };
 use tsrs_core::{
-    LanguageVariant, P, ScriptKind, TextRange, alloc_slice, alloc_str, alloc_vec, new_text_range,
-    tspath,
+    LanguageVariant, P, ScriptKind, TextRange, alloc_str, alloc_vec, new_text_range, tspath,
 };
 use tsrs_diagnostics::{self as diagnostics, Message};
 use tsrs_scanner::{self as scanner, Scanner, ScannerState};
@@ -123,8 +122,7 @@ pub struct Parser {
     pub(crate) has_parse_error: bool,
 
     pub(crate) identifier_count: usize,
-    // `register_source_text` index of `source_text` (`NO_SOURCE_TEXT`: identifiers store their text)
-    pub(crate) source_text_index: u32,
+    pub(crate) identifier_source: ast::IdentifierSource,
     pub(crate) not_parenthesized_arrow: FxHashSet<u32>,
     pub(crate) jsdoc_infos: Vec<JSDocInfo>,
     possible_await_spans: Vec<usize>,
@@ -140,7 +138,6 @@ pub struct Parser {
     pub(crate) jsdoc_link_text_space: Vec<&'static str>,
     pub(crate) reparse_list: Vec<P<Node>>,
 
-    pub(crate) current_parent: Option<P<Node>>,
     pub(crate) reparsed_clones: Vec<P<Node>>,
     // tsrs-only: the deep-clone visitor behind `add_deep_clone_reparse`, built on the file's first JSDoc clone and
     // reused for the rest (notes/perf-reparse-cloner.md).
@@ -184,7 +181,7 @@ fn new_parser_with(factory: NodeFactory) -> Parser {
         has_deprecated_tag: false,
         has_parse_error: false,
         identifier_count: 0,
-        source_text_index: ast::NO_SOURCE_TEXT,
+        identifier_source: ast::IdentifierSource::default(),
         not_parenthesized_arrow: FxHashSet::default(),
         jsdoc_infos: Vec::new(),
         possible_await_spans: Vec::new(),
@@ -196,7 +193,6 @@ fn new_parser_with(factory: NodeFactory) -> Parser {
         jsdoc_comment_parts_space: Vec::new(),
         jsdoc_link_text_space: Vec::new(),
         reparse_list: Vec::new(),
-        current_parent: None,
         reparsed_clones: Vec::new(),
         reparse_cloner: None,
         common_js_module_indicator: None,
@@ -256,32 +252,28 @@ pub fn parse_source_file(
     source_text: &str,
     script_kind: ScriptKind,
 ) -> P<SourceFile> {
-    parse_source_file_static(opts, alloc_str(source_text), script_kind)
+    // SourceFile escapes the scratch region containing its tree. Keep
+    // the bytes it borrows in that same outer allocation domain.
+    let text = {
+        let _outer = tsrs_core::arena::escape_scratch();
+        alloc_str(source_text)
+    };
+    parse_source_file_static(opts, text, script_kind)
 }
 
-/// `parse_source_file` for text the caller hands over (a file just read): outside a region it becomes the
-/// file's text without a copy (Go shares the string) and, like the thread arena, is never freed.
+/// Moves the input into permanent storage outside regions.
 ///
-/// Inside a freeable region (native API transpile and builds) the text is copied into the region and
-/// unregistered when the region is freed, so the file's memory is reclaimed with it.
-///
-/// Lifetime footgun: the returned file now lives exactly as long as the region that was current at the call.
-/// A caller that parses inside a region must not keep the file (or anything derived from it) past that
-/// region. Unregistering frees the text but not its source-text slot: slots are never reused
-/// (`register_source_text` has a fixed capacity, after which lookups take the slower fallback path).
+/// Inside a region the source bytes are copied into the file's storage and released with it.
+/// File handles and derived slices must not outlive that region.
 pub fn parse_source_file_owned(
     opts: SourceFileParseOptions,
     source_text: String,
     script_kind: ScriptKind,
 ) -> P<SourceFile> {
-    match tsrs_core::arena::current_region() {
-        None => parse_source_file_static(opts, source_text.leak(), script_kind),
-        Some(region) => {
-            let file = parse_source_file(opts, &source_text, script_kind);
-            let text_index = file.text_index.get();
-            region.on_free(Box::new(move || ast::unregister_source_text(text_index)));
-            file
-        }
+    if tsrs_core::arena::current_region().is_some() {
+        parse_source_file(opts, &source_text, script_kind)
+    } else {
+        parse_source_file_static(opts, source_text.leak(), script_kind)
     }
 }
 
@@ -298,25 +290,13 @@ pub fn parse_source_file_keep_text(
     parse_source_file_static(opts, source_text.leak(), script_kind)
 }
 
-/// Reuses embedded text when its lifetime permits it.
-///
-/// Parses text that lives for the whole process (the bundled libs, `include_str!` in the binary): outside a
-/// region the file reads the text in place, with no copy and nothing to leak; inside a region it behaves like
-/// `parse_source_file_owned` (the region holds the text the file reads, and forgets it when it is freed).
+/// Embedded text outlives the file and can be borrowed directly in every region.
 pub fn parse_source_file_embedded(
     opts: SourceFileParseOptions,
     source_text: &'static str,
     script_kind: ScriptKind,
 ) -> P<SourceFile> {
-    match tsrs_core::arena::current_region() {
-        None => parse_source_file_static(opts, source_text, script_kind),
-        Some(region) => {
-            let file = parse_source_file(opts, source_text, script_kind);
-            let text_index = file.text_index.get();
-            region.on_free(Box::new(move || ast::unregister_source_text(text_index)));
-            file
-        }
-    }
+    parse_source_file_static(opts, source_text, script_kind)
 }
 
 fn parse_source_file_static(
@@ -327,7 +307,10 @@ fn parse_source_file_static(
     crate::jsdoc::init();
     let mut p = new_parser();
     p.initialize_state_static(opts, source_text, script_kind);
-    p.source_text_index = ast::register_source_text(source_text);
+    p.identifier_source = {
+        let _outer = tsrs_core::arena::escape_scratch();
+        ast::IdentifierSource::new(source_text)
+    };
     p.next_token();
     if p.script_kind == ScriptKind::JSON {
         return p.parse_json_text();
@@ -406,7 +389,7 @@ impl Parser {
         }
         let node =
             self.factory.new_source_file(self.opts.clone(), self.source_text, statements, eof);
-        node.as_source_file().text_index.set(self.source_text_index);
+        node.as_source_file().identifier_source.set(self.identifier_source);
         let node = self.finish_node(node, pos);
         let result = node.as_source_file_p();
         if !result.statements.nodes().is_empty() {
@@ -560,7 +543,7 @@ impl Parser {
     ) {
         self.scanner.reset();
         self.source_text = source_text;
-        self.source_text_index = ast::NO_SOURCE_TEXT;
+        self.identifier_source = ast::IdentifierSource::default();
         self.script_kind = script_kind;
         self.language_variant = get_language_variant(self.script_kind);
         self.context_flags = match self.script_kind {
@@ -644,7 +627,6 @@ impl Parser {
     }
 }
 
-#[derive(Clone, Copy)]
 pub struct ParserState {
     scanner_state: ScannerState,
     context_flags: NodeFlags,
@@ -682,13 +664,19 @@ impl Parser {
     }
 
     pub(crate) fn rewind(&mut self, state: ParserState) {
-        let arena = state.arena;
-        self.rewind_keeping_nodes(state);
-        tsrs_core::arena_rewind(arena);
+        self.rewind_keeping_nodes(&state);
+        // SAFETY: failed alternatives and boolean lookahead discard their results.
+        // List builders pop their temporary stack entries. The parser uses a factory
+        // without callbacks and clears the reusable JSDoc buffers before returning.
+        // Above, we restored the scanner (including cooked text), CommonJS indicator
+        // and all truncated output lists. Reparse entries, JSDoc diagnostics and
+        // changes to a previous diagnostic pin all enclosing marks. Top-level await
+        // reparsing keeps nodes and only calls rewind_keeping_nodes.
+        unsafe { tsrs_core::arena_rewind(state.arena) };
     }
 
     /// `rewind` for a caller that keeps nodes it parsed after `mark` (the top-level await reparse).
-    fn rewind_keeping_nodes(&mut self, state: ParserState) {
+    fn rewind_keeping_nodes(&mut self, state: &ParserState) {
         self.scanner.rewind(state.scanner_state);
         self.token = self.scanner.token();
         self.context_flags = state.context_flags;
@@ -705,7 +693,7 @@ impl Parser {
 
     // Keep speculative scanner snapshots and rollback bookkeeping out of callers' common-path frames.
     #[inline(never)]
-    pub(crate) fn look_ahead(&mut self, callback: impl FnOnce(&mut Parser) -> bool) -> bool {
+    pub(crate) fn look_ahead(&mut self, callback: fn(&mut Parser) -> bool) -> bool {
         let state = self.mark();
         let result = callback(self);
         self.rewind(state);
@@ -799,7 +787,7 @@ impl Parser {
             let _outer = tsrs_core::arena::escape_scratch();
             self.factory.new_source_file(self.opts.clone(), self.source_text, statement_list, eof)
         };
-        node.as_source_file().text_index.set(self.source_text_index);
+        node.as_source_file().identifier_source.set(self.identifier_source);
         let node = self.finish_node(node, pos);
         let mut result = node.as_source_file_p();
         self.finish_source_file(result, is_declaration_file);
@@ -819,7 +807,7 @@ impl Parser {
             }
         }
         if !self.lazy_lists.is_empty() {
-            result.lazy_lists.set(alloc_slice(&self.lazy_lists));
+            result.set_lazy_lists(&self.lazy_lists);
         }
         collect_external_module_references(result);
         if ast::is_in_js_file(Some(node)) {
@@ -829,7 +817,7 @@ impl Parser {
     }
 
     fn finish_source_file(&mut self, result: P<SourceFile>, is_declaration_file: bool) {
-        result.comment_directives.set(alloc_slice(self.scanner.comment_directives()));
+        result.set_comment_directives(self.scanner.comment_directives());
         result.pragmas.set(alloc_vec(get_comment_pragmas(&mut self.factory, self.source_text)));
         self.process_pragmas_into_fields(result);
         result.set_diagnostics(&attach_file_to_diagnostics(&self.diagnostics, result));
@@ -848,7 +836,7 @@ impl Parser {
         }
         result.set_jsdoc_cache(self.create_jsdoc_cache());
         self.reparsed_clones.sort_by(|a, b| ast::compare_node_positions(*a, *b));
-        result.reparsed_clones.set(alloc_slice(&self.reparsed_clones));
+        result.set_reparsed_clones(&self.reparsed_clones);
         ast::set_external_module_indicator(&result, self.opts.external_module_indicator_options);
         // CommonJS constructs only make a file a module when it has no ES module syntax.
         if result
@@ -921,7 +909,14 @@ impl Parser {
 
     fn parse_toplevel_statement(&mut self, i: usize) -> P<Node> {
         self.statement_has_await_identifier = false;
-        let statement = self.parse_statement_list_element();
+        // The source list just accepted this token through is_start_of_statement.
+        // For export that already proved is_start_of_declaration. An import
+        // can also start an expression and still needs the ordinary dispatch.
+        let statement = if self.token == Kind::ExportKeyword {
+            self.parse_declaration()
+        } else {
+            self.parse_statement()
+        };
         // Reparsed nodes (e.g. JSDoc @typedef) produced while parsing this statement are inserted
         // into the statement list before this statement, so account for them when recording the
         // statement's index for possibleAwaitSpans.
@@ -1019,7 +1014,7 @@ impl Parser {
 
             // Keep diagnostics from the reparse
             state.diagnostics_len = self.diagnostics.len();
-            self.rewind_keeping_nodes(state);
+            self.rewind_keeping_nodes(&state);
             i += 2;
         }
 
@@ -1051,7 +1046,7 @@ impl Parser {
                 source_file.end_of_file_token,
             )
         };
-        result.as_source_file().text_index.set(self.source_text_index);
+        result.as_source_file().identifier_source.set(self.identifier_source);
         for s in &statements {
             s.set_parent(Some(result)); // force (re)set parent to reparsed source file
         }
@@ -1139,6 +1134,7 @@ impl Parser {
         let parsing_contexts = self.parsing_contexts;
         let clean_start = !self.has_parse_error;
         let cp = tsrs_core::arena_checkpoint();
+        let common_js = self.common_js_module_indicator;
         let before = self.lazy_watch();
         let list = self.parse_list(kind, parse_element);
         let after = self.lazy_watch();
@@ -1148,15 +1144,21 @@ impl Parser {
             || (after.0, after.1, after.2, after.3, after.5)
                 != (before.0, before.1, before.2, before.3, before.5)
             || self.has_parse_error
+            || self.common_js_module_indicator != common_js
             || !tsrs_core::arena_rewindable(&cp)
             || lazy_list_blocked(list.nodes())
+            || !self.scanner.discard_member_list_value()
         {
             return list;
         }
         let loc = list.loc();
         debug_assert_eq!(loc.source_pos(), Some(pos));
         self.lazy_lists.truncate(before.4);
-        tsrs_core::arena_rewind(cp);
+        // SAFETY: parse_list popped the temporary node stack, and only the copied
+        // source range is used below. The output lists and CommonJS indicator are
+        // unchanged, nested lazy records have been removed, and the scanner cleared
+        // the last cooked token. As in rewind, any surviving output pins the mark.
+        unsafe { tsrs_core::arena_rewind(cp) };
         let record = P::new(tsrs_ast::lazylist::LazyNodeList::new(
             loc.pos().expect_source("parsed lists have source positions"),
             loc.end().expect_source("parsed lists have source positions"),
@@ -1165,7 +1167,7 @@ impl Parser {
             parsing_contexts,
         ));
         self.lazy_lists.push(record);
-        self.factory.new_lazy_node_list(loc, record.get())
+        self.factory.new_lazy_node_list(loc, record)
     }
 
     /// What a lazy list must not change (`parse_member_list_lazily`): diagnostics, eager `JSDoc`, reparsed
@@ -1495,7 +1497,9 @@ impl Parser {
                 // not in error recovery.  If we're in error recovery, we don't want an errant
                 // semicolon to be treated as a class member (since they're almost always used
                 // for statements.
-                self.is_class_member_start()
+                // A non-keyword identifier always starts a class member.
+                self.token == Kind::Identifier
+                    || self.look_ahead(Parser::scan_class_member_start)
                     || self.token == Kind::SemicolonToken && !in_error_recovery
             }
             ParsingContext::EnumMembers => {
@@ -3833,7 +3837,7 @@ fn reparse_lazy_list(
     crate::jsdoc::init();
     let mut p = new_parser();
     p.initialize_state_static(file.parse_options().clone(), file.text(), file.script_kind());
-    p.source_text_index = file.text_index.get();
+    p.identifier_source = file.identifier_source.get();
     p.scanner.reset_token_state(record.pos);
     p.next_token();
     p.context_flags = record.context_flags;

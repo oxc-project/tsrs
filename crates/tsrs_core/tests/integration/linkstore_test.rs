@@ -1,6 +1,6 @@
 use tsrs_core::P;
 
-use std::cell::Cell;
+use tsrs_core::SharedCell as Cell;
 use tsrs_core::linkstore::*;
 
 #[derive(Default)]

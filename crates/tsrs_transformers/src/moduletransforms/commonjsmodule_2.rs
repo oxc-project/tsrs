@@ -162,7 +162,7 @@ impl CommonJSModuleTransformer {
         if let Some(module_name) = module_name {
             args.push(
                 rewrite_module_specifier(
-                    self.emit_context(),
+                    &self.emit_context(),
                     Some(module_name),
                     &self.compiler_options,
                     &self.content_mapper_extension_rewrites,
@@ -455,7 +455,7 @@ impl CommonJSModuleTransformer {
             f.update_function_declaration(
                 node,
                 extract_modifiers(
-                    self.emit_context(),
+                    &self.emit_context(),
                     node.modifiers(),
                     !ModifierFlags::ExportDefault,
                 ),
@@ -481,7 +481,7 @@ impl CommonJSModuleTransformer {
             statements.push(f.update_class_declaration(
                 node,
                 v.visit_modifiers(extract_modifiers(
-                    self.emit_context(),
+                    &self.emit_context(),
                     node.modifiers(),
                     !ModifierFlags::ExportDefault,
                 )),

@@ -28,10 +28,10 @@ struct RuntimeSyntaxTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_runtime_syntax_transformer(opt: &TransformOptions) -> Option<P<Transformer>> {
+pub fn new_runtime_syntax_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
     let compiler_options = opt.compiler_options;
-    let emit_context = opt.context;
-    let tx = P::new(RuntimeSyntaxTransformer {
+    let emit_context = Rc::clone(&opt.context);
+    let tx = Rc::new(RuntimeSyntaxTransformer {
         base: Transformer::default(),
         compiler_options,
         parent_node: Cell::new(None),
@@ -41,21 +41,18 @@ pub fn new_runtime_syntax_transformer(opt: &TransformOptions) -> Option<P<Transf
         current_scope_first_declarations_of_name: RefCell::new(None),
         current_enum: Cell::new(None),
         current_namespace: Cell::new(None),
-        resolver: opt.resolver,
-        emit_resolver: opt.emit_resolver,
+        resolver: opt.resolver.clone(),
+        emit_resolver: opt.emit_resolver.clone(),
     });
-    Some(tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)),
-        Some(emit_context),
-    ))
+    Some(tx.base.new_transformer(&tx, RuntimeSyntaxTransformer::visit, emit_context))
 }
 
 impl RuntimeSyntaxTransformer {
-    fn emit_context(&self) -> P<EmitContext> {
+    fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &'static printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory {
         self.base.factory()
     }
 
@@ -359,7 +356,7 @@ impl RuntimeSyntaxTransformer {
         if self.current_namespace.get().is_some() {
             modifier_mask &= !ModifierFlags::Export;
         }
-        let modifiers = extract_modifiers(emit_context, node.modifiers(), modifier_mask);
+        let modifiers = extract_modifiers(&emit_context, node.modifiers(), modifier_mask);
         let var_statement = f.new_variable_statement(modifiers, var_decls);
 
         emit_context.set_original(var_decl, node);
@@ -515,7 +512,8 @@ impl RuntimeSyntaxTransformer {
         let use_explicit_reverse_mapping: bool;
 
         let parse_node = emit_context.parse_node(Some(member_node));
-        let result = self.emit_resolver.unwrap().get_enum_member_value(parse_node.unwrap());
+        let result =
+            self.emit_resolver.as_ref().unwrap().get_enum_member_value(parse_node.unwrap());
         match result.value {
             Some(LiteralValue::Number(value)) => {
                 expression = Some(constant_expression(ConstantValue::Number(value), f));
@@ -764,7 +762,7 @@ impl RuntimeSyntaxTransformer {
             let var_list =
                 f.new_variable_declaration_list(f.new_node_list(vec![var_decl]), NodeFlags::None);
             let var_modifiers =
-                extract_modifiers(emit_context, node.modifiers(), ModifierFlags::Export);
+                extract_modifiers(&emit_context, node.modifiers(), ModifierFlags::Export);
             let var_statement = f.new_variable_statement(var_modifiers, var_list);
             emit_context.set_original(var_statement, node);
             emit_context.assign_comment_and_source_map_ranges(var_statement, node);
@@ -808,7 +806,7 @@ impl RuntimeSyntaxTransformer {
                             Some(expression)
                         } else {
                             convert_variable_declaration_to_assignment_expression(
-                                self.emit_context(),
+                                &self.emit_context(),
                                 declaration,
                             )
                         }
@@ -861,7 +859,7 @@ impl RuntimeSyntaxTransformer {
             let updated = f.update_function_declaration(
                 node,
                 v.visit_modifiers(extract_modifiers(
-                    self.emit_context(),
+                    &self.emit_context(),
                     node.modifiers(),
                     !ModifierFlags::Export,
                 )),
@@ -902,7 +900,7 @@ impl RuntimeSyntaxTransformer {
         let exported = self.is_export_of_namespace(node);
         let modifiers = if exported {
             v.visit_modifiers(extract_modifiers(
-                emit_context,
+                &emit_context,
                 node.modifiers(),
                 !ModifierFlags::ExportDefault,
             ))
@@ -980,7 +978,7 @@ impl RuntimeSyntaxTransformer {
         let emit_context = self.emit_context();
         let mut v = self.visitor();
         let modifiers = v.visit_modifiers(extract_modifiers(
-            emit_context,
+            &emit_context,
             node.modifiers(),
             !ModifierFlags::ExportDefault,
         ));
@@ -1256,8 +1254,8 @@ impl RuntimeSyntaxTransformer {
     fn visit_expression_identifier(&self, node: P<Node>) -> P<Node> {
         let emit_context = self.emit_context();
         if (self.current_enum.get().is_some() || self.current_namespace.get().is_some())
-            && !is_generated_identifier(emit_context, node)
-            && !is_local_name(emit_context, node)
+            && !is_generated_identifier(&emit_context, node)
+            && !is_local_name(&emit_context, node)
         {
             let location = emit_context.most_original(Some(node)).unwrap();
             let container = self

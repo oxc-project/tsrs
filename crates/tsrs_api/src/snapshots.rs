@@ -62,7 +62,7 @@ fn same_project(a: &Shared<Project>, b: &Shared<Project>) -> bool {
 
 fn same_program(a: &Project, b: &Project) -> bool {
     match (a.get_program(), b.get_program()) {
-        (Some(x), Some(y)) => std::ptr::eq(x, y),
+        (Some(x), Some(y)) => std::sync::Arc::ptr_eq(&x, &y),
         (None, None) => true,
         _ => false,
     }
@@ -83,9 +83,9 @@ fn compute_snapshot_changes(prev: &Snapshot, next: &Snapshot) -> Value {
                 }
                 let empty = FxHashMap::default();
                 let old_files =
-                    old.get_program().map_or(&empty, tsrs_compiler::Program::files_by_path);
+                    old.program.as_deref().map_or(&empty, tsrs_compiler::Program::files_by_path);
                 let new_files =
-                    new.get_program().map_or(&empty, tsrs_compiler::Program::files_by_path);
+                    new.program.as_deref().map_or(&empty, tsrs_compiler::Program::files_by_path);
                 let mut changed_files: Vec<&Path> = Vec::new();
                 let mut deleted_files: Vec<&Path> = Vec::new();
                 #[expect(
@@ -725,7 +725,7 @@ impl Session {
                 return Err(e);
             }
         };
-        self.register_snapshot(snapshot, open_state, snapshot_fs);
+        self.register_snapshot(snapshot, open_state, snapshot_fs)?;
         Ok(response)
     }
 
@@ -799,7 +799,7 @@ impl Session {
                 return Err(e);
             }
         };
-        self.register_snapshot(snapshot, open_state, snapshot_fs);
+        self.register_snapshot(snapshot, open_state, snapshot_fs)?;
         Ok(response)
     }
 
@@ -818,6 +818,9 @@ impl Session {
         let base = if base_handle != 0 { Some(self.snapshot_data(base_handle)?) } else { None };
 
         let mut state = self.language_server.lock().unwrap();
+        // If close already dropped this client's language-server references,
+        // a request that was waiting for the lock must not reopen them.
+        self.ensure_open()?;
 
         let changes = Params(p.get("changes"));
         if !matches!(changes.0, Value::Null) {
@@ -844,7 +847,7 @@ impl Session {
                     return Err(e);
                 }
             };
-        self.register_snapshot(snapshot, state.open_state.clone(), None);
+        self.register_snapshot(snapshot, state.open_state.clone(), None)?;
         Ok(response)
     }
 

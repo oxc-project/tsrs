@@ -1,3 +1,4 @@
+use tsrs_module::ResolutionData;
 use tsrs_module::resolver::*;
 use tsrs_module::types::*;
 use tsrs_module::util::*;
@@ -488,12 +489,12 @@ fn test_resolution_data_caches() {
     assert_eq!(resolver.parsed_patterns_for_paths.size(), 1);
 
     let data = resolver.get_resolution_data();
-    let rebound = data.get().new_resolver(old_host);
+    let rebound = ResolutionData::new_resolver(data, old_host);
     assert_eq!(rebound.module_resolution_cache.size(), 0);
     assert_eq!(rebound.type_ref_directive_resolution_cache.size(), 0);
     assert_eq!(rebound.parsed_patterns_for_paths.size(), 0);
 
-    let clone = data.clone_data().get().new_resolver(new_host);
+    let clone = ResolutionData::new_resolver(data.clone_data(), new_host);
     assert_eq!(clone.module_resolution_cache.size(), 0);
     assert_eq!(clone.type_ref_directive_resolution_cache.size(), 0);
     assert_eq!(clone.parsed_patterns_for_paths.size(), 0);
@@ -884,7 +885,7 @@ fn test_extra_extension_resolution() {
         options.extra_extensions = vec![".toml".to_string(), ".part.toml".to_string()];
         let resolver = new_resolver(options);
         let data = resolver.get_resolution_data().clone_data();
-        let clone = data.get().new_resolver(host);
+        let clone = ResolutionData::new_resolver(data, host);
         for rebound in [&resolver, &clone] {
             let resolve = |name: &str| {
                 rebound

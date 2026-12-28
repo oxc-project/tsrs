@@ -1,6 +1,4 @@
-use tsrs_ast::{
-    self as ast, ClassLikeBase, Kind, ModifierList, Node, NodeFlags, NodeList, TokenFlags,
-};
+use tsrs_ast::{self as ast, Kind, ModifierList, Node, NodeFlags, NodeList, TokenFlags};
 use tsrs_core::{P, TextRange, alloc_slice, alloc_str};
 use tsrs_diagnostics as diagnostics;
 use tsrs_scanner as scanner;
@@ -8,14 +6,14 @@ use tsrs_scanner as scanner;
 use crate::parser_1::{JSDocInfo, Parser, ParsingContext};
 
 impl Parser {
-    fn finish_reparsed_node(&mut self, node: P<Node>, location_node: P<Node>) {
+    fn finish_reparsed_node(&self, node: P<Node>, location_node: P<Node>) {
         node.set_flags(self.context_flags | NodeFlags::Reparsed);
         node.set_loc(location_node.loc());
-        self.override_parent_in_immediate_children(node);
+        Self::override_parent_in_immediate_children(node);
     }
 
     fn finish_mutated_node(&mut self, node: P<Node>) {
-        self.override_parent_in_immediate_children(node);
+        Self::override_parent_in_immediate_children(node);
         // Wrapping an assignment's right side can make it a CommonJS export assignment.
         self.check_common_js_module_indicator(node);
     }
@@ -259,17 +257,17 @@ impl Parser {
                 let mut param_type = None;
 
                 if let Some(type_expression) = jsparam.type_expression {
-                    if type_expression.type_node().unwrap().kind() == Kind::JSDocVariadicType {
+                    let type_node = type_expression.type_node().unwrap();
+                    if type_node.kind() == Kind::JSDocVariadicType {
                         let token = self.factory.new_token(Kind::DotDotDotToken);
                         token.set_loc(param.loc());
                         token.set_flags(self.context_flags | NodeFlags::Reparsed);
                         dot_dot_dot_token = Some(token);
 
-                        let variadic_type =
-                            type_expression.type_node().unwrap().as_jsdoc_variadic_type();
+                        let variadic_type = type_node.as_jsdoc_variadic_type();
                         param_type = self.reparse_jsdoc_type_literal(Some(variadic_type.type_));
                     } else {
-                        param_type = self.reparse_jsdoc_type_literal(type_expression.type_node());
+                        param_type = self.reparse_jsdoc_type_literal(Some(type_node));
                     }
                 }
                 let mut name = param.name().unwrap();
@@ -796,7 +794,7 @@ impl Parser {
                 }
             }
             Kind::JSDocImplementsTag => {
-                if let Some(class) = get_class_like_data(parent) {
+                if let Some(class) = parent.class_like_data() {
                     let implements_tag = tag.as_jsdoc_implements_tag();
 
                     if let Some(heritage_clauses) = class.heritage_clauses.get()
@@ -841,7 +839,7 @@ impl Parser {
                 }
             }
             Kind::JSDocAugmentsTag => {
-                if let Some(class) = get_class_like_data(parent)
+                if let Some(class) = parent.class_like_data()
                     && let Some(heritage_clauses) = class.heritage_clauses.get()
                     && let Some(extends_clause) = heritage_clauses
                         .nodes()
@@ -852,7 +850,8 @@ impl Parser {
                 {
                     let target_node = extends_clause.as_heritage_clause().types().nodes()[0];
                     let target = target_node.as_expression_with_type_arguments();
-                    let source = tag.class_name().as_type_reference_node();
+                    let class_name = tag.class_name();
+                    let source = class_name.as_type_reference_node();
                     if target.type_arguments.get().is_none()
                         && let Some(source_type_arguments) = source.type_arguments()
                         && target.expression.kind() != Kind::NullKeyword
@@ -1068,15 +1067,4 @@ fn get_function_like_host(host: P<Node>) -> Option<P<Node>> {
         return fun;
     }
     None
-}
-
-fn get_class_like_data(parent: P<Node>) -> Option<&'static ClassLikeBase> {
-    let mut class = None;
-    match parent.kind() {
-        Kind::ClassDeclaration | Kind::ClassExpression => {
-            class = parent.class_like_data();
-        }
-        _ => {}
-    }
-    class
 }

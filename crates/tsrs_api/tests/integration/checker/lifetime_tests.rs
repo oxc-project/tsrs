@@ -350,14 +350,13 @@ fn run_stress(rounds: usize, fanout: usize) -> Counts {
     counts
 }
 
-/// Sensitivity check for the poison runs: after the last reference to a snapshot is released, the
-/// checker memory its type handles pointed into is freed; with `TSRS_ARENA_POISON=1` it reads as
-/// poison (0xA5). This shows a use-after-release of a registry pointer would be visible in the stress
-/// run above. Only asserted in poison mode (it deliberately reads the dead, still-mapped memory).
+/// Observe the lifetime of the actual region behind the registered type.
+/// This works with and without page poisoning, without reading retired data.
 #[test]
-fn released_snapshot_checker_memory_is_poisoned() {
+fn released_snapshot_reclaims_checker_region() {
+    use std::sync::atomic::{AtomicBool, Ordering};
     use tsrs_api::handler::{Handler, Response};
-    let poison = std::env::var_os("TSRS_ARENA_POISON").is_some_and(|v| v == "1");
+    use tsrs_core::arena::Region;
     let files: [(&str, &str); 0] = [];
     let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(vfstest::from_map(
         files.iter().map(|(k, v)| (k.to_string(), v.to_string())),
@@ -390,26 +389,20 @@ fn released_snapshot_checker_memory_is_poisoned() {
         format!(r#"{{"snapshot":{snap},"project":{project},"file":"/p/b.ts","position":{pos}}}"#),
     );
     let Value::Number(id) = get(&t, "id") else { panic!() };
-    let (flags, before) = {
+    let released = Arc::new(AtomicBool::new(false));
+    {
         let sd = session.snapshot_data(snap as u64).unwrap();
         let ty = sd
             .checker_state
             .registry
             .resolve_type(tsrs_project::Handle(project as u64), id as u32, None)
             .unwrap();
-        (ty.flags.as_ptr().cast::<u32>(), ty.flags.get().bits())
-    };
-    let poison_word = u32::from_ne_bytes([0xA5; 4]);
-    assert_ne!(before, poison_word, "live type memory is not poison");
+        let region = Region::containing(ty.addr()).expect("type belongs to a live checker region");
+        let signal = Arc::clone(&released);
+        region.on_free(Box::new(move || signal.store(true, Ordering::Release)));
+    }
+    assert!(!released.load(Ordering::Acquire));
     call("release", format!(r#"{{"snapshot":{snap}}}"#));
     session.close();
-    if poison {
-        // SAFETY: flags points to the aligned u32 storage; poison mode keeps its freed region mapped and filled.
-        let after = unsafe { std::ptr::read_volatile(flags) };
-        let addr = flags.addr();
-        assert_eq!(
-            after, poison_word,
-            "released checker memory was not freed/poisoned at {addr:#x}"
-        );
-    }
+    assert!(released.load(Ordering::Acquire), "checker region still alive after session close");
 }

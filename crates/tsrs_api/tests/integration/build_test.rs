@@ -9,6 +9,33 @@ use tsrs_core::json::{self, Value};
 use tsrs_vfs::{bundled, osvfs, wrapvfs};
 
 #[test]
+fn build_response_keeps_source_excerpts_and_related_positions() {
+    let dir = TempDir::new("build-diagnostic");
+    let cfg = dir.write("tsconfig.json", r#"{"files":["a.ts"]}"#);
+    let declaration = "interface A { x: number }\n";
+    let assignment = "/* 😀 */ export const a: A = { x: 'bad' };\n";
+    let file = dir.write("a.ts", &format!("{declaration}{assignment}"));
+    let session = session(&dir.dir(), false);
+    let created =
+        call(&session, "createBuildOrchestrator", &format!(r#"{{"rootNames":[{}]}}"#, quote(&cfg)));
+    let params =
+        format!(r#"{{"buildOrchestratorID":{}}}"#, num_of(get(&created, "buildOrchestratorID")));
+    let result = call(&session, "build", &params);
+    call(&session, "disposeBuildOrchestrator", &params);
+    let diagnostic = get(&result, "diagnostics.0");
+    assert_eq!(str_of(get(diagnostic, "fileName")), file);
+    assert_eq!(str_of(get(diagnostic, "sourceLines.0.text")), assignment);
+    let prefix = assignment.split_once("x:").unwrap().0;
+    assert_eq!(
+        num_of(get(diagnostic, "startPosition.character")),
+        prefix.encode_utf16().count() as u64
+    );
+    let related = get(diagnostic, "relatedInformation.0");
+    assert_eq!(str_of(get(related, "sourceLines.0.text")), declaration);
+    assert_eq!(num_of(get(related, "startPosition.line")), 0);
+}
+
+#[test]
 fn failed_replacement_build_preserves_the_last_successful_build_for_cleaning() {
     let dir = TempDir::new("build-unwind");
     let config =

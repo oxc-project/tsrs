@@ -1,4 +1,4 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_core::collections::SyncMap;
@@ -23,41 +23,59 @@ pub struct ProjectReferenceFileMapper {
 
     // Store all the realpath from dts in node_modules to source file from project reference needed during parsing so it can be used later
     realpath_dts_to_source: SyncMap<Path, Option<P<SourceOutputAndProjectReference>>>,
-
-    // Go builds a new dts-faking host on every `resolutionHost` call; the mapper is immutable once built, so the
-    // host is built once (its caches only memoize file system queries).
-    pub(crate) dts_faking_host: OnceLock<&'static dyn ResolutionHost>,
-    // The leaked `resolution_host_for` host the file loader created for this mapper's program build
-    // (it keeps the compiler host, and with it the build's file system, alive). Freed with the mapper
-    // (`SharedProgramData::free`).
-    pub(crate) loader_host: Option<&'static dyn ResolutionHost>,
 }
 
+// Keep the host alongside the mapper. The dts-faking host holds an Arc to the
+// mapper, so caching that host inside the mapper would create a cycle.
 pub(crate) struct ProjectReferenceFileMapperBuilder {
-    pub(crate) mapper: &'static ProjectReferenceFileMapper,
-    pub(crate) host: &'static dyn ResolutionHost,
+    pub(crate) mapper: Arc<ProjectReferenceFileMapper>,
+    pub(crate) host: Arc<dyn ResolutionHost>,
 }
 
-struct CompilerResolutionHost(Arc<dyn CompilerHost>);
+struct CompilerResolutionHost {
+    host: Arc<dyn CompilerHost>,
+    // A callback request may keep its resolver after a build ends. Its resolution records
+    // live in these regions, which own neither the resolver nor its host.
+    _regions: Option<Arc<crate::ProgramRegions>>,
+    _build_region: Option<tsrs_core::arena::Region>,
+    _config_regions: Option<Arc<[tsrs_core::arena::Region]>>,
+}
 
 impl ResolutionHost for CompilerResolutionHost {
     fn fs(&self) -> &dyn FS {
-        self.0.fs()
+        self.host.fs()
     }
 
     fn get_current_directory(&self) -> &str {
-        self.0.get_current_directory()
+        self.host.get_current_directory()
     }
 }
 
-pub fn resolution_host_for(host: Arc<dyn CompilerHost>) -> &'static dyn ResolutionHost {
-    Box::leak(Box::new(CompilerResolutionHost(host)))
+pub fn resolution_host_for(host: Arc<dyn CompilerHost>) -> Arc<dyn ResolutionHost> {
+    loader_resolution_host(host, None)
+}
+
+pub(crate) fn loader_resolution_host(
+    host: Arc<dyn CompilerHost>,
+    opts: Option<&crate::program::ProgramConfig>,
+) -> Arc<dyn ResolutionHost> {
+    // A resolver may share compiler options allocated before the build.
+    // Without explicit loader regions its own records use the caller's target.
+    let regions = opts.and_then(|opts| opts.regions.clone());
+    let build_region =
+        if opts.is_some() && regions.is_none() { tsrs_core::arena::current_region() } else { None };
+    Arc::new(CompilerResolutionHost {
+        host,
+        _regions: regions,
+        _build_region: build_region,
+        _config_regions: opts.and_then(|opts| opts.config_regions.clone()),
+    })
 }
 
 pub(crate) fn as_resolved_project_reference(
-    config: P<ParsedCommandLine>,
-) -> &'static dyn ResolvedProjectReference {
-    config.get()
+    config: &ParsedCommandLine,
+) -> &dyn ResolvedProjectReference {
+    config
 }
 
 impl ProjectReferenceFileMapper {
@@ -74,23 +92,12 @@ impl ProjectReferenceFileMapper {
             source_to_project_reference: FxHashMap::default(),
             output_dts_to_project_reference: FxHashMap::default(),
             realpath_dts_to_source: SyncMap::default(),
-            dts_faking_host: OnceLock::new(),
-            loader_host: None,
         }
     }
 
     // projectreferencefilemapper.go:30
-    pub(crate) fn resolution_host(
-        &'static self,
-        host: &'static dyn ResolutionHost,
-    ) -> &'static dyn ResolutionHost {
-        if self.use_source_of_project_reference && !self.output_dts_to_project_reference.is_empty()
-        {
-            return *self
-                .dts_faking_host
-                .get_or_init(|| new_project_reference_dts_faking_host(host, self));
-        }
-        host
+    pub(crate) fn needs_dts_host(&self) -> bool {
+        self.use_source_of_project_reference && !self.output_dts_to_project_reference.is_empty()
     }
 
     // projectreferencefilemapper.go:37
@@ -164,9 +171,10 @@ impl ProjectReferenceFileMapper {
         (!mapped.extensions.is_empty()).then(|| Arc::new(mapped))
     }
 
-    pub(crate) fn get_content_mapper_config_for_source(&self, path: &Path) -> P<ParsedCommandLine> {
-        self.get_project_reference_from_source(path)
-            .map_or(self.config, |reference| reference.resolved)
+    pub(crate) fn get_content_mapper_config_for_source(&self, path: &str) -> &P<ParsedCommandLine> {
+        self.source_to_project_reference
+            .get(path)
+            .map_or(&self.config, |reference| &reference.resolved)
     }
 
     // projectreferencefilemapper.go:77
@@ -200,7 +208,7 @@ impl ProjectReferenceFileMapper {
         let redirect = self.get_redirect_parsed_command_line_for_resolution(file_name, path);
         module::get_compiler_options_with_redirect(
             self.config.compiler_options().unwrap(),
-            redirect.map(as_resolved_project_reference),
+            redirect.as_deref().map(as_resolved_project_reference),
         )
     }
 
@@ -328,8 +336,14 @@ impl ProjectReferenceFileMapper {
 }
 
 impl ProjectReferenceFileMapperBuilder {
-    pub(crate) fn take_mapper(&self) -> &'static ProjectReferenceFileMapper {
-        self.mapper
+    pub(crate) fn new(mapper: ProjectReferenceFileMapper, host: Arc<dyn ResolutionHost>) -> Self {
+        let mapper = Arc::new(mapper);
+        let host = if mapper.needs_dts_host() {
+            new_project_reference_dts_faking_host(host, Arc::clone(&mapper))
+        } else {
+            host
+        };
+        Self { mapper, host }
     }
 
     // projectreferencefilemapper.go:174
@@ -371,7 +385,7 @@ impl ProjectReferenceFileMapperBuilder {
         let (redirect, _) = self.get_redirect_for_resolution(file_name, path);
         module::get_compiler_options_with_redirect(
             self.mapper.config.compiler_options().unwrap(),
-            redirect.map(as_resolved_project_reference),
+            redirect.as_deref().map(as_resolved_project_reference),
         )
     }
 

@@ -49,13 +49,46 @@ fn content_mapped_parse_cache_bundle_lifetime() {
             panic!("cached bundle should be reused")
         })
         .unwrap();
-    assert_eq!(reused.canonical, acquired.canonical);
-    assert_eq!(reused.supplemental[0], acquired.supplemental[0]);
+    let canonical = acquired.canonical().unwrap();
+    let supplemental = acquired.supplemental().next().unwrap();
+    assert!(std::ptr::eq(reused.canonical().unwrap(), canonical));
+    assert!(std::ptr::eq(reused.supplemental().next().unwrap(), supplemental));
+    let region = tsrs_core::arena::Region::containing(canonical.as_node().addr()).unwrap().weak();
 
     // Canonical and supplemental files share the bundle's refcount and disappear after its final release.
-    cache.deref(&key);
+    drop(acquired);
     assert!(cache.has(&key));
-    cache.deref(&key);
+    assert!(region.upgrade().is_some());
+    drop(reused);
+    assert!(!cache.has(&key));
+    assert!(region.upgrade().is_none());
+}
+
+#[test]
+fn a_failed_or_unwinding_transform_leaves_the_cache_ready_to_retry() {
+    let cache = new_content_mapped_parse_cache(RefCountCacheOptions::default());
+    let key = ContentMappedParseCacheKey {
+        source_file_parse_options: parse_options("/retry.vue"),
+        hash: 0,
+    };
+    assert!(cache.acquire_or_error(&key, 0, || Err(())).is_err());
+    assert!(!cache.has(&key));
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = cache.acquire_or_error(&key, 0, || -> Result<SourceFiles, ()> {
+            panic!("aborted transform")
+        });
+    }));
+    assert!(failure.is_err());
+    assert!(!cache.has(&key));
+    let lease = cache
+        .acquire_or_error(&key, 0, || {
+            let file =
+                tsrs_parser::parse_source_file(parse_options("/retry.vue"), "", ScriptKind::TS);
+            Ok::<_, ()>(SourceFiles { canonical: Some(file), supplemental: Vec::new() })
+        })
+        .unwrap();
+    assert_eq!(lease.canonical().unwrap().file_name(), "/retry.vue");
+    drop(lease);
     assert!(!cache.has(&key));
 }
 
@@ -82,7 +115,7 @@ fn content_mapped_parse_cache_key_reconstruction() {
         content_mapper_parse_options: acquire_options,
         hash,
         script_kind: ScriptKind::Unknown,
-        content_mapper: "mapper",
+        content_mapper: "mapper".into(),
         is_content_mapper_failure_stub: false,
     };
     assert_eq!(content_mapped_parse_cache_key_for_duplicate(&duplicate), expected);

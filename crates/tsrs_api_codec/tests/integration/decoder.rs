@@ -22,10 +22,9 @@ fn roundtrip(name: &str, bytes: &[u8], what: &str) -> Result<(), String> {
     }
     let decoded =
         decode_source_file(bytes).map_err(|e| format!("{name} ({what}): decode failed: {e}"))?;
-    let root = decoded.root();
-    let sf = root.as_source_file();
+    let sf = decoded.root();
     assert_eq!(sf.file_name(), format!("/fixtures/{name}"), "{name}");
-    assert_eq!(&*sf.path().0, format!("/fixtures/{name}").as_str(), "{name}");
+    assert_eq!(sf.path(), format!("/fixtures/{name}").as_str(), "{name}");
     let original = std::fs::read(crate_dir().join("tests/fixtures").join(name)).unwrap();
     // The JS client's RemoteSourceFile.text drops a leading BOM, so its re-encoding does too.
     let original = if what == "js client" {
@@ -33,12 +32,12 @@ fn roundtrip(name: &str, bytes: &[u8], what: &str) -> Result<(), String> {
     } else {
         original
     };
-    assert_eq!(sf.text().as_bytes(), &original[..], "{name}: text");
+    assert_eq!(sf.source_text().as_bytes(), &original[..], "{name}: text");
     let expected_kind = tsrs_core::ensure_script_kind_from_file_name(name);
     assert_eq!(sf.script_kind(), expected_kind, "{name}: scriptKind");
     // Like gen/goprobe: the decoded file is its own source file, so re-encoding maps its (UTF-8) positions back to
     // the wire's UTF-16 offsets.
-    let (re, _) = encode_source_file(sf).map_err(|e| format!("{name}: re-encode failed: {e}"))?;
+    let re = decoded.reencode().map_err(|e| format!("{name}: re-encode failed: {e}"))?;
     if let Some(d) = diff_lines(&structural(bytes, false), &structural(&re, false)) {
         return Err(format!("{name} ({what}): {d}"));
     }
@@ -72,20 +71,20 @@ fn decode_js_client_encodings() {
 #[test]
 fn decoded_tree_shape() {
     let decoded = decode_source_file(&golden("basic.ts")).unwrap();
-    let sf = decoded.root().as_source_file();
-    let stmts = sf.statements.nodes();
+    let sf = decoded.root();
+    let stmts = sf.statements().collect::<Vec<_>>();
     assert_eq!(
         stmts.iter().map(|s| s.kind()).collect::<Vec<_>>(),
         [Kind::ImportDeclaration, Kind::FunctionDeclaration, Kind::ExpressionStatement]
     );
-    let f = stmts[1].as_function_declaration();
+    let f = stmts[1];
     assert_eq!(f.name().unwrap().text(), "foo");
     assert!(stmts[1].modifier_flags().intersects(ModifierFlags::Export));
-    assert_eq!(f.type_parameters().unwrap().nodes().len(), 2);
-    assert_eq!(f.parameters().unwrap().nodes().len(), 2);
-    let import = stmts[0].as_import_declaration();
-    assert_eq!(import.module_specifier.text(), "bar");
-    assert_eq!(sf.end_of_file_token.kind(), Kind::EndOfFile);
+    assert_eq!(f.type_parameters().len(), 2);
+    assert_eq!(f.parameters().len(), 2);
+    let import = stmts[0];
+    assert_eq!(import.module_specifier().unwrap().text(), "bar");
+    assert_eq!(sf.end_of_file_token().kind(), Kind::EndOfFile);
     // basic.ts is ASCII, so the decoded positions are the wire's.
     assert_eq!(
         (stmts[1].pos().source_offset(), stmts[1].end().source_offset()),
@@ -119,7 +118,7 @@ fn decode_maps_source_file_positions_to_utf8() {
     let parsed = file.statements.nodes()[1];
     let (encoded, _) = encode_source_file(file.get()).unwrap();
     let decoded = decode_source_file(&encoded).unwrap();
-    let statement = decoded.root().as_source_file().statements.nodes()[1];
+    let statement = decoded.root().statements().nth(1).unwrap();
     assert_eq!(statement.loc(), parsed.loc());
     assert_eq!(decoded.root().end(), file.as_node().end());
 
@@ -144,10 +143,10 @@ fn a_literal_escape_lookalike_and_an_unpaired_surrogate_round_trip_separately() 
     assert_eq!(&bytes[data..data + text.len()], text.as_bytes());
     assert_eq!(rd(&bytes, nodes + NODE_SIZE + NODE_OFFSET_END), text.encode_utf16().count() as u32);
     let decoded = decode_source_file(&bytes).unwrap();
-    let source = decoded.root().as_source_file();
-    let statements = source.statements.nodes();
-    let first = statements[0].as_expression_statement().expression.text();
-    let second = statements[1].as_expression_statement().expression.text();
+    let source = decoded.root();
+    let statements = source.statements().collect::<Vec<_>>();
+    let first = statements[0].expression().unwrap().text();
+    let second = statements[1].expression().unwrap().text();
     assert_ne!(first, second);
     assert_eq!(
         tsrs_core::stringutil::js_string_as_wtf8(first).as_ref(),
@@ -165,15 +164,15 @@ fn client_source_with_a_raw_wtf8_surrogate_preserves_the_wire_text_and_positions
     let data = rd(&bytes, HEADER_OFFSET_STRING_DATA) as usize;
     bytes[data + 1..data + 4].copy_from_slice(&[0xED, 0xA0, 0x80]);
     let decoded = decode_source_file(&bytes).unwrap();
-    let source = decoded.root().as_source_file();
-    assert_eq!(source.get_position_map().utf8_to_utf16(source.text().len() as u32), 7);
-    let (encoded, _) = encode_source_file(source).unwrap();
+    let source = decoded.root();
+    assert_eq!(source.utf8_to_utf16(source.source_text().len() as u32), 7);
+    let encoded = decoded.reencode().unwrap();
     let start = rd(&encoded, HEADER_OFFSET_STRING_DATA) as usize;
     assert_eq!(&encoded[start..start + text.len()], &bytes[data..data + text.len()]);
     let roundtrip = decode_source_file(&encoded).unwrap();
     assert_eq!(
-        source.statements.nodes()[1].loc(),
-        roundtrip.root().as_source_file().statements.nodes()[1].loc()
+        source.statements().nth(1).unwrap().loc(),
+        roundtrip.root().statements().nth(1).unwrap().loc()
     );
 }
 
@@ -192,13 +191,13 @@ fn decode_synthesized_ranges() {
         offset += NODE_SIZE;
     }
     let decoded = decode_source_file(&buf).unwrap();
-    let sf = decoded.root().as_source_file();
+    let sf = decoded.root();
 
     let synthesized = tsrs_core::TextRange::synthetic();
     assert_eq!(decoded.root().loc(), synthesized);
-    assert_eq!(sf.statements.loc(), synthesized);
-    assert_eq!(sf.statements.nodes()[0].loc(), synthesized);
-    assert_eq!(sf.end_of_file_token.loc(), synthesized);
+    assert_eq!(sf.statements_loc(), synthesized);
+    assert_eq!(sf.statements().next().unwrap().loc(), synthesized);
+    assert_eq!(sf.end_of_file_token().loc(), synthesized);
 }
 
 #[test]
@@ -207,11 +206,7 @@ fn decode_source_phase_import() {
         parse_like_server("source-phase.ts", "import source a from \"./a.wasm\";");
     let (encoded, _) = encode_source_file(file.get()).unwrap();
     let decoded = decode_source_file(&encoded).unwrap();
-    let clause = decoded.root().as_source_file().statements.nodes()[0]
-        .as_import_declaration()
-        .import_clause
-        .unwrap()
-        .as_import_clause();
+    let clause = decoded.root().statements().next().unwrap().import_clause().unwrap();
     assert_eq!(clause.phase_modifier(), Kind::SourceKeyword);
     assert_eq!(clause.name().unwrap().text(), "a");
 }
@@ -225,10 +220,10 @@ fn decode_non_source_file_node() {
     let ty = alias.as_type_alias_declaration().type_().unwrap();
     let (bytes, table) = encode_node(ty, Some(file.get())).unwrap();
     assert_eq!(&bytes[4..24], &[0u8; 20], "non-SourceFile encodings have no hash or parse options");
-    assert_eq!(table.node(1), Some(ty));
+    assert!(table.node(1).unwrap().is(tsrs_ast::get_node_id(ty)));
     let decoded = decode_nodes(&bytes).unwrap();
     assert_eq!(decoded.root().kind(), Kind::UnionType);
-    let (re, _) = encode_node(decoded.root(), None).unwrap();
+    let re = decoded.reencode().unwrap();
     assert_eq!(structural(&bytes, true), structural(&re, true));
     assert!(decode_source_file(&bytes).is_err());
 }
@@ -250,11 +245,11 @@ fn decode_nodes_jsdoc_parameter_tag() {
         let decoded = decode_nodes(&bytes).unwrap();
 
         let original = tag.as_jsdoc_parameter_or_property_tag();
-        let param = decoded.root().as_jsdoc_parameter_or_property_tag();
-        assert_eq!(param.is_name_first, i == 1);
+        let param = decoded.root();
+        assert_eq!(param.is_name_first(), i == 1);
         assert_eq!(param.tag_name().text(), "param");
-        assert_eq!(param.name().text(), original.name().text());
-        let type_expression = param.type_expression.unwrap();
+        assert_eq!(param.name().unwrap().text(), original.name().text());
+        let type_expression = param.type_expression().unwrap();
         assert_eq!(type_expression.kind(), Kind::JSDocTypeExpression);
         assert_eq!(
             type_expression.type_node().unwrap().kind(),
@@ -297,23 +292,14 @@ fn decode_nodes_raw_node_lists() {
             let (buf, _) = encode_node(node, None).unwrap();
             let decoded = decode_nodes(&buf).unwrap();
             let root = decoded.root();
-            let decoded_children = if kind == Kind::SyntaxList {
-                root.as_syntax_list().children()
+            let texts: Vec<&str> = if kind == Kind::SyntaxList {
+                root.syntax_list_children().map(DecodedView::text).collect()
             } else {
-                assert!(root.as_jsdoc_type_literal().is_array_type());
-                root.as_jsdoc_type_literal().jsdoc_property_tags()
+                assert!(root.is_array_type());
+                root.jsdoc_property_tags().map(|child| child.name().unwrap().text()).collect()
             };
-            let texts: Vec<&str> = decoded_children
-                .iter()
-                .map(|child| match kind {
-                    Kind::JSDocTypeLiteral => {
-                        child.as_jsdoc_parameter_or_property_tag().name().text()
-                    }
-                    _ => child.text(),
-                })
-                .collect();
             assert_eq!(texts, NAMES[..count], "{kind:?} with {count} children");
-            let (reencoded, _) = encode_node(root, None).unwrap();
+            let reencoded = decoded.reencode().unwrap();
             assert_eq!(reencoded, buf, "{kind:?} with {count} children");
         }
     }
@@ -478,16 +464,9 @@ fn decode_reencode_matches_pinned_go() {
         .find(|p| p.exists())
         .unwrap();
         let input = std::fs::read(input_path).unwrap();
-        let rust = decode_nodes(&input).map_err(|e| e.to_string()).and_then(|d| {
-            let _scope = d.region().enter();
-            let root = d.root();
-            let r = if root.kind() == Kind::SourceFile {
-                encode_source_file(root.as_source_file())
-            } else {
-                encode_node(root, None)
-            };
-            r.map(|(b, _)| b).map_err(|e| e.to_string())
-        });
+        let rust = decode_nodes(&input)
+            .map_err(|e| e.to_string())
+            .and_then(|d| d.reencode().map_err(|e| e.to_string()));
         match (go, rust) {
             (Ok(go), Ok(rust)) => match first_difference(&go, &rust) {
                 None => identical += 1,
@@ -510,4 +489,30 @@ fn decode_reencode_matches_pinned_go() {
     );
     assert!(identical + both_failed >= 30);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn decoded_visitors_run_in_the_callers_allocation_scope() {
+    use tsrs_core::arena::{Region, current_region};
+
+    let caller = Region::new(4096);
+    let _scope = caller.enter();
+    let value = {
+        let tree = decode_source_file(&golden("basic.ts")).unwrap();
+        assert!(tree.node(0).is_none());
+        assert!(tree.node(usize::MAX).is_none());
+        let mut value = None;
+        assert!(tree.root().for_each_child(&mut |child| {
+            assert!(current_region().unwrap().ptr_eq(&caller));
+            let index = child.index().unwrap();
+            assert_eq!(tree.node(index).unwrap().loc(), child.loc());
+            value = Some(tsrs_core::P::new(String::from("kept by caller")));
+            true
+        }));
+        value.unwrap()
+    };
+    assert_eq!(value.as_str(), "kept by caller");
+    assert!(current_region().unwrap().ptr_eq(&caller));
+    assert!(decode_nodes(&[]).is_err());
+    assert!(current_region().unwrap().ptr_eq(&caller));
 }

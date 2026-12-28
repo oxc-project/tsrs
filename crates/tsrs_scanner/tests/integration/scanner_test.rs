@@ -5,6 +5,19 @@ use tsrs_scanner::Scanner;
 use tsrs_scanner::utilities::normalize_jsdoc_type_source_text;
 
 #[test]
+fn comment_ranges_accept_a_borrowed_buffer() {
+    let (leading, trailing) = {
+        let source = String::from("/*a*/x //b\n");
+        let leading = tsrs_scanner::get_leading_comment_ranges(&source, 0).next().unwrap();
+        let trailing = tsrs_scanner::get_trailing_comment_ranges(&source, 6).next().unwrap();
+        (leading, trailing)
+    };
+    assert_eq!(leading.text_range, tsrs_core::TextRange::new(0, 5));
+    assert_eq!(trailing.text_range, tsrs_core::TextRange::new(7, 10));
+    assert!(trailing.has_trailing_new_line);
+}
+
+#[test]
 fn test_scan_source_keyword() {
     let mut scanner = Scanner::new();
     scanner.set_text("source sourceValue");
@@ -13,6 +26,52 @@ fn test_scan_source_keyword() {
     assert_eq!(tsrs_scanner::string_to_token("source"), Kind::SourceKeyword);
     assert_eq!(scanner.scan(), Kind::Identifier);
     assert_eq!(scanner.token_value(), "sourceValue");
+}
+
+#[test]
+fn ascii_identifier_boundaries() {
+    let mut scanner = Scanner::new();
+    for (prefix, kind) in [("", Kind::Identifier), ("#", Kind::PrivateIdentifier)] {
+        // The scanner consumes the first letter before scanning 32-byte batches.
+        for len in [1, 32, 33, 34, 65] {
+            let name = format!("{prefix}{}", "a".repeat(len));
+            for (suffix, value) in [("", ""), ("π", "π"), (r"\u03c0", "π")] {
+                let source = alloc_str(&format!("{name}{suffix};"));
+                scanner.set_text(source);
+                assert_eq!(scanner.scan(), kind, "{source}");
+                assert_eq!(scanner.token_value(), format!("{name}{value}"), "{source}");
+                assert_eq!(scanner.token_end() as usize, source.len() - 1, "{source}");
+                assert_eq!(scanner.scan(), Kind::SemicolonToken, "{source}");
+            }
+            scanner.set_text_with_end(alloc_str(&format!("{name}π")), name.len() as u32);
+            assert_eq!(scanner.scan(), kind);
+            assert_eq!(scanner.token_value(), name);
+            assert_eq!(scanner.scan(), Kind::EndOfFile);
+        }
+    }
+}
+
+#[test]
+fn cooked_tokens_survive_buffer_growth_and_rewind() {
+    let tail = "🦀".repeat(2048);
+    let text = format!(r#"#\u0061b\u03c0 "\n{tail}" `\u03c0!` 1_234"#);
+    let mut scanner = Scanner::new();
+    scanner.set_text(alloc_str(&text));
+    assert_eq!(scanner.scan(), Kind::PrivateIdentifier);
+    let identifier = scanner.mark();
+    assert_eq!(scanner.token_value(), "#abπ");
+    assert_eq!(scanner.scan(), Kind::StringLiteral);
+    let literal = scanner.token_value();
+    assert_eq!(literal.strip_prefix('\n'), Some(tail.as_str()));
+    assert_eq!(scanner.scan(), Kind::NoSubstitutionTemplateLiteral);
+    assert_eq!(scanner.token_value(), "π!");
+    assert_eq!(scanner.scan(), Kind::NumericLiteral);
+    assert_eq!(scanner.token_value(), "1234");
+    scanner.rewind(identifier);
+    assert_eq!(scanner.token_value(), "#abπ");
+    assert_eq!(literal.strip_prefix('\n'), Some(tail.as_str()));
+    assert_eq!(scanner.scan(), Kind::StringLiteral);
+    assert_eq!(scanner.token_value(), literal);
 }
 
 #[test]
@@ -335,5 +394,27 @@ fn test_reg_exp_literal_replacement_character_in_class_range() {
                 "{name}: unexpected regex character-class diagnostic {code} for {text:?} (got {codes:?})"
             );
         }
+    }
+}
+
+#[test]
+fn discarded_member_list_snapshots_keep_no_cooked_text() {
+    for (source, terminator) in
+        [(r#""x\ny"}next"#, Kind::CloseBraceToken), (r#""x\ny""#, Kind::EndOfFile)]
+    {
+        let mut scanner = Scanner::new();
+        scanner.set_text(source);
+        assert_eq!(scanner.scan(), Kind::StringLiteral);
+        assert!(!scanner.discard_member_list_value());
+        assert_eq!(scanner.token_value(), "x\ny");
+        assert_eq!(scanner.scan(), terminator);
+        let end = scanner.token_end();
+        assert!(scanner.discard_member_list_value());
+        let saved = scanner.mark();
+        scanner.scan();
+        scanner.rewind(saved);
+        assert_eq!(scanner.token(), terminator);
+        assert_eq!(scanner.token_end(), end);
+        assert_eq!(scanner.token_value(), "");
     }
 }

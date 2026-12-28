@@ -45,7 +45,7 @@ const FOR_AWAIT_HIERARCHY_FACTS_ITERATION_STATEMENT_EXCLUDES: ForAwaitHierarchyF
 // forawait.go:43
 struct ForawaitTransformer {
     base: Transformer,
-    super_access_state: SuperAccessState,
+    super_access_state: Rc<SuperAccessState>,
 
     enclosing_function_flags: Cell<FunctionFlags>,
     for_await_hierarchy_facts: Cell<ForAwaitHierarchyFacts>,
@@ -64,26 +64,22 @@ struct ForawaitTransformer {
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) fn newforawait_transformer(opt: &TransformOptions) -> Option<P<Transformer>> {
-    let tx = P::new(ForawaitTransformer {
+pub(crate) fn newforawait_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+    let tx = Rc::new(ForawaitTransformer {
         base: Transformer::default(),
-        super_access_state: SuperAccessState::default(),
+        super_access_state: Rc::default(),
         enclosing_function_flags: Cell::new(FunctionFlags::Normal),
         for_await_hierarchy_facts: Cell::new(FOR_AWAIT_HIERARCHY_FACTS_NONE),
         exported_variable_statement: Cell::new(false),
         fallback_node_visitor: OnceCell::new(),
         no_async_modifier_visitor: OnceCell::new(),
     });
-    let result = tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)),
-        Some(opt.context),
+    let result = tx.base.new_transformer(&tx, ForawaitTransformer::visit, Rc::clone(&opt.context));
+    tx.super_access_state.init_super_access_visitor(&tx.emit_context(), tx.factory());
+    let _ = tx.fallback_node_visitor.set(
+        tx.emit_context().new_node_visitor(weak_visit(&tx, ForawaitTransformer::visit_fallback)),
     );
-    tx.get().super_access_state.init_super_access_visitor(tx.emit_context(), tx.factory());
-    let _ =
-        tx.fallback_node_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
-            move |_: &mut NodeVisitor, n: P<Node>| tx.visit_fallback(n),
-        )));
-    let _ = tx.no_async_modifier_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
+    let _ = tx.no_async_modifier_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
         |_: &mut NodeVisitor, node: P<Node>| {
             if node.kind() == Kind::AsyncKeyword {
                 return None;
@@ -95,11 +91,11 @@ pub(crate) fn newforawait_transformer(opt: &TransformOptions) -> Option<P<Transf
 }
 
 impl ForawaitTransformer {
-    fn emit_context(&self) -> P<EmitContext> {
+    fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &'static printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory {
         self.base.factory()
     }
 

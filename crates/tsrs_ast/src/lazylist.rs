@@ -6,7 +6,7 @@
 //! diagnostic, no eager `JSDoc`, no comment directive, nothing whose binding reaches outside the list, and the arena can
 //! discard what the list allocated: `tsrs_parser`'s `parse_member_list_lazily`), it throws the nodes away and keeps a
 //! `LazyNodeList` instead: the owner node, where the list starts and the parser context there. The owner's `NodeList`
-//! points at the record (a long-form `ThinSlice` whose slice is `LAZY_HEAD_DATA`). The binder skips the list and
+//! stores a typed reference to that record. The binder skips the list and
 //! records its own state at that point (`LazyBindContext`) on the record and on the owner's symbol
 //! (`Symbol::set_lazy_list`). The first reader of the list's nodes (`NodeList::nodes`) or of the owner symbol's
 //! `members` (or, for a class, `exports`) parses the list again from the recorded position (the parser hook) and binds
@@ -20,14 +20,16 @@
 //! `UNBOUND` (the file was bound without reaching it: the next reader only parses it), `FORCING` (a thread is parsing
 //! and binding it: other threads wait, the forcing thread's own reads get the list being bound), `DONE`.
 //!
-//! Threading: the record's plain fields (`owner`, `bind`) are written by the file's parser and binder before the
-//! program is shared; `nodes` is written once by the forcing thread before its Release store of `DONE`, and read by
-//! other threads only after an Acquire load of `DONE`.
+//! The parser and binder publish the owner and binding context once. The thread forcing the
+//! list publishes the nodes before binding them so its own recursive reads see the list.
+//! Other readers wait for the binding work to finish.
+
+#![forbid(unsafe_code)]
 
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, OnceLock};
 
-use tsrs_core::{OwnedCell, P};
+use tsrs_core::P;
 
 use crate::ast::{Node, SourceFile};
 use crate::flow::FlowNode;
@@ -44,15 +46,6 @@ const FORCING_WITH_WAITERS: u8 = 5;
 /// `tsrs_parser::ParsingContext::ClassMembers as u8` (asserted there).
 pub const CLASS_MEMBERS: u8 = 5;
 
-/// The slice a lazy `NodeList`'s long-form `ThinSlice` reads (`LazyNodeList::head`); its data pointer tells a lazy
-/// list from a long one.
-static LAZY_HEAD_DATA: [P<Node>; 0] = [];
-
-#[inline]
-pub(crate) fn is_lazy_head(s: &'static [P<Node>]) -> bool {
-    std::ptr::eq(s.as_ptr(), LAZY_HEAD_DATA.as_ptr())
-}
-
 /// The binder state where the binder skipped a lazy member list (`tsrs_binder`).
 #[derive(Clone, Copy)]
 pub struct LazyBindContext {
@@ -64,18 +57,15 @@ pub struct LazyBindContext {
     pub unreachable_flow: P<FlowNode>,
 }
 
-#[repr(C)]
 pub struct LazyNodeList {
-    /// First, so that a `&LazyNodeList` and the `&'static [P<Node>]` its `NodeList` reads have the same address.
-    head: &'static [P<Node>],
     state: AtomicU8,
     /// The parsing context of the list (`tsrs_parser`'s `ParsingContext`: type or class members).
     pub parsing_context: u8,
     /// The forcing thread (`thread_token`).
     forcer: AtomicU64,
-    nodes: OwnedCell<&'static [P<Node>]>,
+    nodes: OnceLock<&'static [P<Node>]>,
     /// Set right after the parser creates the owner node (the list is parsed first).
-    owner: OwnedCell<Option<P<Node>>>,
+    owner: OnceLock<P<Node>>,
     /// `pos` / `end` of the list (its `loc`); the parser resumes at `pos`, the end of the `{` token.
     pub pos: u32,
     pub end: u32,
@@ -83,13 +73,13 @@ pub struct LazyNodeList {
     pub context_flags: NodeFlags,
     pub parsing_contexts: u32,
     /// Set by the binder before `DEFERRED`.
-    bind: OwnedCell<Option<P<LazyBindContext>>>,
+    bind: OnceLock<P<LazyBindContext>>,
 }
 
 /// Parses a lazy list again (the parser hook): returns its members, parents set to the owner.
 pub type ParseHook = fn(&LazyNodeList, P<SourceFile>) -> &'static [P<Node>];
 /// Binds the members of a lazy list with its recorded binder state (the binder hook).
-pub type BindHook = fn(&LazyNodeList, P<SourceFile>, &'static [P<Node>]);
+pub type BindHook = fn(&LazyNodeList, P<SourceFile>, &[P<Node>]);
 
 static PARSE_HOOK: OnceLock<ParseHook> = OnceLock::new();
 static BIND_HOOK: OnceLock<BindHook> = OnceLock::new();
@@ -131,29 +121,17 @@ impl LazyNodeList {
         parsing_contexts: u32,
     ) -> LazyNodeList {
         LazyNodeList {
-            head: &LAZY_HEAD_DATA,
             state: AtomicU8::new(PENDING),
             parsing_context,
             forcer: AtomicU64::new(0),
-            nodes: OwnedCell::new(&[]),
-            owner: OwnedCell::new(None),
+            nodes: OnceLock::new(),
+            owner: OnceLock::new(),
             pos,
             end,
             context_flags,
             parsing_contexts,
-            bind: OwnedCell::new(None),
+            bind: OnceLock::new(),
         }
-    }
-
-    pub(crate) fn head_ref(&'static self) -> &'static &'static [P<Node>] {
-        &self.head
-    }
-
-    /// # Safety
-    /// `head` is the `head` field of a live `LazyNodeList` (a lazy `NodeList`'s long-form slice).
-    pub(crate) unsafe fn from_head(head: &'static &'static [P<Node>]) -> &'static LazyNodeList {
-        // SAFETY: `head` is the first field of a `repr(C)` `LazyNodeList` (this function's contract).
-        unsafe { tsrs_core::ptr::arena_neighbor(head, 0) }
     }
 
     /// Whether binding the list adds to the owner symbol's `exports` (static members of a class) as well as to its
@@ -171,16 +149,16 @@ impl LazyNodeList {
 
     /// The owner is set once, right after the parser creates the owner node.
     pub fn set_owner(&self, owner: P<Node>) {
-        self.owner.set(Some(owner));
+        self.owner.set(owner).expect("lazy list owner already set");
     }
 
     pub fn owner(&self) -> P<Node> {
-        self.owner.get().expect("a lazy list's owner")
+        *self.owner.get().expect("a lazy list's owner")
     }
 
     /// Binder: the list was skipped in this state; the next reader parses and binds it.
     pub fn defer(&self, ctx: P<LazyBindContext>) {
-        self.bind.set(Some(ctx));
+        self.bind.set(ctx).expect("lazy list already deferred");
         // Release: publishes `bind` with the state (the program is also shared only after binding).
         self.state.store(DEFERRED, Ordering::Release);
     }
@@ -195,14 +173,14 @@ impl LazyNodeList {
     }
 
     pub fn bind_context(&self) -> Option<P<LazyBindContext>> {
-        self.bind.get()
+        self.bind.get().copied()
     }
 
     /// Binder (while the file is bound, in a state the record cannot replay): parse the list now; the caller binds it
     /// right where it is, as if it had never been lazy.
-    pub fn parse_now(&self, file: P<SourceFile>) -> &'static [P<Node>] {
+    pub fn parse_now(&self, file: P<SourceFile>) -> &[P<Node>] {
         let nodes = (PARSE_HOOK.get().expect("lazy list parse hook"))(self, file);
-        self.nodes.set(nodes);
+        self.nodes.set(nodes).expect("lazy list already parsed");
         // Release: pairs with the Acquire loads of readers (the program is also shared only after binding).
         self.state.store(DONE, Ordering::Release);
         nodes
@@ -216,7 +194,7 @@ impl LazyNodeList {
         loop {
             // Acquire: pairs with the Release store of `DONE`, which publishes `nodes` and what the binder wrote.
             match self.state.load(Ordering::Acquire) {
-                DONE => return self.nodes.get(),
+                DONE => return self.nodes.get().expect("finished lazy list has nodes"),
                 PENDING => return &[],
                 s @ (DEFERRED | UNBOUND) => {
                     // Acquire: as above; the record's `bind` was published with `DEFERRED`.
@@ -234,7 +212,7 @@ impl LazyNodeList {
                     // Relaxed: the forcing thread stores its token right after winning the exchange, on its own
                     // thread; any other value means another thread, which this one waits for.
                     if self.forcer.load(Ordering::Relaxed) == thread_token() {
-                        return self.nodes.get();
+                        return self.nodes.get().copied().unwrap_or_default();
                     }
                     // Most lists take microseconds to parse and bind: spin before sleeping on the condvar.
                     let mut spins = 0;
@@ -280,7 +258,7 @@ impl LazyNodeList {
         let _arena = tsrs_core::arena::enter_thread_arena();
         let nodes = (PARSE_HOOK.get().expect("lazy list parse hook"))(self, file);
         // Set before binding: the binder's own reads of the list (re-entrant, `FORCING` by this thread) see it.
-        self.nodes.set(nodes);
+        self.nodes.set(nodes).expect("lazy list already parsed");
         if bind {
             (BIND_HOOK.get().expect("lazy list bind hook"))(self, file, nodes);
         }
@@ -321,7 +299,7 @@ impl LazyNodeList {
         // Relaxed: as in `force_nodes`.
         self.forcer.store(thread_token(), Ordering::Relaxed);
         let nodes = (PARSE_HOOK.get().expect("lazy list parse hook"))(self, file);
-        self.nodes.set(nodes);
+        self.nodes.set(nodes).expect("lazy list already parsed");
         bind(nodes);
         // Release: as in `force`.
         self.state.store(DONE, Ordering::Release);

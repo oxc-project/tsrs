@@ -181,14 +181,8 @@ impl LanguageService {
             && !data.is_right_of_dot_or_question_dot
             && let Some(case_block) = ast::find_ancestor_kind(context_token, Kind::CaseBlock)
         {
-            let cases_item = self.get_exhaustive_case_snippets(
-                ctx,
-                case_block,
-                file,
-                position,
-                self.get_program(),
-                type_checker,
-            )?;
+            let cases_item =
+                self.get_exhaustive_case_snippets(ctx, case_block, file, position, type_checker)?;
             if let Some(cases_item) = cases_item {
                 sorted_entries.push(CompletionItem::new(cases_item));
             }
@@ -985,7 +979,7 @@ impl LanguageService {
         is_snippet: bool,
     ) -> Option<P<Node>> {
         let factory = &snippet_printer.factory;
-        let emit_context = snippet_printer.emit_context;
+        let emit_context = &snippet_printer.emit_context;
 
         let declaration = symbol.declarations().first().copied();
         if !is_object_literal_method_completion_candidate_declaration(declaration) {
@@ -1193,7 +1187,7 @@ impl LanguageService {
             return Ok(None);
         };
 
-        let mut import_adder = self.create_import_adder(ctx, type_checker, file)?;
+        let mut import_adder = self.create_import_adder(ctx, file)?;
 
         let change_tracker = change::new_tracker(
             ctx,
@@ -1213,7 +1207,7 @@ impl LanguageService {
         if is_snippet {
             body = create_snippet_tab_stop_body(
                 &change_tracker.node_factory,
-                change_tracker.emit_context,
+                &change_tracker.emit_context,
             );
         }
 
@@ -1471,7 +1465,7 @@ fn create_modifier_list(
 }
 
 // completions.go:2847
-fn create_snippet_tab_stop_body(factory: &NodeFactory, emit_context: P<EmitContext>) -> P<Node> {
+fn create_snippet_tab_stop_body(factory: &NodeFactory, emit_context: &EmitContext) -> P<Node> {
     let empty_statement = factory.new_empty_statement();
     emit_context.set_snippet_element(
         empty_statement,
@@ -1485,19 +1479,15 @@ impl LanguageService {
     fn create_import_adder(
         &self,
         ctx: &Context,
-        type_checker: &mut Checker,
         file: P<SourceFile>,
     ) -> Result<Option<Box<dyn ImportAdder>>, lsproto::Error> {
         if tspath::is_dynamic_file_name(file.file_name()) {
             return Ok(None);
         }
-        let view = self.get_prepared_auto_import_view(file, type_checker)?;
+        let view = self.get_prepared_auto_import_view(file)?;
         // Go checks the view for nil; a prepared view is never nil.
         Ok(Some(autoimport::new_import_adder(
             ctx,
-            self.get_program(),
-            type_checker,
-            file,
             view,
             self.format_options(),
             Arc::clone(&self.converters),

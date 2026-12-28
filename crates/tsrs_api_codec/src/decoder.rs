@@ -83,61 +83,353 @@ impl std::fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
-/// A decoded tree together with the region that owns its nodes. `root()` (and everything reachable from it) is
-/// valid only while this value is alive; never store those pointers past it.
+use tsrs_core::collections::OrderedMap;
+use tsrs_printer::emitcontext::{EmitContext, SynthesizedComment, new_emit_context};
+use tsrs_printer::emitflags::EmitFlags;
+use tsrs_printer::{PrintHandlers, PrinterOptions, new_printer};
+
+/// Print metadata is indexed by nodes in exactly one decoded tree. Keep the
+/// context private, and release it before reclaiming the backing storage.
+pub struct DecodedPrint {
+    context: std::rc::Rc<EmitContext>,
+    decoded: DecodedNode,
+}
+
+impl DecodedPrint {
+    pub fn new(decoded: DecodedNode) -> Self {
+        Self { context: new_emit_context(), decoded }
+    }
+
+    pub fn tree(&self) -> &DecodedNode {
+        &self.decoded
+    }
+
+    pub fn set_emit_node(
+        &self,
+        index: usize,
+        flags: EmitFlags,
+        leading: Vec<SynthesizedComment>,
+        trailing: Vec<SynthesizedComment>,
+    ) -> bool {
+        let Some(view) = self.decoded.node(index) else {
+            return false;
+        };
+        let node = view.node;
+        self.context.set_emit_flags(node, flags);
+        if !leading.is_empty() {
+            self.context.set_synthetic_leading_comments(node, leading);
+        }
+        if !trailing.is_empty() {
+            self.context.set_synthetic_trailing_comments(node, trailing);
+        }
+        true
+    }
+
+    pub fn emit_flags(&self, index: usize) -> Option<EmitFlags> {
+        self.decoded.node(index).map(|view| self.context.emit_flags(view.node))
+    }
+
+    pub fn leading_comments(&self, index: usize) -> Option<Vec<SynthesizedComment>> {
+        self.decoded.node(index).map(|view| self.context.get_synthetic_leading_comments(view.node))
+    }
+
+    pub fn trailing_comments(&self, index: usize) -> Option<Vec<SynthesizedComment>> {
+        self.decoded.node(index).map(|view| self.context.get_synthetic_trailing_comments(view.node))
+    }
+
+    /// A source file keeps its own flags even when the client supplies an original.
+    pub fn accepts_original(&self, index: usize, kind: Kind) -> bool {
+        kind != Kind::SourceFile && self.decoded.node(index).is_some_and(|v| v.kind() == kind)
+    }
+
+    /// Source file leases need only span this call. The context cannot be
+    /// extracted or used after the original nodes' leases have been released.
+    pub fn print(self, options: PrinterOptions, originals: &OrderedMap<i64, P<Node>>) -> String {
+        let _scope = self.decoded.region.enter();
+        for (&index, &original) in originals {
+            if let Ok(index) = usize::try_from(index)
+                && let Some(view) = self.decoded.node(index)
+                && self.accepts_original(index, original.kind())
+            {
+                self.context.set_original(view.node, original);
+            }
+        }
+        let root = self.decoded.root().node;
+        let file = is_source_file(root).then(|| root.as_source_file_p());
+        new_printer(options, PrintHandlers::default(), Some(self.context)).emit(root, file)
+    }
+}
+
+#[cfg(feature = "insertion")]
+impl DecodedNode {
+    /// Format inside the tree owner and return only the owned edit result.
+    pub fn format_for_insertion(
+        &self,
+        target: P<SourceFile>,
+        pos: u32,
+        format_options: tsrs_ls::lsutil::FormatCodeSettings,
+    ) -> String {
+        // Query the live target before activating the temporary decode region.
+        let at_line_start =
+            tsrs_ls::format::get_line_start_position_for_position(pos, target) == pos;
+        let initial = tsrs_ls::format::get_indentation(pos, target, &format_options, at_line_start);
+        let new_line = format_options.new_line_character.clone();
+        {
+            let _scope = self.region.enter();
+            let node = self.root().node;
+            let factory = tsrs_ast::new_node_factory(tsrs_ast::NodeFactoryHooks::default());
+            let (text, node_with_pos) = tsrs_printer::print_and_position_node(
+                &factory,
+                node,
+                None,
+                &new_line,
+                usize::try_from(format_options.indent_size).expect("indent size is negative"),
+                None,
+            );
+            let synthetic = tsrs_printer::create_synthetic_source_file(
+                &factory,
+                &text,
+                target.parse_options().clone(),
+            );
+            let delta = if format_options.indent_size != 0
+                && tsrs_ls::format::should_indent_child_node(
+                    &format_options,
+                    node,
+                    None,
+                    None,
+                    false,
+                ) {
+                format_options.indent_size
+            } else {
+                0
+            };
+            let ctx = tsrs_ls::format::with_format_code_settings(
+                &tsrs_ls::format::FormatContext::default(),
+                format_options,
+                &new_line,
+            );
+            let changes = tsrs_ls::format::format_node_given_indentation(
+                &ctx,
+                node_with_pos,
+                synthetic,
+                target.language_variant(),
+                initial,
+                delta,
+            );
+            tsrs_core::apply_bulk_edits(&text, &changes)
+        }
+    }
+}
+
+/// Fully validated decoded records. The wire index is local to this owner.
+/// The arena, graph handles and printer context never cross the codec boundary.
 pub struct DecodedNode {
-    root: P<Node>,
+    nodes: Vec<Option<P<Node>>>,
+    indices: std::cell::OnceCell<rustc_hash::FxHashMap<P<Node>, usize>>,
     region: Region,
 }
 
+/// A projection of a decoded record. Child access preserves the tree borrow,
+/// including when a child is obtained through a visitor.
+#[derive(Clone, Copy)]
+pub struct DecodedView<'tree> {
+    tree: &'tree DecodedNode,
+    node: P<Node>,
+}
+
 impl DecodedNode {
-    pub fn root(&self) -> P<Node> {
-        self.root
+    fn view(&self, node: P<Node>) -> DecodedView<'_> {
+        DecodedView { tree: self, node }
     }
 
-    pub fn region(&self) -> &Region {
-        &self.region
+    pub fn root(&self) -> DecodedView<'_> {
+        self.view(self.nodes[1].expect("validated root"))
+    }
+
+    /// Missing records and lists have no node.
+    pub fn node(&self, index: usize) -> Option<DecodedView<'_>> {
+        self.nodes.get(index)?.map(|node| self.view(node))
+    }
+
+    pub fn reencode(&self) -> Result<Vec<u8>, crate::EncodeError> {
+        let _scope = self.region.enter();
+        let root = self.root().node;
+        let file = is_source_file(root).then(|| root.as_source_file());
+        crate::encoder::encode_bytes(root, file)
+    }
+
+    pub fn print(&self, options: tsrs_printer::PrinterOptions) -> String {
+        let _scope = self.region.enter();
+        let root = self.root().node;
+        let file = is_source_file(root).then(|| root.as_source_file_p());
+        tsrs_printer::new_printer(options, tsrs_printer::PrintHandlers::default(), None)
+            .emit(root, file)
     }
 }
 
-/// Go `DecodeNodes`, decoding into a fresh region owned by the result.
+impl<'tree> DecodedView<'tree> {
+    pub fn kind(self) -> Kind {
+        self.node.kind()
+    }
+    pub fn loc(self) -> TextRange {
+        self.node.loc()
+    }
+    pub fn pos(self) -> TextPos {
+        self.node.pos()
+    }
+    pub fn end(self) -> TextPos {
+        self.node.end()
+    }
+    pub fn text(self) -> &'tree str {
+        // Some compound names need to assemble their text.
+        let _scope = self.tree.region.enter();
+        self.node.text()
+    }
+
+    /// Only clients issuing a request for a decoded node need a reverse index.
+    /// As with the bottom-up decoder, the highest index wins for a reused node.
+    pub fn index(self) -> Option<usize> {
+        let indices = self.tree.indices.get_or_init(|| {
+            self.tree
+                .nodes
+                .iter()
+                .enumerate()
+                .filter_map(|(i, node)| node.map(|n| (n, i)))
+                .collect()
+        });
+        indices.get(&self.node).copied()
+    }
+
+    pub fn for_each_child(self, visitor: &mut dyn FnMut(Self) -> bool) -> bool {
+        self.node.for_each_child(&mut |node| visitor(self.tree.view(node)))
+    }
+
+    fn list(self, nodes: &'tree [P<Node>]) -> impl ExactSizeIterator<Item = Self> {
+        nodes.iter().map(move |&node| self.tree.view(node))
+    }
+
+    pub fn statements(self) -> impl ExactSizeIterator<Item = Self> {
+        self.list(self.node.statements())
+    }
+    pub fn parameters(self) -> impl ExactSizeIterator<Item = Self> {
+        self.list(self.node.parameters())
+    }
+    pub fn type_parameters(self) -> impl ExactSizeIterator<Item = Self> {
+        self.list(self.node.type_parameters())
+    }
+    pub fn modifier_flags(self) -> ModifierFlags {
+        self.node.modifier_flags()
+    }
+    pub fn name(self) -> Option<Self> {
+        self.node.name().map(|n| self.tree.view(n))
+    }
+    pub fn expression(self) -> Option<Self> {
+        self.node.expression().map(|n| self.tree.view(n))
+    }
+    pub fn initializer(self) -> Option<Self> {
+        self.node.initializer().map(|n| self.tree.view(n))
+    }
+    pub fn type_node(self) -> Option<Self> {
+        self.node.type_node().map(|n| self.tree.view(n))
+    }
+    pub fn module_specifier(self) -> Option<Self> {
+        self.node.module_specifier().map(|n| self.tree.view(n))
+    }
+    pub fn import_clause(self) -> Option<Self> {
+        self.node.import_clause().map(|n| self.tree.view(n))
+    }
+    pub fn phase_modifier(self) -> Kind {
+        self.node.as_import_clause().phase_modifier()
+    }
+
+    pub fn variable_declarations(self) -> impl ExactSizeIterator<Item = Self> {
+        self.list(
+            self.node
+                .as_variable_statement()
+                .declaration_list()
+                .as_variable_declaration_list()
+                .declarations()
+                .nodes(),
+        )
+    }
+    #[must_use]
+    pub fn tag_name(self) -> Self {
+        self.tree.view(self.node.tag_name())
+    }
+    pub fn type_expression(self) -> Option<Self> {
+        self.node.type_expression().map(|n| self.tree.view(n))
+    }
+    pub fn is_name_first(self) -> bool {
+        self.node.as_jsdoc_parameter_or_property_tag().is_name_first
+    }
+    pub fn is_array_type(self) -> bool {
+        self.node.as_jsdoc_type_literal().is_array_type()
+    }
+    pub fn jsdoc_property_tags(self) -> impl ExactSizeIterator<Item = Self> {
+        self.list(self.node.as_jsdoc_type_literal().jsdoc_property_tags())
+    }
+    pub fn syntax_list_children(self) -> impl ExactSizeIterator<Item = Self> {
+        self.list(self.node.as_syntax_list().children())
+    }
+
+    fn file(self) -> &'tree SourceFile {
+        // Borrow the handle in the owning table. The usual root access
+        // does not need to initialize the reverse index.
+        let index = if self.tree.nodes[1] == Some(self.node) {
+            1
+        } else {
+            self.index().expect("decoded source file record")
+        };
+        self.tree.nodes[index].as_ref().expect("validated node").as_source_file()
+    }
+    pub fn is_declaration_file(self) -> bool {
+        self.file().is_declaration_file()
+    }
+    pub fn file_name(self) -> &'tree str {
+        self.file().file_name()
+    }
+    pub fn path(self) -> &'tree str {
+        &self.file().path().0
+    }
+    pub fn source_text(self) -> &'tree str {
+        self.file().text()
+    }
+    pub fn script_kind(self) -> ScriptKind {
+        self.file().script_kind()
+    }
+    pub fn utf8_to_utf16(self, position: u32) -> u32 {
+        let _scope = self.tree.region.enter();
+        self.file().get_position_map().utf8_to_utf16(position)
+    }
+    pub fn statements_loc(self) -> TextRange {
+        self.file().statements.loc()
+    }
+    #[must_use]
+    pub fn end_of_file_token(self) -> Self {
+        self.tree.view(self.file().end_of_file_token)
+    }
+}
+
+/// Construct the complete record table before exposing any node to the caller.
+/// Failed decodes release the partial tree without invoking client code.
 pub fn decode_nodes(data: &[u8]) -> Result<DecodedNode, DecodeError> {
-    decode_nodes_with_callback(data, None)
-}
-
-/// Go `DecodeNodesWithCallback`.
-///
-/// `on_node_decoded` runs inside the result's region, so what it allocates lives as long as the decoded tree.
-pub fn decode_nodes_with_callback(
-    data: &[u8],
-    on_node_decoded: Option<&mut dyn FnMut(P<Node>, usize)>,
-) -> Result<DecodedNode, DecodeError> {
-    let region = Region::new((data.len() * 4).clamp(4096, 64 << 20));
-    let root = {
+    let region = Region::new(data.len().saturating_mul(4).clamp(4096, 64 << 20));
+    let nodes = {
         let _scope = region.enter();
-        decode_nodes_in_current_region(data, &NodeFactory::default(), on_node_decoded)?
+        let mut decoder = Decoder::new(data, NodeFactory::default())?;
+        decoder.decode()?;
+        decoder.nodes
     };
-    Ok(DecodedNode { root, region })
+    Ok(DecodedNode { nodes, indices: std::cell::OnceCell::new(), region })
 }
 
 /// Go `DecodeSourceFile`.
 pub fn decode_source_file(data: &[u8]) -> Result<DecodedNode, DecodeError> {
     let decoded = decode_nodes(data)?;
-    if decoded.root.kind() != Kind::SourceFile {
-        return Err(DecodeError::UnexpectedKind(decoded.root.kind()));
+    if decoded.root().kind() != Kind::SourceFile {
+        return Err(DecodeError::UnexpectedKind(decoded.root().kind()));
     }
     Ok(decoded)
-}
-
-/// Go `DecodeNodes` allocating with `factory` in whatever region the caller has entered (the caller owns the
-/// lifetime of the result).
-fn decode_nodes_in_current_region(
-    data: &[u8],
-    factory: &NodeFactory,
-    on_node_decoded: Option<&mut dyn FnMut(P<Node>, usize)>,
-) -> Result<P<Node>, DecodeError> {
-    let mut d = Decoder::new(data, factory.clone())?;
-    d.decode(on_node_decoded)
 }
 
 pub(crate) struct Decoder<'a> {
@@ -306,11 +598,7 @@ impl<'a> Decoder<'a> {
         Ok(out)
     }
 
-    /// Go stores `onNodeDecoded` on the decoder; it is only used here.
-    fn decode(
-        &mut self,
-        mut on_node_decoded: Option<&mut dyn FnMut(P<Node>, usize)>,
-    ) -> Result<P<Node>, DecodeError> {
+    fn decode(&mut self) -> Result<(), DecodeError> {
         if self.node_count < 2 {
             return Err(DecodeError::NoNodes);
         }
@@ -364,12 +652,11 @@ impl<'a> Decoder<'a> {
                     .is_declaration_file
                     .set(node.flags().intersects(NodeFlags::Ambient));
             }
-            if let Some(on_node_decoded) = on_node_decoded.as_mut() {
-                on_node_decoded(node, i);
-            }
             self.nodes[i] = Some(node);
         }
-        self.nodes[1].ok_or_else(|| DecodeError::InvalidTree("root is a NodeList".into()))
+        self.nodes[1]
+            .map(|_| ())
+            .ok_or_else(|| DecodeError::InvalidTree("root is a NodeList".into()))
     }
 
     fn create_node(
@@ -689,6 +976,6 @@ pub(crate) fn absent<T: Absent>() -> Result<T, DecodeError> {
 /// Go `decodeNodeCommonData_SyntheticExpression` panics: the node is checker-internal and never decoded.
 pub(crate) fn decode_node_common_data_synthetic_expression(
     _: u32,
-) -> Result<(&'static dyn std::any::Any, bool), DecodeError> {
+) -> Result<(tsrs_ast::SyntheticTypeId, bool), DecodeError> {
     Err(DecodeError::Unsupported(Kind::SyntheticExpression))
 }

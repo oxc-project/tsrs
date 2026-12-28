@@ -1,5 +1,7 @@
+#![forbid(unsafe_code)]
+
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::{SourceFile, SourceFileParseOptions};
@@ -42,26 +44,30 @@ pub struct SnapshotHost {
     snapshot_id: AtomicU64,
 }
 
+/// Owns one reference to the parsed file. Keep this guard alive through all
+/// uses of the file and its nodes, including while handling a failed request.
+#[must_use = "dropping a lease releases its parse-cache reference"]
 pub struct SourceFileLease {
     cache: Arc<ParseCache>,
     key: ParseCacheKey,
     source_file: P<SourceFile>,
-    released: Mutex<bool>,
 }
 
 impl SourceFileLease {
     // snapshothost.go:41
-    pub fn source_file(&self) -> P<SourceFile> {
-        self.source_file
+    pub fn source_file(&self) -> &SourceFile {
+        &self.source_file
     }
 
-    // snapshothost.go:45
-    pub fn release(&self) {
-        let mut released = self.released.lock().unwrap();
-        if !*released {
-            *released = true;
-            self.cache.deref(&self.key);
-        }
+    /// End this lease early (Go SourceFileLease.Release).
+    pub fn release(self) {
+        drop(self);
+    }
+}
+
+impl Drop for SourceFileLease {
+    fn drop(&mut self) {
+        self.cache.deref(&self.key);
     }
 }
 
@@ -82,21 +88,15 @@ impl SnapshotHost {
         let key = new_parse_cache_key(options, file_handle.hash(), script_kind);
         SourceFileLease {
             cache: Arc::clone(&self.parse_cache),
-            key: key.clone(),
             source_file: self.parse_cache.acquire(&key, file_handle),
-            released: Mutex::new(false),
+            key,
         }
     }
 
     // snapshothost.go:65
     pub fn acquire_existing_source_file(&self, key: ParseCacheKey) -> Option<SourceFileLease> {
         let source_file = self.parse_cache.acquire_existing(&key)?;
-        Some(SourceFileLease {
-            cache: Arc::clone(&self.parse_cache),
-            key,
-            source_file,
-            released: Mutex::new(false),
-        })
+        Some(SourceFileLease { cache: Arc::clone(&self.parse_cache), key, source_file })
     }
 }
 

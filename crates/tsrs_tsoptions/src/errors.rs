@@ -47,7 +47,7 @@ pub(crate) fn get_compiler_option_value_type_string(option: &CommandLineOption) 
     }
 }
 
-impl CommandLineParser {
+impl CommandLineParser<'_> {
     pub(crate) fn create_unknown_option_error(
         &self,
         unknown_option: &str,

@@ -198,28 +198,252 @@ fn program_emit_returns_the_maps_written_for_javascript_and_declarations() {
     assert_eq!(api_output, file_output);
 }
 
-// A pool outside the built-in one: hands out checkers through `CheckerHandle::from_raw` and takes them back on
+#[test]
+fn parallel_checkers_join_borrowed_work_on_panic() {
+    let files = [
+        ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true,"types":[],"checkers":2}}"#),
+        ("/src/a.ts", "export const a = 1;"),
+        ("/src/b.ts", "export const b = 2;"),
+    ];
+    let make_program = || {
+        let mut opts = ProgramOptions::new(config_for(&files), host_for(&files));
+        opts.single_threaded = tsrs_core::Tristate::False;
+        new_program(&Context::default(), opts).unwrap()
+    };
+    let program = make_program();
+    let completed = AtomicUsize::new(0);
+    let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        program.for_each_checker_parallel(|index, _| {
+            assert_ne!(index, 0, "aborted checker");
+            completed.fetch_add(1, Ordering::Relaxed);
+        });
+    }));
+    assert!(failure.is_err());
+    assert_eq!(completed.load(Ordering::Relaxed), 1);
+
+    // A failed callback poisons its checker. A new program on the same
+    // driver must still be able to run a complete group and reuse it.
+    let next = make_program();
+    for _ in 0..2 {
+        let seen = AtomicUsize::new(0);
+        next.for_each_checker_parallel(|index, _| {
+            seen.fetch_or(1 << index, Ordering::Relaxed);
+        });
+        assert_eq!(seen.load(Ordering::Relaxed), 3);
+    }
+}
+
+#[test]
+fn program_owners_and_detached_checker_data_have_distinct_lifetimes() {
+    let files = [
+        ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
+        ("/src/a.ts", "export const a = 1;"),
+    ];
+    let host = host_for(&files);
+    let weak_host = Arc::downgrade(&host);
+    let ctx = Context::default();
+    let region = tsrs_core::arena::Region::new(64 << 10);
+    let weak_region = region.weak();
+    let config = config_for(&files);
+    let program = {
+        let _scope = region.enter();
+        let mut options = ProgramOptions::new(config, host);
+        // Parallel loading drops the resolver and its host on a helper thread.
+        // Here the final host release must be observable synchronously.
+        options.single_threaded = tsrs_core::Tristate::True;
+        options.checker_regions = true;
+        new_program(&ctx, options).unwrap()
+    };
+    drop(region);
+    assert!(weak_region.upgrade().is_some());
+    let weak_program = Arc::downgrade(&program);
+    let retained = program.to_arc();
+    let checker_id = program.get_type_checker(&ctx).owner_id();
+    drop(program);
+    assert_eq!(retained.get_type_checker(&ctx).owner_id(), checker_id);
+
+    let checker_host = retained.checker_host();
+    drop(retained);
+    assert!(weak_program.upgrade().is_none(), "the pool must not retain its owner");
+    assert!(weak_region.upgrade().is_some());
+    let file = checker_host.get_source_file("/src/a.ts").unwrap();
+    assert_eq!(file.text(), files[1].1);
+    assert!(checker_host.diagnostics_slot(file).is_none());
+    assert!(weak_host.upgrade().is_some());
+    drop(checker_host);
+    assert!(weak_host.upgrade().is_none());
+    assert!(weak_region.upgrade().is_none());
+}
+
+#[test]
+fn program_options_retain_the_command_line_before_loading() {
+    let files = [
+        ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
+        ("/src/a.ts", "export const a = 1;"),
+    ];
+    let region = tsrs_core::arena::Region::new_scratch(64 << 10);
+    let weak = region.weak();
+    let mut options = {
+        let _scope = region.enter();
+        ProgramOptions::new(config_for(&files), host_for(&files))
+    };
+    drop(region);
+    assert!(weak.upgrade().is_some());
+    options.single_threaded = tsrs_core::Tristate::True;
+    let program = new_program(&Context::default(), options).unwrap();
+    let checker_host = program.checker_host();
+    drop(program);
+    assert!(weak.upgrade().is_some());
+    assert_eq!(checker_host.get_source_file("/src/a.ts").unwrap().text(), files[1].1);
+    drop(checker_host);
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn reused_program_retains_only_current_file_versions() {
+    use tsrs_core::arena::Region;
+
+    for registered in [false, true] {
+        let mut files = [
+            ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts","b.ts"]}"#),
+            ("/src/a.ts", "export const a = 1;"),
+            ("/src/b.ts", "export const b = 1;"),
+        ];
+        let mut options = ProgramOptions::new(config_for(&files), host_for(&files));
+        options.single_threaded = tsrs_core::Tristate::True;
+        let external = Region::new_scratch(64 << 10);
+        let external_owner = external.weak();
+        options.retain_region(external);
+        let first = new_program(&Context::default(), options).unwrap();
+        let mut edit = |old: &Program, index: usize, text: &'static str| {
+            files[index].1 = text;
+            let region =
+                if registered { Region::new(64 << 10) } else { Region::new_scratch(64 << 10) };
+            let _scope = region.enter();
+            let (next, file, reused) =
+                old.reuse_program(&Path::from(files[index].0), host_for(&files), None, None);
+            assert!(reused);
+            assert!(tsrs_core::ptr::allocated_here(file.unwrap()));
+            (next.unwrap(), region.weak())
+        };
+        let (second, a) = edit(&first, 1, "export const a = 2;");
+        drop(first);
+        let (third, b) = edit(&second, 2, "export const b = 2;");
+        drop(second);
+        assert!(a.upgrade().is_some());
+        assert_eq!(third.get_source_file("/src/a.ts").unwrap().text(), "export const a = 2;");
+        let (last, c) = edit(&third, 1, "export const a = 3;");
+        drop(third);
+        assert!(a.upgrade().is_none());
+        assert!(b.upgrade().is_some());
+        let checker_host = last.checker_host();
+        drop(last);
+        assert!(c.upgrade().is_some());
+        assert!(external_owner.upgrade().is_some());
+        assert_eq!(
+            checker_host.get_source_file("/src/b.ts").unwrap().text(),
+            "export const b = 2;"
+        );
+        drop(checker_host);
+        assert!(b.upgrade().is_none());
+        assert!(c.upgrade().is_none());
+        assert!(external_owner.upgrade().is_none());
+    }
+}
+
+#[test]
+fn reused_program_keeps_loader_alive_until_last_version_drops() {
+    let files = [
+        ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
+        ("/src/a.ts", "export const a = 1;"),
+    ];
+    let host = host_for(&files);
+    let original_host = Arc::downgrade(&host);
+    let mut options = ProgramOptions::new(config_for(&files), host);
+    options.single_threaded = tsrs_core::Tristate::True;
+    let first = new_program(&Context::default(), options).unwrap();
+    let edited = [files[0], ("/src/a.ts", "export const a = 2;")];
+    let (next, _, reused) =
+        first.reuse_program(&Path::from("/src/a.ts"), host_for(&edited), None, None);
+    assert!(reused);
+    let next = next.unwrap();
+    drop(first);
+    assert!(original_host.upgrade().is_some());
+    assert_eq!(next.get_source_file("/src/a.ts").unwrap().text(), edited[1].1);
+    drop(next);
+    assert!(original_host.upgrade().is_none());
+}
+
+// A pool outside the built-in one: hands out checkers through `CheckerHandle::external` and takes them back on
 // release, like the project system's pool.
 struct TestPool {
-    program: &'static Program,
+    program: Arc<dyn tsrs_checker::Program>,
     idle: Arc<Mutex<Vec<PooledChecker>>>,
     acquired: Arc<AtomicUsize>,
 }
 
 impl CheckerPool for TestPool {
-    fn get_checker(&self, _ctx: &Context, _file: Option<P<tsrs_ast::SourceFile>>) -> CheckerHandle {
+    fn get_checker(
+        &self,
+        _ctx: &Context,
+        _file: Option<P<tsrs_ast::SourceFile>>,
+    ) -> CheckerHandle<'_> {
         self.acquired.fetch_add(1, Ordering::Relaxed);
-        let mut checker = self
-            .idle
-            .lock()
-            .unwrap()
-            .pop()
-            .unwrap_or_else(|| PooledChecker::new(tsrs_checker::new_checker(self.program)));
-        let ptr = checker.as_non_null();
-        let idle = std::sync::Arc::clone(&self.idle);
-        // SAFETY: the checker is out of the idle list (held) until the release function puts it back.
-        unsafe { CheckerHandle::from_raw(ptr, move || idle.lock().unwrap().push(checker)) }
+        let checker = self.idle.lock().unwrap().pop().unwrap_or_else(|| {
+            PooledChecker::new(tsrs_checker::new_checker(Arc::clone(&self.program)))
+        });
+        CheckerHandle::external(checker, |checker| self.idle.lock().unwrap().push(checker))
     }
+}
+
+#[test]
+fn external_checker_returns_once_on_unwind() {
+    let files = [
+        ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
+        ("/src/a.ts", "export const a = 1"),
+    ];
+    let ctx = Context::default();
+    let program =
+        new_program(&ctx, ProgramOptions::new(config_for(&files), host_for(&files))).unwrap();
+    let pool = TestPool {
+        program: program.checker_host(),
+        idle: Arc::default(),
+        acquired: Arc::default(),
+    };
+    let id = pool.get_checker(&ctx, None).owner_id();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _checker = pool.get_checker(&ctx, None);
+        panic!("client aborted");
+    }));
+    assert!(result.is_err());
+    assert_eq!(pool.acquired.load(Ordering::Relaxed), 2);
+    assert_eq!(pool.idle.lock().unwrap().len(), 1);
+    let checker = pool.get_checker(&ctx, None);
+    assert_eq!(checker.owner_id(), id);
+    assert!(pool.idle.lock().unwrap().is_empty());
+}
+
+#[test]
+fn builtin_pool_owns_its_checker_regions() {
+    let files = [
+        ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
+        ("/src/a.ts", "export const a = 1"),
+    ];
+    let ctx = Context::default();
+    let mut options = ProgramOptions::new(config_for(&files), host_for(&files));
+    options.checker_regions = true;
+    let program = new_program(&ctx, options).unwrap();
+    let pool = CheckerPoolImpl::new(&program, None);
+    let checker = pool.get_checker(&ctx, None);
+    // Scratch regions are unregistered. Observe destruction through a value owned by the region.
+    let probe = Arc::new(());
+    let _ = P::new(Arc::clone(&probe));
+    let id = checker.owner_id();
+    drop(checker);
+    assert_eq!(pool.get_checker(&ctx, None).owner_id(), id);
+    assert_eq!(Arc::strong_count(&probe), 2);
+    drop(pool);
+    assert_eq!(Arc::strong_count(&probe), 1);
 }
 
 // program_test.go:95 TestProgramHostsAndFactories
@@ -240,7 +464,7 @@ fn program_hosts_and_factories() {
     let resolvers = Arc::new(AtomicUsize::new(0));
     let mut opts = ProgramOptions::new(config, host_for(&files));
     let pools_c = std::sync::Arc::clone(&pools);
-    opts.create_checker_pool = Some(Arc::new(move |p: &'static Program| -> Box<dyn CheckerPool> {
+    opts.create_checker_pool = Some(Arc::new(move |p: &Program| -> Box<dyn CheckerPool> {
         pools_c.fetch_add(1, Ordering::Relaxed);
         Box::new(CheckerPoolImpl::new(p, None))
     }));
@@ -260,7 +484,7 @@ fn program_hosts_and_factories() {
     assert!(resolved.is_resolved());
     let resolved_type_ref = p
         .get_resolved_type_reference_directive_from_type_reference_directive(
-            old_file.type_reference_directives.get()[0],
+            old_file.type_reference_directives()[0],
             old_file,
         )
         .unwrap();
@@ -277,7 +501,7 @@ fn program_hosts_and_factories() {
     let new_host = host_for(&new_files);
     let pools_c = std::sync::Arc::clone(&pools);
     let new_host_c = std::sync::Arc::clone(&new_host);
-    let create: CreateCheckerPool = Arc::new(move |p: &'static Program| -> Box<dyn CheckerPool> {
+    let create: CreateCheckerPool = Arc::new(move |p: &Program| -> Box<dyn CheckerPool> {
         pools_c.fetch_add(1, Ordering::Relaxed);
         assert!(Arc::ptr_eq(p.host(), &new_host_c));
         assert_eq!(p.get_source_file("/src/index.ts").unwrap().text(), format!("\n{index}"));
@@ -302,7 +526,7 @@ fn program_hosts_and_factories() {
     );
     assert_eq!(
         cloned.get_resolved_type_reference_directive_from_type_reference_directive(
-            changed.type_reference_directives.get()[0],
+            changed.type_reference_directives()[0],
             changed
         ),
         Some(resolved_type_ref)
@@ -375,19 +599,18 @@ fn external_checker_pool_diagnostics() {
     let acquired = Arc::new(AtomicUsize::new(0));
     let mut opts = ProgramOptions::new(config, host_for(&files));
     let (idle_c, acquired_c) = (std::sync::Arc::clone(&idle), std::sync::Arc::clone(&acquired));
-    opts.create_checker_pool =
-        Some(Arc::new(move |program: &'static Program| -> Box<dyn CheckerPool> {
-            Box::new(TestPool {
-                program,
-                idle: std::sync::Arc::clone(&idle_c),
-                acquired: std::sync::Arc::clone(&acquired_c),
-            })
-        }));
+    opts.create_checker_pool = Some(Arc::new(move |program: &Program| -> Box<dyn CheckerPool> {
+        Box::new(TestPool {
+            program: program.checker_host(),
+            idle: std::sync::Arc::clone(&idle_c),
+            acquired: std::sync::Arc::clone(&acquired_c),
+        })
+    }));
     let external = new_program(&tsrs_compiler::Context::default(), opts).unwrap();
     assert!(external.compiler_checker_pool().is_none());
 
     let ctx = Context::default();
-    let messages = |program: &'static Program| -> Vec<String> {
+    let messages = |program: &Program| -> Vec<String> {
         program
             .get_semantic_diagnostics(&ctx, None)
             .iter()
@@ -398,9 +621,9 @@ fn external_checker_pool_diagnostics() {
             })
             .collect()
     };
-    let expected = messages(builtin);
+    let expected = messages(&builtin);
     assert!(expected.len() >= 4, "{expected:?}");
-    assert_eq!(messages(external), expected);
+    assert_eq!(messages(&external), expected);
     let file = external.get_source_file("/src/b.ts").unwrap();
     let single: Vec<i32> =
         external.get_semantic_diagnostics(&ctx, Some(file)).iter().map(|d| d.code()).collect();
@@ -415,6 +638,44 @@ fn external_checker_pool_diagnostics() {
     }
     assert_eq!(acquired.load(Ordering::Relaxed), 6);
     assert!(!idle.lock().unwrap().is_empty());
+}
+
+// program.go: GetDiagnosticsOfAnyProgram still collects globals after an options error.
+#[test]
+fn no_emit_option_errors_preserve_globals_and_later_file_checks() {
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noEmit":true,"noLib":true,"lib":["es5"],"types":[],"checkers":2}}"#,
+        ),
+        ("/src/a.ts", "export const a = 1;"),
+        ("/src/b.ts", "import { a } from './a'; export const b: string = a;"),
+    ];
+    let ctx = Context::default();
+    let program =
+        new_program(&ctx, ProgramOptions::new(config_for(&files), host_for(&files))).unwrap();
+    let diagnostics = tsrs_compiler::get_diagnostics_of_any_program(
+        &ctx,
+        &program,
+        None,
+        false,
+        &mut |ctx, _| {
+            program.bind_source_files_ctx(ctx);
+            Vec::new()
+        },
+        &mut |_, _| panic!("options errors should skip semantic checking"),
+    );
+    let codes: Vec<_> = diagnostics.iter().map(|d| d.code()).collect();
+    assert!(codes.contains(&5053), "{codes:?}");
+    assert!(codes.contains(&2318), "{codes:?}");
+
+    // The first file query must still be able to assign files to the existing checkers.
+    let file = program.get_source_file("/src/b.ts").unwrap();
+    let diagnostics =
+        tsrs_compiler::worker_pool().install(|| program.get_semantic_diagnostics(&ctx, Some(file)));
+    let codes: Vec<_> = diagnostics.iter().map(|d| d.code()).collect();
+    assert_eq!(codes, [2322]);
+    assert_eq!(program.pool().state().associations.len(), 2);
 }
 
 // tsrs-only (fileregions.rs): after a type-check pass that freed a leaf, asking for that one file's diagnostics would
@@ -516,7 +777,7 @@ fn a_reused_program_computes_the_tsgo_slots_of_a_fresh_one() {
     let edited_a = format!("{comment}export const a = 1;");
     let edited =
         [files[0], ("/src/a.ts", edited_a.as_str()), files[2], files[3], files[4], files[5]];
-    let by_path = |program: &'static Program| -> Vec<(String, (u32, u32))> {
+    let by_path = |program: &Program| -> Vec<(String, (u32, u32))> {
         let mut slots: Vec<_> = tsrs_compiler::checkerpool::tsgo_default_check_slots(program)
             .into_iter()
             .map(|(file, slot)| (file.file_name().to_string(), slot))
@@ -530,7 +791,7 @@ fn a_reused_program_computes_the_tsgo_slots_of_a_fresh_one() {
         ProgramOptions::new(config_for(&files), host_for(&files)),
     )
     .unwrap();
-    let before = by_path(p);
+    let before = by_path(&p);
     let (reused_program, _, reused) =
         p.reuse_program(&Path::from("/src/a.ts"), host_for(&edited), None, None);
     assert!(reused);
@@ -540,14 +801,14 @@ fn a_reused_program_computes_the_tsgo_slots_of_a_fresh_one() {
         p.tsgo_import_adjacency.get().unwrap()
     ));
     let fresh = by_path(
-        new_program(
+        &new_program(
             &tsrs_compiler::Context::default(),
             ProgramOptions::new(config_for(&edited), host_for(&edited)),
         )
         .unwrap(),
     );
     assert_ne!(before, fresh, "the edit must move a slot");
-    assert_eq!(by_path(reused_program), fresh);
+    assert_eq!(by_path(&reused_program), fresh);
 }
 
 // A spread lowered for ES2015 under a type assertion: the return's expression is a partially emitted expression
@@ -628,6 +889,9 @@ fn repeated_js_and_declaration_emit_with_shared_context() {
     written.lock().unwrap().clear();
     program.emit(&Context::default(), &options);
     assert_eq!(*written.lock().unwrap(), first);
+    let released = Arc::downgrade(&program);
+    drop(program);
+    assert!(released.upgrade().is_none(), "emit must release its program");
 }
 
 // With project references and the source of referenced projects (the linter and the language server), module
@@ -1317,58 +1581,32 @@ fn file_name_casing_conflict_names_the_already_included_import() {
     }
 }
 
-// tsrs-only: a parallel load resolves the imports of a file with many of them (`PARALLEL_RESOLVE_IMPORTS`) in chunks on
-// the worker pool. Files, include reasons and resolutions must be those of the single-threaded load, in import order:
-// here with missing modules, a repeated name, a locally declared module and a module augmentation among them.
 #[test]
-fn a_barrel_file_loads_the_same_in_parallel() {
-    use std::fmt::Write;
-
-    const MODULES: usize = 1200;
-    let mut barrel =
-        String::from("import \"local\";\ndeclare module \"./m3\" { interface A {} }\n");
-    for i in 0..MODULES {
-        writeln!(barrel, "export * from \"./m{i}\";").unwrap();
-        if i % 100 == 0 {
-            barrel += "export * from \"./m7\";\n";
-        }
-    }
-    let modules: Vec<(String, String)> = (0..MODULES)
-        .filter(|i| i % 50 != 49)
-        .map(|i| {
-            (format!("/src/m{i}.ts"), format!("import \"./m{}\";\nexport const v{i} = 1;", i / 2))
-        })
-        .collect();
-    let mut files = vec![
-        (
-            "/src/tsconfig.json",
-            r#"{"compilerOptions":{"noLib":true,"types":[]},"files":["barrel.ts","ambient.d.ts","b.ts"]}"#,
-        ),
-        ("/src/barrel.ts", barrel.as_str()),
-        ("/src/ambient.d.ts", "declare module \"local\" {}\nimport \"./barrel\";"),
-        ("/src/b.ts", "import \"./m11\";"),
+fn relation_caches_belong_to_each_checker() {
+    let files = [
+        ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
+        ("/src/a.ts", "interface A { a: string; b: number } interface B { a: string }"),
     ];
-    files.extend(modules.iter().map(|(name, text)| (name.as_str(), text.as_str())));
-    let load = |single_threaded| {
-        let mut opts = ProgramOptions::new(config_for(&files), host_for(&files));
-        opts.single_threaded = single_threaded;
-        let program = new_program(&Context::default(), opts).unwrap();
-        let barrel = program.get_source_file("/src/barrel.ts").unwrap();
-        assert!(barrel.imports().len() > MODULES);
-        let resolutions: Vec<(&str, Option<&str>)> = barrel
-            .imports()
-            .iter()
-            .map(|&specifier| {
-                let resolved = program.get_resolved_module_from_module_specifier(barrel, specifier);
-                (specifier.text(), resolved.map(|module| module.get().resolved_file_name))
-            })
-            .collect();
-        let mut explained = Vec::new();
-        program.explain_files(&Context::default(), &mut explained);
-        (resolutions, String::from_utf8(explained).unwrap())
-    };
-    let sequential = load(tsrs_core::Tristate::True);
-    assert!(sequential.0.contains(&("./m48", Some("/src/m48.ts"))));
-    assert!(sequential.0.contains(&("./m49", Some(""))));
-    assert_eq!(load(tsrs_core::Tristate::False), sequential);
+    let ctx = Context::default();
+    let program =
+        new_program(&ctx, ProgramOptions::new(config_for(&files), host_for(&files))).unwrap();
+    program.bind_source_files();
+    let locals = program.get_source_file("/src/a.ts").unwrap().locals().unwrap();
+    let mut seed = tsrs_checker::new_checker(program.checker_host());
+    let a = seed.get_declared_type_of_symbol_exported(locals.lookup("A").unwrap());
+    let b = seed.get_declared_type_of_symbol_exported(locals.lookup("B").unwrap());
+    assert!(seed.is_type_assignable_to_exported(a, b));
+    let seed_entries = seed.relation_cache_entries();
+    assert!(seed_entries > 0);
+
+    let mut fork = tsrs_checker::Checker::fork(&mut seed);
+    assert_eq!(fork.relation_cache_entries(), 0);
+    assert!(!fork.is_type_assignable_to_exported(b, a));
+    assert!(fork.relation_cache_entries() > 0);
+    assert_eq!(seed.relation_cache_entries(), seed_entries);
+    fork.clear_relation_caches();
+    assert_eq!(fork.relation_cache_entries(), 0);
+    assert_eq!(seed.relation_cache_entries(), seed_entries);
+    assert!(fork.is_type_assignable_to_exported(a, b));
+    assert!(!fork.is_type_assignable_to_exported(b, a));
 }

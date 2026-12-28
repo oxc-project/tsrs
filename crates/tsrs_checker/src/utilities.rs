@@ -710,9 +710,9 @@ fn compare_types_same_flags(c: &mut Checker, t1: P<Type>, t2: P<Type>) -> Orderi
             }
         }
         // When object types have the same or no symbol, order by kind. We order type references before other kinds.
-        if t1.object_flags().intersects(ObjectFlags::Reference)
-            && t2.object_flags().intersects(ObjectFlags::Reference)
-        {
+        let flags1 = t1.object_flags();
+        let flags2 = t2.object_flags();
+        if flags1.intersects(ObjectFlags::Reference) && flags2.intersects(ObjectFlags::Reference) {
             let r1 = t1.as_type_reference();
             let r2 = t2.as_type_reference();
             let r1_target = r1.target.get().unwrap();
@@ -727,19 +727,19 @@ fn compare_types_same_flags(c: &mut Checker, t1: P<Type>, t2: P<Type>) -> Orderi
                 }
             }
             // Here we know we have references to instantiations of the same type because we have matching targets.
-            if r1.node.get().is_none() && r2.node.get().is_none() {
+            if r1.node.is_none() && r2.node.is_none() {
                 // Non-deferred type references with the same target are sorted by their type argument lists.
                 let r = compare_type_lists(
                     c,
-                    t1.as_type_reference().resolved_type_arguments.get().unwrap_or(&[]),
-                    t2.as_type_reference().resolved_type_arguments.get().unwrap_or(&[]),
+                    r1.resolved_type_arguments.get().unwrap_or(&[]),
+                    r2.resolved_type_arguments.get().unwrap_or(&[]),
                 );
                 if r != Ordering::Equal {
                     return r;
                 }
             } else {
                 // Deferred type references with the same target are ordered by the source location of the reference.
-                let r = c.compare_nodes(r1.node.get(), r2.node.get());
+                let r = c.compare_nodes(r1.node, r2.node);
                 if r != Ordering::Equal {
                     return r;
                 }
@@ -754,19 +754,19 @@ fn compare_types_same_flags(c: &mut Checker, t1: P<Type>, t2: P<Type>) -> Orderi
                     return r;
                 }
             }
-        } else if t1.object_flags().intersects(ObjectFlags::Reference) {
+        } else if flags1.intersects(ObjectFlags::Reference) {
             return Ordering::Less;
-        } else if t2.object_flags().intersects(ObjectFlags::Reference) {
+        } else if flags2.intersects(ObjectFlags::Reference) {
             return Ordering::Greater;
         } else {
             // Order unnamed non-reference object types by kind and instantiation data.
-            let r = (t1.object_flags() & ObjectFlags::ObjectTypeKindMask)
+            let r = (flags1 & ObjectFlags::ObjectTypeKindMask)
                 .bits()
-                .cmp(&(t2.object_flags() & ObjectFlags::ObjectTypeKindMask).bits());
+                .cmp(&(flags2 & ObjectFlags::ObjectTypeKindMask).bits());
             if r != Ordering::Equal {
                 return r;
             }
-            if t1.object_flags().intersects(ObjectFlags::ReverseMapped) {
+            if flags1.intersects(ObjectFlags::ReverseMapped) {
                 let r1 = t1.as_reverse_mapped_type();
                 let r2 = t2.as_reverse_mapped_type();
                 let r = compare_types(c, r1.source.get(), r2.source.get());
@@ -784,7 +784,7 @@ fn compare_types_same_flags(c: &mut Checker, t1: P<Type>, t2: P<Type>) -> Orderi
             }
             let mut m1 = t1.as_object_type().mapper.get();
             let mut m2 = t2.as_object_type().mapper.get();
-            if t1.object_flags().intersects(ObjectFlags::Mapped) {
+            if flags1.intersects(ObjectFlags::Mapped) {
                 // instantiateAnonymousType prepends a fresh type parameter mapping.
                 // Compare the effective instantiation, not the identity of that fresh parameter.
                 if let Some(m) = m1 {
@@ -863,40 +863,35 @@ fn compare_types_same_flags(c: &mut Checker, t1: P<Type>, t2: P<Type>) -> Orderi
             return r;
         }
     } else if flags.intersects(TypeFlags::Index) {
-        let r = compare_types(c, t1.as_index_type().target.get(), t2.as_index_type().target.get());
+        let r = compare_types(c, t1.as_index_type().target, t2.as_index_type().target);
         if r != Ordering::Equal {
             return r;
         }
-        let r = t1
-            .as_index_type()
-            .index_flags
-            .get()
-            .bits()
-            .cmp(&t2.as_index_type().index_flags.get().bits());
+        let r = t1.as_index_type().index_flags.bits().cmp(&t2.as_index_type().index_flags.bits());
         if r != Ordering::Equal {
             return r;
         }
     } else if flags.intersects(TypeFlags::IndexedAccess) {
         let r = compare_types(
             c,
-            t1.as_indexed_access_type().object_type.get(),
-            t2.as_indexed_access_type().object_type.get(),
+            t1.as_indexed_access_type().object_type,
+            t2.as_indexed_access_type().object_type,
         );
         if r != Ordering::Equal {
             return r;
         }
         let r = compare_types(
             c,
-            t1.as_indexed_access_type().index_type.get(),
-            t2.as_indexed_access_type().index_type.get(),
+            t1.as_indexed_access_type().index_type,
+            t2.as_indexed_access_type().index_type,
         );
         if r != Ordering::Equal {
             return r;
         }
     } else if flags.intersects(TypeFlags::Conditional) {
         let r = c.compare_nodes(
-            t1.as_conditional_type().root.get().unwrap().node.get(),
-            t2.as_conditional_type().root.get().unwrap().node.get(),
+            t1.as_conditional_type().root.unwrap().node,
+            t2.as_conditional_type().root.unwrap().node,
         );
         if r != Ordering::Equal {
             return r;
@@ -912,16 +907,16 @@ fn compare_types_same_flags(c: &mut Checker, t1: P<Type>, t2: P<Type>) -> Orderi
     } else if flags.intersects(TypeFlags::Substitution) {
         let r = compare_types(
             c,
-            t1.as_substitution_type().base_type.get(),
-            t2.as_substitution_type().base_type.get(),
+            t1.as_substitution_type().base_type,
+            t2.as_substitution_type().base_type,
         );
         if r != Ordering::Equal {
             return r;
         }
         let r = compare_types(
             c,
-            t1.as_substitution_type().constraint.get(),
-            t2.as_substitution_type().constraint.get(),
+            t1.as_substitution_type().constraint,
+            t2.as_substitution_type().constraint,
         );
         if r != Ordering::Equal {
             return r;
@@ -946,8 +941,8 @@ fn compare_types_same_flags(c: &mut Checker, t1: P<Type>, t2: P<Type>) -> Orderi
     } else if flags.intersects(TypeFlags::StringMapping) {
         let r = compare_types(
             c,
-            t1.as_string_mapping_type().target.get(),
-            t2.as_string_mapping_type().target.get(),
+            t1.as_string_mapping_type().target,
+            t2.as_string_mapping_type().target,
         );
         if r != Ordering::Equal {
             return r;
@@ -967,21 +962,21 @@ fn composite_mapper_m2(m: P<TypeMapper>) -> P<TypeMapper> {
 
 // Go `t.AsLiteralType().value.(string)` and friends.
 fn literal_string_value(t: P<Type>) -> &'static str {
-    match t.as_literal_type().value.get() {
+    match t.as_literal_type().value() {
         Some(LiteralValue::String(s)) => s,
         _ => panic!("interface conversion: literal value is not a string"),
     }
 }
 
 fn literal_number_value(t: P<Type>) -> jsnum::Number {
-    match t.as_literal_type().value.get() {
+    match t.as_literal_type().value() {
         Some(LiteralValue::Number(n)) => n,
         _ => panic!("interface conversion: literal value is not a jsnum.Number"),
     }
 }
 
 fn literal_bool_value(t: P<Type>) -> bool {
-    match t.as_literal_type().value.get() {
+    match t.as_literal_type().value() {
         Some(LiteralValue::Boolean(b)) => b,
         _ => panic!("interface conversion: literal value is not a bool"),
     }
@@ -1047,12 +1042,12 @@ fn get_type_name_symbol(t: P<Type>) -> Option<P<Symbol>> {
 }
 
 // utilities.go:668
-fn compare_tuple_types(t1: &'static TupleType, t2: &'static TupleType) -> Ordering {
+fn compare_tuple_types(t1: &TupleType, t2: &TupleType) -> Ordering {
     if std::ptr::eq(t1, t2) {
         return Ordering::Equal;
     }
-    if t1.readonly.get() != t2.readonly.get() {
-        return if t1.readonly.get() { Ordering::Greater } else { Ordering::Less };
+    if t1.readonly != t2.readonly {
+        return if t1.readonly { Ordering::Greater } else { Ordering::Less };
     }
     let e1 = t1.element_infos.get();
     let e2 = t2.element_infos.get();
@@ -1391,7 +1386,7 @@ pub(crate) fn get_property_name_from_type(t: P<Type>) -> std::borrow::Cow<'stati
         return literal_number_value(t).string().into();
     }
     if t.flags().intersects(TypeFlags::UniqueESSymbol) {
-        return t.as_unique_es_symbol_type().name.get().into();
+        return t.as_unique_es_symbol_type().name().into();
     }
     panic!("Unhandled case in getPropertyNameFromType")
 }
@@ -2009,7 +2004,7 @@ pub(crate) fn introduces_arguments_exotic_object(node: P<Node>) -> bool {
 pub(crate) fn symbols_to_array(symbols: Option<P<SymbolTable>>) -> Vec<P<Symbol>> {
     let mut result = Vec::new();
     if let Some(symbols) = symbols {
-        for (id, symbol) in symbols.entries() {
+        for (id, symbol) in symbols.read_entries() {
             if !is_reserved_member_name(id) {
                 result.push(symbol);
             }
@@ -2163,7 +2158,7 @@ impl Checker {
 // Mirrors createModuleNotFoundChain in the TypeScript compiler's utilities.ts.
 // utilities.go:1839
 pub fn create_module_not_found_chain(
-    program: &'static dyn Program,
+    program: &dyn Program,
     file: P<SourceFile>,
     module_reference: &str,
     mode: ModuleKind,
@@ -2210,7 +2205,7 @@ pub fn create_module_not_found_chain(
 // Mirrors createModeMismatchDetails in the TypeScript compiler's utilities.ts.
 // utilities.go:1875
 pub fn create_mode_mismatch_details(
-    program: &'static dyn Program,
+    program: &dyn Program,
     file: P<SourceFile>,
 ) -> DiagnosticDetails {
     let ext = tspath::try_get_extension_from_path(file.file_name());

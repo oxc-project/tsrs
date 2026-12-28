@@ -29,7 +29,7 @@ impl<K, V> LinkStore<K, V> {
     }
 }
 
-impl<K, V: Default> LinkStore<K, V> {
+impl<K, V: Default + Send> LinkStore<K, V> {
     pub fn get(&self, key: P<K>) -> P<V> {
         if let Some(&value) = self.entries.borrow().get(&key) {
             return value;
@@ -72,7 +72,7 @@ impl<V> Default for PagedLinkStore<V> {
     }
 }
 
-impl<V: Default> PagedLinkStore<V> {
+impl<V: Default + Send + Sync> PagedLinkStore<V> {
     fn new_page() -> &'static [Cell<Option<P<V>>>] {
         crate::alloc_vec(std::iter::repeat_with(|| Cell::new(None)).take(LINK_PAGE_SIZE).collect())
     }

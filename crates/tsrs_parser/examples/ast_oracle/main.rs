@@ -51,7 +51,7 @@ use tsrs_core::tspath::Path;
 
 pub(crate) struct Dumper {
     sb: String,
-    file: &'static SourceFile,
+    file: P<SourceFile>,
 }
 
 fn escape(sb: &mut String, s: &str) {
@@ -190,7 +190,8 @@ impl Dumper {
             self.sb.push_str(&r);
         }
         self.sb.push('\n');
-        for &j in n.jsdoc(Some(self.file)) {
+        let file = self.file;
+        for &j in n.jsdoc(Some(file.get())) {
             self.node(j, depth + 1, Some(n), 'J');
         }
         n.for_each_child(&mut |c| {
@@ -258,7 +259,6 @@ fn dump(path: &str, flags: &str) -> Result<String, String> {
         &text,
         tsrs_core::ensure_script_kind_from_file_name(path),
     );
-    let file: &'static SourceFile = file.get();
     let mut d = Dumper { sb: String::new(), file };
     let _ = writeln!(
         d.sb,
@@ -296,10 +296,10 @@ fn dump(path: &str, flags: &str) -> Result<String, String> {
         escape(&mut d.sb, name);
         d.sb.push('\n');
     }
-    for cd in file.comment_directives.get() {
+    for cd in file.comment_directives() {
         let _ = writeln!(d.sb, "CD {} {} {}", cd.loc.pos(), cd.loc.end(), cd.kind as i32);
     }
-    for &rc in file.reparsed_clones.get() {
+    for &rc in file.reparsed_clones() {
         let r = d.node_ref(Some(rc));
         let _ = writeln!(d.sb, "RC {r}");
     }
@@ -325,9 +325,9 @@ fn dump(path: &str, flags: &str) -> Result<String, String> {
         }
         d.sb.push('\n');
     }
-    d.file_refs("REF", file.referenced_files.get());
-    d.file_refs("TREF", file.type_reference_directives.get());
-    d.file_refs("LREF", file.lib_reference_directives.get());
+    d.file_refs("REF", file.referenced_files());
+    d.file_refs("TREF", file.type_reference_directives());
+    d.file_refs("LREF", file.lib_reference_directives());
     if let Some(c) = file.check_js_directive.get() {
         let _ = writeln!(d.sb, "CHECKJS {} {} {}", c.enabled, c.range.pos(), c.range.end());
     }
@@ -335,10 +335,16 @@ fn dump(path: &str, flags: &str) -> Result<String, String> {
     let _ = writeln!(d.sb, "CJS {r}");
     let r = d.node_ref(file.external_module_indicator.get());
     let _ = writeln!(d.sb, "EMI {r}");
-    set_external_module_indicator(file, ExternalModuleIndicatorOptions { jsx: true, force: false });
+    set_external_module_indicator(
+        &file,
+        ExternalModuleIndicatorOptions { jsx: true, force: false },
+    );
     let r = d.node_ref(file.external_module_indicator.get());
     let _ = writeln!(d.sb, "EMI_J {r}");
-    set_external_module_indicator(file, ExternalModuleIndicatorOptions { jsx: false, force: true });
+    set_external_module_indicator(
+        &file,
+        ExternalModuleIndicatorOptions { jsx: false, force: true },
+    );
     let r = d.node_ref(file.external_module_indicator.get());
     let _ = writeln!(d.sb, "EMI_F {r}");
     Ok(d.sb)

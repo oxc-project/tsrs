@@ -1,6 +1,5 @@
-use std::cell::Cell;
 use std::ops::Deref;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use tsrs_ast as ast;
 use tsrs_ast::*;
@@ -17,9 +16,8 @@ use crate::*;
 #[derive(Default, Clone)]
 pub struct NodeFactory {
     node_factory: ast::NodeFactory,
-    // Shared with the hooks: `new_emit_context` fills it once the context is allocated (Go builds the context first
-    // and then its factory, which a plain field behind `P` cannot express).
-    emit_context: Rc<Cell<Option<P<EmitContext>>>>,
+    // The context owns this factory and the hooks. Backreferences cannot retain it.
+    emit_context: Weak<EmitContext>,
 }
 
 impl Deref for NodeFactory {
@@ -29,26 +27,27 @@ impl Deref for NodeFactory {
     }
 }
 
-/// Builds the factory for an emit context that is not allocated yet; `set_emit_context` must be called before the
-/// factory creates its first node.
-/// `scratch`: see `ast::NodeFactory::scratch`.
-pub(crate) fn new_node_factory_for_context(scratch: bool) -> NodeFactory {
-    let slot: Rc<Cell<Option<P<EmitContext>>>> = Rc::default();
-    let (s1, s2, s3) = (Rc::clone(&slot), Rc::clone(&slot), Rc::clone(&slot));
+/// Build hooks for the context under construction. They run only once it is published.
+pub(crate) fn new_node_factory_for_context(
+    scratch: bool,
+    owner: &Weak<EmitContext>,
+) -> NodeFactory {
+    let update = Weak::clone(owner);
+    let clone = Weak::clone(owner);
     NodeFactory {
         node_factory: ast::new_node_factory_ex(
             NodeFactoryHooks {
-                on_create: Some(Rc::new(move |node| s1.get().unwrap().on_create(node))),
+                on_create: Some(Rc::new(EmitContext::on_create)),
                 on_update: Some(Rc::new(move |updated, original| {
-                    s2.get().unwrap().on_update(updated, original);
+                    update.upgrade().expect("emit context released").on_update(updated, original);
                 })),
                 on_clone: Some(Rc::new(move |updated, original| {
-                    s3.get().unwrap().on_clone(updated, original);
+                    clone.upgrade().expect("emit context released").on_clone(updated, original);
                 })),
             },
             scratch,
         ),
-        emit_context: slot,
+        emit_context: Weak::clone(owner),
     }
 }
 
@@ -57,12 +56,8 @@ impl NodeFactory {
         &self.node_factory
     }
 
-    pub(crate) fn set_emit_context(&self, context: P<EmitContext>) {
-        self.emit_context.set(Some(context));
-    }
-
-    pub(crate) fn emit_context(&self) -> P<EmitContext> {
-        self.emit_context.get().unwrap()
+    pub(crate) fn emit_context(&self) -> Rc<EmitContext> {
+        self.emit_context.upgrade().expect("emit context released")
     }
 
     fn new_generated_identifier(

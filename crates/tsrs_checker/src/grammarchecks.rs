@@ -3321,9 +3321,9 @@ impl Checker {
     pub(crate) fn check_grammar_statement_in_ambient_context(&mut self, node: P<Node>) -> bool {
         if node.flags().intersects(NodeFlags::Ambient) {
             // Find containing block which is either Block, ModuleBlock, SourceFile
-            let links = self.node_links.get(node);
+            let links = self.node_links.ensure(node);
             let parent = node.parent().unwrap();
-            if !links.has_reported_statement_in_ambient_context.get()
+            if !self.node_links[links].has_reported_statement_in_ambient_context.get()
                 && (ast::is_function_like(parent) || ast::is_accessor(parent))
             {
                 let reported = self.grammar_error_on_first_token(
@@ -3331,8 +3331,8 @@ impl Checker {
                     &diagnostics::AN_IMPLEMENTATION_CANNOT_BE_DECLARED_IN_AMBIENT_CONTEXTS,
                     &[],
                 );
-                links.has_reported_statement_in_ambient_context.set(reported);
-                return links.has_reported_statement_in_ambient_context.get();
+                self.node_links[links].has_reported_statement_in_ambient_context.set(reported);
+                return self.node_links[links].has_reported_statement_in_ambient_context.get();
             }
 
             // We are either parented by another statement, or some sort of block.
@@ -3344,16 +3344,16 @@ impl Checker {
                 || parent.kind() == Kind::ModuleBlock
                 || parent.kind() == Kind::SourceFile
             {
-                let links = self.node_links.get(parent);
+                let links = self.node_links.ensure(parent);
                 // Check if the containing block ever report this error
-                if !links.has_reported_statement_in_ambient_context.get() {
+                if !self.node_links[links].has_reported_statement_in_ambient_context.get() {
                     let reported = self.grammar_error_on_first_token(
                         node,
                         &diagnostics::STATEMENTS_ARE_NOT_ALLOWED_IN_AMBIENT_CONTEXTS,
                         &[],
                     );
-                    links.has_reported_statement_in_ambient_context.set(reported);
-                    return links.has_reported_statement_in_ambient_context.get();
+                    self.node_links[links].has_reported_statement_in_ambient_context.set(reported);
+                    return self.node_links[links].has_reported_statement_in_ambient_context.get();
                 }
             } else {
                 // We must be parented by a statement.  If so, there's no need

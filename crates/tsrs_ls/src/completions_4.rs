@@ -85,7 +85,7 @@ impl LanguageService {
     fn get_completion_item_details(
         &self,
         ctx: &Context,
-        program: &'static Program,
+        program: &Program,
         checker: &mut Checker,
         position: u32,
         file: P<SourceFile>,
@@ -865,7 +865,7 @@ pub(crate) fn get_jsdoc_parameter_completions(
         .count();
 
     let mut result = Vec::new();
-    let mut emit_context: Option<P<EmitContext>> = None;
+    let mut emit_context: Option<std::rc::Rc<EmitContext>> = None;
     for (param_index, &param) in fun.parameters().iter().enumerate() {
         if param_index < param_tag_count {
             // This parameter is already annotated.
@@ -982,7 +982,7 @@ pub(crate) fn get_jsdoc_parameter_completions(
 
 // completions.go:6269
 fn get_jsdoc_param_annotation(
-    emit_context: &mut Option<P<EmitContext>>,
+    emit_context: &mut Option<std::rc::Rc<EmitContext>>,
     param_name: &str,
     initializer: Option<P<Node>>,
     dot_dot_dot_token: Option<P<Node>>,
@@ -1032,7 +1032,7 @@ fn get_jsdoc_param_annotation(
                     );
                     if let Some(type_node) = type_node {
                         let emit_context =
-                            *emit_context.get_or_insert_with(printer::new_emit_context);
+                            emit_context.get_or_insert_with(printer::new_emit_context);
                         // !!! snippet p
                         let mut p = printer::new_printer(
                             PrinterOptions {
@@ -1044,7 +1044,7 @@ fn get_jsdoc_param_annotation(
                                 ..Default::default()
                             },
                             printer::PrintHandlers::default(),
-                            Some(emit_context),
+                            Some(std::rc::Rc::clone(emit_context)),
                         );
                         emit_context.set_emit_flags(type_node, EmitFlags::SingleLine);
                         let text = p.emit(type_node, Some(file));
@@ -1094,7 +1094,7 @@ fn get_jsdoc_param_name_with_initializer(param_name: &str, initializer: P<Node>)
 
 // completions.go:6360
 fn generate_jsdoc_param_tags_for_destructuring(
-    emit_context: &mut Option<P<EmitContext>>,
+    emit_context: &mut Option<std::rc::Rc<EmitContext>>,
     path: &str,
     pattern: P<Node>,
     initializer: Option<P<Node>>,
@@ -1138,7 +1138,7 @@ fn generate_jsdoc_param_tags_for_destructuring(
 
 // completions.go:6400
 fn js_doc_param_pattern_worker(
-    emit_context: &mut Option<P<EmitContext>>,
+    emit_context: &mut Option<std::rc::Rc<EmitContext>>,
     path: &str,
     pattern: P<Node>,
     initializer: Option<P<Node>>,
@@ -1212,7 +1212,7 @@ fn js_doc_param_pattern_worker(
 // We can't deeply annotate an array binding pattern.
 // completions.go:6469
 fn js_doc_param_element_worker(
-    emit_context: &mut Option<P<EmitContext>>,
+    emit_context: &mut Option<std::rc::Rc<EmitContext>>,
     path: &str,
     element: P<Node>,
     _initializer: Option<P<Node>>,
@@ -1324,7 +1324,6 @@ impl LanguageService {
         case_block: P<Node>,
         file: P<SourceFile>,
         position: u32,
-        program: &'static Program,
         c: &mut Checker,
     ) -> Result<Option<lsproto::CompletionItem>, lsproto::Error> {
         let clauses = case_block.as_case_block().clauses.nodes();
@@ -1337,13 +1336,10 @@ impl LanguageService {
             // Tolerate a nil import adder in untitled files.
             let mut import_adder: Option<Box<dyn ImportAdder>> = None;
             if !tspath::is_dynamic_file_name(file.file_name()) {
-                let view = self.get_prepared_auto_import_view(file, c)?;
+                let view = self.get_prepared_auto_import_view(file)?;
                 // Go checks the view for nil; a prepared view is never nil.
                 import_adder = Some(autoimport::new_import_adder(
                     ctx,
-                    program,
-                    c,
-                    file,
                     view,
                     self.format_options(),
                     Arc::clone(&self.converters),
@@ -1606,7 +1602,7 @@ fn entity_name_to_expression(entity_name: P<Node>, factory: &NodeFactory) -> P<N
 // completions.go:6785 (Go keeps `baseWriter` and `writer.ChangeTrackerWriter` as the same pointer; here the base
 // writer lives inside `writer`)
 pub(crate) struct SnippetPrinter {
-    pub(crate) emit_context: P<EmitContext>,
+    pub(crate) emit_context: std::rc::Rc<EmitContext>,
     printer: Printer,
     writer: SnippetEmitTextWriter,
     pub(crate) factory: NodeFactory,
@@ -1683,20 +1679,23 @@ fn is_safe_in_jsdoc_tag(text: &str) -> bool {
 // completions.go:6836
 pub(crate) fn create_snippet_printer(
     options: PrinterOptions,
-    emit_context: Option<P<EmitContext>>,
+    emit_context: Option<std::rc::Rc<EmitContext>>,
     escape_text: bool,
 ) -> SnippetPrinter {
     let emit_context = emit_context.unwrap_or_else(printer::new_emit_context);
     let base_writer =
         printer::new_change_tracker_writer(options.new_line.get_new_line_character(), None);
-    let printer =
-        printer::new_printer(options, base_writer.get_print_handlers(), Some(emit_context));
+    let printer = printer::new_printer(
+        options,
+        base_writer.get_print_handlers(),
+        Some(std::rc::Rc::clone(&emit_context)),
+    );
     let writer = SnippetEmitTextWriter { base: base_writer, escape_text, escapes: Vec::new() };
     SnippetPrinter {
+        factory: emit_context.factory.as_node_factory().clone(),
         emit_context,
         printer,
         writer,
-        factory: emit_context.factory.as_node_factory().clone(),
     }
 }
 

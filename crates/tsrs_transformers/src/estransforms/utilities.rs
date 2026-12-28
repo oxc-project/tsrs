@@ -10,7 +10,7 @@ use crate::*;
 
 // utilities.go:10
 pub(crate) fn convert_class_declaration_to_class_expression(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     node: P<Node>,
 ) -> P<Node> {
     let c = node.as_class_declaration();
@@ -28,7 +28,7 @@ pub(crate) fn convert_class_declaration_to_class_expression(
 
 // utilities.go:23
 pub(crate) fn create_not_null_condition(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     left: P<Node>,
     right: P<Node>,
     invert: bool,
@@ -68,7 +68,7 @@ pub(crate) fn create_not_null_condition(
 // utilities.go:55
 #[derive(Default)]
 pub struct SuperAccessState {
-    factory: OnceCell<&'static printer::NodeFactory>,
+    factory: OnceCell<printer::NodeFactory>,
 
     // Keeps track of property names accessed on super (`super.x`) within async functions.
     pub(crate) captured_super_properties: RefCell<Option<OrderedSet<String>>>,
@@ -82,7 +82,7 @@ pub struct SuperAccessState {
 }
 
 impl SuperAccessState {
-    fn factory(&self) -> &'static printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory {
         self.factory.get().unwrap()
     }
 
@@ -92,15 +92,15 @@ impl SuperAccessState {
 
     // utilities.go:69
     pub(crate) fn init_super_access_visitor(
-        &'static self,
-        emit_context: P<EmitContext>,
-        factory: &'static printer::NodeFactory,
+        self: &Rc<Self>,
+        emit_context: &EmitContext,
+        factory: &printer::NodeFactory,
     ) {
-        let _ = self.factory.set(factory);
-        let s = P::from_static(self);
-        let _ = self.super_access_visitor.set(emit_context.get().new_node_visitor(Rc::new(
-            move |_: &mut NodeVisitor, n: P<Node>| Some(s.visit_super_access_node(n)),
-        )));
+        let _ = self.factory.set(factory.clone());
+        let _ = self.super_access_visitor.set(
+            emit_context
+                .new_node_visitor(weak_visit(self, |s, n| Some(s.visit_super_access_node(n)))),
+        );
     }
 
     // visitSuperAccessNode walks the async/generator body and replaces super property/element

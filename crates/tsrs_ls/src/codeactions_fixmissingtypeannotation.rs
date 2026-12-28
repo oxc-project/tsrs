@@ -1655,7 +1655,9 @@ fn end_of_required_type_parameters(ch: &mut Checker, t: P<Type>) -> usize {
     if type_args.is_empty() {
         return 0;
     }
-    let Some(interface_type) = t.target().and_then(|target| target.try_as_interface_type()) else {
+    let target = t.target();
+    let Some(interface_type) = target.as_ref().and_then(|target| target.try_as_interface_type())
+    else {
         return type_args.len();
     };
     let type_params = interface_type.type_parameters();
@@ -1715,7 +1717,7 @@ fn type_to_string_for_diag(
     let mut p = printer::new_printer(
         printer::PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
         printer::PrintHandlers::default(),
-        Some(ct.emit_context),
+        Some(std::rc::Rc::clone(&ct.emit_context)),
     );
     let (mut writer, release) = printer::get_single_line_string_writer();
     p.write(type_node, Some(source_file), &mut writer, None);

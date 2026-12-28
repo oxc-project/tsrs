@@ -316,22 +316,6 @@ impl Census {
     }
 }
 
-pub(crate) fn rel_kind(c: &Checker, rel: P<crate::relater_types::Relation>) -> u8 {
-    if rel == c.assignable_relation {
-        0
-    } else if rel == c.comparable_relation {
-        1
-    } else if rel == c.subtype_relation {
-        2
-    } else if rel == c.strict_subtype_relation {
-        3
-    } else if rel == c.identity_relation {
-        4
-    } else {
-        5
-    }
-}
-
 const REL_NAMES: [&str; 6] =
     ["assignable", "comparable", "subtype", "strictSubtype", "identity", "other"];
 
@@ -454,8 +438,8 @@ impl CKey {
         match self {
             CKey::None => "-".to_string(),
             CKey::Root(root) => {
-                let node_part = root.node.get().map_or_default(node_label);
-                match root.alias.get().and_then(|a| a.symbol()) {
+                let node_part = root.node.map_or_default(node_label);
+                match root.alias.and_then(|a| a.symbol()) {
                     Some(s) => format!("alias {} | {node_part}", s.name()),
                     None => format!("(no alias) {node_part}"),
                 }

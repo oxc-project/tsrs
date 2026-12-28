@@ -319,7 +319,7 @@ fn new_resolution_state<'r>(
 ) -> ResolutionState<'r> {
     let mut state = ResolutionState {
         content_mapper_extensions: std::borrow::Cow::Borrowed(&resolver.extra_extensions),
-        content_mapper_file_matcher: resolver.content_mapper_file_matcher,
+        content_mapper_file_matcher: resolver.content_mapper_file_matcher.as_deref(),
         name: name.to_string(),
         containing_directory: containing_directory.to_string(),
         containing_directory_has_trailing_separator: false,
@@ -394,11 +394,10 @@ pub fn get_compiler_options_with_redirect(
     compiler_options
 }
 
-// `'h`: the host is borrowed for the resolver's life. Program and language-service resolvers hold a `'static`
-// host; config parsing builds short-lived resolvers on a host that lives on the caller's stack (issue #646).
+// Config parsing can borrow a stack host. A resolver that outlives the caller owns a share of its host.
 pub struct DefaultResolver<'h> {
     pub(crate) resolution_data: P<ResolutionData>,
-    host: &'h dyn ResolutionHost,
+    host: ResolverHost<'h>,
     // reportDiagnostic: DiagnosticReporter
     pub module_resolution_cache: ModuleResolutionCache,
     resolved_paths: Option<Box<SyncSet<&'static str>>>,
@@ -421,15 +420,34 @@ pub struct MappedProjectSources {
     pub extensions: Vec<String>,
 }
 
+/// A short-lived resolver can borrow a stack host. Resolvers handed to a worker or
+/// retained by an API context share ownership of the host for their entire lifetime.
+#[derive(Clone)]
+pub enum ResolverHost<'h> {
+    Borrowed(&'h dyn ResolutionHost),
+    Shared(Arc<dyn ResolutionHost>),
+}
+
+impl<'h> std::ops::Deref for ResolverHost<'h> {
+    type Target = dyn ResolutionHost + 'h;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Borrowed(host) => *host,
+            Self::Shared(host) => host.as_ref(),
+        }
+    }
+}
+
 pub struct ResolverOptions<'h> {
-    pub host: &'h dyn ResolutionHost,
+    pub host: ResolverHost<'h>,
     pub compiler_options: P<CompilerOptions>,
     pub typings_location: String,
     pub project_name: String,
     pub extra_extensions: Vec<String>,
     pub mapped_project_sources: Option<Arc<MappedProjectSources>>,
     /// Go `ContentMapperFileMatcher`: files of a registered extension that no mapper's include claims are skipped.
-    pub content_mapper_file_matcher: Option<&'static dyn ContentMapperFileMatcher>,
+    pub content_mapper_file_matcher: Option<Arc<dyn ContentMapperFileMatcher>>,
     pub package_json_cache: Option<P<InfoCache>>,
     /// Resolutions shared with other programs whose `module_resolution_inputs_key` matches.
     pub shared_module_resolution_cache: Option<Arc<SharedModuleResolutionCache>>,
@@ -440,6 +458,10 @@ impl<'h> ResolverOptions<'h> {
         host: &'h dyn ResolutionHost,
         compiler_options: P<CompilerOptions>,
     ) -> ResolverOptions<'h> {
+        Self::with_host(ResolverHost::Borrowed(host), compiler_options)
+    }
+
+    pub fn with_host(host: ResolverHost<'h>, compiler_options: P<CompilerOptions>) -> Self {
         ResolverOptions {
             host,
             compiler_options,
@@ -455,7 +477,7 @@ impl<'h> ResolverOptions<'h> {
 }
 
 pub fn new_resolver(opts: ResolverOptions<'_>) -> DefaultResolver<'_> {
-    let host = opts.host;
+    let host = opts.host.clone();
     let shared_module_resolution_cache = opts.shared_module_resolution_cache.clone();
     let mut resolver = DefaultResolver::new_from_resolution_data(new_resolution_data(opts), host);
     resolver.shared_module_resolution_cache = shared_module_resolution_cache;
@@ -474,7 +496,7 @@ impl<'h> DefaultResolver<'h> {
     // Go's `(*ResolutionData).NewResolver`.
     pub(crate) fn new_from_resolution_data(
         d: P<ResolutionData>,
-        host: &'h dyn ResolutionHost,
+        host: ResolverHost<'h>,
     ) -> DefaultResolver<'h> {
         DefaultResolver {
             resolution_data: d,
@@ -973,7 +995,7 @@ impl<'r> ResolutionState<'r> {
     ) -> ResolutionState<'r> {
         ResolutionState {
             content_mapper_extensions: std::borrow::Cow::Borrowed(&resolver.extra_extensions),
-            content_mapper_file_matcher: resolver.content_mapper_file_matcher,
+            content_mapper_file_matcher: resolver.content_mapper_file_matcher.as_deref(),
             resolver,
             tracer: None,
             name: String::new(),
@@ -1122,7 +1144,7 @@ impl<'r> ResolutionState<'r> {
     // This is used as a fallback after node_modules resolution fails, for declaration file lookups.
     // Returns nil if typeRoots is not configured or if no matching module is found in any typeRoot directory.
     fn resolve_from_type_root(&mut self) -> Option<Resolved> {
-        let compiler_options = self.compiler_options.get();
+        let compiler_options = self.compiler_options;
         let type_roots = compiler_options.type_roots.as_ref()?;
         for type_root in type_roots {
             let candidate = self.get_candidate_from_type_root(type_root);
@@ -1284,7 +1306,7 @@ impl<'r> ResolutionState<'r> {
             // !!! falsy check seems wrong?
             return continue_searching();
         }
-        let contents = scope.unwrap().contents.unwrap().get();
+        let contents = scope.unwrap().contents.unwrap();
         let Some(name) = contents.name.get_value() else {
             return continue_searching();
         };
@@ -1352,7 +1374,7 @@ impl<'r> ResolutionState<'r> {
             return continue_searching();
         }
         let scope_entry = scope.unwrap();
-        let contents = scope_entry.contents.unwrap().get();
+        let contents = scope_entry.contents.unwrap();
         if contents.imports.type_() != JSONValueType::Object {
             // !!! Old compiler only checks for undefined, but then assumes `imports` is an object if present.
             // Maybe should have a new diagnostic for imports of an invalid type. Also, array should be handled?
@@ -1396,7 +1418,8 @@ impl<'r> ResolutionState<'r> {
             return continue_searching();
         }
         let package_info = package_info.unwrap();
-        let exports = &package_info.contents.unwrap().get().exports;
+        let contents = package_info.contents.unwrap();
+        let exports = &contents.exports;
 
         if subpath == "." {
             let mut main_export = None;
@@ -1451,7 +1474,7 @@ impl<'r> ResolutionState<'r> {
         &mut self,
         extensions: Extensions,
         module_name: &str,
-        lookup_table: &'static OrderedMap<String, packagejson::ExportsOrImports>,
+        lookup_table: &OrderedMap<String, packagejson::ExportsOrImports>,
         scope: P<InfoCacheEntry>,
         is_imports: bool,
     ) -> Option<Resolved> {
@@ -1471,7 +1494,7 @@ impl<'r> ResolutionState<'r> {
             );
         }
 
-        let mut expanding_keys: Vec<&'static str> = Vec::with_capacity(lookup_table.len());
+        let mut expanding_keys: Vec<&str> = Vec::with_capacity(lookup_table.len());
         expanding_keys.extend(lookup_table.keys().filter_map(|key| {
             if key.matches('*').count() == 1 || key.ends_with('/') {
                 Some(key.as_str())
@@ -1539,7 +1562,7 @@ impl<'r> ResolutionState<'r> {
         module_name: &str,
         scope: P<InfoCacheEntry>,
         is_imports: bool,
-        target: &'static packagejson::ExportsOrImports,
+        target: &packagejson::ExportsOrImports,
         subpath: &str,
         is_pattern: bool,
         key: &str,
@@ -1771,7 +1794,7 @@ impl<'r> ResolutionState<'r> {
         if resolution_candidate_from_normalized(final_path).directory_only {
             return continue_searching();
         }
-        let compiler_options = self.compiler_options.get();
+        let compiler_options = self.compiler_options;
         let may_map_outputs = !self.is_config_lookup && !final_path.contains("/node_modules/");
         // Whether the target maps back to a source depends on the program's output directories and config file,
         // with or without them, so the resolution is not shared with other programs.
@@ -1874,7 +1897,7 @@ impl<'r> ResolutionState<'r> {
         &self,
         common_source_dir_guess: &str,
     ) -> Vec<String> {
-        let compiler_options = self.compiler_options.get();
+        let compiler_options = self.compiler_options;
         // Config file output paths are processed to be relative to the host's current directory, while
         // otherwise the paths are resolved relative to the common source dir the compiler puts together
         let current_dir = if compiler_options.config_file_path.is_empty() {
@@ -2146,7 +2169,7 @@ impl<'r> ResolutionState<'r> {
                 );
             }
             if !rest.is_empty() && info.exists() {
-                let version_paths = self.get_version_paths(info.contents.unwrap());
+                let version_paths = self.get_version_paths(info.contents.as_deref().unwrap());
                 if version_paths.exists() {
                     trace!(
                         self.tracer,
@@ -2291,7 +2314,7 @@ impl<'r> ResolutionState<'r> {
     }
 
     fn try_load_module_using_paths_if_eligible(&mut self) -> Option<Resolved> {
-        let compiler_options = self.compiler_options.get();
+        let compiler_options = self.compiler_options;
         if compiler_options.paths.as_ref().is_some_and(|p| !p.is_empty())
             && !tspath::path_is_relative(&self.name)
         {
@@ -2378,7 +2401,7 @@ impl<'r> ResolutionState<'r> {
     }
 
     fn try_load_module_using_root_dirs(&mut self) -> Option<Resolved> {
-        let compiler_options = self.compiler_options.get();
+        let compiler_options = self.compiler_options;
         let root_dirs: &[String] = compiler_options.root_dirs.as_deref().unwrap_or(&[]);
         if root_dirs.is_empty() {
             return continue_searching();
@@ -2895,7 +2918,7 @@ impl<'r> ResolutionState<'r> {
     // tsrs: Go picks the extension before the moduleSuffixes check; only the suffix lookup reads it, so it is picked
     // after the check, keeping the common lookup free of the extension scan.
     fn try_file(&mut self, file_name: &str, extension: &str) -> Option<String> {
-        let compiler_options = self.compiler_options.get();
+        let compiler_options = self.compiler_options;
         let module_suffixes: &[String] = compiler_options.module_suffixes.as_deref().unwrap_or(&[]);
         if module_suffixes.is_empty() {
             if self.try_file_lookup(file_name) {
@@ -2977,7 +3000,8 @@ impl<'r> ResolutionState<'r> {
             return None;
         }
         let stem = tspath::remove_extension(path, &extension);
-        let suffixes = self.compiler_options.get().module_suffixes.as_deref().unwrap_or_default();
+        let compiler_options = self.compiler_options;
+        let suffixes = compiler_options.module_suffixes.as_deref().unwrap_or_default();
         for index in 0..suffixes.len().max(1) {
             let suffix = suffixes.get(index).map_or("", String::as_str);
             let candidate = format!("{stem}{suffix}{extension}");
@@ -3063,10 +3087,11 @@ impl<'r> ResolutionState<'r> {
         package_info: Option<P<InfoCacheEntry>>,
     ) -> Option<Resolved> {
         let mut package_file = String::new();
-        let mut version_paths: Option<&'static VersionPaths> = None;
-        if package_info.exists() {
-            let info = package_info.unwrap();
-            version_paths = Some(self.get_version_paths(info.contents.unwrap()));
+        let mut version_paths = None;
+        if let Some(info) = package_info.as_deref()
+            && let Some(contents) = info.contents.as_deref()
+        {
+            version_paths = Some(self.get_version_paths(contents));
             if tspath::compare_paths(
                 candidate,
                 info.package_directory,
@@ -3258,7 +3283,7 @@ impl<'r> ResolutionState<'r> {
             return None;
         }
         let package_info = package_info.unwrap();
-        let contents = package_info.contents.unwrap().get();
+        let contents = package_info.contents.unwrap();
         if self.is_config_lookup {
             return self.get_package_json_path_field(
                 "tsconfig",
@@ -3367,7 +3392,7 @@ impl<'r> ResolutionState<'r> {
     ) -> PackageId {
         if package_info.exists() {
             let package_info = package_info.unwrap();
-            let package_json_content = package_info.contents.unwrap().get();
+            let package_json_content = package_info.contents.unwrap();
             if let Some(name) = package_json_content.name.get_value()
                 && let Some(version) = package_json_content.version.get_value()
             {
@@ -3378,8 +3403,8 @@ impl<'r> ResolutionState<'r> {
                     sub_module_name = tsrs_core::alloc_str(relative);
                 }
                 return PackageId {
-                    name: name.as_str(),
-                    version: version.as_str(),
+                    name: alloc_string(name),
+                    version: alloc_string(version),
                     sub_module_name,
                     peer_dependencies: alloc_string(
                         &self.read_package_json_peer_dependencies(package_info),
@@ -3394,7 +3419,8 @@ impl<'r> ResolutionState<'r> {
         &mut self,
         package_json_info: P<InfoCacheEntry>,
     ) -> String {
-        let peer_dependencies = &package_json_info.contents.unwrap().get().peer_dependencies;
+        let contents = package_json_info.contents.unwrap();
+        let peer_dependencies = &contents.peer_dependencies;
         let ok = self.validate_package_json_field("peerDependencies", peer_dependencies);
         if !ok || peer_dependencies.value.is_empty() {
             return String::new();
@@ -3415,7 +3441,8 @@ impl<'r> ResolutionState<'r> {
             let peer_package_json =
                 self.get_package_json_info(&resolve_path_for_module(&node_modules, name, true));
             if peer_package_json.exists() {
-                let version = &peer_package_json.unwrap().contents.unwrap().get().version.value;
+                let peer_contents = peer_package_json.unwrap().contents.unwrap();
+                let version = &peer_contents.version.value;
                 builder.push('+');
                 builder.push_str(name);
                 builder.push('@');
@@ -3502,15 +3529,15 @@ impl<'r> ResolutionState<'r> {
     }
 
     // Go passes `r.getTraceFunc()` to `PackageJson.GetVersionPaths`.
-    fn get_version_paths(&mut self, contents: P<PackageJson>) -> &'static VersionPaths {
+    fn get_version_paths<'a>(&mut self, contents: &'a PackageJson) -> &'a VersionPaths {
         match self.tracer.as_mut() {
             Some(t) => {
                 let mut trace = |m: &'static Message, args: &[String]| t.write_strings(m, args);
-                contents.get().get_version_paths(Some(
+                contents.get_version_paths(Some(
                     &mut trace as &mut dyn FnMut(&'static Message, &[String]),
                 ))
             }
-            None => contents.get().get_version_paths(None),
+            None => contents.get_version_paths(None),
         }
     }
 }

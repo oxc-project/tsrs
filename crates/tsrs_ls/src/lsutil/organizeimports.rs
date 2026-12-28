@@ -634,8 +634,10 @@ fn detect_named_import_organization_by_sort_worker(
     let mut named_imports_by_decl: Vec<&'static [P<Node>]> =
         Vec::with_capacity(import_decls_with_named.len());
     named_imports_by_decl.extend(import_decls_with_named.iter().map(|&imp| {
-        let clause = imp.as_import_declaration().import_clause.unwrap().as_import_clause();
-        let named_imports = clause.named_bindings.unwrap().as_named_imports();
+        let clause_node = imp.as_import_declaration().import_clause.unwrap();
+        let clause = clause_node.as_import_clause();
+        let named_imports_node = clause.named_bindings.unwrap();
+        let named_imports = named_imports_node.as_named_imports();
         named_imports.elements.nodes()
     }));
 

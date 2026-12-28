@@ -2,7 +2,7 @@
 // synthesized-node tests that only need the plain AST factory or the EmitContext factory.
 
 use tsrs_ast::*;
-use tsrs_core::tspath::Path;
+use tsrs_core::tspath::{ComparePathsOptions, Path};
 use tsrs_core::*;
 use tsrs_printer::emitcontext::*;
 use tsrs_printer::emitflags::*;
@@ -28,7 +28,7 @@ fn parse_type_script(text: &str, jsx: bool) -> P<SourceFile> {
 // Go emittestutil.CheckEmit: prints with LF newlines, trims the trailing newline, and checks that the output reparses
 // without diagnostics.
 fn check_emit(
-    emit_context: Option<P<EmitContext>>,
+    emit_context: Option<std::rc::Rc<EmitContext>>,
     file: P<SourceFile>,
     expected: &str,
 ) -> Result<(), String> {
@@ -895,6 +895,43 @@ fn test_omit_trailing_semicolon() {
 }
 
 #[test]
+fn write_borrows_outputs_for_one_call() {
+    // Keep the trait object's lifetime tied to this borrow. A writer may itself
+    // refer to caller-owned data.
+    fn write_file(
+        printer: &mut Printer,
+        file: P<SourceFile>,
+        writer: &mut dyn EmitTextWriter,
+        map: &mut SourceMapGenerator,
+    ) {
+        printer.write(file.as_node(), Some(file), writer, Some(map));
+    }
+    let mut printer = new_printer(
+        PrinterOptions {
+            source_map: true,
+            inline_sources: true,
+            new_line: NewLineKind::LF,
+            ..Default::default()
+        },
+        PrintHandlers::default(),
+        None,
+    );
+    for (text, jsx) in [("let a = 1;", false), ("let b = 2;", true)] {
+        let file = parse_type_script(text, jsx);
+        let mut writer = new_text_writer("\n", 0);
+        let mut map =
+            tsrs_sourcemap::new_generator("main.js", "/", "/", ComparePathsOptions::default());
+        write_file(&mut printer, file, &mut *writer, &mut map);
+        assert_eq!(writer.string(), format!("{text}\n"));
+        assert_eq!(map.sources(), &[file.file_name()]);
+        let raw = map.raw_source_map();
+        assert_eq!(raw.sources_content, Some(vec![Some(text.to_string())]));
+        assert_ne!(raw.mappings, "");
+        assert_eq!(printer.emit_source_file(file), writer.string());
+    }
+}
+
+#[test]
 fn test_writers_used_by_checker() {
     // The checker prints type nodes through `new_text_writer("", 0)` and `get_single_line_string_writer()`.
     let ec = new_emit_context();
@@ -935,7 +972,11 @@ fn test_synthetic_comments_with_and_without_source_file() {
         "unresolved",
         false, /*hasTrailingNewLine*/
     );
-    let mut p = new_printer(PrinterOptions::default(), PrintHandlers::default(), Some(ec));
+    let mut p = new_printer(
+        PrinterOptions::default(),
+        PrintHandlers::default(),
+        Some(std::rc::Rc::clone(&ec)),
+    );
     let mut writer = new_text_writer("", 0);
     p.write(any, Some(file), &mut writer, None);
     assert_eq!(writer.string(), "/*unresolved*/ any");
@@ -1048,9 +1089,10 @@ fn test_node_visitor_environment_hooks() {
     // hooks must be re-entrant (a RefCell borrow held across the visit callback panics here).
     let ec = new_emit_context();
     let file = parse_type_script("function f(a = 1, { b } = {}) {\n    return a;\n}", false);
+    let callback = std::rc::Rc::clone(&ec);
     let visit: VisitFn = std::rc::Rc::new(move |v, n| {
         if n.kind() == Kind::NumericLiteral {
-            ec.add_variable_declaration(ec.factory.new_temp_variable());
+            callback.add_variable_declaration(callback.factory.new_temp_variable());
             return Some(n);
         }
         v.visit_each_child(Some(n))
@@ -1066,5 +1108,75 @@ fn test_node_visitor_environment_hooks() {
     assert_eq!(
         text,
         "function f(a, _a) {\n    var _b;\n    if (a === void 0) { a = 1; }\n    var { b } = _a === void 0 ? {} : _a;\n    return a;\n}\n"
+    );
+}
+
+#[test]
+fn emit_context_is_released_after_its_last_visitor_and_printer() {
+    let context = new_emit_context();
+    let weak = std::rc::Rc::downgrade(&context);
+    let visitor = context.new_node_visitor(std::rc::Rc::new(|_, node| Some(node)));
+    let printer = new_printer(PrinterOptions::default(), PrintHandlers::default(), Some(context));
+    drop(printer);
+    assert!(weak.upgrade().is_some());
+    drop(visitor);
+    assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn source_map_can_borrow_an_original_source_owned_by_the_mapper() {
+    use std::rc::Rc;
+
+    struct Original {
+        name: String,
+        text: Rc<str>,
+        line_map: Vec<u32>,
+    }
+
+    impl tsrs_sourcemap::Source for Original {
+        fn text(&self) -> &str {
+            &self.text
+        }
+        fn file_name(&self) -> &str {
+            &self.name
+        }
+        fn ecma_line_map(&self) -> &[u32] {
+            &self.line_map
+        }
+    }
+
+    impl MapSourcePosition for Original {
+        fn map<'a>(
+            &'a self,
+            _source: SourceMapSource<'a>,
+            pos: u32,
+        ) -> Option<(SourceMapSource<'a>, u32)> {
+            Some((self, self.line_map[1] + pos))
+        }
+    }
+
+    let text = Rc::<str>::from("// original\nlet x = 1;");
+    let weak = Rc::downgrade(&text);
+    let original = Original {
+        name: "/original.ts".to_string(),
+        line_map: compute_ecma_line_starts(&text),
+        text,
+    };
+    let mut printer = new_printer(
+        PrinterOptions { source_map: true, inline_sources: true, ..Default::default() },
+        PrintHandlers { map_source_position: Some(Box::new(original)), ..Default::default() },
+        None,
+    );
+    let file = parse_type_script("let x = 1;", false);
+    let mut writer = new_text_writer("\n", 0);
+    let mut map =
+        tsrs_sourcemap::new_generator("main.js", "/", "/", ComparePathsOptions::default());
+    printer.write(file.as_node(), Some(file), &mut *writer, Some(&mut map));
+    drop(printer);
+    assert!(weak.upgrade().is_none());
+    assert_eq!(map.sources(), &[file.file_name(), "/original.ts"]);
+    assert_eq!(
+        map.raw_source_map().sources_content.unwrap()[1].as_deref(),
+        Some("// original\nlet x = 1;")
     );
 }

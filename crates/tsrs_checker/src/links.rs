@@ -1,62 +1,124 @@
+#![forbid(unsafe_code)]
+
 use crate::*;
-use std::sync::atomic::{AtomicU32, Ordering};
-use tsrs_core::{PKey, PSlot};
+use tsrs_core::PKey;
+
+/// Append-only pages bound the unused capacity of large stores. The first page grows
+/// on demand because most link kinds have few entries. Later pages never need to move
+/// earlier records, and only the final page can be partially filled.
+#[derive(Clone)]
+struct Records<V> {
+    pages: Vec<Vec<V>>,
+}
+
+// The low ten bits of a key address the page. Stop two entries short of
+// the boundary so an allocator with an eight-byte trailer can fit a page of
+// four-, eight- or sixteen-byte records in its 4, 8 or 16 KiB size class.
+// Keys are opaque, so skipping the last offsets keeps indexing a shift and
+// mask without storing or initializing any padding.
+const PAGE_STRIDE: usize = 1024;
+const RECORDS_PER_PAGE: usize = PAGE_STRIDE - 2;
+
+impl<V> Default for Records<V> {
+    fn default() -> Self {
+        Self { pages: Vec::new() }
+    }
+}
+
+impl<V> Records<V> {
+    #[inline]
+    fn push(&mut self, value: V) -> u32 {
+        let base = self.pages.len().saturating_sub(1) * PAGE_STRIDE;
+        if let Some(page) = self.pages.last_mut()
+            && page.len() < RECORDS_PER_PAGE
+            && page.len() < page.capacity()
+        {
+            let index = base + page.len();
+            page.push(value);
+            return index as u32;
+        }
+        self.grow_and_push(value)
+    }
+
+    #[cold]
+    fn grow_and_push(&mut self, value: V) -> u32 {
+        if self.pages.last().is_none_or(|page| page.len() == RECORDS_PER_PAGE) {
+            // Every index in the new page must fit in a link id.
+            assert!(self.pages.len() <= u32::MAX as usize / PAGE_STRIDE, "link index overflow");
+            let capacity = if self.pages.is_empty() { 4 } else { RECORDS_PER_PAGE };
+            self.pages.push(Vec::with_capacity(capacity));
+        } else {
+            // A fork clones only initialized values, so this capacity need not be a power of two.
+            let page = self.pages.last_mut().unwrap();
+            page.reserve_exact(page.len().min(RECORDS_PER_PAGE - page.len()));
+        }
+        let start = (self.pages.len() - 1) * PAGE_STRIDE;
+        let page = self.pages.last_mut().unwrap();
+        let index = start + page.len();
+        page.push(value);
+        index as u32
+    }
+
+    fn storage_bytes(&self) -> usize {
+        let directory = self.pages.capacity() * size_of::<Vec<V>>();
+        let Some(last) = self.pages.last() else {
+            return directory;
+        };
+        let full_pages = (self.pages.len() - 1) * RECORDS_PER_PAGE * size_of::<V>();
+        directory + full_pages + last.capacity() * size_of::<V>()
+    }
+}
+
+impl<V> std::ops::Index<usize> for Records<V> {
+    type Output = V;
+
+    #[inline]
+    fn index(&self, index: usize) -> &V {
+        &self.pages[index / PAGE_STRIDE][index % PAGE_STRIDE]
+    }
+}
+
+impl<V> std::ops::IndexMut<usize> for Records<V> {
+    #[inline]
+    fn index_mut(&mut self, index: usize) -> &mut V {
+        &mut self.pages[index / PAGE_STRIDE][index % PAGE_STRIDE]
+    }
+}
 
 /// Go `core.LinkStore` keyed by node or symbol identity.
 ///
-/// Most of the checker's link stores use this type; `SymbolReferenceLinkStore`, `NodeLinkStore`,
-/// `NodeValueLinkStore` (both Go `nodeLinkStore`), `SymbolArenaLinkStore` and `SymbolLinkStore` (both Go
-/// `symbolLinkStore`) below cover the rest. (The node builder's link stores use `tsrs_core::LinkStore`.) Values live
-/// in the arena, so `get` hands out a `Copy` pointer whose `Cell` fields are mutated in place.
-///
-/// Keyed by the key's identity like Go's `map[K]*V`. A slot is the key (`P::key`: its handle with compressed
-/// pointers, else its address) and the value's index (8 or 12 bytes, 4-aligned) instead of two pointers, and
-/// the values live in fixed-size arena chunks in first-access order (stable addresses, as before). 5.1M links
-/// in 26 stores on the private monorepo single.
-///
-/// Stable addresses: a chunk is never reallocated, freed or recycled, so a `P<V>` handed out stays valid for
-/// the store's lifetime. Callers rely on it: they keep links across accesses that create others, and
-/// `run_without_resolved_signature_caching` keeps them in a vector across a nested check.
-pub struct LinkStore<K: 'static, V: 'static> {
+/// Values live in checker-owned pages, indexed in first-access order. Growth can move them,
+/// so recursive checks save the key and borrow again to publish their result. No record can
+/// outlive its store. A fork takes an independent clone, including any mutable side objects.
+pub struct LinkStore<K: 'static, V> {
     slots: hashbrown::HashTable<LinkSlot>,
-    chunks: Vec<P<PSlot<V>>>, // first slot of each chunk
-    len: u32,
-    key: std::marker::PhantomData<P<K>>,
-    /// Shared graph: the frozen seed's store, read through; a record is copied on first `get`.
-    parent: Option<&'static LinkStore<K, V>>,
+    records: Records<V>,
+    key: std::marker::PhantomData<fn(P<K>)>,
 }
 
 #[repr(C, packed(4))]
 #[derive(Clone, Copy)]
 struct LinkSlot {
     key: PKey,
-    index: u32, // the value's position in `chunks`
+    index: u32,
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () =
-    assert!(std::mem::size_of::<LinkSlot>() == if tsrs_core::COMPRESSED_PTRS { 8 } else { 12 });
+const _: () = assert!(size_of::<LinkSlot>() == if tsrs_core::COMPRESSED_PTRS { 8 } else { 12 });
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<LinkSlot>() == 8);
+const _: () = assert!(size_of::<LinkSlot>() == 8);
 
-// Bound unused tails in short stores while keeping every allocated value at a stable address.
-// Measurements: notes/data-structure-redesigns.md.
-const LINK_CHUNK_SHIFT: u32 = 6;
-const LINK_CHUNK: usize = 1 << LINK_CHUNK_SHIFT;
-
-impl<K: 'static, V: 'static> Default for LinkStore<K, V> {
+impl<K, V> Default for LinkStore<K, V> {
     fn default() -> Self {
-        LinkStore {
+        Self {
             slots: hashbrown::HashTable::new(),
-            chunks: Vec::new(),
-            len: 0,
+            records: Records::default(),
             key: std::marker::PhantomData,
-            parent: None,
         }
     }
 }
 
-impl<K: 'static, V: 'static> LinkStore<K, V> {
+impl<K, V> LinkStore<K, V> {
     #[inline]
     fn hash(key: PKey) -> u64 {
         use std::hash::BuildHasher;
@@ -64,141 +126,69 @@ impl<K: 'static, V: 'static> LinkStore<K, V> {
     }
 
     #[inline]
-    fn address(key: P<K>) -> PKey {
-        key.key()
-    }
-
-    #[inline]
-    fn at(&self, index: u32) -> P<V> {
-        debug_assert!(index < self.len);
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "bounds checks on the three link-store lookups: +0.6% instructions, four checkers (notes/lint-paydown-compiler.md)"
-        )]
-        // SAFETY: every stored index is below `len`, and `chunks` holds `LINK_CHUNK` values per started chunk.
-        let chunk = unsafe { *self.chunks.get_unchecked((index >> LINK_CHUNK_SHIFT) as usize) };
-        // SAFETY: `chunk` is the first slot of a `LINK_CHUNK`-slot array, and the offset is below `LINK_CHUNK`.
-        unsafe { PSlot::nth(chunk, index as usize & (LINK_CHUNK - 1)) }
-    }
-
-    #[inline]
-    fn index(&self, key: P<K>) -> Option<u32> {
-        self.index_by_pkey(Self::address(key))
-    }
-
-    #[inline]
-    fn index_by_pkey(&self, key: PKey) -> Option<u32> {
+    fn index(&self, key: PKey) -> Option<u32> {
         self.slots.find(Self::hash(key), |slot| ({ slot.key }) == key).map(|slot| slot.index)
     }
 
     #[inline]
-    pub(crate) fn try_get(&self, key: P<K>) -> Option<P<V>> {
-        match self.index(key) {
-            Some(index) => Some(self.at(index)),
-            None => self.parent.filter(|_| tsrs_core::sharedgraph::COMPILED_IN)?.try_get(key),
-        }
+    pub(crate) fn try_get(&self, key: P<K>) -> Option<&V> {
+        Some(&self.records[self.index(key.key())? as usize])
     }
 
     #[inline]
     pub(crate) fn has(&self, key: P<K>) -> bool {
-        self.index(key).is_some()
-            || self
-                .parent
-                .filter(|_| tsrs_core::sharedgraph::COMPILED_IN)
-                .is_some_and(|p| p.has(key))
+        self.index(key.key()).is_some()
     }
 
-    /// Shared graph: an empty store that reads through to `self` (frozen).
     #[must_use]
-    pub(crate) fn fork(&'static self) -> Self {
-        LinkStore {
-            slots: hashbrown::HashTable::new(),
-            chunks: Vec::new(),
-            len: 0,
+    pub fn fork(&self) -> Self
+    where
+        V: Clone,
+    {
+        Self {
+            slots: self.slots.clone(),
+            records: self.records.clone(),
             key: std::marker::PhantomData,
-            parent: Some(self),
         }
     }
 }
 
-impl<K: 'static, V: Default + LinkCopy + 'static> LinkStore<K, V> {
-    /// Returns the links for `key`, creating them on first use. A hit is a probe and no call (so no saved
-    /// registers where this is inlined); the first access probes again in `create`.
+impl<K, V: Default> LinkStore<K, V> {
+    /// Returns the links for `key`, creating them on first use.
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub fn get(&mut self, key: impl Into<Option<P<K>>>) -> P<V> {
-        // Go pointer keys may be nil; zero is never an arena handle or address.
-        let key = key.into().map_or(0, Self::address);
-        match self.index_by_pkey(key) {
-            Some(index) => self.at(index),
-            None => self.create(key),
-        }
+    pub fn get(&mut self, key: impl Into<Option<P<K>>>) -> &mut V {
+        let id = self.ensure(key);
+        &mut self[id]
     }
 
-    /// `get` of a key without links.
+    #[inline]
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    pub(crate) fn ensure(&mut self, key: impl Into<Option<P<K>>>) -> LinkId<V> {
+        // Go pointer keys may be nil. Zero is never an arena handle or address.
+        let key = key.into().map_or(0, P::key);
+        let index = self.index(key).unwrap_or_else(|| self.create(key, V::default()));
+        LinkId::new(index, false)
+    }
+
+    /// The caller is publishing a newly created symbol for the first time.
+    #[inline]
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    pub(crate) fn insert_new(&mut self, key: P<K>, value: V) {
+        debug_assert!(self.index(key.key()).is_none());
+        self.create(key.key(), value);
+    }
+
     #[cfg_attr(feature = "site-counts", track_caller)]
     #[inline(never)]
-    fn create(&mut self, key: PKey) -> P<V> {
+    fn create(&mut self, key: PKey, value: V) -> u32 {
         crate::sitecount::hit("links", std::any::type_name::<V>());
-        let index = self.len;
+        let index = self.records.push(value);
         self.slots
             .insert_unique(Self::hash(key), LinkSlot { key, index }, |slot| Self::hash(slot.key));
-        if (index as usize).is_multiple_of(LINK_CHUNK) {
-            self.chunks.push(PSlot::first(alloc_vec(
-                std::iter::repeat_with(|| PSlot(V::default())).take(LINK_CHUNK).collect(),
-            )));
-        }
-        self.len += 1;
-        if let Some(frozen) = self
-            .parent
-            .filter(|_| tsrs_core::sharedgraph::COMPILED_IN)
-            .and_then(|p| p.index_by_pkey(key).map(|i| p.at(i)))
-        {
-            self.at(index).copy_link_from(&frozen);
-        }
-        self.at(index)
+        index
     }
 }
-
-/// Shared graph: how a fork copies a link record of the frozen seed into its own store on first access.
-///
-/// Records made only of `Cell`s copy bitwise (`bitwise_link_copy!`); records that own or point to mutable
-/// side objects copy those too.
-pub trait LinkCopy {
-    fn copy_link_from(&self, frozen: &Self);
-}
-
-/// Bitwise copy of a record of `Cell`s.
-///
-/// # Safety
-/// `V` holds only `Cell`s of `Copy` values with no pointer to a mutable side object of its own.
-pub unsafe fn copy_cells_bitwise<V>(dst: &V, src: &V) {
-    const { assert!(!std::mem::needs_drop::<V>()) };
-    // SAFETY: the caller's contract: every byte of `V` is inside a `Cell`, so writing through `dst` is a `Cell` write;
-    // `src` and `dst` are distinct records (the frozen seed's and this checker's).
-    unsafe {
-        std::ptr::copy_nonoverlapping(
-            std::ptr::from_ref(src).cast::<u8>(),
-            std::ptr::from_ref(dst).cast::<u8>().cast_mut(),
-            std::mem::size_of::<V>(),
-        );
-    };
-}
-
-#[macro_export]
-macro_rules! bitwise_link_copy {
-    ($($t:ty),* $(,)?) => {
-        $(impl $crate::links::LinkCopy for $t {
-            #[inline]
-            fn copy_link_from(&self, frozen: &Self) {
-                // SAFETY: a record of `Cell`s of `Copy` values (listed by hand in links.rs).
-                unsafe { $crate::links::copy_cells_bitwise(self, frozen) }
-            }
-        })*
-    };
-}
-
-bitwise_link_copy!(Cell<u64>, Cell<u32>, Cell<Option<P<Symbol>>>);
 
 /// Go `symbolReferenceLinks` (`core.LinkStore[*ast.Symbol, SymbolReferenceLinks]`).
 ///
@@ -219,7 +209,7 @@ pub struct SymbolReferenceLinkStore {
 impl SymbolReferenceLinkStore {
     /// Shared graph: a copy (the slots are heap data of the frozen seed checker).
     #[must_use]
-    pub(crate) fn fork(&'static self) -> Self {
+    pub(crate) fn fork(&self) -> Self {
         SymbolReferenceLinkStore {
             slots: self.slots.clone(),
             last_key: 0,
@@ -289,179 +279,87 @@ impl SymbolReferenceLinkStore {
     }
 }
 
-/// Links keyed by a node/symbol id (Go `PagedLinkStore`-backed stores).
+/// Links keyed by the 31-bit node or symbol id (Go `PagedLinkStore`).
 ///
-/// Like Go, the id is looked up by indexing, not hashing: a group of `ID_GROUP` consecutive ids holds 2 bytes
-/// per id (the slot's offset from the group's first slot, 0 = no links), found through a vector indexed by
-/// group number (one `Option<P<IdGroup>>` per group of the id space below the highest id seen). The groups
-/// and the values live in the arena (the values in fixed-size chunks, in first-access order). Stable
-/// addresses: chunks are never reallocated, freed or recycled, so a `P<V>` stays valid for the store's
-/// lifetime (`value_symbol_links` callers keep links across other accesses).
-///
-/// Node and symbol ids come from process-wide counters in per-thread blocks of 1,024, so with several
-/// checkers one checker's links are dense in its own blocks and spread thinly over the other checkers' (every
-/// checker touches most lib symbols, whichever checker numbered them). Groups are small (128 ids, 264 bytes)
-/// so that a thinly used block costs little: the 1,024-id pages they replace were 14% full on vscode at 64
-/// checkers, and the ids-to-slots tables took 3.3 MB per checker (notes/mem-64.md). A group whose offsets
-/// outgrow 16 bits (a link made more than 65,535 links after the group's first) gets a 4-byte-per-id dense
-/// form, as the narrow pages did.
-///
-/// An id is the 31 bits `split_raw_id` leaves of a stored id word, so every id takes the indexed path. (Go
-/// stops at 16M ids and hashes the ones above; a program past 16M paid for that hash on every lookup,
-/// notes/perf-dense-link-id-cap.md.) The index grows to the highest id its checker has seen: 4 bytes per 128
-/// ids, 64 MiB at the top of the range, which only 2^31 symbols reach.
-pub struct IdLinkStore<V: 'static> {
-    pub index: Vec<Option<P<IdGroup>>>,
-    chunks: Vec<P<PSlot<V>>>, // first slot of each chunk
-    len: u32,
-    /// Shared graph: as `LinkStore::parent`.
-    parent: Option<&'static IdLinkStore<V>>,
+/// Each group of 128 ids stores two-byte offsets from its first slot. A group touched again
+/// more than 65,535 keys later promotes only new entries to four-byte slots.
+#[derive(Clone)]
+pub struct IdLinkStore<V> {
+    pub index: Vec<Option<Box<IdGroup>>>,
+    records: Records<V>,
+    group_bytes: usize,
 }
 
-/// Slots as `slot - before` (0 = no links); `before` is one less than the first slot the group got (wrapping; slots
-/// only grow). When an offset does not fit, `dense` points at the 4-byte form (`slot + 1`, 0 = no links), which takes
-/// every later link; the offsets already in `slots` stay as they are and still name their slots.
-#[repr(C)]
-#[expect(
-    clippy::too_long_first_doc_paragraph,
-    reason = "Public for the integration tests; the comment keeps its upstream wording."
-)]
+/// Each non-zero slot stores `slot - before`. The dense table stores `slot + 1`.
+#[derive(Clone)]
 pub struct IdGroup {
     before: u32,
-    pub dense: Cell<Option<P<[Cell<u32>; ID_GROUP]>>>,
-    slots: [Cell<u16>; ID_GROUP],
+    pub dense: Option<Box<[u32; ID_GROUP]>>,
+    slots: [u16; ID_GROUP],
 }
 
-#[cfg(target_pointer_width = "64")]
-const _: () =
-    assert!(std::mem::size_of::<IdGroup>() == if tsrs_core::COMPRESSED_PTRS { 264 } else { 272 });
-#[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<IdGroup>() == 264);
-
 /// Preserves the configuration entry point used by embedders.
-///
-/// Kept for embedders (tsrslint) and the pool, which chose sparse id pages for multi-checker runs: the groups
-/// above made the sparse form unnecessary, so these are inert and `TSRS_SPARSE_ID_PAGES` is ignored.
 pub fn set_multiple_checkers(_multiple: bool) {}
 
 /// See `set_multiple_checkers`.
 pub fn set_sparse_id_pages(_on: bool) {}
 
-const ID_LINK_CHUNK_SHIFT: u32 = 12;
-const ID_LINK_CHUNK: usize = 1 << ID_LINK_CHUNK_SHIFT;
 const ID_GROUP_SHIFT: u32 = 7;
 const ID_GROUP: usize = 1 << ID_GROUP_SHIFT;
 
-impl<V: 'static> Default for IdLinkStore<V> {
+impl<V> Default for IdLinkStore<V> {
     fn default() -> Self {
-        IdLinkStore { index: Vec::new(), chunks: Vec::new(), len: 0, parent: None }
+        Self { index: Vec::new(), records: Records::default(), group_bytes: 0 }
     }
 }
 
-impl<V: 'static> IdLinkStore<V> {
-    #[inline]
-    fn at(&self, slot: u32) -> P<V> {
-        debug_assert!(slot < self.len);
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "measured with the other link-store lookups (see LinkStore::at)"
-        )]
-        // SAFETY: every stored slot is below `len`; chunks hold `ID_LINK_CHUNK` values per started chunk.
-        unsafe {
-            PSlot::nth(
-                *self.chunks.get_unchecked((slot >> ID_LINK_CHUNK_SHIFT) as usize),
-                slot as usize & (ID_LINK_CHUNK - 1),
-            )
-        }
-    }
-
+impl<V> IdLinkStore<V> {
     #[inline]
     fn slot(&self, id: u32) -> Option<u32> {
-        let group = (*self.index.get((id >> ID_GROUP_SHIFT) as usize)?)?;
+        let group = self.index.get((id >> ID_GROUP_SHIFT) as usize)?.as_ref()?;
         let i = id as usize & (ID_GROUP - 1);
-        // A nonzero offset stays right after the group turns dense (`IdGroup`), so only a zero needs the dense form.
-        match group.slots[i].get() {
-            0 => Self::dense_slot(group.dense.get()?, i),
-            offset => Some(group.before.wrapping_add(offset as u32)),
+        match group.slots[i] {
+            0 => group.dense.as_ref()?[i].checked_sub(1),
+            offset => Some(group.before.wrapping_add(u32::from(offset))),
         }
     }
 
-    /// Inline: a call here would make every caller that inlines `slot` save registers on its hit path
-    /// (`get_type_of_symbol`'s cached-type return).
     #[inline]
-    fn dense_slot(dense: P<[Cell<u32>; ID_GROUP]>, i: usize) -> Option<u32> {
-        dense[i].get().checked_sub(1)
-    }
-
-    #[inline]
-    pub fn try_get(&self, id: u32) -> Option<P<V>> {
-        match self.slot(id) {
-            Some(slot) => Some(self.at(slot)),
-            None => self.parent.filter(|_| tsrs_core::sharedgraph::COMPILED_IN)?.try_get(id),
-        }
-    }
-
-    /// Shared graph: an empty store that reads through to `self` (frozen).
-    #[must_use]
-    fn fork(&'static self) -> Self {
-        IdLinkStore { parent: Some(self), ..Self::default() }
+    pub fn try_get(&self, id: u32) -> Option<&V> {
+        Some(&self.records[self.slot(id)? as usize])
     }
 }
 
-impl<V: Default + LinkCopy + 'static> IdLinkStore<V> {
+impl<V: Default> IdLinkStore<V> {
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub fn get(&mut self, id: u32) -> P<V> {
-        if let Some(slot) = self.slot(id) {
-            return self.at(slot);
-        }
-        self.create(id)
+    pub fn get(&mut self, id: u32) -> &V {
+        let slot = self.slot(id).unwrap_or_else(|| self.create(id, V::default()));
+        &self.records[slot as usize]
     }
 
     #[inline(never)]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    fn create(&mut self, id: u32) -> P<V> {
+    fn create(&mut self, id: u32, value: V) -> u32 {
         crate::sitecount::hit("links", std::any::type_name::<V>());
-        let slot = self.len;
-        if (slot as usize).is_multiple_of(ID_LINK_CHUNK) {
-            self.chunks.push(PSlot::first(alloc_vec(
-                std::iter::repeat_with(|| PSlot(V::default())).take(ID_LINK_CHUNK).collect(),
-            )));
-        }
-        self.len += 1;
+        let slot = self.records.push(value);
         let group_index = (id >> ID_GROUP_SHIFT) as usize;
         grow_index(&mut self.index, group_index);
         let i = id as usize & (ID_GROUP - 1);
-        let group = *self.index[group_index].get_or_insert_with(|| {
-            P::new(IdGroup {
-                before: slot.wrapping_sub(1),
-                dense: Cell::new(None),
-                slots: [const { Cell::new(0) }; ID_GROUP],
-            })
+        let group = self.index[group_index].get_or_insert_with(|| {
+            self.group_bytes += size_of::<IdGroup>();
+            Box::new(IdGroup { before: slot.wrapping_sub(1), dense: None, slots: [0; ID_GROUP] })
         });
-        if let Some(dense) = group.dense.get() {
-            dense[i].set(slot + 1);
+        if let Ok(offset) = u16::try_from(slot.wrapping_sub(group.before)) {
+            group.slots[i] = offset;
         } else {
-            match u16::try_from(slot.wrapping_sub(group.before)) {
-                Ok(offset) if offset != 0 => group.slots[i].set(offset),
-                _ => {
-                    let dense: [Cell<u32>; ID_GROUP] = std::array::from_fn(|j| {
-                        Cell::new(match group.slots[j].get() {
-                            0 => 0,
-                            offset => group.before.wrapping_add(offset as u32) + 1,
-                        })
-                    });
-                    dense[i].set(slot + 1);
-                    group.dense.set(Some(P::new(dense)));
-                }
-            }
+            let dense = group.dense.get_or_insert_with(|| {
+                self.group_bytes += size_of::<[u32; ID_GROUP]>();
+                Box::new([0; ID_GROUP])
+            });
+            dense[i] = slot + 1;
         }
-        if let Some(frozen) =
-            self.parent.filter(|_| tsrs_core::sharedgraph::COMPILED_IN).and_then(|p| p.try_get(id))
-        {
-            self.at(slot).copy_link_from(&frozen);
-        }
-        self.at(slot)
+        slot
     }
 }
 
@@ -477,108 +375,66 @@ fn grow_index<T>(index: &mut Vec<Option<T>>, at: usize) {
     }
 }
 
-/// Links keyed by a node or symbol id whose value is small (a 4-byte handle), stored in the table itself: no
-/// slot, no offset, no separate value chunk.
-///
-/// Ids map through two levels that follow the per-thread id blocks of 1,024 (`ast::use_id_blocks`):
-/// `blocks[id >> 10]` points at an arena table of 32 group pointers, and a group is an arena array of 32
-/// values (`[V; 32]`, 128 bytes for a 4-byte `V`), allocated on the first access to one of its ids and
-/// default (unset) until written. A checker's own id blocks fill their groups; the blocks other checkers
-/// numbered get a 128-byte table and only the groups they touch (notes/mem-dense-link-tables.md: 0.98 / 0.67
-/// of a group's ids have links at 1 / 32 checkers on vscode, against 0.98 / 0.41 for 128-id groups).
-///
-/// Stable addresses: groups and tables are arena objects that are never freed, moved or recycled (like
-/// `IdLinkStore`'s groups and chunks), so a value handed out stays where it is for the store's lifetime.
-/// Callers keep the reference across later accesses that create other links (`get_resolved_symbol` holds it
-/// across `resolve_name`). Values are handed out as `&'static V`, not `P<V>`: a cell of a 4-byte value is
-/// 4-aligned, and a `P` handle names 8-byte units.
-///
-/// Unlike `IdLinkStore`, the store cannot tell an id whose links were never created from one whose links are
-/// unset: both read as `V::default()`. That is the same answer for every reader of a value whose fields are
-/// all unset by default (`SymbolNodeLinks`).
-///
-/// Ids are 31 bits, as `IdLinkStore`'s; the block index takes 4 bytes per 1,024 ids, 8 MiB at the top of the range.
-pub struct InlineIdStore<V: 'static> {
-    blocks: Vec<Option<P<InlineBlock<V>>>>,
-    /// Shared graph: the frozen seed's store; a new group starts as a copy of the parent's group.
-    parent: Option<&'static InlineIdStore<V>>,
+/// Small records that treat a missing id as unset. Each 1024-id block stores up to 32 groups,
+/// allocating a group only on its first write.
+#[derive(Clone)]
+pub struct InlineIdStore<V> {
+    blocks: Vec<Option<Box<InlineBlock<V>>>>,
+    block_bytes: usize,
 }
 
 const INLINE_GROUP_SHIFT: u32 = 5;
 const INLINE_GROUP: usize = 1 << INLINE_GROUP_SHIFT;
-/// One second-level table per id block (`ast::use_id_blocks` takes 1,024 ids at a time).
 const INLINE_BLOCK_SHIFT: u32 = 10;
 const INLINE_BLOCK_GROUPS: usize = 1 << (INLINE_BLOCK_SHIFT - INLINE_GROUP_SHIFT);
 
 type InlineGroup<V> = [V; INLINE_GROUP];
-type InlineBlock<V> = [Cell<Option<P<InlineGroup<V>>>>; INLINE_BLOCK_GROUPS];
+type InlineBlock<V> = [Option<Box<InlineGroup<V>>>; INLINE_BLOCK_GROUPS];
 
-impl<V: 'static> Default for InlineIdStore<V> {
+impl<V> Default for InlineIdStore<V> {
     fn default() -> Self {
-        InlineIdStore { blocks: Vec::new(), parent: None }
+        Self { blocks: Vec::new(), block_bytes: 0 }
     }
 }
 
-impl<V: 'static> InlineIdStore<V> {
-    /// The id's value in this store's own groups, without the parent's.
+impl<V> InlineIdStore<V> {
     #[inline]
-    fn own(&self, id: u32) -> Option<&'static V> {
-        let block = (*self.blocks.get((id >> INLINE_BLOCK_SHIFT) as usize)?)?;
+    pub fn try_get(&self, id: u32) -> Option<&V> {
+        let block = self.blocks.get((id >> INLINE_BLOCK_SHIFT) as usize)?.as_ref()?;
         let group =
-            block.get()[(id >> INLINE_GROUP_SHIFT) as usize & (INLINE_BLOCK_GROUPS - 1)].get()?;
-        Some(&group.get()[id as usize & (INLINE_GROUP - 1)])
-    }
-
-    #[inline]
-    pub fn try_get(&self, id: u32) -> Option<&'static V> {
-        match self.own(id) {
-            Some(v) => Some(v),
-            None => self.parent.filter(|_| tsrs_core::sharedgraph::COMPILED_IN)?.try_get(id),
-        }
-    }
-
-    /// Shared graph: an empty store that reads through to `self` (frozen).
-    #[must_use]
-    fn fork(&'static self) -> Self {
-        InlineIdStore { blocks: Vec::new(), parent: Some(self) }
+            block[(id >> INLINE_GROUP_SHIFT) as usize & (INLINE_BLOCK_GROUPS - 1)].as_ref()?;
+        Some(&group[id as usize & (INLINE_GROUP - 1)])
     }
 }
 
-impl<V: Default + LinkCopy + 'static> InlineIdStore<V> {
+impl<V: Default> InlineIdStore<V> {
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub fn get(&mut self, id: u32) -> &'static V {
-        if let Some(value) = self.own(id) {
-            return value;
+    pub fn get(&mut self, id: u32) -> &V {
+        let b = (id >> INLINE_BLOCK_SHIFT) as usize;
+        let g = (id >> INLINE_GROUP_SHIFT) as usize & (INLINE_BLOCK_GROUPS - 1);
+        if self.blocks.get(b).and_then(Option::as_ref).is_none_or(|block| block[g].is_none()) {
+            return self.create(id);
         }
-        self.create(id)
+        self.try_get(id).unwrap()
     }
 
-    /// The value of an id whose group does not exist yet: allocates the block table and the group.
     #[inline(never)]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    fn create(&mut self, id: u32) -> &'static V {
+    fn create(&mut self, id: u32) -> &V {
         crate::sitecount::hit("links", std::any::type_name::<V>());
         let b = (id >> INLINE_BLOCK_SHIFT) as usize;
         grow_index(&mut self.blocks, b);
-        let block =
-            *self.blocks[b].get_or_insert_with(|| P::new(std::array::from_fn(|_| Cell::new(None))));
-        let cell = &block.get()[(id >> INLINE_GROUP_SHIFT) as usize & (INLINE_BLOCK_GROUPS - 1)];
-        let group: P<InlineGroup<V>> = P::new(std::array::from_fn(|_| V::default()));
-        if let Some(p) = self.parent.filter(|_| tsrs_core::sharedgraph::COMPILED_IN) {
-            let first = id & !(INLINE_GROUP as u32 - 1);
-            if let Some(frozen) = p.own(first) {
-                let frozen_group: &'static [V] = std::slice::from_ref(frozen);
-                // SAFETY: `frozen` is the first value of the parent's group array of INLINE_GROUP values.
-                let frozen_group =
-                    unsafe { std::slice::from_raw_parts(frozen_group.as_ptr(), INLINE_GROUP) };
-                for (dst, src) in group.get().iter().zip(frozen_group) {
-                    dst.copy_link_from(src);
-                }
-            }
-        }
-        cell.set(Some(group));
-        &group.get()[id as usize & (INLINE_GROUP - 1)]
+        let block = self.blocks[b].get_or_insert_with(|| {
+            self.block_bytes += size_of::<InlineBlock<V>>();
+            Box::new(std::array::from_fn(|_| None))
+        });
+        let group = block[(id >> INLINE_GROUP_SHIFT) as usize & (INLINE_BLOCK_GROUPS - 1)]
+            .get_or_insert_with(|| {
+                self.block_bytes += size_of::<InlineGroup<V>>();
+                Box::new(std::array::from_fn(|_| V::default()))
+            });
+        &group[id as usize & (INLINE_GROUP - 1)]
     }
 }
 
@@ -643,7 +499,7 @@ pub struct SplitIdStore<K: IdKey, S> {
 pub type NodeLinkStore<V> = SplitIdStore<Node, InlineIdStore<V>>;
 /// As `NodeLinkStore`, for symbols. Its one user, `merged_symbols`, holds a 4-byte symbol handle per symbol.
 pub type SymbolLinkStore<V> = SplitIdStore<Symbol, InlineIdStore<V>>;
-/// Values in arena chunks, handed out as `P<V>` (`IdLinkStore`).
+/// Symbol values indexed by id in first-access order.
 pub type SymbolArenaLinkStore<V> = SplitIdStore<Symbol, IdLinkStore<V>>;
 
 impl<K: IdKey, S: Default> Default for SplitIdStore<K, S> {
@@ -672,33 +528,35 @@ impl<K: IdKey, S> SplitIdStore<K, S> {
 }
 
 impl<K: IdKey, V: 'static> SplitIdStore<K, InlineIdStore<V>> {
-    /// Shared graph: see `InlineIdStore::fork`.
     #[must_use]
-    pub fn fork(&'static self) -> Self {
+    pub fn fork(&self) -> Self
+    where
+        V: Clone,
+    {
         SplitIdStore {
             generator: K::Generator::default(),
-            block_store: self.block_store.fork(),
-            ordinary_store: self.ordinary_store.fork(),
+            block_store: self.block_store.clone(),
+            ordinary_store: self.ordinary_store.clone(),
         }
     }
 
     /// `None` if no id of the key's group of 32 has links yet; otherwise the key's value, unset if the key itself
     /// never had links (`InlineIdStore`).
     #[inline]
-    pub fn try_get(&self, key: P<K>) -> Option<&'static V> {
+    pub fn try_get(&self, key: P<K>) -> Option<&V> {
         self.try_get_raw(K::raw_id(&self.generator, key))
     }
 
     /// `try_get` for a non-zero id word already loaded from the key.
     #[inline]
-    pub(crate) fn try_get_raw(&self, raw: u32) -> Option<&'static V> {
+    pub(crate) fn try_get_raw(&self, raw: u32) -> Option<&V> {
         let (store, id) = self.store(raw);
         store.try_get(id)
     }
 
     /// `try_get` that returns `None` for a key without an id instead of assigning one (no side effect).
     #[inline]
-    pub fn try_get_if_id_assigned(&self, key: P<K>) -> Option<&'static V> {
+    pub fn try_get_if_id_assigned(&self, key: P<K>) -> Option<&V> {
         match K::assigned_raw_id(key) {
             0 => None,
             raw => self.try_get_raw(raw),
@@ -706,29 +564,31 @@ impl<K: IdKey, V: 'static> SplitIdStore<K, InlineIdStore<V>> {
     }
 }
 
-impl<K: IdKey, V: Default + LinkCopy + 'static> SplitIdStore<K, InlineIdStore<V>> {
-    /// The key's links, created on first use. The reference stays valid for the store's lifetime (`InlineIdStore`).
+impl<K: IdKey, V: Default> SplitIdStore<K, InlineIdStore<V>> {
+    /// The key's links, created on first use.
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub fn get(&mut self, key: P<K>) -> &'static V {
+    pub fn get(&mut self, key: P<K>) -> &V {
         let (store, id) = self.store_mut(K::raw_id(&self.generator, key));
         store.get(id)
     }
 }
 
 impl<K: IdKey, V: 'static> SplitIdStore<K, IdLinkStore<V>> {
-    /// Shared graph: see `IdLinkStore::fork`.
     #[must_use]
-    pub(crate) fn fork(&'static self) -> Self {
+    pub(crate) fn fork(&self) -> Self
+    where
+        V: Clone,
+    {
         SplitIdStore {
             generator: K::Generator::default(),
-            block_store: self.block_store.fork(),
-            ordinary_store: self.ordinary_store.fork(),
+            block_store: self.block_store.clone(),
+            ordinary_store: self.ordinary_store.clone(),
         }
     }
 
     #[inline]
-    pub(crate) fn try_get(&self, key: P<K>) -> Option<P<V>> {
+    pub(crate) fn try_get(&self, key: P<K>) -> Option<&V> {
         let (store, id) = self.store(K::raw_id(&self.generator, key));
         store.try_get(id)
     }
@@ -736,7 +596,7 @@ impl<K: IdKey, V: 'static> SplitIdStore<K, IdLinkStore<V>> {
     /// `try_get` that returns `None` for a key without an id instead of assigning one (no side effect, no call:
     /// for fast paths whose fallback does the `get`).
     #[inline]
-    pub fn try_get_if_id_assigned(&self, key: P<K>) -> Option<P<V>> {
+    pub fn try_get_if_id_assigned(&self, key: P<K>) -> Option<&V> {
         let raw = K::assigned_raw_id(key);
         if raw == 0 {
             return None;
@@ -746,225 +606,59 @@ impl<K: IdKey, V: 'static> SplitIdStore<K, IdLinkStore<V>> {
     }
 }
 
-impl<K: IdKey, V: Default + LinkCopy + 'static> SplitIdStore<K, IdLinkStore<V>> {
+impl<K: IdKey, V: Default> SplitIdStore<K, IdLinkStore<V>> {
+    /// Publish the complete record for a fresh key before passing it to another checker operation.
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub fn get(&mut self, key: P<K>) -> P<V> {
+    pub(crate) fn insert_new(&mut self, key: P<K>, value: V) {
+        let (store, id) = self.store_mut(K::raw_id(&self.generator, key));
+        debug_assert!(store.slot(id).is_none());
+        store.create(id, value);
+    }
+
+    #[inline]
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    pub fn get(&mut self, key: P<K>) -> &V {
         let (store, id) = self.store_mut(K::raw_id(&self.generator, key));
         store.get(id)
     }
 }
 
-/// Go's `valueSymbolLinks`.
-///
-/// A symbol that this checker has made has its links in front of it, so that a read of its type is a test and a load.
-/// Other symbols have them in a table by id (notes/perf-links-beside-symbols.md).
-///
-/// A symbol gets its id when its links are first asked for, as in Go, where the id is their key.
-pub struct ValueLinkStore {
-    /// This checker's number, which the links in front of its symbols hold (`next_owner`).
-    owner: u32,
-    others: SymbolArenaLinkStore<ValueSymbolLinks>,
-    /// Go's `mappedSymbolLinks`, of symbols that don't have them in front (`mapped`).
-    other_mapped: LinkStore<Symbol, MappedSymbolLinks>,
-}
-
-impl Default for ValueLinkStore {
-    fn default() -> Self {
-        ValueLinkStore {
-            owner: next_owner(),
-            others: SymbolArenaLinkStore::default(),
-            other_mapped: LinkStore::default(),
-        }
-    }
-}
-
-/// The number of the newest checker.
-pub static NEWEST_OWNER: AtomicU32 = AtomicU32::new(0);
-
-/// A number for a new checker. None is given twice: a language server can make checkers for days and still look at a symbol of
-/// an early one. When they have run out, a checker gets one that no symbol can hold, and has all links in the table.
-fn next_owner() -> u32 {
-    // Relaxed: only the numbers count.
-    NEWEST_OWNER
-        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < LAST_OWNER).then_some(n + 1))
-        .map_or(u32::MAX, |n| n + 1)
-}
-
-/// Links that can lie in front of a symbol that a checker has made.
-trait InFront: 'static {
-    /// Where the room for them is, in bytes from the symbol.
-    fn offset(symbol: &Symbol) -> Option<isize>;
-}
-
-impl InFront for ValueSymbolLinks {
-    #[inline]
-    fn offset(symbol: &Symbol) -> Option<isize> {
-        symbol.links_offset()
-    }
-}
-
-impl InFront for MappedSymbolLinks {
-    #[inline]
-    fn offset(symbol: &Symbol) -> Option<isize> {
-        symbol.mapped_links_offset()
-    }
-}
-
-#[inline]
-fn in_front<L: InFront>(symbol: P<Symbol>) -> Option<&'static L> {
-    let offset = L::offset(symbol.get())?;
-    // SAFETY: the room for these links is there, in the symbol's allocation. It has their layout (checked in types.rs), only
-    // this function reads it, and the zeros it begins with are links without values. Any state is a valid one.
-    Some(unsafe { tsrs_core::ptr::arena_neighbor(symbol.get(), offset) })
-}
-
-impl ValueLinkStore {
-    /// Shared graph: see `IdLinkStore::fork`.
-    #[must_use]
-    pub(crate) fn fork(&'static self) -> Self {
-        ValueLinkStore {
-            owner: next_owner(),
-            others: self.others.fork(),
-            other_mapped: self.other_mapped.fork(),
-        }
-    }
-
-    /// The state that the links in front of a new symbol of this checker begin with (`Symbol::new_behind_links`).
-    #[inline]
-    pub fn state_of_new(&self) -> u32 {
-        ValueSymbolLinks::state_of_new(self.owner)
-    }
-
-    #[inline]
-    fn own(&self, symbol: P<Symbol>) -> Option<&'static ValueSymbolLinks> {
-        in_front::<ValueSymbolLinks>(symbol).filter(|links| links.owner() == self.owner)
-    }
-
-    /// Go's `mappedSymbolLinks`. The members of mapped types that this checker has made have them from the start.
-    #[inline]
-    #[cfg_attr(feature = "site-counts", track_caller)]
-    pub fn mapped(&mut self, symbol: P<Symbol>) -> &'static MappedSymbolLinks {
-        match self.own_mapped(symbol) {
-            Some(links) => links,
-            None => self.other_mapped.get(symbol).get(),
-        }
-    }
-
-    #[inline]
-    pub fn try_mapped(&self, symbol: P<Symbol>) -> Option<&'static MappedSymbolLinks> {
-        self.own_mapped(symbol).or_else(|| self.other_mapped.try_get(symbol).map(P::get))
-    }
-
-    #[inline]
-    fn own_mapped(&self, symbol: P<Symbol>) -> Option<&'static MappedSymbolLinks> {
-        self.own(symbol)?; // the owner is in the links behind them
-        in_front(symbol)
-    }
-
-    /// The links, created on first use.
-    #[inline]
-    #[cfg_attr(feature = "site-counts", track_caller)]
-    pub fn get(&mut self, symbol: P<Symbol>) -> &'static ValueSymbolLinks {
-        match self.own(symbol) {
-            Some(links) if links.made() => links,
-            own => self.get_new_or_other(symbol, own),
-        }
-    }
-
-    #[inline(never)]
-    #[cfg_attr(feature = "site-counts", track_caller)]
-    fn get_new_or_other(
-        &mut self,
-        symbol: P<Symbol>,
-        own: Option<&'static ValueSymbolLinks>,
-    ) -> &'static ValueSymbolLinks {
-        let Some(links) = own else {
-            return self.others.get(symbol).get();
-        };
-        self.others.generator.get_raw_symbol_id(symbol);
-        links.set_made();
-        links
-    }
-
-    #[inline]
-    pub fn try_get(&self, symbol: P<Symbol>) -> Option<&'static ValueSymbolLinks> {
-        let Some(links) = self.own(symbol) else {
-            return self.others.try_get(symbol).map(P::get);
-        };
-        self.others.generator.get_raw_symbol_id(symbol);
-        links.made().then_some(links)
-    }
-
-    #[inline]
-    pub fn has(&self, symbol: P<Symbol>) -> bool {
-        self.try_get(symbol).is_some()
-    }
-
-    /// The resolved type in the links, if there is one. Assigns no id and creates no links.
-    #[inline]
-    pub fn resolved_type(&self, symbol: P<Symbol>) -> Option<P<Type>> {
-        match self.own(symbol) {
-            Some(links) => links.resolved_type.get(),
-            None => self.others.try_get_if_id_assigned(symbol)?.resolved_type.get(),
-        }
-    }
-}
-
-/// Go `nodeLinkStore` with per-id presence in each page.
-///
-/// Values are separate arena objects, so their addresses stay stable as pages grow. The ordinary-id
-/// map covers nodes assigned an id before this checker first sees them. Rust uses 32-id groups
-/// behind a second-level index: Go's 256-id pages increased multi-checker RSS on the public
-/// VS Code case because each checker sparsely touches blocks assigned by other checkers.
-pub struct NodeValueLinkStore<V: 'static> {
+/// Go `nodeLinkStore` with per-id presence. Reserved ids are compact and indexed. Nodes with
+/// ordinary ids assigned before this checker sees them use a sparse map into the same records.
+pub struct NodeValueLinkStore<V> {
     generator: ast::NodeIdGenerator,
-    blocks: Vec<Option<P<NodeValueBlock<V>>>>,
-    ordinary: FxHashMap<u64, P<V>>,
-    parent: Option<&'static NodeValueLinkStore<V>>,
+    reserved: IdLinkStore<V>,
+    ordinary: FxHashMap<u32, u32>,
 }
 
-type NodeValueGroup<V> = [Cell<Option<P<V>>>; INLINE_GROUP];
-type NodeValueBlock<V> = [Cell<Option<P<NodeValueGroup<V>>>>; INLINE_BLOCK_GROUPS];
-
-impl<V: 'static> Default for NodeValueLinkStore<V> {
+impl<V> Default for NodeValueLinkStore<V> {
     fn default() -> Self {
         Self {
             generator: ast::NodeIdGenerator::default(),
-            blocks: Vec::new(),
+            reserved: IdLinkStore::default(),
             ordinary: FxHashMap::default(),
-            parent: None,
         }
     }
 }
 
-impl<V: 'static> NodeValueLinkStore<V> {
+impl<V> NodeValueLinkStore<V> {
     #[inline]
-    fn local(&self, raw: u32) -> Option<P<V>> {
+    fn try_get_id(&self, raw: u32) -> Option<&V> {
         if let (true, key) = split_raw_id(raw) {
-            let block = (*self.blocks.get((key >> INLINE_BLOCK_SHIFT) as usize)?)?;
-            let group =
-                block[(key >> INLINE_GROUP_SHIFT) as usize & (INLINE_BLOCK_GROUPS - 1)].get()?;
-            group[(key as usize) & (INLINE_GROUP - 1)].get()
+            self.reserved.try_get(key)
         } else {
-            self.ordinary.get(&u64::from(raw)).copied()
+            Some(&self.reserved.records[*self.ordinary.get(&raw)? as usize])
         }
     }
 
     #[inline]
-    fn try_get_id(&self, raw: u32) -> Option<P<V>> {
-        self.local(raw).or_else(|| {
-            self.parent.filter(|_| tsrs_core::sharedgraph::COMPILED_IN)?.try_get_id(raw)
-        })
-    }
-
-    #[inline]
-    pub fn try_get(&self, node: P<Node>) -> Option<P<V>> {
+    pub fn try_get(&self, node: P<Node>) -> Option<&V> {
         self.try_get_id(self.generator.get_raw_node_id(node))
     }
 
     #[inline]
-    pub fn try_get_if_id_assigned(&self, node: P<Node>) -> Option<P<V>> {
+    pub fn try_get_if_id_assigned(&self, node: P<Node>) -> Option<&V> {
         let raw = ast::get_assigned_raw_node_id(node);
         if raw == 0 {
             return None;
@@ -977,52 +671,224 @@ impl<V: 'static> NodeValueLinkStore<V> {
         self.try_get(node).is_some()
     }
 
-    /// Shared graph: the fork reads the frozen store and copies a link on first mutation.
     #[must_use]
-    pub fn fork(&'static self) -> Self {
-        Self { parent: Some(self), ..Self::default() }
+    pub fn fork(&self) -> Self
+    where
+        V: Clone,
+    {
+        Self {
+            generator: ast::NodeIdGenerator::default(),
+            reserved: self.reserved.clone(),
+            ordinary: self.ordinary.clone(),
+        }
     }
 }
 
-impl<V: Default + LinkCopy + 'static> NodeValueLinkStore<V> {
+impl<V: Default> NodeValueLinkStore<V> {
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub fn get(&mut self, node: P<Node>) -> P<V> {
-        let raw = self.generator.get_raw_node_id(node);
-        self.local(raw).unwrap_or_else(|| self.create(raw))
+    pub fn get(&mut self, node: P<Node>) -> &V {
+        let id = self.ensure(node);
+        &self[id]
     }
+}
 
-    #[inline(never)]
+/// An append-only record number. Keep the number through recursive calls and borrow the
+/// record only for the immediate read or write. The key type prevents mixing up record kinds.
+pub(crate) struct LinkId<V> {
+    index: u32,
+    ordinary: bool,
+    marker: std::marker::PhantomData<fn() -> V>,
+}
+
+impl<V> LinkId<V> {
+    #[inline]
+    fn new(index: u32, ordinary: bool) -> Self {
+        Self { index, ordinary, marker: std::marker::PhantomData }
+    }
+}
+
+impl<V> Copy for LinkId<V> {}
+impl<V> Clone for LinkId<V> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+/// A value-symbol link id stored on the resolution stack. Keep the full slot
+/// number and store selector without the three padding bytes in a normal id.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(C, packed)]
+pub(crate) struct ResolutionLink {
+    index: u32,
+    ordinary: bool,
+}
+
+impl From<LinkId<ValueSymbolLinks>> for ResolutionLink {
+    #[inline]
+    fn from(id: LinkId<ValueSymbolLinks>) -> Self {
+        Self { index: id.index, ordinary: id.ordinary }
+    }
+}
+
+impl ResolutionLink {
+    #[inline]
+    pub(crate) fn id(self) -> LinkId<ValueSymbolLinks> {
+        LinkId::new(self.index, self.ordinary)
+    }
+}
+
+impl<K: 'static, V> std::ops::Index<LinkId<V>> for LinkStore<K, V> {
+    type Output = V;
+    #[inline]
+    fn index(&self, id: LinkId<V>) -> &V {
+        &self.records[id.index as usize]
+    }
+}
+
+impl<K: 'static, V> std::ops::IndexMut<LinkId<V>> for LinkStore<K, V> {
+    #[inline]
+    fn index_mut(&mut self, id: LinkId<V>) -> &mut V {
+        &mut self.records[id.index as usize]
+    }
+}
+
+impl<K: IdKey, V> std::ops::Index<LinkId<V>> for SplitIdStore<K, IdLinkStore<V>> {
+    type Output = V;
+    #[inline]
+    fn index(&self, id: LinkId<V>) -> &V {
+        let store = if id.ordinary { &self.ordinary_store } else { &self.block_store };
+        &store.records[id.index as usize]
+    }
+}
+
+impl<K: IdKey, V: Default> SplitIdStore<K, IdLinkStore<V>> {
+    #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    fn create(&mut self, raw: u32) -> P<V> {
-        crate::sitecount::hit("links", std::any::type_name::<V>());
-        let value = P::new(V::default());
-        if let Some(frozen) = self
-            .parent
-            .filter(|_| tsrs_core::sharedgraph::COMPILED_IN)
-            .and_then(|p| p.try_get_id(raw))
-        {
-            value.copy_link_from(&frozen);
-        }
+    pub(crate) fn ensure(&mut self, key: P<K>) -> LinkId<V> {
+        let raw = K::raw_id(&self.generator, key);
+        let (store, id) = self.store_mut(raw);
+        let index = store.slot(id).unwrap_or_else(|| store.create(id, V::default()));
+        LinkId::new(index, raw & ast::BLOCK_ID_TAG == 0)
+    }
+}
+
+impl<V> std::ops::Index<LinkId<V>> for NodeValueLinkStore<V> {
+    type Output = V;
+    #[inline]
+    fn index(&self, id: LinkId<V>) -> &V {
+        &self.reserved.records[id.index as usize]
+    }
+}
+
+impl<V: Default> NodeValueLinkStore<V> {
+    #[inline]
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    pub(crate) fn ensure(&mut self, node: P<Node>) -> LinkId<V> {
+        let raw = self.generator.get_raw_node_id(node);
         if let (true, key) = split_raw_id(raw) {
-            let block_index = (key >> INLINE_BLOCK_SHIFT) as usize;
-            if block_index >= self.blocks.len() {
-                self.blocks.resize(block_index + 1, None);
-            }
-            let block = *self.blocks[block_index]
-                .get_or_insert_with(|| P::new(std::array::from_fn(|_| Cell::new(None))));
-            let cell = &block[(key >> INLINE_GROUP_SHIFT) as usize & (INLINE_BLOCK_GROUPS - 1)];
-            let group = if let Some(group) = cell.get() {
-                group
-            } else {
-                let group = P::new(std::array::from_fn(|_| Cell::new(None)));
-                cell.set(Some(group));
-                group
-            };
-            group[(key as usize) & (INLINE_GROUP - 1)].set(Some(value));
+            let index =
+                self.reserved.slot(key).unwrap_or_else(|| self.reserved.create(key, V::default()));
+            LinkId::new(index, false)
         } else {
-            self.ordinary.insert(u64::from(raw), value);
+            let index = *self.ordinary.entry(raw).or_insert_with(|| {
+                crate::sitecount::hit("links", std::any::type_name::<V>());
+                self.reserved.records.push(V::default())
+            });
+            LinkId::new(index, false)
         }
-        value
+    }
+}
+
+impl<K: IdKey, V> std::ops::Index<LinkId<V>> for SplitIdStore<K, InlineIdStore<V>> {
+    type Output = V;
+    #[inline]
+    fn index(&self, id: LinkId<V>) -> &V {
+        let store = if id.ordinary { &self.ordinary_store } else { &self.block_store };
+        store.try_get(id.index).expect("allocated link")
+    }
+}
+
+impl<K: IdKey, V: Default> SplitIdStore<K, InlineIdStore<V>> {
+    #[inline]
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    pub(crate) fn ensure(&mut self, key: P<K>) -> LinkId<V> {
+        let raw = K::raw_id(&self.generator, key);
+        let (store, id) = self.store_mut(raw);
+        store.get(id);
+        LinkId::new(id, raw & ast::BLOCK_ID_TAG == 0)
+    }
+}
+
+// Constant-time estimates for checker retirement. Include the capacity of the index, record
+// pages and sparse tables. Nested payloads such as the file worklists are excluded.
+trait StorageBytes {
+    fn storage_bytes(&self) -> usize;
+}
+
+impl<K, V> StorageBytes for LinkStore<K, V> {
+    fn storage_bytes(&self) -> usize {
+        self.slots.capacity() * size_of::<LinkSlot>() + self.records.storage_bytes()
+    }
+}
+
+impl<V> StorageBytes for IdLinkStore<V> {
+    fn storage_bytes(&self) -> usize {
+        self.group_bytes
+            + self.index.capacity() * size_of::<Option<Box<IdGroup>>>()
+            + self.records.storage_bytes()
+    }
+}
+
+impl<V> StorageBytes for InlineIdStore<V> {
+    fn storage_bytes(&self) -> usize {
+        self.block_bytes + self.blocks.capacity() * size_of::<Option<Box<InlineBlock<V>>>>()
+    }
+}
+
+impl<K: IdKey, S: StorageBytes> StorageBytes for SplitIdStore<K, S> {
+    fn storage_bytes(&self) -> usize {
+        self.block_store.storage_bytes() + self.ordinary_store.storage_bytes()
+    }
+}
+
+impl<V> StorageBytes for NodeValueLinkStore<V> {
+    fn storage_bytes(&self) -> usize {
+        self.reserved.storage_bytes() + self.ordinary.capacity() * size_of::<(u32, u32)>()
+    }
+}
+
+impl Checker {
+    /// Estimated heap capacity of this checker's link tables. Excludes allocations owned
+    /// by individual records, the graph arena, and allocator overhead.
+    pub fn link_storage_bytes(&self) -> usize {
+        self.merged_symbols.storage_bytes()
+            + self.node_links.storage_bytes()
+            + self.signature_links.storage_bytes()
+            + self.symbol_node_links.storage_bytes()
+            + self.type_node_links.storage_bytes()
+            + self.enum_member_links.storage_bytes()
+            + self.assertion_links.storage_bytes()
+            + self.array_literal_links.storage_bytes()
+            + self.switch_statement_links.storage_bytes()
+            + self.jsx_element_links.storage_bytes()
+            + self.computed_name_links.storage_bytes()
+            + self.symbol_reference_links.slots.capacity() * size_of::<ReferenceKindsSlot>()
+            + self.value_symbol_links.storage_bytes()
+            + self.mapped_symbol_links.storage_bytes()
+            + self.deferred_symbol_links.storage_bytes()
+            + self.alias_symbol_links.storage_bytes()
+            + self.module_symbol_links.storage_bytes()
+            + self.late_bound_links.storage_bytes()
+            + self.export_type_links.storage_bytes()
+            + self.members_and_exports_links.storage_bytes()
+            + self.type_alias_links.storage_bytes()
+            + self.declared_type_links.storage_bytes()
+            + self.spread_links.storage_bytes()
+            + self.variance_links.storage_bytes()
+            + self.reverse_mapped_symbol_links.storage_bytes()
+            + self.marked_assignment_symbol_links.storage_bytes()
+            + self.symbol_container_links.storage_bytes()
+            + self.source_file_links.storage_bytes()
     }
 }

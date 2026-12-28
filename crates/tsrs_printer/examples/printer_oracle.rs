@@ -74,7 +74,7 @@ fn print_file(mode: &str, path: &str, flags: &str) -> Result<String, &'static st
     .map_err(|_| "PANIC")
 }
 
-fn set_flags_recursive(ec: P<EmitContext>, node: P<Node>, flags: EmitFlags) {
+fn set_flags_recursive(ec: &EmitContext, node: P<Node>, flags: EmitFlags) {
     ec.add_emit_flags(node, flags);
     node.for_each_child(&mut |child| {
         set_flags_recursive(ec, child, flags);
@@ -87,7 +87,7 @@ fn print_synthesized(mode: &str, file: P<SourceFile>) -> String {
     let mut p = new_printer(
         PrinterOptions { remove_comments: true, ..Default::default() },
         PrintHandlers::default(),
-        Some(ec),
+        Some(std::rc::Rc::clone(&ec)),
     );
     let mut sb = String::new();
     for &stmt in file.statements.nodes() {
@@ -95,12 +95,12 @@ fn print_synthesized(mode: &str, file: P<SourceFile>) -> String {
         let mut w: Box<dyn EmitTextWriter> = match mode {
             "synth" => new_text_writer("\n", 0),
             "synthflags" => {
-                set_flags_recursive(ec, clone, EmitFlags::SingleLine | EmitFlags::NoAsciiEscaping);
+                set_flags_recursive(&ec, clone, EmitFlags::SingleLine | EmitFlags::NoAsciiEscaping);
                 get_single_line_string_writer().0
             }
             "synthmulti" => {
                 set_flags_recursive(
-                    ec,
+                    &ec,
                     clone,
                     EmitFlags::MultiLine | EmitFlags::StartOnNewLine | EmitFlags::Indented,
                 );

@@ -12,11 +12,8 @@ use crate::*;
 
 // Stores side-table information used during transformation that can be read by the printer to customize emit
 //
-// NOTE: EmitContext is not guaranteed to be thread-safe.
-//
-// Handled as `P<EmitContext>` (shared by the node builder, the transformers and the printers they feed, like Go's
-// `*EmitContext`), so all state is interior-mutable. The environment scopes are `Rc<RefCell<varScope>>` (Go
-// `*varScope`, mutated through `Peek()`); borrows are never held across a visitor call.
+// Each worker shares its context across the builder, transforms and printer.
+// Visitors own the context while factory hooks hold weak backreferences.
 pub struct EmitContext {
     pub factory: NodeFactory, // Required. The NodeFactory to use to create new nodes
     auto_generate: RefCell<FxHashMap<P<Node>, AutoGenerateInfo>>,
@@ -49,48 +46,38 @@ pub struct VarScope {
     initialization_statements: Vec<P<Node>>,
 }
 
-pub fn new_emit_context() -> P<EmitContext> {
+pub fn new_emit_context() -> Rc<EmitContext> {
     new_emit_context_in(false)
 }
 
 /// Places temporary emit nodes in the current scratch region.
 ///
-/// tsrs-only: an emit context whose nodes die with the thread's scratch region (one file's emit,
-/// notes/mem-emit-regions.md): the context and every node its factory creates (also through a node builder
-/// that uses it) are allocated there (`P::new_scratch`).
+/// The context and its side tables are owned by the current worker. Its
+/// factory allocates nodes in the scratch region used by this file.
 ///
 /// Without an entered scratch region it is `new_emit_context`.
-pub fn new_scratch_emit_context() -> P<EmitContext> {
+pub fn new_scratch_emit_context() -> Rc<EmitContext> {
     new_emit_context_in(true)
 }
 
-fn new_emit_context_in(scratch: bool) -> P<EmitContext> {
-    let c = P::new_in(
-        scratch,
-        EmitContext {
-            factory: new_node_factory_for_context(scratch),
-            auto_generate: RefCell::default(),
-            text_source: RefCell::default(),
-            original: RefCell::default(),
-            emit_nodes: RefCell::default(),
-            display: RefCell::default(),
-            assigned_name: RefCell::default(),
-            class_this: RefCell::default(),
-            var_scope_stack: RefCell::default(),
-            let_scope_stack: RefCell::default(),
-            emit_helpers: RefCell::default(),
-        },
-    );
-    c.factory.set_emit_context(c);
-    c
+fn new_emit_context_in(scratch: bool) -> Rc<EmitContext> {
+    Rc::new_cyclic(|owner| EmitContext {
+        factory: new_node_factory_for_context(scratch, owner),
+        auto_generate: RefCell::default(),
+        text_source: RefCell::default(),
+        original: RefCell::default(),
+        emit_nodes: RefCell::default(),
+        display: RefCell::default(),
+        assigned_name: RefCell::default(),
+        class_this: RefCell::default(),
+        var_scope_stack: RefCell::default(),
+        let_scope_stack: RefCell::default(),
+        emit_helpers: RefCell::default(),
+    })
 }
 
-// Go pools emit contexts; the release function resets the context like Go's does before returning it to the pool.
-
 impl EmitContext {
-    // Go returns the context to a pool; tsrs allocates a new one per use (in the never-freed arena, or in the thread's
-    // scratch region for the scratch variants, freed with the region), so `reset` also releases the tables' memory
-    // instead of keeping their capacity.
+    // Drop the side tables immediately when a caller reuses the context.
     pub fn reset(&self) {
         *self.auto_generate.borrow_mut() = rustc_hash::FxHashMap::default();
         *self.text_source.borrow_mut() = rustc_hash::FxHashMap::default();
@@ -106,23 +93,28 @@ impl EmitContext {
 
     // emitcontext.go:90
     // Creates a new NodeVisitor attached to this EmitContext
-    pub fn new_node_visitor(&'static self, visit: VisitFn) -> NodeVisitor {
-        let c: P<EmitContext> = P::from_static(self);
+    pub fn new_node_visitor(&self, visit: VisitFn) -> NodeVisitor {
+        // Share the same handle as the factory's node creation and update hooks.
+        let c = self.factory.emit_context();
+        let params = Rc::clone(&c);
+        let functions = Rc::clone(&c);
+        let iterations = Rc::clone(&c);
+        let statements = Rc::clone(&c);
         tsrs_ast::new_node_visitor(
             Some(visit),
             Some(self.factory.as_node_factory().clone()),
             NodeVisitorHooks {
                 visit_parameters: Some(Rc::new(move |nodes, visitor| {
-                    c.visit_parameters(nodes, visitor)
+                    params.visit_parameters(nodes, visitor)
                 })),
                 visit_function_body: Some(Rc::new(move |node, visitor| {
-                    c.visit_function_body(node, visitor)
+                    functions.visit_function_body(node, visitor)
                 })),
                 visit_iteration_body: Some(Rc::new(move |body, visitor| {
-                    c.visit_iteration_body(body, visitor)
+                    iterations.visit_iteration_body(body, visitor)
                 })),
                 visit_top_level_statements: Some(Rc::new(move |nodes, visitor| {
-                    c.visit_variable_environment(nodes, visitor)
+                    statements.visit_variable_environment(nodes, visitor)
                 })),
                 visit_embedded_statement: Some(Rc::new(move |node, visitor| {
                     c.visit_embedded_statement(node, visitor)
@@ -476,11 +468,7 @@ impl EmitContext {
             )
     }
 
-    #[expect(
-        clippy::unused_self,
-        reason = "This method implements the NodeFactory creation hook, whose callback receives the emit context."
-    )]
-    pub(crate) fn on_create(&self, node: P<Node>) {
+    pub(crate) fn on_create(node: P<Node>) {
         node.flags.set(node.flags.get() | NodeFlags::Synthesized);
     }
 
@@ -647,8 +635,8 @@ impl EmitContext {
         {
             return false;
         }
-        let source_file = self.most_original(Some(source_file.as_node())).unwrap().as_source_file();
-        !source_file.has_identifier(name)
+        let original = self.most_original(Some(source_file.as_node())).unwrap();
+        !original.as_source_file().has_identifier(name)
     }
 
     //

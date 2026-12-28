@@ -32,7 +32,7 @@ bitflags::bitflags! {
 pub struct MissingMemberFixer<'a> {
     change_tracker: &'a change::Tracker,
     type_checker: &'a mut Checker,
-    program: &'static Program,
+    program: &'a Program,
     preferences: UserPreferences,
     import_adder: Option<&'a mut (dyn ImportAdder + 'static)>,
     #[expect(
@@ -45,7 +45,7 @@ pub struct MissingMemberFixer<'a> {
 // codeactions_missingmemberfixer.go:35
 pub fn new_missing_member_fixer<'a>(
     change_tracker: &'a change::Tracker,
-    program: &'static Program,
+    program: &'a Program,
     type_checker: &'a mut Checker,
     preferences: UserPreferences,
     import_adder: Option<&'a mut (dyn ImportAdder + 'static)>,
@@ -60,11 +60,11 @@ impl<'a> MissingMemberFixer<'a> {
     }
 
     // codeactions_missingmemberfixer.go:46
-    fn create_node_builder(&self) -> (P<NodeBuilder>, IdToSymbol) {
+    fn create_node_builder(&self) -> (std::rc::Rc<NodeBuilder>, IdToSymbol) {
         let id_to_symbol: IdToSymbol = P::new(RefCell::new(FxHashMap::default()));
         let node_builder = checker::new_node_builder_ex(
             self.type_checker,
-            self.change_tracker.emit_context,
+            std::rc::Rc::clone(&self.change_tracker.emit_context),
             Some(id_to_symbol),
         );
         (node_builder, id_to_symbol)
@@ -119,7 +119,7 @@ impl<'a> MissingMemberFixer<'a> {
                     t,
                     enclosing_declaration,
                     flags,
-                    node_builder,
+                    &node_builder,
                     id_to_symbol,
                 );
                 let mut question_token: Option<P<Node>> = None;
@@ -156,7 +156,7 @@ impl<'a> MissingMemberFixer<'a> {
                             t,
                             enclosing_declaration,
                             flags,
-                            node_builder,
+                            &node_builder,
                             id_to_symbol,
                         );
                         let body = self.create_body(body, quote_preference, signature_only);
@@ -185,7 +185,7 @@ impl<'a> MissingMemberFixer<'a> {
                             t,
                             enclosing_declaration,
                             flags,
-                            node_builder,
+                            &node_builder,
                             id_to_symbol,
                         );
                         let parameters = create_dummy_parameters(
@@ -326,7 +326,7 @@ impl<'a> MissingMemberFixer<'a> {
         t: P<Type>,
         enclosing_declaration: P<Node>,
         flags: Flags,
-        node_builder: P<NodeBuilder>,
+        node_builder: &NodeBuilder,
         id_to_symbol: IdToSymbol,
     ) -> Option<P<Node>> {
         let type_node = node_builder.type_to_type_node(
@@ -643,7 +643,7 @@ impl<'a> MissingMemberFixer<'a> {
         let return_type = self.get_return_type_from_signatures(
             signatures,
             enclosing_declaration,
-            node_builder,
+            &node_builder,
             id_to_symbol,
         );
         let body = self.create_body(body, quote_preference, false /*signatureOnly*/);
@@ -666,7 +666,7 @@ impl<'a> MissingMemberFixer<'a> {
         &mut self,
         signatures: &[P<Signature>],
         enclosing_declaration: P<Node>,
-        node_builder: P<NodeBuilder>,
+        node_builder: &NodeBuilder,
         id_to_symbol: IdToSymbol,
     ) -> Option<P<Node>> {
         if signatures.is_empty() {
@@ -710,6 +710,7 @@ impl<'a> MissingMemberFixer<'a> {
                     continue;
                 };
                 self.import_adder.as_mut().unwrap().add_import_from_exported_symbol(
+                    self.type_checker,
                     export_symbol,
                     true, /*isValidTypeOnlyUseSite*/
                 );
@@ -728,6 +729,7 @@ impl<'a> MissingMemberFixer<'a> {
                 continue;
             };
             self.import_adder.as_mut().unwrap().add_import_from_exported_symbol(
+                self.type_checker,
                 export_symbol,
                 true, /*isValidTypeOnlyUseSite*/
             );
@@ -752,8 +754,10 @@ impl<'a> MissingMemberFixer<'a> {
         let index_info: P<IndexInfo> =
             self.type_checker.get_index_info_of_type_exported(implemented_type, key_type)?;
 
-        let builder =
-            checker::new_node_builder(self.type_checker, self.change_tracker.emit_context);
+        let builder = checker::new_node_builder(
+            self.type_checker,
+            std::rc::Rc::clone(&self.change_tracker.emit_context),
+        );
         builder.index_info_to_index_signature_declaration(
             self.type_checker,
             index_info,

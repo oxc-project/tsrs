@@ -138,7 +138,7 @@ impl ChangeTrackerWriter {
                         if let Some(modifiers) = modifiers {
                             let new_node_list = assign_positions_to_node_array(
                                 &p_modifiers,
-                                Some(P::from_static(&modifiers.get().list)),
+                                Some(modifiers.list),
                                 v,
                             )
                             .unwrap();

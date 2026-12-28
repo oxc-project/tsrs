@@ -6,6 +6,7 @@ use tsrs_scanner as scanner;
 use super::*;
 use crate::astnav;
 use crate::lsutil::{self, FormatCodeSettings, IndentStyle};
+use crate::utilities::get_leading_comment_ranges_of_node;
 
 // indent.go:17
 pub(crate) fn get_indentation_for_node(
@@ -193,20 +194,6 @@ fn get_comment_indent(
     column
 }
 
-// indent.go:137
-fn get_leading_comment_ranges_of_node(
-    node: P<Node>,
-    file: P<SourceFile>,
-) -> Option<scanner::CommentRangeIter> {
-    if node.kind() == Kind::JsxText {
-        return None;
-    }
-    Some(scanner::get_leading_comment_ranges(
-        file.text(),
-        node.pos().expect_source("parsed nodes have source positions"),
-    ))
-}
-
 // indent.go:144
 fn get_range_of_enclosing_comment(
     source_file: P<SourceFile>,
@@ -235,7 +222,7 @@ fn get_range_of_enclosing_comment(
         )
     });
     let leading_ranges_of_next_token =
-        get_leading_comment_ranges_of_node(token_at_position, source_file);
+        get_leading_comment_ranges_of_node(token_at_position, &source_file);
     let comment_ranges = trailing_ranges_of_previous_token
         .into_iter()
         .flatten()

@@ -5,7 +5,7 @@ use crate::*;
 ///
 /// Rust methods on `tsrs_checker::EmitResolver` take the checker (`&self, c: &mut Checker`); this handle
 /// supplies it from a `CheckerSlot` that the caller of the transform lends the file's checker to
-/// (`slot.lend(c, || tx.transform_source_file(file))`, see `tsrs_compiler` `get_declaration_diagnostics`).
+/// (`r.checker_slot().lend(c, || tx.transform_source_file(file))`, see `tsrs_compiler` `get_declaration_diagnostics`).
 ///
 /// The Go exported methods that take `checkerMu` are the methods here without a checker argument: each
 /// borrows the checker with `slot.with` for the duration of the call, just as Go holds the lock. The Go
@@ -13,41 +13,40 @@ use crate::*;
 /// `GetPropertiesOfContainerFunction`, used by the symbol tracker from inside node-builder calls) take `c`
 /// explicitly. `lock(|c| ..)` is the same borrow for code that calls a non-locking method outside a
 /// node-builder call.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Resolver {
-    pub r: P<EmitResolver>,
-    slot: P<CheckerSlot>,
+    pub r: Rc<EmitResolver>,
 }
 
 impl Resolver {
-    pub fn new(r: P<EmitResolver>, slot: P<CheckerSlot>) -> Resolver {
-        Resolver { r, slot }
+    pub fn new(r: Rc<EmitResolver>) -> Resolver {
+        Resolver { r }
     }
 
     /// Borrows the lent checker (Go: `checkerMu.Lock()` around the call).
-    pub fn lock<R>(self, f: impl FnOnce(&mut Checker) -> R) -> R {
-        self.slot.with(f)
+    pub fn lock<R>(&self, f: impl FnOnce(&mut Checker) -> R) -> R {
+        self.r.checker_slot().with(f)
     }
 
     // Locking methods (Go exported methods that take `checkerMu`).
 
-    pub fn is_declaration_visible(self, node: P<Node>) -> bool {
+    pub fn is_declaration_visible(&self, node: P<Node>) -> bool {
         self.lock(|c| self.r.is_declaration_visible_exported(c, node))
     }
 
     pub fn is_entity_name_visible(
-        self,
+        &self,
         entity_name: P<Node>,
         enclosing_declaration: Option<P<Node>>,
     ) -> SymbolAccessibilityResult {
         self.lock(|c| self.r.is_entity_name_visible_exported(c, entity_name, enclosing_declaration))
     }
 
-    pub fn is_late_bound(self, node: Option<P<Node>>) -> bool {
+    pub fn is_late_bound(&self, node: Option<P<Node>>) -> bool {
         self.lock(|c| self.r.is_late_bound(c, node))
     }
 
-    pub fn is_implementation_of_overload(self, node: P<Node>) -> bool {
+    pub fn is_implementation_of_overload(&self, node: P<Node>) -> bool {
         self.lock(|c| self.r.is_implementation_of_overload(c, node))
     }
 
@@ -56,32 +55,32 @@ impl Resolver {
         self.lock(|c| tsrs_checker::shapetext::shows_implementation(c, node))
     }
 
-    pub fn is_definitely_reference_to_global_symbol_object(self, node: P<Node>) -> bool {
+    pub fn is_definitely_reference_to_global_symbol_object(&self, node: P<Node>) -> bool {
         self.lock(|c| self.r.is_definitely_reference_to_global_symbol_object(c, node))
     }
 
-    pub fn precalculate_declaration_emit_visibility(self, file: P<SourceFile>) {
+    pub fn precalculate_declaration_emit_visibility(&self, file: P<SourceFile>) {
         self.lock(|c| self.r.precalculate_declaration_emit_visibility(c, file));
     }
 
-    pub fn is_import_required_by_augmentation(self, decl: P<Node>) -> bool {
+    pub fn is_import_required_by_augmentation(&self, decl: P<Node>) -> bool {
         self.lock(|c| self.r.is_import_required_by_augmentation(c, decl))
     }
 
-    pub fn is_literal_const_declaration(self, node: P<Node>) -> bool {
+    pub fn is_literal_const_declaration(&self, node: P<Node>) -> bool {
         self.lock(|c| self.r.is_literal_const_declaration(c, node))
     }
 
-    pub fn is_expando_function_declaration(self, node: P<Node>) -> bool {
+    pub fn is_expando_function_declaration(&self, node: P<Node>) -> bool {
         self.lock(|c| self.r.is_expando_function_declaration(c, node))
     }
 
-    pub fn is_optional_parameter(self, node: P<Node>) -> bool {
+    pub fn is_optional_parameter(&self, node: P<Node>) -> bool {
         self.lock(|c| self.r.is_optional_parameter_exported(c, node))
     }
 
     pub fn requires_adding_implicit_undefined(
-        self,
+        &self,
         declaration: P<Node>,
         symbol: Option<P<Symbol>>,
         enclosing_declaration: Option<P<Node>>,
@@ -96,32 +95,32 @@ impl Resolver {
         })
     }
 
-    pub fn get_enum_member_value(self, node: P<Node>) -> checker::evaluator::Result {
+    pub fn get_enum_member_value(&self, node: P<Node>) -> checker::evaluator::Result {
         self.lock(|c| self.r.get_enum_member_value(c, node))
     }
 
-    pub fn get_referenced_value_declaration(self, node: P<Node>) -> Option<P<Node>> {
+    pub fn get_referenced_value_declaration(&self, node: P<Node>) -> Option<P<Node>> {
         self.lock(|c| self.r.get_referenced_value_declaration(c, node))
     }
 
-    pub fn get_referenced_member_value_declaration(self, node: P<Node>) -> Option<P<Node>> {
+    pub fn get_referenced_member_value_declaration(&self, node: P<Node>) -> Option<P<Node>> {
         self.lock(|c| self.r.get_referenced_member_value_declaration(c, node))
     }
 
-    pub fn get_element_access_expression_name(self, expression: P<Node>) -> String {
+    pub fn get_element_access_expression_name(&self, expression: P<Node>) -> String {
         self.lock(|c| self.r.get_element_access_expression_name(c, expression))
     }
 
-    pub fn is_name_resolvable(self, location: Option<P<Node>>, name: &str) -> bool {
+    pub fn is_name_resolvable(&self, location: Option<P<Node>>, name: &str) -> bool {
         self.lock(|c| self.r.is_name_resolvable(c, location, name))
     }
 
-    pub fn is_this_property_assignment_declaration_redundant(self, node: Option<P<Node>>) -> bool {
+    pub fn is_this_property_assignment_declaration_redundant(&self, node: Option<P<Node>>) -> bool {
         self.lock(|c| self.r.is_this_property_assignment_declaration_redundant(c, node))
     }
 
     pub fn get_effective_declaration_flags(
-        self,
+        &self,
         node: P<Node>,
         flags: ModifierFlags,
     ) -> ModifierFlags {
@@ -129,12 +128,12 @@ impl Resolver {
     }
 
     pub fn create_return_type_of_signature_declaration(
-        self,
+        &self,
         signature_declaration: P<Node>,
         enclosing_declaration: Option<P<Node>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: &'static dyn SymbolTracker,
+        tracker: Rc<dyn SymbolTracker>,
     ) -> Option<P<Node>> {
         self.lock(|c| {
             self.r.create_return_type_of_signature_declaration(
@@ -149,12 +148,12 @@ impl Resolver {
     }
 
     pub fn create_type_parameters_of_signature_declaration(
-        self,
+        &self,
         signature_declaration: P<Node>,
         enclosing_declaration: Option<P<Node>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: &'static dyn SymbolTracker,
+        tracker: Rc<dyn SymbolTracker>,
     ) -> Option<Vec<P<Node>>> {
         self.lock(|c| {
             self.r.create_type_parameters_of_signature_declaration(
@@ -169,12 +168,12 @@ impl Resolver {
     }
 
     pub fn create_type_of_declaration(
-        self,
+        &self,
         declaration: P<Node>,
         enclosing_declaration: Option<P<Node>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: &'static dyn SymbolTracker,
+        tracker: Rc<dyn SymbolTracker>,
     ) -> Option<P<Node>> {
         self.lock(|c| {
             self.r.create_type_of_declaration(
@@ -189,20 +188,20 @@ impl Resolver {
     }
 
     pub fn create_literal_const_value(
-        self,
+        &self,
         node: P<Node>,
-        tracker: &'static dyn SymbolTracker,
+        tracker: Rc<dyn SymbolTracker>,
     ) -> Option<P<Node>> {
         self.lock(|c| self.r.create_literal_const_value(c, node, tracker))
     }
 
     pub fn create_type_of_expression(
-        self,
+        &self,
         expression: P<Node>,
         enclosing_declaration: Option<P<Node>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: &'static dyn SymbolTracker,
+        tracker: Rc<dyn SymbolTracker>,
     ) -> Option<P<Node>> {
         self.lock(|c| {
             self.r.create_type_of_expression(
@@ -217,12 +216,12 @@ impl Resolver {
     }
 
     pub fn create_late_bound_index_signatures(
-        self,
+        &self,
         container: P<Node>,
         enclosing_declaration: Option<P<Node>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: &'static dyn SymbolTracker,
+        tracker: Rc<dyn SymbolTracker>,
     ) -> Vec<P<Node>> {
         self.lock(|c| {
             self.r.create_late_bound_index_signatures(
@@ -237,12 +236,12 @@ impl Resolver {
     }
 
     pub fn try_js_type_node_to_type_node(
-        self,
+        &self,
         type_node: P<Node>,
         enclosing_declaration: Option<P<Node>>,
         flags: nodebuilder::Flags,
         internal_flags: nodebuilder::InternalFlags,
-        tracker: &'static dyn SymbolTracker,
+        tracker: Rc<dyn SymbolTracker>,
     ) -> Option<P<Node>> {
         self.lock(|c| {
             self.r.try_js_type_node_to_type_node(
@@ -258,75 +257,75 @@ impl Resolver {
 
     // The rest of Go's `printer.EmitResolver` (used by the script transformers).
 
-    pub(crate) fn is_referenced_alias_declaration(self, node: P<Node>) -> bool {
+    pub(crate) fn is_referenced_alias_declaration(&self, node: P<Node>) -> bool {
         self.lock(|c| self.r.is_referenced_alias_declaration(c, node))
     }
 
-    pub(crate) fn is_value_alias_declaration(self, node: P<Node>) -> bool {
+    pub(crate) fn is_value_alias_declaration(&self, node: P<Node>) -> bool {
         self.lock(|c| self.r.is_value_alias_declaration(c, node))
     }
 
-    pub(crate) fn is_top_level_value_import_equals_with_entity_name(self, node: P<Node>) -> bool {
+    pub(crate) fn is_top_level_value_import_equals_with_entity_name(&self, node: P<Node>) -> bool {
         self.lock(|c| self.r.is_top_level_value_import_equals_with_entity_name(c, node))
     }
 
-    pub(crate) fn mark_linked_references_recursively(self, file: P<SourceFile>) {
+    pub(crate) fn mark_linked_references_recursively(&self, file: P<SourceFile>) {
         self.lock(|c| self.r.mark_linked_references_recursively(c, Some(file)));
     }
 
     pub(crate) fn get_external_module_file_from_declaration(
-        self,
+        &self,
         node: P<Node>,
     ) -> Option<P<SourceFile>> {
         self.lock(|c| self.r.get_external_module_file_from_declaration(c, node))
     }
 
     pub(crate) fn get_type_reference_serialization_kind(
-        self,
+        &self,
         name: P<Node>,
         serial_scope: Option<P<Node>>,
     ) -> checker::TypeReferenceSerializationKind {
         self.lock(|c| self.r.get_type_reference_serialization_kind(c, Some(name), serial_scope))
     }
 
-    pub(crate) fn get_constant_value(self, node: P<Node>) -> Option<checker::LiteralValue> {
+    pub(crate) fn get_constant_value(&self, node: P<Node>) -> Option<checker::LiteralValue> {
         self.lock(|c| self.r.get_constant_value(c, node))
     }
 
-    pub(crate) fn get_jsx_factory_entity(self, location: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn get_jsx_factory_entity(&self, location: P<Node>) -> Option<P<Node>> {
         self.lock(|c| self.r.get_jsx_factory_entity(c, location))
     }
 
-    pub(crate) fn get_jsx_fragment_factory_entity(self, location: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn get_jsx_fragment_factory_entity(&self, location: P<Node>) -> Option<P<Node>> {
         self.lock(|c| self.r.get_jsx_fragment_factory_entity(c, location))
     }
 
-    pub(crate) fn set_referenced_import_declaration(self, node: P<Node>, ref_: P<Node>) {
+    pub(crate) fn set_referenced_import_declaration(&self, node: P<Node>, ref_: P<Node>) {
         self.lock(|c| self.r.set_referenced_import_declaration(c, node, ref_));
     }
 
     // binder.ReferenceResolver (embedded in Go's EmitResolver).
 
     pub(crate) fn get_referenced_export_container(
-        self,
+        &self,
         node: P<Node>,
         prefix_locals: bool,
     ) -> Option<P<Node>> {
         self.lock(|c| self.r.get_referenced_export_container(c, node, prefix_locals))
     }
 
-    fn get_referenced_import_declaration(self, node: P<Node>) -> Option<P<Node>> {
+    fn get_referenced_import_declaration(&self, node: P<Node>) -> Option<P<Node>> {
         self.lock(|c| self.r.get_referenced_import_declaration(c, node))
     }
 
-    fn get_referenced_value_declarations(self, node: P<Node>) -> Vec<P<Node>> {
+    fn get_referenced_value_declarations(&self, node: P<Node>) -> Vec<P<Node>> {
         self.lock(|c| self.r.get_referenced_value_declarations(c, node))
     }
 
     // Non-locking methods (called with the checker already borrowed, from symbol tracker callbacks).
 
     pub fn is_symbol_accessible(
-        self,
+        &self,
         c: &mut Checker,
         symbol: P<Symbol>,
         enclosing_declaration: Option<P<Node>>,
@@ -343,19 +342,19 @@ impl Resolver {
     }
 
     pub fn get_referenced_value_declaration_unsafe(
-        self,
+        &self,
         c: &mut Checker,
         node: P<Node>,
     ) -> Option<P<Node>> {
         self.r.get_referenced_value_declaration_unsafe(c, node)
     }
 
-    pub fn is_expando_function_declaration_unsafe(self, c: &mut Checker, node: P<Node>) -> bool {
+    pub fn is_expando_function_declaration_unsafe(&self, c: &mut Checker, node: P<Node>) -> bool {
         self.r.is_expando_function_declaration_unsafe(c, node)
     }
 
     pub fn requires_adding_implicit_undefined_unsafe(
-        self,
+        &self,
         c: &mut Checker,
         declaration: P<Node>,
         symbol: Option<P<Symbol>>,
@@ -370,7 +369,7 @@ impl Resolver {
     }
 
     pub fn get_properties_of_container_function(
-        self,
+        &self,
         c: &mut Checker,
         node: Option<P<Node>>,
     ) -> Vec<P<Symbol>> {
@@ -380,7 +379,7 @@ impl Resolver {
 
 /// Go `binder.ReferenceResolver` as `getScriptTransformers` picks it: the emit resolver (which embeds the
 /// interface), or a plain binder `ReferenceResolver` without hooks.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum ReferenceResolverRef {
     Emit(Resolver),
     Plain(P<tsrs_binder::ReferenceResolver<()>>),
@@ -388,7 +387,7 @@ pub enum ReferenceResolverRef {
 
 impl ReferenceResolverRef {
     pub(crate) fn get_referenced_export_container(
-        self,
+        &self,
         node: P<Node>,
         prefix_locals: bool,
     ) -> Option<P<Node>> {
@@ -400,21 +399,21 @@ impl ReferenceResolverRef {
         }
     }
 
-    pub(crate) fn get_referenced_import_declaration(self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn get_referenced_import_declaration(&self, node: P<Node>) -> Option<P<Node>> {
         match self {
             ReferenceResolverRef::Emit(r) => r.get_referenced_import_declaration(node),
             ReferenceResolverRef::Plain(r) => r.get_referenced_import_declaration(&mut (), node),
         }
     }
 
-    pub(crate) fn get_referenced_value_declaration(self, node: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn get_referenced_value_declaration(&self, node: P<Node>) -> Option<P<Node>> {
         match self {
             ReferenceResolverRef::Emit(r) => r.get_referenced_value_declaration(node),
             ReferenceResolverRef::Plain(r) => r.get_referenced_value_declaration(&mut (), node),
         }
     }
 
-    pub(crate) fn get_referenced_value_declarations(self, node: P<Node>) -> Vec<P<Node>> {
+    pub(crate) fn get_referenced_value_declarations(&self, node: P<Node>) -> Vec<P<Node>> {
         match self {
             ReferenceResolverRef::Emit(r) => r.get_referenced_value_declarations(node),
             ReferenceResolverRef::Plain(r) => r.get_referenced_value_declarations(&mut (), node),

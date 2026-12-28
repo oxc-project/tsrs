@@ -5,10 +5,10 @@ impl Checker {
     // exports.go:11
     pub fn get_relation_cache_sizes(&self) -> RelationCacheSizes {
         RelationCacheSizes {
-            assignable: self.assignable_relation.size(),
-            identity: self.identity_relation.size(),
-            subtype: self.subtype_relation.size(),
-            strict_subtype: self.strict_subtype_relation.size(),
+            assignable: self.relations[Relation::Assignable as usize].size(),
+            identity: self.relations[Relation::Identity as usize].size(),
+            subtype: self.relations[Relation::Subtype as usize].size(),
+            strict_subtype: self.relations[Relation::StrictSubtype as usize].size(),
         }
     }
 
@@ -306,6 +306,15 @@ impl Checker {
         self.was_canceled
     }
 
+    /// Detach a request before returning a checker to an external pool.
+    /// Normal checks clear the context on completion. A context left behind
+    /// by unwinding owns a request lease and indicates an incomplete check.
+    pub fn finish_request(&mut self) {
+        if self.ctx.take().is_some() {
+            self.was_canceled = true;
+        }
+    }
+
     // exports.go:187
     pub fn get_signatures_of_type_exported(
         &mut self,
@@ -376,7 +385,7 @@ pub fn is_tuple_type_exported(t: P<Type>) -> bool {
 }
 
 // exports.go:237
-pub fn get_end_element_count_exported(t: &'static TupleType, flags: ElementFlags) -> usize {
+pub fn get_end_element_count_exported(t: &TupleType, flags: ElementFlags) -> usize {
     get_end_element_count(t, flags)
 }
 
@@ -680,7 +689,7 @@ impl Checker {
 
 // exports.go:410
 pub fn is_distributed_type_parameter(t: P<Type>) -> bool {
-    t.flags().intersects(TypeFlags::TypeParameter) && t.as_type_parameter().is_distributed.get()
+    t.is_distributed()
 }
 
 /// A `PseudoBigInt` with borrowed digits, to look one up in `bigint_literal_types`. The derived `Hash` feeds the same

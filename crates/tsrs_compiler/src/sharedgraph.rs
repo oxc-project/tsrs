@@ -11,7 +11,8 @@
 //! seed's share of the estimated checking work, in percent (default 5 with `--maxMemory`, 1 without;
 //! notes/spike-shared-graph.md 10.2).
 
-use std::sync::OnceLock;
+use crate::checkerpool::PooledChecker;
+use std::sync::{Mutex, OnceLock};
 
 use tsrs_ast::SourceFile;
 use tsrs_core::P;
@@ -87,26 +88,18 @@ pub fn seed_positions(
 
 /// Makes the checker's overlay the current thread's (`tsrs_core::sharedgraph::enter_overlay`), with the shared graph on.
 #[inline]
-pub fn enter_checker(c: &crate::checkerpool::Checker) {
-    if enabled() {
-        tsrs_core::sharedgraph::enter_overlay(&c.overlay);
-    }
+pub fn enter_checker(
+    c: &crate::checkerpool::Checker,
+) -> Option<tsrs_core::sharedgraph::OverlayScope> {
+    enabled().then(|| tsrs_core::sharedgraph::enter_overlay(&c.overlay))
 }
 
-/// The frozen seed checker.
-#[derive(Clone, Copy)]
-pub struct Base(pub &'static tsrs_checker::Checker);
+/// The checker is accessed only to construct a fork. Once built, each fork
+/// owns its private state and shares the immutable interning tables.
+pub struct Base(Mutex<PooledChecker>);
 
-// SAFETY: the base is frozen: no thread writes it after `seed` returns, and forks only read it.
-unsafe impl Send for Base {}
-// SAFETY: as for `Send`.
-unsafe impl Sync for Base {}
-
-/// What the seed thread hands over: the seed checker, its region's chunks (to freeze) and when it started.
-struct SeedOut(&'static tsrs_checker::Checker, Vec<(usize, usize)>, tsrs_core::phases::Timer);
-// SAFETY: the checker is handed from the seed thread, which ends, to the thread that freezes it; nothing else refers
-// to it until then.
-unsafe impl Send for SeedOut {}
+/// The seed thread transfers the checker together with its allocation owner.
+struct SeedOut(Box<crate::checkerpool::Checker>, tsrs_core::phases::Timer);
 
 static SEED_THREAD: std::sync::Mutex<Option<std::thread::JoinHandle<SeedOut>>> =
     std::sync::Mutex::new(None);
@@ -121,7 +114,8 @@ pub fn note_fresh_checker(c: &crate::checkerpool::Checker) {
 
 /// Starts checking the seed files on a thread of its own (at the start of the type-check pass, once the leaves are
 /// classified, so that the leaf guard also keeps the seed from reading another leaf).
-pub fn start_seed(program: &'static Program, weights: Vec<i64>, recycle: bool) {
+pub fn start_seed(program: &Program, weights: Vec<i64>, recycle: bool) {
+    let program = program.to_arc();
     let start = tsrs_core::phases::Timer::new(program.options().diagnostics_enabled());
     let handle = std::thread::Builder::new()
         .name("checker-seed".into())
@@ -129,7 +123,7 @@ pub fn start_seed(program: &'static Program, weights: Vec<i64>, recycle: bool) {
         .spawn(move || {
             let files = &program.files;
             let positions = seed_positions(
-                program,
+                &program,
                 files,
                 &|i: u32| weights.get(i as usize).copied().unwrap_or(0).max(0) as u64,
                 seed_ppm(recycle),
@@ -141,52 +135,45 @@ pub fn start_seed(program: &'static Program, weights: Vec<i64>, recycle: bool) {
             // it unprotected.
             let region = tsrs_core::arena::Region::new_scratch(32 << 20);
             let scope = region.enter();
-            let mut c = tsrs_checker::new_checker(program);
+            let mut c = tsrs_checker::new_checker(program.checker_host());
             c.seed_mode = true;
-            tsrs_core::sharedgraph::enter_overlay(&c.overlay);
+            let _overlay = tsrs_core::sharedgraph::enter_overlay(&c.overlay);
             let ctx = tsrs_checker::Context::background();
             for &i in &positions {
                 let _ = c.get_diagnostics_exported(&ctx, files[i as usize]);
             }
-            c.assert_freezable();
             c.seed_mode = false;
             drop(scope);
-            let chunks = region.chunks();
-            // Never freed: the forks read it for the rest of the process.
-            #[expect(
-                clippy::mem_forget,
-                reason = "the frozen seed region must outlive every fork, to the end of the process"
-            )]
-            std::mem::forget(region);
-            SeedOut(Box::leak(c), chunks, start)
+            if debug_regions() {
+                let chunks: Vec<String> =
+                    region.chunks().iter().map(|&(s, n)| format!("{s:x}+{n:x}")).collect();
+                eprintln!("dbg-seed chunks={}", chunks.join(","));
+            }
+            SeedOut(c, start)
         })
         .expect("failed to spawn the seed checker thread");
     *SEED_THREAD.lock().unwrap() = Some(handle);
 }
 
 /// The frozen seed: the first caller joins the seed thread and freezes its region; the others wait for it.
-fn wait_base() -> Base {
-    *BASE.get_or_init(|| {
+fn wait_base() -> &'static Base {
+    BASE.get_or_init(|| {
         let handle =
             SEED_THREAD.lock().unwrap().take().expect("shared graph: the seed was not started");
         let out = handle.join().unwrap_or_else(|e| std::panic::resume_unwind(e));
-        tsrs_core::sharedgraph::freeze(&out.1);
-        if debug_regions() {
-            let chunks: Vec<String> = out.1.iter().map(|&(s, n)| format!("{s:x}+{n:x}")).collect();
-            eprintln!("dbg-seed chunks={}", chunks.join(","));
-        }
-        out.2.record("Checkers: seed");
-        Base(out.0)
+        let seed = out.0.freeze_seed();
+        out.1.record("Checkers: seed");
+        Base(Mutex::new(PooledChecker::new(seed)))
     })
 }
 
 /// The frozen seed if it is ready, without waiting (freezes it if the seed thread has finished).
-pub fn try_base() -> Option<Base> {
+pub fn try_base() -> Option<&'static Base> {
     if !enabled() {
         return None;
     }
     if let Some(b) = BASE.get() {
-        return Some(*b);
+        return Some(b);
     }
     let finished =
         SEED_THREAD.lock().unwrap().as_ref().is_some_and(std::thread::JoinHandle::is_finished);
@@ -208,11 +195,9 @@ pub fn fresh_fork() -> Option<Box<crate::checkerpool::Checker>> {
     try_base().map(fork_of)
 }
 
-/// `Checker::fork`, leaving the fork's own overlay current (the thread's may still be that of a retired checker).
-fn fork_of(base: Base) -> Box<crate::checkerpool::Checker> {
-    let c = tsrs_checker::Checker::fork(base.0);
-    tsrs_core::sharedgraph::enter_overlay(&c.overlay);
-    c
+/// The pool activates a fork's overlay while it holds that checker.
+fn fork_of(base: &Base) -> Box<crate::checkerpool::Checker> {
+    tsrs_checker::Checker::fork(&mut base.0.lock().unwrap())
 }
 
 /// Debugging: `TSRS_DEBUG_REGIONS=1` logs the seed's chunks and every retired checker region's chunks, and retires

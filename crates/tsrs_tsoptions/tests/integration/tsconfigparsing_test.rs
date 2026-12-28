@@ -1,4 +1,5 @@
 use std::fmt::Write as _;
+use std::sync::Arc;
 use tsrs_ast::{Diagnostic, SourceFileParseOptions};
 use tsrs_core::collections::OrderedMap;
 use tsrs_core::json;
@@ -1085,7 +1086,7 @@ fn baseline_parse_config_with(
             config.base_path,
             true, /*useCaseSensitiveFileNames*/
         );
-        let parsed_config_file_content = get_parsed(config, host, &base_path);
+        let parsed_config_file_content = get_parsed(config, &host, &base_path);
 
         baseline_content.push_str("Fs::\n");
         print_fs(&mut baseline_content, host.fs(), "/");
@@ -1195,7 +1196,7 @@ fn test_parse_json_config_file_content_accepts_json_representations() {
     for json in [ordered_map, ordered_map_with_typed_slices] {
         let parsed = parse_json_config_file_content(
             json,
-            host,
+            &host,
             "/project",
             None,
             "/project/tsconfig.json",
@@ -1228,7 +1229,7 @@ fn test_parse_json_config_file_content_preserves_raw() {
                 )]),
             ),
         ]),
-        host,
+        &host,
         "/project",
         None,
         "/project/tsconfig.json",
@@ -1257,7 +1258,7 @@ fn test_parse_json_config_file_content_handles_null_array_elements() {
     for property in ["files", "include", "exclude", "extends"] {
         let parsed = parse_json_config_file_content(
             object(vec![(property, CompilerOptionsValue::Array(vec![CompilerOptionsValue::Null]))]),
-            host,
+            &host,
             "/project",
             None,
             "/project/tsconfig.json",
@@ -1284,7 +1285,7 @@ fn test_parse_json_config_file_content_defaults_compile_on_save_to_false() {
             "files",
             CompilerOptionsValue::Array(vec![CompilerOptionsValue::String("index.ts".to_string())]),
         )]),
-        host,
+        &host,
         "/project",
         None,
         "/project/tsconfig.json",
@@ -1313,9 +1314,9 @@ fn test_parse_config_extends_invalid_array_elements() {
             ..Default::default()
         };
         let parsed = if from_source {
-            get_parsed_with_json_source_file_api(&config, host, "/project")
+            get_parsed_with_json_source_file_api(&config, &host, "/project")
         } else {
-            get_parsed_with_json_api(&config, host, "/project")
+            get_parsed_with_json_api(&config, &host, "/project")
         };
         assert_eq!(parsed.errors.len(), 4, "{from_source}");
         for (i, diagnostic) in parsed.errors.iter().enumerate() {
@@ -1362,7 +1363,7 @@ fn test_parse_json_source_file_config_file_content_reports_invalid_extended_conf
 
     let parsed = parse_json_source_file_config_file_content(
         config_file,
-        host,
+        &host,
         host.get_current_directory(),
         None,
         None,
@@ -1416,7 +1417,7 @@ fn test_parse_json_source_file_config_file_content_reports_circular_extends_chai
 
     let parsed = parse_json_source_file_config_file_content(
         config_file,
-        host,
+        &host,
         "/project",
         None,
         None,
@@ -1468,7 +1469,7 @@ fn test_parse_json_source_file_config_file_content_with_empty_extended_config() 
 
     let parsed = parse_json_source_file_config_file_content(
         config_file,
-        host,
+        &host,
         host.get_current_directory(),
         None,
         None,
@@ -1580,7 +1581,7 @@ fn test_parse_null_enum_compiler_options() {
             config.base_path,
             true, /*useCaseSensitiveFileNames*/
         );
-        let parsed_config_file_content = get_parsed(&config, host, config.base_path);
+        let parsed_config_file_content = get_parsed(&config, &host, config.base_path);
         assert_eq!(parsed_config_file_content.errors.len(), 0);
     }
 }
@@ -1621,7 +1622,7 @@ fn test_content_mappers() {
             config.base_path,
             true, /*useCaseSensitiveFileNames*/
         );
-        let parsed = get_parsed(&config, host, config.base_path);
+        let parsed = get_parsed(&config, &host, config.base_path);
 
         assert_eq!(parsed.errors.len(), 0, "{name}: {:?}", parsed.errors);
 
@@ -1690,7 +1691,7 @@ fn test_content_mapper_declaration_outputs_are_not_inputs() {
             config.base_path,
             true, /*useCaseSensitiveFileNames*/
         );
-        let parsed = get_parsed_with_json_source_file_api(&config, host, config.base_path);
+        let parsed = get_parsed_with_json_source_file_api(&config, &host, config.base_path);
         assert_eq!(parsed.errors.len(), 0, "{include}: {:?}", parsed.errors);
         let mut file_names = parsed.file_names().to_vec();
         file_names.sort();
@@ -1700,7 +1701,7 @@ fn test_content_mapper_declaration_outputs_are_not_inputs() {
             "{include}"
         );
 
-        let reloaded = parsed.reload_file_names_of_parsed_command_line(host.vfs);
+        let reloaded = parsed.reload_file_names_of_parsed_command_line(host.vfs.as_ref());
         assert_eq!(reloaded.file_names(), parsed.file_names(), "{include}");
         assert!(
             std::ptr::eq(
@@ -1742,7 +1743,7 @@ fn test_content_mapper_option_diagnostic_location() {
         config.base_path,
         true, /*useCaseSensitiveFileNames*/
     );
-    let parsed = get_parsed_with_json_source_file_api(&config, host, config.base_path);
+    let parsed = get_parsed_with_json_source_file_api(&config, &host, config.base_path);
     let (file, loc) = get_content_mapper_option_diagnostic_location(
         Some(&parsed),
         &parsed.content_mappers()[0],
@@ -1782,7 +1783,7 @@ fn test_content_mapper_option_diagnostic_location_inherited_from_extended_config
         }),
     };
     let host = new_vfs_parse_config_host(config.all_file_list, config.base_path, true);
-    let parsed = get_parsed_with_json_source_file_api(&config, host, config.base_path);
+    let parsed = get_parsed_with_json_source_file_api(&config, &host, config.base_path);
     assert_eq!(parsed.errors.len(), 0, "{:?}", parsed.errors);
     assert_eq!(parsed.content_mappers().len(), 1);
     let mapper = &parsed.content_mappers()[0];
@@ -1835,7 +1836,7 @@ fn test_content_mappers_are_inherited_from_extended_config() {
             config.base_path,
             true, /*useCaseSensitiveFileNames*/
         );
-        let parsed = get_parsed(&config, host, config.base_path);
+        let parsed = get_parsed(&config, &host, config.base_path);
         assert_eq!(parsed.errors.len(), 0, "{name}: {:?}", parsed.errors);
         assert_eq!(parsed.content_mappers().len(), 1, "{name}");
         assert_eq!(parsed.content_mappers()[0].definition.package, "vue-mapper", "{name}");
@@ -1904,7 +1905,7 @@ fn test_inherited_content_mapper_package_path_is_resolved_from_declaring_config(
             config.base_path,
             true, /*useCaseSensitiveFileNames*/
         );
-        let parsed = get_parsed(&config, host, config.base_path);
+        let parsed = get_parsed(&config, &host, config.base_path);
         assert_eq!(parsed.errors.len(), 0, "{name}: {:?}", parsed.errors);
         let mappers = parsed.content_mappers();
         assert_eq!(mappers.len(), 2, "{name}");
@@ -1948,7 +1949,7 @@ fn test_content_mappers_register_without_run_external_code() {
             config.base_path,
             true, /*useCaseSensitiveFileNames*/
         );
-        let parsed = get_parsed(&config, host, config.base_path);
+        let parsed = get_parsed(&config, &host, config.base_path);
         assert!(parsed.errors.is_empty(), "{name}: {:?}", parsed.errors);
         assert_eq!(parsed.content_mappers().len(), 1);
         assert_eq!(parsed.content_mapper_extensions(), [".vue"]);
@@ -1974,7 +1975,7 @@ fn test_unresolved_content_mapper_does_not_register_extensions() {
         ("jsonSourceFile api", get_parsed_with_json_source_file_api),
     ] {
         let host = new_vfs_parse_config_host(config.all_file_list, config.base_path, true);
-        let parsed = get_parsed(&config, host, config.base_path);
+        let parsed = get_parsed(&config, &host, config.base_path);
 
         assert_eq!(parsed.content_mappers().len(), 0, "{name}");
         assert_eq!(parsed.content_mapper_extensions().len(), 0, "{name}");
@@ -2035,7 +2036,7 @@ fn test_content_mapper_output_extensions_reset() {
             ("jsonSourceFile api", get_parsed_with_json_source_file_api),
         ] {
             let host = new_vfs_parse_config_host(files, "/", true);
-            let parsed = get_parsed(&config, host, "/");
+            let parsed = get_parsed(&config, &host, "/");
             assert!(parsed.errors.is_empty(), "{name}/{api_name}: {:?}", parsed.errors);
             assert_eq!(parsed.content_mappers().len(), 1, "{name}/{api_name}");
             let mapper = &parsed.content_mappers()[0];
@@ -2139,7 +2140,7 @@ fn test_content_mapper_output_extension_validation() {
             ("jsonSourceFile api", get_parsed_with_json_source_file_api),
         ] {
             let host = new_vfs_parse_config_host(files, "/", true);
-            let parsed = get_parsed(&config, host, "/");
+            let parsed = get_parsed(&config, &host, "/");
             assert!(
                 parsed.errors.iter().any(|diagnostic| diagnostic.code() == expected_code),
                 "{name}/{api_name}: {:?}",
@@ -2284,7 +2285,7 @@ fn test_content_mappers_validation() {
                 config.base_path,
                 true, /*useCaseSensitiveFileNames*/
             );
-            let parsed = get_parsed(&config, host, config.base_path);
+            let parsed = get_parsed(&config, &host, config.base_path);
             let diagnostic = parsed.errors.iter().find(|d| d.code() == expected_code);
             let Some(diagnostic) = diagnostic else {
                 panic!(
@@ -2396,7 +2397,7 @@ fn test_content_mapper_extension_validation_uses_host_case_sensitivity() {
                 ..Default::default()
             }),
         };
-        let parsed = get_parsed_with_json_source_file_api(&config, host, config.base_path);
+        let parsed = get_parsed_with_json_source_file_api(&config, &host, config.base_path);
         if expected_code == 0 {
             assert_eq!(
                 parsed.errors.len(),
@@ -2453,7 +2454,7 @@ fn test_content_mapper_compound_extension_validation() {
                     ..Default::default()
                 }),
             };
-            let parsed = get_parsed_with_json_source_file_api(&config, host, config.base_path);
+            let parsed = get_parsed_with_json_source_file_api(&config, &host, config.base_path);
             if extension == ".y.z" || extension == ".component.tsx.vue" {
                 assert_eq!(parsed.errors.len(), 0, "{name}: {:?}", parsed.errors);
                 assert_eq!(parsed.content_mapper_extensions(), [extension.as_str()], "{name}");
@@ -2568,8 +2569,7 @@ fn parse_src_compiler() -> ParsedCommandLine {
     );
     let tsconfig_file_name = tspath::combine_paths(&compiler_dir, &["tsconfig.json"]);
     let fs = tsrs_vfs::osvfs::fs();
-    let host: &'static VfsParseConfigHost =
-        P::new(VfsParseConfigHost { vfs: fs, current_directory: compiler_dir.clone() }).get();
+    let host = VfsParseConfigHost { vfs: Arc::new(fs), current_directory: compiler_dir.clone() };
     let json_text = fs.read_file(&tsconfig_file_name).unwrap();
     let config_file = new_tsconfig_source_file_from_file_path(
         &tsconfig_file_name,
@@ -2578,7 +2578,7 @@ fn parse_src_compiler() -> ParsedCommandLine {
     );
     let parsed = parse_json_source_file_config_file_content(
         config_file,
-        host,
+        &host,
         host.get_current_directory(),
         None,
         None,
@@ -2689,9 +2689,9 @@ fn test_extended_config_errors_appear_on_cache_hit() {
     ];
     let host = new_vfs_parse_config_host(files, "/", true /*useCaseSensitiveFileNames*/);
     let cache = MemoCache::default();
-    let first = parse_config_with_cache(host, "/tsconfig.json", &cache);
+    let first = parse_config_with_cache(&host, "/tsconfig.json", &cache);
     assert!(!first.errors.is_empty(), "expected diagnostics on first parse, got 0");
-    let second = parse_config_with_cache(host, "/tsconfig.json", &cache);
+    let second = parse_config_with_cache(&host, "/tsconfig.json", &cache);
     assert!(!second.errors.is_empty(), "expected diagnostics on second parse (cache hit), got 0");
 
     // two configs share same base
@@ -2719,9 +2719,9 @@ fn test_extended_config_errors_appear_on_cache_hit() {
     ];
     let host = new_vfs_parse_config_host(files, "/", true /*useCaseSensitiveFileNames*/);
     let cache = MemoCache::default();
-    let first = parse_config_with_cache(host, "/projA/tsconfig.json", &cache);
+    let first = parse_config_with_cache(&host, "/projA/tsconfig.json", &cache);
     assert!(!first.errors.is_empty(), "expected diagnostics for projA parse, got 0");
-    let second = parse_config_with_cache(host, "/projB/tsconfig.json", &cache);
+    let second = parse_config_with_cache(&host, "/projB/tsconfig.json", &cache);
     assert!(
         !second.errors.is_empty(),
         "expected diagnostics for projB parse (cache hit on base), got 0"
@@ -2739,9 +2739,9 @@ fn test_circular_extended_config_does_not_include_itself() {
     ];
     let host = new_vfs_parse_config_host(files, "/home/projects", true);
     let cache = MemoCache::default();
-    let first = parse_config_with_cache(host, "/home/projects/p1/tsconfig.json", &cache);
+    let first = parse_config_with_cache(&host, "/home/projects/p1/tsconfig.json", &cache);
     assert_eq!(first.errors.iter().map(|e| e.code()).collect::<Vec<_>>(), vec![18000]);
-    let second = parse_config_with_cache(host, "/home/projects/p2/tsconfig.json", &cache);
+    let second = parse_config_with_cache(&host, "/home/projects/p2/tsconfig.json", &cache);
     assert_eq!(second.errors.iter().map(|e| e.code()).collect::<Vec<_>>(), vec![18000]);
     assert_eq!(second.extended_source_files(), vec!["/home/projects/shared/base.json".to_string()]);
 }
@@ -2783,7 +2783,7 @@ fn test_extended_config_config_dir_paths_are_not_cached() {
             config_file_name,
             None,
             None,
-            host,
+            &host,
             Some(&cache),
         );
         assert!(errors.is_empty(), "unexpected errors parsing {config_file_name}: {errors:?}");
@@ -2804,21 +2804,20 @@ fn test_extended_config_config_dir_paths_are_not_cached() {
 // `INLINE_PREFETCH_LISTINGS`), so this uses 80 to reach the part that would otherwise run on the thread pool.
 #[test]
 fn test_parse_json_config_file_content_single_threaded_reads_directories_serially() {
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicI32, Ordering};
 
     const DIRECTORIES: usize = 80;
     let files: Vec<(String, String)> =
         (0..DIRECTORIES).map(|i| (format!("/project/dir{i}/index.ts"), String::new())).collect();
-    let base: &'static dyn FS =
-        P::new(tsrs_vfs::vfstest::from_map(files, true /*useCaseSensitiveFileNames*/)).get();
+    let base =
+        Arc::new(tsrs_vfs::vfstest::from_map(files, true /*useCaseSensitiveFileNames*/));
     let in_flight = Arc::new(AtomicI32::new(0));
     let max_in_flight = Arc::new(AtomicI32::new(0));
     let fs = {
         let in_flight = Arc::clone(&in_flight);
         let max_in_flight = Arc::clone(&max_in_flight);
         tsrs_vfs::wrapvfs::wrap(
-            base,
+            Arc::clone(&base),
             tsrs_vfs::wrapvfs::Replacements {
                 get_accessible_entries: Some(Box::new(move |path: &str| {
                     let n = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
@@ -2833,8 +2832,7 @@ fn test_parse_json_config_file_content_single_threaded_reads_directories_seriall
             },
         )
     };
-    let host =
-        VfsParseConfigHost { vfs: P::new(fs).get(), current_directory: "/project".to_string() };
+    let host = VfsParseConfigHost { vfs: Arc::new(fs), current_directory: "/project".to_string() };
 
     let parsed = parse_json_config_file_content(
         CompilerOptionsValue::Object(OrderedMap::default()),
@@ -2852,8 +2850,6 @@ fn test_parse_json_config_file_content_single_threaded_reads_directories_seriall
 
 #[test]
 fn test_extended_config_paths_are_shared_when_not_substituted() {
-    use std::sync::Arc;
-
     let files: &[(&str, &str)] = &[
         (
             "/tsconfig.base.json",
@@ -2888,7 +2884,7 @@ fn test_extended_config_paths_are_shared_when_not_substituted() {
             config_file_name,
             None,
             None,
-            host,
+            &host,
             Some(&cache),
         );
         assert!(errors.is_empty(), "unexpected errors parsing {config_file_name}: {errors:?}");
@@ -2929,7 +2925,7 @@ fn test_custom_conditions_null_override() {
             .iter()
             .map(std::string::ToString::to_string)
             .collect::<Vec<_>>(),
-        host,
+        &host,
     );
 
     // Check that the raw options contain null for customConditions
@@ -2948,7 +2944,7 @@ fn test_custom_conditions_null_override() {
         "/project/tsconfig.json",
         cmd_line.compiler_options().as_deref(),
         Some(&wrapped_raw),
-        host,
+        &host,
         None,
     );
 
@@ -2973,14 +2969,13 @@ fn smoke_parse_project_from_env() {
     };
     let dir = tspath::normalize_slashes(&dir);
     let fs = tsrs_vfs::osvfs::fs();
-    let host: &'static VfsParseConfigHost =
-        P::new(VfsParseConfigHost { vfs: fs, current_directory: dir.clone() }).get();
+    let host = VfsParseConfigHost { vfs: Arc::new(fs), current_directory: dir.clone() };
     let start = std::time::Instant::now();
     let (parsed, errors) = get_parsed_command_line_of_config_file(
         &tspath::combine_paths(&dir, &["tsconfig.json"]),
         None,
         None,
-        host,
+        &host,
         None,
     );
     assert!(errors.is_empty(), "{errors:?}");
@@ -3009,14 +3004,7 @@ fn test_parse_config_borrows_host() {
         ("/node_modules/@scope/base/tsconfig.json", r#"{ "compilerOptions": { "strict": true } }"#),
         ("/app.ts", "export {}"),
     ];
-    let host = VfsParseConfigHost {
-        vfs: P::new(tsrs_vfs::vfstest::from_map(
-            files.iter().map(|(k, v)| (*k, v.to_string())),
-            true, /*useCaseSensitiveFileNames*/
-        ))
-        .get(),
-        current_directory: "/".to_string(),
-    };
+    let host = new_vfs_parse_config_host(files, "/", true);
     let cache = MemoCache::default();
     let parsed = parse_config_with_cache(&host, "/tsconfig.json", &cache);
     let codes: Vec<_> = parsed.errors.iter().map(|d| d.code()).collect();

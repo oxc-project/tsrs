@@ -16,8 +16,8 @@ struct UsingDeclarationTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_using_declaration_transformer(opt: &TransformOptions) -> Option<P<Transformer>> {
-    let tx = P::new(UsingDeclarationTransformer {
+pub fn new_using_declaration_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+    let tx = Rc::new(UsingDeclarationTransformer {
         base: Transformer::default(),
         export_bindings: RefCell::new(None),
         export_binding_names: RefCell::new(Vec::new()),
@@ -25,10 +25,7 @@ pub fn new_using_declaration_transformer(opt: &TransformOptions) -> Option<P<Tra
         default_export_binding: Cell::new(None),
         export_equals_binding: Cell::new(None),
     });
-    Some(tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| Some(tx.visit(n))),
-        Some(opt.context),
-    ))
+    Some(tx.base.new_transformer(&tx, |tx, n| Some(tx.visit(n)), Rc::clone(&opt.context)))
 }
 
 // using.go:26
@@ -40,11 +37,11 @@ enum UsingKind {
 }
 
 impl UsingDeclarationTransformer {
-    fn emit_context(&self) -> P<EmitContext> {
+    fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &'static printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory {
         self.base.factory()
     }
 
@@ -392,9 +389,9 @@ impl UsingDeclarationTransformer {
 
                     // perform a shallow transform for any named evaluation
                     let mut declaration = declaration;
-                    if is_named_evaluation(emit_context, declaration) {
+                    if is_named_evaluation(&emit_context, declaration) {
                         declaration = transform_named_evaluation(
-                            emit_context,
+                            &emit_context,
                             declaration,
                             false, /*ignoreEmptyStringLiteral*/
                             "",    /*assignedName*/
@@ -510,9 +507,9 @@ impl UsingDeclarationTransformer {
         let mut expression = node.expression().unwrap();
         let mut inner_expression =
             ast::skip_outer_expressions(expression, OuterExpressionKinds::All);
-        if is_named_evaluation(emit_context, inner_expression) {
+        if is_named_evaluation(&emit_context, inner_expression) {
             inner_expression = transform_named_evaluation(
-                emit_context,
+                &emit_context,
                 inner_expression,
                 false, /*ignoreEmptyStringLiteral*/
                 "default",
@@ -587,7 +584,7 @@ impl UsingDeclarationTransformer {
 
         // When hoisting a class declaration at the top level of a file containing a top-level `using` statement, we
         // must first convert it to a class expression so that we can hoist the binding outside of the `try`.
-        let mut expression = convert_class_declaration_to_class_expression(emit_context, node);
+        let mut expression = convert_class_declaration_to_class_expression(&emit_context, node);
         if node.name().is_some() {
             // given:
             //
@@ -621,9 +618,9 @@ impl UsingDeclarationTransformer {
             emit_context.set_original(expression, node);
             emit_context.set_source_map_range(expression, node.loc());
             emit_context.set_comment_range(expression, node.loc());
-            if is_named_evaluation(emit_context, expression) {
+            if is_named_evaluation(&emit_context, expression) {
                 expression = transform_named_evaluation(
-                    emit_context,
+                    &emit_context,
                     expression,
                     false, /*ignoreEmptyStringLiteral*/
                     "",    /*assignedName*/
@@ -653,9 +650,9 @@ impl UsingDeclarationTransformer {
             );
             expression = f.new_assignment_expression(default_export_binding, expression);
             emit_context.set_original(expression, node);
-            if is_named_evaluation(emit_context, expression) {
+            if is_named_evaluation(&emit_context, expression) {
                 expression = transform_named_evaluation(
-                    emit_context,
+                    &emit_context,
                     expression,
                     false, /*ignoreEmptyStringLiteral*/
                     "default",
@@ -716,7 +713,7 @@ impl UsingDeclarationTransformer {
             );
             target
         } else {
-            convert_binding_pattern_to_assignment_pattern(emit_context, name)
+            convert_binding_pattern_to_assignment_pattern(&emit_context, name)
         };
 
         let assignment = f.new_assignment_expression(target, initializer);
@@ -763,11 +760,11 @@ impl UsingDeclarationTransformer {
         let f = self.factory();
         let emit_context = self.emit_context();
         let mut name = node;
-        if !is_generated_identifier(emit_context, node) {
+        if !is_generated_identifier(&emit_context, node) {
             name = name.clone_node(f);
         }
         if is_export {
-            if export_alias.is_none() && !is_local_name(emit_context, name) {
+            if export_alias.is_none() && !is_local_name(&emit_context, name) {
                 let var_decl = f.new_variable_declaration(
                     name, None, /*exclamationToken*/
                     None, /*type*/

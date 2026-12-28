@@ -12,7 +12,7 @@ struct MetadataTransformer {
     legacy_decorators: bool,
     resolver: Resolver,
 
-    serializer: Cell<Option<P<MetadataSerializer>>>,
+    serializer: OnceCell<MetadataSerializer>,
     language_version: ScriptTarget,
     strict_null_checks: bool,
     parent: Cell<Option<P<Node>>>,
@@ -24,12 +24,12 @@ struct MetadataTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_metadata_transformer(opt: &TransformOptions) -> Option<P<Transformer>> {
-    let tx = P::new(MetadataTransformer {
+pub fn new_metadata_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+    let tx = Rc::new(MetadataTransformer {
         base: Transformer::default(),
         legacy_decorators: opt.compiler_options.experimental_decorators.is_true(),
-        resolver: opt.emit_resolver.unwrap(),
-        serializer: Cell::new(None),
+        resolver: opt.emit_resolver.clone().unwrap(),
+        serializer: OnceCell::new(),
         language_version: opt.compiler_options.get_emit_script_target(),
         strict_null_checks: opt
             .compiler_options
@@ -37,18 +37,15 @@ pub fn new_metadata_transformer(opt: &TransformOptions) -> Option<P<Transformer>
         parent: Cell::new(None),
         current_lexical_scope: Cell::new(None),
     });
-    Some(tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| Some(tx.visit(n))),
-        Some(opt.context),
-    ))
+    Some(tx.base.new_transformer(&tx, |tx, n| Some(tx.visit(n)), Rc::clone(&opt.context)))
 }
 
 impl MetadataTransformer {
-    fn emit_context(&self) -> P<EmitContext> {
+    fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &'static printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory {
         self.base.factory()
     }
 
@@ -56,8 +53,15 @@ impl MetadataTransformer {
         self.base.visitor()
     }
 
-    fn serializer(&self) -> P<MetadataSerializer> {
-        self.serializer.get().unwrap()
+    fn serializer(&self) -> &MetadataSerializer {
+        self.serializer.get_or_init(|| {
+            new_metadata_serializer(
+                self.resolver.clone(),
+                self.emit_context(),
+                self.language_version,
+                self.strict_null_checks,
+            )
+        })
     }
 
     // metadata.go:34
@@ -77,13 +81,6 @@ impl MetadataTransformer {
             Kind::SourceFile => {
                 self.parent.set(None);
                 self.current_lexical_scope.set(Some(node));
-                self.serializer.set(Some(new_metadata_serializer(
-                    self.resolver,
-                    self.factory(),
-                    self.emit_context(),
-                    self.language_version,
-                    self.strict_null_checks,
-                )));
                 let updated = self.visitor().visit_each_child(Some(node)).unwrap();
                 self.emit_context()
                     .add_emit_helper(updated, &self.emit_context().read_emit_helpers());

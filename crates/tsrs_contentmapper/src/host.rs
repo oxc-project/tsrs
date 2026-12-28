@@ -274,14 +274,14 @@ pub struct Request<'a> {
 
 // ProjectSpec describes the project configuration visible to its content mappers.
 // host.go:200 (Go keys project leases by the `*Mapper` and `*core.CompilerOptions` pointers: the mappers are
-// references into a ParsedCommandLine's arena-allocated list, `ParsedCommandLine::content_mappers`, and the options
+// held by the same shared allocation as the parsed command line and the options
 // are the command line's `P<CompilerOptions>`, so their addresses are the same stable identities.)
 #[derive(Clone, Debug, Default)]
 pub struct ProjectSpec {
     // ConfigFileName is the absolute project configuration file name, or empty for a project without one.
     pub config_file_name: String,
     // Mappers are the resolved content mapper entries configured for the project.
-    pub mappers: Vec<&'static Mapper>,
+    pub mappers: Arc<[Mapper]>,
     // CompilerOptions are the project's effective compiler options.
     pub compiler_options: Option<P<CompilerOptions>>,
 }
@@ -289,11 +289,18 @@ pub struct ProjectSpec {
 // host.go:215
 #[derive(Clone, Debug)]
 pub struct OptionDiagnostic {
-    pub mapper: &'static Mapper,
+    pub(crate) mappers: Arc<[Mapper]>,
+    pub(crate) mapper_index: usize,
     pub path: Vec<OptionPathSegment>,
     pub source: String,
     pub code: i32,
     pub message_text: String,
+}
+
+impl OptionDiagnostic {
+    pub fn mapper(&self) -> &Mapper {
+        &self.mappers[self.mapper_index]
+    }
 }
 
 // OperationTiming is the cumulative wall time and invocation count for one mapper operation.
@@ -431,7 +438,7 @@ pub trait Host: Send + Sync {
     // host.go:312
     fn transform(
         &self,
-        mapper: &'static Mapper,
+        mapper: &Mapper,
         request: Request<'_>,
     ) -> Result<TransformResultFiles, Error>;
     // Close shuts down every mapper process the host spawned.

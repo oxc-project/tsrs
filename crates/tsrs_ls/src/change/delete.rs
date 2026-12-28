@@ -214,7 +214,8 @@ fn delete_default_import(t: &mut Tracker, source_file: P<SourceFile>, import_cla
 
 // delete.go:126
 fn delete_import_binding(t: &mut Tracker, source_file: P<SourceFile>, node: P<Node>) {
-    let import_clause = node.parent().unwrap().as_import_clause();
+    let parent = node.parent().unwrap();
+    let import_clause = parent.as_import_clause();
     if import_clause.name().is_some() {
         // Delete named imports while preserving the default import
         // import d|, * as ns| from './file'

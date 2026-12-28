@@ -69,7 +69,7 @@ impl NodeBuilderImpl {
             }
             return r;
         }
-        self.ctx().tracker.get().unwrap().report_inference_fallback(c, node);
+        self.ctx().tracker().report_inference_fallback(c, node);
         let t = self.get_type_from_type_node(c, node, false);
         self.type_to_type_node(c, t)
     }
@@ -117,7 +117,13 @@ impl RecoveryBoundary {
 
     // nodecopy.go:122
     fn start_recovery_scope(&self) -> OriginalRecoveryScopeState {
-        let tracked_symbols_top = self.ctx.tracked_symbols.borrow().len();
+        let tracked_symbols_top = self
+            .ctx
+            .upgrade()
+            .expect("recovery outside builder context")
+            .tracked_symbols
+            .borrow()
+            .len();
         let unreported_errors_top = self.deferred_reports.borrow().len();
         OriginalRecoveryScopeState {
             tracked_symbols_top,
@@ -129,7 +135,12 @@ impl RecoveryBoundary {
     // nodecopy.go:128
     fn end_recovery_scope(&self, state: OriginalRecoveryScopeState) {
         self.had_error.set(state.had_error);
-        self.ctx.tracked_symbols.borrow_mut().truncate(state.tracked_symbols_top);
+        self.ctx
+            .upgrade()
+            .expect("recovery outside builder context")
+            .tracked_symbols
+            .borrow_mut()
+            .truncate(state.tracked_symbols_top);
         self.deferred_reports.borrow_mut().truncate(state.unreported_errors_top);
     }
 }
@@ -147,7 +158,7 @@ impl WrappingTracker {
 
     // nodecopy.go:147
     pub(crate) fn report_cyclic_structure_error(&self) {
-        let wrapped = self.wrapped;
+        let wrapped = Rc::clone(&self.wrapped);
         self.bound.mark_error(Some(Box::new(move || {
             wrapped.report_cyclic_structure_error();
         })));
@@ -155,7 +166,7 @@ impl WrappingTracker {
 
     // nodecopy.go:151
     pub(crate) fn report_inaccessible_this_error(&self) {
-        let wrapped = self.wrapped;
+        let wrapped = Rc::clone(&self.wrapped);
         self.bound.mark_error(Some(Box::new(move || {
             wrapped.report_inaccessible_this_error();
         })));
@@ -163,7 +174,7 @@ impl WrappingTracker {
 
     // nodecopy.go:155
     pub(crate) fn report_inaccessible_unique_symbol_error(&self) {
-        let wrapped = self.wrapped;
+        let wrapped = Rc::clone(&self.wrapped);
         self.bound.mark_error(Some(Box::new(move || {
             wrapped.report_inaccessible_unique_symbol_error();
         })));
@@ -180,7 +191,7 @@ impl WrappingTracker {
         specifier: &str,
         symbol_name: &str,
     ) {
-        let wrapped = self.wrapped;
+        let wrapped = Rc::clone(&self.wrapped);
         let specifier = specifier.to_string();
         let symbol_name = symbol_name.to_string();
         self.bound.mark_error(Some(Box::new(move || {
@@ -190,7 +201,7 @@ impl WrappingTracker {
 
     // nodecopy.go:167
     pub(crate) fn report_non_serializable_property(&self, property_name: &str) {
-        let wrapped = self.wrapped;
+        let wrapped = Rc::clone(&self.wrapped);
         let property_name = property_name.to_string();
         self.bound.mark_error(Some(Box::new(move || {
             wrapped.report_non_serializable_property(&property_name);
@@ -213,7 +224,7 @@ impl WrappingTracker {
 
     // nodecopy.go:175
     pub(crate) fn report_private_in_base_of_class_expression(&self, property_name: &str) {
-        let wrapped = self.wrapped;
+        let wrapped = Rc::clone(&self.wrapped);
         let property_name = property_name.to_string();
         self.bound.mark_error(Some(Box::new(move || {
             wrapped.report_private_in_base_of_class_expression(&property_name);
@@ -244,22 +255,22 @@ impl WrappingTracker {
 
 // nodecopy.go:188
 pub fn new_wrapping_tracker(
-    inner: &'static dyn SymbolTracker,
-    bound: P<RecoveryBoundary>,
-) -> P<WrappingTracker> {
-    P::new_scratch(WrappingTracker { wrapped: inner, bound })
+    inner: Rc<dyn SymbolTracker>,
+    bound: Rc<RecoveryBoundary>,
+) -> Rc<WrappingTracker> {
+    Rc::new(WrappingTracker { wrapped: inner, bound })
 }
 
 impl NodeBuilderImpl {
     // nodecopy.go:195
-    fn create_recovery_boundary(&self, c: &Checker) -> P<RecoveryBoundary> {
+    fn create_recovery_boundary(&self, c: &Checker) -> Rc<RecoveryBoundary> {
         c.check_not_canceled();
         let ctx = self.ctx();
-        let bound = P::new_scratch(RecoveryBoundary {
-            ctx,
+        let bound = Rc::new(RecoveryBoundary {
+            ctx: Rc::downgrade(&ctx),
             had_error: Cell::new(false),
             deferred_reports: RefCell::new(Vec::new()),
-            old_tracker: ctx.tracker.get(),
+            old_tracker: ctx.tracker(),
             // Go keeps the old slice and sets `b.ctx.trackedSymbols = nil` below.
             old_tracked_symbols: RefCell::new(ctx.tracked_symbols.take()),
             tracked_symbols: RefCell::new(Vec::new()),
@@ -267,18 +278,21 @@ impl NodeBuilderImpl {
             old_approximate_length: ctx.approximate_length.get(),
         });
         let new_tracker = new_symbol_tracker_impl(
-            ctx,
-            Some(new_wrapping_tracker(ctx.tracker.get().unwrap(), bound).get()),
+            Rc::downgrade(&ctx),
+            Some(new_wrapping_tracker(
+                Rc::<SymbolTrackerImpl>::clone(&bound.old_tracker),
+                Rc::clone(&bound),
+            )),
         );
-        ctx.tracker.set(Some(new_tracker.get()));
+        ctx.tracker.replace(new_tracker);
         bound
     }
 
     // nodecopy.go:204
-    fn finalize_boundary(&self, c: &mut Checker, bound: P<RecoveryBoundary>) -> bool {
+    fn finalize_boundary(&self, c: &mut Checker, bound: &RecoveryBoundary) -> bool {
         let _ = c;
         let ctx = self.ctx();
-        ctx.tracker.set(bound.old_tracker);
+        ctx.tracker.replace(Rc::<SymbolTrackerImpl>::clone(&bound.old_tracker));
         *ctx.tracked_symbols.borrow_mut() = bound.old_tracked_symbols.take();
         ctx.encountered_error.set(bound.old_encountered_error);
         ctx.approximate_length.set(bound.old_approximate_length);
@@ -290,14 +304,9 @@ impl NodeBuilderImpl {
         if bound.had_error.get() {
             return false;
         }
-        let tracked_symbols = bound.tracked_symbols.borrow().clone();
+        let tracked_symbols = bound.tracked_symbols.take();
         for a in tracked_symbols {
-            ctx.tracker.get().unwrap().track_symbol(
-                c,
-                a.symbol,
-                a.enclosing_declaration,
-                a.meaning,
-            );
+            ctx.tracker().track_symbol(c, a.symbol, a.enclosing_declaration, a.meaning);
         }
         true
     }
@@ -309,9 +318,9 @@ impl NodeBuilderImpl {
         existing: P<Node>,
     ) -> Option<P<Node>> {
         let bound = self.create_recovery_boundary(c);
-        let mut v = get_existing_node_tree_visitor(c, self.as_p(), bound); // !!! TODO: Cache visitor and just reset bound+host builder? We try this for a *lot* of nodes.
+        let mut v = get_existing_node_tree_visitor(c, self.as_rc(), Rc::clone(&bound)); // !!! TODO: Cache visitor and just reset bound+host builder? We try this for a *lot* of nodes.
         let transformed = self.checker_slot.lend(c, || v.visit_node(Some(existing)));
-        if !self.finalize_boundary(c, bound) {
+        if !self.finalize_boundary(c, &bound) {
             return None;
         }
         let ctx = self.ctx();
@@ -335,8 +344,8 @@ impl NodeBuilderImpl {
                 mode = ast::get_resolution_mode_override(Some(attributes), None)
                     .unwrap_or(RESOLUTION_MODE_NONE);
             }
-            let mut name: &'static str = lit.text();
-            let original_name = name;
+            let original_name = lit.text();
+            let mut name = ModuleSpecifier::Text(original_name);
             let node_symbol = Self::try_get_resolved_symbol_from_type_node(c, parent);
             let meaning = if parent.as_import_type_node().is_type_of {
                 SymbolFlags::Value
@@ -370,9 +379,9 @@ impl NodeBuilderImpl {
             }
             if !name.is_empty() && name.contains("/node_modules/") {
                 ctx.encountered_error.set(true);
-                ctx.tracker.get().unwrap().report_likely_unsafe_import_required_error(name, "");
+                ctx.tracker().report_likely_unsafe_import_required_error(&name, "");
             }
-            if name != original_name {
+            if &*name != original_name {
                 return name.to_string();
             }
         }
@@ -414,8 +423,8 @@ impl NodeBuilderImpl {
 // nodecopy.go:288
 pub fn get_existing_node_tree_visitor(
     c: &Checker,
-    b: P<NodeBuilderImpl>,
-    bound: P<RecoveryBoundary>,
+    b: Rc<NodeBuilderImpl>,
+    bound: Rc<RecoveryBoundary>,
 ) -> NodeVisitor {
     // TODO: wrap all these closures into methods on an object so we can guarantee we reuse the same memory on each invocation by reusing/resetting the object
     // instead of re-closing-over all of these each time we need a visitor. In theory the compiler could handle this, but in practice closure inlining hasn't been reliable
@@ -424,12 +433,13 @@ pub fn get_existing_node_tree_visitor(
     // visitor itself, which the Rust callbacks receive as `v`). The checker reaches the callbacks through
     // `b.checker_slot` (see `CheckerSlot`); the caller lends it around `v.visit_node(..)`.
     let _ = c;
-    let t = ExistingNodeTree { b, bound };
-    let slot = b.checker_slot;
+    let t = ExistingNodeTree { b: Rc::clone(&b), bound };
     let non_local_node = Rc::new(Cell::new(true));
-    let visit: VisitFn =
-        Rc::new(move |v: &mut NodeVisitor, node: P<Node>| slot.with(|c| t.visit(c, v, node)));
+    let visit: VisitFn = Rc::new(move |v: &mut NodeVisitor, node: P<Node>| {
+        t.b.checker_slot.with(|c| t.visit(c, v, node))
+    });
     let visit_nodes: VisitNodesHook = {
+        let b = Rc::clone(&b);
         let non_local_node = Rc::clone(&non_local_node);
         Rc::new(move |nodes: Option<P<NodeList>>, v: &mut NodeVisitor| {
             let mut res = v.visit_nodes(nodes);
@@ -444,6 +454,7 @@ pub fn get_existing_node_tree_visitor(
             res
         })
     };
+    let factory = b.f.clone();
     let visit_node: VisitNodeHook = Rc::new(move |node: Option<P<Node>>, v: &mut NodeVisitor| {
         // Capture if the current node is in the current file so node lists knoww if they can keep positions or not
         let old_non_local_node = non_local_node.get();
@@ -458,7 +469,7 @@ pub fn get_existing_node_tree_visitor(
     });
     new_node_visitor(
         Some(visit),
-        Some(b.f.clone()),
+        Some(factory),
         NodeVisitorHooks {
             visit_nodes: Some(visit_nodes),
             visit_node: Some(visit_node),
@@ -469,15 +480,15 @@ pub fn get_existing_node_tree_visitor(
 
 /// The closures of `getExistingNodeTreeVisitor`. `v` is Go's `visitor` (the existing-node visitor itself); every
 /// re-entry into it re-lends the checker (`visit_node`, `visit_nodes`, `visit_modifiers`, `visit_each_child`).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ExistingNodeTree {
-    b: P<NodeBuilderImpl>,
-    bound: P<RecoveryBoundary>,
+    b: Rc<NodeBuilderImpl>,
+    bound: Rc<RecoveryBoundary>,
 }
 
 impl ExistingNodeTree {
     fn visit_node(
-        self,
+        &self,
         c: &mut Checker,
         v: &mut NodeVisitor,
         node: Option<P<Node>>,
@@ -486,7 +497,7 @@ impl ExistingNodeTree {
     }
 
     fn visit_nodes(
-        self,
+        &self,
         c: &mut Checker,
         v: &mut NodeVisitor,
         nodes: Option<P<NodeList>>,
@@ -495,7 +506,7 @@ impl ExistingNodeTree {
     }
 
     fn visit_modifiers(
-        self,
+        &self,
         c: &mut Checker,
         v: &mut NodeVisitor,
         nodes: Option<P<ModifierList>>,
@@ -504,7 +515,7 @@ impl ExistingNodeTree {
     }
 
     fn visit_each_child(
-        self,
+        &self,
         c: &mut Checker,
         v: &mut NodeVisitor,
         node: P<Node>,
@@ -513,25 +524,27 @@ impl ExistingNodeTree {
     }
 
     /// `b.setTextRange(range, location)` with non-nil arguments (never returns nil).
-    fn set_text_range(self, c: &mut Checker, range_: P<Node>, location: P<Node>) -> P<Node> {
+    fn set_text_range(&self, c: &mut Checker, range_: P<Node>, location: P<Node>) -> P<Node> {
         self.b.set_text_range(c, range_, Some(location))
     }
 
-    fn tracker(self) -> &'static dyn SymbolTracker {
-        self.b.ctx().tracker.get().unwrap()
+    fn tracker(&self) -> Rc<dyn SymbolTracker> {
+        self.b.ctx().tracker()
     }
 
     // note: also handles renaming type parameters renamed within the current context
     fn attach_symbol_to_leftmost_identifier(
-        self,
+        &self,
         c: &mut Checker,
         leftmost: P<Node>,
         node: P<Node>,
         sym: Option<P<Symbol>>,
     ) -> P<Node> {
-        let slot = self.b.checker_slot;
+        let tree = self.clone();
         let visitor_func: VisitFn = Rc::new(move |vis: &mut NodeVisitor, node: P<Node>| {
-            slot.with(|c| Some(self.attach_symbol_visitor_func(c, vis, leftmost, sym, node)))
+            tree.b
+                .checker_slot
+                .with(|c| Some(tree.attach_symbol_visitor_func(c, vis, leftmost, sym, node)))
         });
         let mut vis = new_node_visitor(
             Some(visitor_func),
@@ -543,14 +556,14 @@ impl ExistingNodeTree {
 
     // visitorFunc of attachSymbolToLeftmostIdentifier
     fn attach_symbol_visitor_func(
-        self,
+        &self,
         c: &mut Checker,
         vis: &mut NodeVisitor,
         leftmost: P<Node>,
         sym: Option<P<Symbol>>,
         node: P<Node>,
     ) -> P<Node> {
-        let b = self.b;
+        let b = &self.b;
         if node == leftmost {
             let mut name: Option<P<Node>> = None;
             if let Some(sym) = sym {
@@ -572,12 +585,12 @@ impl ExistingNodeTree {
     }
 
     fn track_existing_entity_name(
-        self,
+        &self,
         c: &mut Checker,
         node: P<Node>,
         override_enclosing: Option<P<Node>>,
     ) -> (bool, P<Node>, Option<P<Symbol>>) {
-        let b = self.b;
+        let b = &self.b;
         let mut enclosing_declaration = b.ctx().enclosing_declaration.get();
         if override_enclosing.is_some() {
             enclosing_declaration = override_enclosing;
@@ -701,7 +714,7 @@ impl ExistingNodeTree {
     }
 
     fn try_visit_indexed_access(
-        self,
+        &self,
         c: &mut Checker,
         v: &mut NodeVisitor,
         node: P<Node>,
@@ -716,7 +729,7 @@ impl ExistingNodeTree {
     }
 
     fn try_visit_key_of(
-        self,
+        &self,
         c: &mut Checker,
         v: &mut NodeVisitor,
         node: P<Node>,
@@ -728,7 +741,7 @@ impl ExistingNodeTree {
     }
 
     fn try_visit_type_query(
-        self,
+        &self,
         c: &mut Checker,
         v: &mut NodeVisitor,
         node: P<Node>,
@@ -751,12 +764,12 @@ impl ExistingNodeTree {
     }
 
     fn try_visit_type_reference(
-        self,
+        &self,
         c: &mut Checker,
         v: &mut NodeVisitor,
         node: P<Node>,
     ) -> Option<P<Node>> {
-        let b = self.b;
+        let b = &self.b;
         if ast::is_const_type_reference(node) {
             return None;
         }
@@ -794,7 +807,7 @@ impl ExistingNodeTree {
     }
 
     fn try_visit_simple_type_node(
-        self,
+        &self,
         c: &mut Checker,
         v: &mut NodeVisitor,
         node: P<Node>,
@@ -815,13 +828,13 @@ impl ExistingNodeTree {
     }
 
     fn visit_existing_node_tree_symbols_worker(
-        self,
+        &self,
         c: &mut Checker,
         v: &mut NodeVisitor,
         node: P<Node>,
     ) -> Option<P<Node>> {
-        let b = self.b;
-        let bound = self.bound;
+        let b = &self.b;
+        let bound = &self.bound;
         let mut node = node;
         let factory = &b.f;
         // !!! TODO: the reparser *should* make all the jsdoc remapping logic here redundant,
@@ -1257,9 +1270,9 @@ impl ExistingNodeTree {
     }
 
     // The visit callback of getExistingNodeTreeVisitor.
-    fn visit(self, c: &mut Checker, v: &mut NodeVisitor, node: P<Node>) -> Option<P<Node>> {
-        let b = self.b;
-        let bound = self.bound;
+    fn visit(&self, c: &mut Checker, v: &mut NodeVisitor, node: P<Node>) -> Option<P<Node>> {
+        let b = &self.b;
+        let bound = &self.bound;
         // If there was an error in a sibling node bail early, the result will be discarded anyway
         if bound.had_error.get() {
             return Some(node);

@@ -1,4 +1,7 @@
 use crate::*;
+use rustc_hash::FxHashMap;
+use std::cell::OnceCell;
+use std::rc::Rc;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 
@@ -6,10 +9,23 @@ use tsrs_ast::*;
 //   type NodeBuilder (nodebuilder.go:10)
 //   type VerbosityContext (nodebuilder.go:21)
 
+// Keep the previous context on the call stack, including while a diagnostic
+// recursively prints a type. Cancellation unwinds through the same restoration.
+struct BuilderScope<'a> {
+    builder: &'a NodeBuilderImpl,
+    previous: Option<Rc<NodeBuilderContext>>,
+}
+
+impl Drop for BuilderScope<'_> {
+    fn drop(&mut self) {
+        self.builder.ctx.replace(self.previous.take());
+    }
+}
+
 impl NodeBuilder {
     // nodebuilder.go:29
-    pub(crate) fn emit_context(&self) -> P<EmitContext> {
-        self.impl_.e
+    pub(crate) fn emit_context(&self) -> Rc<EmitContext> {
+        Rc::clone(&self.impl_.e)
     }
 
     // nodebuilder.go:33
@@ -18,29 +34,27 @@ impl NodeBuilder {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<&'static dyn SymbolTracker>,
-    ) {
+        tracker: Option<Rc<dyn SymbolTracker>>,
+    ) -> BuilderScope<'_> {
         let mut verbosity_level = None;
         let mut max_truncation_length = 0;
         if let Some(verbosity) = self.verbosity.get() {
             verbosity_level = Some(verbosity.level.get());
             max_truncation_length = verbosity.max_truncation_length.get();
         }
-        self.ctx_stack.borrow_mut().push(self.impl_.ctx.get());
-        // Per-call state, dead after `exit_context`: in the scratch region during emit (notes/mem-emit-regions.md).
-        let ctx = P::new_scratch(NodeBuilderContext {
-            tracker: Cell::new(tracker),
+        let ctx = Rc::new_cyclic(|context| NodeBuilderContext {
             flags: Cell::new(flags),
             internal_flags: Cell::new(internal_flags),
             max_expansion_depth: Cell::new(verbosity_level),
             max_truncation_length: Cell::new(max_truncation_length),
             enclosing_declaration: Cell::new(enclosing_declaration),
             enclosing_file: Cell::new(ast::get_source_file_of_node(enclosing_declaration)),
-            ..NodeBuilderContext::new(self.host)
+            ..NodeBuilderContext::new(new_symbol_tracker_impl(
+                std::rc::Weak::clone(context),
+                tracker,
+            ))
         });
-        self.impl_.ctx.set(Some(ctx));
-        let tracker = new_symbol_tracker_impl(ctx, tracker);
-        ctx.tracker.set(Some(tracker.get()));
+        BuilderScope { builder: &self.impl_, previous: self.impl_.ctx.replace(Some(ctx)) }
     }
 
     // propagateVerbosityOut copies expansion signals from the context to the VerbosityContext output.
@@ -57,34 +71,11 @@ impl NodeBuilder {
         }
     }
 
-    // nodebuilder.go:74
-    fn pop_context(&self) {
-        let mut ctx_stack = self.ctx_stack.borrow_mut();
-        match ctx_stack.pop() {
-            None => self.impl_.ctx.set(None),
-            Some(ctx) => self.impl_.ctx.set(ctx),
-        }
-    }
-
     // nodebuilder.go:84
     fn exit_context(&self, result: Option<P<Node>>) -> Option<P<Node>> {
         self.propagate_verbosity_out();
         self.exit_context_check();
         let encountered_error = self.impl_.ctx().encountered_error.get();
-        // tsrs-only: the caller prints `any` without a word for a missing result.
-        if encountered_error
-            && let Some(node) = result
-            && self.impl_.prints_shape_text()
-        {
-            self.pop_context();
-            return Some(self.impl_.e.add_synthetic_leading_comment(
-                node,
-                Kind::MultiLineCommentTrivia,
-                "elided",
-                false, /*hasTrailingNewLine*/
-            ));
-        }
-        self.pop_context();
         if encountered_error {
             return None;
         }
@@ -96,7 +87,6 @@ impl NodeBuilder {
         self.propagate_verbosity_out();
         self.exit_context_check();
         let encountered_error = self.impl_.ctx().encountered_error.get();
-        self.pop_context();
         if encountered_error {
             return Vec::new();
         }
@@ -107,7 +97,7 @@ impl NodeBuilder {
     fn exit_context_check(&self) {
         let ctx = self.impl_.ctx();
         if ctx.truncating.get() && ctx.flags.get().intersects(Flags::NoTruncation) {
-            ctx.tracker.get().unwrap().report_truncation_error();
+            ctx.tracker().report_truncation_error();
         }
     }
 
@@ -120,9 +110,9 @@ impl NodeBuilder {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<&'static dyn SymbolTracker>,
+        tracker: Option<Rc<dyn SymbolTracker>>,
     ) -> Option<P<Node>> {
-        self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
+        let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.index_info_to_index_signature_declaration_helper(c, info, None);
         self.exit_context(Some(result))
     }
@@ -136,9 +126,9 @@ impl NodeBuilder {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<&'static dyn SymbolTracker>,
+        tracker: Option<Rc<dyn SymbolTracker>>,
     ) -> Option<P<Node>> {
-        self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
+        let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let signature = c.get_signature_from_declaration(signature_declaration);
         let (_, mut cleanup) = self.impl_.enter_signature_scope(c, signature);
         let result = self.impl_.serialize_return_type_for_signature(c, signature, true);
@@ -154,9 +144,10 @@ impl NodeBuilder {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<&'static dyn SymbolTracker>,
+        tracker: Option<Rc<dyn SymbolTracker>>,
     ) -> Vec<P<Node>> {
-        self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
+        let _scope =
+            self.enter_context(enclosing_declaration, flags, internal_flags, tracker.clone());
         let symbol = c.get_symbol_of_declaration(signature_declaration);
         let type_params = self.symbol_to_type_parameter_declarations(
             c,
@@ -179,9 +170,9 @@ impl NodeBuilder {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<&'static dyn SymbolTracker>,
+        tracker: Option<Rc<dyn SymbolTracker>>,
     ) -> Option<P<Node>> {
-        self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
+        let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result =
             self.impl_.serialize_type_for_declaration(c, Some(declaration), None, symbol, true);
         self.impl_.mark_constant(c, result, declaration);
@@ -197,9 +188,9 @@ impl NodeBuilder {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<&'static dyn SymbolTracker>,
+        tracker: Option<Rc<dyn SymbolTracker>>,
     ) -> Option<P<Node>> {
-        self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
+        let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.serialize_type_for_expression(c, expr);
         self.exit_context(result)
     }
@@ -214,9 +205,9 @@ impl NodeBuilder {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<&'static dyn SymbolTracker>,
+        tracker: Option<Rc<dyn SymbolTracker>>,
     ) -> Option<P<Node>> {
-        self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
+        let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.signature_to_signature_declaration_helper(c, signature, kind, None);
         self.exit_context(Some(result))
     }
@@ -229,7 +220,7 @@ impl NodeBuilder {
         symbol: P<Symbol>,
         meaning: SymbolFlags,
     ) -> Vec<P<Node>> {
-        self.enter_context(
+        let _scope = self.enter_context(
             None,
             Flags::IgnoreErrors
                 | Flags::MultilineObjectLiterals
@@ -347,9 +338,9 @@ impl NodeBuilder {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<&'static dyn SymbolTracker>,
+        tracker: Option<Rc<dyn SymbolTracker>>,
     ) -> Option<P<Node>> {
-        self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
+        let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.symbol_to_name(c, symbol, meaning, false);
         self.exit_context(Some(result))
     }
@@ -364,9 +355,9 @@ impl NodeBuilder {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<&'static dyn SymbolTracker>,
+        tracker: Option<Rc<dyn SymbolTracker>>,
     ) -> Option<P<Node>> {
-        self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
+        let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.symbol_to_expression(c, symbol, meaning);
         self.exit_context(Some(result))
     }
@@ -381,9 +372,9 @@ impl NodeBuilder {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<&'static dyn SymbolTracker>,
+        tracker: Option<Rc<dyn SymbolTracker>>,
     ) -> Option<P<Node>> {
-        self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
+        let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.symbol_to_node(c, symbol, meaning);
         self.exit_context(Some(result))
     }
@@ -397,11 +388,11 @@ impl NodeBuilder {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<&'static dyn SymbolTracker>,
+        tracker: Option<Rc<dyn SymbolTracker>>,
     ) -> Option<P<Node>> {
         // Go has a value receiver here (the copy's ctxStack is pushed/popped); the net effect on the shared impl ctx is
         // the same as with a pointer receiver.
-        self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
+        let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.symbol_to_parameter_declaration(c, symbol, false);
         self.exit_context(Some(result))
     }
@@ -415,9 +406,9 @@ impl NodeBuilder {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<&'static dyn SymbolTracker>,
+        tracker: Option<Rc<dyn SymbolTracker>>,
     ) -> Vec<P<Node>> {
-        self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
+        let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.symbol_to_type_parameter_declarations(c, symbol);
         self.exit_context_slice(result)
     }
@@ -431,9 +422,9 @@ impl NodeBuilder {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<&'static dyn SymbolTracker>,
+        tracker: Option<Rc<dyn SymbolTracker>>,
     ) -> Option<P<Node>> {
-        self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
+        let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.type_parameter_to_declaration(c, parameter);
         self.exit_context(Some(result))
     }
@@ -447,9 +438,9 @@ impl NodeBuilder {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<&'static dyn SymbolTracker>,
+        tracker: Option<Rc<dyn SymbolTracker>>,
     ) -> Option<P<Node>> {
-        self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
+        let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.type_predicate_to_type_predicate_node(c, predicate);
         self.exit_context(Some(result))
     }
@@ -463,9 +454,9 @@ impl NodeBuilder {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<&'static dyn SymbolTracker>,
+        tracker: Option<Rc<dyn SymbolTracker>>,
     ) -> Option<P<Node>> {
-        self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
+        let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.type_to_type_node(c, Some(typ));
         self.exit_context(result)
     }
@@ -478,16 +469,16 @@ impl NodeBuilder {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
         internal_flags: InternalFlags,
-        tracker: Option<&'static dyn SymbolTracker>,
+        tracker: Option<Rc<dyn SymbolTracker>>,
     ) -> Option<P<Node>> {
-        self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
+        let _scope = self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result = self.impl_.try_js_type_node_to_type_node(c, node);
         self.exit_context(result)
     }
 }
 
 // nodebuilder.go:279
-pub fn new_node_builder(ch: &Checker, e: P<EmitContext>) -> P<NodeBuilder> {
+pub fn new_node_builder(ch: &Checker, e: Rc<EmitContext>) -> Rc<NodeBuilder> {
     new_node_builder_ex(ch, e, None /*idToSymbol*/)
 }
 
@@ -498,9 +489,9 @@ pub fn new_node_builder(ch: &Checker, e: P<EmitContext>) -> P<NodeBuilder> {
 )]
 pub fn new_node_builder_ex(
     ch: &Checker,
-    e: P<EmitContext>,
+    e: Rc<EmitContext>,
     id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
-) -> P<NodeBuilder> {
+) -> Rc<NodeBuilder> {
     // Hover reads identifier bindings even when the caller did not supply a map.
     let id_to_symbol = id_to_symbol
         .unwrap_or_else(|| P::new_in(e.factory.is_scratch(), RefCell::new(FxHashMap::default())));
@@ -509,44 +500,65 @@ pub fn new_node_builder_ex(
 
 pub fn new_node_builder_with_symbol_map(
     ch: &Checker,
-    e: P<EmitContext>,
+    e: Rc<EmitContext>,
     id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
-) -> P<NodeBuilder> {
+) -> Rc<NodeBuilder> {
     let impl_ = new_node_builder_impl(ch, e, id_to_symbol);
-    P::new_in(
-        e.factory.is_scratch(),
-        NodeBuilder {
-            impl_,
-            ctx_stack: RefCell::new(Vec::with_capacity(1)),
-            host: ch.program.as_module_specifier_generation_host(),
-            verbosity: Cell::new(None),
-        },
-    )
+    Rc::new(NodeBuilder { impl_, verbosity: Cell::new(None) })
+}
+
+// Keep the factory hooks and visitor closures local to the printing thread.
+// Each caller holds its own Rc through nested prints that switch checkers.
+struct PrintCache {
+    owner: u32,
+    builder: OnceCell<Rc<NodeBuilder>>,
+    resolver: OnceCell<Rc<EmitResolver>>,
+}
+
+thread_local! {
+    static PRINT_CACHE: RefCell<Option<PrintCache>> = const { RefCell::new(None) };
+}
+
+impl NodeBuilder {
+    pub(crate) fn release(&self) {
+        self.impl_.e.factory.release_arenas();
+        if self.impl_.ctx.borrow().is_none() {
+            self.impl_.e.clear_display_type_arguments();
+        }
+    }
 }
 
 impl Checker {
-    // nodebuilder.go:288
-    pub(crate) fn get_node_builder(&mut self) -> (P<NodeBuilder>, Box<dyn FnMut(&mut Checker)>) {
-        let release_nodes: Box<dyn FnMut(&mut Checker)> = Box::new(|c: &mut Checker| {
-            c.type_to_string_nodebuilder.unwrap().emit_context().factory.release_arenas(); // Allow any allocated nodes to be freed if they're no longer in a cache
-            if c.type_to_string_nodebuilder.unwrap().impl_.ctx.get().is_none() {
-                // Nested operations return during the outermost operation, so only the outermost one clears.
-                c.type_to_string_nodebuilder.unwrap().emit_context().clear_display_type_arguments();
+    fn with_print_cache<T>(&self, f: impl FnOnce(&PrintCache) -> T) -> T {
+        PRINT_CACHE.with_borrow_mut(|slot| {
+            let owner = self.owner_id();
+            if slot.as_ref().is_none_or(|cache| cache.owner != owner) {
+                *slot =
+                    Some(PrintCache { owner, builder: OnceCell::new(), resolver: OnceCell::new() });
             }
-        });
-        if let Some(node_builder) = self.type_to_string_nodebuilder {
-            return (node_builder, release_nodes);
-        }
-        let node_builder = self.get_node_builder_ex(None /*idToSymbol*/);
-        self.type_to_string_nodebuilder = Some(node_builder);
-        (node_builder, release_nodes)
+            f(slot.as_ref().unwrap())
+        })
+    }
+
+    pub(crate) fn get_emit_resolver(&self) -> Rc<EmitResolver> {
+        self.with_print_cache(|cache| {
+            Rc::clone(cache.resolver.get_or_init(|| self.new_emit_resolver(new_emit_context())))
+        })
+    }
+
+    // nodebuilder.go:288
+    pub(crate) fn get_node_builder(&self) -> Rc<NodeBuilder> {
+        self.with_print_cache(|cache| {
+            Rc::clone(cache.builder.get_or_init(|| new_node_builder(self, new_emit_context())))
+        })
     }
 
     // nodebuilder.go:299
     pub(crate) fn get_node_builder_ex(
         &self,
         id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
-    ) -> P<NodeBuilder> {
+    ) -> Rc<NodeBuilder> {
+        // Explicit symbol maps are local to a single request.
         new_node_builder_ex(self, new_emit_context(), id_to_symbol)
     }
 }

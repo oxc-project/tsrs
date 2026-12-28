@@ -164,7 +164,7 @@ pub(crate) fn get_default_like_export_name_from_declaration(symbol: P<Symbol>) -
 }
 
 // util.go:146
-pub(crate) fn get_resolved_package_names(ctx: &Context, program: &'static Program) -> Set<String> {
+pub(crate) fn get_resolved_package_names(ctx: &Context, program: &Program) -> Set<String> {
     let raw_names = program.resolved_package_names();
     let unresolved_package_names = program.unresolved_package_names();
 
@@ -218,7 +218,7 @@ pub(crate) fn get_resolved_package_names(ctx: &Context, program: &'static Progra
 // This is used during node_modules bucket building to redirect extraction
 // from output files to source files when the output is from a project reference.
 pub(crate) fn add_project_reference_output_mappings(
-    program: &'static Program,
+    program: &Program,
     result: &mut FxHashMap<Path, String>,
 ) {
     let refs = program.get_resolved_project_references();
@@ -244,19 +244,21 @@ pub(crate) fn add_project_reference_output_mappings(
 // Go's pool hands out up to GOMAXPROCS checkers to the extraction goroutines; extraction runs sequentially here,
 // so the pool holds the one checker the first request creates.
 pub(crate) struct CheckerPoolImpl {
-    program: &'static dyn checker::Program,
+    program: std::sync::Arc<dyn checker::Program>,
     checker: Option<Box<Checker>>,
     created: usize,
 }
 
-pub(crate) fn create_checker_pool(program: &'static dyn checker::Program) -> CheckerPoolImpl {
+pub(crate) fn create_checker_pool(
+    program: std::sync::Arc<dyn checker::Program>,
+) -> CheckerPoolImpl {
     CheckerPoolImpl { program, checker: None, created: 0 }
 }
 
 impl CheckerPoolImpl {
     pub(crate) fn get_checker(&mut self) -> &mut Checker {
         if self.checker.is_none() {
-            self.checker = Some(checker::new_checker(self.program));
+            self.checker = Some(checker::new_checker(std::sync::Arc::clone(&self.program)));
             self.created += 1;
         }
         self.checker.as_mut().unwrap()
@@ -292,7 +294,7 @@ pub type PathFunc = Arc<dyn Fn(&str) -> String + Send + Sync>;
 // dependencies reached through node_modules symlinks), it resolves the file's directory realpath once,
 // finds the symlink boundary (the package root where the symlink lives), and caches that prefix mapping.
 // All subsequent files under the same symlinked package directory use prefix substitution with no syscalls.
-pub fn get_package_realpath_funcs(fs: &'static dyn FS, package_dir: &str) -> (PathFunc, PathFunc) {
+pub fn get_package_realpath_funcs(fs: Arc<dyn FS>, package_dir: &str) -> (PathFunc, PathFunc) {
     fn replace_prefix(file_name: &str, prefix: &str, replacement: &str) -> String {
         let relative = file_name.strip_prefix(prefix).unwrap_or(file_name);
         tspath::combine_paths(replacement, &[relative.trim_start_matches(['/', '\\'])])
@@ -357,7 +359,7 @@ pub fn get_package_realpath_funcs(fs: &'static dyn FS, package_dir: &str) -> (Pa
 
 // util.go:318
 struct ResolutionHostImpl {
-    fs: wrapvfs::WrappedFS,
+    fs: wrapvfs::WrappedFS<Arc<dyn FS>>,
     current_directory: String,
 }
 
@@ -374,15 +376,13 @@ impl ResolutionHost for ResolutionHostImpl {
 }
 
 // util.go:333
-// The resolver borrows its host for its whole life; the host lives in the
-// current arena, which is the registry update's scratch region (registry.go `Clone`), like the resolver.
 pub(crate) fn get_module_resolver(
-    host: &'static dyn RegistryCloneHost,
+    host: &dyn RegistryCloneHost,
     realpath: PathFunc,
 ) -> DefaultResolver<'static> {
-    let rh: &'static ResolutionHostImpl = tsrs_core::alloc(ResolutionHostImpl {
+    let rh = Arc::new(ResolutionHostImpl {
         fs: wrapvfs::wrap(
-            host.fs(),
+            host.shared_fs(),
             wrapvfs::Replacements {
                 realpath: Some(Box::new(move |s: &str| realpath(s))),
                 ..Default::default()
@@ -390,6 +390,9 @@ pub(crate) fn get_module_resolver(
         ),
         current_directory: host.get_current_directory().to_string(),
     });
-    let opts = ResolverOptions::new(rh, tsrs_core::empty_compiler_options());
+    let opts = ResolverOptions::with_host(
+        module::ResolverHost::Shared(rh),
+        tsrs_core::empty_compiler_options(),
+    );
     module::new_resolver(opts)
 }

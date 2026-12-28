@@ -138,7 +138,8 @@ fn get_symbol_of_declaration_uses_cached_file_node_index() {
     let sd = s.snapshot_data(snapshot).unwrap();
     let source = sd.get_program(tsrs_project::Handle(project)).unwrap().get_source_file(&file);
     let body = source.unwrap().statements().nodes()[0].body().unwrap();
-    let body_index = tsrs_api_codec::build_node_index_table(source.unwrap().get()).get_index(body);
+    let body_index = tsrs_api_codec::build_node_index_table(source.unwrap().get())
+        .get_index(tsrs_ast::get_node_id(body));
     assert_eq!(call(&s, "getSymbolOfDeclaration", &lookup(body_index)), Value::Null);
 
     let zero = call_err(&s, "getSymbolOfDeclaration", &lookup(0));

@@ -117,7 +117,7 @@ impl<'h> SnapshotCtx<'h> {
     }
 
     /// Go `snapshotData.getProgram`.
-    pub(crate) fn program(&self) -> CheckerResult<&'static Program> {
+    pub(crate) fn program(&self) -> CheckerResult<std::sync::Arc<Program>> {
         let project = self.get_project()?;
         project.get_program().ok_or_else(|| CheckerError::client("project has no program"))
     }
@@ -125,11 +125,10 @@ impl<'h> SnapshotCtx<'h> {
 
 /// Go `checkerSetup`. Field order matters: the checker handle is released before the snapshot scope.
 pub(crate) struct Setup<'h> {
-    checker: CheckerHandle,
+    checker: CheckerHandle<'h>,
     // Dropped after `checker`: the gate is released only once the checker slot is free again.
-    _lease: super::lease::ApiCheckerLease,
+    lease: super::lease::ApiCheckerLease,
     pub(crate) checker_id: u32,
-    program: &'static Program,
     pub(crate) sd: SnapshotCtx<'h>,
 }
 
@@ -143,20 +142,23 @@ impl<'h> Setup<'h> {
         project: Handle,
     ) -> CheckerResult<Setup<'h>> {
         let sd = SnapshotCtx::new(host, snapshot, project)?;
-        let program = sd.program()?;
+        let project = sd.get_project()?;
+        let program =
+            project.get_program().ok_or_else(|| CheckerError::client("project has no program"))?;
         let lease = super::lease::acquire(program)?;
         let ctx = with_checker_lifetime(&host.context(), CheckerLifetime::API);
-        let checker = program.get_type_checker(&ctx);
-        let checker_id = checker.id;
-        Ok(Setup { checker, _lease: lease, checker_id, program, sd })
+        let checker =
+            project.checker_pool.as_ref().expect("project checker pool").get_checker(&ctx, None);
+        let checker_id = checker.owner_id();
+        Ok(Setup { checker, lease, checker_id, sd })
     }
 
     pub(crate) fn c(&mut self) -> &mut Checker {
         &mut self.checker
     }
 
-    pub(crate) fn program(&self) -> &'static Program {
-        self.program
+    pub(crate) fn program(&self) -> &Program {
+        &self.lease.program
     }
 
     fn symbol_response(&self, symbol: P<Symbol>) -> CheckerResult<Value> {
@@ -265,19 +267,19 @@ impl<'h> Setup<'h> {
 
     /// Go `checkerSetup.resolveSymbolHandle`.
     pub(crate) fn resolve_symbol(&self, r: &SymbolReference) -> CheckerResult<P<Symbol>> {
-        resolve_symbol_for_program(&self.sd, self.program, r)
+        resolve_symbol_for_program(&self.sd, self.program(), r)
     }
 
     pub(crate) fn source_file(&self, file: &DocumentIdentifier) -> CheckerResult<P<SourceFile>> {
-        self.program
-            .get_source_file(&file.to_file_name(self.program.get_current_directory()))
+        self.program()
+            .get_source_file(&file.to_file_name(self.program().get_current_directory()))
             .ok_or_else(|| {
                 CheckerError::client(format!("source file not found: {}", file.display()))
             })
     }
 
     pub(crate) fn resolve_node(&self, handle: &str) -> CheckerResult<P<Node>> {
-        self.sd.host.resolve_node_handle(self.program, handle)
+        self.sd.host.resolve_node_handle(self.program(), handle)
     }
 
     /// Go `checkerSetup.resolveLocation`: a node handle, or file + UTF-16 position, or nothing.
@@ -536,7 +538,7 @@ const TYPE_RESPONSE_FIELD_ORDER: &[&str] = &[
 /// must name this snapshot; file-owned references must name a file of `program` with an identical descriptor.
 pub(crate) fn resolve_symbol_for_program(
     sd: &SnapshotCtx,
-    program: &'static Program,
+    program: &Program,
     r: &SymbolReference,
 ) -> CheckerResult<P<Symbol>> {
     match r.kind {

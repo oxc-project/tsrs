@@ -36,6 +36,9 @@ tsrs_transformers.workspace = true
 rustc-hash.workspace = true
 rayon.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["time"] }
+
 [lib]
 test = false
 doctest = false

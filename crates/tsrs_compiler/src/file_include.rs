@@ -210,8 +210,7 @@ pub fn get_referenced_location(
             file,
             node: None,
             ref_: Some(
-                file.referenced_files.get()
-                    [ref_.index.expect("reference-file reasons have an index")],
+                file.referenced_files()[ref_.index.expect("reference-file reasons have an index")],
             ),
             package_id: PackageId::default(),
             is_synthetic: false,
@@ -220,7 +219,7 @@ pub fn get_referenced_location(
             file,
             node: None,
             ref_: Some(
-                file.type_reference_directives.get()
+                file.type_reference_directives()
                     [ref_.index.expect("type-reference reasons have an index")],
             ),
             package_id: PackageId::default(),
@@ -230,7 +229,7 @@ pub fn get_referenced_location(
             file,
             node: None,
             ref_: Some(
-                file.lib_reference_directives.get()
+                file.lib_reference_directives()
                     [ref_.index.expect("lib-reference reasons have an index")],
             ),
             package_id: PackageId::default(),

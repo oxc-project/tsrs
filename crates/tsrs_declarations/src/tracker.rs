@@ -87,9 +87,7 @@ impl SymbolTrackerImpl {
         }
         if self.state.resolver.is_expando_function_declaration_unsafe(c, node) {
             // within a node builder call that should already lock the checker, use the unsafe call
-            let report_expando_function_errors =
-                Rc::clone(self.state.report_expando_function_errors.get().unwrap());
-            report_expando_function_errors(c, node);
+            self.state.report_expando_function_errors(c, node);
         }
         if !self.is_child_of_bound_expando(c, node) {
             // expando props get an error when their host is visited by the above, this prevents a follow-on error on a non-inferrable expression
@@ -318,6 +316,23 @@ pub fn create_diagnostic_for_node(
 }
 
 impl SymbolTrackerSharedState {
+    // Called with the checker already borrowed, including by nested builder calls.
+    pub(crate) fn report_expando_function_errors(&self, c: &mut Checker, node: P<Node>) {
+        if !self.isolated_declarations {
+            return;
+        }
+        let props = self.resolver.get_properties_of_container_function(c, Some(node));
+        for p in props {
+            if ast::is_expando_property_declaration(p.value_declaration()) {
+                let mut error_target = p.value_declaration().unwrap();
+                if ast::is_binary_expression(error_target) {
+                    error_target = error_target.as_binary_expression().left;
+                }
+                self.add_diagnostic(create_diagnostic_for_node(error_target, &diagnostics::ASSIGNING_PROPERTIES_TO_FUNCTIONS_WITHOUT_DECLARING_THEM_IS_NOT_SUPPORTED_WITH_ISOLATED_DECLARATIONS_ADD_AN_EXPLICIT_DECLARATION_FOR_THE_PROPERTIES_ASSIGNED_TO_THIS_FUNCTION, &[]));
+            }
+        }
+    }
+
     // tracker.go:251
     pub(crate) fn add_diagnostic(&self, diag: P<Diagnostic>) {
         self.diagnostics.borrow_mut().push(diag);
@@ -327,10 +342,10 @@ impl SymbolTrackerSharedState {
 // tracker.go:255
 pub fn new_symbol_tracker(
     resolver: Resolver,
-    state: P<SymbolTrackerSharedState>,
-) -> P<SymbolTrackerImpl> {
-    P::new(SymbolTrackerImpl {
-        resolver,
+    state: Rc<SymbolTrackerSharedState>,
+) -> Rc<SymbolTrackerImpl> {
+    Rc::new(SymbolTrackerImpl {
+        resolver: resolver.clone(),
         state,
         fallback_stack: RefCell::new(Vec::new()),
         watched_class_symbol: Cell::new(None),

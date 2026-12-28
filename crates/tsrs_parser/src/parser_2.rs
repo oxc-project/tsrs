@@ -822,7 +822,7 @@ impl Parser {
     /// when it is a slice of the source text).
     pub(crate) fn new_source_identifier(&mut self, text: &'static str, loc: TextRange) -> P<Node> {
         self.identifier_count += 1;
-        let id = self.factory.new_source_identifier(text, self.source_text_index, loc);
+        let id = self.factory.new_source_identifier(text, self.identifier_source, loc);
         if text == "await" {
             self.statement_has_await_identifier = true;
         }
@@ -935,6 +935,9 @@ impl Parser {
                     &diagnostics::THE_PARSER_EXPECTED_TO_FIND_A_1_TO_MATCH_THE_0_TOKEN_HERE,
                     &[&"{", &"}"],
                 );
+                // Duplicate errors at one position may reuse an older diagnostic.
+                // Keep its new related-information slice even if this parse fails.
+                tsrs_core::arena_pin();
                 last_diagnostic.add_related_info(related);
             }
         }
@@ -999,6 +1002,9 @@ impl Parser {
                     &diagnostics::THE_PARSER_EXPECTED_TO_FIND_A_1_TO_MATCH_THE_0_TOKEN_HERE,
                     &[&"{", &"}"],
                 );
+                // Duplicate errors at one position may reuse an older diagnostic.
+                // Keep its new related-information slice even if this parse fails.
+                tsrs_core::arena_pin();
                 last_diagnostic.add_related_info(related);
             }
         } else {
@@ -2169,11 +2175,17 @@ impl Parser {
         if !ast::is_modifier_kind(self.token) {
             return false;
         }
-        // `const` is a modifier only before `enum`; a name, `{` or `[` that cannot start `enum` decides it.
+        // Here const can only modify enum. Skip speculation for an obvious
+        // binding. Leave comments, escapes and non-ASCII trivia to the scanner.
         if self.token == Kind::ConstKeyword
-            && self.scanner.byte_after_token_and_space().is_some_and(|b| {
-                b != b'e' && scanner::is_ascii_identifier_start(b) || matches!(b, b'{' | b'[')
-            })
+            && let Some(&first) = self
+                .scanner
+                .text()
+                .as_bytes()
+                .get(self.scanner.token_end() as usize..self.scanner.text_end() as usize)
+                .and_then(|rest| rest.trim_ascii_start().first())
+            && first != b'e'
+            && (first.is_ascii_alphabetic() || matches!(first, b'_' | b'$' | b'{' | b'['))
         {
             return false;
         }

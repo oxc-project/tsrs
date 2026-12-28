@@ -13,12 +13,12 @@ fn is_identifier_export_name(name: &str) -> bool {
 
 // TODO: Memoize once per checker to retain threadsafety
 // printer.go:13
-fn create_printer_with_defaults(emit_context: P<EmitContext>) -> Printer {
+fn create_printer_with_defaults(emit_context: Rc<EmitContext>) -> Printer {
     new_printer(PrinterOptions::default(), PrintHandlers::default(), Some(emit_context))
 }
 
 // printer.go:17
-fn create_printer_with_remove_comments(emit_context: P<EmitContext>) -> Printer {
+fn create_printer_with_remove_comments(emit_context: Rc<EmitContext>) -> Printer {
     new_printer(
         PrinterOptions { remove_comments: true, ..Default::default() },
         PrintHandlers::default(),
@@ -28,7 +28,7 @@ fn create_printer_with_remove_comments(emit_context: P<EmitContext>) -> Printer 
 
 // printer.go:21
 fn create_printer_with_remove_comments_omit_trailing_semicolon(
-    emit_context: P<EmitContext>,
+    emit_context: Rc<EmitContext>,
 ) -> Printer {
     new_printer(
         PrinterOptions {
@@ -43,7 +43,7 @@ fn create_printer_with_remove_comments_omit_trailing_semicolon(
 
 // printer.go:28
 fn create_printer_with_remove_comments_omit_trailing_semicolon_never_ascii_escape(
-    emit_context: P<EmitContext>,
+    emit_context: Rc<EmitContext>,
 ) -> Printer {
     new_printer(
         PrinterOptions {
@@ -158,7 +158,7 @@ impl Checker {
         if no_truncation {
             combined_flags |= Flags::NoTruncation;
         }
-        let (node_builder, mut release) = self.get_node_builder();
+        let node_builder = self.get_node_builder();
         let old_verbosity = node_builder.verbosity.get();
         node_builder.verbosity.set(vc);
         self.serialization_level += 1;
@@ -199,7 +199,7 @@ impl Checker {
         }
         // Go's deferred calls: restore the verbosity, then release.
         node_builder.verbosity.set(old_verbosity);
-        release(self);
+        node_builder.release();
         if max_length > 0 && !result.is_empty() && result.len() >= max_length {
             if let Some(vc) = vc {
                 vc.truncated.set(true);
@@ -263,7 +263,7 @@ impl Checker {
             internal_node_flags |= InternalFlags::WriteComputedProps;
         }
 
-        let (node_builder, mut release) = self.get_node_builder();
+        let node_builder = self.get_node_builder();
         let mut source_file = None;
         if let Some(enclosing_declaration) = enclosing_declaration {
             source_file = ast::get_source_file_of_node(enclosing_declaration);
@@ -300,7 +300,7 @@ impl Checker {
         };
         printer_.write(entity.unwrap() /*sourceFile*/, source_file, &mut *writer, None); // TODO: GH#18217
         let result = writer.string();
-        release(self);
+        node_builder.release();
         put_writer();
         result
     }
@@ -328,7 +328,7 @@ impl Checker {
             Kind::CallSignature
         };
 
-        let (node_builder, mut release) = self.get_node_builder();
+        let node_builder = self.get_node_builder();
         let old_verbosity = node_builder.verbosity.get();
         node_builder.verbosity.set(vc);
         let combined_flags = to_node_builder_flags(flags)
@@ -362,7 +362,7 @@ impl Checker {
             result
         };
         node_builder.verbosity.set(old_verbosity);
-        release(self);
+        node_builder.release();
         result
     }
 
@@ -393,7 +393,7 @@ impl Checker {
         flags: TypeFormatFlags,
     ) -> String {
         let (mut writer, put_writer) = get_single_line_string_writer();
-        let (node_builder, mut release) = self.get_node_builder();
+        let node_builder = self.get_node_builder();
         let combined_flags = to_node_builder_flags(flags)
             | Flags::IgnoreErrors
             | Flags::WriteTypeParametersInQualifiedName;
@@ -412,7 +412,7 @@ impl Checker {
         }
         printer_.write(predicate.unwrap() /*sourceFile*/, source_file, &mut *writer, None);
         let result = writer.string();
-        release(self);
+        node_builder.release();
         put_writer();
         result
     }
@@ -444,7 +444,7 @@ impl Checker {
                         self.get_base_type_of_enum_like_type(t)
                     };
                     if base_type.flags().intersects(TypeFlags::Union) {
-                        let base_types = base_type.as_union_type().types.get();
+                        let base_types = base_type.as_union_type().types();
                         let count = base_types.len();
                         if i + count <= types.len()
                             && self.get_regular_type_of_literal_type(types[i + count - 1])
@@ -507,7 +507,7 @@ impl Checker {
         flags: Flags,
     ) -> Option<P<Node>> {
         let flags = flags & !HOVER_ONLY_NODE_BUILDER_FLAGS;
-        let (node_builder, mut release) = self.get_node_builder();
+        let node_builder = self.get_node_builder();
         let result = node_builder.signature_to_signature_declaration(
             self,
             signature,
@@ -517,7 +517,7 @@ impl Checker {
             InternalFlags::None,
             None,
         );
-        release(self);
+        node_builder.release();
         result
     }
 
@@ -529,7 +529,7 @@ impl Checker {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
     ) -> Option<P<Node>> {
-        let (node_builder, mut release) = self.get_node_builder();
+        let node_builder = self.get_node_builder();
         let result = node_builder.symbol_to_entity_name(
             self,
             symbol,
@@ -539,7 +539,7 @@ impl Checker {
             InternalFlags::None,
             None,
         );
-        release(self);
+        node_builder.release();
         result
     }
 
@@ -551,7 +551,7 @@ impl Checker {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
     ) -> Option<P<Node>> {
-        let (node_builder, mut release) = self.get_node_builder();
+        let node_builder = self.get_node_builder();
         let result = node_builder.symbol_to_expression(
             self,
             symbol,
@@ -561,7 +561,7 @@ impl Checker {
             InternalFlags::None,
             None,
         );
-        release(self);
+        node_builder.release();
         result
     }
 
@@ -572,7 +572,7 @@ impl Checker {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
     ) -> Option<P<Node>> {
-        let (node_builder, mut release) = self.get_node_builder();
+        let node_builder = self.get_node_builder();
         let result = node_builder.symbol_to_parameter_declaration(
             self,
             symbol,
@@ -581,7 +581,7 @@ impl Checker {
             InternalFlags::None,
             None,
         );
-        release(self);
+        node_builder.release();
         result
     }
 
@@ -592,7 +592,7 @@ impl Checker {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
     ) -> Vec<P<Node>> {
-        let (node_builder, mut release) = self.get_node_builder();
+        let node_builder = self.get_node_builder();
         let result = node_builder.symbol_to_type_parameter_declarations(
             self,
             symbol,
@@ -601,7 +601,7 @@ impl Checker {
             InternalFlags::None,
             None,
         );
-        release(self);
+        node_builder.release();
         result
     }
 
@@ -612,7 +612,7 @@ impl Checker {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
     ) -> Option<P<Node>> {
-        let (node_builder, mut release) = self.get_node_builder();
+        let node_builder = self.get_node_builder();
         let result = node_builder.type_parameter_to_declaration(
             self,
             parameter,
@@ -621,7 +621,7 @@ impl Checker {
             InternalFlags::None,
             None,
         );
-        release(self);
+        node_builder.release();
         result
     }
 
@@ -632,7 +632,7 @@ impl Checker {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
     ) -> Option<P<Node>> {
-        let (node_builder, mut release) = self.get_node_builder();
+        let node_builder = self.get_node_builder();
         let result = node_builder.index_info_to_index_signature_declaration(
             self,
             info,
@@ -641,7 +641,7 @@ impl Checker {
             InternalFlags::None,
             None,
         );
-        release(self);
+        node_builder.release();
         result
     }
 
@@ -653,13 +653,13 @@ impl Checker {
         meaning: SymbolFlags,
         vc: Option<P<VerbosityContext>>,
     ) -> String {
-        let (node_builder, mut release) = self.get_node_builder();
+        let node_builder = self.get_node_builder();
         let old_verbosity = node_builder.verbosity.get();
         node_builder.verbosity.set(vc);
         let nodes = node_builder.expand_symbol_for_hover(self, symbol, meaning);
         if nodes.is_empty() {
             node_builder.verbosity.set(old_verbosity);
-            release(self);
+            node_builder.release();
             return String::new();
         }
         let mut p = create_printer_with_remove_comments(node_builder.emit_context());
@@ -675,7 +675,7 @@ impl Checker {
             b.push_str(&p.emit(node, source_file));
         }
         node_builder.verbosity.set(old_verbosity);
-        release(self);
+        node_builder.release();
         b
     }
 
@@ -687,7 +687,7 @@ impl Checker {
         enclosing_declaration: Option<P<Node>>,
         vc: Option<P<VerbosityContext>>,
     ) -> String {
-        let (node_builder, mut release) = self.get_node_builder();
+        let node_builder = self.get_node_builder();
         let old_verbosity = node_builder.verbosity.get();
         node_builder.verbosity.set(vc);
         let type_param_node = node_builder.type_parameter_to_declaration(
@@ -710,7 +710,7 @@ impl Checker {
             }
         };
         node_builder.verbosity.set(old_verbosity);
-        release(self);
+        node_builder.release();
         result
     }
 
@@ -1028,8 +1028,9 @@ impl Checker {
         };
         let containing_file = ast::get_source_file_of_node(enclosing_declaration).unwrap();
         let id = ast::get_node_id(containing_file.as_node());
-        let links = self.symbol_container_links.get(symbol);
-        let existing = links.extended_containers_by_file.borrow().get(&id).copied();
+        let links = self.symbol_container_links.ensure(symbol);
+        let existing =
+            self.symbol_container_links[links].extended_containers_by_file.get(&id).copied();
         if let Some(existing) = existing {
             return existing.to_vec();
         }
@@ -1053,19 +1054,24 @@ impl Checker {
                 Some(resolved_module)
             }));
             if !results.is_empty() {
-                links.extended_containers_by_file.borrow_mut().insert(id, alloc_slice(&results));
+                self.symbol_container_links[links]
+                    .extended_containers_by_file
+                    .insert(id, alloc_slice(&results));
                 return results;
             }
         }
 
-        if let Some(extended_containers) = links.extended_containers.get() {
+        if let Some(extended_containers) =
+            self.symbol_container_links[links].extended_containers.get()
+        {
             return extended_containers.to_vec();
         }
         // No results from files already being imported by this file - expand search (expensive, but not location-specific, so cached)
         if let Some(found) = self.modules_exporting(symbol) {
             results = found;
         } else {
-            let other_files = self.program.source_files();
+            let program = std::sync::Arc::clone(&self.program);
+            let other_files = program.source_files();
             results.extend(other_files.iter().filter_map(|&file| {
                 if !ast::is_external_module(file) {
                     return None;
@@ -1089,7 +1095,7 @@ impl Checker {
                 Some(sym)
             }));
         }
-        links.extended_containers.set(Some(alloc_slice(&results)));
+        self.symbol_container_links[links].extended_containers.set(Some(alloc_slice(&results)));
         results
     }
 
@@ -1336,7 +1342,8 @@ impl Checker {
             return None;
         }
         let target = self.get_symbol_target_for_alias_lookup(symbol);
-        let files = self.program.source_files();
+        let program = std::sync::Arc::clone(&self.program);
+        let files = program.source_files();
         if !self.module_export_index.started {
             self.module_export_index.started = true;
             self.module_export_index.pending = (0..files.len() as u32)
@@ -1610,13 +1617,14 @@ impl Checker {
             first_relevant_location = node;
             true
         });
-        let links = self.symbol_container_links.get(symbol);
+        let links = self.symbol_container_links.ensure(symbol);
         let link_key = AccessibleChainCacheKey {
             use_only_external_aliasing: ctx.use_only_external_aliasing,
             location: first_relevant_location,
             meaning: ctx.meaning,
         };
-        let existing = links.accessible_chain_cache.borrow().get(&link_key).copied();
+        let existing =
+            self.symbol_container_links[links].accessible_chain_cache.get(&link_key).copied();
         if let Some(existing) = existing {
             return existing.to_vec();
         }
@@ -1640,7 +1648,9 @@ impl Checker {
                 false
             },
         );
-        links.accessible_chain_cache.borrow_mut().insert(link_key, alloc_slice(&result));
+        self.symbol_container_links[links]
+            .accessible_chain_cache
+            .insert(link_key, alloc_slice(&result));
         // A location in a file's emit scratch region (a synthesized node) dies with it; its handle may then name a
         // new node, so the entry is forgotten when the file's transform ends (`forget_scratch_keyed_caches`).
         if let Some(location) = first_relevant_location
@@ -2269,19 +2279,15 @@ impl Checker {
 
 // symboltracker.go:14
 pub(crate) fn new_symbol_tracker_impl(
-    context: P<NodeBuilderContext>,
-    tracker: Option<&'static dyn SymbolTracker>,
-) -> P<SymbolTrackerImpl> {
+    context: std::rc::Weak<NodeBuilderContext>,
+    tracker: Option<Rc<dyn SymbolTracker>>,
+) -> Rc<SymbolTrackerImpl> {
     let mut tracker = tracker;
-    while let Some(t) = tracker.and_then(|t| t.as_symbol_tracker_impl()) {
-        tracker = t.inner;
+    while let Some(t) = tracker.as_ref().and_then(|t| t.as_symbol_tracker_impl()) {
+        tracker = t.inner.as_ref().map(Rc::clone);
     }
 
-    P::new_scratch(SymbolTrackerImpl {
-        context,
-        inner: tracker,
-        disable_track_symbol: Cell::new(false),
-    })
+    Rc::new(SymbolTrackerImpl { context, inner: tracker, disable_track_symbol: Cell::new(false) })
 }
 
 impl SymbolTrackerImpl {
@@ -2296,6 +2302,7 @@ impl SymbolTrackerImpl {
         if !self.disable_track_symbol.get() {
             if self
                 .inner
+                .as_ref()
                 .is_some_and(|inner| inner.track_symbol(c, symbol, enclosing_declaration, meaning))
             {
                 self.on_diagnostic_reported();
@@ -2303,11 +2310,12 @@ impl SymbolTrackerImpl {
             }
             // Skip recording type parameters as they dont contribute to late painted statements
             if !symbol.flags().intersects(SymbolFlags::TypeParameter) {
-                self.context.tracked_symbols.borrow_mut().push(TrackedSymbolArgs {
-                    symbol,
-                    enclosing_declaration,
-                    meaning,
-                });
+                self.context
+                    .upgrade()
+                    .expect("symbol tracker outside builder context")
+                    .tracked_symbols
+                    .borrow_mut()
+                    .push(TrackedSymbolArgs { symbol, enclosing_declaration, meaning });
             }
         }
         false
@@ -2316,7 +2324,7 @@ impl SymbolTrackerImpl {
     // symboltracker.go:42
     pub(crate) fn report_inaccessible_this_error(&self) {
         self.on_diagnostic_reported();
-        let Some(inner) = self.inner else {
+        let Some(inner) = &self.inner else {
             return;
         };
         inner.report_inaccessible_this_error();
@@ -2325,7 +2333,7 @@ impl SymbolTrackerImpl {
     // symboltracker.go:50
     pub(crate) fn report_private_in_base_of_class_expression(&self, property_name: &str) {
         self.on_diagnostic_reported();
-        let Some(inner) = self.inner else {
+        let Some(inner) = &self.inner else {
             return;
         };
         inner.report_private_in_base_of_class_expression(property_name);
@@ -2334,7 +2342,7 @@ impl SymbolTrackerImpl {
     // symboltracker.go:58
     pub(crate) fn report_inaccessible_unique_symbol_error(&self) {
         self.on_diagnostic_reported();
-        let Some(inner) = self.inner else {
+        let Some(inner) = &self.inner else {
             return;
         };
         inner.report_inaccessible_unique_symbol_error();
@@ -2343,7 +2351,7 @@ impl SymbolTrackerImpl {
     // symboltracker.go:66
     pub(crate) fn report_cyclic_structure_error(&self) {
         self.on_diagnostic_reported();
-        let Some(inner) = self.inner else {
+        let Some(inner) = &self.inner else {
             return;
         };
         inner.report_cyclic_structure_error();
@@ -2356,7 +2364,7 @@ impl SymbolTrackerImpl {
         symbol_name: &str,
     ) {
         self.on_diagnostic_reported();
-        let Some(inner) = self.inner else {
+        let Some(inner) = &self.inner else {
             return;
         };
         inner.report_likely_unsafe_import_required_error(specifier, symbol_name);
@@ -2365,7 +2373,7 @@ impl SymbolTrackerImpl {
     // symboltracker.go:82
     pub(crate) fn report_truncation_error(&self) {
         self.on_diagnostic_reported();
-        let Some(inner) = self.inner else {
+        let Some(inner) = &self.inner else {
             return;
         };
         inner.report_truncation_error();
@@ -2379,7 +2387,7 @@ impl SymbolTrackerImpl {
         augmenting_symbol: P<Symbol>,
     ) {
         self.on_diagnostic_reported();
-        let Some(inner) = self.inner else {
+        let Some(inner) = &self.inner else {
             return;
         };
         inner.report_nonlocal_augmentation(containing_file, parent_symbol, augmenting_symbol);
@@ -2388,7 +2396,7 @@ impl SymbolTrackerImpl {
     // symboltracker.go:98
     pub(crate) fn report_non_serializable_property(&self, property_name: &str) {
         self.on_diagnostic_reported();
-        let Some(inner) = self.inner else {
+        let Some(inner) = &self.inner else {
             return;
         };
         inner.report_non_serializable_property(property_name);
@@ -2396,12 +2404,16 @@ impl SymbolTrackerImpl {
 
     // symboltracker.go:106
     fn on_diagnostic_reported(&self) {
-        self.context.reported_diagnostic.set(true);
+        self.context
+            .upgrade()
+            .expect("symbol tracker outside builder context")
+            .reported_diagnostic
+            .set(true);
     }
 
     // symboltracker.go:110
     pub(crate) fn report_inference_fallback(&self, c: &mut Checker, node: P<Node>) {
-        let Some(inner) = self.inner else {
+        let Some(inner) = &self.inner else {
             return;
         };
         inner.report_inference_fallback(c, node);
@@ -2409,7 +2421,7 @@ impl SymbolTrackerImpl {
 
     // symboltracker.go:117
     pub(crate) fn push_error_fallback_node(&self, node: Option<P<Node>>) {
-        let Some(inner) = self.inner else {
+        let Some(inner) = &self.inner else {
             return;
         };
         inner.push_error_fallback_node(node);
@@ -2417,7 +2429,7 @@ impl SymbolTrackerImpl {
 
     // symboltracker.go:124
     pub(crate) fn pop_error_fallback_node(&self) {
-        let Some(inner) = self.inner else {
+        let Some(inner) = &self.inner else {
             return;
         };
         inner.pop_error_fallback_node();

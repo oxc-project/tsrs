@@ -417,15 +417,12 @@ pub fn parse_test_ts_config(
         tspath::get_normalized_absolute_path(&data.name, current_directory),
         data.content.clone(),
     );
-    // The host lives in the arena like everything else here; config parsing only borrows it.
-    let parse_config_host: &'static VfsParseConfigHost =
-        P::new(new_vfs_parse_config_host_with_symlinks(
-            &all_files,
-            &content.symlinks,
-            current_directory,
-            true,
-        ))
-        .get();
+    let parse_config_host = new_vfs_parse_config_host_with_symlinks(
+        &all_files,
+        &content.symlinks,
+        current_directory,
+        true,
+    );
 
     let config_file_name = tspath::get_normalized_absolute_path(&data.name, current_directory);
     let path = tspath::to_path(&data.name, current_directory, true);
@@ -443,7 +440,7 @@ pub fn parse_test_ts_config(
         .then(|| CompilerOptions { run_external_code: Tristate::True, ..Default::default() });
     Some(P::new(tsoptions::parse_json_source_file_config_file_content(
         ts_config_source_file,
-        parse_config_host,
+        &parse_config_host,
         &config_dir,
         existing_options.as_ref(),
         None,

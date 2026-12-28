@@ -132,7 +132,7 @@ impl CheckerHost for SessionHost<'_> {
     fn acquire_cached_source_file(&self, descriptor: &Value) -> CheckerResult<CachedFileScope> {
         let lease = self.session.acquire_cached_source_file(descriptor).map_err(from_api_error)?;
         Ok(CachedFileScope {
-            file: lease.source_file(),
+            file: lease.source_file().as_p(),
             release: Some(Box::new(move || lease.release())),
         })
     }
@@ -150,19 +150,16 @@ impl CheckerHost for SessionHost<'_> {
     }
 
     fn source_file_node_id(&self, file: P<SourceFile>) -> CheckerResult<u64> {
-        Ok(crate::sourcefiles::source_file_node_id(file))
+        Ok(crate::sourcefiles::source_file_node_id(&file))
     }
 
     fn node_handle(&self, node: P<Node>) -> CheckerResult<String> {
         self.session.node_handle_from(node).map_err(from_api_error)
     }
 
-    fn resolve_node_handle(
-        &self,
-        program: &'static Program,
-        handle: &str,
-    ) -> CheckerResult<P<Node>> {
-        self.session.resolve_node_handle(program, handle).map_err(from_api_error)
+    fn resolve_node_handle(&self, program: &Program, handle: &str) -> CheckerResult<P<Node>> {
+        let resolved = self.session.resolve_node_handle(program, handle).map_err(from_api_error)?;
+        Ok(resolved.for_checker())
     }
 
     fn encode_node(&self, node: P<Node>) -> CheckerResult<Vec<u8>> {

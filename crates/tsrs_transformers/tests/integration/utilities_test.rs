@@ -24,5 +24,5 @@ fn a_synthesized_original_node_is_single_line() {
     let node: P<tsrs_ast::Node> = emit_context.factory.new_identifier("x");
     node.set_parent(Some(file.as_node()));
     // Go: GetECMALineOfPosition(file, -1) is -1 for both ends.
-    assert!(is_original_node_single_line(emit_context, Some(node)));
+    assert!(is_original_node_single_line(&emit_context, Some(node)));
 }

@@ -70,7 +70,7 @@ impl Lsp {
             .unwrap_or_else(|| panic!("no project {config_file_name}"))
     }
 
-    pub fn program(&self, snapshot: u64, config_file_name: &str) -> &'static Program {
+    pub fn program(&self, snapshot: u64, config_file_name: &str) -> std::sync::Arc<Program> {
         self.project(snapshot, config_file_name).get_program().unwrap()
     }
 

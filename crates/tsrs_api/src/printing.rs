@@ -4,14 +4,14 @@
 // and positioned clone of formatNodeForInsertion) allocate inside that region, which is freed with the
 // decoded tree once the text has been copied out.
 
-use tsrs_api_codec::{DecodeError, DecodedNode, decode_nodes, decode_nodes_with_callback};
+use tsrs_api_codec::{DecodeError, DecodedNode, DecodedPrint, decode_nodes};
 use tsrs_ast::{Kind, Node};
 use tsrs_core::collections::OrderedMap;
 use tsrs_core::json::Value;
 use tsrs_core::{P, TextRange};
-use tsrs_printer::emitcontext::{EmitContext, SynthesizedComment, new_emit_context};
+use tsrs_printer::PrinterOptions;
+use tsrs_printer::emitcontext::SynthesizedComment;
 use tsrs_printer::emitflags::EmitFlags;
-use tsrs_printer::{PrintHandlers, PrinterOptions, new_printer};
 use tsrs_project::{Handle as ProjectHandle, SourceFileLease};
 
 use crate::batch::base64_decode;
@@ -146,15 +146,11 @@ fn original_nodes(v: &Value) -> ApiResult<OrderedMap<i64, Option<PrintOriginalNo
 
 /// Go `decodePrintNode`.
 ///
-/// The emit context is created when the decoder reports the first node, so it lives in the decoded tree's region
-/// and is freed with it. A decoded node takes its entry in `originals` as its original when the kinds match, except
-/// a source file, which stays its own original so that emit flags the client set on it are not hidden behind the
-/// cached file.
+/// Validate wire metadata before attaching it to the decoded tree.
 pub fn decode_print_node(
     encoded: &str,
     emit_nodes: &OrderedMap<i64, Option<PrintEmitNode>>,
-    originals: &OrderedMap<i64, P<Node>>,
-) -> ApiResult<(DecodedNode, P<EmitContext>)> {
+) -> ApiResult<DecodedPrint> {
     let data = base64_decode(encoded)
         .map_err(|e| ApiError::client(format!("invalid base64 data: {e}")))?;
     for (index, emit_node) in emit_nodes {
@@ -174,67 +170,37 @@ pub fn decode_print_node(
             }
         }
     }
-    let mut emit_context = None;
-    let mut used_emit_nodes = 0;
-    let decoded = decode_nodes_with_callback(
-        &data,
-        Some(&mut |node: P<Node>, index: usize| {
-            let emit_context = *emit_context.get_or_insert_with(new_emit_context);
-            let Ok(index) = i64::try_from(index) else {
-                return;
-            };
-            if let Some(&original) = originals.get(&index)
-                && original.kind() == node.kind()
-                && !tsrs_ast::is_source_file(node)
-            {
-                emit_context.set_original(node, original);
-            }
-            let Some(Some(emit_node)) = emit_nodes.get(&index) else {
-                return;
-            };
-            used_emit_nodes += 1;
-            // InternalSymbolName is a tsrs-only flag, not one of Go's: its bit means nothing to Go's printer.
-            emit_context.set_emit_flags(
-                node,
-                EmitFlags::from_bits_retain(emit_node.emit_flags) - EmitFlags::InternalSymbolName,
-            );
-            if !emit_node.leading_comments.is_empty() {
-                let leading_comments = map_comments(&emit_node.leading_comments);
-                emit_context.set_synthetic_leading_comments(node, leading_comments);
-            }
-            if !emit_node.trailing_comments.is_empty() {
-                let trailing_comments = map_comments(&emit_node.trailing_comments);
-                emit_context.set_synthetic_trailing_comments(node, trailing_comments);
-            }
-        }),
-    )
-    .map_err(|e| decode_error(&e))?;
-    if used_emit_nodes != emit_nodes.len() {
+    let decoded = DecodedPrint::new(decode_nodes(&data).map_err(|e| decode_error(&e))?);
+    for (&index, emit) in emit_nodes {
+        if let Some(emit) = emit
+            && let Ok(index) = usize::try_from(index)
+            && decoded.set_emit_node(
+                index,
+                // InternalSymbolName is local to tsrs and has no meaning on the wire.
+                EmitFlags::from_bits_retain(emit.emit_flags) - EmitFlags::InternalSymbolName,
+                map_comments(&emit.leading_comments),
+                map_comments(&emit.trailing_comments),
+            )
+        {
+            continue;
+        }
         return Err(ApiError::client("emitNodes had indices outside of the actual parsed nodes"));
     }
-    Ok((decoded, emit_context.expect("a decoded tree has a root node")))
+    Ok(decoded)
 }
 
 /// The rest of Go `handlePrintNode`, once the originals are resolved.
 fn print_node(p: Params, originals: &OrderedMap<i64, P<Node>>) -> ApiResult<Value> {
-    let (decoded, emit_context) =
-        decode_print_node(p.str("data")?, &emit_nodes(p.get("emitNodes"))?, originals)?;
+    let decoded = decode_print_node(p.str("data")?, &emit_nodes(p.get("emitNodes"))?)?;
     let options = PrinterOptions {
         preserve_source_newlines: p.bool("preserveSourceNewlines")?,
         never_ascii_escape: p.bool("neverAsciiEscape")?,
         terminate_unterminated_literals: p.bool("terminateUnterminatedLiterals")?,
         ..Default::default()
     };
-    let text = {
-        let _scope = decoded.region().enter();
-        let node = decoded.root();
-        let source_file = tsrs_ast::is_source_file(node).then(|| node.as_source_file_p());
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            new_printer(options, PrintHandlers::default(), Some(emit_context))
-                .emit(node, source_file)
-        }))
-    };
-    drop(decoded);
+    let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        decoded.print(options, originals)
+    }));
     match text {
         Ok(text) => Ok(s(text)),
         Err(panic) => {
@@ -245,7 +211,7 @@ fn print_node(p: Params, originals: &OrderedMap<i64, P<Node>>) -> ApiResult<Valu
 
 impl Session {
     /// Go `resolvePrintOriginals`: the parsed nodes that printed nodes were created from, with the leases that keep
-    /// their source files alive until printing is finished (the caller releases them). Originals whose source files
+    /// their source files alive until printing is finished. Originals whose source files
     /// are no longer cached are skipped.
     fn resolve_print_originals(
         &self,
@@ -261,16 +227,12 @@ impl Session {
             _ => &[],
         };
         let mut leases: Vec<Option<Option<SourceFileLease>>> = files.iter().map(|_| None).collect();
-        let release = |leases: Vec<Option<Option<SourceFileLease>>>| {
-            leases.into_iter().flatten().flatten().for_each(|lease| lease.release());
-        };
         for (&index, original) in nodes {
             let Some(original) = original else {
                 continue;
             };
             let file = original.file as usize;
             if file >= files.len() {
-                release(leases);
                 return Err(ApiError::client(format!(
                     "original node {index} references file {} outside of originalFiles",
                     original.file
@@ -281,11 +243,7 @@ impl Session {
             let Some(lease) = lease else {
                 continue;
             };
-            let table = self.node_index_table(lease.source_file());
-            if original.index != 0
-                && (original.index as usize) < table.len()
-                && let Some(parsed) = table.node(original.index)
-            {
+            if let Some(parsed) = self.leased_node(lease, original.index) {
                 originals.insert(index, parsed);
             }
         }
@@ -293,74 +251,23 @@ impl Session {
     }
 
     pub(crate) fn handle_print_node(&self, p: Params) -> ApiResult<Value> {
-        let (originals, leases) = self.resolve_print_originals(
+        let (originals, _leases) = self.resolve_print_originals(
             p.get("originalFiles"),
             &original_nodes(p.get("originalNodes"))?,
         )?;
-        let result = print_node(p, &originals);
-        leases.iter().for_each(SourceFileLease::release);
-        result
+        print_node(p, &originals)
     }
 
     pub(crate) fn handle_format_node_for_insertion(&self, p: Params) -> ApiResult<Value> {
         let sd = self.snapshot_data(p.u64("snapshot")?)?;
         let program = sd.get_program(ProjectHandle(p.u64("project")?))?;
-        let target = resolve_source_file(program, &p.document("file")?)?;
+        let target = resolve_source_file(&program, &p.document("file")?)?;
         let decoded = decode(p.str("data")?)?;
         let position = u32::try_from(p.u64("position")?)
             .map_err(|_| ApiError::invalid_request("position exceeds uint32"))?;
         let pos = target.get_position_map().utf16_to_utf8(position);
         let format_options = sd.snapshot.user_preferences().format_code_settings.clone();
-        let new_line = format_options.new_line_character.clone();
-        let text = {
-            let _scope = decoded.region().enter();
-            let node = decoded.root();
-            let factory = tsrs_ast::new_node_factory(tsrs_ast::NodeFactoryHooks::default());
-            let (text, node_with_pos) = tsrs_printer::print_and_position_node(
-                &factory,
-                node,
-                None,
-                &new_line,
-                usize::try_from(format_options.indent_size).expect("indent size is negative"),
-                None,
-            );
-            let synthetic = tsrs_printer::create_synthetic_source_file(
-                &factory,
-                &text,
-                target.parse_options().clone(),
-            );
-            let at_line_start =
-                tsrs_ls::format::get_line_start_position_for_position(pos, target) == pos;
-            let initial =
-                tsrs_ls::format::get_indentation(pos, target, &format_options, at_line_start);
-            let delta = if format_options.indent_size != 0
-                && tsrs_ls::format::should_indent_child_node(
-                    &format_options,
-                    node,
-                    None,
-                    None,
-                    false,
-                ) {
-                format_options.indent_size
-            } else {
-                0
-            };
-            let ctx = tsrs_ls::format::with_format_code_settings(
-                &tsrs_ls::format::FormatContext::default(),
-                format_options,
-                &new_line,
-            );
-            let changes = tsrs_ls::format::format_node_given_indentation(
-                &ctx,
-                node_with_pos,
-                synthetic,
-                target.language_variant(),
-                initial,
-                delta,
-            );
-            tsrs_core::apply_bulk_edits(&text, &changes)
-        };
-        drop(decoded);
+        let text = decoded.format_for_insertion(target, pos, format_options);
         Ok(s(text))
     }
 }

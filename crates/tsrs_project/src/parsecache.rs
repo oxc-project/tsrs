@@ -145,7 +145,7 @@ impl ParseCacheJournal {
         text_len: usize,
         produce: impl FnOnce() -> Result<SourceFiles, tsrs_contentmapper::Error>,
     ) -> Result<SourceFiles, tsrs_contentmapper::Error> {
-        let files = cache.acquire_or_error(key, text_len, produce)?;
+        let files = cache.acquire_for_snapshot(key, text_len, produce)?;
         journal_add(&self.content_mapped, key.clone(), 1);
         Ok(files)
     }
@@ -201,46 +201,25 @@ impl ParseCacheJournal {
 //
 // Memory (docs/LSP.md "Memory plan for a long-lived server"): each parsed file version gets its own region; parse
 // and bind (and later, through `arena::enter_owner`, the file's lazily filled data) allocate there. The cache entry
-// owns the region until its final Deref, and every program that contains the file owns it too (`programOwner`), so
-// it is freed once neither the cache nor any live program refers to the file, as Go's GC would.
+// owns the region until its final Deref. Programs hold the region independently (`retain_program_regions`).
 pub fn new_parse_cache(options: RefCountCacheOptions) -> ParseCache {
-    let regions: Arc<Mutex<FxHashMap<usize, Region>>> = Arc::default();
-    let parse_regions = Arc::clone(&regions);
-    let mut cache =
-        new_ref_count_cache(options, move |key: &ParseCacheKey, fh: Arc<dyn FileHandle>| {
-            let text = fh.content();
-            let region = Region::new(file_region_first_chunk(text.len()));
-            let file = {
-                let _scope = region.enter();
-                let file = tsrs_parser::parse_source_file(
-                    key.source_file_parse_options.clone(),
-                    text,
-                    key.script_kind,
-                );
-                file.hash.set(fh.hash());
-                tsrs_binder::bind_source_file(file);
-                file
-            };
-            region.trim();
-            let text_index = file.text_index.get();
-            region.on_free(Box::new(move || {
-                tsrs_ast::unregister_source_text(text_index);
-            }));
-            parse_regions.lock().unwrap().insert(file.addr(), region);
+    new_ref_count_cache(options, |key: &ParseCacheKey, fh: Arc<dyn FileHandle>| {
+        let text = fh.content();
+        let region = Region::new(file_region_first_chunk(text.len()));
+        let file = {
+            let _scope = region.enter();
+            let file = tsrs_parser::parse_source_file(
+                key.source_file_parse_options.clone(),
+                text,
+                key.script_kind,
+            );
+            file.hash.set(fh.hash());
+            tsrs_binder::bind_source_file(file);
             file
-        });
-    let evict_regions = Arc::clone(&regions);
-    cache.on_evict = Some(Box::new(move |file: &P<SourceFile>| {
-        let region = evict_regions.lock().unwrap().remove(&file.addr());
-        drop(region);
-    }));
-    cache.on_revive = Some(Box::new(move |file: &P<SourceFile>| {
-        // A live program still holds the region (it is the one re-referencing the file).
-        if let Some(region) = Region::containing(file.addr()) {
-            regions.lock().unwrap().insert(file.addr(), region);
-        }
-    }));
-    cache
+        };
+        region.trim();
+        (file, region)
+    })
 }
 
 // The text is copied into the region; text, AST and binder data take about 8 times the text (measured on the
@@ -258,39 +237,56 @@ pub struct ContentMappedParseCache {
     // One reference owns the canonical file and all supplemental files as a bundle. Callers ref and
     // deref the canonical file only.
     cache: RefCountCache<ContentMappedParseCacheKey, SourceFiles, ()>,
-    // The region of each cached bundle, by the address of its canonical file.
-    regions: Arc<Mutex<FxHashMap<usize, Region>>>,
 }
 
 // parsecache.go:90
 pub fn new_content_mapped_parse_cache(options: RefCountCacheOptions) -> ContentMappedParseCache {
-    let regions: Arc<Mutex<FxHashMap<usize, Region>>> = Arc::default();
-    let mut cache = new_ref_count_cache(options, |_: &ContentMappedParseCacheKey, (): ()| {
+    let cache = new_ref_count_cache(options, |_: &ContentMappedParseCacheKey, (): ()| {
         panic!("content-mapped source files must be produced with AcquireOrError")
     });
-    let evict_regions = Arc::clone(&regions);
-    cache.on_evict = Some(Box::new(move |files: &SourceFiles| {
-        if let Some(canonical) = files.canonical {
-            let region = evict_regions.lock().unwrap().remove(&canonical.addr());
-            drop(region);
-        }
-    }));
-    let revive_regions = Arc::clone(&regions);
-    cache.on_revive = Some(Box::new(move |files: &SourceFiles| {
-        // A live program still holds the region (it is the one re-referencing the bundle).
-        if let Some(canonical) = files.canonical
-            && let Some(region) = Region::containing(canonical.addr())
-        {
-            revive_regions.lock().unwrap().insert(canonical.addr(), region);
-        }
-    }));
-    ContentMappedParseCache { cache, regions }
+    ContentMappedParseCache { cache }
+}
+
+/// One cache reference keeps a transformed file and its supplemental files together.
+#[must_use = "dropping the lease releases the transformed files"]
+pub struct ContentMappedSourceFileLease<'cache> {
+    cache: &'cache ContentMappedParseCache,
+    key: ContentMappedParseCacheKey,
+    files: SourceFiles,
+}
+
+impl ContentMappedSourceFileLease<'_> {
+    pub fn canonical(&self) -> Option<&SourceFile> {
+        self.files.canonical.as_deref()
+    }
+
+    pub fn supplemental(&self) -> impl Iterator<Item = &SourceFile> {
+        self.files.supplemental.iter().map(std::ops::Deref::deref)
+    }
+}
+
+impl Drop for ContentMappedSourceFileLease<'_> {
+    fn drop(&mut self) {
+        self.cache.deref(&self.key);
+    }
 }
 
 impl ContentMappedParseCache {
+    /// Keep the returned lease alive for the full duration of the read.
+    pub fn acquire_or_error<E>(
+        &self,
+        identity: &ContentMappedParseCacheKey,
+        text_len: usize,
+        produce: impl FnOnce() -> Result<SourceFiles, E>,
+    ) -> Result<ContentMappedSourceFileLease<'_>, E> {
+        let files = self.acquire_for_snapshot(identity, text_len, produce)?;
+        Ok(ContentMappedSourceFileLease { cache: self, key: identity.clone(), files })
+    }
+
     // refcountcache.go:86 AcquireOrError. `produce` runs in the bundle's new region, sized for `text_len` bytes of
     // original text (not in Go: memory regions); a failed produce frees it.
-    pub fn acquire_or_error<E>(
+    // A snapshot journals this reference and releases it during disposal.
+    fn acquire_for_snapshot<E>(
         &self,
         identity: &ContentMappedParseCacheKey,
         text_len: usize,
@@ -303,10 +299,7 @@ impl ContentMappedParseCache {
                 produce()?
             };
             region.trim();
-            if let Some(canonical) = files.canonical {
-                self.regions.lock().unwrap().insert(canonical.addr(), region);
-            }
-            Ok(files)
+            Ok((files, region))
         })
     }
 
@@ -321,7 +314,7 @@ impl ContentMappedParseCache {
     }
 
     // refcountcache.go:125
-    pub fn deref(&self, identity: &ContentMappedParseCacheKey) {
+    pub(crate) fn deref(&self, identity: &ContentMappedParseCacheKey) {
         self.cache.deref(identity);
     }
 

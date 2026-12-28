@@ -4,11 +4,10 @@
 //! Public API (Go name -> Rust):
 //! - `PrinterOptions` (all Go fields, `snake_case`; `Default`), `PrintHandlers` (`Default`; hooks are
 //!   `Option<Box<dyn FnMut(Option<P<Node>>)>>` / `Option<Box<dyn FnMut(Option<P<NodeList>>)>>`, `has_global_name:
-//!   Option<Rc<dyn Fn(&str) -> bool>>`, `map_source_position: Option<Box<dyn Fn(SourceMapSource, i32) ->
-//!   Option<(SourceMapSource, i32)>>>` (Go `MapSourcePosition`)).
-//! - `new_printer(options: PrinterOptions, handlers: PrintHandlers, emit_context: Option<P<EmitContext>>) -> Printer`
+//!   Option<Rc<dyn Fn(&str) -> bool>>`, `map_source_position: Option<Box<dyn MapSourcePosition>>` (Go `MapSourcePosition`)).
+//! - `new_printer(options: PrinterOptions, handlers: PrintHandlers, emit_context: Option<Rc<EmitContext>>) -> Printer`
 //!   (Go `NewPrinter`; `None` creates a fresh context). `Printer` is a `&mut self` state machine, returned by value.
-//!   - `Printer::write(&mut self, node: P<Node>, source_file: Option<P<SourceFile>>, writer: &mut (dyn EmitTextWriter + 'static),
+//!   - `Printer::write(&mut self, node: P<Node>, source_file: Option<P<SourceFile>>, writer: &mut dyn EmitTextWriter,
 //!     source_map_generator: Option<&mut SourceMapGenerator>)` (`SourceMapGenerator` = `tsrs_sourcemap::Generator`).
 //!     A `Box<dyn EmitTextWriter>` can be passed as `&mut writer` or `&mut *writer`.
 //!   - `Printer::emit(&mut self, node: P<Node>, source_file: Option<P<SourceFile>>) -> String`,
@@ -20,8 +19,8 @@
 //!   `new_text_writer(new_line: &str, indent_size: usize) -> Box<dyn EmitTextWriter>` (0 = default 4),
 //!   `get_single_line_string_writer() -> (Box<dyn EmitTextWriter>, impl FnOnce())` (the closure is Go's release func),
 //!   `get_default_indent_size() -> usize`.
-//! - `EmitContext`, always handled as `P<EmitContext>` (interior mutability, `&self` methods):
-//!   `new_emit_context() -> P<EmitContext>` / `EmitContext::new()`, `get_emit_context() -> (P<EmitContext>, impl FnOnce())`,
+//! - `EmitContext`, always handled as `Rc<EmitContext>` (interior mutability, `&self` methods):
+//!   `new_emit_context() -> Rc<EmitContext>` / `new_scratch_emit_context() -> Rc<EmitContext>`,
 //!   field `factory: NodeFactory` (Go `Factory`; a handle like `tsrs_ast::NodeFactory`: `&self` methods, `clone()`
 //!   shares it, so `e.factory.new_x(e.factory.new_y())` works; derefs to `tsrs_ast::NodeFactory`, and
 //!   `as_node_factory()` returns it; created nodes get `NodeFlags::Synthesized`, updates/clones record `original`),
@@ -59,6 +58,8 @@
 //!
 //! Not ported: source-map name indices (Go's `emitPosName`/`emitSourcePosName` are commented out), `emitresolver.go`
 //! (the Rust form is `tsrs_transformers::Resolver`), `JSDoc` emit (`emitJSDocNode` panics like Go).
+
+#![forbid(unsafe_code)]
 
 pub mod changetrackerwriter;
 pub mod emitcontext;

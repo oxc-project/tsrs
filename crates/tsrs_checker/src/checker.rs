@@ -58,7 +58,7 @@ impl From<P<Signature>> for TypeSystemEntity {
     }
 }
 
-#[repr(u32)]
+#[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum TypeSystemPropertyName {
     #[default]
@@ -78,10 +78,16 @@ pub enum TypeSystemPropertyName {
 pub struct TypeResolution {
     pub(crate) target: TypeSystemEntity,
     pub(crate) property_name: TypeSystemPropertyName,
+    /// `Type` and `WriteType` pushes already own a slot. Reborrow its current value on each scan.
+    pub(crate) value_link: Option<ResolutionLink>,
     pub(crate) result: bool,
     /// Flow memo taint source of what is computed while this resolution is in progress (flowmemo.rs).
     pub(crate) serial: u32,
 }
+
+// Reuse the space of the old four-byte property tag and tail padding.
+const _: () =
+    assert!(size_of::<TypeResolution>() <= if size_of::<P<Symbol>>() == 4 { 20 } else { 32 });
 
 /// tsrs-only: a constraint cached while base types were being resolved (`Checker::base_types_constraint_log`).
 #[derive(Clone, Copy)]
@@ -307,7 +313,7 @@ pub struct FlowLoopInfo {
 
 bitflags! {
     #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
-    pub struct InferenceFlags: u32 {
+    pub struct InferenceFlags: u8 {
         const None = 0; // No special inference behaviors
         const NoDefault = 1 << 0; // Infer silentNeverType for no inferences (otherwise anyType or unknownType)
         const AnyDefault = 1 << 1; // Infer anyType (in JS files) for no inferences (otherwise unknownType)
@@ -321,38 +327,44 @@ bitflags! {
 // 1.43M contexts on the private monorepo single, so the four fields that fewer than 4% of them set (return mappers, inferred type
 // parameters, intra-expression sites) live in a tail allocated on the first non-default write (`InferenceContextRare`,
 // read through accessors that return the zero value when it is absent), and `inferences` packs with `flags`:
-// 64 bytes instead of 128 (48 with compressed pointers, where `inferences` is a one-word `ThinSliceCell`).
+// 64 bytes instead of 128 (40 with compressed pointers, where `inferences` is a one-word `ThinSliceCell`).
 
 #[derive(Default)]
 pub struct InferenceContext {
     pub inferences: PSliceCell<P<InferenceInfo>>, // Inferences made for each type parameter
-    pub(crate) flags: Cell<InferenceFlags>,       // Inference flags
-    pub(crate) signature: Cell<Option<P<Signature>>>, // Generic signature for which inferences are made (if any)
-    pub(crate) compare_types: Cell<Option<TypeComparer>>, // Type comparer function
+    pub(crate) flags: tsrs_core::SharedCell<InferenceFlags>, // Inference flags
+    pub(crate) signature: tsrs_core::SharedCell<Option<P<Signature>>>, // Generic signature for which inferences are made (if any)
+    pub(crate) compare_types: Option<TypeComparison>,                  // Type comparer function
     // Mapper that fixes inferences / that doesn't: created on first use with `TSRS_LAZY_INFERENCE_MAPPERS` (`mapper()`,
     // `non_fixing_mapper()`), see notes/mem-round3.md.
-    mapper: Cell<Option<P<TypeMapper>>>,
-    non_fixing_mapper: Cell<Option<P<TypeMapper>>>,
-    // The `InferenceContextRare`'s `P::to_bits` with the escaped bit (`RARE_ESCAPED`) in bit 0: set
-    // when one of the context's inference mappers escapes (notes/mem-recycle.md), after which it is never recycled.
-    rare: Cell<usize>,
+    mapper: tsrs_core::SharedCell<Option<P<TypeMapper>>>,
+    non_fixing_mapper: tsrs_core::SharedCell<Option<P<TypeMapper>>>,
+    // Keep escape state separate from the handle. Both fit next to the byte-sized flags.
+    rare: tsrs_core::SharedCell<Option<P<InferenceContextRare>>>,
+    escaped: tsrs_core::SharedCell<bool>,
 }
-
-const RARE_ESCAPED: usize = 1;
 
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(
-    std::mem::size_of::<InferenceContext>() == if tsrs_core::COMPRESSED_PTRS { 48 } else { 64 }
+    std::mem::size_of::<InferenceContext>() == if tsrs_core::COMPRESSED_PTRS { 40 } else { 64 }
 );
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<InferenceContext>() == 36);
+const _: () = assert!(std::mem::size_of::<InferenceContext>() == 40);
 
 #[derive(Default)]
 pub(crate) struct InferenceContextRare {
-    return_mapper: Cell<Option<P<TypeMapper>>>, // Type mapper for inferences from return types (if any)
-    outer_return_mapper: Cell<Option<P<TypeMapper>>>, // Type mapper for inferences from return types of outer function (if any)
-    inferred_type_parameters: Cell<&'static [P<Type>]>, // Inferred type parameters for function result
-    intra_expression_inference_sites: RefCell<Vec<IntraExpressionInferenceSite>>,
+    return_mapper: tsrs_core::SharedCell<Option<P<TypeMapper>>>, // Type mapper for inferences from return types (if any)
+    outer_return_mapper: tsrs_core::SharedCell<Option<P<TypeMapper>>>, // Type mapper for inferences from return types of outer function (if any)
+    inferred_type_parameters: tsrs_core::ThinSliceCell<P<Type>>, // Inferred type parameters for function result
+    intra_expression_inference_sites: tsrs_core::FrozenCell<Vec<IntraExpressionInferenceSite>>,
+}
+
+#[derive(Clone, Copy)]
+struct IdleInference(P<InferenceContext>);
+
+thread_local! {
+    static INFERENCE_BINS: tsrs_core::arena::ReuseCache<IdleInference> =
+        const { tsrs_core::arena::ReuseCache::new() };
 }
 
 impl InferenceContext {
@@ -360,31 +372,39 @@ impl InferenceContext {
         inferences: &'static [P<InferenceInfo>],
         signature: Option<P<Signature>>,
         flags: InferenceFlags,
-        compare_types: TypeComparer,
+        compare_types: TypeComparison,
     ) -> InferenceContext {
         InferenceContext {
             inferences: PSliceCell::new(inferences),
-            signature: Cell::new(signature),
-            flags: Cell::new(flags),
-            compare_types: Cell::new(Some(compare_types)),
+            signature: tsrs_core::SharedCell::new(signature),
+            flags: tsrs_core::SharedCell::new(flags),
+            compare_types: Some(compare_types),
             ..Default::default()
         }
     }
 
-    /// The arena handle of this context (contexts are only created in the arena and never moved).
-    fn as_p(&self) -> P<InferenceContext> {
-        // SAFETY: see above.
-        unsafe { P::from_arena(&*std::ptr::from_ref::<InferenceContext>(self)) }
+    /// Caller-supplied comparison, independent of this context's region.
+    pub fn external_comparer(&self) -> Option<TypeComparer> {
+        match self.compare_types? {
+            TypeComparison::External(callback) => Some(*callback.get()),
+            _ => None,
+        }
     }
 
-    fn rare(&self) -> Option<P<InferenceContextRare>> {
-        // SAFETY: nonzero bits were stored from a live `P<InferenceContextRare>` (`rare_for_write`).
-        unsafe { P::from_bits_opt(self.rare.get() & !RARE_ESCAPED) }
+    /// Copy a caller's static callback into the destination region. The
+    /// source context's thin handle can expire before its clone is used.
+    #[inline]
+    pub(crate) fn comparison_for_clone(&self) -> TypeComparison {
+        if let Some(callback) = self.external_comparer() {
+            TypeComparison::External(P::new(callback))
+        } else {
+            self.compare_types.expect("initialized comparison")
+        }
     }
 
     /// Whether one of the context's inference mappers escaped (it may be used after its creator is done).
     pub fn escaped(&self) -> bool {
-        self.rare.get() & RARE_ESCAPED != 0
+        self.escaped.get()
     }
 
     /// Marks the context escaped, with every mapper it holds (an escaped context's mappers may be used through it).
@@ -393,7 +413,7 @@ impl InferenceContext {
         if self.escaped() || tsrs_core::sharedgraph::frozen(self) {
             return;
         }
-        self.rare.set(self.rare.get() | RARE_ESCAPED);
+        self.escaped.set(true);
         for m in [
             self.mapper.get(),
             self.non_fixing_mapper.get(),
@@ -411,30 +431,47 @@ impl InferenceContext {
     pub fn own_mappers(&self) -> [Option<P<TypeMapper>>; 2] {
         [self.mapper.get(), self.non_fixing_mapper.get()]
     }
+}
 
-    /// Go `context.mapper`, the mapper that fixes inferences. Go creates it with the context; here it may be created
-    /// on the first call (candidate B2), once, so every caller gets the same mapper.
-    pub fn mapper(&self) -> Option<P<TypeMapper>> {
-        if self.mapper.get().is_none() {
-            let m = new_inference_type_mapper(self.as_p(), true /*fixing*/);
-            if self.escaped() {
-                escape_mapper(m);
-            }
-            self.mapper.set(Some(m));
-        }
-        self.mapper.get()
+/// A mapper retains its owner's handle. Requiring the handle here prevents
+/// constructing a mapper from a temporary or stack-allocated context.
+pub trait InferenceContextExt {
+    /// Go `context.mapper`, which fixes inferences as it reads them.
+    fn mapper(self) -> Option<P<TypeMapper>>;
+    /// Go `context.nonFixingMapper`, which leaves inferences open.
+    fn non_fixing_mapper(self) -> Option<P<TypeMapper>>;
+}
+
+impl InferenceContextExt for P<InferenceContext> {
+    #[inline]
+    fn mapper(self) -> Option<P<TypeMapper>> {
+        Some(InferenceContext::get_or_create_mapper(self, &self.mapper, true))
     }
 
-    /// Go `context.nonFixingMapper` (created like `mapper()`).
-    pub fn non_fixing_mapper(&self) -> Option<P<TypeMapper>> {
-        if self.non_fixing_mapper.get().is_none() {
-            let m = new_inference_type_mapper(self.as_p(), false /*fixing*/);
-            if self.escaped() {
-                escape_mapper(m);
-            }
-            self.non_fixing_mapper.set(Some(m));
+    #[inline]
+    fn non_fixing_mapper(self) -> Option<P<TypeMapper>> {
+        Some(InferenceContext::get_or_create_mapper(self, &self.non_fixing_mapper, false))
+    }
+}
+
+impl InferenceContext {
+    #[inline]
+    fn get_or_create_mapper(
+        context: P<Self>,
+        slot: &tsrs_core::SharedCell<Option<P<TypeMapper>>>,
+        fixing: bool,
+    ) -> P<TypeMapper> {
+        if let Some(mapper) = slot.get() {
+            return mapper;
         }
-        self.non_fixing_mapper.get()
+        // The context can outlive the scratch scope of its first lookup.
+        let _owner = tsrs_core::ptr::enter_cache_owner(context.get());
+        let mapper = new_inference_type_mapper(context, fixing);
+        if context.escaped() {
+            escape_mapper(mapper);
+        }
+        slot.set(Some(mapper));
+        mapper
     }
 
     pub(crate) fn set_non_fixing_mapper(&self, mapper: P<TypeMapper>) {
@@ -445,21 +482,22 @@ impl InferenceContext {
     }
 
     fn rare_for_write(&self) -> P<InferenceContextRare> {
-        if let Some(rare) = self.rare() {
+        if let Some(rare) = self.rare.get() {
             rare
         } else {
-            let rare = P::new_recycled(InferenceContextRare::default());
-            self.rare.set(rare.to_bits() | (self.rare.get() & RARE_ESCAPED));
+            let _owner = tsrs_core::ptr::enter_cache_owner(self);
+            let rare = P::new(InferenceContextRare::default());
+            self.rare.set(Some(rare));
             rare
         }
     }
     pub(crate) fn return_mapper(&self) -> Option<P<TypeMapper>> {
-        self.rare()?.return_mapper.get()
+        self.rare.get()?.return_mapper.get()
     }
     // The return mappers live and die with the context: they escape when it does (`escape` walks them), and
-    // `recycle` frees them with it (notes/mem-scoped-arenas.md).
+    // `recycle` detaches them before reuse (notes/mem-scoped-arenas.md).
     pub(crate) fn set_return_mapper(&self, mapper: Option<P<TypeMapper>>) {
-        if mapper.is_some() || self.rare().is_some() {
+        if mapper.is_some() || self.rare.get().is_some() {
             if let Some(m) = mapper
                 && self.escaped()
             {
@@ -469,10 +507,10 @@ impl InferenceContext {
         }
     }
     pub(crate) fn outer_return_mapper(&self) -> Option<P<TypeMapper>> {
-        self.rare()?.outer_return_mapper.get()
+        self.rare.get()?.outer_return_mapper.get()
     }
     pub(crate) fn set_outer_return_mapper(&self, mapper: Option<P<TypeMapper>>) {
-        if mapper.is_some() || self.rare().is_some() {
+        if mapper.is_some() || self.rare.get().is_some() {
             if let Some(m) = mapper
                 && self.escaped()
             {
@@ -482,68 +520,64 @@ impl InferenceContext {
         }
     }
     pub(crate) fn inferred_type_parameters(&self) -> &'static [P<Type>] {
-        self.rare().map_or(&[], |r| r.inferred_type_parameters.get())
+        self.rare.get().map_or(&[], |r| r.inferred_type_parameters.get())
     }
     pub(crate) fn set_inferred_type_parameters(&self, type_parameters: &'static [P<Type>]) {
-        if !type_parameters.is_empty() || self.rare().is_some() {
+        if !type_parameters.is_empty() || self.rare.get().is_some() {
             self.rare_for_write().inferred_type_parameters.set(type_parameters);
         }
     }
     pub(crate) fn has_intra_expression_inference_sites(&self) -> bool {
-        self.rare().is_some_and(|r| !r.intra_expression_inference_sites.borrow().is_empty())
+        self.rare.get().is_some_and(|r| !r.intra_expression_inference_sites.borrow().is_empty())
     }
     pub(crate) fn intra_expression_inference_sites(&self) -> Vec<IntraExpressionInferenceSite> {
-        self.rare().map_or_else(Vec::new, |r| r.intra_expression_inference_sites.borrow().clone())
+        self.rare
+            .get()
+            .map_or_else(Vec::new, |r| r.intra_expression_inference_sites.borrow().clone())
     }
     pub(crate) fn push_intra_expression_inference_site(&self, site: IntraExpressionInferenceSite) {
         self.rare_for_write().intra_expression_inference_sites.borrow_mut().push(site);
     }
     pub(crate) fn clear_intra_expression_inference_sites(&self) {
-        if let Some(rare) = self.rare() {
+        if let Some(rare) = self.rare.get() {
             rare.intra_expression_inference_sites.borrow_mut().clear();
         }
     }
 
-    /// Gives a context whose mappers never escaped back to the arena when its creator is done with it: the context,
-    /// its own inference mappers, its inference infos and their candidate lists, its info slice and its tail. Its
-    /// creator guarantees that nothing else holds it (no live inference-context stack entry, no clone that shares
-    /// state: clones copy their infos). Contexts that escaped are kept.
-    pub fn recycle(n: P<InferenceContext>) {
-        if n.escaped() {
+    /// Reuse the whole context as one initialized object. In particular the
+    /// info slice, candidate cells and lazy mapper identities remain valid.
+    /// Only private, completed calls with the built-in comparer are eligible.
+    pub(crate) fn recycle(n: P<InferenceContext>) {
+        use tsrs_core::ptr::allocated_here;
+        if n.escaped()
+            || tsrs_core::sharedgraph::frozen(&*n)
+            || !matches!(n.compare_types, Some(TypeComparison::Assignable))
+            || !allocated_here(n)
+        {
             return;
         }
-        for m in n.own_mappers().into_iter().flatten() {
-            if matches!(m.data(), TypeMapperData::Inference { n: owner, .. } if owner == n) {
-                debug_assert!(!m.escaped());
-                // SAFETY: an inference mapper of `n` that never escaped is referenced only by `n` and by mappers
-                // that did not escape either (dead with their creators).
-                unsafe { tsrs_core::free!(m) };
+        let inferences = n.inferences.get();
+        let Ok(class) = u8::try_from(inferences.len()) else {
+            return;
+        };
+        for &info in inferences {
+            if !allocated_here(info) || !info.candidates.local() || !info.contra_candidates.local()
+            {
+                return;
             }
         }
-        let inferences = n.inferences.get();
-        for &info in inferences {
-            info.candidates.recycle();
-            info.contra_candidates.recycle();
-            // SAFETY: infos belong to exactly one context (clones copy them; merged infos come from a local list).
-            unsafe { tsrs_core::free!(info) };
-        }
-        // SAFETY: the context's own list (`alloc_slice_recycled` in `newInferenceContextWorker`, or the merged copy).
-        unsafe { tsrs_core::free_slice!(inferences) };
-        if let Some(rare) = n.rare() {
-            // The return mappers: the mapper of a clone made for this context by `inferTypeArguments`, and the
-            // outer return mapper `createOuterReturnMapper` cached here (the mapper of another clone, merged after
-            // the return mapper of that time). Only this context refers to them unless they escaped.
-            let return_mapper = rare.return_mapper.get();
-            if let Some(o) = rare.outer_return_mapper.get()
+        if let Some(rare) = n.rare.get() {
+            if !allocated_here(rare) {
+                return;
+            }
+            let return_mapper = rare.return_mapper.take();
+            if let Some(o) = rare.outer_return_mapper.take()
                 && !o.escaped()
             {
                 match o.data() {
                     TypeMapperData::Merged { m1, m2 } => {
-                        // SAFETY: made by `createOuterReturnMapper` for this context only.
-                        unsafe { tsrs_core::free!(o) };
                         InferenceContext::recycle_held_mapper(m2);
                         if Some(m1) != return_mapper {
-                            // A replaced return mapper: `o` was its last holder.
                             InferenceContext::recycle_held_mapper(m1);
                         }
                     }
@@ -553,12 +587,37 @@ impl InferenceContext {
             if let Some(r) = return_mapper {
                 InferenceContext::recycle_held_mapper(r);
             }
-            drop(std::mem::take(&mut *rare.intra_expression_inference_sites.borrow_mut()));
-            // SAFETY: only `n` points to its tail (the type parameter list it holds is not freed).
-            unsafe { tsrs_core::free!(rare) };
+            rare.inferred_type_parameters.set(&[]);
+            rare.intra_expression_inference_sites.borrow_mut().clear();
         }
-        // SAFETY: see above.
-        unsafe { tsrs_core::free!(n) };
+        // A context may borrow its enclosing call's non-fixing mapper.
+        for (slot, fixing) in [(&n.mapper, true), (&n.non_fixing_mapper, false)] {
+            if let Some(m) = slot.get()
+                && (!allocated_here(m)
+                    || !matches!(m.data(), TypeMapperData::Inference { n: owner, fixing: f } if owner == n && fixing == f))
+            {
+                slot.set(None);
+            }
+        }
+        INFERENCE_BINS.with(|bins| bins.keep_local(class, n, IdleInference(n)));
+    }
+
+    pub(crate) fn reuse(
+        len: usize,
+        signature: Option<P<Signature>>,
+        flags: InferenceFlags,
+        comparison: TypeComparison,
+    ) -> Option<P<Self>> {
+        if !matches!(comparison, TypeComparison::Assignable) {
+            return None;
+        }
+        let class = u8::try_from(len).ok()?;
+        let IdleInference(n) = INFERENCE_BINS.with(|bins| bins.take(class))?;
+        debug_assert_eq!(n.inferences.get().len(), len);
+        debug_assert!(!n.escaped());
+        n.signature.set(signature);
+        n.flags.set(flags);
+        Some(n)
     }
 
     /// Recycles the clone behind `m`, the mapper (`InferenceContext::mapper`) of a context that only `m`'s holder,
@@ -574,23 +633,76 @@ impl InferenceContext {
     }
 }
 
-/// Defers allocating vector storage until a slice field needs values.
-///
-/// A Go slice field that most of its owners leave empty: 8 bytes, with the list stored in an arena
-/// `RefCell<Vec>` allocated by the first `push` or a non-empty `from_vec`.
-///
-/// Reads of an absent list see it empty.
-pub struct LazyVec<T: 'static>(Cell<Option<P<RefCell<Vec<T>>>>>);
+/// A private copy of the inferences made so far. A mapper retained by a caller
+/// keeps this copy alive. The checker reclaims unused copies after the callback.
+pub struct InferenceSnapshot {
+    context: P<InferenceContext>,
+    // The snapshot and its recycle list belong to the current thread's arena.
+    thread: std::marker::PhantomData<std::rc::Rc<()>>,
+}
 
-impl<T> Default for LazyVec<T> {
-    fn default() -> Self {
-        LazyVec(Cell::new(None))
+impl InferenceSnapshot {
+    /// Keep the fixing mapper and its context beyond the snapshot's scope.
+    pub fn retain_mapper(&self) -> P<TypeMapper> {
+        let mapper = self.context.mapper().unwrap();
+        escape_mapper(mapper);
+        mapper
+    }
+
+    /// Used inside the checker, where storing a mapper already calls `escape_mapper`.
+    pub(crate) fn transient_mapper(&self) -> P<TypeMapper> {
+        self.context.mapper().unwrap()
     }
 }
 
-impl<T: Copy + PartialEq> LazyVec<T> {
+// Synthetic checker nodes use the default factory without hooks or observable counters.
+// The factory's Rc handles stay on the calling thread when a pool moves the checker.
+pub(crate) fn checker_factory() -> ast::NodeFactory {
+    thread_local! {
+        static FACTORY: ast::NodeFactory = ast::NodeFactory::default();
+    }
+    FACTORY.with(Clone::clone)
+}
+
+impl Checker {
+    /// Runs a query on a clone without changing the outer context. Absence of an
+    /// outer call is represented by `None`, as in `clone_inference_context`.
+    #[inline]
+    pub fn with_inference_snapshot<R>(
+        context: Option<P<InferenceContext>>,
+        extra_flags: InferenceFlags,
+        query: impl FnOnce(Option<&InferenceSnapshot>) -> R,
+    ) -> R {
+        let snapshot = Self::clone_inference_context(context, extra_flags)
+            .map(|context| InferenceSnapshot { context, thread: std::marker::PhantomData });
+        let result = query(snapshot.as_ref());
+        if let Some(snapshot) = snapshot {
+            // Only a retained mapper can reach the private clone after the query.
+            InferenceContext::recycle(snapshot.context);
+        }
+        result
+    }
+}
+
+/// Defers allocating vector storage until a slice field needs values.
+///
+/// A Go slice field that most of its owners leave empty: 8 bytes, with the list stored in an arena
+/// `tsrs_core::FrozenCell<Vec>` allocated by the first `push` or a non-empty `from_vec`.
+///
+/// Reads of an absent list see it empty.
+pub struct LazyVec<T: 'static>(tsrs_core::SharedCell<Option<P<tsrs_core::FrozenCell<Vec<T>>>>>);
+
+impl<T> Default for LazyVec<T> {
+    fn default() -> Self {
+        LazyVec(tsrs_core::SharedCell::new(None))
+    }
+}
+
+impl<T: Copy + PartialEq + Send> LazyVec<T> {
     pub(crate) fn from_vec(items: Vec<T>) -> Self {
-        LazyVec(Cell::new((!items.is_empty()).then(|| P::new_recycled(RefCell::new(items)))))
+        LazyVec(tsrs_core::SharedCell::new(
+            (!items.is_empty()).then(|| P::new(tsrs_core::FrozenCell::new(items))),
+        ))
     }
     pub(crate) fn is_empty(&self) -> bool {
         self.0.get().is_none_or(|v| v.borrow().is_empty())
@@ -601,7 +713,7 @@ impl<T: Copy + PartialEq> LazyVec<T> {
     pub(crate) fn push(&self, item: T) {
         match self.0.get() {
             Some(v) => v.borrow_mut().push(item),
-            None => self.0.set(Some(P::new_recycled(RefCell::new(vec![item])))),
+            None => self.0.set(Some(P::new(tsrs_core::FrozenCell::new(vec![item])))),
         }
     }
     pub(crate) fn clear(&self) {
@@ -619,26 +731,59 @@ impl<T: Copy + PartialEq> LazyVec<T> {
             None => f(&[]),
         }
     }
-    /// Frees the list (heap buffer and arena cell) of a dead owner (`InferenceContext::recycle`).
-    fn recycle(&self) {
-        if let Some(v) = self.0.take() {
-            drop(std::mem::take(&mut *v.borrow_mut()));
-            // SAFETY: a `LazyVec` cell is owned by its one `LazyVec` (`push` / `from_vec` allocate a new one).
-            unsafe { tsrs_core::free!(v) };
+    fn local(&self) -> bool {
+        self.0.get().is_none_or(tsrs_core::ptr::allocated_here)
+    }
+
+    fn copy_from(&self, source: &Self) {
+        match self.0.get() {
+            Some(v) => source.with_slice(|items| {
+                let mut dst = v.borrow_mut();
+                dst.clear();
+                dst.extend_from_slice(items);
+            }),
+            None => self.0.set(Self::from_vec(source.to_vec()).0.get()),
         }
     }
 }
 
-#[derive(Default)]
 pub struct InferenceInfo {
-    pub type_parameter: Cell<Option<P<Type>>>, // Type parameter for which inferences are being made
+    pub(crate) type_parameter: tsrs_core::SharedCell<P<Type>>, // Type parameter for which inferences are being made
     pub(crate) candidates: LazyVec<P<Type>>, // Candidates in covariant positions in decreasing depth order
     pub(crate) contra_candidates: LazyVec<P<Type>>, // Candidates in contravariant positions
-    pub(crate) inferred_type: Cell<Option<P<Type>>>, // Cache for resolved inferred type
-    pub(crate) priority: Cell<InferencePriority>, // Priority of current inference set
-    pub(crate) top_level: Cell<bool>,        // True if all inferences are to top level occurrences
-    pub(crate) is_fixed: Cell<bool>,         // True if inferences are fixed
+    pub(crate) inferred_type: tsrs_core::SharedCell<Option<P<Type>>>, // Cache for resolved inferred type
+    pub(crate) priority: tsrs_core::SharedCell<InferencePriority>, // Priority of current inference set
+    pub(crate) top_level: tsrs_core::SharedCell<bool>, // True if all inferences are to top level occurrences
+    pub(crate) is_fixed: tsrs_core::SharedCell<bool>,  // True if inferences are fixed
     pub(crate) implied_arity: OptionalCountCell,
+}
+
+impl InferenceInfo {
+    pub fn type_parameter(&self) -> P<Type> {
+        self.type_parameter.get()
+    }
+
+    pub(crate) fn reset(&self, parameter: P<Type>) {
+        self.type_parameter.set(parameter);
+        self.candidates.clear();
+        self.contra_candidates.clear();
+        self.inferred_type.set(None);
+        self.is_fixed.set(false);
+        self.priority.set(InferencePriority::MAX_VALUE);
+        self.top_level.set(true);
+        self.implied_arity.set(None);
+    }
+
+    pub(crate) fn copy_from(&self, info: &Self) {
+        self.type_parameter.set(info.type_parameter());
+        self.candidates.copy_from(&info.candidates);
+        self.contra_candidates.copy_from(&info.contra_candidates);
+        self.inferred_type.set(info.inferred_type.get());
+        self.is_fixed.set(info.is_fixed.get());
+        self.priority.set(info.priority.get());
+        self.top_level.set(info.top_level.get());
+        self.implied_arity.set(info.implied_arity.get());
+    }
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -1081,10 +1226,10 @@ impl IterationTypesResolver {
 
 #[derive(Default)]
 pub struct WideningContext {
-    pub(crate) parent: Cell<Option<P<WideningContext>>>, // Parent context
-    pub(crate) property_name: Cell<&'static str>,        // Name of property in parent
-    pub(crate) siblings: Cell<Option<&'static [P<Type>]>>, // Types of siblings (nil = not computed)
-    pub(crate) resolved_properties: Cell<Option<&'static [P<Symbol>]>>, // Properties occurring in sibling object literals (nil = not computed)
+    pub(crate) parent: Option<P<WideningContext>>, // Parent context
+    pub(crate) property_name: &'static str,        // Name of property in parent
+    pub(crate) siblings: tsrs_core::OptionThinSliceCell<P<Type>>, // Types of siblings (nil = not computed)
+    pub(crate) resolved_properties: tsrs_core::OptionThinSliceCell<P<Symbol>>, // Properties occurring in sibling object literals (nil = not computed)
     pub(crate) child_contexts: GoMap<String, P<WideningContext>>,
     pub(crate) widened_types: GoMap<P<Type>, P<Type>>,
 }
@@ -1111,16 +1256,65 @@ pub(crate) const MAX_SERIALIZATION_LEVEL: u32 = 2;
 
 // Checker
 
-static NEXT_CHECKER_ID: AtomicU32 = AtomicU32::new(0);
+pub(crate) fn next_checker_id() -> u32 {
+    static NEXT_CHECKER_ID: AtomicU32 = AtomicU32::new(0);
+    // Relaxed on both success and retry. The counter only supplies unique IDs.
+    // The pool mutex publishes the checker and protects access to its slot.
+    NEXT_CHECKER_ID
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .expect("checker ID space exhausted")
+        + 1
+}
 
 /// Go `symbolTableID` (symbolaccessibility.go); the `stKind*` constants live with the printer port.
 pub type SymbolTableID = u64;
 
+/// Synthetic expression nodes keep an index into this checker or its seed.
+/// Keeping the seed prefix length prevents a new local slot from accepting a
+/// later ID from the seed at the same offset.
+pub struct SyntheticTypes {
+    owner: u32,
+    seed: u32,
+    inherited: usize,
+    types: Vec<P<Type>>,
+}
+
+impl Default for SyntheticTypes {
+    fn default() -> Self {
+        Self { owner: next_checker_id(), seed: 0, inherited: 0, types: Vec::new() }
+    }
+}
+
+impl SyntheticTypes {
+    #[must_use]
+    pub fn fork(&self) -> Self {
+        assert_eq!(self.seed, 0, "cannot fork a synthetic type fork");
+        Self {
+            owner: next_checker_id(),
+            seed: self.owner,
+            inherited: self.types.len(),
+            types: self.types.clone(),
+        }
+    }
+
+    pub fn insert(&mut self, t: P<Type>) -> ast::SyntheticTypeId {
+        let slot = u32::try_from(self.types.len()).expect("too many synthetic types");
+        self.types.push(t);
+        ast::SyntheticTypeId { checker: self.owner, slot }
+    }
+
+    pub fn get(&self, id: ast::SyntheticTypeId) -> P<Type> {
+        let slot = id.slot as usize;
+        let owner = if slot < self.inherited { self.seed } else { self.owner };
+        assert_eq!(id.checker, owner, "synthetic expression belongs to another checker");
+        self.types[slot]
+    }
+}
+
 pub struct Checker {
-    pub id: u32,
-    pub(crate) program: &'static dyn Program,
+    pub(crate) synthetic_types: SyntheticTypes,
+
     pub(crate) compiler_options: P<CompilerOptions>,
-    pub(crate) files: &'static [P<SourceFile>],
     pub(crate) file_index_map: FxHashMap<P<SourceFile>, usize>,
     /// `source_file_and_index_of_node` (utilities.rs): (node key, file key, file index); key 0 is an empty slot.
     pub(crate) node_file_cache: Vec<(tsrs_core::ptr::PKey, tsrs_core::ptr::PKey, usize)>,
@@ -1288,7 +1482,6 @@ pub struct Checker {
     pub(crate) suggestion_diagnostics: ast::DiagnosticsCollection,
     pub(crate) merged_symbols: SymbolLinkStore<Cell<Option<P<Symbol>>>>,
     pub(crate) merged_exports_checked: Set<P<Symbol>>,
-    pub(crate) factory: ast::NodeFactory,
     pub(crate) node_links: LinkStore<Node, NodeLinks>,
     pub(crate) signature_links: NodeValueLinkStore<SignatureLinks>,
     pub(crate) symbol_node_links: NodeLinkStore<SymbolNodeLinks>,
@@ -1322,7 +1515,7 @@ pub struct Checker {
     pub(crate) member_layout_count: u32,
     pub(crate) member_layout_cache:
         crate::basedmap::Based<PackedMap<CacheHashKey, P<MemberLayout>>>,
-    pub(crate) layout_members: SymbolTable,
+    pub(crate) layout_members: ast::LayoutMembers,
     pub(crate) layout_base_indices: Vec<i32>,
     /// `create_member_layout`'s buffer for `MemberLayout::base_slots`.
     pub(crate) layout_base_slots: Vec<u16>,
@@ -1351,7 +1544,7 @@ pub struct Checker {
     pub(crate) object_type_instantiations:
         crate::basedmap::Based<FxHashMap<P<Type>, PackedMap<CacheHashKey, P<Type>>>, P<Type>>,
     pub(crate) lazy_mapped_tables:
-        crate::basedmap::Based<FxHashMap<P<Type>, std::rc::Rc<LazyMappedTable>>, P<Type>>,
+        crate::basedmap::Based<FxHashMap<P<Type>, Box<LazyMappedTable>>, P<Type>>,
     /// `tsrs_core::lazymembers::enabled()` (`--fast` / `--lazyMembers`; `TSRS_LAZY_MEMBERS` overrides the preset): no lazy
     /// mapped table is created when false.
     pub(crate) lazy_members: bool,
@@ -1383,7 +1576,7 @@ pub struct Checker {
     /// `contextual_property_type_of_large_union` (`checker_15.rs`): per (union, name hash), the name, the
     /// `members_reset_epoch` it was computed in and the positions of the constituents that can contribute.
     pub(crate) contextual_relevant:
-        FxHashMap<(P<Type>, u32), Vec<(&'static str, u32, std::rc::Rc<[u32]>)>>,
+        FxHashMap<(P<Type>, u32), Vec<(&'static str, u32, std::sync::Arc<[u32]>)>>,
     /// `discriminant_property_types` (`relater_1.rs`): per (union, name hash), the name (a checker-owned copy),
     /// the `members_reset_epoch` it was computed in and, by constituent, the property type when known for good.
     pub(crate) discriminant_property_types:
@@ -1523,8 +1716,8 @@ pub struct Checker {
     pub(crate) last_get_combined_node_flags_result: NodeFlags,
     pub(crate) last_get_combined_modifier_flags_node: Option<P<Node>>,
     pub(crate) last_get_combined_modifier_flags_result: ModifierFlags,
-    pub(crate) freeinference_state: Option<P<InferenceState>>,
-    pub(crate) free_flow_state: Option<P<FlowState>>,
+    pub(crate) inference_stacks: Vec<InferenceStacks>,
+    pub(crate) free_flow_state: Option<Box<FlowState>>,
     pub(crate) flow_loop_cache: FxHashMap<FlowLoopKey, P<Type>>,
     pub(crate) flow_loop_stack: Vec<FlowLoopInfo>,
     pub(crate) shared_flows: Vec<SharedFlow>,
@@ -1546,12 +1739,9 @@ pub struct Checker {
     pub(crate) reverse_mapped_target_stack: Vec<P<Type>>,
     pub(crate) resolving_object_type_stack: Vec<ResolvingObjectType>,
     pub(crate) reverse_expanding_flags: ExpandingFlags,
-    pub(crate) free_relater: Option<P<Relater>>,
-    pub(crate) subtype_relation: P<Relation>,
-    pub(crate) strict_subtype_relation: P<Relation>,
-    pub(crate) assignable_relation: P<Relation>,
-    pub(crate) comparable_relation: P<Relation>,
-    pub(crate) identity_relation: P<Relation>,
+    // Each fork starts with empty caches and pools, including forks of a frozen seed.
+    pub(crate) free_relater: [Option<P<Relater>>; Relation::COUNT],
+    pub(crate) relations: [RelationTable; Relation::COUNT],
     pub(crate) enum_relation: FxHashMap<EnumRelationKey, RelationComparisonResult>,
     get_global_es_symbol_type_cache: Option<P<Type>>,
     get_global_big_int_type_cache: Option<P<Type>>,
@@ -1658,12 +1848,12 @@ pub struct Checker {
     pub(crate) active_mappers: Vec<P<TypeMapper>>,
     /// One cache per depth of `active_mappers`; the ones past its length are cleared, kept for the next push (as Go
     /// keeps them in the slice capacity).
-    pub(crate) active_type_mappers_caches: Vec<crate::mappercache::MapperCache>,
+    pub(crate) active_type_mappers_caches: Vec<crate::clearablemap::ActiveMapperCache>,
     // Mappers and inference contexts `getConditionalType` made, recycled when it returns (notes/mem-recycle.md).
     pub(crate) scratch_mappers: Vec<P<TypeMapper>>,
     pub(crate) scratch_contexts: Vec<P<InferenceContext>>,
     /// `getTailRecursionRoot` mappers with the type-argument lists made for them, recycled with `scratch_mappers`.
-    pub(crate) scratch_mapper_lists: Vec<(P<TypeMapper>, &'static [P<Type>])>,
+    pub(crate) scratch_mapper_lists: Vec<ConditionalMapper>,
     pub(crate) free_type_lists: Vec<Vec<P<Type>>>, // Rust-only: empty buffers for `instantiate_types_changed`
     pub(crate) free_strings: Vec<String>, // Rust-only: empty buffers for text built and dropped in one call
     pub(crate) ambient_modules_once: bool, // Go sync.Once: true once ambient_modules has been computed
@@ -1671,7 +1861,7 @@ pub struct Checker {
     pub(crate) within_unreachable_code: bool,
     pub(crate) reported_unreachable_nodes: Set<P<Node>>,
     pub(crate) non_existent_properties: Set<NonExistentPropertyKey>,
-    pub(crate) deferred_diagnostic_callbacks: Vec<Box<dyn FnOnce(&mut Checker)>>,
+    pub(crate) deferred_diagnostic_callbacks: Vec<Box<dyn FnOnce(&mut Checker) + Send>>,
     /// tsrs-only: export tables indexed by resolved target, for `get_alias_for_symbol_in_container` (printer.rs).
     pub(crate) exports_by_target_index: FxHashMap<P<SymbolTable>, crate::printer::ExportsByTarget>,
     /// tsrs-only: the external modules by what they export, for `get_alternative_containing_modules` (printer.rs).
@@ -1690,14 +1880,10 @@ pub struct Checker {
     /// The placeholder that `P<Type>` fields hold until Go would assign them (Go nil). Compare against it where Go
     /// tests such a field against nil (`c.globalObjectType != nil`).
     pub(crate) unassigned_type: P<Type>,
-    pub(crate) type_to_string_nodebuilder: Option<P<NodeBuilder>>,
     /// tsrs-only: accessible-chain cache entries keyed by a node in the current emit scratch region
     /// (`forget_scratch_keyed_caches`, notes/mem-emit-regions.md).
     pub(crate) scratch_keyed_chain_cache: Vec<(P<Symbol>, AccessibleChainCacheKey)>,
-    pub(crate) emit_resolver_links: P<EmitResolverLinks>,
-    /// Rust-only context-independent helper for checker paths that still call resolver methods.
-    /// File emit uses a fresh `EmitResolver` bound to its own scratch `EmitContext`.
-    pub(crate) emit_resolver: Option<P<EmitResolver>>,
+    pub(crate) emit_resolver_links: EmitResolverLinks,
     /// Shared graph (`tsrs_core::sharedgraph`): this checker's values for lazy fields of frozen objects.
     pub overlay: Box<tsrs_core::sharedgraph::Overlay>,
     /// Shared graph: this checker is the seed whose graph will be frozen (symbol ids are assigned eagerly).
@@ -1706,11 +1892,18 @@ pub struct Checker {
     pub is_fork: bool,
     /// Per-union index over a generic `TypeReference` argument for distributive conditionals (`checker_11.rs`).
     pub(crate) union_ref_arg_indices: FxHashMap<(P<Type>, P<Type>, usize), UnionRefArgIndex>,
+
+    // A checker can move out of its pool slot through a mutable borrow. Keep
+    // its original allocation owners with the value, including any seed
+    // records inherited by a fork. Drop these after the graph and before
+    // releasing the host that owns its source files.
+    regions: Vec<tsrs_core::arena::Region>,
+    pub(crate) program: std::sync::Arc<dyn Program>,
 }
 
 // checker.go:911
 /// Go `NewChecker(program, tracer)`. The tracer and the returned mutex are not ported.
-pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
+pub fn new_checker(program: std::sync::Arc<dyn Program>) -> Box<Checker> {
     program.bind_source_files();
 
     // Placeholders for pointer fields Go leaves nil until they are assigned below.
@@ -1731,13 +1924,16 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
     });
 
     let files = program.source_files();
-    let (shared_results, shared_track) = crate::sharedresults::join(program);
+    let file_index_map = create_file_index_map(files);
+    let global_count = count_global_symbols(files);
+    let (shared_results, shared_track) = crate::sharedresults::join(program.as_ref());
+    let synthetic_types = SyntheticTypes::default();
     let mut c = Box::new(Checker {
-        id: NEXT_CHECKER_ID.fetch_add(1, Ordering::Relaxed) + 1,
+        regions: tsrs_core::arena::allocation_regions(),
+        synthetic_types,
         program,
         compiler_options,
-        files,
-        file_index_map: create_file_index_map(files),
+        file_index_map,
         node_file_cache: Vec::new(),
         placed_symbols: Vec::new(),
         type_count: 0,
@@ -1805,7 +2001,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
             .is_false_or_unknown(),
         was_canceled: false,
         array_variances: alloc_slice(&[VarianceFlags::Covariant]),
-        globals: SymbolTable::with_capacity(count_global_symbols(files)),
+        globals: SymbolTable::with_capacity(global_count),
         string_literal_types: StringLiteralTypes::default(),
         number_literal_types: FxHashMap::default(),
         nan_type: None,
@@ -1866,7 +2062,6 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         suggestion_diagnostics: ast::DiagnosticsCollection::default(),
         merged_symbols: SymbolLinkStore::default(),
         merged_exports_checked: Set::new(),
-        factory: ast::NodeFactory::default(),
         node_links: LinkStore::default(),
         signature_links: NodeValueLinkStore::default(),
         symbol_node_links: NodeLinkStore::default(),
@@ -1897,7 +2092,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         pattern_for_type: FxHashMap::default(),
         member_layout_count: 0,
         member_layout_cache: crate::basedmap::Based::default(),
-        layout_members: SymbolTable::default(),
+        layout_members: ast::LayoutMembers::default(),
         layout_base_indices: Vec::new(),
         layout_base_slots: Vec::new(),
         layout_base_exemplars: FxHashMap::default(),
@@ -2036,7 +2231,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         last_get_combined_node_flags_result: NodeFlags::None,
         last_get_combined_modifier_flags_node: None,
         last_get_combined_modifier_flags_result: ModifierFlags::None,
-        freeinference_state: None,
+        inference_stacks: Vec::new(),
         free_flow_state: None,
         flow_loop_cache: FxHashMap::default(),
         flow_loop_stack: Vec::new(),
@@ -2058,12 +2253,8 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         reverse_mapped_target_stack: Vec::new(),
         resolving_object_type_stack: Vec::new(),
         reverse_expanding_flags: ExpandingFlags::None,
-        free_relater: None,
-        subtype_relation: P::new(Relation::default()),
-        strict_subtype_relation: P::new(Relation::default()),
-        assignable_relation: P::new(Relation::default()),
-        comparable_relation: P::new(Relation::default()),
-        identity_relation: P::new(Relation::default()),
+        free_relater: [None; Relation::COUNT],
+        relations: Default::default(),
         enum_relation: FxHashMap::default(),
         get_global_es_symbol_type_cache: None,
         get_global_big_int_type_cache: None,
@@ -2142,10 +2333,9 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         export_star_cache_enabled: false,
         alias_cache_blockers: 1,
         unassigned_type: dummy_type,
-        type_to_string_nodebuilder: None,
         scratch_keyed_chain_cache: Vec::new(),
-        emit_resolver_links: P::new(EmitResolverLinks::default()),
-        emit_resolver: None,
+        emit_resolver_links: EmitResolverLinks::default(),
+
         overlay: Box::default(),
         seed_mode: false,
         is_fork: false,
@@ -2240,8 +2430,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
     c.object_type_instantiations.insert(c.empty_generic_type, PackedMap::default());
     c.any_function_type = c.new_anonymous_type(None /*symbol*/, None, &[], &[], &[]);
     c.any_function_type
-        .object_flags
-        .set(c.any_function_type.object_flags.get_lazy() | ObjectFlags::NonInferrableType);
+        .set_object_flags(c.any_function_type.object_flags_lazy() | ObjectFlags::NonInferrableType);
     c.no_constraint_type = c.new_anonymous_type(None /*symbol*/, None, &[], &[], &[]);
     c.circular_constraint_type = c.new_anonymous_type(None /*symbol*/, None, &[], &[], &[]);
     c.resolving_default_type = c.new_anonymous_type(None /*symbol*/, None, &[], &[], &[]);
@@ -2256,10 +2445,10 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         .constraint
         .set(Some(c.marker_super_type_for_check));
     c.no_type_predicate = P::new(TypePredicate {
-        kind: Cell::new(TypePredicateKind::Identifier),
-        parameter_index: Cell::new(Some(0)),
-        parameter_name: Cell::new("<<unresolved>>"),
-        t: Cell::new(Some(c.any_type)),
+        kind: TypePredicateKind::Identifier,
+        parameter_index: Some(0),
+        parameter_name: "<<unresolved>>",
+        t: Some(c.any_type),
     });
     c.any_signature =
         c.new_signature(SignatureFlags::None, None, &[], None, &[], Some(c.any_type), None, 0);
@@ -2278,15 +2467,15 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         0,
     );
     c.enum_number_index_info = P::new(IndexInfo {
-        key_type: Cell::new(Some(c.number_type)),
-        value_type: Cell::new(Some(c.string_type)),
-        is_readonly: Cell::new(true),
+        key_type: Some(c.number_type),
+        value_type: Some(c.string_type),
+        is_readonly: true,
         ..Default::default()
     });
     c.any_base_type_index_info = P::new(IndexInfo {
-        key_type: Cell::new(Some(c.string_type)),
-        value_type: Cell::new(Some(c.any_type)),
-        is_readonly: Cell::new(false),
+        key_type: Some(c.string_type),
+        value_type: Some(c.any_type),
+        is_readonly: false,
         ..Default::default()
     });
     c.empty_string_type = c.get_string_literal_type("");
@@ -2308,18 +2497,40 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
 // Methods for Go's function-valued Checker fields.
 
 impl Checker {
+    /// The same immutable identity used for pool leases and synthetic types.
+    pub fn owner_id(&self) -> u32 {
+        self.synthetic_types.owner
+    }
+
+    /// Transfer this seed's exclusive scratch owner to the process-wide
+    /// frozen graph. Consuming the checker prevents a failed publication
+    /// from leaving a live checker with its owner removed.
+    #[must_use]
+    pub fn freeze_seed(mut self: Box<Self>) -> Box<Self> {
+        self.assert_freezable();
+        assert_eq!(self.regions.len(), 1, "the seed must have one allocation region");
+        tsrs_core::sharedgraph::freeze(self.regions.pop().unwrap());
+        self
+    }
+
     /// Shared graph (`tsrs_core::sharedgraph`): a checker whose history is the frozen seed `base`'s, then
     /// its own. Interning and identity maps are cloned (their keys and values point into the frozen graph), pure memos
     /// start empty, link stores read through to the base's and copy a record on first access, stacks start empty.
-    pub fn fork(base: &'static Checker) -> Box<Checker> {
+    pub fn fork(base: &mut Checker) -> Box<Checker> {
         base.assert_freezable();
-        let (shared_results, shared_track) = crate::sharedresults::join(base.program);
+        let (shared_results, shared_track) = crate::sharedresults::join(base.program.as_ref());
+        let synthetic_types = base.synthetic_types.fork();
+        let mut regions = tsrs_core::arena::allocation_regions();
+        for region in &base.regions {
+            if !regions.iter().any(|r| region.ptr_eq(r)) {
+                regions.push(region.clone());
+            }
+        }
         let mut c = Box::new(Checker {
-            // Relaxed: the counter only hands out distinct ids (as in new_checker).
-            id: NEXT_CHECKER_ID.fetch_add(1, Ordering::Relaxed) + 1,
-            program: base.program,
+            regions,
+            synthetic_types,
+            program: std::sync::Arc::clone(&base.program),
             compiler_options: base.compiler_options,
-            files: base.files,
             file_index_map: base.file_index_map.clone(),
             type_count: base.type_count,
             symbol_count: base.symbol_count,
@@ -2381,7 +2592,7 @@ impl Checker {
             bigint_literal_types: base.bigint_literal_types.clone(),
             enum_literal_types: base.enum_literal_types.clone(),
             enum_nan_literal_types: base.enum_nan_literal_types.clone(),
-            indexed_access_types: crate::basedmap::Based::over(&base.indexed_access_types),
+            indexed_access_types: base.indexed_access_types.fork(),
             node_file_cache: Vec::new(),
             placed_symbols: Vec::new(),
             last_emit_module_format: None,
@@ -2429,16 +2640,15 @@ impl Checker {
             class_expression_name_tables: base.class_expression_name_tables.clone(),
             name_resolver: base.name_resolver,
             name_resolver_for_suggestion: base.name_resolver_for_suggestion,
-            tuple_types: crate::basedmap::Based::over(&base.tuple_types),
-            union_types: crate::basedmap::Based::over(&base.union_types),
-            union_of_union_types: crate::basedmap::Based::over(&base.union_of_union_types),
-            intersection_types: crate::basedmap::Based::over(&base.intersection_types),
+            tuple_types: base.tuple_types.fork(),
+            union_types: base.union_types.fork(),
+            union_of_union_types: base.union_of_union_types.fork(),
+            intersection_types: base.intersection_types.fork(),
             properties_types: base.properties_types.clone(),
             diagnostics: base.diagnostics.clone(),
             suggestion_diagnostics: base.suggestion_diagnostics.clone(),
             merged_symbols: base.merged_symbols.fork(),
             merged_exports_checked: base.merged_exports_checked.clone(),
-            factory: ast::NodeFactory::default(),
             node_links: base.node_links.fork(),
             signature_links: base.signature_links.fork(),
             symbol_node_links: base.symbol_node_links.fork(),
@@ -2468,8 +2678,8 @@ impl Checker {
             reg_exp_scanner: None,
             pattern_for_type: base.pattern_for_type.clone(),
             member_layout_count: base.member_layout_count,
-            member_layout_cache: crate::basedmap::Based::over(&base.member_layout_cache),
-            layout_members: SymbolTable::default(),
+            member_layout_cache: base.member_layout_cache.fork(),
+            layout_members: ast::LayoutMembers::default(),
             layout_base_indices: Vec::new(),
             layout_base_slots: Vec::new(),
             // A fork starts without exemplars: the seed's layouts are reached through `member_layout_cache`.
@@ -2483,10 +2693,8 @@ impl Checker {
                 .object_types_without_abstract_construct_signatures
                 .clone(),
             structured_type_base_constraints: base.structured_type_base_constraints.clone(),
-            object_type_instantiations: crate::basedmap::Based::over(
-                &base.object_type_instantiations,
-            ),
-            lazy_mapped_tables: crate::basedmap::Based::over(&base.lazy_mapped_tables),
+            object_type_instantiations: base.object_type_instantiations.fork(),
+            lazy_mapped_tables: base.lazy_mapped_tables.fork(),
             lazy_members: base.lazy_members,
             deep_nested_shadow: base.deep_nested_shadow,
             #[cfg(feature = "site-counts")]
@@ -2615,7 +2823,7 @@ impl Checker {
             last_get_combined_node_flags_result: NodeFlags::None,
             last_get_combined_modifier_flags_node: None,
             last_get_combined_modifier_flags_result: ModifierFlags::None,
-            freeinference_state: None,
+            inference_stacks: Vec::new(),
             free_flow_state: None,
             flow_loop_cache: FxHashMap::default(),
             flow_loop_stack: Vec::new(),
@@ -2637,12 +2845,8 @@ impl Checker {
             reverse_mapped_target_stack: Vec::new(),
             resolving_object_type_stack: Vec::new(),
             reverse_expanding_flags: base.reverse_expanding_flags,
-            free_relater: None,
-            subtype_relation: P::new(Relation::default()),
-            strict_subtype_relation: P::new(Relation::default()),
-            assignable_relation: P::new(Relation::default()),
-            comparable_relation: P::new(Relation::default()),
-            identity_relation: P::new(Relation::default()),
+            free_relater: [None; Relation::COUNT],
+            relations: Default::default(),
             enum_relation: base.enum_relation.clone(),
             get_global_es_symbol_type_cache: base.get_global_es_symbol_type_cache,
             get_global_big_int_type_cache: base.get_global_big_int_type_cache,
@@ -2748,10 +2952,9 @@ impl Checker {
             export_star_cache_enabled: base.export_star_cache_enabled,
             alias_cache_blockers: base.alias_cache_blockers,
             unassigned_type: base.unassigned_type,
-            type_to_string_nodebuilder: None,
             scratch_keyed_chain_cache: Vec::new(),
-            emit_resolver_links: P::new(EmitResolverLinks::default()),
-            emit_resolver: None,
+            emit_resolver_links: EmitResolverLinks::default(),
+
             overlay: Box::default(),
             seed_mode: false,
             is_fork: true,
@@ -2894,26 +3097,9 @@ impl Checker {
         self.mark_node_assignments_worker(node)
     }
 
-    fn compare_types_assignable(
-        &mut self,
-        source: P<Type>,
-        target: P<Type>,
-        report_errors: bool,
-    ) -> Ternary {
-        self.compare_types_assignable_worker(source, target, report_errors)
-    }
-
-    /// `c.compareTypesAssignable` used as a value (`TypeComparer`): a function item, so no arena allocation per call.
-    pub(crate) fn compare_types_assignable_comparer() -> TypeComparer {
-        fn compare_types_assignable(
-            c: &mut Checker,
-            s: P<Type>,
-            t: P<Type>,
-            report_errors: bool,
-        ) -> Ternary {
-            c.compare_types_assignable(s, t, report_errors)
-        }
-        &compare_types_assignable
+    #[inline]
+    pub(crate) fn compare_types_assignable_comparer() -> TypeComparison {
+        TypeComparison::Assignable
     }
 
     /// The closure built by Go `getGlobalTypesResolver(names, arity, reportErrors)`.
@@ -3575,7 +3761,7 @@ pub(crate) struct ExportStarCacheEntry {
 }
 
 /// Go `typeOnlyExportStarMap` as `getExportsOfModuleWorker` builds it, shared until written to.
-pub(crate) type TypeOnlyExportStarMap = P<std::cell::RefCell<FxHashMap<&'static str, P<Node>>>>;
+pub(crate) type TypeOnlyExportStarMap = P<tsrs_core::FrozenCell<FxHashMap<&'static str, P<Node>>>>;
 
 /// What a cached traversal that reached an `export type *` adds to Go's `typeOnlyExportStarMap` and
 /// `nonTypeOnlyNames`, so that a cache hit can replay it.
@@ -3676,29 +3862,16 @@ pub struct ObjectLiteralDiscriminator {
 impl Checker {
     /// tsrs-only (`--maxMemory`, notes/mem-recycle-checkers.md): entries in the relation caches.
     pub fn relation_cache_entries(&self) -> usize {
-        [
-            self.subtype_relation,
-            self.strict_subtype_relation,
-            self.assignable_relation,
-            self.comparable_relation,
-            self.identity_relation,
-        ]
-        .iter()
-        .map(|r| r.size())
-        .sum()
+        self.relations.iter().map(RelationTable::size).sum()
     }
 
     /// tsrs-only (`--maxMemory`): empties the relation caches between two files (results are recomputed on
     /// demand).
-    pub fn clear_relation_caches(&self) {
-        for r in [
-            self.subtype_relation,
-            self.strict_subtype_relation,
-            self.assignable_relation,
-            self.comparable_relation,
-            self.identity_relation,
-        ] {
-            r.clear();
+    pub fn clear_relation_caches(&mut self) {
+        for table in &mut self.relations {
+            table.clear();
         }
     }
 }
+
+tsrs_core::shared_scalar!(InferenceFlags, InferencePriority);

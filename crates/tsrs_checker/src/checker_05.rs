@@ -588,11 +588,11 @@ impl Checker {
         s.recursive_resolution = self.call_resolution_stack.contains(&s_node);
         self.call_resolution_stack.push(s_node);
         if s.candidates.len() > 1 {
-            let subtype_relation = self.subtype_relation;
+            let subtype_relation = Relation::Subtype;
             result = self.choose_overload(&mut s, subtype_relation);
         }
         if result.is_none() {
-            let assignable_relation = self.assignable_relation;
+            let assignable_relation = Relation::Assignable;
             result = self.choose_overload(&mut s, assignable_relation);
         }
         self.call_resolution_stack.pop();
@@ -727,11 +727,7 @@ impl Checker {
     }
 
     // checker.go:9213
-    fn choose_overload(
-        &mut self,
-        s: &mut CallState,
-        relation: P<Relation>,
-    ) -> Option<P<Signature>> {
+    fn choose_overload(&mut self, s: &mut CallState, relation: Relation) -> Option<P<Signature>> {
         s.candidates_for_argument_error = Vec::new();
         s.candidate_for_argument_arity_error = None;
         s.candidate_for_type_argument_error = None;
@@ -792,7 +788,7 @@ impl Checker {
     fn choose_overload_candidate(
         &mut self,
         s: &mut CallState,
-        relation: P<Relation>,
+        relation: Relation,
         node: P<Node>,
         args: &[P<Node>],
         type_arguments: &[P<Node>],
@@ -1151,7 +1147,7 @@ impl Checker {
         node: P<Node>,
         args: &[P<Node>],
         signature: P<Signature>,
-        relation: P<Relation>,
+        relation: Relation,
         check_mode: CheckMode,
         report_errors: bool,
         diagnostic_output: Option<&mut Vec<P<Diagnostic>>>,
@@ -1300,7 +1296,7 @@ impl Checker {
         error_node: Option<P<Node>>,
         source: P<Type>,
         target: P<Type>,
-        relation: P<Relation>,
+        relation: Relation,
         report_errors: bool,
         diagnostic_output: Option<&mut Vec<P<Diagnostic>>>,
     ) {
@@ -1493,45 +1489,46 @@ impl Checker {
                         // We clone the inference context to avoid disturbing a resolution in progress for an
                         // outer call expression. Effectively we just want a snapshot of whatever has been
                         // inferred for any outer call expression so far.
-                        let cloned =
-                            Self::clone_inference_context(outer_context, InferenceFlags::NoDefault);
-                        let outer_mapper = Self::get_mapper_from_context(cloned);
-                        let instantiated_type =
-                            self.instantiate_type(contextual_type, outer_mapper);
-                        // If the contextual type is a generic function type with a single call signature, we
-                        // instantiate the type with its own type parameters and type arguments. This ensures that
-                        // the type parameters are not erased to type any during type inference such that they can
-                        // be inferred as actual types from the contextual type. For example:
-                        //   declare function arrayMap<T, U>(f: (x: T) => U): (a: T[]) => U[];
-                        //   const boxElements: <A>(a: A[]) => { value: A }[] = arrayMap(value => ({ value }));
-                        // Above, the type of the 'value' parameter is inferred to be 'A'.
-                        let contextual_signature =
-                            self.get_single_call_signature(instantiated_type);
-                        let inference_source_type = match contextual_signature {
-                            Some(contextual_signature)
-                                if !contextual_signature.type_parameters().is_empty() =>
-                            {
-                                let instantiated = self
-                                    .get_signature_instantiation_without_filling_in_type_arguments(
-                                        contextual_signature,
-                                        contextual_signature.type_parameters(),
-                                    );
-                                self.get_or_create_type_from_signature(instantiated)
-                            }
-                            _ => instantiated_type,
-                        };
-                        // Inferences made from return types have lower priority than all other inferences.
-                        out_of_steps = self.infer_types_with_budget(
-                            context.inferences.get(),
-                            inference_source_type,
-                            inference_target_type,
-                            InferencePriority::RETURN_TYPE,
-                            budget,
+                        out_of_steps = Self::with_inference_snapshot(
+                            outer_context,
+                            InferenceFlags::NoDefault,
+                            |snapshot| {
+                                let outer_mapper =
+                                    snapshot.map(InferenceSnapshot::transient_mapper);
+                                let instantiated_type =
+                                    self.instantiate_type(contextual_type, outer_mapper);
+                                // If the contextual type is a generic function type with a single call signature, we
+                                // instantiate the type with its own type parameters and type arguments. This ensures that
+                                // the type parameters are not erased to type any during type inference such that they can
+                                // be inferred as actual types from the contextual type. For example:
+                                //   declare function arrayMap<T, U>(f: (x: T) => U): (a: T[]) => U[];
+                                //   const boxElements: <A>(a: A[]) => { value: A }[] = arrayMap(value => ({ value }));
+                                // Above, the type of the 'value' parameter is inferred to be 'A'.
+                                let contextual_signature =
+                                    self.get_single_call_signature(instantiated_type);
+                                let inference_source_type = match contextual_signature {
+                                    Some(contextual_signature)
+                                        if !contextual_signature.type_parameters().is_empty() =>
+                                    {
+                                        let instantiated = self
+                                            .get_signature_instantiation_without_filling_in_type_arguments(
+                                                contextual_signature,
+                                                contextual_signature.type_parameters(),
+                                            );
+                                        self.get_or_create_type_from_signature(instantiated)
+                                    }
+                                    _ => instantiated_type,
+                                };
+                                // Inferences made from return types have lower priority than all other inferences.
+                                self.infer_types_with_budget(
+                                    context.inferences.get(),
+                                    inference_source_type,
+                                    inference_target_type,
+                                    InferencePriority::RETURN_TYPE,
+                                    budget,
+                                )
+                            },
                         );
-                        // The snapshot is garbage now unless its mapper was stored (notes/mem-scoped-arenas.md).
-                        if let Some(cloned) = cloned {
-                            InferenceContext::recycle(cloned);
-                        }
                     }
                     // Create a type mapper for instantiating generic contextual types using the inferences made
                     // from the return type. We need a separate inference pass here because (a) instantiation of
@@ -1599,7 +1596,7 @@ impl Checker {
                 .get()
                 .iter()
                 .copied()
-                .find(|info| info.type_parameter.get() == Some(rest_type));
+                .find(|info| info.type_parameter() == rest_type);
             if let Some(info) = info
                 && !args[arg_count..].iter().any(|&arg| is_spread_argument(arg))
             {
@@ -1937,7 +1934,7 @@ impl Checker {
             let last = s.candidates_for_argument_error[s.candidates_for_argument_error.len() - 1];
             let mut diags: Vec<P<Diagnostic>> = Vec::new();
             let args = s.args.clone();
-            let assignable_relation = self.assignable_relation;
+            let assignable_relation = Relation::Assignable;
             self.is_signature_applicable(
                 s_node,
                 &args,
@@ -2048,7 +2045,7 @@ impl Checker {
                     local_state.candidates = vec![candidate];
                     local_state.is_single_non_generic_candidate =
                         candidate.type_parameters().is_empty();
-                    let assignable_relation = self.assignable_relation;
+                    let assignable_relation = Relation::Assignable;
                     if self.choose_overload(&mut local_state, assignable_relation).is_some() {
                         diagnostic.add_related_info(new_diagnostic_for_node(Some(implementation), Some(&diagnostics::THE_CALL_WOULD_HAVE_SUCCEEDED_AGAINST_THIS_IMPLEMENTATION_BUT_IMPLEMENTATION_SIGNATURES_OF_OVERLOADS_ARE_NOT_EXTERNALLY_VISIBLE), &[]));
                     }
@@ -2757,9 +2754,8 @@ impl Checker {
                             &[],
                             &[],
                         );
-                        return_only_type.object_flags.set(
-                            return_only_type.object_flags.get_lazy()
-                                | ObjectFlags::NonInferrableType,
+                        return_only_type.set_object_flags(
+                            return_only_type.object_flags_lazy() | ObjectFlags::NonInferrableType,
                         );
                         let previous = self.context_free_types.insert(node, return_only_type);
                         self.note_replaced_type(previous, return_only_type);
@@ -2791,15 +2787,17 @@ impl Checker {
         node: P<Node>,
         check_mode: CheckMode,
     ) {
-        let links = self.node_links.get(node);
+        let links = self.node_links.ensure(node);
         // Check if function expression is contextually typed and assign parameter types if so.
-        if !links.flags.get().intersects(NodeCheckFlags::ContextChecked) {
+        if !self.node_links[links].flags.get().intersects(NodeCheckFlags::ContextChecked) {
             let contextual_signature = self.get_contextual_signature(node);
             // If a type check is started at a function expression that is an argument of a function call, obtaining the
             // contextual type may recursively get back to here during overload resolution of the call. If so, we will have
             // already assigned contextual types.
-            if !links.flags.get().intersects(NodeCheckFlags::ContextChecked) {
-                links.flags.set(links.flags.get() | NodeCheckFlags::ContextChecked);
+            if !self.node_links[links].flags.get().intersects(NodeCheckFlags::ContextChecked) {
+                self.node_links[links]
+                    .flags
+                    .set(self.node_links[links].flags.get() | NodeCheckFlags::ContextChecked);
                 let symbol = self.get_symbol_of_declaration(node).unwrap();
                 let symbol_type = self.get_type_of_symbol(symbol);
                 let signature =
@@ -3018,8 +3016,8 @@ impl Checker {
     ) -> P<Signature> {
         let result = self.clone_signature(sig);
         result.set_composite(Some(P::new(CompositeSignature {
-            is_union: Cell::new(true),
-            signatures: Cell::new(alloc_slice(union_signatures)),
+            is_union: tsrs_core::SharedCell::new(true),
+            signatures: tsrs_core::ThinSliceCell::new(alloc_slice(union_signatures)),
         })));
         result.target.set(None);
         result.mapper.set(None);
@@ -3171,8 +3169,8 @@ impl Checker {
 
     // checker.go:10601
     fn assign_parameter_type(&mut self, parameter: P<Symbol>, contextual_type: Option<P<Type>>) {
-        let links = self.value_symbol_links.get(parameter);
-        if links.resolved_type.get().is_some() {
+        let links = self.value_symbol_links.ensure(parameter);
+        if self.value_symbol_links[links].resolved_type.get().is_some() {
             return;
         }
         let declaration = parameter.value_declaration();
@@ -3189,17 +3187,20 @@ impl Checker {
         let is_optional = declaration.is_some_and(|declaration| {
             declaration.initializer().is_none() && is_optional_declaration(declaration)
         });
-        links.resolved_type.set(Some(self.add_optionality_ex(t, false, is_optional)));
+        let resolved_type = self.add_optionality_ex(t, false, is_optional);
+        self.value_symbol_links[links].resolved_type.set(Some(resolved_type));
         if let Some(declaration) = declaration {
             let name = declaration.name().unwrap();
             if !is_identifier(name) {
                 // if inference didn't come up with anything but unknown, fall back to the binding pattern if present.
-                if links.resolved_type.get() == Some(self.unknown_type) {
-                    links
-                        .resolved_type
-                        .set(Some(self.get_type_from_binding_pattern(name, false, false)));
+                if self.value_symbol_links[links].resolved_type.get() == Some(self.unknown_type) {
+                    let resolved_type = self.get_type_from_binding_pattern(name, false, false);
+                    self.value_symbol_links[links].resolved_type.set(Some(resolved_type));
                 }
-                self.assign_binding_element_types(name, links.resolved_type.get().unwrap());
+                self.assign_binding_element_types(
+                    name,
+                    self.value_symbol_links[links].resolved_type.get().unwrap(),
+                );
             }
         }
     }

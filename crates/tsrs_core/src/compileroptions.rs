@@ -171,22 +171,13 @@ pub struct CompilerOptions {
     pub checkers: Option<i64>,
 }
 
-#[cfg(not(compressed_ptrs))]
-static EMPTY_COMPILER_OPTIONS: LazyLock<CompilerOptions> = LazyLock::new(CompilerOptions::default);
-
-/// `EMPTY_COMPILER_OPTIONS` as an arena pointer (one per process; a compressed `P` cannot point to a static, so
-/// compressed builds keep a copy in the arena of the thread that first asks).
+/// One default options object in the first caller's permanent thread arena.
 pub fn empty_compiler_options() -> crate::P<CompilerOptions> {
-    #[cfg(not(compressed_ptrs))]
-    return crate::P::from_static(&*EMPTY_COMPILER_OPTIONS);
-    #[cfg(compressed_ptrs)]
-    {
-        static EMPTY: std::sync::OnceLock<crate::P<CompilerOptions>> = std::sync::OnceLock::new();
-        *EMPTY.get_or_init(|| {
-            let _scope = crate::arena::enter_thread_arena();
-            crate::P::new(crate::CompilerOptions::default())
-        })
-    }
+    static EMPTY: std::sync::OnceLock<crate::P<CompilerOptions>> = std::sync::OnceLock::new();
+    *EMPTY.get_or_init(|| {
+        let _scope = crate::arena::enter_thread_arena();
+        crate::P::new(crate::CompilerOptions::default())
+    })
 }
 
 impl CompilerOptions {

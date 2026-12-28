@@ -63,7 +63,7 @@ pub fn report(
     removed.sort_unstable();
     let mut line = format!(
         "tsrs union reduction: checker {} at {} while checking {} | {} -> {} types, {verdict}",
-        c.id,
+        c.owner_id(),
         location(c.current_node),
         checking_file(c),
         input.len(),
@@ -98,7 +98,7 @@ pub fn report_cross_product(c: &Checker, types: &[P<Type>], size: usize) {
     let verdict = if size >= 100_000 { "too complex (TS2590)" } else { "allowed" };
     let mut line = format!(
         "tsrs cross product: checker {} at {} while checking {} | size {size}, {verdict}",
-        c.id,
+        c.owner_id(),
         location(c.current_node),
         checking_file(c)
     );
@@ -129,13 +129,17 @@ pub fn report_check_file(c: &Checker, file: P<SourceFile>, piece: Option<&std::o
     match piece {
         Some(statements) => eprintln!(
             "tsrs check file: checker {} begins statements {}..{} of {}",
-            c.id,
+            c.owner_id(),
             statements.start,
             statements.end,
             relative(file.file_name())
         ),
         None => {
-            eprintln!("tsrs check file: checker {} begins {}", c.id, relative(file.file_name()));
+            eprintln!(
+                "tsrs check file: checker {} begins {}",
+                c.owner_id(),
+                relative(file.file_name())
+            );
         }
     }
 }
@@ -185,7 +189,7 @@ fn describe_into(t: P<Type>, depth: u32, out: &mut String) {
     if t.flags().intersects(TypeFlags::Object) {
         let _ = write!(out, "/{:x}", (t.object_flags() & ObjectFlags::ObjectTypeKindMask).bits());
     }
-    if let Some(symbol) = t.alias().and_then(|a| a.symbol.get()) {
+    if let Some(symbol) = t.alias().and_then(|a| a.symbol) {
         out.push_str(" alias ");
         describe_symbol(symbol, out);
     }
@@ -194,7 +198,7 @@ fn describe_into(t: P<Type>, depth: u32, out: &mut String) {
         describe_symbol(symbol, out);
     }
     if t.flags().intersects(TypeFlags::Literal)
-        && let Some(value) = t.as_literal_type().value.get()
+        && let Some(value) = t.as_literal_type().value()
     {
         let _ = write!(out, " {value:?}");
     }

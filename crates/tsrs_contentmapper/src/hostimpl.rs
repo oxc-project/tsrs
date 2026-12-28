@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::collections::hash_map::Entry;
 use std::io::{self, Write};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{
@@ -140,19 +139,26 @@ pub struct HostImpl {
 struct HostLocked {
     conns: Option<OrderedMap<String, MapperConn>>,
     projects: Option<OrderedMap<String, ProjectEntry>>,
-    project_leases: Option<FxHashMap<String, Arc<ProjectLease>>>,
+    // Each lease keeps its host alive. A weak index lets the final project handle release both.
+    project_leases: Option<FxHashMap<String, Weak<ProjectLease>>>,
     next_project_id: u64,
 }
 
 // hostimpl.go:56
 struct ProjectEntry {
-    mapper: &'static Mapper,
-    spec: ProjectSpec,
+    mapper_index: usize,
+    spec: Arc<ProjectSpec>,
     project_handle: String,
     opened: bool,
     config_identity: String,
     watched_files: Vec<String>,
     option_diagnostics: Vec<OptionDiagnostic>,
+}
+
+impl ProjectEntry {
+    fn mapper(&self) -> &Mapper {
+        &self.spec.mappers[self.mapper_index]
+    }
 }
 
 // hostimpl.go:66
@@ -739,18 +745,18 @@ impl Host for HostImpl {
         else {
             return None;
         };
-        let lease_entry = match project_leases.entry(key) {
-            Entry::Occupied(entry) => return Some(entry.get().retain_locked()),
-            Entry::Vacant(entry) => entry,
-        };
+        if let Some(lease) = project_leases.get(&key).and_then(Weak::upgrade) {
+            return Some(lease.retain_locked());
+        }
         let mut entries =
             OrderedMap::with_capacity_and_hasher(spec.mappers.len(), rustc_hash::FxBuildHasher);
-        for &mapper in &spec.mappers {
+        let spec = Arc::new(spec);
+        for (mapper_index, mapper) in spec.mappers.iter().enumerate() {
             let entry_key = format!("{}:{}", mapper.identity(), next_project_id);
             *next_project_id += 1;
             let entry = ProjectEntry {
-                mapper,
-                spec: spec.clone(),
+                mapper_index,
+                spec: Arc::clone(&spec),
                 project_handle: entry_key.clone(),
                 opened: false,
                 config_identity: String::new(),
@@ -763,14 +769,13 @@ impl Host for HostImpl {
         }
         let lease = Arc::new(ProjectLease {
             host: self.this.upgrade().expect("a content mapper host is alive while it is used"),
-            key: lease_entry.key().clone(),
-            mappers: spec.mappers.clone(),
+            key: key.clone(),
+            mappers: Arc::clone(&spec.mappers),
             entries,
-            refs: AtomicUsize::new(1),
-            once: Once::new(),
+            refs: AtomicUsize::new(0),
         });
-        lease_entry.insert(Arc::clone(&lease));
-        Some(lease)
+        project_leases.insert(key, Arc::downgrade(&lease));
+        Some(lease.retain_locked())
     }
 
     // hostimpl.go:554
@@ -801,18 +806,19 @@ impl Host for HostImpl {
     // an arena object, so it stays allocated.)
     fn transform(
         &self,
-        mapper: &'static Mapper,
+        mapper: &Mapper,
         request: Request<'_>,
     ) -> Result<TransformResultFiles, Error> {
+        let mappers: Arc<[Mapper]> = Arc::from([mapper.clone()]);
         let project = self
             .project(ProjectSpec {
-                mappers: vec![mapper],
+                mappers: Arc::clone(&mappers),
                 compiler_options: Some(P::new(tsrs_core::CompilerOptions::default())),
                 ..Default::default()
             })
             // Go calls Transform and Close on the nil Project, which panics, once the host is closed.
             .expect("content mapper host is closed");
-        let result = project.transform(mapper, request);
+        let result = project.transform(&mappers[0], request);
         let _ = project.close();
         result
     }
@@ -870,7 +876,7 @@ fn project_spec_key(spec: &ProjectSpec) -> String {
             let _ = write!(key, "{}\x000x0", spec.config_file_name);
         }
     }
-    for &mapper in &spec.mappers {
+    for mapper in spec.mappers.iter() {
         let _ = write!(key, "\x00{mapper:p}");
     }
     key
@@ -882,7 +888,7 @@ fn combined_identity(
     config_identity: &str,
     compiler_options: Option<P<CompilerOptions>>,
 ) -> String {
-    let transform_identity = mapper.transform_identity(compiler_options.map(P::get)).to_be_bytes();
+    let transform_identity = mapper.transform_identity(compiler_options.as_deref()).to_be_bytes();
     let identity = mapper.identity();
     let options = mapper.definition.options.as_bytes();
     let mut buf = Vec::with_capacity(
@@ -918,13 +924,13 @@ impl HostImpl {
             return Ok(());
         }
         let (conn, _, diagnostic_source) =
-            self.conn_for_locked(conns, diagnostic_locale, entry.mapper)?;
+            self.conn_for_locked(conns, diagnostic_locale, entry.mapper())?;
         let compiler_options = match entry.spec.compiler_options {
             Some(options) => compiler_options_to_go_json(&options),
             None => Value::Null,
         };
         // Go passes the raw options through; the connection would fail to marshal text that is not JSON.
-        let options = match entry.mapper.definition.options.as_str() {
+        let options = match entry.mapper().definition.options.as_str() {
             "" => None,
             options => Some(json::unmarshal(options).map_err(Error::Other)?),
         };
@@ -934,7 +940,7 @@ impl HostImpl {
             options,
             compiler_options: Some(compiler_options),
         };
-        let mapper_timing = self.timing.mapper(&entry.mapper.identity());
+        let mapper_timing = self.timing.mapper(&entry.mapper().identity());
         let start = mapper_timing.start_request();
         let raw = conn.call(ctx, METHOD_OPEN_PROJECT, Some(&params.marshal_json()));
         mapper_timing.finish_request(&mapper_timing.open_project, start);
@@ -944,7 +950,7 @@ impl HostImpl {
         let Ok(result) = unmarshal_decoded::<OpenProjectResult>(raw) else {
             return Err(ProjectError { kind: ProjectErrorKind::MalformedResponse }.into());
         };
-        let dynamic_config = entry.mapper.manifest.dynamic_config;
+        let dynamic_config = entry.mapper().manifest.dynamic_config;
         if dynamic_config && result.config_identity.is_empty() {
             return Err(ProjectError { kind: ProjectErrorKind::MissingConfigIdentity }.into());
         }
@@ -1007,7 +1013,8 @@ impl HostImpl {
                 },
             )?;
             entry.option_diagnostics.push(OptionDiagnostic {
-                mapper: entry.mapper,
+                mappers: Arc::clone(&entry.spec.mappers),
+                mapper_index: entry.mapper_index,
                 path,
                 source: diagnostic_source.clone(),
                 code: diagnostic.code,
@@ -1159,11 +1166,10 @@ impl HostImpl {
 struct ProjectLease {
     host: Arc<HostImpl>,
     key: String,
-    mappers: Vec<&'static Mapper>,
+    mappers: Arc<[Mapper]>,
     // Go's map[*Mapper]string, keyed by the mapper's address.
     entries: OrderedMap<usize, String>,
     refs: AtomicUsize,
-    once: Once,
 }
 
 // hostimpl.go:680 (Go embeds the *projectLease; every method but Close delegates to it.)
@@ -1206,7 +1212,7 @@ impl ProjectLease {
                 if let Some(project_leases) = project_leases
                     && project_leases
                         .get(&self.key)
-                        .is_some_and(|lease| std::ptr::eq(Arc::as_ptr(lease), self))
+                        .is_some_and(|lease| std::ptr::eq(lease.as_ptr(), self))
                 {
                     project_leases.remove(&self.key);
                 }
@@ -1216,14 +1222,14 @@ impl ProjectLease {
                     else {
                         continue;
                     };
-                    let identity = entry.mapper.identity();
+                    let identity = entry.mapper().identity();
                     if entry.opened
                         && let Some(conn) = conns
                             .as_ref()
                             .and_then(|conns| conns.get(&identity))
                             .and_then(|entry| entry.conn.as_ref())
                         && let Err(err) =
-                            self.host.close_project(entry.mapper, &**conn, &entry.project_handle)
+                            self.host.close_project(entry.mapper(), &**conn, &entry.project_handle)
                     {
                         result = Some(join(result, err));
                     }
@@ -1236,7 +1242,7 @@ impl ProjectLease {
     }
 }
 
-impl Project for ProjectLease {
+impl ProjectLease {
     // hostimpl.go:695
     fn refresh(&self) -> Result<(), Error> {
         let _lifecycle = read(&self.host.lifecycle_mu);
@@ -1255,10 +1261,10 @@ impl Project for ProjectLease {
             }
             if let Some(conn) = conns
                 .as_ref()
-                .and_then(|conns| conns.get(&entry.mapper.identity()))
+                .and_then(|conns| conns.get(&entry.mapper().identity()))
                 .and_then(|entry| entry.conn.as_ref())
                 && let Err(err) =
-                    self.host.close_project(entry.mapper, &**conn, &entry.project_handle)
+                    self.host.close_project(entry.mapper(), &**conn, &entry.project_handle)
             {
                 result = Some(join(result, err));
             }
@@ -1276,7 +1282,7 @@ impl Project for ProjectLease {
             return Ok(Vec::new());
         };
         let mut identities = Vec::with_capacity(self.entries.len());
-        for &mapper in &self.mappers {
+        for mapper in self.mappers.iter() {
             let Some(entry) = projects.get_mut(self.entry_key(mapper)) else {
                 continue;
             };
@@ -1288,7 +1294,7 @@ impl Project for ProjectLease {
                     entry.spec.compiler_options,
                 ));
             } else {
-                let hash = mapper.transform_identity(entry.spec.compiler_options.map(P::get));
+                let hash = mapper.transform_identity(entry.spec.compiler_options.as_deref());
                 identities.push(format!("{}:{hash:032x}", mapper.identity()));
             }
         }
@@ -1317,7 +1323,7 @@ impl Project for ProjectLease {
                 entry.spec.compiler_options,
             ));
         }
-        let hash = mapper.transform_identity(entry.spec.compiler_options.map(P::get));
+        let hash = mapper.transform_identity(entry.spec.compiler_options.as_deref());
         Ok(format!("{}:{hash:032x}", mapper.identity()))
     }
 
@@ -1334,7 +1340,7 @@ impl Project for ProjectLease {
             let Some(entry) = projects.get_mut(key) else {
                 continue;
             };
-            if entry.mapper.manifest.dynamic_config {
+            if entry.mapper().manifest.dynamic_config {
                 self.host.open_project_locked(&self.host.ctx, conns, &diagnostic_locale, entry)?;
             }
             files.extend_from_slice(&entry.watched_files);
@@ -1355,7 +1361,7 @@ impl Project for ProjectLease {
         diagnostics.extend(
             self.mappers
                 .iter()
-                .filter_map(|&mapper| {
+                .filter_map(|mapper| {
                     let entry = projects.get(self.entry_key(mapper))?;
                     if !entry.opened {
                         return None;
@@ -1396,12 +1402,11 @@ impl Project for ProjectLease {
         };
         self.host.transform_locked(&diagnostic_locale, mapper, request, &handle)
     }
+}
 
-    // hostimpl.go:839
-    fn close(&self) -> Result<(), Error> {
-        let mut result = Ok(());
-        self.once.call_once(|| result = self.release());
-        result
+impl Drop for RetainedProject {
+    fn drop(&mut self) {
+        let _ = self.close();
     }
 }
 
@@ -1437,7 +1442,12 @@ impl Project for RetainedProject {
     // hostimpl.go:690
     fn close(&self) -> Result<(), Error> {
         let mut result = Ok(());
-        self.once.call_once(|| result = self.lease.release());
+        // A panic during explicit close must not retry a partial release in Drop.
+        self.once.call_once_force(|state| {
+            if !state.is_poisoned() {
+                result = self.lease.release();
+            }
+        });
         result
     }
 }

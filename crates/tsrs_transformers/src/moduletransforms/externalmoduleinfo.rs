@@ -13,7 +13,7 @@ pub struct ExternalModuleInfo {
 
 struct ExternalModuleInfoCollector {
     source_file: P<SourceFile>,
-    emit_context: P<EmitContext>,
+    emit_context: Rc<EmitContext>,
     resolver: ReferenceResolverRef,
     unique_exports: Set<&'static str>,
     has_export_default: bool,
@@ -24,7 +24,7 @@ struct ExternalModuleInfoCollector {
 pub fn collect_external_module_info(
     source_file: P<SourceFile>,
     _compiler_options: P<CompilerOptions>,
-    emit_context: P<EmitContext>,
+    emit_context: Rc<EmitContext>,
     resolver: ReferenceResolverRef,
 ) -> ExternalModuleInfo {
     let c = ExternalModuleInfoCollector {
@@ -289,7 +289,7 @@ impl ExternalModuleInfoCollector {
             let text = name.text();
             if self.add_unique_export(text) {
                 self.add_exported_name(name);
-                if is_local_name(self.emit_context, name) {
+                if is_local_name(&self.emit_context, name) {
                     self.add_exported_binding(decl, name);
                 }
             }
@@ -301,7 +301,7 @@ const EXTERNAL_HELPERS_MODULE_NAME_TEXT: &str = "tslib";
 
 // externalmoduleinfo.go:257
 pub fn create_external_helpers_import_declaration_if_needed(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     source_file: P<SourceFile>,
     compiler_options: &CompilerOptions,
     file_module_kind: ModuleKind,
@@ -312,7 +312,7 @@ pub fn create_external_helpers_import_declaration_if_needed(
     if compiler_options.import_helpers.is_true()
         && ast::is_effective_external_module(source_file, compiler_options)
     {
-        let f = &emit_context.get().factory;
+        let f = &emit_context.factory;
         let module_kind = compiler_options.get_emit_module_kind();
         let helpers = get_imported_helpers(emit_context, source_file);
         if file_module_kind == ModuleKind::COMMON_JS
@@ -405,7 +405,7 @@ pub fn create_external_helpers_import_declaration_if_needed(
 
 // externalmoduleinfo.go:318
 fn get_imported_helpers(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     source_file: P<SourceFile>,
 ) -> Vec<SP<EmitHelper>> {
     let mut helpers = Vec::new();
@@ -420,7 +420,7 @@ fn get_imported_helpers(
 
 // externalmoduleinfo.go:328
 fn get_or_create_external_helpers_module_name_if_needed(
-    emit_context: P<EmitContext>,
+    emit_context: &EmitContext,
     node: P<SourceFile>,
     _compiler_options: &CompilerOptions,
     helpers: &[SP<EmitHelper>],

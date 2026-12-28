@@ -96,7 +96,7 @@ fn incremental_emit_matches_a_plain_emit_file_by_file() {
     });
 
     let host = compiler_host();
-    let program = tsrs_incremental::new_program(
+    let incremental = tsrs_incremental::new_program(
         new_program(
             &tsrs_compiler::Context::default(),
             ProgramOptions::new(config(), Arc::clone(&host)),
@@ -107,7 +107,6 @@ fn incremental_emit_matches_a_plain_emit_file_by_file() {
         None,
         false,
     );
-    let incremental: &'static tsrs_incremental::Program = &*Box::leak(Box::new(program));
     let (files, diagnostics) = written_files(|write_file| {
         let result = incremental
             .emit(&ctx, EmitOptions { write_file: Some(write_file), ..Default::default() })

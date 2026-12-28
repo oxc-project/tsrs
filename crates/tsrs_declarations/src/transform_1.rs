@@ -34,13 +34,13 @@ pub(crate) fn get_this_property_assignment_key(
 // transform.go:103
 // TODO: Convert to transformers.TransformerFactory signature to allow more automatic composition with other transforms
 pub fn new_declaration_transformer(
-    host: &'static dyn DeclarationEmitHost,
+    host: Rc<dyn DeclarationEmitHost>,
     resolver: Resolver,
     compiler_options: P<CompilerOptions>,
     declaration_file_path: &str,
-) -> P<DeclarationTransformer> {
-    let context = Some(resolver.r.emit_context());
-    let state = P::new(SymbolTrackerSharedState {
+) -> Rc<DeclarationTransformer> {
+    let context = resolver.r.emit_context();
+    let state = Rc::new(SymbolTrackerSharedState {
         late_marked_statements: RefCell::new(Vec::new()),
         diagnostics: RefCell::new(Vec::new()),
         // Go's zero value has no node and no custom func, so getDiagnostic calls throwDiagnostic.
@@ -49,12 +49,11 @@ pub fn new_declaration_transformer(
         isolated_declarations: compiler_options.isolated_declarations.is_true(),
         strip_internal: compiler_options.strip_internal.is_true(),
         current_source_file: Cell::new(None),
-        resolver,
-        report_expando_function_errors: OnceCell::new(),
+        resolver: resolver.clone(),
     });
-    let tracker = new_symbol_tracker(resolver, state);
+    let tracker = new_symbol_tracker(resolver.clone(), Rc::clone(&state));
     // TODO: Use new host GetOutputPathsFor method instead of passing in entrypoint paths (which will also better support bundled emit)
-    let tx = P::new(DeclarationTransformer {
+    let tx = Rc::new(DeclarationTransformer {
         base: Transformer::default(),
         host,
         compiler_options,
@@ -90,45 +89,22 @@ pub fn new_declaration_transformer(
         in_class_expression_declaration: Cell::new(false),
         shape_text: Cell::new(false),
     });
-    let report_expando_function_errors: Rc<dyn Fn(&mut Checker, P<Node>)> = Rc::new(
-        move |c: &mut Checker, node: P<Node>| {
-            if !tx.state.isolated_declarations {
-                return;
-            }
-            let props = resolver.get_properties_of_container_function(c, Some(node));
-            for p in props {
-                if ast::is_expando_property_declaration(p.value_declaration()) {
-                    let mut error_target = p.value_declaration().unwrap();
-                    if ast::is_binary_expression(error_target) {
-                        error_target = error_target.as_binary_expression().left;
-                    }
-                    tx.state.add_diagnostic(create_diagnostic_for_node(error_target, &diagnostics::ASSIGNING_PROPERTIES_TO_FUNCTIONS_WITHOUT_DECLARING_THEM_IS_NOT_SUPPORTED_WITH_ISOLATED_DECLARATIONS_ADD_AN_EXPLICIT_DECLARATION_FOR_THE_PROPERTIES_ASSIGNED_TO_THIS_FUNCTION, &[]));
-                }
-            }
-        },
-    );
-    let _ = tx.state.report_expando_function_errors.set(report_expando_function_errors);
-    tx.get()
-        .base
-        .new_transformer(Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)), context);
-    let _ = tx.binding_name_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| Some(tx.visit_binding_name(n)),
-    )));
-    let _ = tx.expression_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| tx.visit_nested_expression(Some(n)),
-    )));
-    let _ = tx.export_stripping_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| Some(tx.strip_export_modifiers(n)),
-    )));
-    let _ = tx.this_property_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| tx.visit_this_property_assignments(n),
-    )));
-    let _ = tx.cjs_export_assignment_visitor.set(tx.emit_context().get().new_node_visitor(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit_cjs_export_assignments(Some(n))),
-    ));
-    let _ = tx.declare_stripping_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| Some(tx.strip_declare_modifiers(n)),
-    )));
+    // Visitors are retained by the transformer. Keep only a weak reference
+    // in each callback so the tree and its emit host are released together.
+    let visitor = |visit: fn(&DeclarationTransformer, P<Node>) -> Option<P<Node>>| {
+        context.new_node_visitor(transformers::weak_visit(&tx, visit))
+    };
+    tx.base.init(transformers::weak_visit(&tx, DeclarationTransformer::visit), Rc::clone(&context));
+    let _ = tx.binding_name_visitor.set(visitor(|tx, n| Some(tx.visit_binding_name(n))));
+    let _ = tx.expression_visitor.set(visitor(|tx, n| tx.visit_nested_expression(Some(n))));
+    let _ = tx.export_stripping_visitor.set(visitor(|tx, n| Some(tx.strip_export_modifiers(n))));
+    let _ = tx
+        .this_property_visitor
+        .set(visitor(DeclarationTransformer::visit_this_property_assignments));
+    let _ = tx
+        .cjs_export_assignment_visitor
+        .set(visitor(|tx, n| tx.visit_cjs_export_assignments(Some(n))));
+    let _ = tx.declare_stripping_visitor.set(visitor(|tx, n| Some(tx.strip_declare_modifiers(n))));
     tx
 }
 
@@ -458,16 +434,11 @@ impl DeclarationTransformer {
             combined_statements,
             node.end_of_file_token,
         );
-        result.as_source_file().lib_reference_directives.set(alloc_vec(self.get_lib_references()));
-        result
-            .as_source_file()
-            .type_reference_directives
-            .set(alloc_vec(self.get_type_references()));
-        result.as_source_file().is_declaration_file.set(true);
-        result
-            .as_source_file()
-            .referenced_files
-            .set(alloc_vec(self.get_referenced_files(&output_file_path)));
+        let source_file = result.as_source_file();
+        source_file.set_lib_reference_directives(self.get_lib_references());
+        source_file.set_type_reference_directives(self.get_type_references());
+        source_file.is_declaration_file.set(true);
+        source_file.set_referenced_files(self.get_referenced_files(&output_file_path));
         // Go's deferred reset.
         self.cjs_export_assignment.set(None);
         self.cjs_export_assignment_name.set(None);
@@ -708,7 +679,7 @@ impl DeclarationTransformer {
             return None;
         }
         if ast::is_declaration(input) {
-            if is_declaration_and_not_visible(self.emit_context(), self.resolver, input) {
+            if is_declaration_and_not_visible(&self.emit_context(), &self.resolver, input) {
                 return None;
             }
             if ast::has_dynamic_name(input) {
@@ -805,7 +776,7 @@ impl DeclarationTransformer {
             Kind::TupleType => {
                 let result = self.visitor().visit_each_child(Some(input));
                 if let Some(result) = result
-                    && transformers::is_original_node_single_line(self.emit_context(), Some(input))
+                    && transformers::is_original_node_single_line(&self.emit_context(), Some(input))
                 {
                     self.emit_context().add_emit_flags(result, printer::EmitFlags::SingleLine);
                 }
@@ -988,8 +959,7 @@ impl DeclarationTransformer {
     // transform.go:827
     fn transform_type_parameter_declaration(&self, input: P<Node>) -> Option<P<Node>> {
         let type_parameter = input.as_type_parameter_declaration();
-        if !self.shape_text.get()
-            && is_private_method_type_parameter(self.resolver, input)
+        if is_private_method_type_parameter(&self.resolver, input)
             && (type_parameter.default_type.is_some() || type_parameter.constraint.is_some())
         {
             return Some(self.factory().update_type_parameter_declaration(
@@ -1202,7 +1172,7 @@ impl DeclarationTransformer {
     // transform.go:929
     fn recreate_binding_element(&self, e: P<Node>) -> Option<P<Node>> {
         let name = e.name()?;
-        if !get_binding_name_visible(self.resolver, e) {
+        if !get_binding_name_visible(&self.resolver, e) {
             return None;
         }
         if ast::is_binding_pattern(name) {
@@ -1647,7 +1617,7 @@ impl DeclarationTransformer {
         if ast::is_primitive_literal_value(unwrap_parenthesized_expression(expression), true) {
             initializer = self.resolver.create_literal_const_value(
                 self.emit_context().parse_node(Some(assignment)).unwrap(),
-                self.tracker.get(),
+                Rc::<SymbolTrackerImpl>::clone(&self.tracker),
             );
         }
         if initializer.is_none() {

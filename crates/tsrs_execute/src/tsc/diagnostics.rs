@@ -8,7 +8,7 @@ use tsrs_compiler::diagnosticwriter::{self, FormattingOptions};
 use tsrs_core::tspath::ComparePathsOptions;
 use tsrs_core::{CompilerOptions, P};
 
-use super::System;
+use super::{System, SystemRef};
 
 fn get_format_opts_of_sys(sys: &dyn System) -> FormattingOptions {
     FormattingOptions {
@@ -31,7 +31,7 @@ pub(crate) fn create_diagnostic_reporter<'a>(
     options: Option<&CompilerOptions>,
 ) -> DiagnosticReporter<'a> {
     create_diagnostic_reporter_with_writer(
-        sys,
+        SystemRef::Borrowed(sys),
         std::sync::Arc::new(move |t: &str| sys.write(t)),
         options,
     )
@@ -39,17 +39,17 @@ pub(crate) fn create_diagnostic_reporter<'a>(
 
 // diagnostics.go:27 CreateDiagnosticReporter(sys, w, locale, options)
 pub(crate) fn create_diagnostic_reporter_with_writer<'a>(
-    sys: &'a dyn System,
+    sys: SystemRef<'a>,
     w: Writer<'a>,
     options: Option<&CompilerOptions>,
 ) -> DiagnosticReporter<'a> {
     if options.is_some_and(|o| o.quiet.is_true()) {
         return Box::new(|_| {});
     }
-    if let Some(sink) = sys.diagnostic_sink() {
-        return Box::new(sink);
+    if sys.diagnostic_sink().is_some() {
+        return Box::new(move |d| sys.diagnostic_sink().expect("missing diagnostic sink")(d));
     }
-    let format = new_diagnostic_formatter(sys, options);
+    let format = new_diagnostic_formatter(&*sys, options);
     Box::new(move |diagnostic| {
         let mut out = Vec::new();
         format(&mut out, diagnostic);
@@ -75,10 +75,10 @@ pub(crate) fn create_diagnostic_formatter<'a>(
     Some(new_diagnostic_formatter(sys, options))
 }
 
-fn new_diagnostic_formatter<'a>(
-    sys: &'a dyn System,
+fn new_diagnostic_formatter(
+    sys: &dyn System,
     options: Option<&CompilerOptions>,
-) -> DiagnosticFormatter<'a> {
+) -> DiagnosticFormatter<'static> {
     let format_opts = get_format_opts_of_sys(sys);
     if should_be_pretty(sys, options) {
         return Box::new(move |out, diagnostic| {
@@ -97,7 +97,7 @@ fn new_diagnostic_formatter<'a>(
 
 // diagnostics.go:155
 pub(crate) fn create_builder_status_reporter<'a>(
-    sys: &'a dyn System,
+    sys: SystemRef<'a>,
     w: Writer<'a>,
     options: &CompilerOptions,
     testing: Option<&'a dyn super::CommandLineTesting>,
@@ -106,8 +106,8 @@ pub(crate) fn create_builder_status_reporter<'a>(
         return Box::new(|_| {});
     }
 
-    let format_opts = get_format_opts_of_sys(sys);
-    let pretty = should_be_pretty(sys, Some(options));
+    let format_opts = get_format_opts_of_sys(&*sys);
+    let pretty = should_be_pretty(&*sys, Some(options));
     Box::new(move |diagnostic| {
         if let Some(testing) = testing {
             testing.on_build_status_report_start(&*w);
@@ -141,12 +141,12 @@ pub(crate) fn create_builder_status_reporter<'a>(
 // diagnostics.go:168 CreateWatchStatusReporter: clears the screen before a compilation starts, then writes the status
 // with its time stamp and a blank line.
 pub(crate) fn create_watch_status_reporter<'a>(
-    sys: &'a dyn System,
+    sys: SystemRef<'a>,
     options: &CompilerOptions,
     testing: Option<&'a dyn super::CommandLineTesting>,
 ) -> DiagnosticReporter<'a> {
-    let format_opts = get_format_opts_of_sys(sys);
-    let pretty = should_be_pretty(sys, Some(options));
+    let format_opts = get_format_opts_of_sys(&*sys);
+    let pretty = should_be_pretty(&*sys, Some(options));
     let options = options.clone();
     Box::new(move |diagnostic| {
         if let Some(testing) = testing {
@@ -209,12 +209,19 @@ fn should_be_pretty(sys: &dyn System, options: Option<&CompilerOptions>) -> bool
 
 pub type DiagnosticsReporter<'a> = Box<dyn Fn(&[P<Diagnostic>]) + Send + Sync + 'a>;
 
+pub(crate) fn error_summary_options(
+    sys: &dyn System,
+    options: &CompilerOptions,
+) -> Option<FormattingOptions> {
+    (sys.diagnostic_sink().is_none() && should_be_pretty(sys, Some(options)))
+        .then(|| get_format_opts_of_sys(sys))
+}
+
 pub(crate) fn create_report_error_summary<'a>(
     sys: &'a dyn System,
     options: &CompilerOptions,
 ) -> DiagnosticsReporter<'a> {
-    if sys.diagnostic_sink().is_none() && should_be_pretty(sys, Some(options)) {
-        let format_opts = get_format_opts_of_sys(sys);
+    if let Some(format_opts) = error_summary_options(sys, options) {
         return Box::new(move |diagnostics| {
             let mut out = Vec::new();
             diagnosticwriter::write_error_summary_text(&mut out, diagnostics, &format_opts);

@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 pub mod affinity;
 mod checker_program;
 pub mod checkerpool;
@@ -44,9 +46,8 @@ pub use host::{
 };
 pub use program::{
     AssignCheckers, CreateCheckerPool, CreateModuleResolver, Program, ProgramConfig,
-    ProgramOptions, SharedProgramData, filter_no_emit_semantic_diagnostics, free_program,
-    free_unshared_program, get_diagnostics_of_any_program, new_program, shared_program_data,
-    sort_and_deduplicate_diagnostics, worker_pool,
+    ProgramOptions, cli_worker_pool, filter_no_emit_semantic_diagnostics,
+    get_diagnostics_of_any_program, new_program, sort_and_deduplicate_diagnostics, worker_pool,
 };
 pub use program_emit::{
     EmitOptions, EmitResult, SourceMapEmitResult, WriteFile, WriteFileData, combine_emit_results,

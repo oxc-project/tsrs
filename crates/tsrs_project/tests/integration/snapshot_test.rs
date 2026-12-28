@@ -44,6 +44,35 @@ fn setup(files: &[(&str, &str)]) -> Arc<Session> {
     })
 }
 
+#[test]
+fn source_file_leases_release_the_last_cache_reference_on_unwind() {
+    let session = setup(&[]);
+    let host = session.snapshot_host();
+    let options = tsrs_ast::SourceFileParseOptions {
+        file_name: "/lease.ts".to_string(),
+        path: Path::from("/lease.ts"),
+        ..Default::default()
+    };
+    let text = "export const value = 1;";
+    let first = host.acquire_source_file(options, text, tsrs_core::ScriptKind::TS);
+    let key = parse_cache_key_for_file(first.source_file().as_p());
+    let second = host.acquire_existing_source_file(key.clone()).expect("file is cached");
+    assert!(std::ptr::eq(first.source_file(), second.source_file()));
+
+    drop(first);
+    assert!(host.parse_cache.has(&key));
+    assert_eq!(second.source_file().text(), text);
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _lease = second;
+        panic!("request aborted");
+    }));
+    assert!(result.is_err());
+    assert!(!host.parse_cache.has(&key));
+    assert!(host.acquire_existing_source_file(key).is_none());
+    session.close();
+}
+
 // snapshot_test.go:154
 #[test]
 fn failed_api_update_preserves_flushed_host_changes() {
@@ -75,7 +104,7 @@ fn uri(s: &str) -> lsproto::DocumentUri {
 }
 
 fn same_program(a: &Project, b: &Project) -> bool {
-    std::ptr::eq(a.program.unwrap(), b.program.unwrap())
+    std::ptr::eq(a.program.as_deref().unwrap(), b.program.as_deref().unwrap())
 }
 
 // The body of the idle cache clean timer (session.go scheduleIdleCacheClean).
@@ -134,7 +163,7 @@ fn idle_cleanup_releases_unused_configured_projects() {
     let snapshot = session.snapshot();
     let project1 = snapshot.project_collection.configured_project(&p1_config).unwrap();
     let project2 = snapshot.project_collection.configured_project(&p2_config).unwrap();
-    let file1 = project1.program.unwrap().get_source_file("/p1/index.ts").unwrap();
+    let file1 = project1.program.as_deref().unwrap().get_source_file("/p1/index.ts").unwrap();
     let key1 = parse_cache_key_for_file(file1);
     assert!(session.snapshot_host().parse_cache.has(&key1));
 
@@ -253,7 +282,7 @@ fn rebuilt_project_host_does_not_keep_files_its_build_swept_from_the_cache() {
     let snapshot = session.snapshot();
     let project =
         snapshot.project_collection.configured_project(&Path::from("/b/tsconfig.json")).unwrap();
-    assert!(project.program.unwrap().get_source_file("/b/old.ts").is_none());
+    assert!(project.program.as_deref().unwrap().get_source_file("/b/old.ts").is_none());
     assert!(snapshot.fs.cache_files.get(&old_path).is_none(), "the rebuild sweeps old.ts");
     assert!(
         cached_old.upgrade().is_none(),

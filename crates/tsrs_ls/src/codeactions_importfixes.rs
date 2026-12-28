@@ -128,13 +128,10 @@ fn get_all_import_code_actions(
     let mut ch = fix_context.program.get_type_checker(ctx);
 
     // Go falls back to the current view when the prepared view is nil; a prepared view is never nil.
-    let view = fix_context.ls.get_prepared_auto_import_view(fix_context.source_file, &mut ch)?;
+    let view = fix_context.ls.get_prepared_auto_import_view(fix_context.source_file)?;
 
     let mut import_adder = autoimport::new_import_adder(
         ctx,
-        fix_context.program,
-        &mut ch,
-        fix_context.source_file,
         view,
         fix_context.ls.format_options(),
         Arc::clone(&fix_context.ls.converters),
@@ -210,7 +207,7 @@ fn get_fix_infos(
     let mut info: Vec<FixInfo>;
 
     if error_code == diagnostics::X_0_REFERS_TO_A_UMD_GLOBAL_BUT_THE_CURRENT_FILE_IS_A_MODULE_CONSIDER_ADDING_AN_IMPORT_INSTEAD.code() {
-        let v = fix_context.ls.get_current_auto_import_view(fix_context.source_file, ch);
+        let v = fix_context.ls.get_current_auto_import_view(fix_context.source_file);
         info = get_fixes_info_for_umd_import(symbol_token, &v, ch);
         view = Some(v);
     } else if error_code == diagnostics::X_0_CANNOT_BE_USED_AS_A_VALUE_BECAUSE_IT_WAS_IMPORTED_USING_IMPORT_TYPE.code() {
@@ -251,15 +248,14 @@ fn get_fix_infos(
         }
         return Ok(all_type_only_fixes);
     } else {
-        let v = fix_context.ls.get_prepared_auto_import_view(fix_context.source_file, ch)?;
+        let v = fix_context.ls.get_prepared_auto_import_view(fix_context.source_file)?;
         info = get_fixes_info_for_non_umd_import(fix_context, symbol_token, &v, ch);
         view = Some(v);
     }
 
     // Sort fixes by preference
-    let view = view.unwrap_or_else(|| {
-        fix_context.ls.get_current_auto_import_view(fix_context.source_file, ch)
-    });
+    let view = view
+        .unwrap_or_else(|| fix_context.ls.get_current_auto_import_view(fix_context.source_file));
     Ok(sort_fix_info(info, &view))
 }
 
@@ -275,8 +271,8 @@ fn get_fixes_info_for_umd_import(token: P<Node>, view: &View, ch: &mut Checker) 
 
     let mut result = Vec::new();
     result.extend(
-        view.get_fixes(&export, false, is_valid_type_only_use_site, None).into_iter().map(|fix| {
-            FixInfo {
+        view.get_fixes(ch, &export, false, is_valid_type_only_use_site, None).into_iter().map(
+            |fix| FixInfo {
                 fix,
                 symbol_name: umd_symbol.name().to_string(),
                 error_identifier_text: if ast::is_identifier(token) {
@@ -285,8 +281,8 @@ fn get_fixes_info_for_umd_import(token: P<Node>, view: &View, ch: &mut Checker) 
                     String::new()
                 },
                 is_jsx_namespace_fix: false,
-            }
-        }),
+            },
+        ),
     );
     result
 }
@@ -378,6 +374,7 @@ fn get_fixes_info_for_non_umd_import(
             }
 
             let fixes = view.get_fixes(
+                ch,
                 export,
                 is_jsx_tag_name,
                 is_valid_type_only_use_site,

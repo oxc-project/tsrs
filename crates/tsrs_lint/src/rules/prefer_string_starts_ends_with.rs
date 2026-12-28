@@ -430,7 +430,8 @@ impl Helpers<'_> {
                 if args.len() != 1 || bin.right().kind() != Kind::BinaryExpression {
                     return None;
                 }
-                let right = bin.right().as_binary_expression();
+                let right_node = bin.right();
+                let right = right_node.as_binary_expression();
                 if right.operator_token.kind() != Kind::MinusToken
                     || !self.is_string_type(obj)
                     || !self.is_length_expression(right.left, obj)

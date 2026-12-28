@@ -241,13 +241,13 @@ fn test_empty_output_extension_map_differs_from_missing_in_mapper_equality() {
 }
 
 // contentmappers_test.go:121
-struct ContentMapperTestParseConfigHost {
-    inner: &'static VfsParseConfigHost,
+struct ContentMapperTestParseConfigHost<'a> {
+    inner: &'a VfsParseConfigHost,
     allowed: bool,
     package_directory: Mutex<String>,
 }
 
-impl ParseConfigHost for ContentMapperTestParseConfigHost {
+impl ParseConfigHost for ContentMapperTestParseConfigHost<'_> {
     fn fs(&self) -> &dyn FS {
         self.inner.fs()
     }
@@ -269,7 +269,7 @@ fn test_parse_config_host_content_mapper_authorization() {
     for allowed in [false, true] {
         let name = if allowed { "allowed" } else { "denied" };
         let host = ContentMapperTestParseConfigHost {
-            inner: new_vfs_parse_config_host(
+            inner: &new_vfs_parse_config_host(
                 &[
                     (
                         "/project/tsconfig.json",
@@ -377,7 +377,7 @@ fn test_resolve_content_mapper_manifest() {
 
     // Name, version, and the verbatim exec argv are preserved.
     let (manifest, package_directory, diagnostic) =
-        resolve_content_mapper_manifest(host, "/home/project/tsconfig.json", "vue-ts-mapper");
+        resolve_content_mapper_manifest(&host, "/home/project/tsconfig.json", "vue-ts-mapper");
     assert!(diagnostic.is_none());
     assert_eq!(manifest.name, "vue-ts-mapper");
     assert_eq!(manifest.version, "1.2.3");
@@ -389,7 +389,7 @@ fn test_resolve_content_mapper_manifest() {
 
     // Resolution walks up node_modules; a package with no version resolves to a name and empty version.
     let (manifest, _, diagnostic) = resolve_content_mapper_manifest(
-        host,
+        &host,
         "/home/project/src/tsconfig.json",
         "@scope/noversion",
     );
@@ -399,7 +399,7 @@ fn test_resolve_content_mapper_manifest() {
 
     // A package that is not installed reports a resolution diagnostic.
     let (_, _, diagnostic) =
-        resolve_content_mapper_manifest(host, "/home/project/tsconfig.json", "missing-mapper");
+        resolve_content_mapper_manifest(&host, "/home/project/tsconfig.json", "missing-mapper");
     assert_eq!(
         diagnostic.unwrap().code(),
         diagnostics::THE_CONTENT_MAPPER_PACKAGE_0_COULD_NOT_BE_RESOLVED.code()
@@ -407,7 +407,7 @@ fn test_resolve_content_mapper_manifest() {
 
     // A package whose package.json has no name reports a diagnostic.
     let (_, package_directory, diagnostic) =
-        resolve_content_mapper_manifest(host, "/home/project/tsconfig.json", "no-name");
+        resolve_content_mapper_manifest(&host, "/home/project/tsconfig.json", "no-name");
     assert_eq!(package_directory, "/home/project/node_modules/no-name");
     assert_eq!(
         diagnostic.unwrap().code(),
@@ -417,7 +417,7 @@ fn test_resolve_content_mapper_manifest() {
 
     // A package that does not declare a "typescript.contentMapper" object reports a diagnostic.
     let (_, _, diagnostic) =
-        resolve_content_mapper_manifest(host, "/home/project/tsconfig.json", "no-manifest");
+        resolve_content_mapper_manifest(&host, "/home/project/tsconfig.json", "no-manifest");
     assert_eq!(
         diagnostic.unwrap().code(),
         diagnostics::THE_PACKAGE_JSON_OF_THE_CONTENT_MAPPER_PACKAGE_0_DOES_NOT_DECLARE_A_TYPESCRIPT_CONTENT_MAPPER_OBJECT.code()
@@ -426,7 +426,7 @@ fn test_resolve_content_mapper_manifest() {
     // A "typescript.contentMapper" with no "exec", or an "exec" of the wrong type, reports a diagnostic.
     for pkg in ["no-exec", "bad-exec"] {
         let (_, _, diagnostic) =
-            resolve_content_mapper_manifest(host, "/home/project/tsconfig.json", pkg);
+            resolve_content_mapper_manifest(&host, "/home/project/tsconfig.json", pkg);
         let Some(diagnostic) = diagnostic else {
             panic!("expected a diagnostic for {pkg}");
         };
@@ -459,7 +459,7 @@ fn test_resolve_content_mapper_manifest_rejects_malformed_output_extensions() {
             true,
         );
         let (_, _, diagnostic) =
-            resolve_content_mapper_manifest(host, "/home/project/tsconfig.json", "mapper");
+            resolve_content_mapper_manifest(&host, "/home/project/tsconfig.json", "mapper");
         assert_eq!(diagnostic.expect(value).code(), expected_code, "{value}");
     }
 }
@@ -507,7 +507,7 @@ fn test_resolve_content_mapper_manifest_paths() {
         let inner = new_vfs_parse_config_host(&files, current_directory, true);
         for allowed in [false, true] {
             let host = ContentMapperTestParseConfigHost {
-                inner,
+                inner: &inner,
                 allowed,
                 package_directory: Mutex::new(String::new()),
             };
@@ -556,7 +556,7 @@ fn test_resolve_content_mapper_manifest_missing_paths() {
             true,
         );
         let (_, _, diagnostic) =
-            resolve_content_mapper_manifest(host, "/home/project/tsconfig.json", package_name);
+            resolve_content_mapper_manifest(&host, "/home/project/tsconfig.json", package_name);
         assert_eq!(
             diagnostic.expect(package_name).code(),
             diagnostics::THE_CONTENT_MAPPER_PACKAGE_0_COULD_NOT_BE_RESOLVED.code(),
@@ -707,7 +707,7 @@ fn parse_project(
 ) -> (ParsedCommandLine, Vec<P<tsrs_ast::Diagnostic>>) {
     let host = new_vfs_parse_config_host(files, "/", true /*useCaseSensitiveFileNames*/);
     let (command_line, errors) =
-        get_parsed_command_line_of_config_file(config, Some(options), None, host, None);
+        get_parsed_command_line_of_config_file(config, Some(options), None, &host, None);
     (command_line.unwrap(), errors)
 }
 
@@ -1195,7 +1195,7 @@ fn test_content_mapper_include_reload_and_empty_filter() {
             "/project/tsconfig.json",
             Some(&run_external_code()),
             None,
-            host,
+            &host,
             None,
         );
         let config = config.unwrap();
@@ -1316,14 +1316,16 @@ fn test_extra_extension_include_module_suffixes() {
             ],
             true,
         );
-        let host: &'static Host = Box::leak(Box::new(Host { fs: Box::new(fs) }));
+        let host = Host { fs: Box::new(fs) };
         let mut toml = mapper("", &[".toml"]);
         toml.definition.include = include;
-        let matcher: &'static tsrs_tsoptions::filematcher::FileMatcher = Box::leak(Box::new(
-            tsrs_tsoptions::filematcher::new_file_matcher(vec![toml].into(), "/project", true),
+        let matcher = std::sync::Arc::new(tsrs_tsoptions::filematcher::new_file_matcher(
+            vec![toml].into(),
+            "/project",
+            true,
         ));
         let mut options = tsrs_module::ResolverOptions::new(
-            host,
+            &host,
             P::new(CompilerOptions {
                 module_resolution: tsrs_core::ModuleResolutionKind::BUNDLER,
                 module_suffixes: Some(vec![".native".to_string(), String::new()]),
@@ -1334,7 +1336,7 @@ fn test_extra_extension_include_module_suffixes() {
         options.content_mapper_file_matcher = Some(matcher);
         let resolver = tsrs_module::new_resolver(options);
         let data = resolver.get_resolution_data().clone_data();
-        let rebound = data.get().new_resolver(host);
+        let rebound = tsrs_module::ResolutionData::new_resolver(data, &host);
         for resolver in [&resolver, &rebound] {
             let (result, _) = tsrs_module::Resolver::resolve_module_name(
                 resolver,

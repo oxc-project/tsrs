@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use crate::*;
 use std::fmt::Display;
 use tsrs_ast as ast;
@@ -23,45 +25,79 @@ fn instantiate_type_or_nil(
 
 impl Checker {
     // relater.go:2599
-    pub(crate) fn get_relater(&mut self) -> P<Relater> {
-        let r = match self.free_relater {
-            Some(r) => r,
-            None => P::new(Relater::default()),
+    pub(crate) fn get_relater(&mut self, relation: Relation) -> P<Relater> {
+        // Pool by relation so the comparer and all its callbacks read an
+        // immutable kind, even during recursive checks.
+        let head = &mut self.free_relater[relation as usize];
+        let Some(r) = *head else {
+            return Relater::alloc(relation);
         };
-        self.free_relater = r.next.get();
+        *head = r.next.get();
         r
     }
 
     // relater.go:2608
     pub(crate) fn put_relater(&mut self, r: P<Relater>) {
-        r.maybe_keys_set.borrow_mut().clear();
-        r.relation.set(None);
+        // The outermost recursive comparison unwinds both paths and
+        // drains pending keys even on failure or an inconclusive result.
+        debug_assert!({
+            let stacks = r.stacks.borrow();
+            stacks.source.is_empty()
+                && stacks.target.is_empty()
+                && stacks.pending.keys.is_empty()
+                && stacks.pending.set.m.is_empty()
+                && stacks.expanding == ExpandingFlags::None
+        });
         r.error_node.set(None);
         r.error_chain.set(None);
-        *r.related_info.borrow_mut() = Vec::new();
-        r.maybe_keys.borrow_mut().clear();
-        r.source_stack.borrow_mut().clear();
-        r.target_stack.borrow_mut().clear();
-        r.maybe_count.set(0);
-        r.source_depth.set(0);
-        r.target_depth.set(0);
-        r.expanding_flags.set(ExpandingFlags::None);
+        r.clear_related_info();
         r.overflow.set(false);
         r.relation_count.set(0);
-        r.next.set(self.free_relater);
-        self.free_relater = Some(r);
+        let head = &mut self.free_relater[r.relation as usize];
+        r.next.set(*head);
+        *head = Some(r);
     }
 }
 
-/// tsrs-only: the length up to which the maybe stack is searched by a scan instead of through `maybe_keys_set` (Go
+/// tsrs-only: the length up to which the maybe stack is searched by a scan instead of through the set (Go
 /// always uses the set); the set is kept only while the stack is longer.
 const MAYBE_STACK_SCAN_MAX: usize = 32;
 
-impl Relater {
-    fn rel(&self) -> P<Relation> {
-        self.relation.get().unwrap()
+impl MaybeStack {
+    #[inline]
+    fn has(&self, key: &RelationKey) -> bool {
+        if self.keys.len() <= MAYBE_STACK_SCAN_MAX {
+            self.keys.contains(key)
+        } else {
+            self.set.has(key)
+        }
     }
 
+    #[inline]
+    fn push(&mut self, key: RelationKey) -> usize {
+        let start = self.keys.len();
+        self.keys.push(key);
+        if start == MAYBE_STACK_SCAN_MAX {
+            self.set.m.extend(self.keys.iter().copied());
+        } else if start > MAYBE_STACK_SCAN_MAX {
+            self.set.add(key);
+        }
+        start
+    }
+
+    fn truncate(&mut self, start: usize) {
+        if start > MAYBE_STACK_SCAN_MAX {
+            for key in &self.keys[start..] {
+                self.set.delete(key);
+            }
+        } else if self.keys.len() > MAYBE_STACK_SCAN_MAX {
+            self.set.clear();
+        }
+        self.keys.truncate(start);
+    }
+}
+
+impl Relater {
     // Go `r.c.isSimpleTypeRelatedTo(source, target, r.relation, core.IfElse(reportErrors, r.reportError, nil))`
     fn is_simple_type_related_to_reporting(
         &self,
@@ -70,7 +106,7 @@ impl Relater {
         target: P<Type>,
         report_errors: bool,
     ) -> bool {
-        let relation = self.rel();
+        let relation = self.relation;
         let mut reporter = |c: &mut Checker, message: &'static Message, args: &[&dyn Display]| {
             self.report_error(c, message, args);
         };
@@ -91,25 +127,6 @@ impl Relater {
             RecursionFlags::Both,
             false, /*reportErrors*/
             None,  /*headMessage*/
-            IntersectionState::None,
-        )
-    }
-
-    // relater.go:2625
-    pub(crate) fn is_related_to_worker(
-        &self,
-        c: &mut Checker,
-        source: P<Type>,
-        target: P<Type>,
-        report_errors: bool,
-    ) -> Ternary {
-        self.is_related_to_ex(
-            c,
-            source,
-            target,
-            RecursionFlags::Both,
-            report_errors,
-            None,
             IntersectionState::None,
         )
     }
@@ -153,9 +170,14 @@ impl Relater {
         if original_source.flags().intersects(TypeFlags::Object)
             && original_target.flags().intersects(TypeFlags::Primitive)
         {
-            if self.rel() == c.comparable_relation
+            if self.relation == Relation::Comparable
                 && !original_target.flags().intersects(TypeFlags::Never)
-                && c.is_simple_type_related_to(original_target, original_source, self.rel(), None)
+                && c.is_simple_type_related_to(
+                    original_target,
+                    original_source,
+                    self.relation,
+                    None,
+                )
                 || self.is_simple_type_related_to_reporting(
                     c,
                     original_source,
@@ -178,11 +200,11 @@ impl Relater {
             return Ternary::FALSE;
         }
         if original_target.flags().intersects(TypeFlags::TemplateLiteral)
-            && self.rel() != c.identity_relation
-            && c.is_definitely_not_related_to_template_literal(
+            && self.relation != Relation::Identity
+            && Checker::is_definitely_not_related_to_template_literal(
                 original_source,
                 original_target.as_template_literal_type(),
-                self.rel(),
+                self.relation,
             )
         {
             if report_errors {
@@ -207,7 +229,7 @@ impl Relater {
         if source == target {
             return Ternary::TRUE;
         }
-        if self.rel() == c.identity_relation {
+        if self.relation == Relation::Identity {
             if source.flags() != target.flags() {
                 return Ternary::FALSE;
             }
@@ -258,9 +280,9 @@ impl Relater {
                 }
             }
         }
-        if self.rel() == c.comparable_relation
+        if self.relation == Relation::Comparable
             && !target.flags().intersects(TypeFlags::Never)
-            && c.is_simple_type_related_to(target, source, self.rel(), None)
+            && c.is_simple_type_related_to(target, source, self.relation, None)
             || self.is_simple_type_related_to_reporting(c, source, target, report_errors)
         {
             return Ternary::TRUE;
@@ -285,7 +307,7 @@ impl Relater {
                 }
                 return Ternary::FALSE;
             }
-            let is_performing_common_property_checks = (self.rel() != c.comparable_relation
+            let is_performing_common_property_checks = (self.relation != Relation::Comparable
                 || is_unit_type(source))
                 && !intersection_state.intersects(IntersectionState::Target)
                 && source
@@ -404,7 +426,7 @@ impl Relater {
         }
         let is_comparing_jsx_attributes =
             source.object_flags().intersects(ObjectFlags::JsxAttributes);
-        if (self.rel() == c.assignable_relation || self.rel() == c.comparable_relation)
+        if (self.relation == Relation::Assignable || self.relation == Relation::Comparable)
             && (c.is_type_subset_of(c.global_object_type, target)
                 || (!is_comparing_jsx_attributes && c.is_empty_object_type(target)))
         {
@@ -668,7 +690,7 @@ impl Relater {
                     return Ternary::TRUE;
                 }
             }
-            if self.rel() == c.comparable_relation {
+            if self.relation == Relation::Comparable {
                 return self.some_type_related_to_type(
                     c,
                     source,
@@ -712,7 +734,8 @@ impl Relater {
         // parameter 'T extends 1 | 2', the intersection 'T & 1' should be reduced to '1' such that it doesn't
         // appear to be comparable to '2'.
         let mut source = source;
-        if self.rel() == c.comparable_relation && target.flags().intersects(TypeFlags::Primitive) {
+        if self.relation == Relation::Comparable && target.flags().intersects(TypeFlags::Primitive)
+        {
             let source_types = source.types();
             let mut changed = false;
             let mut constraints: Vec<P<Type>> = Vec::with_capacity(source_types.len());
@@ -943,7 +966,7 @@ impl Relater {
             &mut outcome,
         );
         let timing = c.census_end(span).unwrap();
-        let k = crate::workcensus::rel_kind(c, self.rel());
+        let k = self.relation as u8;
         let (sym, label) = crate::workcensus::type_identity(target);
         let n = target.types().len();
         let source_kind = if is_object_literal_type(source)
@@ -1029,13 +1052,13 @@ impl Relater {
                 outcome.0 = 0;
                 return Ternary::TRUE;
             }
-            if self.rel() != c.comparable_relation
+            if self.relation != Relation::Comparable
                 && target.object_flags().intersects(ObjectFlags::PrimitiveUnion)
                 && !source.flags().intersects(TypeFlags::EnumLiteral)
                 && (source.flags().intersects(
                     TypeFlags::StringLiteral | TypeFlags::BooleanLiteral | TypeFlags::BigIntLiteral,
-                ) || (self.rel() == c.subtype_relation
-                    || self.rel() == c.strict_subtype_relation)
+                ) || (self.relation == Relation::Subtype
+                    || self.relation == Relation::StrictSubtype)
                     && source.flags().intersects(TypeFlags::NumberLiteral))
             {
                 // When relating a literal type to a union of primitive types, we know the relation is false unless
@@ -1044,11 +1067,10 @@ impl Relater {
                 // numeric enum literals with the same value. Similarly, we exclude enum literal types because
                 // identically named enum types are related (see isEnumTypeRelatedTo). We exclude the comparable
                 // relation in entirety because it needs to be checked in both directions.
-                let alternate_form = if Some(source) == source.as_literal_type().regular_type.get()
-                {
+                let alternate_form = if Some(source) == source.as_literal_type().regular_type() {
                     source.as_literal_type().fresh_type.get()
                 } else {
-                    source.as_literal_type().regular_type.get()
+                    source.as_literal_type().regular_type()
                 };
                 let mut primitive: Option<P<Type>> = None;
                 if source.flags().intersects(TypeFlags::StringLiteral) {
@@ -1096,7 +1118,8 @@ impl Relater {
                 let (id, _) = get_relation_key(c, source, t, intersection_state, false, false);
                 (
                     c.census.as_ref().unwrap().now_ns(),
-                    self.rel().lookup(id) != RelationComparisonResult::None,
+                    c.relations[self.relation as usize].lookup(id)
+                        != RelationComparisonResult::None,
                 )
             } else {
                 (0, false)
@@ -1272,7 +1295,7 @@ impl Relater {
             // important to have well-defined behavior even in cases that shouldn't normally occur.
             return Ternary::FALSE;
         }
-        let is_identity = self.rel() == c.identity_relation;
+        let is_identity = self.relation == Relation::Identity;
         let (id, constrained) = get_relation_key(
             c,
             source,
@@ -1281,17 +1304,17 @@ impl Relater {
             is_identity,
             false, /*ignoreConstraints*/
         );
-        let entry = self.rel().lookup(id);
+        let entry = c.relations[self.relation as usize].lookup(id);
         crate::sitecount::hit(
             "relation cache (recursiveTypeRelatedTo)",
             if entry == RelationComparisonResult::None { "miss" } else { "hit" },
         );
         if c.census_on() {
-            let k = crate::workcensus::rel_kind(c, self.rel()) as usize;
+            let k = self.relation as usize;
             let census = c.census.as_mut().unwrap();
             if entry != RelationComparisonResult::None {
                 census.rel_cache[k][0] += 1;
-            } else if self.maybe_stack_has(&id) {
+            } else if self.stacks.borrow().pending.has(&id) {
                 census.rel_cache[k][2] += 1;
             } else {
                 census.rel_cache[k][1] += 1;
@@ -1328,7 +1351,8 @@ impl Relater {
             return Ternary::FALSE;
         }
         // If source and target are already being compared, consider them related with assumptions
-        if self.maybe_stack_has(&id) {
+        let mut stacks = self.stacks.borrow_mut();
+        if stacks.pending.has(&id) {
             crate::sitecount::hit("relation cache (recursiveTypeRelatedTo)", "maybe stack hit");
             return Ternary::MAYBE;
         }
@@ -1336,6 +1360,7 @@ impl Relater {
         // type parameters. For such keys we also check against the key we would have gotten if all type parameters
         // were unconstrained.
         if constrained {
+            drop(stacks);
             let (broadest_equivalent_id, _) = get_relation_key(
                 c,
                 source,
@@ -1344,7 +1369,8 @@ impl Relater {
                 is_identity,
                 true, /*ignoreConstraints*/
             );
-            if self.maybe_stack_has(&broadest_equivalent_id) {
+            stacks = self.stacks.borrow_mut();
+            if stacks.pending.has(&broadest_equivalent_id) {
                 crate::sitecount::hit(
                     "relation cache (recursiveTypeRelatedTo)",
                     "maybe stack hit (broadest)",
@@ -1352,49 +1378,55 @@ impl Relater {
                 return Ternary::MAYBE;
             }
         }
-        if self.source_stack.borrow().len() == 100 || self.target_stack.borrow().len() == 100 {
+        let source_depth = stacks.source.len();
+        let target_depth = stacks.target.len();
+        if source_depth == 100 || target_depth == 100 {
             // We stop relating if we reach 100 levels of nesting. This is a backstop to catch infinite recursion
             // that wasn't caught by isDeeplyNestedType. It will also stop relating types that truly are over 100
             // levels deep, but those are exceedingly rare.
             return Ternary::MAYBE;
         }
-        let maybe_start = self.maybe_keys.borrow().len();
-        self.maybe_stack_push(id);
-        let save_expanding_flags = self.expanding_flags.get();
+        let maybe_start = stacks.pending.push(id);
+        let save_expanding_flags = stacks.expanding;
         if recursion_flags.intersects(RecursionFlags::Source) {
-            self.source_stack.borrow_mut().push(RelaterStackEntry::new(source));
+            stacks.source.push(RelaterStackEntry::new(source));
             // isDeeplyNestedType never reaches this relater, so the stack borrow is not held across a re-entry.
-            if !self.expanding_flags.get().intersects(ExpandingFlags::Source)
-                && c.is_deeply_nested_on_stack(source, &self.source_stack.borrow(), 3)
+            if source_depth >= 2
+                && !stacks.expanding.intersects(ExpandingFlags::Source)
+                && c.is_deeply_nested_on_stack(source, &mut stacks.source, 3)
             {
-                self.expanding_flags.set(self.expanding_flags.get() | ExpandingFlags::Source);
+                stacks.expanding |= ExpandingFlags::Source;
             }
         }
         if recursion_flags.intersects(RecursionFlags::Target) {
-            self.target_stack.borrow_mut().push(RelaterStackEntry::new(target));
-            if !self.expanding_flags.get().intersects(ExpandingFlags::Target)
-                && c.is_deeply_nested_on_stack(target, &self.target_stack.borrow(), 3)
+            stacks.target.push(RelaterStackEntry::new(target));
+            if target_depth >= 2
+                && !stacks.expanding.intersects(ExpandingFlags::Target)
+                && c.is_deeply_nested_on_stack(target, &mut stacks.target, 3)
             {
-                self.expanding_flags.set(self.expanding_flags.get() | ExpandingFlags::Target);
+                stacks.expanding |= ExpandingFlags::Target;
             }
         }
         let save_reliability_flags = c.reliability_flags;
         c.reliability_flags = RelationComparisonResult::None;
         let too_complex_before = c.too_complex_reports;
-        let result = if self.expanding_flags.get() == ExpandingFlags::Both {
+        let expanding = stacks.expanding;
+        drop(stacks);
+        let result = if expanding == ExpandingFlags::Both {
             Ternary::MAYBE
         } else {
             self.structured_type_related_to(c, source, target, report_errors, intersection_state)
         };
         let propagating_variance_flags = c.reliability_flags;
         c.reliability_flags |= save_reliability_flags;
+        let mut stacks = self.stacks.borrow_mut();
         if recursion_flags.intersects(RecursionFlags::Source) {
-            self.source_stack.borrow_mut().pop();
+            stacks.source.pop();
         }
         if recursion_flags.intersects(RecursionFlags::Target) {
-            self.target_stack.borrow_mut().pop();
+            stacks.target.pop();
         }
-        self.expanding_flags.set(save_expanding_flags);
+        stacks.expanding = save_expanding_flags;
         // tsrs-only: a result computed while a TS2590 was reported (a constraint that became the error type) is not
         // recorded, so that the next comparison evaluates and reports again (`Checker::too_complex_since`).
         let record = !c.too_complex_since(too_complex_before);
@@ -1403,22 +1435,38 @@ impl Relater {
             // assumptions it will also be false without assumptions)
             if record {
                 c.remember_relation(
-                    self.rel(),
+                    self.relation,
                     id,
                     RelationComparisonResult::Failed | propagating_variance_flags,
                 );
                 self.relation_count.set(self.relation_count.get() - 1);
             }
-            self.reset_maybe_stack(c, maybe_start, propagating_variance_flags, false);
-        } else if result == Ternary::TRUE
-            || (self.source_stack.borrow().is_empty() && self.target_stack.borrow().is_empty())
-        {
+            self.reset_maybe_stack(
+                c,
+                &mut stacks.pending,
+                maybe_start,
+                propagating_variance_flags,
+                false,
+            );
+        } else if result == Ternary::TRUE || (source_depth == 0 && target_depth == 0) {
             if (result == Ternary::TRUE || result == Ternary::MAYBE) && record {
                 // If result is definitely true, record all maybe keys as having succeeded. Also, record Ternary.Maybe
                 // results as having succeeded once we reach depth 0, but never record Ternary.Unknown results.
-                self.reset_maybe_stack(c, maybe_start, propagating_variance_flags, true);
+                self.reset_maybe_stack(
+                    c,
+                    &mut stacks.pending,
+                    maybe_start,
+                    propagating_variance_flags,
+                    true,
+                );
             } else {
-                self.reset_maybe_stack(c, maybe_start, propagating_variance_flags, false);
+                self.reset_maybe_stack(
+                    c,
+                    &mut stacks.pending,
+                    maybe_start,
+                    propagating_variance_flags,
+                    false,
+                );
             }
         }
         result
@@ -1428,70 +1476,38 @@ impl Relater {
     fn reset_maybe_stack(
         &self,
         c: &mut Checker,
+        stack: &mut MaybeStack,
         maybe_start: usize,
         propagating_variance_flags: RelationComparisonResult,
         mark_all_as_succeeded: bool,
     ) {
-        let len = self.maybe_keys.borrow().len();
         if mark_all_as_succeeded {
-            for i in maybe_start..len {
-                let key = self.maybe_keys.borrow()[i];
+            // remember_relation only writes the cache and invalidates memoized
+            // answers. It never enters the relater or consults the pending keys.
+            let relation = self.relation;
+            let mut remaining = self.relation_count.get();
+            for &key in &stack.keys[maybe_start..] {
                 c.remember_relation(
-                    self.rel(),
+                    relation,
                     key,
                     RelationComparisonResult::Succeeded | propagating_variance_flags,
                 );
-                self.relation_count.set(self.relation_count.get() - 1);
+                remaining -= 1;
             }
+            self.relation_count.set(remaining);
         }
-        // `maybe_keys_set` mirrors the stack only while it is longer than MAYBE_STACK_SCAN_MAX (`maybe_stack_has`).
-        if maybe_start <= MAYBE_STACK_SCAN_MAX {
-            if len > MAYBE_STACK_SCAN_MAX {
-                self.maybe_keys_set.borrow_mut().clear();
-            }
-        } else {
-            let keys = self.maybe_keys.borrow();
-            let mut set = self.maybe_keys_set.borrow_mut();
-            for key in &keys[maybe_start..len] {
-                set.delete(key);
-            }
-        }
-        self.maybe_keys.borrow_mut().truncate(maybe_start);
-    }
-
-    /// Whether `key` is on the maybe stack: a scan while the stack is short (nearly always), the set beyond.
-    #[inline]
-    fn maybe_stack_has(&self, key: &RelationKey) -> bool {
-        let keys = self.maybe_keys.borrow();
-        if keys.len() <= MAYBE_STACK_SCAN_MAX {
-            return keys.contains(key);
-        }
-        self.maybe_keys_set.borrow().has(key)
-    }
-
-    fn maybe_stack_push(&self, key: RelationKey) {
-        let mut keys = self.maybe_keys.borrow_mut();
-        keys.push(key);
-        let mut set = self.maybe_keys_set.borrow_mut();
-        if keys.len() == MAYBE_STACK_SCAN_MAX + 1 {
-            set.m.extend(keys.iter().copied());
-        } else if keys.len() > MAYBE_STACK_SCAN_MAX {
-            set.add(key);
-        }
+        stack.truncate(maybe_start);
     }
 
     // relater.go:3212
     fn get_error_state(&self, _c: &mut Checker) -> ErrorState {
-        ErrorState {
-            error_chain: self.error_chain.get(),
-            related_info: self.related_info.borrow().clone(),
-        }
+        ErrorState { error_chain: self.error_chain.get(), related_head: self.related_head.get() }
     }
 
     // relater.go:3219
     fn restore_error_state(&self, _c: &mut Checker, e: ErrorState) {
         self.error_chain.set(e.error_chain);
-        *self.related_info.borrow_mut() = e.related_info;
+        self.related_head.set(e.related_head);
     }
 
     // relater.go:3224
@@ -1524,7 +1540,7 @@ impl Relater {
                 intersection_state,
             );
             let timing = c.census_end(span).unwrap();
-            let k = crate::workcensus::rel_kind(c, self.rel());
+            let k = self.relation as u8;
             let (sym, label) = crate::workcensus::type_identity(target);
             let census = c.census.as_mut().unwrap();
             if ((((source.id.0 as u64) << 32) | target.id.0 as u64)
@@ -1563,7 +1579,7 @@ impl Relater {
             report_errors,
             intersection_state,
         );
-        if self.rel() != c.identity_relation {
+        if self.relation != Relation::Identity {
             // The combined constraint of an intersection type is the intersection of the constraints of
             // the constituents. When an intersection type contains instantiable types with union type
             // constraints, there are situations where we need to examine the combined constraint. One is
@@ -1697,7 +1713,7 @@ impl Relater {
         variances: &[VarianceFlags],
         report_errors: bool,
         intersection_state: IntersectionState,
-        save_error_state: &ErrorState,
+        save_error_state: ErrorState,
         variance_check_failed: &mut bool,
         original_error_chain: &mut Option<P<ErrorChain>>,
     ) -> (Ternary, bool) {
@@ -1718,7 +1734,7 @@ impl Relater {
             // We elide the variance-based error elaborations, since those might not be too helpful, since we'll potentially
             // be assuming identity of the type parameter.
             *original_error_chain = None;
-            self.restore_error_state(c, save_error_state.clone());
+            self.restore_error_state(c, save_error_state);
             return (Ternary::FALSE, false);
         }
         let allow_structural_fallback =
@@ -1752,7 +1768,7 @@ impl Relater {
             // comparison unexpectedly succeeds. This can happen when the structural comparison result
             // is a Ternary.Maybe for example caused by the recursion depth limiter.
             *original_error_chain = self.error_chain.get();
-            self.restore_error_state(c, save_error_state.clone());
+            self.restore_error_state(c, save_error_state);
         }
         (Ternary::FALSE, false)
     }
@@ -1771,7 +1787,7 @@ impl Relater {
         let mut variance_check_failed = false;
         let mut original_error_chain: Option<P<ErrorChain>> = None;
         let save_error_state = self.get_error_state(c);
-        if self.rel() == c.identity_relation {
+        if self.relation == Relation::Identity {
             // We've already checked that source.flags and target.flags are identical
             if source.flags().intersects(TypeFlags::UnionOrIntersection) {
                 let mut result = self.each_type_related_to_some_type(c, source, target);
@@ -1790,16 +1806,16 @@ impl Relater {
             } else if source.flags().intersects(TypeFlags::IndexedAccess) {
                 result = self.is_related_to(
                     c,
-                    source.as_indexed_access_type().object_type.get().unwrap(),
-                    target.as_indexed_access_type().object_type.get().unwrap(),
+                    source.as_indexed_access_type().object_type.unwrap(),
+                    target.as_indexed_access_type().object_type.unwrap(),
                     RecursionFlags::Both,
                     false, /*reportErrors*/
                 );
                 if result != Ternary::FALSE {
                     result &= self.is_related_to(
                         c,
-                        source.as_indexed_access_type().index_type.get().unwrap(),
-                        target.as_indexed_access_type().index_type.get().unwrap(),
+                        source.as_indexed_access_type().index_type.unwrap(),
+                        target.as_indexed_access_type().index_type.unwrap(),
                         RecursionFlags::Both,
                         false, /*reportErrors*/
                     );
@@ -1808,23 +1824,23 @@ impl Relater {
                     }
                 }
             } else if source.flags().intersects(TypeFlags::Conditional) {
-                if source.as_conditional_type().root.get().unwrap().is_distributive.get()
-                    == target.as_conditional_type().root.get().unwrap().is_distributive.get()
+                if source.as_conditional_type().root.unwrap().is_distributive
+                    == target.as_conditional_type().root.unwrap().is_distributive
                 {
                     let s = c.get_non_distributed_conditional_type(source);
                     let t = c.get_non_distributed_conditional_type(target);
                     result = self.is_related_to(
                         c,
-                        s.as_conditional_type().check_type.get().unwrap(),
-                        t.as_conditional_type().check_type.get().unwrap(),
+                        s.as_conditional_type().check_type.unwrap(),
+                        t.as_conditional_type().check_type.unwrap(),
                         RecursionFlags::Both,
                         false, /*reportErrors*/
                     );
                     if result != Ternary::FALSE {
                         result &= self.is_related_to(
                             c,
-                            s.as_conditional_type().extends_type.get().unwrap(),
-                            t.as_conditional_type().extends_type.get().unwrap(),
+                            s.as_conditional_type().extends_type.unwrap(),
+                            t.as_conditional_type().extends_type.unwrap(),
                             RecursionFlags::Both,
                             false, /*reportErrors*/
                         );
@@ -1858,16 +1874,16 @@ impl Relater {
             } else if source.flags().intersects(TypeFlags::Substitution) {
                 result = self.is_related_to(
                     c,
-                    source.as_substitution_type().base_type.get().unwrap(),
-                    target.as_substitution_type().base_type.get().unwrap(),
+                    source.as_substitution_type().base_type.unwrap(),
+                    target.as_substitution_type().base_type.unwrap(),
                     RecursionFlags::Both,
                     false, /*reportErrors*/
                 );
                 if result != Ternary::FALSE {
                     result &= self.is_related_to(
                         c,
-                        source.as_substitution_type().constraint.get().unwrap(),
-                        target.as_substitution_type().constraint.get().unwrap(),
+                        source.as_substitution_type().constraint.unwrap(),
+                        target.as_substitution_type().constraint.unwrap(),
                         RecursionFlags::Both,
                         false, /*reportErrors*/
                     );
@@ -1903,8 +1919,8 @@ impl Relater {
             {
                 return self.is_related_to(
                     c,
-                    source.as_string_mapping_type().target.get().unwrap(),
-                    target.as_string_mapping_type().target.get().unwrap(),
+                    source.as_string_mapping_type().target.unwrap(),
+                    target.as_string_mapping_type().target.unwrap(),
                     RecursionFlags::Both,
                     false, /*reportErrors*/
                 );
@@ -1979,7 +1995,7 @@ impl Relater {
                 variances,
                 report_errors,
                 intersection_state,
-                &save_error_state,
+                save_error_state,
                 &mut variance_check_failed,
                 &mut original_error_chain,
             );
@@ -1989,9 +2005,7 @@ impl Relater {
         }
         // For a generic type T and a type U that is assignable to T, [...U] is assignable to T, U is assignable to readonly [...T],
         // and U is assignable to [...T] when U is constrained to a mutable array or tuple type.
-        if is_single_element_generic_tuple_type(source)
-            && !source.target_tuple_type().readonly.get()
-        {
+        if is_single_element_generic_tuple_type(source) && !source.target_tuple_type().readonly {
             let element = c.get_type_arguments(source)[0];
             result = self.is_related_to(
                 c,
@@ -2005,7 +2019,7 @@ impl Relater {
             }
         }
         if is_single_element_generic_tuple_type(target)
-            && (target.target_tuple_type().readonly.get() || {
+            && (target.target_tuple_type().readonly || {
                 let base = c.get_base_constraint_or_type(source);
                 c.is_mutable_array_or_tuple(base)
             })
@@ -2056,7 +2070,7 @@ impl Relater {
                     return result;
                 }
             }
-            if self.rel() == c.comparable_relation
+            if self.relation == Relation::Comparable
                 && source.flags().intersects(TypeFlags::TypeParameter)
             {
                 // This is a carve-out in comparability to essentially forbid comparing a type parameter with another type parameter
@@ -2082,16 +2096,16 @@ impl Relater {
                 // A type S[K] is related to a type T[J] if S is related to T and K is related to J.
                 result = self.is_related_to(
                     c,
-                    source.as_indexed_access_type().object_type.get().unwrap(),
-                    target.as_indexed_access_type().object_type.get().unwrap(),
+                    source.as_indexed_access_type().object_type.unwrap(),
+                    target.as_indexed_access_type().object_type.unwrap(),
                     RecursionFlags::Both,
                     report_errors,
                 );
                 if result != Ternary::FALSE {
                     result &= self.is_related_to(
                         c,
-                        source.as_indexed_access_type().index_type.get().unwrap(),
-                        target.as_indexed_access_type().index_type.get().unwrap(),
+                        source.as_indexed_access_type().index_type.unwrap(),
+                        target.as_indexed_access_type().index_type.unwrap(),
                         RecursionFlags::Both,
                         report_errors,
                     );
@@ -2105,9 +2119,9 @@ impl Relater {
             }
             // A type S is related to a type T[K] if S is related to C, where C is the base
             // constraint of T[K] for writing.
-            if self.rel() == c.assignable_relation || self.rel() == c.comparable_relation {
-                let object_type = target.as_indexed_access_type().object_type.get().unwrap();
-                let index_type = target.as_indexed_access_type().index_type.get().unwrap();
+            if self.relation == Relation::Assignable || self.relation == Relation::Comparable {
+                let object_type = target.as_indexed_access_type().object_type.unwrap();
+                let index_type = target.as_indexed_access_type().index_type.unwrap();
                 let base_object_type = c.get_base_constraint_or_type(object_type);
                 let base_index_type = c.get_base_constraint_or_type(index_type);
                 if !c.is_generic_object_type(base_object_type)
@@ -2129,7 +2143,7 @@ impl Relater {
                     if let Some(constraint) = constraint {
                         if report_errors && original_error_chain.is_some() {
                             // create a new chain for the constraint error
-                            self.restore_error_state(c, save_error_state.clone());
+                            self.restore_error_state(c, save_error_state);
                         }
                         result = self.is_related_to_ex(
                             c,
@@ -2159,13 +2173,13 @@ impl Relater {
                 original_error_chain = None;
             }
         } else if target.flags().intersects(TypeFlags::Index) {
-            let target_type = target.as_index_type().target.get().unwrap();
+            let target_type = target.as_index_type().target.unwrap();
             // A keyof S is related to a keyof T if T is related to S.
             if source.flags().intersects(TypeFlags::Index) {
                 result = self.is_related_to(
                     c,
                     target_type,
-                    source.as_index_type().target.get().unwrap(),
+                    source.as_index_type().target.unwrap(),
                     RecursionFlags::Both,
                     false, /*reportErrors*/
                 );
@@ -2198,7 +2212,7 @@ impl Relater {
                     // related to other types.
                     let index_type = c.get_index_type_ex(
                         constraint,
-                        target.as_index_type().index_flags.get() | IndexFlags::NoReducibleCheck,
+                        target.as_index_type().index_flags | IndexFlags::NoReducibleCheck,
                     );
                     if self.is_related_to(
                         c,
@@ -2247,11 +2261,11 @@ impl Relater {
         } else if target.flags().intersects(TypeFlags::Conditional) {
             // If we reach 10 levels of nesting for the same conditional type, assume it is an infinitely expanding recursive
             // conditional type and bail out with a Ternary.Maybe result.
-            if c.is_deeply_nested_on_stack(target, &self.target_stack.borrow(), 10) {
+            if c.is_deeply_nested_on_stack(target, &mut self.stacks.borrow_mut().target, 10) {
                 return Ternary::MAYBE;
             }
             let target_conditional = target.as_conditional_type();
-            let root = target_conditional.root.get().unwrap();
+            let root = target_conditional.root.unwrap();
             // We check for a relationship to a conditional type target only when the conditional type has no
             // 'infer' positions, is not distributive or is distributive but doesn't reference the check type
             // parameter in either of the result types, and the source isn't an instantiation of the same
@@ -2259,24 +2273,21 @@ impl Relater {
             if root.infer_type_parameters.get().is_empty()
                 && !c.is_distribution_dependent(root)
                 && !(source.flags().intersects(TypeFlags::Conditional)
-                    && source.as_conditional_type().root.get() == Some(root))
+                    && source.as_conditional_type().root == Some(root))
             {
                 // Check if the conditional is always true or always false but still deferred for distribution purposes.
                 let skip_true = {
-                    let check = c
-                        .get_permissive_instantiation(target_conditional.check_type.get().unwrap());
-                    let extends = c.get_permissive_instantiation(
-                        target_conditional.extends_type.get().unwrap(),
-                    );
+                    let check =
+                        c.get_permissive_instantiation(target_conditional.check_type.unwrap());
+                    let extends =
+                        c.get_permissive_instantiation(target_conditional.extends_type.unwrap());
                     !c.is_type_assignable_to(check, extends)
                 };
                 let skip_false = !skip_true && {
-                    let check = c.get_restrictive_instantiation(
-                        target_conditional.check_type.get().unwrap(),
-                    );
-                    let extends = c.get_restrictive_instantiation(
-                        target_conditional.extends_type.get().unwrap(),
-                    );
+                    let check =
+                        c.get_restrictive_instantiation(target_conditional.check_type.unwrap());
+                    let extends =
+                        c.get_restrictive_instantiation(target_conditional.extends_type.unwrap());
                     c.is_type_assignable_to(check, extends)
                 };
                 // TODO: Find a nice way to include potential conditional type breakdowns in error output, if they seem good (they usually don't)
@@ -2316,7 +2327,7 @@ impl Relater {
             }
         } else if target.flags().intersects(TypeFlags::TemplateLiteral) {
             if source.flags().intersects(TypeFlags::TemplateLiteral) {
-                if self.rel() == c.comparable_relation {
+                if self.relation == Relation::Comparable {
                     if checker::Checker::template_literal_types_definitely_unrelated(
                         source.as_template_literal_type(),
                         target.as_template_literal_type(),
@@ -2329,11 +2340,10 @@ impl Relater {
                 // For example, `foo-${number}` is related to `foo-${string}` even though number isn't related to string.
                 c.instantiate_type(source, Some(c.report_unreliable_mapper));
             }
-            let r = self.as_p();
             if c.is_type_matched_by_template_literal_type(
                 source,
                 target.as_template_literal_type(),
-                r.worker_comparer(),
+                self.comparer(IntersectionState::None),
             ) {
                 return Ternary::TRUE;
             }
@@ -2343,7 +2353,7 @@ impl Relater {
             {
                 return Ternary::TRUE;
             }
-        } else if c.is_generic_mapped_type(target) && self.rel() != c.identity_relation {
+        } else if c.is_generic_mapped_type(target) && self.relation != Relation::Identity {
             // Check if source type `S` is related to target type `{ [P in Q]: T }` or `{ [P in Q as R]: T}`.
             let keys_remapped = target
                 .as_mapped_type()
@@ -2360,8 +2370,8 @@ impl Relater {
                 // source `S` is related to target if `T` = `S`, i.e. `S` is related to `{ [P in Q]: S[P] }`.
                 if !keys_remapped
                     && template_type.flags().intersects(TypeFlags::IndexedAccess)
-                    && template_type.as_indexed_access_type().object_type.get() == Some(source)
-                    && template_type.as_indexed_access_type().index_type.get()
+                    && template_type.as_indexed_access_type().object_type == Some(source)
+                    && template_type.as_indexed_access_type().index_type
                         == Some(c.get_type_parameter_from_mapped_type(target))
                 {
                     return Ternary::TRUE;
@@ -2406,17 +2416,13 @@ impl Relater {
                             c.extract_types_of_kind(template_type, !TypeFlags::Nullable);
                         if !keys_remapped
                             && non_null_component.flags().intersects(TypeFlags::IndexedAccess)
-                            && non_null_component.as_indexed_access_type().index_type.get()
+                            && non_null_component.as_indexed_access_type().index_type
                                 == Some(type_parameter)
                         {
                             result = self.is_related_to(
                                 c,
                                 source,
-                                non_null_component
-                                    .as_indexed_access_type()
-                                    .object_type
-                                    .get()
-                                    .unwrap(),
+                                non_null_component.as_indexed_access_type().object_type.unwrap(),
                                 RecursionFlags::Target,
                                 report_errors,
                             );
@@ -2459,7 +2465,7 @@ impl Relater {
                         }
                     }
                     original_error_chain = self.error_chain.get();
-                    self.restore_error_state(c, save_error_state.clone());
+                    self.restore_error_state(c, save_error_state);
                 }
             }
         }
@@ -2508,11 +2514,11 @@ impl Relater {
                     // For an indexed access type { [P in K]: E}[X], above we have already explored an instantiation of E with X
                     // substituted for P. We also want to explore type { [P in K]: E }[C], where C is the constraint of X.
                     let index_constraint = c.get_constraint_of_type(
-                        source.as_indexed_access_type().index_type.get().unwrap(),
+                        source.as_indexed_access_type().index_type.unwrap(),
                     );
                     if let Some(index_constraint) = index_constraint {
                         let indexed_access = c.get_indexed_access_type(
-                            source.as_indexed_access_type().object_type.get().unwrap(),
+                            source.as_indexed_access_type().object_type.unwrap(),
                             index_constraint,
                         );
                         result = self.is_related_to(
@@ -2529,12 +2535,10 @@ impl Relater {
                 }
             }
         } else if source.flags().intersects(TypeFlags::Index) {
-            let source_index_target = source.as_index_type().target.get().unwrap();
-            let is_deferred_mapped_index =
-                c.should_defer_index_type(
-                    source_index_target,
-                    source.as_index_type().index_flags.get(),
-                ) && source_index_target.object_flags().intersects(ObjectFlags::Mapped);
+            let source_index_target = source.as_index_type().target.unwrap();
+            let is_deferred_mapped_index = c
+                .should_defer_index_type(source_index_target, source.as_index_type().index_flags)
+                && source_index_target.object_flags().intersects(ObjectFlags::Mapped);
             result = self.is_related_to(
                 c,
                 c.string_number_symbol_type,
@@ -2577,7 +2581,7 @@ impl Relater {
         } else if source.flags().intersects(TypeFlags::Conditional) {
             // If we reach 10 levels of nesting for the same conditional type, assume it is an infinitely expanding recursive
             // conditional type and bail out with a Ternary.Maybe result.
-            if c.is_deeply_nested_on_stack(source, &self.source_stack.borrow(), 10) {
+            if c.is_deeply_nested_on_stack(source, &mut self.stacks.borrow_mut().source, 10) {
                 return Ternary::MAYBE;
             }
             if target.flags().intersects(TypeFlags::Conditional) {
@@ -2591,22 +2595,20 @@ impl Relater {
                 // and Y1 is related to Y2.
                 let source_conditional = s.as_conditional_type();
                 let target_conditional = t.as_conditional_type();
-                let source_params =
-                    source_conditional.root.get().unwrap().infer_type_parameters.get();
-                let mut source_extends = source_conditional.extends_type.get().unwrap();
+                let source_params = source_conditional.root.unwrap().infer_type_parameters.get();
+                let mut source_extends = source_conditional.extends_type.unwrap();
                 let mut mapper: Option<P<TypeMapper>> = None;
                 if !source_params.is_empty() {
                     // If the source has infer type parameters, we instantiate them in the context of the target
-                    let r = self.as_p();
                     let ctx = checker::Checker::new_inference_context(
                         source_params,
                         None, /*signature*/
                         InferenceFlags::None,
-                        Some(r.worker_comparer()),
+                        Some(self.comparer(IntersectionState::None)),
                     );
                     c.infer_types(
                         ctx.inferences.get(),
-                        target_conditional.extends_type.get().unwrap(),
+                        target_conditional.extends_type.unwrap(),
                         source_extends,
                         InferencePriority::NO_CONSTRAINTS | InferencePriority::ALWAYS_STRICT,
                         false,
@@ -2614,23 +2616,21 @@ impl Relater {
                     source_extends = c.instantiate_type(source_extends, ctx.mapper());
                     mapper = ctx.mapper();
                 }
-                if c.is_type_identical_to(
-                    source_extends,
-                    target_conditional.extends_type.get().unwrap(),
-                ) && (self.is_related_to(
-                    c,
-                    source_conditional.check_type.get().unwrap(),
-                    target_conditional.check_type.get().unwrap(),
-                    RecursionFlags::Both,
-                    false,
-                ) != Ternary::FALSE
-                    || self.is_related_to(
+                if c.is_type_identical_to(source_extends, target_conditional.extends_type.unwrap())
+                    && (self.is_related_to(
                         c,
-                        target_conditional.check_type.get().unwrap(),
-                        source_conditional.check_type.get().unwrap(),
+                        source_conditional.check_type.unwrap(),
+                        target_conditional.check_type.unwrap(),
                         RecursionFlags::Both,
                         false,
-                    ) != Ternary::FALSE)
+                    ) != Ternary::FALSE
+                        || self.is_related_to(
+                            c,
+                            target_conditional.check_type.unwrap(),
+                            source_conditional.check_type.unwrap(),
+                            RecursionFlags::Both,
+                            false,
+                        ) != Ternary::FALSE)
                 {
                     let source_true = c.get_true_type_from_conditional_type(s);
                     let source_true = c.instantiate_type(source_true, mapper);
@@ -2679,7 +2679,7 @@ impl Relater {
                 let distributive_constraint =
                     c.get_constraint_of_distributive_conditional_type(source);
                 if let Some(distributive_constraint) = distributive_constraint {
-                    self.restore_error_state(c, save_error_state.clone());
+                    self.restore_error_state(c, save_error_state);
                     result = self.is_related_to(
                         c,
                         distributive_constraint,
@@ -2719,8 +2719,8 @@ impl Relater {
                 }
                 result = self.is_related_to(
                     c,
-                    source.as_string_mapping_type().target.get().unwrap(),
-                    target.as_string_mapping_type().target.get().unwrap(),
+                    source.as_string_mapping_type().target.unwrap(),
+                    target.as_string_mapping_type().target.unwrap(),
                     RecursionFlags::Both,
                     report_errors,
                 );
@@ -2744,8 +2744,8 @@ impl Relater {
             }
         } else {
             // An empty object type is related to any mapped type that includes a '?' modifier.
-            if self.rel() != c.subtype_relation
-                && self.rel() != c.strict_subtype_relation
+            if self.relation != Relation::Subtype
+                && self.relation != Relation::StrictSubtype
                 && is_partial_mapped_type(target)
                 && c.is_empty_object_type(source)
             {
@@ -2761,7 +2761,7 @@ impl Relater {
                 return Ternary::FALSE;
             }
             let source_is_primitive = source.flags().intersects(TypeFlags::Primitive);
-            if self.rel() != c.identity_relation {
+            if self.relation != Relation::Identity {
                 source = c.get_apparent_type(source);
             } else if c.is_generic_mapped_type(source) {
                 return Ternary::FALSE;
@@ -2797,7 +2797,7 @@ impl Relater {
                     variances,
                     report_errors,
                     intersection_state,
-                    &save_error_state,
+                    save_error_state,
                     &mut variance_check_failed,
                     &mut original_error_chain,
                 );
@@ -2809,7 +2809,7 @@ impl Relater {
                     && every_type(c, source, super::checker::Checker::is_array_or_tuple_type)
                     || every_type(c, source, |_, t| is_mutable_tuple_type(t)))
             {
-                if self.rel() != c.identity_relation {
+                if self.relation != Relation::Identity {
                     let source_index_type =
                         c.get_index_type_of_type_ex(source, c.number_type, c.any_type);
                     let target_index_type =
@@ -2839,7 +2839,8 @@ impl Relater {
                         report_errors,
                     );
                 }
-            } else if (self.rel() == c.subtype_relation || self.rel() == c.strict_subtype_relation)
+            } else if (self.relation == Relation::Subtype
+                || self.relation == Relation::StrictSubtype)
                 && c.is_empty_object_type(target)
                 && target.object_flags().intersects(ObjectFlags::FreshLiteral)
                 && !c.is_empty_object_type(source)
@@ -2942,7 +2943,7 @@ impl Relater {
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
-        if sources.len() != targets.len() && self.rel() == c.identity_relation {
+        if sources.len() != targets.len() && self.relation == Relation::Identity {
             return Ternary::FALSE;
         }
         let length = sources.len().min(targets.len());
@@ -2965,7 +2966,7 @@ impl Relater {
                     // Even an `Unmeasurable` variance works out without a structural check if the source and target are _identical_.
                     // We can't simply assume invariance, because `Unmeasurable` marks nonlinear relations, for example, a relation tainted by
                     // the `-?` modifier in a mapped type (where, no matter how the inputs are related, the outputs still might not be)
-                    if self.rel() == c.identity_relation {
+                    if self.relation == Relation::Identity {
                         related = self.is_related_to(
                             c,
                             s,
@@ -3072,10 +3073,10 @@ impl Relater {
         target: P<Type>,
         report_errors: bool,
     ) -> Ternary {
-        let modifiers_related = self.rel() == c.comparable_relation
-            || self.rel() == c.identity_relation
+        let modifiers_related = self.relation == Relation::Comparable
+            || self.relation == Relation::Identity
                 && get_mapped_type_modifiers(source) == get_mapped_type_modifiers(target)
-            || self.rel() != c.identity_relation
+            || self.relation != Relation::Identity
                 && c.get_combined_mapped_type_optionality(source)
                     <= c.get_combined_mapped_type_optionality(target);
         if modifiers_related {
@@ -3196,7 +3197,8 @@ impl Relater {
                     }
                     // We compare the source property to the target in the context of a single discriminant type.
                     let combination_type = combination[i];
-                    let skip_optional = c.strict_null_checks || self.rel() == c.comparable_relation;
+                    let skip_optional =
+                        c.strict_null_checks || self.relation == Relation::Comparable;
                     let related = self.property_related_to(
                         c,
                         source,
@@ -3292,38 +3294,32 @@ impl Relater {
         optionals_only: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
-        if self.rel() == c.identity_relation {
+        if self.relation == Relation::Identity {
             return self.properties_identical_to(c, source, target, excluded_properties);
         }
         let mut result = Ternary::TRUE;
         if is_tuple_type(target) {
             if c.is_array_or_tuple_type(source) {
-                if !target.target_tuple_type().readonly.get()
+                if !target.target_tuple_type().readonly
                     && (c.is_readonly_array_type(source)
-                        || is_tuple_type(source) && source.target_tuple_type().readonly.get())
+                        || is_tuple_type(source) && source.target_tuple_type().readonly)
                 {
                     return Ternary::FALSE;
                 }
                 let source_arity = checker::Checker::get_type_reference_arity(source);
                 let target_arity = checker::Checker::get_type_reference_arity(target);
                 let source_rest = if is_tuple_type(source) {
-                    source.target_tuple_type().combined_flags.get().intersects(ElementFlags::Rest)
+                    source.target_tuple_type().combined_flags.intersects(ElementFlags::Rest)
                 } else {
                     true
                 };
                 let target_has_rest_element =
-                    target.target_tuple_type().combined_flags.get().intersects(ElementFlags::Rest);
-                let target_has_variable_element = target
-                    .target_tuple_type()
-                    .combined_flags
-                    .get()
-                    .intersects(ElementFlags::Variable);
-                let source_min_length = if is_tuple_type(source) {
-                    source.target_tuple_type().min_length.get()
-                } else {
-                    0
-                };
-                let target_min_length = target.target_tuple_type().min_length.get();
+                    target.target_tuple_type().combined_flags.intersects(ElementFlags::Rest);
+                let target_has_variable_element =
+                    target.target_tuple_type().combined_flags.intersects(ElementFlags::Variable);
+                let source_min_length =
+                    if is_tuple_type(source) { source.target_tuple_type().min_length() } else { 0 };
+                let target_min_length = target.target_tuple_type().min_length();
                 if !source_rest && source_arity < target_min_length {
                     if report_errors {
                         self.report_error(
@@ -3361,9 +3357,9 @@ impl Relater {
                 let source_type_arguments = c.get_type_arguments(source);
                 let target_type_arguments = c.get_type_arguments(target);
                 let target_start_count =
-                    get_start_element_count(target.target_tuple_type(), ElementFlags::NonRest);
+                    get_start_element_count(&target.target_tuple_type(), ElementFlags::NonRest);
                 let target_end_count =
-                    get_end_element_count(target.target_tuple_type(), ElementFlags::NonRest);
+                    get_end_element_count(&target.target_tuple_type(), ElementFlags::NonRest);
                 let mut can_exclude_discriminants = !excluded_properties.is_empty();
                 for (source_position, &source_type_argument) in
                     source_type_arguments.iter().enumerate().take(source_arity)
@@ -3469,12 +3465,12 @@ impl Relater {
                 }
                 return result;
             }
-            if target.target_tuple_type().combined_flags.get().intersects(ElementFlags::Variable) {
+            if target.target_tuple_type().combined_flags.intersects(ElementFlags::Variable) {
                 return Ternary::FALSE;
             }
         }
-        let require_optional_properties = (self.rel() == c.subtype_relation
-            || self.rel() == c.strict_subtype_relation)
+        let require_optional_properties = (self.relation == Relation::Subtype
+            || self.relation == Relation::StrictSubtype)
             && !is_object_literal_type(source)
             && !c.is_empty_array_literal_type(source)
             && !is_tuple_type(source);
@@ -3590,20 +3586,38 @@ impl Relater {
         for (i, target_prop) in
             exclude_properties(properties, excluded_properties).iter().copied().enumerate()
         {
-            let related = self.target_property_related(
-                c,
-                source,
-                resolved_source.as_ref(),
-                target,
-                target_prop,
-                numeric_names_only,
-                optionals_only,
-                report_errors,
-                intersection_state,
-                found.get(i),
-            );
-            if related == Ternary::FALSE {
-                return Ternary::FALSE;
+            let name = target_prop.name();
+            if !target_prop.flags().intersects(SymbolFlags::Prototype)
+                && (!numeric_names_only || jsnum::is_numeric_literal_name(name) || name == "length")
+                && (!optionals_only || target_prop.flags().intersects(SymbolFlags::Optional))
+            {
+                let source_prop = match found.get(i) {
+                    Some(&Some(source_prop)) => source_prop,
+                    _ => match &resolved_source {
+                        Some(resolved_source) => c.get_resolved_property(resolved_source, name),
+                        None => c.get_property_of_type(source, name),
+                    },
+                };
+                if let Some(source_prop) = source_prop
+                    && source_prop != target_prop
+                {
+                    let skip_optional = self.relation == Relation::Comparable;
+                    let related = self.property_related_to(
+                        c,
+                        source,
+                        target,
+                        source_prop,
+                        target_prop,
+                        super::checker::Checker::get_non_missing_type_of_symbol,
+                        report_errors,
+                        intersection_state,
+                        skip_optional,
+                    );
+                    if related == Ternary::FALSE {
+                        return Ternary::FALSE;
+                    }
+                    result &= related;
+                }
             }
             result &= related;
         }
@@ -3795,7 +3809,7 @@ impl Relater {
         // from deciding which type "wins" in union subtype reduction.
         // They're still assignable to one another, since `readonly` doesn't affect assignability.
         // This is only applied during the strictSubtypeRelation -- currently used in subtype reduction
-        if self.rel() == c.strict_subtype_relation
+        if self.relation == Relation::StrictSubtype
             && c.is_readonly_symbol(source_prop)
             && !c.is_readonly_symbol(target_prop)
         {
@@ -3865,7 +3879,7 @@ impl Relater {
         let effective_target =
             c.add_optionality_ex(non_missing_target, false /*isProperty*/, target_is_optional);
         // source could resolve to `any` and that's not related to `unknown` target under strict subtype relation
-        if effective_target.flags().intersects(if self.rel() == c.strict_subtype_relation {
+        if effective_target.flags().intersects(if self.relation == Relation::StrictSubtype {
             TypeFlags::Any
         } else {
             TypeFlags::AnyOrUnknown
@@ -3931,7 +3945,7 @@ impl Relater {
                     &diagnostics::X_0_IS_DECLARED_HERE,
                     &[&prop_name],
                 );
-                self.related_info.borrow_mut().push(diagnostic);
+                self.push_related_info(diagnostic);
             }
         } else if self
             .try_elaborate_array_like_errors(c, source, target, false /*reportErrors*/)
@@ -3972,7 +3986,7 @@ impl Relater {
          * - If the source an array then skip property elaborations if the target is a tuple.
          */
         if is_tuple_type(source) {
-            if source.target_tuple_type().readonly.get() && c.is_mutable_array_or_tuple(target) {
+            if source.target_tuple_type().readonly && c.is_mutable_array_or_tuple(target) {
                 if report_errors {
                     let source_string = c.type_to_string_exported(source);
                     let target_string = c.type_to_string_exported(target);
@@ -4065,7 +4079,7 @@ impl Relater {
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
-        if self.rel() == c.identity_relation {
+        if self.relation == Relation::Identity {
             return self.signatures_identical_to(c, source, target, kind);
         }
         // With respect to signatures, the anyFunctionType wildcard is a subtype of every other function type.
@@ -4136,7 +4150,7 @@ impl Relater {
             // in the context of the target signature before checking the relationship. Ideally we'd do
             // this regardless of the number of signatures, but the potential costs are prohibitive due
             // to the quadratic nature of the logic below.
-            let erase_generics = self.rel() == c.comparable_relation;
+            let erase_generics = self.relation == Relation::Comparable;
             result = self.signature_related_to(
                 c,
                 source_signatures[0],
@@ -4236,9 +4250,9 @@ impl Relater {
         intersection_state: IntersectionState,
     ) -> Ternary {
         let mut check_mode = SignatureCheckMode::None;
-        if self.rel() == c.subtype_relation {
+        if self.relation == Relation::Subtype {
             check_mode = SignatureCheckMode::StrictTopSignature;
-        } else if self.rel() == c.strict_subtype_relation {
+        } else if self.relation == Relation::StrictSubtype {
             check_mode = SignatureCheckMode::StrictTopSignature | SignatureCheckMode::StrictArity;
         }
         let mut source = source;
@@ -4247,30 +4261,7 @@ impl Relater {
             source = c.get_erased_signature(source);
             target = c.get_erased_signature(target);
         }
-        let cached = self
-            .signature_comparers
-            .borrow()
-            .iter()
-            .find(|e| e.0 == intersection_state)
-            .map(|e| e.1);
-        let is_related_to_worker = if let Some(f) = cached {
-            f
-        } else {
-            let r = self.as_p();
-            let f = type_comparer(move |c, source, target, report_errors| {
-                r.is_related_to_ex(
-                    c,
-                    source,
-                    target,
-                    RecursionFlags::Both,
-                    report_errors,
-                    None, /*headMessage*/
-                    intersection_state,
-                )
-            });
-            self.signature_comparers.borrow_mut().push((intersection_state, f));
-            f
-        };
+        let is_related_to_worker = self.comparer(intersection_state);
         let mut reporter = |c: &mut Checker, message: &'static Message, args: &[&dyn Display]| {
             self.report_error(c, message, args);
         };
@@ -4326,7 +4317,7 @@ impl Relater {
         report_errors: bool,
         intersection_state: IntersectionState,
     ) -> Ternary {
-        if self.rel() == c.identity_relation {
+        if self.relation == Relation::Identity {
             return self.index_signatures_identical_to(c, source, target);
         }
         let index_infos = c.get_index_infos_of_type(target);
@@ -4334,7 +4325,7 @@ impl Relater {
         let target_has_string_index = index_infos.iter().any(|info| info.key_type() == string_type);
         let mut result = Ternary::TRUE;
         result = match index_infos.iter().try_fold(result, |mut result, &target_info| {
-            let related = if self.rel() != c.strict_subtype_relation
+            let related = if self.relation != Relation::StrictSubtype
                 && !source_is_primitive
                 && target_has_string_index
                 && target_info.value_type().flags().intersects(TypeFlags::Any)
@@ -4393,7 +4384,7 @@ impl Relater {
         // only fresh object literals are considered to have inferred index signatures. This ensures { [x: string]: xxx } <: {} but
         // not vice-versa. Without this rule, those types would be mutual strict subtypes.
         if !intersection_state.intersects(IntersectionState::Source)
-            && (self.rel() != c.strict_subtype_relation
+            && (self.relation != Relation::StrictSubtype
                 || source.object_flags().intersects(ObjectFlags::FreshLiteral))
             && c.is_object_type_with_inferable_index(source)
         {
@@ -4707,7 +4698,7 @@ impl Relater {
                     Some(&diagnostics::THIS_TYPE_PARAMETER_MIGHT_NEED_AN_EXTENDS_0_CONSTRAINT),
                     &[&target_constraint_string],
                 );
-                self.related_info.borrow_mut().push(diagnostic);
+                self.push_related_info(diagnostic);
             }
         }
     }
@@ -4736,7 +4727,7 @@ impl Relater {
         let target_flags = if target.flags().intersects(TypeFlags::IndexedAccess)
             && !source.flags().intersects(TypeFlags::IndexedAccess)
         {
-            target.as_indexed_access_type().object_type.get().unwrap().flags()
+            target.as_indexed_access_type().object_type.unwrap().flags()
         } else {
             target.flags()
         };
@@ -4769,7 +4760,7 @@ impl Relater {
         }
         let message: &'static Message = match message {
             None => {
-                if self.rel() == c.comparable_relation {
+                if self.relation == Relation::Comparable {
                     &diagnostics::TYPE_0_IS_NOT_COMPARABLE_TO_TYPE_1
                 } else if source_type == target_type {
                     &diagnostics::TYPE_0_IS_NOT_ASSIGNABLE_TO_TYPE_1_TWO_DIFFERENT_TYPES_WITH_THIS_NAME_EXIST_BUT_THEY_ARE_UNRELATED
@@ -5045,9 +5036,9 @@ impl Checker {
 
     // relater.go:5026
     fn is_distribution_dependent(&mut self, root: P<ConditionalRoot>) -> bool {
-        let check_type = root.check_type.get().unwrap();
-        let node = root.node.get().unwrap().as_conditional_type_node();
-        root.is_distributive.get()
+        let check_type = root.check_type.unwrap();
+        let node = root.node.as_ref().unwrap().as_conditional_type_node();
+        root.is_distributive
             && (self.is_type_parameter_possibly_referenced(check_type, node.true_type)
                 || self.is_type_parameter_possibly_referenced(check_type, node.false_type))
     }

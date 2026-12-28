@@ -22,9 +22,9 @@ struct ImportRequireStatements {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_es_module_transformer(opts: &TransformOptions) -> Option<P<Transformer>> {
+pub fn new_es_module_transformer(opts: &TransformOptions) -> Option<TransformerHandle> {
     let compiler_options = opts.compiler_options;
-    let tx = P::new(ESModuleTransformer {
+    let tx = Rc::new(ESModuleTransformer {
         base: Transformer::default(),
         compiler_options,
         get_emit_module_format_of_file: Rc::clone(&opts.get_emit_module_format_of_file),
@@ -34,18 +34,15 @@ pub fn new_es_module_transformer(opts: &TransformOptions) -> Option<P<Transforme
         content_mapper_extension_for_file_name: opts.content_mapper_extension_for_file_name.clone(),
         use_case_sensitive_file_names: opts.use_case_sensitive_file_names,
     });
-    Some(tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)),
-        Some(opts.context),
-    ))
+    Some(tx.base.new_transformer(&tx, ESModuleTransformer::visit, Rc::clone(&opts.context)))
 }
 
 impl ESModuleTransformer {
-    fn emit_context(&self) -> P<EmitContext> {
+    fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &'static printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory {
         self.base.factory()
     }
 
@@ -86,7 +83,7 @@ impl ESModuleTransformer {
 
         let external_helpers_import_declaration =
             create_external_helpers_import_declaration_if_needed(
-                emit_context,
+                &emit_context,
                 result,
                 &self.compiler_options,
                 (self.get_emit_module_format_of_file)(node),
@@ -145,7 +142,7 @@ impl ESModuleTransformer {
         }
         let n = node.as_import_declaration();
         let updated_module_specifier = rewrite_module_specifier(
-            self.emit_context(),
+            &self.emit_context(),
             Some(n.module_specifier),
             &self.compiler_options,
             &self.content_mapper_extension_rewrites,
@@ -255,7 +252,7 @@ impl ESModuleTransformer {
         let f = self.factory();
         let mut v = self.visitor();
         let updated_module_specifier = rewrite_module_specifier(
-            self.emit_context(),
+            &self.emit_context(),
             Some(module_specifier),
             &self.compiler_options,
             &self.content_mapper_extension_rewrites,
@@ -344,7 +341,7 @@ impl ESModuleTransformer {
         let first = n.arguments.nodes()[0];
         let argument = if ast::is_string_literal_like(first) {
             rewrite_module_specifier(
-                self.emit_context(),
+                &self.emit_context(),
                 Some(first),
                 &self.compiler_options,
                 &self.content_mapper_extension_rewrites,
@@ -400,7 +397,7 @@ impl ESModuleTransformer {
         if let Some(module_name) = module_name {
             args.push(
                 rewrite_module_specifier(
-                    emit_context,
+                    &emit_context,
                     Some(module_name),
                     &self.compiler_options,
                     &self.content_mapper_extension_rewrites,

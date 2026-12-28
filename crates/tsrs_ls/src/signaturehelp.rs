@@ -99,7 +99,7 @@ impl LanguageService {
         &self,
         ctx: &Context,
         position: u32,
-        program: &'static Program,
+        program: &Program,
         source_file: P<SourceFile>,
         context: Option<&lsproto::SignatureHelpContext>,
     ) -> Option<lsproto::SignatureHelp> {
@@ -288,7 +288,7 @@ fn get_type_help_item(
     c: &mut Checker,
 ) -> SignatureInformationBuilder {
     let emit_context = printer::new_emit_context();
-    let builder = checker::new_node_builder(c, emit_context);
+    let builder = checker::new_node_builder(c, std::rc::Rc::clone(&emit_context));
     let mut printer = printer::new_printer(
         PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
         printer::PrintHandlers::default(),
@@ -301,7 +301,7 @@ fn get_type_help_item(
             type_param,
             source_file,
             enclosing_declaration,
-            builder,
+            &builder,
             c,
             &mut printer,
         )
@@ -339,7 +339,7 @@ impl LanguageService {
         &self,
         ctx: &Context,
         argument_info: &ArgumentListInfo,
-        program: &'static Program,
+        program: &Program,
         c: &mut Checker,
     ) -> Option<lsproto::SignatureHelp> {
         if argument_info.invocation.contextual_invocation.is_some() {
@@ -642,7 +642,7 @@ impl LanguageService {
                 source_file,
                 doc_format,
                 vs_capability,
-                emit_context,
+                std::rc::Rc::clone(&emit_context),
             )
         } else {
             self.item_info_for_parameters(
@@ -652,7 +652,7 @@ impl LanguageService {
                 source_file,
                 doc_format,
                 vs_capability,
-                emit_context,
+                std::rc::Rc::clone(&emit_context),
             )
         };
 
@@ -711,7 +711,7 @@ fn return_type_to_display_parts(
     enclosing_declaration: P<Node>,
     source_file: P<SourceFile>,
     vs_capability: bool,
-    emit_context: P<printer::EmitContext>,
+    emit_context: std::rc::Rc<printer::EmitContext>,
 ) -> DisplayPartsWriter {
     let mut dpw = new_display_parts_writer(vs_capability);
 
@@ -755,9 +755,9 @@ impl LanguageService {
         source_file: P<SourceFile>,
         _doc_format: lsproto::MarkupKind,
         vs_capability: bool,
-        emit_context: P<printer::EmitContext>,
+        emit_context: std::rc::Rc<printer::EmitContext>,
     ) -> Vec<SignatureHelpItemInfo> {
-        let builder = checker::new_node_builder(c, emit_context);
+        let builder = checker::new_node_builder(c, std::rc::Rc::clone(&emit_context));
         let mut p = printer::new_printer(
             PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
             printer::PrintHandlers::default(),
@@ -776,7 +776,7 @@ impl LanguageService {
                 type_parameter,
                 source_file,
                 enclosing_declaration,
-                builder,
+                &builder,
                 c,
                 &mut p,
             )
@@ -850,9 +850,9 @@ impl LanguageService {
         source_file: P<SourceFile>,
         doc_format: lsproto::MarkupKind,
         vs_capability: bool,
-        emit_context: P<printer::EmitContext>,
+        emit_context: std::rc::Rc<printer::EmitContext>,
     ) -> Vec<SignatureHelpItemInfo> {
-        let builder = checker::new_node_builder(c, emit_context);
+        let builder = checker::new_node_builder(c, std::rc::Rc::clone(&emit_context));
         let mut p = printer::new_printer(
             PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
             printer::PrintHandlers::default(),
@@ -868,7 +868,7 @@ impl LanguageService {
                         type_parameter,
                         source_file,
                         enclosing_declaratipn,
-                        builder,
+                        &builder,
                         c,
                         &mut p,
                     )
@@ -1016,7 +1016,7 @@ fn create_signature_help_parameter_for_type_parameter(
     t: P<Type>,
     source_file: P<SourceFile>,
     enclosing_declaration: P<Node>,
-    builder: P<checker::NodeBuilder>,
+    builder: &checker::NodeBuilder,
     c: &mut Checker,
     p: &mut Printer,
 ) -> SignatureHelpParameter {
@@ -1509,7 +1509,8 @@ struct ContextualSignatureLocationInfo {
 fn get_spread_element_count(node: P<Node>, c: &mut Checker) -> usize {
     let spread_type = c.get_type_at_location(node.expression().unwrap());
     if checker::is_tuple_type_exported(spread_type) {
-        let tuple_type = spread_type.target().unwrap().as_tuple_type();
+        let target = spread_type.target().unwrap();
+        let tuple_type = target.as_tuple_type();
         return get_required_tuple_element_count(tuple_type);
     }
     0

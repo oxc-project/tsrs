@@ -136,26 +136,26 @@ pub(crate) fn is_spread_argument(arg: P<Node>) -> bool {
         || ast::is_synthetic_expression(arg) && arg.as_synthetic_expression().is_spread
 }
 
-// Go `node.AsSyntheticExpression().Type.(*Type)`. The Go `any` field holds the checker type as a `&'static P<Type>`;
-// `create_synthetic_expression` is the only writer.
-pub(crate) fn synthetic_expression_type(node: P<Node>) -> P<Type> {
-    *node
-        .as_synthetic_expression()
-        .type_
-        .downcast_ref::<P<Type>>()
-        .expect("SyntheticExpression.Type must hold a checker *Type")
-}
-
 impl Checker {
+    pub(crate) fn synthetic_expression_type(&self, node: P<Node>) -> P<Type> {
+        let id = node.as_synthetic_expression().type_;
+        self.synthetic_types.get(id)
+    }
+
     // checker.go:30605
     pub(crate) fn create_synthetic_expression(
-        &self,
+        &mut self,
         parent: P<Node>,
         t: P<Type>,
         is_spread: bool,
         tuple_name_source: Option<P<Node>>,
     ) -> P<Node> {
-        let result = self.factory.new_synthetic_expression(alloc(t), is_spread, tuple_name_source);
+        let id = self.synthetic_types.insert(t);
+        let result = crate::checker::checker_factory().new_synthetic_expression(
+            id,
+            is_spread,
+            tuple_name_source,
+        );
         result.set_loc(parent.loc());
         result.set_parent(Some(parent));
         result
@@ -212,10 +212,9 @@ impl Checker {
     // checker.go:30651
     fn get_legacy_decorator_call_signature(&mut self, decorator: P<Node>) -> Option<P<Signature>> {
         let node = decorator.parent().unwrap();
-        let links = self.signature_links.get(node);
-        let decorator_signature = links.decorator_signature(node);
-        if decorator_signature.get().is_none() {
-            decorator_signature.set(Some(self.any_signature));
+        let links = self.signature_links.ensure(node);
+        if self.signature_links[links].decorator_signature(node).get().is_none() {
+            self.signature_links[links].decorator_signature(node).set(Some(self.any_signature));
             match node.kind() {
                 Kind::ClassDeclaration | Kind::ClassExpression => {
                     // For a class decorator, the `target` is the type of the class (e.g. the
@@ -226,7 +225,7 @@ impl Checker {
                     let void_type = self.void_type;
                     let return_type = self.get_union_type(&[target_type, void_type]);
                     let sig = self.new_call_signature(&[], None, &[target_param], return_type);
-                    decorator_signature.set(Some(sig));
+                    self.signature_links[links].decorator_signature(node).set(Some(sig));
                 }
                 Kind::Parameter => 'case: {
                     let parent = node.parent().unwrap();
@@ -269,7 +268,7 @@ impl Checker {
                         &[target_param, key_param, index_param],
                         void_type,
                     );
-                    decorator_signature.set(Some(sig));
+                    self.signature_links[links].decorator_signature(node).set(Some(sig));
                 }
                 Kind::MethodDeclaration
                 | Kind::GetAccessor
@@ -303,22 +302,22 @@ impl Checker {
                             &[target_param, key_param, descriptor_param],
                             union,
                         );
-                        decorator_signature.set(Some(sig));
+                        self.signature_links[links].decorator_signature(node).set(Some(sig));
                     } else {
                         let void_type = self.void_type;
                         let union = self.get_union_type(&[return_type, void_type]);
                         let sig =
                             self.new_call_signature(&[], None, &[target_param, key_param], union);
-                        decorator_signature.set(Some(sig));
+                        self.signature_links[links].decorator_signature(node).set(Some(sig));
                     }
                 }
                 _ => {}
             }
         }
-        if decorator_signature.get() == Some(self.any_signature) {
+        if self.signature_links[links].decorator_signature(node).get() == Some(self.any_signature) {
             return None;
         }
-        decorator_signature.get()
+        self.signature_links[links].decorator_signature(node).get()
     }
 
     // checker.go:30718
@@ -404,10 +403,9 @@ impl Checker {
         // return value similarly corresponds to the "output type" (though if the "output type" is `void` or
         // `undefined` then the "output type" is the "input type").
         let node = decorator.parent().unwrap();
-        let links = self.signature_links.get(node);
-        let decorator_signature = links.decorator_signature(node);
-        if decorator_signature.get().is_none() {
-            decorator_signature.set(Some(self.any_signature));
+        let links = self.signature_links.ensure(node);
+        if self.signature_links[links].decorator_signature(node).get().is_none() {
+            self.signature_links[links].decorator_signature(node).set(Some(self.any_signature));
             match node.kind() {
                 Kind::ClassDeclaration | Kind::ClassExpression => {
                     // Class decorators have a `context` of `ClassDecoratorContext<Class>`, where the `Class` type
@@ -420,7 +418,7 @@ impl Checker {
                         context_type,
                         target_type,
                     );
-                    decorator_signature.set(Some(sig));
+                    self.signature_links[links].decorator_signature(node).set(Some(sig));
                 }
                 Kind::MethodDeclaration | Kind::GetAccessor | Kind::SetAccessor => 'case: {
                     if !ast::is_class_like(node.parent().unwrap()) {
@@ -470,7 +468,7 @@ impl Checker {
                         context_type,
                         target_type,
                     );
-                    decorator_signature.set(Some(sig));
+                    self.signature_links[links].decorator_signature(node).set(Some(sig));
                 }
                 Kind::PropertyDeclaration => 'case: {
                     if !ast::is_class_like(node.parent().unwrap()) {
@@ -517,15 +515,15 @@ impl Checker {
                         context_type,
                         return_type,
                     );
-                    decorator_signature.set(Some(sig));
+                    self.signature_links[links].decorator_signature(node).set(Some(sig));
                 }
                 _ => {}
             }
         }
-        if decorator_signature.get() == Some(self.any_signature) {
+        if self.signature_links[links].decorator_signature(node).get() == Some(self.any_signature) {
             return None;
         }
-        decorator_signature.get()
+        self.signature_links[links].decorator_signature(node).get()
     }
 
     // checker.go:30896
@@ -742,8 +740,9 @@ impl Checker {
         parameters: &[P<Symbol>],
         return_type: P<Type>,
     ) -> P<Signature> {
-        let any_keyword = self.factory.new_keyword_type_node(Kind::AnyKeyword);
-        let decl = self.factory.new_function_type_node(None, None, Some(any_keyword));
+        let any_keyword = crate::checker::checker_factory().new_keyword_type_node(Kind::AnyKeyword);
+        let decl =
+            crate::checker::checker_factory().new_function_type_node(None, None, Some(any_keyword));
         self.new_signature(
             SignatureFlags::None,
             Some(decl),
@@ -806,20 +805,22 @@ impl Checker {
         name: &str,
         name_type: Option<P<Type>>,
     ) -> Option<P<Type>> {
+        // Every constituent asks about the same name, including nested unions.
+        let key = HashedName::new(name);
         if !t.flags().intersects(TypeFlags::Union) {
             // Handle non-union types directly to avoid allocating a closure for mapTypeEx.
             // tsrs: a Rust closure allocates nothing; this skips map_type_ex's out-of-line worker and its dyn call.
             if t.flags().intersects(TypeFlags::Never) {
                 return Some(t);
             }
-            return self.get_type_of_property_of_contextual_type_worker(t, name, name_type);
+            return self.get_type_of_property_of_contextual_type_worker(t, key, name_type);
         }
-        if let Some(result) = self.contextual_property_type_of_large_union(t, name, name_type) {
+        if let Some(result) = self.contextual_property_type_of_large_union(t, key, name_type) {
             return result;
         }
         self.map_type_ex(
             t,
-            |c, t| c.get_type_of_property_of_contextual_type_worker(t, name, name_type),
+            |c, t| c.get_type_of_property_of_contextual_type_worker(t, key, name_type),
             true, /*noReductions*/
         )
     }
@@ -828,9 +829,10 @@ impl Checker {
     fn get_type_of_property_of_contextual_type_worker(
         &mut self,
         t: P<Type>,
-        name: &str,
+        key: HashedName<'_>,
         name_type: Option<P<Type>>,
     ) -> Option<P<Type>> {
+        let name = key.as_str();
         if t.flags().intersects(TypeFlags::Intersection) {
             let mut types: Vec<P<Type>> = Vec::new();
             // tsrs: Go's nil slice is an empty `SmallVec`, which leaves up to four on the stack.
@@ -855,7 +857,7 @@ impl Checker {
                     continue;
                 }
                 let property_type =
-                    self.get_type_of_concrete_property_of_contextual_type(constituent_type, name);
+                    self.get_type_of_concrete_property_of_contextual_type(constituent_type, key);
                 if property_type.is_none() {
                     if !ignore_index_infos {
                         index_info_candidates.push(constituent_type);
@@ -888,7 +890,7 @@ impl Checker {
             return self
                 .get_indexed_mapped_type_substituted_type_of_contextual_type(t, name, name_type);
         }
-        let result = self.get_type_of_concrete_property_of_contextual_type(t, name);
+        let result = self.get_type_of_concrete_property_of_contextual_type(t, key);
         if result.is_some() {
             return result;
         }
@@ -901,10 +903,9 @@ impl Checker {
     /// unions average over 100 constituents, nearly all without the property, and most (union, name) pairs repeat.
     /// A constituent is skipped when the callback returns None for it without side effects whenever it is asked:
     /// a plain object type with resolved members, no such member, no index infos, and a name that no `Object` or
-    /// `Function` member has. That holds while those members stay resolved, so the positions are computed only
-    /// with no member resolution in progress and dropped when any type's members are reset. The visited
-    /// constituents are mapped in the same order and combined as `map_type_ex` does (a skipped one maps to None,
-    /// so the result is never the union itself).
+    /// `Function` member has. The same proof applies to an intersection if every object in it meets these
+    /// conditions. Compute the positions only with no member resolution in progress and use them only while
+    /// those members stay resolved. Visit the remaining constituents in the order used by `map_type_ex`.
     #[expect(
         clippy::option_option,
         reason = "The outer option records whether a result is available; the inner option records an absent value."
@@ -912,7 +913,7 @@ impl Checker {
     fn contextual_property_type_of_large_union(
         &mut self,
         t: P<Type>,
-        name: &str,
+        key: HashedName<'_>,
         name_type: Option<P<Type>>,
     ) -> Option<Option<P<Type>>> {
         let u = t.as_union_type();
@@ -923,25 +924,25 @@ impl Checker {
         if types.len() < 8 {
             return None;
         }
-        let key = HashedName::new(name);
+        let name = key.as_str();
         let epoch = self.members_reset_epoch;
         let cached = self
             .contextual_relevant
             .get(&(t, key.hash()))
             .and_then(|entries| entries.iter().find(|e| e.0 == name))
-            .map(|e| (e.1, std::rc::Rc::clone(&e.2)));
+            .map(|e| (e.1, std::sync::Arc::clone(&e.2)));
         let relevant = match cached {
             Some((e, relevant)) if e == epoch => relevant,
             _ => {
                 if self.has_unfinished_members() {
                     return None;
                 }
-                let relevant: std::rc::Rc<[u32]> = (0..types.len() as u32)
+                let relevant: std::sync::Arc<[u32]> = (0..types.len() as u32)
                     .filter(|&i| !self.is_skippable_contextual_constituent(types[i as usize], key))
                     .collect();
                 let entries = self.contextual_relevant.entry((t, key.hash())).or_default();
                 entries.retain(|e| e.0 != name);
-                entries.push((alloc_str(name), epoch, std::rc::Rc::clone(&relevant)));
+                entries.push((alloc_str(name), epoch, std::sync::Arc::clone(&relevant)));
                 relevant
             }
         };
@@ -949,20 +950,34 @@ impl Checker {
             return None;
         }
         let mut mapped_types = self.free_type_lists.pop().unwrap_or_default();
-        mapped_types.extend(relevant.iter().filter_map(|&i| {
-            let s = types[i as usize];
-
-            if s.flags().intersects(TypeFlags::Union) {
+        let mut positions = relevant.iter();
+        let mut next = 0;
+        while next < types.len() {
+            // Resolving an earlier property can reset base types. Visit the entire remaining suffix
+            // then, without replaying a lookup that may have instantiated a mapped type.
+            if self.members_reset_epoch == epoch {
+                let Some(&i) = positions.next() else { break };
+                next = i as usize;
+            }
+            let s = types[next];
+            next += 1;
+            let mapped = if s.flags().intersects(TypeFlags::Union) {
                 self.map_type_ex(
                     s,
-                    |c, t| c.get_type_of_property_of_contextual_type_worker(t, name, name_type),
+                    |c, t| c.get_type_of_property_of_contextual_type_worker(t, key, name_type),
                     true, /*noReductions*/
                 )
             } else {
-                self.get_type_of_property_of_contextual_type_worker(s, name, name_type)
+                self.get_type_of_property_of_contextual_type_worker(s, key, name_type)
+            };
+            if let Some(mapped) = mapped {
+                mapped_types.push(mapped);
             }
-        }));
-        let result = if mapped_types.is_empty() {
+        }
+        // A reset before the first skipped position can leave the mapping unchanged.
+        let result = if mapped_types == types {
+            Some(t)
+        } else if mapped_types.is_empty() {
             None
         } else {
             Some(self.get_union_type_ex(&mapped_types, UnionReduction::None, AliasArg::None, None))
@@ -973,6 +988,18 @@ impl Checker {
 
     /// See `contextual_property_type_of_large_union`.
     fn is_skippable_contextual_constituent(&mut self, t: P<Type>, key: HashedName<'_>) -> bool {
+        if t.flags().intersects(TypeFlags::Intersection) {
+            // The contextual worker ignores non-objects. Any object that might contribute a
+            // property or an index signature needs the original walk, including mapped types.
+            return t.types().iter().all(|&part| {
+                !part.flags().intersects(TypeFlags::Object)
+                    || self.is_skippable_contextual_object(part, key)
+            });
+        }
+        self.is_skippable_contextual_object(t, key)
+    }
+
+    fn is_skippable_contextual_object(&mut self, t: P<Type>, key: HashedName<'_>) -> bool {
         t.flags() == TypeFlags::Object
             && t.object_flags_lazy() & (ObjectFlags::MembersResolved | ObjectFlags::Mapped)
                 == ObjectFlags::MembersResolved
@@ -1022,12 +1049,12 @@ impl Checker {
             }
             let false_type = self.get_false_type_from_conditional_type(t);
             let a = self.get_actual_type_variable(false_type);
-            let check_type = t.as_conditional_type().check_type.get().unwrap();
+            let check_type = t.as_conditional_type().check_type.unwrap();
             let b = self.get_actual_type_variable(check_type);
             return a == b
                 && self.is_type_assignable_to(
                     property_name_type,
-                    t.as_conditional_type().extends_type.get().unwrap(),
+                    t.as_conditional_type().extends_type.unwrap(),
                 );
         }
         if t.flags().intersects(TypeFlags::Intersection) {
@@ -1043,10 +1070,11 @@ impl Checker {
     fn get_type_of_concrete_property_of_contextual_type(
         &mut self,
         t: P<Type>,
-        name: &str,
+        key: HashedName<'_>,
     ) -> Option<P<Type>> {
-        let prop = self.get_property_of_type(t, name);
-        let prop = prop?;
+        let prop = self
+            .get_value_member_of_resolved_object_type(t, key, false)
+            .unwrap_or_else(|| self.get_property_of_type(t, key.as_str()))?;
         if self.is_circular_mapped_property(prop) {
             return None;
         }
@@ -1067,7 +1095,7 @@ impl Checker {
         {
             let rest_type = self.get_element_type_of_slice_of_tuple_type(
                 t,
-                t.target_tuple_type().fixed_length.get(),
+                t.target_tuple_type().fixed_length(),
                 0,     /*endSkipCount*/
                 false, /*writing*/
                 true,  /*noReductions*/
@@ -1086,7 +1114,7 @@ impl Checker {
         };
         let index_info = self.find_applicable_index_info(index_infos, name_type);
         let index_info = index_info?;
-        index_info.value_type.get()
+        index_info.value_type
     }
 
     // checker.go:31152
@@ -1791,7 +1819,7 @@ impl Checker {
         }
         // We do a quick check for a "bind" property before performing the more expensive subtype
         // check. This gives us a quicker out in the common case where an object type is not a function.
-        let resolved = self.resolve_structured_type_members(t);
+        let resolved = self.resolve_structured_type_members(&t);
         !resolved.signatures().is_empty() || {
             let global_function_type = self.global_function_type;
             self.get_member(t, "bind").is_some() && self.is_type_subtype_of(t, global_function_type)
@@ -2127,7 +2155,7 @@ impl Checker {
             let awaited_symbol = self.get_global_awaited_symbol_or_nil();
             return awaited_symbol.is_some()
                 && t.alias().is_some_and(|alias| {
-                    alias.symbol.get() == awaited_symbol && alias.type_arguments.get().len() == 1
+                    alias.symbol == awaited_symbol && alias.type_arguments.get().len() == 1
                 });
         }
         false
@@ -2265,7 +2293,7 @@ impl Checker {
     ) -> P<Type> {
         let mut t = t;
         if Self::is_no_infer_type(t) {
-            t = t.as_substitution_type().base_type.get().unwrap();
+            t = t.as_substitution_type().base_type.unwrap();
         }
         // When the type of a reference is or contains an instantiable type with a union type constraint, and
         // when the reference is in a constraint position (where it is known we'll obtain the apparent type) or
@@ -2293,7 +2321,7 @@ impl Checker {
     ) -> (P<Type>, bool) {
         let mut t = t;
         if Self::is_no_infer_type(t) {
-            t = t.as_substitution_type().base_type.get().unwrap();
+            t = t.as_substitution_type().base_type.unwrap();
         }
         let position_read = self.some_generic_type_with_union_constraint(t);
         let substitute_constraints = position_read
@@ -2432,17 +2460,13 @@ impl Checker {
     // checker.go:32060
     pub(crate) fn get_actual_type_variable(&mut self, t: P<Type>) -> Option<P<Type>> {
         if t.flags().intersects(TypeFlags::Substitution) {
-            return self
-                .get_actual_type_variable(t.as_substitution_type().base_type.get().unwrap());
+            return self.get_actual_type_variable(t.as_substitution_type().base_type.unwrap());
         }
         if t.flags().intersects(TypeFlags::IndexedAccess) {
             let indexed_access = t.as_indexed_access_type();
-            let object_type =
-                self.get_actual_type_variable(indexed_access.object_type.get().unwrap());
-            let index_type =
-                self.get_actual_type_variable(indexed_access.index_type.get().unwrap());
-            if object_type != indexed_access.object_type.get()
-                || index_type != indexed_access.index_type.get()
+            let object_type = self.get_actual_type_variable(indexed_access.object_type.unwrap());
+            let index_type = self.get_actual_type_variable(indexed_access.index_type.unwrap());
+            if object_type != indexed_access.object_type || index_type != indexed_access.index_type
             {
                 return Some(
                     self.get_indexed_access_type(object_type.unwrap(), index_type.unwrap()),
@@ -2722,7 +2746,7 @@ impl Checker {
                 self.get_type_of_expression(node.parent().unwrap().expression().unwrap());
             for t in object_type.distributed_iter() {
                 for info in self.get_applicable_index_infos(t, key_type) {
-                    if let Some(declaration) = info.declaration.get() {
+                    if let Some(declaration) = info.declaration {
                         append_if_unique(&mut signatures, declaration);
                     }
                 }
@@ -2863,9 +2887,9 @@ impl Checker {
             } else if ast::is_private_identifier(name) {
                 return self.get_symbol_for_private_identifier_expression(name);
             } else if ast::is_property_access_expression(name) || ast::is_qualified_name(name) {
-                let links = self.symbol_node_links.get(name);
-                if links.resolved_symbol.get().is_some() {
-                    return links.resolved_symbol.get();
+                let links = self.symbol_node_links.ensure(name);
+                if self.symbol_node_links[links].resolved_symbol.get().is_some() {
+                    return self.symbol_node_links[links].resolved_symbol.get();
                 }
                 if ast::is_property_access_expression(name) {
                     self.check_property_access_expression(
@@ -2873,7 +2897,7 @@ impl Checker {
                         CheckMode::Normal,
                         false, /*writeOnly*/
                     );
-                    if links.resolved_symbol.get().is_none()
+                    if self.symbol_node_links[links].resolved_symbol.get().is_none()
                         && !ast::is_private_identifier(name.name().unwrap())
                     {
                         let expression_type =
@@ -2881,16 +2905,18 @@ impl Checker {
                         let key_type =
                             self.get_literal_type_from_property_name(name.name().unwrap());
                         let symbol = self.get_applicable_index_symbol(expression_type, key_type);
-                        links.resolved_symbol.set(symbol);
+                        self.symbol_node_links[links].resolved_symbol.set(symbol);
                     }
                 } else {
                     self.check_qualified_name(name, CheckMode::Normal);
                 }
-                if links.resolved_symbol.get().is_none() && is_jsdoc && ast::is_qualified_name(name)
+                if self.symbol_node_links[links].resolved_symbol.get().is_none()
+                    && is_jsdoc
+                    && ast::is_qualified_name(name)
                 {
                     return self.resolve_jsdoc_member_name(Some(name));
                 }
-                return links.resolved_symbol.get();
+                return self.symbol_node_links[links].resolved_symbol.get();
             }
         } else if ast::is_entity_name(name) && is_type_reference_identifier(name) {
             let meaning = if name.parent().unwrap().kind() == Kind::TypeReference {
@@ -3119,7 +3145,7 @@ impl Checker {
         let index_infos = self.get_index_infos_of_type(t);
         let mut result = Vec::new();
         result.extend(index_infos.iter().filter_map(|&info| {
-            if self.is_applicable_index_type(key_type, info.key_type.get().unwrap()) {
+            if self.is_applicable_index_type(key_type, info.key_type.unwrap()) {
                 Some(info)
             } else {
                 None
@@ -3139,16 +3165,13 @@ impl Checker {
         {
             if info.index_symbol.get().is_none() {
                 let mut declarations = Vec::new();
-                if let Some(declaration) = info.declaration.get() {
+                if let Some(declaration) = info.declaration {
                     declarations = vec![declaration];
                 } else {
                     declarations.extend(
                         self.get_index_infos_of_type(t).iter().copied().filter_map(|info| {
-                            info.declaration.get().filter(|&_declaration| {
-                                self.is_applicable_index_type(
-                                    key_type,
-                                    info.key_type.get().unwrap(),
-                                )
+                            info.declaration.filter(|&_declaration| {
+                                self.is_applicable_index_type(key_type, info.key_type.unwrap())
                             })
                         }),
                     );
@@ -3160,7 +3183,7 @@ impl Checker {
                     symbol.set_declarations(&declarations);
                     symbol.set_parent(t.symbol());
                     let links = self.value_symbol_links.get(symbol);
-                    links.resolved_type.set(info.value_type.get());
+                    links.resolved_type.set(info.value_type);
                     info.index_symbol.set(Some(symbol));
                 }
             }
@@ -3250,30 +3273,28 @@ impl Checker {
         self.types_at_locations = remember.then(FxHashMap::default);
     }
 
-    // checker.go:32656
-    pub(crate) fn get_emit_resolver(&mut self) -> P<EmitResolver> {
-        if self.emit_resolver.is_none() {
-            self.emit_resolver = Some(new_emit_resolver(self, tsrs_printer::new_emit_context()));
-        }
-        self.emit_resolver.unwrap()
-    }
-
     // checker.go:32710 (source 41). The caller owns the emit context and this resolver's lifetime.
-    pub fn new_emit_resolver(&self, emit_context: P<EmitContext>) -> P<EmitResolver> {
-        new_emit_resolver(self, emit_context)
+    #[expect(
+        clippy::unused_self,
+        reason = "The public factory follows the checker API, but the resolver borrows its checker only during calls."
+    )]
+    pub fn new_emit_resolver(
+        &self,
+        emit_context: std::rc::Rc<EmitContext>,
+    ) -> std::rc::Rc<EmitResolver> {
+        new_emit_resolver(emit_context)
     }
 
     /// tsrs-only: called when a file's emit transform ends in a scratch region (notes/mem-emit-regions.md). Forgets
     /// what the checker keeps keyed by nodes of that region: once it is freed, a handle may name a new node and
     /// would hit a stale entry. Go keys these maps by pointer and its GC keeps the nodes alive, so such an entry is
-    /// never hit again there either: the referenced-import links of synthesized JSX factory names (every key of
-    /// `EmitResolver::jsx_links` is one), and accessible-chain cache entries whose scope is a synthesized node.
+    /// never hit again there either: the referenced-import links of synthesized JSX factory names in the checker’s
+    /// JSX cache, and accessible-chain cache entries whose scope is a synthesized node.
     pub fn forget_scratch_keyed_caches(&mut self) {
         self.emit_resolver_links.jsx_links.clear();
         for (symbol, key) in std::mem::take(&mut self.scratch_keyed_chain_cache) {
             let links = self.symbol_container_links.get(symbol);
-            let mut cache = links.accessible_chain_cache.borrow_mut();
-            cache.remove(&key);
+            links.accessible_chain_cache.remove(&key);
         }
     }
 

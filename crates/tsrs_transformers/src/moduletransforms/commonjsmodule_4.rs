@@ -101,9 +101,9 @@ impl CommonJSModuleTransformer {
         let emit_context = self.emit_context();
         let left = node.as_binary_expression().left;
         if ast::is_identifier(left)
-            && (!is_generated_identifier(emit_context, left)
-                || is_file_level_reserved_generated_identifier(emit_context, left))
-            && !is_local_name(emit_context, left)
+            && (!is_generated_identifier(&emit_context, left)
+                || is_file_level_reserved_generated_identifier(&emit_context, left))
+            && !is_local_name(&emit_context, left)
         {
             let exported_names = self.get_exports(left);
             if !exported_names.is_empty() {
@@ -197,7 +197,7 @@ impl CommonJSModuleTransformer {
             }
         } else if ast::is_identifier(node) {
             let exported_names = self.get_exports(node);
-            if is_export_name(self.emit_context(), node) {
+            if is_export_name(&self.emit_context(), node) {
                 // The identifier is already wrapped to be an export reference; tolerate up to one
                 // matching export.
                 return exported_names.len() > 1;
@@ -408,9 +408,9 @@ impl CommonJSModuleTransformer {
     fn visit_destructuring_assignment_target_no_stack(&self, node: P<Node>) -> P<Node> {
         let emit_context = self.emit_context();
         if ast::is_identifier(node)
-            && (!is_generated_identifier(emit_context, node)
-                || is_file_level_reserved_generated_identifier(emit_context, node))
-            && !is_local_name(emit_context, node)
+            && (!is_generated_identifier(&emit_context, node)
+                || is_file_level_reserved_generated_identifier(&emit_context, node))
+            && !is_local_name(&emit_context, node)
         {
             let f = self.factory();
             let mut expression = self.visit_expression_identifier(node);
@@ -515,7 +515,7 @@ impl CommonJSModuleTransformer {
         let n = node.as_prefix_unary_expression();
         if (n.operator == Kind::PlusPlusToken || n.operator == Kind::MinusMinusToken)
             && ast::is_identifier(n.operand)
-            && !is_local_name(self.emit_context(), n.operand)
+            && !is_local_name(&self.emit_context(), n.operand)
         {
             let exported_names = self.get_exports(n.operand);
             if !exported_names.is_empty() {
@@ -570,7 +570,7 @@ impl CommonJSModuleTransformer {
         let emit_context = self.emit_context();
         if (n.operator == Kind::PlusPlusToken || n.operator == Kind::MinusMinusToken)
             && ast::is_identifier(n.operand)
-            && !is_local_name(emit_context, n.operand)
+            && !is_local_name(&emit_context, n.operand)
         {
             let exported_names = self.get_exports(n.operand);
             if !exported_names.is_empty() {
@@ -684,7 +684,7 @@ impl CommonJSModuleTransformer {
                 self.visitor().visit_nodes(Some(n.arguments)).unwrap(),
                 node.flags(),
             );
-            if !ast::is_identifier(expression) && !is_helper_name(self.emit_context(), callee) {
+            if !ast::is_identifier(expression) && !is_helper_name(&self.emit_context(), callee) {
                 self.emit_context().add_emit_flags(updated, EmitFlags::IndirectCall);
             }
             return updated;
@@ -729,7 +729,7 @@ impl CommonJSModuleTransformer {
             let first_argument = first_argument.unwrap();
             if ast::is_string_literal_like(first_argument) {
                 rewrite_module_specifier(
-                    self.emit_context(),
+                    &self.emit_context(),
                     Some(first_argument),
                     &self.compiler_options,
                     &self.content_mapper_extension_rewrites,
@@ -851,7 +851,7 @@ impl CommonJSModuleTransformer {
             let first_argument_changed;
             if ast::is_string_literal_like(first_argument) {
                 let rewritten = rewrite_module_specifier(
-                    self.emit_context(),
+                    &self.emit_context(),
                     Some(first_argument),
                     &self.compiler_options,
                     &self.content_mapper_extension_rewrites,
@@ -914,7 +914,7 @@ impl CommonJSModuleTransformer {
                 self.visitor().visit_node(Some(n.template)).unwrap(),
                 node.flags(),
             );
-            if !ast::is_identifier(expression) && !is_helper_name(self.emit_context(), n.tag) {
+            if !ast::is_identifier(expression) && !is_helper_name(&self.emit_context(), n.tag) {
                 self.emit_context().add_emit_flags(updated, EmitFlags::IndirectCall);
             }
             return updated;
@@ -975,15 +975,15 @@ impl CommonJSModuleTransformer {
         let emit_context = self.emit_context();
         let info = emit_context.get_auto_generate_info(Some(node));
         if info.is_none_or(|info| info.flags.has_allow_name_substitution())
-            && !is_helper_name(emit_context, node)
-            && !is_local_name(emit_context, node)
-            && !is_declaration_name_of_enum_or_namespace(emit_context, node)
+            && !is_helper_name(&emit_context, node)
+            && !is_local_name(&emit_context, node)
+            && !is_declaration_name_of_enum_or_namespace(&emit_context, node)
         {
             let f = self.factory();
             let original = emit_context.most_original(Some(node)).unwrap();
             let export_container = self
                 .resolver
-                .get_referenced_export_container(original, is_export_name(emit_context, node));
+                .get_referenced_export_container(original, is_export_name(&emit_context, node));
             if export_container.is_some_and(ast::is_source_file) {
                 let reference = f.new_property_access_expression(
                     f.new_identifier("exports"),
@@ -1047,7 +1047,7 @@ impl CommonJSModuleTransformer {
     fn get_exports(&self, name: P<Node>) -> Vec<P<Node>> {
         let emit_context = self.emit_context();
         let info = self.module_info();
-        if !is_generated_identifier(emit_context, name) {
+        if !is_generated_identifier(&emit_context, name) {
             let original = emit_context.most_original(Some(name)).unwrap();
             if let Some(import_declaration) =
                 self.resolver.get_referenced_import_declaration(original)
@@ -1068,7 +1068,7 @@ impl CommonJSModuleTransformer {
                 ));
             }
             return bindings;
-        } else if is_file_level_reserved_generated_identifier(emit_context, name) {
+        } else if is_file_level_reserved_generated_identifier(&emit_context, name) {
             let export_specifiers = info.export_specifiers.get(&name.text());
             return export_specifiers.iter().map(|s| s.name().unwrap()).collect();
         }

@@ -18,7 +18,7 @@ struct LexicalArgumentsInfo {
 // async.go:25
 struct AsyncTransformer {
     base: Transformer,
-    super_access_state: SuperAccessState,
+    super_access_state: Rc<SuperAccessState>,
 
     context_flags: Cell<AsyncContextFlags>,
 
@@ -34,37 +34,34 @@ struct AsyncTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_async_transformer(opt: &TransformOptions) -> Option<P<Transformer>> {
-    let tx = P::new(AsyncTransformer {
+pub fn new_async_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+    let tx = Rc::new(AsyncTransformer {
         base: Transformer::default(),
-        super_access_state: SuperAccessState::default(),
+        super_access_state: Rc::default(),
         context_flags: Cell::new(0),
         enclosing_function_parameter_names: RefCell::new(None),
         lexical_arguments: Cell::new(LexicalArgumentsInfo::default()),
         async_body_visitor: OnceCell::new(),
         fallback_node_visitor: OnceCell::new(),
     });
-    let result = tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)),
-        Some(opt.context),
+    let result = tx.base.new_transformer(&tx, AsyncTransformer::visit, Rc::clone(&opt.context));
+    tx.super_access_state.init_super_access_visitor(&tx.emit_context(), tx.factory());
+    let _ = tx.async_body_visitor.set(
+        tx.emit_context()
+            .new_node_visitor(weak_visit(&tx, AsyncTransformer::visit_async_body_node)),
     );
-    tx.get().super_access_state.init_super_access_visitor(tx.emit_context(), tx.factory());
-    let _ = tx.async_body_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| tx.visit_async_body_node(n),
-    )));
-    let _ =
-        tx.fallback_node_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
-            move |_: &mut NodeVisitor, n: P<Node>| tx.visit_fallback(n),
-        )));
+    let _ = tx
+        .fallback_node_visitor
+        .set(tx.emit_context().new_node_visitor(weak_visit(&tx, AsyncTransformer::visit_fallback)));
     Some(result)
 }
 
 impl AsyncTransformer {
-    fn emit_context(&self) -> P<EmitContext> {
+    fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &'static printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory {
         self.base.factory()
     }
 
@@ -748,7 +745,7 @@ impl AsyncTransformer {
                 let name =
                     node.as_variable_declaration_list().declarations.nodes()[0].name().unwrap();
                 let target = if ast::is_binding_pattern(name) {
-                    convert_binding_pattern_to_assignment_pattern(self.emit_context(), name)
+                    convert_binding_pattern_to_assignment_pattern(&self.emit_context(), name)
                 } else {
                     name
                 };
@@ -791,7 +788,7 @@ impl AsyncTransformer {
     fn transform_initialized_variable(&self, node: P<Node>) -> P<Node> {
         let name = node.name().unwrap();
         let target = if ast::is_binding_pattern(name) {
-            convert_binding_pattern_to_assignment_pattern(self.emit_context(), name)
+            convert_binding_pattern_to_assignment_pattern(&self.emit_context(), name)
         } else {
             name
         };

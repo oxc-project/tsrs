@@ -46,7 +46,7 @@ fn infer_preference(
 ) -> ModuleSpecifierEnding {
     let mut uses_js_extensions = false;
     let mut specifiers: &[P<Node>] = &[];
-    if let Some(source_file) = source_file.filter(|f| !f.imports().is_empty()) {
+    if let Some(source_file) = source_file.as_ref().filter(|f| !f.imports().is_empty()) {
         specifiers = source_file.imports();
     } else if source_file.is_some_and(|f| f.is_js()) {
         // !!! TODO: JS support

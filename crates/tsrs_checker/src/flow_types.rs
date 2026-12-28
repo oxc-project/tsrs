@@ -22,34 +22,35 @@ pub struct SharedFlow {
     pub(crate) flags: u8,
 }
 
-/// Arena handle (`P<FlowState>`), pooled through `Checker::free_flow_state` like Go.
+/// A walk owns one boxed state. Nested walks borrow it or take their own
+/// state from the checker pool. Only idle states have a next link.
 #[derive(Default)]
 pub struct FlowState {
-    pub(crate) reference: Cell<Option<P<Node>>>,
-    pub(crate) declared_type: Cell<Option<P<Type>>>,
-    pub(crate) initial_type: Cell<Option<P<Type>>>,
-    pub(crate) flow_container: Cell<Option<P<Node>>>,
-    pub(crate) ref_key: Cell<CacheHashKey>,
-    pub(crate) depth: Cell<u32>,
-    pub(crate) shared_flow_start: Cell<usize>,
-    pub(crate) reduce_labels: RefCell<Vec<P<ast::FlowReduceLabelData>>>,
-    pub(crate) next: Cell<Option<P<FlowState>>>,
+    pub(crate) reference: std::cell::Cell<Option<P<Node>>>,
+    pub(crate) declared_type: std::cell::Cell<Option<P<Type>>>,
+    pub(crate) initial_type: std::cell::Cell<Option<P<Type>>>,
+    pub(crate) flow_container: std::cell::Cell<Option<P<Node>>>,
+    pub(crate) ref_key: std::cell::Cell<CacheHashKey>,
+    pub(crate) depth: std::cell::Cell<u32>,
+    pub(crate) shared_flow_start: std::cell::Cell<usize>,
+    pub(crate) reduce_labels: std::cell::RefCell<Vec<P<ast::FlowReduceLabelData>>>,
+    pub(crate) next: Option<Box<FlowState>>,
     // Flow memo (flowmemo.rs), per walk.
     /// The memo key; `memo_key_state` is 0 before it is computed, 1 if the reference has none, 2 if `memo_key` is it.
-    pub(crate) memo_key: Cell<u128>,
-    pub(crate) memo_key_state: Cell<u8>,
+    pub(crate) memo_key: std::cell::Cell<u128>,
+    pub(crate) memo_key_state: std::cell::Cell<u8>,
     /// Taint source of everything read from the reference node beyond its key.
-    pub(crate) walk_floor: Cell<u32>,
+    pub(crate) walk_floor: std::cell::Cell<u32>,
     /// Flow nodes and depths where the walk used a memo hit instead of walking a sub-graph.
-    pub(crate) memo_used: RefCell<Vec<(P<FlowNode>, u32)>>,
+    pub(crate) memo_used: std::cell::RefCell<Vec<(P<FlowNode>, u32)>>,
     /// The walk reached the depth limit after using the memo and unwinds to walk again without it.
-    pub(crate) memo_aborted: Cell<bool>,
+    pub(crate) memo_aborted: std::cell::Cell<bool>,
     /// The walk is that second walk: it fills the memo but does not consult it.
-    pub(crate) memo_faithful: Cell<bool>,
+    pub(crate) memo_faithful: std::cell::Cell<bool>,
     /// `sharedFlows` entries of this walk whose value is transient.
-    pub(crate) impure_shared: Cell<u32>,
+    pub(crate) impure_shared: std::cell::Cell<u32>,
     /// `reduce_labels.len()`, kept as a number for the memo's per-frame test.
-    pub(crate) reduce_depth: Cell<u32>,
+    pub(crate) reduce_depth: std::cell::Cell<u32>,
 }
 
 pub(crate) static TYPEOF_NE_FACTS: LazyLock<FxHashMap<&'static str, TypeFacts>> =

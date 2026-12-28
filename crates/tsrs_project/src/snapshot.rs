@@ -9,7 +9,7 @@ use tsrs_core::collections::Set;
 use tsrs_core::context::Context;
 use tsrs_core::tspath::Path;
 use tsrs_core::{CompilerOptions, P, ProjectReference};
-use tsrs_ls::autoimport::{self, ProjectID, RegistryCloneHost};
+use tsrs_ls::autoimport::{self, ProjectID};
 use tsrs_ls::lsconv::{self, Converters};
 use tsrs_ls::lsutil::UserPreferences;
 use tsrs_ls::sourcemap::ECMALineInfo;
@@ -868,13 +868,14 @@ impl Snapshot {
         }
 
         let project_collection = Arc::new(project_collection);
-        let auto_import_host = new_auto_import_registry_clone_host(
-            Arc::clone(&project_collection),
-            Arc::clone(&store.parse_cache),
-            Arc::clone(&fs),
-            &store.options.current_directory,
-            Arc::clone(&store.to_path),
-        );
+        let auto_import_host: Arc<dyn autoimport::RegistryCloneHost> =
+            Arc::new(new_auto_import_registry_clone_host(
+                Arc::clone(&project_collection),
+                Arc::clone(&store.parse_cache),
+                Arc::clone(&fs),
+                &store.options.current_directory,
+                Arc::clone(&store.to_path),
+            ));
         let mut open_files: FxHashMap<Path, String> = FxHashMap::default();
         // pure map inserts; Go ranges the map too
         open_files.extend(
@@ -905,7 +906,7 @@ impl Snapshot {
                 rebuilt_programs: projects_with_new_program_structure,
                 user_preferences: change.new_config.clone(),
             },
-            &auto_import_host,
+            Arc::clone(&auto_import_host),
             logger.fork("UpdateAutoImports"),
         );
         let auto_imports_watch = self
@@ -936,7 +937,7 @@ impl Snapshot {
         new_snapshot.created_programs = project_collection_builder.take_created_programs();
 
         for project in new_snapshot.project_collection.projects() {
-            if let Some(program) = project.program {
+            if let Some(program) = project.program.as_deref() {
                 store.program_counter.ref_(program);
                 if project.program_last_update == new_snapshot_id {
                     // If the program was updated during this clone, the project and its host are new
@@ -1033,7 +1034,7 @@ impl Snapshot {
     fn dispose(&self) {
         let store = &self.host;
         for project in self.project_collection.projects() {
-            let Some(program) = project.program else {
+            let Some(program) = project.program.as_deref() else {
                 continue;
             };
             if store.program_counter.deref(program) {

@@ -19,7 +19,7 @@ pub fn build_info_to_snapshot(
     build_info: &BuildInfo,
     config: &ParsedCommandLine,
     host: &dyn CompilerHost,
-) -> P<Snapshot> {
+) -> Arc<Snapshot> {
     let mut to = ToSnapshot {
         build_info,
         build_info_directory: tspath::get_directory_path(&tspath::get_normalized_absolute_path(
@@ -80,7 +80,7 @@ pub fn build_info_to_snapshot(
     to.snapshot.has_semantic_errors.set(build_info.semantic_errors);
     to.snapshot.check_pending.set(build_info.check_pending);
     to.set_package_jsons();
-    P::new(to.snapshot)
+    Arc::new(to.snapshot)
 }
 
 struct ToSnapshot<'a> {

@@ -116,7 +116,7 @@ impl Checker {
                     self.check_expression(tag_name)
                 };
                 let mut diags: Vec<P<Diagnostic>> = Vec::new();
-                let assignable_relation = self.assignable_relation;
+                let assignable_relation = Relation::Assignable;
                 if !self.check_type_related_to_ex(
                     tag_type,
                     element_type_constraint,
@@ -168,7 +168,7 @@ impl Checker {
         opening_like_element: P<Node>,
     ) {
         let mut diags: Vec<P<Diagnostic>> = Vec::new();
-        let assignable_relation = self.assignable_relation;
+        let assignable_relation = Relation::Assignable;
         match ref_kind {
             JsxReferenceKind::Function => {
                 let sfc_return_constraint =
@@ -427,7 +427,7 @@ impl Checker {
         node: P<Node>,
         source: P<Type>,
         target: P<Type>,
-        relation: P<Relation>,
+        relation: Relation,
         mut diagnostic_output: Option<&mut Vec<P<Diagnostic>>>,
     ) -> bool {
         let mut reported_error = false;
@@ -673,7 +673,7 @@ impl Checker {
         mut iterator: impl FnMut(&mut Checker) -> Option<JsxElaborationElement>,
         source: P<Type>,
         target: P<Type>,
-        relation: P<Relation>,
+        relation: Relation,
         mut diagnostic_output: Option<&mut Vec<P<Diagnostic>>>,
     ) -> bool {
         let tuple_or_array_like_target_parts =
@@ -846,8 +846,8 @@ impl Checker {
     // jsx.go:500
     fn get_jsx_fragment_type(&mut self, node: P<Node>) -> P<Type> {
         // An opening fragment is required in order for `getJsxNamespace` to give the fragment factory
-        let links = self.source_file_links.get(ast::get_source_file_of_node(node).unwrap());
-        if let Some(jsx_fragment_type) = links.jsx_fragment_type.get() {
+        let links = self.source_file_links.ensure(ast::get_source_file_of_node(node).unwrap());
+        if let Some(jsx_fragment_type) = self.source_file_links[links].jsx_fragment_type.get() {
             return jsx_fragment_type;
         }
         let jsx_fragment_factory_name = self.get_jsx_namespace(Some(node));
@@ -856,7 +856,7 @@ impl Checker {
             || !self.compiler_options.jsx_fragment_factory.is_empty())
             && jsx_fragment_factory_name != "null";
         if !should_resolve_factory_reference {
-            links.jsx_fragment_type.set(Some(self.any_type));
+            self.source_file_links[links].jsx_fragment_type.set(Some(self.any_type));
             return self.any_type;
         }
         let mut jsx_factory_symbol = self.get_jsx_namespace_container_for_implicit_import(node);
@@ -877,12 +877,12 @@ impl Checker {
             );
         }
         let Some(jsx_factory_symbol) = jsx_factory_symbol else {
-            links.jsx_fragment_type.set(Some(self.error_type));
+            self.source_file_links[links].jsx_fragment_type.set(Some(self.error_type));
             return self.error_type;
         };
         if jsx_factory_symbol.name() == REACT_NAMES.fragment {
             let t = self.get_type_of_symbol(jsx_factory_symbol);
-            links.jsx_fragment_type.set(Some(t));
+            self.source_file_links[links].jsx_fragment_type.set(Some(t));
             return t;
         }
         let mut resolved_alias = jsx_factory_symbol;
@@ -895,11 +895,11 @@ impl Checker {
             self.get_symbol(react_exports, REACT_NAMES.fragment, SymbolFlags::BlockScopedVariable);
         if let Some(type_symbol) = type_symbol {
             let t = self.get_type_of_symbol(type_symbol);
-            links.jsx_fragment_type.set(Some(t));
+            self.source_file_links[links].jsx_fragment_type.set(Some(t));
         } else {
-            links.jsx_fragment_type.set(Some(self.error_type));
+            self.source_file_links[links].jsx_fragment_type.set(Some(self.error_type));
         }
-        links.jsx_fragment_type.get().unwrap()
+        self.source_file_links[links].jsx_fragment_type.get().unwrap()
     }
 
     // jsx.go:545
@@ -1013,7 +1013,7 @@ impl Checker {
         &mut self,
         node: P<Node>,
         signature: P<Signature>,
-        relation: P<Relation>,
+        relation: Relation,
         check_mode: CheckMode,
         report_errors: bool,
         mut diagnostic_output: Option<&mut Vec<P<Diagnostic>>>,
@@ -1090,8 +1090,8 @@ impl Checker {
             *object_flags |= ObjectFlags::FreshLiteral;
             let result =
                 c.new_anonymous_type(attributes_symbol, Some(attributes_table), &[], &[], &[]);
-            result.object_flags.set(
-                result.object_flags.get_lazy()
+            result.set_object_flags(
+                result.object_flags_lazy()
                     | *object_flags
                     | ObjectFlags::ObjectLiteral
                     | ObjectFlags::ContainsObjectOrArrayLiteral,
@@ -1281,9 +1281,9 @@ impl Checker {
                 // If there are children in the body of JSX element, create dummy attribute "children" with the union of children types so that it will pass the attribute checking process
                 let children_prop_symbol =
                     self.new_symbol(SymbolFlags::Property, alloc_str(&jsx_children_property_name));
-                let links = self.value_symbol_links.get(children_prop_symbol);
+                let links = self.value_symbol_links.ensure(children_prop_symbol);
                 if child_types.len() == 1 {
-                    links.resolved_type.set(Some(child_types[0]));
+                    self.value_symbol_links[links].resolved_type.set(Some(child_types[0]));
                 } else if children_contextual_type.is_some()
                     && some_type(
                         self,
@@ -1292,19 +1292,21 @@ impl Checker {
                     )
                 {
                     let t = self.create_tuple_type(&child_types);
-                    links.resolved_type.set(Some(t));
+                    self.value_symbol_links[links].resolved_type.set(Some(t));
                 } else {
                     let union = self.get_union_type(&child_types);
                     let t = self.create_array_type(union);
-                    links.resolved_type.set(Some(t));
+                    self.value_symbol_links[links].resolved_type.set(Some(t));
                 }
                 // Fake up a property declaration for the children
-                let name = self.factory.new_identifier(alloc_str(&jsx_children_property_name));
-                let value_declaration = self.factory.new_property_signature_declaration(
-                    None, name, None, /*postfixToken*/
-                    None, /*type*/
-                    None, /*initializer*/
-                );
+                let name = crate::checker::checker_factory()
+                    .new_identifier(alloc_str(&jsx_children_property_name));
+                let value_declaration = crate::checker::checker_factory()
+                    .new_property_signature_declaration(
+                        None, name, None, /*postfixToken*/
+                        None, /*type*/
+                        None, /*initializer*/
+                    );
                 children_prop_symbol.set_value_declaration(Some(value_declaration));
                 value_declaration.set_parent(Some(attribute_parent));
                 value_declaration
@@ -1864,29 +1866,38 @@ impl Checker {
         node: P<Node>,
     ) -> Option<P<Type>> {
         assert!(is_jsx_intrinsic_tag_name(node.tag_name()));
-        let links = self.jsx_element_links.get(node);
-        if links.resolved_jsx_element_attributes_type.get().is_some() {
-            return links.resolved_jsx_element_attributes_type.get();
+        let links = self.jsx_element_links.ensure(node);
+        if self.jsx_element_links[links].resolved_jsx_element_attributes_type.get().is_some() {
+            return self.jsx_element_links[links].resolved_jsx_element_attributes_type.get();
         }
         let symbol = self.get_intrinsic_tag_symbol(node);
-        if links.jsx_flags.get().intersects(JsxFlags::IntrinsicNamedElement) {
+        if self.jsx_element_links[links].jsx_flags.get().intersects(JsxFlags::IntrinsicNamedElement)
+        {
             let t = self.get_type_of_symbol(symbol.unwrap());
-            links.resolved_jsx_element_attributes_type.set(Some(t));
-            return links.resolved_jsx_element_attributes_type.get();
+            self.jsx_element_links[links].resolved_jsx_element_attributes_type.set(Some(t));
+            return self.jsx_element_links[links].resolved_jsx_element_attributes_type.get();
         }
-        if links.jsx_flags.get().intersects(JsxFlags::IntrinsicIndexedElement) {
+        if self.jsx_element_links[links]
+            .jsx_flags
+            .get()
+            .intersects(JsxFlags::IntrinsicIndexedElement)
+        {
             let intrinsic_elements_type = self.get_jsx_type(JSX_NAMES.intrinsic_elements, node);
             let index_info = self.get_applicable_index_info_for_name(
                 intrinsic_elements_type,
                 node.tag_name().text(),
             );
             if let Some(index_info) = index_info {
-                links.resolved_jsx_element_attributes_type.set(index_info.value_type.get());
-                return links.resolved_jsx_element_attributes_type.get();
+                self.jsx_element_links[links]
+                    .resolved_jsx_element_attributes_type
+                    .set(index_info.value_type);
+                return self.jsx_element_links[links].resolved_jsx_element_attributes_type.get();
             }
         }
-        links.resolved_jsx_element_attributes_type.set(Some(self.error_type));
-        links.resolved_jsx_element_attributes_type.get()
+        self.jsx_element_links[links]
+            .resolved_jsx_element_attributes_type
+            .set(Some(self.error_type));
+        self.jsx_element_links[links].resolved_jsx_element_attributes_type.get()
     }
 
     // jsx.go:1214
@@ -1895,9 +1906,9 @@ impl Checker {
     // string index signature (in which case nodeLinks.jsxFlags will be IntrinsicIndexedElement).
     // May also return unknownSymbol if both of these lookups fail.
     pub(crate) fn get_intrinsic_tag_symbol(&mut self, node: P<Node>) -> Option<P<Symbol>> {
-        let links = self.symbol_node_links.get(node);
-        if links.resolved_symbol.get().is_some() {
-            return links.resolved_symbol.get();
+        let links = self.symbol_node_links.ensure(node);
+        if self.symbol_node_links[links].resolved_symbol.get().is_some() {
+            return self.symbol_node_links[links].resolved_symbol.get();
         }
         let intrinsic_elements_type = self.get_jsx_type(JSX_NAMES.intrinsic_elements, node);
         if !self.is_error_type(intrinsic_elements_type) {
@@ -1914,8 +1925,8 @@ impl Checker {
                 jsx_links
                     .jsx_flags
                     .set(jsx_links.jsx_flags.get() | JsxFlags::IntrinsicNamedElement);
-                links.resolved_symbol.set(intrinsic_prop);
-                return links.resolved_symbol.get();
+                self.symbol_node_links[links].resolved_symbol.set(intrinsic_prop);
+                return self.symbol_node_links[links].resolved_symbol.get();
             }
             // Intrinsic string indexer case
             let prop_name_type = self.get_string_literal_type(prop_name);
@@ -1926,8 +1937,8 @@ impl Checker {
                 jsx_links
                     .jsx_flags
                     .set(jsx_links.jsx_flags.get() | JsxFlags::IntrinsicIndexedElement);
-                links.resolved_symbol.set(index_symbol);
-                return links.resolved_symbol.get();
+                self.symbol_node_links[links].resolved_symbol.set(index_symbol);
+                return self.symbol_node_links[links].resolved_symbol.get();
             }
             if self
                 .get_type_of_property_or_index_signature_of_type(intrinsic_elements_type, prop_name)
@@ -1937,8 +1948,8 @@ impl Checker {
                 jsx_links
                     .jsx_flags
                     .set(jsx_links.jsx_flags.get() | JsxFlags::IntrinsicIndexedElement);
-                links.resolved_symbol.set(intrinsic_elements_type.symbol());
-                return links.resolved_symbol.get();
+                self.symbol_node_links[links].resolved_symbol.set(intrinsic_elements_type.symbol());
+                return self.symbol_node_links[links].resolved_symbol.get();
             }
             // Wasn't found
             let type_name = format!("JSX.{}", JSX_NAMES.intrinsic_elements);
@@ -1947,8 +1958,8 @@ impl Checker {
                 &diagnostics::PROPERTY_0_DOES_NOT_EXIST_ON_TYPE_1,
                 &[&tag_name.text(), &type_name],
             );
-            links.resolved_symbol.set(Some(self.unknown_symbol));
-            return links.resolved_symbol.get();
+            self.symbol_node_links[links].resolved_symbol.set(Some(self.unknown_symbol));
+            return self.symbol_node_links[links].resolved_symbol.get();
         }
         if self.no_implicit_any {
             self.error(
@@ -1957,8 +1968,8 @@ impl Checker {
                 &[&JSX_NAMES.intrinsic_elements],
             );
         }
-        links.resolved_symbol.set(Some(self.unknown_symbol));
-        links.resolved_symbol.get()
+        self.symbol_node_links[links].resolved_symbol.set(Some(self.unknown_symbol));
+        self.symbol_node_links[links].resolved_symbol.get()
     }
 
     // jsx.go:1257
@@ -2012,17 +2023,14 @@ impl Checker {
 
     // jsx.go:1304
     fn get_jsx_namespace_at(&mut self, location: Option<P<Node>>) -> Option<P<Symbol>> {
-        let mut links: Option<P<JsxElementLinks>> = None;
-        if let Some(location) = location {
-            links = Some(self.jsx_element_links.get(location));
-        }
-        if let Some(links) = links
-            && let Some(jsx_namespace) = links.jsx_namespace.get()
+        let cached =
+            location.and_then(|location| self.jsx_element_links.get(location).jsx_namespace.get());
+        if let Some(jsx_namespace) = cached
             && jsx_namespace != self.unknown_symbol
         {
             return Some(jsx_namespace);
         }
-        if links.is_none() || links.unwrap().jsx_namespace.get() != Some(self.unknown_symbol) {
+        if cached != Some(self.unknown_symbol) {
             // Go dereferences the source file of location here, so location is non-nil on this path.
             let mut resolved_namespace =
                 self.get_jsx_namespace_container_for_implicit_import(location.unwrap());
@@ -2046,14 +2054,14 @@ impl Checker {
                 if let Some(candidate) = candidate
                     && candidate != self.unknown_symbol
                 {
-                    if let Some(links) = links {
-                        links.jsx_namespace.set(Some(candidate));
+                    if let Some(location) = location {
+                        self.jsx_element_links.get(location).jsx_namespace.set(Some(candidate));
                     }
                     return Some(candidate);
                 }
             }
-            if let Some(links) = links {
-                links.jsx_namespace.set(Some(self.unknown_symbol));
+            if let Some(location) = location {
+                self.jsx_element_links.get(location).jsx_namespace.set(Some(self.unknown_symbol));
             }
         }
         // JSX global fallback
@@ -2071,10 +2079,14 @@ impl Checker {
         if let Some(location) = location {
             let file = ast::get_source_file_of_node(location);
             if let Some(file) = file {
-                let links = self.source_file_links.get(file);
+                let links = self.source_file_links.ensure(file);
                 if ast::is_jsx_opening_fragment(location) {
-                    if !links.local_jsx_fragment_namespace.get().is_empty() {
-                        return links.local_jsx_fragment_namespace.get().to_string();
+                    if !self.source_file_links[links].local_jsx_fragment_namespace.get().is_empty()
+                    {
+                        return self.source_file_links[links]
+                            .local_jsx_fragment_namespace
+                            .get()
+                            .to_string();
                     }
                     let jsx_fragment_pragma =
                         ast::get_pragma_from_source_file(Some(file), "jsxfrag");
@@ -2082,27 +2094,35 @@ impl Checker {
                         let factory = checker::Checker::parse_isolated_entity_name(
                             pragma_factory_argument(jsx_fragment_pragma),
                         );
-                        links.local_jsx_fragment_factory.set(factory);
+                        self.source_file_links[links].local_jsx_fragment_factory.set(factory);
                         if let Some(factory) = factory {
-                            links
+                            self.source_file_links[links]
                                 .local_jsx_fragment_namespace
                                 .set(ast::get_first_identifier(factory).text());
-                            return links.local_jsx_fragment_namespace.get().to_string();
+                            return self.source_file_links[links]
+                                .local_jsx_fragment_namespace
+                                .get()
+                                .to_string();
                         }
                     }
                     let entity = self.get_jsx_fragment_factory_entity(Some(location));
                     if let Some(entity) = entity {
-                        links.local_jsx_fragment_factory.set(Some(entity));
-                        links
+                        self.source_file_links[links].local_jsx_fragment_factory.set(Some(entity));
+                        self.source_file_links[links]
                             .local_jsx_fragment_namespace
                             .set(ast::get_first_identifier(entity).text());
-                        return links.local_jsx_fragment_namespace.get().to_string();
+                        return self.source_file_links[links]
+                            .local_jsx_fragment_namespace
+                            .get()
+                            .to_string();
                     }
                 } else {
                     let local_jsx_namespace = self.get_local_jsx_namespace(file);
                     if !local_jsx_namespace.is_empty() {
-                        links.local_jsx_namespace.set(alloc_str(&local_jsx_namespace));
-                        return links.local_jsx_namespace.get().to_string();
+                        self.source_file_links[links]
+                            .local_jsx_namespace
+                            .set(alloc_str(&local_jsx_namespace));
+                        return self.source_file_links[links].local_jsx_namespace.get().to_string();
                     }
                 }
             }
@@ -2122,9 +2142,11 @@ impl Checker {
             }
         }
         if self.jsx_factory_entity.is_none() {
-            let left = self.factory.new_identifier(alloc_str(&self.jsx_namespace));
-            let right = self.factory.new_identifier("createElement");
-            self.jsx_factory_entity = Some(self.factory.new_qualified_name(left, right));
+            let left =
+                crate::checker::checker_factory().new_identifier(alloc_str(&self.jsx_namespace));
+            let right = crate::checker::checker_factory().new_identifier("createElement");
+            self.jsx_factory_entity =
+                Some(crate::checker::checker_factory().new_qualified_name(left, right));
         }
         self.jsx_namespace.clone()
     }
@@ -2233,7 +2255,7 @@ impl Checker {
         }
         let mut canonical_error_tag = links.first_jsx_tag_in_file.get();
         if canonical_error_tag.is_none() {
-            fn visit(links: P<JsxElementLinks>, node: P<Node>) -> bool {
+            fn visit(links: &JsxElementLinks, node: P<Node>) -> bool {
                 if ast::is_jsx_element(node) || ast::is_jsx_self_closing_element(node) {
                     links.first_jsx_tag_in_file.set(Some(node));
                     return true;
@@ -2267,7 +2289,10 @@ impl Checker {
             let resolved = self.resolve_symbol(mod_);
             result = Some(self.get_merged_symbol(resolved));
         }
-        links.jsx_implicit_import_container.set(Some(result.unwrap_or(self.unknown_symbol)));
+        self.jsx_element_links
+            .get(file.as_node())
+            .jsx_implicit_import_container
+            .set(Some(result.unwrap_or(self.unknown_symbol)));
         result
     }
 

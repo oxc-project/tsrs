@@ -1,33 +1,24 @@
-//! The per-thread leak arena behind `P<T>` (see `ptr`): a bump allocator (downward, chunks doubling in size like
-//! bumpalo's) with two ways to give memory back that is provably dead:
+//! The arena behind `P<T>` bump-allocates into a thread's own chunks or a region.
 //!
-//! - **Free lists** (`free`, `free_slice`, `P::new_recycled`, `alloc_slice_recycled`): a block whose owner proved
-//!   it unreachable goes onto a per-thread list for its size class (8-byte steps up to `MAX_FREE_SIZE`), and the
-//!   recycling allocation sites take blocks from there first. Ids of arena objects never depend on addresses, so
-//!   reuse changes no output.
-//! - **Checkpoints** (`checkpoint`, `rewind`): a speculative parse records the bump position and, when it is rolled
-//!   back, moves it back, discarding everything allocated since. This only happens when nothing could have kept a
-//!   pointer to that memory: same chunk, and no free or `pin` on this thread in between (`pin` is called by code
-//!   that stores freshly allocated data in a structure that outlives the speculation, e.g. a scanner cache).
+//! Entering a region redirects allocations until its scope closes. Regions keep a
+//! list of destructors for initialized records and slices. Their owners must
+//! ensure no handles are used after the last region reference is dropped.
 //!
-//! `TSRS_ARENA_POISON=1` never reuses memory: freed blocks and rewound ranges are filled with `POISON`
-//! so later uses of stale pointers can be detected.
+//! Reuse bins hold copyable tokens grouped by type and class in the allocator
+//! that received them. Returning a token leaves the object initialized and
+//! its destructor registered. Taking one can make new values reachable through
+//! an older record, so both operations invalidate earlier checkpoints.
 //!
-//! **Regions** (docs/LSP.md "Memory plan for a long-lived server"): a `Region` is an arena of its own that can be
-//! freed as a whole. `Region::enter` makes it the current thread's allocation target until the returned scope is
-//! dropped (scopes nest); without a scope every allocation goes to the thread's own leak arena, exactly as before.
-//! A region owns its chunks, its free lists and a drop list of the values allocated in it whose type needs drop (heap
-//! vectors and maps inside links and tables), so freeing it (dropping the last `Region` handle) also releases the
-//! heap memory those values own. Freeing is safe only if nothing that outlives the region points into it; the
-//! language server ties regions to the objects Go's GC would free together (a parsed file version, a checker, a
-//! program). Freeing a block of such a value inside a region takes its entry off the drop list and drops it then
-//! (`free_block`), so the block can be reused like any other.
+//! A speculative parse may rewind the bump position in the original scope and
+//! chunk if no token transfer, destructor registration or publication intervened.
+//! With `TSRS_ARENA_POISON=1` the allocator bypasses the bins, fills discarded
+//! ranges and released region storage with `POISON`, and leaves them allocated.
 
 use std::alloc::Layout;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock, Weak};
 
 const FIRST_CHUNK: usize = 1 << 20;
@@ -48,13 +39,6 @@ const MAX_CHUNK: usize = 64 << 20;
 #[cfg(all(not(compressed_ptrs), target_pointer_width = "32"))]
 const MAX_CHUNK: usize = 64 << 20;
 
-/// Largest block size kept on a free list; classes are `size / 8`.
-const MAX_FREE_SIZE: usize = 512;
-const CLASSES: usize = MAX_FREE_SIZE / 8 + 1;
-
-/// How many of a region's latest drop-list entries a free looks through for the freed block's (`DropList::take`).
-const DROP_SCAN: usize = 1024;
-
 /// Fill byte for freed and rewound memory in poison mode (and in debug builds).
 const POISON: u8 = 0xA5;
 
@@ -69,22 +53,148 @@ pub struct Arena {
     end: Cell<*mut u8>,
     /// Older chunks: (start, end, finger when the chunk was retired).
     retired: RefCell<Vec<(usize, usize, usize)>>,
+    /// The last retired chunk that contained a reused record. Only the
+    /// current chunk can be trimmed, so these bounds stay valid.
+    retired_hit: Cell<(usize, usize)>,
     capacity: Cell<usize>,
-    /// Bumped by every free and every `pin`; a rewind is skipped when it changed since the checkpoint.
+    /// Changing chunks, transferring reuse tokens or changing the drop list invalidates older marks.
     epoch: Cell<u64>,
-    free: [Cell<*mut u8>; CLASSES],
-    /// Regions only (`None` for a thread's own arena): the region, for the chunk registry.
+    reusable: ReuseSlot,
+    /// Backlink for the chunk registry. Scratch and thread arenas never register chunks.
     region: Option<Weak<RegionInner>>,
     /// Regions only: values that need drop, dropped when the region is freed.
     drops: RefCell<DropList>,
     /// Regions only: the slab each chunk was carved from, in chunk order (retired chunks, then the current one).
-    slabs: RefCell<Vec<*const Slab>>,
+    slabs: RefCell<Vec<Arc<Slab>>>,
     /// Regions only: the chunks are in the registry (`Region::containing`); scratch regions are not.
     registered: bool,
     /// Regions only: chunks are carved from the thread's large slabs (`Region::new_scratch_in_large_slabs`).
     large_slabs: bool,
-    /// `TSRS_MEM_SPLIT`: frees of blocks that need drop that a region could not take back (count, bytes).
-    skipped_frees: Cell<(usize, usize)>,
+}
+
+// One allocation per token type. The next slot and the typed storage share
+// that allocation. Each slot is initialized once, under the arena's owner.
+type ReuseSlot = OnceCell<Box<ReuseBin<dyn std::any::Any + Send>>>;
+
+struct ReuseBin<T: ?Sized> {
+    next: ReuseSlot,
+    tokens: T,
+}
+
+struct Tokens<T> {
+    // Recursive instantiations can return several mappers of one class
+    // together. Keep the newest two at the front of each short stack.
+    // A pair of compressed handles fits in one 64-bit word.
+    heads: [Cell<[Option<T>; 2]>; 4],
+    overflow: OnceCell<Box<RefCell<Vec<Vec<T>>>>>,
+}
+
+/// Caches the typed bin for a permanent thread arena.
+///
+/// Tokens stay in their arena across handoffs. Regions are reclaimable,
+/// so the cache never saves a bin belonging to one.
+pub struct ReuseCache<T: 'static> {
+    owner: Cell<usize>,
+    bin: Cell<Option<&'static Tokens<T>>>,
+}
+
+impl<T: 'static> Default for ReuseCache<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T: 'static> ReuseCache<T> {
+    pub const fn new() -> Self {
+        Self { owner: Cell::new(0), bin: Cell::new(None) }
+    }
+}
+
+impl<T: Copy + Send + 'static> ReuseCache<T> {
+    #[inline]
+    fn tokens<'a, const CREATE: bool>(&self, arena: &'a Arena) -> Option<&'a Tokens<T>> {
+        // After release_own_arena the next worker may be using this bin.
+        // Do not read it until the current allocation target matches.
+        if self.owner.get() == std::ptr::from_ref(arena).addr() {
+            return self.bin.get();
+        }
+        self.lookup::<CREATE>(arena)
+    }
+
+    #[inline(never)]
+    fn lookup<'a, const CREATE: bool>(&self, arena: &'a Arena) -> Option<&'a Tokens<T>> {
+        if arena.is_region() {
+            return arena.tokens::<T, CREATE>();
+        }
+        // Derive the long-lived reference only from the thread's own
+        // permanent allocation. Its OnceCell never replaces a filled bin.
+        let thread = crate::ptr::own_arena();
+        assert!(std::ptr::eq(arena, thread));
+        let bin = thread.tokens::<T, CREATE>()?;
+        self.bin.set(Some(bin));
+        self.owner.set(std::ptr::from_ref(thread).addr());
+        Some(bin)
+    }
+}
+
+impl<T: Copy + Send + 'static> Tokens<T> {
+    #[cold]
+    fn init_bin(slot: &ReuseSlot) -> Option<&ReuseBin<dyn std::any::Any + Send>> {
+        // The mode is fixed for the process. A populated slot therefore
+        // proves reuse is enabled, including after an arena handoff.
+        // In the shared-object audit, the next bind freezes earlier
+        // allocations, including idle records in a handed-off thread arena.
+        if poison_mode() || crate::ptr::shared_check::enabled() {
+            return None;
+        }
+        Some(slot.get_or_init(|| {
+            Box::new(ReuseBin {
+                next: OnceCell::new(),
+                tokens: Self {
+                    heads: [const { Cell::new([None; 2]) }; 4],
+                    overflow: OnceCell::new(),
+                },
+            })
+        }))
+    }
+
+    #[inline]
+    fn push(&self, class: usize, value: T) {
+        let spill = if let Some(head) = self.heads.get(class) {
+            let [first, second] = head.get();
+            head.set([Some(value), first]);
+            let Some(previous) = second else { return };
+            previous
+        } else {
+            value
+        };
+        self.push_extra(class, spill);
+    }
+
+    #[inline(never)]
+    fn push_extra(&self, class: usize, value: T) {
+        let mut extra = self.overflow.get_or_init(Box::default).borrow_mut();
+        if extra.len() <= class {
+            extra.resize_with(class + 1, Vec::new);
+        }
+        extra[class].push(value);
+    }
+
+    #[inline]
+    fn pop(&self, class: usize) -> Option<T> {
+        if let Some(head) = self.heads.get(class)
+            && let [Some(value), second] = head.get()
+        {
+            head.set([second, None]);
+            return Some(value);
+        }
+        Self::pop_extra(self.overflow.get()?.as_ref(), class)
+    }
+
+    #[inline(never)]
+    fn pop_extra(extra: &RefCell<Vec<Vec<T>>>, class: usize) -> Option<T> {
+        extra.borrow_mut().get_mut(class)?.pop()
+    }
 }
 
 pub(crate) struct Residency {
@@ -125,30 +235,6 @@ impl DropList {
         }
     }
 
-    fn len(&self) -> (usize, usize) {
-        (self.values.len(), self.slices.len())
-    }
-
-    fn truncate(&mut self, (values, slices): (usize, usize)) {
-        self.values.truncate(values);
-        self.slices.truncate(slices);
-    }
-
-    /// Takes the entry of the values at `addr` off the list, if it is among the last `DROP_SCAN` entries of its kind:
-    /// (ptr, len, drop). Recycled blocks are short-lived (an inference context's candidate lists, a mapper): on
-    /// t3code-server 99.9% of the frees found their entry within the last 1,024.
-    fn take(&mut self, addr: usize) -> Option<(*mut u8, usize, unsafe fn(*mut u8, usize))> {
-        let from = self.values.len().saturating_sub(DROP_SCAN);
-        if let Some(i) = self.values[from..].iter().rposition(|d| d.ptr.addr() == addr) {
-            let d = self.values.remove(from + i);
-            return Some((d.ptr, 1, d.drop));
-        }
-        let from = self.slices.len().saturating_sub(DROP_SCAN);
-        let i = from + self.slices[from..].iter().rposition(|d| d.ptr.addr() == addr)?;
-        let d = self.slices.remove(i);
-        Some((d.ptr, d.len, d.drop))
-    }
-
     fn entries(&self) -> usize {
         self.values.len() + self.slices.len()
     }
@@ -166,13 +252,97 @@ unsafe fn drop_slice<T>(ptr: *mut u8, len: usize) {
     unsafe { std::ptr::drop_in_place(std::ptr::slice_from_raw_parts_mut(ptr.cast::<T>(), len)) };
 }
 
-/// The bump position of the current thread's arena (`checkpoint`).
-#[derive(Clone, Copy)]
+/// A single-use position in one allocation scope. The pointer keeps the mark
+/// thread-bound. Dropping a mark leaves its allocations in place.
+#[must_use]
 pub struct Checkpoint {
     ptr: *mut u8,
-    start: *mut u8,
     epoch: u64,
-    drops: (usize, usize),
+    scope: u64,
+    depth: usize,
+}
+
+impl Checkpoint {
+    #[inline]
+    fn active(&self, scopes: &ScopeStack) -> bool {
+        self.depth == scopes.marks.depth
+            && self.depth > scopes.marks.pinned
+            && self.scope == scopes.current_token()
+    }
+
+    /// Check and close in the same TLS borrow. A failed rewind also consumes its mark.
+    #[inline]
+    fn close(&mut self) -> bool {
+        SCOPES
+            .try_with(|s| {
+                let mut s = s.borrow_mut();
+                let active = self.active(&s);
+                s.marks.close(std::mem::take(&mut self.depth));
+                active
+            })
+            .unwrap_or(false)
+    }
+}
+
+impl Drop for Checkpoint {
+    #[inline]
+    fn drop(&mut self) {
+        if self.depth != 0 {
+            self.close();
+        }
+    }
+}
+
+/// Speculative parser calls normally nest, so opening and closing a mark
+/// only changes a counter. Only out-of-order drops need to record holes.
+struct Marks {
+    depth: usize,
+    pinned: usize,
+    holes: std::collections::BinaryHeap<usize>,
+}
+
+impl Marks {
+    #[inline]
+    fn push(&mut self) -> usize {
+        self.depth = self.depth.checked_add(1).expect("arena checkpoint depth exhausted");
+        self.depth
+    }
+
+    #[inline]
+    fn close(&mut self, depth: usize) {
+        if depth != self.depth {
+            self.abandon(depth);
+            return;
+        }
+        self.depth -= 1;
+        if !self.holes.is_empty() {
+            self.skip_abandoned();
+        }
+        self.pinned = self.pinned.min(self.depth);
+    }
+
+    #[cold]
+    fn abandon(&mut self, depth: usize) {
+        self.holes.push(depth);
+    }
+
+    #[cold]
+    fn skip_abandoned(&mut self) {
+        while self.holes.peek() == Some(&self.depth) {
+            self.holes.pop();
+            self.depth -= 1;
+        }
+    }
+}
+
+/// A cache can be filled while another allocation target is active. Protect
+/// all enclosing marks, including those in the caller's allocation scope.
+#[inline]
+pub(crate) fn pin_checkpoints() {
+    let _ = SCOPES.try_with(|s| {
+        let marks = &mut s.borrow_mut().marks;
+        marks.pinned = marks.depth;
+    });
 }
 
 impl Arena {
@@ -183,39 +353,40 @@ impl Arena {
     fn with_first_chunk(
         first_chunk: usize,
         region: Option<Weak<RegionInner>>,
-        registered: bool,
+        is_region: bool,
         large_slabs: bool,
     ) -> Arena {
         let a = Arena {
             ptr: Cell::new(std::ptr::null_mut()),
-            up: region.is_some(),
+            up: is_region,
             start: Cell::new(std::ptr::null_mut()),
             end: Cell::new(std::ptr::null_mut()),
             retired: RefCell::new(Vec::new()),
+            retired_hit: Cell::new((0, 0)),
             capacity: Cell::new(0),
             epoch: Cell::new(0),
-            free: [const { Cell::new(std::ptr::null_mut()) }; CLASSES],
+            reusable: OnceCell::new(),
+            registered: region.is_some(),
             region,
             drops: RefCell::new(DropList::default()),
             slabs: RefCell::new(Vec::new()),
-            registered,
             large_slabs,
-            skipped_frees: Cell::new((0, 0)),
         };
         a.new_chunk(first_chunk);
         a
     }
 
     #[inline]
-    fn is_region(&self) -> bool {
-        self.region.is_some()
+    pub(crate) fn is_region(&self) -> bool {
+        self.up
     }
 
     /// Records `len` values of type `T` at `ptr` (just allocated in this arena) for dropping when the region is freed.
     /// Does nothing in a thread's own arena (values there are never dropped).
     #[inline]
-    pub(crate) fn track_drop<T>(&self, ptr: *mut T, len: usize) {
+    fn track_drop<T: Send + 'static>(&self, ptr: *mut T, len: usize) {
         if std::mem::needs_drop::<T>() && self.is_region() && len != 0 {
+            self.bump_epoch();
             self.drops.borrow_mut().push(ptr, len);
         }
     }
@@ -286,7 +457,8 @@ impl Arena {
 
     fn new_chunk(&self, size: usize) {
         if self.up {
-            let size = size.next_multiple_of(CHUNK_ALIGN);
+            let size =
+                size.checked_next_multiple_of(CHUNK_ALIGN).expect("arena chunk size overflow");
             let (base, slab) = slab_carve(size, self.large_slabs);
             self.slabs.borrow_mut().push(slab);
             self.new_chunk_at(base, size);
@@ -299,9 +471,10 @@ impl Arena {
     }
 
     fn new_chunk_at(&self, base: *mut u8, size: usize) {
-        // Blocks given back by address (`free_block`) are written through this provenance.
+        // Neighbouring payload reads and region poisoning use the provenance of the whole chunk.
         let _ = base.expose_provenance();
         if !self.start.get().is_null() {
+            self.bump_epoch();
             self.retired.borrow_mut().push((
                 self.start.get().addr(),
                 self.end.get().addr(),
@@ -326,10 +499,11 @@ impl Arena {
     fn trim(&self) {
         let (start, end, ptr) = (self.start.get(), self.end.get(), self.ptr.get());
         let new_end = ptr.addr().next_multiple_of(CHUNK_ALIGN).max(start.addr() + CHUNK_ALIGN);
-        let Some(&slab) = self.slabs.borrow().last() else {
+        let slabs = self.slabs.borrow();
+        let Some(slab) = slabs.last() else {
             return;
         };
-        if new_end >= end.addr() || !slab_trim(slab, end.addr(), new_end) {
+        if new_end >= end.addr() || !slab_trim(slab, end.addr(), new_end, self.large_slabs) {
             return;
         }
         self.end.set(end.with_addr(new_end));
@@ -350,63 +524,144 @@ impl Arena {
         out
     }
 
-    /// Whether `addr` lies in one of this arena's chunks (debug checks).
-    #[cfg(debug_assertions)]
-    fn owns(&self, addr: usize) -> bool {
-        self.chunks().iter().any(|&(start, size)| addr >= start && addr < start + size)
+    /// Containment identifies the allocator of an already live value.
+    #[inline]
+    pub(crate) fn owns(&self, addr: usize) -> bool {
+        if self.start.get().addr() <= addr && addr < self.end.get().addr() {
+            return true;
+        }
+        let (start, end) = self.retired_hit.get();
+        (start <= addr && addr < end) || self.find_retired(addr)
     }
 
-    /// `value` in a block of `layout` (at least `T`'s size and alignment).
+    #[inline(never)]
+    fn find_retired(&self, addr: usize) -> bool {
+        for &(start, end, _) in self.retired.borrow().iter().rev() {
+            if start <= addr && addr < end {
+                self.retired_hit.set((start, end));
+                return true;
+            }
+        }
+        false
+    }
+
     #[inline]
-    #[expect(
-        clippy::mut_from_ref,
-        reason = "a bump allocator: each call returns a fresh block nothing else points to (bumpalo's alloc has this signature)"
-    )]
-    pub(crate) fn alloc_with<T>(&self, layout: Layout, value: T) -> &mut T {
+    fn tokens<T: Copy + Send + 'static, const CREATE: bool>(&self) -> Option<&Tokens<T>> {
+        let mut slot = &self.reusable;
+        loop {
+            let bin = if let Some(bin) = slot.get() {
+                bin.as_ref()
+            } else if CREATE {
+                Tokens::<T>::init_bin(slot)?
+            } else {
+                return None;
+            };
+            if let Some(tokens) = bin.tokens.downcast_ref::<Tokens<T>>() {
+                return Some(tokens);
+            }
+            slot = &bin.next;
+        }
+    }
+
+    /// Keep initialized values grouped by concrete type and shape. Only
+    /// copyable tokens are stored so the bins cannot run user destructors.
+    #[inline]
+    pub(crate) fn keep<T: Copy + Send + 'static>(
+        &self,
+        class: u8,
+        value: T,
+        cache: Option<&ReuseCache<T>>,
+    ) {
+        let tokens = match cache {
+            Some(cache) => cache.tokens::<true>(self),
+            None => self.tokens::<T, true>(),
+        };
+        let Some(tokens) = tokens else { return };
+        self.bump_epoch();
+        tokens.push(usize::from(class), value);
+    }
+
+    #[inline]
+    pub(crate) fn reuse<T: Copy + Send + 'static>(
+        &self,
+        class: u8,
+        cache: Option<&ReuseCache<T>>,
+    ) -> Option<T> {
+        let tokens = match cache {
+            Some(cache) => cache.tokens::<false>(self),
+            None => self.tokens::<T, false>(),
+        }?;
+        let value = tokens.pop(usize::from(class))?;
+        // The next use may store new allocations in this already live record.
+        self.bump_epoch();
+        Some(value)
+    }
+
+    /// Give zero-sized records with destructors distinct addresses in the drop list.
+    #[inline]
+    fn alloc_value<T>(&self, layout: Layout) -> NonNull<T> {
+        let layout = if std::mem::size_of::<T>() == 0 && std::mem::needs_drop::<T>() {
+            Layout::from_size_align(1, layout.align()).expect("valid alignment")
+        } else {
+            layout
+        };
+        self.alloc_layout(layout).cast()
+    }
+
+    /// Initialize a shared value and register its original allocation pointer.
+    /// Derive the published borrow and the drop entry from that same pointer.
+    /// Reborrowing an intermediate mutable reference separately for each can
+    /// invalidate the drop entry when an interior field is written.
+    #[inline]
+    pub(crate) fn alloc_with<T: Send + 'static>(&self, layout: Layout, value: T) -> &T {
         debug_assert!(
             layout.size() >= std::mem::size_of::<T>()
                 && layout.align() >= std::mem::align_of::<T>()
         );
-        let p = self.alloc_layout(layout).cast::<T>();
+        let p = self.alloc_value::<T>(layout);
         // SAFETY: fresh, aligned, exclusively owned memory for one `T`.
         unsafe {
             p.as_ptr().write(value);
-            &mut *p.as_ptr()
+            self.track_drop(p.as_ptr(), 1);
+            &*p.as_ptr()
         }
     }
 
     #[inline]
-    #[expect(clippy::mut_from_ref, reason = "a fresh block, as in alloc_with")]
-    pub(crate) fn alloc_slice_copy<T: Copy>(&self, src: &[T]) -> &mut [T] {
+    pub(crate) fn alloc_slice_copy<T: Copy>(&self, src: &[T]) -> &[T] {
         let p = self.alloc_layout(Layout::for_value(src)).cast::<T>();
         // SAFETY: fresh memory for `src.len()` items; `T: Copy`.
         unsafe {
             std::ptr::copy_nonoverlapping(src.as_ptr(), p.as_ptr(), src.len());
-            std::slice::from_raw_parts_mut(p.as_ptr(), src.len())
+            std::slice::from_raw_parts(p.as_ptr(), src.len())
         }
     }
 
     #[inline]
-    #[expect(clippy::mut_from_ref, reason = "a fresh block, as in alloc_with")]
-    pub(crate) fn alloc_vec<T>(&self, items: Vec<T>) -> &mut [T] {
+    pub(crate) fn alloc_vec<T: Send + 'static>(&self, items: Vec<T>) -> &[T] {
         let len = items.len();
-        let p = self.alloc_layout(Layout::array::<T>(len).expect("arena slice layout")).cast::<T>();
+        let p = self.alloc_value::<T>(Layout::array::<T>(len).expect("arena slice layout"));
         let mut items = std::mem::ManuallyDrop::new(items);
         // SAFETY: the items move into fresh memory; the vector's buffer is freed without dropping them.
         unsafe {
             std::ptr::copy_nonoverlapping(items.as_ptr(), p.as_ptr(), len);
             items.set_len(0);
             std::mem::ManuallyDrop::drop(&mut items);
-            std::slice::from_raw_parts_mut(p.as_ptr(), len)
+            // As for alloc_with, register before forming any references.
+            self.track_drop(p.as_ptr(), len);
+            std::slice::from_raw_parts(p.as_ptr(), len)
         }
     }
 
     #[inline]
-    #[expect(clippy::mut_from_ref, reason = "a fresh block, as in alloc_with")]
-    pub(crate) fn alloc_str(&self, s: &str) -> &mut str {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "alloc_slice_copy preserves every byte of the validated str, avoiding a second scan"
+    )]
+    pub(crate) fn alloc_str(&self, s: &str) -> &str {
         let bytes = self.alloc_slice_copy(s.as_bytes());
         // SAFETY: copied from a `str`.
-        unsafe { std::str::from_utf8_unchecked_mut(bytes) }
+        unsafe { std::str::from_utf8_unchecked(bytes) }
     }
 
     /// Total size of the chunks (like bumpalo's `allocated_bytes`).
@@ -450,102 +705,38 @@ impl Arena {
     }
 
     #[inline]
-    pub(crate) fn pop_free(&self, class: usize) -> Option<NonNull<u8>> {
-        let head = self.free[class].get();
-        if head.is_null() {
-            return None;
-        }
-        // SAFETY: free blocks hold the next pointer in their first word.
-        unsafe {
-            #[expect(
-                clippy::cast_ptr_alignment,
-                reason = "free blocks are 8-aligned (push_free's contract)"
-            )]
-            self.free[class].set(*head.cast_const().cast::<*mut u8>());
-            #[cfg(debug_assertions)]
-            {
-                let size = class * 8;
-                let rest = std::slice::from_raw_parts(head.add(8), size - 8);
-                assert!(
-                    rest.iter().all(|&b| b == POISON),
-                    "arena: free block at {head:p} was written after it was freed: {rest:x?}"
-                );
-            }
-            Some(NonNull::new_unchecked(head))
-        }
-    }
-
-    /// # Safety
-    /// `p` points to a dead block of `class * 8` bytes, 8-aligned.
-    #[inline]
-    unsafe fn push_free(&self, class: usize, p: *mut u8) {
-        #[cfg(debug_assertions)]
-        // SAFETY: `p` is a dead block of `class * 8` bytes (this function's contract); its first word is kept.
-        unsafe {
-            std::ptr::write_bytes(p.add(8), POISON, class * 8 - 8);
-        };
-        #[expect(
-            clippy::cast_ptr_alignment,
-            reason = "`p` is 8-aligned (this function's contract)"
-        )]
-        let next = p.cast::<*mut u8>();
-        // SAFETY: the block is dead and at least 8 bytes, so its first word holds the free-list link.
-        unsafe { *next = self.free[class].get() };
-        self.free[class].set(p);
-    }
-
-    /// Bytes of the blocks on the free lists (`TSRS_MEM_SPLIT`).
-    pub(crate) fn free_listed_bytes(&self) -> usize {
-        let mut total = 0;
-        for (class, head) in self.free.iter().enumerate() {
-            let mut p = head.get();
-            while !p.is_null() {
-                total += class * 8;
-                #[expect(
-                    clippy::cast_ptr_alignment,
-                    reason = "free blocks are 8-aligned (push_free's contract)"
-                )]
-                let next = p.cast_const().cast::<*mut u8>();
-                // SAFETY: free blocks hold the next pointer in their first word.
-                p = unsafe { *next };
-            }
-        }
-        total
-    }
-
-    #[inline]
-    pub(crate) fn bump_epoch(&self) {
-        self.epoch.set(self.epoch.get() + 1);
+    fn bump_epoch(&self) {
+        self.epoch.set(self.epoch.get().checked_add(1).expect("arena epoch exhausted"));
     }
 
     #[inline]
     pub(crate) fn checkpoint(&self) -> Checkpoint {
-        Checkpoint {
+        SCOPES.with_borrow_mut(|s| Checkpoint {
             ptr: self.ptr.get(),
-            start: self.start.get(),
             epoch: self.epoch.get(),
-            drops: self.drops.borrow().len(),
-        }
+            scope: s.current_token(),
+            depth: s.marks.push(),
+        })
     }
 
-    /// Whether the range allocated since `cp` can be discarded (`rewindable`).
     #[inline]
     pub(crate) fn rewindable_now(&self, cp: &Checkpoint) -> bool {
-        self.rewindable(cp).is_some()
+        SCOPES.try_with(|s| cp.active(&s.borrow())).unwrap_or(false)
+            && self.rewindable(cp).is_some()
     }
 
-    /// The range allocated since `cp` (lowest address, length) when it can be discarded: same chunk and no free or
-    /// pin since.
+    /// The caller has checked the thread, active scope and nesting order.
+    /// Transfers to and from a reuse bin, chunk changes and drop list changes advance the epoch.
     #[inline]
     fn rewindable(&self, cp: &Checkpoint) -> Option<(*mut u8, usize)> {
-        if cp.start != self.start.get() || cp.epoch != self.epoch.get() {
+        if cp.epoch != self.epoch.get() {
             return None;
         }
         let now = self.ptr.get();
         if self.up {
-            return Some((cp.ptr, now.addr() - cp.ptr.addr()));
+            return Some((cp.ptr, now.addr().checked_sub(cp.ptr.addr())?));
         }
-        Some((now, cp.ptr.addr() - now.addr()))
+        Some((now, cp.ptr.addr().checked_sub(now.addr())?))
     }
 }
 
@@ -574,12 +765,12 @@ fn os_chunk(layout: Layout, huge: bool) -> *mut u8 {
 /// (`Region::trim`). A slab is released when every chunk carved from it is freed and it is no longer the thread's
 /// current slab; large chunks get a slab of their own.
 struct Slab {
-    base: *mut u8,
+    // Preserve the allocator's pointer provenance across threads. Only the
+    // allocating thread carves chunks, and the base never changes.
+    base: AtomicPtr<u8>,
     size: usize,
-    /// Chunks carved and not yet released, plus one while the slab is a thread's current slab.
-    live: AtomicUsize,
     /// A chunk of a retired region (`Region::retire_on_free`) was carved from it: once every chunk is released, its
-    /// pages go back to the system but its range is never handed out again (`slab_release`).
+    /// pages go back to the system but its range is never handed out again.
     retired: AtomicBool,
 }
 
@@ -594,167 +785,126 @@ const LARGE_SLAB_SIZE: usize = 16 << 20;
 
 thread_local! {
     /// The thread's current slab and its bump position (upwards).
-    static SLAB: CurrentSlab = const { CurrentSlab(Cell::new((std::ptr::null(), 0))) };
+    static SLAB: Cell<Option<CurrentSlab>> = const { Cell::new(None) };
     /// The same for large slabs (`LARGE_SLAB_SIZE`).
-    static LARGE_SLAB: CurrentSlab = const { CurrentSlab(Cell::new((std::ptr::null(), 0))) };
+    static LARGE_SLAB: Cell<Option<CurrentSlab>> = const { Cell::new(None) };
 }
 
-/// A thread's current slab, which holds one of the slab's references until the thread exits. Without the release,
-/// every thread that ended kept its current slab: a watch session's checker and worker threads are made per build
-/// and end with it, and switching branches on vscode kept about 0.9 GB of the arena address range per round trip.
-struct CurrentSlab(Cell<(*const Slab, usize)>);
-
-impl CurrentSlab {
-    fn get(&self) -> (*const Slab, usize) {
-        self.0.get()
-    }
-
-    fn set(&self, v: (*const Slab, usize)) {
-        self.0.set(v);
-    }
+/// The thread drops its reference on replacement or exit. Each carved chunk
+/// keeps a separate reference, even when its region moves to another thread.
+struct CurrentSlab {
+    slab: Arc<Slab>,
+    offset: usize,
 }
 
-impl Drop for CurrentSlab {
-    fn drop(&mut self) {
-        let (slab, _) = self.0.get();
-        if !slab.is_null() {
-            slab_release(slab);
-        }
-    }
+fn slab_slot(large: bool) -> &'static std::thread::LocalKey<Cell<Option<CurrentSlab>>> {
+    if large { &LARGE_SLAB } else { &SLAB }
 }
 
 /// Released standard-size slabs kept for reuse instead of going back to the system (compressed pointers: a
 /// decommit and, at the next slab, a commit and fresh page faults). Short-lived regions (one per file during emit)
-/// release and take slabs at a high rate. Addresses, at most `SLAB_CACHE_MAX`.
+/// release and take slabs at a high rate. Pointers, at most `SLAB_CACHE_MAX`.
 #[cfg(compressed_ptrs)]
-static SLAB_CACHE: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+static SLAB_CACHE: Mutex<Vec<AtomicPtr<u8>>> = Mutex::new(Vec::new());
 #[cfg(compressed_ptrs)]
 const SLAB_CACHE_MAX: usize = 64;
 
-fn new_slab(size: usize, live: usize) -> *const Slab {
-    let size = size.div_ceil(PAGE) * PAGE;
+fn slab_base(size: usize) -> *mut u8 {
     #[cfg(compressed_ptrs)]
     if size == SLAB_SIZE {
         let cached = SLAB_CACHE.lock().unwrap().pop();
-        if let Some(addr) = cached {
-            let base = std::ptr::with_exposed_provenance_mut::<u8>(addr);
-            return Box::into_raw(Box::new(Slab {
-                base,
-                size,
-                live: AtomicUsize::new(live),
-                retired: AtomicBool::new(false),
-            }));
+        if let Some(ptr) = cached {
+            return ptr.into_inner();
         }
     }
-    let base =
-        os_chunk(Layout::from_size_align(size, CHUNK_ALIGN).expect("arena slab layout"), false);
-    Box::into_raw(Box::new(Slab {
-        base,
-        size,
-        live: AtomicUsize::new(live),
-        retired: AtomicBool::new(false),
-    }))
+    os_chunk(Layout::from_size_align(size, CHUNK_ALIGN).expect("arena slab layout"), false)
 }
 
-fn slab_carve(size: usize, large: bool) -> (*mut u8, *const Slab) {
-    let (current, slab_size) =
-        if large { (&LARGE_SLAB, LARGE_SLAB_SIZE) } else { (&SLAB, SLAB_SIZE) };
-    if size > slab_size / 4 {
-        return own_slab(size);
-    }
-    // A thread-local destructor that allocates in a region after the thread's slab was released gets a slab of its own.
-    let Ok((mut cur, mut bump)) = current.try_with(CurrentSlab::get) else {
-        return own_slab(size);
-    };
-    // SAFETY: the current slab is kept alive by the thread's reference.
-    if cur.is_null() || bump + size > unsafe { (*cur).base.addr() + (*cur).size } {
-        if !cur.is_null() {
-            slab_release(cur);
-        }
-        cur = new_slab(slab_size, 1);
-        // SAFETY: just made.
-        bump = unsafe { (*cur).base.addr() };
-    }
-    // SAFETY: as above.
-    let slab = unsafe { &*cur };
-    slab.live.fetch_add(1, Ordering::Relaxed);
-    current.with(|s| s.set((cur, bump + size)));
-    (slab.base.with_addr(bump), cur)
+fn new_slab(size: usize) -> Arc<Slab> {
+    let size = size.checked_next_multiple_of(PAGE).expect("arena slab size overflow");
+    let base = AtomicPtr::new(slab_base(size));
+    Arc::new(Slab { base, size, retired: AtomicBool::new(false) })
 }
 
-/// A slab for one chunk.
-fn own_slab(size: usize) -> (*mut u8, *const Slab) {
-    let slab = new_slab(size, 1);
-    // SAFETY: just made.
-    (unsafe { (*slab).base }, slab)
+fn slab_carve(size: usize, large: bool) -> (*mut u8, Arc<Slab>) {
+    let slab_size = if large { LARGE_SLAB_SIZE } else { SLAB_SIZE };
+    if size <= slab_size / 4
+        && let Ok(chunk) = slab_slot(large).try_with(|slot| {
+            // Check the remaining length before advancing. An absolute address
+            // plus a candidate size could wrap near the end of address space.
+            let mut cur = slot
+                .take()
+                .filter(|cur| size <= cur.slab.size - cur.offset)
+                .unwrap_or_else(|| CurrentSlab { slab: new_slab(slab_size), offset: 0 });
+            // Relaxed: the slab base is immutable after publication.
+            let base = cur.slab.base.load(Ordering::Relaxed).wrapping_add(cur.offset);
+            let slab = Arc::clone(&cur.slab);
+            cur.offset += size;
+            slot.set(Some(cur));
+            (base, slab)
+        })
+    {
+        return chunk;
+    }
+    // Large requests and allocations from a late TLS destructor own a whole slab.
+    let slab = new_slab(size);
+    // Relaxed: this thread just initialized the base.
+    (slab.base.load(Ordering::Relaxed), slab)
 }
 
 /// Moves the thread's slab position back from `end` to `new_end` if the chunk ending at `end` was its last carve.
-fn slab_trim(slab: *const Slab, end: usize, new_end: usize) -> bool {
-    [&SLAB, &LARGE_SLAB].into_iter().any(|current| {
-        current
-            .try_with(|s| {
-                let (cur, bump) = s.get();
-                if cur == slab && bump == end {
-                    s.set((cur, new_end));
-                    true
-                } else {
-                    false
+fn slab_trim(slab: &Arc<Slab>, end: usize, new_end: usize, large: bool) -> bool {
+    slab_slot(large)
+        .try_with(|slot| {
+            let Some(mut cur) = slot.take() else {
+                return false;
+            };
+            // Relaxed: the slab base is immutable after publication.
+            let last = Arc::ptr_eq(&cur.slab, slab)
+                && slab.base.load(Ordering::Relaxed).addr() + cur.offset == end;
+            if last {
+                cur.offset -= end - new_end;
+            }
+            slot.set(Some(cur));
+            last
+        })
+        .unwrap_or(false)
+}
+
+impl Drop for Slab {
+    fn drop(&mut self) {
+        let base = *self.base.get_mut();
+        if *self.retired.get_mut() {
+            // Retired addresses must never be reused. Plain pointers keep the
+            // allocation because returning it to the allocator permits reuse.
+            #[cfg(all(compressed_ptrs, unix))]
+            retired::retire(base.addr(), self.size);
+            return;
+        }
+        #[cfg(not(compressed_ptrs))]
+        // SAFETY: from `slab_base` with this layout. All chunks and the TLS owner are gone.
+        unsafe {
+            std::alloc::dealloc(
+                base,
+                Layout::from_size_align(self.size, CHUNK_ALIGN).expect("arena slab layout"),
+            );
+        }
+        #[cfg(compressed_ptrs)]
+        {
+            if self.size == SLAB_SIZE {
+                let mut cache = SLAB_CACHE.lock().unwrap();
+                if cache.len() < SLAB_CACHE_MAX {
+                    cache.push(AtomicPtr::new(base));
+                    return;
                 }
-            })
-            .unwrap_or(false)
-    })
-}
-
-fn slab_release(slab: *const Slab) {
-    slab_release_ex(slab, false);
-}
-
-/// `slab_release`; `retire`: the reference is a chunk of a retired region.
-fn slab_release_ex(slab: *const Slab, retire: bool) {
-    // SAFETY: the caller holds one of the slab's references.
-    let s = unsafe { &*slab };
-    if retire {
-        // Relaxed: the reference count's AcqRel decrement below orders this store before the last release's load.
-        s.retired.store(true, Ordering::Relaxed);
-    }
-    if s.live.fetch_sub(1, Ordering::AcqRel) != 1 {
-        return;
-    }
-    // Relaxed: every store happened before its thread's decrement, which the AcqRel decrement above acquired.
-    if s.retired.load(Ordering::Relaxed) {
-        // Its pages go back to the system; its range is never reused (`retired`). Without compressed pointers the
-        // slab's memory is kept (it came from the allocator, which would hand the addresses out again).
-        #[cfg(all(compressed_ptrs, unix))]
-        retired::retire(s.base.addr(), s.size);
-        // SAFETY: made by `Box::into_raw` in `new_slab`; this was the last reference.
-        drop(unsafe { Box::from_raw(slab.cast_mut()) });
-        return;
-    }
-    #[cfg(not(compressed_ptrs))]
-    // SAFETY: allocated by `new_slab` with this layout; every chunk carved from it was released.
-    unsafe {
-        std::alloc::dealloc(
-            s.base,
-            Layout::from_size_align(s.size, CHUNK_ALIGN).expect("arena slab layout"),
-        );
-    };
-    #[cfg(compressed_ptrs)]
-    {
-        let mut cache = SLAB_CACHE.lock().unwrap();
-        if s.size == SLAB_SIZE && cache.len() < SLAB_CACHE_MAX {
-            cache.push(s.base.expose_provenance());
-        } else {
-            drop(cache);
-            // SAFETY: from `os_chunk` with this size; every chunk carved from it was released.
-            unsafe { crate::reserve::release_chunk(s.base, s.size) };
+            }
+            // SAFETY: from `os_chunk` with this size. All chunks and the TLS owner are gone.
+            unsafe { crate::reserve::release_chunk(base, self.size) };
         }
     }
-    // SAFETY: made by `Box::into_raw` in `new_slab`; this was the last reference.
-    drop(unsafe { Box::from_raw(slab.cast_mut()) });
 }
 
-/// 0 unknown, 1 normal, 2 poison (`TSRS_ARENA_POISON=1`): freed and rewound memory is filled and never reused.
+/// 0 unknown, 1 normal, 2 poison (`TSRS_ARENA_POISON=1`).
 static MODE: AtomicU8 = AtomicU8::new(0);
 
 #[inline]
@@ -769,83 +919,22 @@ fn poison_mode() -> bool {
     }
 }
 
-/// The free-list class of a block of `size` bytes and alignment `align` at address `addr`, or 0 when such blocks
-/// are not recycled.
-#[inline]
-pub(crate) const fn free_class(size: usize, align: usize) -> usize {
-    if size >= 8 && size <= MAX_FREE_SIZE && size.is_multiple_of(8) && align <= 8 {
-        size / 8
-    } else {
-        0
-    }
-}
-
-/// Gives a dead block back. Does nothing for sizes that are not recycled.
+/// Rewind the current allocation target if the mark is still valid.
 ///
 /// # Safety
-/// Nothing may use the block afterwards: no live object or local may point into it.
+/// The arena must be current. See [`crate::arena_rewind`] for the caller’s obligations
+/// concerning live references and handles to the discarded allocations.
 #[inline]
-pub(crate) unsafe fn free_block(
-    arena: &Arena,
-    addr: usize,
-    size: usize,
-    align: usize,
-    needs_drop: bool,
-) {
-    let class = free_class(size, align);
-    if class == 0 || !addr.is_multiple_of(8) {
+pub(crate) unsafe fn rewind(arena: &Arena, mut cp: Checkpoint) {
+    if !cp.close() {
         return;
     }
-    // Free lists belong to the arena that allocated the block: a recycling site frees only what it made, while the
-    // same allocation target (thread arena or region) is current.
-    #[cfg(debug_assertions)]
-    assert!(
-        arena.owns(addr),
-        "arena: block {addr:#x} freed into an arena (or region) that did not allocate it"
-    );
-    // A region's drop list names the block. Taking the entry off and dropping the value now, as freeing the region
-    // would have, lets the block be reused: a value is dropped once, by whichever comes first.
-    if needs_drop && arena.is_region() {
-        // The list's borrow ends before the drop, which may free (and so take entries) itself.
-        let taken = arena.drops.borrow_mut().take(addr);
-        let Some((ptr, len, drop)) = taken else {
-            // Too far back on the list to look for: the block stays named there and is dropped (not reused) when the
-            // region is freed.
-            let (n, b) = arena.skipped_frees.get();
-            arena.skipped_frees.set((n + 1, b + size));
-            return;
-        };
-        // Taking an entry off moves the later ones: a checkpoint taken before must not rewind (truncate) the list.
-        arena.bump_epoch();
-        // SAFETY: the entry's values were allocated at `addr` and never dropped: every free and rewind takes its entries
-        // off the list, and the region drops only those that are still on it. Nothing uses them (this function's
-        // contract).
-        unsafe { drop(ptr, len) };
-    } else {
-        arena.bump_epoch();
-    }
-    // Write access through the chunk's (exposed) provenance, not through the references the program held.
-    let p = std::ptr::with_exposed_provenance_mut::<u8>(addr);
-    if poison_mode() {
-        // SAFETY: the block is `size` dead bytes (this function's contract), written through the chunk's provenance.
-        unsafe { std::ptr::write_bytes(p, POISON, size) };
-        return;
-    }
-    // SAFETY: a dead block of `class * 8` bytes (`free_class`), 8-aligned (checked above).
-    unsafe { arena.push_free(class, p) };
-}
-
-/// Rewinds to `cp` if allowed (see the module docs).
-#[inline]
-pub(crate) fn rewind(arena: &Arena, cp: Checkpoint) {
     let Some((now, len)) = arena.rewindable(&cp) else {
         return;
     };
     if len == 0 {
         return;
     }
-    // Values discarded by the rewind are not dropped (as in a thread arena); forget their drop entries.
-    arena.drops.borrow_mut().truncate(cp.drops);
     if poison_mode() {
         // SAFETY: `now .. now + len` is the range allocated since the checkpoint, in the current chunk.
         unsafe { std::ptr::write_bytes(now, POISON, len) };
@@ -863,13 +952,15 @@ pub(crate) fn rewind(arena: &Arena, cp: Checkpoint) {
 // Regions and the allocation target
 // ---------------------------------------------------------------------------------------------------------------
 
-/// Registry keys and ends are encoded as addresses + 1 (order is kept).
+/// Adding one preserves the order of aligned chunk boundaries. A lookup
+/// of `usize::MAX` maps to zero, below every possible start.
 #[inline]
 fn reg_key(addr: usize) -> usize {
-    addr + 1
+    addr.wrapping_add(1)
 }
 
-/// Chunk start -> (chunk end, region), for `Region::containing` (both as `reg_key`).
+/// Only live, registered chunks may claim a range. Their disjoint half-open
+/// intervals let `Region::containing` check just the nearest preceding start.
 static REGISTRY: RwLock<BTreeMap<usize, (usize, Weak<RegionInner>)>> = RwLock::new(BTreeMap::new());
 /// Set once the first region exists; until then (the CLI) owner lookups return immediately.
 static ANY_REGION: AtomicBool = AtomicBool::new(false);
@@ -877,16 +968,119 @@ static ANY_REGION: AtomicBool = AtomicBool::new(false);
 thread_local! {
     /// The arena allocations go to: null until the thread first allocates (then its own arena), or a region.
     pub(crate) static CURRENT: Cell<*const Arena> = const { Cell::new(std::ptr::null()) };
-    /// Entered scopes, innermost last: (token, arena). Empty: the thread's own arena is current.
-    static SCOPES: RefCell<Vec<(u64, *const Arena)>> = const { RefCell::new(Vec::new()) };
-    /// Scope tokens: a scope is `!Send`, so tokens only need to be unique on their thread (a global counter was a
-    /// contended cache line once scratch regions push a scope per checker call).
-    static NEXT_TOKEN: Cell<u64> = const { Cell::new(1) };
-    /// While a scratch region is entered on this thread (`Region::enter_scratch`): its arena, the allocation target
-    /// that was current when it was entered (`escape_scratch_one_level`), and the one that was current when the
-    /// outermost entered scratch region was entered (`escape_scratch`). Null when none is.
-    static SCRATCH: Cell<(*const Arena, *const Arena, *const Arena)> =
-        const { Cell::new((std::ptr::null(), std::ptr::null(), std::ptr::null())) };
+    /// The stacks own the allocation targets. Only the lookup caches are raw
+    /// pointers, so the allocation path needs no borrow, lock or reference count.
+    static SCOPES: RefCell<ScopeStack> = const { RefCell::new(ScopeStack {
+        next: 0, targets: Vec::new(), scratch: Vec::new(), routes: Vec::new(),
+        marks: Marks { depth: 0, pinned: 0, holes: std::collections::BinaryHeap::new() },
+    }) };
+    static SCRATCH: Cell<*const Arena> = const { Cell::new(std::ptr::null()) };
+    static ROUTE_FROM: Cell<*const Arena> = const { Cell::new(std::ptr::null()) };
+}
+
+/// Each active region owns one level of its reentrant lock. An escape can
+/// outlive both the enclosing guard and the scratch guard that captured it.
+struct EnteredRegion {
+    region: Region,
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl EnteredRegion {
+    fn new(region: &Region) -> Self {
+        region.0.lock.lock();
+        Self { region: region.clone(), _thread: std::marker::PhantomData }
+    }
+}
+
+impl Clone for EnteredRegion {
+    fn clone(&self) -> Self {
+        Self::new(&self.region)
+    }
+}
+
+impl Drop for EnteredRegion {
+    fn drop(&mut self) {
+        self.region.0.lock.unlock();
+    }
+}
+
+#[derive(Clone)]
+enum Target {
+    Thread(&'static Arena),
+    Region(EnteredRegion),
+}
+
+impl Target {
+    fn arena(&self) -> &Arena {
+        match self {
+            Self::Thread(arena) => arena,
+            Self::Region(entered) => &entered.region.0.arena,
+        }
+    }
+}
+
+struct ScopeStack {
+    next: u64,
+    targets: Vec<(u64, Target)>,
+    scratch: Vec<ScratchFrame>,
+    routes: Vec<DiagnosticFrame>,
+    marks: Marks,
+}
+
+/// A guard can only close its own entry on the thread that opened it.
+struct ScopeToken {
+    id: u64,
+    _thread: std::marker::PhantomData<*const ()>,
+}
+
+impl ScopeStack {
+    #[inline]
+    fn current_token(&self) -> u64 {
+        self.targets.last().map_or(0, |(token, _)| *token)
+    }
+
+    fn token(&mut self) -> ScopeToken {
+        self.next = self.next.checked_add(1).expect("arena scope token exhausted");
+        ScopeToken { id: self.next, _thread: std::marker::PhantomData }
+    }
+
+    fn push(&mut self, target: Target) -> ScopeToken {
+        let token = self.token();
+        let ptr = std::ptr::from_ref(target.arena());
+        self.targets.push((token.id, target));
+        CURRENT.set(ptr);
+        token
+    }
+
+    fn pop(&mut self, token: &ScopeToken) -> Target {
+        let i = self.targets.iter().rposition(|(id, _)| *id == token.id).unwrap();
+        let (_, removed) = self.targets.remove(i);
+        CURRENT.set(
+            self.targets.last().map_or(std::ptr::null(), |(_, t)| std::ptr::from_ref(t.arena())),
+        );
+        removed
+    }
+}
+
+impl Drop for ScopeStack {
+    fn drop(&mut self) {
+        // A forgotten guard, or a guard in another thread local, can outlive
+        // this stack. Invalidate all caches before freeing any owner. Region
+        // destructors may allocate in the thread arena during cleanup.
+        CURRENT.set(std::ptr::null());
+        SCRATCH.set(std::ptr::null());
+        ROUTE_FROM.set(std::ptr::null());
+        self.routes.clear();
+        self.scratch.clear();
+        self.targets.clear();
+        crate::ptr::release_at_exit();
+    }
+}
+
+/// Register the scope stack's destructor on first use of the thread arena.
+/// A late allocation from another TLS destructor may run after it has gone.
+pub(crate) fn register_thread_arena() {
+    let _ = SCOPES.try_with(|_| ());
 }
 
 /// A lock that the thread holding it may take again (a region entered while it is already entered).
@@ -908,7 +1102,7 @@ impl OwnerLock {
                     return;
                 }
                 Some(owner) if owner == me => {
-                    st.1 += 1;
+                    st.1 = st.1.checked_add(1).expect("arena lock depth exhausted");
                     return;
                 }
                 Some(_) => {
@@ -950,7 +1144,7 @@ pub(crate) struct RegionInner {
 
 #[expect(clippy::non_send_fields_in_send_ty, reason = "the arena's cells: see the SAFETY comment")]
 // SAFETY: the arena's cells are only touched by the thread holding `lock` (or, before the region is shared, by its
-// creator), and by `Drop`, when no handle exists any more.
+// creator), and by `Drop`, when no handle exists any more. Only Send values can register destructors.
 unsafe impl Send for RegionInner {}
 // SAFETY: as for `Send`: shared handles reach the arena's cells only while holding `lock`.
 unsafe impl Sync for RegionInner {}
@@ -959,7 +1153,22 @@ unsafe impl Sync for RegionInner {}
 #[derive(Clone)]
 pub struct Region(Arc<RegionInner>);
 
+/// A cache can remember a region without keeping its allocations alive.
+/// Upgrading checks the original owner even if its storage has been reused.
+#[derive(Clone)]
+pub struct WeakRegion(Weak<RegionInner>);
+
+impl WeakRegion {
+    pub fn upgrade(&self) -> Option<Region> {
+        Region::upgrade(&self.0)
+    }
+}
+
 impl Region {
+    pub fn weak(&self) -> WeakRegion {
+        WeakRegion(self.downgrade())
+    }
+
     /// A new, empty region whose first chunk has at least `first_chunk` bytes (rounded up to a page).
     pub fn new(first_chunk: usize) -> Region {
         ANY_REGION.store(true, Ordering::Relaxed);
@@ -1006,8 +1215,8 @@ impl Region {
         Region(Arc::new_cyclic(|weak| RegionInner {
             arena: Box::new(Arena::with_first_chunk(
                 first_chunk.max(PAGE),
-                Some(Weak::clone(weak)),
-                registered,
+                registered.then(|| Weak::clone(weak)),
+                true,
                 large_slabs,
             )),
             lock: OwnerLock { state: Mutex::new((None, 0, 0)), released: Condvar::new() },
@@ -1029,8 +1238,7 @@ impl Region {
     /// Makes this region the current thread's allocation target until the scope is dropped. Waits while another
     /// thread has it entered.
     pub fn enter(&self) -> RegionScope {
-        self.0.lock.lock();
-        RegionScope::push(&raw const *self.0.arena, Some(self.clone()))
+        RegionScope::push(Target::Region(EnteredRegion::new(self)))
     }
 
     /// The region one of whose chunks contains `addr`.
@@ -1071,6 +1279,7 @@ impl Region {
 
     /// Total size of the region's chunks.
     pub fn allocated_bytes(&self) -> usize {
+        let _entered = EnteredRegion::new(self);
         self.0.arena.capacity()
     }
 
@@ -1083,11 +1292,13 @@ impl Region {
 
     /// The region's chunks, (start, size) (the shared graph freezes the seed's).
     pub fn chunks(&self) -> Vec<(usize, usize)> {
+        let _entered = EnteredRegion::new(self);
         self.0.arena.chunks()
     }
 
-    /// Bytes in use in the region's chunks (call while no other thread has the region entered).
+    /// Bytes in use in the region's chunks.
     pub fn used_bytes(&self) -> usize {
+        let _entered = EnteredRegion::new(self);
         self.0.arena.used_ranges().iter().map(|&(_, len)| len).sum()
     }
 
@@ -1096,11 +1307,17 @@ impl Region {
     /// tracked again.
     pub fn forget_drops(&self) {
         let _scope = self.enter();
+        self.0.arena.bump_epoch();
         *self.0.arena.drops.borrow_mut() = DropList::default();
     }
 
     pub fn ptr_eq(&self, other: &Region) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// No live scope, owner, or weak reference may reopen the seed for allocation.
+    pub(crate) fn is_unique_scratch(&mut self) -> bool {
+        !self.0.arena.registered && Arc::get_mut(&mut self.0).is_some()
     }
 
     /// Whether an object in the region was stored in a structure that may outlive it (`note_escape`).
@@ -1110,6 +1327,8 @@ impl Region {
 
     /// `note_escape` for the whole region.
     pub fn mark_escaped(&self) {
+        // Publishing an object can also outlive its parser's active marks.
+        pin_checkpoints();
         self.0.escaped.store(true, Ordering::Release);
     }
 
@@ -1121,8 +1340,9 @@ impl Region {
         weak.upgrade().map(Region)
     }
 
-    /// `TSRS_MEM_SPLIT`: how the region's memory is used. Call while no thread allocates in it.
+    /// `TSRS_MEM_SPLIT`: how the region's memory is used.
     pub fn split_stats(&self) -> RegionSplit {
+        let _entered = EnteredRegion::new(self);
         let a = &*self.0.arena;
         let used = a.used_ranges();
         let drops = a.drops.borrow();
@@ -1133,8 +1353,6 @@ impl Region {
             used_resident: used.iter().map(|&(s, l)| crate::memsplit::resident(s, l)).sum(),
             drops: drops.entries(),
             drops_capacity: drops.heap_bytes(),
-            free_listed: a.free_listed_bytes(),
-            skipped_frees: a.skipped_frees.get(),
         }
     }
 }
@@ -1148,10 +1366,6 @@ pub struct RegionSplit {
     /// Entries on the drop list, and the bytes the list's heap buffer holds.
     pub drops: usize,
     pub drops_capacity: usize,
-    /// Bytes of the blocks on the free lists.
-    pub free_listed: usize,
-    /// Frees of blocks that need drop the region could not take back (count, bytes).
-    pub skipped_frees: (usize, usize),
 }
 
 impl std::fmt::Debug for Region {
@@ -1163,38 +1377,20 @@ impl std::fmt::Debug for Region {
 /// While alive, allocations on this thread go to the scope's arena (a region, or the thread's own arena for
 /// `enter_thread_arena`). Scopes nest; dropping one restores the target that was current before it.
 pub struct RegionScope {
-    token: u64,
-    region: Option<Region>,
-    // Thread-bound: the scope edits the thread's target stack.
-    _not_send: std::marker::PhantomData<*const ()>,
+    token: ScopeToken,
 }
 
 impl RegionScope {
-    fn push(arena: *const Arena, region: Option<Region>) -> RegionScope {
-        let token = NEXT_TOKEN.with(|t| {
-            let token = t.get();
-            t.set(token + 1);
-            token
-        });
-        SCOPES.with(|s| s.borrow_mut().push((token, arena)));
-        CURRENT.with(|c| c.set(arena));
-        RegionScope { token, region, _not_send: std::marker::PhantomData }
+    fn push(target: Target) -> Self {
+        Self { token: SCOPES.with_borrow_mut(|s| s.push(target)) }
     }
 }
 
 impl Drop for RegionScope {
     fn drop(&mut self) {
-        SCOPES.with(|s| {
-            let mut s = s.borrow_mut();
-            if let Some(i) = s.iter().rposition(|&(t, _)| t == self.token) {
-                s.remove(i);
-            }
-            let top = s.last().map_or(std::ptr::null(), |&(_, a)| a);
-            CURRENT.with(|c| c.set(top));
-        });
-        if let Some(region) = &self.region {
-            region.0.lock.unlock();
-        }
+        // Drop the owner after releasing the TLS borrow. A cleanup callback
+        // can enter another scope, and a guard can outlive the TLS stack.
+        let _removed = SCOPES.try_with(|s| s.borrow_mut().pop(&self.token));
     }
 }
 
@@ -1202,7 +1398,8 @@ impl Drop for RegionScope {
 /// that needs one (`ptr::own_arena`).
 struct SpareArena(&'static Arena);
 // SAFETY: a spare arena has no owner: the thread that gave it back reaches it no more (its own-arena slot is cleared
-// and no scope names it), and the pool's mutex orders that thread's last use before the next owner's first.
+// and no scope names it). ReuseCache cannot access a bin unless the current allocation target is its permanent
+// owner. The pool's mutex orders that thread's last use before the next owner's first.
 unsafe impl Send for SpareArena {}
 
 static SPARE_ARENAS: Mutex<Vec<SpareArena>> = Mutex::new(Vec::new());
@@ -1211,16 +1408,14 @@ pub(crate) fn take_spare_arena() -> Option<&'static Arena> {
     SPARE_ARENAS.lock().unwrap().pop().map(|s| s.0)
 }
 
-/// Whether no region, thread-arena or scratch scope is open on this thread, so that nothing but its own-arena slot
-/// names its arena.
+/// An open scope, diagnostic route or checkpoint keeps the thread arena from being handed to another worker.
 pub(crate) fn no_scope_open() -> bool {
-    SCOPES.with(|s| s.borrow().is_empty()) && SCRATCH.with(|s| s.get().0.is_null())
-}
-
-/// `no_scope_open` while the thread exits: the scope stack may be gone already, and with it every scope.
-pub(crate) fn no_scope_open_at_exit() -> bool {
-    SCOPES.try_with(|s| s.borrow().is_empty()).unwrap_or(true)
-        && SCRATCH.with(|s| s.get().0.is_null())
+    SCOPES
+        .try_with(|s| {
+            let stack = s.borrow();
+            stack.targets.is_empty() && stack.routes.is_empty() && stack.marks.depth == 0
+        })
+        .unwrap_or(false)
 }
 
 pub(crate) fn give_spare_arena(arena: &'static Arena) {
@@ -1253,15 +1448,67 @@ pub fn trim_own_arena_tail() {
     }
 }
 
-/// The region that is the current thread's allocation target, if any (`None`: the thread's own arena).
+fn with_current_region<T>(f: impl FnOnce(&EnteredRegion) -> T) -> Option<T> {
+    SCOPES
+        .try_with(|s| match s.borrow().targets.last() {
+            Some((_, Target::Region(entered))) => Some(f(entered)),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// The region that is the current thread's allocation target, if any.
 pub fn current_region() -> Option<Region> {
-    let p = CURRENT.with(std::cell::Cell::get);
-    if p.is_null() {
-        return None;
-    }
-    // SAFETY: a non-null `CURRENT` is the thread arena or the arena of a region kept alive by an entered scope.
-    let arena = unsafe { &*p };
-    arena.region.as_ref().and_then(std::sync::Weak::upgrade).map(Region)
+    with_current_region(|entered| entered.region.clone())
+}
+
+/// Retain the current allocation targets without keeping their allocation
+/// locks or changing the thread's active scopes.
+///
+/// A nested scratch scope can escape to its immediate parent or to the
+/// root. Each destination can activate the current diagnostic route.
+/// Thread arenas already live forever.
+pub fn allocation_regions() -> Vec<Region> {
+    SCOPES
+        .try_with(|scopes| {
+            let scopes = scopes.borrow();
+            let mut regions = Vec::new();
+            let mut retain = |region: &Region| {
+                if !regions.iter().any(|r| region.ptr_eq(r)) {
+                    regions.push(region.clone());
+                }
+            };
+            if let Some((_, Target::Region(current))) = scopes.targets.last() {
+                retain(&current.region);
+            }
+            let scratch = scopes.scratch.last();
+            if let Some(frame) = scratch {
+                if let Some((_, Target::Region(scratch))) =
+                    scopes.targets.iter().rev().find(|(token, _)| *token == frame.token)
+                {
+                    retain(&scratch.region);
+                }
+                for target in [&frame.outer, &frame.root] {
+                    if let Target::Region(owner) = target {
+                        retain(&owner.region);
+                    }
+                }
+            }
+            if let Some(route) = scopes.routes.last() {
+                let source = route.source();
+                if source == current_target()
+                    || scratch.is_some_and(|frame| {
+                        source == frame.scratch
+                            || std::ptr::eq(source, frame.outer.arena())
+                            || std::ptr::eq(source, frame.root.arena())
+                    })
+                {
+                    retain(&route.to);
+                }
+            }
+            regions
+        })
+        .unwrap_or_default()
 }
 
 /// Keeps a region alive when its objects escape to longer-lived storage.
@@ -1292,8 +1539,7 @@ pub fn route_by_owner() {
 /// Makes the current thread's own (never freed) arena the allocation target until the scope is dropped: for data
 /// that outlives any region, such as process-wide lazily initialized statics.
 pub fn enter_thread_arena() -> RegionScope {
-    let own = std::ptr::from_ref::<Arena>(crate::ptr::own_arena());
-    RegionScope::push(own, None)
+    RegionScope::push(Target::Thread(crate::ptr::own_arena()))
 }
 
 /// Keeps lazily allocated data in its owning object's region.
@@ -1314,9 +1560,31 @@ pub fn enter_owner(addr: usize) -> Option<RegionScope> {
         Some(region) => region.enter(),
         // Scratch regions are not registered: an object of the one entered on this thread (a checker's, a file's
         // emit) keeps its data there, as when no region is registered, instead of leaking it into the thread arena.
-        None if scratch_contains(addr) => return None,
+        None if current_region_contains(addr) => return None,
+        None if scratch_contains(addr) => return enter_scratch_owner(),
         None => enter_thread_arena(),
     })
+}
+
+// Program loader regions are deliberately unregistered. They use enter(),
+// so the scratch cache cannot identify them. Their lock is already held.
+// Check the current chunk first, then earlier chunks of this same region.
+fn current_region_contains(addr: usize) -> bool {
+    with_current_region(|entered| entered.region.0.arena.owns(addr)).unwrap_or(false)
+}
+
+// The active region does not contain the owner. Only reenter regions
+// already locked by this thread. In particular, an outer loader or
+// scratch region can be absent from the address registry.
+#[cold]
+pub(crate) fn enter_outer_owner(addr: usize) -> RegionScope {
+    let target = SCOPES.with_borrow(|stack| {
+        stack.targets.iter().rev().skip(1).find_map(|(_, target)| match target {
+            Target::Region(entered) if entered.region.0.arena.owns(addr) => Some(target.clone()),
+            _ => None,
+        })
+    });
+    target.map_or_else(enter_thread_arena, RegionScope::push)
 }
 
 /// Keeps shared-table allocations alive across program versions.
@@ -1336,8 +1604,8 @@ pub fn enter_table_owner(addr: usize) -> Option<RegionScope> {
     let current = CURRENT.with(std::cell::Cell::get);
     match Region::containing(addr) {
         Some(region) if std::ptr::eq(&raw const *region.0.arena, current) => None,
-        // As in `enter_owner`: a table in the scratch region entered on this thread, which is the current target.
-        None if std::ptr::eq(scratch_arena(), current) && scratch_contains(addr) => None,
+        // The current target may be an unregistered scratch or program loader region.
+        None if current_region_contains(addr) => None,
         _ => Some(enter_thread_arena()),
     }
 }
@@ -1356,34 +1624,63 @@ pub fn enter_table_owner(addr: usize) -> Option<RegionScope> {
 /// Emit uses one per file: the transformers, the printer and the node builder's per-call state allocate in
 /// it, the checker escapes (its types, symbols and caches outlive the file).
 pub struct ScratchScope {
-    saved: (*const Arena, *const Arena, *const Arena),
-    _scope: RegionScope,
+    token: ScopeToken,
+}
+
+struct ScratchFrame {
+    token: u64,
+    // The matching target in ScopeStack::targets owns this pointer.
+    scratch: *const Arena,
+    outer: Target,
+    root: Target,
 }
 
 impl Region {
-    /// `enter`, and makes the region the thread's scratch region (see `ScratchScope`). Scratch scopes nest; the
-    /// innermost one is the scratch region.
+    /// Like entering a region, also making it the scratch region for this thread.
+    /// The innermost open scratch scope receives scratch allocations.
     pub fn enter_scratch(&self) -> ScratchScope {
-        let outer = CURRENT.with(std::cell::Cell::get);
-        let outer = if outer.is_null() {
-            std::ptr::from_ref::<Arena>(crate::ptr::own_arena())
-        } else {
-            outer
-        };
-        let scope = self.enter();
-        let saved = SCRATCH.with(|s| {
-            let (enclosing, _, enclosing_root) = s.get();
-            let root = if enclosing.is_null() { outer } else { enclosing_root };
-            s.replace((&raw const *self.0.arena, outer, root))
+        let target = Target::Region(EnteredRegion::new(self));
+        let scratch = std::ptr::from_ref(target.arena());
+        let token = SCOPES.with_borrow_mut(|s| {
+            let outer = s.targets.last().map_or_else(
+                || Target::Thread(crate::ptr::own_arena()),
+                |(_, target)| target.clone(),
+            );
+            let root = s.scratch.last().map_or(&outer, |frame| &frame.root).clone();
+            let token = s.push(target);
+            s.scratch.push(ScratchFrame { token: token.id, scratch, outer, root });
+            SCRATCH.set(scratch);
+            token
         });
-        ScratchScope { saved, _scope: scope }
+        ScratchScope { token }
     }
 }
 
 impl Drop for ScratchScope {
     fn drop(&mut self) {
-        SCRATCH.with(|s| s.set(self.saved));
+        let _removed = SCOPES.try_with(|s| {
+            let mut s = s.borrow_mut();
+            let i = s.scratch.iter().rposition(|frame| frame.token == self.token.id).unwrap();
+            let frame = s.scratch.remove(i);
+            SCRATCH.set(s.scratch.last().map_or(std::ptr::null(), |f| f.scratch));
+            (s.pop(&self.token), frame)
+        });
     }
+}
+
+#[inline]
+fn escape_to(select: impl FnOnce(&ScratchFrame) -> &Target) -> Option<RegionScope> {
+    if !scratch_active() {
+        return None;
+    }
+    SCOPES.with_borrow_mut(|s| {
+        let target = select(s.scratch.last()?);
+        if std::ptr::eq(CURRENT.get(), target.arena()) {
+            return None;
+        }
+        let target = target.clone();
+        Some(RegionScope { token: s.push(target) })
+    })
 }
 
 /// Moves escaping allocations outside all enclosing scratch regions.
@@ -1396,14 +1693,10 @@ impl Drop for ScratchScope {
 /// Scratch regions nest when a checker that runs in a region of its own (checkerpool.rs `SlotChecker`) emits
 /// a file (`program_emit.rs`): what escapes the file's region must outlive the checker too, as an incremental
 /// snapshot keeps the diagnostics after their program's checkers are freed (watch mode). `None` (no cost
-/// beyond a thread-local read) outside scratch regions or when that target is already current.
+/// beyond a thread-local read) outside scratch regions. Also returns `None` if already escaped.
 #[inline]
 pub fn escape_scratch() -> Option<RegionScope> {
-    let (scratch, _, root) = SCRATCH.with(std::cell::Cell::get);
-    if scratch.is_null() || CURRENT.with(std::cell::Cell::get) == root {
-        return None;
-    }
-    Some(RegionScope::push(root, None))
+    escape_to(|frame| &frame.root)
 }
 
 /// Keeps allocations alive beyond the innermost scratch region.
@@ -1413,55 +1706,70 @@ pub fn escape_scratch() -> Option<RegionScope> {
 /// checker's own region when it has one.
 #[inline]
 pub fn escape_scratch_one_level() -> Option<RegionScope> {
-    let (scratch, outer, _) = SCRATCH.with(std::cell::Cell::get);
-    if scratch.is_null() || CURRENT.with(std::cell::Cell::get) == outer {
-        return None;
-    }
-    Some(RegionScope::push(outer, None))
-}
-
-thread_local! {
-    /// `Region::route_diagnostics`: (the allocation target the route applies to, the arena the diagnostics go to);
-    /// null while no route is set.
-    static DIAGNOSTIC_ROUTE: Cell<(*const Arena, *const Arena)> = const { Cell::new((std::ptr::null(), std::ptr::null())) };
+    escape_to(|frame| &frame.outer)
 }
 
 /// A route set by `Region::route_diagnostics`, until dropped.
 pub struct DiagnosticRoute {
-    saved: (*const Arena, *const Arena),
-    _region: Region,
-    _not_send: std::marker::PhantomData<*const ()>,
+    token: ScopeToken,
+}
+
+struct DiagnosticFrame {
+    token: u64,
+    // Keep the source alive to prevent a different region reusing its address.
+    from: Option<Region>,
+    to: Region,
+}
+
+impl DiagnosticFrame {
+    fn source(&self) -> *const Arena {
+        self.from.as_ref().map_or_else(
+            || std::ptr::from_ref(crate::ptr::own_arena()),
+            |region| &raw const *region.0.arena,
+        )
+    }
 }
 
 impl Region {
-    /// Until the route is dropped, diagnostics made on this thread while the allocation target is the current one
-    /// (`escape_for_diagnostic`) go to this region instead of escaping the thread's scratch regions: for a session
-    /// that frees what it no longer uses (watch mode), whose checkers would otherwise leave every diagnostic they
-    /// report in the thread arenas (a few thousand per cycle on vscode). Diagnostics made under another target (the
-    /// lazily filled data of a file, `enter_owner`; a program cache, `escape_scratch`) are not routed.
-    ///
-    /// The route allocates in the region without entering it: while the route is set, no other thread may allocate
-    /// in it.
+    /// Redirect diagnostics made in the current allocation target to this
+    /// region. Work done for another owner keeps that owner's routing.
     pub fn route_diagnostics(&self) -> DiagnosticRoute {
-        let saved =
-            DIAGNOSTIC_ROUTE.with(|r| r.replace((current_target(), &raw const *self.0.arena)));
-        DiagnosticRoute { saved, _region: self.clone(), _not_send: std::marker::PhantomData }
+        let from = current_region();
+        let token = SCOPES.with_borrow_mut(|s| {
+            let token = s.token();
+            let route = DiagnosticFrame { token: token.id, from, to: self.clone() };
+            let source = route.source();
+            s.routes.push(route);
+            ROUTE_FROM.set(source);
+            token
+        });
+        DiagnosticRoute { token }
     }
 }
 
 impl Drop for DiagnosticRoute {
     fn drop(&mut self) {
-        DIAGNOSTIC_ROUTE.with(|r| r.set(self.saved));
+        let _removed = SCOPES.try_with(|s| {
+            let mut s = s.borrow_mut();
+            let i = s.routes.iter().rposition(|r| r.token == self.token.id).unwrap();
+            let frame = s.routes.remove(i);
+            ROUTE_FROM.set(s.routes.last().map_or(std::ptr::null(), DiagnosticFrame::source));
+            frame
+        });
     }
 }
 
-/// For the allocations of a diagnostic: its route's region (`Region::route_diagnostics`) when the allocation target
-/// is the one the route applies to, else `escape_scratch`.
+/// Use the current diagnostic route when its source is active, otherwise
+/// escape the scratch regions.
+///
+/// Each diagnostic scope owns its destination
+/// and takes the same allocation lock as any other region entry.
 #[inline]
 pub fn escape_for_diagnostic() -> Option<RegionScope> {
-    let (from, to) = DIAGNOSTIC_ROUTE.with(std::cell::Cell::get);
+    let from = ROUTE_FROM.get();
     if !from.is_null() && current_target() == from {
-        return Some(RegionScope::push(to, None));
+        let target = SCOPES.with_borrow(|s| EnteredRegion::new(&s.routes.last().unwrap().to));
+        return Some(RegionScope::push(Target::Region(target)));
     }
     escape_scratch()
 }
@@ -1475,16 +1783,33 @@ fn current_target() -> *const Arena {
 /// `escape_scratch` unless the object at `addr` lives in the scratch region (`enter_owner` without registered regions).
 #[inline]
 fn escape_scratch_unless_inside(addr: usize) -> Option<RegionScope> {
-    if scratch_arena().is_null() || scratch_contains(addr) {
+    if scratch_arena().is_null() {
         return None;
     }
+    if scratch_contains(addr) {
+        return enter_scratch_owner();
+    }
     escape_scratch()
+}
+
+// A different, shorter-lived allocation target may be active while a scratch
+// scope is open. Keep a scratch owner's cache in the owner's region.
+fn enter_scratch_owner() -> Option<RegionScope> {
+    if CURRENT.get() == scratch_arena() {
+        return None;
+    }
+    SCOPES.with_borrow_mut(|s| {
+        let token = s.scratch.last().expect("active scratch scope").token;
+        let (_, target) = s.targets.iter().rev().find(|(id, _)| *id == token).unwrap();
+        let owner = target.clone();
+        Some(RegionScope { token: s.push(owner) })
+    })
 }
 
 /// Whether a scratch region is entered on this thread.
 #[inline]
 pub fn scratch_active() -> bool {
-    !SCRATCH.with(std::cell::Cell::get).0.is_null()
+    !scratch_arena().is_null()
 }
 
 /// Whether `addr` lies in the thread's scratch region (for caches outside it that must forget keys in it).
@@ -1495,18 +1820,20 @@ pub fn scratch_contains(addr: usize) -> bool {
     }
     // SAFETY: the scratch region is kept alive by its entered scope on this thread, which alone uses its arena.
     let a = unsafe { &*s };
-    (a.start.get().addr() <= addr && addr < a.end.get().addr())
-        || a.retired.borrow().iter().any(|&(start, end, _)| start <= addr && addr < end)
+    a.owns(addr)
 }
 
 /// The thread's scratch region's arena, if one is entered.
 #[inline]
 pub(crate) fn scratch_arena() -> *const Arena {
-    SCRATCH.with(std::cell::Cell::get).0
+    SCRATCH.get()
 }
 
 impl Drop for RegionInner {
     fn drop(&mut self) {
+        // Keep the backing storage if a cleanup callback unwinds before it
+        // removes external references, or if poison mode forbids all reuse.
+        let slabs = std::mem::ManuallyDrop::new(std::mem::take(self.arena.slabs.get_mut()));
         for f in self.on_free.get_mut().unwrap().drain(..) {
             f();
         }
@@ -1523,9 +1850,8 @@ impl Drop for RegionInner {
         for (ptr, len, drop) in
             values.chain(drops.slices.into_iter().map(|d| (d.ptr, d.len, d.drop)))
         {
-            // SAFETY: `len` values of the entry's type were allocated at `ptr` in this region and never dropped (a
-            // freed block of a type that needs drop is dropped and its entry taken off, or it is not reused; a rewound
-            // one has no entry).
+            // SAFETY: The region registered these initialized values once. Registering a
+            // destructor blocks rewind, and typed reuse leaves the original entry intact.
             unsafe { drop(ptr, len) };
         }
         if poison_mode() {
@@ -1543,17 +1869,17 @@ impl Drop for RegionInner {
             return;
         }
         // Relaxed: see `retire_on_free`.
-        let retire = self.retire.load(Ordering::Relaxed);
-        #[cfg(all(compressed_ptrs, unix))]
-        if retire {
+        if self.retire.load(Ordering::Relaxed) {
+            // Relaxed: Arc orders each store before the final slab destructor.
+            for slab in slabs.iter() {
+                slab.retired.store(true, Ordering::Relaxed);
+            }
+            #[cfg(all(compressed_ptrs, unix))]
             for &(start, size) in &chunks {
                 retired::retire(start, size);
             }
         }
-        drop(chunks);
-        for &slab in arena.slabs.borrow().iter() {
-            slab_release_ex(slab, retire);
-        }
+        drop(std::mem::ManuallyDrop::into_inner(slabs));
     }
 }
 

@@ -183,9 +183,8 @@ struct Effects {
     impure: u32,
 }
 
-fn info_outcomes(n: P<InferenceState>) -> Box<[InfoOutcome]> {
+fn info_outcomes(n: &InferenceState<'_>) -> Box<[InfoOutcome]> {
     n.inferences
-        .borrow()
         .iter()
         .map(|i| InfoOutcome {
             candidates: i.candidates.to_vec().into_boxed_slice(),
@@ -217,7 +216,7 @@ impl Checker {
     )]
     pub(crate) fn infer_from_types_memo(
         &mut self,
-        n: P<InferenceState>,
+        n: &InferenceState<'_>,
         source: P<Type>,
         target: P<Type>,
     ) {
@@ -250,7 +249,7 @@ impl Checker {
             if self.infer_memo.mode == InferMemoMode::Shadow {
                 self.infer_memo_shadow(n, source, target, &key);
             } else {
-                let inferences = n.inferences.borrow();
+                let inferences = n.inferences;
                 for (info, outcome) in inferences.iter().zip(entry.infos.iter()) {
                     info.candidates.clear();
                     for &t in &outcome.candidates {
@@ -264,7 +263,7 @@ impl Checker {
                     info.top_level.set(outcome.top_level);
                 }
                 if entry.cleared {
-                    clear_cached_inferences(&inferences);
+                    clear_cached_inferences(inferences);
                 }
             }
             self.infer_memo.key_pool.push(key);
@@ -332,14 +331,14 @@ impl Checker {
     fn infer_memo_key(
         &self,
         key: &mut Vec<u32>,
-        n: P<InferenceState>,
+        n: &InferenceState<'_>,
         source: P<Type>,
         target: P<Type>,
     ) -> bool {
         if !self.skip_direct_inference_nodes.is_empty() {
             return false;
         }
-        let inferences = n.inferences.borrow();
+        let inferences = n.inferences;
         if inferences.len() > MAX_INFOS {
             return false;
         }
@@ -351,9 +350,9 @@ impl Checker {
             u32::from(n.contravariant.get()),
             inferences.len() as u32,
         ]);
-        for info in inferences.iter() {
+        for info in inferences {
             key.extend_from_slice(&[
-                info.type_parameter.get().map_or(0, |t| t.id.0),
+                info.type_parameter().id.0,
                 info.priority.get().memo_bits(),
                 u32::from(info.top_level.get()) | (u32::from(info.is_fixed.get()) << 1),
                 info.implied_arity.get().map_or(u32::MAX, |arity| arity as u32),
@@ -372,7 +371,7 @@ impl Checker {
     #[cold]
     fn infer_memo_shadow(
         &mut self,
-        n: P<InferenceState>,
+        n: &InferenceState<'_>,
         source: P<Type>,
         target: P<Type>,
         key: &[u32],

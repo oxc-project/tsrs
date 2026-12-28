@@ -6,14 +6,15 @@
 //! plus one `None` test per miss.
 
 use std::hash::Hash;
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::packedmap::{PackedKey, PackedMap};
 
-pub struct Based<M: 'static, K: 'static = ()> {
+pub struct Based<M, K = ()> {
     pub(crate) own: M,
-    base: Option<&'static M>,
+    base: Option<Arc<M>>,
     /// Keys removed from the fork that the base may hold (only maps with `remove`).
     removed: FxHashSet<K>,
 }
@@ -25,9 +26,11 @@ impl<M: Default, K> Default for Based<M, K> {
 }
 
 impl<M: Default, K> Based<M, K> {
-    /// An empty map that reads through to `base`'s (a frozen seed's) own map.
-    pub(crate) fn over(base: &'static Based<M, K>) -> Self {
-        Based { own: M::default(), base: Some(&base.own), removed: FxHashSet::default() }
+    /// Move the seed's table into shared storage once. Each fork starts with
+    /// an empty local map and reads through to that immutable table.
+    pub(crate) fn fork(&mut self) -> Self {
+        let base = self.base.get_or_insert_with(|| Arc::new(std::mem::take(&mut self.own)));
+        Self { own: M::default(), base: Some(Arc::clone(base)), removed: FxHashSet::default() }
     }
 }
 
@@ -36,7 +39,7 @@ impl<K: PackedKey, V: Copy> Based<PackedMap<K, V>> {
     pub(crate) fn get(&self, key: &K) -> Option<V> {
         match self.own.get(key) {
             Some(v) => Some(v),
-            None => self.base.filter(|_| tsrs_core::sharedgraph::COMPILED_IN)?.get(key),
+            None => self.base.as_ref().filter(|_| tsrs_core::sharedgraph::COMPILED_IN)?.get(key),
         }
     }
 
@@ -61,8 +64,8 @@ impl<K: Hash + Eq + Clone, V> Based<FxHashMap<K, V>, K> {
 
     /// The base's entry for `key`, unless the fork removed it.
     #[inline]
-    pub(crate) fn base_get(&self, key: &K) -> Option<&'static V> {
-        let b = self.base.filter(|_| tsrs_core::sharedgraph::COMPILED_IN)?;
+    pub(crate) fn base_get(&self, key: &K) -> Option<&V> {
+        let b = self.base.as_ref().filter(|_| tsrs_core::sharedgraph::COMPILED_IN)?;
         if !self.removed.is_empty() && self.removed.contains(key) {
             return None;
         }
@@ -77,14 +80,17 @@ impl<K: Hash + Eq + Clone, V> Based<FxHashMap<K, V>, K> {
         self.own.insert(key, value)
     }
 
-    pub(crate) fn remove(&mut self, key: &K) -> Option<V> {
-        if self
-            .base
-            .filter(|_| tsrs_core::sharedgraph::COMPILED_IN)
-            .is_some_and(|b| b.contains_key(key))
+    pub(crate) fn remove(&mut self, key: &K) -> Option<V>
+    where
+        V: Clone,
+    {
+        let own = self.own.remove(key);
+        if let Some(base) = self.base.as_ref()
+            && let Some(inherited) = base.get(key)
+            && self.removed.insert(key.clone())
         {
-            self.removed.insert(key.clone());
+            return Some(own.unwrap_or_else(|| inherited.clone()));
         }
-        self.own.remove(key)
+        own
     }
 }

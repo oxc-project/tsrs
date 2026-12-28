@@ -71,7 +71,7 @@ fn tagged(t: P<Type>, tag: TypeDataTag) -> CheckerResult<P<Type>> {
 }
 
 /// Go `t.AsInterfaceType()` (nil for non-interfaces) followed by a field read.
-fn interface_of(t: P<Type>) -> CheckerResult<&'static tsrs_checker::InterfaceType> {
+fn interface_of(t: &Type) -> CheckerResult<&tsrs_checker::InterfaceType> {
     t.try_as_interface_type().ok_or_else(|| go_panic(GO_NIL_DEREF))
 }
 
@@ -162,7 +162,7 @@ fn type_property(t: P<Type>, property: TypeProperty) -> CheckerResult<Option<P<T
             }
             t.as_union_type().origin()
         }
-        TypeProperty::ThisType => interface_of(t)?.this_type(),
+        TypeProperty::ThisType => interface_of(&t)?.this_type(),
         TypeProperty::ObjectType => {
             tagged(t, TypeDataTag::IndexedAccess)?.as_indexed_access_type().object_type()
         }
@@ -263,9 +263,9 @@ pub fn resolve_type_array_property(
             }
             t.types()
         }
-        TypeArrayProperty::TypeParameters => interface_of(t)?.type_parameters(),
-        TypeArrayProperty::OuterTypeParameters => interface_of(t)?.outer_type_parameters(),
-        TypeArrayProperty::LocalTypeParameters => interface_of(t)?.local_type_parameters(),
+        TypeArrayProperty::TypeParameters => interface_of(&t)?.type_parameters(),
+        TypeArrayProperty::OuterTypeParameters => interface_of(&t)?.outer_type_parameters(),
+        TypeArrayProperty::LocalTypeParameters => interface_of(&t)?.local_type_parameters(),
         TypeArrayProperty::AliasTypeArguments => t.alias().map_or(&[], |a| a.type_arguments()),
     };
     if types.is_empty() {

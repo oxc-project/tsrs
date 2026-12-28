@@ -18,26 +18,23 @@ struct LegacyDecoratorsTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_legacy_decorators_transformer(opt: &TransformOptions) -> Option<P<Transformer>> {
-    let tx = P::new(LegacyDecoratorsTransformer {
+pub fn new_legacy_decorators_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+    let tx = Rc::new(LegacyDecoratorsTransformer {
         base: Transformer::default(),
         language_version: opt.compiler_options.get_emit_script_target(),
-        reference_resolver: opt.resolver,
+        reference_resolver: opt.resolver.clone(),
         class_aliases: RefCell::new(None),
         enclosing_classes: RefCell::new(Vec::new()),
     });
-    Some(tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)),
-        Some(opt.context),
-    ))
+    Some(tx.base.new_transformer(&tx, LegacyDecoratorsTransformer::visit, Rc::clone(&opt.context)))
 }
 
 impl LegacyDecoratorsTransformer {
-    fn emit_context(&self) -> P<EmitContext> {
+    fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &'static printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory {
         self.base.factory()
     }
 
@@ -547,7 +544,7 @@ impl LegacyDecoratorsTransformer {
 
         let mut expr_name = name;
         if let Some(name) = name
-            && is_generated_identifier(self.emit_context(), name)
+            && is_generated_identifier(&self.emit_context(), name)
         {
             expr_name = None;
         }
@@ -645,7 +642,7 @@ impl LegacyDecoratorsTransformer {
         }
         let mut name_text = "default";
         if let Some(name) = node.name()
-            && !is_generated_identifier(self.emit_context(), name)
+            && !is_generated_identifier(&self.emit_context(), name)
         {
             name_text = name.text();
         }

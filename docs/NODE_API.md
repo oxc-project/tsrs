@@ -215,17 +215,18 @@ and current directory, reading saved files rather than editor overlays.
 
 Protocol version 10 adds the `commonJsModuleIndicator` node index to the source file record.
 
-- `encode_source_file(&'static SourceFile) -> Result<(Vec<u8>, NodeIndexTable), EncodeError>` (Go
-  `encoder.EncodeSourceFile`) and
-  `set_source_file_id(&mut [u8], u64)`;
-- a per-file node index table (Go `encoder.GetNodeIndexTable`) mapping index <-> node so core can
-  produce node handles `"<index>.<kind>.#<sourceFileID>.<path>"` and resolve request handles
-  `"<index>.#<sourceFileID>"` (the source-file id is the file's node id, so a handle names one exact AST);
-- `decode_nodes(&[u8])` (Go `encoder.DecodeNodes`) for `printNode` / `formatNodeForInsertion` and
-  `createSourceFile` round trips, and `decode_nodes_with_callback` (Go `DecodeNodesWithCallback`), which reports
-  each decoded node with its index so `printNode` can attach the client's emit flags and synthetic comments,
-  and (since upstream b9f8778ca) the parsed node each one was created from, named by `originalFiles` and
-  `originalNodes`.
+- `encode_source_file(&SourceFile)` returns bytes and an owned `NodeIndexTable`. Its immutable
+  records contain IDs, syntax kinds, flags, ranges and subtree bounds. `NodeView` borrows the
+  table. Reverse lookup takes a `NodeId`. The table can release its parse lease with
+  `into_detached()` and continue serving lookups. The checker and printer use a separate
+  private index under a live source-file lease.
+- The response handle is `"<index>.<kind>.#<sourceFileID>.<path>"`. A request uses
+  `"<index>.#<sourceFileID>"`. The file ID identifies an exact parse of the file.
+- `decode_nodes(&[u8])` validates the whole tree first. `DecodedNode::root()` and
+  `DecodedNode::node(index)` return views that borrow that tree. The codec keeps the
+  allocation scope private, including during re-encoding, printing and insertion formatting.
+  `DecodedPrint` stores emit flags and comments by index and consumes its context while
+  the original files are leased. Printing and formatting return owned strings.
 - Positions: the encoder itself writes UTF-16 positions (as the pinned Go encoder does); request positions
   from the client are UTF-16 and are converted with the file's position map. Since upstream b9f8778ca the decoder
   maps a decoded source file's positions back to UTF-8 offsets through its text; a decoded subtree keeps them.

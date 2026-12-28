@@ -112,15 +112,7 @@ fn rust_encodings_decode_in_the_pinned_js_client() {
         // What a Rust printNode (decode + tsrs_printer) prints for these bytes; node_client.mjs compares it with the
         // pinned server's printNode when TSRS_CODEC_TSC is set.
         let decoded = decode_nodes(&bytes).unwrap();
-        let text = {
-            let _scope = decoded.region().enter();
-            tsrs_printer::new_printer(
-                tsrs_printer::PrinterOptions::default(),
-                tsrs_printer::PrintHandlers::default(),
-                None,
-            )
-            .emit(decoded.root(), None)
-        };
+        let text = decoded.print(tsrs_printer::PrinterOptions::default());
         std::fs::write(out_dir.join("synthetic.union.rust.print.txt"), text).unwrap();
     }
     // Client-encoded synthesized/mixed trees (0xFFFFFFFF positions) decoded and re-encoded in Rust must look to
@@ -135,16 +127,7 @@ fn rust_encodings_decode_in_the_pinned_js_client() {
         let go = crate_dir().join(format!("tests/golden/reencode/{case}.client.goreencoded.bin"));
         let bytes = std::fs::read(print_dir.join(&f)).unwrap();
         let decoded = decode_nodes(&bytes).unwrap();
-        let (re, _) = {
-            let _scope = decoded.region().enter();
-            let root = decoded.root();
-            if root.kind() == Kind::SourceFile {
-                encode_source_file(root.as_source_file())
-            } else {
-                encode_node(root, None)
-            }
-            .unwrap()
-        };
+        let re = decoded.reencode().unwrap();
         std::fs::copy(&go, out_dir.join(format!("print_{case}.orig.bin"))).unwrap();
         std::fs::write(out_dir.join(format!("print_{case}.rust.bin")), &re).unwrap();
         reencoded += 1;

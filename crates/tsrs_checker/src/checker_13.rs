@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use crate::*;
 use smallvec::SmallVec;
 use tsrs_ast as ast;
@@ -236,23 +238,37 @@ impl Checker {
         if let Some(t) = self.union_types.get(&key) {
             return t;
         }
-        let flags = precomputed_object_flags
-            | Self::get_propagating_flags_of_types(types, TypeFlags::Nullable);
-        let t = self.new_union_type(flags, types);
-        // tsrs-only: the summary `get_type_facts_worker` reads for the nullability facts, from the final constituent
-        // list (callers pass only part of a source union's flags) and after `new_type` (which drops the bit).
-        let kinds = types.iter().fold(TypeFlags::empty(), |kinds, &t| kinds | t.flags());
-        if NON_NULLABLE_KINDS.contains(kinds) {
-            t.object_flags.set(t.object_flags() | ObjectFlags::NonNullableUnion);
+        // Compute the nullability summary during the propagating-flags pass. Both
+        // use the final constituent list, which can differ from the source union.
+        let mut kinds = TypeFlags::empty();
+        let mut propagated = ObjectFlags::None;
+        for &member in types {
+            let kind = member.flags();
+            kinds |= kind;
+            if !kind.intersects(TypeFlags::Nullable) {
+                propagated |= member.object_flags();
+            }
         }
-        t.as_union_type().set_origin(origin);
-        t.set_alias(alias.alias());
+        let flags = precomputed_object_flags | (propagated & ObjectFlags::PropagatingFlags);
+        // Both additions are known before publication. Origin-only unions created
+        // by new_union_type keep their original flags.
+        let mut type_flags = TypeFlags::Union;
+        if matches!(alias, AliasArg::DeclaredEnum(_)) {
+            type_flags |= TypeFlags::EnumLiteral;
+        }
         if types.len() == 2
             && types[0].flags().intersects(TypeFlags::BooleanLiteral)
             && types[1].flags().intersects(TypeFlags::BooleanLiteral)
         {
-            t.flags.set(t.flags() | TypeFlags::Boolean);
+            type_flags |= TypeFlags::Boolean;
         }
+        let t = self.new_type(type_flags, flags, UnionType::new(types));
+        // Set the summary after new_type, which clears the shared memo bits.
+        if NON_NULLABLE_KINDS.contains(kinds) {
+            t.set_object_flags(t.object_flags() | ObjectFlags::NonNullableUnion);
+        }
+        t.as_union_type().set_origin(origin);
+        t.set_alias(alias.alias());
         self.union_types.insert(key, t);
         t
     }
@@ -629,7 +645,7 @@ impl Checker {
         let has_empty_object = has_object_types
             && types.iter().any(|&t| {
                 t.flags().intersects(TypeFlags::Object) && !self.is_generic_mapped_type(t) && {
-                    self.resolve_structured_type_members(t);
+                    self.resolve_structured_type_members(&t);
                     self.is_empty_resolved_type(t)
                 }
             });
@@ -656,7 +672,7 @@ impl Checker {
                     let mapped: Vec<P<Type>> =
                         types.iter().map(|&t| if t == source { never_type } else { t }).collect();
                     let union = self.get_union_type(&mapped);
-                    let relation = self.strict_subtype_relation;
+                    let relation = Relation::StrictSubtype;
                     if self.is_type_related_to(source, union, relation) {
                         types.remove(i);
                     }
@@ -745,7 +761,7 @@ impl Checker {
                         {
                             continue;
                         }
-                        let relation = self.strict_subtype_relation;
+                        let relation = Relation::StrictSubtype;
                         if self.is_type_related_to(source, target, relation)
                             && (!Self::get_target_type(source)
                                 .unwrap()
@@ -1670,7 +1686,7 @@ impl Checker {
             if self.is_generic_mapped_type(t) {
                 return false;
             }
-            self.resolve_structured_type_members(t);
+            self.resolve_structured_type_members(&t);
             return self.is_empty_resolved_type(t);
         } else if t.flags().intersects(TypeFlags::NonPrimitive) {
             return true;
@@ -2378,31 +2394,36 @@ pub(crate) fn is_invalid_computed_property_name(node: P<Node>) -> bool {
 impl Checker {
     // checker.go:27272
     pub(crate) fn check_computed_property_name(&mut self, node: P<Node>) -> P<Type> {
-        let links = self.type_node_links.get(node);
-        if links.resolved_type.get().is_none() {
-            links.resolved_type.set(Some(self.circular_constraint_type));
+        let links = self.type_node_links.ensure(node);
+        if self.type_node_links[links].resolved_type.get().is_none() {
+            self.type_node_links[links].resolved_type.set(Some(self.circular_constraint_type));
             if is_invalid_computed_property_name(node) {
-                links.resolved_type.set(Some(self.error_type));
-                return links.resolved_type.get().unwrap();
+                self.type_node_links[links].resolved_type.set(Some(self.error_type));
+                return self.type_node_links[links].resolved_type.get().unwrap();
             }
             let t = self.check_expression(node.expression().unwrap());
             let t = self.get_regular_type_of_literal_type(t);
-            links.resolved_type.set(Some(t));
+            self.type_node_links[links].resolved_type.set(Some(t));
             // This will allow types number, string, symbol or any. It will also allow enums, the unknown
             // type, and any union of these types (like string | number).
-            if links.resolved_type.get().unwrap().flags().intersects(TypeFlags::Nullable)
+            if self.type_node_links[links]
+                .resolved_type
+                .get()
+                .unwrap()
+                .flags()
+                .intersects(TypeFlags::Nullable)
                 || !self.is_type_assignable_to_kind(
-                    links.resolved_type.get().unwrap(),
+                    self.type_node_links[links].resolved_type.get().unwrap(),
                     TypeFlags::StringLike | TypeFlags::NumberLike | TypeFlags::ESSymbolLike,
                 ) && !self.is_type_assignable_to(
-                    links.resolved_type.get().unwrap(),
+                    self.type_node_links[links].resolved_type.get().unwrap(),
                     self.string_number_symbol_type,
                 )
             {
                 self.error(Some(node), &diagnostics::A_COMPUTED_PROPERTY_NAME_MUST_BE_OF_TYPE_STRING_NUMBER_SYMBOL_OR_ANY, &[]);
             }
         }
-        let t = links.resolved_type.get().unwrap();
+        let t = self.type_node_links[links].resolved_type.get().unwrap();
         if t == self.circular_constraint_type {
             // Placeholder while the computed property name is still being resolved (flow memo).
             self.flow_memo.taint(0);
@@ -2414,12 +2435,7 @@ impl Checker {
     pub(crate) fn is_no_infer_type(t: P<Type>) -> bool {
         // A NoInfer<T> type is represented as a substitution type with a TypeFlags.Unknown constraint.
         t.flags().intersects(TypeFlags::Substitution)
-            && t.as_substitution_type()
-                .constraint
-                .get()
-                .unwrap()
-                .flags()
-                .intersects(TypeFlags::Unknown)
+            && t.as_substitution_type().constraint.unwrap().flags().intersects(TypeFlags::Unknown)
     }
 
     // checker.go:27297
@@ -2428,7 +2444,7 @@ impl Checker {
             return t.as_substitution_type().base_type().unwrap();
         }
         let s = t.as_substitution_type();
-        self.get_intersection_type(&[s.constraint.get().unwrap(), s.base_type().unwrap()])
+        self.get_intersection_type(&[s.constraint.unwrap(), s.base_type().unwrap()])
     }
 
     // checker.go:27304
@@ -2672,11 +2688,12 @@ impl Checker {
         ) {
             let mut prop_name_type = key_type;
             if let Some(name_type) = name_type {
-                let mapper =
-                    append_type_mapping(t.as_mapped_type().mapper.get(), type_parameter, key_type);
-                prop_name_type = c.instantiate_type(name_type, Some(mapper));
-                // SAFETY: made here for this one instantiation.
-                unsafe { recycle_mapping(mapper, true) };
+                let mapper = InstantiationMapper::append(
+                    t.as_mapped_type().mapper.get(),
+                    type_parameter,
+                    key_type,
+                );
+                prop_name_type = mapper.instantiate(c, name_type);
             }
             // `keyof` currently always returns `string | number` for concrete `string` index signatures - the below ternary keeps that behavior for mapped types
             // See `getLiteralTypeFromProperties` where there's a similar ternary to cause the same behavior.
@@ -3237,10 +3254,7 @@ impl Checker {
                 let index = jsnum::from_string(&prop_name);
                 if let Some(access_node) = access_node
                     && every_type(self, object_type, |_, t| {
-                        !t.target_tuple_type()
-                            .combined_flags
-                            .get()
-                            .intersects(ElementFlags::Variable)
+                        !t.target_tuple_type().combined_flags.intersects(ElementFlags::Variable)
                     })
                     && !access_flags.intersects(AccessFlags::AllowMissing)
                 {
@@ -3897,7 +3911,7 @@ impl Checker {
                 && !index_type_less_than(
                     self,
                     index_type,
-                    get_total_fixed_element_count(object_type.target_tuple_type()),
+                    get_total_fixed_element_count(&object_type.target_tuple_type()),
                 );
         }
         self.is_generic_object_type(object_type)
@@ -3905,7 +3919,7 @@ impl Checker {
                 && index_type_less_than(
                     self,
                     index_type,
-                    get_total_fixed_element_count(object_type.target_tuple_type()),
+                    get_total_fixed_element_count(&object_type.target_tuple_type()),
                 ))
             || self.is_generic_reducible_type(object_type)
     }
@@ -4204,7 +4218,7 @@ impl Checker {
             let indexed = self.get_indexed_access_type_or_undefined(
                 base_object_type,
                 base_index_type,
-                ia.access_flags.get(),
+                ia.access_flags,
                 None,
                 AliasArg::None,
             );
@@ -4247,7 +4261,7 @@ impl Checker {
             return Some(self.create_tuple_type_ex(
                 &new_elements,
                 element_infos,
-                t.target_tuple_type().readonly.get(),
+                t.target_tuple_type().readonly,
             ));
         }
         Some(t)
@@ -4566,7 +4580,7 @@ impl Checker {
     fn compute_is_unknown_like_union_type(&mut self, t: P<Type>) -> bool {
         debug_assert!(self.strict_null_checks && t.flags().intersects(TypeFlags::Union));
         debug_assert!(!t.object_flags_lazy().intersects(ObjectFlags::IsUnknownLikeUnionComputed));
-        t.object_flags.set(t.object_flags_lazy() | ObjectFlags::IsUnknownLikeUnionComputed);
+        t.set_object_flags(t.object_flags_lazy() | ObjectFlags::IsUnknownLikeUnionComputed);
         self.early_marked += 1;
         let types = t.types();
         if types.len() >= 3
@@ -4574,7 +4588,7 @@ impl Checker {
             && types[1].flags().intersects(TypeFlags::Null)
             && types.iter().any(|&t| self.is_empty_anonymous_object_type(t))
         {
-            t.object_flags.set(t.object_flags_lazy() | ObjectFlags::IsUnknownLikeUnion);
+            t.set_object_flags(t.object_flags_lazy() | ObjectFlags::IsUnknownLikeUnion);
         }
         self.early_marked -= 1;
         t.object_flags_lazy().intersects(ObjectFlags::IsUnknownLikeUnion)
@@ -4588,7 +4602,7 @@ impl Checker {
         if t.object_flags().intersects(ObjectFlags::PrimitiveUnion) {
             if !t.object_flags_lazy().intersects(ObjectFlags::IsUniformEnumComputed) {
                 let uniform = self.compute_is_uniform_union_type(t.types());
-                t.object_flags.set(
+                t.set_object_flags(
                     t.object_flags_lazy()
                         | ObjectFlags::IsUniformEnumComputed
                         | if_else(uniform, ObjectFlags::IsUniformEnum, ObjectFlags::None),

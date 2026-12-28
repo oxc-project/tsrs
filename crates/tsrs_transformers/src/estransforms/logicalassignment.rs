@@ -6,11 +6,11 @@ struct LogicalAssignmentTransformer {
 }
 
 impl LogicalAssignmentTransformer {
-    fn emit_context(&self) -> P<EmitContext> {
+    fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &'static printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory {
         self.base.factory()
     }
 
@@ -118,10 +118,7 @@ impl LogicalAssignmentTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_logical_assignment_transformer(opt: &TransformOptions) -> Option<P<Transformer>> {
-    let tx = P::new(LogicalAssignmentTransformer { base: Transformer::default() });
-    Some(tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)),
-        Some(opt.context),
-    ))
+pub fn new_logical_assignment_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+    let tx = Rc::new(LogicalAssignmentTransformer { base: Transformer::default() });
+    Some(tx.base.new_transformer(&tx, LogicalAssignmentTransformer::visit, Rc::clone(&opt.context)))
 }

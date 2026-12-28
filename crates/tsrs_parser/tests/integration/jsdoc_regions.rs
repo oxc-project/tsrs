@@ -1,19 +1,56 @@
 use tsrs_ast::{Kind, SourceFileParseOptions};
 use tsrs_core::{ScriptKind, arena::Region};
 
+// Registered regions enable process-wide owner routing. Run each case in a fresh process.
+fn in_child(test: &str) -> bool {
+    if std::env::var_os("TSRS_ISOLATED_TEST").is_some_and(|name| name == test) {
+        return true;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture", "--test-threads=1"])
+        .env("TSRS_ISOLATED_TEST", test)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
+    assert!(stdout.contains("1 passed;"), "isolated case did not run: {stdout}");
+    false
+}
+
+#[test]
+fn source_descriptor_follows_the_file_outside_the_scratch_tree() {
+    if !in_child("jsdoc_regions::source_descriptor_follows_the_file_outside_the_scratch_tree") {
+        return;
+    }
+    let owner = Region::new(4096);
+    let _scope = owner.enter();
+    let options =
+        || SourceFileParseOptions { file_name: "/a.ts".to_string(), ..Default::default() };
+    let source = "const café = 1;";
+    let file = {
+        let scratch = Region::new_scratch(4096);
+        let _tree = scratch.enter_scratch();
+        tsrs_parser::parse_source_file(options(), source, ScriptKind::TS)
+    };
+    // Only the SourceFile and its text survive. Read no nodes from the old tree.
+    assert!(Region::containing(file.addr()).unwrap().ptr_eq(&owner));
+    assert!(Region::containing(file.text().as_ptr().addr()).unwrap().ptr_eq(&owner));
+    let name = &file.text()[6..11];
+    let token = tsrs_ast::NodeFactory::default().new_source_identifier(
+        name,
+        file.identifier_source.get(),
+        tsrs_core::TextRange::new(5, 11),
+    );
+    assert!(std::ptr::eq(token.as_identifier().text(), name));
+    assert_eq!(token.as_identifier().text(), "café");
+
+    let embedded = tsrs_parser::parse_source_file_embedded(options(), source, ScriptKind::TS);
+    assert!(std::ptr::eq(embedded.text(), source));
+}
+
 #[test]
 fn lazy_jsdoc_survives_parser_reuse_and_request_region_release() {
-    // Registered regions enable process-wide owner routing. Keep this case in its own process.
-    const NAME: &str = "jsdoc_regions::lazy_jsdoc_survives_parser_reuse_and_request_region_release";
-    if std::env::var_os("TSRS_ISOLATED_TEST").is_none_or(|name| name != NAME) {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
-            .env("TSRS_ISOLATED_TEST", NAME)
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(output.status.success(), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
-        assert!(stdout.contains("1 passed;"), "isolated case did not run: {stdout}");
+    if !in_child("jsdoc_regions::lazy_jsdoc_survives_parser_reuse_and_request_region_release") {
         return;
     }
 

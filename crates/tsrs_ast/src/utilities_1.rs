@@ -33,6 +33,14 @@ fn decode_id(stored: u32) -> u64 {
     }
 }
 
+impl NodeId {
+    /// Decode the compact word returned by `get_assigned_raw_node_id`.
+    #[inline]
+    pub fn from_raw(raw: u32) -> Self {
+        Self(decode_id(raw))
+    }
+}
+
 #[derive(Default)]
 pub struct NodeIdGenerator {
     block: Cell<(u32, u32)>,
@@ -246,7 +254,7 @@ fn assign_symbol_id(symbol: P<Symbol>) -> SymbolId {
     SymbolId(decode_id(id))
 }
 
-pub fn get_symbol_table(data: &Cell<Option<P<SymbolTable>>>) -> P<SymbolTable> {
+pub fn get_symbol_table(data: &tsrs_core::OwnedCell<Option<P<SymbolTable>>>) -> P<SymbolTable> {
     if let Some(table) = data.get() {
         return table;
     }
@@ -1735,15 +1743,14 @@ pub fn is_module_identifier(node: P<Node>) -> bool {
 #[inline]
 pub fn is_this_identifier(node: P<Node>) -> bool {
     // The length first: an identifier is rarely spelled `this` (the keyword is a `ThisKeyword` node).
-    if node.data_tag() != NodeDataTag::Identifier {
+    let Some(ident) = node.try_identifier() else {
         return false;
-    }
-    let ident = node.payload::<Identifier>();
+    };
     ident.text_len() == 4 && is_this_identifier_text(ident)
 }
 
 #[inline(never)]
-fn is_this_identifier_text(ident: &Identifier) -> bool {
+fn is_this_identifier_text(ident: IdentifierRef<'_>) -> bool {
     ident.text() == "this"
 }
 

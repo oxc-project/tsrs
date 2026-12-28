@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use std::collections::hash_map::Entry;
 use std::fmt::Display;
 
@@ -37,17 +39,16 @@ fn pair_slot_hash(key: u64) -> u64 {
     rustc_hash::FxBuildHasher.hash_one(key)
 }
 
-impl Relation {
+impl RelationTable {
     // relater.go:102
     pub(crate) fn lookup(&self, key: RelationKey) -> RelationComparisonResult {
         let bits = match key {
             RelationKey::Pair(k) => self
                 .pairs
-                .borrow()
                 .find(pair_slot_hash(k), |&slot| slot >> RELATION_RESULT_BITS == k)
                 .map(|&slot| slot & RELATION_RESULT_MASK),
             RelationKey::Hashed(k) => {
-                self.hashed.borrow().get(&PackedHashKey::from(k)).map(|&bits| bits as u64)
+                self.hashed.get(&PackedHashKey::from(k)).map(|&bits| bits as u64)
             }
         };
         bits.map_or(RelationComparisonResult::None, |bits| {
@@ -58,7 +59,7 @@ impl Relation {
     // relater.go:106
     /// tsrs: returns the result that `result` replaces, if any.
     pub(crate) fn set(
-        &self,
+        &mut self,
         key: RelationKey,
         result: RelationComparisonResult,
     ) -> RelationComparisonResult {
@@ -67,7 +68,7 @@ impl Relation {
         let replaced = match key {
             RelationKey::Pair(k) => {
                 let slot = (k << RELATION_RESULT_BITS) | bits;
-                let mut pairs = self.pairs.borrow_mut();
+                let pairs = &mut self.pairs;
                 let hash = pair_slot_hash(k);
                 if let Some(existing) =
                     pairs.find_mut(hash, |&slot| slot >> RELATION_RESULT_BITS == k)
@@ -81,7 +82,7 @@ impl Relation {
                 }
             }
             RelationKey::Hashed(k) => {
-                self.hashed.borrow_mut().insert(PackedHashKey::from(k), bits as u8).map(u64::from)
+                self.hashed.insert(PackedHashKey::from(k), bits as u8).map(u64::from)
             }
         };
         replaced.map_or(RelationComparisonResult::None, |bits| {
@@ -90,27 +91,27 @@ impl Relation {
     }
 
     // tsrs-only (`--maxMemory`, notes/mem-recycle-checkers.md): drops every cached result and frees the tables.
-    pub(crate) fn clear(&self) {
-        *self.pairs.borrow_mut() = hashbrown::HashTable::new();
-        *self.hashed.borrow_mut() = FxHashMap::default();
+    pub(crate) fn clear(&mut self) {
+        self.pairs = hashbrown::HashTable::new();
+        self.hashed = FxHashMap::default();
     }
 
     // relater.go:113
     pub(crate) fn size(&self) -> usize {
-        self.pairs.borrow().len() + self.hashed.borrow().len()
+        self.pairs.len() + self.hashed.len()
     }
 }
 
 impl Checker {
     // relater.go:117
     pub fn is_type_identical_to(&mut self, source: P<Type>, target: P<Type>) -> bool {
-        let relation = self.identity_relation;
+        let relation = Relation::Identity;
         self.is_type_related_to(source, target, relation)
     }
 
     // relater.go:121
     pub(crate) fn compare_types_identical(&mut self, source: P<Type>, target: P<Type>) -> Ternary {
-        let relation = self.identity_relation;
+        let relation = Relation::Identity;
         if self.is_type_related_to(source, target, relation) {
             return Ternary::TRUE;
         }
@@ -119,7 +120,7 @@ impl Checker {
 
     // relater.go:128
     fn compare_types_assignable_simple(&mut self, source: P<Type>, target: P<Type>) -> Ternary {
-        let relation = self.assignable_relation;
+        let relation = Relation::Assignable;
         if self.is_type_related_to(source, target, relation) {
             return Ternary::TRUE;
         }
@@ -134,7 +135,7 @@ impl Checker {
         report_errors: bool,
     ) -> Ternary {
         let _ = report_errors;
-        let relation = self.assignable_relation;
+        let relation = Relation::Assignable;
         if self.is_type_related_to(source, target, relation) {
             return Ternary::TRUE;
         }
@@ -143,7 +144,7 @@ impl Checker {
 
     // relater.go:142
     fn compare_types_subtype_of(&mut self, source: P<Type>, target: P<Type>) -> Ternary {
-        let relation = self.subtype_relation;
+        let relation = Relation::Subtype;
         if self.is_type_related_to(source, target, relation) {
             return Ternary::TRUE;
         }
@@ -152,25 +153,25 @@ impl Checker {
 
     // relater.go:149
     pub fn is_type_assignable_to(&mut self, source: P<Type>, target: P<Type>) -> bool {
-        let relation = self.assignable_relation;
+        let relation = Relation::Assignable;
         self.is_type_related_to(source, target, relation)
     }
 
     // relater.go:153
     pub(crate) fn is_type_subtype_of(&mut self, source: P<Type>, target: P<Type>) -> bool {
-        let relation = self.subtype_relation;
+        let relation = Relation::Subtype;
         self.is_type_related_to(source, target, relation)
     }
 
     // relater.go:157
     pub(crate) fn is_type_strict_subtype_of(&mut self, source: P<Type>, target: P<Type>) -> bool {
-        let relation = self.strict_subtype_relation;
+        let relation = Relation::StrictSubtype;
         self.is_type_related_to(source, target, relation)
     }
 
     // relater.go:161
     pub(crate) fn is_type_comparable_to(&mut self, source: P<Type>, target: P<Type>) -> bool {
-        let relation = self.comparable_relation;
+        let relation = Relation::Comparable;
         self.is_type_related_to(source, target, relation)
     }
 
@@ -184,8 +185,7 @@ impl Checker {
             let literal2 = type2.as_literal_type();
             // tsrs-only: unequal enum values are unrelated unless both are the same NaN member.
             if !literal1.value_equals(literal2) {
-                return literal1.regular_type.get().unwrap()
-                    == literal2.regular_type.get().unwrap();
+                return literal1.regular_type().unwrap() == literal2.regular_type().unwrap();
             }
         }
         self.is_type_comparable_to(type1, type2) || self.is_type_comparable_to(type2, type1)
@@ -196,15 +196,15 @@ impl Checker {
         &mut self,
         source: P<Type>,
         target: P<Type>,
-        relation: P<Relation>,
+        relation: Relation,
     ) -> bool {
         let mut source = source;
         let mut target = target;
         if is_fresh_literal_type(source) {
-            source = source.as_literal_type().regular_type.get().unwrap();
+            source = source.as_literal_type().regular_type().unwrap();
         }
         if is_fresh_literal_type(target) {
-            target = target.as_literal_type().regular_type.get().unwrap();
+            target = target.as_literal_type().regular_type().unwrap();
         }
         if source == target {
             return true;
@@ -220,19 +220,8 @@ impl Checker {
         {
             return false;
         }
-        if relation != self.identity_relation {
-            // tsrs: `is_related_to_ex` starts with the same test. Making it here saves the setup: a property name is
-            // compared with every template key of a type, and Sequelize's `where` types have hundreds of them.
-            if target.flags().intersects(TypeFlags::TemplateLiteral)
-                && self.is_definitely_not_related_to_template_literal(
-                    source,
-                    target.as_template_literal_type(),
-                    relation,
-                )
-            {
-                return false;
-            }
-            if relation == self.comparable_relation
+        if relation != Relation::Identity {
+            if relation == Relation::Comparable
                 && !target.flags().intersects(TypeFlags::Never)
                 && self.is_simple_type_related_to(target, source, relation, None)
                 || self.is_simple_type_related_to(source, target, relation, None)
@@ -256,10 +245,10 @@ impl Checker {
         if source.flags().intersects(TypeFlags::Object)
             && target.flags().intersects(TypeFlags::Object)
         {
-            let is_identity = relation == self.identity_relation;
+            let is_identity = relation == Relation::Identity;
             let (id, _) =
                 get_relation_key(self, source, target, IntersectionState::None, is_identity, false);
-            let related = relation.lookup(id);
+            let related = self.relations[relation as usize].lookup(id);
             crate::sitecount::hit(
                 "relation cache (isTypeRelatedTo)",
                 if related == RelationComparisonResult::None { "miss" } else { "hit" },
@@ -276,7 +265,7 @@ impl Checker {
         if source.flags().intersects(TypeFlags::StructuredOrInstantiable)
             || target.flags().intersects(TypeFlags::StructuredOrInstantiable)
         {
-            if relation == self.identity_relation
+            if relation == Relation::Identity
                 && (source.flags() | target.flags()).intersects(
                     TypeFlags::UnionOrIntersection
                         | TypeFlags::IndexedAccess
@@ -312,11 +301,11 @@ impl Checker {
     #[inline]
     pub(crate) fn remember_relation(
         &mut self,
-        relation: P<Relation>,
+        relation: Relation,
         key: RelationKey,
         result: RelationComparisonResult,
     ) {
-        let replaced = relation.set(key, result);
+        let replaced = self.relations[relation as usize].set(key, result);
         if replaced != RelationComparisonResult::None
             && (replaced ^ result).intersects(RelationComparisonResult::Succeeded)
         {
@@ -336,7 +325,7 @@ impl Checker {
         &mut self,
         source: P<Type>,
         target: P<Type>,
-        relation: P<Relation>,
+        relation: Relation,
         error_reporter: Option<ErrorReporter<'_>>,
     ) -> bool {
         const NUMBER_MEMBER: TypeFlags = TypeFlags::NumberLiteral.union(TypeFlags::EnumLiteral);
@@ -371,7 +360,7 @@ impl Checker {
             || t == TypeFlags::Union && !s.intersects(TypeFlags::Any | TypeFlags::Never)
         {
             return t.intersects(TypeFlags::Union)
-                && (relation == self.assignable_relation || relation == self.comparable_relation)
+                && (relation == Relation::Assignable || relation == Relation::Comparable)
                 && self.is_unknown_like_union_type(target);
         }
         self.is_simple_type_related_to_worker(source, target, relation, error_reporter)
@@ -382,7 +371,7 @@ impl Checker {
         &mut self,
         source: P<Type>,
         target: P<Type>,
-        relation: P<Relation>,
+        relation: Relation,
         error_reporter: Option<ErrorReporter<'_>>,
     ) -> bool {
         let mut error_reporter = error_reporter;
@@ -395,7 +384,7 @@ impl Checker {
             return true;
         }
         if t.intersects(TypeFlags::Unknown)
-            && !(relation == self.strict_subtype_relation && s.intersects(TypeFlags::Any))
+            && !(relation == Relation::StrictSubtype && s.intersects(TypeFlags::Any))
         {
             return true;
         }
@@ -483,13 +472,13 @@ impl Checker {
         }
         if s.intersects(TypeFlags::Object)
             && t.intersects(TypeFlags::NonPrimitive)
-            && !(relation == self.strict_subtype_relation
+            && !(relation == Relation::StrictSubtype
                 && self.is_empty_anonymous_object_type(source)
                 && !source.object_flags().intersects(ObjectFlags::FreshLiteral))
         {
             return true;
         }
-        if relation == self.assignable_relation || relation == self.comparable_relation {
+        if relation == Relation::Assignable || relation == Relation::Comparable {
             if s.intersects(TypeFlags::Any) {
                 return true;
             }
@@ -647,7 +636,7 @@ impl Checker {
         error_node: Option<P<Node>>,
         head_message: Option<&'static Message>,
     ) -> bool {
-        let relation = self.assignable_relation;
+        let relation = Relation::Assignable;
         self.check_type_related_to_ex(source, target, relation, error_node, head_message, None)
     }
 
@@ -660,7 +649,7 @@ impl Checker {
         head_message: Option<&'static Message>,
         diagnostic_output: &mut Vec<P<Diagnostic>>,
     ) -> bool {
-        let relation = self.assignable_relation;
+        let relation = Relation::Assignable;
         self.check_type_related_to_ex(
             source,
             target,
@@ -679,7 +668,7 @@ impl Checker {
         error_node: P<Node>,
         head_message: Option<&'static Message>,
     ) -> bool {
-        let relation = self.comparable_relation;
+        let relation = Relation::Comparable;
         self.check_type_related_to_ex(
             source,
             target,
@@ -695,7 +684,7 @@ impl Checker {
         &mut self,
         source: P<Type>,
         target: P<Type>,
-        relation: P<Relation>,
+        relation: Relation,
         error_node: Option<P<Node>>,
     ) -> bool {
         self.check_type_related_to_ex(source, target, relation, error_node, None, None)
@@ -709,18 +698,17 @@ impl Checker {
         &mut self,
         source: P<Type>,
         target: P<Type>,
-        relation: P<Relation>,
+        relation: Relation,
         error_node: Option<P<Node>>,
         head_message: Option<&'static Message>,
         diagnostic_output: Option<&mut Vec<P<Diagnostic>>>,
     ) -> bool {
         let mut error_node = error_node;
-        let r = self.get_relater();
-        r.relation.set(Some(relation));
+        let r = self.get_relater(relation);
         r.error_node.set(error_node);
         r.relation_count.set(
             (16_000_000
-                - isize::try_from(relation.size())
+                - isize::try_from(self.relations[relation as usize].size())
                     .expect("relation size exceeds signed budget range"))
                 / 8,
         );
@@ -735,7 +723,7 @@ impl Checker {
         );
         if r.overflow.get() {
             // Record this relation as having failed such that we don't attempt the overflowing operation again.
-            let is_identity = relation == self.identity_relation;
+            let is_identity = relation == Relation::Identity;
             let (id, _) = get_relation_key(
                 self,
                 source,
@@ -768,16 +756,18 @@ impl Checker {
                 && source.symbol().is_some()
                 && self.export_type_links.has(source.symbol().unwrap())
             {
-                let links = self.export_type_links.get(source.symbol().unwrap());
-                if let Some(originating_import) = links.originating_import.get()
+                let links = self.export_type_links.ensure(source.symbol().unwrap());
+                if let Some(originating_import) =
+                    self.export_type_links[links].originating_import.get()
                     && !is_import_call(originating_import)
                 {
-                    let t = self.get_type_of_symbol(links.target.get().unwrap());
+                    let t = self
+                        .get_type_of_symbol(self.export_type_links[links].target.get().unwrap());
                     let helpful_retry =
                         self.check_type_related_to(t, target, relation /*errorNode*/, None);
                     if helpful_retry {
                         // Likely an incorrect import. Issue a helpful diagnostic to produce a quickfix to change the import
-                        r.related_info.borrow_mut().push(create_diagnostic_for_node(
+                        r.push_related_info(create_diagnostic_for_node(
                                 Some(originating_import),
                                 &diagnostics::TYPE_ORIGINATES_AT_THIS_IMPORT_A_NAMESPACE_STYLE_IMPORT_CANNOT_BE_CALLED_OR_CONSTRUCTED_AND_WILL_CAUSE_A_FAILURE_AT_RUNTIME_CONSIDER_USING_A_DEFAULT_IMPORT_OR_IMPORT_REQUIRE_HERE_INSTEAD,
                                 &[],
@@ -785,7 +775,7 @@ impl Checker {
                     }
                 }
             }
-            let related_info = r.related_info.borrow().clone();
+            let related_info = r.collect_related_info();
             let diagnostic = create_diagnostic_chain_from_error_chain(
                 r.error_chain.get(),
                 r.error_node.get().unwrap(),
@@ -849,7 +839,7 @@ impl Checker {
         head_message: Option<&'static Message>,
         diagnostic_output: Option<&mut Vec<P<Diagnostic>>>,
     ) -> bool {
-        let relation = self.assignable_relation;
+        let relation = Relation::Assignable;
         self.check_type_related_to_and_optionally_elaborate(
             source,
             target,
@@ -866,7 +856,7 @@ impl Checker {
         &mut self,
         source: P<Type>,
         target: P<Type>,
-        relation: P<Relation>,
+        relation: Relation,
         error_node: Option<P<Node>>,
         expr: Option<P<Node>>,
         head_message: Option<&'static Message>,
@@ -904,7 +894,7 @@ impl Checker {
         node: Option<P<Node>>,
         source: P<Type>,
         target: P<Type>,
-        relation: P<Relation>,
+        relation: Relation,
         head_message: Option<&'static Message>,
         diagnostic_output: Option<&mut Vec<P<Diagnostic>>>,
     ) -> bool {
@@ -1018,7 +1008,7 @@ impl Checker {
         node: P<Node>,
         source: P<Type>,
         target: P<Type>,
-        relation: P<Relation>,
+        relation: Relation,
         kind: SignatureKind,
         head_message: Option<&'static Message>,
         diagnostic_output: Option<&mut Vec<P<Diagnostic>>>,
@@ -1075,7 +1065,7 @@ impl Checker {
         node: P<Node>,
         source: P<Type>,
         target: P<Type>,
-        relation: P<Relation>,
+        relation: Relation,
         diagnostic_output: Option<&mut Vec<P<Diagnostic>>>,
     ) -> bool {
         let mut diagnostic_output = diagnostic_output;
@@ -1143,7 +1133,7 @@ impl Checker {
         node: P<Node>,
         source: P<Type>,
         target: P<Type>,
-        relation: P<Relation>,
+        relation: Relation,
         diagnostic_output: Option<&mut Vec<P<Diagnostic>>>,
     ) -> bool {
         let mut diagnostic_output = diagnostic_output;
@@ -1189,7 +1179,7 @@ impl Checker {
         &mut self,
         source: P<Type>,
         target: P<Type>,
-        relation: P<Relation>,
+        relation: Relation,
         prop: P<Node>,
         next: Option<P<Node>>,
         name_type: P<Type>,
@@ -1404,7 +1394,7 @@ impl Checker {
         node: P<Node>,
         source: P<Type>,
         target: P<Type>,
-        relation: P<Relation>,
+        relation: Relation,
         diagnostic_output: Option<&mut Vec<P<Diagnostic>>>,
     ) -> bool {
         let mut diagnostic_output = diagnostic_output;
@@ -1497,7 +1487,7 @@ impl Checker {
             if flags.intersects(ObjectFlags::IsWeakTypeComputed) {
                 return flags.intersects(ObjectFlags::IsWeakType);
             }
-            let resolved = self.resolve_structured_type_members(t);
+            let resolved = self.resolve_structured_type_members(&t);
             let result = resolved.signatures().is_empty()
                 && resolved.index_infos().is_empty()
                 && self.get_property_count_of_type(t) != 0
@@ -1506,7 +1496,7 @@ impl Checker {
                     .iter()
                     .all(|p| p.flags().intersects(SymbolFlags::Optional));
             if t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
-                t.object_flags.set(
+                t.set_object_flags(
                     t.object_flags_lazy()
                         | ObjectFlags::IsWeakTypeComputed
                         | if result { ObjectFlags::IsWeakType } else { ObjectFlags::None },
@@ -1515,7 +1505,7 @@ impl Checker {
             return result;
         }
         if t.flags().intersects(TypeFlags::Substitution) {
-            return self.is_weak_type(t.as_substitution_type().base_type.get().unwrap());
+            return self.is_weak_type(t.as_substitution_type().base_type.unwrap());
         }
         if t.flags().intersects(TypeFlags::Intersection) {
             return t.types().iter().all(|&t| self.is_weak_type(t));
@@ -1576,7 +1566,7 @@ impl Checker {
         }
         if target_type.flags().intersects(TypeFlags::Substitution) {
             return self.is_known_property(
-                target_type.as_substitution_type().base_type.get().unwrap(),
+                target_type.as_substitution_type().base_type.unwrap(),
                 name,
                 is_comparing_jsx_attributes,
             );
@@ -1605,7 +1595,7 @@ pub(crate) fn is_excess_property_check_target(t: P<Type>) -> bool {
         && !t.object_flags().intersects(ObjectFlags::ObjectLiteralPatternWithComputedProperties)
         || t.flags().intersects(TypeFlags::NonPrimitive)
         || t.flags().intersects(TypeFlags::Substitution)
-            && is_excess_property_check_target(t.as_substitution_type().base_type.get().unwrap())
+            && is_excess_property_check_target(t.as_substitution_type().base_type.unwrap())
         || t.flags().intersects(TypeFlags::Union)
             && t.types().iter().any(|&t| is_excess_property_check_target(t))
         || t.flags().intersects(TypeFlags::Intersection)
@@ -1672,7 +1662,7 @@ impl Checker {
     pub(crate) fn is_deeply_nested_on_stack(
         &mut self,
         t: P<Type>,
-        stack: &[RelaterStackEntry],
+        stack: &mut [RelaterStackEntry],
         max_depth: usize,
     ) -> bool {
         stack.len() >= max_depth && self.is_deeply_nested_on_stack_walk(t, stack, max_depth)
@@ -1681,7 +1671,7 @@ impl Checker {
     fn is_deeply_nested_on_stack_walk(
         &mut self,
         t: P<Type>,
-        stack: &[RelaterStackEntry],
+        stack: &mut [RelaterStackEntry],
         max_depth: usize,
     ) -> bool {
         let result = self.is_deeply_nested_on_stack_walk_kept(t, stack, max_depth);
@@ -1695,14 +1685,9 @@ impl Checker {
                 stack.len()
             );
             for e in stack {
-                let kept = e.identity_key.get();
-                if kept != 0 {
-                    let target = get_recursion_identity_target(self, e.t);
-                    let fresh = if target.flags().intersects(TypeFlags::Intersection) {
-                        RECURSION_KEY_INTERSECTION | target.pack()
-                    } else {
-                        recursion_key(get_recursion_identity_from_target(target))
-                    };
+                let kept = e.identity;
+                if !matches!(kept, RecursionTarget::Empty) {
+                    let fresh = recursion_target(self, e.t);
                     assert!(
                         kept == fresh,
                         "TSRS_DEEP_NESTED=shadow: the kept recursion identity of type {} changed",
@@ -1717,14 +1702,15 @@ impl Checker {
     fn is_deeply_nested_on_stack_walk_kept(
         &mut self,
         t: P<Type>,
-        stack: &[RelaterStackEntry],
+        stack: &mut [RelaterStackEntry],
         max_depth: usize,
     ) -> bool {
         let target = get_recursion_identity_target(self, t);
-        let top = stack.last().filter(|e| e.t == t && e.identity_key.get() == 0);
+        let top =
+            stack.last_mut().filter(|e| e.t == t && matches!(e.identity, RecursionTarget::Empty));
         if target.flags().intersects(TypeFlags::Intersection) {
             if let Some(top) = top {
-                top.identity_key.set(RECURSION_KEY_INTERSECTION | target.pack());
+                top.identity = RecursionTarget::Intersection(target);
             }
             for &t in target.types() {
                 if self.is_deeply_nested_on_stack(t, stack, max_depth) {
@@ -1734,32 +1720,25 @@ impl Checker {
             return false;
         }
         let identity = get_recursion_identity_from_target(target);
-        let key = recursion_key(identity);
         if let Some(top) = top {
-            top.identity_key.set(key);
+            top.identity = RecursionTarget::from(identity);
         }
         let mut count = 0;
         let mut last_type_id = TypeId(0);
         for e in stack {
-            let mut entry_key = e.identity_key.get();
-            if entry_key == 0 {
-                let target = get_recursion_identity_target(self, e.t);
-                entry_key = if target.flags().intersects(TypeFlags::Intersection) {
-                    RECURSION_KEY_INTERSECTION | target.pack()
-                } else {
-                    recursion_key(get_recursion_identity_from_target(target))
-                };
-                e.identity_key.set(entry_key);
-            }
-            let matches = if entry_key & RECURSION_KEY_TAG == RECURSION_KEY_INTERSECTION {
-                // SAFETY: the low bits are `pack` of the entry's recursion identity target, a live type.
-                intersection_has_matching_recursion_identity(
-                    self,
-                    unsafe { P::unpack(entry_key) },
-                    identity,
-                )
-            } else {
-                entry_key == key
+            let entry = match e.identity {
+                RecursionTarget::Empty => {
+                    let entry = recursion_target(self, e.t);
+                    e.identity = entry;
+                    entry
+                }
+                entry => entry,
+            };
+            let matches = match entry {
+                RecursionTarget::Intersection(target) => {
+                    intersection_has_matching_recursion_identity(self, target, identity)
+                }
+                other => other == RecursionTarget::from(identity),
             };
             if matches {
                 // We only count occurrences with a higher type id than the previous occurrence, since higher
@@ -1777,18 +1756,13 @@ impl Checker {
     }
 }
 
-const RECURSION_KEY_TAG: u64 = 7 << 48;
-/// A `RelaterStackEntry` identity key for an entry whose recursion identity target is an intersection (the target
-/// packed in the low bits): such an entry matches an identity of one of its constituents.
-const RECURSION_KEY_INTERSECTION: u64 = 4 << 48;
-
-/// A nonzero word for each recursion identity, equal for equal identities.
 #[inline]
-fn recursion_key(identity: RecursionId) -> u64 {
-    match identity {
-        RecursionId::Node(n) => (1 << 48) | n.pack(),
-        RecursionId::Symbol(s) => (2 << 48) | s.pack(),
-        RecursionId::Type(t) => (3 << 48) | t.pack(),
+fn recursion_target(c: &mut Checker, t: P<Type>) -> RecursionTarget {
+    let target = get_recursion_identity_target(c, t);
+    if target.flags().intersects(TypeFlags::Intersection) {
+        RecursionTarget::Intersection(target)
+    } else {
+        RecursionTarget::from(get_recursion_identity_from_target(target))
     }
 }
 
@@ -1813,22 +1787,21 @@ fn intersection_has_matching_recursion_identity(
     target: P<Type>,
     identity: RecursionId,
 ) -> bool {
-    let key = recursion_key(identity);
     match c.intersection_recursion_ids.get(&target) {
-        Some(keys) if keys.keys.contains(&key) => true,
+        Some(keys) if keys.keys.contains(&identity) => true,
         Some(keys) if keys.pending.is_empty() => false,
-        _ => extend_intersection_recursion_keys(c, target, key),
+        _ => extend_intersection_recursion_keys(c, target, identity),
     }
 }
 
-/// The `recursion_key`s of the identities of an intersection recursion identity target's constituents (nested
+/// The identities of an intersection recursion identity target's constituents (nested
 /// intersections' included). tsrs: kept per intersection; the deeply-nested tests ask about them again and again, and
 /// they never change. Go's walk stops at the first constituent that matches, and the first identity computed for an
 /// instantiated mapped constituent instantiates its modifiers type, so they are computed in Go's order and only as far
 /// as a test needs: each instantiation happens when Go makes it.
 pub(crate) struct IntersectionRecursionKeys {
     /// The keys computed so far, in Go's walk order.
-    keys: Vec<u64>,
+    keys: Vec<RecursionId>,
     /// The constituents not reached yet, the next one last.
     pending: Vec<P<Type>>,
 }
@@ -1836,7 +1809,7 @@ pub(crate) struct IntersectionRecursionKeys {
 /// Continues the walk of an intersection's constituents past the keys computed so far, to the first one that matches
 /// `key` or to the end.
 #[inline(never)]
-fn extend_intersection_recursion_keys(c: &mut Checker, target: P<Type>, key: u64) -> bool {
+fn extend_intersection_recursion_keys(c: &mut Checker, target: P<Type>, key: RecursionId) -> bool {
     let mut keys =
         c.intersection_recursion_ids.remove(&target).unwrap_or_else(|| IntersectionRecursionKeys {
             keys: Vec::new(),
@@ -1849,7 +1822,7 @@ fn extend_intersection_recursion_keys(c: &mut Checker, target: P<Type>, key: u64
             keys.pending.extend(t.types().iter().rev().copied());
             continue;
         }
-        let k = recursion_key(get_recursion_identity_from_target(t));
+        let k = get_recursion_identity_from_target(t);
         keys.keys.push(k);
         if k == key {
             found = true;
@@ -1887,10 +1860,7 @@ fn get_recursion_identity_target(c: &mut Checker, t: P<Type>) -> P<Type> {
 #[inline(never)]
 fn get_recursion_identity_target_worker(c: &mut Checker, t: P<Type>) -> P<Type> {
     if t.flags().intersects(TypeFlags::IndexedAccess) {
-        return get_recursion_identity_target(
-            c,
-            t.as_indexed_access_type().object_type.get().unwrap(),
-        );
+        return get_recursion_identity_target(c, t.as_indexed_access_type().object_type.unwrap());
     }
     if t.object_flags().contains(ObjectFlags::InstantiatedMapped) {
         let target = c.get_modifiers_type_from_mapped_type(t);
@@ -1920,9 +1890,13 @@ fn get_recursion_identity_target_worker(c: &mut Checker, t: P<Type>) -> P<Type> 
 #[inline(always)]
 fn get_recursion_identity_from_target(t: P<Type>) -> RecursionId {
     // Object and array literals are known not to contain recursive references and don't need a recursion identity.
-    if t.flags().intersects(TypeFlags::Object) && !is_object_or_array_literal_type(t) {
-        if t.object_flags().intersects(ObjectFlags::Reference)
-            && let Some(node) = t.as_type_reference().node.get()
+    if t.flags().intersects(TypeFlags::Object) {
+        let flags = t.object_flags();
+        if flags.intersects(ObjectFlags::ObjectLiteral | ObjectFlags::ArrayLiteral) {
+            return as_recursion_id(t);
+        }
+        if flags.intersects(ObjectFlags::Reference)
+            && let Some(node) = t.as_type_reference().node
         {
             // Deferred type references are tracked through their associated AST node. This gives us finer
             // granularity than using their associated target because each manifest type reference has a
@@ -1930,8 +1904,8 @@ fn get_recursion_identity_from_target(t: P<Type>) -> RecursionId {
             return as_recursion_id(node);
         }
         if let Some(symbol) = t.symbol()
-            && !(t.object_flags().intersects(ObjectFlags::FromTypeNode)
-                || t.object_flags().intersects(ObjectFlags::Anonymous)
+            && !(flags.intersects(ObjectFlags::FromTypeNode)
+                || flags.intersects(ObjectFlags::Anonymous)
                     && symbol.flags().intersects(SymbolFlags::Class))
         {
             // We track object types that have a symbol by that symbol (representing the origin of the type), but
@@ -1940,8 +1914,12 @@ fn get_recursion_identity_from_target(t: P<Type>) -> RecursionId {
             // of generative recursion without first being instantiated).
             return as_recursion_id(symbol);
         }
-        if is_tuple_type(t) && !t.object_flags().intersects(ObjectFlags::FromTypeNode) {
-            return as_recursion_id(t.target().unwrap());
+        if flags.intersects(ObjectFlags::Reference) && !flags.intersects(ObjectFlags::FromTypeNode)
+        {
+            let target = t.object_target().unwrap();
+            if target.object_flags().intersects(ObjectFlags::Tuple) {
+                return as_recursion_id(target);
+            }
         }
     }
     if t.flags().intersects(TypeFlags::TypeParameter)
@@ -1953,7 +1931,7 @@ fn get_recursion_identity_from_target(t: P<Type>) -> RecursionId {
     }
     if t.flags().intersects(TypeFlags::Conditional) {
         // The root object represents the origin of the conditional type
-        return as_recursion_id(t.as_conditional_type().root.get().unwrap().node.get().unwrap());
+        return as_recursion_id(t.as_conditional_type().root.unwrap().node.unwrap());
     }
     as_recursion_id(t)
 }
@@ -2517,11 +2495,9 @@ impl Checker {
             u.set_key_property_name(alloc_str(&key_property_name));
             // An empty map stands for Go's nil map (mapTypesByKeyProperty never returns an empty non-nil map).
             if constituent_map.is_empty() {
-                if let Some(m) = u.constituent_map() {
-                    m.set_ref(None);
-                }
+                u.clear_constituents();
             } else {
-                u.constituent_map_for_write().assign(constituent_map);
+                u.set_constituents(constituent_map);
             }
         }
         if u.key_property_name() == INTERNAL_SYMBOL_NAME_MISSING {
@@ -2539,7 +2515,7 @@ impl Checker {
         key_type: P<Type>,
     ) -> Option<P<Type>> {
         let key = self.get_regular_type_of_literal_type(key_type);
-        let result = t.as_union_type().constituent_map().and_then(|m| m.get(&key));
+        let result = t.as_union_type().constituent(key);
         if result != Some(self.unknown_type) {
             return result;
         }
@@ -2612,12 +2588,12 @@ impl Checker {
         }
         let check_flags = prop.check_flags();
         if check_flags.intersects(CheckFlags::Instantiated | CheckFlags::Mapped) {
-            let links = self.value_symbol_links.get(prop);
-            if links.resolved_type.get().is_none() {
+            let links = self.value_symbol_links.ensure(prop);
+            if self.value_symbol_links[links].resolved_type.get().is_none() {
                 let uninstantiated = if check_flags.intersects(CheckFlags::Instantiated) {
-                    self.get_type_of_symbol(links.target().unwrap())
+                    self.get_type_of_symbol(self.value_symbol_links[links].target().unwrap())
                 } else {
-                    let mapped_type = links.containing_type().unwrap();
+                    let mapped_type = self.value_symbol_links[links].containing_type().unwrap();
                     self.get_template_type_from_mapped_type(
                         mapped_type.as_mapped_type().target.get().unwrap_or(mapped_type),
                     )
@@ -2717,7 +2693,7 @@ impl Checker {
                     let target_type = if let Some(target_type) = known
                         .as_ref()
                         .filter(|_| self.members_reset_epoch == epoch)
-                        .and_then(|known| known[i].get())
+                        .and_then(|known| known[i].get().copied())
                     {
                         target_type
                     } else {
@@ -2728,10 +2704,11 @@ impl Checker {
                         if let Some(known) = &known
                             && self.members_reset_epoch == epoch
                             && self.members_resolving == 0
+                            && let Some(resolved) =
+                                self.known_property_or_index_type(types[i], HashedName::new(name))
                         {
-                            known[i].set(
-                                self.known_property_or_index_type(types[i], HashedName::new(name)),
-                            );
+                            // A nested lookup may already have resolved this constituent.
+                            let _ = known[i].set(resolved);
                         }
                         target_type
                     };
@@ -2792,14 +2769,17 @@ impl Checker {
             .and_then(|entries| entries.iter().find(|e| e.0 == name))
             && e.1 == epoch
         {
-            return Some(std::rc::Rc::clone(&e.2));
+            return Some(std::sync::Arc::clone(&e.2));
         }
         if self.members_resolving != 0 {
             return None;
         }
         let known: DiscriminantPropertyTypes = types
             .iter()
-            .map(|&t| std::cell::Cell::new(self.known_property_or_index_type(t, key)))
+            .map(|&t| {
+                self.known_property_or_index_type(t, key)
+                    .map_or_else(std::sync::OnceLock::new, std::sync::OnceLock::from)
+            })
             .collect();
         let entries = self.discriminant_property_types.entry((target, key.hash())).or_default();
         // The entry holds a checker-owned copy of the name, which later lookups compare against: `name` can be a
@@ -2807,9 +2787,9 @@ impl Checker {
         // (notes/mem-free-leaf-files.md). A stale entry for the name keeps its copy.
         if let Some(e) = entries.iter_mut().find(|e| e.0 == name) {
             e.1 = epoch;
-            e.2 = std::rc::Rc::clone(&known);
+            e.2 = std::sync::Arc::clone(&known);
         } else {
-            entries.push((alloc_str(name), epoch, std::rc::Rc::clone(&known)));
+            entries.push((alloc_str(name), epoch, std::sync::Arc::clone(&known)));
         }
         Some(known)
     }
@@ -2989,11 +2969,10 @@ impl Checker {
         symbol: P<Symbol>,
         type_parameters: &'static [P<Type>],
     ) -> &'static [VarianceFlags] {
-        let links = self.variance_links.get(symbol);
-        let variances_len = |links: P<VarianceLinks>| {
-            links.variances.get().map_or(0, <[types::VarianceFlags]>::len)
-        };
-        if links.variances.get().is_none() {
+        let links = self.variance_links.ensure(symbol);
+        let variances_len =
+            |links: &VarianceLinks| links.variances.get().map_or(0, <[types::VarianceFlags]>::len);
+        if self.variance_links[links].variances.get().is_none() {
             let stack_index = self.get_variance_stack_index(symbol);
             if stack_index.is_none() {
                 let save_resolution_start = self.resolution_start;
@@ -3063,14 +3042,14 @@ impl Checker {
                     }
                     // If variance computation was restarted due to a circularity we may have already
                     // computed variances for this generic type. If so, we exit early.
-                    if variances_len(links) != 0 {
+                    if variances_len(&self.variance_links[links]) != 0 {
                         break;
                     }
                     variances[i] = variance;
                 }
                 // Store the results unless a restarted computation has already stored them.
-                if variances_len(links) == 0 {
-                    links.variances.set(Some(alloc_vec(variances)));
+                if variances_len(&self.variance_links[links]) == 0 {
+                    self.variance_links[links].variances.set(Some(alloc_vec(variances)));
                 }
                 self.variance_stack.pop();
                 if self.variance_stack.is_empty() {
@@ -3097,13 +3076,13 @@ impl Checker {
                 }
                 // Store an empty slice to mark that we can't compute variances for this type. We treat type
                 // parameters as co-variant in this case.
-                if variances_len(links) == 0 {
-                    links.variances.set(Some(&[]));
+                if variances_len(&self.variance_links[links]) == 0 {
+                    self.variance_links[links].variances.set(Some(&[]));
                 }
             }
         }
         // The immutable arena slice remains valid if a later resolution replaces the link descriptor.
-        let variances = links.variances.get().unwrap();
+        let variances = self.variance_links[links].variances.get().unwrap();
         if variances.is_empty() && !type_parameters.is_empty() {
             // Empty slice is a circularity placeholder until the outer variance computation finishes (flow memo).
             self.flow_memo.taint(0);
@@ -3212,7 +3191,7 @@ impl Checker {
         check_mode: SignatureCheckMode,
         report_errors: bool,
         error_reporter: Option<ErrorReporter<'_>>,
-        compare_types: TypeComparer,
+        compare_types: TypeComparison,
         report_unreliable_markers: Option<P<TypeMapper>>,
     ) -> Ternary {
         let mut error_reporter = error_reporter;
@@ -3290,7 +3269,7 @@ impl Checker {
                 // void sources are assignable to anything.
                 let mut related = Ternary::FALSE;
                 if !strict_variance {
-                    related = compare_types(
+                    related = compare_types.compare(
                         self,
                         source_this_type,
                         target_this_type,
@@ -3298,8 +3277,12 @@ impl Checker {
                     );
                 }
                 if related == Ternary::FALSE {
-                    related =
-                        compare_types(self, target_this_type, source_this_type, report_errors);
+                    related = compare_types.compare(
+                        self,
+                        target_this_type,
+                        source_this_type,
+                        report_errors,
+                    );
                 }
                 if related == Ternary::FALSE {
                     if report_errors {
@@ -3385,7 +3368,7 @@ impl Checker {
                     );
                 } else {
                     if !check_mode.intersects(SignatureCheckMode::Callback) && !strict_variance {
-                        related = compare_types(
+                        related = compare_types.compare(
                             self,
                             source_type,
                             target_type,
@@ -3393,7 +3376,8 @@ impl Checker {
                         );
                     }
                     if related == Ternary::FALSE {
-                        related = compare_types(self, target_type, source_type, report_errors);
+                        related =
+                            compare_types.compare(self, target_type, source_type, report_errors);
                     }
                 }
                 // With strict arity, (x: number | undefined) => void is a subtype of (x?: number | undefined) => void
@@ -3401,8 +3385,12 @@ impl Checker {
                     && check_mode.intersects(SignatureCheckMode::StrictArity)
                     && i >= self.get_min_argument_count(source)
                     && i < self.get_min_argument_count(target)
-                    && compare_types(self, source_type, target_type, false /*reportErrors*/)
-                        != Ternary::FALSE
+                    && compare_types.compare(
+                        self,
+                        source_type,
+                        target_type,
+                        false, /*reportErrors*/
+                    ) != Ternary::FALSE
                 {
                     related = Ternary::FALSE;
                 }
@@ -3460,7 +3448,7 @@ impl Checker {
                 // wouldn't be co-variant for T without this rule.
                 let mut related = Ternary::FALSE;
                 if check_mode.intersects(SignatureCheckMode::BivariantCallback) {
-                    related = compare_types(
+                    related = compare_types.compare(
                         self,
                         target_return_type,
                         source_return_type,
@@ -3468,8 +3456,12 @@ impl Checker {
                     );
                 }
                 if related == Ternary::FALSE {
-                    related =
-                        compare_types(self, source_return_type, target_return_type, report_errors);
+                    related = compare_types.compare(
+                        self,
+                        source_return_type,
+                        target_return_type,
+                        report_errors,
+                    );
                 }
                 result &= related;
                 if result == Ternary::FALSE && report_errors {
@@ -3504,7 +3496,7 @@ impl Checker {
         target: P<TypePredicate>,
         report_errors: bool,
         error_reporter: Option<ErrorReporter<'_>>,
-        compare_types: TypeComparer,
+        compare_types: TypeComparison,
     ) -> Ternary {
         let mut error_reporter = error_reporter;
         if source.kind() != target.kind() {
@@ -3545,7 +3537,7 @@ impl Checker {
         let related = if source.type_() == target.type_() {
             Ternary::TRUE
         } else if let (Some(st), Some(tt)) = (source.type_(), target.type_()) {
-            compare_types(self, st, tt, report_errors)
+            compare_types.compare(self, st, tt, report_errors)
         } else {
             Ternary::FALSE
         };
@@ -3598,8 +3590,8 @@ impl Checker {
             let rest_type = self.get_type_of_symbol(signature.parameters()[length - 1]);
             if is_tuple_type(rest_type) {
                 let target = rest_type.target_tuple_type();
-                return length + target.fixed_length.get()
-                    - usize::from(!target.combined_flags.get().intersects(ElementFlags::Variable));
+                return length + target.fixed_length()
+                    - usize::from(!target.combined_flags.intersects(ElementFlags::Variable));
             }
         }
         length
@@ -3669,11 +3661,7 @@ impl Checker {
             let rest_type =
                 self.get_type_of_symbol(signature.parameters()[signature.parameters().len() - 1]);
             return !is_tuple_type(rest_type)
-                || rest_type
-                    .target_tuple_type()
-                    .combined_flags
-                    .get()
-                    .intersects(ElementFlags::Variable);
+                || rest_type.target_tuple_type().combined_flags.intersects(ElementFlags::Variable);
         }
         false
     }
@@ -3705,11 +3693,7 @@ impl Checker {
             let rest_type = self.get_type_of_symbol(signature.parameters()[param_count]);
             let index = pos - param_count;
             if !is_tuple_type(rest_type)
-                || rest_type
-                    .target_tuple_type()
-                    .combined_flags
-                    .get()
-                    .intersects(ElementFlags::Variable)
+                || rest_type.target_tuple_type().combined_flags.intersects(ElementFlags::Variable)
                 || index < rest_type.target_tuple_type().fixed_length()
             {
                 let index_type = self.get_number_literal_type(Number(index as f64));
@@ -3845,8 +3829,7 @@ impl Checker {
                 }
                 return Some(rest_type);
             }
-            if rest_type.target_tuple_type().combined_flags.get().intersects(ElementFlags::Variable)
-            {
+            if rest_type.target_tuple_type().combined_flags.intersects(ElementFlags::Variable) {
                 let fixed_length = rest_type.target_tuple_type().fixed_length();
                 return Some(self.slice_tuple_type(rest_type, fixed_length, 0));
             }
@@ -3887,7 +3870,7 @@ impl Checker {
         for i in 0..fixed_length {
             keys.push(self.get_string_literal_type(&i.to_string()));
         }
-        let array_type = if t.target_tuple_type().readonly.get() {
+        let array_type = if t.target_tuple_type().readonly {
             self.global_readonly_array_type
         } else {
             self.global_array_type
@@ -4213,12 +4196,7 @@ impl Checker {
         parameter_index: Option<usize>,
         t: Option<P<Type>>,
     ) -> P<TypePredicate> {
-        P::new(TypePredicate {
-            kind: Cell::new(kind),
-            parameter_index: Cell::new(parameter_index),
-            parameter_name: Cell::new(alloc_str(parameter_name)),
-            t: Cell::new(t),
-        })
+        crate::types::new_type_predicate(kind, parameter_name, parameter_index, t)
     }
 
     // relater.go:2145
@@ -4575,8 +4553,8 @@ impl Checker {
 
     // relater.go:2354
     pub(crate) fn template_literal_types_definitely_unrelated(
-        source: &'static TemplateLiteralType,
-        target: &'static TemplateLiteralType,
+        source: &TemplateLiteralType,
+        target: &TemplateLiteralType,
     ) -> bool {
         // Two template literal types with differences in their starting or ending text spans are definitely unrelated.
         let source_texts = source.texts();
@@ -4598,10 +4576,9 @@ impl Checker {
     // and no other branch of the relation could succeed.
     // relater.go:2376
     pub(crate) fn is_definitely_not_related_to_template_literal(
-        &self,
         source: P<Type>,
-        target: &'static TemplateLiteralType,
-        relation: P<Relation>,
+        target: &TemplateLiteralType,
+        relation: Relation,
     ) -> bool {
         let target_texts = target.texts();
         let last = target_texts.len() - 1;
@@ -4631,7 +4608,7 @@ impl Checker {
         }
         if source.flags().intersects(TypeFlags::TemplateLiteral) {
             let s = source.as_template_literal_type();
-            if relation == self.comparable_relation {
+            if relation == Relation::Comparable {
                 return Self::template_literal_types_definitely_unrelated(s, target);
             }
             let source_texts = s.texts();
@@ -4654,8 +4631,8 @@ impl Checker {
     pub(crate) fn is_type_matched_by_template_literal_type(
         &mut self,
         source: P<Type>,
-        target: &'static TemplateLiteralType,
-        compare_types: TypeComparer,
+        target: &TemplateLiteralType,
+        compare_types: TypeComparison,
     ) -> bool {
         let inferences = self.infer_types_from_template_literal_type(source, target, compare_types);
         // An empty result stands for Go's nil (a successful inference is never empty).
@@ -4679,8 +4656,8 @@ impl Checker {
     pub(crate) fn infer_types_from_template_literal_type(
         &mut self,
         source: P<Type>,
-        target: &'static TemplateLiteralType,
-        compare_types: TypeComparer,
+        target: &TemplateLiteralType,
+        compare_types: TypeComparison,
     ) -> Vec<P<Type>> {
         if source.flags().intersects(TypeFlags::StringLiteral) {
             let value = get_string_literal_value(source);
@@ -4693,7 +4670,7 @@ impl Checker {
                 result.extend(source_template.types().iter().enumerate().map(|(i, &s)| {
                     let a = self.get_base_constraint_or_type(s);
                     let b = self.get_base_constraint_or_type(target.types()[i]);
-                    if compare_types(self, a, b, false /*partialMatch*/) == Ternary::FALSE {
+                    if compare_types.compare(self, a, b, false /*partialMatch*/) == Ternary::FALSE {
                         self.get_string_like_type_for_type(s)
                     } else {
                         s
@@ -4737,7 +4714,7 @@ impl Checker {
         &mut self,
         source_texts: &[&str],
         source_types: &[P<Type>],
-        target: &'static TemplateLiteralType,
+        target: &TemplateLiteralType,
     ) -> Vec<P<Type>> {
         let last_source_index = source_texts.len() - 1;
         let source_start_text = source_texts[0];
@@ -4852,7 +4829,7 @@ impl Checker {
         &mut self,
         source: P<Type>,
         target: P<Type>,
-        compare_types: TypeComparer,
+        compare_types: TypeComparison,
     ) -> bool {
         if target.flags().intersects(TypeFlags::Intersection) {
             return target.types().iter().all(|&t| {
@@ -4861,7 +4838,7 @@ impl Checker {
             });
         }
         if target.flags().intersects(TypeFlags::String)
-            || compare_types(self, source, target, false) != Ternary::FALSE
+            || compare_types.compare(self, source, target, false) != Ternary::FALSE
         {
             return true;
         }
@@ -4887,7 +4864,7 @@ impl Checker {
             return texts.len() == 2
                 && texts[0].is_empty()
                 && texts[1].is_empty()
-                && compare_types(
+                && compare_types.compare(
                     self,
                     source.as_template_literal_type().types()[0],
                     target,
@@ -4926,7 +4903,7 @@ impl Checker {
         target: P<Type>,
     ) -> (P<Type>, P<Type>) {
         let mut source = source;
-        let mut inner = target.as_string_mapping_type().target.get().unwrap();
+        let mut inner = target.as_string_mapping_type().target.unwrap();
         if inner.flags().intersects(TypeFlags::StringMapping) {
             (source, inner) = self.apply_target_string_mapping_to_source(source, inner);
         }
@@ -4954,9 +4931,9 @@ pub(crate) fn are_different_plain_literals(a: P<Type>, b: P<Type>) -> bool {
             flags,
             TypeFlags::StringLiteral | TypeFlags::NumberLiteral | TypeFlags::BigIntLiteral
         )
-        && a.as_literal_type().regular_type.get() != b.as_literal_type().regular_type.get()
+        && a.as_literal_type().regular_type() != b.as_literal_type().regular_type()
 }
 
 /// By constituent of a union, the type `get_type_of_property_or_index_signature_of_type` gives one name, when known
 /// for good (see `discriminant_property_types`).
-pub(crate) type DiscriminantPropertyTypes = std::rc::Rc<[std::cell::Cell<Option<Option<P<Type>>>>]>;
+pub(crate) type DiscriminantPropertyTypes = std::sync::Arc<[std::sync::OnceLock<Option<P<Type>>>]>;

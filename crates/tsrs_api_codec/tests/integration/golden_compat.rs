@@ -36,9 +36,9 @@ fn build_node_index_table_matches_encode() {
         for i in 0..encoded.len() as u32 {
             assert_eq!(built.node(i), encoded.node(i), "{name}: index {i}");
             if let Some(n) = encoded.node(i) {
-                let idx = encoded.get_index(n);
+                let idx = n.index_in(&encoded);
                 assert!(idx != 0 && encoded.node(idx) == Some(n), "{name}: get_index({i}) = {idx}");
-                assert_eq!(built.get_index(n), idx, "{name}: get_index (built)");
+                assert_eq!(n.index_in(&built), idx, "{name}: get_index (built)");
             }
         }
     }
@@ -103,6 +103,199 @@ fn generated_code_is_fresh() {
 }
 
 #[test]
+fn live_index_pins_only_its_source_version() {
+    let (owner, file) = parse_like_server("same.ts", "let x = 1;");
+    let (_other_owner, other) = parse_like_server("same.ts", "let x = 1;");
+    let weak = owner.weak();
+    let (_, table) = encode_source_file(file.get()).unwrap();
+    let cached = table.cache(|| {}).unwrap();
+    assert!(cached.for_file(other.get()).is_none());
+    let handle =
+        ParsedNodeHandle { index: 1, source_file_id: tsrs_ast::get_node_id(other.as_node()).0 };
+    assert!(handle.resolve(&table).is_none());
+
+    drop(owner);
+    let reopened = cached.for_file(file.get()).unwrap();
+    drop(table);
+    assert!(weak.upgrade().is_some());
+    assert!(reopened.checked_node(1).unwrap().is(tsrs_ast::get_node_id(file.as_node())));
+    assert_eq!(reopened.checked_node(0), Err(NodeIndexError::OutOfRange));
+    assert_eq!(reopened.checked_node(u32::MAX), Err(NodeIndexError::OutOfRange));
+    assert_eq!(reopened.checked_node(2), Err(NodeIndexError::NotNode));
+    drop(reopened);
+    assert!(weak.upgrade().is_none());
+    assert!(cached.for_file(other.get()).is_none());
+}
+
+#[test]
+fn borrowed_nodes_follow_the_live_table_across_file_replacement() {
+    let (owner, file) = parse_like_server("changed.ts", "let x = 1;");
+    let (_, table) = encode_source_file(file.get()).unwrap();
+    let cached = table.cache(|| {}).unwrap();
+    let statement = file.statements().nodes()[0];
+    let handle = ParsedNodeHandle {
+        index: table.get_index(tsrs_ast::get_node_id(statement)),
+        source_file_id: tsrs_ast::get_node_id(file.as_node()).0,
+    };
+    let old = handle.resolve(&table).unwrap();
+    drop(owner);
+    let (_replacement_owner, replacement) = parse_like_server("changed.ts", "let y = 2;");
+    let next = build_node_index_table(replacement.get());
+    assert!(next.node(handle.index).is_some());
+    assert!(handle.resolve(&next).is_none());
+    assert_eq!(old.index_in(&next), 0);
+    assert!(cached.for_file(replacement.get()).is_none());
+    assert_eq!(old.loc(), statement.loc());
+    assert_eq!(old.flags(), statement.flags());
+    let root = table.checked_node(1).unwrap();
+    let mut visited = 0;
+    assert!(root.for_each_child(|child| {
+        visited += 1;
+        assert_eq!(child, old);
+        assert_eq!(child.kind(), statement.kind());
+        child.is(tsrs_ast::get_node_id(statement))
+    }));
+    assert_eq!(visited, 1);
+    drop(table);
+    assert!(cached.for_file(replacement.get()).is_none());
+}
+
+#[test]
+fn detaching_a_snapshot_allows_the_live_cache_to_expire() {
+    let (owner, file) = parse_like_server("detached.ts", "let x = 1;");
+    let weak = owner.weak();
+    let table = build_node_index_table(file.get());
+    let handle =
+        ParsedNodeHandle { index: 1, source_file_id: tsrs_ast::get_node_id(file.as_node()).0 };
+    let detached = table.into_detached();
+    assert!(detached.cache(|| {}).is_none());
+    drop(owner);
+    assert!(weak.upgrade().is_none());
+    assert_eq!(handle.resolve(&detached).unwrap().kind(), tsrs_ast::Kind::SourceFile);
+}
+
+#[test]
+fn indexed_children_match_the_ordinary_ast_walk() {
+    struct Compare {
+        table: NodeIndexTable,
+        index: u32,
+    }
+    impl encoder::SourceVisitor for Compare {
+        fn record(&mut self, node: Option<tsrs_core::P<tsrs_ast::Node>>) {
+            let index = self.index;
+            self.index += 1;
+            let Some(node) = node else {
+                assert!(self.table.node(index).is_none());
+                return;
+            };
+            let view = self.table.checked_node(index).unwrap();
+            assert!(view.is(tsrs_ast::get_node_id(node)));
+            let mut expected = Vec::new();
+            node.for_each_child(&mut |child| {
+                expected.push(tsrs_ast::get_node_id(child));
+                false
+            });
+            let mut actual = Vec::new();
+            assert!(!view.for_each_child(|child| {
+                actual.push(child.id());
+                false
+            }));
+            assert_eq!(actual, expected, "{view:?} at index {index}");
+        }
+    }
+    let mut inputs = fixtures();
+    inputs.push((
+        "tags.js".into(),
+        "/**\n * @param {string} first\n * @param second {number}\n */\nfunction f(first, second) {}".into(),
+    ));
+    for (name, text) in inputs {
+        let (_owner, file) = parse_like_server(&name, &text);
+        let (_, encoded) = encode_source_file(file.get()).unwrap();
+        for table in [encoded, build_node_index_table(file.get())] {
+            let compared = encoder::visit_source(file.get(), Compare { table, index: 0 });
+            assert_eq!(compared.index as usize, compared.table.len());
+        }
+    }
+}
+
+#[test]
+fn scratch_file_views_outlive_the_parse_storage() {
+    let owner = tsrs_core::arena::Region::new_scratch(1 << 16);
+    let weak = owner.weak();
+    let (table, handle, statement_id, loc) = {
+        let _scope = owner.enter();
+        let options = tsrs_ast::SourceFileParseOptions {
+            file_name: "/scratch.ts".into(),
+            path: tsrs_core::tspath::Path::new("/scratch.ts"),
+            ..Default::default()
+        };
+        let file = tsrs_parser::parse_source_file(options, "let x = 1;", tsrs_core::ScriptKind::TS);
+        let table = build_node_index_table(file.get());
+        assert!(table.cache(|| {}).is_none());
+        let statement = file.statements().nodes()[0];
+        let handle =
+            ParsedNodeHandle { index: 1, source_file_id: tsrs_ast::get_node_id(file.as_node()).0 };
+        (table, handle, tsrs_ast::get_node_id(statement), statement.loc())
+    };
+    drop(owner);
+    assert!(weak.upgrade().is_none());
+    let root = handle.resolve(&table).unwrap();
+    let statement = table.checked_node(table.get_index(statement_id)).unwrap();
+    assert_eq!(statement.loc(), loc);
+    let mut children = Vec::new();
+    assert!(!root.for_each_child(|child| {
+        children.push(child);
+        false
+    }));
+    assert_eq!(children[0], statement);
+    assert_eq!(children[1].kind(), tsrs_ast::Kind::EndOfFile);
+    let (_replacement, file) = parse_like_server("scratch.ts", "let x = 1;");
+    let replacement = build_node_index_table(file.get());
+    assert!(handle.resolve(&replacement).is_none());
+    assert_eq!(statement.index_in(&replacement), 0);
+}
+
+#[test]
+fn synthesized_subtree_owns_children_from_other_regions() {
+    let child_owner = tsrs_core::arena::Region::new(4096);
+    let child_weak = child_owner.weak();
+    let child = {
+        let _scope = child_owner.enter();
+        tsrs_ast::NodeFactory::default().new_identifier("x")
+    };
+    let root_owner = tsrs_core::arena::Region::new(4096);
+    let root_weak = root_owner.weak();
+    let table = {
+        let _scope = root_owner.enter();
+        let node = tsrs_ast::NodeFactory::default().new_parenthesized_expression(child);
+        encode_node(node, None).unwrap().1
+    };
+    let child_id = tsrs_ast::get_node_id(child);
+    drop(root_owner);
+    drop(child_owner);
+    assert!(root_weak.upgrade().is_none());
+    assert!(child_weak.upgrade().is_none());
+    let root = table.checked_node(1).unwrap();
+    assert_eq!(root.kind(), tsrs_ast::Kind::ParenthesizedExpression);
+    assert!(root.for_each_child(|child| {
+        assert_eq!(child.kind(), tsrs_ast::Kind::Identifier);
+        assert_eq!(child.index_in(&table), 2);
+        child.is(child_id)
+    }));
+}
+
+#[test]
+fn subtree_indices_cannot_be_reopened_as_source_file_handles() {
+    let (_owner, file) = parse_like_server("subtree.ts", "let x = 1;");
+    let (_, table) = encode_node(file.statements().nodes()[0], Some(file.get())).unwrap();
+    let handle =
+        ParsedNodeHandle { index: 1, source_file_id: tsrs_ast::get_node_id(file.as_node()).0 };
+    assert!(table.node(1).is_some());
+    assert!(handle.resolve(&table).is_none());
+    assert!(table.cache(|| {}).is_none());
+}
+
+#[test]
 fn node_handles_round_trip() {
     let (_region, file) =
         parse_like_server("basic.ts", "export function foo(a: string) { return a; }");
@@ -112,11 +305,12 @@ fn node_handles_round_trip() {
     for i in 1..table.len() as u32 {
         let Some(node) = table.node(i) else { continue };
         assert_eq!(
-            node_handle(&table, file.get(), node),
+            node.handle(&table, file.get()),
             format!("{i}.{}.#{file_id}./fixtures/basic.ts", node.kind() as u32)
         );
         let p = parse_node_handle(&format!("{i}.#{file_id}")).unwrap();
         assert_eq!(p, ParsedNodeHandle { index: i, source_file_id: file_id });
+        assert_eq!(p.resolve(&table), Some(node));
         assert_eq!(resolve_node_index(&table, p.index), Some(node));
         n += 1;
     }
@@ -176,10 +370,7 @@ fn bench_encode_large_file() {
         bytes.len()
     );
     assert_eq!(built.len(), table.len());
-    assert_eq!(
-        decoded.root().as_source_file().statements.nodes().len(),
-        file.statements.nodes().len()
-    );
+    assert_eq!(decoded.root().statements().len(), file.statements.nodes().len());
 }
 
 /// Go `NodeIndexTable.GetIndex` on freshly parsed+bound files (no prior node ids from a checker): for nodes
@@ -195,7 +386,7 @@ fn get_index_matches_pinned_go() {
         let table = build_node_index_table(file.get());
         for i in 0..table.len() as u32 {
             if let Some(n) = table.node(i) {
-                let idx = table.get_index(n);
+                let idx = n.index_in(&table);
                 assert_eq!(
                     table.node(idx),
                     Some(n),
@@ -212,8 +403,8 @@ fn get_index_matches_pinned_go() {
         let (_, encoded) = encode_source_file(file.get()).unwrap();
         for i in 0..table.len() as u32 {
             if let Some(n) = table.node(i) {
-                assert_eq!(rebuilt.get_index(n), table.get_index(n), "{name}: rebuilt table");
-                assert_eq!(encoded.get_index(n), table.get_index(n), "{name}: encoder table");
+                assert_eq!(n.index_in(&rebuilt), n.index_in(&table), "{name}: rebuilt table");
+                assert_eq!(n.index_in(&encoded), n.index_in(&table), "{name}: encoder table");
             }
         }
     }

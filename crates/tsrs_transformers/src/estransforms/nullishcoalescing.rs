@@ -6,11 +6,11 @@ struct NullishCoalescingTransformer {
 }
 
 impl NullishCoalescingTransformer {
-    fn emit_context(&self) -> P<EmitContext> {
+    fn emit_context(&self) -> Rc<EmitContext> {
         self.base.emit_context()
     }
 
-    fn factory(&self) -> &'static printer::NodeFactory {
+    fn factory(&self) -> &printer::NodeFactory {
         self.base.factory()
     }
 
@@ -43,7 +43,7 @@ impl NullishCoalescingTransformer {
                     left = f.new_assignment_expression(right, left);
                 }
                 f.new_conditional_expression(
-                    create_not_null_condition(self.emit_context(), left, right, false),
+                    create_not_null_condition(&self.emit_context(), left, right, false),
                     f.new_token(Kind::QuestionToken),
                     right,
                     f.new_token(Kind::ColonToken),
@@ -60,10 +60,7 @@ impl NullishCoalescingTransformer {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_nullish_coalescing_transformer(opt: &TransformOptions) -> Option<P<Transformer>> {
-    let tx = P::new(NullishCoalescingTransformer { base: Transformer::default() });
-    Some(tx.get().base.new_transformer(
-        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)),
-        Some(opt.context),
-    ))
+pub fn new_nullish_coalescing_transformer(opt: &TransformOptions) -> Option<TransformerHandle> {
+    let tx = Rc::new(NullishCoalescingTransformer { base: Transformer::default() });
+    Some(tx.base.new_transformer(&tx, NullishCoalescingTransformer::visit, Rc::clone(&opt.context)))
 }

@@ -52,7 +52,7 @@ fn options_and_tsconfig_match_go_harness() {
                 let split = compiler_runner::split_units(
                     &payload,
                     &mut config,
-                    ts_config.map(|t| t.get().parsed_config.file_names.as_slice()),
+                    ts_config.as_deref().map(|t| t.parsed_config.file_names.as_slice()),
                 );
                 checked += 1;
                 match test_compiler_options(Some(&config), ts_config, &split.current_directory) {

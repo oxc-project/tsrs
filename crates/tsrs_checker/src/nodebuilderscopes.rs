@@ -1,11 +1,12 @@
 use crate::*;
+use std::rc::Rc;
 use tsrs_ast as ast;
 
 // Non-function declarations in nodebuilderscopes.go (hand-ported by printer-foundation in nodebuilder_types.rs):
 //   type localsRecord (nodebuilderscopes.go:35)
 
 // nodebuilderscopes.go:10
-pub fn clone_node_builder_context(context: P<NodeBuilderContext>) -> Box<dyn FnMut()> {
+pub fn clone_node_builder_context(context: Rc<NodeBuilderContext>) -> Box<dyn FnMut()> {
     // Make type parameters created within this context not consume the name outside this context
     // The symbol serializer ends up creating many sibling scopes that all need "separate" contexts when
     // it comes to naming things - within a normal `typeToTypeNode` call, the node builder only ever descends
@@ -59,7 +60,7 @@ impl NodeBuilderImpl {
         let id = ast::get_symbol_id(symbol);
         let old_type = self.ctx().enclosing_symbol_types.borrow().get(&id).copied();
         self.ctx().enclosing_symbol_types.borrow_mut().insert(id, t);
-        let b = self.as_p();
+        let b = self.as_rc();
         Box::new(move |_c: &mut Checker| {
             if let Some(old_type) = old_type {
                 b.ctx().enclosing_symbol_types.borrow_mut().insert(id, old_type);
@@ -180,8 +181,8 @@ impl NodeBuilderImpl {
             }
         }
 
-        let b = self.as_p();
-        Box::new(move |_c: &mut Checker| {
+        let b = self.as_rc();
+        Box::new(move |_: &mut Checker| {
             if let Some(cleanup_params) = cleanup_params.as_mut() {
                 cleanup_params();
             }

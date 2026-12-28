@@ -31,17 +31,18 @@ struct TimerThread {
     reason = "the process-wide timer thread waits for deadlines until process exit"
 )]
 fn timer_thread() -> &'static TimerThread {
-    static TIMERS: OnceLock<&'static TimerThread> = OnceLock::new();
-    TIMERS.get_or_init(|| {
-        let t: &'static TimerThread = Box::leak(Box::new(TimerThread {
-            st: Mutex::new(TimerState {
-                heap: BinaryHeap::new(),
-                pending: FxHashMap::default(),
-                next_id: 0,
-                next_generation: 0,
-            }),
-            wake: Condvar::new(),
-        }));
+    static TIMERS: OnceLock<TimerThread> = OnceLock::new();
+    static START: OnceLock<()> = OnceLock::new();
+    let t = TIMERS.get_or_init(|| TimerThread {
+        st: Mutex::new(TimerState {
+            heap: BinaryHeap::new(),
+            pending: FxHashMap::default(),
+            next_id: 0,
+            next_generation: 0,
+        }),
+        wake: Condvar::new(),
+    });
+    START.get_or_init(|| {
         std::thread::Builder::new()
             .name("project-timers".to_string())
             .spawn(move || {
@@ -69,8 +70,8 @@ fn timer_thread() -> &'static TimerThread {
                 }
             })
             .expect("failed to spawn timer thread");
-        t
-    })
+    });
+    t
 }
 
 // Go `*time.Timer` created by `time.AfterFunc`.

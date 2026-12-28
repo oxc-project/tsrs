@@ -269,15 +269,14 @@ impl Checker {
         for &member_type in types {
             let augmented_props = self.get_augmented_properties_of_type(member_type);
             for p in augmented_props {
-                if !props.has(p.name()) {
+                let key = HashedName::new(p.name());
+                if props.lookup_hashed(key).is_none() {
                     let prop = self.create_union_or_intersection_property(
-                        union_type,
-                        p.name(),
-                        false, /*skipObjectFunctionPropertyAugment*/
+                        union_type, key, false, /*skipObjectFunctionPropertyAugment*/
                     );
                     // May be undefined if the property is private
                     if let Some(prop) = prop {
-                        props.set(p.name(), prop);
+                        props.cache_property(key, prop);
                     }
                 }
             }
@@ -462,30 +461,28 @@ impl Checker {
         let mut ancestor_node =
             ast::find_ancestor(node, ast::is_call_like_or_function_like_expression);
         if ancestor_node.is_some() {
-            let mut cached_resolved_signatures: Vec<(P<SignatureLinks>, Option<P<Signature>>)> =
-                Vec::new();
-            let mut cached_types: Vec<(&'static ValueSymbolLinks, Option<P<Type>>)> = Vec::new();
+            let mut cached_resolved_signatures: Vec<(P<Node>, Option<P<Signature>>)> = Vec::new();
+            let mut cached_types: Vec<(P<Symbol>, Option<P<Type>>)> = Vec::new();
             while let Some(an) = ancestor_node {
                 let signature_links = self.signature_links.get(an);
-                cached_resolved_signatures
-                    .push((signature_links, signature_links.resolved_signature.get()));
+                cached_resolved_signatures.push((an, signature_links.resolved_signature.get()));
                 signature_links.resolved_signature.set(None);
                 if ast::is_function_expression_or_arrow_function(an) {
                     let symbol = self.get_symbol_of_declaration(an).unwrap();
                     let symbol_links = self.value_symbol_links.get(symbol);
                     let resolved_type = symbol_links.resolved_type.get();
-                    cached_types.push((symbol_links, resolved_type));
+                    cached_types.push((symbol, resolved_type));
                     symbol_links.resolved_type.set(None);
                 }
                 ancestor_node =
                     ast::find_ancestor(an.parent(), ast::is_call_like_or_function_like_expression);
             }
             let result = f(self);
-            for (signature_links, resolved_signature) in cached_resolved_signatures {
-                signature_links.resolved_signature.set(resolved_signature);
+            for (node, resolved_signature) in cached_resolved_signatures {
+                self.signature_links.get(node).resolved_signature.set(resolved_signature);
             }
-            for (symbol_links, resolved_type) in cached_types {
-                symbol_links.resolved_type.set(resolved_type);
+            for (symbol, resolved_type) in cached_types {
+                self.value_symbol_links.get(symbol).resolved_type.set(resolved_type);
             }
             return result;
         }
@@ -531,15 +528,14 @@ impl Checker {
             return result;
         }
         if symbol.flags().intersects(SymbolFlags::Transient) {
-            if self.spread_links.has(symbol) {
-                let left_spread = self.spread_links.get(symbol).left_spread.get();
-                let right_spread = self.spread_links.get(symbol).right_spread.get();
-                if let Some(left_spread) = left_spread {
-                    return vec![left_spread, right_spread.unwrap()];
-                }
+            if let Some(spread) = self.spread_links.try_get(symbol)
+                && let Some(left) = spread.left_spread.get()
+            {
+                return vec![left, spread.right_spread.get().unwrap()];
             }
-            let mapped_links = self.value_symbol_links.try_mapped(symbol);
-            if let Some(origin) = mapped_links.and_then(|links| links.synthetic_origin.get()) {
+            if let Some(origin) =
+                self.mapped_symbol_links.try_get(symbol).and_then(|m| m.synthetic_origin.get())
+            {
                 return vec![origin];
             }
             let target = self.try_get_target(symbol);
@@ -551,18 +547,17 @@ impl Checker {
     }
 
     // services.go:453
-    fn try_get_target(&mut self, symbol: P<Symbol>) -> Option<P<Symbol>> {
+    fn try_get_target(&self, symbol: P<Symbol>) -> Option<P<Symbol>> {
         let mut target = None;
         let mut next = Some(symbol);
         loop {
             let n = next.unwrap();
-            if self.value_symbol_links.has(n) {
-                next = self.value_symbol_links.get(n).target();
-            } else if self.export_type_links.has(n) {
-                next = self.export_type_links.get(n).target.get();
+            // A value record without a target still masks the export record.
+            next = if let Some(value) = self.value_symbol_links.try_get(n) {
+                value.target()
             } else {
-                next = None;
-            }
+                self.export_type_links.try_get(n).and_then(|export| export.target.get())
+            };
             if next.is_none() {
                 break;
             }

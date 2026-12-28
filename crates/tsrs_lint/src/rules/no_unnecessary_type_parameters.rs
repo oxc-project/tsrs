@@ -33,7 +33,8 @@ fn collect_references(
     {
         references.push(node);
     }
-    ast::for_each_child_and_jsdoc(node, context.source_file.get(), &mut |child| {
+    let file = context.source_file;
+    ast::for_each_child_and_jsdoc(node, file.get(), &mut |child| {
         collect_references(context, child, symbol, name, references);
         false
     });

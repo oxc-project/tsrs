@@ -11,7 +11,7 @@
 //         get_symbol_of_declaration: Some(|c, node| c.get_symbol_of_declaration(node)),
 //         error: Some(|c, location, message, args| c.error(location, message, args)),
 //         globals: c.globals,
-//         arguments_symbol: Cell::new(Some(c.arguments_symbol)),
+//         arguments_symbol: SharedCell::new(Some(c.arguments_symbol)),
 //         require_symbol: Some(c.require_symbol),
 //         lookup: Some(|c, symbols, name, meaning| c.get_symbol(symbols, name, meaning)),
 //         ..NameResolver::new(c.compiler_options, c.globals)
@@ -23,8 +23,8 @@
 // the checker, and call it as `let r = self.name_resolver; r.resolve(self, location, name, ...)` so the
 // resolver is not borrowed from `self` while `self` is passed mutably.
 
-use std::cell::Cell;
 use std::fmt::Display;
+use tsrs_core::SharedCell;
 
 use tsrs_ast as ast;
 use tsrs_ast::{
@@ -48,7 +48,7 @@ pub struct NameResolver<H: 'static> {
     pub error:
         Option<fn(&mut H, Option<P<Node>>, &'static Message, &[&dyn Display]) -> P<Diagnostic>>,
     pub globals: Option<P<SymbolTable>>,
-    pub arguments_symbol: Cell<Option<P<Symbol>>>,
+    pub arguments_symbol: SharedCell<Option<P<Symbol>>>,
     pub require_symbol: Option<P<Symbol>>,
     pub lookup: Option<fn(&mut H, Option<P<SymbolTable>>, &str, SymbolFlags) -> Option<P<Symbol>>>,
     pub symbol_referenced: Option<fn(&mut H, P<Symbol>, SymbolFlags)>,
@@ -74,7 +74,7 @@ impl<H: 'static> NameResolver<H> {
             get_symbol_of_declaration: None,
             error: None,
             globals,
-            arguments_symbol: Cell::new(None),
+            arguments_symbol: SharedCell::new(None),
             require_symbol: None,
             lookup: None,
             symbol_referenced: None,

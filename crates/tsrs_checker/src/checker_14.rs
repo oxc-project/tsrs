@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use crate::*;
 use tsrs_ast as ast;
 use tsrs_ast::*;
@@ -45,7 +47,7 @@ impl Checker {
     // checker.go:28331
     pub(crate) fn type_has_call_or_construct_signatures(&mut self, t: P<Type>) -> bool {
         t.flags().intersects(TypeFlags::StructuredType)
-            && !self.resolve_structured_type_members(t).signatures().is_empty()
+            && !self.resolve_structured_type_members(&t).signatures().is_empty()
     }
 
     // checker.go:28335
@@ -54,14 +56,27 @@ impl Checker {
     /// relation (0.5G calls on the 38k-file codebase).
     #[inline]
     pub(crate) fn get_normalized_type(&mut self, t: P<Type>, writing: bool) -> P<Type> {
-        if !t.flags().intersects(
-            TypeFlags::Freshable
-                | TypeFlags::UnionOrIntersection
-                | TypeFlags::Substitution
-                | TypeFlags::Simplifiable,
-        ) && !t.object_flags().intersects(ObjectFlags::Reference)
-        {
-            return t;
+        let flags = t.flags();
+        if flags.intersects(TypeFlags::Freshable) {
+            // A regular literal points to itself, and its fresh partner points
+            // to that same regular literal. Neither needs a second pass.
+            return t.as_literal_type().regular_type().unwrap_or(t);
+        }
+        if !flags.intersects(
+            TypeFlags::UnionOrIntersection | TypeFlags::Substitution | TypeFlags::Simplifiable,
+        ) {
+            let object_flags = t.object_flags_lazy();
+            if !object_flags.intersects(ObjectFlags::Reference) {
+                return t;
+            }
+            // Only class and interface references cache a single-base result.
+            // A deferred reference must still resolve its type arguments.
+            if object_flags.intersects(ObjectFlags::IdenticalBaseTypeCalculated)
+                && !object_flags.intersects(ObjectFlags::IdenticalBaseTypeExists)
+                && t.as_type_reference().node.is_none()
+            {
+                return t;
+            }
         }
         self.get_normalized_type_worker(t, writing)
     }
@@ -72,11 +87,11 @@ impl Checker {
         loop {
             let n: P<Type>;
             if is_fresh_literal_type(t) {
-                n = t.as_literal_type().regular_type.get().unwrap();
+                n = t.as_literal_type().regular_type().unwrap();
             } else if Self::is_generic_tuple_type(t) {
                 n = self.get_normalized_tuple_type(t, writing);
             } else if t.object_flags().intersects(ObjectFlags::Reference) {
-                if t.as_type_reference().node.get().is_some() {
+                if t.as_type_reference().node.is_some() {
                     let type_arguments = self.get_type_arguments(t);
                     n = self.create_type_reference(t.target().unwrap(), type_arguments);
                 } else {
@@ -89,7 +104,7 @@ impl Checker {
                 n = self.get_normalized_union_or_intersection_type(t, writing);
             } else if t.flags().intersects(TypeFlags::Substitution) {
                 if writing {
-                    n = t.as_substitution_type().base_type.get().unwrap();
+                    n = t.as_substitution_type().base_type.unwrap();
                 } else {
                     n = self.get_substitution_intersection(t);
                 }
@@ -159,10 +174,10 @@ impl Checker {
     fn get_simplified_indexed_access_type_worker(&mut self, t: P<Type>, writing: bool) -> P<Type> {
         // We recursively simplify the object type as it may in turn be an indexed access type. For example, with
         // '{ [P in T]: { [Q in U]: number } }[T][U]' we want to first simplify the inner indexed access type.
-        let object_type = self
-            .get_simplified_type(t.as_indexed_access_type().object_type.get().unwrap(), writing);
+        let object_type =
+            self.get_simplified_type(t.as_indexed_access_type().object_type.unwrap(), writing);
         let index_type =
-            self.get_simplified_type(t.as_indexed_access_type().index_type.get().unwrap(), writing);
+            self.get_simplified_type(t.as_indexed_access_type().index_type.unwrap(), writing);
         // T[A | B] -> T[A] | T[B] (reading)
         // T[A | B] -> T[A] & T[B] (writing)
         if let Some(distributed_over_index) =
@@ -192,7 +207,7 @@ impl Checker {
             let index = if_else(
                 index_type.flags().intersects(TypeFlags::Number),
                 0,
-                object_type.target_tuple_type().fixed_length.get(),
+                object_type.target_tuple_type().fixed_length(),
             );
             if let Some(element_type) = self.get_element_type_of_slice_of_tuple_type(
                 object_type,
@@ -212,7 +227,7 @@ impl Checker {
         {
             let substituted = self.substitute_indexed_mapped_type(
                 object_type,
-                t.as_indexed_access_type().index_type.get().unwrap(),
+                t.as_indexed_access_type().index_type.unwrap(),
             );
             return self
                 .map_type(substituted, |c, t| Some(c.get_simplified_type(t, writing)))
@@ -296,8 +311,8 @@ impl Checker {
     }
 
     fn get_simplified_conditional_type_worker(&mut self, t: P<Type>, writing: bool) -> P<Type> {
-        let check_type = t.as_conditional_type().check_type.get().unwrap();
-        let extends_type = t.as_conditional_type().extends_type.get().unwrap();
+        let check_type = t.as_conditional_type().check_type.unwrap();
+        let extends_type = t.as_conditional_type().extends_type.unwrap();
         let Some((true_type, false_type)) = self.get_simplification_branch_types(t, check_type)
         else {
             return t;
@@ -360,7 +375,8 @@ impl Checker {
             let true_type = self.get_true_type_from_conditional_type(t);
             return Some((true_type, self.get_false_type_from_conditional_type(t)));
         };
-        let node = d.root.get().unwrap().node.get().unwrap().as_conditional_type_node();
+        let conditional = d.root.unwrap().node.unwrap();
+        let node = conditional.as_conditional_type_node();
         // Kept so the true type is instantiated from it below without resolving the node again.
         let mut raw_true = None;
         if !actual_check.flags().intersects(TypeFlags::Object) {
@@ -421,13 +437,13 @@ impl Checker {
     fn actual_type_variable_without_interning(t: P<Type>) -> Option<P<Type>> {
         if t.flags().intersects(TypeFlags::Substitution) {
             return Self::actual_type_variable_without_interning(
-                t.as_substitution_type().base_type.get().unwrap(),
+                t.as_substitution_type().base_type.unwrap(),
             );
         }
         if t.flags().intersects(TypeFlags::IndexedAccess) {
             let indexed_access = t.as_indexed_access_type();
-            let object_type = indexed_access.object_type.get().unwrap();
-            let index_type = indexed_access.index_type.get().unwrap();
+            let object_type = indexed_access.object_type.unwrap();
+            let index_type = indexed_access.index_type.unwrap();
             if Self::actual_type_variable_without_interning(object_type) != Some(object_type)
                 || Self::actual_type_variable_without_interning(index_type) != Some(index_type)
             {
@@ -483,7 +499,7 @@ impl Checker {
             return flags.intersects(ObjectFlags::ShouldNormalize);
         }
         let result = self.should_normalize_intersection_worker(t);
-        t.object_flags.set(
+        t.set_object_flags(
             t.object_flags_lazy()
                 | ObjectFlags::ShouldNormalizeComputed
                 | if result { ObjectFlags::ShouldNormalize } else { ObjectFlags::None },
@@ -547,7 +563,7 @@ impl Checker {
             }
             return self.cached_types.get(&key).copied();
         }
-        t.object_flags.set(object_flags | ObjectFlags::IdenticalBaseTypeCalculated);
+        t.set_object_flags(object_flags | ObjectFlags::IdenticalBaseTypeCalculated);
         let target = t.object_target().unwrap();
         if target.object_flags().intersects(ObjectFlags::Class) {
             let base_type_node = get_base_type_node_of_class(target);
@@ -589,7 +605,7 @@ impl Checker {
             );
         }
         self.cached_types.insert(key, instantiated_base);
-        t.object_flags.set(t.object_flags_lazy() | ObjectFlags::IdenticalBaseTypeExists);
+        t.set_object_flags(t.object_flags_lazy() | ObjectFlags::IdenticalBaseTypeExists);
         Some(instantiated_base)
     }
 
@@ -624,7 +640,7 @@ impl Checker {
                     extended_constraint.filter(|e| e.flags().intersects(TypeFlags::Index))
                 {
                     m.modifiers_type.set(Some(self.instantiate_type(
-                        extended_constraint.as_index_type().target.get().unwrap(),
+                        extended_constraint.as_index_type().target.unwrap(),
                         m.mapper.get(),
                     )));
                 } else {
@@ -649,21 +665,21 @@ impl Checker {
         if let Some(&cached) = self.cached_types.get(&key) {
             return cached;
         }
-        let resolved = self.resolve_structured_type_members(t);
+        let resolved = self.resolve_structured_type_members(&t);
         let members = self.transform_type_of_members(
             t,
             super::checker::Checker::get_regular_type_of_object_literal,
         );
-        let regular = self.new_anonymous_type(
-            t.symbol(),
+        let regular = self.new_type(t.flags(), ObjectFlags::Anonymous, ObjectType::default());
+        regular.set_symbol(t.symbol());
+        self.set_structured_type_members(
+            regular,
             Some(members),
             resolved.call_signatures(),
             resolved.construct_signatures(),
             resolved.index_infos(),
         );
-        // resolved is t's own structured data, so resolved.flags/objectFlags are t's header flags
-        regular.flags.set(t.flags());
-        regular.object_flags.set(
+        regular.set_object_flags(
             regular.object_flags_lazy()
                 | (t.object_flags_lazy()
                     & !(ObjectFlags::FreshLiteral | ObjectFlags::WeakTypeMemo)),
@@ -1331,9 +1347,10 @@ impl Checker {
         if helpers_module == self.unknown_symbol {
             return;
         }
-        let links = self.source_file_links.get(source_file);
-        if !links.requested_external_emit_helpers.get().contains(helpers) {
-            let unchecked_helpers = helpers & !links.requested_external_emit_helpers.get();
+        let links = self.source_file_links.ensure(source_file);
+        if !self.source_file_links[links].requested_external_emit_helpers.get().contains(helpers) {
+            let unchecked_helpers =
+                helpers & !self.source_file_links[links].requested_external_emit_helpers.get();
             let mut helper = ExternalEmitHelpers::FirstEmitHelper;
             while helper.bits() <= ExternalEmitHelpers::LastEmitHelper.bits() {
                 if unchecked_helpers.intersects(helper) {
@@ -1376,9 +1393,9 @@ impl Checker {
                 helper = ExternalEmitHelpers::from_bits_retain(helper.bits() << 1);
             }
         }
-        links
+        self.source_file_links[links]
             .requested_external_emit_helpers
-            .set(links.requested_external_emit_helpers.get() | helpers);
+            .set(self.source_file_links[links].requested_external_emit_helpers.get() | helpers);
     }
 
     // checker.go:29084
@@ -1442,16 +1459,16 @@ impl Checker {
 
     // checker.go:29143
     fn resolve_helpers_module(&mut self, file: P<SourceFile>, error_node: P<Node>) -> P<Symbol> {
-        let links = self.source_file_links.get(file);
-        if links.external_helpers_module.get().is_none() {
+        let links = self.source_file_links.ensure(file);
+        if self.source_file_links[links].external_helpers_module.get().is_none() {
             let location = self.program.get_import_helpers_import_specifier(file.path());
             let helpers_module = match self.resolve_external_module(location, EXTERNAL_HELPERS_MODULE_NAME_TEXT, Some(&diagnostics::THIS_SYNTAX_REQUIRES_AN_IMPORTED_HELPER_BUT_MODULE_0_CANNOT_BE_FOUND), Some(error_node), false /*isForAugmentation*/, None /*importAttributesType*/) {
                 Some(m) => m,
                 None => self.unknown_symbol,
             };
-            links.external_helpers_module.set(Some(helpers_module));
+            self.source_file_links[links].external_helpers_module.set(Some(helpers_module));
         }
-        links.external_helpers_module.get().unwrap()
+        self.source_file_links[links].external_helpers_module.get().unwrap()
     }
 
     // checker.go:29156
@@ -1818,7 +1835,7 @@ impl Checker {
             let this_type = self.get_this_type_of_signature(then_signature);
             if this_type.is_some_and(|this_type| {
                 this_type != self.void_type && {
-                    let subtype_relation = self.subtype_relation;
+                    let subtype_relation = Relation::Subtype;
                     !self.is_type_related_to(t, this_type, subtype_relation)
                 }
             }) {
@@ -1889,7 +1906,8 @@ impl Checker {
 
 // checker.go:29482
 pub fn get_mapped_type_modifiers(t: P<Type>) -> MappedTypeModifiers {
-    let declaration = t.as_mapped_type().declaration.get().unwrap().as_mapped_type_node();
+    let node = t.as_mapped_type().declaration.get().unwrap();
+    let declaration = node.as_mapped_type_node();
     let mut modifiers = MappedTypeModifiers::empty();
     if let Some(readonly_token) = declaration.readonly_token {
         modifiers |= if_else(
@@ -2194,12 +2212,12 @@ impl Checker {
                 | TypeFlags::BooleanLiteral
                 | TypeFlags::BigIntLiteral,
         ) {
-            match t.as_literal_type().value.get().unwrap() {
+            match t.as_literal_type().value().unwrap() {
                 LiteralValue::String(s) => sb.push_str(s),
                 v => sb.push_str(&evaluator::any_to_string(v)),
             }
         } else if t.flags().intersects(TypeFlags::Nullable) {
-            sb.push_str(t.as_intrinsic_type().intrinsic_name.get());
+            sb.push_str(t.as_intrinsic_type().intrinsic_name());
         }
     }
 
@@ -2369,21 +2387,15 @@ impl Checker {
         index: P<Type>,
     ) -> P<Type> {
         let type_parameter = self.get_type_parameter_from_mapped_type(object_type);
-        let mapper = new_simple_type_mapper(type_parameter, index);
-        let template_mapper =
-            Self::combine_type_mappers(object_type.as_mapped_type().mapper.get(), mapper);
+        let mapper = InstantiationMapper::compose(
+            object_type.as_mapped_type().mapper.get(),
+            type_parameter,
+            index,
+        );
         let template_type = self.get_template_type_from_mapped_type(
             object_type.as_mapped_type().target.get().unwrap_or(object_type),
         );
-        let instantiated_template_type =
-            self.instantiate_type(template_type, Some(template_mapper));
-        // SAFETY: both made here for this one instantiation (the composite's children escape with it).
-        unsafe {
-            if template_mapper != mapper {
-                recycle_mapper(template_mapper);
-            }
-            recycle_mapper(mapper);
-        }
+        let instantiated_template_type = mapper.instantiate(self, template_type);
         let mut is_optional = get_mapped_type_optionality(object_type).is_gt();
         if !is_optional {
             if self.is_generic_type(object_type) {
@@ -2639,9 +2651,9 @@ impl Checker {
                     CheckMode::Normal,
                 ));
             }
-            let links = self.signature_links.get(iife);
-            let cached = links.resolved_signature.get();
-            links.resolved_signature.set(Some(self.any_signature));
+            let links = self.signature_links.ensure(iife);
+            let cached = self.signature_links[links].resolved_signature.get();
+            self.signature_links[links].resolved_signature.set(Some(self.any_signature));
             self.flow_memo.untyped_iife_parameters += 1;
 
             let t: Option<P<Type>> = if index_of_parameter < args.len() {
@@ -2653,7 +2665,7 @@ impl Checker {
                 Some(self.undefined_widening_type)
             };
             self.flow_memo.untyped_iife_parameters -= 1;
-            links.resolved_signature.set(cached);
+            self.signature_links[links].resolved_signature.set(cached);
             return t;
         }
         let contextual_signature = self.get_contextual_signature(fn_);
@@ -2698,7 +2710,7 @@ impl Checker {
                 // We are inferring from a spread expression in the last argument position, i.e. both the parameter
                 // and the argument are ...x forms.
                 let spread_type = if is_synthetic_expression(arg) {
-                    synthetic_expression_type(arg)
+                    self.synthetic_expression_type(arg)
                 } else {
                     self.check_expression_with_contextual_type(
                         arg.expression().unwrap(),
@@ -2730,7 +2742,7 @@ impl Checker {
             let mut info = TupleElementInfo::default();
             if is_spread_argument(arg) {
                 let spread_type = if is_synthetic_expression(arg) {
-                    synthetic_expression_type(arg)
+                    self.synthetic_expression_type(arg)
                 } else {
                     self.check_expression(arg.expression().unwrap())
                 };
@@ -3498,7 +3510,7 @@ impl Checker {
                     // If index is before any spread element and within the fixed part of the contextual tuple type, return
                     // the type of the contextual tuple element.
                     if first_spread_index.is_none_or(|first| index < first)
-                        && index < tuple.fixed_length.get()
+                        && index < tuple.fixed_length()
                     {
                         let type_argument = c.get_type_arguments(t)[index];
                         return Some(
@@ -3517,9 +3529,9 @@ impl Checker {
                         .and_then(|length| length.checked_sub(index))
                         .filter(|&offset| offset > 0);
                     let fixed_end_length = if offset.is_some()
-                        && tuple.combined_flags.get().intersects(ElementFlags::Variable)
+                        && tuple.combined_flags.intersects(ElementFlags::Variable)
                     {
-                        get_end_element_count(tuple, ElementFlags::Fixed)
+                        get_end_element_count(&tuple, ElementFlags::Fixed)
                     } else {
                         0
                     };
@@ -3530,7 +3542,7 @@ impl Checker {
                         return Some(c.get_type_arguments(t)[arity - offset.unwrap()]);
                     }
                     // Return a union of the possible contextual element types with no subtype reduction.
-                    let mut tuple_index = tuple.fixed_length.get();
+                    let mut tuple_index = tuple.fixed_length();
                     if let Some(first_spread_index) = first_spread_index {
                         tuple_index = tuple_index.min(first_spread_index);
                     }

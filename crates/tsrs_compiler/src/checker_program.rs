@@ -15,12 +15,8 @@ impl tsrs_checker::Program for Program {
         Program::options(self)
     }
 
-    fn wants_suggestions(&self) -> bool {
-        self.opts.suggestions
-    }
-
-    fn source_files(&self) -> &'static [P<SourceFile>] {
-        self.files
+    fn source_files(&self) -> &[P<SourceFile>] {
+        Program::source_files(self)
     }
 
     fn js_emit_const_enum_names(&self) -> Option<&FxHashSet<&'static str>> {
@@ -145,7 +141,8 @@ impl tsrs_checker::Program for Program {
     }
 
     fn tsgo_default_check_slot(&self, file: P<SourceFile>) -> Option<(u32, u32)> {
-        if !self.uses_canonical_diagnostics() {
+        let owner = self.owner()?;
+        if !owner.uses_canonical_diagnostics() {
             return None;
         }
         self.tsgo_check_slots
@@ -158,7 +155,8 @@ impl tsrs_checker::Program for Program {
         if self.skip_type_checking(file, false) {
             return None;
         }
-        self.compiler_checker_pool()?
+        self.owner()?
+            .compiler_checker_pool()?
             .diagnostics_slot(file)
             .map(|(i, collected)| (i as u32, collected))
     }

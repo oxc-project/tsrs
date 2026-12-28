@@ -10,10 +10,11 @@
 use std::collections::hash_map::Entry;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{Diagnostic, new_compiler_diagnostic};
+use tsrs_compiler::diagnosticwriter::{ErrorSummary, FormattingOptions, write_error_summary};
 use tsrs_compiler::{CompilerHost, Context};
 use tsrs_core::P;
 use tsrs_core::collections::Set;
@@ -25,9 +26,8 @@ use super::buildtask::{BuildTask, TaskResult};
 use super::host::HostImpl;
 use super::parsecache::ParseCache;
 use crate::tsc::{
-    self, CommandLineResult, CommandLineTesting, DiagnosticReporter, DiagnosticsReporter,
-    ExitStatus, Statistics, System, Writer, create_builder_status_reporter,
-    create_diagnostic_reporter_with_writer, create_report_error_summary,
+    self, CommandLineResult, CommandLineTesting, DiagnosticReporter, ExitStatus, Statistics,
+    SystemRef, Writer, create_builder_status_reporter, create_diagnostic_reporter_with_writer,
 };
 use crate::watchmanager::{self, DirWatchSet, WatchManager};
 
@@ -39,8 +39,8 @@ use crate::watchmanager::{self, DirWatchSet, WatchManager};
 const FAST_BUILD_CHECKERS_PER_CORE: i64 = 2;
 
 pub struct Options {
-    pub sys: &'static dyn System,
-    pub command: P<ParsedBuildCommandLine>,
+    pub sys: SystemRef<'static>,
+    pub command: Arc<ParsedBuildCommandLine>,
     pub testing: Option<&'static dyn CommandLineTesting>,
 }
 
@@ -58,12 +58,17 @@ impl OrchestratorResult {
     }
 
     // orchestrator.go:39
-    fn report(&mut self, o: &Orchestrator) {
-        self.report_with_files_to_delete(o, true);
+    fn report_with_files_to_delete(&mut self, o: &Orchestrator, report_files_to_delete: bool) {
+        self.report(o, report_files_to_delete, ErrorSummary::default());
     }
 
     // orchestrator.go:43
-    fn report_with_files_to_delete(&mut self, o: &Orchestrator, report_files_to_delete: bool) {
+    fn report(
+        &mut self,
+        o: &Orchestrator,
+        report_files_to_delete: bool,
+        mut summary: ErrorSummary,
+    ) {
         match &o.watch_status_reporter {
             Some(watch_status_reporter) => {
                 let errors = self.errors.as_ref().map_or(0, Vec::len);
@@ -79,7 +84,16 @@ impl OrchestratorResult {
                     )
                 });
             }
-            None => (o.error_summary_reporter)(self.errors.as_deref().unwrap_or_default()),
+            None => {
+                if let Some(options) = &o.summary_options {
+                    if let Some(errors) = &self.errors {
+                        summary.append(ErrorSummary::from_diagnostics(errors));
+                    }
+                    let mut out = Vec::new();
+                    write_error_summary(&mut out, summary, options);
+                    o.opts.sys.write(&tsrs_core::utf8::from_utf8_lossy(&out));
+                }
+            }
         }
         if report_files_to_delete && let Some(files_to_delete) = &self.files_to_delete {
             let mut file_list = String::new();
@@ -96,7 +110,7 @@ impl OrchestratorResult {
             return;
         }
         self.statistics.set_total_time(o.opts.sys.since_start());
-        let sys = o.opts.sys;
+        let sys = &o.opts.sys;
         self.statistics.report(&|t: &str| sys.write(t), o.opts.testing);
     }
 }
@@ -104,7 +118,7 @@ impl OrchestratorResult {
 pub struct Orchestrator {
     pub(crate) opts: Options,
     pub(crate) compare_paths_options: ComparePathsOptions,
-    host: OnceLock<&'static HostImpl>,
+    pub(crate) host: Arc<HostImpl>,
 
     // contentMapperHost transforms content-mapped files; it is created once per build session (when
     // enabled) and shared across all projects so mapper processes are consolidated. It closes itself when
@@ -113,22 +127,21 @@ pub struct Orchestrator {
     pub(crate) content_mapper_host: Mutex<Option<Arc<dyn tsrs_contentmapper::Host>>>,
 
     // order generation result
-    pub tasks: Mutex<FxHashMap<Path, P<BuildTask>>>,
+    pub tasks: Mutex<FxHashMap<Path, Arc<BuildTask>>>,
     pub order: Mutex<Vec<String>>,
     errors: Mutex<Vec<P<Diagnostic>>>,
     graph_generated: AtomicBool,
     // Set when a builder thread panicked (see range_tasks).
     pub(crate) aborted: AtomicBool,
-    // API builds (crates/tsrs_cli/src/api.rs): every thread that works on this orchestrator allocates in a
-    // region collected here, so the whole orchestrator (configs, programs, checkers' arenas, diagnostics) can be
-    // freed at once (`free_api_orchestrator`). Off for the CLI, whose single build runs to process exit.
-    regions: Mutex<Vec<tsrs_core::arena::Region>>,
-    api_mode: AtomicBool,
+    api_mode: bool,
+    // Only the command-line entry point consumes diagnostics before returning. Public callers of
+    // `build_for_api` can use the raw diagnostics even without enabling collectable API regions.
+    one_shot_cli: bool,
     // API clean existence answers, kept until the next build (which uses a fresh orchestrator): Go's `Clean` asks
     // the orchestrator's cachedvfs, which only `Build`'s recheck clears, so a later clean reuses them.
     api_clean_exists: Mutex<FxHashMap<String, bool>>,
 
-    error_summary_reporter: DiagnosticsReporter<'static>,
+    summary_options: Option<FormattingOptions>,
     // Watch mode: the status lines ("Found N errors. Watching for file changes.") and the directory watches.
     watch_status_reporter: Option<DiagnosticReporter<'static>>,
     wm: Arc<WatchManager>,
@@ -146,6 +159,8 @@ pub struct Orchestrator {
     realpaths: Mutex<FxHashMap<String, String>>,
     // tsrs-only (`reserve_checkers`): decided at the first build, after the API has set `api_mode`.
     checker_budget: OnceLock<Option<CheckerBudget>>,
+    // Keep the inputs of tasks, programs and diagnostics until every field above has dropped.
+    regions: Mutex<Vec<tsrs_core::arena::Region>>,
 }
 
 /// tsrs-only: how many checker threads the projects being built may have at once, under `-b --fast` with neither
@@ -188,8 +203,8 @@ impl Drop for CheckerReservation<'_> {
 }
 
 impl Orchestrator {
-    pub(crate) fn host(&self) -> &'static HostImpl {
-        self.host.get().unwrap()
+    pub(crate) fn host(&self) -> &HostImpl {
+        &self.host
     }
 
     // orchestrator.go:94 and `relativePath` (:98): the absolute name when the relative path would start with a root.
@@ -224,19 +239,22 @@ impl Orchestrator {
     // orchestrator.go:127. Empty when ctx is cancelled (Go returns nil).
     pub fn compute_schedule_order(&self, ctx: &Context, order: &[String]) -> Vec<String> {
         let mut entries: Vec<(String, usize)> = Vec::with_capacity(order.len());
-        let mut depths: FxHashMap<P<BuildTask>, usize> = FxHashMap::default();
+        let mut depths: FxHashMap<Path, usize> = FxHashMap::default();
         for config in order {
             if ctx.is_canceled() {
                 return Vec::new();
             }
-            let task = self.get_task(&self.to_path(config));
+            let path = self.to_path(config);
+            let task = self.get_task(&path);
             let mut depth = 0;
             depth = task.up_stream.lock().unwrap().iter().fold(depth, |mut depth, upstream| {
-                depth = depth.max(depths.get(&upstream.task).copied().unwrap_or(0) + 1);
+                depth = depth.max(
+                    depths.get(&self.to_path(&upstream.task.config)).copied().unwrap_or(0) + 1,
+                );
 
                 depth
             });
-            depths.insert(task, depth);
+            depths.insert(path, depth);
             entries.push((config.clone(), depth));
         }
         entries.sort_by_key(|e| e.1);
@@ -250,9 +268,9 @@ impl Orchestrator {
     // Only Go tests call it (graph_test.go), and those are not ported.
 
     // orchestrator.go:171
-    pub(crate) fn get_task(&self, path: &Path) -> P<BuildTask> {
+    pub(crate) fn get_task(&self, path: &Path) -> Arc<BuildTask> {
         match self.tasks.lock().unwrap().get(path) {
-            Some(task) => *task,
+            Some(task) => Arc::clone(task),
             None => panic!("No build task found for {}", path.as_str()),
         }
     }
@@ -262,7 +280,7 @@ impl Orchestrator {
     fn create_build_tasks(
         &self,
         ctx: &Context,
-        old_tasks: Option<&FxHashMap<Path, P<BuildTask>>>,
+        old_tasks: Option<&FxHashMap<Path, Arc<BuildTask>>>,
         configs: &[String],
     ) {
         let mut level = configs.to_vec();
@@ -317,11 +335,39 @@ impl Orchestrator {
             if ctx.is_canceled() {
                 return;
             }
-            level = created
-                .iter()
-                .filter_map(|(_, _, task)| task.resolved_opt())
-                .flat_map(|resolved| resolved.resolved_project_reference_paths().to_vec())
-                .collect();
+            let path = self.to_path(config);
+            let mut task = None;
+            let mut build_info = None;
+            if let Some(existing) = old_tasks.and_then(|old| old.get(&path)) {
+                if existing.dirty.load(Ordering::SeqCst) {
+                    existing.close_content_mapper_project();
+                    build_info = existing.take_build_info_entry();
+                } else {
+                    // Reuse existing task if config is same
+                    task = Some(Arc::clone(existing));
+                }
+            }
+            let task = task.unwrap_or_else(|| {
+                let task = Arc::new(BuildTask::new(config.clone(), old_tasks.is_none()));
+                task.pending.store(true, Ordering::SeqCst);
+                task.set_build_info_entry(build_info);
+                task
+            });
+            if self.tasks.lock().unwrap().contains_key(&path) {
+                continue;
+            }
+            self.tasks.lock().unwrap().insert(path.clone(), Arc::clone(&task));
+            *task.resolved.lock().unwrap() =
+                self.host().get_resolved_project_reference(config, path);
+            task.up_stream.lock().unwrap().clear();
+            task.down_stream.lock().unwrap().clear();
+            if let Some(resolved) = task.resolved_opt() {
+                self.create_build_tasks(
+                    ctx,
+                    old_tasks,
+                    resolved.resolved_project_reference_paths(),
+                );
+            }
         }
     }
 
@@ -337,12 +383,12 @@ impl Orchestrator {
         &self,
         ctx: &Context,
         config_name: &str,
-        down_stream: Option<P<BuildTask>>,
+        down_stream: Option<&Arc<BuildTask>>,
         in_circular_context: bool,
         completed: &mut Set<Path>,
         analyzing: &mut Set<Path>,
         circularity_stack: &mut Vec<String>,
-    ) -> Option<P<BuildTask>> {
+    ) -> Option<Arc<BuildTask>> {
         if ctx.is_canceled() {
             return None;
         }
@@ -370,7 +416,7 @@ impl Orchestrator {
                     let upstream = self.setup_build_task(
                         ctx,
                         sub_reference,
-                        Some(task),
+                        Some(&task),
                         in_circular_context || resolved.project_references()[index].circular,
                         completed,
                         analyzing,
@@ -393,7 +439,7 @@ impl Orchestrator {
         if self.opts.command.compiler_options.watch.is_true()
             && let Some(down_stream) = down_stream
         {
-            task.down_stream.lock().unwrap().push(down_stream);
+            task.down_stream.lock().unwrap().push(Arc::downgrade(down_stream));
         }
         Some(task)
     }
@@ -415,7 +461,7 @@ impl Orchestrator {
     fn generate_graph_with(
         &self,
         ctx: &Context,
-        old_tasks: Option<&FxHashMap<Path, P<BuildTask>>>,
+        old_tasks: Option<&FxHashMap<Path, Arc<BuildTask>>>,
     ) {
         self.graph_generated.store(false, Ordering::SeqCst);
         self.generate_graph_worker(ctx, old_tasks);
@@ -427,7 +473,13 @@ impl Orchestrator {
                 reason = "closes each replaced task's content mapper project and frees its program; no output depends on the order"
             )]
             for (path, old_task) in old_tasks {
-                if self.tasks.lock().unwrap().get(path).is_some_and(|task| *task == *old_task) {
+                if self
+                    .tasks
+                    .lock()
+                    .unwrap()
+                    .get(path)
+                    .is_some_and(|task| Arc::ptr_eq(task, old_task))
+                {
                     continue;
                 }
                 old_task.close_content_mapper_project();
@@ -454,7 +506,7 @@ impl Orchestrator {
     fn generate_graph_worker(
         &self,
         ctx: &Context,
-        old_tasks: Option<&FxHashMap<Path, P<BuildTask>>>,
+        old_tasks: Option<&FxHashMap<Path, Arc<BuildTask>>>,
     ) {
         if ctx.is_canceled() {
             return;
@@ -490,7 +542,7 @@ impl Orchestrator {
     }
 
     // orchestrator.go:396
-    fn recheck_all_projects(&'static self, ctx: &Context, project: &str) {
+    fn recheck_all_projects(&self, ctx: &Context, project: &str) {
         if !self.graph_generated.load(Ordering::SeqCst) || ctx.is_canceled() {
             return;
         }
@@ -521,11 +573,7 @@ impl Orchestrator {
 
     // tsc -b entrypoint
     // orchestrator.go:340
-    pub(crate) fn start(&'static self, ctx: &Context) -> CommandLineResult {
-        if self.opts.command.compiler_options.watch.is_true() {
-            // TSRS_MEM_SPLIT: the file watcher's threads run during every later build, so no report walks the allocator.
-            tsrs_core::memsplit::set_watch_session();
-        }
+    pub(crate) fn start(self: Arc<Self>, ctx: &Context) -> CommandLineResult {
         if self.frees_built_programs() {
             // The declaration and JSON files every project shares go to regions of their own (`host::get_source_file`),
             // bound there, so that freeing a project's program does not take their binder data with it.
@@ -540,27 +588,20 @@ impl Orchestrator {
         CommandLineResult { status, watcher }
     }
 
-    /// Makes this orchestrator allocate in collectable regions and retain per-file API diagnostics.
-    pub fn enable_api_mode(&self) {
-        self.api_mode.store(true, Ordering::SeqCst);
-    }
-
-    /// tsrs-only (Go's GC): whether each project's program is freed once the project is built (`free_built_program`).
+    /// tsrs-only (Go's GC): whether each project's program is freed once the project is built (after formatting diagnostics).
     /// A CLI build that is not a watch session; the API frees its programs its own way, a watch session keeps each as
     /// the old state of the next cycle, and the test harness reads them at report time (`Testing::on_program`).
     pub(crate) fn frees_built_programs(&self) -> bool {
-        !self.opts.command.compiler_options.watch.is_true()
-            && self.opts.testing.is_none()
-            && !self.api_mode.load(Ordering::SeqCst)
+        self.one_shot_cli
     }
 
     pub(crate) fn uses_canonical_diagnostics(&self) -> bool {
-        !self.api_mode.load(Ordering::SeqCst)
+        !self.api_mode
     }
 
-    // A fresh region for the calling thread, registered for `free_api_orchestrator`; `None` for CLI builds.
+    // A fresh region for the calling thread, retained by the API orchestrator; `None` for CLI builds.
     pub(crate) fn enter_api_region(&self) -> Option<tsrs_core::arena::RegionScope> {
-        if !self.api_mode.load(Ordering::SeqCst) {
+        if !self.api_mode {
             return None;
         }
         let region = tsrs_core::arena::Region::new(1 << 20);
@@ -572,7 +613,7 @@ impl Orchestrator {
     // orchestrator.go:295/301 `Build` / `BuildReferences` entrypoints for the API: one orchestrator per API
     // handle, rechecked (statuses, configs, mtimes, caches) on every call; unchanged tasks are reused.
     pub fn build_for_api(
-        &'static self,
+        &self,
         ctx: &Context,
         project: &str,
         only_references: bool,
@@ -586,7 +627,7 @@ impl Orchestrator {
 
     // orchestrator.go:415-493 `Clean` / `CleanReferences` entrypoints for the API.
     pub fn clean_for_api(
-        &'static self,
+        &self,
         ctx: &Context,
         project: &str,
         only_references: bool,
@@ -719,7 +760,7 @@ impl Orchestrator {
 
     // orchestrator.go:356
     fn start_worker(
-        &'static self,
+        &self,
         ctx: &Context,
         project: &str,
         only_references: bool,
@@ -729,8 +770,11 @@ impl Orchestrator {
         if ctx.is_canceled() {
             return cancelled();
         }
-        let content_mapper_host =
-            tsc::new_content_mapper_host(ctx, self.opts.sys, &self.opts.command.compiler_options);
+        let content_mapper_host = tsc::new_content_mapper_host(
+            ctx,
+            self.opts.sys.clone(),
+            &self.opts.command.compiler_options,
+        );
         self.content_mapper_host.lock().unwrap().clone_from(&content_mapper_host);
         // Go defers the host's Close unless this is a watch session under test. Outside tests a watch session runs its
         // cycles in `watch` below, so the host closes when the session ends; the harness runs the cycles after this
@@ -804,7 +848,7 @@ impl Orchestrator {
         fn add_project_and_references(
             o: &Orchestrator,
             projects: &mut Set<Path>,
-            task: P<BuildTask>,
+            task: &BuildTask,
         ) {
             let path = o.to_path(&task.config);
             if projects.has(&path) {
@@ -812,7 +856,7 @@ impl Orchestrator {
             }
             projects.add(path);
             for upstream in task.up_stream.lock().unwrap().iter() {
-                add_project_and_references(o, projects, upstream.task);
+                add_project_and_references(o, projects, &upstream.task);
             }
         }
 
@@ -823,10 +867,10 @@ impl Orchestrator {
         let config = tsrs_core::resolve_config_file_name_of_project_reference(
             &tspath::resolve_path(self.opts.sys.get_current_directory(), &[project]),
         );
-        let target = *self.tasks.lock().unwrap().get(&self.to_path(&config))?;
+        let target = Arc::clone(self.tasks.lock().unwrap().get(&self.to_path(&config))?);
 
         let mut projects: Set<Path> = Set::default();
-        add_project_and_references(self, &mut projects, target);
+        add_project_and_references(self, &mut projects, &target);
 
         let order: Vec<String> = self
             .order
@@ -841,7 +885,7 @@ impl Orchestrator {
 
     // orchestrator.go:960 (`report`: tsrs-only, see `watch`)
     fn build_or_clean_order(
-        &'static self,
+        &self,
         ctx: &Context,
         order: &[String],
         report: bool,
@@ -864,7 +908,8 @@ impl Orchestrator {
             ));
         }
         let mut build_result = OrchestratorResult::default();
-        if self.errors.lock().unwrap().is_empty() && self.api_mode.load(Ordering::SeqCst) {
+        let mut summary = ErrorSummary::default();
+        if self.errors.lock().unwrap().is_empty() && self.api_mode {
             // API builds: one builder, run on the calling thread (a builder thread per build would leave its
             // never-freed thread arena behind), then report in Order() like the reporter below. Everything outside
             // the task regions goes to a region of this call (single thread: nothing else enters it).
@@ -873,12 +918,12 @@ impl Orchestrator {
             for config in order {
                 let path = self.to_path(config);
                 let task = self.get_task(&path);
-                self.build_or_clean_project(ctx, task, &path);
+                self.build_or_clean_project(ctx, &task, &path);
             }
             for config in order {
                 let path = self.to_path(config);
                 let task = self.get_task(&path);
-                self.report_task(ctx, task, &path, &mut build_result);
+                self.report_task(ctx, &task, &path, &mut build_result, &mut summary);
             }
         } else if tsrs_core::NO_THREADS && self.errors.lock().unwrap().is_empty() {
             // No threads (wasm32-wasip1): the API branch's order, without its region: build every project on the
@@ -887,12 +932,12 @@ impl Orchestrator {
             for config in order {
                 let path = self.to_path(config);
                 let task = self.get_task(&path);
-                self.build_or_clean_project(ctx, task, &path);
+                self.build_or_clean_project(ctx, &task, &path);
             }
             for config in order {
                 let path = self.to_path(config);
                 let task = self.get_task(&path);
-                self.report_task(ctx, task, &path, &mut build_result);
+                self.report_task(ctx, &task, &path, &mut build_result, &mut summary);
             }
         } else if self.errors.lock().unwrap().is_empty() {
             build_result.statistics.projects = order.len();
@@ -906,7 +951,12 @@ impl Orchestrator {
                 return build_result;
             }
             // A cancellation releases the builders waiting on upstream tasks (`BuildTask::wait_on_upstream`).
-            let wake_waiters = ctx.after_func(move || self.wake_task_signals());
+            let orchestrator = Weak::clone(&self.host.orchestrator);
+            let wake_waiters = ctx.after_func(move || {
+                if let Some(orchestrator) = orchestrator.upgrade() {
+                    orchestrator.wake_task_signals();
+                }
+            });
             // Builders pick up selected projects in dependency-depth order; reporting preserves the selected build order.
             // (Go: a reporter goroutine; here the calling thread, while rangeTasks runs the builders on their own threads).
             let mut aborted_report = false;
@@ -923,7 +973,7 @@ impl Orchestrator {
                         aborted_report = true;
                         break;
                     }
-                    self.report_task(ctx, task, &path, &mut build_result);
+                    self.report_task(ctx, &task, &path, &mut build_result, &mut summary);
                 }
                 if let Err(panic) = builders.join() {
                     std::panic::resume_unwind(panic);
@@ -943,7 +993,7 @@ impl Orchestrator {
         if ctx.is_canceled() {
             build_result.status = Some(ExitStatus::Cancelled);
         } else if report {
-            build_result.report(self);
+            build_result.report(self, true, summary);
         }
         build_result
     }
@@ -952,14 +1002,15 @@ impl Orchestrator {
     fn report_task(
         &self,
         ctx: &Context,
-        task: P<BuildTask>,
+        task: &BuildTask,
         path: &Path,
         build_result: &mut OrchestratorResult,
+        summary: &mut ErrorSummary,
     ) {
         if ctx.is_canceled() {
             *task.result.lock().unwrap() = None;
         } else {
-            task.report(self, path, build_result);
+            task.report(self, path, build_result, summary);
         }
     }
 
@@ -969,7 +1020,7 @@ impl Orchestrator {
     pub(crate) fn fast_build_sizing(&self) -> bool {
         let options = &self.opts.command;
         tsrs_core::fast::enabled()
-            && !self.api_mode.load(Ordering::SeqCst)
+            && !self.api_mode
             && !options.compiler_options.single_threaded.is_true()
             && options.compiler_options.checkers.is_none()
             && options.build_options.builders.is_none()
@@ -978,7 +1029,7 @@ impl Orchestrator {
     /// How many projects build at once (`rangeTasks`): `--builders`, default 4 (`fast_build_sizing`: from the
     /// machine, `checkerpool::fast_build_builders`), one with `--singleThreaded`.
     pub fn builder_count(&self) -> usize {
-        if self.api_mode.load(Ordering::SeqCst) {
+        if self.api_mode {
             // API builds: one task region is entered at a time. Concurrent tasks could each wait to enter the
             // other's region (`arena::enter_owner` for lazily filled data of a shared source file), so the API
             // runs one builder.
@@ -1024,7 +1075,7 @@ impl Orchestrator {
     }
 
     // orchestrator.go:925
-    pub fn range_tasks(&'static self, order: &[String], f: &(dyn Fn(&Path, P<BuildTask>) + Sync)) {
+    pub fn range_tasks(&self, order: &[String], f: &(dyn Fn(&Path, &BuildTask) + Sync)) {
         let num_routines = self.builder_count();
         // TSRS_MEM_SPLIT: with programs built at once, only the report at exit runs, without the allocator walk.
         if num_routines > 1 {
@@ -1032,7 +1083,7 @@ impl Orchestrator {
         }
 
         let current_task_index = std::sync::atomic::AtomicUsize::new(0);
-        let get_next_task = || -> Option<(Path, P<BuildTask>)> {
+        let get_next_task = || -> Option<(Path, Arc<BuildTask>)> {
             let index = current_task_index.fetch_add(1, Ordering::SeqCst);
             let config = order.get(index)?;
             let path = self.to_path(config);
@@ -1041,7 +1092,7 @@ impl Orchestrator {
         };
         let run_task = || {
             while let Some((path, task)) = get_next_task() {
-                f(&path, task);
+                f(&path, &task);
             }
         };
 
@@ -1096,7 +1147,7 @@ impl Orchestrator {
     }
 
     // orchestrator.go:1061
-    fn build_or_clean_project(&'static self, ctx: &Context, task: P<BuildTask>, path: &Path) {
+    fn build_or_clean_project(&self, ctx: &Context, task: &BuildTask, path: &Path) {
         let builder: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
         *task.result.lock().unwrap() = Some(TaskResult::new(builder));
         let report_status = self.create_builder_status_reporter(Some(task));
@@ -1110,11 +1161,9 @@ impl Orchestrator {
         if self.opts.command.build_options.clean.is_true() {
             task.clean_project(ctx, self, path);
         } else {
-            task.get().build_project(ctx, self, path);
-            if self.opts.testing.is_none() && self.frees_built_programs() {
-                // The error summary outlives the program; replace file references with lightweight copies so the
-                // program's loader regions can be dropped without invalidating the retained diagnostics.
-                task.detach_diagnostic_files();
+            task.build_project(ctx, self, path);
+            if self.frees_built_programs() {
+                task.finish_diagnostics(self.summary_options.is_some());
             }
         }
         if self.opts.testing.is_none() {
@@ -1125,20 +1174,12 @@ impl Orchestrator {
                 let result = result.as_mut().unwrap();
                 (result.program.take(), result.program_regions.take())
             };
-            if let (true, Some(program)) = (self.frees_built_programs(), program) {
-                // Keep the free thread's overlap with building, but bound the completed programs it retains when
-                // builders outpace it. Watch-mode frees still run in FIFO order (`Freer::run`).
-                self.freer.run_bounded(4, move || BuildTask::free_built_program(program, regions));
-            } else if let (true, Some(program)) = (self.api_mode.load(Ordering::SeqCst), program) {
-                // API builds free each project's program once it is built (its arenas go with the task region when
-                // the orchestrator is freed; this frees the heap side: program, checkers, processed data). It is a
-                // full build that shares nothing, and nothing reads it after its task (statistics and diagnostics are
-                // already taken).
-                // SAFETY: see above; no checker handle of it is held.
-                unsafe { tsrs_compiler::free_unshared_program(program.get_program()) };
+            if self.frees_built_programs() && program.is_some() {
+                // Bound the backlog when builders outpace the free thread.
+                self.freer.run_bounded(4, move || drop((program, regions)));
             }
-            // In watch mode the task keeps the program as the old state of its next build, which drops it
-            // (`BuildTask::compile_and_emit`).
+            // Watch tasks keep a version for reuse. Other builds can release
+            // the program as soon as the last reference is dropped.
         }
         task.built.close();
     }
@@ -1156,7 +1197,7 @@ impl Orchestrator {
 
     // orchestrator.go:555 Watch
     fn watch(
-        &'static self,
+        &self,
         ctx: &Context,
         build_started: std::time::SystemTime,
         first_build: &mut OrchestratorResult,
@@ -1170,12 +1211,8 @@ impl Orchestrator {
                     .get_environment_variable("TS_WATCH_DEBUG")
                     .is_some_and(|v| !v.is_empty())
                 {
-                    let sys = self.opts.sys;
-                    // Each line at once, as in watcher.rs.
-                    self.wm.set_debug_log(Arc::new(move |t: &str| {
-                        sys.write(t);
-                        sys.flush();
-                    }));
+                    let sys = self.opts.sys.clone();
+                    self.wm.set_debug_log(Arc::new(move |t: &str| sys.write(t)));
                 }
                 self.wm.ensure_default_backend(&mut state);
             }
@@ -1192,7 +1229,7 @@ impl Orchestrator {
         // `queue_files_changed_since`, and its event, which arrives ~12 ms later on macOS, would run a second cycle.
         // As in `--watch` (watcher.go `doBuild`), the status line comes once the watches are started, after any
         // error starting them.
-        first_build.report(self);
+        first_build.report_with_files_to_delete(self, true);
         if self.opts.testing.is_none() {
             self.freer.after_cycle();
         }
@@ -1214,7 +1251,7 @@ impl Orchestrator {
         // Not the host's cached file system: the first cycle must not see these stats.
         let fs = self.opts.sys.fs();
         let order = self.order.lock().unwrap().clone();
-        let tasks: Vec<P<BuildTask>> =
+        let tasks: Vec<Arc<BuildTask>> =
             order.iter().map(|config| self.get_task(&self.to_path(config))).collect();
         // The build wrote the outputs a downstream project reads (a reference's declarations): not edits.
         let outputs: FxHashSet<Path> = tasks
@@ -1275,7 +1312,7 @@ impl Orchestrator {
     }
 
     // orchestrator.go:894 DoCycle
-    fn do_cycle(&'static self, ctx: &Context) {
+    fn do_cycle(&self, ctx: &Context) {
         let mut state = self.wm.lock();
         if ctx.is_canceled() {
             return;
@@ -1299,7 +1336,7 @@ impl Orchestrator {
     }
 
     fn build_changes(
-        &'static self,
+        &self,
         ctx: &Context,
         state: &mut watchmanager::WatchState,
         changed_paths: &FxHashMap<String, tsrs_fswatch::EventKind>,
@@ -1361,9 +1398,9 @@ impl Orchestrator {
     // which the task keeps for its next build. Without it, the first edit of a file rechecks everything in its project
     // that imports it. The next cycle cancels the job and waits for the chunk in progress before any task builds, so
     // the programs the job reads stay unchanged and alive while it runs.
-    fn start_signature_job(&'static self) {
+    fn start_signature_job(&self) {
         let order = self.order.lock().unwrap().clone();
-        let programs: Vec<P<tsrs_incremental::Program>> = order
+        let programs: Vec<Arc<tsrs_incremental::Program>> = order
             .iter()
             .filter_map(|config| self.get_task(&self.to_path(config)).watch_incremental_program())
             .collect();
@@ -1382,7 +1419,7 @@ impl Orchestrator {
             return;
         }
         let (ctx, cancel) = tsrs_compiler::Context::default().with_cancel();
-        // The stack of a checker thread, as in watcher.rs.
+        let wm = Arc::clone(&self.wm);
         let job = std::thread::Builder::new()
             .name("tsrs-signatures".to_string())
             .stack_size(512 << 20)
@@ -1394,7 +1431,7 @@ impl Orchestrator {
                         .compute_placeholder_signatures(&ctx, crate::watcher::SIGNATURE_JOB_CHUNK);
                 }
                 let state = if ctx.err().is_some() { "canceled" } else { "done" };
-                self.wm.debug(|| {
+                wm.debug(|| {
                     format!(
                         "[watch] stored {stored} declaration signature(s) in {:?} ({state})\n",
                         start.elapsed()
@@ -1423,10 +1460,9 @@ impl Orchestrator {
         };
         let mut live: rustc_hash::FxHashSet<usize> =
             cache.lock().unwrap().values().map(|(f, _, _)| f.addr()).collect();
-        let tasks: Vec<P<BuildTask>> = self.tasks.lock().unwrap().values().copied().collect();
-        let mut current_configs: rustc_hash::FxHashSet<usize> =
-            host.resolved_references.values().into_iter().flatten().map(P::addr).collect();
-        for task in &tasks {
+        let tasks: Vec<Arc<BuildTask>> =
+            self.tasks.lock().unwrap().values().map(Arc::clone).collect();
+        for task in tasks {
             task.add_live_watch_files(&mut live);
             current_configs.extend(task.resolved_opt().map(P::addr));
         }
@@ -1440,7 +1476,7 @@ impl Orchestrator {
 
     // orchestrator.go:515
     fn check_tasks_for_event_changes(
-        &'static self,
+        &self,
         state: &watchmanager::WatchState,
         changed_paths: &FxHashMap<String, tsrs_fswatch::EventKind>,
         needs_config_update: &mut bool,
@@ -1609,7 +1645,7 @@ impl Orchestrator {
 
     // A root file, content mapper input, buildinfo-recorded dependency, or package.json lookup changed.
     fn task_inputs_changed(
-        &'static self,
+        &self,
         task: &BuildTask,
         resolved: &tsrs_tsoptions::ParsedCommandLine,
         changed: &FxHashMap<Path, tsrs_fswatch::EventKind>,
@@ -1836,8 +1872,8 @@ impl Orchestrator {
     }
 
     // orchestrator.go:906
-    fn get_writer(&self, task: Option<P<BuildTask>>) -> Writer<'static> {
-        let sys = self.opts.sys;
+    fn get_writer(&self, task: Option<&BuildTask>) -> Writer<'static> {
+        let sys = self.opts.sys.clone();
         match task {
             None => std::sync::Arc::new(move |t: &str| sys.write(t)),
             Some(task) => {
@@ -1853,10 +1889,10 @@ impl Orchestrator {
     // orchestrator.go:913
     fn create_builder_status_reporter(
         &self,
-        task: Option<P<BuildTask>>,
+        task: Option<&BuildTask>,
     ) -> DiagnosticReporter<'static> {
         create_builder_status_reporter(
-            self.opts.sys,
+            self.opts.sys.clone(),
             self.get_writer(task),
             &self.opts.command.compiler_options,
             self.opts.testing,
@@ -1864,12 +1900,13 @@ impl Orchestrator {
     }
 
     // orchestrator.go:917
-    fn create_diagnostic_reporter(
-        &self,
-        task: Option<P<BuildTask>>,
-    ) -> DiagnosticReporter<'static> {
+    fn create_diagnostic_reporter(&self, task: Option<&BuildTask>) -> DiagnosticReporter<'static> {
+        // API diagnostics are rendered through a borrowed view once the workers have joined.
+        if self.api_mode {
+            return Box::new(|_| {});
+        }
         create_diagnostic_reporter_with_writer(
-            self.opts.sys,
+            self.opts.sys.clone(),
             self.get_writer(task),
             Some(&self.opts.command.compiler_options),
         )
@@ -1877,20 +1914,7 @@ impl Orchestrator {
 }
 
 // Go's `tsc.Watcher` for the test harness.
-pub struct OrchestratorWatcher(&'static Orchestrator);
-
-impl OrchestratorWatcher {
-    // tsrs-only: the current config of the project at `config` and the program built last, for tests of what a
-    // reload keeps.
-    pub fn project(
-        &self,
-        config: &str,
-    ) -> (Option<P<tsrs_tsoptions::ParsedCommandLine>>, Option<&'static tsrs_compiler::Program>)
-    {
-        let task = self.0.get_task(&self.0.to_path(config));
-        (task.resolved_opt(), task.watch_program())
-    }
-}
+struct OrchestratorWatcher(Arc<Orchestrator>);
 
 impl tsc::Watcher for OrchestratorWatcher {
     fn do_cycle(&mut self, ctx: &Context) {
@@ -1963,82 +1987,124 @@ fn add_package_json_watch_dirs(desired_dirs: &mut DirWatchSet, package_json: &st
     }
 }
 
-/// Frees an orchestrator created with `enable_api_mode` and everything its builds allocated.
-///
-/// # Safety
-/// `o` came from `new_orchestrator`, `enable_api_mode` was called before its first build, no build or clean
-/// is running, and nothing obtained from it (results, programs, diagnostics) is used afterwards.
-pub unsafe fn free_api_orchestrator(o: &'static Orchestrator) {
-    // The lock may be poisoned if the build unwound (`CliOrchestrator::build`); the list itself is intact.
-    let regions =
-        std::mem::take(&mut *o.regions.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-    if std::env::var_os("TSRS_REGION_LOG").is_some() {
-        eprintln!(
-            "regions: api orchestrator freed ({} regions, {} KiB)",
-            regions.len(),
-            regions.iter().map(tsrs_core::arena::Region::allocated_bytes).sum::<usize>() >> 10
-        );
+impl Drop for Orchestrator {
+    fn drop(&mut self) {
+        if self.api_mode && std::env::var_os("TSRS_REGION_LOG").is_some() {
+            let regions = self.regions.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
+            eprintln!(
+                "regions: api orchestrator freed ({} regions, {} KiB)",
+                regions.len(),
+                regions.iter().map(tsrs_core::arena::Region::allocated_bytes).sum::<usize>() >> 10
+            );
+        }
     }
-    let h = o.host();
-    // Order: the host and orchestrator are dropped before the regions. Their destructors only free heap containers
-    // (maps of `P<..>` pointers, Arcs); none dereferences arena memory, which is still alive here. Keep it that way:
-    // a destructor that reads region memory must run before `drop(regions)`.
-    // SAFETY: `new_orchestrator` leaked both from `Box`es, and nothing uses them afterwards (this function's contract).
-    drop(unsafe { Box::from_raw(std::ptr::from_ref::<HostImpl>(h).cast_mut()) });
-    // SAFETY: as above.
-    drop(unsafe { Box::from_raw(std::ptr::from_ref::<Orchestrator>(o).cast_mut()) });
-    drop(regions);
+}
+
+/// The API owns collectable regions. Keep the task graph private here so callers cannot
+/// copy an arena pointer out of a task, and render diagnostics while the graph is alive.
+pub struct ApiOrchestrator(Arc<Orchestrator>);
+
+pub struct ApiBuildResult<R> {
+    pub status: Option<ExitStatus>,
+    pub diagnostics: Vec<R>,
+    pub statistics: Statistics,
+    pub files_to_delete: Vec<String>,
+}
+
+impl ApiOrchestrator {
+    pub fn new(sys: Arc<dyn tsc::System + Send>, command: Arc<ParsedBuildCommandLine>) -> Self {
+        let opts = Options { sys: SystemRef::Shared(sys), command, testing: None };
+        Self(create_orchestrator(opts, false, true))
+    }
+
+    #[expect(
+        clippy::needless_pass_by_ref_mut,
+        reason = "only one operation may access the collectable task regions at a time"
+    )]
+    pub fn build<R>(
+        &mut self,
+        ctx: &Context,
+        project: &str,
+        only_references: bool,
+        render: impl FnMut(tsrs_compiler::diagnosticwriter::DiagnosticView<'_>) -> R,
+    ) -> ApiBuildResult<R> {
+        Self::render(self.0.build_for_api(ctx, project, only_references), render)
+    }
+
+    #[expect(
+        clippy::needless_pass_by_ref_mut,
+        reason = "only one operation may access the collectable task regions at a time"
+    )]
+    pub fn clean<R>(
+        &mut self,
+        ctx: &Context,
+        project: &str,
+        only_references: bool,
+        render: impl FnMut(tsrs_compiler::diagnosticwriter::DiagnosticView<'_>) -> R,
+    ) -> ApiBuildResult<R> {
+        Self::render(self.0.clean_for_api(ctx, project, only_references), render)
+    }
+
+    fn render<R>(
+        result: OrchestratorResult,
+        render: impl FnMut(tsrs_compiler::diagnosticwriter::DiagnosticView<'_>) -> R,
+    ) -> ApiBuildResult<R> {
+        ApiBuildResult {
+            status: result.status,
+            diagnostics: result
+                .errors
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(tsrs_compiler::diagnosticwriter::DiagnosticView::new)
+                .map(render)
+                .collect(),
+            statistics: result.statistics,
+            files_to_delete: result.files_to_delete.unwrap_or_default(),
+        }
+    }
 }
 
 // orchestrator.go:921
-pub fn new_orchestrator(opts: Options) -> &'static Orchestrator {
+pub fn new_orchestrator(opts: Options) -> Arc<Orchestrator> {
+    create_orchestrator(opts, false, false)
+}
+
+pub(crate) fn run_cli(ctx: &Context, opts: Options) -> CommandLineResult {
+    let one_shot = !opts.command.compiler_options.watch.is_true() && opts.testing.is_none();
+    create_orchestrator(opts, one_shot, false).start(ctx)
+}
+
+fn create_orchestrator(opts: Options, one_shot_cli: bool, api_mode: bool) -> Arc<Orchestrator> {
     // Several projects build at once: no pool sizes itself for the whole machine (the build task sizes each project's).
     tsrs_compiler::use_go_default_checker_count();
-    let sys = opts.sys;
+    let sys = &*opts.sys;
     let compare_paths_options = ComparePathsOptions {
         current_directory: sys.get_current_directory().to_string(),
         use_case_sensitive_file_names: sys.fs().use_case_sensitive_file_names(),
     };
-    let error_summary_reporter = create_report_error_summary(sys, &opts.command.compiler_options);
+    let summary_options = tsc::error_summary_options(sys, &opts.command.compiler_options);
     let watch = opts.command.compiler_options.watch.is_true();
     let watch_status_reporter = watch.then(|| {
-        tsc::create_watch_status_reporter(sys, &opts.command.compiler_options, opts.testing)
+        tsc::create_watch_status_reporter(
+            opts.sys.clone(),
+            &opts.command.compiler_options,
+            opts.testing,
+        )
     });
     if watch {
         tsrs_compiler::bind_in_file_regions();
     }
     let freer = crate::watchmem::Freer::new(opts.testing.is_some());
     let fs = sys.fs();
+    let writer = opts.sys.clone();
     let wm = WatchManager::new(
-        Arc::new(move |t: &str| sys.write(t)),
+        Arc::new(move |t: &str| writer.write(t)),
         Box::new(move |d: &str| fs.directory_exists(d)),
     );
     if watch && let Some(backend) = opts.testing.and_then(tsc::CommandLineTesting::watch_backend) {
         WatchManager::set_backend(&mut wm.lock(), backend);
     }
-    let orchestrator: &'static Orchestrator = Box::leak(Box::new(Orchestrator {
-        opts,
-        compare_paths_options,
-        host: OnceLock::new(),
-        tasks: Mutex::new(FxHashMap::default()),
-        order: Mutex::new(Vec::new()),
-        errors: Mutex::new(Vec::new()),
-        graph_generated: AtomicBool::new(false),
-        aborted: AtomicBool::new(false),
-        error_summary_reporter,
-        watch_status_reporter,
-        wm,
-        freer,
-        signature_job: Mutex::new(None),
-        schedule_order: Mutex::new(Vec::new()),
-        wanted_watch_dirs: Mutex::new(FxHashSet::default()),
-        realpaths: Mutex::new(FxHashMap::default()),
-        checker_budget: OnceLock::new(),
-        regions: Mutex::new(Vec::new()),
-        api_mode: AtomicBool::new(false),
-        api_clean_exists: Mutex::new(FxHashMap::default()),
-        content_mapper_host: Mutex::new(None),
-    }));
     let cached_fs = Arc::new(tsrs_vfs::cachedvfs::from(sys.fs()));
     let compiler_host: Arc<dyn CompilerHost> = tsrs_compiler::new_compiler_host(
         sys.get_current_directory(),
@@ -2048,21 +2114,42 @@ pub fn new_orchestrator(opts: Options) -> &'static Orchestrator {
         None,
         None,
     );
-    let h: &'static HostImpl = Box::leak(Box::new(HostImpl {
-        orchestrator: OnceLock::new(),
-        host: compiler_host,
-        cached_fs,
-        extended_config_cache: Mutex::new(Arc::new(tsc::ExtendedConfigCache::default())),
-        source_files: ParseCache::default(),
-        config_times: Mutex::new(FxHashMap::default()),
-        resolved_references: ParseCache::default(),
-        m_times: std::sync::RwLock::new(Arc::default()),
-        watch_source_files: watch.then(|| Mutex::new(FxHashMap::default())),
-        watch_writes: Mutex::new(FxHashMap::default()),
-        watch_file_regions: crate::watchmem::FileRegions::default(),
-        watch_config_regions: crate::watchmem::ConfigRegions::default(),
-    }));
-    let _ = h.orchestrator.set(orchestrator);
-    let _ = orchestrator.host.set(h);
-    orchestrator
+    Arc::new_cyclic(|orchestrator| Orchestrator {
+        host: Arc::new(HostImpl {
+            orchestrator: Weak::clone(orchestrator),
+            compare_paths_options: compare_paths_options.clone(),
+            frees_built_programs: one_shot_cli,
+            host: compiler_host,
+            cached_fs,
+            extended_config_cache: Mutex::new(Arc::new(tsc::ExtendedConfigCache::default())),
+            source_files: ParseCache::default(),
+            config_times: Mutex::new(FxHashMap::default()),
+            resolved_references: ParseCache::default(),
+            m_times: std::sync::RwLock::new(Arc::default()),
+            watch_source_files: watch.then(|| Mutex::new(FxHashMap::default())),
+            watch_writes: Mutex::new(FxHashMap::default()),
+            watch_file_regions: crate::watchmem::FileRegions::default(),
+        }),
+        opts,
+        compare_paths_options,
+        tasks: Mutex::new(FxHashMap::default()),
+        order: Mutex::new(Vec::new()),
+        errors: Mutex::new(Vec::new()),
+        graph_generated: AtomicBool::new(false),
+        aborted: AtomicBool::new(false),
+        summary_options,
+        watch_status_reporter,
+        wm,
+        freer,
+        signature_job: Mutex::new(None),
+        schedule_order: Mutex::new(Vec::new()),
+        wanted_watch_dirs: Mutex::new(FxHashSet::default()),
+        realpaths: Mutex::new(FxHashMap::default()),
+        checker_budget: OnceLock::new(),
+        regions: Mutex::new(Vec::new()),
+        api_mode,
+        one_shot_cli,
+        api_clean_exists: Mutex::new(FxHashMap::default()),
+        content_mapper_host: Mutex::new(None),
+    })
 }

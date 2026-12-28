@@ -10,16 +10,14 @@ use tsrs_core::P;
 #[test]
 fn link_store_preserves_nil_key_through_growth() {
     let mut store = LinkStore::<u64, Cell<u32>>::default();
-    let nil_links = store.get(None);
-    nil_links.set(42);
+    store.get(None).set(42);
     for i in 0..4096 {
         let key = P::new(i);
         let links = store.get(key);
-        assert_ne!(links, nil_links);
+        assert_eq!(links.get(), 0);
         links.set(i as u32);
     }
-    assert_eq!(store.get(None), nil_links);
-    assert_eq!(nil_links.get().get(), 42);
+    assert_eq!(store.get(None).get(), 42);
 }
 
 #[test]
@@ -71,19 +69,15 @@ fn type_node_and_signature_links_keep_mixed_ids_separate() {
 }
 
 #[test]
-fn node_value_link_fork_copies_a_frozen_record_on_first_write() {
-    if !tsrs_core::sharedgraph::COMPILED_IN {
-        return;
-    }
+fn node_value_link_fork_is_independent_of_the_seed() {
     let node = ast::NodeFactory::default().new_identifier("node");
-    let seed = Box::leak(Box::new(NodeValueLinkStore::<Cell<u32>>::default()));
+    let mut seed = NodeValueLinkStore::<Cell<u32>>::default();
     seed.get(node).set(7);
-    let seed: &'static NodeValueLinkStore<Cell<u32>> = seed;
     let mut fork = seed.fork();
-    assert_eq!(fork.try_get(node).unwrap().get().get(), 7);
+    assert_eq!(fork.try_get(node).unwrap().get(), 7);
     fork.get(node).set(8);
-    assert_eq!(fork.get(node).get().get(), 8);
-    assert_eq!(seed.try_get(node).unwrap().get().get(), 7);
+    assert_eq!(fork.get(node).get(), 8);
+    assert_eq!(seed.try_get(node).unwrap().get(), 7);
 }
 
 /// Go's dense limit (`maxPageCount` pages of 256 ids), which the reserved range used to stop at.
@@ -103,13 +97,17 @@ fn symbol_link_store_separates_reserved_and_ordinary_ids() {
         assert!(store.try_get_if_id_assigned(symbol).is_none());
         let link = store.get(symbol);
         link.set(index as u32 + 100);
-        assert_eq!(store.get(symbol), link, "symbol {index} changed links immediately");
+        assert_eq!(
+            store.get(symbol).get(),
+            index as u32 + 100,
+            "symbol {index} changed links immediately"
+        );
         assert!(ast::get_symbol_id(symbol).0 >= ast::BLOCK_ID_OFFSET);
     }
-    assert_eq!(store.get(ordinary).get().get(), 7);
+    assert_eq!(store.get(ordinary).get(), 7);
     for (index, &symbol) in symbols.iter().enumerate() {
-        assert_eq!(store.get(symbol).get().get(), index as u32 + 100);
-        assert_eq!(store.try_get_if_id_assigned(symbol).unwrap().get().get(), index as u32 + 100);
+        assert_eq!(store.get(symbol).get(), index as u32 + 100);
+        assert_eq!(store.try_get_if_id_assigned(symbol).unwrap().get(), index as u32 + 100);
     }
 }
 
@@ -145,7 +143,8 @@ fn merged_symbol_store_numbers_symbols_on_lookup() {
     for (index, &symbol) in symbols.iter().enumerate() {
         let expected = (index % 2 == 0).then(|| targets[index]);
         assert_eq!(store.try_get(symbol).and_then(Cell::get), expected, "symbol {index}");
-        assert!(std::ptr::eq(store.get(symbol), store.get(symbol)));
+        let address = std::ptr::from_ref(store.get(symbol));
+        assert!(std::ptr::eq(store.get(symbol), address));
     }
     assert_eq!(ast::get_symbol_id(ordinary).0, ordinary_id);
     assert_eq!(store.try_get(ordinary).and_then(Cell::get), Some(ordinary_target));
@@ -153,17 +152,13 @@ fn merged_symbol_store_numbers_symbols_on_lookup() {
 
 #[test]
 fn merged_symbol_fork_reads_the_seed_and_keeps_its_own_merges() {
-    if !tsrs_core::sharedgraph::COMPILED_IN {
-        return;
-    }
     let [merged, later, seed_target, fork_target] =
         ["merged", "later", "seed_target", "fork_target"]
             .map(|n| Symbol::new(SymbolFlags::None, n));
-    let seed = Box::leak(Box::new(SymbolLinkStore::<Cell<Option<P<Symbol>>>>::default()));
+    let mut seed = SymbolLinkStore::<Cell<Option<P<Symbol>>>>::default();
     seed.get(merged).set(Some(seed_target));
-    // Numbers `later` through the seed, next to `merged`: the fork's write may copy the seed's group of both.
+    // Number both symbols in the same block so the fork also exercises partially filled groups.
     assert_eq!(seed.try_get(later).and_then(Cell::get), None);
-    let seed: &'static SymbolLinkStore<Cell<Option<P<Symbol>>>> = seed;
     let mut fork = seed.fork();
     assert_eq!(fork.try_get(merged).and_then(Cell::get), Some(seed_target));
     fork.get(later).set(Some(fork_target));
@@ -183,10 +178,10 @@ fn narrow_groups_turn_dense_without_losing_slots() {
     for &id in &ids {
         store.get(id).set(u64::from(id) + 1);
     }
-    assert!(store.index[0].unwrap().dense.get().is_some());
-    assert!(store.index[1].unwrap().dense.get().is_none());
+    assert!(store.index[0].as_ref().unwrap().dense.is_some());
+    assert!(store.index[1].as_ref().unwrap().dense.is_none());
     for &id in &ids {
-        assert_eq!(store.try_get(id).map(|v| (*v).get()), Some(u64::from(id) + 1), "id {id}");
+        assert_eq!(store.try_get(id).map(Cell::get), Some(u64::from(id) + 1), "id {id}");
     }
     for id in [0u32, 6, 8, 10, 126, 70_200] {
         assert!(store.try_get(id).is_none(), "id {id}");
@@ -305,13 +300,13 @@ fn groups_map_ids_to_their_slots() {
     let mut expected: FxHashMap<u32, u32> = FxHashMap::default();
     for (n, &id) in ids.iter().enumerate() {
         let links = store.get(id);
-        if links.get().get() == 0 {
+        if links.get() == 0 {
             links.set(n as u32 + 1);
             expected.insert(id, n as u32 + 1);
         }
     }
     for id in 0..40_000u32 {
-        assert_eq!(store.try_get(id).map(|v| (*v).get()), expected.get(&id).copied(), "id {id}");
+        assert_eq!(store.try_get(id).map(Cell::get), expected.get(&id).copied(), "id {id}");
     }
 }
 
@@ -350,116 +345,92 @@ fn ids_past_the_old_cap_stay_dense() {
         assert!(u64::from(key) >= GO_PAGE_LINK_COUNT, "symbol id {id} is below the old cap");
         assert!(ast::get_node_id(node).0 - ast::BLOCK_ID_OFFSET >= GO_PAGE_LINK_COUNT);
         let link = symbols.get(symbol);
-        assert_eq!(link.get().get(), n);
-        assert_eq!(symbols.try_get_if_id_assigned(symbol), Some(link));
-        assert_eq!(symbols.block_store.try_get(key), Some(link));
+        assert_eq!(link.get(), n);
+        assert_eq!(symbols.try_get_if_id_assigned(symbol).map(Cell::get), Some(n));
+        assert_eq!(symbols.block_store.try_get(key).map(Cell::get), Some(n));
         assert!(
             symbols.block_store.index.len() as u32 > key >> 7,
             "symbol key {key} was not indexed"
         );
         let cell = nodes.get(node);
         assert_eq!(cell.get(), n);
-        assert!(std::ptr::eq(nodes.try_get_if_id_assigned(node).unwrap(), cell));
+        let address = std::ptr::from_ref(cell);
+        assert!(std::ptr::eq(nodes.try_get_if_id_assigned(node).unwrap(), address));
         let value = values.get(node);
-        assert_eq!(value.get().get(), n);
-        assert_eq!(values.try_get(node), Some(value));
+        assert_eq!(value.get(), n);
+        assert_eq!(values.try_get(node).map(Cell::get), Some(n));
     }
 }
 
-// A symbol that a checker has made has that checker's links in front of it. Another checker's links of the same symbol are
-// in that checker's table, and so are the links of symbols that no checker has made.
 #[test]
-fn value_links_of_a_symbol_belong_to_one_checker() {
-    let mut first = ValueLinkStore::default();
-    let mut second = ValueLinkStore::default();
-    let declared = Symbol::new(SymbolFlags::Property, "declared");
-    let own = Symbol::new_behind_links(
-        SymbolFlags::Property | SymbolFlags::Transient,
-        "own",
-        first.state_of_new(),
-    );
-    let instance = Symbol::new_shared_data_behind_links(declared, first.state_of_new());
-    assert_eq!((own.name(), instance.name()), ("own", "declared"));
-    for symbol in [declared, own, instance] {
-        assert!(first.resolved_type(symbol).is_none());
-        assert_eq!(ast::get_assigned_raw_symbol_id(symbol), 0, "reading a type assigns no id");
-        assert!(!first.has(symbol));
-        let links = first.get(symbol);
-        links.set_target(Some(own));
-        symbol.set_check_flags(ast::CheckFlags::Readonly);
-        assert_eq!(symbol.check_flags(), ast::CheckFlags::Readonly);
-        assert!(std::ptr::eq(links, first.get(symbol)));
-        assert!(first.try_get(symbol).is_some_and(|l| std::ptr::eq(l, links)));
+fn link_store_owns_and_drops_records_after_growth_and_fork() {
+    use std::sync::Arc;
 
-        assert!(!second.has(symbol));
-        assert_eq!(second.get(symbol).target(), None);
-        second.get(symbol).set_target(Some(declared));
-        assert_eq!(second.get(symbol).target(), Some(declared));
-        assert_eq!(links.target(), Some(own));
-    }
-}
-
-// The same for the second kind of links, which only the members of mapped types have in front of them.
-#[test]
-fn mapped_links_of_a_symbol_belong_to_one_checker() {
-    let mut first = ValueLinkStore::default();
-    let mut second = ValueLinkStore::default();
-    let declared = Symbol::new(SymbolFlags::Property, "declared");
-    let flags = SymbolFlags::Property | SymbolFlags::Transient;
-    let spread = Symbol::new_behind_links(flags, "spread", first.state_of_new());
-    let member = Symbol::new_behind_mapped_links(flags, "member", first.state_of_new());
-    member.set_check_flags(ast::CheckFlags::Mapped);
-    assert_eq!((member.name(), member.check_flags()), ("member", ast::CheckFlags::Mapped));
-    assert!(first.try_mapped(spread).is_none());
-    for symbol in [declared, spread, member] {
-        let links = first.mapped(symbol);
-        links.synthetic_origin.set(Some(spread));
-        assert!(std::ptr::eq(links, first.mapped(symbol)));
-        assert!(first.try_mapped(symbol).is_some_and(|l| std::ptr::eq(l, links)));
-
-        assert!(second.try_mapped(symbol).is_none());
-        second.mapped(symbol).synthetic_origin.set(Some(declared));
-        assert_eq!(links.synthetic_origin.get(), Some(spread));
-        first.get(symbol).set_target(Some(declared));
-        assert_eq!(first.get(symbol).target(), Some(declared));
-        assert_eq!(first.mapped(symbol).synthetic_origin.get(), Some(spread));
-    }
-}
-
-// A language server makes checkers for days, and one of them can meet a symbol that a much earlier one has made. It must not
-// take the links there for its own, not even when the numbers that tell checkers apart have run out.
-#[test]
-fn links_of_a_symbol_stay_its_checkers_however_many_follow() {
-    if !crate::isolated::in_child(
-        "links_test::links_of_a_symbol_stay_its_checkers_however_many_follow",
-    ) {
-        return;
-    }
-    let with_symbol = || {
-        let mut checker = ValueLinkStore::default();
-        let symbol = Symbol::new_behind_mapped_links(
-            SymbolFlags::Property | SymbolFlags::Transient,
-            "own",
-            checker.state_of_new(),
-        );
-        checker.get(symbol).set_target(Some(symbol));
-        checker.mapped(symbol).synthetic_origin.set(Some(symbol));
-        (checker, symbol)
-    };
-    let mut checkers = vec![with_symbol()];
-    for later in 1..70_000 {
-        let checker = ValueLinkStore::default();
-        assert!(!checker.has(checkers[0].1), "checker {later} later");
-        assert!(checker.try_mapped(checkers[0].1).is_none(), "checker {later} later");
-    }
-    NEWEST_OWNER.store(LAST_OWNER - 2, Ordering::Relaxed);
-    checkers.extend(std::iter::repeat_with(with_symbol).take(4)); // the last two numbers, and twice none
-    for (i, (checker, _)) in checkers.iter().enumerate() {
-        for (j, &(_, symbol)) in checkers.iter().enumerate() {
-            let target = checker.try_get(symbol).and_then(ValueSymbolLinks::target);
-            assert_eq!(target, (i == j).then_some(symbol), "checker {i} and the symbol of {j}");
-            let origin = checker.try_mapped(symbol).and_then(|links| links.synthetic_origin.get());
-            assert_eq!(origin, (i == j).then_some(symbol), "checker {i} and the symbol of {j}");
+    let key = P::new(42u64);
+    let token = Arc::new(());
+    let mut fork = {
+        let mut seed = LinkStore::<u64, Vec<Arc<()>>>::default();
+        seed.get(key).push(Arc::clone(&token));
+        for i in 0..4096u64 {
+            seed.get(P::new(i));
         }
+        let fork = seed.fork();
+        assert_eq!(Arc::strong_count(&token), 3);
+        fork
+    };
+    assert_eq!(Arc::strong_count(&token), 2);
+    assert_eq!(fork.get(key).len(), 1);
+    drop(fork);
+    assert_eq!(Arc::strong_count(&token), 1);
+}
+
+#[test]
+fn forked_type_links_do_not_share_a_mutable_outer_parameter_list() {
+    let node = ast::NodeFactory::default().new_identifier("type");
+    let mut seed = NodeValueLinkStore::<TypeNodeLinks>::default();
+    seed.get(node).set_outer_type_parameters(Some(&[]));
+    let mut fork = seed.fork();
+    let t = Type::alloc(TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
+    fork.get(node).set_outer_type_parameters(Some(tsrs_core::alloc_vec(vec![t])));
+    assert_eq!(fork.get(node).outer_type_parameters().unwrap(), &[t]);
+    assert_eq!(seed.get(node).outer_type_parameters().unwrap(), &[]);
+}
+
+#[test]
+fn paged_links_grow_after_forking_a_partial_page() {
+    let keys: Vec<_> = (0..4097u32).map(P::new).collect();
+    let mut hashed = LinkStore::<u32, Cell<u32>>::default();
+    let mut indexed = IdLinkStore::<Cell<u32>>::default();
+    // A full page and a partial page whose length is not a power of two.
+    let end = 1777;
+    for (id, &key) in keys[..end].iter().enumerate() {
+        hashed.get(key).set(id as u32 + 1);
+        indexed.get(id as u32).set(id as u32 + 1);
     }
+    let mut hashed_fork = hashed.fork();
+    let mut indexed_fork = indexed.clone();
+    for (id, &key) in keys.iter().enumerate() {
+        let expected = if id < end { id as u32 + 1 } else { 0 };
+        assert_eq!(hashed_fork.get(key).replace(id as u32 + 2), expected);
+        assert_eq!(indexed_fork.get(id as u32).replace(id as u32 + 2), expected);
+    }
+    for (id, &key) in keys.iter().enumerate().rev() {
+        let expected = if id < end { id as u32 + 1 } else { 0 };
+        assert_eq!(hashed.get(key).get(), expected);
+        assert_eq!(indexed.get(id as u32).get(), expected);
+        assert_eq!(hashed_fork.get(key).get(), id as u32 + 2);
+        assert_eq!(indexed_fork.get(id as u32).get(), id as u32 + 2);
+    }
+}
+
+#[test]
+fn zero_sized_links_can_cross_a_page_boundary() {
+    let mut store = IdLinkStore::<()>::default();
+    for i in 0..2050 {
+        store.get(i);
+    }
+    for i in 0..2050 {
+        assert_eq!(store.try_get(i), Some(&()));
+    }
+    assert!(store.try_get(2050).is_none());
 }

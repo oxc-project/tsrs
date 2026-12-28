@@ -1204,7 +1204,7 @@ impl Checker {
         }
         let source_file = get_source_file_of_node(node).unwrap();
         let links = self.source_file_links.get(source_file);
-        links.identifier_check_nodes.borrow_mut().push(node);
+        links.identifier_check_nodes.push(node);
     }
 
     // checker.go:7218
@@ -1997,19 +1997,19 @@ impl Checker {
         if check_mode != CheckMode::Normal {
             return self.check_expression_ex(node, check_mode);
         }
-        let links = self.type_node_links.get(node);
-        if links.resolved_type.get().is_none() {
+        let links = self.type_node_links.ensure(node);
+        if self.type_node_links[links].resolved_type.get().is_none() {
             // When computing a type that we're going to cache, we need to ignore any ongoing control flow
             // analysis because variables may have transient types in indeterminable states. Moving flowLoopStart
             // to the top of the stack ensures all transient types are computed from a known point.
             let save_flow_loop_stack = std::mem::take(&mut self.flow_loop_stack);
             let save_flow_type_cache = self.take_flow_type_cache();
             let t = self.check_expression_ex(node, check_mode);
-            self.remember_type(&links.resolved_type, t);
+            self.remember_node_type(links, t);
             self.restore_flow_type_cache(save_flow_type_cache);
             self.flow_loop_stack = save_flow_loop_stack;
         }
-        links.resolved_type.get().unwrap()
+        self.type_node_links[links].resolved_type.get().unwrap()
     }
 
     // Returns the type of an expression. Unlike checkExpression, this function is simply concerned
@@ -2203,7 +2203,7 @@ impl Checker {
                 .inferences
                 .get()
                 .iter()
-                .map(|info| new_inference_info(info.type_parameter.get().unwrap()))
+                .map(|info| new_inference_info(info.type_parameter()))
                 .collect();
             self.apply_to_parameter_types(
                 instantiated_signature,
@@ -2847,7 +2847,7 @@ impl Checker {
             return cached;
         }
         let literal_type = self.clone_type_reference(t);
-        literal_type.object_flags.set(
+        literal_type.set_object_flags(
             literal_type.object_flags_lazy()
                 | ObjectFlags::ArrayLiteral
                 | ObjectFlags::ContainsObjectOrArrayLiteral,
@@ -3035,8 +3035,8 @@ impl Checker {
             return t;
         }
         // Check if the index type is assignable to 'keyof T' for the object type.
-        let object_type = t.as_indexed_access_type().object_type.get().unwrap();
-        let index_type = t.as_indexed_access_type().index_type.get().unwrap();
+        let object_type = t.as_indexed_access_type().object_type.unwrap();
+        let index_type = t.as_indexed_access_type().index_type.unwrap();
         let number_type = self.number_type;
         let has_number_index_info = self.get_index_info_of_type(object_type, number_type).is_some();
         if every_type(self, index_type, |c, t| {
@@ -3379,12 +3379,12 @@ impl Checker {
         candidates_out_array: Option<&mut Vec<P<Signature>>>,
         check_mode: CheckMode,
     ) -> P<Signature> {
-        let links = self.signature_links.get(node);
+        let links = self.signature_links.ensure(node);
         // If getResolvedSignature has already been called, we will have cached the resolvedSignature.
         // However, it is possible that either candidatesOutArray was not passed in the first time,
         // or that a different candidatesOutArray was passed in. Therefore, we need to redo the work
         // to correctly fill the candidatesOutArray.
-        let cached = links.resolved_signature.get();
+        let cached = self.signature_links[links].resolved_signature.get();
         if let Some(cached) = cached {
             if cached != self.resolving_signature && candidates_out_array.is_none() {
                 if cached == self.any_signature && self.flow_memo.untyped_iife_parameters != 0 {
@@ -3410,7 +3410,7 @@ impl Checker {
             // the contextual type circularity.
             self.resolution_start = self.type_resolutions.len();
         }
-        links.resolved_signature.set(Some(self.resolving_signature));
+        self.signature_links[links].resolved_signature.set(Some(self.resolving_signature));
         let track = self.shared_results != crate::sharedresults::SharedResultsMode::Off;
         if track {
             self.shared_results_call_enter(node);
@@ -3428,16 +3428,18 @@ impl Checker {
             // since resolving such signature leads to resolving the potential outer signature, its arguments and thus the very same signature
             // it's possible that this inner resolution sets the resolvedSignature first.
             // In such a case we ignore the local result and reuse the correct one that was cached.
-            if links.resolved_signature.get() != Some(self.resolving_signature) {
-                result = links.resolved_signature.get().unwrap();
+            if self.signature_links[links].resolved_signature.get()
+                != Some(self.resolving_signature)
+            {
+                result = self.signature_links[links].resolved_signature.get().unwrap();
             }
             // If signature resolution originated in control flow type analysis (for example to compute the
             // assigned type in a flow assignment) we don't cache the result as it may be based on temporary
             // types from the control flow analysis.
             if self.flow_loop_stack.is_empty() {
-                links.resolved_signature.set(Some(result));
+                self.signature_links[links].resolved_signature.set(Some(result));
             } else {
-                links.resolved_signature.set(cached);
+                self.signature_links[links].resolved_signature.set(cached);
             }
         }
         result

@@ -67,30 +67,34 @@ Where Go tests such a field against nil (`c.globalObjectType != nil`), compare w
 - **Deferred work**: `[]func()` fields are `Vec<Box<dyn FnOnce(&mut Checker)>>`.
 - **Program**: `pub trait Program: Send + Sync` (program.rs) with the Go `checker.Program` methods the checker uses plus
   the four host methods it calls (`use_case_sensitive_file_names`, `get_current_directory`,
-  `get_default_resolution_mode_for_file`, `get_mode_for_usage_location`). The checker holds `program: &'static dyn Program`.
+  `get_default_resolution_mode_for_file`, `get_mode_for_usage_location`). The checker holds `program: Arc<dyn Program>`.
   `ast.HasFileName` parameters are `P<SourceFile>`, `tspath.Path` parameters `&Path`. Project-reference results are
   the tsoptions types (`P<tsrs_tsoptions::SourceOutputAndProjectReference>`, `P<ParsedCommandLine>`), as in Go.
 - Arena objects never point back to the checker (Go's `Type.checker` field is dropped; Go `t.checker.foo()` becomes a
   call on the checker you already have, e.g. `keyBuilder::write_generic_type_references` needs a `c` argument).
 - **Helper structs that hold `c *Checker`** (`Relater`, `TypeDiscriminator`, `ObjectLiteralDiscriminator`,
   `TupleNormalizer`) drop the `c` field; every method takes `c: &mut Checker` as the first parameter after the receiver,
-  and Go `r.c.foo()` -> `c.foo()`. `Relater` is an arena handle: `P<Relater>` with `Cell`/`RefCell` fields, `&self`
-  methods, pooled via `Checker::free_relater` exactly like Go's `getRelater`/`putRelater`. This is required because Go
+  and Go `r.c.foo()` -> `c.foo()`. Each checker owns five relation tables. `Relation` selects the table and the
+  corresponding pool of idle `P<Relater>` values. The relation kind is immutable. Lookups borrow
+  the table briefly and writes require an exclusive checker borrow. A fork starts with empty
+  tables and pools. A relater keeps a stable handle because Go
   stores relater methods as values (`newInferenceContext(..., r.isRelatedToWorker)`, `findMatchingDiscriminantType(s, t,
   r.isRelatedToSimple)`): in Rust that is `|c, s, t| r.is_related_to_simple(c, s, t)` with `r: P<Relater>` copied into
   the closure. `trait Discriminator { len, name, matches }` — all `(&mut self, c: &mut Checker, …)`; a Go
   `Discriminator` parameter is `&mut dyn Discriminator`. `TypeDiscriminator<'a>` holds
   `is_related_to: &'a mut dyn FnMut(&mut Checker, P<Type>, P<Type>) -> Ternary`.
-- `FlowState` and `InferenceState` are arena handles (`P<…>`, `Cell` fields) pooled via `free_flow_state` /
-  `freeinference_state` like Go. `CallState` is a plain struct passed as `&mut CallState`.
+- A flow walk takes a `Box<FlowState>` from its checker, passes `&FlowState` to helpers and
+  returns the cleared box to the checker. Nested walks take their own state.
+  An `InferenceState<'a>` borrows its inference list for the walk. Only the empty recursion stacks
+  and visited map go back into the pool. Neither walk exposes a handle to its state.
+  `CallState` is a plain struct passed as `&mut CallState`.
 - **Named func types**: `TypeComparer` = `&'static dyn Fn(&mut Checker, P<Type>, P<Type>, bool) -> Ternary` (Copy; build
   with `type_comparer(|c, s, t, report_errors| …)`); `ErrorReporter<'a>` = `&'a mut dyn FnMut(&mut Checker, &'static Message,
   &[&dyn Display])` (usually `Option<ErrorReporter>`).
 - Dropped Go fields: `symbolArena`/`signatureArena`/`indexInfoArena` (use `P::new`), `tracer` (all tracing blocks are
   dropped), `ctx` (`isCanceled` is `false`; `was_canceled` kept), `mu`,
-  and the never-assigned `getGlobalClassAccessorDecoratorContxtType`. (Kept for the node builder:
-  `type_to_string_nodebuilder: Option<P<NodeBuilder>>`, and `emit_resolver: Option<P<EmitResolver>>` for
-  `emitResolver` + `emitResolverOnce`: `get_emit_resolver` creates it with `new_emit_resolver(self)` on first use.)
+  and the never-assigned `getGlobalClassAccessorDecoratorContxtType`. The thread-local print cache holds a builder and resolver
+  for one checker ID. A different ID replaces the cache on that thread.
   `ambientModulesOnce` is a `bool`; nil-able maps that Go resets or tests for nil are `Option<FxHashMap>`
   (`flow_type_cache`, `packages_map`). Go `map[string]V` fields use `String` keys (the generator maps `map[string]V`
   the same way); `collections.Set[T]` is `tsrs_core::collections::Set<T>`.
@@ -121,9 +125,9 @@ the *same* cached builder, which pushes a new context), so the node builder obje
 
 | Go | Rust | methods |
 | --- | --- | --- |
-| `*NodeBuilder` | `P<NodeBuilder>` { `ctx_stack: RefCell<Vec<Option<P<NodeBuilderContext>>>>`, `host`, `impl_: P<NodeBuilderImpl>`, `verbosity: Cell<Option<P<VerbosityContext>>>` } | `&self`; entry points that reach the checker take `c: &mut Checker` (`b.impl_.type_to_type_node(c, t)`) |
-| `*NodeBuilderImpl` | `P<NodeBuilderImpl>` { `f`, `e`, `pc: P<PseudoChecker>`, `links`, `symbol_links`, `ctx: Cell<Option<P<NodeBuilderContext>>>`, `clone_binding_name_visitor: OnceCell<VisitFn>`, `id_to_symbol: RefCell<FxHashMap<P<Node>, P<Symbol>>>`, Rust-only `checker_slot: P<CheckerSlot>`, `this` (`b.as_p()`) } | `&self, c: &mut Checker` (Go `b.ch.foo()` -> `c.foo()`) |
-| `*NodeBuilderContext` | `P<NodeBuilderContext>`, every field `Cell`/`RefCell` | — |
+| `*NodeBuilder` | `Rc<NodeBuilder>` owns the implementation and hover verbosity | Pass `&mut Checker` to entries that need it. |
+| `*NodeBuilderImpl` | `Rc<NodeBuilderImpl>` owns the factory, emit context, links, scoped checker slot and visitor. The visitor holds a weak reference back. | Use `b.as_rc()` for an owned handle. |
+| `*NodeBuilderContext` | `Rc<NodeBuilderContext>`, every field `Cell`/`RefCell` | — |
 | `*SymbolTrackerImpl` | `P<SymbolTrackerImpl>`, used as `&'static dyn SymbolTracker` (`p.get()`) | `&self` |
 | `*VerbosityContext` | `Option<P<VerbosityContext>>`, `Cell` fields (`vc.truncated.set(true)`) | — |
 
@@ -145,19 +149,19 @@ the *same* cached builder, which pushes a new context), so the node builder obje
   tsrs_core::LinkStore<Symbol, NodeBuilderSymbolLinks>` (`specifier_cache: GoMap<ModeAwareCacheKey, moduleSpecifierResult>`,
   `moduleSpecifierResult { specifier: &'static str, import_attributes_type }` is `Copy`). These (and `EmitResolver`'s
   link stores) are `tsrs_core::LinkStore` (`get(&self)`), not the checker's `LinkStore` (links.rs, `get(&mut self)`),
-  because they live in arena objects.
+  because multiple calls share a builder.
 - Returned cleanup funcs (`saveRestoreFlags`, `enterNewScope`, `addSymbolTypeToContext`) are
-  `Box<dyn FnMut(&mut Checker)>`; call them as `cleanup(c)`. `b.ctx()` captured by value (`P`) inside them is fine.
+  `Box<dyn FnMut(&mut Checker)>`; call them as `cleanup(c)`. An owned `Rc` from `b.ctx()` inside them is fine.
 - Constructors are ported: `new_node_builder[_ex](c, e[, id_to_symbol])`, `new_node_builder_impl`,
   `new_symbol_tracker_impl` (Go's `tracker.(*SymbolTrackerImpl)` is `tracker.as_symbol_tracker_impl()`), and
-  `NodeBuilder::emit_context()`. `Checker::get_node_builder` caches in `self.type_to_string_nodebuilder`.
+  `NodeBuilder::emit_context()`. `Checker::get_node_builder` uses the thread-local print cache.
 
 **Factory and emit context.** `b.f` is a `tsrs_ast::NodeFactory` handle sharing the emit context's factory (its
 `on_create` hook marks nodes `Synthesized`, which `ast.NodeIsSynthesized`-style checks rely on). All factory methods
 take `&self`, so Go's nested calls port as written: `b.f.new_type_reference_node(b.f.new_identifier(n), None)`,
 `b.f.new_node_list(vec![…])`, `node.clone_node(&b.f)`, `b.f.deep_clone_node(Some(n))`. `ast.ReplaceModifiers(f, …)`
 is `replace_modifiers(&b.f, node, modifiers)`, `ast.CreateModifiersFromModifierFlags(flags, f.NewModifier)` is
-`create_modifiers_from_modifier_flags(flags, |k| b.f.new_modifier(k))`. `b.e` is `P<EmitContext>`; its methods take
+`create_modifiers_from_modifier_flags(flags, |k| b.f.new_modifier(k))`. `b.e` is `Rc<EmitContext>`; its methods take
 `&self`: `b.e.add_emit_flags(node, EmitFlags::NoAsciiEscaping)`, `set_emit_flags`, `original(node) -> Option`,
 `most_original(Option<P<Node>>) -> Option<P<Node>>` (Go nil in, nil out), `set_original_ex(node, original, allow_overwrite)`,
 `assign_comment_range(to, from)`, `add_synthetic_leading_comment(node, kind, text, has_trailing_new_line) -> P<Node>`
@@ -177,23 +181,29 @@ reached as `e.factory` (a handle like `ast::NodeFactory`, `&self` methods, deref
 **Visitors that need the checker (`CheckerSlot`).** Go's `cloneBindingNameVisitor` and `getExistingNodeTreeVisitor`
 (nodecopy.go, including its inner `attachSymbolToLeftmostIdentifier` visitor) are `ast.NodeVisitor`s whose callbacks
 close over `b.ch`. A Rust `VisitFn` is a `'static` `Rc<dyn Fn(&mut NodeVisitor, P<Node>) -> Option<P<Node>>>` and
-cannot capture `&mut Checker`, so the checker is lent through `b.checker_slot: P<CheckerSlot>` (nodebuilder_types.rs):
+cannot capture `&mut Checker`, so the checker is lent through `b.checker_slot: CheckerSlot` (nodebuilder_types.rs):
 
 ```rust
 // starting a visit (the only place that holds `c`):
 let transformed = b.checker_slot.lend(c, || v.visit_node(Some(existing)));
-// inside a callback (captures `b: P<NodeBuilderImpl>` / `slot: P<CheckerSlot>`, both Copy):
-Rc::new(move |v: &mut NodeVisitor, node: P<Node>| slot.with(|c| {
-    let t = c.get_declared_type_of_symbol(sym);          // use the checker
-    slot.lend(c, || v.visit_each_child(Some(node)))       // re-lend before re-entering the visitor
-}))
+// In a callback installed by Rc::new_cyclic, upgrade the weak builder first.
+Rc::new(move |v: &mut NodeVisitor, node: P<Node>| {
+    let b = weak.upgrade().expect("binding visitor used outside builder");
+    b.checker_slot.with(|c| {
+        let t = c.get_declared_type_of_symbol(sym);
+        b.checker_slot.lend(c, || v.visit_each_child(Some(node)))
+    })
+})
 ```
 
-`with` panics if called outside a `lend` or twice without an intervening `lend` (the dynamic check that keeps the one
-`unsafe` deref in `CheckerSlot::with` sound); so a callback must never hold `c` across a visitor call without `lend`.
+One scoped thread-local binding holds the innermost slot and the exclusive checker borrow.
+A callback must use `lend` again before it
+re-enters the visitor. Calling `with` on a different slot or outside an active loan panics. Returning
+or unwinding restores the previous bindings.
+
 `clone_binding_name_visitor` holds Go's callback (`slot.with(|c| b.clone_binding_name(c, node))`, installed by
 `new_node_builder_impl`); since a `NodeVisitor` carries no other state, `clone_binding_name` builds
-`new_node_visitor(Some(b.clone_binding_name_visitor.get().unwrap().clone()), Some(b.f.clone()), NodeVisitorHooks::default())`
+`new_node_visitor(Some(Rc::clone(&b.clone_binding_name_visitor)), Some(b.f.clone()), NodeVisitorHooks::default())`
 per call and runs `visit_each_child` under `b.checker_slot.lend(c, ..)`. `get_existing_node_tree_visitor(c, b, bound)`
 returns a `NodeVisitor` by value built the same way (Go builds it per call too); `b` is `self.as_p()`.
 
@@ -203,9 +213,9 @@ fields plain), `originalRecoveryScopeState` (Copy), `wrappingTracker { wrapped: 
 (`P<…>`, implements `SymbolTracker`; `markError(w.wrapped.ReportX)` is
 `self.bound.mark_error(Some(Box::new(move || wrapped.report_x())))` with `let wrapped = self.wrapped;`).
 
-**Emit resolver** (emitresolver.rs, all of emitresolver.go): `EmitResolver` is `P<EmitResolver>`, a checker holder
-(`&self, c: &mut Checker`, Go `r.checker.foo()` -> `c.foo()`), with `jsx_links`, `declaration_links` (`is_visible:
-Cell<Tristate>`), `declaration_file_links` (`tsrs_core::LinkStore`) and `reference_resolver: OnceCell<P<ReferenceResolver<Checker>>>`
+**Emit resolver** (emitresolver.rs, all of emitresolver.go): each worker holds an `Rc<EmitResolver>`
+with its own emit context, request builder and checker slot. The checker owns the resolver links.
+The resolver keeps `reference_resolver: OnceCell<P<ReferenceResolver<Checker>>>`
 (Go's lazily built `binder.ReferenceResolver`; hooks are `Checker` methods as `fn` pointers). Go's `checkerMu` is
 dropped: the exported Go methods that lock it are the `pub` methods (a Go name that exists both exported and unexported
 gets an `_exported` suffix on the exported one, e.g. `is_declaration_visible_exported`), and the caller serializes checker
@@ -238,25 +248,32 @@ is ported in util.rs as `process_entrypoint_ending`.
 ## Types
 
 ```rust
-pub struct Type {                          // 24 bytes (const assert in types.rs)
-    pub flags: Cell<TypeFlags>,
-    pub object_flags: Cell<ObjectFlags>,
+pub struct Type {                          // 24 bytes compressed, 40 with plain 64-bit pointers
+    flags: TypeFlags,                       // fixed at construction
+    object_flags: SharedCell<ObjectFlags>,
     pub id: TypeId,                         // u32 newtype
-    data_tag: TypeDataTag,                  // which payload struct follows the header
-    symbol_or_alias: Cell<TypeSymbolWord>,  // the symbol, or a {symbol, alias} record once an alias is set
+    alias: SharedCell<Option<P<TypeAlias>>>,
+    record: TypeRecord,                     // variant, distribution bit and typed handle
 }
 #[derive(Clone, Copy)]
-pub enum TypeData { Intrinsic(&'static IntrinsicType), Literal(&'static LiteralType), UniqueESSymbol(..),
-                    Object(&'static ObjectType) /* anonymous */, TypeReference(..), Interface(..), Tuple(..),
+pub enum TypeData<'a> { Intrinsic(&'a IntrinsicType), Literal(&'a LiteralType), UniqueESSymbol(..),
+                    Object(&'a ObjectType) /* anonymous */, TypeReference(..), Interface(..), Tuple(..),
                     InstantiationExpression(..), Mapped(..), ReverseMapped(..), EvolvingArray(..), Union(..),
                     Intersection(..), TypeParameter(..), Index(..), IndexedAccess(..), TemplateLiteral(..),
                     StringMapping(..), Substitution(..), Conditional(..) }
 ```
 
-Types are always handled as `P<Type>`; the payload struct is allocated in the same block, right after the header
-(`TypeAlloc<T>`; create types with `self.new_type(flags, object_flags, payload)`). `t.data()` returns the `TypeData` view
-(the enum above) to match on; `t.flags()`/`t.object_flags()`/`t.symbol()`/`t.alias()` getters return the value. Go's `TypeBase`
-(which embeds the header) has no Rust counterpart; header fields are only on `Type`.
+Use `P<Type>` and create types with `self.new_type(flags, object_flags, payload)`.
+A single arena block holds the header and its concrete payload. The constructor
+stores the payload first. It then initializes the header once with a typed handle
+to the payload at its final address. Only the constructor sees the `OnceCell`.
+The allocation keeps both values together for destruction.
+
+Each `TypeRecord` variant contains a handle to its concrete payload. Match on the
+borrowed `TypeData` returned by `t.data()`. The flag words, ID and alias are on the
+header. The symbol belongs to the payload. Use `t.symbol()` and `t.alias()` to
+read them. The `tsrs_checker` crate forbids unsafe code. Keep the region owner alive
+while using a handle or any reference derived from it.
 
 Go models the type hierarchy by struct embedding (`TupleType` ⊃ `InterfaceType` ⊃ `TypeReference` ⊃ `ObjectType` ⊃
 `StructuredType` ⊃ `ConstrainedType`; `UnionType`/`IntersectionType` ⊃ `UnionOrIntersectionType` ⊃ `StructuredType`;
@@ -264,30 +281,44 @@ the other instantiable kinds ⊃ `ConstrainedType`). Rust keeps the same structs
 first field, named after the parent in snake_case (`constrained_type`, `structured_type`, `object_type`, `type_reference`,
 `interface_type`, `union_or_intersection_type`), and implementing `Deref` to it, so promoted fields and methods resolve
 exactly like Go: `t.as_interface_type().resolved_type_arguments.get()`, `t.as_object_type().target.get()`,
-`t.as_structured_type().properties.get()`.
+`t.as_structured_type().properties()`.
 
-- `as_<struct>()` accessors return `&'static <Struct>` and panic on a shape mismatch. The six Go returns-nil casts
-  (`AsConstrainedType`, `AsStructuredType`, `AsObjectType`, `AsTypeReference`, `AsInterfaceType`, `AsUnionOrIntersectionType`)
-  also exist as `try_as_…() -> Option<&'static …>` (on `Type` and on `TypeData` as `as_…`).
-- **Uniform mutability rule**: every field of every arena struct from types.go/checker.go (type payloads, `Signature`,
-  `IndexInfo`, `TypePredicate`, `TypeAlias`, `ConditionalRoot`, `CompositeSignature`, `InferenceContext`, `InferenceInfo`,
-  `WideningContext`, `Relater`, `FlowState`, `InferenceState`) and of every links struct is a `Cell` (Copy data, slices
-  `Cell<&'static [T]>`, strings `Cell<&'static str>`), a `RefCell<Vec<…>>` (slices Go appends to), or a `GoMap` —
-  even fields Go only sets at construction, because Go creates them empty and assigns afterwards. All derive `Default`,
-  so construct with `Signature { flags: Cell::new(f), ..Default::default() }` or `default()` + `.set()`.
-  Exceptions: `Type.id` and the payload tag (plain), and value structs (`TupleElementInfo`, `IterationTypes`, `FlowType`, keys…)
-  which are plain `Copy` structs. Go nil-vs-empty slices that matter are `Option<&'static [T]>`
+- `as_<struct>()` accessors borrow the type and panic on a shape mismatch. The six
+  `try_as_…()` projections return `Option<&…>`. The sealed `TypePayload` implementations,
+  tags, stored variants and `TypeData<'a>` views come from a single declaration.
+  Accessors match the variant independently of semantic flags. The compiler checks the
+  concrete payload type and its thread-safety bounds.
+- Set immutable fields at construction. A literal value, tuple element description, indexed
+  access operand, deferred reference node, inference type parameter or conditional root can
+  then be read directly. Shared fields that change
+  use `SharedCell`, overlay cells or checked borrow guards. Checker-local records may use
+  `Cell` or `RefCell`. Release table guards before recursive resolution.
+- Go nil-vs-empty slices that matter are `Option<&'static [T]>`
   (`VarianceLinks.variances`, `WideningContext.siblings`/`resolved_properties`, `ContainingSymbolLinks.extended_containers`,
   `TypeReference.resolved_type_arguments`, `UnionOrIntersectionType.resolved_properties`, `TypeNodeLinks.outer_type_parameters`,
   `SwitchStatementLinks.witnesses`).
+- `RecursionStacks` owns the source and target paths, their expansion flags and the pending
+  keys or inference visits. A nesting walk has exclusive access to the cached identities.
+  Drop the guard before a recursive comparison or inference action and borrow again on return.
+- A union or intersection stores a typed `TypeTail`. The variant determines which record to
+  allocate on the first write. Both records contain shared property caches. Signatures store the
+  no-predicate flag separately from their optional tail. These fields hold arena handles.
+- The relater's stack caches a `RecursionId` or an intersection target. Expand an intersection
+  only as far as a match requires. Resolving later constituents early can change diagnostic
+  ordering and the instantiation budget. Pooled relaters keep their original handle for callbacks.
+  Each relater owns an append-only vector of related diagnostics for one comparison. A snapshot
+  records the current head index. Restoring it selects a branch without truncating the others.
+  Reporting reverses that branch into insertion order. Returning the relater clears all branches.
 - **`GoMap<K, V>`** (types.rs): a Go map field — pointer-sized, nil until `make()`/`set()`. `get(&k) -> Option<V>`,
   `has`, `set(k, v)` (creates the map if nil), `delete`, `len`, `is_nil`, `make`, `clear`, `entries()` snapshot,
   `assign(map)` for `x.m = freshMap`, `get_ref`/`set_ref` for aliasing. Used for `instantiations`, `constituent_map`,
-  `TypeAliasLinks.instantiations`, `ConditionalRoot.instantiations`, `InferenceState.visited`, … `ast.SymbolTable` fields
-  are `Cell<Option<P<SymbolTable>>>`.
+  `TypeAliasLinks.instantiations`, `ConditionalRoot.instantiations` and other type-specific caches.
+  Shared symbol tables use checked borrows. A lazy member slot must be allocated in the
+  seed's arena when its layout is seeded. The overlay recognizes a frozen field by its address.
+  A heap buffer inside an arena-owned vector would bypass that check.
 - Go `any` literal values are `LiteralValue { String(&'static str), Number(Number), Boolean(bool), BigInt(PseudoBigInt) }`
   (Copy, Eq, Hash); Go's nil is `Option::None`, so a nil-able `any` is `Option<LiteralValue>` (the generator's usual
-  pointer rule): `LiteralType.value: Cell<Option<LiteralValue>>`, `evaluator::Result.value: Option<LiteralValue>`,
+  pointer rule): `LiteralType.value: Option<LiteralValue>`, `evaluator::Result.value: Option<LiteralValue>`,
   `EnumLiteralKey.value: LiteralValue`. Stored diagnostic arguments (Go `[]any` in `ErrorChain.args`,
   `DiagnosticAndArguments`, `DiagnosticDetails`) are pre-formatted `Vec<String>`.
 - `Ternary` is a Copy newtype over `i8` with `Ternary::{False, Unknown, Maybe, True}` and `&`, `|`, `&=`, `|=`.
@@ -296,9 +327,30 @@ exactly like Go: `t.as_interface_type().resolved_type_arguments.get()`, `t.as_ob
   `t.distributed()` via `trait TypeExt` on `P<Type>`; Go's nil-receiver `alias.Symbol()` works on
   `Option<P<TypeAlias>>` via `TypeAliasOptExt`. `TypeFlags`/`VarianceFlags` implement `Display` (Go `String()`),
   `format_type_flags(flags)`.
-- `TypeMapper` is two packed words (16 bytes, mapper.rs); `m.data()` decodes it to `enum TypeMapperData { Simple,
-  Array, ArrayToSingle, Deferred { data: &'static DeferredTypeMapper }, Function { f: fn(&mut Checker, P<Type>) ->
-  P<Type> }, Merged, Composite, Inference { n, fixing } }` (`DeferredTypeMapper` holds the sources and targets). Go `m.Map(t)` -> `m.map(c, t)`, `m.Kind()`, `m.MapsThisOnly()`. mapper.go free functions
+- `TypeMapper` holds a typed variant with its escape marker. It occupies 16 bytes with compressed
+  handles or on 32-bit targets and 24 bytes with 64-bit plain pointers. An array uses a private
+  target descriptor except when two targets fit a typed pair handle. Both forms preserve slice
+  identity in `m.data()`. The checker reuses simple, merged and composite mappers only after
+  the owning call finishes and only in the same allocator. Temporary conditional mappings
+  have a non-copyable owner. A temporary array of two to four targets uses initialized
+  slots. Its `TypeMapperData` view snapshots the targets, so a later checkout cannot alter
+  the view. Ordinary array mappers retain their input slices. Escaped or frozen mappers cannot return to the pool.
+  Inference contexts with the built-in assignability comparison reuse their records, parameter
+  slots and candidate buffers together. Read a parameter with `InferenceInfo::type_parameter()`.
+  Each checker retains its construction regions and any inherited regions until it drops.
+  Its read-only identity is `Checker::owner_id()`. A copied graph handle still needs its owner.
+  Call `mapper()` and `non_fixing_mapper()` on `P<InferenceContext>` through `InferenceContextExt`.
+  On a cache miss, the context can belong to an enclosing region. Use `enter_cache_owner`
+  for lazy mapper and auxiliary record allocation. This routes the new record to storage
+  that can outlive the current scratch scope. The context still needs to retain the inputs.
+  `Checker::with_inference_snapshot` lends a temporary clone to its callback. Calling
+  `retain_mapper()` marks the mapper and its context as escaped before returning the handle.
+  Each active mapper depth reuses a checker-owned `ActiveMapperCache` (Go `clearableMap`). Keys without
+  aliases use the type ID directly. For 32-bit keys, clearing starts a new generation and only live
+  entries move during growth. A generation wrap clears every slot before reuse. A separate packed
+  table holds wider keys and clears with the same stack frame. A signature and its mapper may
+  share a newly allocated type-parameter list. Keep it distinct from the original signature's list.
+  Go `m.Map(t)` becomes `m.map(c, t)`. The free functions from mapper.go
   keep their names (`new_simple_type_mapper`, `new_array_type_mapper`, `new_array_to_single_type_mapper`,
   `new_deferred_type_mapper`, `new_function_type_mapper(|c, t| c.x(t))`, `new_merged_type_mapper`,
   `new_composite_type_mapper`, `new_type_mapper`, `merge_type_mappers`, `prepend_type_mapping`, `append_type_mapping`);
@@ -311,17 +363,28 @@ exactly like Go: `t.as_interface_type().resolved_type_arguments.get()`, `t.as_ob
 
 ## Links
 
-Go `c.valueSymbolLinks.Get(symbol)` returns a pointer that is mutated in place. Rust: every links struct has `Cell`
-fields and lives in the arena; `self.value_symbol_links.get(symbol)` returns `P<ValueSymbolLinks>` (created on first use),
-`try_get(symbol) -> Option<P<…>>`, `has(symbol) -> bool`. Because `P` is `Copy`, no borrow of `self` is held:
+Checker link stores own their records. `get` creates a record on first use and borrows it from the store.
+`try_get` borrows an existing record. Use either for an immediate read or write. The checker can grow
+the store during any recursive call, so carry the typed ID returned by `ensure` across the call and
+index the same store when the call returns. For example, the function, class and module resolver
+publishes its result through the flow memo helper.
 
 ```rust
-let links = self.value_symbol_links.get(symbol);
-if links.resolved_type.get().is_none() {
-    let t = self.get_type_of_variable_or_parameter_or_property_worker(symbol);
-    links.resolved_type.set(Some(t));
+let links = self.value_symbol_links.ensure(symbol);
+if self.value_symbol_links[links].resolved_type.get().is_none() {
+    let t = self.get_type_of_func_class_enum_module_worker(symbol);
+    self.remember_symbol_type(links, t);
 }
 ```
+
+An ID belongs to the checker and store that issued it. Stores append records and never reuse their
+indices. A fork clones the initialized records, including mutable side records for value symbols and
+outer type parameters. Frozen graph objects referenced by those records still use the graph's overlay
+rules. The memory limiter includes heap capacity for link storage when choosing a checker to retire.
+
+Lazy mapped types keep their member tables in the checker. A pending member or index lookup is recorded
+before recursion. Carry only the immutable mapping parameters through that call. Full resolution can take
+the table, so check that it still exists before updating a pending result.
 
 Link stores are keyed by the arena object. Most are `LinkStore<K, V>` (links.rs: `LinkStore<Node, NodeLinks>`,
 `LinkStore<Symbol, AliasSymbolLinks>`, …), whatever store flavor Go uses, with `get` (creates the links on first use),

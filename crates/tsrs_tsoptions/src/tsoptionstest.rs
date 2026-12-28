@@ -1,6 +1,6 @@
 // Go package `tsoptions/tsoptionstest`: test helpers shared with other crates' tests.
 
-use tsrs_core::P;
+use std::sync::Arc;
 use tsrs_core::tspath;
 use tsrs_vfs::FS;
 use tsrs_vfs::vfstest;
@@ -26,7 +26,7 @@ pub fn get_parsed_command_line(
     );
     parse_json_source_file_config_file_content(
         tsconfig_source_file,
-        host,
+        &host,
         current_directory,
         None,
         None,
@@ -37,13 +37,13 @@ pub fn get_parsed_command_line(
 }
 
 pub struct VfsParseConfigHost {
-    pub vfs: &'static dyn FS,
+    pub vfs: Arc<dyn FS>,
     pub current_directory: String,
 }
 
 impl ParseConfigHost for VfsParseConfigHost {
     fn fs(&self) -> &dyn FS {
-        self.vfs
+        self.vfs.as_ref()
     }
 
     fn get_current_directory(&self) -> &str {
@@ -51,19 +51,16 @@ impl ParseConfigHost for VfsParseConfigHost {
     }
 }
 
-// The hosts live in the arena for the test's life; config parsing only borrows them.
 pub fn new_vfs_parse_config_host(
     files: &[(&str, &str)],
     current_directory: &str,
     use_case_sensitive_file_names: bool,
-) -> &'static VfsParseConfigHost {
-    P::new(VfsParseConfigHost {
-        vfs: P::new(vfstest::from_map(
+) -> VfsParseConfigHost {
+    VfsParseConfigHost {
+        vfs: Arc::new(vfstest::from_map(
             files.iter().map(|(k, v)| (*k, v.to_string())),
             use_case_sensitive_file_names,
-        ))
-        .get(),
+        )),
         current_directory: current_directory.to_string(),
-    })
-    .get()
+    }
 }

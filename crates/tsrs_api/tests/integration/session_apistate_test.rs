@@ -1060,10 +1060,10 @@ fn pausing_fs(
         paused: Mutex::new(paused),
         resume: Mutex::new(on_resume),
     });
-    let inner: &'static dyn FS = Box::leak(Box::new(test_fs(files)));
+    let inner = test_fs(files);
     let hook = Arc::clone(&pause);
     let fs = wrapvfs::wrap(
-        inner,
+        Arc::clone(&inner),
         wrapvfs::Replacements {
             file_exists: Some(Box::new(move |path| {
                 let exists = inner.file_exists(path);
@@ -1077,6 +1077,40 @@ fn pausing_fs(
         },
     );
     (Arc::new(fs), pause, on_pause, resume)
+}
+
+#[test]
+fn close_rejects_a_snapshot_still_being_built() {
+    let (fs, pause, paused, resume) = pausing_fs(
+        &[
+            (
+                "/src/tsconfig.json",
+                r#"{ "extends": "../shared/base", "compilerOptions": { "noLib": true } }"#,
+            ),
+            ("/src/main.ts", "export const value = 1;"),
+            ("/shared/base.json", "{}"),
+        ],
+        "/shared/base",
+    );
+    let project_session = new_project_session(fs, "/");
+    let session = Session::new_lsp_session(Arc::clone(&project_session), false);
+    pause.armed.store(true, Ordering::SeqCst);
+    std::thread::scope(|scope| {
+        let request = scope.spawn(|| {
+            session.handle_request("createSnapshot", br#"{"openProjects":["/src/tsconfig.json"]}"#)
+        });
+        let resume = ResumeOnDrop(resume);
+        paused.recv_timeout(Duration::from_secs(15)).expect("snapshot did not reach config lookup");
+        session.close();
+        drop(resume);
+        let error = request.join().unwrap().expect_err("snapshot published after close");
+        assert!(error.to_string().contains("session is closed"), "{error}");
+    });
+    let host = project_session.snapshot_host();
+    assert_eq!(host.program_counter.len(), 0);
+    assert_eq!(host.parse_cache.len(), 0);
+    assert_eq!(host.extended_config_cache.entries.size(), 0);
+    project_session.close();
 }
 
 // Not a Go test. `shared/a.json` extends `./missing` and `c.json`; `./missing` resolves to `missing.json` only while

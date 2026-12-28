@@ -8,6 +8,16 @@ and 29 at `9cb24ea7c20d`. Copied graph handles can still outlive their
 arenas. The [safety boundary](#typed-checker-payloads-and-compiler-owners)
 remains open.
 
+In the [version 79 comparison](#version-79-catalog-results), the
+ownership changes had little effect on the compiler medians relative
+to `2896026de`. Instructions fell 0.003%, peak RSS rose 0.05% and
+elapsed time rose 0.19%. Against the original compiler, median peak
+RSS fell 1.59%, instructions rose 0.69% and elapsed time rose 4.40%.
+The checked AST experiment stays separate because it increased
+instructions on all 22 projects. The [protocol workload](#protocol-name-retention)
+with unique client extensions used 96.1% less peak RSS. The graph
+lifetime and no-regression goals are still open.
+
 In the [version 78 comparison](#version-78-catalog-results) with
 the previous commit, `52ebee34f`, median retired instructions fell
 0.23%, peak RSS fell 0.16% and elapsed time fell 0.45%. Against
@@ -110,6 +120,7 @@ resident memory and elapsed time use the default count.
 | Isolated parser probes and borrowed file leases (76) | +2.75% | −0.53% | +4.55% |
 | Whole scratch slabs and early rejection (77) | +1.08% | −1.45% | +4.62% |
 | Owned file metadata and program-scoped handles (78) | +0.82% | −1.77% | +4.66% |
+| Owned command hosts and protocol extensions (79) | +0.69% | −1.59% | +4.40% |
 
 ## Shared compiler storage
 
@@ -2698,6 +2709,186 @@ For a dynamic value `s: String`, use `CodeActionKind(s.into())`. Shared
 constants and decoded extensions have the same wire representation.
 The generated code and its handwritten callers now clone or borrow values
 as needed. `RequestInfo` and `NotificationInfo` also lose `Copy`.
+
+#### Protocol name retention
+
+A fresh process decoded 250,000 pairs of JSON strings as `Method` and
+`CodeActionKind`, dropping each pair before the next. The first workload
+used a distinct extension name in each string. The second cycled through
+16 pairs of names. Both exercised the public decoding API and produced
+the same checksum across versions. The binaries linked the corresponding
+release libraries. Each workload had one warmup and six runs per version,
+alternating which binary went first. These are medians, with version 78
+on the left and version 79 on the right.
+
+| Client extension names | Instructions, millions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| Unique | 2,202.54 / 2,026.28 | 51.55 / 2.02 | 119.23 / 87.22 |
+| Sixteen repeated pairs | 2,052.68 / 2,085.20 | 1.97 / 2.02 | 86.52 / 89.16 |
+
+Peak RSS fell 96.1% with unique extensions. Repeated extensions used
+48 KiB more at peak, retired 1.58% more instructions and took 3.05%
+longer. The old process-wide table could reuse these strings across
+messages. Known protocol constants still borrow their names. Neither
+workload measures a complete editor session.
+
+#### Verification of version 79
+
+The separate reference checkout matched the workspace pin
+`715a8bf8d11b6ffac48be74167ea8caefa09e7a7`. Regenerating the protocol
+source matched byte for byte. Formatting, source lint and all-target
+Clippy with warnings denied passed, including Clippy with all features.
+
+Each of the default, parallel fast and forced lazy runs covered all
+15,854 compiler and conformance variants with all six baseline kinds.
+There were three documented invalid UTF-8 differences in each mode.
+Fast mode also exhibited two documented ordering differences.
+All 260 regression runs passed. The pinned Go Fourslash harness reported
+4,243 passes and 408 skips. The 246 focused checks with arena poisoning
+included the pinned JavaScript codec client.
+
+The workspace run passed 2,085 cases and ignored eight. Two children
+running imported lint cases stalled waiting for input. I stopped both,
+which failed the aggregate lint baseline check. The isolated rerun
+of the complete lint binary passed all 157 cases. Including that rerun,
+2,086 workspace cases passed and eight were ignored.
+
+Three additional compile-only checks accepted functions that returned
+a `P<u32>`, `&'static str` and `&'static [u32]` from a region dropped on
+return. These functions were never run. Both builds still need an owner
+at lookup and protection against rollback of published records.
+
+### Version 79 catalog results
+
+The comparison used four release builds on the same 14-core Apple M3
+Max with 36 GB of memory. The original was `9cb24ea7c20d`. Version 78
+was `2896026de`. Version 79 was `691eef8b7`. The separate checked AST
+experiment was `89c68ef0`. All four used Rust 1.100.1, the locked release
+profile, fat LTO, full debug information and no stripping. Compiler
+fingerprints and all 22 project revisions matched before measurement.
+
+The benchmark used the catalog’s clean fast environment and no-emit
+flags. Each project and mode had one warmup and four measured runs per
+binary. Each build ran in each position once and followed each other
+build once. The starting order rotated across projects. No other builds
+or suites were active. macOS `/usr/bin/time -l` reported retired
+instructions for one checker and peak RSS for the default checker count.
+Elapsed time used the default checker count and a monotonic clock around
+the subprocess. All 880 invocations matched on exit status, ordered
+diagnostic codes and full output hashes within each project and mode.
+
+The summary gives medians of the 22 per-project changes. Each project row
+lists the original, version 78 and version 79 medians, followed by the
+percentage changes from the original and version 78 respectively. The
+percentages use unrounded values.
+
+| Baseline | Instructions | Lower on | Peak RSS | Lower on | Elapsed | Lower on |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original | +0.69% | 4/22 | -1.59% | 19/22 | +4.40% | 1/22 |
+| Version 78 | −0.003% | 11/22 | +0.05% | 10/22 | +0.19% | 9/22 |
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.40 / 70.81 / 70.77 (+0.53% / -0.06%) | 1874.2 / 1842.8 / 1844.9 (-1.56% / +0.11%) | 889.2 / 950.8 / 945.8 (+6.36% / -0.53%) |
+| xstate-main | 5.38 / 5.42 / 5.43 (+0.78% / +0.04%) | 223.8 / 215.6 / 215.8 (-3.58% / +0.12%) | 116.9 / 122.1 / 122.1 (+4.46% / -0.01%) |
+| webpack | 9.16 / 9.27 / 9.26 (+1.01% / -0.11%) | 443.3 / 429.8 / 429.9 (-3.02% / +0.03%) | 140.3 / 148.7 / 150.8 (+7.46% / +1.37%) |
+| mui-docs | 33.29 / 34.07 / 34.11 (+2.47% / +0.11%) | 1414.0 / 1397.3 / 1395.2 (-1.33% / -0.15%) | 1058.8 / 1108.9 / 1108.7 (+4.72% / -0.01%) |
+| Compiler | 1.50 / 1.50 / 1.50 (-0.09% / -0.10%) | 73.6 / 75.2 / 75.0 (+1.93% / -0.30%) | 59.5 / 61.0 / 60.9 (+2.31% / -0.30%) |
+| Compiler-Unions | 2.53 / 2.48 / 2.48 (-2.19% / +0.01%) | 78.8 / 79.6 / 79.3 (+0.65% / -0.35%) | 90.7 / 92.8 / 92.9 (+2.45% / +0.07%) |
+| cal-diy | 27.24 / 27.47 / 27.48 (+0.89% / +0.04%) | 1544.0 / 1521.2 / 1510.1 (-2.19% / -0.73%) | 677.4 / 694.0 / 696.0 (+2.74% / +0.29%) |
+| formbricks-web | 35.94 / 36.44 / 36.45 (+1.43% / +0.03%) | 1716.2 / 1686.3 / 1687.6 (-1.67% / +0.08%) | 737.4 / 784.4 / 793.7 (+7.63% / +1.18%) |
+| supabase-studio | 40.40 / 40.95 / 40.41 (+0.03% / -1.33%) | 1422.2 / 1396.5 / 1401.6 (-1.45% / +0.36%) | 803.3 / 858.3 / 877.7 (+9.27% / +2.27%) |
+| t3code-server | 30.22 / 30.92 / 30.92 (+2.33% / -0.01%) | 1408.1 / 1397.4 / 1389.7 (-1.31% / -0.55%) | 672.1 / 731.6 / 722.7 (+7.53% / -1.21%) |
+| mikro-orm | 36.82 / 37.33 / 37.34 (+1.39% / +0.00%) | 1437.3 / 1426.3 / 1425.7 (-0.81% / -0.04%) | 628.1 / 666.5 / 675.6 (+7.55% / +1.36%) |
+| next-packages-next | 15.19 / 15.25 / 15.25 (+0.39% / -0.01%) | 580.9 / 558.5 / 555.9 (-4.31% / -0.46%) | 234.0 / 246.4 / 247.3 (+5.71% / +0.39%) |
+| next-root | 16.74 / 16.86 / 16.84 (+0.60% / -0.13%) | 439.6 / 417.4 / 420.2 (-4.41% / +0.68%) | 390.7 / 401.3 / 403.0 (+3.13% / +0.42%) |
+| storybook | 8.60 / 8.83 / 8.84 (+2.71% / +0.07%) | 423.6 / 413.0 / 409.8 (-3.24% / -0.75%) | 173.3 / 180.1 / 177.0 (+2.13% / -1.72%) |
+| nuxt | 8.77 / 8.80 / 8.80 (+0.31% / -0.04%) | 421.4 / 405.2 / 408.4 (-3.07% / +0.79%) | 190.2 / 200.9 / 204.8 (+7.68% / +1.97%) |
+| playwright | 6.52 / 6.55 / 6.55 (+0.54% / +0.00%) | 409.3 / 391.6 / 387.8 (-5.26% / -0.98%) | 124.9 / 132.8 / 128.0 (+2.51% / -3.63%) |
+| drizzle-orm | 1.54 / 1.52 / 1.52 (-0.88% / +0.23%) | 93.2 / 91.4 / 91.7 (-1.61% / +0.25%) | 43.2 / 43.7 / 44.0 (+1.86% / +0.64%) |
+| typeorm | 6.84 / 6.83 / 6.85 (+0.27% / +0.36%) | 227.2 / 226.5 / 227.0 (-0.10% / +0.22%) | 171.0 / 172.1 / 172.2 (+0.73% / +0.09%) |
+| date-fns | 3.15 / 2.90 / 2.85 (-9.48% / -1.69%) | 133.9 / 133.4 / 134.6 (+0.51% / +0.94%) | 133.2 / 117.7 / 112.9 (-15.20% / -4.05%) |
+| opencode-core | 21.79 / 22.12 / 22.12 (+1.53% / +0.02%) | 1612.0 / 1588.6 / 1565.3 (-2.89% / -1.47%) | 912.4 / 985.1 / 952.0 (+4.34% / -3.36%) |
+| lobehub | 153.58 / 157.06 / 156.40 (+1.83% / -0.42%) | 5740.3 / 5706.7 / 5715.4 (-0.43% / +0.15%) | 4506.3 / 4695.9 / 4777.7 (+6.02% / +1.74%) |
+| sentry | 73.95 / 75.09 / 75.02 (+1.46% / -0.09%) | 1910.3 / 1883.5 / 1886.0 (-1.27% / +0.13%) | 1852.2 / 1908.8 / 1928.7 (+4.13% / +1.04%) |
+
+#### Repeating the largest increases in version 79
+
+The three largest elapsed increases against version 78 and the three
+largest peak RSS increases covered five distinct projects. Each had
+one further warmup and 12 alternating default-checker pairs. All 130
+invocations matched on exit status, diagnostic codes and output. The
+first two columns of results show version 78 and version 79 medians.
+For each block of two pairs in opposite order, I took the geometric
+mean of the two elapsed ratios. The final columns show the median of
+those six changes and how often version 79 took longer.
+
+| Project | RSS, MiB | Elapsed, ms | Paired elapsed | Slower blocks |
+| --- | ---: | ---: | ---: | ---: |
+| supabase-studio | 1398.3 / 1398.8 (+0.03%) | 1071.3 / 1098.6 (+2.55%) | +1.16% | 4/6 |
+| next-root | 417.9 / 417.6 (-0.05%) | 444.8 / 435.5 (-2.10%) | -3.29% | 2/6 |
+| nuxt | 407.8 / 407.3 (-0.13%) | 227.8 / 228.4 (+0.30%) | +0.21% | 3/6 |
+| date-fns | 133.9 / 133.3 (-0.42%) | 114.1 / 117.0 (+2.50%) | -1.29% | 2/6 |
+| lobehub | 5709.5 / 5715.0 (+0.10%) | 5277.1 / 5230.4 (-0.88%) | -0.24% | 3/6 |
+
+All three of the largest initial RSS increases reversed on repeat.
+LobeHub still used 5.5 MiB more at peak. Its elapsed increase reversed.
+Nuxt was slower in three of six blocks. Supabase Studio was slower
+in four, with a median paired increase of 1.16%. The results do not
+establish the absence of regressions. The larger slowdown against
+the original compiler remains.
+
+#### Checked AST comparison
+
+The same rotations also measured the checked AST experiment in
+`89c68ef0`. Its table uses the original, version 78 and the experiment
+in that order. The experiment adds checked records, safe owned UTF-8
+conversion and field access through Rust matches on top of the host
+changes. Compared with version 78 it increased retired instructions
+on every project. Elapsed time increased on 19 of 22. The median peak
+RSS change was +0.03%. None of these measurements establish a way to
+replace the existing record access without a performance cost.
+
+The first implementation loaded tags repeatedly in generated accessors.
+An optimized probe of `declaration_data().is_some()` had 56 distinct
+load sites across its branches. The final code has one, keeps the
+24-byte node header, accounts for over-aligned payloads, and shares a
+single symbol link read between payload lookup and owner selection.
+An early seven-project screen showed +6.64% instructions at the median
+relative to version 78. Reusing the tag reduced this to +4.36%. The
+final variant measured +2.84% on the same seven projects. Other jobs
+were active in the preliminary screens. The full catalog results below
+were measured with those jobs stopped.
+
+| Baseline | Instructions | Lower on | Peak RSS | Lower on | Elapsed | Lower on |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original | +3.52% | 1/22 | -1.67% | 19/22 | +6.23% | 1/22 |
+| Version 78 | +2.71% | 0/22 | +0.03% | 10/22 | +1.20% | 3/22 |
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.40 / 70.81 / 73.47 (+4.37% / +3.76%) | 1874.2 / 1842.8 / 1840.0 (-1.82% / -0.15%) | 889.2 / 950.8 / 960.7 (+8.04% / +1.04%) |
+| xstate-main | 5.38 / 5.42 / 5.57 (+3.52% / +2.76%) | 223.8 / 215.6 / 215.9 (-3.57% / +0.13%) | 116.9 / 122.1 / 122.4 (+4.75% / +0.27%) |
+| webpack | 9.16 / 9.27 / 9.59 (+4.69% / +3.54%) | 443.3 / 429.8 / 426.9 (-3.70% / -0.67%) | 140.3 / 148.7 / 154.5 (+10.08% / +3.84%) |
+| mui-docs | 33.29 / 34.07 / 34.72 (+4.30% / +1.91%) | 1414.0 / 1397.3 / 1397.9 (-1.14% / +0.04%) | 1058.8 / 1108.9 / 1091.8 (+3.12% / -1.54%) |
+| Compiler | 1.50 / 1.50 / 1.55 (+3.59% / +3.59%) | 73.6 / 75.2 / 74.9 (+1.87% / -0.36%) | 59.5 / 61.0 / 63.6 (+6.88% / +4.15%) |
+| Compiler-Unions | 2.53 / 2.48 / 2.55 (+0.54% / +2.80%) | 78.8 / 79.6 / 79.5 (+0.96% / -0.05%) | 90.7 / 92.8 / 96.4 (+6.34% / +3.88%) |
+| cal-diy | 27.24 / 27.47 / 28.20 (+3.52% / +2.65%) | 1544.0 / 1521.2 / 1522.1 (-1.42% / +0.06%) | 677.4 / 694.0 / 703.7 (+3.88% / +1.41%) |
+| formbricks-web | 35.94 / 36.44 / 37.57 (+4.53% / +3.08%) | 1716.2 / 1686.3 / 1684.8 (-1.83% / -0.09%) | 737.4 / 784.4 / 800.1 (+8.50% / +1.99%) |
+| supabase-studio | 40.40 / 40.95 / 41.41 (+2.50% / +1.11%) | 1422.2 / 1396.5 / 1399.4 (-1.60% / +0.20%) | 803.3 / 858.3 / 886.0 (+10.30% / +3.23%) |
+| t3code-server | 30.22 / 30.92 / 31.73 (+5.02% / +2.62%) | 1408.1 / 1397.4 / 1390.0 (-1.29% / -0.53%) | 672.1 / 731.6 / 739.7 (+10.06% / +1.11%) |
+| mikro-orm | 36.82 / 37.33 / 38.08 (+3.42% / +2.00%) | 1437.3 / 1426.3 / 1431.6 (-0.40% / +0.37%) | 628.1 / 666.5 / 672.0 (+6.98% / +0.82%) |
+| next-packages-next | 15.19 / 15.25 / 15.65 (+3.05% / +2.64%) | 580.9 / 558.5 / 555.2 (-4.43% / -0.58%) | 234.0 / 246.4 / 250.0 (+6.86% / +1.48%) |
+| next-root | 16.74 / 16.86 / 17.28 (+3.25% / +2.50%) | 439.6 / 417.4 / 417.5 (-5.03% / +0.02%) | 390.7 / 401.3 / 406.5 (+4.03% / +1.30%) |
+| storybook | 8.60 / 8.83 / 9.09 (+5.68% / +2.96%) | 423.6 / 413.0 / 406.3 (-4.08% / -1.61%) | 173.3 / 180.1 / 183.5 (+5.86% / +1.87%) |
+| nuxt | 8.77 / 8.80 / 9.04 (+3.02% / +2.66%) | 421.4 / 405.2 / 408.4 (-3.07% / +0.79%) | 190.2 / 200.9 / 201.8 (+6.12% / +0.49%) |
+| playwright | 6.52 / 6.55 / 6.79 (+4.12% / +3.57%) | 409.3 / 391.6 / 392.6 (-4.07% / +0.26%) | 124.9 / 132.8 / 130.9 (+4.85% / -1.43%) |
+| drizzle-orm | 1.54 / 1.52 / 1.57 (+2.10% / +3.25%) | 93.2 / 91.4 / 91.5 (-1.73% / +0.13%) | 43.2 / 43.7 / 44.0 (+1.81% / +0.59%) |
+| typeorm | 6.84 / 6.83 / 7.04 (+2.96% / +3.05%) | 227.2 / 226.5 / 228.4 (+0.52% / +0.83%) | 171.0 / 172.1 / 173.9 (+1.74% / +1.09%) |
+| date-fns | 3.15 / 2.90 / 2.97 (-5.68% / +2.43%) | 133.9 / 133.4 / 133.5 (-0.35% / +0.08%) | 133.2 / 117.7 / 116.3 (-12.70% / -1.21%) |
+| opencode-core | 21.79 / 22.12 / 22.55 (+3.51% / +1.97%) | 1612.0 / 1588.6 / 1567.1 (-2.78% / -1.35%) | 912.4 / 985.1 / 998.0 (+9.38% / +1.31%) |
+| lobehub | 153.58 / 157.06 / 159.61 (+3.93% / +1.63%) | 5740.3 / 5706.7 / 5709.2 (-0.54% / +0.04%) | 4506.3 / 4695.9 / 4794.9 (+6.40% / +2.11%) |
+| sentry | 73.95 / 75.09 / 77.19 (+4.39% / +2.80%) | 1910.3 / 1883.5 / 1881.8 (-1.49% / -0.09%) | 1852.2 / 1908.8 / 1918.3 (+3.57% / +0.50%) |
 
 ## Checker and symbol storage
 

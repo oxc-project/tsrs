@@ -19,7 +19,7 @@ monorepo used for end-to-end checks, outside this repository.
   or another agent's worktree). `ts-ref` inside it may be a symlink to a shared reference checkout; verify it
   against the worktree's own `Cargo.toml` pin.
 - Build with your own target dir: `CARGO_TARGET_DIR=$PWD/target cargo build --profile dev -p tsrs_testrunner -p tsrs_cli`
-  (`dev`: Cargo's default development settings with debug information disabled. Build `--release` only to measure
+  (`dev`: opt-level 1 without LTO or debug information. Build `--release` only to measure
   performance.)
 
 ## Landing changes (trunk-based, through GitHub)

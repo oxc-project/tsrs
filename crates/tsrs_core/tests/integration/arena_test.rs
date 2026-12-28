@@ -1273,6 +1273,33 @@ fn region_releases_values_and_slices_on_another_thread() {
 }
 
 #[test]
+fn mixed_alignment_across_chunks_keeps_live_records_and_accounts_for_padding() {
+    use tsrs_core::arena::RecordArena;
+
+    #[repr(align(256))]
+    struct Aligned(u32);
+
+    let records = RecordArena::<()>::new(4096);
+    let mut pairs = Vec::new();
+    let initial = records.allocated_bytes();
+    for index in 0..80 {
+        let small = records.alloc_copy(index);
+        let aligned = records.alloc_dropless(Aligned(index));
+        assert!(aligned.addr().is_multiple_of(align_of::<Aligned>()));
+        pairs.push((small, aligned));
+    }
+    assert!(records.allocated_bytes() > initial);
+    assert!(records.used_bytes() >= pairs.len() * (size_of::<u32>() + size_of::<Aligned>()));
+    assert!(records.used_bytes() <= records.allocated_bytes());
+    for (index, (small, aligned)) in pairs.into_iter().enumerate() {
+        assert_eq!(*small, index as u32);
+        assert_eq!(aligned.0, *small);
+        assert!(records.contains(small.addr()));
+        assert!(records.contains(aligned.addr()));
+    }
+}
+
+#[test]
 fn zero_sized_handles_have_distinct_in_bounds_addresses() {
     use tsrs_core::arena::Region;
 

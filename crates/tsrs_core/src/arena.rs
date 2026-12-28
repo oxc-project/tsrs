@@ -106,12 +106,10 @@ impl<'a, T> Allocation<'a, T> {
 pub struct Arena {
     #[cfg(feature = "shared-graph")]
     seed: OnceCell<Arc<crate::sharedgraph::ranges::Owner>>,
-    /// Bump finger in the current chunk (allocation moves it down towards `start`; in a region, up towards `end`).
+    /// First unused byte in the current chunk. Every arena grows towards `end`.
     ptr: Cell<*mut u8>,
-    /// Regions bump upwards: the allocator that hands out a chunk writes its first word (mimalloc's free list), so
-    /// the start of every chunk is resident anyway, and the unused part of a region's last chunk (most regions are
-    /// small, one per parsed file) should be the untouched end.
-    up: bool,
+    /// Region chunks come from slabs and run their registered destructors.
+    is_region: bool,
     start: Cell<*mut u8>,
     end: Cell<*mut u8>,
     /// Older chunks: (start, end, finger when the chunk was retired).
@@ -328,7 +326,7 @@ impl Arena {
             #[cfg(feature = "shared-graph")]
             seed: OnceCell::new(),
             ptr: Cell::new(std::ptr::null_mut()),
-            up: is_region,
+            is_region,
             start: Cell::new(std::ptr::null_mut()),
             end: Cell::new(std::ptr::null_mut()),
             retired: RefCell::new(Vec::new()),
@@ -347,7 +345,7 @@ impl Arena {
 
     #[inline]
     pub(crate) fn is_region(&self) -> bool {
-        self.up
+        self.is_region
     }
 
     /// Records `len` values of type `T` at `ptr` (just allocated in this arena) for dropping when the region is freed.
@@ -360,38 +358,32 @@ impl Arena {
     }
 
     #[inline]
-    pub(crate) fn alloc_layout(&self, layout: Layout) -> NonNull<u8> {
-        if self.up {
-            let ptr = self.alloc_layout_up(layout);
-            #[cfg(feature = "shared-graph")]
-            if crate::sharedgraph::on_seed_thread() {
-                crate::sharedgraph::ranges::observe(
-                    self.seed.get_or_init(Default::default),
-                    ptr.addr().get(),
-                    ptr.addr().get() + layout.size(),
-                );
-            }
-            return ptr;
+    fn alloc_layout(&self, layout: Layout) -> NonNull<u8> {
+        let ptr = self.bump(layout);
+        #[cfg(feature = "shared-graph")]
+        if self.is_region && crate::sharedgraph::on_seed_thread() {
+            crate::sharedgraph::ranges::observe(
+                self.seed.get_or_init(Default::default),
+                ptr.addr().get(),
+                ptr.addr().get() + layout.size(),
+            );
         }
-        let ptr = self.ptr.get();
-        let new = ptr.addr().wrapping_sub(layout.size()) & !(layout.align() - 1);
-        if new >= self.start.get().addr() && new <= ptr.addr() {
-            let p = ptr.with_addr(new);
-            self.ptr.set(p);
-            // SAFETY: `new` lies inside the current chunk (at or above `start`), which is never null.
-            return unsafe { NonNull::new_unchecked(p) };
-        }
-        self.alloc_layout_slow(layout)
+        ptr
     }
 
     #[inline]
-    fn alloc_layout_up(&self, layout: Layout) -> NonNull<u8> {
+    fn bump(&self, layout: Layout) -> NonNull<u8> {
         let ptr = self.ptr.get();
-        let aligned = (ptr.addr() + (layout.align() - 1)) & !(layout.align() - 1);
+        let mask = layout.align() - 1;
+        let aligned = ptr.addr().wrapping_add(mask) & !mask;
         let next = aligned.wrapping_add(layout.size());
-        if next <= self.end.get().addr() && next >= aligned {
+        // Layout bounds padding and size by isize::MAX each. At most one
+        // wrap is possible, so comparing with the original cursor catches
+        // overflow in either the alignment step or the size addition.
+        if next <= self.end.get().addr() && next >= ptr.addr() {
             self.ptr.set(ptr.with_addr(next));
-            // SAFETY: `aligned` lies inside the current chunk, which is never null.
+            // SAFETY: The non-null chunk contains the aligned allocation,
+            // or ends at the aligned cursor for a zero-length slice.
             return unsafe { NonNull::new_unchecked(ptr.with_addr(aligned)) };
         }
         self.alloc_layout_slow(layout)
@@ -420,29 +412,11 @@ impl Arena {
             }
         };
         self.new_chunk(next.max(need));
-        if self.up {
-            let ptr = self.alloc_layout_up(layout);
-            #[cfg(feature = "shared-graph")]
-            if crate::sharedgraph::on_seed_thread() {
-                crate::sharedgraph::ranges::observe(
-                    self.seed.get_or_init(Default::default),
-                    ptr.addr().get(),
-                    ptr.addr().get() + layout.size(),
-                );
-            }
-            return ptr;
-        }
-        let ptr = self.ptr.get();
-        let new = (ptr.addr() - layout.size()) & !(layout.align() - 1);
-        debug_assert!(new >= self.start.get().addr());
-        let p = ptr.with_addr(new);
-        self.ptr.set(p);
-        // SAFETY: inside the fresh chunk.
-        unsafe { NonNull::new_unchecked(p) }
+        self.bump(layout)
     }
 
     fn new_chunk(&self, size: usize) {
-        if self.up {
+        if self.is_region {
             let size =
                 size.checked_next_multiple_of(CHUNK_ALIGN).expect("arena chunk size overflow");
             let (base, slab) = slab_carve(size, self.large_slabs);
@@ -469,7 +443,7 @@ impl Arena {
         self.start.set(base);
         // SAFETY: one past the end of the allocation.
         self.end.set(unsafe { base.add(size) });
-        self.ptr.set(if self.up { base } else { self.end.get() });
+        self.ptr.set(base);
         self.capacity.set(self.capacity.get() + size);
         if let (Some(region), true) = (&self.region, self.registered) {
             REGISTRY
@@ -675,18 +649,18 @@ impl Arena {
     /// A thread arena's chunks for `TSRS_MEM_SPLIT` (`memsplit`): capacity, used bytes, the unused range of the
     /// current chunk and of each retired chunk (start, len), and whether the current chunk is a huge-page chunk.
     pub(crate) fn residency(&self) -> Residency {
-        debug_assert!(!self.up);
+        debug_assert!(!self.is_region);
         let (start, end, ptr) =
             (self.start.get().addr(), self.end.get().addr(), self.ptr.get().addr());
         let retired = self.retired.borrow();
         Residency {
             capacity: self.capacity.get(),
-            used: (end - ptr) + retired.iter().map(|&(_, e, f)| e - f).sum::<usize>(),
-            current_unused: (ptr > start).then_some((start, ptr - start)),
+            used: (ptr - start) + retired.iter().map(|&(s, _, f)| f - s).sum::<usize>(),
+            current_unused: (ptr < end).then_some((ptr, end - ptr)),
             retired_unused: retired
                 .iter()
-                .filter(|&&(s, _, f)| f > s)
-                .map(|&(s, _, f)| (s, f - s))
+                .filter(|&&(_, e, f)| f < e)
+                .map(|&(_, e, f)| (f, e - f))
                 .collect(),
             current_huge: HUGE_THREAD_CHUNK.is_some_and(|h| end - start >= h),
         }
@@ -694,16 +668,9 @@ impl Arena {
 
     /// The used part of every chunk, (start, len).
     pub(crate) fn used_ranges(&self) -> Vec<(usize, usize)> {
-        if self.up {
-            let mut out =
-                vec![(self.start.get().addr(), self.ptr.get().addr() - self.start.get().addr())];
-            out.extend(
-                self.retired.borrow().iter().map(|&(start, _, finger)| (start, finger - start)),
-            );
-            return out;
-        }
-        let mut out = vec![(self.ptr.get().addr(), self.end.get().addr() - self.ptr.get().addr())];
-        out.extend(self.retired.borrow().iter().map(|&(_, end, finger)| (finger, end - finger)));
+        let mut out =
+            vec![(self.start.get().addr(), self.ptr.get().addr() - self.start.get().addr())];
+        out.extend(self.retired.borrow().iter().map(|&(start, _, finger)| (start, finger - start)));
         out
     }
 }
@@ -1585,7 +1552,7 @@ pub(crate) fn give_spare_arena(arena: &'static Arena) {
 /// faulted in as one transparent huge page; one `madvise`, which splits that page's mapping).
 ///
 /// For a thread that is done allocating at the moment memory peaks (a checker whose type-check queue ran dry
-/// while others still check). A later allocation below the finger faults in fresh zero pages. Elsewhere, and
+/// while others still check). A later allocation past the finger faults in fresh zero pages. Elsewhere, and
 /// for a 4 KiB-page chunk, the unused part is not resident and this does nothing.
 pub fn trim_own_arena_tail() {
     #[cfg(all(compressed_ptrs, target_os = "linux"))]
@@ -1595,10 +1562,10 @@ pub fn trim_own_arena_tail() {
         let Some(huge) = HUGE_THREAD_CHUNK.filter(|&h| end - start >= h) else {
             return;
         };
-        let lo = (ptr & !(huge - 1)).max(start);
-        if ptr & !(PAGE - 1) > lo {
-            // SAFETY: `lo .. ptr` lies in the current chunk below the finger: never handed out, nothing points into it.
-            unsafe { crate::reserve::discard(a.ptr.get().with_addr(lo), ptr - lo) };
+        let hi = ptr.next_multiple_of(huge).min(end);
+        if ptr.next_multiple_of(PAGE) < hi {
+            // SAFETY: the unused suffix from `ptr` to `hi` is entirely within this chunk.
+            unsafe { crate::reserve::discard(a.ptr.get(), hi - ptr) };
         }
     }
 }

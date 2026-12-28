@@ -204,9 +204,9 @@ struct ArenaTotals {
     count: usize,
     pub capacity: usize,
     pub used: usize,
-    /// Resident bytes below the finger of the current chunk (never handed out).
+    /// Resident bytes past the finger of the current chunk (never handed out).
     tail_resident: usize,
-    /// Resident bytes below the finger of retired chunks.
+    /// Resident bytes past the finger of retired chunks.
     retired_resident: usize,
     /// Arenas whose current chunk is a huge-page chunk (2 MiB blocks).
     huge_current: usize,

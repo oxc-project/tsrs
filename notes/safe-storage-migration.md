@@ -1,5 +1,22 @@
 # Safe storage migration
 
+## One allocation path
+
+Version 121 makes all chunks grow upward. Both a hot allocation and
+the first allocation in a new chunk use the same alignment and bounds
+checks. Comparing the end against the original cursor also detects
+overflow during alignment. Memory accounting now treats the suffix as
+unused, and Linux can discard only full pages within that suffix.
+The audit counts 143 sites, two fewer than before.
+
+In the [eight-project comparison](#ordinary-catalog-checks) the allocator
+reduced instructions on all eight relative to the scoped checker, with
+a median change of −0.42%. Median RSS changed by −0.06% and elapsed time
+by +0.13%. The core suites passed 225 cases by default, 219 with plain
+pointers and 229 with the shared graph. Strict-provenance Miri passed the
+mixed-alignment case across chunk boundaries. The Linux build cross-checked
+the page-discard path. The performance runs were on macOS.
+
 ## Scoped checker records
 
 The program owns files, symbols and diagnostics for `'db`. Version 120

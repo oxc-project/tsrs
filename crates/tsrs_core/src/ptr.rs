@@ -59,7 +59,7 @@ pub(crate) fn own_arena() -> &'static Arena {
 /// That thread continues in the arena's current chunk, whose unused end is resident when the chunk has
 /// transparent huge pages (the partly used 2 MiB block under the finger), instead of starting a chunk of its
 /// own (notes/mem-linux-residency-32.md). The arena's objects stay where they are; the next owner only
-/// allocates below the finger and can take the arena's typed reuse tokens. An allocation on this thread
+/// allocates past the finger and can take the arena's typed reuse tokens. An allocation on this thread
 /// afterwards takes another arena. An active scope or diagnostic route keeps its arena.
 pub fn release_own_arena() {
     let Some(a) = ARENA.with(std::cell::Cell::get) else {

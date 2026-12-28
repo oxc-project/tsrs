@@ -1411,11 +1411,12 @@ pub(crate) fn is_valid_big_int_string(s: &str, round_trip_only: bool) -> bool {
     if s.is_empty() {
         return false;
     }
-    let mut scanner = tsrs_scanner::Scanner::new();
+    let text = format!("{s}n");
+    let storage = tsrs_scanner::TokenStorage::default();
+    let mut scanner = storage.scanner(&text);
     scanner.set_skip_trivia(false);
     // Go installs an error callback that clears `success`; the Rust scanner buffers errors instead.
     scanner.set_on_error(true);
-    scanner.set_text(alloc_str(&format!("{s}n")));
     let mut result = scanner.scan();
     let negative = result == Kind::MinusToken;
     if negative {

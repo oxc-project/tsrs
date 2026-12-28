@@ -1038,7 +1038,8 @@ fn assertion_fixes(context: &RuleContext<'_>, node: P<Node>) -> Vec<Fix> {
         return vec![remove(Range { pos: token_before_as, end: end(node) })];
     }
     let range = angle_range(context, node);
-    let mut scanner = tsrs_scanner::get_scanner_for_source_file(context.source_file, range.end);
+    let storage = tsrs_scanner::TokenStorage::default();
+    let mut scanner = storage.scanner_for_source_file(&context.source_file, range.end);
     let first = scanner.token();
     let statement_first = if first == Kind::AsyncKeyword
         && scanner.scan() == Kind::FunctionKeyword
@@ -1069,7 +1070,8 @@ fn assertion_fixes(context: &RuleContext<'_>, node: P<Node>) -> Vec<Fix> {
     fixes
 }
 fn angle_range(context: &RuleContext<'_>, node: P<Node>) -> Range {
-    let mut scanner = tsrs_scanner::get_scanner_for_source_file(context.source_file, pos(node));
+    let storage = tsrs_scanner::TokenStorage::default();
+    let mut scanner = storage.scanner_for_source_file(&context.source_file, pos(node));
     let start = scanner.token_range().source_pos().unwrap();
     scanner.reset_pos(end(node.type_node().unwrap()));
     scanner.scan();

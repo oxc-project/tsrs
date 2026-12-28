@@ -175,7 +175,7 @@ pub(crate) fn prepare_range_contains_error_function(
 }
 
 // span.go:155
-pub(crate) struct FormatSpanWorker {
+pub(crate) struct FormatSpanWorker<'text> {
     original_range: TextRange,
     enclosing_node: P<Node>,
     initial_indentation: i32,
@@ -186,7 +186,7 @@ pub(crate) struct FormatSpanWorker {
 
     ctx: FormatContext,
 
-    pub(crate) formatting_scanner: Option<FormattingScanner>,
+    pub(crate) formatting_scanner: Option<FormattingScanner<'text>>,
     formatting_context: Option<FormattingContext>,
 
     edits: Vec<TextChange>,
@@ -208,7 +208,7 @@ pub(crate) struct FormatSpanWorker {
 }
 
 // span.go:188
-pub(crate) fn new_format_span_worker(
+pub(crate) fn new_format_span_worker<'text>(
     ctx: &FormatContext,
     original_range: TextRange,
     enclosing_node: P<Node>,
@@ -217,7 +217,7 @@ pub(crate) fn new_format_span_worker(
     request_kind: FormatRequestKind,
     range_contains_error: RangeContainsError,
     source_file: P<SourceFile>,
-) -> FormatSpanWorker {
+) -> FormatSpanWorker<'text> {
     FormatSpanWorker {
         ctx: ctx.clone(),
         original_range,
@@ -266,12 +266,12 @@ fn get_non_decorator_token_pos_of_node(node: P<Node>, file: Option<P<SourceFile>
     )
 }
 
-impl FormatSpanWorker {
-    fn fs(&mut self) -> &mut FormattingScanner {
+impl<'text> FormatSpanWorker<'text> {
+    fn fs(&mut self) -> &mut FormattingScanner<'text> {
         self.formatting_scanner.as_mut().unwrap()
     }
 
-    fn fs_ref(&self) -> &FormattingScanner {
+    fn fs_ref(&self) -> &FormattingScanner<'text> {
         self.formatting_scanner.as_ref().unwrap()
     }
 
@@ -280,7 +280,7 @@ impl FormatSpanWorker {
     }
 
     // span.go:225
-    pub(crate) fn execute(&mut self, s: FormattingScanner) -> Vec<TextChange> {
+    pub(crate) fn execute(&mut self, s: FormattingScanner<'text>) -> Vec<TextChange> {
         self.formatting_scanner = Some(s);
         self.indentation_on_last_indented_line = None;
         self.last_indented_line = None;
@@ -1213,7 +1213,7 @@ pub enum LineAction {
     LineRemoved,
 }
 
-impl FormatSpanWorker {
+impl FormatSpanWorker<'_> {
     // span.go:762
     fn process_range(
         &mut self,
@@ -1443,7 +1443,7 @@ fn is_comment(kind: Kind) -> bool {
     kind == Kind::SingleLineCommentTrivia || kind == Kind::MultiLineCommentTrivia
 }
 
-impl FormatSpanWorker {
+impl FormatSpanWorker<'_> {
     // span.go:878
     fn insert_indentation(&mut self, pos: u32, indentation: i32, line_added: bool) {
         let indentation_string = get_indentation_string(indentation, &self.fc().options);
@@ -1664,7 +1664,7 @@ fn create_text_change_from_start_length(start: u32, length: u32, new_text: &str)
     }
 }
 
-impl FormatSpanWorker {
+impl FormatSpanWorker<'_> {
     // span.go:1024
     fn record_delete(&mut self, start: u32, length: u32) {
         if length != 0 {
@@ -2012,7 +2012,7 @@ fn get_first_non_decorator_token_of_node(node: P<Node>) -> Kind {
     Kind::Unknown
 }
 
-impl FormatSpanWorker {
+impl FormatSpanWorker<'_> {
     // span.go:1251
     fn get_dynamic_indentation(
         &self,

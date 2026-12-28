@@ -912,8 +912,7 @@ fn get_directory_fragment_range_of_literal(
     let raw_end = (start + 1).max(end);
     // A literal in an unclosed JSDoc comment can end inside a character. The U+FFFD that stand for the bytes left of it
     // are longer than those bytes, so measure the end in the source.
-    let raw_text =
-        stringutil::slice_go_text_static(file.text(), start as usize + 1, raw_end as usize);
+    let raw_text = stringutil::slice_go_text(file.text(), start as usize + 1, raw_end as usize);
     let text = node.text();
     if raw_text == text {
         return get_directory_fragment_range(text, start + 1).map(|range| {
@@ -925,7 +924,7 @@ fn get_directory_fragment_range_of_literal(
     let mut offset = 0;
     if let Some(index) = index {
         offset = scanner::get_string_literal_source_offset(
-            raw_text,
+            &raw_text,
             index + 1,
             node.kind() == Kind::NoSubstitutionTemplateLiteral,
         )?;

@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 mod number;
 mod regexp;
 pub mod scanner;

@@ -248,8 +248,9 @@ fn use_splice_fixes(
     }
 
     let arg = node.as_delete_expression().expression();
-    let mut scanner = tsrs_scanner::get_scanner_for_source_file(
-        context.source_file,
+    let storage = tsrs_scanner::TokenStorage::default();
+    let mut scanner = storage.scanner_for_source_file(
+        &context.source_file,
         arg.pos().expect_source("parsed delete operand"),
     );
     let mut first_token = scanner.token();

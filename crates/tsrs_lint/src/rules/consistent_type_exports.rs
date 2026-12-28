@@ -111,8 +111,9 @@ fn get_export_specifier_text(file: P<SourceFile>, node: P<Node>) -> &'static str
 }
 
 fn get_export_keyword_range(file: P<SourceFile>, node: P<Node>) -> Range {
+    let storage = tsrs_scanner::TokenStorage::default();
     let mut scanner =
-        tsrs_scanner::get_scanner_for_source_file(file, node.pos().expect_source("parsed export"));
+        storage.scanner_for_source_file(&file, node.pos().expect_source("parsed export"));
     loop {
         let range = scanner.token_range();
         if scanner.token() == Kind::ExportKeyword {
@@ -213,8 +214,9 @@ impl ConsistentTypeExports {
             ..Default::default()
         };
         if context.options.fix {
-            let mut scanner = tsrs_scanner::get_scanner_for_source_file(
-                context.source_file,
+            let storage = tsrs_scanner::TokenStorage::default();
+            let mut scanner = storage.scanner_for_source_file(
+                &context.source_file,
                 node.pos().expect_source("parsed export"),
             );
             loop {

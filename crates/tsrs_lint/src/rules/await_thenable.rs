@@ -147,8 +147,9 @@ fn await_suggestion_fixes(context: &RuleContext<'_>, node: P<Node>, argument: P<
             node.pos().expect_source("parsed await"),
         ),
     }];
-    let mut scanner = tsrs_scanner::get_scanner_for_source_file(
-        context.source_file,
+    let storage = tsrs_scanner::TokenStorage::default();
+    let mut scanner = storage.scanner_for_source_file(
+        &context.source_file,
         argument.pos().expect_source("parsed await argument"),
     );
     let first_token = scanner.token();

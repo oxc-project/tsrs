@@ -351,9 +351,9 @@ fn is_line_terminator(ch: char) -> bool {
 }
 
 fn is_valid_reg_exp_literal(literal: &str) -> bool {
-    let mut scanner = tsrs_scanner::Scanner::new();
+    let storage = tsrs_scanner::TokenStorage::default();
+    let mut scanner = storage.scanner(literal);
     scanner.set_on_error(true);
-    scanner.set_text(tsrs_core::alloc_str(literal));
     if !matches!(scanner.scan(), Kind::SlashToken | Kind::SlashEqualsToken)
         || scanner.re_scan_slash_token(true) != Kind::RegularExpressionLiteral
     {

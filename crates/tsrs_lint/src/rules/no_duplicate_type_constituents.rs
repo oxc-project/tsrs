@@ -93,7 +93,8 @@ fn fixes(
         .take_while(|&end| end <= constituent_pos)
         .last()
         .unwrap_or_else(|| parent.pos().expect_source("parsed lint node"));
-    let mut scanner = tsrs_scanner::get_scanner_for_source_file(context.source_file, scan_start);
+    let storage = tsrs_scanner::TokenStorage::default();
+    let mut scanner = storage.scanner_for_source_file(&context.source_file, scan_start);
     let mut found_before = false;
     let mut previous_start = 0;
     let mut bracket_before_tokens = Vec::new();

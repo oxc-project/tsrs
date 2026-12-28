@@ -1,6 +1,6 @@
 use tsrs_ast::{self as ast, FindAncestorResult, Kind, Node};
 use tsrs_core::{LanguageVariant, P, TextChange, TextRange};
-use tsrs_scanner::Scanner;
+use tsrs_scanner::{Scanner, TokenStorage};
 
 use super::*;
 
@@ -25,8 +25,8 @@ pub struct TokenInfo {
 }
 
 // scanner.go:30
-pub(crate) struct FormattingScanner {
-    s: Scanner,
+pub(crate) struct FormattingScanner<'text> {
+    s: Scanner<'text>,
     start_pos: u32,
     end_pos: u32,
     saved_pos: u32,
@@ -39,17 +39,17 @@ pub(crate) struct FormattingScanner {
 }
 
 // scanner.go:43
-pub(crate) fn new_formatting_scanner(
-    text: &'static str,
+pub(crate) fn new_formatting_scanner<'text>(
+    storage: &'text TokenStorage,
+    text: &'text str,
     language_variant: LanguageVariant,
     start_pos: u32,
     end_pos: u32,
-    worker: &mut FormatSpanWorker,
+    worker: &mut FormatSpanWorker<'text>,
 ) -> Vec<TextChange> {
-    let mut scan = Scanner::new();
+    let mut scan = storage.scanner(text);
     scan.set_skip_trivia(false);
     scan.set_language_variant(language_variant);
-    scan.set_text(text);
     scan.reset_token_state(start_pos);
 
     let fmt_scn = FormattingScanner {
@@ -65,17 +65,10 @@ pub(crate) fn new_formatting_scanner(
         was_new_line: true,
     };
 
-    let res = worker.execute(fmt_scn);
-
-    if let Some(fmt_scn) = worker.formatting_scanner.as_mut() {
-        fmt_scn.has_last_token_info = false;
-        fmt_scn.s.reset();
-    }
-
-    res
+    worker.execute(fmt_scn)
 }
 
-impl FormattingScanner {
+impl FormattingScanner<'_> {
     // scanner.go:65
     pub(crate) fn advance(&mut self) {
         self.has_last_token_info = false;
@@ -166,7 +159,7 @@ fn is_leftmost_jsx_tag_name(node: P<Node>) -> bool {
     .is_some()
 }
 
-impl FormattingScanner {
+impl FormattingScanner<'_> {
     // scanner.go:144
     fn should_rescan_jsx_text(&self, node: P<Node>) -> bool {
         if ast::is_jsx_text(node) {
@@ -226,7 +219,7 @@ fn fix_token_kind(mut token_info: TokenInfo, container: P<Node>) -> TokenInfo {
     token_info
 }
 
-impl FormattingScanner {
+impl FormattingScanner<'_> {
     // scanner.go:196
     pub(crate) fn read_token_info(&mut self, n: P<Node>) -> TokenInfo {
         assert!(self.is_on_token());

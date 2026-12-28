@@ -1508,7 +1508,6 @@ pub struct Checker {
     pub(crate) marked_assignment_symbol_links: LinkStore<Symbol, MarkedAssignmentSymbolLinks>,
     pub(crate) symbol_container_links: LinkStore<Symbol, ContainingSymbolLinks>,
     pub(crate) source_file_links: LinkStore<SourceFile, SourceFileLinks>,
-    pub(crate) reg_exp_scanner: Option<Box<Scanner>>,
     pub(crate) pattern_for_type: FxHashMap<P<Type>, P<Node>>,
     // Go `memberLayoutCount`, `memberLayoutCache`, `layoutMembers` and `layoutBaseIndices` (member layouts of
     // classes, interfaces and their references, `resolve_object_type_members`).
@@ -2088,7 +2087,6 @@ pub fn new_checker(program: std::sync::Arc<dyn Program>) -> Box<Checker> {
         marked_assignment_symbol_links: LinkStore::default(),
         symbol_container_links: LinkStore::default(),
         source_file_links: LinkStore::default(),
-        reg_exp_scanner: None,
         pattern_for_type: FxHashMap::default(),
         member_layout_count: 0,
         member_layout_cache: crate::basedmap::Based::default(),
@@ -2675,7 +2673,6 @@ impl Checker {
             marked_assignment_symbol_links: base.marked_assignment_symbol_links.fork(),
             symbol_container_links: base.symbol_container_links.fork(),
             source_file_links: base.source_file_links.fork(),
-            reg_exp_scanner: None,
             pattern_for_type: base.pattern_for_type.clone(),
             member_layout_count: base.member_layout_count,
             member_layout_cache: base.member_layout_cache.fork(),

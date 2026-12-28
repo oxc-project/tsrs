@@ -1695,7 +1695,8 @@ pub fn get_children_from_non_jsdoc_node(node: P<Node>, source_file: P<SourceFile
     let mut children: Vec<P<Node>> = Vec::new();
     let mut pos = node.pos().expect_source("parsed nodes have source positions");
     for child in child_nodes {
-        let mut scanner = scanner::get_scanner_for_source_file(source_file, pos);
+        let storage = scanner::TokenStorage::default();
+        let mut scanner = storage.scanner_for_source_file(&source_file, pos);
         while pos < child.pos().expect_source("parsed nodes have source positions") {
             let token = scanner.token();
             let token_full_start = scanner.token_full_start();
@@ -1713,7 +1714,8 @@ pub fn get_children_from_non_jsdoc_node(node: P<Node>, source_file: P<SourceFile
         children.push(child);
         pos = child.end().expect_source("parsed nodes have source positions");
     }
-    let mut scanner = scanner::get_scanner_for_source_file(source_file, pos);
+    let storage = scanner::TokenStorage::default();
+    let mut scanner = storage.scanner_for_source_file(&source_file, pos);
     while pos < node.end().expect_source("parsed nodes have source positions") {
         let token = scanner.token();
         let token_full_start = scanner.token_full_start();

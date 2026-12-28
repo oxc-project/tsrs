@@ -93,6 +93,7 @@ fn format_span(
     let enclosing_node = find_enclosing_node(span, file);
     let opts = get_format_code_settings_from_context(ctx);
 
+    let storage = tsrs_scanner::TokenStorage::default();
     let mut worker = new_format_span_worker(
         ctx,
         span,
@@ -104,6 +105,7 @@ fn format_span(
         file,
     );
     new_formatting_scanner(
+        &storage,
         file.text(),
         file.language_variant(),
         get_scan_start_position(enclosing_node, span, file),
@@ -127,6 +129,7 @@ pub fn format_node_given_indentation(
         0,
         u32::try_from(file.text().len()).expect("formatted text exceeds supported source length"),
     );
+    let storage = tsrs_scanner::TokenStorage::default();
     let mut worker = new_format_span_worker(
         ctx,
         text_range,
@@ -138,6 +141,7 @@ pub fn format_node_given_indentation(
         file,
     );
     new_formatting_scanner(
+        &storage,
         file.text(),
         language_variant,
         text_range.pos().expect_source("formatting ranges have source positions"),

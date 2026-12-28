@@ -127,10 +127,9 @@ fn needs_parentheses_at_start_of_expression(
     mutated_node: P<Node>,
     expr: P<Node>,
 ) -> bool {
-    let mut scanner = tsrs_scanner::get_scanner_for_source_file(
-        source_file,
-        expr.pos().expect_source("parsed lint node"),
-    );
+    let storage = tsrs_scanner::TokenStorage::default();
+    let mut scanner =
+        storage.scanner_for_source_file(&source_file, expr.pos().expect_source("parsed lint node"));
     let first_token = scanner.token();
     if utils::is_start_of_arrow_function_body_needing_parentheses(
         source_file,

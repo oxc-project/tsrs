@@ -146,23 +146,17 @@ impl Checker {
         let source_file = ast::get_source_file_of_node(node).unwrap();
         if !Self::has_parse_diagnostics(source_file) {
             let mut last_error: Option<P<Diagnostic>> = None;
-            if self.reg_exp_scanner.is_none() {
-                self.reg_exp_scanner = Some(Box::new(Scanner::new()));
-            }
-            let mut s = self.reg_exp_scanner.take().unwrap();
+            let storage = tsrs_scanner::TokenStorage::default();
+            let mut s = storage.scanner(source_file.text());
             s.set_script_target(self.language_version);
             s.set_language_variant(source_file.language_variant());
             s.set_on_error(true);
-            s.set_text(source_file.text());
             s.reset_token_state(node.pos().expect_source("parsed nodes have source positions"));
             s.scan();
             on_reg_exp_scanner_errors(self, &mut s, source_file, &mut last_error);
             let token_is_regular_expression_literal =
                 s.re_scan_slash_token(true) == Kind::RegularExpressionLiteral;
             on_reg_exp_scanner_errors(self, &mut s, source_file, &mut last_error);
-            s.set_text("");
-            s.set_on_error(false);
-            self.reg_exp_scanner = Some(s);
             assert!(token_is_regular_expression_literal);
             return last_error.is_some();
         }

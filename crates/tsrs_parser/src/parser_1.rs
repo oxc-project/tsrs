@@ -99,7 +99,7 @@ bitflags! {
 }
 
 pub struct Parser {
-    pub(crate) scanner: Scanner,
+    pub(crate) scanner: Scanner<'static>,
     pub(crate) factory: NodeFactory,
 
     opts: SourceFileParseOptions,
@@ -168,13 +168,22 @@ struct MemberProbeBatch {
     region: tsrs_core::arena::Region,
 }
 
+// Cooked tokens can become AST fields. Use the same allocation target as the nodes.
+struct ParserTokens;
+
+impl scanner::TokenAllocator for ParserTokens {
+    fn copy(&self, value: &str) -> &str {
+        alloc_str(value)
+    }
+}
+
 pub fn new_parser() -> Parser {
     new_parser_with(NodeFactory::default())
 }
 
 fn new_parser_with(factory: NodeFactory) -> Parser {
     Parser {
-        scanner: Scanner::new(),
+        scanner: Scanner::new(&ParserTokens),
         factory,
         opts: SourceFileParseOptions::default(),
         source_text: "",
@@ -640,7 +649,7 @@ impl Parser {
 
 #[derive(Clone, Copy)]
 pub struct ParserState {
-    scanner_state: ScannerState,
+    scanner_state: ScannerState<'static>,
     context_flags: NodeFlags,
     diagnostics_len: usize,
     js_diagnostics_len: usize,

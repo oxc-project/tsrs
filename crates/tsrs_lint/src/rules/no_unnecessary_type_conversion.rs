@@ -134,10 +134,9 @@ fn needs_start_of_statement_or_arrow_parens(
     node: P<Node>,
     inner: P<Node>,
 ) -> bool {
-    let mut scanner = tsrs_scanner::get_scanner_for_source_file(
-        source_file,
-        inner.pos().expect_source("parsed lint node"),
-    );
+    let storage = tsrs_scanner::TokenStorage::default();
+    let mut scanner = storage
+        .scanner_for_source_file(&source_file, inner.pos().expect_source("parsed lint node"));
     let first_token = scanner.token();
     let statement_start_token = match first_token {
         Kind::AsyncKeyword

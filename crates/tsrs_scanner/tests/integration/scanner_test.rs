@@ -1,8 +1,51 @@
 use tsrs_ast::Kind;
-use tsrs_core::{alloc_str, stringutil};
+use tsrs_core::stringutil;
 
-use tsrs_scanner::Scanner;
+use tsrs_scanner::TokenStorage;
 use tsrs_scanner::utilities::normalize_jsdoc_type_source_text;
+
+#[test]
+fn borrowed_scanner_keeps_values_in_its_own_storage() {
+    let source = String::from(r#"name "a\nb" 1_234 0xff 1_2n"#);
+    let storage = TokenStorage::default();
+    let target = tsrs_core::arena::Region::new(4096);
+    let (literal, number, bigint) = {
+        let _scope = target.enter();
+        let before = target.used_bytes();
+        let mut scanner = storage.scanner(&source);
+        assert_eq!(scanner.scan(), Kind::Identifier);
+        assert_eq!(scanner.token_value().as_ptr(), source.as_ptr());
+        assert_eq!(scanner.scan(), Kind::StringLiteral);
+        let position = scanner.mark();
+        let literal = scanner.token_value();
+        assert_eq!(scanner.scan(), Kind::NumericLiteral);
+        let number = scanner.token_value();
+        scanner.rewind(position);
+        assert_eq!(scanner.token_value(), literal);
+        scanner.reset();
+        scanner.set_text(&source[source.find("0xff").unwrap()..]);
+        assert_eq!(scanner.scan(), Kind::NumericLiteral);
+        assert_eq!(scanner.token_value(), "255");
+        assert_eq!(scanner.scan(), Kind::BigIntLiteral);
+        let bigint = scanner.token_value();
+        assert_eq!(target.used_bytes(), before);
+        (literal, number, bigint)
+    };
+    drop(target);
+    assert_eq!((literal, number, bigint), ("a\nb", "1234", "12n"));
+}
+
+#[test]
+fn borrowed_scan_can_end_inside_a_character() {
+    let text = String::from("abcπ");
+    let storage = TokenStorage::default();
+    let mut scanner = storage.scanner(&text);
+    scanner.set_text_with_end(&text, 4);
+    assert_eq!(scanner.scan(), Kind::Identifier);
+    assert_eq!(scanner.token_value(), "abc");
+    scanner.scan();
+    assert_eq!(scanner.token_text(), "\u{fffd}");
+}
 
 #[test]
 fn comment_ranges_accept_a_borrowed_buffer() {
@@ -19,8 +62,8 @@ fn comment_ranges_accept_a_borrowed_buffer() {
 
 #[test]
 fn test_scan_source_keyword() {
-    let mut scanner = Scanner::new();
-    scanner.set_text("source sourceValue");
+    let storage = TokenStorage::default();
+    let mut scanner = storage.scanner("source sourceValue");
     assert_eq!(scanner.scan(), Kind::SourceKeyword);
     assert_eq!(tsrs_scanner::token_to_string(Kind::SourceKeyword), "source");
     assert_eq!(tsrs_scanner::string_to_token("source"), Kind::SourceKeyword);
@@ -30,20 +73,22 @@ fn test_scan_source_keyword() {
 
 #[test]
 fn ascii_identifier_boundaries() {
-    let mut scanner = Scanner::new();
+    let storage = TokenStorage::default();
     for (prefix, kind) in [("", Kind::Identifier), ("#", Kind::PrivateIdentifier)] {
         // The scanner consumes the first letter before scanning 32-byte batches.
         for len in [1, 32, 33, 34, 65] {
             let name = format!("{prefix}{}", "a".repeat(len));
             for (suffix, value) in [("", ""), ("π", "π"), (r"\u03c0", "π")] {
-                let source = alloc_str(&format!("{name}{suffix};"));
-                scanner.set_text(source);
+                let source = format!("{name}{suffix};");
+                let mut scanner = storage.scanner(&source);
                 assert_eq!(scanner.scan(), kind, "{source}");
                 assert_eq!(scanner.token_value(), format!("{name}{value}"), "{source}");
                 assert_eq!(scanner.token_end() as usize, source.len() - 1, "{source}");
                 assert_eq!(scanner.scan(), Kind::SemicolonToken, "{source}");
             }
-            scanner.set_text_with_end(alloc_str(&format!("{name}π")), name.len() as u32);
+            let text = format!("{name}π");
+            let mut scanner = storage.scanner("");
+            scanner.set_text_with_end(&text, name.len() as u32);
             assert_eq!(scanner.scan(), kind);
             assert_eq!(scanner.token_value(), name);
             assert_eq!(scanner.scan(), Kind::EndOfFile);
@@ -55,8 +100,8 @@ fn ascii_identifier_boundaries() {
 fn cooked_tokens_survive_buffer_growth_and_rewind() {
     let tail = "🦀".repeat(2048);
     let text = format!(r#"#\u0061b\u03c0 "\n{tail}" `\u03c0!` 1_234"#);
-    let mut scanner = Scanner::new();
-    scanner.set_text(alloc_str(&text));
+    let storage = TokenStorage::default();
+    let mut scanner = storage.scanner(&text);
     assert_eq!(scanner.scan(), Kind::PrivateIdentifier);
     let identifier = scanner.mark();
     assert_eq!(scanner.token_value(), "#abπ");
@@ -76,8 +121,8 @@ fn cooked_tokens_survive_buffer_growth_and_rewind() {
 
 #[test]
 fn test_scan_string_preserves_lone_surrogates() {
-    let mut s = Scanner::new();
-    s.set_text(r#""🦀퟿\ud800\ud801🦀""#);
+    let storage = TokenStorage::default();
+    let mut s = storage.scanner(r#""🦀퟿\ud800\ud801🦀""#);
     assert_eq!(s.scan(), Kind::StringLiteral);
     let expected = String::from("🦀")
         + &stringutil::encode_js_string_rune(0xD7FF)
@@ -128,8 +173,8 @@ fn test_normalize_jsdoc_type_source_text() {
 
 #[test]
 fn test_mark_rewind_restores_token_and_comment_directives() {
-    let mut s = Scanner::new();
-    s.set_text("a // @ts-ignore\nb /* @ts-expect-error */ c");
+    let storage = TokenStorage::default();
+    let mut s = storage.scanner("a // @ts-ignore\nb /* @ts-expect-error */ c");
     assert_eq!(s.scan(), Kind::Identifier);
     let state = s.mark();
     assert_eq!(s.scan(), Kind::Identifier);
@@ -147,7 +192,8 @@ fn test_mark_rewind_restores_token_and_comment_directives() {
 
 #[test]
 fn test_saved_state_preserves_directives_across_text_changes() {
-    let mut s = Scanner::new();
+    let storage = TokenStorage::default();
+    let mut s = storage.scanner("");
     let text = "// @ts-ignore\na /* @ts-expect-error */ b";
     s.set_text(text);
     assert_eq!(s.scan(), Kind::Identifier);
@@ -189,16 +235,16 @@ fn test_comment_directives_scale_linearly() {
         source.push_str("// @ts-ignore -- note\n");
         source.push_str("values.push(0);\n");
     }
-    let mut s = Scanner::new();
-    s.set_text(alloc_str(&source));
+    let storage = TokenStorage::default();
+    let mut s = storage.scanner(&source);
     while s.scan() != Kind::EndOfFile {}
     assert_eq!(s.comment_directives().len(), 75000);
 }
 
 #[test]
 fn test_errors_are_buffered_in_report_order() {
-    let mut s = Scanner::new();
-    s.set_text("'abc\n1__2");
+    let storage = TokenStorage::default();
+    let mut s = storage.scanner("'abc\n1__2");
     s.set_on_error(true);
     assert_eq!(s.scan(), Kind::StringLiteral);
     let errors = s.take_errors();
@@ -374,9 +420,9 @@ fn test_reg_exp_literal_replacement_character_in_class_range() {
     ];
 
     for (name, text) in tests {
-        let mut s = Scanner::new();
+        let storage = TokenStorage::default();
+        let mut s = storage.scanner(&text);
         s.set_on_error(true);
-        s.set_text(alloc_str(&text));
         let mut codes = Vec::new();
         loop {
             let mut tok = s.scan();
@@ -402,8 +448,8 @@ fn resetting_before_a_list_terminator_clears_cooked_text() {
     for (source, terminator) in
         [(r#""x\ny"}next"#, Kind::CloseBraceToken), (r#""x\ny""#, Kind::EndOfFile)]
     {
-        let mut scanner = Scanner::new();
-        scanner.set_text(source);
+        let storage = TokenStorage::default();
+        let mut scanner = storage.scanner(source);
         assert_eq!(scanner.scan(), Kind::StringLiteral);
         assert_eq!(scanner.token_value(), "x\ny");
         scanner.reset_token_state(scanner.token_end());

@@ -533,7 +533,8 @@ pub fn group_by_newline_contiguous(
     source_file: P<SourceFile>,
     decls: &[P<Node>],
 ) -> Vec<Vec<P<Node>>> {
-    let mut s = scanner::Scanner::new();
+    let storage = scanner::TokenStorage::default();
+    let mut s = storage.scanner("");
     s.set_skip_trivia(false); // Must not skip trivia to detect newlines
     let mut groups: Vec<Vec<P<Node>>> = Vec::new();
     let mut current_group: Vec<P<Node>> = Vec::new();

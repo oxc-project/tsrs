@@ -39,7 +39,8 @@ fn remove_void_keyword(context: &RuleContext<'_>, node: P<Node>, argument: P<Nod
         return vec![Fix { range: keyword, text: String::new() }];
     }
 
-    let mut scanner = tsrs_scanner::get_scanner_for_source_file(context.source_file, argument_pos);
+    let storage = tsrs_scanner::TokenStorage::default();
+    let mut scanner = storage.scanner_for_source_file(&context.source_file, argument_pos);
     let mut first_token = scanner.token();
     if first_token == Kind::AsyncKeyword
         && scanner.scan() == Kind::FunctionKeyword

@@ -23,7 +23,8 @@ pub(crate) fn get_last_child(node: P<Node>, source_file: P<SourceFile>) -> Optio
         None => node.pos().expect_source("parsed nodes have source positions"),
     };
     let mut last_token: Option<P<Node>> = None;
-    let mut scanner = scanner::get_scanner_for_source_file(source_file, token_start_pos);
+    let storage = scanner::TokenStorage::default();
+    let mut scanner = storage.scanner_for_source_file(&source_file, token_start_pos);
     let mut start_pos = token_start_pos;
     while start_pos < node.end().expect_source("parsed nodes have source positions") {
         let token_kind = scanner.token();
@@ -116,8 +117,9 @@ pub(crate) fn get_first_token(node: P<Node>, source_file: P<SourceFile>) -> Opti
         Some(c) => c.pos().expect_source("parsed children have source positions"),
         None => node.end().expect_source("parsed nodes have source positions"),
     };
-    let scanner = scanner::get_scanner_for_source_file(
-        source_file,
+    let storage = scanner::TokenStorage::default();
+    let scanner = storage.scanner_for_source_file(
+        &source_file,
         node.pos().expect_source("parsed nodes have source positions"),
     );
     let mut first_token: Option<P<Node>> = None;

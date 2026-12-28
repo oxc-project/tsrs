@@ -92,7 +92,7 @@ ended at. A description is published only if the anchor resolves back to the sam
 Not copied: everything else the computation would have done in the importer. The types of the declarations it went
 through (they are computed, or imported, when the importer needs them), node and symbol links of the initializer,
 resolved signatures of its calls, relation, instantiation and flow caches, intermediate types, instantiation counts.
-The store is keyed by (program, declaration), one program at a time (`join`).
+Each program version has its own store keyed by declaration and result kind. Its last checker releases the store.
 
 ## 4. Type ids and creation order
 
@@ -127,9 +127,8 @@ subtree boundaries in the publisher's log and checked in the importer.
 
 ## 5. The prototype
 
-- `join` (checker creation): mode from the environment, off under Go-compatible history; the first checker of a
-  program after the previous program's checkers are gone empties the store; a second program alive at the same time
-  runs without sharing.
+- `join` (checker creation): mode from the environment, off under Go-compatible history. Each checker joins
+  its program's store through a weak reference. Concurrent programs have independent stores.
 - `shared_results_enter` (before `getTypeOfVariableOrParameterOrProperty`'s worker, eligible declarations only):
   import if the store has a description, the mode is on and the symbol's type is not being resolved on this
   checker's stack; otherwise open the frame and save the counters.

@@ -36,6 +36,50 @@ fn checker_program(source: &str) -> Arc<tsrs_compiler::Program> {
 }
 
 #[test]
+fn shared_results_follow_the_last_checker_of_each_program_version() {
+    use tsrs_checker::{Checker, new_checker};
+
+    const CHILD: &str = "TSRS_SHARED_RESULTS_LIFETIME_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "checker_test::shared_results_follow_the_last_checker_of_each_program_version",
+            ])
+            .env(CHILD, "1")
+            .env("TSRS_SHARED_RESULTS", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
+        assert!(stdout.contains("1 passed;"), "{stdout}");
+        return;
+    }
+    tsrs_core::compat::set_go_compatible_history(false);
+
+    let first = checker_program("export const a = 1");
+    let second = checker_program("export const a = 'two'");
+    let a = first.checker_host();
+    let b = second.checker_host();
+    let count = |host: &dyn tsrs_checker::Program| host.shared_results().unwrap().active_checkers();
+    Checker::note_shared_results_checker_count(a.as_ref(), 2);
+    Checker::note_shared_results_checker_count(b.as_ref(), 2);
+    let left = new_checker(Arc::clone(&a));
+    let right = new_checker(first.checker_host());
+    let other = new_checker(Arc::clone(&b));
+    assert_eq!((count(a.as_ref()), count(b.as_ref())), (2, 1));
+    drop(left);
+    assert_eq!(count(a.as_ref()), 1);
+    drop(right);
+    assert_eq!((count(a.as_ref()), count(b.as_ref())), (0, 1));
+    Checker::note_shared_results_checker_count(a.as_ref(), 1);
+    let _single = new_checker(Arc::clone(&a));
+    assert_eq!(count(a.as_ref()), 0);
+    drop(other);
+    assert_eq!(count(b.as_ref()), 0);
+}
+
+#[test]
 fn checker_moved_out_of_a_pool_retains_its_region_until_drop() {
     let program = checker_program("export const a = 1");
     let owner = Arc::downgrade(&program);

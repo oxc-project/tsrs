@@ -150,6 +150,7 @@ mod infermemo;
 mod keyofmemo;
 mod relater_2;
 mod sharedresults;
+pub use sharedresults::SharedResults;
 mod unioncache;
 mod uniontrace;
 pub(crate) use flow::*;

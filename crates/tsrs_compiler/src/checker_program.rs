@@ -11,6 +11,10 @@ use tsrs_tsoptions::{ParsedCommandLine, SourceOutputAndProjectReference};
 use crate::program::Program;
 
 impl tsrs_checker::Program for Program {
+    fn shared_results(&self) -> Option<&tsrs_checker::SharedResults> {
+        Some(&self.shared_results)
+    }
+
     fn options(&self) -> P<CompilerOptions> {
         Program::options(self)
     }

@@ -8,6 +8,11 @@ pub use tsrs_tsoptions::{ParsedCommandLine, SourceOutputAndProjectReference};
 /// Go `checker.Program` (plus the `modulespecifiers.ModuleSpecifierGenerationHost` methods the checker calls).
 /// `ast.HasFileName` parameters are `P<SourceFile>`.
 pub trait Program: Send + Sync {
+    /// A distinct sharing scope for this program version, if it has a checker pool.
+    fn shared_results(&self) -> Option<&SharedResults> {
+        None
+    }
+
     fn options(&self) -> P<CompilerOptions>;
     fn source_files(&self) -> &[P<SourceFile>];
     fn bind_source_files(&self);

@@ -17,7 +17,7 @@
 //!   (flowmemo.rs). If the frame saw no transient state older than itself (an in-progress or circular resolution, a
 //!   resolving signature, a loop label, a `flowTypeCache` entry), and the computation added no diagnostic, met no
 //!   circularity and reported no TS2590, the result is a function of the program, not of this checker's history. It
-//!   is described in post order (`Desc`) and put in a process-wide store keyed by the program and the declaration.
+//!   is described in post order (`Desc`) and put in the program's store keyed by declaration.
 //!   Even a diagnostic in the declaration's own file prevents sharing. An importer could cache a
 //!   caller's type before checking that file and skip the computation that reports the error.
 //! - **Diagnostics the importer skips.** A clean computation can still use a cached type whose
@@ -42,8 +42,8 @@
 //! compare).
 
 use crate::*;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SharedResultsMode {
@@ -75,23 +75,34 @@ fn configured_mode() -> SharedResultsMode {
     })
 }
 
-/// The program whose checkers use the store, and how many of them are alive (`join`).
-static ACTIVE: Mutex<(usize, usize)> = Mutex::new((0, 0));
-
-/// The program whose checker pool has a single checker (`Checker::note_shared_results_checker_count`), 0 if none.
-static ONE_CHECKER_PROGRAM: AtomicUsize = AtomicUsize::new(0);
-
-fn program_addr(program: &dyn Program) -> usize {
-    std::ptr::from_ref(program).cast::<()>() as usize
+/// A program version's shared declaration results.
+///
+/// The program holds a weak reference so the last checker releases the descriptions
+/// and their graph handles. A single-checker pool disables sharing at startup.
+pub struct SharedResults {
+    store: Mutex<Option<Weak<Store>>>,
 }
 
-/// Held by a checker that uses the store; dropping the last one lets the next program start with an empty store.
-pub struct Guard;
+impl Default for SharedResults {
+    fn default() -> Self {
+        Self { store: Mutex::new(Some(Weak::new())) }
+    }
+}
 
-impl Drop for Guard {
-    fn drop(&mut self) {
-        let mut active = ACTIVE.lock().unwrap();
-        active.1 -= 1;
+impl SharedResults {
+    /// Number of checkers currently sharing results for this version.
+    pub fn active_checkers(&self) -> usize {
+        self.store.lock().unwrap().as_ref().map_or(0, Weak::strong_count)
+    }
+
+    fn join(&self) -> Option<Arc<Store>> {
+        let mut slot = self.store.lock().unwrap();
+        let weak = slot.as_mut()?;
+        Some(weak.upgrade().unwrap_or_else(|| {
+            let store = Arc::new(Store { shards: std::array::from_fn(|_| Mutex::default()) });
+            *weak = Arc::downgrade(&store);
+            store
+        }))
     }
 }
 
@@ -111,12 +122,11 @@ pub struct Track {
     cross_file: Vec<P<Diagnostic>>,
     /// Files with a report we cannot forward. Publication resumes once all are collected.
     earlier_files: Vec<P<SourceFile>>,
-    /// Keeps this checker's program the store's while the checker lives; held for its drop.
-    _guard: Option<Guard>,
+    store: Option<Arc<Store>>,
 }
 
 impl Track {
-    fn boxed(guard: Option<Guard>) -> Box<Self> {
+    fn boxed(store: Option<Arc<Store>>) -> Box<Self> {
         Box::new(Self {
             events: 0,
             resolving_calls: Vec::new(),
@@ -124,36 +134,21 @@ impl Track {
             loop_serial: u32::MAX,
             cross_file: Vec::new(),
             earlier_files: Vec::new(),
-            _guard: guard,
+            store,
         })
     }
 }
 
-/// The mode for a checker of `program` created now, and the bookkeeping it keeps while it lives. One program at a time
-/// uses the store, which is keyed by declaration addresses: the first checker of a program after every checker of
-/// the previous one is gone empties it; a checker of a second program alive at the same time gets `Off`. Checkers
-/// that are never dropped keep their program's store, so later programs in the process run without sharing.
+/// Only checkers for the same live program version can exchange descriptions.
 pub fn join(program: &dyn Program) -> (SharedResultsMode, Box<Track>) {
     let mode = configured_mode();
-    let addr = program_addr(program);
-    // Relaxed: the pool sets it before it creates the program's checkers.
-    if tsrs_core::compat::go_compatible_history()
-        || mode == SharedResultsMode::Off
-        || ONE_CHECKER_PROGRAM.load(Ordering::Relaxed) == addr
+    if mode != SharedResultsMode::Off
+        && !tsrs_core::compat::go_compatible_history()
+        && let Some(store) = program.shared_results().and_then(SharedResults::join)
     {
-        return (SharedResultsMode::Off, Track::boxed(None));
+        return (mode, Track::boxed(Some(store)));
     }
-    let mut active = ACTIVE.lock().unwrap();
-    if active.1 == 0 {
-        for shard in &store().shards {
-            shard.lock().unwrap().clear();
-        }
-        active.0 = addr;
-    } else if active.0 != addr {
-        return (SharedResultsMode::Off, Track::boxed(None));
-    }
-    active.1 += 1;
-    (mode, Track::boxed(Some(Guard)))
+    (SharedResultsMode::Off, Track::boxed(None))
 }
 
 fn log_on() -> bool {
@@ -227,27 +222,20 @@ enum Entry {
 
 const SHARDS: usize = 64;
 
-type Shard = Mutex<FxHashMap<(usize, usize), Entry>>;
+type Shard = Mutex<FxHashMap<usize, Entry>>;
 
 struct Store {
-    shards: Vec<Shard>,
-}
-
-fn store() -> &'static Store {
-    static STORE: OnceLock<Store> = OnceLock::new();
-    STORE.get_or_init(|| Store {
-        shards: std::iter::repeat_with(|| Mutex::new(FxHashMap::default())).take(SHARDS).collect(),
-    })
+    shards: [Shard; SHARDS],
 }
 
 impl Store {
-    fn shard(&self, key: (usize, usize)) -> &Shard {
-        &self.shards[(key.1 >> 3).wrapping_mul(0x9E37_79B9) % SHARDS]
+    fn shard(&self, key: usize) -> &Shard {
+        &self.shards[(key >> 3).wrapping_mul(0x9E37_79B9) % SHARDS]
     }
-    fn get(&self, key: (usize, usize)) -> Option<Entry> {
+    fn get(&self, key: usize) -> Option<Entry> {
         self.shard(key).lock().unwrap().get(&key).cloned()
     }
-    fn put(&self, key: (usize, usize), entry: Entry) {
+    fn put(&self, key: usize, entry: Entry) {
         self.shard(key).lock().unwrap().entry(key).or_insert(entry);
     }
 }
@@ -293,7 +281,7 @@ pub enum SharedEnter {
 pub struct Pending {
     declaration: P<Node>,
     decl_file: P<SourceFile>,
-    key: (usize, usize),
+    key: usize,
     found: Option<Entry>,
     before: Effects,
     events_before: u8,
@@ -404,9 +392,12 @@ impl Checker {
     }
 
     /// `tag` 0 is the type of a variable, 1 the return type of a function (declarations are at least 2-byte aligned).
-    fn shared_results_key(&self, declaration: P<Node>, tag: usize) -> (usize, usize) {
-        // One program at a time uses the store (`join`); the program is in the key as a second guard.
-        (std::ptr::from_ref(self.program.as_ref()).cast::<()>() as usize, declaration.addr() | tag)
+    fn shared_results_key(declaration: P<Node>, tag: usize) -> usize {
+        declaration.addr() | tag
+    }
+
+    fn shared_results_store(&self) -> &Store {
+        self.shared_track.store.as_deref().expect("sharing enabled without a store")
     }
 
     /// What `shared_results_exit` needs after the worker computes the result of an eligible declaration.
@@ -414,7 +405,7 @@ impl Checker {
         &mut self,
         declaration: P<Node>,
         decl_file: P<SourceFile>,
-        key: (usize, usize),
+        key: usize,
         found: Option<Entry>,
     ) -> SharedEnter {
         let before = self.shared_results_effects();
@@ -453,8 +444,8 @@ impl Checker {
             },
             None => return SharedEnter::Plain,
         };
-        let key = self.shared_results_key(declaration, 0);
-        let found = store().get(key);
+        let key = Self::shared_results_key(declaration, 0);
+        let found = self.shared_results_store().get(key);
         if self.shared_results == SharedResultsMode::On
             && let Some(Entry::Desc(desc)) = &found
             && !self.shared_results_resolving(symbol)
@@ -494,8 +485,8 @@ impl Checker {
         let Some(decl_file) = self.shared_results_fn_eligible(declaration) else {
             return SharedEnter::Plain;
         };
-        let key = self.shared_results_key(declaration, 1);
-        let found = store().get(key);
+        let key = Self::shared_results_key(declaration, 1);
+        let found = self.shared_results_store().get(key);
         if self.shared_results == SharedResultsMode::On
             && let Some(Entry::Desc(desc)) = &found
         {
@@ -614,12 +605,12 @@ impl Checker {
                 match self.shared_results_describe(t, declaration) {
                     Ok(desc) => {
                         count(if is_fn { &FN_PUBLISHED } else { &PUBLISHED });
-                        store().put(key, Entry::Desc(desc.into()));
+                        self.shared_results_store().put(key, Entry::Desc(desc.into()));
                         Ok(())
                     }
                     Err(reason) => {
                         count(&NOT_DESCRIBABLE);
-                        store().put(key, Entry::No);
+                        self.shared_results_store().put(key, Entry::No);
                         Err(reason)
                     }
                 }
@@ -1079,14 +1070,13 @@ impl Checker {
     /// Records how many checkers `program`'s pool creates. A program with one checker stays out of the store, whatever
     /// the mode: no other checker could import what it publishes. The pool calls it before creating the checkers.
     pub fn note_shared_results_checker_count(program: &dyn Program, count: usize) {
-        let addr = program_addr(program);
-        if count == 1 {
-            // Relaxed: see `join`.
-            ONE_CHECKER_PROGRAM.store(addr, Ordering::Relaxed);
-        } else {
-            // Relaxed: see `join`.
-            let _ =
-                ONE_CHECKER_PROGRAM.compare_exchange(addr, 0, Ordering::Relaxed, Ordering::Relaxed);
+        if let Some(results) = program.shared_results() {
+            let mut slot = results.store.lock().unwrap();
+            if count == 1 {
+                *slot = None;
+            } else {
+                slot.get_or_insert_with(Weak::new);
+            }
         }
     }
 

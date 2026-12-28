@@ -289,6 +289,7 @@ impl<'program> ProgramSource<'program> {
 
 /// Compiler state shared with checkers. It has no owning link to the checker pool.
 pub struct ProgramData {
+    pub(crate) shared_results: tsrs_checker::SharedResults,
     pub(crate) opts: ProgramConfig,
     host: Arc<dyn CompilerHost>,
     resolution_host: Arc<dyn ResolutionHost>,
@@ -747,6 +748,7 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<Arc<Program>, 
     let file_owners = FileOwners::new(&files, processed.base_region.as_ref());
     let host = Arc::clone(&opts.host);
     let mut p = Program::unpublished(ProgramData {
+        shared_results: tsrs_checker::SharedResults::default(),
         opts: opts.program_config(),
         // Go's NewProgram compares paths with the host's case sensitivity (`caseSensitivity`), which has no current
         // directory. So IsGlobalTypingsFile is false when no typings location is set.
@@ -937,6 +939,7 @@ impl Program {
             self.resolution_data.clone_data()
         };
         let mut result = Program::unpublished(ProgramData {
+            shared_results: tsrs_checker::SharedResults::default(),
             opts: self.opts.clone(),
             resolution_host: if self.project_reference_file_mapper.needs_dts_host() {
                 Arc::clone(&self.processed.loader_host)

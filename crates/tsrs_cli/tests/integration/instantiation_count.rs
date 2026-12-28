@@ -52,3 +52,17 @@ fn contextual_index_signature_lookup_instantiates_as_tsgo_does() {
 fn intersection_recursion_identity_walk_instantiates_as_tsgo_does() {
     assert_matches_tsgo("intersection-recursion-identity");
 }
+
+#[test]
+fn recursive_indexed_access_short_circuits_only_in_fast_mode() {
+    let case = "recursive-indexed-access";
+    assert_matches_tsgo(case);
+    for args in [&["--checkerAssignment", "locality"][..], &["--fast", "--checkerAssignment", "go"]]
+    {
+        let (actual, expected) = instantiations(case, args);
+        assert_eq!(actual, expected, "{case} {args:?}");
+    }
+    let (fast, reference) = instantiations(case, &["--fast", "--singleThreaded"]);
+    let count = |line: &str| line.split_whitespace().last().unwrap().parse::<u64>().unwrap();
+    assert!(count(&fast) < count(&reference), "{fast} vs {reference}");
+}

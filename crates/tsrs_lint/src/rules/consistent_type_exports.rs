@@ -170,7 +170,10 @@ impl ConsistentTypeExports {
 
     fn check_star_export(node: P<Node>, context: &mut RuleContext<'_>) {
         let declaration = node.as_export_declaration();
-        let Some(module) = declaration.module_specifier else {
+        // After a parse error, the specifier can be any expression (`export * from foo;`).
+        let Some(module) =
+            declaration.module_specifier.filter(|&module| ast::is_string_literal_like(module))
+        else {
             return;
         };
         if declaration.is_type_only

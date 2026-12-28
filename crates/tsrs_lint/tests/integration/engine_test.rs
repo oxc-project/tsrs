@@ -4,8 +4,9 @@ use std::sync::{Arc, Mutex};
 use rustc_hash::FxHashMap;
 use tsrs_core::P;
 use tsrs_lint::engine::{
-    ConfigHost, find_tsconfig, original_lint_range, without_run_external_code_error,
+    ConfigHost, Options, find_tsconfig, original_lint_range, run, without_run_external_code_error,
 };
+use tsrs_lint::payload::{Config, ConfiguredRule, Payload};
 use tsrs_lint::protocol::Range;
 use tsrs_spanmap::{Kind, Segment};
 use tsrs_vfs::{FS, vfstest, wrapvfs};
@@ -285,4 +286,33 @@ fn ts18068_is_dropped_only_without_run_external_code() {
     let filtered = without_run_external_code_error(vec![ts18068, other], false);
     assert_eq!(filtered.len(), 1);
     assert_eq!(filtered[0].code(), other.code());
+}
+
+// `export * from foo;` is a syntax error whose module specifier is an identifier.
+#[test]
+fn consistent_type_exports_skips_a_specifier_that_is_not_a_string() {
+    let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+    let file = format!("{cwd}/target/lint-bad-specifier/a.ts");
+    let payload = Payload {
+        configs: vec![Config {
+            file_paths: vec![file.clone()],
+            rules: vec![ConfiguredRule {
+                name: "consistent-type-exports".into(),
+                ..Default::default()
+            }],
+        }],
+        source_overrides: std::iter::once((file, "export * from foo;\n".into())).collect(),
+        report_semantic: false,
+        report_syntactic: false,
+    };
+    std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(move || {
+            let mut output = Vec::new();
+            run(&payload, Options::default(), &cwd, &mut output).unwrap();
+            assert!(output.is_empty(), "{}", String::from_utf8_lossy(&output));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }

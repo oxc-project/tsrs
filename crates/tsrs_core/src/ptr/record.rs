@@ -51,8 +51,8 @@ impl<S: Family, A, B> Path<S, (A, B)> {
 
 pub type Variant<S, D> = Path<S, Leaf<D>>;
 
-// No public implementation can supply a tag, change it on an existing
-// record or move a header away from its payload.
+// Only these labels can verify a tag. No public operation can change an
+// existing variant or separate a published header from its payload.
 mod sealed {
     pub trait Label {
         fn with_tag(self, tag: u8) -> Self;
@@ -64,8 +64,8 @@ use sealed::Label;
 /// A shared view into an arena block. Only a completed block can publish one.
 #[repr(C, align(8))]
 pub struct Record<S: Family, H, L> {
-    fields: H,
     label: L,
+    fields: H,
     invariant: PhantomData<fn(S) -> S>,
 }
 
@@ -82,6 +82,13 @@ impl<S: Family, H, L, D> Block<S, H, L, D> {
 }
 
 impl<S: Family, H, L: Label> Record<S, H, L> {
+    /// Compress a transparent view of this allocation. Checking the address
+    /// lets the caller use a safe reference conversion for the wrapper.
+    #[inline]
+    pub fn handle<'a, T>(&'a self, view: &'a T) -> crate::ArenaPtr<'a, T> {
+        crate::ArenaPtr::from_allocation(crate::arena::Allocation::of_record(self, view))
+    }
+
     #[inline]
     pub fn fields(&self) -> &H {
         &self.fields
@@ -99,13 +106,21 @@ impl<S: Family, H, L: Label> Record<S, H, L> {
 
     #[inline]
     pub fn payload<D>(&self, path: Variant<S, D>) -> &D {
-        assert_eq!(self.tag(), path.tag, "wrong record variant");
+        self.try_payload(path).expect("wrong record variant")
+    }
+
+    /// Read the label once when it also decides which representation to use.
+    #[inline]
+    pub fn try_payload<D>(&self, path: Variant<S, D>) -> Option<&D> {
+        if self.tag() != path.tag {
+            return None;
+        }
         let offset = Block::<S, H, L, D>::PAYLOAD_OFFSET;
         let start = std::ptr::from_ref(self).addr();
         #[cfg(compressed_ptrs)]
-        let base = crate::reserve::base();
+        let data = std::ptr::with_exposed_provenance::<D>(start + offset);
         #[cfg(not(compressed_ptrs))]
-        let base = crate::arena::origins::containing(start);
+        let data = crate::arena::origins::containing(start).with_addr(start + offset).cast::<D>();
         // SAFETY: records are published only by Block::allocate[_local].
         // They are the first field of a live Block. Both construction and
         // this check use a path through the same invariant family. A leaf
@@ -113,7 +128,7 @@ impl<S: Family, H, L: Label> Record<S, H, L> {
         // tag identifies exactly D. The reservation or containing slab
         // supplies the provenance of the entire allocation. Its owner
         // outlives this borrow of the header.
-        unsafe { &*base.with_addr(start + offset).cast::<D>() }
+        Some(unsafe { &*data })
     }
 }
 

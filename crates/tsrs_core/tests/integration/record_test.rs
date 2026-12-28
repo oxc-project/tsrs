@@ -31,6 +31,8 @@ fn typed_block_keeps_padded_and_empty_payloads_with_their_headers() {
     assert_eq!(record.label().parent(), Some(parent));
     assert_eq!(*record.fields(), 7);
     assert_eq!(record.tag(), 0);
+    assert_eq!(record.handle(record).addr(), std::ptr::from_ref(record).addr());
+    assert!(empty.try_payload(left).is_none());
     assert_eq!(empty.tag(), 192);
     let (left, right) = Path::<Payloads<'_>, _>::root().split();
     let data = record.payload(left);
@@ -82,4 +84,14 @@ fn changing_link_flags_cannot_change_the_payload_type() {
     record.label().publish(TaggedLink::new(2, PointerPair::Indirect(parent)));
     assert_eq!(record.label().snapshot().indirect(), Some(parent));
     record.label().publish(TaggedLink::new(1 << 31, PointerPair::Direct(None)));
+}
+
+#[test]
+#[should_panic(expected = "addr_eq")]
+fn another_record_cannot_supply_a_transparent_view() {
+    let owner = RecordArena::new(4096);
+    let path = Path::<Payloads<'_>, _>::root().split().0;
+    let record = path.pack(7, Header::new(9, 9, 0), Aligned("hello")).allocate_local(&owner);
+    let other = path.pack(8, Header::new(1, 1, 0), Aligned("world")).allocate_local(&owner);
+    let _ = record.handle(other);
 }

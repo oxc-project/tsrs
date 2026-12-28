@@ -61,10 +61,20 @@ const fn p_layout<T>() -> std::alloc::Layout {
     }
 }
 
-/// A fresh, aligned region or thread allocation. Only `write_value` constructs it.
+/// An aligned arena allocation or a view starting at the same address.
 pub(crate) struct Allocation<'a, T>(&'a T);
 
 impl<'a, T> Allocation<'a, T> {
+    /// Only arena allocations can expose a Record. The view has the same
+    /// address and borrows its own source for the full handle lifetime.
+    #[inline]
+    pub(crate) fn of_record<S: crate::ptr::record::Family, H, L>(
+        record: &'a crate::ptr::record::Record<S, H, L>,
+        view: &'a T,
+    ) -> Self {
+        assert!(std::ptr::addr_eq(record, view));
+        Self(view)
+    }
     #[inline]
     pub(crate) fn get(self) -> &'a T {
         self.0

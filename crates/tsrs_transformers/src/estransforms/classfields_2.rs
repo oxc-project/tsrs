@@ -421,21 +421,12 @@ impl ClassFieldsTransformer {
     pub(crate) fn visit_this_expression(&self, node: P<Node>) -> Option<P<Node>> {
         if self.inside_computed_property_name.get()
             && self.should_transform_this_in_static_initializers.get()
-            && self.lexical_environment.get().is_some_and(|l| l.data.get().is_some())
+            && let Some(data) = self.current_class_data()
         {
             // Don't replace `this` in computed property names for ES-decorated classes.
             // The esDecorator transformer wraps them in an arrow IIFE where `this` already
             // refers to the correct outer scope.
-            if (!self
-                .lexical_environment
-                .get()
-                .unwrap()
-                .data
-                .get()
-                .unwrap()
-                .facts
-                .get()
-                .intersects(classFacts::ClassWasDecorated)
+            if (!data.facts.get().intersects(classFacts::ClassWasDecorated)
                 || self.legacy_decorators)
                 && let Some(class_this) = self.try_get_class_this_no_container()
             {
@@ -447,7 +438,7 @@ impl ClassFieldsTransformer {
                 ast::is_class_static_block_declaration(e)
                     || (ast::is_property_declaration(e) && ast::has_static_modifier(e))
             })
-            && self.lexical_environment.get().is_some_and(|l| l.data.get().is_some())
+            && let Some(data) = self.current_class_data()
         {
             if let Some(class_this) = self.try_get_class_this_no_container() {
                 return Some(class_this);
@@ -455,17 +446,7 @@ impl ClassFieldsTransformer {
             // When the class was decorated with legacy decorators and no class constructor
             // reference is available, the decorator may replace the constructor, so `this`
             // cannot reliably point to the class. Use `(void 0)` instead.
-            if self
-                .lexical_environment
-                .get()
-                .unwrap()
-                .data
-                .get()
-                .unwrap()
-                .facts
-                .get()
-                .intersects(classFacts::ClassWasDecorated)
-                && self.legacy_decorators
+            if data.facts.get().intersects(classFacts::ClassWasDecorated) && self.legacy_decorators
             {
                 return Some(
                     self.factory()
@@ -495,7 +476,7 @@ impl ClassFieldsTransformer {
                     } else {
                         let env = self.get_private_identifier_environment();
                         self.set_private_identifier(
-                            env,
+                            &env,
                             member.name().unwrap(),
                             new_private_identifier_info(PrivateIdentifierKind::Untransformed),
                         );
@@ -532,9 +513,9 @@ impl ClassFieldsTransformer {
                             // Only register as untransformed if it hasn't already been registered
                             // by the first loop (e.g., if esDecorators expanded a private auto-accessor
                             // into a backing field with the same generated name).
-                            if self.get_private_identifier(env, storage_name).is_none() {
+                            if self.get_private_identifier(&env, storage_name).is_none() {
                                 self.set_private_identifier(
-                                    env,
+                                    &env,
                                     storage_name,
                                     new_private_identifier_info(
                                         PrivateIdentifierKind::Untransformed,
@@ -671,10 +652,8 @@ impl ClassFieldsTransformer {
         // (StartVariableEnvironment/EndAndMergeVariableEnvironment) is scoped inside transformConstructorBody.
         // Pre-visiting would hoist variables outside that scope, causing them to appear after field initializers
         // instead of before. Instead, we visit parameters and body separately within the correct scopes.
-        if self.lexical_environment.get().is_none_or(|l| {
-            l.data.get().is_none_or(|d| {
-                !d.facts.get().intersects(classFacts::WillHoistInitializersToConstructor)
-            })
+        if self.current_class_data().is_none_or(|d| {
+            !d.facts.get().intersects(classFacts::WillHoistInitializersToConstructor)
         }) {
             if let Some(constructor) = constructor {
                 return self.visitor().visit_each_child(Some(constructor));
@@ -1114,10 +1093,7 @@ impl ClassFieldsTransformer {
         }
         if let Some(transformed) = transformed
             && ast::has_static_modifier(property)
-            && self
-                .lexical_environment
-                .get()
-                .is_some_and(|l| l.data.get().is_some_and(|d| d.facts.get() != classFacts::None))
+            && self.current_class_data().is_some_and(|d| d.facts.get() != classFacts::None)
         {
             // capture the lexical environment for the member
             self.emit_context().set_original(transformed, property);
@@ -1383,17 +1359,7 @@ impl ClassFieldsTransformer {
         }
         let cache_assignment =
             find_computed_property_name_cache_assignment(&self.emit_context(), name);
-        // Switch to outer lex env for computed property name expressions, matching
-        // Strada reference's onEmitNode behavior for ComputedPropertyName.
-        let saved_lexical_environment = self.lexical_environment.get();
-        let saved_inside_computed_property_name = self.inside_computed_property_name.get();
-        self.inside_computed_property_name.set(true);
-        if let Some(previous) = self.lexical_environment.get().and_then(|l| l.previous) {
-            self.lexical_environment.set(Some(previous));
-        }
-        let expression = self.visitor().visit_node(name.expression()).unwrap();
-        self.lexical_environment.set(saved_lexical_environment);
-        self.inside_computed_property_name.set(saved_inside_computed_property_name);
+        let expression = self.visit_in_enclosing_class(name.expression().unwrap());
         let inner_expression = ast::skip_partially_emitted_expressions(expression);
         let inlinable = is_simple_inlineable_expression(inner_expression);
         let already_transformed = cache_assignment.is_some()
@@ -1420,38 +1386,39 @@ impl ClassFieldsTransformer {
         Some(expression)
     }
 
-    // classfields.go:2910
-    pub(crate) fn start_class_lexical_environment(&self) {
-        self.lexical_environment.set(Some(P::new(ClassLexicalEnv {
-            previous: self.lexical_environment.get(),
-            data: tsrs_core::SharedCell::new(None),
-            private_env: tsrs_core::SharedCell::new(None),
-        })));
-    }
-
-    // classfields.go:2914
-    pub(crate) fn end_class_lexical_environment(&self) {
-        self.lexical_environment.set(self.lexical_environment.get().unwrap().previous);
+    // Both forms of computed name visit the enclosing class, if present.
+    // Remove the current entry while visiting so a nested class may reuse
+    // the stack. No borrow of the stack crosses a call to the visitor.
+    pub(crate) fn visit_in_enclosing_class(&self, expression: P<Node>) -> P<Node> {
+        let saved = {
+            let mut stack = self.class_scopes.borrow_mut();
+            if stack.len() > 1 { stack.pop() } else { None }
+        };
+        let inside = self.inside_computed_property_name.replace(true);
+        let expression = self.visitor().visit_node(Some(expression)).unwrap();
+        self.inside_computed_property_name.set(inside);
+        if let Some(entry) = saved {
+            self.class_scopes.borrow_mut().push(entry);
+        }
+        expression
     }
 
     // classfields.go:2918
-    pub(crate) fn get_class_lexical_environment(&self) -> P<ClassLexicalEnvironment> {
-        assert!(self.lexical_environment.get().is_some());
-        let lex = self.lexical_environment.get().unwrap();
-        if lex.data.get().is_none() {
-            lex.data.set(Some(P::new(ClassLexicalEnvironment::default())));
-        }
-        lex.data.get().unwrap()
+    pub(crate) fn current_class_data(&self) -> Option<Rc<ClassLexicalEnvironment>> {
+        self.class_scopes.borrow().last()?.data.clone()
+    }
+
+    pub(crate) fn get_class_lexical_environment(&self) -> Rc<ClassLexicalEnvironment> {
+        let mut stack = self.class_scopes.borrow_mut();
+        let entry = stack.last_mut().expect("missing class scope");
+        Rc::clone(entry.data.get_or_insert_with(Rc::default))
     }
 
     // classfields.go:2926
-    pub(crate) fn get_private_identifier_environment(&self) -> P<PrivateEnvironment> {
-        assert!(self.lexical_environment.get().is_some());
-        let lex = self.lexical_environment.get().unwrap();
-        if lex.private_env.get().is_none() {
-            lex.private_env.set(Some(P::new(PrivateEnvironment::default())));
-        }
-        lex.private_env.get().unwrap()
+    pub(crate) fn get_private_identifier_environment(&self) -> Rc<PrivateEnvironment> {
+        let mut stack = self.class_scopes.borrow_mut();
+        let entry = stack.last_mut().expect("missing class scope");
+        Rc::clone(entry.private_env.get_or_insert_with(Rc::default))
     }
 
     // classfields.go:2936
@@ -1468,7 +1435,7 @@ impl ClassFieldsTransformer {
         let lex = self.get_class_lexical_environment();
         let env = self.get_private_identifier_environment();
         let is_static = ast::has_static_modifier(node);
-        let previous_info = self.get_private_identifier(env, name);
+        let previous_info = self.get_private_identifier(&env, name);
         let is_valid = !self.is_reserved_private_name(name) && previous_info.is_none();
 
         if is_static {
@@ -1478,7 +1445,7 @@ impl ClassFieldsTransformer {
             }
             let variable_name = self.create_hoisted_variable_for_private_name(name, "");
             self.set_private_identifier(
-                env,
+                &env,
                 name,
                 P::new(PrivateIdentifierInfo {
                     kind: PrivateIdentifierKind::Field,
@@ -1494,7 +1461,7 @@ impl ClassFieldsTransformer {
         } else {
             let weak_map_name = self.create_hoisted_variable_for_private_name(name, "");
             self.set_private_identifier(
-                env,
+                &env,
                 name,
                 P::new(PrivateIdentifierInfo {
                     kind: PrivateIdentifierKind::Field,
@@ -1522,8 +1489,8 @@ impl ClassFieldsTransformer {
     fn add_private_identifier_method_to_environment(
         &self,
         name: P<Node>,
-        lex: P<ClassLexicalEnvironment>,
-        env: P<PrivateEnvironment>,
+        lex: &ClassLexicalEnvironment,
+        env: &PrivateEnvironment,
         is_static: bool,
         is_valid: bool,
     ) {
@@ -1558,8 +1525,8 @@ impl ClassFieldsTransformer {
     fn add_private_identifier_get_accessor_to_environment(
         &self,
         name: P<Node>,
-        lex: P<ClassLexicalEnvironment>,
-        env: P<PrivateEnvironment>,
+        lex: &ClassLexicalEnvironment,
+        env: &PrivateEnvironment,
         is_static: bool,
         is_valid: bool,
         previous_info: Option<P<PrivateIdentifierInfo>>,
@@ -1608,8 +1575,8 @@ impl ClassFieldsTransformer {
     fn add_private_identifier_set_accessor_to_environment(
         &self,
         name: P<Node>,
-        lex: P<ClassLexicalEnvironment>,
-        env: P<PrivateEnvironment>,
+        lex: &ClassLexicalEnvironment,
+        env: &PrivateEnvironment,
         is_static: bool,
         is_valid: bool,
         previous_info: Option<P<PrivateIdentifierInfo>>,
@@ -1659,8 +1626,8 @@ impl ClassFieldsTransformer {
         &self,
         node: P<Node>,
         name: P<Node>,
-        lex: P<ClassLexicalEnvironment>,
-        env: P<PrivateEnvironment>,
+        lex: &ClassLexicalEnvironment,
+        env: &PrivateEnvironment,
         is_static: bool,
         is_valid: bool,
     ) {
@@ -1704,22 +1671,24 @@ impl ClassFieldsTransformer {
         let env = self.get_private_identifier_environment();
         let name = node.name().unwrap();
         let is_static = ast::has_static_modifier(node);
-        let previous_info = self.get_private_identifier(env, name);
+        let previous_info = self.get_private_identifier(&env, name);
         let is_valid = !self.is_reserved_private_name(name) && previous_info.is_none();
 
         if ast::is_auto_accessor_property_declaration(node) {
             self.add_private_identifier_auto_accessor_to_environment(
-                node, name, lex, env, is_static, is_valid,
+                node, name, &lex, &env, is_static, is_valid,
             );
         } else if ast::is_property_declaration(node) {
             self.add_private_identifier_property_declaration_to_environment(node, name);
         } else if ast::is_method_declaration(node) {
-            self.add_private_identifier_method_to_environment(name, lex, env, is_static, is_valid);
+            self.add_private_identifier_method_to_environment(
+                name, &lex, &env, is_static, is_valid,
+            );
         } else if ast::is_get_accessor_declaration(node) {
             self.add_private_identifier_get_accessor_to_environment(
                 name,
-                lex,
-                env,
+                &lex,
+                &env,
                 is_static,
                 is_valid,
                 previous_info,
@@ -1727,8 +1696,8 @@ impl ClassFieldsTransformer {
         } else if ast::is_set_accessor_declaration(node) {
             self.add_private_identifier_set_accessor_to_environment(
                 name,
-                lex,
-                env,
+                &lex,
+                &env,
                 is_static,
                 is_valid,
                 previous_info,
@@ -1739,7 +1708,7 @@ impl ClassFieldsTransformer {
     // classfields.go:3102
     fn set_private_identifier(
         &self,
-        env: P<PrivateEnvironment>,
+        env: &PrivateEnvironment,
         name: P<Node>,
         info: P<PrivateIdentifierInfo>,
     ) {
@@ -1755,7 +1724,7 @@ impl ClassFieldsTransformer {
     // classfields.go:3113
     pub(crate) fn get_private_identifier(
         &self,
-        env: P<PrivateEnvironment>,
+        env: &PrivateEnvironment,
         name: P<Node>,
     ) -> Option<P<PrivateIdentifierInfo>> {
         if self.emit_context().has_auto_generate_info(Some(name)) {
@@ -1853,9 +1822,8 @@ impl ClassFieldsTransformer {
         &self,
         name: P<Node>,
     ) -> Option<P<PrivateIdentifierInfo>> {
-        let mut env = self.lexical_environment.get();
-        while let Some(e) = env {
-            if let Some(private_env) = e.private_env.get()
+        for e in self.class_scopes.borrow().iter().rev() {
+            if let Some(private_env) = &e.private_env
                 && let Some(info) = self.get_private_identifier(private_env, name)
             {
                 if info.kind == PrivateIdentifierKind::Untransformed {
@@ -1863,7 +1831,6 @@ impl ClassFieldsTransformer {
                 }
                 return Some(info);
             }
-            env = e.previous;
         }
         None
     }

@@ -55,9 +55,9 @@ pub struct PrivateIdentifierInfo {
 #[derive(Default)]
 pub struct PrivateEnvironmentData {
     // className is used for prefixing generated variable names.
-    pub(crate) class_name: tsrs_core::SharedCell<Option<P<Node>>>,
+    pub(crate) class_name: Cell<Option<P<Node>>>,
     // weakSetName is used for brand check on private methods.
-    pub(crate) weak_set_name: tsrs_core::SharedCell<Option<P<Node>>>,
+    pub(crate) weak_set_name: Cell<Option<P<Node>>>,
 }
 
 // classfields.go:65
@@ -68,29 +68,27 @@ pub struct PrivateEnvironmentData {
 #[derive(Default)]
 pub struct PrivateEnvironment {
     pub(crate) data: PrivateEnvironmentData,
-    pub(crate) members: tsrs_core::FrozenCell<FxHashMap<String, P<PrivateIdentifierInfo>>>,
-    pub(crate) generated_identifiers:
-        tsrs_core::FrozenCell<FxHashMap<P<Node>, P<PrivateIdentifierInfo>>>,
+    pub(crate) members: RefCell<FxHashMap<String, P<PrivateIdentifierInfo>>>,
+    pub(crate) generated_identifiers: RefCell<FxHashMap<P<Node>, P<PrivateIdentifierInfo>>>,
 }
 
 // classfields.go:72
 // classLexicalEnvironment stores information about the lexical environment of a class.
 #[derive(Default)]
 pub struct ClassLexicalEnvironment {
-    pub(crate) facts: tsrs_core::SharedCell<classFacts>,
+    pub(crate) facts: Cell<classFacts>,
     // classConstructor is used for brand checks on static members, and `this` references in static initializers.
-    pub(crate) class_constructor: tsrs_core::SharedCell<Option<P<Node>>>,
-    pub(crate) class_this: tsrs_core::SharedCell<Option<P<Node>>>,
+    pub(crate) class_constructor: Cell<Option<P<Node>>>,
+    pub(crate) class_this: Cell<Option<P<Node>>>,
     // superClassReference is used for `super` references in static initializers.
-    super_class_reference: tsrs_core::SharedCell<Option<P<Node>>>,
+    super_class_reference: Cell<Option<P<Node>>>,
 }
 
 // classfields.go:82
-// classLexicalEnv is a linked list of class lexical environments.
+#[derive(Default)]
 pub(crate) struct ClassLexicalEnv {
-    pub(crate) previous: Option<P<ClassLexicalEnv>>,
-    pub(crate) data: tsrs_core::SharedCell<Option<P<ClassLexicalEnvironment>>>,
-    pub(crate) private_env: tsrs_core::SharedCell<Option<P<PrivateEnvironment>>>,
+    pub(crate) data: Option<Rc<ClassLexicalEnvironment>>,
+    pub(crate) private_env: Option<Rc<PrivateEnvironment>>,
 }
 
 // classfields.go:88
@@ -116,7 +114,7 @@ pub(crate) struct ClassFieldsTransformer {
     // pendingStatements tracks what computed name expression statements and static property
     // initializers must be emitted at the next execution site, in document order (for decorated classes).
     pub(crate) pending_statements: RefCell<Vec<P<Node>>>,
-    pub(crate) lexical_environment: Cell<Option<P<ClassLexicalEnv>>>,
+    pub(crate) class_scopes: RefCell<Vec<ClassLexicalEnv>>,
     current_class_container: Cell<Option<P<Node>>>,
     pub(crate) current_class_element: Cell<Option<P<Node>>>,
     // classAliases maps class declarations to alias identifiers for substituting class name
@@ -171,7 +169,7 @@ pub(crate) fn new_class_fields_transformer(opts: &TransformOptions) -> Option<Tr
         legacy_decorators: opts.compiler_options.experimental_decorators.is_true(),
         pending_expressions: RefCell::new(Vec::new()),
         pending_statements: RefCell::new(Vec::new()),
-        lexical_environment: Cell::new(None),
+        class_scopes: RefCell::new(Vec::new()),
         current_class_container: Cell::new(None),
         current_class_element: Cell::new(None),
         class_aliases: RefCell::new(FxHashMap::default()),
@@ -342,7 +340,7 @@ impl ClassFieldsTransformer {
         if node.as_source_file().is_declaration_file.get() {
             return node;
         }
-        self.lexical_environment.set(None);
+        self.class_scopes.borrow_mut().clear();
         self.should_transform_private_static_elements_in_file.set(
             self.emit_context()
                 .emit_flags(node)
@@ -534,9 +532,8 @@ impl ClassFieldsTransformer {
             && is_static_property_declaration_or_class_static_block(
                 self.current_class_element.get().unwrap(),
             )
-            && self.lexical_environment.get().is_some_and(|l| l.data.get().is_some())
+            && let Some(data) = self.current_class_data()
         {
-            let data = self.lexical_environment.get().unwrap().data.get().unwrap();
             if data.facts.get().intersects(classFacts::ClassWasDecorated) {
                 return self.visit_invalid_super_property(node);
             }
@@ -872,19 +869,7 @@ impl ClassFieldsTransformer {
         reason = "Visitor branches share an optional node result so sibling branches can remove a node."
     )]
     fn visit_computed_property_name(&self, node: P<Node>) -> Option<P<Node>> {
-        // Computed property names are evaluated in the enclosing scope, not the current class.
-        // Replaces Strada's onEmitNode for ComputedPropertyName which switches to
-        // lexicalEnvironment?.previous. We do this explicitly during transformation.
-        let saved_lexical_environment = self.lexical_environment.get();
-        let saved_inside_computed_property_name = self.inside_computed_property_name.get();
-        self.inside_computed_property_name.set(true);
-        if let Some(previous) = self.lexical_environment.get().and_then(|l| l.previous) {
-            self.lexical_environment.set(Some(previous));
-        }
-        let expression =
-            self.visitor().visit_node(Some(node.as_computed_property_name().expression)).unwrap();
-        self.lexical_environment.set(saved_lexical_environment);
-        self.inside_computed_property_name.set(saved_inside_computed_property_name);
+        let expression = self.visit_in_enclosing_class(node.as_computed_property_name().expression);
         Some(
             self.factory()
                 .update_computed_property_name(node, self.inject_pending_expressions(expression)),
@@ -936,7 +921,7 @@ impl ClassFieldsTransformer {
 
         // leave invalid code untransformed
         let info = self.get_private_identifier(
-            self.get_private_identifier_environment(),
+            &self.get_private_identifier_environment(),
             node.name().unwrap(),
         );
         assert!(info.is_some(), "Undeclared private name for property declaration.");
@@ -1219,7 +1204,7 @@ impl ClassFieldsTransformer {
         if self.should_transform_class_element_to_weak_map(node) {
             // If we are transforming private elements into WeakMap/WeakSet, we should elide the node.
             let info = self.get_private_identifier(
-                self.get_private_identifier_environment(),
+                &self.get_private_identifier_environment(),
                 node.name().unwrap(),
             );
             assert!(info.is_some(), "Undeclared private name for property declaration.");
@@ -1256,10 +1241,8 @@ impl ClassFieldsTransformer {
 
         if self.should_transform_initializers_using_set.get()
             && !ast::has_static_modifier(node)
-            && self.lexical_environment.get().is_some_and(|l| {
-                l.data.get().is_some_and(|d| {
-                    d.facts.get().intersects(classFacts::WillHoistInitializersToConstructor)
-                })
+            && self.current_class_data().is_some_and(|d| {
+                d.facts.get().intersects(classFacts::WillHoistInitializersToConstructor)
             })
         {
             return Some(self.factory().update_property_declaration(
@@ -1369,10 +1352,8 @@ impl ClassFieldsTransformer {
         }
         // When targeting ESNext with useDefineForClassFields: false, auto-accessors are only
         // transformed if the current class will hoist initializers to the constructor.
-        self.lexical_environment.get().is_some_and(|l| {
-            l.data.get().is_some_and(|d| {
-                d.facts.get().intersects(classFacts::WillHoistInitializersToConstructor)
-            })
+        self.current_class_data().is_some_and(|d| {
+            d.facts.get().intersects(classFacts::WillHoistInitializersToConstructor)
         })
     }
 
@@ -1461,9 +1442,8 @@ impl ClassFieldsTransformer {
             && is_static_property_declaration_or_class_static_block(
                 self.current_class_element.get().unwrap(),
             )
-            && self.lexical_environment.get().is_some_and(|l| l.data.get().is_some())
+            && let Some(data) = self.current_class_data()
         {
-            let data = self.lexical_environment.get().unwrap().data.get().unwrap();
             if data.facts.get().intersects(classFacts::ClassWasDecorated) {
                 return self.visit_invalid_super_property(node);
             }
@@ -1526,9 +1506,8 @@ impl ClassFieldsTransformer {
             && is_static_property_declaration_or_class_static_block(
                 self.current_class_element.get().unwrap(),
             )
-            && self.lexical_environment.get().is_some_and(|l| l.data.get().is_some())
+            && let Some(data) = self.current_class_data()
         {
-            let data = self.lexical_environment.get().unwrap().data.get().unwrap();
             if data.facts.get().intersects(classFacts::ClassWasDecorated) {
                 return self.visit_invalid_super_property(node);
             }
@@ -1617,7 +1596,7 @@ impl ClassFieldsTransformer {
                 && is_static_property_declaration_or_class_static_block(
                     self.current_class_element.get().unwrap(),
                 )
-                && self.lexical_environment.get().is_some_and(|l| l.data.get().is_some())
+                && let Some(data) = self.current_class_data()
             {
                 // converts `++super.a` into `(Reflect.set(_baseTemp, "a", (_a = Reflect.get(_baseTemp, "a", _classTemp), _b = ++_a), _classTemp), _b)`
                 // converts `++super[f()]` into `(Reflect.set(_baseTemp, _a = f(), (_b = Reflect.get(_baseTemp, _a, _classTemp), _c = ++_b), _classTemp), _c)`
@@ -1627,7 +1606,6 @@ impl ClassFieldsTransformer {
                 // converts `super[f()]++` into `(Reflect.set(_baseTemp, _a = f(), (_b = Reflect.get(_baseTemp, _a, _classTemp), _c = _b++), _classTemp), _c)`
                 // converts `super.a--` into `(Reflect.set(_baseTemp, "a", (_a = Reflect.get(_baseTemp, "a", _classTemp), _b = _a--), _classTemp), _b)`
                 // converts `super[f()]--` into `(Reflect.set(_baseTemp, _a = f(), (_b = Reflect.get(_baseTemp, _a, _classTemp), _c = _b--), _classTemp), _c)`
-                let data = self.lexical_environment.get().unwrap().data.get().unwrap();
                 if data.facts.get().intersects(classFacts::ClassWasDecorated) {
                     let visited_expr = self.visit_invalid_super_property(operand_skipped).unwrap();
                     if ast::is_prefix_unary_expression(node) {
@@ -1834,10 +1812,8 @@ impl ClassFieldsTransformer {
             && is_static_property_declaration_or_class_static_block(
                 self.current_class_element.get().unwrap(),
             )
-            && self
-                .lexical_environment
-                .get()
-                .is_some_and(|l| l.data.get().is_some_and(|d| d.class_constructor.get().is_some()))
+            && let Some(data) = self.current_class_data()
+            && data.class_constructor.get().is_some()
         {
             // super.x()
             // super[x]()
@@ -1845,7 +1821,7 @@ impl ClassFieldsTransformer {
             // converts `super.f(...)` into `Reflect.get(_baseTemp, "f", _classTemp).call(_classTemp, ...)`
             let invocation = self.factory().new_function_call_call(
                 self.visitor().visit_node(Some(call.expression)).unwrap(),
-                self.lexical_environment.get().unwrap().data.get().unwrap().class_constructor.get(),
+                data.class_constructor.get(),
                 self.visitor().visit_nodes(Some(call.arguments)).unwrap().nodes(),
             );
             self.emit_context().set_original(invocation, node);
@@ -1900,23 +1876,13 @@ impl ClassFieldsTransformer {
             && is_static_property_declaration_or_class_static_block(
                 self.current_class_element.get().unwrap(),
             )
-            && self
-                .lexical_environment
-                .get()
-                .is_some_and(|l| l.data.get().is_some_and(|d| d.class_constructor.get().is_some()))
+            && let Some(data) = self.current_class_data()
+            && data.class_constructor.get().is_some()
         {
             // converts `` super.f`x` `` into `` Reflect.get(_baseTemp, "f", _classTemp).bind(_classTemp)`x` ``
             let invocation = self.factory().new_function_bind_call(
                 self.visitor().visit_node(Some(tt.tag)).unwrap(),
-                self.lexical_environment
-                    .get()
-                    .unwrap()
-                    .data
-                    .get()
-                    .unwrap()
-                    .class_constructor
-                    .get()
-                    .unwrap(),
+                data.class_constructor.get().unwrap(),
                 &[],
             );
             self.emit_context().set_original(invocation, node);
@@ -2123,13 +2089,12 @@ impl ClassFieldsTransformer {
                 && is_static_property_declaration_or_class_static_block(
                     self.current_class_element.get().unwrap(),
                 )
-                && self.lexical_environment.get().is_some_and(|l| l.data.get().is_some())
+                && let Some(data) = self.current_class_data()
             {
                 // super.x = ...
                 // super[x] = ...
                 // super.x += ...
                 // super.x -= ...
-                let data = self.lexical_environment.get().unwrap().data.get().unwrap();
                 if data.facts.get().intersects(classFacts::ClassWasDecorated) {
                     return Some(self.factory().update_binary_expression(
                         node,
@@ -2519,7 +2484,7 @@ impl ClassFieldsTransformer {
         node: P<Node>,
     ) -> Option<P<Node>> {
         let mut facts = classFacts::None;
-        if let Some(data) = self.lexical_environment.get().and_then(|l| l.data.get()) {
+        if let Some(data) = self.current_class_data() {
             facts = data.facts.get();
         }
         if facts.intersects(classFacts::NeedsClassSuperReference) {
@@ -2553,9 +2518,9 @@ impl ClassFieldsTransformer {
     ) -> Option<P<Node>> {
         let saved_current_class_container = self.current_class_container.get();
         let saved_pending_expressions = std::mem::take(&mut *self.pending_expressions.borrow_mut());
-        let saved_lexical_environment = self.lexical_environment.get();
+        let depth = self.class_scopes.borrow().len();
         self.current_class_container.set(Some(node));
-        self.start_class_lexical_environment();
+        self.class_scopes.borrow_mut().push(ClassLexicalEnv::default());
         let original = self.emit_context().most_original(Some(node)).unwrap();
         self.enclosing_class_declarations.borrow_mut().insert(original);
 
@@ -2615,11 +2580,10 @@ impl ClassFieldsTransformer {
 
         let result = visitor(self, node, facts);
         self.enclosing_class_declarations.borrow_mut().remove(&original);
-        self.end_class_lexical_environment();
-        assert_eq!(self.lexical_environment.get(), saved_lexical_environment);
+        self.class_scopes.borrow_mut().pop().expect("missing class scope");
+        assert_eq!(self.class_scopes.borrow().len(), depth);
         self.current_class_container.set(saved_current_class_container);
         *self.pending_expressions.borrow_mut() = saved_pending_expressions;
-        self.lexical_environment.set(saved_lexical_environment);
         result
     }
 }

@@ -22,54 +22,65 @@ pub enum LexicalEntryKind {
 // esdecorator.go:59
 // lexicalEntry represents a single entry in the lexical scope stack used to track
 // nested class declarations and their state during transformation.
-pub(crate) struct LexicalEntry {
+struct LexicalEntry {
     kind: LexicalEntryKind,
-    next: Option<P<LexicalEntry>>,
-    class_info_data: Option<P<ClassInfo>>,
-    saved_pending_expressions: tsrs_core::FrozenCell<Option<Vec<P<Node>>>>,
-    class_this_data: tsrs_core::SharedCell<Option<P<Node>>>,
-    class_super_data: tsrs_core::SharedCell<Option<P<Node>>>,
-    depth: tsrs_core::SharedCell<u32>,
+    class_info_data: Option<Rc<ClassInfo>>,
+    saved_pending_expressions: Option<Vec<P<Node>>>,
+    class_this_data: Option<P<Node>>,
+    class_super_data: Option<P<Node>>,
+    depth: u32,
+}
+
+impl LexicalEntry {
+    fn new(kind: LexicalEntryKind) -> Self {
+        Self {
+            kind,
+            class_info_data: None,
+            saved_pending_expressions: None,
+            class_this_data: None,
+            class_super_data: None,
+            depth: 0,
+        }
+    }
 }
 
 // esdecorator.go:70
 // memberInfo stores decoration-related data for a single class element.
 #[derive(Default)]
 pub struct MemberInfo {
-    pub(crate) member_decorators_name: tsrs_core::SharedCell<Option<P<Node>>>, // used in class definition step 4.a
-    pub(crate) member_initializers_name: tsrs_core::SharedCell<Option<P<Node>>>, // used in class definition step 12 and constructor evaluation step 2.a
-    pub(crate) member_extra_initializers_name: tsrs_core::SharedCell<Option<P<Node>>>, // used in class definition step 12 and constructor evaluation step 2.b
-    pub(crate) member_descriptor_name: tsrs_core::SharedCell<Option<P<Node>>>,
+    pub(crate) member_decorators_name: Cell<Option<P<Node>>>, // used in class definition step 4.a
+    pub(crate) member_initializers_name: Cell<Option<P<Node>>>, // used in class definition step 12 and constructor evaluation step 2.a
+    pub(crate) member_extra_initializers_name: Cell<Option<P<Node>>>, // used in class definition step 12 and constructor evaluation step 2.b
+    pub(crate) member_descriptor_name: Cell<Option<P<Node>>>,
 }
 
 // esdecorator.go:78
 // classInfo stores all transformation data for a single decorated class.
 pub(crate) struct ClassInfo {
-    class_decorators_name: tsrs_core::SharedCell<Option<P<Node>>>, // used in class definition step 2
-    class_descriptor_name: tsrs_core::SharedCell<Option<P<Node>>>, // used in class definition step 10
-    class_extra_initializers_name: tsrs_core::SharedCell<Option<P<Node>>>, // used in class definition step 13
-    pub(crate) class_this: tsrs_core::SharedCell<Option<P<Node>>>, // `_classThis`, if needed.
-    class_super: tsrs_core::SharedCell<Option<P<Node>>>,           // `_classSuper`, if needed.
-    pub(crate) metadata_reference: tsrs_core::SharedCell<Option<P<Node>>>,
-    pub(crate) member_infos: tsrs_core::FrozenCell<OrderedMap<P<Node>, P<MemberInfo>>>, // used in class definition step 4.a, 12, and constructor evaluation
-    pub(crate) instance_method_extra_initializers_name: tsrs_core::SharedCell<Option<P<Node>>>, // used in constructor evaluation step 1
-    pub(crate) static_method_extra_initializers_name: tsrs_core::SharedCell<Option<P<Node>>>, // used in class definition step 11
-    pub(crate) static_non_field_decoration_statements: tsrs_core::FrozenCell<Vec<P<Node>>>,
-    pub(crate) non_static_non_field_decoration_statements: tsrs_core::FrozenCell<Vec<P<Node>>>,
-    pub(crate) static_field_decoration_statements: tsrs_core::FrozenCell<Vec<P<Node>>>,
-    pub(crate) non_static_field_decoration_statements: tsrs_core::FrozenCell<Vec<P<Node>>>,
-    pub(crate) has_static_initializers: tsrs_core::SharedCell<bool>,
-    has_non_ambient_instance_fields: tsrs_core::SharedCell<bool>,
-    has_static_private_class_elements: tsrs_core::SharedCell<bool>,
-    pub(crate) pending_static_initializers: tsrs_core::FrozenCell<Vec<P<Node>>>,
-    pub(crate) pending_instance_initializers: tsrs_core::FrozenCell<Vec<P<Node>>>,
+    class_decorators_name: Cell<Option<P<Node>>>, // used in class definition step 2
+    class_descriptor_name: Cell<Option<P<Node>>>, // used in class definition step 10
+    class_extra_initializers_name: Cell<Option<P<Node>>>, // used in class definition step 13
+    pub(crate) class_this: Cell<Option<P<Node>>>, // `_classThis`, if needed.
+    class_super: Cell<Option<P<Node>>>,           // `_classSuper`, if needed.
+    pub(crate) metadata_reference: Cell<Option<P<Node>>>,
+    pub(crate) member_infos: RefCell<OrderedMap<P<Node>, Rc<MemberInfo>>>, // used in class definition step 4.a, 12, and constructor evaluation
+    pub(crate) instance_method_extra_initializers_name: Cell<Option<P<Node>>>, // used in constructor evaluation step 1
+    pub(crate) static_method_extra_initializers_name: Cell<Option<P<Node>>>, // used in class definition step 11
+    pub(crate) static_non_field_decoration_statements: RefCell<Vec<P<Node>>>,
+    pub(crate) non_static_non_field_decoration_statements: RefCell<Vec<P<Node>>>,
+    pub(crate) static_field_decoration_statements: RefCell<Vec<P<Node>>>,
+    pub(crate) non_static_field_decoration_statements: RefCell<Vec<P<Node>>>,
+    pub(crate) has_static_initializers: Cell<bool>,
+    has_non_ambient_instance_fields: Cell<bool>,
+    has_static_private_class_elements: Cell<bool>,
+    pub(crate) pending_static_initializers: RefCell<Vec<P<Node>>>,
+    pub(crate) pending_instance_initializers: RefCell<Vec<P<Node>>>,
 }
 
 // esdecorator.go:100
 pub(crate) struct EsDecoratorTransformer {
     pub(crate) base: Transformer,
-    top: Cell<Option<P<LexicalEntry>>>,
-    pub(crate) class_info_stack: Cell<Option<P<ClassInfo>>>,
+    scopes: RefCell<Vec<LexicalEntry>>,
     pub(crate) class_this: Cell<Option<P<Node>>>,
     pub(crate) class_super: Cell<Option<P<Node>>>,
     pub(crate) pending_expressions: RefCell<Option<Vec<P<Node>>>>,
@@ -102,8 +113,7 @@ pub(crate) fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<Tr
     }
     let tx = Rc::new(EsDecoratorTransformer {
         base: Transformer::default(),
-        top: Cell::new(None),
-        class_info_stack: Cell::new(None),
+        scopes: RefCell::new(Vec::new()),
         class_this: Cell::new(None),
         class_super: Cell::new(None),
         pending_expressions: RefCell::new(None),
@@ -165,161 +175,129 @@ pub(crate) fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<Tr
 }
 
 impl EsDecoratorTransformer {
-    fn new_entry(
-        &self,
-        kind: LexicalEntryKind,
-        class_info_data: Option<P<ClassInfo>>,
-        saved_pending_expressions: Option<Vec<P<Node>>>,
-    ) -> P<LexicalEntry> {
-        P::new(LexicalEntry {
-            kind,
-            next: self.top.get(),
-            class_info_data,
-            saved_pending_expressions: tsrs_core::FrozenCell::new(saved_pending_expressions),
-            class_this_data: tsrs_core::SharedCell::new(None),
-            class_super_data: tsrs_core::SharedCell::new(None),
-            depth: tsrs_core::SharedCell::new(0),
-        })
+    // The name of a class element is evaluated outside its class. Go
+    // follows three links to recover the enclosing element in that case.
+    fn active_scope(scopes: &[LexicalEntry]) -> Option<&LexicalEntry> {
+        let top = scopes.last()?;
+        match top.kind {
+            LexicalEntryKind::Name => scopes
+                .iter()
+                .rev()
+                .nth(3)
+                .filter(|entry| entry.kind == LexicalEntryKind::ClassElement),
+            LexicalEntryKind::Other => None,
+            _ => Some(top),
+        }
+    }
+
+    // Visitors can reenter the transformer. Take an owning copy before
+    // visiting children so that the stack is always free to grow.
+    pub(crate) fn current_class_info(&self) -> Option<Rc<ClassInfo>> {
+        Self::active_scope(&self.scopes.borrow())?.class_info_data.clone()
     }
 
     // esdecorator.go:165
     fn update_state(&self) {
-        self.class_info_stack.set(None);
-        self.class_this.set(None);
-        self.class_super.set(None);
-        let Some(top) = self.top.get() else {
-            return;
-        };
-        match top.kind {
-            LexicalEntryKind::Class => self.class_info_stack.set(top.class_info_data),
-            LexicalEntryKind::ClassElement => {
-                self.class_info_stack.set(top.next.unwrap().class_info_data);
-                self.class_this.set(top.class_this_data.get());
-                self.class_super.set(top.class_super_data.get());
-            }
-            LexicalEntryKind::Name => {
-                let grandparent = top.next.unwrap().next.unwrap().next;
-                if let Some(grandparent) =
-                    grandparent.filter(|g| g.kind == LexicalEntryKind::ClassElement)
-                {
-                    self.class_info_stack.set(grandparent.next.unwrap().class_info_data);
-                    self.class_this.set(grandparent.class_this_data.get());
-                    self.class_super.set(grandparent.class_super_data.get());
-                }
-            }
-            LexicalEntryKind::Other => {}
-        }
+        let scopes = self.scopes.borrow();
+        let active = Self::active_scope(&scopes);
+        self.class_this.set(active.and_then(|s| s.class_this_data));
+        self.class_super.set(active.and_then(|s| s.class_super_data));
+    }
+
+    fn pop_scope(&self, kind: LexicalEntryKind) -> LexicalEntry {
+        let entry = self.scopes.borrow_mut().pop().expect("empty decorator scope stack");
+        assert_eq!(entry.kind, kind);
+        self.update_state();
+        entry
     }
 
     // esdecorator.go:189
-    fn enter_class(&self, ci: Option<P<ClassInfo>>) {
-        let saved = self.pending_expressions.borrow_mut().take();
-        self.top.set(Some(self.new_entry(LexicalEntryKind::Class, ci, saved)));
+    fn enter_class(&self, ci: Option<Rc<ClassInfo>>) {
+        let mut entry = LexicalEntry::new(LexicalEntryKind::Class);
+        entry.class_info_data = ci;
+        entry.saved_pending_expressions = self.pending_expressions.take();
+        self.scopes.borrow_mut().push(entry);
         self.update_state();
     }
 
     // esdecorator.go:200
     fn exit_class(&self) {
-        let top = self.top.get();
-        assert!(
-            top.is_some_and(|t| t.kind == LexicalEntryKind::Class),
-            "Incorrect value for top.kind. Expected top.kind to be 'class'"
-        );
-        let top = top.unwrap();
-        *self.pending_expressions.borrow_mut() = top.saved_pending_expressions.borrow_mut().take();
-        self.top.set(top.next);
-        self.update_state();
+        let class = self.pop_scope(LexicalEntryKind::Class);
+        self.pending_expressions.replace(class.saved_pending_expressions);
     }
 
     // esdecorator.go:207
     pub(crate) fn enter_class_element(&self, node: P<Node>) {
-        assert!(
-            self.top.get().is_some_and(|t| t.kind == LexicalEntryKind::Class),
-            "Incorrect value for top.kind. Expected top.kind to be 'class'"
-        );
-        let top = self.new_entry(LexicalEntryKind::ClassElement, None, None);
-        self.top.set(Some(top));
-        if (ast::is_class_static_block_declaration(node)
-            || ast::is_property_declaration(node) && ast::has_static_modifier(node))
-            && let Some(ci) = top.next.unwrap().class_info_data
+        let mut entry = LexicalEntry::new(LexicalEntryKind::ClassElement);
         {
-            top.class_this_data.set(ci.class_this.get());
-            top.class_super_data.set(ci.class_super.get());
+            let mut scopes = self.scopes.borrow_mut();
+            let class = scopes.last().expect("class element outside class");
+            assert_eq!(class.kind, LexicalEntryKind::Class);
+            entry.class_info_data.clone_from(&class.class_info_data);
+            if (ast::is_class_static_block_declaration(node)
+                || ast::is_property_declaration(node) && ast::has_static_modifier(node))
+                && let Some(ci) = &entry.class_info_data
+            {
+                entry.class_this_data = ci.class_this.get();
+                entry.class_super_data = ci.class_super.get();
+            }
+            scopes.push(entry);
         }
         self.update_state();
     }
 
     // esdecorator.go:222
     pub(crate) fn exit_class_element(&self) {
-        let top = self.top.get();
-        assert!(
-            top.is_some_and(|t| t.kind == LexicalEntryKind::ClassElement),
-            "Incorrect value for top.kind. Expected top.kind to be 'class-element'"
-        );
-        let top = top.unwrap();
-        assert!(
-            top.next.is_some_and(|t| t.kind == LexicalEntryKind::Class),
-            "Incorrect value for top.next.kind. Expected top.next.kind to be 'class'"
-        );
-        self.top.set(top.next);
-        self.update_state();
+        self.pop_scope(LexicalEntryKind::ClassElement);
     }
 
-    // esdecorator.go:229
+    // esdecorator.go:232
     pub(crate) fn enter_name(&self) {
-        assert!(
-            self.top.get().is_some_and(|t| t.kind == LexicalEntryKind::ClassElement),
-            "Incorrect value for top.kind. Expected top.kind to be 'class-element'"
-        );
-        self.top.set(Some(self.new_entry(LexicalEntryKind::Name, None, None)));
+        let mut scopes = self.scopes.borrow_mut();
+        assert!(scopes.last().is_some_and(|s| s.kind == LexicalEntryKind::ClassElement));
+        scopes.push(LexicalEntry::new(LexicalEntryKind::Name));
+        drop(scopes);
         self.update_state();
     }
 
     // esdecorator.go:238
     pub(crate) fn exit_name(&self) {
-        let top = self.top.get();
-        assert!(
-            top.is_some_and(|t| t.kind == LexicalEntryKind::Name),
-            "Incorrect value for top.kind. Expected top.kind to be 'name'"
-        );
-        self.top.set(top.unwrap().next);
-        self.update_state();
+        self.pop_scope(LexicalEntryKind::Name);
     }
 
     // esdecorator.go:244
     fn enter_other(&self) {
-        if let Some(top) = self.top.get().filter(|t| t.kind == LexicalEntryKind::Other) {
-            assert_eq!(self.pending_expressions.borrow().as_ref().map_or(0, std::vec::Vec::len), 0);
-            top.depth.set(top.depth.get() + 1);
-        } else {
-            let saved = self.pending_expressions.borrow_mut().take();
-            self.top.set(Some(self.new_entry(LexicalEntryKind::Other, None, saved)));
-            self.update_state();
+        let mut scopes = self.scopes.borrow_mut();
+        if let Some(top) = scopes.last_mut().filter(|s| s.kind == LexicalEntryKind::Other) {
+            assert!(self.pending_expressions.borrow().as_ref().is_none_or(Vec::is_empty));
+            top.depth += 1;
+            return;
         }
+        let mut entry = LexicalEntry::new(LexicalEntryKind::Other);
+        entry.saved_pending_expressions = self.pending_expressions.take();
+        scopes.push(entry);
+        drop(scopes);
+        self.update_state();
     }
 
     // esdecorator.go:259
     fn exit_other(&self) {
-        let top = self.top.get();
-        assert!(
-            top.is_some_and(|t| t.kind == LexicalEntryKind::Other),
-            "Incorrect value for top.kind. Expected top.kind to be 'other'"
-        );
-        let top = top.unwrap();
-        if top.depth.get() > 0 {
-            assert_eq!(self.pending_expressions.borrow().as_ref().map_or(0, std::vec::Vec::len), 0);
-            top.depth.set(top.depth.get() - 1);
-        } else {
-            *self.pending_expressions.borrow_mut() =
-                top.saved_pending_expressions.borrow_mut().take();
-            self.top.set(top.next);
-            self.update_state();
+        let mut scopes = self.scopes.borrow_mut();
+        let top = scopes.last_mut().expect("empty decorator scope stack");
+        assert_eq!(top.kind, LexicalEntryKind::Other);
+        if top.depth > 0 {
+            assert!(self.pending_expressions.borrow().as_ref().is_none_or(Vec::is_empty));
+            top.depth -= 1;
+            return;
         }
+        drop(scopes);
+        let entry = self.pop_scope(LexicalEntryKind::Other);
+        self.pending_expressions.replace(entry.saved_pending_expressions);
     }
 
     // esdecorator.go:271
     fn visit_source_file(&self, node: P<Node>) -> P<Node> {
-        self.top.set(None);
+        self.scopes.borrow_mut().clear();
         self.should_transform_private_static_elements_in_file.set(false);
         let visited = self.base.visitor().visit_each_child(Some(node)).unwrap();
         let ec = self.base.emit_context();
@@ -554,7 +532,7 @@ impl EsDecoratorTransformer {
 
 impl EsDecoratorTransformer {
     // esdecorator.go:483
-    fn create_class_info(&self, node: P<Node>) -> P<ClassInfo> {
+    fn create_class_info(&self, node: P<Node>) -> Rc<ClassInfo> {
         let f = self.base.factory();
         let ec = self.base.emit_context();
         let file_level = printer::AutoGenerateOptions {
@@ -562,27 +540,25 @@ impl EsDecoratorTransformer {
                 | printer::GeneratedIdentifierFlags::FileLevel,
             ..Default::default()
         };
-        let ci = P::new(ClassInfo {
-            class_decorators_name: tsrs_core::SharedCell::new(None),
-            class_descriptor_name: tsrs_core::SharedCell::new(None),
-            class_extra_initializers_name: tsrs_core::SharedCell::new(None),
-            class_this: tsrs_core::SharedCell::new(None),
-            class_super: tsrs_core::SharedCell::new(None),
-            metadata_reference: tsrs_core::SharedCell::new(Some(
-                f.new_unique_name_ex("_metadata", file_level),
-            )),
-            member_infos: tsrs_core::FrozenCell::new(OrderedMap::default()),
-            instance_method_extra_initializers_name: tsrs_core::SharedCell::new(None),
-            static_method_extra_initializers_name: tsrs_core::SharedCell::new(None),
-            static_non_field_decoration_statements: tsrs_core::FrozenCell::new(Vec::new()),
-            non_static_non_field_decoration_statements: tsrs_core::FrozenCell::new(Vec::new()),
-            static_field_decoration_statements: tsrs_core::FrozenCell::new(Vec::new()),
-            non_static_field_decoration_statements: tsrs_core::FrozenCell::new(Vec::new()),
-            has_static_initializers: tsrs_core::SharedCell::new(false),
-            has_non_ambient_instance_fields: tsrs_core::SharedCell::new(false),
-            has_static_private_class_elements: tsrs_core::SharedCell::new(false),
-            pending_static_initializers: tsrs_core::FrozenCell::new(Vec::new()),
-            pending_instance_initializers: tsrs_core::FrozenCell::new(Vec::new()),
+        let ci = Rc::new(ClassInfo {
+            class_decorators_name: Cell::new(None),
+            class_descriptor_name: Cell::new(None),
+            class_extra_initializers_name: Cell::new(None),
+            class_this: Cell::new(None),
+            class_super: Cell::new(None),
+            metadata_reference: Cell::new(Some(f.new_unique_name_ex("_metadata", file_level))),
+            member_infos: RefCell::new(OrderedMap::default()),
+            instance_method_extra_initializers_name: Cell::new(None),
+            static_method_extra_initializers_name: Cell::new(None),
+            static_non_field_decoration_statements: RefCell::new(Vec::new()),
+            non_static_non_field_decoration_statements: RefCell::new(Vec::new()),
+            static_field_decoration_statements: RefCell::new(Vec::new()),
+            non_static_field_decoration_statements: RefCell::new(Vec::new()),
+            has_static_initializers: Cell::new(false),
+            has_non_ambient_instance_fields: Cell::new(false),
+            has_static_private_class_elements: Cell::new(false),
+            pending_static_initializers: RefCell::new(Vec::new()),
+            pending_instance_initializers: RefCell::new(Vec::new()),
         });
 
         // Before visiting we perform a first pass to collect information we'll need
@@ -835,7 +811,7 @@ impl EsDecoratorTransformer {
         // - The second pass visits the constructor to add instance initializers.
         //
         // NOTE: If there are no constructors, but there are instance initializers, a synthetic constructor is added.
-        self.enter_class(Some(ci));
+        self.enter_class(Some(Rc::clone(&ci)));
 
         leading_block_statements
             .push(self.create_metadata(ci.metadata_reference.get().unwrap(), ci.class_super.get()));
@@ -886,7 +862,7 @@ impl EsDecoratorTransformer {
         if !ci.pending_instance_initializers.borrow().is_empty()
             && ast::get_first_constructor_with_body(node).is_none()
         {
-            let initializer_statements = self.prepare_constructor(ci);
+            let initializer_statements = self.prepare_constructor(&ci);
             if !initializer_statements.is_empty() {
                 let is_derived_class = extends_element.is_some_and(|e| {
                     ast::skip_outer_expressions(
@@ -941,9 +917,9 @@ impl EsDecoratorTransformer {
         // Emit member info variable declarations; the reference implementation emits static member vars first, then non-static.
         if !ci.member_infos.borrow().is_empty() {
             class_definition_statements
-                .extend(self.emit_member_info_declarations(ci, true /*isStatic*/));
+                .extend(self.emit_member_info_declarations(&ci, true /*isStatic*/));
             class_definition_statements
-                .extend(self.emit_member_info_declarations(ci, false /*isStatic*/));
+                .extend(self.emit_member_info_declarations(&ci, false /*isStatic*/));
         }
 
         // 5. Static non-field element decorators are applied
@@ -1196,10 +1172,16 @@ impl EsDecoratorTransformer {
 impl EsDecoratorTransformer {
     // esdecorator.go:993
     // Generates let declarations for member decorator info variables, filtered by static/non-static.
-    fn emit_member_info_declarations(&self, ci: P<ClassInfo>, is_static: bool) -> Vec<P<Node>> {
+    fn emit_member_info_declarations(&self, ci: &ClassInfo, is_static: bool) -> Vec<P<Node>> {
         let f = self.base.factory();
         let mut stmts: Vec<P<Node>> = Vec::new();
-        stmts = ci.member_infos.borrow().iter().fold(stmts, |mut stmts, (&member, &mi)| {
+        #[expect(
+            clippy::needless_collect,
+            reason = "release the member-info borrow before constructing declarations, as in the original traversal"
+        )]
+        let entries: Vec<(P<Node>, Rc<MemberInfo>)> =
+            ci.member_infos.borrow().iter().map(|(k, v)| (*k, Rc::clone(v))).collect();
+        stmts = entries.into_iter().fold(stmts, |mut stmts, (member, mi)| {
             if ast::is_static(member) != is_static {
                 return stmts;
             }
@@ -1385,7 +1367,7 @@ impl EsDecoratorTransformer {
     }
 
     // esdecorator.go:1122
-    fn prepare_constructor(&self, ci: P<ClassInfo>) -> Vec<P<Node>> {
+    fn prepare_constructor(&self, ci: &ClassInfo) -> Vec<P<Node>> {
         // Decorated instance members can add "extra" initializers to the instance. If a class contains any instance
         // fields, we'll inject the `__runInitializers()` call for these extra initializers into the initializer of
         // the first class member that will be initialized. However, if the class does not contain any fields that
@@ -1478,10 +1460,10 @@ impl EsDecoratorTransformer {
 
         let mut body: Option<P<Node>> = None;
         let ctor_body = node.body();
-        if let (Some(ctor_body), Some(ci)) = (ctor_body, self.class_info_stack.get()) {
+        if let (Some(ctor_body), Some(ci)) = (ctor_body, self.current_class_info()) {
             // If there are instance extra initializers we need to add them to the body along with any
             // field initializers
-            let initializer_statements = self.prepare_constructor(ci);
+            let initializer_statements = self.prepare_constructor(&ci);
             if !initializer_statements.is_empty() {
                 let mut stmts: Vec<P<Node>> = Vec::new();
                 let (prologue, rest) = f.split_standard_prologue(ctor_body.statements());

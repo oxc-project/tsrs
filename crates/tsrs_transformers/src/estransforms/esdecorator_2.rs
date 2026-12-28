@@ -23,7 +23,7 @@ impl EsDecoratorTransformer {
     fn partial_transform_class_element(
         &self,
         member: P<Node>,
-        ci: Option<P<ClassInfo>>,
+        ci: Option<Rc<ClassInfo>>,
         create_descriptor: Option<CreateDescriptorFunc>,
     ) -> PartialResult {
         let f = self.base.factory();
@@ -59,9 +59,9 @@ impl EsDecoratorTransformer {
                 f.new_array_literal_expression(f.new_node_list(member_decorators), false);
             let member_decorators_assignment =
                 f.new_assignment_expression(member_decorators_name, member_decorators_array);
-            let mi = P::new(MemberInfo::default());
+            let mi = Rc::new(MemberInfo::default());
             mi.member_decorators_name.set(Some(member_decorators_name));
-            ci.member_infos.borrow_mut().insert(member, mi);
+            ci.member_infos.borrow_mut().insert(member, Rc::clone(&mi));
             self.pending_expressions
                 .borrow_mut()
                 .get_or_insert_with(Vec::new)
@@ -179,7 +179,7 @@ impl EsDecoratorTransformer {
                 );
                 let es_decorate_statement = f.new_expression_statement(es_decorate_expr);
                 ec.set_source_map_range(es_decorate_statement, move_range_past_decorators(member));
-                Self::append_decoration_statement(ci, member, es_decorate_statement);
+                Self::append_decoration_statement(&ci, member, es_decorate_statement);
             } else if ast::is_property_declaration(member) {
                 let initializers_name = self.create_helper_variable(member, "initializers");
                 let extra_initializers_name =
@@ -224,7 +224,7 @@ impl EsDecoratorTransformer {
                 );
                 let es_decorate_statement = f.new_expression_statement(es_decorate_expr);
                 ec.set_source_map_range(es_decorate_statement, move_range_past_decorators(member));
-                Self::append_decoration_statement(ci, member, es_decorate_statement);
+                Self::append_decoration_statement(&ci, member, es_decorate_statement);
             }
         }
 
@@ -248,7 +248,7 @@ impl EsDecoratorTransformer {
     // esdecorator.go:1447
     // appendDecorationStatement appends an __esDecorate statement to the appropriate
     // decoration statement list on classInfo based on the member's kind and static-ness.
-    fn append_decoration_statement(ci: P<ClassInfo>, member: P<Node>, stmt: P<Node>) {
+    fn append_decoration_statement(ci: &ClassInfo, member: P<Node>, stmt: P<Node>) {
         if ast::is_method_or_accessor(member) || ast::is_auto_accessor_property_declaration(member)
         {
             if ast::is_static(member) {
@@ -280,7 +280,7 @@ impl EsDecoratorTransformer {
         self.enter_class_element(node);
         let result = self.partial_transform_class_element(
             node,
-            self.class_info_stack.get(),
+            self.current_class_info(),
             Some(EsDecoratorTransformer::create_method_descriptor_object),
         );
         if let Some(descriptor_name) = result.descriptor_name {
@@ -324,7 +324,7 @@ impl EsDecoratorTransformer {
         self.enter_class_element(node);
         let result = self.partial_transform_class_element(
             node,
-            self.class_info_stack.get(),
+            self.current_class_info(),
             Some(EsDecoratorTransformer::create_get_accessor_descriptor_object),
         );
         if let Some(descriptor_name) = result.descriptor_name {
@@ -365,7 +365,7 @@ impl EsDecoratorTransformer {
         self.enter_class_element(node);
         let result = self.partial_transform_class_element(
             node,
-            self.class_info_stack.get(),
+            self.current_class_info(),
             Some(EsDecoratorTransformer::create_set_accessor_descriptor_object),
         );
         if let Some(descriptor_name) = result.descriptor_name {
@@ -434,7 +434,7 @@ impl EsDecoratorTransformer {
                     f.new_block(f.new_node_list(new_stmts), block_body.as_block().multi_line),
                 );
             }
-            if let Some(ci) = self.class_info_stack.get() {
+            if let Some(ci) = self.current_class_info() {
                 ci.has_static_initializers.set(true);
                 if !ci.pending_static_initializers.borrow().is_empty() {
                     // If we tried to inject the pending initializers into the current block, we might run into
@@ -490,7 +490,7 @@ impl EsDecoratorTransformer {
         };
         let result = self.partial_transform_class_element(
             node,
-            self.class_info_stack.get(),
+            self.current_class_info(),
             create_descriptor,
         );
 
@@ -506,7 +506,7 @@ impl EsDecoratorTransformer {
 
         if ast::is_static(node)
             && initializer.is_some()
-            && let Some(ci) = self.class_info_stack.get()
+            && let Some(ci) = self.current_class_info()
         {
             ci.has_static_initializers.set(true);
         }
@@ -518,9 +518,9 @@ impl EsDecoratorTransformer {
             initializer = Some(f.new_immediately_invoked_arrow_function(stmts));
         }
 
-        if let Some(ci) = self.class_info_stack.get() {
+        if let Some(ci) = self.current_class_info() {
             if ast::is_static(node) {
-                initializer = self.inject_pending_initializers(ci, true, initializer);
+                initializer = self.inject_pending_initializers(&ci, true, initializer);
                 if let Some(extra) = result.extra_initializers_name {
                     let this_arg = ci.class_this.get().unwrap_or_else(|| f.new_this_expression());
                     ci.pending_static_initializers
@@ -528,7 +528,7 @@ impl EsDecoratorTransformer {
                         .push(f.new_run_initializers_helper(this_arg, extra, None));
                 }
             } else {
-                initializer = self.inject_pending_initializers(ci, false, initializer);
+                initializer = self.inject_pending_initializers(&ci, false, initializer);
                 if let Some(extra) = result.extra_initializers_name {
                     ci.pending_instance_initializers
                         .borrow_mut()
@@ -1336,7 +1336,7 @@ impl EsDecoratorTransformer {
     // esdecorator.go:2359
     fn inject_pending_initializers(
         &self,
-        ci: P<ClassInfo>,
+        ci: &ClassInfo,
         is_static: bool,
         expression: Option<P<Node>>,
     ) -> Option<P<Node>> {

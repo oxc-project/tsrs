@@ -823,6 +823,22 @@ impl Relater {
         if stripped_target.flags().intersects(TypeFlags::Union) {
             stripped_types = stripped_target.types();
         }
+        // tsrs-only: a conditional can fail before we expand a recursive indexed access.
+        // Keep Go's order for its TS2589 budget, diagnostics and positional union matching.
+        let reversed;
+        let source_types = match source_types {
+            [indexed, conditional]
+                if !report_errors
+                    && stripped_types.is_empty()
+                    && indexed.flags().intersects(TypeFlags::IndexedAccess)
+                    && conditional.flags().intersects(TypeFlags::Conditional)
+                    && tsrs_core::compat::fast_union_traversal() =>
+            {
+                reversed = [*conditional, *indexed];
+                &reversed[..]
+            }
+            _ => source_types,
+        };
         result = match source_types.iter().enumerate().try_fold(
             result,
             |mut result, (i, &source_type)| {

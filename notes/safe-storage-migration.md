@@ -8,6 +8,11 @@ and 29 at `9cb24ea7c20d`. Copied graph handles can still outlive their
 arenas. The [safety boundary](#typed-checker-payloads-and-compiler-owners)
 remains open.
 
+In the [version 89 comparison](#version-89-catalog-results) against
+the original compiler, median peak RSS fell 1.73%. Retired
+instructions rose 0.78% and elapsed time rose 4.91%.
+The main graph migration and no-regression goal remain open.
+
 In the [version 84 comparison](#version-84-catalog-results), median peak
 RSS fell 1.57% against the original compiler. Instructions rose 0.85%
 and elapsed time rose 4.38%. The typed storage through version 87
@@ -135,6 +140,8 @@ resident memory and elapsed time use the default count.
 | Owned command hosts and protocol extensions (79) | +0.69% | −1.59% | +4.40% |
 | Per-program results and loader-owned text (80) | +0.88% | −1.67% | +4.06% |
 | Borrowed scans and owned checker transfers (81) | +1.05% | −1.65% | +3.78% |
+| Typed declaration caches (84) | +0.85% | −1.57% | +4.38% |
+| Owned regex and package caches (89) | +0.78% | −1.73% | +4.91% |
 
 ## Shared compiler storage
 
@@ -3213,6 +3220,67 @@ during teardown. Miri with strict provenance passed the worker case
 and the three focused writer and link store cases using plain pointers.
 Formatting, strict Clippy with default and all features, source checks
 and the WASI core check passed.
+
+### Versions 88 and 89 resolver caches
+
+The module specifier cache now shares compiled regexes with readers.
+The test inserts 1,002 patterns and looks up the first again, crossing
+the Go cache's eviction limit. Thread arena usage grew by 32,096 bytes
+before `1c6b76c93` and by zero afterwards. This measures arena retention
+only. The cache still owns heap allocations for its live regexes.
+
+Resolution data and package caches now use shared owners. A directory
+entry owns its spelling. When a case-insensitive lookup corrects the
+spelling it shares the parsed package with the original entry. An editor
+registry can retain the entry after dropping the resolver and release it
+on the last snapshot drop. Sharing an entry no longer requires keeping
+a package region or scanning entries for their owners. Compiler options
+and the main syntax and type graphs still have arena handles.
+
+Three package cache cases passed strict-provenance Miri with plain
+pointers, including the last-reader release check. The pinned compiler
+suites ran 15,854 cases per mode. Normal, fast and forced lazy parsing
+had only the 3, 5 and 3 known differences. All 260 regressions and 4,243
+enabled fourslash cases passed, with 408 fourslash cases skipped.
+
+### Version 89 catalog results
+
+Columns show `9cb24ea7c20d`, `8b367cade` and `9f4653329`.
+The two percentages compare the last binary against the first and
+second, respectively. With the version 84 release settings and rotation,
+each binary had one warmup in each mode, three single-checker instruction
+runs and six default-checker runs for RSS and time. All 726 invocations
+matched on exit status and output within each project and mode.
+
+| Baseline | Instructions | Lower on | Peak RSS | Lower on | Elapsed | Lower on |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original | +0.78% | 6/22 | -1.73% | 19/22 | +4.91% | 6/22 |
+| Version 84 | -0.04% | 15/22 | -0.10% | 15/22 | +0.49% | 10/22 |
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.29 / 70.72 / 70.75 (-0.76% / +0.04%) | 1879.7 / 1838.5 / 1840.0 (-2.11% / +0.08%) | 860.0 / 898.7 / 894.9 (+4.05% / -0.43%) |
+| xstate-main | 5.56 / 5.43 / 5.42 (-2.55% / -0.26%) | 222.6 / 215.7 / 215.6 (-3.18% / -0.07%) | 119.5 / 125.9 / 132.1 (+10.60% / +4.91%) |
+| webpack | 9.16 / 9.32 / 9.27 (+1.16% / -0.51%) | 441.1 / 425.4 / 423.6 (-3.98% / -0.42%) | 142.1 / 146.7 / 150.3 (+5.77% / +2.42%) |
+| mui-docs | 33.32 / 34.07 / 34.10 (+2.32% / +0.06%) | 1425.1 / 1398.2 / 1399.2 (-1.82% / +0.07%) | 1069.3 / 1101.6 / 1085.4 (+1.50% / -1.48%) |
+| Compiler | 1.49 / 1.50 / 1.50 (+0.10% / -0.17%) | 73.7 / 75.1 / 75.1 (+2.02% / +0.06%) | 60.7 / 61.8 / 60.2 (-0.75% / -2.51%) |
+| Compiler-Unions | 2.53 / 2.48 / 2.48 (-2.26% / -0.05%) | 78.6 / 79.9 / 79.7 (+1.36% / -0.31%) | 94.3 / 95.6 / 95.6 (+1.35% / -0.08%) |
+| cal-diy | 27.26 / 27.54 / 27.50 (+0.89% / -0.13%) | 1542.9 / 1523.3 / 1519.5 (-1.52% / -0.25%) | 727.6 / 724.8 / 707.7 (-2.73% / -2.36%) |
+| formbricks-web | 36.98 / 37.49 / 37.53 (+1.48% / +0.08%) | 1723.2 / 1693.6 / 1692.3 (-1.79% / -0.08%) | 1443.2 / 1682.9 / 1579.4 (+9.44% / -6.15%) |
+| supabase-studio | 40.98 / 41.53 / 41.55 (+1.38% / +0.04%) | 1429.0 / 1402.7 / 1404.1 (-1.74% / +0.10%) | 941.9 / 1027.0 / 1038.0 (+10.20% / +1.07%) |
+| t3code-server | 30.56 / 30.94 / 30.94 (+1.25% / -0.02%) | 1417.6 / 1392.4 / 1386.3 (-2.21% / -0.44%) | 785.1 / 858.3 / 871.5 (+11.01% / +1.54%) |
+| mikro-orm | 36.85 / 37.70 / 37.71 (+2.35% / +0.03%) | 1436.8 / 1435.4 / 1425.3 (-0.80% / -0.70%) | 672.3 / 700.0 / 694.5 (+3.30% / -0.78%) |
+| next-packages-next | 15.19 / 15.26 / 15.25 (+0.41% / -0.07%) | 577.8 / 561.0 / 560.9 (-2.91% / -0.01%) | 249.6 / 249.5 / 244.3 (-2.14% / -2.11%) |
+| next-root | 16.79 / 16.82 / 16.86 (+0.43% / +0.24%) | 438.1 / 418.8 / 418.8 (-4.42% / -0.01%) | 407.1 / 415.1 / 401.5 (-1.38% / -3.29%) |
+| storybook | 8.60 / 8.86 / 8.84 (+2.86% / -0.12%) | 425.1 / 413.7 / 411.5 (-3.20% / -0.53%) | 186.1 / 193.0 / 199.8 (+7.38% / +3.54%) |
+| nuxt | 8.78 / 8.83 / 8.81 (+0.36% / -0.13%) | 427.6 / 407.4 / 408.9 (-4.36% / +0.38%) | 210.0 / 199.9 / 209.2 (-0.38% / +4.61%) |
+| playwright | 6.52 / 6.56 / 6.56 (+0.66% / -0.01%) | 404.1 / 398.7 / 398.2 (-1.46% / -0.13%) | 140.4 / 154.8 / 155.5 (+10.81% / +0.51%) |
+| drizzle-orm | 1.54 / 1.52 / 1.51 (-1.90% / -0.48%) | 93.2 / 91.7 / 91.6 (-1.70% / -0.14%) | 44.9 / 45.0 / 45.3 (+1.03% / +0.83%) |
+| typeorm | 6.87 / 6.86 / 6.83 (-0.51% / -0.43%) | 226.9 / 227.9 / 226.9 (+0.02% / -0.45%) | 171.0 / 190.2 / 197.8 (+15.70% / +4.00%) |
+| date-fns | 3.14 / 2.90 / 2.88 (-8.25% / -0.85%) | 133.7 / 134.7 / 133.4 (-0.21% / -0.96%) | 179.9 / 146.8 / 151.8 (-15.62% / +3.46%) |
+| opencode-core | 21.92 / 22.25 / 22.45 (+2.42% / +0.87%) | 1598.3 / 1570.5 / 1570.9 (-1.72% / +0.03%) | 863.7 / 945.1 / 927.8 (+7.41% / -1.83%) |
+| lobehub | 155.18 / 157.91 / 157.86 (+1.73% / -0.03%) | 5741.0 / 5726.8 / 5712.4 (-0.50% / -0.25%) | 3824.3 / 4159.2 / 4207.9 (+10.03% / +1.17%) |
+| sentry | 72.83 / 73.93 / 73.90 (+1.46% / -0.04%) | 1913.8 / 1880.8 / 1884.6 (-1.52% / +0.20%) | 1163.8 / 1237.9 / 1243.7 (+6.87% / +0.47%) |
 
 ## Checker and symbol storage
 

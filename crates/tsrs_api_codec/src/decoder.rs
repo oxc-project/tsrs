@@ -39,6 +39,7 @@ pub enum DecodeError {
         value: u32,
     },
     MissingChild,
+    InvalidSourceFilePath(String),
     InvalidSourceFileName(String),
     Unsupported(Kind),
 }
@@ -73,6 +74,7 @@ impl std::fmt::Display for DecodeError {
                 write!(f, "invalid common data {value} for {kind:?}")
             }
             DecodeError::MissingChild => write!(f, "missing required child"),
+            DecodeError::InvalidSourceFilePath(s) => write!(f, "invalid source file path {s:?}"),
             DecodeError::InvalidSourceFileName(s) => write!(f, "invalid source file name {s:?}"),
             DecodeError::Unsupported(k) => write!(f, "{k:?} cannot be decoded"),
         }
@@ -457,6 +459,10 @@ impl<'a> Decoder<'a> {
             6 => ScriptKind::JSON,
             v => return Err(DecodeError::InvalidExtendedData(format!("scriptKind {v}"))),
         };
+        // pathkey.go:31 `TryPathKeyFromCanonical`
+        if !path.is_empty() && !tspath::is_rooted_and_normalized(path) {
+            return Err(DecodeError::InvalidSourceFilePath(path.to_string()));
+        }
         if tspath::get_encoded_root_length(file_name) == tspath::EncodedRootLength::Relative
             || file_name != tspath::normalize_path(file_name)
         {

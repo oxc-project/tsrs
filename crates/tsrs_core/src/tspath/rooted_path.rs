@@ -1,8 +1,8 @@
 use super::{
     EncodedRootLength, get_encoded_root_length, get_normalized_absolute_path,
-    get_path_from_path_components, get_root_length, has_trailing_directory_separator,
-    is_encoded_dynamic_file_name, path_components, path_components_relative_to, path_is_absolute,
-    trim_file_path_prefix,
+    get_path_from_path_components, get_root_length, has_relative_path_segment,
+    has_trailing_directory_separator, is_encoded_dynamic_file_name, path_components,
+    path_components_relative_to, path_is_absolute, trim_file_path_prefix,
 };
 use crate::stringutil::equate_string_case_insensitive;
 
@@ -80,6 +80,21 @@ fn append_path_to_directory(directory: &str, path: &str) -> String {
     } else {
         format!("{directory}/{path}")
     }
+}
+
+// rooted_path.go:86 `TryRootedPathFromNormalized`
+pub fn is_rooted_and_normalized(path: &str) -> bool {
+    if has_rooted_url_suffix(path) {
+        return false;
+    }
+    let root_length = get_root_length(path);
+    !(path.is_empty()
+        || root_length == 0
+        || path.contains('\\')
+        || root_length < path.len() && path.as_bytes()[root_length] == b'/'
+        || has_relative_path_segment(&path[root_length..])
+        || path.len() == root_length && !has_trailing_directory_separator(path)
+        || path.len() > root_length && has_trailing_directory_separator(path))
 }
 
 // rooted_path.go:106

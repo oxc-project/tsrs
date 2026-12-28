@@ -273,28 +273,13 @@ fn resolve_relative_file(directory: &str, path: &str) -> Result<String, String> 
     rooted_from_resolved(append_path_to_directory(directory, path))
 }
 
-// rooted_path.go:86 `TryRootedPathFromNormalized`
-fn is_rooted_and_normalized(path: &str) -> bool {
-    if tspath::has_rooted_url_suffix(path) {
-        return false;
-    }
-    let root_length = tspath::get_root_length(path);
-    !(path.is_empty()
-        || root_length == 0
-        || path.contains('\\')
-        || root_length < path.len() && path.as_bytes()[root_length] == b'/'
-        || tspath::has_relative_path_segment(&path[root_length..])
-        || path.len() == root_length && !tspath::has_trailing_directory_separator(path)
-        || path.len() > root_length && tspath::has_trailing_directory_separator(path))
-}
-
 // rooted_path.go:293 `FileNameStem.AppendSuffix`, for a suffix without a directory separator.
 fn append_suffix(stem: &str, suffix: &str) -> Result<String, String> {
     if stem.is_empty() && !suffix.is_empty() {
         return Err("cannot append a suffix to an empty file name".to_string());
     }
     let result = format!("{stem}{suffix}");
-    if !result.is_empty() && !is_rooted_and_normalized(&result) {
+    if !result.is_empty() && !tspath::is_rooted_and_normalized(&result) {
         return Err(format!("path must be rooted and normalized: {result}"));
     }
     Ok(result)

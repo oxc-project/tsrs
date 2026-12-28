@@ -3282,6 +3282,70 @@ matched on exit status and output within each project and mode.
 | lobehub | 155.18 / 157.91 / 157.86 (+1.73% / -0.03%) | 5741.0 / 5726.8 / 5712.4 (-0.50% / -0.25%) | 3824.3 / 4159.2 / 4207.9 (+10.03% / +1.17%) |
 | sentry | 72.83 / 73.93 / 73.90 (+1.46% / -0.04%) | 1913.8 / 1880.8 / 1884.6 (-1.52% / +0.20%) | 1163.8 / 1237.9 / 1243.7 (+6.87% / +0.47%) |
 
+### Versions 90 through 98 ownership changes
+
+The deferred mapper now stores the parent node and source types inline
+(`fa9666131`). It computes the requested argument on the first matching
+source. This preserves lazy evaluation and removes the boxed callbacks
+that captured graph handles. Programs now share an owned symlink cache
+across edits (`691077fcd`). Its last reader releases the directory and
+link records. The class fields and decorator transforms keep their
+lexical state on local stacks (`9a7b45ac6`). This gives the records a
+drop point even when an emit pass unwinds.
+
+`6115c7b3d` lets a graph adopt a source string without copying its
+bytes. Breadth-first traversal accepts nodes borrowed from the graph
+(`aaf0c715d`). A `GraphBuffer` (`0dcba28a8`) can keep a worker's
+chunks through a bounded batch of short parses. Only dropless or
+independently owned data can go there. Each graph keeps its own typed
+writers so a record that reads a borrow during destruction always drops
+before its source. The buffer appends until the last owner drops. It
+does not reset storage under live handles.
+
+The language server's logger and progress reporter hold weak references
+to the outgoing queue, context and related output state (`4e9e15376`).
+Neither needs to access a project, parse cache or checker.
+
+The core tests passed in both pointer modes (216 compressed, 210 plain).
+In each mode, 88 compile checks accepted valid borrows and rejected the
+expected lifetime, drop and transfer errors. The buffer and string tests
+passed strict-provenance Miri in plain mode. The emitter run passed 123
+tests. Normal, fast and forced lazy parsing retained the 3, 5 and 3 known
+differences in 15,854 variants per mode, and all 260 regressions passed.
+The output change passed 80 language server, 209 API and 4 WebAssembly tests.
+
+### Version 98 WebAssembly diagnostic replies
+
+`593c2378a` serializes one diagnostic while its file is available.
+The request retains the output bytes. It no longer accumulates a vector
+of graph handles or builds a second tree of all responses before writing.
+
+For this comparison both modules used `tools/wasm/build.sh` with
+`WASM_OPT=none` at `0dcba28a8`, with the reply changes in the second
+module. Node 26.15.1 ran each fresh instance with `--liftoff-only` and
+the in-memory host. Inputs were one valid assignment or the specified
+number of different string-to-number assignments with Unicode text.
+Both used JSON replies, `--noEmit --ignoreConfig --skipLibCheck`,
+one warmup and 19 measured runs per case, alternating order. All exit
+statuses and JSON bytes matched. Medians include the Node process in
+the instruction, peak RSS and elapsed measurements. Linear memory is
+the final size of WebAssembly memory in each instance.
+
+| Diagnostics | Instructions (billions) | Peak RSS (MiB) | Elapsed (ms) | Linear memory (MiB) |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 1.470 → 1.468 | 102.59 → 102.56 | 101.20 → 101.39 | 100.31 → 100.31 |
+| 7,500 | 2.780 → 2.752 | 139.69 → 129.34 | 166.97 → 164.35 | 121.44 → 111.25 |
+| 25,000 | 5.955 → 5.749 | 214.84 → 179.28 | 321.83 → 309.36 | 175.56 → 140.19 |
+
+At 25,000 diagnostics peak RSS fell 16.55% and instructions fell 3.46%
+with both lower in all 19 pairs. Elapsed time fell 3.87% with 18 of
+19 pairs lower. The clean case took 0.19% longer at the median and was
+faster in 8 of 19 pairs. No clean-case speedup is claimed. All 18 Node
+integration cases passed with native and WebAssembly binaries built at
+the same revision so incremental metadata matched. These measurements
+cover WebAssembly only. The native compiler's graph lifetime and catalog
+performance goals remain open.
+
 ## Checker and symbol storage
 
 The earlier broader experiment changed several hot paths together. The new

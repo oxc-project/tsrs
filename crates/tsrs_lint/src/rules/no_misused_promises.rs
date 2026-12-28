@@ -11,7 +11,7 @@ use crate::utils::{
     get_constrained_type_at_location, get_function_head_loc, get_heritage_clauses,
     get_static_member_access_value, get_well_known_symbol_property_of_type,
     is_array_method_call_with_predicate, is_builtin_symbol_like, is_rest_parameter_declaration,
-    is_thenable_type, union_type_parts,
+    is_thenable_type, union_type_parts, visit_function_type_parts,
 };
 
 struct ChecksVoidReturn {
@@ -366,23 +366,6 @@ fn get_member_if_exists(
         return Some(member);
     }
     context.checker.get_property_of_type(t, name)
-}
-
-fn visit_function_type_parts(
-    context: &mut RuleContext<'_>,
-    t: P<Type>,
-    visit: &mut impl FnMut(&mut RuleContext<'_>, P<Type>) -> bool,
-) -> bool {
-    let t = context.checker.get_reduced_apparent_type(t);
-    if t.flags().intersects(TypeFlags::Union) {
-        for &part in t.as_union_type().types() {
-            if !visit_function_type_parts(context, part, visit) {
-                return false;
-            }
-        }
-        return true;
-    }
-    visit(context, t)
 }
 
 fn is_void_returning_function_type(

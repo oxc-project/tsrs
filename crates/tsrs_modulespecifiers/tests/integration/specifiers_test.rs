@@ -350,6 +350,18 @@ fn test_is_excluded_by_regex() {
 }
 
 #[test]
+fn cached_regexes_do_not_accumulate_in_the_thread_arena() {
+    let before = tsrs_core::ptr::arena_used_bytes();
+    // Fill the cache past the Go eviction limit and look up the first key again.
+    for index in 0..1002 {
+        let name = format!("entry-{index}");
+        assert!(is_excluded_by_regex(&name, &[format!("^{name}$")]));
+    }
+    assert!(is_excluded_by_regex("entry-0", &["^entry-0$".to_string()]));
+    assert_eq!(tsrs_core::ptr::arena_used_bytes(), before);
+}
+
+#[test]
 fn test_count_path_components() {
     assert_eq!(count_path_components("./a/b"), 1);
     assert_eq!(count_path_components("../a/b"), 2);

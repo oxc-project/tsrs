@@ -6,7 +6,7 @@
 //! Non-function declarations of the modulespecifiers package (types.go, plus those of preferences.go, specifiers.go
 //! and util.go).
 
-use std::sync::{LazyLock, RwLock};
+use std::sync::{Arc, LazyLock, RwLock};
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::{Node, SourceFile, Symbol};
@@ -226,8 +226,9 @@ pub struct RegexPatternCacheKey {
 }
 
 /// Go `regexPatternCache` guarded by `regexPatternCacheMu` (one `RwLock`).
+/// An in-flight match can outlive eviction without pinning a compiler arena.
 pub(crate) static REGEX_PATTERN_CACHE: LazyLock<
-    RwLock<FxHashMap<RegexPatternCacheKey, Option<P<regex::Regex>>>>,
+    RwLock<FxHashMap<RegexPatternCacheKey, Option<Arc<regex::Regex>>>>,
 > = LazyLock::new(|| RwLock::new(FxHashMap::default()));
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -3,6 +3,8 @@
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
 
+use std::sync::Arc;
+
 use crate::*;
 use tsrs_ast::*;
 use tsrs_core::*;
@@ -60,7 +62,7 @@ pub fn is_excluded_by_regex(module_specifier: &str, excludes: &[String]) -> bool
 }
 
 // util.go:59
-fn string_to_regex(pattern: &str) -> Option<P<regex::Regex>> {
+fn string_to_regex(pattern: &str) -> Option<Arc<regex::Regex>> {
     let mut pattern = pattern;
     let mut case_insensitive = false;
 
@@ -82,39 +84,28 @@ fn string_to_regex(pattern: &str) -> Option<P<regex::Regex>> {
     let key = RegexPatternCacheKey { pattern: pattern.to_string(), case_insensitive };
 
     if let Some(re) = REGEX_PATTERN_CACHE.read().unwrap().get(&key) {
-        return *re;
+        return re.clone();
     }
 
     let mut cache = REGEX_PATTERN_CACHE.write().unwrap();
 
     if let Some(re) = cache.get(&key) {
-        return *re;
+        return re.clone();
     }
 
     if cache.len() > 1000 {
         cache.clear();
     }
 
-    let mut compile_pattern = pattern.to_string();
-    if case_insensitive {
-        compile_pattern = format!("(?i:{pattern})");
+    let compiled = if case_insensitive {
+        regex::Regex::new(&format!("(?i:{pattern})"))
+    } else {
+        regex::Regex::new(pattern)
     }
-
-    match regex::Regex::new(&compile_pattern) {
-        Err(_) => {
-            cache.insert(key, None);
-            None
-        }
-        Ok(compiled) => {
-            // The cache is process-wide: never in a freeable region (language server).
-            let compiled = {
-                let _arena = tsrs_core::arena::enter_thread_arena();
-                P::new(compiled)
-            };
-            cache.insert(key, Some(compiled));
-            Some(compiled)
-        }
-    }
+    .ok()
+    .map(Arc::new);
+    cache.insert(key, compiled.clone());
+    compiled
 }
 
 /**

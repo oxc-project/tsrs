@@ -1,3 +1,4 @@
+use tsrs_ast::NodeHandle as _;
 use tsrs_ast::{ExternalModuleIndicatorOptions, SourceFileParseOptions};
 use tsrs_core::{ScriptKind, tspath::Path};
 

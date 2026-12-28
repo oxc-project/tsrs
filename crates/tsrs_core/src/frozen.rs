@@ -225,7 +225,7 @@ macro_rules! shared_scalar {
         impl $crate::frozen::SharedValue for $ty {
             // AtomicCell implements Drop even for Copy scalars. Here its
             // destructor is empty. Suppress it so an arena need not record
-            // a destructor or invalidate a rewind for each enclosing object.
+            // a destructor for each enclosing object.
             type Storage = std::mem::ManuallyDrop<$crate::frozen::ScalarCell<Self>>;
             #[inline]
             fn store_new(self) -> Self::Storage {

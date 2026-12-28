@@ -1,5 +1,6 @@
 // Port of ls/selectionranges.go.
 
+use tsrs_ast::NodeHandle as _;
 use tsrs_ast::{self as ast, Kind, Node, NodeFactory, SourceFile};
 use tsrs_core::context::Context;
 use tsrs_core::{P, TextRange, alloc_slice};

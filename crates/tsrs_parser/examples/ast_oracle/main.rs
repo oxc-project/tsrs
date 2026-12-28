@@ -41,6 +41,7 @@ mod fields;
 
 use std::fmt::Write as _;
 use std::io::{BufRead, Write as _};
+use tsrs_ast::NodeHandle as _;
 
 use tsrs_ast::{
     Diagnostic, ExternalModuleIndicatorOptions, FileReference, Kind, ModifierList, Node, NodeList,

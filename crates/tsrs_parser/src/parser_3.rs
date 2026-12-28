@@ -3045,8 +3045,29 @@ impl Parser {
     }
 
     pub(crate) fn is_start_of_declaration(&mut self) -> bool {
-        matches!(self.token, Kind::ConstKeyword | Kind::EnumKeyword)
-            || self.look_ahead(Parser::scan_start_of_declaration)
+        // The statement list and the statement itself both ask this question.
+        // An unambiguous import binding, named import or string starts a
+        // declaration. Leave comments, escapes and dynamic imports to the scanner.
+        if self.token == Kind::ImportKeyword
+            && let Some(&first) = self
+                .scanner
+                .text()
+                .as_bytes()
+                .get(self.scanner.token_end() as usize..self.scanner.text_end() as usize)
+                .and_then(|rest| rest.trim_ascii_start().first())
+            && (first.is_ascii_alphabetic() || matches!(first, b'_' | b'$' | b'{' | b'\'' | b'"'))
+        {
+            return true;
+        }
+        matches!(
+            self.token,
+            Kind::VarKeyword
+                | Kind::LetKeyword
+                | Kind::ConstKeyword
+                | Kind::ClassKeyword
+                | Kind::FunctionKeyword
+                | Kind::EnumKeyword
+        ) || self.look_ahead(Parser::scan_start_of_declaration)
     }
 
     fn scan_start_of_declaration(&mut self) -> bool {

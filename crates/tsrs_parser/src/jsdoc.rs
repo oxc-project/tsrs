@@ -206,7 +206,6 @@ impl Parser {
         // move jsdoc diagnostics to jsdocDiagnostics -- for JS files only
         let moved = self.diagnostics.split_off(save_diagnostics_length);
         if self.context_flags.intersects(NodeFlags::JavaScriptFile) && !moved.is_empty() {
-            tsrs_core::arena_pin();
             self.jsdoc_diagnostics.extend(moved);
         }
 

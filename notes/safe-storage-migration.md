@@ -1,12 +1,19 @@
 # Safe storage migration
 
 The working tree uses typed checker payloads, borrowed AST and API views,
-initialized reuse storage and compiler-managed region owners. The checker
-forbids unsafe code. The inventory counts **171 unsafe sites and lifetime
+initialized reuse storage and compiler-managed region owners. The checker and
+parser forbid unsafe code. The inventory counts **161 unsafe sites and lifetime
 escapes** and **15 manual thread-safety implementations**, down from 466
 and 29 at `9cb24ea7c20d`. Copied graph handles can still outlive their
 arenas. The [safety boundary](#typed-checker-payloads-and-compiler-owners)
 remains open.
+
+In the [version 77 comparison](#version-77-catalog-results) with
+`9cb24ea7c20d`, median peak RSS fell 1.45% and was lower on 16
+of 22 projects. Retired instructions rose 1.08% and elapsed time
+rose 4.62%. Against the last commit, `71c1e79ac`, instructions
+fell 0.35%, peak RSS rose 0.29% and elapsed time rose 0.54%.
+The no-regression requirement remains unmet.
 
 In the [version 75 comparison](#version-75-catalog-results) against
 `9cb24ea7c20d`, median peak RSS fell 1.67%. Peak RSS was lower on 20
@@ -94,6 +101,8 @@ resident memory and elapsed time use the default count.
 | Borrowed AST and typed checker records (73) | +1.54% | −1.51% | +5.79% |
 | Typed AST fields and co-allocated types (74) | +2.64% | −1.72% | +5.14% |
 | Checked field projections and typed reuse (75) | +1.45% | −1.67% | +4.57% |
+| Isolated parser probes and borrowed file leases (76) | +2.75% | −0.53% | +4.55% |
+| Whole scratch slabs and early rejection (77) | +1.08% | −1.45% | +4.62% |
 
 ## Shared compiler storage
 
@@ -101,10 +110,10 @@ resident memory and elapsed time use the default count.
 
 - A thread-local stack pins allocation targets. Nested region, scratch and
   diagnostic scopes can be dropped out of order. Forgetting a guard pins its
-  target until thread teardown. Checkpoints are thread-bound and single-use.
-  Rewinding requires an unsafe call because a caller can still retain a handle
-  into discarded storage. The parser discards speculative scanner text before
-  rewinding and pins storage that can escape through diagnostics.
+  target until thread teardown. The parser rolls back scanner and parse
+  state without reclaiming storage behind copied handles. Lazy declaration
+  probes use separate scratch regions. The public checkpoint and rewind
+  operations have been removed.
 - A program holds the worker pool. A checker lease borrows the pool. Moving a
   pooled checker now relies on its fields implementing `Send`, and the type
   cannot be shared by reference. Destructor registration requires `Send`.
@@ -2054,6 +2063,362 @@ mutation or reusing a borrowed allocation would undermine the ownership
 changes. The current version does not meet either the safe reclamation
 or the no-regression requirement.
 
+### Parser scratch storage and typed node handles
+
+Version 76 removes the arena checkpoint, pin and rewind operations. A
+failed speculative parse restores the token state, diagnostics and
+parser counters while its allocations remain with the file. A type
+predicate lookahead delays identifier allocation until the predicate
+is confirmed. This reduces the cost of retaining failed attempts.
+
+A declaration member probe runs its own parser. It starts from the
+source position and context used for lazy reading. It returns only
+metadata and counters. A directive, diagnostic or other side effect
+makes the file parser parse the list normally. A file can share a
+temporary region across probes and releases it after a batch reaches
+1,536 nodes or the parser is dropped. The initial allocation is capped
+at 64 KiB. Rejected probes also consume a budget based on the length of
+the file. This limits repeated work on nested failures.
+
+The public borrowed, embedded and owned parse entry points allocate the
+tree with the file descriptor outside scratch storage. The owned entry
+point selects the owner before choosing where to store the source
+bytes. This also covers an intervening thread arena inside a scratch
+scope. The CLI still has a separate split storage path that retains text
+after releasing a file's tree.
+
+Generated visitors and cloners take an existing node handle. Callers
+import `tsrs_ast::NodeHandle`. The factory allocates a typed header and
+payload together and records the source file's two handles before
+calling the creation hook. Flow reduction keeps the node and borrows
+its payload. Borrowing an arbitrary node no longer lets a caller mint a
+handle via `Node::as_p`. The internal constructor `P::from_arena` is
+private. Zero-sized handle targets consume an aligned slot so they
+have distinct addresses inside a chunk even at the edge of the
+compressed reservation.
+
+On a public mapped cache miss, the input producer runs before the
+cache enters the entry's region. Its error can no longer refer to
+storage allocated inside the failed entry. The public Rust API takes
+owned `ContentMappedInputs` with text and parse options for each
+virtual file. A lease exposes text, metadata, file identity and
+diagnostic codes through borrowed views. It no longer accepts an
+arbitrary prebuilt mapper graph or exposes raw nodes. The compiler's
+internal transform and binding path keeps its source maps and
+diagnostics. Ordinary and mapped cache misses inside scratch scopes
+use their own root for all escaping allocations.
+
+The ordinary `SourceFileLease::source_file` now returns
+`LeasedSource<'_>`. Its checked node and symbol lookups return
+`OriginalNode<'_>` and `LeasedSymbol<'_>`. The cached file owns the
+wire order and lazy reverse index. The encoder assigns the file ID
+after visiting the tree. Printing borrows original nodes from a fixed
+set of leases. A file-owned symbol query serializes declaration
+handles and related symbols inside the lease. Only owned wire values
+leave. Program lookups keep using the snapshot scope and session
+index. Custom Rust checker hosts use `CachedFileScope::custom` for
+their own graph and cleanup callback. Real cache leases no longer
+expose a raw file field or an independently removable callback.
+
+The checker avoids a repeated member lookup after a definite miss,
+reuses the first alias after dropping the iterator and checks index
+information before borrowing a member table on the contextual path.
+The lazy lookup still retries after resolution.
+
+#### Remaining ownership limits
+
+Releasing a whole region can still invalidate a copied `P<T>` or an
+arena slice. Neither the handle nor an address lookup can keep the
+owner alive across a dereference. The program and checker graphs, the
+internal mapper callback and the split CLI path still rely
+on the caller retaining the correct owner. Two handwritten AST
+projections still rely on the provenance of the enclosing allocation.
+Removing rewind and rejecting specific escaping borrows does not
+establish safe reclamation for the compiler graph.
+
+#### Verification of version 76
+
+The isolated checkout used the workspace's pinned reference,
+`715a8bf8d11b6ffac48be74167ea8caefa09e7a7`. Fresh AST generation
+matched the checked-in bytes. Formatting, whitespace, source checks
+and strict Clippy passed in both the default and all-feature builds.
+The ten sampled node layouts were unchanged. The checker type header
+still occupied 24 bytes in the compressed build.
+
+The compiler and conformance run covered all 15,854 variants and all
+baseline kinds. The only known differences were the three invalid
+UTF-8 comparisons for `regexInvalidUtf8WithUnicodeFlag`. The 172
+shadow cases, 158 mapper cases with poisoned storage, 158 fast cases,
+4,243 fourslash cases and 260 regression runs passed. Fourslash
+skipped 408 cases.
+
+The main integration suites passed 1,170 cases with six ignored.
+All 168 CLI cases passed. A separate run used a fresh build of the
+pinned JavaScript SDK to exercise the ignored client interoperability
+case. The leased encoding matched all 12 Go fixtures with the session
+file ID set. A live session returned the same symbol metadata, parent,
+declaration order and encoded bytes across repeated cache lookups.
+The region expiration test resolves the declaration index from the
+tree because a list entry can occupy a wire position.
+
+Poison runs passed 108 compiler and parser cases and 13 focused
+API, codec and project cases. Plain pointers passed 381 cases, the
+shared graph passed 391, and the combined configuration passed two
+focused cases. The compiler checked for WASI and 18 AST and ten
+checker cases ran there.
+
+Miri passed 34 arena cases with four ignored, two AST cases, three
+parser cases, one leased index case and 15 checker cases. Three
+checker cases also ran with strict provenance. These runs used plain
+pointers and disabled leak reporting. The AST, parser and leased index
+runs still warned about integer-to-pointer conversion. Miri does not
+model the compressed address reservation.
+
+The compiler accepted four valid API examples and rejected 44
+misuses. These included retaining file text, diagnostics, nodes,
+symbols or member names beyond a lease and releasing a lease while
+a borrowed node was live. The AST crate also built unmodified and
+rejected four deliberate violations of the payload and projection
+invariants.
+
+### Version 76 catalog results
+
+I measured three matched release builds on the Apple M3 Max. Every
+project uses one warmup per binary and checker count. Three measured
+rotations use one checker for instructions. Six rotations, covering
+each of the six possible orders once, use the default checker count for
+peak RSS and wall time. Runs use the public catalog's fast mode,
+`/usr/bin/time -l` counters and a monotonic clock around the full
+process. All three binaries had the same compiler fingerprint, release
+profile, features and Rust flags, with debug information enabled and
+stripping disabled. Exit status, ordered diagnostics and full output
+hashes matched in both modes on all 22 projects.
+
+Each cell lists medians for the original compiler (`9cb24ea7c20d`),
+version 75 (`71c1e79ac`) and version 76. The percentages compare
+version 76 with the original and version 75 respectively. They use
+unrounded values. Catalog summaries take the median of the 22
+per-project changes.
+
+Compared with the original, instructions rose 2.75%, peak RSS fell
+0.53% and elapsed time rose 4.55%. The respective counts of projects
+with lower values were two, twelve and three. Compared with version
+75 the medians rose 1.05%, 1.60% and 0.17%. Peak RSS increased on
+20 projects. Drizzle ORM used 14.02% more memory than version 75
+and date-fns used 12.63% more. These increases motivated a change to
+temporary storage in the next experiment.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| formbricks-web | 35.62 / 36.11 / 36.66 (+2.93% / +1.52%) | 1709.7 / 1683.5 / 1701.7 (-0.47% / +1.08%) | 865.9 / 918.4 / 928.4 (+7.22% / +1.09%) |
+| supabase-studio | 39.55 / 40.38 / 40.76 (+3.06% / +0.93%) | 1424.2 / 1396.8 / 1413.7 (-0.74% / +1.21%) | 914.8 / 984.2 / 982.7 (+7.42% / -0.15%) |
+| webpack | 9.08 / 9.28 / 9.23 (+1.67% / -0.59%) | 436.6 / 430.5 / 429.3 (-1.68% / -0.27%) | 154.8 / 167.8 / 167.2 (+7.97% / -0.40%) |
+| Compiler | 1.47 / 1.47 / 1.47 (+0.34% / -0.13%) | 73.7 / 73.6 / 75.8 (+2.92% / +2.95%) | 64.5 / 61.6 / 62.9 (-2.47% / +2.07%) |
+| drizzle-orm | 1.48 / 1.47 / 1.54 (+3.96% / +5.09%) | 93.1 / 90.9 / 103.6 (+11.29% / +14.02%) | 46.6 / 46.6 / 45.5 (-2.31% / -2.42%) |
+| vscode | 70.05 / 71.04 / 71.02 (+1.39% / -0.04%) | 1881.8 / 1844.8 / 1853.8 (-1.49% / +0.49%) | 1024.0 / 1051.0 / 1068.8 (+4.37% / +1.69%) |
+| xstate-main | 5.28 / 5.36 / 5.44 (+2.97% / +1.52%) | 222.2 / 214.3 / 228.9 (+3.04% / +6.84%) | 117.7 / 122.1 / 122.2 (+3.84% / +0.09%) |
+| mui-docs | 32.78 / 33.77 / 34.17 (+4.24% / +1.17%) | 1423.3 / 1399.5 / 1411.2 (-0.85% / +0.83%) | 1038.5 / 1102.0 / 1111.0 (+6.98% / +0.81%) |
+| Compiler-Unions | 2.51 / 2.47 / 2.48 (-1.22% / +0.33%) | 78.7 / 78.5 / 80.5 (+2.26% / +2.56%) | 91.4 / 92.4 / 93.0 (+1.75% / +0.70%) |
+| cal-diy | 26.99 / 27.39 / 27.72 (+2.70% / +1.21%) | 1555.7 / 1506.6 / 1530.0 (-1.66% / +1.55%) | 643.7 / 682.5 / 673.5 (+4.63% / -1.31%) |
+| t3code-server | 30.05 / 30.56 / 31.08 (+3.45% / +1.71%) | 1421.7 / 1390.5 / 1413.5 (-0.58% / +1.65%) | 620.7 / 668.8 / 672.0 (+8.26% / +0.48%) |
+| mikro-orm | 36.75 / 37.51 / 37.63 (+2.39% / +0.31%) | 1438.1 / 1434.1 / 1444.4 (+0.44% / +0.71%) | 568.0 / 625.6 / 632.6 (+11.37% / +1.13%) |
+| next-packages-next | 15.07 / 15.29 / 15.25 (+1.16% / -0.30%) | 576.2 / 560.3 / 557.5 (-3.25% / -0.50%) | 234.5 / 247.3 / 244.9 (+4.44% / -0.96%) |
+| next-root | 16.48 / 17.55 / 16.62 (+0.85% / -5.32%) | 436.7 / 416.5 / 418.2 (-4.25% / +0.41%) | 481.6 / 433.6 / 517.4 (+7.43% / +19.34%) |
+| storybook | 8.48 / 8.58 / 9.15 (+7.93% / +6.63%) | 423.9 / 410.1 / 447.6 (+5.59% / +9.15%) | 167.6 / 175.7 / 175.1 (+4.46% / -0.34%) |
+| nuxt | 8.65 / 8.71 / 8.92 (+3.20% / +2.47%) | 426.1 / 408.3 / 419.2 (-1.63% / +2.67%) | 186.3 / 194.8 / 189.3 (+1.61% / -2.83%) |
+| playwright | 6.43 / 6.53 / 6.62 (+2.91% / +1.42%) | 405.4 / 397.0 / 409.3 (+0.94% / +3.10%) | 124.9 / 129.4 / 129.0 (+3.28% / -0.33%) |
+| typeorm | 6.70 / 6.77 / 6.79 (+1.29% / +0.23%) | 225.8 / 226.7 / 232.9 (+3.10% / +2.72%) | 174.6 / 179.2 / 179.6 (+2.89% / +0.26%) |
+| date-fns | 2.86 / 2.60 / 2.76 (-3.68% / +5.83%) | 133.4 / 131.7 / 148.3 (+11.21% / +12.63%) | 139.9 / 121.2 / 129.3 (-7.59% / +6.70%) |
+| opencode-core | 21.64 / 22.13 / 22.22 (+2.66% / +0.39%) | 1601.9 / 1575.5 / 1592.4 (-0.59% / +1.08%) | 837.8 / 912.6 / 886.9 (+5.86% / -2.82%) |
+| lobehub | 153.29 / 156.06 / 157.89 (+3.00% / +1.17%) | 5726.3 / 5669.6 / 5783.4 (+1.00% / +2.01%) | 3912.0 / 4101.7 / 4215.1 (+7.75% / +2.76%) |
+| sentry | 72.62 / 74.56 / 74.66 (+2.81% / +0.13%) | 1913.0 / 1885.3 / 1901.6 (-0.60% / +0.86%) | 1109.7 / 1186.1 / 1166.1 (+5.08% / -1.68%) |
+
+The separate build with 40 TS2322 diagnostics used six measured
+rotations in each mode. It is excluded from the catalog.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| diagnostics | 1.37 / 1.36 / 1.36 (-0.58% / +0.18%) | 105.2 / 66.0 / 69.6 (-33.87% / +5.32%) | 33.6 / 33.0 / 34.1 (+1.44% / +3.27%) |
+
+### Reusing complete slabs for temporary parser work
+
+Version 77 changes how the parser discards temporary results. A
+standard 1 MiB slab can contain many independent short-lived regions.
+As long as one allocation or the thread's current slab keeps it
+alive, dropping a single region leaves its pages resident. The new
+declaration probes introduced a stream of these short-lived regions
+in the fast parser. The [emit measurements](mem-emit-regions.md)
+predate that workload.
+
+In a compressed build each probe batch now requests a whole slab
+from the existing cache. Only the pages touched by the batch need to
+be resident. The region returns the slab for reuse at the end of the
+batch. Plain pointers and poisoning keep the smaller initial size.
+The file and probe never share an allocation target.
+
+The probe parser keeps a separate factory and reuses the empty list
+stack within a batch. Each attempt gets a fresh scanner and parser
+state. On encountering a blocker it stops before parsing the rest of
+the list. Every member of an accepted list must pass the same checks
+as before. No temporary outer node list needs to be materialized.
+The factory counts are cumulative across attempts. The file records
+only the deltas for accepted probes.
+
+For an obvious import binding, named import or string literal, the
+parser can identify a declaration without a scanner snapshot. Comments,
+escapes, dynamic imports and ambiguous tokens still go through the
+scanner. The checker now skips rereading an absent members table. It
+can initialize a lazy slot from the symbol the immutable layout just
+returned. An inherited miss still takes the retry path.
+
+#### Verification of version 77
+
+The standard and forced-lazy runs each covered all 15,854 compiler
+and conformance variants and all six baseline kinds. The per-kind
+counts were identical. Both had only the same three known invalid
+UTF-8 differences. All 4,243 enabled fourslash cases, 260 regression
+runs, 172 shadow cases, 158 poisoned mapper cases and 158 fast-mode
+cases passed. Fourslash skipped 408 cases.
+
+The new integration case parses 600 interfaces twice, mixing 100
+eager lists with 500 deferred lists. It compares the counts and
+source positions after repeated batch rotation, then forces every
+lazy list. The normal suites passed 1,171 cases with six ignored.
+All 168 CLI cases passed. The pinned JavaScript client check passed
+separately. Poison runs passed 109 compiler and parser cases and
+13 focused API, codec and project cases.
+
+The pointer modes, WASI, compile-time misuse checks, generated AST
+layouts and focused Miri runs had the same results as version 76.
+The new batch case runs in a separate process and was skipped under
+Miri. The two Clippy configurations, formatting, source checks and
+diff checks passed. The release build excludes debug assertions. A
+subsequent lint fix changed the failure message of a debug assertion
+on the temporary node stack. It did not change release behavior.
+
+### Version 77 catalog results
+
+I rebuilt the candidate and repeated the [three-way comparison](#version-76-catalog-results).
+Each cell lists the original, version 75 and version 77 in that order.
+The percentages compare version 77 to the original and to version 75
+respectively. Exit status, ordered diagnostics and full output hashes
+matched on all 22 projects in both modes, including the warmups.
+There were 726 invocations across the catalog.
+
+| Baseline | Instructions | Lower on | Peak RSS | Lower on | Elapsed | Lower on |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original | +1.08% | 3/22 | −1.45% | 16/22 | +4.62% | 1/22 |
+| Version 75 | −0.35% | 15/22 | +0.29% | 6/22 | +0.54% | 8/22 |
+
+Relative to the same version 75 baseline, the median RSS increase
+shrank from 1.60% to 0.29%. The increases on Drizzle ORM and
+date-fns shrank from 14.02% and 12.63% to 1.37% and 1.51%.
+This comparison covers both the parser and checker changes. It does
+not isolate how much of the difference came from each change.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| drizzle-orm | 1.48 / 1.46 / 1.47 (-0.72% / +0.18%) | 93.0 / 90.9 / 92.1 (-0.97% / +1.37%) | 46.1 / 46.4 / 51.5 (+11.87% / +10.99%) |
+| xstate-main | 5.29 / 5.36 / 5.34 (+1.07% / -0.38%) | 223.0 / 214.7 / 216.0 (-3.13% / +0.61%) | 134.1 / 146.1 / 138.8 (+3.51% / -4.97%) |
+| Compiler | 1.47 / 1.47 / 1.47 (+0.07% / -0.40%) | 73.8 / 73.7 / 75.2 (+1.95% / +2.04%) | 61.2 / 62.8 / 63.6 (+3.79% / +1.17%) |
+| Compiler-Unions | 2.51 / 2.47 / 2.47 (-1.58% / -0.09%) | 78.7 / 78.5 / 80.0 (+1.69% / +1.94%) | 90.1 / 94.3 / 94.0 (+4.27% / -0.36%) |
+| supabase-studio | 39.76 / 40.98 / 40.19 (+1.09% / -1.91%) | 1419.9 / 1397.7 / 1401.6 (-1.29% / +0.28%) | 918.7 / 1005.5 / 988.0 (+7.55% / -1.73%) |
+| formbricks-web | 35.66 / 36.15 / 36.45 (+2.20% / +0.81%) | 1712.2 / 1681.7 / 1688.3 (-1.40% / +0.40%) | 821.1 / 864.8 / 877.4 (+6.85% / +1.46%) |
+| webpack | 9.09 / 9.30 / 9.22 (+1.47% / -0.81%) | 442.9 / 426.3 / 429.1 (-3.12% / +0.65%) | 153.6 / 163.1 / 163.9 (+6.74% / +0.54%) |
+| vscode | 70.37 / 71.26 / 71.02 (+0.92% / -0.34%) | 1881.3 / 1841.7 / 1845.8 (-1.88% / +0.22%) | 984.3 / 1021.3 / 1026.8 (+4.32% / +0.54%) |
+| mui-docs | 33.15 / 34.28 / 33.92 (+2.34% / -1.03%) | 1420.7 / 1401.0 / 1399.6 (-1.48% / -0.10%) | 1105.9 / 1131.5 / 1138.8 (+2.98% / +0.65%) |
+| cal-diy | 27.17 / 27.52 / 27.54 (+1.37% / +0.06%) | 1546.5 / 1516.2 / 1519.7 (-1.73% / +0.23%) | 636.7 / 679.2 / 674.3 (+5.91% / -0.73%) |
+| t3code-server | 30.13 / 30.66 / 30.93 (+2.66% / +0.88%) | 1411.6 / 1393.0 / 1396.1 (-1.10% / +0.22%) | 615.4 / 673.4 / 677.1 (+10.03% / +0.56%) |
+| mikro-orm | 36.82 / 37.60 / 37.44 (+1.70% / -0.41%) | 1442.9 / 1435.1 / 1418.6 (-1.68% / -1.15%) | 569.2 / 612.0 / 615.5 (+8.14% / +0.57%) |
+| next-packages-next | 15.11 / 15.34 / 15.24 (+0.85% / -0.61%) | 577.6 / 561.0 / 558.9 (-3.23% / -0.37%) | 231.8 / 248.2 / 243.2 (+4.92% / -2.03%) |
+| next-root | 16.58 / 16.76 / 16.69 (+0.65% / -0.43%) | 439.5 / 418.2 / 417.4 (-5.02% / -0.18%) | 418.8 / 426.7 / 419.5 (+0.14% / -1.69%) |
+| storybook | 8.49 / 8.61 / 8.75 (+3.06% / +1.71%) | 426.2 / 408.5 / 416.4 (-2.28% / +1.95%) | 174.5 / 178.0 / 176.0 (+0.91% / -1.10%) |
+| nuxt | 8.67 / 8.72 / 8.72 (+0.50% / -0.08%) | 423.9 / 405.2 / 406.5 (-4.11% / +0.31%) | 190.1 / 198.6 / 198.1 (+4.19% / -0.27%) |
+| playwright | 6.44 / 6.54 / 6.49 (+0.86% / -0.63%) | 407.1 / 396.4 / 395.1 (-2.96% / -0.33%) | 123.8 / 127.8 / 130.4 (+5.36% / +2.05%) |
+| typeorm | 6.76 / 6.79 / 6.77 (+0.17% / -0.36%) | 226.3 / 227.2 / 227.0 (+0.31% / -0.10%) | 171.6 / 175.4 / 177.3 (+3.32% / +1.08%) |
+| date-fns | 2.86 / 2.61 / 2.63 (-8.27% / +0.78%) | 132.7 / 131.7 / 133.7 (+0.78% / +1.51%) | 137.6 / 120.1 / 122.0 (-11.33% / +1.58%) |
+| opencode-core | 21.75 / 22.13 / 22.09 (+1.55% / -0.15%) | 1598.8 / 1574.2 / 1603.3 (+0.28% / +1.85%) | 779.0 / 880.6 / 896.8 (+15.12% / +1.85%) |
+| lobehub | 153.52 / 156.26 / 157.76 (+2.76% / +0.96%) | 5729.5 / 5679.6 / 5730.2 (+0.01% / +0.89%) | 3978.1 / 4133.4 / 4145.3 (+4.20% / +0.29%) |
+| sentry | 72.85 / 74.69 / 74.03 (+1.62% / -0.89%) | 1912.3 / 1885.0 / 1885.1 (-1.42% / +0.01%) | 1116.9 / 1172.7 / 1176.3 (+5.32% / +0.31%) |
+
+The separate 40-project diagnostic build retained the same 40 TS2322
+errors on all 42 invocations. It is excluded from the catalog.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| diagnostics | 1.37 / 1.36 / 1.36 (-1.05% / -0.22%) | 103.6 / 67.4 / 65.4 (-36.85% / -2.93%) | 34.8 / 34.9 / 34.7 (-0.37% / -0.66%) |
+
+#### Repeating the largest increases in version 77
+
+I selected the six largest increases in elapsed time versus the
+original, the six largest increases in elapsed time and peak RSS versus
+version 75, and next-root, whose elapsed time varied widely in the
+previous run. The overlapping groups cover 12 projects. Each had
+one new warmup and twelve measured runs per binary at the default
+checker count, covering all six orders twice. The 468 invocations
+matched on exit status, ordered diagnostics and full output hashes.
+
+Against the original, the median changes on this subset were −1.53%
+for peak RSS and +5.16% for elapsed time. Elapsed time rose on eleven
+projects. Against version 75 they were +0.70% and −0.18%, with higher
+peak RSS on ten and higher elapsed time on five. The 11.87% Drizzle
+ORM slowdown in the first run fell to 0.39% on repeat. OpenCode
+remained slower at +7.51%, and Supabase Studio at +9.87%. Compiler and
+Compiler-Unions retained their peak memory increases.
+
+The first table uses the same ordering as the catalog. The second
+pairs each order with its reverse, takes the geometric mean of the two
+elapsed time ratios in each pair and reports the median of the six
+pairs. A slower block has a ratio above one. These repeats are
+separate from the full catalog.
+
+| Project | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: |
+| drizzle-orm | 93.0 / 90.8 / 92.1 (-1.03% / +1.37%) | 45.1 / 45.0 / 45.3 (+0.39% / +0.69%) |
+| Compiler | 73.6 / 73.8 / 75.3 (+2.38% / +2.05%) | 59.3 / 61.2 / 61.8 (+4.18% / +1.03%) |
+| Compiler-Unions | 78.6 / 78.6 / 80.2 (+2.10% / +2.08%) | 89.5 / 91.7 / 91.1 (+1.75% / -0.72%) |
+| supabase-studio | 1424.5 / 1400.6 / 1401.6 (-1.61% / +0.07%) | 757.1 / 835.8 / 831.9 (+9.87% / -0.46%) |
+| formbricks-web | 1709.6 / 1684.7 / 1692.0 (-1.03% / +0.43%) | 732.5 / 777.0 / 776.9 (+6.06% / -0.02%) |
+| t3code-server | 1419.6 / 1389.2 / 1398.1 (-1.51% / +0.64%) | 672.3 / 718.2 / 723.9 (+7.68% / +0.80%) |
+| mikro-orm | 1447.4 / 1437.7 / 1423.9 (-1.62% / -0.96%) | 635.6 / 687.0 / 684.6 (+7.71% / -0.35%) |
+| next-root | 437.5 / 417.8 / 419.6 (-4.09% / +0.42%) | 396.9 / 406.1 / 403.2 (+1.58% / -0.72%) |
+| storybook | 422.1 / 411.6 / 414.7 (-1.73% / +0.76%) | 175.0 / 185.2 / 182.5 (+4.26% / -1.46%) |
+| playwright | 407.7 / 392.7 / 395.8 (-2.92% / +0.81%) | 132.1 / 139.8 / 141.2 (+6.85% / +0.94%) |
+| date-fns | 133.1 / 131.5 / 133.6 (+0.37% / +1.57%) | 143.9 / 125.1 / 121.1 (-15.84% / -3.16%) |
+| opencode-core | 1597.4 / 1575.1 / 1572.8 (-1.54% / -0.14%) | 887.5 / 947.3 / 954.1 (+7.51% / +0.72%) |
+
+| Project | Elapsed vs original | Slower blocks | Elapsed vs 75 | Slower blocks |
+| --- | ---: | ---: | ---: | ---: |
+| drizzle-orm | +0.79% | 4/6 | +0.79% | 4/6 |
+| Compiler | +2.21% | 6/6 | +0.78% | 4/6 |
+| Compiler-Unions | +2.48% | 6/6 | -0.55% | 3/6 |
+| supabase-studio | +10.62% | 6/6 | +0.33% | 4/6 |
+| formbricks-web | +6.18% | 6/6 | +0.69% | 4/6 |
+| t3code-server | +8.28% | 6/6 | +1.08% | 4/6 |
+| mikro-orm | +7.72% | 6/6 | -0.26% | 2/6 |
+| next-root | +1.63% | 5/6 | -0.98% | 1/6 |
+| storybook | +4.30% | 6/6 | -0.96% | 1/6 |
+| playwright | +6.16% | 6/6 | +1.34% | 3/6 |
+| date-fns | -14.62% | 0/6 | -1.37% | 2/6 |
+| opencode-core | +7.19% | 5/6 | +0.79% | 4/6 |
+
+#### What still blocks completion
+
+Two additional compile-only checks returned a `P<u32>` and an
+arena-backed `&'static str` from functions whose local region had
+already been dropped by the time control returned. Rust accepted
+both functions. Neither function was run. The owner-bound API and
+parser changes cannot enforce this relationship for the internal
+graph. The [remaining conversion](#next-boundary-to-convert) requires
+the owner at the point of access and a way to reject a stale handle
+before resolving it. Removing lifetime checks to recover the measured
+performance would leave that problem in place.
+
+Version 77 lowers peak RSS on most projects against the original
+baseline and lowers instructions on most against version 75. The
+repeat results still show memory and time regressions. Neither full
+graph safety nor the no-regression goal has been achieved.
+
 ## Checker and symbol storage
 
 The earlier broader experiment changed several hot paths together. The new
@@ -2681,14 +3046,14 @@ patches. Each applies independently to the original commit.
 
 The repository's source inventory counts unsafe sites and lifetime escapes, including
 configuration-specific implementations. The source check excludes generated
-files. It counts 96 platform and library boundary sites, 59 allocator sites,
-nine ownership sites and seven logic sites in version 75. These counts
+files. It counts 96 platform and library boundary sites, 54 allocator sites,
+seven ownership sites and four logic sites in version 77. These counts
 measure neither execution frequency nor the soundness of a safe interface.
 
-| Inventory | Original | Deferred assignment | Version 75 | Broader migration |
+| Inventory | Original | Deferred assignment | Version 77 | Broader migration |
 | --- | ---: | ---: | ---: | ---: |
-| Core | 147 | 147 | 69 | 43 |
-| AST | 45 | 45 | 5 | 0 |
+| Core | 147 | 147 | 64 | 43 |
+| AST | 45 | 45 | 2 | 0 |
 | Checker | 74 | 73 | 0 | 0 |
 | Compiler | 49 | 4 | 0 | 2 |
 | Command execution | 24 | 6 | 6 | 6 |
@@ -2696,7 +3061,7 @@ measure neither execution frequency nor the soundness of a safe interface.
 | API | 6 | 0 | 0 | 0 |
 | Project | 6 | 0 | 0 | 0 |
 | Incremental | 4 | 0 | 0 | 0 |
-| **Entire repository** | **466** | **370** | **171** | **140** |
+| **Entire repository** | **466** | **370** | **161** | **140** |
 | Manual Send and Sync implementations | 29 | 24 | 15 | 4 |
 
 In the narrower version the compiler and service hold strong owners while callers use a
@@ -2713,7 +3078,7 @@ owner for as long as the program is in use. The last release replaces the old ma
 program-freeing calls. `CheckerHandle<'_>` borrows its pool and returns the checker
 on drop. Semantic type flags are read through `Type::flags()`. Runtime diagnostic
 messages use shared ownership. The API, API codec, incremental build, language
-service, LSP, project, binder, checker and compiler crates forbid unsafe code at the crate root.
+service, LSP, project, parser, binder, checker and compiler crates forbid unsafe code at the crate root.
 
 The working tree now ties `P::get(&self) -> &T` to the handle borrow.
 Generated AST payload accessors now borrow the node. Arena slices and
@@ -2726,7 +3091,10 @@ region by inspecting a copied handle.
 
 The [codec](../crates/tsrs_api_codec/src/index.rs) checks wire indices and
 owner identity before returning a view. This prevents a view outliving its
-table. The compiler still needs source-owned node and child indices throughout
+table. The ordinary and mapped file caches now return lease-bound views.
+Printing and file-owned symbol queries keep their leases while resolving
+indices internally. Program lookups and custom hosts still use graph handles.
+The compiler still needs source-owned node and child indices throughout
 the parser and generated traversals. During speculation the parser must keep
 new IDs private until publication. Version replacement must invalidate old
 IDs before reuse. The checker needs a corresponding distinction between

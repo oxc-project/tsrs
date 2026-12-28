@@ -129,7 +129,7 @@ fn node_header(kind: Kind, data_tag: NodeDataTag) -> Node {
 
 /// Creates a node that no factory makes (flow data), whose data struct is `data`.
 pub(crate) fn new_node<T: NodePayload>(kind: Kind, data: T) -> P<Node> {
-    P::new(NodeAlloc { node: node_header(kind, T::TAG), data }).get().node.as_p()
+    P::new_with_data(node_header(kind, T::TAG), data)
 }
 
 impl NodeFactory {
@@ -137,18 +137,10 @@ impl NodeFactory {
         new_node_factory(hooks)
     }
 
-    /// Allocates what one node consists of (its header alone, or a struct that starts with the header) where this
-    /// factory's nodes live.
+    /// Publish the initialized node to the factory's hook.
     #[inline]
-    fn alloc<A: Send>(&self, allocation: A) -> P<A> {
+    fn created(&self, node: P<Node>) -> P<Node> {
         self.node_count.set(self.node_count.get() + 1);
-        P::new_in(self.scratch, allocation)
-    }
-
-    /// The node whose header `alloc` made, reported to the create hook.
-    #[inline]
-    fn created(&self, header: &Node) -> P<Node> {
-        let node = header.as_p();
         if let Some(on_create) = &self.hooks.on_create {
             on_create(node);
         }
@@ -158,7 +150,7 @@ impl NodeFactory {
     /// Creates a node whose data struct is `data` (Go: the data struct embeds `NodeBase`, one allocation).
     #[inline]
     pub(crate) fn new_node<T: NodePayload>(&self, kind: Kind, data: T) -> P<Node> {
-        self.created(&self.alloc(NodeAlloc { node: node_header(kind, T::TAG), data }).node)
+        self.created(P::new_with_data_in(self.scratch, node_header(kind, T::TAG), data))
     }
 
     /// Initialize both the source range and the identifier's storage tag before
@@ -168,7 +160,7 @@ impl NodeFactory {
         let mut node = node_header(Kind::Identifier, NodeDataTag::Identifier);
         node.header = node.header.with_identifier_text_tag(tag);
         node.loc = LocationCell::new(loc);
-        self.created(&self.alloc(NodeAlloc { node, data }).node)
+        self.created(P::new_with_data_in(self.scratch, node, data))
     }
 
     pub fn node_count(&self) -> usize {
@@ -633,17 +625,10 @@ const _: () = {
     assert!(NodeHeaderWord::KIND_BITS + 10 == tsrs_core::ptr::HeaderLink::<Node>::METADATA_BITS);
 };
 
-/// One arena allocation per node: the header, then the data struct. `repr(C)` puts the header at offset 0 and
-/// the data at `offset_of!(NodeAlloc<T>, data)` (24 for every data struct: none is aligned to more than 8).
-#[repr(C)]
-#[expect(
-    clippy::too_long_first_doc_paragraph,
-    reason = "Public for the integration tests; the comment keeps its upstream wording."
-)]
-pub struct NodeAlloc<T> {
-    pub node: Node,
-    pub(crate) data: T,
-}
+/// One allocation holds a node header followed by its payload.
+///
+/// The header starts at offset zero. Every payload starts at byte 24.
+pub type NodeAlloc<T> = tsrs_core::ptr::WithHeader<Node, T>;
 
 impl<'a, T> crate::generated::projection::Projection<'a, T> {
     #[inline]
@@ -669,15 +654,6 @@ impl Node {
     #[inline]
     pub fn data_tag(&self) -> NodeDataTag {
         self.header.data_tag()
-    }
-
-    /// The arena pointer for this node. As with other graph handles, the
-    /// caller must keep the owning region live while using it.
-    #[inline]
-    pub(crate) fn as_p(&self) -> P<Node> {
-        // SAFETY: the factory and new_node put the header first in the
-        // arena allocation. Graph users retain the corresponding region.
-        unsafe { P::from_arena(self) }
     }
 
     #[inline]
@@ -1504,9 +1480,29 @@ impl Node {
     pub fn is_jsdoc(&self) -> bool {
         self.kind() == Kind::JSDoc
     }
+}
 
-    // if you provide nil for file, this code will walk to the root of the tree to find the file
-    pub fn jsdoc<'a>(&'a self, file: Option<&'a SourceFile>) -> &'a [P<Node>] {
+/// Operations which need the original node handle, including when the
+/// result is the unchanged input. A bare node borrow cannot mint a handle.
+pub trait NodeHandle {
+    fn visit_each_child(&self, v: &mut NodeVisitor) -> P<Node>;
+    fn clone_node(&self, f: &NodeFactory) -> P<Node>;
+    fn jsdoc<'a>(&'a self, file: Option<&'a SourceFile>) -> &'a [P<Node>];
+    fn eager_jsdoc<'a>(&'a self, file: Option<&'a SourceFile>) -> &'a [P<Node>];
+}
+
+impl NodeHandle for P<Node> {
+    #[inline]
+    fn visit_each_child(&self, v: &mut NodeVisitor) -> P<Node> {
+        Node::visit_node_children(*self, v)
+    }
+
+    #[inline]
+    fn clone_node(&self, f: &NodeFactory) -> P<Node> {
+        Node::clone_from_handle(*self, f)
+    }
+
+    fn jsdoc<'a>(&'a self, file: Option<&'a SourceFile>) -> &'a [P<Node>] {
         if !self.flags.get().intersects(NodeFlags::HasJSDoc) {
             return &[];
         }
@@ -1514,19 +1510,19 @@ impl Node {
         let file = if let Some(file) = file {
             file
         } else {
-            owner = get_source_file_of_node(self.as_p());
+            owner = get_source_file_of_node(*self);
             let Some(file) = owner.as_deref() else { return &[] };
             file
         };
         if file.has_lazy_jsdoc.get() {
-            return file.resolve_jsdoc(self.as_p());
+            return file.resolve_jsdoc(*self);
         }
-        file.parsed_jsdoc(self.as_p())
+        file.parsed_jsdoc(*self)
     }
 
     // EagerJSDoc returns JSDoc nodes that have already been parsed and cached,
     // without triggering lazy JSDoc parsing.
-    pub fn eager_jsdoc<'a>(&'a self, file: Option<&'a SourceFile>) -> &'a [P<Node>] {
+    fn eager_jsdoc<'a>(&'a self, file: Option<&'a SourceFile>) -> &'a [P<Node>] {
         if !self.flags.get().intersects(NodeFlags::HasJSDoc) {
             return &[];
         }
@@ -1534,14 +1530,14 @@ impl Node {
         let file = if let Some(file) = file {
             file
         } else {
-            owner = get_source_file_of_node(self.as_p());
+            owner = get_source_file_of_node(*self);
             let Some(file) = owner.as_deref() else { return &[] };
             file
         };
         if file.has_lazy_jsdoc.get() {
-            return file.lazy_jsdoc_cache.read().unwrap().get(&self.as_p()).copied().unwrap_or(&[]);
+            return file.lazy_jsdoc_cache.read().unwrap().get(self).copied().unwrap_or(&[]);
         }
-        file.parsed_jsdoc(self.as_p())
+        file.parsed_jsdoc(*self)
     }
 }
 
@@ -1943,7 +1939,7 @@ const CHECK_LEAF: u8 = 1;
 const CHECK_LEAF_EXPORTS: u8 = 2;
 
 pub struct SourceFile {
-    node: OwnedCell<Option<P<Node>>>, // back pointer to the SourceFile node, set by the factory
+    handles: OnceLock<(P<Node>, P<SourceFile>)>,
     pub(crate) declaration_base: DeclarationBase,
     pub(crate) locals_container_base: LocalsContainerBase,
 
@@ -2033,8 +2029,21 @@ struct SourceFileIndexes {
     // Go `declarationMapMu`, `declarationMap` (workspace symbols), see get_declaration_map
     declaration_map: OnceLock<FxHashMap<String, Vec<P<Node>>>>,
 
-    // Go `sourceFileSymbolIndexKey` data (api/session.go getSourceFileSymbolIndex), see get_or_compute_api_symbol_index
-    api_symbol_index: OnceLock<FxHashMap<u64, P<Symbol>>>,
+    // Keep wire indexes out of files used only by the checker and language service.
+    api: OnceLock<Box<ApiFileIndexes>>,
+}
+
+#[derive(Default)]
+struct ApiFileIndexes {
+    symbols: OnceLock<FxHashMap<u64, P<Symbol>>>,
+    nodes: OnceLock<ApiNodeIndex>,
+}
+
+/// Wire order and its lazy reverse lookup for a live source file.
+#[derive(Default)]
+pub struct ApiNodeIndex {
+    pub nodes: Vec<Option<P<Node>>>,
+    pub sorted: OnceLock<Vec<std::num::NonZeroU32>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -2057,10 +2066,11 @@ impl NodeFactory {
         {
             panic!("fileName should be normalized and absolute: {:?}", opts.file_name);
         }
-        let node = self.new_node(
-            Kind::SourceFile,
+        let (node, file) = P::new_with_data_handles(
+            self.scratch,
+            node_header(Kind::SourceFile, <SourceFile as NodePayload>::TAG),
             SourceFile {
-                node: OwnedCell::new(None),
+                handles: OnceLock::new(),
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 locals_container_base: LocalsContainerBase {
                     locals: OwnedCell::new(None),
@@ -2113,8 +2123,8 @@ impl NodeFactory {
                 indexes: OnceLock::new(),
             },
         );
-        node.as_source_file().node.set(Some(node));
-        node
+        assert!(file.handles.set((node, file)).is_ok());
+        self.created(node)
     }
 }
 
@@ -2122,13 +2132,13 @@ impl SourceFile {
     /// The `SourceFile` node (Go `file.AsNode()`).
     #[inline]
     pub fn as_node(&self) -> P<Node> {
-        self.node.get().unwrap()
+        self.handles.get().unwrap().0
     }
 
     /// `P<SourceFile>` for this file.
     #[inline]
     pub fn as_p(&self) -> P<SourceFile> {
-        self.as_node().as_source_file_p()
+        self.handles.get().unwrap().1
     }
 
     pub fn parse_options(&self) -> &SourceFileParseOptions {
@@ -2711,18 +2721,10 @@ impl HasFileName for SourceFile {
 }
 
 impl Node {
-    /// `P<FlowReduceLabelData>` for a reduce-label node.
-    #[inline]
-    pub fn as_flow_reduce_label_data_p(&self) -> P<FlowReduceLabelData> {
-        // SAFETY: as in `as_source_file_p`.
-        unsafe { P::from_arena(self.as_flow_reduce_label_data()) }
-    }
-
-    /// `P<SourceFile>` for a `SourceFile` node (Go code that holds `*ast.SourceFile`).
+    /// The file handle published by the factory before the creation hook.
     #[inline]
     pub fn as_source_file_p(&self) -> P<SourceFile> {
-        // SAFETY: the data struct of an arena node (8-aligned: it follows the 24-byte header).
-        unsafe { P::from_arena(self.as_source_file()) }
+        self.as_source_file().as_p()
     }
 }
 
@@ -2828,16 +2830,34 @@ impl SourceFile {
         self.indexes().declaration_map.get_or_init(|| self.compute_declaration_map())
     }
 
+    fn api_indexes(&self) -> &ApiFileIndexes {
+        self.indexes().api.get_or_init(Box::default)
+    }
+
+    /// The file owns the index. No cache entry can keep its own region alive.
+    pub fn get_or_compute_api_node_index(
+        &self,
+        compute: impl FnOnce() -> Vec<Option<P<Node>>>,
+    ) -> &ApiNodeIndex {
+        let slot = &self.api_indexes().nodes;
+        if let Some(index) = slot.get() {
+            return index;
+        }
+        let _region = self.owner_region();
+        slot.get_or_init(|| ApiNodeIndex { nodes: compute(), ..Default::default() })
+    }
+
     // Go `GetOrComputeData(sourceFileSymbolIndexKey, ...)`: the API's file-owned symbols by id, computed once.
     pub fn get_or_compute_api_symbol_index(
         &self,
         compute: impl FnOnce() -> FxHashMap<u64, P<Symbol>>,
     ) -> &FxHashMap<u64, P<Symbol>> {
-        if let Some(m) = self.indexes.get().and_then(|indexes| indexes.api_symbol_index.get()) {
+        let slot = &self.api_indexes().symbols;
+        if let Some(m) = slot.get() {
             return m;
         }
         let _region = self.owner_region();
-        self.indexes().api_symbol_index.get_or_init(compute)
+        slot.get_or_init(compute)
     }
 
     // ast.go:2982

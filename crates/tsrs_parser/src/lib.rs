@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 mod jsdoc;
 mod parser_1;
 mod parser_2;

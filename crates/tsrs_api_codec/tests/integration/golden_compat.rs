@@ -27,6 +27,52 @@ fn encode_source_file_matches_pinned_go_encoder() {
 }
 
 #[test]
+fn leased_encoding_and_wire_indices_match_the_pinned_files() {
+    for (name, text) in fixtures() {
+        let (_region, file) = parse_like_server(&name, &text);
+        let leased = LeasedSource::new(&file);
+        let bytes = leased.encode().unwrap();
+        let mut expected = golden(&name);
+        set_source_file_id(&mut expected, leased.node_id());
+        if let Some(diff) = first_difference(&expected, &bytes) {
+            panic!("{name}: {diff}");
+        }
+        let table = build_node_index_table(&file);
+        for i in 0..table.len() as u32 {
+            assert_eq!(
+                leased.node(i).ok().map(OriginalNode::kind),
+                table.node(i).map(NodeView::kind),
+                "{name}: wire index {i}"
+            );
+        }
+    }
+}
+
+#[test]
+fn file_index_and_symbols_expire_with_the_region() {
+    let (region, file) = parse_like_server("members.ts", "interface A { z: number; a: string }");
+    let owner = region.weak();
+    let (name, declaration) = {
+        let view = LeasedSource::new(&file);
+        let table = build_node_index_table(&file);
+        let declaration = file.statements().nodes()[0];
+        let index = table.get_index(tsrs_ast::get_node_id(declaration));
+        let node = view.node(index).unwrap();
+        let interface = node.symbol().unwrap();
+        let symbol = view.symbol(interface.id()).unwrap();
+        let members = symbol.members();
+        assert_eq!(members.len(), 2);
+        assert_eq!(members[0].parent().unwrap().id(), symbol.id());
+        assert!(members[1].owner().unwrap().same_file(view));
+        (members[0].name().to_string(), symbol.declarations().next().unwrap())
+    };
+    drop(region);
+    assert!(owner.upgrade().is_none());
+    assert_eq!(name, "z");
+    assert!(declaration.ends_with("./fixtures/members.ts"));
+}
+
+#[test]
 fn build_node_index_table_matches_encode() {
     for (name, text) in fixtures() {
         let (_region, file) = parse_like_server(&name, &text);

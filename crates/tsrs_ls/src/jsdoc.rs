@@ -1,4 +1,5 @@
 use rustc_hash::FxHashSet;
+use tsrs_ast::NodeHandle as _;
 use tsrs_ast::{self as ast, Kind, Node, NodeFlags, SourceFile, Symbol};
 use tsrs_checker::Checker;
 use tsrs_core::{P, TextRange};

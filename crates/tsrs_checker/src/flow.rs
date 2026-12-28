@@ -500,7 +500,7 @@ impl Checker {
             self.flow_memo.taint(0);
             self.flow_memo_catch_up(f);
             self.shared_track.events |= 16; // sharedresults.rs
-            f.reduce_labels.borrow_mut().push(flow.node().unwrap().as_flow_reduce_label_data_p());
+            f.reduce_labels.borrow_mut().push(flow.node().unwrap());
             f.reduce_depth.set(f.reduce_depth.get() + 1);
             t = self.get_type_at_flow_node(f, flow.antecedent().unwrap());
             f.reduce_depth.set(f.reduce_depth.get() - 1);
@@ -747,7 +747,7 @@ struct ReachabilityWalk {
     by_chance: bool,
     shared_visits: u32,
     /// By node and the reduce labels that still apply there.
-    unreachable: FxHashSet<(P<FlowNode>, Vec<P<FlowReduceLabelData>>)>,
+    unreachable: FxHashSet<(P<FlowNode>, Vec<P<Node>>)>,
 }
 
 impl ReachabilityWalk {
@@ -763,10 +763,12 @@ impl ReachabilityWalk {
 // flow.go:208
 fn get_branch_label_antecedents(
     flow: P<FlowNode>,
-    reduce_labels: &[P<ast::FlowReduceLabelData>],
+    reduce_labels: &[P<ast::Node>],
 ) -> Option<P<FlowList>> {
-    if let Some(data) = reduce_labels.iter().rev().find(|data| data.target == flow) {
-        return data.antecedents;
+    if let Some(data) =
+        reduce_labels.iter().rev().find(|node| node.as_flow_reduce_label_data().target == flow)
+    {
+        return data.as_flow_reduce_label_data().antecedents;
     }
     flow.antecedents()
 }
@@ -4543,7 +4545,7 @@ impl Checker {
         walk: &mut ReachabilityWalk,
         flow: P<FlowNode>,
         no_cache_check: bool,
-        reduce_labels: Option<&[P<FlowReduceLabelData>]>,
+        reduce_labels: Option<&[P<Node>]>,
     ) -> bool {
         let mut flow = flow;
         let mut no_cache_check = no_cache_check;
@@ -4621,12 +4623,17 @@ impl Checker {
                 let labels = reduce_labels.unwrap_or_default();
                 let mut next = get_branch_label_antecedents(flow, labels);
                 let remaining: Vec<_>;
-                let reduce_labels = if labels.iter().any(|data| data.target == flow) {
-                    remaining = labels.iter().copied().filter(|data| data.target != flow).collect();
-                    Some(&remaining[..])
-                } else {
-                    reduce_labels
-                };
+                let reduce_labels =
+                    if labels.iter().any(|node| node.as_flow_reduce_label_data().target == flow) {
+                        remaining = labels
+                            .iter()
+                            .copied()
+                            .filter(|node| node.as_flow_reduce_label_data().target != flow)
+                            .collect();
+                        Some(&remaining[..])
+                    } else {
+                        reduce_labels
+                    };
                 while let Some(list) = next {
                     next = list.next.get();
                     if self.is_reachable_flow_node_worker(
@@ -4661,7 +4668,7 @@ impl Checker {
                 self.last_flow_node = None;
                 self.flow_memo.last_reachable_by_chance = false;
                 let mut labels = reduce_labels.unwrap_or_default().to_vec();
-                labels.push(flow.node().unwrap().as_flow_reduce_label_data_p());
+                labels.push(flow.node().unwrap());
                 self.flow_memo.below_reduce_labels += 1;
                 let result = self.is_reachable_flow_node_worker(
                     walk,
@@ -4759,9 +4766,7 @@ impl Checker {
                 // A loop is post-super if the control flow path that leads to the top is post-super.
                 flow = flow.antecedents().unwrap().flow;
             } else if flags.intersects(FlowFlags::ReduceLabel) {
-                f.reduce_labels
-                    .borrow_mut()
-                    .push(flow.node().unwrap().as_flow_reduce_label_data_p());
+                f.reduce_labels.borrow_mut().push(flow.node().unwrap());
                 let result = self.is_post_super_flow_node_worker(
                     f,
                     flow.antecedent().unwrap(),

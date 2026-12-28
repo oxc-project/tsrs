@@ -155,6 +155,44 @@ fn get_symbol_of_declaration_uses_cached_file_node_index() {
 }
 
 #[test]
+fn cached_symbol_queries_preserve_declaration_order_and_owner() {
+    let dir = TempDir::new("cachedmembers");
+    let file =
+        dir.write("members.ts", "interface Pair { zebra: number; alpha: string }\nexport {};\n");
+    let s = session(&dir.dir(), false);
+    let (snapshot, project) = program(&s, &file);
+    let pair = call(
+        &s,
+        "getSymbolAtPosition",
+        &format!(
+            r#"{{"snapshot":{snapshot},"project":{project},"file":{},"position":10}}"#,
+            quote(&file),
+        ),
+    );
+    let query = |symbol: &Value| {
+        format!(r#"{{"symbol":{}}}"#, json::marshal(get(symbol, "reference")).unwrap())
+    };
+    let descriptor = json::marshal(get(&pair, "reference.file")).unwrap();
+    let request = format!(r#"{{"file":{descriptor}}}"#);
+    let lease = call(&s, "retainSourceFile", &request);
+    let data = call(&s, "getCachedSourceFile", &request);
+    let members = call(&s, "getMembersOfSymbol", &query(&pair));
+    assert_eq!(str_of(get(&members, "0.name")), "zebra");
+    assert_eq!(str_of(get(&members, "1.name")), "alpha");
+    for member in ["0", "1"] {
+        let symbol = get(&members, member);
+        let parent = call(&s, "getParentOfSymbol", &query(symbol));
+        assert_eq!(parent, pair);
+        let handle = str_of(get(symbol, "declarations.0"));
+        let index = handle.split('.').next().unwrap();
+        let lookup = format!(r#"{{"file":{descriptor},"index":{index}}}"#);
+        assert_eq!(call(&s, "getSymbolOfDeclaration", &lookup), *symbol);
+    }
+    assert_eq!(call(&s, "releaseSourceFile", &json::marshal(&lease).unwrap()), Value::Bool(true));
+    assert_eq!(call(&s, "getCachedSourceFile", &request), data);
+}
+
+#[test]
 fn get_config_source_file_root_and_extended_repeatedly() {
     let dir = TempDir::new("cfgsf");
     let base = dir.write("base.json", r#"{ "compilerOptions": { "strict": true } }"#);

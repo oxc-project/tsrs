@@ -1,17 +1,17 @@
 // Symbol-centric handlers (Go tsc/internal/api/session.go: handleGetSymbol*, handleGetTypeOfSymbol*,
 // handleResolveName, handleGetSymbolsInScope, symbol property handlers, alias/module/JSDoc handlers).
 
-use std::cmp::Ordering;
-
+use tsrs_api_codec::{LeasedSymbol, compare_file_symbols};
 use tsrs_ast::{Kind, Node, Symbol, SymbolFlags};
 use tsrs_core::P;
 use tsrs_core::json::Value;
 
 use super::handlers_types::{GO_NIL_DEREF, go_panic};
-use super::host::{CachedFileScope, CheckerError, CheckerHost, CheckerResult};
+use super::host::{CachedFileOwner, CheckerError, CheckerHost, CheckerResult};
 use super::params::{Params, SYMBOL_OWNER_KIND_FILE, SYMBOL_OWNER_KIND_SNAPSHOT, SymbolReference};
 use super::setup::{
-    Setup, SnapshotCtx, file_symbol_response, symbol_owner_file, touching_property_name_at_utf16,
+    Setup, SnapshotCtx, file_symbol_response, leased_file_symbol_response, symbol_owner_file,
+    touching_property_name_at_utf16,
 };
 use super::symbol_index::source_file_symbol;
 
@@ -358,23 +358,150 @@ fn sort_by_checker(s: &mut Setup, symbols: &mut [P<Symbol>]) {
 
 // --- Symbol property handlers that Go serves without a checker (resolveSymbolReference) ---
 
-/// The owner a context-free symbol reference resolved through (Go `resolveSymbolReference`).
-enum Owner<'h> {
-    File(
-        #[expect(
-            dead_code,
-            reason = "held for its Drop: the lease keeps the cached file retained while the symbol is used"
-        )]
-        CachedFileScope,
-    ),
-    Snapshot(SnapshotCtx<'h>),
+#[derive(Clone, Copy)]
+pub enum SymbolProperty {
+    Parent,
+    ExportSymbol,
 }
 
-impl Owner<'_> {
-    fn respond(&self, host: &dyn CheckerHost, symbol: P<Symbol>) -> CheckerResult<Value> {
+#[derive(Clone, Copy)]
+pub enum SymbolTableProperty {
+    Members,
+    Exports,
+}
+
+#[derive(Clone, Copy)]
+enum Query {
+    Single(SymbolProperty),
+    Table(SymbolTableProperty),
+}
+
+/// Go `resolveSymbolPropertyOfSymbol`.
+pub fn symbol_property(
+    host: &dyn CheckerHost,
+    p: &Params,
+    property: SymbolProperty,
+) -> CheckerResult<Value> {
+    resolve_symbol_reference(host, &p.symbol_ref("symbol")?, Query::Single(property))
+}
+
+/// Go `resolveSymbolTablePropertyOfSymbol`.
+pub fn symbol_table_property(
+    host: &dyn CheckerHost,
+    p: &Params,
+    property: SymbolTableProperty,
+) -> CheckerResult<Value> {
+    resolve_symbol_reference(host, &p.symbol_ref("symbol")?, Query::Table(property))
+}
+
+/// Resolve and serialize the result inside the owning scope. A cached AST only yields
+/// borrowed symbols, and only owned JSON leaves the request.
+fn resolve_symbol_reference(
+    host: &dyn CheckerHost,
+    r: &SymbolReference,
+    query: Query,
+) -> CheckerResult<Value> {
+    match r.kind {
+        SYMBOL_OWNER_KIND_FILE => {
+            let Some(descriptor) = r.file.as_ref().filter(|_| r.snapshot == 0 && r.project.0 == 0)
+            else {
+                return Err(CheckerError::client("invalid file symbol reference"));
+            };
+            let scope = host.acquire_cached_source_file(descriptor)?;
+            let missing =
+                || CheckerError::client(format!("symbol {} not found in source file", r.id));
+            match &scope.0 {
+                CachedFileOwner::Leased(lease) => {
+                    let symbol = lease.source_file().symbol(r.id).ok_or_else(missing)?;
+                    query.leased(symbol)
+                }
+                CachedFileOwner::Custom { file, .. } => {
+                    let symbol = source_file_symbol(*file, r.id).ok_or_else(missing)?;
+                    query.raw(host, r, symbol, None)
+                }
+            }
+        }
+        SYMBOL_OWNER_KIND_SNAPSHOT => {
+            if r.file.is_some() || r.snapshot == 0 || r.project.0 == 0 {
+                return Err(CheckerError::client("invalid snapshot symbol reference"));
+            }
+            let sd = SnapshotCtx::new(host, r.snapshot, r.project)?;
+            let symbol = sd.scope.registry.resolve_symbol(r.id)?;
+            query.raw(host, r, symbol, Some(sd))
+        }
+        kind => Err(CheckerError::client(format!("invalid symbol reference kind {kind}"))),
+    }
+}
+
+impl Query {
+    fn leased(self, symbol: LeasedSymbol<'_>) -> CheckerResult<Value> {
         match self {
-            Owner::File(_) => file_owned_response(host, symbol),
-            Owner::Snapshot(sd) => sd.symbol_response(symbol, sd.project),
+            Self::Single(property) => {
+                let result = match property {
+                    SymbolProperty::Parent => symbol.parent(),
+                    SymbolProperty::ExportSymbol => symbol.export_symbol(),
+                };
+                result.map_or(Ok(Value::Null), leased_file_symbol_response)
+            }
+            Self::Table(property) => {
+                // The codec orders file-owned tables by declaration position.
+                let symbols = match property {
+                    SymbolTableProperty::Members => symbol.members(),
+                    SymbolTableProperty::Exports => symbol.exports(),
+                };
+                Ok(Value::Array(
+                    symbols
+                        .into_iter()
+                        .map(leased_file_symbol_response)
+                        .collect::<CheckerResult<_>>()?,
+                ))
+            }
+        }
+    }
+
+    fn raw(
+        self,
+        host: &dyn CheckerHost,
+        r: &SymbolReference,
+        symbol: P<Symbol>,
+        snapshot: Option<SnapshotCtx<'_>>,
+    ) -> CheckerResult<Value> {
+        let respond = |result| match &snapshot {
+            Some(sd) => sd.symbol_response(result, sd.project),
+            None => file_owned_response(host, result),
+        };
+        let table = match self {
+            Self::Single(property) => {
+                let result = match property {
+                    SymbolProperty::Parent => symbol.parent(),
+                    SymbolProperty::ExportSymbol => symbol.export_symbol(),
+                };
+                return result.map_or(Ok(Value::Null), respond);
+            }
+            Self::Table(SymbolTableProperty::Members) => symbol.members(),
+            Self::Table(SymbolTableProperty::Exports) => symbol.exports(),
+        };
+        let Some(table) = table.filter(|t| !t.is_empty()) else {
+            return Ok(Value::Array(Vec::new())); // Go nil slice: json/v2 encodes []
+        };
+        let mut symbols = table.values();
+        if symbols.len() == 1 {
+            return Ok(Value::Array(vec![respond(symbols[0])?]));
+        }
+        if let Some(sd) = snapshot {
+            drop(sd);
+            // Tables of snapshot-owned symbols may contain symbols from several files.
+            let mut s = Setup::new(host, r.snapshot, r.project)?;
+            sort_by_checker(&mut s, &mut symbols);
+            s.symbols_response(&symbols)
+        } else {
+            symbols.sort_by(compare_file_symbols);
+            Ok(Value::Array(
+                symbols
+                    .into_iter()
+                    .map(|s| file_owned_response(host, s))
+                    .collect::<CheckerResult<_>>()?,
+            ))
         }
     }
 }
@@ -386,123 +513,4 @@ fn file_owned_response(host: &dyn CheckerHost, symbol: P<Symbol>) -> CheckerResu
         ));
     }
     file_symbol_response(host, symbol)
-}
-
-fn resolve_symbol_reference<'h>(
-    host: &'h dyn CheckerHost,
-    r: &SymbolReference,
-) -> CheckerResult<(P<Symbol>, Owner<'h>)> {
-    match r.kind {
-        SYMBOL_OWNER_KIND_FILE => {
-            let Some(descriptor) = r.file.as_ref().filter(|_| r.snapshot == 0 && r.project.0 == 0)
-            else {
-                return Err(CheckerError::client("invalid file symbol reference"));
-            };
-            let lease = host.acquire_cached_source_file(descriptor)?;
-            let symbol = source_file_symbol(lease.file, r.id).ok_or_else(|| {
-                CheckerError::client(format!("symbol {} not found in source file", r.id))
-            })?;
-            Ok((symbol, Owner::File(lease)))
-        }
-        SYMBOL_OWNER_KIND_SNAPSHOT => {
-            if r.file.is_some() || r.snapshot == 0 || r.project.0 == 0 {
-                return Err(CheckerError::client("invalid snapshot symbol reference"));
-            }
-            let sd = SnapshotCtx::new(host, r.snapshot, r.project)?;
-            let symbol = sd.scope.registry.resolve_symbol(r.id)?;
-            Ok((symbol, Owner::Snapshot(sd)))
-        }
-        kind => Err(CheckerError::client(format!("invalid symbol reference kind {kind}"))),
-    }
-}
-
-#[derive(Clone, Copy)]
-pub enum SymbolProperty {
-    Parent,
-    ExportSymbol,
-}
-
-/// Go `resolveSymbolPropertyOfSymbol`.
-pub fn symbol_property(
-    host: &dyn CheckerHost,
-    p: &Params,
-    property: SymbolProperty,
-) -> CheckerResult<Value> {
-    let (symbol, owner) = resolve_symbol_reference(host, &p.symbol_ref("symbol")?)?;
-    let result = match property {
-        SymbolProperty::Parent => symbol.parent(),
-        SymbolProperty::ExportSymbol => symbol.export_symbol(),
-    };
-    match result {
-        Some(result) => owner.respond(host, result),
-        None => Ok(Value::Null),
-    }
-}
-
-#[derive(Clone, Copy)]
-pub enum SymbolTableProperty {
-    Members,
-    Exports,
-}
-
-/// Go `resolveSymbolTablePropertyOfSymbol`.
-pub fn symbol_table_property(
-    host: &dyn CheckerHost,
-    p: &Params,
-    property: SymbolTableProperty,
-) -> CheckerResult<Value> {
-    let r = p.symbol_ref("symbol")?;
-    let (symbol, owner) = resolve_symbol_reference(host, &r)?;
-    let table = match property {
-        SymbolTableProperty::Members => symbol.members(),
-        SymbolTableProperty::Exports => symbol.exports(),
-    };
-    let Some(table) = table.filter(|t| !t.is_empty()) else {
-        return Ok(Value::Array(Vec::new())); // Go nil slice: json/v2 encodes []
-    };
-    let mut symbols = table.values();
-    if symbols.len() == 1 {
-        return Ok(Value::Array(vec![owner.respond(host, symbols[0])?]));
-    }
-    match owner {
-        Owner::File(_) => {
-            // Binder tables of a file-owned symbol only contain symbols from the same file, so they can
-            // be ordered by declaration position without a checker.
-            symbols.sort_by(compare_file_symbols);
-            Ok(Value::Array(
-                symbols
-                    .into_iter()
-                    .map(|s| file_owned_response(host, s))
-                    .collect::<CheckerResult<_>>()?,
-            ))
-        }
-        Owner::Snapshot(sd) => {
-            drop(sd);
-            // Tables of snapshot-owned symbols may contain symbols from several files: checker ordering.
-            let mut s = Setup::new(host, r.snapshot, r.project)?;
-            sort_by_checker(&mut s, &mut symbols);
-            s.symbols_response(&symbols)
-        }
-    }
-}
-
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "passed to sort_by, which hands the comparator references"
-)]
-fn compare_file_symbols(left: &P<Symbol>, right: &P<Symbol>) -> Ordering {
-    let (ld, rd) = (left.declarations(), right.declarations());
-    if ld.is_empty() != rd.is_empty() {
-        return if ld.is_empty() { Ordering::Greater } else { Ordering::Less };
-    }
-    if !ld.is_empty() {
-        let order = ld[0].pos().cmp(&rd[0].pos());
-        if order != Ordering::Equal {
-            return order;
-        }
-    }
-    // Go compares the (escaped-name) strings bytewise.
-    left.name()
-        .cmp(right.name())
-        .then_with(|| tsrs_ast::get_symbol_id(*left).0.cmp(&tsrs_ast::get_symbol_id(*right).0))
 }

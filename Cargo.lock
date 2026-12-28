@@ -1460,6 +1460,7 @@ name = "tsrs_project"
 version = "7.1.1"
 dependencies = [
  "rustc-hash",
+ "tsrs_api_codec",
  "tsrs_ast",
  "tsrs_binder",
  "tsrs_checker",

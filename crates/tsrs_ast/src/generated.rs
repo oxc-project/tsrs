@@ -6900,792 +6900,790 @@ impl Node {
         }
     }
 
-    pub fn visit_each_child(&self, v: &mut NodeVisitor) -> P<Node> {
-        let node = self.as_p();
-        match self.data_tag() {
-            NodeDataTag::QualifiedName => self.payload::<QualifiedName>().visit_each_child(node, v),
+    pub(crate) fn visit_node_children(node: P<Node>, v: &mut NodeVisitor) -> P<Node> {
+        match node.data_tag() {
+            NodeDataTag::QualifiedName => node.payload::<QualifiedName>().visit_each_child(node, v),
             NodeDataTag::ComputedPropertyName => {
-                self.payload::<ComputedPropertyName>().visit_each_child(node, v)
+                node.payload::<ComputedPropertyName>().visit_each_child(node, v)
             }
-            NodeDataTag::Decorator => self.payload::<Decorator>().visit_each_child(node, v),
-            NodeDataTag::IfStatement => self.payload::<IfStatement>().visit_each_child(node, v),
-            NodeDataTag::DoStatement => self.payload::<DoStatement>().visit_each_child(node, v),
+            NodeDataTag::Decorator => node.payload::<Decorator>().visit_each_child(node, v),
+            NodeDataTag::IfStatement => node.payload::<IfStatement>().visit_each_child(node, v),
+            NodeDataTag::DoStatement => node.payload::<DoStatement>().visit_each_child(node, v),
             NodeDataTag::WhileStatement => {
-                self.payload::<WhileStatement>().visit_each_child(node, v)
+                node.payload::<WhileStatement>().visit_each_child(node, v)
             }
-            NodeDataTag::ForStatement => self.payload::<ForStatement>().visit_each_child(node, v),
+            NodeDataTag::ForStatement => node.payload::<ForStatement>().visit_each_child(node, v),
             NodeDataTag::ForInOrOfStatement => {
-                self.payload::<ForInOrOfStatement>().visit_each_child(node, v)
+                node.payload::<ForInOrOfStatement>().visit_each_child(node, v)
             }
             NodeDataTag::BreakStatement => {
-                self.payload::<BreakStatement>().visit_each_child(node, v)
+                node.payload::<BreakStatement>().visit_each_child(node, v)
             }
             NodeDataTag::ContinueStatement => {
-                self.payload::<ContinueStatement>().visit_each_child(node, v)
+                node.payload::<ContinueStatement>().visit_each_child(node, v)
             }
             NodeDataTag::ReturnStatement => {
-                self.payload::<ReturnStatement>().visit_each_child(node, v)
+                node.payload::<ReturnStatement>().visit_each_child(node, v)
             }
-            NodeDataTag::WithStatement => self.payload::<WithStatement>().visit_each_child(node, v),
+            NodeDataTag::WithStatement => node.payload::<WithStatement>().visit_each_child(node, v),
             NodeDataTag::SwitchStatement => {
-                self.payload::<SwitchStatement>().visit_each_child(node, v)
+                node.payload::<SwitchStatement>().visit_each_child(node, v)
             }
-            NodeDataTag::CaseBlock => self.payload::<CaseBlock>().visit_each_child(node, v),
-            NodeDataTag::CaseClause => self.payload::<CaseClause>().visit_each_child(node, v),
-            NodeDataTag::DefaultClause => self.payload::<DefaultClause>().visit_each_child(node, v),
+            NodeDataTag::CaseBlock => node.payload::<CaseBlock>().visit_each_child(node, v),
+            NodeDataTag::CaseClause => node.payload::<CaseClause>().visit_each_child(node, v),
+            NodeDataTag::DefaultClause => node.payload::<DefaultClause>().visit_each_child(node, v),
             NodeDataTag::ThrowStatement => {
-                self.payload::<ThrowStatement>().visit_each_child(node, v)
+                node.payload::<ThrowStatement>().visit_each_child(node, v)
             }
-            NodeDataTag::TryStatement => self.payload::<TryStatement>().visit_each_child(node, v),
-            NodeDataTag::CatchClause => self.payload::<CatchClause>().visit_each_child(node, v),
+            NodeDataTag::TryStatement => node.payload::<TryStatement>().visit_each_child(node, v),
+            NodeDataTag::CatchClause => node.payload::<CatchClause>().visit_each_child(node, v),
             NodeDataTag::LabeledStatement => {
-                self.payload::<LabeledStatement>().visit_each_child(node, v)
+                node.payload::<LabeledStatement>().visit_each_child(node, v)
             }
             NodeDataTag::ExpressionStatement => {
-                self.payload::<ExpressionStatement>().visit_each_child(node, v)
+                node.payload::<ExpressionStatement>().visit_each_child(node, v)
             }
-            NodeDataTag::Block => self.payload::<Block>().visit_each_child(node, v),
+            NodeDataTag::Block => node.payload::<Block>().visit_each_child(node, v),
             NodeDataTag::VariableStatement => {
-                self.payload::<VariableStatement>().visit_each_child(node, v)
+                node.payload::<VariableStatement>().visit_each_child(node, v)
             }
             NodeDataTag::VariableDeclaration => {
-                self.payload::<VariableDeclaration>().visit_each_child(node, v)
+                node.payload::<VariableDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::VariableDeclarationList => {
-                self.payload::<VariableDeclarationList>().visit_each_child(node, v)
+                node.payload::<VariableDeclarationList>().visit_each_child(node, v)
             }
             NodeDataTag::BindingPattern => {
-                self.payload::<BindingPattern>().visit_each_child(node, v)
+                node.payload::<BindingPattern>().visit_each_child(node, v)
             }
             NodeDataTag::ParameterDeclaration => {
-                self.payload::<ParameterDeclaration>().visit_each_child(node, v)
+                node.payload::<ParameterDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::BindingElement => {
-                self.payload::<BindingElement>().visit_each_child(node, v)
+                node.payload::<BindingElement>().visit_each_child(node, v)
             }
             NodeDataTag::MissingDeclaration => {
-                self.payload::<MissingDeclaration>().visit_each_child(node, v)
+                node.payload::<MissingDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::FunctionDeclaration => {
-                self.payload::<FunctionDeclaration>().visit_each_child(node, v)
+                node.payload::<FunctionDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::ClassDeclaration => {
-                self.payload::<ClassDeclaration>().visit_each_child(node, v)
+                node.payload::<ClassDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::ClassExpression => {
-                self.payload::<ClassExpression>().visit_each_child(node, v)
+                node.payload::<ClassExpression>().visit_each_child(node, v)
             }
             NodeDataTag::HeritageClause => {
-                self.payload::<HeritageClause>().visit_each_child(node, v)
+                node.payload::<HeritageClause>().visit_each_child(node, v)
             }
             NodeDataTag::InterfaceDeclaration => {
-                self.payload::<InterfaceDeclaration>().visit_each_child(node, v)
+                node.payload::<InterfaceDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::TypeAliasDeclaration => {
-                self.payload::<TypeAliasDeclaration>().visit_each_child(node, v)
+                node.payload::<TypeAliasDeclaration>().visit_each_child(node, v)
             }
-            NodeDataTag::EnumMember => self.payload::<EnumMember>().visit_each_child(node, v),
+            NodeDataTag::EnumMember => node.payload::<EnumMember>().visit_each_child(node, v),
             NodeDataTag::EnumDeclaration => {
-                self.payload::<EnumDeclaration>().visit_each_child(node, v)
+                node.payload::<EnumDeclaration>().visit_each_child(node, v)
             }
-            NodeDataTag::ModuleBlock => self.payload::<ModuleBlock>().visit_each_child(node, v),
+            NodeDataTag::ModuleBlock => node.payload::<ModuleBlock>().visit_each_child(node, v),
             NodeDataTag::ImportDeclaration => {
-                self.payload::<ImportDeclaration>().visit_each_child(node, v)
+                node.payload::<ImportDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::ExternalModuleReference => {
-                self.payload::<ExternalModuleReference>().visit_each_child(node, v)
+                node.payload::<ExternalModuleReference>().visit_each_child(node, v)
             }
             NodeDataTag::NamespaceImport => {
-                self.payload::<NamespaceImport>().visit_each_child(node, v)
+                node.payload::<NamespaceImport>().visit_each_child(node, v)
             }
-            NodeDataTag::NamedImports => self.payload::<NamedImports>().visit_each_child(node, v),
+            NodeDataTag::NamedImports => node.payload::<NamedImports>().visit_each_child(node, v),
             NodeDataTag::ExportAssignment => {
-                self.payload::<ExportAssignment>().visit_each_child(node, v)
+                node.payload::<ExportAssignment>().visit_each_child(node, v)
             }
             NodeDataTag::NamespaceExportDeclaration => {
-                self.payload::<NamespaceExportDeclaration>().visit_each_child(node, v)
+                node.payload::<NamespaceExportDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::NamespaceExport => {
-                self.payload::<NamespaceExport>().visit_each_child(node, v)
+                node.payload::<NamespaceExport>().visit_each_child(node, v)
             }
-            NodeDataTag::NamedExports => self.payload::<NamedExports>().visit_each_child(node, v),
+            NodeDataTag::NamedExports => node.payload::<NamedExports>().visit_each_child(node, v),
             NodeDataTag::ExportSpecifier => {
-                self.payload::<ExportSpecifier>().visit_each_child(node, v)
+                node.payload::<ExportSpecifier>().visit_each_child(node, v)
             }
             NodeDataTag::CallSignatureDeclaration => {
-                self.payload::<CallSignatureDeclaration>().visit_each_child(node, v)
+                node.payload::<CallSignatureDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::ConstructSignatureDeclaration => {
-                self.payload::<ConstructSignatureDeclaration>().visit_each_child(node, v)
+                node.payload::<ConstructSignatureDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::ConstructorDeclaration => {
-                self.payload::<ConstructorDeclaration>().visit_each_child(node, v)
+                node.payload::<ConstructorDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::GetAccessorDeclaration => {
-                self.payload::<GetAccessorDeclaration>().visit_each_child(node, v)
+                node.payload::<GetAccessorDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::SetAccessorDeclaration => {
-                self.payload::<SetAccessorDeclaration>().visit_each_child(node, v)
+                node.payload::<SetAccessorDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::IndexSignatureDeclaration => {
-                self.payload::<IndexSignatureDeclaration>().visit_each_child(node, v)
+                node.payload::<IndexSignatureDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::MethodSignatureDeclaration => {
-                self.payload::<MethodSignatureDeclaration>().visit_each_child(node, v)
+                node.payload::<MethodSignatureDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::MethodDeclaration => {
-                self.payload::<MethodDeclaration>().visit_each_child(node, v)
+                node.payload::<MethodDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::PropertySignatureDeclaration => {
-                self.payload::<PropertySignatureDeclaration>().visit_each_child(node, v)
+                node.payload::<PropertySignatureDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::PropertyDeclaration => {
-                self.payload::<PropertyDeclaration>().visit_each_child(node, v)
+                node.payload::<PropertyDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::ClassStaticBlockDeclaration => {
-                self.payload::<ClassStaticBlockDeclaration>().visit_each_child(node, v)
+                node.payload::<ClassStaticBlockDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::BinaryExpression => {
-                self.payload::<BinaryExpression>().visit_each_child(node, v)
+                node.payload::<BinaryExpression>().visit_each_child(node, v)
             }
             NodeDataTag::PrefixUnaryExpression => {
-                self.payload::<PrefixUnaryExpression>().visit_each_child(node, v)
+                node.payload::<PrefixUnaryExpression>().visit_each_child(node, v)
             }
             NodeDataTag::PostfixUnaryExpression => {
-                self.payload::<PostfixUnaryExpression>().visit_each_child(node, v)
+                node.payload::<PostfixUnaryExpression>().visit_each_child(node, v)
             }
             NodeDataTag::YieldExpression => {
-                self.payload::<YieldExpression>().visit_each_child(node, v)
+                node.payload::<YieldExpression>().visit_each_child(node, v)
             }
-            NodeDataTag::ArrowFunction => self.payload::<ArrowFunction>().visit_each_child(node, v),
+            NodeDataTag::ArrowFunction => node.payload::<ArrowFunction>().visit_each_child(node, v),
             NodeDataTag::FunctionExpression => {
-                self.payload::<FunctionExpression>().visit_each_child(node, v)
+                node.payload::<FunctionExpression>().visit_each_child(node, v)
             }
-            NodeDataTag::AsExpression => self.payload::<AsExpression>().visit_each_child(node, v),
+            NodeDataTag::AsExpression => node.payload::<AsExpression>().visit_each_child(node, v),
             NodeDataTag::SatisfiesExpression => {
-                self.payload::<SatisfiesExpression>().visit_each_child(node, v)
+                node.payload::<SatisfiesExpression>().visit_each_child(node, v)
             }
             NodeDataTag::ConditionalExpression => {
-                self.payload::<ConditionalExpression>().visit_each_child(node, v)
+                node.payload::<ConditionalExpression>().visit_each_child(node, v)
             }
             NodeDataTag::PropertyAccessExpression => {
-                self.payload::<PropertyAccessExpression>().visit_each_child(node, v)
+                node.payload::<PropertyAccessExpression>().visit_each_child(node, v)
             }
             NodeDataTag::ElementAccessExpression => {
-                self.payload::<ElementAccessExpression>().visit_each_child(node, v)
+                node.payload::<ElementAccessExpression>().visit_each_child(node, v)
             }
             NodeDataTag::CallExpression => {
-                self.payload::<CallExpression>().visit_each_child(node, v)
+                node.payload::<CallExpression>().visit_each_child(node, v)
             }
-            NodeDataTag::NewExpression => self.payload::<NewExpression>().visit_each_child(node, v),
-            NodeDataTag::MetaProperty => self.payload::<MetaProperty>().visit_each_child(node, v),
+            NodeDataTag::NewExpression => node.payload::<NewExpression>().visit_each_child(node, v),
+            NodeDataTag::MetaProperty => node.payload::<MetaProperty>().visit_each_child(node, v),
             NodeDataTag::NonNullExpression => {
-                self.payload::<NonNullExpression>().visit_each_child(node, v)
+                node.payload::<NonNullExpression>().visit_each_child(node, v)
             }
-            NodeDataTag::SpreadElement => self.payload::<SpreadElement>().visit_each_child(node, v),
+            NodeDataTag::SpreadElement => node.payload::<SpreadElement>().visit_each_child(node, v),
             NodeDataTag::TemplateExpression => {
-                self.payload::<TemplateExpression>().visit_each_child(node, v)
+                node.payload::<TemplateExpression>().visit_each_child(node, v)
             }
-            NodeDataTag::TemplateSpan => self.payload::<TemplateSpan>().visit_each_child(node, v),
+            NodeDataTag::TemplateSpan => node.payload::<TemplateSpan>().visit_each_child(node, v),
             NodeDataTag::TaggedTemplateExpression => {
-                self.payload::<TaggedTemplateExpression>().visit_each_child(node, v)
+                node.payload::<TaggedTemplateExpression>().visit_each_child(node, v)
             }
             NodeDataTag::ParenthesizedExpression => {
-                self.payload::<ParenthesizedExpression>().visit_each_child(node, v)
+                node.payload::<ParenthesizedExpression>().visit_each_child(node, v)
             }
             NodeDataTag::ArrayLiteralExpression => {
-                self.payload::<ArrayLiteralExpression>().visit_each_child(node, v)
+                node.payload::<ArrayLiteralExpression>().visit_each_child(node, v)
             }
             NodeDataTag::ObjectLiteralExpression => {
-                self.payload::<ObjectLiteralExpression>().visit_each_child(node, v)
+                node.payload::<ObjectLiteralExpression>().visit_each_child(node, v)
             }
             NodeDataTag::SpreadAssignment => {
-                self.payload::<SpreadAssignment>().visit_each_child(node, v)
+                node.payload::<SpreadAssignment>().visit_each_child(node, v)
             }
             NodeDataTag::PropertyAssignment => {
-                self.payload::<PropertyAssignment>().visit_each_child(node, v)
+                node.payload::<PropertyAssignment>().visit_each_child(node, v)
             }
             NodeDataTag::ShorthandPropertyAssignment => {
-                self.payload::<ShorthandPropertyAssignment>().visit_each_child(node, v)
+                node.payload::<ShorthandPropertyAssignment>().visit_each_child(node, v)
             }
             NodeDataTag::DeleteExpression => {
-                self.payload::<DeleteExpression>().visit_each_child(node, v)
+                node.payload::<DeleteExpression>().visit_each_child(node, v)
             }
             NodeDataTag::TypeOfExpression => {
-                self.payload::<TypeOfExpression>().visit_each_child(node, v)
+                node.payload::<TypeOfExpression>().visit_each_child(node, v)
             }
             NodeDataTag::VoidExpression => {
-                self.payload::<VoidExpression>().visit_each_child(node, v)
+                node.payload::<VoidExpression>().visit_each_child(node, v)
             }
             NodeDataTag::AwaitExpression => {
-                self.payload::<AwaitExpression>().visit_each_child(node, v)
+                node.payload::<AwaitExpression>().visit_each_child(node, v)
             }
-            NodeDataTag::TypeAssertion => self.payload::<TypeAssertion>().visit_each_child(node, v),
-            NodeDataTag::UnionTypeNode => self.payload::<UnionTypeNode>().visit_each_child(node, v),
+            NodeDataTag::TypeAssertion => node.payload::<TypeAssertion>().visit_each_child(node, v),
+            NodeDataTag::UnionTypeNode => node.payload::<UnionTypeNode>().visit_each_child(node, v),
             NodeDataTag::IntersectionTypeNode => {
-                self.payload::<IntersectionTypeNode>().visit_each_child(node, v)
+                node.payload::<IntersectionTypeNode>().visit_each_child(node, v)
             }
             NodeDataTag::ConditionalTypeNode => {
-                self.payload::<ConditionalTypeNode>().visit_each_child(node, v)
+                node.payload::<ConditionalTypeNode>().visit_each_child(node, v)
             }
             NodeDataTag::TypeOperatorNode => {
-                self.payload::<TypeOperatorNode>().visit_each_child(node, v)
+                node.payload::<TypeOperatorNode>().visit_each_child(node, v)
             }
-            NodeDataTag::InferTypeNode => self.payload::<InferTypeNode>().visit_each_child(node, v),
-            NodeDataTag::ArrayTypeNode => self.payload::<ArrayTypeNode>().visit_each_child(node, v),
+            NodeDataTag::InferTypeNode => node.payload::<InferTypeNode>().visit_each_child(node, v),
+            NodeDataTag::ArrayTypeNode => node.payload::<ArrayTypeNode>().visit_each_child(node, v),
             NodeDataTag::IndexedAccessTypeNode => {
-                self.payload::<IndexedAccessTypeNode>().visit_each_child(node, v)
+                node.payload::<IndexedAccessTypeNode>().visit_each_child(node, v)
             }
             NodeDataTag::TypeReferenceNode => {
-                self.payload::<TypeReferenceNode>().visit_each_child(node, v)
+                node.payload::<TypeReferenceNode>().visit_each_child(node, v)
             }
             NodeDataTag::ExpressionWithTypeArguments => {
-                self.payload::<ExpressionWithTypeArguments>().visit_each_child(node, v)
+                node.payload::<ExpressionWithTypeArguments>().visit_each_child(node, v)
             }
             NodeDataTag::LiteralTypeNode => {
-                self.payload::<LiteralTypeNode>().visit_each_child(node, v)
+                node.payload::<LiteralTypeNode>().visit_each_child(node, v)
             }
             NodeDataTag::TypePredicateNode => {
-                self.payload::<TypePredicateNode>().visit_each_child(node, v)
+                node.payload::<TypePredicateNode>().visit_each_child(node, v)
             }
             NodeDataTag::ImportAttribute => {
-                self.payload::<ImportAttribute>().visit_each_child(node, v)
+                node.payload::<ImportAttribute>().visit_each_child(node, v)
             }
             NodeDataTag::ImportAttributes => {
-                self.payload::<ImportAttributes>().visit_each_child(node, v)
+                node.payload::<ImportAttributes>().visit_each_child(node, v)
             }
-            NodeDataTag::TypeQueryNode => self.payload::<TypeQueryNode>().visit_each_child(node, v),
+            NodeDataTag::TypeQueryNode => node.payload::<TypeQueryNode>().visit_each_child(node, v),
             NodeDataTag::MappedTypeNode => {
-                self.payload::<MappedTypeNode>().visit_each_child(node, v)
+                node.payload::<MappedTypeNode>().visit_each_child(node, v)
             }
             NodeDataTag::TypeLiteralNode => {
-                self.payload::<TypeLiteralNode>().visit_each_child(node, v)
+                node.payload::<TypeLiteralNode>().visit_each_child(node, v)
             }
-            NodeDataTag::TupleTypeNode => self.payload::<TupleTypeNode>().visit_each_child(node, v),
+            NodeDataTag::TupleTypeNode => node.payload::<TupleTypeNode>().visit_each_child(node, v),
             NodeDataTag::NamedTupleMember => {
-                self.payload::<NamedTupleMember>().visit_each_child(node, v)
+                node.payload::<NamedTupleMember>().visit_each_child(node, v)
             }
             NodeDataTag::OptionalTypeNode => {
-                self.payload::<OptionalTypeNode>().visit_each_child(node, v)
+                node.payload::<OptionalTypeNode>().visit_each_child(node, v)
             }
-            NodeDataTag::RestTypeNode => self.payload::<RestTypeNode>().visit_each_child(node, v),
+            NodeDataTag::RestTypeNode => node.payload::<RestTypeNode>().visit_each_child(node, v),
             NodeDataTag::ParenthesizedTypeNode => {
-                self.payload::<ParenthesizedTypeNode>().visit_each_child(node, v)
+                node.payload::<ParenthesizedTypeNode>().visit_each_child(node, v)
             }
             NodeDataTag::FunctionTypeNode => {
-                self.payload::<FunctionTypeNode>().visit_each_child(node, v)
+                node.payload::<FunctionTypeNode>().visit_each_child(node, v)
             }
             NodeDataTag::ConstructorTypeNode => {
-                self.payload::<ConstructorTypeNode>().visit_each_child(node, v)
+                node.payload::<ConstructorTypeNode>().visit_each_child(node, v)
             }
             NodeDataTag::TemplateLiteralTypeNode => {
-                self.payload::<TemplateLiteralTypeNode>().visit_each_child(node, v)
+                node.payload::<TemplateLiteralTypeNode>().visit_each_child(node, v)
             }
             NodeDataTag::TemplateLiteralTypeSpan => {
-                self.payload::<TemplateLiteralTypeSpan>().visit_each_child(node, v)
+                node.payload::<TemplateLiteralTypeSpan>().visit_each_child(node, v)
             }
             NodeDataTag::SyntheticExpression => {
-                self.payload::<SyntheticExpression>().visit_each_child(node, v)
+                node.payload::<SyntheticExpression>().visit_each_child(node, v)
             }
             NodeDataTag::PartiallyEmittedExpression => {
-                self.payload::<PartiallyEmittedExpression>().visit_each_child(node, v)
+                node.payload::<PartiallyEmittedExpression>().visit_each_child(node, v)
             }
-            NodeDataTag::JsxElement => self.payload::<JsxElement>().visit_each_child(node, v),
-            NodeDataTag::JsxAttributes => self.payload::<JsxAttributes>().visit_each_child(node, v),
+            NodeDataTag::JsxElement => node.payload::<JsxElement>().visit_each_child(node, v),
+            NodeDataTag::JsxAttributes => node.payload::<JsxAttributes>().visit_each_child(node, v),
             NodeDataTag::JsxNamespacedName => {
-                self.payload::<JsxNamespacedName>().visit_each_child(node, v)
+                node.payload::<JsxNamespacedName>().visit_each_child(node, v)
             }
             NodeDataTag::JsxOpeningElement => {
-                self.payload::<JsxOpeningElement>().visit_each_child(node, v)
+                node.payload::<JsxOpeningElement>().visit_each_child(node, v)
             }
             NodeDataTag::JsxSelfClosingElement => {
-                self.payload::<JsxSelfClosingElement>().visit_each_child(node, v)
+                node.payload::<JsxSelfClosingElement>().visit_each_child(node, v)
             }
-            NodeDataTag::JsxFragment => self.payload::<JsxFragment>().visit_each_child(node, v),
-            NodeDataTag::JsxAttribute => self.payload::<JsxAttribute>().visit_each_child(node, v),
+            NodeDataTag::JsxFragment => node.payload::<JsxFragment>().visit_each_child(node, v),
+            NodeDataTag::JsxAttribute => node.payload::<JsxAttribute>().visit_each_child(node, v),
             NodeDataTag::JsxSpreadAttribute => {
-                self.payload::<JsxSpreadAttribute>().visit_each_child(node, v)
+                node.payload::<JsxSpreadAttribute>().visit_each_child(node, v)
             }
             NodeDataTag::JsxClosingElement => {
-                self.payload::<JsxClosingElement>().visit_each_child(node, v)
+                node.payload::<JsxClosingElement>().visit_each_child(node, v)
             }
-            NodeDataTag::JsxExpression => self.payload::<JsxExpression>().visit_each_child(node, v),
-            NodeDataTag::SyntaxList => self.payload::<SyntaxList>().visit_each_child(node, v),
-            NodeDataTag::JSDoc => self.payload::<JSDoc>().visit_each_child(node, v),
+            NodeDataTag::JsxExpression => node.payload::<JsxExpression>().visit_each_child(node, v),
+            NodeDataTag::SyntaxList => node.payload::<SyntaxList>().visit_each_child(node, v),
+            NodeDataTag::JSDoc => node.payload::<JSDoc>().visit_each_child(node, v),
             NodeDataTag::JSDocTypeExpression => {
-                self.payload::<JSDocTypeExpression>().visit_each_child(node, v)
+                node.payload::<JSDocTypeExpression>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocNonNullableType => {
-                self.payload::<JSDocNonNullableType>().visit_each_child(node, v)
+                node.payload::<JSDocNonNullableType>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocNullableType => {
-                self.payload::<JSDocNullableType>().visit_each_child(node, v)
+                node.payload::<JSDocNullableType>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocVariadicType => {
-                self.payload::<JSDocVariadicType>().visit_each_child(node, v)
+                node.payload::<JSDocVariadicType>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocOptionalType => {
-                self.payload::<JSDocOptionalType>().visit_each_child(node, v)
+                node.payload::<JSDocOptionalType>().visit_each_child(node, v)
             }
-            NodeDataTag::JSDocTypeTag => self.payload::<JSDocTypeTag>().visit_each_child(node, v),
+            NodeDataTag::JSDocTypeTag => node.payload::<JSDocTypeTag>().visit_each_child(node, v),
             NodeDataTag::JSDocUnknownTag => {
-                self.payload::<JSDocUnknownTag>().visit_each_child(node, v)
+                node.payload::<JSDocUnknownTag>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocTemplateTag => {
-                self.payload::<JSDocTemplateTag>().visit_each_child(node, v)
+                node.payload::<JSDocTemplateTag>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocReturnTag => {
-                self.payload::<JSDocReturnTag>().visit_each_child(node, v)
+                node.payload::<JSDocReturnTag>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocPublicTag => {
-                self.payload::<JSDocPublicTag>().visit_each_child(node, v)
+                node.payload::<JSDocPublicTag>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocPrivateTag => {
-                self.payload::<JSDocPrivateTag>().visit_each_child(node, v)
+                node.payload::<JSDocPrivateTag>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocProtectedTag => {
-                self.payload::<JSDocProtectedTag>().visit_each_child(node, v)
+                node.payload::<JSDocProtectedTag>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocReadonlyTag => {
-                self.payload::<JSDocReadonlyTag>().visit_each_child(node, v)
+                node.payload::<JSDocReadonlyTag>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocOverrideTag => {
-                self.payload::<JSDocOverrideTag>().visit_each_child(node, v)
+                node.payload::<JSDocOverrideTag>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocDeprecatedTag => {
-                self.payload::<JSDocDeprecatedTag>().visit_each_child(node, v)
+                node.payload::<JSDocDeprecatedTag>().visit_each_child(node, v)
             }
-            NodeDataTag::JSDocSeeTag => self.payload::<JSDocSeeTag>().visit_each_child(node, v),
+            NodeDataTag::JSDocSeeTag => node.payload::<JSDocSeeTag>().visit_each_child(node, v),
             NodeDataTag::JSDocImplementsTag => {
-                self.payload::<JSDocImplementsTag>().visit_each_child(node, v)
+                node.payload::<JSDocImplementsTag>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocAugmentsTag => {
-                self.payload::<JSDocAugmentsTag>().visit_each_child(node, v)
+                node.payload::<JSDocAugmentsTag>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocSatisfiesTag => {
-                self.payload::<JSDocSatisfiesTag>().visit_each_child(node, v)
+                node.payload::<JSDocSatisfiesTag>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocThrowsTag => {
-                self.payload::<JSDocThrowsTag>().visit_each_child(node, v)
+                node.payload::<JSDocThrowsTag>().visit_each_child(node, v)
             }
-            NodeDataTag::JSDocThisTag => self.payload::<JSDocThisTag>().visit_each_child(node, v),
+            NodeDataTag::JSDocThisTag => node.payload::<JSDocThisTag>().visit_each_child(node, v),
             NodeDataTag::JSDocImportTag => {
-                self.payload::<JSDocImportTag>().visit_each_child(node, v)
+                node.payload::<JSDocImportTag>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocCallbackTag => {
-                self.payload::<JSDocCallbackTag>().visit_each_child(node, v)
+                node.payload::<JSDocCallbackTag>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocOverloadTag => {
-                self.payload::<JSDocOverloadTag>().visit_each_child(node, v)
+                node.payload::<JSDocOverloadTag>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocTypedefTag => {
-                self.payload::<JSDocTypedefTag>().visit_each_child(node, v)
+                node.payload::<JSDocTypedefTag>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocSignature => {
-                self.payload::<JSDocSignature>().visit_each_child(node, v)
+                node.payload::<JSDocSignature>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocNameReference => {
-                self.payload::<JSDocNameReference>().visit_each_child(node, v)
+                node.payload::<JSDocNameReference>().visit_each_child(node, v)
             }
-            NodeDataTag::SourceFile => self.payload::<SourceFile>().visit_each_child(node, v),
+            NodeDataTag::SourceFile => node.payload::<SourceFile>().visit_each_child(node, v),
             NodeDataTag::ModuleDeclaration => {
-                self.payload::<ModuleDeclaration>().visit_each_child(node, v)
+                node.payload::<ModuleDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::ImportEqualsDeclaration => {
-                self.payload::<ImportEqualsDeclaration>().visit_each_child(node, v)
+                node.payload::<ImportEqualsDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::ExportDeclaration => {
-                self.payload::<ExportDeclaration>().visit_each_child(node, v)
+                node.payload::<ExportDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::ImportTypeNode => {
-                self.payload::<ImportTypeNode>().visit_each_child(node, v)
+                node.payload::<ImportTypeNode>().visit_each_child(node, v)
             }
-            NodeDataTag::ImportClause => self.payload::<ImportClause>().visit_each_child(node, v),
+            NodeDataTag::ImportClause => node.payload::<ImportClause>().visit_each_child(node, v),
             NodeDataTag::ImportSpecifier => {
-                self.payload::<ImportSpecifier>().visit_each_child(node, v)
+                node.payload::<ImportSpecifier>().visit_each_child(node, v)
             }
-            NodeDataTag::JSDocLink => self.payload::<JSDocLink>().visit_each_child(node, v),
+            NodeDataTag::JSDocLink => node.payload::<JSDocLink>().visit_each_child(node, v),
             NodeDataTag::JSDocLinkPlain => {
-                self.payload::<JSDocLinkPlain>().visit_each_child(node, v)
+                node.payload::<JSDocLinkPlain>().visit_each_child(node, v)
             }
-            NodeDataTag::JSDocLinkCode => self.payload::<JSDocLinkCode>().visit_each_child(node, v),
+            NodeDataTag::JSDocLinkCode => node.payload::<JSDocLinkCode>().visit_each_child(node, v),
             NodeDataTag::TypeParameterDeclaration => {
-                self.payload::<TypeParameterDeclaration>().visit_each_child(node, v)
+                node.payload::<TypeParameterDeclaration>().visit_each_child(node, v)
             }
             NodeDataTag::SyntheticReferenceExpression => {
-                self.payload::<SyntheticReferenceExpression>().visit_each_child(node, v)
+                node.payload::<SyntheticReferenceExpression>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocTypeLiteral => {
-                self.payload::<JSDocTypeLiteral>().visit_each_child(node, v)
+                node.payload::<JSDocTypeLiteral>().visit_each_child(node, v)
             }
             NodeDataTag::JSDocParameterOrPropertyTag => {
-                self.payload::<JSDocParameterOrPropertyTag>().visit_each_child(node, v)
+                node.payload::<JSDocParameterOrPropertyTag>().visit_each_child(node, v)
             }
             _ => node,
         }
     }
 
-    pub fn clone_node(&self, f: &NodeFactory) -> P<Node> {
-        let node = self.as_p();
-        match self.data_tag() {
+    pub(crate) fn clone_from_handle(node: P<Node>, f: &NodeFactory) -> P<Node> {
+        match node.data_tag() {
             NodeDataTag::Token => Token.clone_node(node, f),
-            NodeDataTag::Identifier => self.payload::<Identifier>().clone_node(node, f),
+            NodeDataTag::Identifier => node.payload::<Identifier>().clone_node(node, f),
             NodeDataTag::PrivateIdentifier => {
-                self.payload::<PrivateIdentifier>().clone_node(node, f)
+                node.payload::<PrivateIdentifier>().clone_node(node, f)
             }
-            NodeDataTag::QualifiedName => self.payload::<QualifiedName>().clone_node(node, f),
+            NodeDataTag::QualifiedName => node.payload::<QualifiedName>().clone_node(node, f),
             NodeDataTag::ComputedPropertyName => {
-                self.payload::<ComputedPropertyName>().clone_node(node, f)
+                node.payload::<ComputedPropertyName>().clone_node(node, f)
             }
-            NodeDataTag::Decorator => self.payload::<Decorator>().clone_node(node, f),
-            NodeDataTag::EmptyStatement => self.payload::<EmptyStatement>().clone_node(node, f),
-            NodeDataTag::IfStatement => self.payload::<IfStatement>().clone_node(node, f),
-            NodeDataTag::DoStatement => self.payload::<DoStatement>().clone_node(node, f),
-            NodeDataTag::WhileStatement => self.payload::<WhileStatement>().clone_node(node, f),
-            NodeDataTag::ForStatement => self.payload::<ForStatement>().clone_node(node, f),
+            NodeDataTag::Decorator => node.payload::<Decorator>().clone_node(node, f),
+            NodeDataTag::EmptyStatement => node.payload::<EmptyStatement>().clone_node(node, f),
+            NodeDataTag::IfStatement => node.payload::<IfStatement>().clone_node(node, f),
+            NodeDataTag::DoStatement => node.payload::<DoStatement>().clone_node(node, f),
+            NodeDataTag::WhileStatement => node.payload::<WhileStatement>().clone_node(node, f),
+            NodeDataTag::ForStatement => node.payload::<ForStatement>().clone_node(node, f),
             NodeDataTag::ForInOrOfStatement => {
-                self.payload::<ForInOrOfStatement>().clone_node(node, f)
+                node.payload::<ForInOrOfStatement>().clone_node(node, f)
             }
-            NodeDataTag::BreakStatement => self.payload::<BreakStatement>().clone_node(node, f),
+            NodeDataTag::BreakStatement => node.payload::<BreakStatement>().clone_node(node, f),
             NodeDataTag::ContinueStatement => {
-                self.payload::<ContinueStatement>().clone_node(node, f)
+                node.payload::<ContinueStatement>().clone_node(node, f)
             }
-            NodeDataTag::ReturnStatement => self.payload::<ReturnStatement>().clone_node(node, f),
-            NodeDataTag::WithStatement => self.payload::<WithStatement>().clone_node(node, f),
-            NodeDataTag::SwitchStatement => self.payload::<SwitchStatement>().clone_node(node, f),
-            NodeDataTag::CaseBlock => self.payload::<CaseBlock>().clone_node(node, f),
-            NodeDataTag::CaseClause => self.payload::<CaseClause>().clone_node(node, f),
-            NodeDataTag::DefaultClause => self.payload::<DefaultClause>().clone_node(node, f),
-            NodeDataTag::ThrowStatement => self.payload::<ThrowStatement>().clone_node(node, f),
-            NodeDataTag::TryStatement => self.payload::<TryStatement>().clone_node(node, f),
-            NodeDataTag::CatchClause => self.payload::<CatchClause>().clone_node(node, f),
+            NodeDataTag::ReturnStatement => node.payload::<ReturnStatement>().clone_node(node, f),
+            NodeDataTag::WithStatement => node.payload::<WithStatement>().clone_node(node, f),
+            NodeDataTag::SwitchStatement => node.payload::<SwitchStatement>().clone_node(node, f),
+            NodeDataTag::CaseBlock => node.payload::<CaseBlock>().clone_node(node, f),
+            NodeDataTag::CaseClause => node.payload::<CaseClause>().clone_node(node, f),
+            NodeDataTag::DefaultClause => node.payload::<DefaultClause>().clone_node(node, f),
+            NodeDataTag::ThrowStatement => node.payload::<ThrowStatement>().clone_node(node, f),
+            NodeDataTag::TryStatement => node.payload::<TryStatement>().clone_node(node, f),
+            NodeDataTag::CatchClause => node.payload::<CatchClause>().clone_node(node, f),
             NodeDataTag::DebuggerStatement => {
-                self.payload::<DebuggerStatement>().clone_node(node, f)
+                node.payload::<DebuggerStatement>().clone_node(node, f)
             }
-            NodeDataTag::LabeledStatement => self.payload::<LabeledStatement>().clone_node(node, f),
+            NodeDataTag::LabeledStatement => node.payload::<LabeledStatement>().clone_node(node, f),
             NodeDataTag::ExpressionStatement => {
-                self.payload::<ExpressionStatement>().clone_node(node, f)
+                node.payload::<ExpressionStatement>().clone_node(node, f)
             }
-            NodeDataTag::Block => self.payload::<Block>().clone_node(node, f),
+            NodeDataTag::Block => node.payload::<Block>().clone_node(node, f),
             NodeDataTag::VariableStatement => {
-                self.payload::<VariableStatement>().clone_node(node, f)
+                node.payload::<VariableStatement>().clone_node(node, f)
             }
             NodeDataTag::VariableDeclaration => {
-                self.payload::<VariableDeclaration>().clone_node(node, f)
+                node.payload::<VariableDeclaration>().clone_node(node, f)
             }
             NodeDataTag::VariableDeclarationList => {
-                self.payload::<VariableDeclarationList>().clone_node(node, f)
+                node.payload::<VariableDeclarationList>().clone_node(node, f)
             }
-            NodeDataTag::BindingPattern => self.payload::<BindingPattern>().clone_node(node, f),
+            NodeDataTag::BindingPattern => node.payload::<BindingPattern>().clone_node(node, f),
             NodeDataTag::ParameterDeclaration => {
-                self.payload::<ParameterDeclaration>().clone_node(node, f)
+                node.payload::<ParameterDeclaration>().clone_node(node, f)
             }
-            NodeDataTag::BindingElement => self.payload::<BindingElement>().clone_node(node, f),
+            NodeDataTag::BindingElement => node.payload::<BindingElement>().clone_node(node, f),
             NodeDataTag::MissingDeclaration => {
-                self.payload::<MissingDeclaration>().clone_node(node, f)
+                node.payload::<MissingDeclaration>().clone_node(node, f)
             }
             NodeDataTag::FunctionDeclaration => {
-                self.payload::<FunctionDeclaration>().clone_node(node, f)
+                node.payload::<FunctionDeclaration>().clone_node(node, f)
             }
-            NodeDataTag::ClassDeclaration => self.payload::<ClassDeclaration>().clone_node(node, f),
-            NodeDataTag::ClassExpression => self.payload::<ClassExpression>().clone_node(node, f),
-            NodeDataTag::HeritageClause => self.payload::<HeritageClause>().clone_node(node, f),
+            NodeDataTag::ClassDeclaration => node.payload::<ClassDeclaration>().clone_node(node, f),
+            NodeDataTag::ClassExpression => node.payload::<ClassExpression>().clone_node(node, f),
+            NodeDataTag::HeritageClause => node.payload::<HeritageClause>().clone_node(node, f),
             NodeDataTag::InterfaceDeclaration => {
-                self.payload::<InterfaceDeclaration>().clone_node(node, f)
+                node.payload::<InterfaceDeclaration>().clone_node(node, f)
             }
             NodeDataTag::TypeAliasDeclaration => {
-                self.payload::<TypeAliasDeclaration>().clone_node(node, f)
+                node.payload::<TypeAliasDeclaration>().clone_node(node, f)
             }
-            NodeDataTag::EnumMember => self.payload::<EnumMember>().clone_node(node, f),
-            NodeDataTag::EnumDeclaration => self.payload::<EnumDeclaration>().clone_node(node, f),
-            NodeDataTag::ModuleBlock => self.payload::<ModuleBlock>().clone_node(node, f),
+            NodeDataTag::EnumMember => node.payload::<EnumMember>().clone_node(node, f),
+            NodeDataTag::EnumDeclaration => node.payload::<EnumDeclaration>().clone_node(node, f),
+            NodeDataTag::ModuleBlock => node.payload::<ModuleBlock>().clone_node(node, f),
             NodeDataTag::NotEmittedStatement => {
-                self.payload::<NotEmittedStatement>().clone_node(node, f)
+                node.payload::<NotEmittedStatement>().clone_node(node, f)
             }
             NodeDataTag::NotEmittedTypeElement => {
-                self.payload::<NotEmittedTypeElement>().clone_node(node, f)
+                node.payload::<NotEmittedTypeElement>().clone_node(node, f)
             }
             NodeDataTag::ImportDeclaration => {
-                self.payload::<ImportDeclaration>().clone_node(node, f)
+                node.payload::<ImportDeclaration>().clone_node(node, f)
             }
             NodeDataTag::ExternalModuleReference => {
-                self.payload::<ExternalModuleReference>().clone_node(node, f)
+                node.payload::<ExternalModuleReference>().clone_node(node, f)
             }
-            NodeDataTag::NamespaceImport => self.payload::<NamespaceImport>().clone_node(node, f),
-            NodeDataTag::NamedImports => self.payload::<NamedImports>().clone_node(node, f),
-            NodeDataTag::ExportAssignment => self.payload::<ExportAssignment>().clone_node(node, f),
+            NodeDataTag::NamespaceImport => node.payload::<NamespaceImport>().clone_node(node, f),
+            NodeDataTag::NamedImports => node.payload::<NamedImports>().clone_node(node, f),
+            NodeDataTag::ExportAssignment => node.payload::<ExportAssignment>().clone_node(node, f),
             NodeDataTag::NamespaceExportDeclaration => {
-                self.payload::<NamespaceExportDeclaration>().clone_node(node, f)
+                node.payload::<NamespaceExportDeclaration>().clone_node(node, f)
             }
-            NodeDataTag::NamespaceExport => self.payload::<NamespaceExport>().clone_node(node, f),
-            NodeDataTag::NamedExports => self.payload::<NamedExports>().clone_node(node, f),
-            NodeDataTag::ExportSpecifier => self.payload::<ExportSpecifier>().clone_node(node, f),
+            NodeDataTag::NamespaceExport => node.payload::<NamespaceExport>().clone_node(node, f),
+            NodeDataTag::NamedExports => node.payload::<NamedExports>().clone_node(node, f),
+            NodeDataTag::ExportSpecifier => node.payload::<ExportSpecifier>().clone_node(node, f),
             NodeDataTag::CallSignatureDeclaration => {
-                self.payload::<CallSignatureDeclaration>().clone_node(node, f)
+                node.payload::<CallSignatureDeclaration>().clone_node(node, f)
             }
             NodeDataTag::ConstructSignatureDeclaration => {
-                self.payload::<ConstructSignatureDeclaration>().clone_node(node, f)
+                node.payload::<ConstructSignatureDeclaration>().clone_node(node, f)
             }
             NodeDataTag::ConstructorDeclaration => {
-                self.payload::<ConstructorDeclaration>().clone_node(node, f)
+                node.payload::<ConstructorDeclaration>().clone_node(node, f)
             }
             NodeDataTag::GetAccessorDeclaration => {
-                self.payload::<GetAccessorDeclaration>().clone_node(node, f)
+                node.payload::<GetAccessorDeclaration>().clone_node(node, f)
             }
             NodeDataTag::SetAccessorDeclaration => {
-                self.payload::<SetAccessorDeclaration>().clone_node(node, f)
+                node.payload::<SetAccessorDeclaration>().clone_node(node, f)
             }
             NodeDataTag::IndexSignatureDeclaration => {
-                self.payload::<IndexSignatureDeclaration>().clone_node(node, f)
+                node.payload::<IndexSignatureDeclaration>().clone_node(node, f)
             }
             NodeDataTag::MethodSignatureDeclaration => {
-                self.payload::<MethodSignatureDeclaration>().clone_node(node, f)
+                node.payload::<MethodSignatureDeclaration>().clone_node(node, f)
             }
             NodeDataTag::MethodDeclaration => {
-                self.payload::<MethodDeclaration>().clone_node(node, f)
+                node.payload::<MethodDeclaration>().clone_node(node, f)
             }
             NodeDataTag::PropertySignatureDeclaration => {
-                self.payload::<PropertySignatureDeclaration>().clone_node(node, f)
+                node.payload::<PropertySignatureDeclaration>().clone_node(node, f)
             }
             NodeDataTag::PropertyDeclaration => {
-                self.payload::<PropertyDeclaration>().clone_node(node, f)
+                node.payload::<PropertyDeclaration>().clone_node(node, f)
             }
             NodeDataTag::SemicolonClassElement => {
-                self.payload::<SemicolonClassElement>().clone_node(node, f)
+                node.payload::<SemicolonClassElement>().clone_node(node, f)
             }
             NodeDataTag::ClassStaticBlockDeclaration => {
-                self.payload::<ClassStaticBlockDeclaration>().clone_node(node, f)
+                node.payload::<ClassStaticBlockDeclaration>().clone_node(node, f)
             }
             NodeDataTag::OmittedExpression => OmittedExpression.clone_node(node, f),
             NodeDataTag::KeywordExpression => {
-                self.payload::<KeywordExpression>().clone_node(node, f)
+                node.payload::<KeywordExpression>().clone_node(node, f)
             }
-            NodeDataTag::StringLiteral => self.payload::<StringLiteral>().clone_node(node, f),
-            NodeDataTag::NumericLiteral => self.payload::<NumericLiteral>().clone_node(node, f),
-            NodeDataTag::BigIntLiteral => self.payload::<BigIntLiteral>().clone_node(node, f),
+            NodeDataTag::StringLiteral => node.payload::<StringLiteral>().clone_node(node, f),
+            NodeDataTag::NumericLiteral => node.payload::<NumericLiteral>().clone_node(node, f),
+            NodeDataTag::BigIntLiteral => node.payload::<BigIntLiteral>().clone_node(node, f),
             NodeDataTag::RegularExpressionLiteral => {
-                self.payload::<RegularExpressionLiteral>().clone_node(node, f)
+                node.payload::<RegularExpressionLiteral>().clone_node(node, f)
             }
             NodeDataTag::NoSubstitutionTemplateLiteral => {
-                self.payload::<NoSubstitutionTemplateLiteral>().clone_node(node, f)
+                node.payload::<NoSubstitutionTemplateLiteral>().clone_node(node, f)
             }
-            NodeDataTag::BinaryExpression => self.payload::<BinaryExpression>().clone_node(node, f),
+            NodeDataTag::BinaryExpression => node.payload::<BinaryExpression>().clone_node(node, f),
             NodeDataTag::PrefixUnaryExpression => {
-                self.payload::<PrefixUnaryExpression>().clone_node(node, f)
+                node.payload::<PrefixUnaryExpression>().clone_node(node, f)
             }
             NodeDataTag::PostfixUnaryExpression => {
-                self.payload::<PostfixUnaryExpression>().clone_node(node, f)
+                node.payload::<PostfixUnaryExpression>().clone_node(node, f)
             }
-            NodeDataTag::YieldExpression => self.payload::<YieldExpression>().clone_node(node, f),
-            NodeDataTag::ArrowFunction => self.payload::<ArrowFunction>().clone_node(node, f),
+            NodeDataTag::YieldExpression => node.payload::<YieldExpression>().clone_node(node, f),
+            NodeDataTag::ArrowFunction => node.payload::<ArrowFunction>().clone_node(node, f),
             NodeDataTag::FunctionExpression => {
-                self.payload::<FunctionExpression>().clone_node(node, f)
+                node.payload::<FunctionExpression>().clone_node(node, f)
             }
-            NodeDataTag::AsExpression => self.payload::<AsExpression>().clone_node(node, f),
+            NodeDataTag::AsExpression => node.payload::<AsExpression>().clone_node(node, f),
             NodeDataTag::SatisfiesExpression => {
-                self.payload::<SatisfiesExpression>().clone_node(node, f)
+                node.payload::<SatisfiesExpression>().clone_node(node, f)
             }
             NodeDataTag::ConditionalExpression => {
-                self.payload::<ConditionalExpression>().clone_node(node, f)
+                node.payload::<ConditionalExpression>().clone_node(node, f)
             }
             NodeDataTag::PropertyAccessExpression => {
-                self.payload::<PropertyAccessExpression>().clone_node(node, f)
+                node.payload::<PropertyAccessExpression>().clone_node(node, f)
             }
             NodeDataTag::ElementAccessExpression => {
-                self.payload::<ElementAccessExpression>().clone_node(node, f)
+                node.payload::<ElementAccessExpression>().clone_node(node, f)
             }
-            NodeDataTag::CallExpression => self.payload::<CallExpression>().clone_node(node, f),
-            NodeDataTag::NewExpression => self.payload::<NewExpression>().clone_node(node, f),
-            NodeDataTag::MetaProperty => self.payload::<MetaProperty>().clone_node(node, f),
+            NodeDataTag::CallExpression => node.payload::<CallExpression>().clone_node(node, f),
+            NodeDataTag::NewExpression => node.payload::<NewExpression>().clone_node(node, f),
+            NodeDataTag::MetaProperty => node.payload::<MetaProperty>().clone_node(node, f),
             NodeDataTag::NonNullExpression => {
-                self.payload::<NonNullExpression>().clone_node(node, f)
+                node.payload::<NonNullExpression>().clone_node(node, f)
             }
-            NodeDataTag::SpreadElement => self.payload::<SpreadElement>().clone_node(node, f),
+            NodeDataTag::SpreadElement => node.payload::<SpreadElement>().clone_node(node, f),
             NodeDataTag::TemplateExpression => {
-                self.payload::<TemplateExpression>().clone_node(node, f)
+                node.payload::<TemplateExpression>().clone_node(node, f)
             }
-            NodeDataTag::TemplateSpan => self.payload::<TemplateSpan>().clone_node(node, f),
+            NodeDataTag::TemplateSpan => node.payload::<TemplateSpan>().clone_node(node, f),
             NodeDataTag::TaggedTemplateExpression => {
-                self.payload::<TaggedTemplateExpression>().clone_node(node, f)
+                node.payload::<TaggedTemplateExpression>().clone_node(node, f)
             }
             NodeDataTag::ParenthesizedExpression => {
-                self.payload::<ParenthesizedExpression>().clone_node(node, f)
+                node.payload::<ParenthesizedExpression>().clone_node(node, f)
             }
             NodeDataTag::ArrayLiteralExpression => {
-                self.payload::<ArrayLiteralExpression>().clone_node(node, f)
+                node.payload::<ArrayLiteralExpression>().clone_node(node, f)
             }
             NodeDataTag::ObjectLiteralExpression => {
-                self.payload::<ObjectLiteralExpression>().clone_node(node, f)
+                node.payload::<ObjectLiteralExpression>().clone_node(node, f)
             }
-            NodeDataTag::SpreadAssignment => self.payload::<SpreadAssignment>().clone_node(node, f),
+            NodeDataTag::SpreadAssignment => node.payload::<SpreadAssignment>().clone_node(node, f),
             NodeDataTag::PropertyAssignment => {
-                self.payload::<PropertyAssignment>().clone_node(node, f)
+                node.payload::<PropertyAssignment>().clone_node(node, f)
             }
             NodeDataTag::ShorthandPropertyAssignment => {
-                self.payload::<ShorthandPropertyAssignment>().clone_node(node, f)
+                node.payload::<ShorthandPropertyAssignment>().clone_node(node, f)
             }
-            NodeDataTag::DeleteExpression => self.payload::<DeleteExpression>().clone_node(node, f),
-            NodeDataTag::TypeOfExpression => self.payload::<TypeOfExpression>().clone_node(node, f),
-            NodeDataTag::VoidExpression => self.payload::<VoidExpression>().clone_node(node, f),
-            NodeDataTag::AwaitExpression => self.payload::<AwaitExpression>().clone_node(node, f),
-            NodeDataTag::TypeAssertion => self.payload::<TypeAssertion>().clone_node(node, f),
+            NodeDataTag::DeleteExpression => node.payload::<DeleteExpression>().clone_node(node, f),
+            NodeDataTag::TypeOfExpression => node.payload::<TypeOfExpression>().clone_node(node, f),
+            NodeDataTag::VoidExpression => node.payload::<VoidExpression>().clone_node(node, f),
+            NodeDataTag::AwaitExpression => node.payload::<AwaitExpression>().clone_node(node, f),
+            NodeDataTag::TypeAssertion => node.payload::<TypeAssertion>().clone_node(node, f),
             NodeDataTag::KeywordTypeNode => KeywordTypeNode.clone_node(node, f),
-            NodeDataTag::UnionTypeNode => self.payload::<UnionTypeNode>().clone_node(node, f),
+            NodeDataTag::UnionTypeNode => node.payload::<UnionTypeNode>().clone_node(node, f),
             NodeDataTag::IntersectionTypeNode => {
-                self.payload::<IntersectionTypeNode>().clone_node(node, f)
+                node.payload::<IntersectionTypeNode>().clone_node(node, f)
             }
             NodeDataTag::ConditionalTypeNode => {
-                self.payload::<ConditionalTypeNode>().clone_node(node, f)
+                node.payload::<ConditionalTypeNode>().clone_node(node, f)
             }
-            NodeDataTag::TypeOperatorNode => self.payload::<TypeOperatorNode>().clone_node(node, f),
-            NodeDataTag::InferTypeNode => self.payload::<InferTypeNode>().clone_node(node, f),
-            NodeDataTag::ArrayTypeNode => self.payload::<ArrayTypeNode>().clone_node(node, f),
+            NodeDataTag::TypeOperatorNode => node.payload::<TypeOperatorNode>().clone_node(node, f),
+            NodeDataTag::InferTypeNode => node.payload::<InferTypeNode>().clone_node(node, f),
+            NodeDataTag::ArrayTypeNode => node.payload::<ArrayTypeNode>().clone_node(node, f),
             NodeDataTag::IndexedAccessTypeNode => {
-                self.payload::<IndexedAccessTypeNode>().clone_node(node, f)
+                node.payload::<IndexedAccessTypeNode>().clone_node(node, f)
             }
             NodeDataTag::TypeReferenceNode => {
-                self.payload::<TypeReferenceNode>().clone_node(node, f)
+                node.payload::<TypeReferenceNode>().clone_node(node, f)
             }
             NodeDataTag::ExpressionWithTypeArguments => {
-                self.payload::<ExpressionWithTypeArguments>().clone_node(node, f)
+                node.payload::<ExpressionWithTypeArguments>().clone_node(node, f)
             }
-            NodeDataTag::LiteralTypeNode => self.payload::<LiteralTypeNode>().clone_node(node, f),
+            NodeDataTag::LiteralTypeNode => node.payload::<LiteralTypeNode>().clone_node(node, f),
             NodeDataTag::ThisTypeNode => ThisTypeNode.clone_node(node, f),
             NodeDataTag::TypePredicateNode => {
-                self.payload::<TypePredicateNode>().clone_node(node, f)
+                node.payload::<TypePredicateNode>().clone_node(node, f)
             }
-            NodeDataTag::ImportAttribute => self.payload::<ImportAttribute>().clone_node(node, f),
-            NodeDataTag::ImportAttributes => self.payload::<ImportAttributes>().clone_node(node, f),
-            NodeDataTag::TypeQueryNode => self.payload::<TypeQueryNode>().clone_node(node, f),
-            NodeDataTag::MappedTypeNode => self.payload::<MappedTypeNode>().clone_node(node, f),
-            NodeDataTag::TypeLiteralNode => self.payload::<TypeLiteralNode>().clone_node(node, f),
-            NodeDataTag::TupleTypeNode => self.payload::<TupleTypeNode>().clone_node(node, f),
-            NodeDataTag::NamedTupleMember => self.payload::<NamedTupleMember>().clone_node(node, f),
-            NodeDataTag::OptionalTypeNode => self.payload::<OptionalTypeNode>().clone_node(node, f),
-            NodeDataTag::RestTypeNode => self.payload::<RestTypeNode>().clone_node(node, f),
+            NodeDataTag::ImportAttribute => node.payload::<ImportAttribute>().clone_node(node, f),
+            NodeDataTag::ImportAttributes => node.payload::<ImportAttributes>().clone_node(node, f),
+            NodeDataTag::TypeQueryNode => node.payload::<TypeQueryNode>().clone_node(node, f),
+            NodeDataTag::MappedTypeNode => node.payload::<MappedTypeNode>().clone_node(node, f),
+            NodeDataTag::TypeLiteralNode => node.payload::<TypeLiteralNode>().clone_node(node, f),
+            NodeDataTag::TupleTypeNode => node.payload::<TupleTypeNode>().clone_node(node, f),
+            NodeDataTag::NamedTupleMember => node.payload::<NamedTupleMember>().clone_node(node, f),
+            NodeDataTag::OptionalTypeNode => node.payload::<OptionalTypeNode>().clone_node(node, f),
+            NodeDataTag::RestTypeNode => node.payload::<RestTypeNode>().clone_node(node, f),
             NodeDataTag::ParenthesizedTypeNode => {
-                self.payload::<ParenthesizedTypeNode>().clone_node(node, f)
+                node.payload::<ParenthesizedTypeNode>().clone_node(node, f)
             }
-            NodeDataTag::FunctionTypeNode => self.payload::<FunctionTypeNode>().clone_node(node, f),
+            NodeDataTag::FunctionTypeNode => node.payload::<FunctionTypeNode>().clone_node(node, f),
             NodeDataTag::ConstructorTypeNode => {
-                self.payload::<ConstructorTypeNode>().clone_node(node, f)
+                node.payload::<ConstructorTypeNode>().clone_node(node, f)
             }
-            NodeDataTag::TemplateHead => self.payload::<TemplateHead>().clone_node(node, f),
-            NodeDataTag::TemplateMiddle => self.payload::<TemplateMiddle>().clone_node(node, f),
-            NodeDataTag::TemplateTail => self.payload::<TemplateTail>().clone_node(node, f),
+            NodeDataTag::TemplateHead => node.payload::<TemplateHead>().clone_node(node, f),
+            NodeDataTag::TemplateMiddle => node.payload::<TemplateMiddle>().clone_node(node, f),
+            NodeDataTag::TemplateTail => node.payload::<TemplateTail>().clone_node(node, f),
             NodeDataTag::TemplateLiteralTypeNode => {
-                self.payload::<TemplateLiteralTypeNode>().clone_node(node, f)
+                node.payload::<TemplateLiteralTypeNode>().clone_node(node, f)
             }
             NodeDataTag::TemplateLiteralTypeSpan => {
-                self.payload::<TemplateLiteralTypeSpan>().clone_node(node, f)
+                node.payload::<TemplateLiteralTypeSpan>().clone_node(node, f)
             }
             NodeDataTag::SyntheticExpression => {
-                self.payload::<SyntheticExpression>().clone_node(node, f)
+                node.payload::<SyntheticExpression>().clone_node(node, f)
             }
             NodeDataTag::PartiallyEmittedExpression => {
-                self.payload::<PartiallyEmittedExpression>().clone_node(node, f)
+                node.payload::<PartiallyEmittedExpression>().clone_node(node, f)
             }
-            NodeDataTag::JsxElement => self.payload::<JsxElement>().clone_node(node, f),
-            NodeDataTag::JsxAttributes => self.payload::<JsxAttributes>().clone_node(node, f),
+            NodeDataTag::JsxElement => node.payload::<JsxElement>().clone_node(node, f),
+            NodeDataTag::JsxAttributes => node.payload::<JsxAttributes>().clone_node(node, f),
             NodeDataTag::JsxNamespacedName => {
-                self.payload::<JsxNamespacedName>().clone_node(node, f)
+                node.payload::<JsxNamespacedName>().clone_node(node, f)
             }
             NodeDataTag::JsxOpeningElement => {
-                self.payload::<JsxOpeningElement>().clone_node(node, f)
+                node.payload::<JsxOpeningElement>().clone_node(node, f)
             }
             NodeDataTag::JsxSelfClosingElement => {
-                self.payload::<JsxSelfClosingElement>().clone_node(node, f)
+                node.payload::<JsxSelfClosingElement>().clone_node(node, f)
             }
-            NodeDataTag::JsxFragment => self.payload::<JsxFragment>().clone_node(node, f),
+            NodeDataTag::JsxFragment => node.payload::<JsxFragment>().clone_node(node, f),
             NodeDataTag::JsxOpeningFragment => JsxOpeningFragment.clone_node(node, f),
             NodeDataTag::JsxClosingFragment => JsxClosingFragment.clone_node(node, f),
-            NodeDataTag::JsxAttribute => self.payload::<JsxAttribute>().clone_node(node, f),
+            NodeDataTag::JsxAttribute => node.payload::<JsxAttribute>().clone_node(node, f),
             NodeDataTag::JsxSpreadAttribute => {
-                self.payload::<JsxSpreadAttribute>().clone_node(node, f)
+                node.payload::<JsxSpreadAttribute>().clone_node(node, f)
             }
             NodeDataTag::JsxClosingElement => {
-                self.payload::<JsxClosingElement>().clone_node(node, f)
+                node.payload::<JsxClosingElement>().clone_node(node, f)
             }
-            NodeDataTag::JsxExpression => self.payload::<JsxExpression>().clone_node(node, f),
-            NodeDataTag::JsxText => self.payload::<JsxText>().clone_node(node, f),
-            NodeDataTag::SyntaxList => self.payload::<SyntaxList>().clone_node(node, f),
-            NodeDataTag::JSDoc => self.payload::<JSDoc>().clone_node(node, f),
+            NodeDataTag::JsxExpression => node.payload::<JsxExpression>().clone_node(node, f),
+            NodeDataTag::JsxText => node.payload::<JsxText>().clone_node(node, f),
+            NodeDataTag::SyntaxList => node.payload::<SyntaxList>().clone_node(node, f),
+            NodeDataTag::JSDoc => node.payload::<JSDoc>().clone_node(node, f),
             NodeDataTag::JSDocTypeExpression => {
-                self.payload::<JSDocTypeExpression>().clone_node(node, f)
+                node.payload::<JSDocTypeExpression>().clone_node(node, f)
             }
             NodeDataTag::JSDocNonNullableType => {
-                self.payload::<JSDocNonNullableType>().clone_node(node, f)
+                node.payload::<JSDocNonNullableType>().clone_node(node, f)
             }
             NodeDataTag::JSDocNullableType => {
-                self.payload::<JSDocNullableType>().clone_node(node, f)
+                node.payload::<JSDocNullableType>().clone_node(node, f)
             }
             NodeDataTag::JSDocAllType => JSDocAllType.clone_node(node, f),
             NodeDataTag::JSDocVariadicType => {
-                self.payload::<JSDocVariadicType>().clone_node(node, f)
+                node.payload::<JSDocVariadicType>().clone_node(node, f)
             }
             NodeDataTag::JSDocOptionalType => {
-                self.payload::<JSDocOptionalType>().clone_node(node, f)
+                node.payload::<JSDocOptionalType>().clone_node(node, f)
             }
-            NodeDataTag::JSDocTypeTag => self.payload::<JSDocTypeTag>().clone_node(node, f),
-            NodeDataTag::JSDocUnknownTag => self.payload::<JSDocUnknownTag>().clone_node(node, f),
-            NodeDataTag::JSDocTemplateTag => self.payload::<JSDocTemplateTag>().clone_node(node, f),
-            NodeDataTag::JSDocReturnTag => self.payload::<JSDocReturnTag>().clone_node(node, f),
-            NodeDataTag::JSDocPublicTag => self.payload::<JSDocPublicTag>().clone_node(node, f),
-            NodeDataTag::JSDocPrivateTag => self.payload::<JSDocPrivateTag>().clone_node(node, f),
+            NodeDataTag::JSDocTypeTag => node.payload::<JSDocTypeTag>().clone_node(node, f),
+            NodeDataTag::JSDocUnknownTag => node.payload::<JSDocUnknownTag>().clone_node(node, f),
+            NodeDataTag::JSDocTemplateTag => node.payload::<JSDocTemplateTag>().clone_node(node, f),
+            NodeDataTag::JSDocReturnTag => node.payload::<JSDocReturnTag>().clone_node(node, f),
+            NodeDataTag::JSDocPublicTag => node.payload::<JSDocPublicTag>().clone_node(node, f),
+            NodeDataTag::JSDocPrivateTag => node.payload::<JSDocPrivateTag>().clone_node(node, f),
             NodeDataTag::JSDocProtectedTag => {
-                self.payload::<JSDocProtectedTag>().clone_node(node, f)
+                node.payload::<JSDocProtectedTag>().clone_node(node, f)
             }
-            NodeDataTag::JSDocReadonlyTag => self.payload::<JSDocReadonlyTag>().clone_node(node, f),
-            NodeDataTag::JSDocOverrideTag => self.payload::<JSDocOverrideTag>().clone_node(node, f),
+            NodeDataTag::JSDocReadonlyTag => node.payload::<JSDocReadonlyTag>().clone_node(node, f),
+            NodeDataTag::JSDocOverrideTag => node.payload::<JSDocOverrideTag>().clone_node(node, f),
             NodeDataTag::JSDocDeprecatedTag => {
-                self.payload::<JSDocDeprecatedTag>().clone_node(node, f)
+                node.payload::<JSDocDeprecatedTag>().clone_node(node, f)
             }
-            NodeDataTag::JSDocSeeTag => self.payload::<JSDocSeeTag>().clone_node(node, f),
+            NodeDataTag::JSDocSeeTag => node.payload::<JSDocSeeTag>().clone_node(node, f),
             NodeDataTag::JSDocImplementsTag => {
-                self.payload::<JSDocImplementsTag>().clone_node(node, f)
+                node.payload::<JSDocImplementsTag>().clone_node(node, f)
             }
-            NodeDataTag::JSDocAugmentsTag => self.payload::<JSDocAugmentsTag>().clone_node(node, f),
+            NodeDataTag::JSDocAugmentsTag => node.payload::<JSDocAugmentsTag>().clone_node(node, f),
             NodeDataTag::JSDocSatisfiesTag => {
-                self.payload::<JSDocSatisfiesTag>().clone_node(node, f)
+                node.payload::<JSDocSatisfiesTag>().clone_node(node, f)
             }
-            NodeDataTag::JSDocThrowsTag => self.payload::<JSDocThrowsTag>().clone_node(node, f),
-            NodeDataTag::JSDocThisTag => self.payload::<JSDocThisTag>().clone_node(node, f),
-            NodeDataTag::JSDocImportTag => self.payload::<JSDocImportTag>().clone_node(node, f),
-            NodeDataTag::JSDocCallbackTag => self.payload::<JSDocCallbackTag>().clone_node(node, f),
-            NodeDataTag::JSDocOverloadTag => self.payload::<JSDocOverloadTag>().clone_node(node, f),
-            NodeDataTag::JSDocTypedefTag => self.payload::<JSDocTypedefTag>().clone_node(node, f),
-            NodeDataTag::JSDocSignature => self.payload::<JSDocSignature>().clone_node(node, f),
+            NodeDataTag::JSDocThrowsTag => node.payload::<JSDocThrowsTag>().clone_node(node, f),
+            NodeDataTag::JSDocThisTag => node.payload::<JSDocThisTag>().clone_node(node, f),
+            NodeDataTag::JSDocImportTag => node.payload::<JSDocImportTag>().clone_node(node, f),
+            NodeDataTag::JSDocCallbackTag => node.payload::<JSDocCallbackTag>().clone_node(node, f),
+            NodeDataTag::JSDocOverloadTag => node.payload::<JSDocOverloadTag>().clone_node(node, f),
+            NodeDataTag::JSDocTypedefTag => node.payload::<JSDocTypedefTag>().clone_node(node, f),
+            NodeDataTag::JSDocSignature => node.payload::<JSDocSignature>().clone_node(node, f),
             NodeDataTag::JSDocNameReference => {
-                self.payload::<JSDocNameReference>().clone_node(node, f)
+                node.payload::<JSDocNameReference>().clone_node(node, f)
             }
-            NodeDataTag::SourceFile => self.payload::<SourceFile>().clone_node(node, f),
+            NodeDataTag::SourceFile => node.payload::<SourceFile>().clone_node(node, f),
             NodeDataTag::ModuleDeclaration => {
-                self.payload::<ModuleDeclaration>().clone_node(node, f)
+                node.payload::<ModuleDeclaration>().clone_node(node, f)
             }
             NodeDataTag::ImportEqualsDeclaration => {
-                self.payload::<ImportEqualsDeclaration>().clone_node(node, f)
+                node.payload::<ImportEqualsDeclaration>().clone_node(node, f)
             }
             NodeDataTag::ExportDeclaration => {
-                self.payload::<ExportDeclaration>().clone_node(node, f)
+                node.payload::<ExportDeclaration>().clone_node(node, f)
             }
-            NodeDataTag::ImportTypeNode => self.payload::<ImportTypeNode>().clone_node(node, f),
-            NodeDataTag::ImportClause => self.payload::<ImportClause>().clone_node(node, f),
-            NodeDataTag::ImportSpecifier => self.payload::<ImportSpecifier>().clone_node(node, f),
-            NodeDataTag::JSDocText => self.payload::<JSDocText>().clone_node(node, f),
-            NodeDataTag::JSDocLink => self.payload::<JSDocLink>().clone_node(node, f),
-            NodeDataTag::JSDocLinkPlain => self.payload::<JSDocLinkPlain>().clone_node(node, f),
-            NodeDataTag::JSDocLinkCode => self.payload::<JSDocLinkCode>().clone_node(node, f),
+            NodeDataTag::ImportTypeNode => node.payload::<ImportTypeNode>().clone_node(node, f),
+            NodeDataTag::ImportClause => node.payload::<ImportClause>().clone_node(node, f),
+            NodeDataTag::ImportSpecifier => node.payload::<ImportSpecifier>().clone_node(node, f),
+            NodeDataTag::JSDocText => node.payload::<JSDocText>().clone_node(node, f),
+            NodeDataTag::JSDocLink => node.payload::<JSDocLink>().clone_node(node, f),
+            NodeDataTag::JSDocLinkPlain => node.payload::<JSDocLinkPlain>().clone_node(node, f),
+            NodeDataTag::JSDocLinkCode => node.payload::<JSDocLinkCode>().clone_node(node, f),
             NodeDataTag::TypeParameterDeclaration => {
-                self.payload::<TypeParameterDeclaration>().clone_node(node, f)
+                node.payload::<TypeParameterDeclaration>().clone_node(node, f)
             }
             NodeDataTag::SyntheticReferenceExpression => {
-                self.payload::<SyntheticReferenceExpression>().clone_node(node, f)
+                node.payload::<SyntheticReferenceExpression>().clone_node(node, f)
             }
-            NodeDataTag::JSDocTypeLiteral => self.payload::<JSDocTypeLiteral>().clone_node(node, f),
+            NodeDataTag::JSDocTypeLiteral => node.payload::<JSDocTypeLiteral>().clone_node(node, f),
             NodeDataTag::JSDocParameterOrPropertyTag => {
-                self.payload::<JSDocParameterOrPropertyTag>().clone_node(node, f)
+                node.payload::<JSDocParameterOrPropertyTag>().clone_node(node, f)
             }
-            _ => panic!("clone_node: unsupported node data for {:?}", self.kind()),
+            _ => panic!("clone_node: unsupported node data for {:?}", node.kind()),
         }
     }
 

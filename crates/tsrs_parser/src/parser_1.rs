@@ -122,6 +122,9 @@ pub struct Parser {
     pub(crate) has_parse_error: bool,
 
     pub(crate) identifier_count: usize,
+    // Go counts attempted identifiers and declarations even when their trees are discarded.
+    pub(crate) discarded_nodes: usize,
+    pub(crate) discarded_texts: usize,
     pub(crate) identifier_source: ast::IdentifierSource,
     pub(crate) not_parenthesized_arrow: FxHashSet<u32>,
     pub(crate) jsdoc_infos: Vec<JSDocInfo>,
@@ -148,7 +151,8 @@ pub struct Parser {
 
     // tsrs-only: member lists of this declaration file are parsed lazily (`enable_lazy_dts`, tsrs_ast `lazylist`),
     // and the records of the lazy lists so far.
-    lazy_dts: bool,
+    lazy_budget: usize,
+    lazy_scratch: Option<Box<MemberProbeBatch>>,
     lazy_lists: Vec<P<tsrs_ast::lazylist::LazyNodeList>>,
 
     // Go builds node lists in `make([]*ast.Node, 0, 16)` slices that escape analysis keeps on the goroutine stack,
@@ -156,6 +160,14 @@ pub struct Parser {
     // instead (a nested list pushes above its parent's elements and pops them before returning), so building a
     // list costs no heap allocation; `finish_node_list` copies the elements into the arena.
     pub(crate) node_stack: Vec<P<Node>>,
+}
+
+// Only the factory counters and an empty stack are reused between probes.
+// The scanner, diagnostics and other parser state always start fresh.
+struct MemberProbeBatch {
+    factory: NodeFactory,
+    stack: Vec<P<Node>>,
+    region: tsrs_core::arena::Region,
 }
 
 pub fn new_parser() -> Parser {
@@ -181,6 +193,8 @@ fn new_parser_with(factory: NodeFactory) -> Parser {
         has_deprecated_tag: false,
         has_parse_error: false,
         identifier_count: 0,
+        discarded_nodes: 0,
+        discarded_texts: 0,
         identifier_source: ast::IdentifierSource::default(),
         not_parenthesized_arrow: FxHashSet::default(),
         jsdoc_infos: Vec::new(),
@@ -197,7 +211,8 @@ fn new_parser_with(factory: NodeFactory) -> Parser {
         reparse_cloner: None,
         common_js_module_indicator: None,
         jsdoc_has_common_js_construct: false,
-        lazy_dts: false,
+        lazy_budget: 0,
+        lazy_scratch: None,
         lazy_lists: Vec::new(),
         node_stack: Vec::new(),
     }
@@ -252,13 +267,10 @@ pub fn parse_source_file(
     source_text: &str,
     script_kind: ScriptKind,
 ) -> P<SourceFile> {
-    // SourceFile escapes the scratch region containing its tree. Keep
-    // the bytes it borrows in that same outer allocation domain.
-    let text = {
-        let _outer = tsrs_core::arena::escape_scratch();
-        alloc_str(source_text)
-    };
-    parse_source_file_static(opts, text, script_kind)
+    // A public parse returns a complete file. Keep its tree together with
+    // the descriptor, source bytes and diagnostics across scratch release.
+    let _outer = tsrs_core::arena::escape_scratch();
+    parse_source_file_static(opts, alloc_str(source_text), script_kind)
 }
 
 /// Moves the input into permanent storage outside regions.
@@ -270,8 +282,10 @@ pub fn parse_source_file_owned(
     source_text: String,
     script_kind: ScriptKind,
 ) -> P<SourceFile> {
+    // Select the file owner before deciding whether it can own the bytes.
+    let _outer = tsrs_core::arena::escape_scratch();
     if tsrs_core::arena::current_region().is_some() {
-        parse_source_file(opts, &source_text, script_kind)
+        parse_source_file_static(opts, alloc_str(&source_text), script_kind)
     } else {
         parse_source_file_static(opts, source_text.leak(), script_kind)
     }
@@ -296,6 +310,7 @@ pub fn parse_source_file_embedded(
     source_text: &'static str,
     script_kind: ScriptKind,
 ) -> P<SourceFile> {
+    let _outer = tsrs_core::arena::escape_scratch();
     parse_source_file_static(opts, source_text, script_kind)
 }
 
@@ -627,6 +642,7 @@ impl Parser {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct ParserState {
     scanner_state: ScannerState,
     context_flags: NodeFlags,
@@ -639,16 +655,11 @@ pub struct ParserState {
     has_parse_error: bool,
     common_js_module_indicator: Option<P<Node>>,
     jsdoc_has_common_js_construct: bool,
-    // Rolling back a parse also discards the arena memory it allocated (notes/mem-recycle.md). Parser data that
-    // `rewind` does not truncate and that can receive nodes from inside a speculation (`reparse_list`,
-    // `jsdoc_diagnostics`) calls `tsrs_core::arena_pin`, which cancels that.
-    arena: tsrs_core::arena::Checkpoint,
 }
 
 impl Parser {
     pub(crate) fn mark(&self) -> ParserState {
         ParserState {
-            arena: tsrs_core::arena_checkpoint(),
             scanner_state: self.scanner.mark(),
             context_flags: self.context_flags,
             diagnostics_len: self.diagnostics.len(),
@@ -663,20 +674,9 @@ impl Parser {
         }
     }
 
+    // Restore the same scanner and output state as Go. A speculative
+    // diagnostic or reparse entry can still refer to the file's allocations.
     pub(crate) fn rewind(&mut self, state: ParserState) {
-        self.rewind_keeping_nodes(&state);
-        // SAFETY: failed alternatives and boolean lookahead discard their results.
-        // List builders pop their temporary stack entries. The parser uses a factory
-        // without callbacks and clears the reusable JSDoc buffers before returning.
-        // Above, we restored the scanner (including cooked text), CommonJS indicator
-        // and all truncated output lists. Reparse entries, JSDoc diagnostics and
-        // changes to a previous diagnostic pin all enclosing marks. Top-level await
-        // reparsing keeps nodes and only calls rewind_keeping_nodes.
-        unsafe { tsrs_core::arena_rewind(state.arena) };
-    }
-
-    /// `rewind` for a caller that keeps nodes it parsed after `mark` (the top-level await reparse).
-    fn rewind_keeping_nodes(&mut self, state: &ParserState) {
         self.scanner.rewind(state.scanner_state);
         self.token = self.scanner.token();
         self.context_flags = state.context_flags;
@@ -767,7 +767,10 @@ impl Parser {
         if is_declaration_file {
             self.context_flags |= NodeFlags::Ambient;
             // Relaxed: set once by the CLI before any program is created.
-            self.lazy_dts = LAZY_DTS.load(std::sync::atomic::Ordering::Relaxed);
+            if LAZY_DTS.load(std::sync::atomic::Ordering::Relaxed) {
+                // Stop retrying nested lists after rejected probes cover a file’s worth of text.
+                self.lazy_budget = self.source_text.len();
+            }
         }
         let pos = self.node_pos();
         let mut statements =
@@ -827,8 +830,8 @@ impl Parser {
         result.script_kind.set(self.script_kind);
         let node = result.as_node();
         node.set_flags(node.flags() | self.source_flags);
-        result.node_count.set(self.factory.node_count());
-        result.text_count.set(self.factory.text_count());
+        result.node_count.set(self.factory.node_count() + self.discarded_nodes);
+        result.text_count.set(self.factory.text_count() + self.discarded_texts);
         result.identifier_count.set(self.identifier_count);
         // For non-JS files, enable lazy JSDoc parsing on demand (before the cache is stored: it picks the map).
         if !self.is_java_script() {
@@ -1014,7 +1017,7 @@ impl Parser {
 
             // Keep diagnostics from the reparse
             state.diagnostics_len = self.diagnostics.len();
-            self.rewind_keeping_nodes(&state);
+            self.rewind(state);
             i += 2;
         }
 
@@ -1106,82 +1109,118 @@ impl Parser {
         start
     }
 
-    /// `parse_list` for the member list of an interface, class or type literal: lazy in a declaration file the program
-    /// will not check (`parse_member_list_lazily`).
+    /// A declaration file can defer an interface, class or type literal member list.
     pub(crate) fn parse_member_list(
         &mut self,
         kind: ParsingContext,
         parse_element: fn(&mut Parser) -> P<Node>,
     ) -> P<NodeList> {
-        if self.lazy_dts && !self.context_flags.intersects(NodeFlags::JSDoc) {
-            return self.parse_member_list_lazily(kind, parse_element);
+        if self.lazy_budget != 0
+            && !self.has_parse_error
+            && !self.context_flags.intersects(NodeFlags::JSDoc)
+            && !matches!(self.token, Kind::CloseBraceToken | Kind::EndOfFile)
+            && let Some(end) = self.probe_member_list(kind, parse_element)
+        {
+            let pos = self.node_pos();
+            // Scan the closing brace in the file scanner. Never import a token
+            // value, comment buffer or scanner snapshot from the temporary tree.
+            self.scanner.reset_token_state(end);
+            self.next_token();
+            debug_assert_eq!(self.token, Kind::CloseBraceToken);
+            let record = P::new(tsrs_ast::lazylist::LazyNodeList::new(
+                pos,
+                end,
+                kind as u8,
+                self.context_flags,
+                self.parsing_contexts,
+            ));
+            self.lazy_lists.push(record);
+            return self.factory.new_lazy_node_list(new_text_range(pos, end), record);
         }
         self.parse_list(kind, parse_element)
     }
 
-    /// tsrs-only (notes/mem-lazy-dts-members.md): parses the member list of an interface, class or type
-    /// literal of a declaration file, and if it is plain (`lazy_list_blocked`: no diagnostic, no eager
-    /// `JSDoc`, no comment directive, nothing whose binding reaches outside the list, and the arena can
-    /// discard it), discards its nodes and returns a lazy list (`tsrs_ast` `lazylist`) that
-    /// `reparse_lazy_list` parses again from the same position on first use.
-    fn parse_member_list_lazily(
+    /// Parse in the same isolated state as the eventual reader. Only positions,
+    /// flags and counts cross back into the file parser. A failed probe leaves
+    /// diagnostics and recovery to the ordinary parse, including nested lists.
+    #[inline(never)]
+    fn probe_member_list(
         &mut self,
         kind: ParsingContext,
         parse_element: fn(&mut Parser) -> P<Node>,
-    ) -> P<NodeList> {
+    ) -> Option<u32> {
         let pos = self.node_pos();
-        let context_flags = self.context_flags;
-        let parsing_contexts = self.parsing_contexts;
-        let clean_start = !self.has_parse_error;
-        let cp = tsrs_core::arena_checkpoint();
-        let common_js = self.common_js_module_indicator;
-        let before = self.lazy_watch();
-        let list = self.parse_list(kind, parse_element);
-        let after = self.lazy_watch();
-        if !clean_start
-            || list.nodes().is_empty()
-            || list.loc().len().is_some_and(|len| len > LAZY_LIST_MAX_TEXT)
-            || (after.0, after.1, after.2, after.3, after.5)
-                != (before.0, before.1, before.2, before.3, before.5)
-            || self.has_parse_error
-            || self.common_js_module_indicator != common_js
-            || !tsrs_core::arena_rewindable(&cp)
-            || lazy_list_blocked(list.nodes())
-            || !self.scanner.discard_member_list_value()
-        {
-            return list;
-        }
-        let loc = list.loc();
-        debug_assert_eq!(loc.source_pos(), Some(pos));
-        self.lazy_lists.truncate(before.4);
-        // SAFETY: parse_list popped the temporary node stack, and only the copied
-        // source range is used below. The output lists and CommonJS indicator are
-        // unchanged, nested lazy records have been removed, and the scanner cleared
-        // the last cooked token. As in rewind, any surviving output pins the mark.
-        unsafe { tsrs_core::arena_rewind(cp) };
-        let record = P::new(tsrs_ast::lazylist::LazyNodeList::new(
-            loc.pos().expect_source("parsed lists have source positions"),
-            loc.end().expect_source("parsed lists have source positions"),
-            kind as u8,
-            context_flags,
-            parsing_contexts,
-        ));
-        self.lazy_lists.push(record);
-        self.factory.new_lazy_node_list(loc, record)
-    }
+        let batch = self.lazy_scratch.get_or_insert_with(|| {
+            let size = self.source_text.len().min(LAZY_LIST_MAX_TEXT as usize);
+            Box::new(MemberProbeBatch {
+                factory: NodeFactory::default(),
+                stack: Vec::new(),
+                region: tsrs_core::arena::Region::new_scratch_batch(size),
+            })
+        });
+        let _scope = batch.region.enter();
+        let mut p = new_parser_with(batch.factory.clone());
+        let nodes = p.factory.node_count();
+        let texts = p.factory.text_count();
+        p.node_stack = std::mem::take(&mut batch.stack);
+        p.initialize_text_state(self.source_text, self.script_kind);
+        p.identifier_source = self.identifier_source;
+        p.scanner.reset_token_state(pos);
+        p.next_token();
+        p.context_flags = self.context_flags;
+        p.parsing_contexts = self.parsing_contexts | (1 << kind as u32);
+        p.statement_has_await_identifier = self.statement_has_await_identifier;
+        p.source_flags = self.source_flags;
 
-    /// What a lazy list must not change (`parse_member_list_lazily`): diagnostics, eager `JSDoc`, reparsed
-    /// clones, comment directives (each reallocates an arena slice the parser or scanner keeps), and the lazy
-    /// records so far (index 4: nested records are dropped with the list).
-    fn lazy_watch(&self) -> (usize, usize, usize, usize, usize, usize) {
-        (
-            self.diagnostics.len() + self.js_diagnostics.len() + self.jsdoc_diagnostics.len(),
-            self.jsdoc_infos.len(),
-            self.reparsed_clones.len(),
-            self.scanner.comment_directives().len(),
-            self.lazy_lists.len(),
-            self.source_flags.bits() as usize,
-        )
+        // Match parse_list_index_on_stack for a clean list. The file parser
+        // handles recovery or reparsing. Stop at the first blocker so that a
+        // rejected list does not have to be parsed in full twice.
+        let clean = loop {
+            if p.is_list_terminator(kind) {
+                break p.token == Kind::CloseBraceToken && p.node_pos() > pos;
+            }
+            if !p.is_list_element(kind, false) {
+                break false;
+            }
+            let before = p.node_pos();
+            let member = parse_element(&mut p);
+            if p.node_pos() <= before
+                || p.node_pos() - pos > LAZY_LIST_MAX_TEXT
+                || p.has_parse_error
+                || !p.diagnostics.is_empty()
+                || !p.js_diagnostics.is_empty()
+                || !p.jsdoc_diagnostics.is_empty()
+                || !p.jsdoc_infos.is_empty()
+                || !p.reparsed_clones.is_empty()
+                || !p.reparse_list.is_empty()
+                || !p.scanner.comment_directives().is_empty()
+                || p.source_flags != self.source_flags
+                || p.common_js_module_indicator.is_some()
+                || p.jsdoc_has_common_js_construct
+                || !p.not_parenthesized_arrow.is_empty()
+                || lazy_list_blocked(std::slice::from_ref(&member))
+            {
+                break false;
+            }
+        };
+        let end = p.node_pos();
+        // Include rejected work in the rotation threshold. The scope retains
+        // the region until the local parser and every temporary node are gone.
+        if p.factory.node_count() >= 1_536 {
+            self.lazy_scratch = None;
+        } else {
+            debug_assert_eq!(p.node_stack, []);
+            batch.stack = std::mem::take(&mut p.node_stack);
+        }
+        if !clean {
+            self.lazy_budget = self.lazy_budget.saturating_sub((end - pos).max(1) as usize);
+            return None;
+        }
+        self.discarded_nodes += p.factory.node_count() - nodes + p.discarded_nodes;
+        self.discarded_texts += p.factory.text_count() - texts + p.discarded_texts;
+        self.identifier_count += p.identifier_count;
+        self.statement_has_await_identifier = p.statement_has_await_identifier;
+        Some(end)
     }
 
     /// The owner node of a member list that may be lazy, right after it is created.
@@ -3828,7 +3867,7 @@ pub fn enable_lazy_dts() {
     LAZY_DTS.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Parses a lazy member list again from its recorded position and context (`parse_member_list_lazily`): the same
+/// Parses a lazy member list again from its recorded position and context (`probe_member_list`): the same
 /// parser code from the same scanner position, so the same nodes; their parent is set to the owner.
 fn reparse_lazy_list(
     record: &tsrs_ast::lazylist::LazyNodeList,

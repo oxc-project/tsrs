@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::rc::Rc;
+use tsrs_ast::NodeHandle as _;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{self as ast, JSDeclarationKind, Kind, ModifierFlags, Node, NodeFlags, SourceFile};

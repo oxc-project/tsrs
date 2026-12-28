@@ -1,6 +1,7 @@
 //! Port of tsgolint's `internal/rules/no_deprecated/no_deprecated.go`.
 
 use std::borrow::Cow;
+use tsrs_ast::NodeHandle as _;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 

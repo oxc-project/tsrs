@@ -78,10 +78,10 @@ clippy cannot express:
   go above its count.
 - **Reusing arena records.** Keep an initialized record in its original allocator and use a private,
   typed token to identify it. Only a completed operation may return a token. Escaped and frozen
-  records stay live. The allocator keeps the original destructor and invalidates outstanding marks
-  on reuse. The old raw block and slice frees have been removed. The source lint still guards
-  against reintroducing them on protected reference parameters. The Miri workflow checks
-  that rewinding a borrowed slice triggers a protected-borrow violation.
+  records stay live. The allocator keeps the original destructor. The checkpoint and rewind
+  operations and raw block and slice frees have been removed. Source lint still guards against
+  freeing protected reference parameters. Miri checks scratch release, parser speculation and
+  the lifetime of cached file indexes.
 - **Every `unsafe` site and lifetime escape.** `tools/lint/unsafe_sites.tsv` lists each `unsafe` block, `unsafe fn`,
   `unsafe impl`, `unsafe extern`, `Box::leak`, `Box::from_raw`, `mem::forget`, `transmute` and `assume_static`
   (498 on 2026-10-21), keyed by file, enclosing item, kind and the first line of its `SAFETY` comment (not by line
@@ -224,7 +224,7 @@ Not tried. Each needs a measurement before it is adopted; none is applied yet:
 | Candidate | Who does it | What it would give | What it needs |
 | --- | --- | --- | --- |
 | Allocation-count snapshot gate | oxc `tasks/track_memory_allocations` (`cargo allocs`, then `git diff --exit-code` in CI), Rolldown | A stray heap allocation on a hot path becomes a diff in a checked-in snapshot. Counts are exact on one thread. | A fixed corpus, one checker, and a new allocation-counting tool. |
-| Miri on all of `tsrs_core` | oxc (strict provenance, allocator and AST crates), rust-analyzer (`intern`), Bun (tree borrows, 17 crates) | Soundness of the handle and region code, where a third of the `unsafe` is. The arena lifetime, rewind and strict-provenance checker payload checks run in `.github/workflows/miri.yml` (`notes/fix-arena-recycle-uaf.md`). | Nightly and `--features plain-ptrs` (Miri does not support the compressed handles' `PROT_NONE` reservation). |
+| Miri on all of `tsrs_core` | oxc (strict provenance, allocator and AST crates), rust-analyzer (`intern`), Bun (tree borrows, 17 crates) | Soundness of the handle and region code, where a third of the `unsafe` is. The arena lifetime, parser ownership and strict-provenance checker payload checks run in `.github/workflows/miri.yml` (`notes/fix-arena-recycle-uaf.md`). | Nightly and `--features plain-ptrs` (Miri does not support the compressed handles' `PROT_NONE` reservation). |
 | A symbol order file at link time | Bun (order file from a function-entry trace) | Part of BOLT's gain without a post-link step, on every platform. | A function-entry trace and `-Wl,--symbol-ordering-file` / `-order_file`. |
 | Arena-backed temporaries | oxc (arena `Vec` and `HashMap`), Bun (hashbrown on its arenas through `allocator-api2`, the stable stand-in for the nightly `Allocator` API) | Scratch vectors and maps skip malloc and free. | A scratch allocator whose reset point is provable; scope regions were rejected (above), so per-call scratch is the experiment. |
 | Inline small vectors beyond the measured checker buffers | `smallvec` in oxc, Rolldown, Ruff, Bun | No heap allocation for short temporaries. | A size/allocation profile and whole-project measurements for each additional site; `notes/data-structure-review.md` and `notes/data-structure-followups.md` cover the seven adopted buffers and rejected trials. |

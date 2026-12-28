@@ -398,18 +398,17 @@ fn test_reg_exp_literal_replacement_character_in_class_range() {
 }
 
 #[test]
-fn discarded_member_list_snapshots_keep_no_cooked_text() {
+fn resetting_before_a_list_terminator_clears_cooked_text() {
     for (source, terminator) in
         [(r#""x\ny"}next"#, Kind::CloseBraceToken), (r#""x\ny""#, Kind::EndOfFile)]
     {
         let mut scanner = Scanner::new();
         scanner.set_text(source);
         assert_eq!(scanner.scan(), Kind::StringLiteral);
-        assert!(!scanner.discard_member_list_value());
         assert_eq!(scanner.token_value(), "x\ny");
+        scanner.reset_token_state(scanner.token_end());
         assert_eq!(scanner.scan(), terminator);
         let end = scanner.token_end();
-        assert!(scanner.discard_member_list_value());
         let saved = scanner.mark();
         scanner.scan();
         scanner.rewind(saved);

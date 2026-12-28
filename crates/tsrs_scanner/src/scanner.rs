@@ -34,6 +34,7 @@
 use std::borrow::Cow;
 use std::fmt::{Display, Write as _};
 use std::sync::OnceLock;
+use tsrs_ast::NodeHandle as _;
 
 use rustc_hash::FxHashMap;
 use tsrs_ast as ast;
@@ -630,18 +631,6 @@ impl Scanner {
     /// [`stringutil::code_point_to_surrogate_pair`], every other result one code unit.
     pub fn token_value(&self) -> &'static str {
         self.state.token_value
-    }
-
-    /// Drop a previous token’s cooked text before discarding a parsed member list.
-    /// Neither a closing brace nor EOF has a value of its own. Their scanners leave
-    /// the preceding value in the snapshot, potentially pointing into that list.
-    #[inline]
-    pub fn discard_member_list_value(&mut self) -> bool {
-        if !matches!(self.state.token, Kind::CloseBraceToken | Kind::EndOfFile) {
-            return false;
-        }
-        self.state.token_value = "";
-        true
     }
 
     pub fn token_range(&self) -> TextRange {
@@ -3177,8 +3166,7 @@ impl Scanner {
     }
 
     /// `0x` and the `digits` of the literal `raw` in lowercase without separators, reusing `raw` when it is already
-    /// canonical. Go caches this and `canonical_number` per file; here a canonical literal is its source slice, and a
-    /// cached string would have to pin the arena against a rolled-back parse (notes/perf-scanner-numeric-identity.md).
+    /// canonical (notes/perf-scanner-numeric-identity.md).
     fn canonical_hex_number(&mut self, raw: &'static str, digits: &str) -> &'static str {
         if raw.starts_with("0x") && !digits.bytes().any(|b| b == b'_' || b.is_ascii_uppercase()) {
             return raw;

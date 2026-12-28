@@ -35,15 +35,27 @@ jobs:
           cargo miri setup
           # Miri cannot model the compressed pointers' PROT_NONE reservation.
           cargo miri test --locked -p tsrs_core --features plain-ptrs --test integration arena_test::
-          # Require the known protected-borrow violation, not just any command failure.
-          if cargo miri test --locked -p tsrs_core --features plain-ptrs --test integration \
-              arena_test::miri_rejects_rewinding_borrowed_storage -- --exact --ignored > "$RUNNER_TEMP/miri-negative.log" 2>&1; then
-            cat "$RUNNER_TEMP/miri-negative.log"
-            echo "::error::Miri accepted a rewind under a protected reference parameter"
-            exit 1
-          fi
-          cat "$RUNNER_TEMP/miri-negative.log"
-          grep -q 'error: Undefined Behavior:.*strongly protected' "$RUNNER_TEMP/miri-negative.log"
+
+      - name: Parser storage
+        env:
+          TSRS_ISOLATED_TEST: jsdoc_regions::source_descriptor_follows_the_file_outside_the_scratch_tree
+          MIRIFLAGS: -Zmiri-ignore-leaks -Zmiri-env-forward=TSRS_ISOLATED_TEST
+        run: |
+          cargo miri test --locked -p tsrs_parser --features tsrs_core/plain-ptrs --test integration -- \
+            jsdoc_regions::source_descriptor_follows_the_file_outside_the_scratch_tree
+
+      - name: Parser speculation
+        env:
+          TSRS_ISOLATED_TEST: speculation::lazy_probes_preserve_metadata_and_reparse_after_scratch_release
+          MIRIFLAGS: -Zmiri-ignore-leaks -Zmiri-env-forward=TSRS_ISOLATED_TEST
+        run: cargo miri test --locked -p tsrs_parser --features tsrs_core/plain-ptrs --test integration -- speculation::
+
+      - name: Cached file indexes and symbols
+        env:
+          MIRIFLAGS: -Zmiri-ignore-leaks
+        run: |
+          cargo miri test --locked -p tsrs_api_codec --features tsrs_core/plain-ptrs --test integration -- \
+            golden_compat::file_index_and_symbols_expire_with_the_region
 
       - name: Typed checker payloads and lazy inference mappers
         env:

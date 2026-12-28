@@ -1,3 +1,4 @@
+use tsrs_ast::NodeHandle as _;
 use tsrs_ast::{Kind, NodeFlags, SourceFile, SourceFileParseOptions, SubtreeFacts};
 use tsrs_core::{P, ScriptKind, get_script_kind_from_file_name, tspath};
 

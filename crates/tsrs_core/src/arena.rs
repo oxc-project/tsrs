@@ -6,13 +6,11 @@
 //!
 //! Reuse bins hold copyable tokens grouped by type and class in the allocator
 //! that received them. Returning a token leaves the object initialized and
-//! its destructor registered. Taking one can make new values reachable through
-//! an older record, so both operations invalidate earlier checkpoints.
+//! its destructor registered. Allocations stay in place until the entire
+//! region is released. Parser speculation restores logical state only.
 //!
-//! A speculative parse may rewind the bump position in the original scope and
-//! chunk if no token transfer, destructor registration or publication intervened.
-//! With `TSRS_ARENA_POISON=1` the allocator bypasses the bins, fills discarded
-//! ranges and released region storage with `POISON`, and leaves them allocated.
+//! With `TSRS_ARENA_POISON=1` the allocator bypasses reuse bins, fills
+//! released region storage with `POISON`, and leaves it allocated.
 
 use std::alloc::Layout;
 use std::cell::{Cell, OnceCell, RefCell};
@@ -57,8 +55,6 @@ pub struct Arena {
     /// current chunk can be trimmed, so these bounds stay valid.
     retired_hit: Cell<(usize, usize)>,
     capacity: Cell<usize>,
-    /// Changing chunks, transferring reuse tokens or changing the drop list invalidates older marks.
-    epoch: Cell<u64>,
     reusable: ReuseSlot,
     /// Backlink for the chunk registry. Scratch and thread arenas never register chunks.
     region: Option<Weak<RegionInner>>,
@@ -252,99 +248,6 @@ unsafe fn drop_slice<T>(ptr: *mut u8, len: usize) {
     unsafe { std::ptr::drop_in_place(std::ptr::slice_from_raw_parts_mut(ptr.cast::<T>(), len)) };
 }
 
-/// A single-use position in one allocation scope. The pointer keeps the mark
-/// thread-bound. Dropping a mark leaves its allocations in place.
-#[must_use]
-pub struct Checkpoint {
-    ptr: *mut u8,
-    epoch: u64,
-    scope: u64,
-    depth: usize,
-}
-
-impl Checkpoint {
-    #[inline]
-    fn active(&self, scopes: &ScopeStack) -> bool {
-        self.depth == scopes.marks.depth
-            && self.depth > scopes.marks.pinned
-            && self.scope == scopes.current_token()
-    }
-
-    /// Check and close in the same TLS borrow. A failed rewind also consumes its mark.
-    #[inline]
-    fn close(&mut self) -> bool {
-        SCOPES
-            .try_with(|s| {
-                let mut s = s.borrow_mut();
-                let active = self.active(&s);
-                s.marks.close(std::mem::take(&mut self.depth));
-                active
-            })
-            .unwrap_or(false)
-    }
-}
-
-impl Drop for Checkpoint {
-    #[inline]
-    fn drop(&mut self) {
-        if self.depth != 0 {
-            self.close();
-        }
-    }
-}
-
-/// Speculative parser calls normally nest, so opening and closing a mark
-/// only changes a counter. Only out-of-order drops need to record holes.
-struct Marks {
-    depth: usize,
-    pinned: usize,
-    holes: std::collections::BinaryHeap<usize>,
-}
-
-impl Marks {
-    #[inline]
-    fn push(&mut self) -> usize {
-        self.depth = self.depth.checked_add(1).expect("arena checkpoint depth exhausted");
-        self.depth
-    }
-
-    #[inline]
-    fn close(&mut self, depth: usize) {
-        if depth != self.depth {
-            self.abandon(depth);
-            return;
-        }
-        self.depth -= 1;
-        if !self.holes.is_empty() {
-            self.skip_abandoned();
-        }
-        self.pinned = self.pinned.min(self.depth);
-    }
-
-    #[cold]
-    fn abandon(&mut self, depth: usize) {
-        self.holes.push(depth);
-    }
-
-    #[cold]
-    fn skip_abandoned(&mut self) {
-        while self.holes.peek() == Some(&self.depth) {
-            self.holes.pop();
-            self.depth -= 1;
-        }
-    }
-}
-
-/// A cache can be filled while another allocation target is active. Protect
-/// all enclosing marks, including those in the caller's allocation scope.
-#[inline]
-pub(crate) fn pin_checkpoints() {
-    let _ = SCOPES.try_with(|s| {
-        let marks = &mut s.borrow_mut().marks;
-        marks.pinned = marks.depth;
-    });
-}
-
 impl Arena {
     pub(crate) fn new() -> Arena {
         Arena::with_first_chunk(FIRST_CHUNK, None, false, false)
@@ -364,7 +267,6 @@ impl Arena {
             retired: RefCell::new(Vec::new()),
             retired_hit: Cell::new((0, 0)),
             capacity: Cell::new(0),
-            epoch: Cell::new(0),
             reusable: OnceCell::new(),
             registered: region.is_some(),
             region,
@@ -386,7 +288,6 @@ impl Arena {
     #[inline]
     fn track_drop<T: Send + 'static>(&self, ptr: *mut T, len: usize) {
         if std::mem::needs_drop::<T>() && self.is_region() && len != 0 {
-            self.bump_epoch();
             self.drops.borrow_mut().push(ptr, len);
         }
     }
@@ -474,7 +375,6 @@ impl Arena {
         // Neighbouring payload reads and region poisoning use the provenance of the whole chunk.
         let _ = base.expose_provenance();
         if !self.start.get().is_null() {
-            self.bump_epoch();
             self.retired.borrow_mut().push((
                 self.start.get().addr(),
                 self.end.get().addr(),
@@ -577,7 +477,6 @@ impl Arena {
             None => self.tokens::<T, true>(),
         };
         let Some(tokens) = tokens else { return };
-        self.bump_epoch();
         tokens.push(usize::from(class), value);
     }
 
@@ -591,17 +490,15 @@ impl Arena {
             Some(cache) => cache.tokens::<false>(self),
             None => self.tokens::<T, false>(),
         }?;
-        let value = tokens.pop(usize::from(class))?;
-        // The next use may store new allocations in this already live record.
-        self.bump_epoch();
-        Some(value)
+        tokens.pop(usize::from(class))
     }
 
-    /// Give zero-sized records with destructors distinct addresses in the drop list.
+    /// Every handle needs a distinct address inside a chunk. A zero-byte
+    /// allocation can otherwise point one past the compressed reservation.
     #[inline]
     fn alloc_value<T>(&self, layout: Layout) -> NonNull<T> {
-        let layout = if std::mem::size_of::<T>() == 0 && std::mem::needs_drop::<T>() {
-            Layout::from_size_align(1, layout.align()).expect("valid alignment")
+        let layout = if std::mem::size_of::<T>() == 0 {
+            Layout::from_size_align(1, layout.align()).expect("valid alignment").pad_to_align()
         } else {
             layout
         };
@@ -702,41 +599,6 @@ impl Arena {
         let mut out = vec![(self.ptr.get().addr(), self.end.get().addr() - self.ptr.get().addr())];
         out.extend(self.retired.borrow().iter().map(|&(_, end, finger)| (finger, end - finger)));
         out
-    }
-
-    #[inline]
-    fn bump_epoch(&self) {
-        self.epoch.set(self.epoch.get().checked_add(1).expect("arena epoch exhausted"));
-    }
-
-    #[inline]
-    pub(crate) fn checkpoint(&self) -> Checkpoint {
-        SCOPES.with_borrow_mut(|s| Checkpoint {
-            ptr: self.ptr.get(),
-            epoch: self.epoch.get(),
-            scope: s.current_token(),
-            depth: s.marks.push(),
-        })
-    }
-
-    #[inline]
-    pub(crate) fn rewindable_now(&self, cp: &Checkpoint) -> bool {
-        SCOPES.try_with(|s| cp.active(&s.borrow())).unwrap_or(false)
-            && self.rewindable(cp).is_some()
-    }
-
-    /// The caller has checked the thread, active scope and nesting order.
-    /// Transfers to and from a reuse bin, chunk changes and drop list changes advance the epoch.
-    #[inline]
-    fn rewindable(&self, cp: &Checkpoint) -> Option<(*mut u8, usize)> {
-        if cp.epoch != self.epoch.get() {
-            return None;
-        }
-        let now = self.ptr.get();
-        if self.up {
-            return Some((cp.ptr, now.addr().checked_sub(cp.ptr.addr())?));
-        }
-        Some((now, cp.ptr.addr().checked_sub(now.addr())?))
     }
 }
 
@@ -919,35 +781,6 @@ fn poison_mode() -> bool {
     }
 }
 
-/// Rewind the current allocation target if the mark is still valid.
-///
-/// # Safety
-/// The arena must be current. See [`crate::arena_rewind`] for the caller’s obligations
-/// concerning live references and handles to the discarded allocations.
-#[inline]
-pub(crate) unsafe fn rewind(arena: &Arena, mut cp: Checkpoint) {
-    if !cp.close() {
-        return;
-    }
-    let Some((now, len)) = arena.rewindable(&cp) else {
-        return;
-    };
-    if len == 0 {
-        return;
-    }
-    if poison_mode() {
-        // SAFETY: `now .. now + len` is the range allocated since the checkpoint, in the current chunk.
-        unsafe { std::ptr::write_bytes(now, POISON, len) };
-        return;
-    }
-    #[cfg(debug_assertions)]
-    // SAFETY: as above.
-    unsafe {
-        std::ptr::write_bytes(now, POISON, len);
-    };
-    arena.ptr.set(cp.ptr);
-}
-
 // ---------------------------------------------------------------------------------------------------------------
 // Regions and the allocation target
 // ---------------------------------------------------------------------------------------------------------------
@@ -972,7 +805,6 @@ thread_local! {
     /// pointers, so the allocation path needs no borrow, lock or reference count.
     static SCOPES: RefCell<ScopeStack> = const { RefCell::new(ScopeStack {
         next: 0, targets: Vec::new(), scratch: Vec::new(), routes: Vec::new(),
-        marks: Marks { depth: 0, pinned: 0, holes: std::collections::BinaryHeap::new() },
     }) };
     static SCRATCH: Cell<*const Arena> = const { Cell::new(std::ptr::null()) };
     static ROUTE_FROM: Cell<*const Arena> = const { Cell::new(std::ptr::null()) };
@@ -1024,7 +856,6 @@ struct ScopeStack {
     targets: Vec<(u64, Target)>,
     scratch: Vec<ScratchFrame>,
     routes: Vec<DiagnosticFrame>,
-    marks: Marks,
 }
 
 /// A guard can only close its own entry on the thread that opened it.
@@ -1034,11 +865,6 @@ struct ScopeToken {
 }
 
 impl ScopeStack {
-    #[inline]
-    fn current_token(&self) -> u64 {
-        self.targets.last().map_or(0, |(token, _)| *token)
-    }
-
     fn token(&mut self) -> ScopeToken {
         self.next = self.next.checked_add(1).expect("arena scope token exhausted");
         ScopeToken { id: self.next, _thread: std::marker::PhantomData }
@@ -1185,6 +1011,19 @@ impl Region {
         Region::new_in(first_chunk, false, false)
     }
 
+    /// For short batches of temporary allocations. A whole cached slab
+    /// returns to the pool as soon as the batch ends. Carving small chunks
+    /// from a shared slab would retain their pages with longer lived regions.
+    /// Plain pointers and poison mode use the requested size without pooling.
+    pub fn new_scratch_batch(first_chunk: usize) -> Region {
+        let size = if cfg!(compressed_ptrs) && !poison_mode() {
+            first_chunk.max(SLAB_SIZE)
+        } else {
+            first_chunk
+        };
+        Self::new_scratch(size)
+    }
+
     /// `new_scratch` for one of many regions that are mostly retired (`retire_on_free`) in an order unrelated to
     /// their creation (the CLI's file regions): its chunks are carved from the thread's large slabs
     /// (`LARGE_SLAB_SIZE`), so the regions one thread made lie together and retired neighbours give their pages back
@@ -1307,7 +1146,6 @@ impl Region {
     /// tracked again.
     pub fn forget_drops(&self) {
         let _scope = self.enter();
-        self.0.arena.bump_epoch();
         *self.0.arena.drops.borrow_mut() = DropList::default();
     }
 
@@ -1327,8 +1165,6 @@ impl Region {
 
     /// `note_escape` for the whole region.
     pub fn mark_escaped(&self) {
-        // Publishing an object can also outlive its parser's active marks.
-        pin_checkpoints();
         self.0.escaped.store(true, Ordering::Release);
     }
 
@@ -1408,12 +1244,12 @@ pub(crate) fn take_spare_arena() -> Option<&'static Arena> {
     SPARE_ARENAS.lock().unwrap().pop().map(|s| s.0)
 }
 
-/// An open scope, diagnostic route or checkpoint keeps the thread arena from being handed to another worker.
+/// An open scope or diagnostic route keeps the thread arena from being handed to another worker.
 pub(crate) fn no_scope_open() -> bool {
     SCOPES
         .try_with(|s| {
             let stack = s.borrow();
-            stack.targets.is_empty() && stack.routes.is_empty() && stack.marks.depth == 0
+            stack.targets.is_empty() && stack.routes.is_empty()
         })
         .unwrap_or(false)
 }
@@ -1639,14 +1475,30 @@ impl Region {
     /// Like entering a region, also making it the scratch region for this thread.
     /// The innermost open scratch scope receives scratch allocations.
     pub fn enter_scratch(&self) -> ScratchScope {
+        self.enter_scratch_impl::<false>()
+    }
+
+    /// Start an independent allocation scope inside another scratch scope.
+    /// Both forms of scratch escape stop here, so a cached parse can keep
+    /// its source text and diagnostics with its own tree.
+    pub fn enter_scratch_root(&self) -> ScratchScope {
+        self.enter_scratch_impl::<true>()
+    }
+
+    fn enter_scratch_impl<const ROOT: bool>(&self) -> ScratchScope {
         let target = Target::Region(EnteredRegion::new(self));
         let scratch = std::ptr::from_ref(target.arena());
         let token = SCOPES.with_borrow_mut(|s| {
-            let outer = s.targets.last().map_or_else(
-                || Target::Thread(crate::ptr::own_arena()),
-                |(_, target)| target.clone(),
-            );
-            let root = s.scratch.last().map_or(&outer, |frame| &frame.root).clone();
+            let (outer, root) = if ROOT {
+                (target.clone(), target.clone())
+            } else {
+                let outer = s.targets.last().map_or_else(
+                    || Target::Thread(crate::ptr::own_arena()),
+                    |(_, target)| target.clone(),
+                );
+                let root = s.scratch.last().map_or(&outer, |frame| &frame.root).clone();
+                (outer, root)
+            };
             let token = s.push(target);
             s.scratch.push(ScratchFrame { token: token.id, scratch, outer, root });
             SCRATCH.set(scratch);
@@ -1850,8 +1702,8 @@ impl Drop for RegionInner {
         for (ptr, len, drop) in
             values.chain(drops.slices.into_iter().map(|d| (d.ptr, d.len, d.drop)))
         {
-            // SAFETY: The region registered these initialized values once. Registering a
-            // destructor blocks rewind, and typed reuse leaves the original entry intact.
+            // SAFETY: The region registered these initialized values once.
+            // Typed reuse leaves the original entry intact.
             unsafe { drop(ptr, len) };
         }
         if poison_mode() {

@@ -1,21 +1,8 @@
+use tsrs_ast::NodeHandle as _;
 use tsrs_ast::{Kind, SourceFileParseOptions};
 use tsrs_core::{ScriptKind, arena::Region};
 
-// Registered regions enable process-wide owner routing. Run each case in a fresh process.
-fn in_child(test: &str) -> bool {
-    if std::env::var_os("TSRS_ISOLATED_TEST").is_some_and(|name| name == test) {
-        return true;
-    }
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--nocapture", "--test-threads=1"])
-        .env("TSRS_ISOLATED_TEST", test)
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(output.status.success(), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
-    assert!(stdout.contains("1 passed;"), "isolated case did not run: {stdout}");
-    false
-}
+use super::isolated::in_child;
 
 #[test]
 fn source_descriptor_follows_the_file_outside_the_scratch_tree() {
@@ -32,7 +19,12 @@ fn source_descriptor_follows_the_file_outside_the_scratch_tree() {
         let _tree = scratch.enter_scratch();
         tsrs_parser::parse_source_file(options(), source, ScriptKind::TS)
     };
-    // Only the SourceFile and its text survive. Read no nodes from the old tree.
+    // Establish ownership before reading any child.
+    assert!(Region::containing(file.statements.addr()).unwrap().ptr_eq(&owner));
+    assert!(Region::containing(file.end_of_file_token.addr()).unwrap().ptr_eq(&owner));
+    let statement = file.statements().nodes()[0];
+    assert!(Region::containing(statement.addr()).unwrap().ptr_eq(&owner));
+    assert_eq!(statement.kind(), Kind::VariableStatement);
     assert!(Region::containing(file.addr()).unwrap().ptr_eq(&owner));
     assert!(Region::containing(file.text().as_ptr().addr()).unwrap().ptr_eq(&owner));
     let name = &file.text()[6..11];
@@ -44,7 +36,24 @@ fn source_descriptor_follows_the_file_outside_the_scratch_tree() {
     assert!(std::ptr::eq(token.as_identifier().text(), name));
     assert_eq!(token.as_identifier().text(), "café");
 
-    let embedded = tsrs_parser::parse_source_file_embedded(options(), source, ScriptKind::TS);
+    let (embedded, owned) = {
+        let _first = Region::new_scratch(4096).enter_scratch();
+        let _second = Region::new_scratch(4096).enter_scratch();
+        (
+            tsrs_parser::parse_source_file_embedded(options(), source, ScriptKind::TS),
+            tsrs_parser::parse_source_file_owned(options(), source.to_owned(), ScriptKind::TS),
+        )
+    };
+    let owned_from_thread = {
+        let _scratch = Region::new_scratch(4096).enter_scratch();
+        let _temporary_target = tsrs_core::arena::enter_thread_arena();
+        tsrs_parser::parse_source_file_owned(options(), source.to_owned(), ScriptKind::TS)
+    };
+    assert!(Region::containing(owned_from_thread.text().as_ptr().addr()).unwrap().ptr_eq(&owner));
+    for parsed in [embedded, owned, owned_from_thread] {
+        assert!(Region::containing(parsed.statements.addr()).unwrap().ptr_eq(&owner));
+        assert_eq!(parsed.statements().nodes()[0].kind(), Kind::VariableStatement);
+    }
     assert!(std::ptr::eq(embedded.text(), source));
 }
 

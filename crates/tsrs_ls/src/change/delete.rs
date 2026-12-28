@@ -1,3 +1,4 @@
+use tsrs_ast::NodeHandle as _;
 use tsrs_ast::{self as ast, Kind, Node, SourceFile};
 use tsrs_core::collections::OrderedMap;
 use tsrs_core::stringutil;

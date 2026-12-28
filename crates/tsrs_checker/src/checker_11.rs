@@ -1453,7 +1453,7 @@ impl Checker {
             return Vec::new();
         }
         let mut result = Vec::with_capacity(n);
-        let mut start = n;
+        let mut first_alias = None;
         for (i, (id, symbol)) in entries.enumerate() {
             if is_reserved_member_name(id) {
                 continue;
@@ -1462,16 +1462,21 @@ impl Checker {
             if flags.intersects(SymbolFlags::Value) {
                 result.push(symbol);
             } else if flags.intersects(SymbolFlags::Alias) {
-                // Resolving an alias may reenter the checker. Drop the iterator
-                // and borrow individual entries from here on.
-                start = i;
+                // The key is already known to be non-reserved. Keep this symbol
+                // and drop the iterator before alias resolution can reenter.
+                first_alias = Some((symbol, i + 1));
                 break;
             }
         }
-        result.extend((start..n).filter_map(|i| {
-            let (id, symbol) = members.entry(i);
-            self.is_named_member(symbol, id).then_some(symbol)
-        }));
+        if let Some((symbol, start)) = first_alias {
+            if self.symbol_is_value(symbol) {
+                result.push(symbol);
+            }
+            result.extend((start..n).filter_map(|i| {
+                let (id, symbol) = members.entry(i);
+                self.is_named_member(symbol, id).then_some(symbol)
+            }));
+        }
         self.sort_symbols(&mut result);
         result
     }

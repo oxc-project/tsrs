@@ -19,6 +19,7 @@ workspace = true
 tsrs_core.workspace = true
 tsrs_diagnostics.workspace = true
 tsrs_ast.workspace = true
+tsrs_api_codec.workspace = true
 tsrs_parser.workspace = true
 tsrs_binder.workspace = true
 tsrs_vfs.workspace = true

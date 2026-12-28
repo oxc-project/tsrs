@@ -1004,9 +1004,11 @@ impl Checker {
             && t.object_flags_lazy() & (ObjectFlags::MembersResolved | ObjectFlags::Mapped)
                 == ObjectFlags::MembersResolved
             && !is_tuple_type(t)
-            && peek_member_hashed(t, key) == Some(None)
-            && self.index_infos_of_structured_type(t).is_empty()
+            // Indexed objects and possible augment names need the worker anyway.
+            // Avoid borrowing their member tables twice.
+            && t.as_structured_type().index_infos().is_empty()
             && !self.may_be_augment_member(key)
+            && peek_member_hashed(t, key) == Some(None)
     }
 
     // checker.go:31096

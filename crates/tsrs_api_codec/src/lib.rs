@@ -12,9 +12,14 @@ pub mod format;
 mod generated;
 pub mod handle;
 mod index;
+mod leased;
 pub(crate) mod msgpack;
 pub mod positionmap;
 pub(crate) mod stringtable;
+mod symbol_index;
+
+pub use leased::{LeasedSource, LeasedSymbol, OriginalNode};
+pub use symbol_index::{compare_file_symbols, source_file_symbol};
 
 pub use decoder::{
     DecodeError, DecodedNode, DecodedPrint, DecodedView, decode_nodes, decode_source_file,

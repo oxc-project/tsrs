@@ -1,5 +1,5 @@
+use tsrs_core::P;
 use tsrs_core::ptr::{allocated_here, keep_for_reuse, take_for_reuse};
-use tsrs_core::{P, arena_checkpoint, arena_pin, arena_rewind};
 
 fn poison_mode() -> bool {
     std::env::var_os("TSRS_ARENA_POISON").is_some_and(|v| v == "1")
@@ -31,18 +31,14 @@ fn binding_audit_keeps_idle_objects_out_of_reuse() {
 }
 
 #[test]
-fn cached_reuse_tracks_arena_switches_and_checkpoints() {
+fn cached_reuse_tracks_arena_switches() {
     use tsrs_core::arena::{Region, ReuseCache, escape_scratch};
-    use tsrs_core::arena_rewindable;
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     struct Idle(P<u64>);
     let cache = ReuseCache::new();
     let permanent = Idle(P::new(11));
-    let mark = arena_checkpoint();
     cache.keep_local(1, permanent.0, permanent);
-    assert_eq!(arena_rewindable(&mark), reuse_disabled());
-    drop(mark);
     let region = Region::new_scratch(4096);
     {
         let _scope = region.enter_scratch();
@@ -53,9 +49,7 @@ fn cached_reuse_tracks_arena_switches_and_checkpoints() {
         {
             let _escape = escape_scratch().unwrap();
             assert!(cache.take(2).is_none());
-            let mark = arena_checkpoint();
             assert_eq!(cache.take(1), (!reuse_disabled()).then_some(permanent));
-            assert_eq!(arena_rewindable(&mark), reuse_disabled());
         }
         assert_eq!(take_for_reuse::<Idle>(1), (!reuse_disabled()).then_some(local));
         keep_for_reuse(1, local);
@@ -88,14 +82,6 @@ fn cached_reuse_follows_spare_arena_handoff() {
     assert!(cache.take(1).is_none());
     resume.send(()).unwrap();
     worker.join().unwrap();
-}
-
-fn assert_rewind_address(next: usize, discarded: usize) {
-    if poison_mode() {
-        assert_ne!(next, discarded);
-    } else {
-        assert_eq!(next, discarded);
-    }
 }
 
 #[test]
@@ -197,233 +183,130 @@ fn typed_reuse_preserves_region_destructors_across_thread_handoff() {
 }
 
 #[test]
-fn only_successful_reuse_transfers_block_rollback() {
+fn a_reuse_token_can_be_taken_once_after_the_region_is_reentered() {
     use tsrs_core::arena::Region;
-    use tsrs_core::arena_rewindable;
 
     let region = Region::new(4096);
-    let _scope = region.enter();
-    let before_keep = arena_checkpoint();
-    let value = P::new(13u64);
-    assert!(take_for_reuse::<P<u64>>(1).is_none());
-    assert!(arena_rewindable(&before_keep));
-    keep_for_reuse(1, value);
-    if reuse_disabled() {
-        assert!(arena_rewindable(&before_keep));
+    let value = {
+        let _scope = region.enter();
+        let value = P::new(13u64);
         assert!(take_for_reuse::<P<u64>>(1).is_none());
-        return;
-    }
-    assert!(!arena_rewindable(&before_keep));
-    // SAFETY: Saving the token invalidated the mark protecting its allocation.
-    unsafe { arena_rewind(before_keep) };
-    let before_take = arena_checkpoint();
+        keep_for_reuse(1, value);
+        value
+    };
+    let _scope = region.enter();
     assert!(take_for_reuse::<P<u64>>(2).is_none());
-    assert!(arena_rewindable(&before_take));
-    let taken = take_for_reuse::<P<u64>>(1).unwrap();
-    assert_eq!(*taken, 13);
-    assert!(!arena_rewindable(&before_take));
-    // SAFETY: Taking the token invalidated the mark, and value predates it.
-    unsafe { arena_rewind(before_take) };
-    let fresh = arena_checkpoint();
+    assert_eq!(take_for_reuse::<P<u64>>(1), (!reuse_disabled()).then_some(value));
     assert!(take_for_reuse::<P<u64>>(1).is_none());
-    assert!(arena_rewindable(&fresh));
+    assert_eq!(*value, 13);
 }
 
 #[test]
 #[cfg_attr(miri, ignore = "Miri cannot launch a child process")]
-fn poison_mode_disables_typed_reuse_and_quarantines_rewinds() {
-    use tsrs_core::arena::Region;
+fn poison_mode_disables_reuse_but_still_drops_values() {
+    use std::sync::Arc;
+    use tsrs_core::arena::{Region, ReuseCache};
+
     if !crate::isolated::in_child_with_env(
-        "arena_test::poison_mode_disables_typed_reuse_and_quarantines_rewinds",
+        "arena_test::poison_mode_disables_reuse_but_still_drops_values",
         &[("TSRS_ARENA_POISON", "1")],
     ) {
         return;
     }
     let region = Region::new(4096);
-    let _scope = region.enter();
-    let value = P::new(9u64);
-    keep_for_reuse(1, value);
-    assert!(take_for_reuse::<P<u64>>(1).is_none());
-    assert_eq!(*value, 9);
-    let cp = arena_checkpoint();
-    let discarded = P::new(3u64).addr();
-    assert!(tsrs_core::arena_rewindable(&cp));
-    // SAFETY: Only an integer address survives the rollback.
-    unsafe { arena_rewind(cp) };
-    assert_ne!(P::new(4u64).addr(), discarded);
+    let owner = Arc::new(9u64);
+    let old = {
+        let _scope = region.enter();
+        let value = P::new(Arc::clone(&owner));
+        let cache = ReuseCache::new();
+        cache.keep_local(0, value, value);
+        keep_for_reuse(1, value);
+        assert!(cache.take(0).is_none());
+        assert!(take_for_reuse::<P<Arc<u64>>>(1).is_none());
+        assert_eq!(**value, 9);
+        value.addr()
+    };
+    drop(region);
+    assert!(Region::containing(old).is_none());
+    assert_eq!(Arc::strong_count(&owner), 1);
+    let _scope = Region::new(4096).enter();
+    assert_ne!(P::new(4u64).addr(), old);
 }
 
 #[test]
-#[ignore = "negative control for Miri, which must reject a write through a protected borrow"]
-fn miri_rejects_rewinding_borrowed_storage() {
-    fn rewind_with_live_borrow(cp: tsrs_core::arena::Checkpoint, borrowed: &[u64]) {
-        // SAFETY: Deliberately violated for Miri. The slice remains protected throughout this call.
-        unsafe { arena_rewind(cp) }; // source.mjs: deliberate
-        let replacement = tsrs_core::alloc_slice(&[3u64, 4]);
-        std::hint::black_box((borrowed[0], replacement[0]));
-    }
-    let region = tsrs_core::arena::Region::new(4096);
-    let _scope = region.enter();
-    let cp = arena_checkpoint();
-    let slice = tsrs_core::alloc_slice(&[1u64, 2]);
-    assert!(tsrs_core::arena_rewindable(&cp));
-    rewind_with_live_borrow(cp, slice);
-}
-
-#[test]
-fn rewind_discards_speculative_allocations_unless_pinned() {
-    let before = P::new(1u64);
-    let cp = arena_checkpoint();
-    let spec = P::new(2u64).addr();
-    // SAFETY: The discarded value left only an integer address.
-    unsafe { arena_rewind(cp) };
-    let after = P::new(3u64);
-    assert_rewind_address(after.addr(), spec);
-    assert_eq!((*before, *after), (1, 3));
-
-    let cp = arena_checkpoint();
-    let kept = P::new(4u64);
-    arena_pin();
-    // SAFETY: The pin prevents reclamation of kept.
-    unsafe { arena_rewind(cp) };
-    let next = P::new(5u64);
-    assert_ne!(next.addr(), kept.addr());
-    assert_eq!(*kept, 4);
-}
-
-#[test]
-fn marks_are_exclusive_to_their_scope_and_rewind_in_reverse_order() {
+fn a_live_slice_survives_later_allocations_and_region_reentry() {
     use tsrs_core::arena::Region;
-    use tsrs_core::arena_rewindable;
 
     let region = Region::new(4096);
-    let stale = {
+    let saved = {
         let _scope = region.enter();
-        arena_checkpoint()
+        tsrs_core::alloc_slice(&[1u64, 2])
     };
     let _scope = region.enter();
-    assert!(!arena_rewindable(&stale));
-    let kept = P::new(5u64);
-    // SAFETY: The original scope is closed. Its mark cannot reclaim kept.
-    unsafe { arena_rewind(stale) };
-    let outer = arena_checkpoint();
-    let inner = arena_checkpoint();
-    assert!(!arena_rewindable(&outer));
-    assert!(arena_rewindable(&inner));
-    // SAFETY: The inner mark is open and no allocations followed outer.
-    unsafe { arena_rewind(outer) };
-    assert!(arena_rewindable(&inner));
-    drop(inner);
-
-    let outer = arena_checkpoint();
-    let inner = arena_checkpoint();
-    let discarded = P::new(6u64).addr();
-    // SAFETY: Only the integer address of the speculative value survives.
-    unsafe { arena_rewind(inner) };
-    assert!(arena_rewindable(&outer));
-    // SAFETY: The inner rewind has already discarded the only temporary value.
-    unsafe { arena_rewind(outer) };
-    assert_rewind_address(P::new(7u64).addr(), discarded);
-    assert_eq!(*kept, 5);
+    let next = tsrs_core::alloc_slice(&[3u64, 4]);
+    assert_ne!(saved.as_ptr(), next.as_ptr());
+    assert_eq!(saved, [1, 2]);
+    assert_eq!(next, [3, 4]);
 }
 
 #[test]
-fn abandoned_marks_leave_enclosing_rollbacks_intact() {
-    use tsrs_core::arena_rewindable;
-    let outer = arena_checkpoint();
-    let a = arena_checkpoint();
-    let b = arena_checkpoint();
-    let inner = arena_checkpoint();
-    drop(b);
-    // SAFETY: No allocation followed this abandoned mark.
-    unsafe { arena_rewind(a) };
-    assert!(!arena_rewindable(&outer));
-    let addr = P::new(8u64).addr();
-    assert!(arena_rewindable(&inner));
-    // SAFETY: Only an integer address survives the rollback.
-    unsafe { arena_rewind(inner) };
-    assert!(arena_rewindable(&outer));
-    // SAFETY: No temporary handles or references survive the inner rewind.
-    unsafe { arena_rewind(outer) };
-    assert_rewind_address(P::new(9u64).addr(), addr);
-}
+fn a_scratch_root_keeps_escapes_local_and_restores_the_caller() {
+    use tsrs_core::arena::{Region, current_region, escape_scratch, escape_scratch_one_level};
 
-#[test]
-fn pin_covers_enclosing_marks_across_scopes_and_new_marks_can_rewind() {
-    use tsrs_core::arena::{Region, escape_scratch};
-    use tsrs_core::arena_rewindable;
-    let outer = arena_checkpoint();
-    let global = P::new(5u64);
-    tsrs_core::ptr::release_own_arena();
-    assert!(arena_rewindable(&outer));
+    let caller = Region::new_scratch(4096);
+    let _scope = caller.enter_scratch();
+    let root = Region::new(4096);
     {
-        let region = Region::new(4096);
-        let _scope = region.enter_scratch();
-        assert!(!arena_rewindable(&outer));
-        let inner = arena_checkpoint();
-        let local = P::new(6u64);
+        let _root = root.enter_scratch_root();
+        assert!(escape_scratch().is_none());
+        assert!(escape_scratch_one_level().is_none());
+        let _nested = Region::new_scratch(4096).enter_scratch();
         {
-            let _escape = escape_scratch().unwrap();
-            arena_pin();
+            let _one = escape_scratch_one_level().unwrap();
+            assert!(current_region().unwrap().ptr_eq(&root));
         }
-        assert!(!arena_rewindable(&inner));
-        // SAFETY: Pinning across the escape prevents reclamation of local.
-        unsafe { arena_rewind(inner) };
-        let fresh = arena_checkpoint();
-        let spec = P::new(7u64).addr();
-        assert!(arena_rewindable(&fresh));
-        // SAFETY: Only an integer address survives this fresh mark.
-        unsafe { arena_rewind(fresh) };
-        assert_rewind_address(P::new(8u64).addr(), spec);
-        assert_eq!(*local, 6);
+        let _all = escape_scratch().unwrap();
+        assert!(current_region().unwrap().ptr_eq(&root));
     }
-    assert!(!arena_rewindable(&outer));
-    // SAFETY: The escape pinned the enclosing mark protecting global.
-    unsafe { arena_rewind(outer) };
-    assert_eq!(*global, 5);
+    assert!(current_region().unwrap().ptr_eq(&caller));
+    let _outside = escape_scratch().unwrap();
+    assert!(current_region().is_none());
 }
 
 #[test]
-fn publishing_a_speculative_object_pins_its_mark() {
-    use tsrs_core::arena::{Region, enter_thread_arena, note_escape};
-    let region = Region::new(4096);
-    let _scope = region.enter();
-    let mark = arena_checkpoint();
-    let published = P::new(11u64);
-    {
-        let _global = enter_thread_arena();
-        note_escape(published.addr());
-    }
-    assert!(region.escaped());
-    assert!(!tsrs_core::arena_rewindable(&mark));
-    // SAFETY: Publishing the value pinned its mark.
-    unsafe { arena_rewind(mark) };
-    assert_ne!(P::new(12u64).addr(), published.addr());
+fn publishing_an_object_marks_only_its_owning_region() {
+    use tsrs_core::arena::{Region, note_escape};
+
+    let owner = Region::new(4096);
+    let published = {
+        let _scope = owner.enter();
+        P::new(11u64)
+    };
+    assert!(!owner.escaped());
+    let other = Region::new(4096);
+    let _other = other.enter();
+    note_escape(published.addr());
+    assert!(owner.escaped());
+    assert!(!other.escaped());
     assert_eq!(*published, 11);
 }
 
 #[test]
-fn marks_stop_at_chunk_boundaries_and_preserve_destructor_lists() {
+fn chunk_growth_preserves_destructors_for_scalar_and_batch_allocations() {
     use std::sync::Arc;
     use tsrs_core::arena::Region;
-    use tsrs_core::arena_rewindable;
+
     let region = Region::new(4096);
     let counter = Arc::new(());
     {
         let _scope = region.enter();
-        let before_growth = arena_checkpoint();
+        let first = P::new(Arc::clone(&counter));
         let large = tsrs_core::alloc_slice(&[42u8; 8192]);
-        assert!(!arena_rewindable(&before_growth));
-        // SAFETY: Chunk growth invalidated the mark, so large cannot be reclaimed.
-        unsafe { arena_rewind(before_growth) };
-        let before_drops = arena_checkpoint();
         let values = tsrs_core::alloc_vec(vec![Arc::clone(&counter), Arc::clone(&counter)]);
-        assert!(!arena_rewindable(&before_drops));
-        // SAFETY: Registering the slice destructor invalidated the mark protecting values.
-        unsafe { arena_rewind(before_drops) };
-        assert!(Arc::ptr_eq(&values[0], &counter));
+        assert!(region.chunks().len() > 1);
+        assert!(Arc::ptr_eq(first.get(), &values[0]));
         assert_eq!(large[0], 42);
-        assert_eq!(Arc::strong_count(&counter), 3);
+        assert_eq!(Arc::strong_count(&counter), 4);
     }
     drop(region);
     assert_eq!(Arc::strong_count(&counter), 1);
@@ -990,6 +873,28 @@ fn region_releases_values_and_slices_on_another_thread() {
 }
 
 #[test]
+fn zero_sized_handles_have_distinct_in_bounds_addresses() {
+    use tsrs_core::arena::Region;
+
+    #[repr(align(64))]
+    struct Aligned;
+
+    let region = Region::new(4096);
+    let _scope = region.enter_scratch();
+    let first = P::new(());
+    let second = P::new_scratch(());
+    let aligned = P::new(Aligned);
+    let following = P::new(1_u64);
+    assert_ne!(first.addr(), second.addr());
+    assert_ne!(second.addr(), aligned.addr());
+    assert_ne!(aligned.addr(), following.addr());
+    assert!(aligned.addr().is_multiple_of(64));
+    for addr in [first.addr(), second.addr(), aligned.addr()] {
+        assert!(Region::containing(addr).unwrap().ptr_eq(&region));
+    }
+}
+
+#[test]
 fn zero_sized_destructors_have_distinct_drop_entries() {
     use std::cell::Cell;
     use std::sync::Arc;
@@ -1052,41 +957,33 @@ fn region_drops_the_last_value_after_interior_writes() {
 }
 
 #[test]
-fn scratch_destructor_survives_a_denied_rollback_and_a_later_valid_one() {
+fn scratch_destructors_follow_the_scratch_owner_while_escaped() {
     use std::sync::Arc;
     use tsrs_core::arena::{Region, escape_scratch};
-    use tsrs_core::arena_rewindable;
 
     let owner = Arc::new(());
     let region = Region::new_scratch(4096);
     {
         let _scope = region.enter_scratch();
-        let before = arena_checkpoint();
-        let retained = {
+        let (retained, batch) = {
             let _global = escape_scratch().unwrap();
-            P::new_scratch(Arc::clone(&owner))
+            let retained = P::new_scratch(Arc::clone(&owner));
+            let batch = tsrs_core::alloc_vec_scratch(vec![Arc::clone(&owner), Arc::clone(&owner)]);
+            assert!(!allocated_here(retained));
+            (retained, batch)
         };
-        let inner = arena_checkpoint();
-        let speculative = P::new(1u64).addr();
-        assert!(arena_rewindable(&inner));
-        // SAFETY: Only an integer address survives, and retained predates this mark.
-        unsafe { arena_rewind(inner) };
-        assert_rewind_address(P::new(2u64).addr(), speculative);
-        assert!(!arena_rewindable(&before));
-        // SAFETY: Registering the scratch destructor invalidated the earlier mark.
-        unsafe { arena_rewind(before) };
-        assert!(Arc::ptr_eq(&retained, &owner));
-        assert_eq!(Arc::strong_count(&owner), 2);
+        assert!(allocated_here(retained));
+        assert!(Arc::ptr_eq(retained.get(), &batch[0]));
+        assert_eq!(Arc::strong_count(&owner), 4);
     }
     drop(region);
     assert_eq!(Arc::strong_count(&owner), 1);
 }
 
 #[test]
-fn cleared_drop_list_invalidates_older_marks_even_if_the_count_matches_again() {
+fn clearing_the_drop_list_preserves_later_destructors() {
     use std::sync::{Arc, Mutex};
     use tsrs_core::arena::Region;
-    use tsrs_core::arena_rewindable;
 
     struct Entry(u8, Option<Arc<Mutex<Vec<u8>>>>);
     impl Drop for Entry {
@@ -1101,19 +998,12 @@ fn cleared_drop_list_invalidates_older_marks_even_if_the_count_matches_again() {
     {
         let _scope = region.enter();
         let _forgotten = P::new(Entry(0, None));
-        let old = arena_checkpoint();
+        let _forgotten_slice = tsrs_core::alloc_vec(vec![Entry(0, None), Entry(0, None)]);
         region.forget_drops();
         let first = P::new(entry(1));
-        assert!(!arena_rewindable(&old));
-        // SAFETY: Resetting the destructor list invalidated this mark before first was allocated.
-        unsafe { arena_rewind(old) };
-        let fresh = arena_checkpoint();
-        let addr = P::new(0u64).addr();
-        // SAFETY: Only the integer address survives, and first predates this mark.
-        unsafe { arena_rewind(fresh) };
-        assert_rewind_address(P::new(entry(2)).addr(), addr);
+        let second = P::new(entry(2));
         let _slice = tsrs_core::alloc_vec(vec![entry(3), entry(4)]);
-        assert_eq!(first.0, 1);
+        assert_eq!((first.0, second.0), (1, 2));
         assert!(log.lock().unwrap().is_empty());
     }
     drop(region);

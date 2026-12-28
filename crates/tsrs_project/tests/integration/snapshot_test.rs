@@ -55,9 +55,9 @@ fn source_file_leases_release_the_last_cache_reference_on_unwind() {
     };
     let text = "export const value = 1;";
     let first = host.acquire_source_file(options, text, tsrs_core::ScriptKind::TS);
-    let key = parse_cache_key_for_file(first.source_file().as_p());
+    let key = first.key().clone();
     let second = host.acquire_existing_source_file(key.clone()).expect("file is cached");
-    assert!(std::ptr::eq(first.source_file(), second.source_file()));
+    assert!(first.source_file().same_file(second.source_file()));
 
     drop(first);
     assert!(host.parse_cache.has(&key));
@@ -70,6 +70,43 @@ fn source_file_leases_release_the_last_cache_reference_on_unwind() {
     assert!(result.is_err());
     assert!(!host.parse_cache.has(&key));
     assert!(host.acquire_existing_source_file(key).is_none());
+    session.close();
+}
+
+#[test]
+fn source_file_lease_owns_text_tree_and_diagnostics_across_scratch_scopes() {
+    use tsrs_core::arena::{Region, current_region};
+    let session = setup(&[]);
+    let host = session.snapshot_host();
+    let root = Region::new(4096);
+    let base = root.enter();
+    let caller = Region::new_scratch(4096);
+    let scope = caller.enter_scratch();
+    let options = tsrs_ast::SourceFileParseOptions {
+        file_name: "/nested.ts".to_string(),
+        path: Path::from("/nested.ts"),
+        ..Default::default()
+    };
+    let text = "export const value = ;";
+    let lease = host.acquire_source_file(options, text, tsrs_core::ScriptKind::TS);
+    assert!(current_region().unwrap().ptr_eq(&caller));
+    assert!(lease.has_consistent_storage());
+    let file = lease.source_file();
+    let owner = Region::containing(file.text().as_ptr().addr()).unwrap();
+    assert!(!owner.ptr_eq(&root));
+    assert!(!owner.ptr_eq(&caller));
+    let saved = owner.weak();
+    drop(owner);
+    drop(scope);
+    drop(caller);
+    drop(base);
+    drop(root);
+    assert!(saved.upgrade().is_some());
+    assert_eq!(file.text(), text);
+    assert_eq!(file.node(1).unwrap().kind(), tsrs_ast::Kind::SourceFile);
+    assert!(file.diagnostic_codes().eq([1109]));
+    drop(lease);
+    assert!(saved.upgrade().is_none());
     session.close();
 }
 

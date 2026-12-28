@@ -1,3 +1,4 @@
+use crate::NodeHandle as _;
 use std::rc::Rc;
 
 use tsrs_core::{P, alloc_slice, alloc_vec};

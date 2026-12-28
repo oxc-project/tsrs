@@ -3066,7 +3066,7 @@ impl Checker {
             && base.as_structured_type().members().is_none()
             && !base.symbol().is_some_and(|s| s.flags().intersects(SymbolFlags::ValueModule))
         {
-            match self.get_lazy_property_at(lazy, base_slot) {
+            match self.get_lazy_property_at(lazy, base_slot, Some(symbol)) {
                 Some(symbol) if self.symbol_is_value(symbol) => return Some(symbol),
                 // The slot is filled now, so the full lookup below reads it without instantiating anything again.
                 Some(_) => {}
@@ -3226,7 +3226,7 @@ impl Checker {
     ) -> Option<P<Symbol>> {
         if target.epoch == self.members_reset_epoch {
             let member = if let Some(lazy) = get_lazy_state(target.t) {
-                self.get_lazy_property_at(lazy, index)
+                self.get_lazy_property_at(lazy, index, None)
             } else {
                 Some(layout_prop)
             };
@@ -3251,9 +3251,10 @@ impl Checker {
     // matching getPropertyOfTypeEx(t, name, skipObjectFunctionPropertyAugment, false).
     // Reports false when full lookup is needed (unresolved, mapped, or value-module types,
     // symbols without SymbolFlagsValue, or missing members when Object/Function augmentation applies).
-    // checker.go:19567
-    /// tsrs: Go's `(symbol, ok)` is `Option<Option<..>>`, the name comes hashed, and a missing member is also answered
-    /// when no augment type has the name (`may_be_augment_member`), where the full lookup finds nothing either.
+    // checker.go:19592
+    /// tsrs: Go's `(symbol, ok)` is `Option<Option<..>>`. A miss in a concrete table cannot
+    /// reenter the checker. Continue with the augmenting types instead of repeating that lookup.
+    /// A lazy slot can instantiate an inherited member, so keep Go's retry for that path.
     #[inline]
     #[expect(
         clippy::option_option,
@@ -3266,11 +3267,17 @@ impl Checker {
         skip_object_function_property_augment: bool,
     ) -> Option<Option<P<Symbol>>> {
         self.resolved_property_source(t)?;
-        match self.get_member_hashed(t, key) {
+        let members = t.as_structured_type().members();
+        let member = match members {
+            Some(table) => table.lookup_hashed(key),
+            None => self.get_lazy_member_hashed(t, key),
+        };
+        match member {
             Some(symbol) if symbol.flags().intersects(SymbolFlags::Value) => Some(Some(symbol)),
             None if skip_object_function_property_augment || !self.may_be_augment_member(key) => {
                 Some(None)
             }
+            None if members.is_some() => Some(self.get_augmenting_property_of_object_type(t, key)),
             Some(_) | None => None,
         }
     }

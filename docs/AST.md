@@ -53,8 +53,9 @@ helper uses the arena's exposed provenance. The allocation owner must
 remain live through the last use of the node and its borrowed data.
 
 Nodes are always handled as `P<Node>`. A Go function that takes a typed data pointer
-(`*ast.BinaryExpression`) takes `P<Node>` in Rust. `Node` can only be created by `NodeFactory`, so
-the crate-private `node.as_p()` recovers the original `P<Node>` from a borrowed node.
+(`*ast.BinaryExpression`) takes `P<Node>` in Rust. Keep the handle for operations that
+need identity. Import `tsrs_ast::NodeHandle` for `visit_each_child`, `clone_node`, `jsdoc`
+and `eager_jsdoc`. These operations use the caller's existing handle.
 
 `TextRange` is 8 bytes and stores two `TextPos` values. A `TextPos` is either `Synthetic` or
 `Source(SourcePos)`; source positions and offsets are `u32` UTF-8 byte offsets. Use `source_offset()` when absence is
@@ -65,7 +66,7 @@ counts are `usize`; an absent index is `Option<usize>`, never `-1`. These choice
 Methods on `Node` (all `&self`), hand-written in `ast.rs` unless noted:
 
 - `pos()`, `end()`, `loc()`, `set_loc(TextRange)`, `flags()`, `set_flags(NodeFlags)`, `parent()`,
-  `set_parent(Option<P<Node>>)`, `as_p()`/`as_node()`, `kind_string()`, `kind_value()`.
+  `set_parent(Option<P<Node>>)`, `kind_string()`, `kind_value()`.
   Go `node.Parent.Kind` (Go assumes non-nil) -> `node.parent().unwrap().kind()`.
 - Casts (generated): `as_<snake_case struct name>() -> &<Struct>` for every node struct, e.g.
   `as_binary_expression()`, `as_identifier()`, `as_type_assertion()` (struct `TypeAssertion`, kind
@@ -221,8 +222,8 @@ lazy parser and binder state. Access `loc` through the list and read its content
 ## SourceFile
 
 `node.as_source_file()` borrows a `SourceFile` from the node. For a `P<SourceFile>`, use
-`node.as_source_file_p()` or `file.as_p()`. The back pointer installed by the factory
-lets `file.as_node()` return the original `P<Node>`.
+`node.as_source_file_p()` or `file.as_p()`. The factory records both typed handles from the
+same allocation before calling `on_create`. `file.as_node()` returns the original `P<Node>`.
 
 Fields set by `new_source_file` are plain (`statements: P<NodeList>`, `end_of_file_token: P<Node>`,
 private `text`, `parse_options`). The parser, binder and program use `OwnedCell` for

@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::rc::Rc;
 use std::sync::Arc;
+use tsrs_ast::NodeHandle as _;
 
 use rustc_hash::FxHashSet;
 use tsrs_ast::{

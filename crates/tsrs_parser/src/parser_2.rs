@@ -935,9 +935,6 @@ impl Parser {
                     &diagnostics::THE_PARSER_EXPECTED_TO_FIND_A_1_TO_MATCH_THE_0_TOKEN_HERE,
                     &[&"{", &"}"],
                 );
-                // Duplicate errors at one position may reuse an older diagnostic.
-                // Keep its new related-information slice even if this parse fails.
-                tsrs_core::arena_pin();
                 last_diagnostic.add_related_info(related);
             }
         }
@@ -1002,9 +999,6 @@ impl Parser {
                     &diagnostics::THE_PARSER_EXPECTED_TO_FIND_A_1_TO_MATCH_THE_0_TOKEN_HERE,
                     &[&"{", &"}"],
                 );
-                // Duplicate errors at one position may reuse an older diagnostic.
-                // Keep its new related-information slice even if this parse fails.
-                tsrs_core::arena_pin();
                 last_diagnostic.add_related_info(related);
             }
         } else {
@@ -1419,10 +1413,13 @@ impl Parser {
 
     fn parse_type_or_type_predicate(&mut self) -> P<Node> {
         if self.is_identifier() {
-            let state = self.mark();
-            let pos = self.node_pos();
-            let id = self.parse_identifier();
-            if self.token == Kind::IsKeyword && !self.has_preceding_line_break() {
+            // Delay allocation until the prefix is known to be a predicate.
+            // The reference parser counts the attempted identifier on a miss.
+            if self.look_ahead(|p| {
+                p.next_token_without_check() == Kind::IsKeyword && !p.has_preceding_line_break()
+            }) {
+                let pos = self.node_pos();
+                let id = self.parse_identifier();
                 self.next_token();
                 let type_ = self.parse_type();
                 let node = self.factory.new_type_predicate_node(
@@ -1432,7 +1429,9 @@ impl Parser {
                 );
                 return self.finish_node(node, pos);
             }
-            self.rewind(state);
+            self.identifier_count += 1;
+            self.discarded_nodes += 1;
+            self.discarded_texts += 1;
         }
         self.parse_type()
     }

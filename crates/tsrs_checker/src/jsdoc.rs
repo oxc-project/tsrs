@@ -1,5 +1,6 @@
 use crate::*;
 use tsrs_ast as ast;
+use tsrs_ast::NodeHandle as _;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
 

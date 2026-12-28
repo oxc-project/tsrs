@@ -142,11 +142,28 @@ impl DecodedPrint {
         kind != Kind::SourceFile && self.decoded.node(index).is_some_and(|v| v.kind() == kind)
     }
 
-    /// Source file leases need only span this call. The context cannot be
-    /// extracted or used after the original nodes' leases have been released.
+    /// Print with originals from a live program.
     pub fn print(self, options: PrinterOptions, originals: &OrderedMap<i64, P<Node>>) -> String {
+        self.print_with(options, originals.iter().map(|(&index, &node)| (index, node)))
+    }
+
+    /// Keep the original nodes borrowed for the entire print. Only the printer
+    /// context sees the handles, and it is consumed before this call returns.
+    pub fn print_originals(
+        self,
+        options: PrinterOptions,
+        originals: &[(i64, crate::OriginalNode<'_>)],
+    ) -> String {
+        self.print_with(options, originals.iter().map(|&(index, node)| (index, node.raw())))
+    }
+
+    fn print_with(
+        self,
+        options: PrinterOptions,
+        originals: impl Iterator<Item = (i64, P<Node>)>,
+    ) -> String {
         let _scope = self.decoded.region.enter();
-        for (&index, &original) in originals {
+        for (index, original) in originals {
             if let Ok(index) = usize::try_from(index)
                 && let Some(view) = self.decoded.node(index)
                 && self.accepts_original(index, original.kind())

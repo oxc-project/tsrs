@@ -2,6 +2,7 @@ use rustc_hash::FxHashMap;
 use std::cell::Cell;
 use std::sync::atomic::Ordering;
 use tsrs_ast as ast;
+use tsrs_ast::NodeHandle as _;
 use tsrs_ast::Symbol;
 use tsrs_ast::SymbolFlags;
 use tsrs_checker::*;

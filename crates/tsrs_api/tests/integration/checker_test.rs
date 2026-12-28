@@ -6,6 +6,8 @@
 // JSDoc after children) but does not reserve NodeList slots, so its handles are only meaningful inside
 // these tests; the real handles come from tsrs_api_codec.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use tsrs_api::checker::host::CachedFileScope;
 use tsrs_api::checker::host::CheckerError;
@@ -14,6 +16,7 @@ use tsrs_api::checker::host::CheckerHost;
 use tsrs_api::checker::host::CheckerResponse;
 use tsrs_api::checker::host::CheckerResult;
 use tsrs_api::checker::host::SnapshotScope;
+use tsrs_ast::NodeHandle as _;
 
 use tsrs_ast::{Node, SourceFile};
 use tsrs_checker::TypeFlags;
@@ -59,6 +62,7 @@ struct TestHost {
     registry: Arc<CheckerRegistry>,
     handle: u64,
     project: tsrs_project::Handle,
+    file_releases: Rc<Cell<usize>>,
     /// Auto-import snapshots handed to handlers (to check they were released).
     clones: std::sync::Mutex<Vec<Arc<Snapshot>>>,
 }
@@ -153,6 +157,7 @@ impl TestHost {
             registry: Arc::new(CheckerRegistry::default()),
             handle,
             project,
+            file_releases: Rc::default(),
             clones: std::sync::Mutex::default(),
         }
     }
@@ -262,7 +267,13 @@ impl CheckerHost for TestHost {
         if self.source_file_descriptor(file)? != *descriptor {
             return Err(CheckerError::client("source file descriptor mismatch"));
         }
-        Ok(CachedFileScope { file, release: None })
+        let releases = Rc::clone(&self.file_releases);
+        Ok(CachedFileScope::custom(
+            file,
+            Some(Box::new(move || {
+                releases.set(releases.get() + 1);
+            })),
+        ))
     }
 
     fn source_file_descriptor(&self, file: P<SourceFile>) -> CheckerResult<Value> {
@@ -1056,6 +1067,32 @@ impl TestHost {
     fn tid(&self, method: &str, field_name: &str, t: &Value) -> Value {
         self.ok(method, &self.sp(&format!(r#""{field_name}":{}"#, num(t, "id"))))
     }
+}
+
+#[test]
+fn custom_file_scope_releases_after_lookup_and_on_missing_symbol() {
+    let h = fixture();
+    let module = h.ok("getSymbolOfSourceFile", &h.sp(&format!(r#""file":"{MAIN_FILE}""#)));
+    let reference = field(&module, "reference");
+    let descriptor = field(reference, "file");
+    let exports =
+        h.ok("getExportsOfSymbol", &format!(r#"{{"symbol":{}}}"#, TestHost::symbol_ref(&module)));
+    assert_eq!(h.file_releases.get(), 1);
+    let first = &arr(&exports)[0];
+    assert_eq!(field(field(first, "reference"), "file"), descriptor);
+    let parent =
+        h.ok("getParentOfSymbol", &format!(r#"{{"symbol":{}}}"#, TestHost::symbol_ref(first)));
+    assert_eq!(parent, module);
+    assert_eq!(h.file_releases.get(), 2);
+
+    let missing = format!(
+        r#"{{"symbol":{{"kind":{},"file":{},"id":0}}}}"#,
+        num(reference, "kind"),
+        json::marshal(descriptor).unwrap(),
+    );
+    let error = h.call("getParentOfSymbol", &missing).unwrap_err();
+    assert_eq!(error.message, "symbol 0 not found in source file");
+    assert_eq!(h.file_releases.get(), 3);
 }
 
 #[test]

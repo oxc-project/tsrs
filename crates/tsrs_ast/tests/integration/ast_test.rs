@@ -286,7 +286,19 @@ fn cast_mismatch_panics() {
 
 #[test]
 fn source_file_back_pointer() {
-    let f = NodeFactory::default();
+    let seen = Rc::new(std::cell::Cell::new(None));
+    let created = Rc::clone(&seen);
+    let f = NodeFactory::new(NodeFactoryHooks {
+        on_create: Some(Rc::new(move |node| {
+            if node.kind() == Kind::SourceFile {
+                let file = node.as_source_file_p();
+                assert_eq!(file.as_node(), node);
+                assert!(std::ptr::eq(file.get(), node.as_source_file()));
+                created.set(Some(file));
+            }
+        })),
+        ..Default::default()
+    });
     let stmt = f.new_empty_statement();
     let statements = f.new_node_list(vec![stmt]);
     let eof = f.new_token(Kind::EndOfFile);
@@ -295,6 +307,7 @@ fn source_file_back_pointer() {
     set_parents(node);
     let file = node.as_source_file();
     assert_eq!(file.as_node(), node);
+    assert_eq!(seen.get(), Some(file.as_p()));
     assert_eq!(file.file_name(), "/a.ts");
     assert_eq!(file.text(), ";");
     assert_eq!(node.statements(), &[stmt]);

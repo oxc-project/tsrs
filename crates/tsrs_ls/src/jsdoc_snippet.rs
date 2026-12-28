@@ -1,4 +1,5 @@
 use std::fmt::Write as _;
+use tsrs_ast::NodeHandle as _;
 use tsrs_ast::{self as ast, Kind, Node, SourceFile};
 use tsrs_core::context::Context;
 use tsrs_core::{P, stringutil};

@@ -33,7 +33,7 @@ pub struct FlowState {
     pub(crate) ref_key: std::cell::Cell<CacheHashKey>,
     pub(crate) depth: std::cell::Cell<u32>,
     pub(crate) shared_flow_start: std::cell::Cell<usize>,
-    pub(crate) reduce_labels: std::cell::RefCell<Vec<P<ast::FlowReduceLabelData>>>,
+    pub(crate) reduce_labels: std::cell::RefCell<Vec<P<ast::Node>>>,
     pub(crate) next: Option<Box<FlowState>>,
     // Flow memo (flowmemo.rs), per walk.
     /// The memo key; `memo_key_state` is 0 before it is computed, 1 if the reference has none, 2 if `memo_key` is it.

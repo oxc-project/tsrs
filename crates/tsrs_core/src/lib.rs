@@ -16,7 +16,7 @@ pub const NO_THREADS: bool = cfg!(all(target_family = "wasm", not(target_feature
 pub use ptr::{
     OptionSliceCell, OptionThinSliceCell, P, PKey, PSliceCell, PackedStr, SP, SliceCell, ThinSlice,
     ThinSliceCell, alloc, alloc_slice, alloc_slice_scratch, alloc_str, alloc_str_scratch,
-    alloc_vec, alloc_vec_scratch, arena_checkpoint, arena_pin, arena_rewind, arena_rewindable,
+    alloc_vec, alloc_vec_scratch,
 };
 
 pub mod frozen;

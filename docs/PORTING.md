@@ -97,7 +97,7 @@ See [checker links](CHECKER.md#links). The values inside a record can still refe
   `ProgramOptions::retain_region` before loading. This shares the owner with edited
   programs, checker hosts and pending resolver requests. The compiler tracks registered
   source-file regions automatically.
-- The arena owns a record until region cleanup or an eligible parser rewind. The checker
+- The arena owns a record until region cleanup. The checker
   reuses initialized inference contexts and mapper variants through private typed tokens.
   Their fields are reset for each new use. A field that keeps a mapper must use a
   `MapperCell` so the allocator cannot reuse a mapper retained by the graph.
@@ -166,7 +166,7 @@ Cell types for shared objects (`tsrs_core::frozen`):
   ready signals and cross-field coordination on their own synchronization paths.
 - The scalar storage uses `ManuallyDrop<AtomicCell<T>>` for `Copy` values. In the pinned
   Crossbeam version these values have empty destructors. Registering the enclosing node
-  for destruction still grows the drop list and prevents speculative rewinds. Keep the
+  for destruction still grows the drop list. Keep the
   `needs_drop` assertions on nodes and node lists.
 - `OwnedCell<T>` adds overlay routing and owner checks to the synchronized value. Use
   `get` and `set` to access a frozen seed through the current checker's overlay. Preserve
@@ -330,12 +330,16 @@ unreachable part.
 
 ## Speculative allocations
 
-A checkpoint is single-use and thread-bound. Dropping it retains the allocations.
-Only the innermost unpinned mark in its original scope can rewind. Changes of chunk,
-frees and destructor registrations invalidate earlier marks. The parser must also
-discard every reference into the region being reclaimed, including scanner text and
-diagnostic attachments. This last obligation is the unsafe contract of `arena_rewind`.
-Pin the mark before publishing a value that must survive rollback.
+Parser alternatives restore scanner state, context flags and output lists. The
+arena retains the allocations for the lifetime of the file. References kept
+in diagnostics or reparse lists remain valid after an alternative fails.
+For a lazy declaration member list, use a separate probe parser in a temporary
+region. Only source positions, flags and counts may leave that parser. Scan the
+closing token in the original scanner and parse rejected lists normally.
+
+Keep ordinary source trees, text and diagnostics on the same allocation target.
+The CLI's separate per-file region path retains the source descriptor for
+reporting and tracks tree ownership in the loader.
 
 ## `P::get` shadows `T::get`
 

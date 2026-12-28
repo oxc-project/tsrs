@@ -1473,7 +1473,14 @@ impl LayoutMembers {
 
     #[inline]
     pub fn index_of_hashed(&self, key: HashedName<'_>) -> Option<usize> {
-        self.0.find(key.name, key.hash).map(FoundEntry::index)
+        self.find_hashed(key).map(|(index, _)| index)
+    }
+
+    /// A layout contains direct entries. Keep the symbol from the search
+    /// for a caller that needs to initialize the corresponding lazy slot.
+    #[inline]
+    pub fn find_hashed(&self, key: HashedName<'_>) -> Option<(usize, P<Symbol>)> {
+        self.0.find(key.name, key.hash).map(|entry| (entry.index(), entry.stored))
     }
 
     #[inline]

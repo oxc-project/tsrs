@@ -22,7 +22,7 @@ mod symbol_index;
 
 use std::sync::Arc;
 
-use tsrs_ast::{Node, SourceFile, Symbol};
+use tsrs_ast::{Node, SourceFile};
 use tsrs_compiler::Program;
 use tsrs_core::P;
 use tsrs_core::context::Context;
@@ -34,6 +34,7 @@ pub use host::{
     SnapshotScope,
 };
 pub use registry::CheckerRegistry;
+pub(crate) use setup::leased_file_symbol_response;
 
 use crate::handler::{ApiError, ApiResult, ErrorKind, Response};
 use crate::session::{Session, json_response};
@@ -84,12 +85,7 @@ pub(crate) fn handle(
     }))
 }
 
-/// Go `newFileSymbolResponse`, for core handlers that return a binder symbol from an ordinary cached AST.
-pub(crate) fn file_symbol_response(session: &Session, symbol: P<Symbol>) -> ApiResult<Value> {
-    setup::file_symbol_response(&SessionHost { session }, symbol).map_err(to_api_error)
-}
-
-fn to_api_error(e: CheckerError) -> ApiError {
+pub(crate) fn to_api_error(e: CheckerError) -> ApiError {
     match e.kind {
         CheckerErrorKind::InvalidRequest => ApiError::invalid_request(e.message),
         CheckerErrorKind::Client => ApiError::client(e.message),
@@ -131,10 +127,7 @@ impl CheckerHost for SessionHost<'_> {
 
     fn acquire_cached_source_file(&self, descriptor: &Value) -> CheckerResult<CachedFileScope> {
         let lease = self.session.acquire_cached_source_file(descriptor).map_err(from_api_error)?;
-        Ok(CachedFileScope {
-            file: lease.source_file().as_p(),
-            release: Some(Box::new(move || lease.release())),
-        })
+        Ok(CachedFileScope(host::CachedFileOwner::Leased(lease)))
     }
 
     fn source_file_descriptor(&self, file: P<SourceFile>) -> CheckerResult<Value> {

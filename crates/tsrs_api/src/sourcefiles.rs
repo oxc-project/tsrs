@@ -32,9 +32,8 @@ pub(crate) struct SourceFileState {
     leases: Mutex<FileLeases>,
 }
 
-/// The checker and printer still consume graph handles. Keep this index
-/// private to the live session. Neither the codec nor a resolved node's public
-/// view can recover a handle from a published snapshot.
+/// Keep the program's graph handles private to the live session. Leased
+/// files use the codec's index, scoped to the source file lease.
 struct SessionIndex {
     nodes: Vec<Option<P<Node>>>,
     sorted: OnceLock<Vec<NonZeroU32>>,
@@ -187,16 +186,28 @@ fn is_valid_create_script_kind(k: ScriptKind) -> bool {
 
 /// Go `newSourceFileDescriptor` as the wire object.
 pub fn source_file_descriptor(file: P<SourceFile>) -> Value {
-    let o = file.parse_options();
+    descriptor(
+        file.parse_options(),
+        codec::source_file_hash(&file),
+        file.script_kind(),
+        source_file_node_id(&file),
+    )
+}
+
+pub(crate) fn leased_source_file_descriptor(file: codec::LeasedSource<'_>) -> Value {
+    descriptor(file.parse_options(), file.hash(), file.script_kind(), file.node_id())
+}
+
+fn descriptor(o: &SourceFileParseOptions, hash: String, kind: ScriptKind, node_id: u64) -> Value {
     let key = u32::from(o.external_module_indicator_options.jsx)
         | (u32::from(o.external_module_indicator_options.force) << 1);
     Obj::new()
         .set("fileName", s(o.file_name.clone()))
         .set("path", s(o.path.as_str()))
-        .set("contentHash", s(codec::source_file_hash(&file)))
+        .set("contentHash", s(hash))
         .set("parseOptionsKey", s(key.to_string()))
-        .set("scriptKind", Value::Number(file.script_kind() as i32 as f64))
-        .set("nodeId", s(source_file_node_id(&file).to_string()))
+        .set("scriptKind", Value::Number(kind as i32 as f64))
+        .set("nodeId", s(node_id.to_string()))
         .build()
 }
 
@@ -276,6 +287,10 @@ fn parse_cache_key(d: &Value) -> Result<tsrs_project::ParseCacheKey, String> {
     Ok(tsrs_project::new_parse_cache_key(options, ((hi as u128) << 64) | lo as u128, sk))
 }
 
+fn source_file_encode_error(e: &codec::EncodeError) -> ApiError {
+    ApiError::internal(format!("failed to encode source file: {e}"))
+}
+
 impl Session {
     /// Go `encoder.GetNodeIndexTable` (cached per live file; see the module comment).
     fn node_index_table<'file>(&self, file: &'file SourceFile) -> ActiveIndex<'file> {
@@ -292,11 +307,6 @@ impl Session {
         }
         let data = encoder::visit_source(file, SessionIndex::new(file));
         self.store_table(file, ActiveIndex::new(file, data))
-    }
-
-    /// Resolve the local index while the caller holds the exact source file.
-    pub(crate) fn leased_node(&self, lease: &SourceFileLease, index: u32) -> Option<P<Node>> {
-        self.node_index_table(lease.source_file()).node(index).ok()
     }
 
     /// Go `GetOrComputeData`: keeps an existing table for the file, else stores `table`.
@@ -324,7 +334,7 @@ impl Session {
     /// Go `encoder.EncodeSourceFile` + `SetSourceFileID`.
     fn encode_source_file(&self, file: &SourceFile) -> ApiResult<Vec<u8>> {
         let (mut data, table) = encoder::encode_source_with(file, SessionIndex::new(file))
-            .map_err(|e| ApiError::internal(format!("failed to encode source file: {e}")))?;
+            .map_err(|e| source_file_encode_error(&e))?;
         self.store_table(file, ActiveIndex::new(file, table));
         // Go `SetSourceFileID(data, sourceFileNodeID(file))` after encoding.
         codec::set_source_file_id(&mut data, source_file_node_id(file));
@@ -449,7 +459,7 @@ impl Session {
             .snapshot_host
             .acquire_existing_source_file(key)
             .ok_or_else(|| ApiError::client("source file is not available"))?;
-        if source_file_descriptor(lease.source_file().as_p()) != descriptor_normalized(descriptor) {
+        if leased_source_file_descriptor(lease.source_file()) != descriptor_normalized(descriptor) {
             return Err(ApiError::client(
                 "source file descriptor no longer identifies the cached source file",
             ));
@@ -506,7 +516,7 @@ impl Session {
 
     /// Go `encodeLeasedSourceFile`.
     fn encode_leased(&self, lease: SourceFileLease) -> ApiResult<Response> {
-        let mut data = self.encode_source_file(lease.source_file())?;
+        let mut data = lease.source_file().encode().map_err(|e| source_file_encode_error(&e))?;
         let id = self.register_lease(lease)?;
         codec::set_source_file_lease(&mut data, id);
         self.binary_or_base64(data)
@@ -537,7 +547,8 @@ impl Session {
 
     pub(crate) fn handle_get_cached_source_file(&self, p: Params) -> ApiResult<Response> {
         let lease = self.acquire_cached_source_file(p.get("file"))?;
-        self.encode_source_file_response(Some(lease.source_file()))
+        let data = lease.source_file().encode().map_err(|e| source_file_encode_error(&e))?;
+        self.binary_or_base64(data)
     }
 
     /// Go `handleGetSymbolOfDeclaration`: the binder symbol of any node, or null when it has none.
@@ -545,8 +556,7 @@ impl Session {
         let index = u32::try_from(p.u64("index")?)
             .map_err(|_| ApiError::invalid_request("index must be a uint32"))?;
         let lease = self.acquire_cached_source_file(p.get("file"))?;
-        let table = self.node_index_table(lease.source_file());
-        let node = table.node(index).map_err(|error| match error {
+        let node = lease.source_file().node(index).map_err(|error| match error {
             NodeIndexError::OutOfRange => {
                 ApiError::client(format!("declaration node index {index} is out of range"))
             }
@@ -556,7 +566,8 @@ impl Session {
         })?;
         let result = node
             .symbol()
-            .map_or(Ok(Value::Null), |symbol| crate::checker::file_symbol_response(self, symbol))?;
+            .map_or(Ok(Value::Null), crate::checker::leased_file_symbol_response)
+            .map_err(crate::checker::to_api_error)?;
         json_response(&result)
     }
 

@@ -1,11 +1,10 @@
 //! tsrs-only: member lists of unchecked declaration files parsed and bound on first use
 //! (notes/mem-lazy-dts-members.md).
 //!
-//! In a CLI run where no declaration file is type-checked (`skipLibCheck` or `noCheck`), the parser parses the member
-//! list of an interface, class or type literal in a declaration file as usual, and if the list is plain (no
-//! diagnostic, no eager `JSDoc`, no comment directive, nothing whose binding reaches outside the list, and the arena can
-//! discard what the list allocated: `tsrs_parser`'s `parse_member_list_lazily`), it throws the nodes away and keeps a
-//! `LazyNodeList` instead: the owner node, where the list starts and the parser context there. The owner's `NodeList`
+//! For unchecked declaration files, the parser probes each candidate member list
+//! with a separate parser in a temporary region. Only a plain list with no
+//! diagnostics, directives or external binding effects can be deferred. Its
+//! source position and parser context go into a `LazyNodeList`. The owner's list
 //! stores a typed reference to that record. The binder skips the list and
 //! records its own state at that point (`LazyBindContext`) on the record and on the owner's symbol
 //! (`Symbol::set_lazy_list`). The first reader of the list's nodes (`NodeList::nodes`) or of the owner symbol's

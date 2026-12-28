@@ -1,8 +1,7 @@
 // Contract between the checker lane and the core session (Go `snapshotData`, `checkerSetup` and the
 // node-handle / source-file-descriptor helpers in tsc/internal/api/session.go).
 //
-// The checker module never owns snapshots, source-file leases, node index tables or the AST encoder;
-// the core session implements `CheckerHost` and the checker handlers only borrow through it for the
+// The core session implements `CheckerHost`. Its scopes pin snapshots and cached files for the
 // duration of one request.
 
 use std::sync::Arc;
@@ -12,7 +11,7 @@ use tsrs_compiler::Program;
 use tsrs_core::P;
 use tsrs_core::context::Context;
 use tsrs_core::json::Value;
-use tsrs_project::Snapshot;
+use tsrs_project::{Snapshot, SourceFileLease};
 
 use super::registry::CheckerRegistry;
 
@@ -95,14 +94,26 @@ impl Drop for SnapshotScope {
 }
 
 /// A leased cached source file (Go `acquireCachedSourceFile` + `lease.Release`).
-pub struct CachedFileScope {
-    pub file: P<SourceFile>,
-    pub release: Option<Box<dyn FnOnce()>>,
+pub struct CachedFileScope(pub(super) CachedFileOwner);
+
+pub(super) enum CachedFileOwner {
+    Leased(SourceFileLease),
+    Custom { file: P<SourceFile>, release: Option<Box<dyn FnOnce()>> },
+}
+
+impl CachedFileScope {
+    /// For custom hosts that provide their own file, node handles and descriptor callbacks.
+    /// The host keeps the file alive until the scope invokes `release` on drop.
+    pub fn custom(file: P<SourceFile>, release: Option<Box<dyn FnOnce()>>) -> Self {
+        Self(CachedFileOwner::Custom { file, release })
+    }
 }
 
 impl Drop for CachedFileScope {
     fn drop(&mut self) {
-        if let Some(release) = self.release.take() {
+        if let CachedFileOwner::Custom { release, .. } = &mut self.0
+            && let Some(release) = release.take()
+        {
             release();
         }
     }

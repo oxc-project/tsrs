@@ -44,8 +44,7 @@ pub struct SnapshotHost {
     snapshot_id: AtomicU64,
 }
 
-/// Owns one reference to the parsed file. Keep this guard alive through all
-/// uses of the file and its nodes, including while handling a failed request.
+/// Owns one parse-cache reference. Source and node views borrow the lease.
 #[must_use = "dropping a lease releases its parse-cache reference"]
 pub struct SourceFileLease {
     cache: Arc<ParseCache>,
@@ -55,8 +54,28 @@ pub struct SourceFileLease {
 
 impl SourceFileLease {
     // snapshothost.go:41
-    pub fn source_file(&self) -> &SourceFile {
-        &self.source_file
+    pub fn source_file(&self) -> tsrs_api_codec::LeasedSource<'_> {
+        tsrs_api_codec::LeasedSource::new(&self.source_file)
+    }
+
+    /// Clone this key to request another lease for the same parse.
+    pub fn key(&self) -> &ParseCacheKey {
+        &self.key
+    }
+
+    /// Check that the file's text, statement list and parse diagnostics
+    /// share the root node's region, including after a nested cache miss.
+    pub fn has_consistent_storage(&self) -> bool {
+        use tsrs_core::arena::Region;
+        let file = self.source_file;
+        let Some(owner) = Region::containing(file.as_node().addr()) else {
+            return false;
+        };
+        let local = |addr| Region::containing(addr).is_some_and(|region| region.ptr_eq(&owner));
+        local(file.addr())
+            && (file.text().is_empty() || local(file.text().as_ptr().addr()))
+            && local(file.statements().addr())
+            && file.diagnostics().iter().all(|diagnostic| local(diagnostic.addr()))
     }
 
     /// End this lease early (Go SourceFileLease.Release).

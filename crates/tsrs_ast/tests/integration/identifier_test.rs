@@ -1,3 +1,4 @@
+use tsrs_ast::NodeHandle as _;
 use tsrs_ast::{
     FlowFlags, FlowList, FlowNode, IdentifierSource, Kind, NodeData, NodeDataTag, NodeFactory,
 };

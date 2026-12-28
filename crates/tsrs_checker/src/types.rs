@@ -2222,9 +2222,20 @@ impl Checker {
         if let Some(members) = t.as_structured_type().members() {
             return members.lookup_hashed(key);
         }
+        self.get_lazy_member_hashed(t, key)
+    }
+
+    /// No materialized table was present at this lookup. There is no
+    /// intervening checker call that could have installed one.
+    #[inline]
+    pub(crate) fn get_lazy_member_hashed(
+        &mut self,
+        t: P<Type>,
+        key: ast::HashedName<'_>,
+    ) -> Option<P<Symbol>> {
         let lazy = get_lazy_state(t)?;
-        let index = lazy.layout.members.index_of_hashed(key)?;
-        self.get_lazy_property_at(lazy, index)
+        let (index, symbol) = lazy.layout.members.find_hashed(key)?;
+        self.get_lazy_property_at(lazy, index, Some(symbol))
     }
 
     // types.go:1161
@@ -2247,7 +2258,7 @@ impl Checker {
         let Some(lazy) = get_lazy_state(t) else {
             return Some(t.as_structured_type().properties()[index]);
         };
-        self.get_lazy_property_at(lazy, index)
+        self.get_lazy_property_at(lazy, index, None)
     }
 
     /// Keep a layout already checked by the caller. Recursive resolution can
@@ -2256,11 +2267,12 @@ impl Checker {
         &mut self,
         lazy: P<LazyState>,
         index: usize,
+        known: Option<P<Symbol>>,
     ) -> Option<P<Symbol>> {
         let slots = lazy.get_slots();
         let mut member = slots[index].get();
         if member.is_none() {
-            let symbol = lazy.layout.members.symbol_at(index);
+            let symbol = known.unwrap_or_else(|| lazy.layout.members.symbol_at(index));
             let base_index = lazy.layout.base_indices.get()[index];
             if base_index < 0 {
                 let symbol_count = self.symbol_count;

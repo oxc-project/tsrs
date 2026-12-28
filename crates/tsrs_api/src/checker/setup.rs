@@ -1,7 +1,8 @@
 // Go `checkerSetup` / `setupChecker` and the response constructors that need snapshot registries
 // (`newSymbolResponse`, `newTypeResponse`, `newSignatureResponse`, `newIndexInfoResponse`).
 
-use tsrs_ast::{Node, SourceFile, Symbol, SymbolFlags};
+use tsrs_api_codec::{LeasedSource, LeasedSymbol};
+use tsrs_ast::{CheckFlags, Node, SourceFile, Symbol, SymbolFlags};
 use tsrs_checker::{Checker, IndexInfo, ObjectFlags, Signature, Type, TypeFlags};
 use tsrs_compiler::{CheckerHandle, Program};
 use tsrs_core::P;
@@ -321,14 +322,41 @@ pub(crate) fn symbol_owner_file(symbol: P<Symbol>) -> Option<P<SourceFile>> {
     Some(file)
 }
 
+fn file_reference(descriptor: Value, id: u64) -> Value {
+    let mut reference = Obj::new();
+    reference.num("kind", SYMBOL_OWNER_KIND_FILE as f64);
+    reference.set("file", descriptor);
+    reference.num("id", id as f64);
+    reference.build()
+}
+
 /// Go `newFileSymbolResponse`.
 pub fn file_symbol_response(host: &dyn CheckerHost, symbol: P<Symbol>) -> CheckerResult<Value> {
     let file = symbol_owner_file(symbol).expect("Expected a file-owned symbol");
-    let mut reference = Obj::new();
-    reference.num("kind", SYMBOL_OWNER_KIND_FILE as f64);
-    reference.set("file", host.source_file_descriptor(file)?);
-    reference.num("id", tsrs_ast::get_symbol_id(symbol).0 as f64);
-    build_symbol_response(host, symbol, reference.build())
+    let reference =
+        file_reference(host.source_file_descriptor(file)?, tsrs_ast::get_symbol_id(symbol).0);
+    build_symbol_response(host, symbol, reference)
+}
+
+/// Serialize a symbol directly from its lease. All node handles and descriptors come from
+/// that AST, without passing any internal pointers to host callbacks.
+pub(crate) fn leased_file_symbol_response(symbol: LeasedSymbol<'_>) -> CheckerResult<Value> {
+    let file = symbol.owner().ok_or_else(|| {
+        CheckerError::client("symbol related to a file-owned symbol is not file-owned")
+    })?;
+    let reference =
+        file_reference(crate::sourcefiles::leased_source_file_descriptor(file), symbol.id());
+    let base = symbol_response_base(reference, symbol.name(), symbol.flags(), symbol.check_flags());
+    let compact = |related: LeasedSymbol<'_>| {
+        compact_reference(related.id(), related.owner().map(LeasedSource::node_id))
+    };
+    Ok(finish_symbol_response(
+        base,
+        symbol.declarations().map(Value::String).collect(),
+        symbol.value_declaration(),
+        symbol.parent().map(compact),
+        symbol.export_symbol().map(compact),
+    ))
 }
 
 /// Go `buildSymbolResponse`.
@@ -337,43 +365,72 @@ fn build_symbol_response(
     symbol: P<Symbol>,
     reference: Value,
 ) -> CheckerResult<Value> {
+    let base = symbol_response_base(reference, symbol.name(), symbol.flags(), symbol.check_flags());
+    let compact = |related| compact_symbol_reference(host, related);
+    Ok(finish_symbol_response(
+        base,
+        symbol
+            .declarations()
+            .iter()
+            .map(|d| host.node_handle(*d).map(Value::String))
+            .collect::<CheckerResult<_>>()?,
+        symbol.value_declaration().map(|d| host.node_handle(d)).transpose()?,
+        symbol.parent().map(compact).transpose()?,
+        symbol.export_symbol().map(compact).transpose()?,
+    ))
+}
+
+fn symbol_response_base(
+    reference: Value,
+    name: &str,
+    flags: SymbolFlags,
+    check_flags: CheckFlags,
+) -> Obj {
     let mut o = Obj::new();
     o.set("reference", reference);
-    o.set("name", Value::String(tsrs_ast::escape_symbol_name(&js_string_for_json(symbol.name()))));
-    o.num("flags", symbol.flags().bits() as f64);
-    o.nonzero("checkFlags", symbol.check_flags().bits() as f64);
-    let decls = symbol.declarations();
-    if !decls.is_empty() {
-        o.set(
-            "declarations",
-            Value::Array(
-                decls
-                    .iter()
-                    .map(|d| host.node_handle(*d).map(Value::String))
-                    .collect::<CheckerResult<_>>()?,
-            ),
-        );
+    o.set("name", Value::String(tsrs_ast::escape_symbol_name(&js_string_for_json(name))));
+    o.num("flags", flags.bits() as f64);
+    o.nonzero("checkFlags", check_flags.bits() as f64);
+    o
+}
+
+fn finish_symbol_response(
+    mut o: Obj,
+    declarations: Vec<Value>,
+    value_declaration: Option<String>,
+    parent: Option<Value>,
+    export_symbol: Option<Value>,
+) -> Value {
+    if !declarations.is_empty() {
+        o.set("declarations", Value::Array(declarations));
     }
-    if let Some(vd) = symbol.value_declaration() {
-        o.str_nonempty("valueDeclaration", &host.node_handle(vd)?);
+    if let Some(vd) = value_declaration.filter(|s| !s.is_empty()) {
+        o.set("valueDeclaration", Value::String(vd));
     }
-    if let Some(parent) = symbol.parent() {
-        o.set("parent", compact_symbol_reference(host, parent)?);
+    if let Some(parent) = parent {
+        o.set("parent", parent);
     }
-    if let Some(export_symbol) = symbol.export_symbol() {
-        o.set("exportSymbol", compact_symbol_reference(host, export_symbol)?);
+    if let Some(export_symbol) = export_symbol {
+        o.set("exportSymbol", export_symbol);
     }
-    Ok(o.build())
+    o.build()
 }
 
 /// Go `newSymbolReference` (`CompactSymbolReference`).
 fn compact_symbol_reference(host: &dyn CheckerHost, symbol: P<Symbol>) -> CheckerResult<Value> {
+    let id = tsrs_ast::get_symbol_id(symbol).0;
+    let node_id =
+        symbol_owner_file(symbol).map(|file| host.source_file_node_id(file)).transpose()?;
+    Ok(compact_reference(id, node_id))
+}
+
+fn compact_reference(id: u64, node_id: Option<u64>) -> Value {
     let mut o = Obj::new();
-    o.num("id", tsrs_ast::get_symbol_id(symbol).0 as f64);
-    if let Some(file) = symbol_owner_file(symbol) {
-        o.set("file", Value::String(host.source_file_node_id(file)?.to_string()));
+    o.num("id", id as f64);
+    if let Some(node_id) = node_id {
+        o.set("file", Value::String(node_id.to_string()));
     }
-    Ok(o.build())
+    o.build()
 }
 
 /// Go package-level `newTypeResponse(t, id)` (everything except symbol/alias symbol/mapped/tuple labels).

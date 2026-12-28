@@ -214,10 +214,20 @@ for server data; see [the memory design](../notes/lsp-mem.md) and
 | symlinked directories and files the project-reference dts-faking host learns (the host is shared by every version cloned from a full build) | GC | the thread arena (`arena::enter_table_owner`; the host's table is on the heap): a module specifier lookup can add one while a checker or a later version's region is the target |
 | request-scoped results (lsproto values, strings) | GC | ordinary Rust ownership |
 
+Each `SourceFileLease` holds one parse-cache reference. Its `source_file()`
+method returns a `LeasedSource` view. Text, parse options and indexed nodes
+borrow the lease. Callers can clone the cache key to request a second lease.
+Dropping a lease releases its reference even if the request unwinds.
+
+The public content-mapped parse cache accepts owned `ContentMappedInputs` on a
+miss. The caller produces the inputs before the cache enters its region.
+`ContentMappedFileView` borrows the lease and exposes text, file metadata and
+diagnostic codes. Each cache entry uses its own scratch root when the caller has
+an active scratch scope. A failed transform leaves the cache ready for a retry.
+
 Mechanism (`tsrs_core::arena`): `Region::enter` makes a region the thread's allocation target until the returned
 scope is dropped (scopes nest; `with_arena` reads one thread-local pointer, as before). A region is an `Arena` of its
-own, so its free lists and checkpoints are its own (a recycling site frees into the arena that allocated the block;
-debug builds assert it). It keeps a drop list of the values allocated in it whose type needs drop, and freeing it
+own. It keeps typed reuse tokens for initialized records and a drop list of the values allocated in it whose type needs drop, and freeing it
 runs those drops, so heap memory owned by links and tables goes too. Lazily filled data of a shared object is routed
 to the object's own region (`arena::enter_owner(addr)`: `SourceFile`'s JSDoc cache, line and position maps, name
 table, identifier set, token cache, declaration map; a command line's rootDir errors); the program's symlink cache goes

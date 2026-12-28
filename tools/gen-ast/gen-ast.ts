@@ -1263,9 +1263,9 @@ function genNodeDataEnum() {
 }
 
 // One match arm over `self.data_tag()`; `d.` in `expr` stands for the node's data struct.
-function arm(name: string, expr: string): string {
+function arm(name: string, expr: string, receiver = "self"): string {
     if (isEmptyLayout(layouts.get(name)!)) return `            NodeDataTag::${name} => ${expr},`;
-    return `            NodeDataTag::${name} => ${expr.replace(/\bd\./g, `self.payload::<${name}>().`)},`;
+    return `            NodeDataTag::${name} => ${expr.replace(/\bd\./g, `${receiver}.payload::<${name}>().`)},`;
 }
 
 function genNodeImpl() {
@@ -1328,12 +1328,11 @@ function genNodeImpl() {
     w();
 
     // visit_each_child dispatch
-    w(`    pub fn visit_each_child(&self, v: &mut NodeVisitor) -> P<Node> {`);
-    w(`        let node = self.as_p();`);
-    w(`        match self.data_tag() {`);
+    w(`    pub(crate) fn visit_node_children(node: P<Node>, v: &mut NodeVisitor) -> P<Node> {`);
+    w(`        match node.data_tag() {`);
     for (const n of nodes) {
         if (!hasForEachChild(n)) continue;
-        w(arm(n.name, `d.visit_each_child(node, v)`));
+        w(arm(n.name, `d.visit_each_child(node, v)`, "node"));
     }
     w(`            _ => node,`);
     w(`        }`);
@@ -1341,14 +1340,13 @@ function genNodeImpl() {
     w();
 
     // clone_node dispatch
-    w(`    pub fn clone_node(&self, f: &NodeFactory) -> P<Node> {`);
-    w(`        let node = self.as_p();`);
-    w(`        match self.data_tag() {`);
+    w(`    pub(crate) fn clone_from_handle(node: P<Node>, f: &NodeFactory) -> P<Node> {`);
+    w(`        match node.data_tag() {`);
     for (const n of nodes) {
         if (isEmptyLayout(layouts.get(n.name)!)) w(arm(n.name, `${n.name}.clone_node(node, f)`));
-        else w(arm(n.name, `d.clone_node(node, f)`));
+        else w(arm(n.name, `d.clone_node(node, f)`, "node"));
     }
-    w(`            _ => panic!("clone_node: unsupported node data for {:?}", self.kind()),`);
+    w(`            _ => panic!("clone_node: unsupported node data for {:?}", node.kind()),`);
     w(`        }`);
     w(`    }`);
     w();

@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use tsrs_ast::NodeHandle as _;
 
 use tsrs_ast::{self as ast, Node, NodeList, NodeVisitorHooks};
 use tsrs_core::P;

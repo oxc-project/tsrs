@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use tsrs_ast::NodeHandle as _;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{

@@ -4,11 +4,11 @@
 // and positioned clone of formatNodeForInsertion) allocate inside that region, which is freed with the
 // decoded tree once the text has been copied out.
 
-use tsrs_api_codec::{DecodeError, DecodedNode, DecodedPrint, decode_nodes};
-use tsrs_ast::{Kind, Node};
+use tsrs_api_codec::{DecodeError, DecodedNode, DecodedPrint, OriginalNode, decode_nodes};
+use tsrs_ast::Kind;
+use tsrs_core::TextRange;
 use tsrs_core::collections::OrderedMap;
 use tsrs_core::json::Value;
-use tsrs_core::{P, TextRange};
 use tsrs_printer::PrinterOptions;
 use tsrs_printer::emitcontext::SynthesizedComment;
 use tsrs_printer::emitflags::EmitFlags;
@@ -190,7 +190,7 @@ pub fn decode_print_node(
 }
 
 /// The rest of Go `handlePrintNode`, once the originals are resolved.
-fn print_node(p: Params, originals: &OrderedMap<i64, P<Node>>) -> ApiResult<Value> {
+fn print_node(p: Params, originals: &[(i64, OriginalNode<'_>)]) -> ApiResult<Value> {
     let decoded = decode_print_node(p.str("data")?, &emit_nodes(p.get("emitNodes"))?)?;
     let options = PrinterOptions {
         preserve_source_newlines: p.bool("preserveSourceNewlines")?,
@@ -199,7 +199,7 @@ fn print_node(p: Params, originals: &OrderedMap<i64, P<Node>>) -> ApiResult<Valu
         ..Default::default()
     };
     let text = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        decoded.print(options, originals)
+        decoded.print_originals(options, originals)
     }));
     match text {
         Ok(text) => Ok(s(text)),
@@ -210,24 +210,19 @@ fn print_node(p: Params, originals: &OrderedMap<i64, P<Node>>) -> ApiResult<Valu
 }
 
 impl Session {
-    /// Go `resolvePrintOriginals`: the parsed nodes that printed nodes were created from, with the leases that keep
-    /// their source files alive until printing is finished. Originals whose source files
-    /// are no longer cached are skipped.
-    fn resolve_print_originals(
-        &self,
-        files: &Value,
-        nodes: &OrderedMap<i64, Option<PrintOriginalNode>>,
-    ) -> ApiResult<(OrderedMap<i64, P<Node>>, Vec<SourceFileLease>)> {
-        let mut originals = OrderedMap::default();
+    pub(crate) fn handle_print_node(&self, p: Params) -> ApiResult<Value> {
+        let nodes = original_nodes(p.get("originalNodes"))?;
         if nodes.is_empty() {
-            return Ok((originals, Vec::new()));
+            return print_node(p, &[]);
         }
-        let files = match files {
+        // Go resolvePrintOriginals. Acquire each file at most once, including
+        // misses. Finish filling the vector before borrowing any of its leases.
+        let files = match p.get("originalFiles") {
             Value::Array(files) => files.as_slice(),
             _ => &[],
         };
         let mut leases: Vec<Option<Option<SourceFileLease>>> = files.iter().map(|_| None).collect();
-        for (&index, original) in nodes {
+        for (&index, original) in &nodes {
             let Some(original) = original else {
                 continue;
             };
@@ -238,23 +233,17 @@ impl Session {
                     original.file
                 )));
             }
-            let lease = leases[file]
-                .get_or_insert_with(|| self.acquire_cached_source_file(&files[file]).ok());
-            let Some(lease) = lease else {
-                continue;
-            };
-            if let Some(parsed) = self.leased_node(lease, original.index) {
-                originals.insert(index, parsed);
+            leases[file].get_or_insert_with(|| self.acquire_cached_source_file(&files[file]).ok());
+        }
+        let mut originals = Vec::with_capacity(nodes.len());
+        for (index, original) in nodes {
+            if let Some(original) = original
+                && let Some(Some(lease)) = &leases[original.file as usize]
+                && let Ok(node) = lease.source_file().node(original.index)
+            {
+                originals.push((index, node));
             }
         }
-        Ok((originals, leases.into_iter().flatten().flatten().collect()))
-    }
-
-    pub(crate) fn handle_print_node(&self, p: Params) -> ApiResult<Value> {
-        let (originals, _leases) = self.resolve_print_originals(
-            p.get("originalFiles"),
-            &original_nodes(p.get("originalNodes"))?,
-        )?;
         print_node(p, &originals)
     }
 

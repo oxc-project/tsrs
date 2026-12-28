@@ -12,7 +12,7 @@
 //! Sharing a handle between threads requires the referent to implement Sync.
 //! Fields of shared arena objects use checked cells for interior mutation.
 
-use crate::arena::{self, Arena, Checkpoint};
+use crate::arena::{self, Arena};
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::ops::Deref;
@@ -61,7 +61,7 @@ pub(crate) fn own_arena() -> &'static Arena {
 /// transparent huge pages (the partly used 2 MiB block under the finger), instead of starting a chunk of its
 /// own (notes/mem-linux-residency-32.md). The arena's objects stay where they are; the next owner only
 /// allocates below the finger and can take the arena's typed reuse tokens. An allocation on this thread
-/// afterwards takes another arena. An active scope, diagnostic route or checkpoint keeps its arena.
+/// afterwards takes another arena. An active scope or diagnostic route keeps its arena.
 pub fn release_own_arena() {
     let Some(a) = ARENA.with(std::cell::Cell::get) else {
         return;
@@ -213,8 +213,20 @@ pub struct P<T: ?Sized + 'static>(std::num::NonZeroU32, std::marker::PhantomData
 /// address. The public payload field lets callers compute its aligned offset.
 #[repr(C)]
 pub struct WithHeader<H, D> {
-    header: H,
+    pub node: H,
     pub data: D,
+}
+
+impl<H, D> P<WithHeader<H, D>> {
+    #[inline]
+    fn header_handle(self) -> P<H> {
+        const { assert!(std::mem::offset_of!(WithHeader<H,D>, node) == 0) };
+        #[cfg(compressed_ptrs)]
+        let ptr = self.0;
+        #[cfg(not(compressed_ptrs))]
+        let ptr = self.0.cast::<H>();
+        P(ptr, std::marker::PhantomData)
+    }
 }
 
 impl<T: Send> P<T> {
@@ -233,14 +245,47 @@ impl<T: Send> P<T> {
     /// Allocate and register the whole record for destruction, exposing only its header.
     #[inline]
     pub fn new_with_data<D: Send + Sync + 'static>(header: T, data: D) -> P<T> {
-        const { assert!(std::mem::offset_of!(WithHeader<T, D>, header) == 0) };
-        let block = P::new(WithHeader { header, data });
-        // Both representations retain the original allocation address and provenance.
+        Self::new_with_data_in(false, header, data)
+    }
+
+    /// Allocate the header and payload together on the selected target.
+    #[inline]
+    pub fn new_with_data_in<D: Send + Sync + 'static>(scratch: bool, header: T, data: D) -> P<T> {
+        P::new_in(scratch, WithHeader { node: header, data }).header_handle()
+    }
+
+    /// Publish both typed handles from the original allocation. Only whole
+    /// eight-byte units can be addressed with compressed pointers.
+    #[inline]
+    pub fn new_with_data_handles<D: Send + Sync + 'static>(
+        scratch: bool,
+        header: T,
+        data: D,
+    ) -> (P<T>, P<D>) {
+        const {
+            assert!(std::mem::size_of::<D>() != 0);
+            assert!(
+                !cfg!(compressed_ptrs)
+                    || std::mem::offset_of!(WithHeader<T, D>, data).is_multiple_of(8)
+            );
+        }
+        let block = P::new_in(scratch, WithHeader { node: header, data });
+        // Derive the payload handle from the live block and its concrete
+        // layout, before the factory publishes either handle.
         #[cfg(compressed_ptrs)]
-        let ptr = block.0;
+        let ptr = block
+            .0
+            .checked_add(
+                u32::try_from(
+                    std::mem::offset_of!(WithHeader<T, D>, data) >> crate::reserve::UNIT_SHIFT,
+                )
+                .expect("header exceeds the arena reservation"),
+            )
+            .expect("payload outside the arena reservation");
         #[cfg(not(compressed_ptrs))]
-        let ptr = block.0.cast::<T>();
-        P(ptr, std::marker::PhantomData)
+        let ptr = std::ptr::NonNull::from_ref(&block.data);
+        let payload = P(ptr, std::marker::PhantomData);
+        (block.header_handle(), payload)
     }
 
     /// `P::new` in the thread's scratch region if one is entered (`arena::Region::enter_scratch`), even while escaped
@@ -276,7 +321,7 @@ impl<T> P<T> {
             reason = "the mask directly documents the arena's 8-byte alignment invariant"
         )
     )]
-    pub unsafe fn from_arena(r: &T) -> P<T> {
+    unsafe fn from_arena(r: &T) -> P<T> {
         #[cfg(compressed_ptrs)]
         {
             let off = std::ptr::from_ref::<T>(r).addr().wrapping_sub(crate::reserve::base().addr());
@@ -997,44 +1042,6 @@ pub fn alloc_vec<T: Send + 'static>(items: Vec<T>) -> &'static [T] {
         return &[];
     }
     with_arena(|a| a.alloc_vec(items))
-}
-
-/// The current thread's arena position, for discarding a speculative parse (`arena_rewind`).
-#[inline]
-pub fn arena_checkpoint() -> Checkpoint {
-    with_arena(super::arena::Arena::checkpoint)
-}
-
-/// Consume a speculative mark after discarding all references to its allocations.
-///
-/// Only the innermost mark in its original scope can rewind. A changed
-/// chunk, reuse token transfer, registered destructor or pin prevents reclamation.
-///
-/// # Safety
-/// If this mark can rewind, no reference to the discarded storage may remain live,
-/// including a reference protected by an active function call. No handle, cache,
-/// raw pointer or destructor may subsequently access those allocations, even on
-/// another thread. Pin the mark with [`arena_pin`] before publishing any such data,
-/// or drop the checkpoint without rewinding to keep the storage.
-#[inline]
-pub unsafe fn arena_rewind(cp: Checkpoint) {
-    // SAFETY: with_arena selects the current target. The caller has ruled out surviving uses.
-    with_arena(|a| unsafe { arena::rewind(a, cp) });
-}
-
-/// Whether `arena_rewind(cp)` can still reclaim this mark's allocations.
-#[inline]
-pub fn arena_rewindable(cp: &Checkpoint) -> bool {
-    with_arena(|a| a.rewindable_now(cp))
-}
-
-/// Prevents rewinding checkpoints whose allocations have escaped.
-///
-/// Declares that data allocated since the innermost open checkpoint may now be referenced from a structure
-/// that outlives it (a cache, a list that is not rolled back), so no open checkpoint may be rewound.
-#[inline]
-pub fn arena_pin() {
-    arena::pin_checkpoints();
 }
 
 /// Copies a string into the arena.

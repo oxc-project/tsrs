@@ -1,6 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+use tsrs_ast::NodeHandle as _;
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::{

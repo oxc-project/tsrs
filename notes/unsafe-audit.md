@@ -1,5 +1,14 @@
 # unsafe-audit: every unsafe site and lifetime escape, classified
 
+The tables below are the original audit. For the current site list see
+[`unsafe_sites.tsv`](../tools/lint/unsafe_sites.tsv) and the
+[graph migration](safe-storage-migration.md#borrowed-compiler-graphs).
+The old unbounded `P<T>` alias is gone. Both compressed offsets and plain
+pointers now carry a borrow, including handles loaded from shared fields.
+Only the typed handle and publication code can recover one from storage.
+The allocator still has to preserve pointer provenance, alignment and valid
+record layouts. The lifetime checks alone do not establish those properties.
+
 The inventory the soundness tracker (issue #646) asks for: each `unsafe` block, `unsafe fn`, `unsafe impl`,
 `unsafe extern`, `Box::leak`, `Box::from_raw`, `mem::forget`, `transmute` and `assume_static` in
 `{crates,tasks}/*/src` (test files excluded; inline `#[cfg(test)]` modules kept and classed `test`), with a class,

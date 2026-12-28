@@ -25,14 +25,13 @@ histories have independent owners. An update keeps its base graph, and a
 request pins the graph until it exits. Shared parse identities contain
 IDs, so a wire reference need not keep an old compiler graph alive.
 
-The performance goal remains open. In an eight-project comparison, dense
-inline payloads in version 114 reduced the median instruction count by
-0.47% against version 106, peak RSS by 0.02% and elapsed time by 0.56%.
-Against the original compiler, the corresponding medians rose 3.21%, 2.54%
-and 6.22%. The largest RSS increase was 15.24% on vscode. Checking a leaf
-or retiring a checker can release its caches while records borrowed from
-the program graph remain live. The previous region totals omit those
-records.
+In the [full catalog comparison](#version-115-catalog-results), median
+instruction count rose 4.00%, peak RSS rose 1.68% and elapsed time rose
+9.84% against the original compiler. Peak RSS on vscode rose 15.54%. The
+program graph still owns the syntax and binding records of checked leaves.
+Retiring their old scratch regions does not release those records. In
+version 115 retiring a checker released its link tables and caches while
+the program kept its semantic records.
 
 ### Verification of the graph migration
 
@@ -51,6 +50,52 @@ passed all eight record tests with plain pointers. In a separate rustc
 check, all 94 positive and negative examples behaved as expected in each
 pointer mode, including owner drops, borrowed buffers, cross-thread reads
 and writes through shared cells.
+
+### Version 115 catalog results
+
+The catalog runs used the same Apple M3 Max, Rust build settings, release
+symbols and unstripped binaries. I checked the project commits, warmed up
+once per compiler and mode, then interleaved three runs with one checker
+and six with the default checker count. The three compilers rotated through
+all six orders in the parallel runs. I measured retired instructions with
+one checker and peak RSS and elapsed time with the default count using
+`/usr/bin/time -l`. The tables use per-project medians and the median of
+the 22 relative changes. Each set of 726 invocations matched on status,
+full output and diagnostics for each project and checker count.
+
+Each cell gives the original compiler (`9cb24ea7c20d`), the symlink
+cache change (`691077fcd`), and the graph migration (`c6cecef00`) in
+order. Percentages compare the last build with each earlier build.
+
+| Baseline | Instructions | Lower on | Peak RSS | Lower on | Elapsed | Lower on |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original | +4.00% | 3/22 | +1.68% | 9/22 | +9.84% | 1/22 |
+| Version 91 | +2.87% | 0/22 | +2.30% | 0/22 | +4.94% | 0/22 |
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.22 / 70.68 / 72.94 (+3.88% / +3.20%) | 1880.8 / 1840.7 / 2173.0 (+15.54% / +18.05%) | 928.3 / 952.1 / 1024.6 (+10.37% / +7.62%) |
+| xstate-main | 5.38 / 5.42 / 5.60 (+4.13% / +3.21%) | 223.8 / 215.3 / 228.1 (+1.91% / +5.94%) | 116.1 / 121.0 / 127.9 (+10.13% / +5.66%) |
+| webpack | 9.15 / 9.26 / 9.55 (+4.34% / +3.10%) | 442.2 / 426.5 / 430.4 (-2.66% / +0.93%) | 142.8 / 146.4 / 152.7 (+6.87% / +4.24%) |
+| mui-docs | 33.28 / 34.08 / 35.19 (+5.72% / +3.24%) | 1417.6 / 1394.8 / 1416.3 (-0.09% / +1.54%) | 1022.2 / 1068.4 / 1086.8 (+6.32% / +1.73%) |
+| Compiler | 1.49 / 1.50 / 1.54 (+2.75% / +2.71%) | 73.7 / 75.0 / 76.0 (+3.14% / +1.29%) | 62.3 / 61.9 / 64.1 (+2.86% / +3.44%) |
+| Compiler-Unions | 2.53 / 2.48 / 2.52 (-0.39% / +1.76%) | 78.8 / 79.6 / 80.6 (+2.36% / +1.28%) | 89.5 / 92.3 / 95.2 (+6.28% / +3.11%) |
+| cal-diy | 27.25 / 27.50 / 28.36 (+4.08% / +3.12%) | 1549.6 / 1523.5 / 1538.7 (-0.70% / +1.00%) | 635.2 / 658.7 / 695.8 (+9.54% / +5.63%) |
+| formbricks-web | 35.94 / 36.44 / 37.46 (+4.23% / +2.80%) | 1707.5 / 1679.5 / 1768.0 (+3.54% / +5.27%) | 700.2 / 748.7 / 789.4 (+12.74% / +5.43%) |
+| supabase-studio | 39.92 / 40.39 / 41.38 (+3.66% / +2.46%) | 1421.6 / 1393.4 / 1442.7 (+1.48% / +3.54%) | 754.5 / 843.4 / 865.7 (+14.74% / +2.65%) |
+| t3code-server | 30.21 / 30.91 / 31.87 (+5.48% / +3.09%) | 1412.5 / 1388.9 / 1478.1 (+4.64% / +6.42%) | 611.6 / 659.6 / 703.6 (+15.03% / +6.66%) |
+| mikro-orm | 36.83 / 37.34 / 39.22 (+6.50% / +5.05%) | 1447.8 / 1424.9 / 1441.6 (-0.43% / +1.17%) | 563.2 / 612.6 / 655.3 (+16.35% / +6.98%) |
+| next-packages-next | 15.17 / 15.24 / 15.77 (+3.93% / +3.44%) | 580.9 / 559.5 / 569.8 (-1.90% / +1.84%) | 230.7 / 243.3 / 254.9 (+10.51% / +4.80%) |
+| next-root | 16.79 / 16.85 / 17.25 (+2.76% / +2.38%) | 436.2 / 417.6 / 467.1 (+7.10% / +11.88%) | 392.2 / 393.5 / 407.9 (+3.99% / +3.66%) |
+| storybook | 8.61 / 8.83 / 9.01 (+4.63% / +2.03%) | 424.8 / 414.4 / 417.8 (-1.65% / +0.82%) | 168.4 / 173.2 / 180.9 (+7.46% / +4.45%) |
+| nuxt | 8.79 / 8.81 / 9.02 (+2.56% / +2.34%) | 423.6 / 407.7 / 420.5 (-0.72% / +3.14%) | 186.6 / 195.3 / 203.4 (+9.00% / +4.11%) |
+| playwright | 6.51 / 6.55 / 6.75 (+3.71% / +3.01%) | 399.5 / 393.9 / 399.0 (-0.14% / +1.29%) | 120.4 / 127.3 / 137.5 (+14.18% / +7.97%) |
+| drizzle-orm | 1.54 / 1.51 / 1.53 (-0.39% / +1.24%) | 93.1 / 91.6 / 94.9 (+1.88% / +3.59%) | 45.6 / 45.6 / 48.0 (+5.37% / +5.19%) |
+| typeorm | 6.86 / 6.86 / 7.04 (+2.62% / +2.62%) | 226.5 / 226.3 / 231.5 (+2.21% / +2.28%) | 169.3 / 174.2 / 176.5 (+4.27% / +1.35%) |
+| date-fns | 3.13 / 2.89 / 2.90 (-7.50% / +0.40%) | 133.4 / 133.7 / 136.8 (+2.59% / +2.33%) | 133.0 / 116.8 / 118.2 (-11.12% / +1.19%) |
+| opencode-core | 21.79 / 22.12 / 22.71 (+4.24% / +2.69%) | 1613.4 / 1565.3 / 1611.4 (-0.12% / +2.94%) | 831.1 / 858.6 / 915.7 (+10.18% / +6.65%) |
+| lobehub | 153.68 / 156.71 / 161.32 (+4.97% / +2.94%) | 5720.7 / 5680.3 / 5756.5 (+0.63% / +1.34%) | 3823.1 / 4061.2 / 4267.9 (+11.63% / +5.09%) |
+| sentry | 72.94 / 73.88 / 76.20 (+4.47% / +3.14%) | 1911.2 / 1883.7 / 2051.5 (+7.34% / +8.91%) | 1126.6 / 1182.7 / 1254.2 (+11.33% / +6.05%) |
 
 ## Earlier comparisons
 

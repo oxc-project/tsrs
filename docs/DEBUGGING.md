@@ -484,6 +484,10 @@ walk to reach an entry computes it as `hasMatchingRecursionIdentity` would.
 
 ## Freeing checked leaf files: `TSRS_FREE_LEAVES`
 
+> The [graph migration](../notes/safe-storage-migration.md#borrowed-compiler-graphs) changed the ownership of these records.
+> The switches below still select and track leaves. Region byte counts exclude syntax and binder records that the
+> program graph keeps alive. The savings and poison behavior below describe the earlier region allocator.
+
 In both modes, a CLI `--noEmit` check with a checker upper bound of at most 16 (`MAX_DEFAULT_CHECKERS`: above that
 it costs vscode 2.4-3.9% wall time, so it is off unless `TSRS_FREE_LEAVES=1`; notes/mem-leaf-regions-cost.md) parses each TypeScript
 root file whose path predicts a leaf (tests, specs, stories, mocks: `PREDICTED_LEAF_PATTERNS`) into a region of its

@@ -10,7 +10,7 @@ conformance suite gives byte-identical pass/fail lists in the same wall time. `l
 (`cargo test`) cuts
 its edit rebuild from 13.9 s to 5.2 s. Performance numbers still come from `release`.
 
-## 2026-12-28: `dev` is optimized again
+## 2026-12-28: `dev` is optimized again, now at opt-level 1
 
 #733 returned `dev` to Cargo's defaults (opt-level 0), so the loop no longer had the numbers in this note: the suite
 took 157 s and six slow tests exceeded the 20 s limit. Measured on a 10-core arm64 macOS host, rustc 1.101, tsrs +
@@ -24,6 +24,9 @@ tsrs-test, one run each, edits as below (the first edit also fills the increment
 
 Passes are 14,127, 14,133 and 14,133; the six are the timeouts. The Node API client and parity suites, which CI runs
 on a `dev` build, took 103 s at opt-level 0 and 31 s at 1, with 1,178 passes both times.
+
+Before #733 `dev` was at opt-level 3. Level 1 builds faster and the suite takes about as long. A clean build of every
+test binary (`cargo test --no-run`) takes 61 s at level 1 against 39 s at 0.
 
 ## Host and method
 

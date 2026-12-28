@@ -45,9 +45,9 @@ impl<A, B> PointerPair<A, B> {
             return Self::Direct(None);
         };
         if ptr.addr() & 1 == 0 {
-            Self::Direct(Some(P(raw.cast(), std::marker::PhantomData)))
+            Self::Direct(Some(super::ArenaPtr(raw.cast(), std::marker::PhantomData)))
         } else {
-            Self::Indirect(P(raw.cast(), std::marker::PhantomData))
+            Self::Indirect(super::ArenaPtr(raw.cast(), std::marker::PhantomData))
         }
     }
 }

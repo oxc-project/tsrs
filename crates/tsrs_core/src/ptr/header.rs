@@ -59,8 +59,8 @@ impl<T> HeaderLink<T> {
     fn unpack(ptr: *mut ()) -> Self {
         let metadata = (ptr.addr() >> Self::PARENT_BITS) as u32;
         let target = ptr.map_addr(|addr| (addr & ((1 << Self::PARENT_BITS) - 1)) << 3);
-        let parent =
-            std::ptr::NonNull::new(target.cast::<T>()).map(|p| P(p, std::marker::PhantomData));
+        let parent = std::ptr::NonNull::new(target.cast::<T>())
+            .map(|p| super::ArenaPtr(p, std::marker::PhantomData));
         Self { parent, metadata }
     }
 }

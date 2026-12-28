@@ -71,9 +71,9 @@ impl<A, B, const BIT: u32> TaggedLink<A, B, BIT> {
         {
             let ptr = std::num::NonZeroU32::new((self.word >> 32) as u32);
             if self.word as u32 & BIT == 0 {
-                PointerPair::Direct(ptr.map(|p| P(p, std::marker::PhantomData)))
+                PointerPair::Direct(ptr.map(|p| super::ArenaPtr(p, std::marker::PhantomData)))
             } else {
-                PointerPair::Indirect(P(
+                PointerPair::Indirect(super::ArenaPtr(
                     ptr.expect("record link is nonnull"),
                     std::marker::PhantomData,
                 ))

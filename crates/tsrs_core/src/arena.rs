@@ -40,6 +40,31 @@ const MAX_CHUNK: usize = 64 << 20;
 /// Fill byte for freed and rewound memory in poison mode (and in debug builds).
 const POISON: u8 = 0xA5;
 
+/// The layout `P::new` allocates for a `T`. Compressed handles count 8-byte units, so every `P` target is 8-aligned
+/// and padded to a whole number of units.
+#[inline]
+const fn p_layout<T>() -> std::alloc::Layout {
+    let l = std::alloc::Layout::new::<T>();
+    if cfg!(compressed_ptrs) {
+        match l.align_to(8) {
+            Ok(l) => l.pad_to_align(),
+            Err(_) => panic!("layout"),
+        }
+    } else {
+        l
+    }
+}
+
+/// A fresh, aligned region or thread allocation. Only `write_value` constructs it.
+pub(crate) struct Allocation<'a, T>(&'a T);
+
+impl<'a, T> Allocation<'a, T> {
+    #[inline]
+    pub(crate) fn get(self) -> &'a T {
+        self.0
+    }
+}
+
 pub struct Arena {
     /// Bump finger in the current chunk (allocation moves it down towards `start`; in a region, up towards `end`).
     ptr: Cell<*mut u8>,
@@ -510,17 +535,25 @@ impl Arena {
     /// Reborrowing an intermediate mutable reference separately for each can
     /// invalidate the drop entry when an interior field is written.
     #[inline]
-    pub(crate) fn alloc_with<T: Send + 'static>(&self, layout: Layout, value: T) -> &T {
-        debug_assert!(
-            layout.size() >= std::mem::size_of::<T>()
-                && layout.align() >= std::mem::align_of::<T>()
-        );
-        let p = self.alloc_value::<T>(layout);
+    pub(crate) fn allocate<T: Send + 'static>(&self, value: T) -> Allocation<'_, T> {
+        self.write_value(value, |ptr| self.track_drop(ptr, 1))
+    }
+
+    /// A copied record can contain shorter borrows. It has no destructor
+    /// that could use them after the caller stops borrowing the region.
+    #[inline]
+    fn allocate_copy<T: Copy>(&self, value: T) -> Allocation<'_, T> {
+        self.write_value(value, |_| {})
+    }
+
+    #[inline]
+    fn write_value<T>(&self, value: T, register: impl FnOnce(*mut T)) -> Allocation<'_, T> {
+        let p = self.alloc_value::<T>(p_layout::<T>());
         // SAFETY: fresh, aligned, exclusively owned memory for one `T`.
         unsafe {
             p.as_ptr().write(value);
-            self.track_drop(p.as_ptr(), 1);
-            &*p.as_ptr()
+            register(p.as_ptr());
+            Allocation(&*p.as_ptr())
         }
     }
 
@@ -979,6 +1012,46 @@ unsafe impl Sync for RegionInner {}
 #[derive(Clone)]
 pub struct Region(Arc<RegionInner>);
 
+/// Direct allocation into a borrowed region. Holding the guard serializes
+/// allocation and leaves the thread's other allocation targets unchanged.
+pub struct RegionAllocator<'owner> {
+    arena: &'owner Arena,
+    _entered: EnteredRegion,
+}
+
+impl<'owner> RegionAllocator<'owner> {
+    /// Store a value and register its destructor for the end of the region.
+    #[inline]
+    pub fn alloc<T: Send + 'static>(&self, value: T) -> crate::ArenaPtr<'owner, T> {
+        crate::ArenaPtr::from_allocation(self.arena.allocate(value))
+    }
+
+    /// Store a record whose fields may borrow other values for this lifetime.
+    #[inline]
+    pub fn alloc_copy<T: Copy + 'owner>(&self, value: T) -> crate::ArenaPtr<'owner, T> {
+        crate::ArenaPtr::from_allocation(self.arena.allocate_copy(value))
+    }
+
+    /// Copy the elements. Only the region and references in the elements
+    /// need to outlive the result.
+    #[inline]
+    pub fn alloc_slice<T: Copy + 'owner>(&self, items: &[T]) -> &'owner [T] {
+        if items.is_empty() { &[] } else { self.arena.alloc_slice_copy(items) }
+    }
+
+    /// Transfer ownership of every element to the region's drop list.
+    #[inline]
+    pub fn alloc_vec<T: Send + 'static>(&self, items: Vec<T>) -> &'owner [T] {
+        if items.is_empty() { &[] } else { self.arena.alloc_vec(items) }
+    }
+
+    /// Copy text into the region.
+    #[inline]
+    pub fn alloc_str(&self, text: &str) -> &'owner str {
+        if text.is_empty() { "" } else { self.arena.alloc_str(text) }
+    }
+}
+
 /// A cache can remember a region without keeping its allocations alive.
 /// Upgrading checks the original owner even if its storage has been reused.
 #[derive(Clone)]
@@ -991,6 +1064,13 @@ impl WeakRegion {
 }
 
 impl Region {
+    /// Borrow this region for allocation. Handles remain usable after the
+    /// guard is dropped, for as long as the region stays borrowed.
+    pub fn allocator(&self) -> RegionAllocator<'_> {
+        let entered = EnteredRegion::new(self);
+        RegionAllocator { arena: &self.0.arena, _entered: entered }
+    }
+
     pub fn weak(&self) -> WeakRegion {
         WeakRegion(self.downgrade())
     }

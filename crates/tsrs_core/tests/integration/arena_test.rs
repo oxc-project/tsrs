@@ -1,6 +1,59 @@
 use tsrs_core::P;
 use tsrs_core::ptr::{allocated_here, keep_for_reuse, take_for_reuse};
 
+#[test]
+fn borrowed_region_allocations_survive_the_guard_and_ignore_other_targets() {
+    use std::sync::Arc;
+    use tsrs_core::{ArenaPtr, SharedCell, arena::Region};
+
+    let backing = String::from("borrowed");
+    let count = Arc::new(());
+    let owner = Region::new(4096);
+    let other = Region::new_scratch(4096);
+    let _scratch = other.enter_scratch();
+    let (record, values, moved) = {
+        let allocator = owner.allocator();
+        let text = allocator.alloc_str(&format!("{backing} text"));
+        let node = allocator.alloc_copy((text, backing.as_str()));
+        let record = allocator.alloc_copy(node);
+        let values = allocator.alloc_slice(&[node, node]);
+        let moved = allocator.alloc_vec(vec![Arc::clone(&count), Arc::clone(&count)]);
+        let _owned = allocator.alloc(Arc::clone(&count));
+        (record, values, moved)
+    };
+    assert_eq!(size_of::<ArenaPtr<'_, u32>>(), size_of::<P<u32>>());
+    assert_eq!(size_of::<Option<ArenaPtr<'_, u32>>>(), size_of::<P<u32>>());
+    assert_eq!(Arc::strong_count(&count), 4);
+    assert!(Region::containing(record.addr()).unwrap().ptr_eq(&owner));
+    assert!(!allocated_here(record));
+    assert_eq!(**record, ("borrowed text", "borrowed"));
+    assert_eq!(values, [*record, *record]);
+    assert!(Arc::ptr_eq(&moved[0], &count));
+    let slot = SharedCell::new(Some(*record));
+    assert_eq!(slot.replace(None), Some(values[0]));
+    assert_eq!(slot.get(), None);
+    drop(owner);
+    assert_eq!(Arc::strong_count(&count), 1);
+}
+
+#[test]
+fn borrowed_region_handles_can_cross_scoped_worker_threads() {
+    use tsrs_core::arena::Region;
+
+    let owner = Region::new_scratch(4096);
+    let initial = owner.allocator().alloc(42u32);
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(|| {
+            let allocator = owner.allocator();
+            let _growth = allocator.alloc_slice(&[0u8; 8192]);
+            allocator.alloc_copy((initial, *initial + 1))
+        });
+        let result = worker.join().unwrap();
+        assert_eq!(result.0, initial);
+        assert_eq!(result.1, 43);
+    });
+}
+
 fn poison_mode() -> bool {
     std::env::var_os("TSRS_ARENA_POISON").is_some_and(|v| v == "1")
 }

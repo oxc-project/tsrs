@@ -1,4 +1,7 @@
-//! Go-style heap pointers for the port.
+//! Borrowed arena handles and Go-style heap pointers for the port.
+//!
+//! The direct allocator ties every copy of an `ArenaPtr` to the region it borrows.
+//! The older P alias still relies on external ownership for thread-selected allocations.
 //!
 //! The Go compiler is a graph of long-lived, mutually referencing, identity-compared
 //! heap objects (nodes, symbols, types, links). `P<T>` is a copyable handle.
@@ -98,7 +101,7 @@ fn with_arena<R>(f: impl FnOnce(&'static Arena) -> R) -> R {
 
 /// Test where a live value was allocated before caching it locally.
 #[inline]
-pub fn allocated_here<T>(value: P<T>) -> bool {
+pub fn allocated_here<T>(value: ArenaPtr<'_, T>) -> bool {
     with_arena(|a| a.owns(value.addr()))
 }
 
@@ -158,21 +161,6 @@ fn with_scratch_arena<R>(f: impl FnOnce(&'static Arena) -> R) -> R {
     f(unsafe { &*s })
 }
 
-/// The layout `P::new` allocates for a `T`. Compressed handles count 8-byte units, so every `P` target is 8-aligned
-/// and padded to a whole number of units.
-#[inline]
-const fn p_layout<T>() -> std::alloc::Layout {
-    let l = std::alloc::Layout::new::<T>();
-    if cfg!(compressed_ptrs) {
-        match l.align_to(8) {
-            Ok(l) => l.pad_to_align(),
-            Err(_) => panic!("layout"),
-        }
-    } else {
-        l
-    }
-}
-
 /// The arena value `offset` bytes from `r`, in the same arena allocation: a node's or a type's data struct
 /// after its header, the header before it, or (offset 0) the struct whose first field `r` is.
 ///
@@ -194,20 +182,23 @@ pub unsafe fn arena_neighbor<T: ?Sized, U>(r: &T, offset: isize) -> &U {
     }
 }
 
-/// Pointer to an arena value. Never null; use `Option<P<T>>` for Go's nil-able pointers
-/// (it is pointer-sized).
-///
-/// In plain-pointer mode the handle preserves the allocation's pointer provenance.
-/// `get` and `Deref` borrow the referent through the handle.
+/// A handle borrowing its allocation's owner. Copies carry the same lifetime.
+/// The representation retains pointer provenance on plain-pointer targets.
 #[cfg(not(compressed_ptrs))]
 #[repr(transparent)]
-pub struct P<T: ?Sized + 'static>(std::ptr::NonNull<T>, std::marker::PhantomData<&'static T>);
+pub struct ArenaPtr<'owner, T: ?Sized>(std::ptr::NonNull<T>, std::marker::PhantomData<&'owner T>);
 
 /// Handle of an arena value: its offset from `reserve::base()` in 8-byte units (notes/mem-pointer-compression.md).
 /// Never 0; `Option<P<T>>` is 4 bytes too.
 #[cfg(compressed_ptrs)]
 #[repr(transparent)]
-pub struct P<T: ?Sized + 'static>(std::num::NonZeroU32, std::marker::PhantomData<&'static T>);
+pub struct ArenaPtr<'owner, T: ?Sized>(std::num::NonZeroU32, std::marker::PhantomData<&'owner T>);
+
+/// The existing compiler graph still selects its owner through the thread's
+/// allocation target. Its callers must keep that target alive for all uses.
+///
+/// New region clients use the lifetime returned by `Region::allocator`.
+pub type P<T> = ArenaPtr<'static, T>;
 
 /// The allocation behind `P::new_with_data`. Its header starts at the block
 /// address. The public payload field lets callers compute its aligned offset.
@@ -225,7 +216,7 @@ impl<H, D> P<WithHeader<H, D>> {
         let ptr = self.0;
         #[cfg(not(compressed_ptrs))]
         let ptr = self.0.cast::<H>();
-        P(ptr, std::marker::PhantomData)
+        ArenaPtr(ptr, std::marker::PhantomData)
     }
 }
 
@@ -235,11 +226,7 @@ impl<T: Send> P<T> {
     /// still exist. Keep its owner alive for every use of the result.
     #[inline]
     pub fn new(value: T) -> P<T> {
-        with_arena(|a| {
-            let r = a.alloc_with(p_layout::<T>(), value);
-            // SAFETY: a fresh block of the current arena, laid out by `p_layout`.
-            unsafe { P::from_arena(r) }
-        })
+        with_arena(|a| ArenaPtr::from_allocation(a.allocate(value)))
     }
 
     /// Allocate and register the whole record for destruction, exposing only its header.
@@ -284,7 +271,7 @@ impl<T: Send> P<T> {
             .expect("payload outside the arena reservation");
         #[cfg(not(compressed_ptrs))]
         let ptr = std::ptr::NonNull::from_ref(&block.data);
-        let payload = P(ptr, std::marker::PhantomData);
+        let payload = ArenaPtr(ptr, std::marker::PhantomData);
         (block.header_handle(), payload)
     }
 
@@ -292,11 +279,7 @@ impl<T: Send> P<T> {
     /// from it: for values known to die with the scratch region (a node builder call's state, emit's nodes).
     #[inline]
     pub fn new_scratch(value: T) -> P<T> {
-        with_scratch_arena(|a| {
-            let r = a.alloc_with(p_layout::<T>(), value);
-            // SAFETY: a fresh block of the arena, laid out by `p_layout`.
-            unsafe { P::from_arena(r) }
-        })
+        with_scratch_arena(|a| ArenaPtr::from_allocation(a.allocate(value)))
     }
 
     /// `P::new` or `P::new_scratch`.
@@ -306,13 +289,8 @@ impl<T: Send> P<T> {
     }
 }
 
-impl<T> P<T> {
-    /// `from_static` without its compressed-mode check, for hot paths whose reference is known to come from the arena.
-    ///
-    /// # Safety
-    /// `r` must be an 8-aligned object in the arena: a block allocated with `p_layout` (`P::new`, `alloc`), or a view
-    /// of one that starts 8-aligned inside it. The handle does not extend the borrow or
-    /// keep a region alive. Its arena storage must remain valid for every use of the handle.
+impl<'owner, T> ArenaPtr<'owner, T> {
+    /// Only the arena can produce this aligned allocation.
     #[inline]
     #[cfg_attr(
         compressed_ptrs,
@@ -321,18 +299,18 @@ impl<T> P<T> {
             reason = "the mask directly documents the arena's 8-byte alignment invariant"
         )
     )]
-    unsafe fn from_arena(r: &T) -> P<T> {
+    pub(crate) fn from_allocation(block: arena::Allocation<'owner, T>) -> Self {
+        let r = block.get();
         #[cfg(compressed_ptrs)]
         {
             let off = std::ptr::from_ref::<T>(r).addr().wrapping_sub(crate::reserve::base().addr());
             debug_assert!(
-                (crate::reserve::RESERVE_START..crate::reserve::RESERVE).contains(&off)
-                    && off & 7 == 0,
-                "P::from_arena outside the arena"
+                off < crate::reserve::RESERVE && off & 7 == 0 && off != 0,
+                "arena allocation outside the reservation"
             );
-            // SAFETY: `r` is an arena object (this function's contract), and the reservation's first granule is never
-            // handed out, so its handle is not 0.
-            P(
+            // SAFETY: Allocation is constructed by Arena::write_value with p_layout alignment.
+            // The reserved range excludes the first granule from allocation.
+            ArenaPtr(
                 unsafe {
                     std::num::NonZeroU32::new_unchecked((off >> crate::reserve::UNIT_SHIFT) as u32)
                 },
@@ -340,9 +318,11 @@ impl<T> P<T> {
             )
         }
         #[cfg(not(compressed_ptrs))]
-        P(std::ptr::NonNull::from_ref(r), std::marker::PhantomData)
+        ArenaPtr(std::ptr::NonNull::from_ref(r), std::marker::PhantomData)
     }
+}
 
+impl<T> P<T> {
     /// A pointer to an arena object (`P::get` of a live `P`, an object made with `alloc`, or a view of one that
     /// starts 8-aligned inside it). In compressed mode this is checked: anything outside the arena range (a static,
     /// a heap object) or not 8-aligned panics.
@@ -367,7 +347,7 @@ impl<T> P<T> {
         {
             return None;
         }
-        Some(P(
+        Some(ArenaPtr(
             std::num::NonZeroU32::new((off >> crate::reserve::UNIT_SHIFT) as u32)?,
             std::marker::PhantomData,
         ))
@@ -388,7 +368,7 @@ fn from_static_failed(ty: &str, addr: usize) -> ! {
 impl<T: ?Sized> P<T> {
     #[inline]
     pub const fn from_static(r: &'static T) -> P<T> {
-        P(std::ptr::NonNull::from_ref(r), std::marker::PhantomData)
+        ArenaPtr(std::ptr::NonNull::from_ref(r), std::marker::PhantomData)
     }
 
     /// Plain pointers can represent any static reference.
@@ -397,7 +377,10 @@ impl<T: ?Sized> P<T> {
     pub const fn try_from_static(r: &'static T) -> Option<P<T>> {
         Some(Self::from_static(r))
     }
+}
 
+#[cfg(not(compressed_ptrs))]
+impl<T: ?Sized> ArenaPtr<'_, T> {
     /// Borrow the value through this handle.
     #[inline]
     pub fn get(&self) -> &T {
@@ -421,7 +404,7 @@ impl<T: ?Sized> P<T> {
 }
 
 #[cfg(compressed_ptrs)]
-impl<T: ?Sized> P<T> {
+impl<T: ?Sized> ArenaPtr<'_, T> {
     /// Borrow the value through this handle.
     #[inline]
     pub fn get(&self) -> &T
@@ -473,7 +456,7 @@ pub fn key_to_usize(key: PKey) -> usize {
     }
 }
 
-impl<T: ?Sized> P<T> {
+impl<T: ?Sized> ArenaPtr<'_, T> {
     /// Nonzero identity for tables keyed by object. Equality and hashing agree with `P`.
     #[inline]
     pub fn key(self) -> PKey {
@@ -485,27 +468,27 @@ impl<T: ?Sized> P<T> {
 
     /// `key` of an optional pointer, 0 for `None`.
     #[inline]
-    pub fn key_opt(p: Option<P<T>>) -> PKey {
-        p.map_or(0, P::key)
+    pub fn key_opt(p: Option<Self>) -> PKey {
+        p.map_or(0, Self::key)
     }
 
     /// `to_bits` of an optional pointer, 0 for `None`.
     #[inline]
-    pub fn to_bits_opt(p: Option<P<T>>) -> usize {
-        p.map_or(0, P::to_bits)
+    pub fn to_bits_opt(p: Option<Self>) -> usize {
+        p.map_or(0, Self::to_bits)
     }
 }
 
-impl<T: ?Sized> Clone for P<T> {
+impl<T: ?Sized> Clone for ArenaPtr<'_, T> {
     #[inline]
     fn clone(&self) -> Self {
         *self
     }
 }
-impl<T: ?Sized> Copy for P<T> {}
+impl<T: ?Sized> Copy for ArenaPtr<'_, T> {}
 
 #[cfg(not(compressed_ptrs))]
-impl<T: ?Sized> Deref for P<T> {
+impl<T: ?Sized> Deref for ArenaPtr<'_, T> {
     type Target = T;
     #[inline]
     fn deref(&self) -> &T {
@@ -514,7 +497,7 @@ impl<T: ?Sized> Deref for P<T> {
 }
 
 #[cfg(compressed_ptrs)]
-impl<T> Deref for P<T> {
+impl<T> Deref for ArenaPtr<'_, T> {
     type Target = T;
     #[inline]
     fn deref(&self) -> &T {
@@ -523,22 +506,22 @@ impl<T> Deref for P<T> {
 }
 
 #[cfg(not(compressed_ptrs))]
-impl<T: ?Sized> PartialEq for P<T> {
+impl<T: ?Sized> PartialEq for ArenaPtr<'_, T> {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
         self.addr() == other.addr()
     }
 }
 #[cfg(compressed_ptrs)]
-impl<T: ?Sized> PartialEq for P<T> {
+impl<T: ?Sized> PartialEq for ArenaPtr<'_, T> {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
         self.0 == other.0
     }
 }
-impl<T: ?Sized> Eq for P<T> {}
+impl<T: ?Sized> Eq for ArenaPtr<'_, T> {}
 
-impl<T: ?Sized> Hash for P<T> {
+impl<T: ?Sized> Hash for ArenaPtr<'_, T> {
     #[inline]
     fn hash<H: Hasher>(&self, state: &mut H) {
         #[cfg(not(compressed_ptrs))]
@@ -548,13 +531,13 @@ impl<T: ?Sized> Hash for P<T> {
     }
 }
 
-impl<T: ?Sized> PartialOrd for P<T> {
+impl<T: ?Sized> PartialOrd for ArenaPtr<'_, T> {
     #[inline]
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
 }
-impl<T: ?Sized> Ord for P<T> {
+impl<T: ?Sized> Ord for ArenaPtr<'_, T> {
     #[inline]
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         #[cfg(not(compressed_ptrs))]
@@ -566,7 +549,7 @@ impl<T: ?Sized> Ord for P<T> {
 
 /// Prints the address (the handle in compressed mode) only: arena graphs are cyclic, so a structural Debug would
 /// recurse forever.
-impl<T: ?Sized> fmt::Debug for P<T> {
+impl<T: ?Sized> fmt::Debug for ArenaPtr<'_, T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         #[cfg(not(compressed_ptrs))]
         return write!(f, "P({:#x})", self.addr());
@@ -578,10 +561,10 @@ impl<T: ?Sized> fmt::Debug for P<T> {
 // SAFETY: a plain handle permits shared access to T, just like &T.
 // Compressed handles derive these bounds from PhantomData<&T>.
 #[cfg(not(compressed_ptrs))]
-unsafe impl<T: ?Sized + Sync> Send for P<T> {}
+unsafe impl<T: ?Sized + Sync> Send for ArenaPtr<'_, T> {}
 // SAFETY: the same shared access bound as for Send.
 #[cfg(not(compressed_ptrs))]
-unsafe impl<T: ?Sized + Sync> Sync for P<T> {}
+unsafe impl<T: ?Sized + Sync> Sync for ArenaPtr<'_, T> {}
 
 /// A pointer to a `static` with `P`'s identity semantics (eq / hash / order by address): for Go package-level
 /// `*T` variables such as the emit helpers, which a compressed `P` cannot point to.
@@ -895,25 +878,25 @@ mod pair;
 pub use pair::PointerPair;
 
 #[cfg(compressed_ptrs)]
-shared_pointer!([<T>] P<T>, std::sync::atomic::AtomicU32,
+shared_pointer!([<'owner, T>] ArenaPtr<'owner, T>, std::sync::atomic::AtomicU32,
     |p| p.0.get(),
-    |bits| P(std::num::NonZeroU32::new(bits).expect("nonzero handle"), std::marker::PhantomData)
+    |bits| ArenaPtr(std::num::NonZeroU32::new(bits).expect("nonzero handle"), std::marker::PhantomData)
 );
 #[cfg(compressed_ptrs)]
-shared_pointer!([<T>] Option<P<T>>, std::sync::atomic::AtomicU32,
+shared_pointer!([<'owner, T>] Option<ArenaPtr<'owner, T>>, std::sync::atomic::AtomicU32,
     |p| p.map_or(0, |p| p.0.get()),
-    |bits| std::num::NonZeroU32::new(bits).map(|p| P(p, std::marker::PhantomData))
+    |bits| std::num::NonZeroU32::new(bits).map(|p| ArenaPtr(p, std::marker::PhantomData))
 );
 
 #[cfg(not(compressed_ptrs))]
-shared_pointer!([<T>] P<T>, std::sync::atomic::AtomicPtr<T>,
+shared_pointer!([<'owner, T>] ArenaPtr<'owner, T>, std::sync::atomic::AtomicPtr<T>,
     |p| p.0.as_ptr(),
-    |ptr| P(std::ptr::NonNull::new(ptr).expect("nonnull handle"), std::marker::PhantomData)
+    |ptr| ArenaPtr(std::ptr::NonNull::new(ptr).expect("nonnull handle"), std::marker::PhantomData)
 );
 #[cfg(not(compressed_ptrs))]
-shared_pointer!([<T>] Option<P<T>>, std::sync::atomic::AtomicPtr<T>,
+shared_pointer!([<'owner, T>] Option<ArenaPtr<'owner, T>>, std::sync::atomic::AtomicPtr<T>,
     |p| p.map_or(std::ptr::null_mut(), |p| p.0.as_ptr()),
-    |ptr| std::ptr::NonNull::new(ptr).map(|p| P(p, std::marker::PhantomData))
+    |ptr| std::ptr::NonNull::new(ptr).map(|p| ArenaPtr(p, std::marker::PhantomData))
 );
 
 #[cfg(target_pointer_width = "64")]
@@ -1067,7 +1050,7 @@ pub fn alloc_str_scratch(s: &str) -> &'static str {
 /// Allocates a plain `&'static T` (for values that do not need pointer identity semantics).
 #[inline]
 pub fn alloc<T: Send + 'static>(value: T) -> &'static T {
-    with_arena(|a| a.alloc_with(p_layout::<T>(), value))
+    with_arena(|a| a.allocate(value).get())
 }
 
 /// Bytes in use in the current allocation target (the thread's arena or an entered region), for measurements.

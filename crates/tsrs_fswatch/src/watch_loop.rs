@@ -9,21 +9,26 @@ use rustix::io::{self, Errno};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::sync::{Arc, Condvar, Mutex};
 
-#[derive(Default)]
-pub struct WatchLoop {
-    current: Mutex<Option<Arc<Descriptors>>>,
+pub struct WatchLoop<Q> {
+    current: Mutex<Option<Arc<Descriptors<Q>>>>,
     ended: Condvar,
 }
 
-struct Descriptors {
-    queue: OwnedFd,
+struct Descriptors<Q> {
+    queue: Q,
     read: OwnedFd,
     write: OwnedFd,
 }
 
-struct Running<'a>(&'a WatchLoop);
+impl<Q> Default for WatchLoop<Q> {
+    fn default() -> Self {
+        Self { current: Mutex::new(None), ended: Condvar::new() }
+    }
+}
 
-impl Drop for Running<'_> {
+struct Running<'a, Q>(&'a WatchLoop<Q>);
+
+impl<Q> Drop for Running<'_, Q> {
     fn drop(&mut self) {
         // The loop's local Arc is gone. Close the descriptors before
         // waking anyone waiting for shutdown, including on a poll error.
@@ -33,12 +38,12 @@ impl Drop for Running<'_> {
     }
 }
 
-impl WatchLoop {
+impl<Q> WatchLoop<Q> {
     pub fn run(
         &self,
-        queue: OwnedFd,
+        queue: Q,
         (read, write): (OwnedFd, OwnedFd),
-        poll: impl FnOnce(BorrowedFd<'_>, BorrowedFd<'_>) -> Result<(), Error>,
+        poll: impl FnOnce(&Q, BorrowedFd<'_>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let mut slot = self.current.lock().unwrap();
         if slot.is_some() {
@@ -49,16 +54,16 @@ impl WatchLoop {
         let descriptors = Arc::new(Descriptors { queue, read, write });
         *slot = Some(Arc::clone(&descriptors));
         drop(slot);
-        poll(descriptors.queue.as_fd(), descriptors.read.as_fd())
+        poll(&descriptors.queue, descriptors.read.as_fd())
     }
 
     pub fn with_queue<T>(
         &self,
-        operation: impl FnOnce(BorrowedFd<'_>) -> io::Result<T>,
-    ) -> io::Result<T> {
+        operation: impl FnOnce(&Q) -> Result<T, Error>,
+    ) -> Result<T, Error> {
         let slot = self.current.lock().unwrap();
-        let descriptors = slot.as_ref().ok_or(Errno::BADF)?;
-        operation(descriptors.queue.as_fd())
+        let descriptors = slot.as_ref().ok_or_else(|| Error::from_errno(libc::EBADF))?;
+        operation(&descriptors.queue)
     }
 
     pub fn shutdown(&self) {

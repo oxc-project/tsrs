@@ -1,6 +1,7 @@
 // kqueue_test.go, and a tsrs-only check that closing a watch or shutting the backend down closes only the
 // descriptors its entries own now, never a number an unrelated file reused.
 
+use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent};
 use std::cell::RefCell;
 use std::io::Write;
 use std::os::fd::{AsRawFd, IntoRawFd, OwnedFd};
@@ -32,8 +33,8 @@ fn is_open(fd: i32) -> bool {
 }
 
 fn insert_watch(backend: &KqueueBackend, watch: &Arc<DirWatch>, map_id: EntriesID) -> i32 {
-    let owned = open_fd();
-    let fd = owned.as_raw_fd();
+    let owner = open_fd();
+    let fd = owner.as_raw_fd();
     let path = watch.dir.clone();
     let mut st = backend.mu.lock().unwrap();
     st.entry_maps.insert(
@@ -44,7 +45,7 @@ fn insert_watch(backend: &KqueueBackend, watch: &Arc<DirWatch>, map_id: EntriesI
                 path: path.clone(),
                 watch_path: path.clone(),
                 is_dir: false,
-                state: Some(fd),
+                state: Some(owner),
                 identity: KqueueIdentity::default(),
             },
         )]),
@@ -97,25 +98,25 @@ fn closing_watches_owns_only_current_entry_descriptors() {
         let backend = new_kqueue_backend();
         let old_fd = insert_watch(&backend, &watch, 1);
         backend.mu.lock().unwrap().close_entry_locked(1, &watch.dir);
-        // Not owned here, so that a wrong close fails the assertion below and not this test's own close.
-        let sentinel = open_fd().into_raw_fd();
-        assert_eq!(sentinel, old_fd, "the unrelated file must reuse the closed descriptor");
-        let replacement_fd = open_fd();
-        let replacement = replacement_fd.as_raw_fd();
+        let sentinel = open_fd();
+        assert_eq!(
+            sentinel.as_raw_fd(),
+            old_fd,
+            "the unrelated file must reuse the closed descriptor"
+        );
+        let owner = open_fd();
+        let replacement = owner.as_raw_fd();
         {
             let mut st = backend.mu.lock().unwrap();
-            st.set_entry_state(1, &watch.dir, Some(replacement));
-            st.fd_to_entry.insert(
-                replacement,
-                WatchedFd { fd: replacement_fd, entries: 1, path: watch.dir.clone() },
-            );
+            st.entry_maps.get_mut(&1).unwrap().get_mut(&watch.dir).unwrap().state = Some(owner);
+            st.fd_to_entry.insert(replacement, (1, watch.dir.clone()));
         }
         if shutdown {
             backend.close_subscriptions();
         } else {
             backend.close_watch(&watch).unwrap();
         }
-        let sentinel_open = is_open(sentinel);
+        let sentinel_open = is_open(sentinel.as_raw_fd());
         let replacement_open = is_open(replacement);
         ownership_results.push((shutdown, sentinel_open, replacement_open));
     }
@@ -198,11 +199,11 @@ fn handles_keep_the_local_watcher_alive_until_the_last_drop() {
     drop(watcher);
     first.close().unwrap();
     drop(first);
-    assert!(backend.kq.load(Ordering::SeqCst) >= 0);
+    backend.register(&[]).unwrap();
     second.close().unwrap();
     second.close().unwrap();
     drop(second);
-    assert_eq!(backend.kq.load(Ordering::SeqCst), -1);
+    assert!(backend.register(&[]).unwrap_err().is_errno(libc::EBADF));
 }
 
 // kqueue_test.go:22
@@ -461,33 +462,15 @@ fn kqueue_unopened_recursive_entry_removal() {
     });
 }
 
-// Go `unix.SetKevent`.
-fn set_kevent(fd: i32, filter: i16, flags: u16) -> libc::kevent {
-    // SAFETY: `kevent` is a plain C struct; all-zero is a valid value.
-    let mut ev: libc::kevent = unsafe { std::mem::zeroed() };
-    ev.ident = fd as _;
-    ev.filter = filter as _;
-    ev.flags = flags as _;
-    ev
-}
-
-// Go `unix.Kevent(kq, changes, nil, nil)`.
-fn kevent(kq: i32, changes: &[libc::kevent]) -> TestResult {
-    // SAFETY: `changes` holds initialized kevent structs; no event list is requested.
-    let r = unsafe {
-        libc::kevent(
-            kq,
-            changes.as_ptr(),
-            changes.len() as libc::c_int,
-            std::ptr::null_mut(),
-            0,
-            std::ptr::null(),
-        )
-    };
-    if r < 0 {
-        fatalf!("{}", std::io::Error::last_os_error());
-    }
-    Ok(())
+fn vnode_change(fd: i32, flags: EvFlags) -> KEvent {
+    KEvent::new(
+        fd as usize,
+        EventFilter::EVFILT_VNODE,
+        flags,
+        FilterFlag::from_bits_retain(KQUEUE_VNODE_FFLAGS),
+        0,
+        0,
+    )
 }
 
 // kqueue_test.go:286
@@ -513,20 +496,15 @@ fn kqueue_replacement_watch_before_parent_dispatch() {
         // Pause kernel event delivery while the public API subscribes to the
         // replacement. On macOS, EV_DISABLE and EV_ENABLE also set the watch's
         // event mask, so both pass the backend's full mask.
-        let kq = impl_.kq.lock().unwrap().as_ref().unwrap().as_raw_fd();
-        let mut changes = [root_fd, child_fd].map(|fd| {
-            let mut change = set_kevent(fd, libc::EVFILT_VNODE, libc::EV_DISABLE);
-            change.fflags = KQUEUE_VNODE_FFLAGS;
-            change
-        });
-        kevent(kq, &changes)?;
+        let changes = [root_fd, child_fd].map(|fd| vnode_change(fd, EvFlags::EV_DISABLE));
+        impl_.register(&changes).map_err(|err| err.to_string())?;
         let old_child_dir = new_tmp_dir(t);
         rename(&child, &format!("{old_child_dir}/old-child"))?;
         mkdir(&child)?;
         let (child_rec, _) = subscribe_for(t, &child, &w)?;
-        changes[0] = set_kevent(root_fd, libc::EVFILT_VNODE, libc::EV_ENABLE);
-        changes[0].fflags = KQUEUE_VNODE_FFLAGS;
-        kevent(kq, &changes[..1])?;
+        impl_
+            .register(&[vnode_change(root_fd, EvFlags::EV_ENABLE)])
+            .map_err(|err| err.to_string())?;
         let barrier = format!("{root}/barrier");
         write(&barrier, "")?;
         expect_contains(&parent_rec, EventKind::UPDATE, &barrier)?;

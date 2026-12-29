@@ -18,11 +18,15 @@ workspace = true
 [dependencies]
 rustc-hash.workspace = true
 tsrs_core.workspace = true
-# kqueue / pathconf / stat bindings (Go: golang.org/x/sys/unix).
+# Native constants, pathconf and sysctl (Go: golang.org/x/sys/unix).
 libc.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { workspace = true, features = ["pipe"] }
+
+[target.'cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]
+nix.workspace = true
+rustix = { workspace = true, features = ["pipe", "process"] }
 
 [lib]
 test = false

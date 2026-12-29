@@ -1,5 +1,32 @@
 # Safe storage migration
 
+## Owning the kqueue registrations
+
+Each vnode now lives in one directory entry as an `OwnedFd`. Removing
+a path or dropping the subscription map closes that descriptor. The
+reverse index only records its number. Failure during setup drops the
+unpublished owners too. This removes the public raw-descriptor closer,
+the cloned owners, and the queue and pipe sentinels. The Linux and
+kqueue workers now share shutdown logic. The event loop borrows its
+queue without holding the lock while it waits.
+
+The kqueue backend uses `nix::sys::event::Kqueue` for typed changes and
+event batches. A watch can end while the queue stays live, as in the
+[kqueue interface](https://man.openbsd.org/kqueue.2).
+The only remaining unsafe operation in this module reads the Darwin
+file limit. The source inventory has 93 sites and two manual thread
+traits.
+
+All nine macOS kqueue cases passed, including descriptor reuse, inode
+replacement and exhaustion. The serial watcher suite passed 56 of 57.
+The unrelated FSEvents burst reported one overflow, also observed on
+the original build. On Linux the write-settling case missed a save
+once during a concurrent build. It passed five repeats, then the full
+43-case Linux suite passed under QEMU. Strict macOS and Linux Clippy
+passed. Plain-pointer builds of the watcher and its tests checked on
+FreeBSD, NetBSD, OpenBSD and DragonFly BSD. The compressed builds
+exposed a missing allocator flag on FreeBSD and DragonFly BSD.
+
 ## Owned Linux watch descriptors
 
 An inotify thread now owns its queue and both ends of the shutdown

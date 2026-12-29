@@ -22,13 +22,19 @@ pub mod inotify_linux;
     target_os = "netbsd",
     target_os = "dragonfly"
 ))]
-#[expect(unsafe_code, reason = "manages kqueue descriptors and events")]
 pub mod kqueue;
 pub mod pathcompare;
 pub mod pathkey;
 #[cfg(unix)]
 mod walkdir_unix;
-#[cfg(target_os = "linux")]
+#[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    target_os = "freebsd",
+    target_os = "openbsd",
+    target_os = "netbsd",
+    target_os = "dragonfly"
+))]
 mod watch_loop;
 pub mod watcher;
 #[cfg(windows)]

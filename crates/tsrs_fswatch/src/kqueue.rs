@@ -26,16 +26,18 @@
 // one `subscribe` share the map, as in Go), `entries_by_watch` maps a watch to its map id, and `fd_to_entry` maps
 // an fd to (map id, path). An entry is identified by its (map id, path), where Go compares `*dirEntry` pointers.
 
+use nix::errno::Errno;
+use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent, Kqueue};
 use rustc_hash::{FxHashMap, FxHashSet};
 use rustix::fs::{Mode, OFlags};
-use rustix::io::Errno;
-use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
-use std::io::{PipeReader, PipeWriter, Write};
-use std::os::fd::{AsRawFd, OwnedFd};
+use rustix::process::{Resource, getrlimit, setrlimit};
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd};
+use std::os::unix::fs::MetadataExt;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Mutex};
 
 use crate::walkdir_unix::walk_dir;
+use crate::watch_loop::WatchLoop;
 use crate::watcher::{
     DirWatch, DwKey, Error, PlatformWatcher, WatcherBase, WatcherImpl,
     err_watched_directory_removed,
@@ -50,11 +52,26 @@ fn open_for_events(path: &str) -> Result<OwnedFd, Error> {
     let flags = OFlags::from_bits_retain(libc::O_EVTONLY as _);
     #[cfg(not(target_os = "macos"))]
     let flags = OFlags::RDONLY;
-    rustix::fs::open(path, flags | OFlags::CLOEXEC, Mode::empty()).map_err(from_errno)
+    rustix::fs::open(path, flags | OFlags::CLOEXEC, Mode::empty())
+        .map_err(|err| Error::from_errno(err.raw_os_error()))
 }
 
-fn from_errno(err: Errno) -> Error {
-    Error::from_errno(err.raw_os_error())
+#[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "reads the per-process descriptor limit from Darwin")]
+fn max_files_per_process() -> Option<u64> {
+    let mut max_files: libc::c_int = 0;
+    let mut len = std::mem::size_of_val(&max_files);
+    // SAFETY: the name is NUL-terminated and len is the size of the live max_files output.
+    let result = unsafe {
+        libc::sysctlbyname(
+            c"kern.maxfilesperproc".as_ptr(),
+            (&raw mut max_files).cast(),
+            &raw mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (result == 0 && max_files > 0).then_some(max_files as u64)
 }
 
 // tsrs-only: kqueue needs a descriptor per watched file and directory, and macOS starts a process with a soft limit of
@@ -64,33 +81,19 @@ fn from_errno(err: Errno) -> Error {
 fn raise_open_file_limit() {
     static RAISED: std::sync::Once = std::sync::Once::new();
     RAISED.call_once(|| {
-        // None is no limit.
-        let Rlimit { current, maximum } = getrlimit(Resource::Nofile);
-        let mut target = maximum;
+        let mut lim = getrlimit(Resource::Nofile);
+        let Some(current) = lim.current else {
+            return; // already unlimited
+        };
+        let target = lim.maximum;
         #[cfg(target_os = "macos")]
-        {
-            let mut max_files: libc::c_int = 0;
-            let mut len = std::mem::size_of::<libc::c_int>();
-            let name = c"kern.maxfilesperproc";
-            // SAFETY: `name` is NUL-terminated; `max_files` and `len` are live out-parameters of the sizes given.
-            if unsafe {
-                libc::sysctlbyname(
-                    name.as_ptr(),
-                    (&raw mut max_files).cast(),
-                    &raw mut len,
-                    std::ptr::null_mut(),
-                    0,
-                )
-            } == 0
-                && max_files > 0
-            {
-                let max_files = max_files as u64;
-                target = Some(target.map_or(max_files, |target| target.min(max_files)));
-            }
-        }
-        if current.is_some_and(|current| target.is_none_or(|target| target > current)) {
-            // Failure leaves the old limit.
-            let _ = setrlimit(Resource::Nofile, Rlimit { current: target, maximum });
+        let target = match max_files_per_process() {
+            Some(cap) => Some(target.map_or(cap, |hard| hard.min(cap))),
+            None => target,
+        };
+        if target.is_none_or(|limit| limit > current) {
+            lim.current = target;
+            let _ = setrlimit(Resource::Nofile, lim);
         }
     });
 }
@@ -109,34 +112,12 @@ fn err_out_of_descriptors(path: &str, err: &Error) -> Error {
     )
 }
 
-fn new_kevent(fd: i32, filter: i16, flags: u16, fflags: u32) -> libc::kevent {
-    // SAFETY: `kevent` is a plain C struct; all-zero is a valid value.
-    let mut ev: libc::kevent = unsafe { std::mem::zeroed() };
-    ev.ident = fd as _;
-    ev.filter = filter as _;
-    ev.flags = flags as _;
-    ev.fflags = fflags as _;
-    ev
-}
-
-// Go `unix.Kevent(kq, changes, nil, nil)`.
-fn kevent_register(kq: &OwnedFd, ev: &libc::kevent) -> Result<(), Error> {
-    // SAFETY: one valid change, no event list.
-    let r =
-        unsafe { libc::kevent(kq.as_raw_fd(), ev, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
-    if r < 0 {
-        return Err(Error::from_io(std::io::Error::last_os_error()));
-    }
-    Ok(())
-}
-
-// dirEntry tracks a watched path for kqueue's fd↔path mapping.
-#[derive(Clone)]
+// dirEntry owns the open vnode. The reverse index only stores its number.
 pub struct DirEntry {
     pub path: String,
     pub watch_path: String,
     pub is_dir: bool,
-    pub state: Option<i32>, // the current open fd, owned by its `fd_to_entry` value, or None after it is closed
+    pub state: Option<OwnedFd>,
     pub identity: KqueueIdentity,
 }
 
@@ -188,12 +169,7 @@ pub struct KqueueBackend {
     base: WatcherBase,
 
     pub mu: Mutex<KqState>, // local lock for kqueue-specific maps
-    // Both are None before the loop starts and after it has ended. shutdown (any thread) writes to the pipe to wake
-    // the loop; the start thread holds the read end.
-    pub kq: Mutex<Option<Arc<OwnedFd>>>,
-    pipe_writer: Mutex<Option<PipeWriter>>,
-    ended: Mutex<bool>,
-    ended_cv: Condvar,
+    poll: WatchLoop<Kqueue>,
     next_id: AtomicU64,
 }
 
@@ -208,10 +184,7 @@ pub fn new_kqueue_backend() -> KqueueBackend {
     KqueueBackend {
         base: WatcherBase::default(),
         mu: Mutex::new(KqState::default()),
-        kq: Mutex::new(None),
-        pipe_writer: Mutex::new(None),
-        ended: Mutex::new(false),
-        ended_cv: Condvar::new(),
+        poll: WatchLoop::default(),
         next_id: AtomicU64::new(1),
     }
 }
@@ -221,72 +194,71 @@ impl KqueueBackend {
         self.next_id.fetch_add(1, Ordering::Relaxed)
     }
 
-    fn run_loop(&self, pipe_reader: &PipeReader) -> Result<(), Error> {
-        let kq = rustix::event::kqueue::kqueue().map_err(|err| {
-            Error::new(format!("unable to open kqueue: {}", std::io::Error::from(err)))
+    // Apply changes without consuming any notifications. The loop owns the
+    // queue until all registrations in progress have returned.
+    pub fn register(&self, changes: &[KEvent]) -> Result<(), Error> {
+        self.poll.with_queue(|queue| {
+            queue
+                .kevent(changes, &mut [], None)
+                .map(|_| ())
+                .map_err(|err| Error::from_errno(err as i32))
+        })
+    }
+
+    fn run_loop(&self, queue: &Kqueue, wake: BorrowedFd<'_>) -> Result<(), Error> {
+        let pipe = KEvent::new(
+            wake.as_raw_fd() as usize,
+            EventFilter::EVFILT_READ,
+            EvFlags::EV_ADD | EvFlags::EV_CLEAR,
+            FilterFlag::empty(),
+            0,
+            0,
+        );
+        queue.kevent(&[pipe], &mut [], None).map_err(|err| {
+            Error::new(format!("unable to watch pipe: {}", std::io::Error::from(err)))
         })?;
-        let kq = Arc::new(kq);
-        *self.kq.lock().unwrap() = Some(Arc::clone(&kq));
-        let pipe_fd = pipe_reader.as_raw_fd();
-
-        // Watch the read side of the pipe so we can break the loop on shutdown.
-        let pipe_ev = new_kevent(pipe_fd, libc::EVFILT_READ, libc::EV_ADD | libc::EV_CLEAR, 0);
-        if let Err(err) = kevent_register(&kq, &pipe_ev) {
-            return Err(Error::new(format!("unable to watch pipe: {err}")));
-        }
-
         self.base.notify_started();
 
-        let mut events: Vec<libc::kevent> = vec![new_kevent(0, 0, 0, 0); 128];
+        let mut events = [pipe; 128];
         let mut watchers_touched = Touched::default();
         loop {
-            // SAFETY: `events` has room for `events.len()` results.
-            let n = unsafe {
-                libc::kevent(
-                    kq.as_raw_fd(),
-                    std::ptr::null(),
-                    0,
-                    events.as_mut_ptr(),
-                    events.len() as i32,
-                    std::ptr::null(),
-                )
-            };
-            if n < 0 {
-                let err = std::io::Error::last_os_error();
-                if err.raw_os_error() == Some(libc::EINTR) {
-                    continue;
+            let n = match queue.kevent(&[], &mut events, None) {
+                Ok(n) => n,
+                Err(Errno::EINTR) => continue,
+                Err(err) => {
+                    return Err(Error::new(format!("kevent error: {}", std::io::Error::from(err))));
                 }
-                return Err(Error::new(format!("kevent error: {err}")));
-            }
+            };
 
             let mut stop = false;
-            for ev in &events[..n as usize] {
-                let mut fflags = ev.fflags;
-                let flags = ev.flags;
-                let fd = ev.ident as i32;
-                if fd == pipe_fd {
+            for ev in &events[..n] {
+                let mut fflags = ev.fflags().bits();
+                let fd = ev.ident() as i32;
+                if fd == wake.as_raw_fd() {
                     stop = true;
                     break;
                 }
 
                 // EV_ERROR indicates kevent couldn't apply a changelist
                 // entry or that the kernel rejected the registration.
-                if flags & libc::EV_ERROR != 0 {
+                if ev.flags().contains(EvFlags::EV_ERROR) {
                     continue;
                 }
 
                 let st = self.mu.lock().unwrap();
-                let entry = st.fd_to_entry.get(&fd).and_then(|watched| {
-                    let entry = st.entry_maps.get(&watched.entries)?.get(&watched.path)?;
-                    Some((watched.entries, entry.clone()))
+                let entry = st.fd_to_entry.get(&fd).and_then(|(map, path)| {
+                    st.entry_maps
+                        .get(map)
+                        .and_then(|m| m.get(path))
+                        .map(|e| (*map, path.clone(), e.is_dir))
                 });
                 drop(st);
-                let Some((map_id, entry)) = entry else {
+                let Some((map_id, path, is_dir)) = entry else {
                     continue;
                 };
 
-                if fflags & libc::NOTE_WRITE != 0 && entry.is_dir {
-                    self.compare_dir(fd, &entry.path, &mut watchers_touched);
+                if fflags & libc::NOTE_WRITE != 0 && is_dir {
+                    self.compare_dir(&path, &mut watchers_touched);
                     // NOTE_WRITE on a dir already ran compareDir above.
                     // On DragonFlyBSD, rename-over coalesces NOTE_DELETE
                     // with NOTE_WRITE on the parent directory (rather than
@@ -296,8 +268,8 @@ impl KqueueBackend {
                     // removed.
                     fflags &= !libc::NOTE_DELETE;
                 }
-                if fflags & !libc::NOTE_WRITE != 0 || !entry.is_dir {
-                    self.handle_file_event(fflags, map_id, &entry.path, &mut watchers_touched);
+                if fflags & !libc::NOTE_WRITE != 0 || !is_dir {
+                    self.handle_file_event(fflags, map_id, &path, &mut watchers_touched);
                 }
             }
 
@@ -309,25 +281,11 @@ impl KqueueBackend {
         Ok(())
     }
 
-    // kqueue.go:255
-    fn close_fds(&self) {
-        *self.pipe_writer.lock().unwrap() = None;
-        *self.kq.lock().unwrap() = None;
-    }
-
     // kqueue.go:270
     pub fn close_subscriptions(&self) {
-        let mut st = self.mu.lock().unwrap();
-        let mut entry_maps = std::mem::take(&mut st.entry_maps);
-        let watched: Vec<EntriesID> = st.entries_by_watch.values().copied().collect();
-        for map_id in watched {
-            if let Some(entries) = entry_maps.get_mut(&map_id) {
-                st.cleanup_entries_locked(entries);
-            }
-        }
-        st.subs_by_path = FxHashMap::default();
-        st.fd_to_entry = FxHashMap::default();
-        st.entries_by_watch = FxHashMap::default();
+        // Dropping the maps closes each vnode exactly once, even if
+        // multiple subscriptions shared an entry map.
+        *self.mu.lock().unwrap() = KqState::default();
     }
 
     // kqueue.go:290
@@ -339,8 +297,7 @@ impl KqueueBackend {
         touched: &mut Touched,
     ) {
         let mut st = self.mu.lock().unwrap();
-        let Some(entry) = st.entry_maps.get(&map_id).and_then(|m| m.get(entry_path)).cloned()
-        else {
+        let Some(entry) = st.entry_maps.get(&map_id).and_then(|m| m.get(entry_path)) else {
             return;
         };
         if entry.state.is_none() {
@@ -349,18 +306,19 @@ impl KqueueBackend {
         let subs = st.find_subscriptions_locked(entry_path);
 
         if fflags & (libc::NOTE_DELETE | libc::NOTE_RENAME | libc::NOTE_REVOKE) != 0 {
+            let (is_dir, identity) = (entry.is_dir, entry.identity);
             // Close the stale fd; the watched inode is gone.
             st.close_entry_locked(map_id, entry_path);
 
             let mut recreated = false;
             if fflags & libc::NOTE_DELETE != 0
                 && fflags & (libc::NOTE_RENAME | libc::NOTE_REVOKE) == 0
-                && !entry.is_dir
+                && !is_dir
             {
                 recreated = self.try_rewatch_locked(&mut st, map_id, entry_path);
             }
             if !recreated {
-                st.remove_path_locked(map_id, &entry, touched);
+                st.remove_path_locked(map_id, entry_path, identity, touched);
                 return;
             }
             for sub in &subs {
@@ -425,19 +383,18 @@ impl KqueueBackend {
     ) -> Result<(), Error> {
         let fd = open_for_events(&entry.watch_path)?;
         let identity = fstat(&fd)?;
-        let raw_fd = fd.as_raw_fd();
-        let ev = new_kevent(
-            raw_fd,
-            libc::EVFILT_VNODE,
-            libc::EV_ADD | libc::EV_CLEAR | libc::EV_ENABLE,
-            KQUEUE_VNODE_FFLAGS,
+        let ev = KEvent::new(
+            fd.as_raw_fd() as usize,
+            EventFilter::EVFILT_VNODE,
+            EvFlags::EV_ADD | EvFlags::EV_CLEAR | EvFlags::EV_ENABLE,
+            FilterFlag::from_bits_retain(KQUEUE_VNODE_FFLAGS),
+            0,
+            0,
         );
-        // EBADF once the loop has ended, as from a call on Go's closed descriptor.
-        let kq = self.kq.lock().unwrap().clone().ok_or_else(|| from_errno(Errno::BADF))?;
-        kevent_register(&kq, &ev)?;
-        entry.state = Some(raw_fd);
+        self.register(&[ev])?;
+        fd_to_entry.insert(fd.as_raw_fd(), (map_id, entry.path.clone()));
+        entry.state = Some(fd);
         entry.identity = identity;
-        fd_to_entry.insert(raw_fd, WatchedFd { fd, entries: map_id, path: entry.path.clone() });
         Ok(())
     }
 
@@ -475,7 +432,7 @@ impl KqueueBackend {
     // compareDir mirrors `kqueueBackend::compareDir`. Triggered when a watched
     // directory has NOTE_WRITE: list the dir, diff against the tree, emit
     // create/remove events.
-    fn compare_dir(&self, _fd: i32, path: &str, touched: &mut Touched) -> bool {
+    fn compare_dir(&self, path: &str, touched: &mut Touched) -> bool {
         struct DiskSnapshot {
             entries: Vec<(String, bool)>,
             current_display_paths: rustc_hash::FxHashSet<String>,
@@ -510,24 +467,22 @@ impl KqueueBackend {
         // covering overlapping subtrees; their maps are always distinct, so
         // we iterate subs directly rather than trying to dedup by map identity.
         for sub in &subs {
-            let Some(base_entry) =
-                st.entry_maps.get(&sub.entries).and_then(|m| m.get(path)).cloned()
-            else {
+            let Some(base_entry) = st.entry_maps.get(&sub.entries).and_then(|m| m.get(path)) else {
                 continue;
             };
-            let watch_path = base_entry.watch_path;
+            let watch_path = &base_entry.watch_path;
             let watch_dir_start = format!("{watch_path}/");
 
-            let snapshot = if let Some(s) = snapshots.get(&watch_path) {
+            let snapshot = if let Some(s) = snapshots.get(watch_path) {
                 Arc::clone(s)
             } else {
-                let Ok(disk_entries) = read_entries(&watch_path) else {
+                let Ok(disk_entries) = read_entries(watch_path) else {
                     continue;
                 };
                 let current_display_paths =
                     disk_entries.iter().map(|(name, _)| format!("{dir_start}{name}")).collect();
                 let s = Arc::new(DiskSnapshot { entries: disk_entries, current_display_paths });
-                snapshots.insert(watch_path, Arc::clone(&s));
+                snapshots.insert(watch_path.clone(), Arc::clone(&s));
                 s
             };
 
@@ -536,10 +491,9 @@ impl KqueueBackend {
                 let full_path = format!("{dir_start}{name}");
                 let full_watch_path = format!("{watch_dir_start}{name}");
 
-                let existing = st.entry_maps.get(&map_id).and_then(|m| m.get(&full_path)).cloned();
+                let existing = st.entry_maps.get(&map_id).and_then(|m| m.get(&full_path));
                 if let Some(existing) = existing {
-                    let mut existing_state = existing.state;
-                    if let Some(fd) = existing.state {
+                    if let Some(fd) = &existing.state {
                         // Check if the fd still refers to the same inode as
                         // the path on disk. On DragonFlyBSD, rename-over
                         // doesn't fire NOTE_DELETE on the replaced file's fd,
@@ -549,25 +503,28 @@ impl KqueueBackend {
                         // own identity only when its target cannot be resolved.
                         let path_st = std::fs::metadata(&full_watch_path)
                             .or_else(|_| std::fs::symlink_metadata(&full_watch_path));
-                        let fd_st =
-                            st.fd_to_entry.get(&fd).and_then(|watched| fstat(&watched.fd).ok());
-                        if let (Some(fd_st), Ok(path_st)) = (fd_st, path_st) {
-                            use std::os::unix::fs::MetadataExt;
-                            if fd_st != new_kqueue_identity(path_st.dev(), path_st.ino()) {
-                                // Inode changed: path was replaced.
-                                st.remove_path_locked(map_id, &existing, touched);
-                                if let Some(m) = st.entry_maps.get_mut(&map_id) {
-                                    let mut existing = existing.clone();
-                                    existing.state = None;
-                                    existing.is_dir = *ent_is_dir;
-                                    m.insert(full_path.clone(), existing);
-                                }
-                                existing_state = None;
-                            }
+                        let (Ok(fd_st), Ok(path_st)) = (fstat(fd), path_st) else {
+                            continue;
+                        };
+                        if fd_st == new_kqueue_identity(path_st.dev(), path_st.ino()) {
+                            continue;
                         }
-                    }
-                    if existing_state.is_some() {
-                        continue;
+                        // Inode changed: drop the previous owner before opening
+                        // the replacement, which may reuse its descriptor.
+                        let identity = existing.identity;
+                        st.remove_path_locked(map_id, &full_path, identity, touched);
+                        if let Some(m) = st.entry_maps.get_mut(&map_id) {
+                            m.insert(
+                                full_path.clone(),
+                                DirEntry {
+                                    path: full_path.clone(),
+                                    watch_path: full_watch_path.clone(),
+                                    is_dir: *ent_is_dir,
+                                    state: None,
+                                    identity,
+                                },
+                            );
+                        }
                     }
                     // Entry exists but fd is stale: the file was replaced.
                     // Re-watch it and emit an update.
@@ -623,8 +580,10 @@ impl KqueueBackend {
                 }));
             }
             for p in to_remove {
-                if let Some(removed) = st.entry_maps.get(&map_id).and_then(|m| m.get(&p)).cloned() {
-                    st.remove_path_locked(map_id, &removed, touched);
+                if let Some(identity) =
+                    st.entry_maps.get(&map_id).and_then(|m| m.get(&p)).map(|e| e.identity)
+                {
+                    st.remove_path_locked(map_id, &p, identity, touched);
                 }
             }
         }
@@ -689,17 +648,11 @@ impl Touched {
 
 // Identity of an open fd (Go `unix.Fstat` + `newKqueueIdentity`).
 fn fstat(fd: &OwnedFd) -> Result<KqueueIdentity, Error> {
-    let st = rustix::fs::fstat(fd).map_err(from_errno)?;
+    let st = rustix::fs::fstat(fd).map_err(|err| Error::from_errno(err.raw_os_error()))?;
     Ok(new_kqueue_identity(st.st_dev as u64, st.st_ino as u64))
 }
 
 impl KqState {
-    pub fn set_entry_state(&mut self, map_id: EntriesID, path: &str, state: Option<i32>) {
-        if let Some(e) = self.entry_maps.get_mut(&map_id).and_then(|m| m.get_mut(path)) {
-            e.state = state;
-        }
-    }
-
     // kqueue.go:325
     // An ancestor's removal may be the only event the kernel reports. Clean
     // the affected trees, including entries without descriptors, but preserve
@@ -707,10 +660,10 @@ impl KqState {
     fn remove_path_locked(
         &mut self,
         removed_map: EntriesID,
-        removed: &DirEntry,
+        root: &str,
+        identity: KqueueIdentity,
         touched: &mut Touched,
     ) {
-        let root = removed.path.as_str();
         let prefix = format!("{root}/");
         let watches: Vec<(DwKey, EntriesID)> =
             self.entries_by_watch.iter().map(|(w, map_id)| (w.clone(), *map_id)).collect();
@@ -721,15 +674,13 @@ impl KqState {
             };
             let mut affected = false;
             if let Some(entry) = entries.get(root) {
-                affected = map_id == removed_map
-                    || entry.state.is_none()
-                    || entry.identity == removed.identity;
+                affected =
+                    map_id == removed_map || entry.state.is_none() || entry.identity == identity;
             } else if w.dir.starts_with(&prefix) {
                 // A nested watch has no entry for the removed ancestor.
                 // Its root fd still identifies whether it follows the
                 // current path or belongs to the tree that moved away.
                 affected = entries.get(&w.dir).is_none_or(|entry| {
-                    use std::os::unix::fs::MetadataExt;
                     !std::fs::metadata(&entry.watch_path)
                         .is_ok_and(|st| entry.identity == new_kqueue_identity(st.dev(), st.ino()))
                 });
@@ -767,7 +718,7 @@ impl KqState {
             return;
         };
         if let Some(fd) = e.state.take() {
-            self.fd_to_entry.remove(&fd);
+            self.fd_to_entry.remove(&fd.as_raw_fd());
         }
     }
 
@@ -799,7 +750,7 @@ impl KqState {
         )]
         for e in entries.values_mut() {
             if let Some(fd) = e.state.take() {
-                self.fd_to_entry.remove(&fd);
+                self.fd_to_entry.remove(&fd.as_raw_fd());
             }
         }
     }
@@ -827,32 +778,21 @@ impl WatcherImpl for KqueueBackend {
     // kqueue.go:163
     fn start(self: Arc<Self>) -> Result<(), Error> {
         raise_open_file_limit();
-        // The read end outlives the write end, so shutdown never writes to a pipe nobody can read.
-        let result = std::io::pipe()
-            .map_err(|err| Error::new(format!("unable to open pipe: {err}")))
-            .and_then(|(reader, writer)| {
-                *self.pipe_writer.lock().unwrap() = Some(writer);
-                let result = self.run_loop(&reader);
-                self.close_subscriptions();
-                self.close_fds();
-                result
-            });
-        *self.ended.lock().unwrap() = true;
-        self.ended_cv.notify_all();
-        result
+        let queue = Kqueue::new().map_err(|err| {
+            Error::new(format!("unable to open kqueue: {}", std::io::Error::from(err)))
+        })?;
+        let pipe = rustix::pipe::pipe()
+            .map_err(|err| Error::new(format!("unable to open pipe: {err}")))?;
+        self.poll.run(queue, pipe, |queue, wake| {
+            let result = self.run_loop(queue, wake);
+            self.close_subscriptions();
+            result
+        })
     }
 
     // kqueue.go:281
     fn shutdown(&self) {
-        {
-            let writer = self.pipe_writer.lock().unwrap();
-            let Some(mut writer) = writer.as_ref() else {
-                return;
-            };
-            let _ = writer.write(b"X");
-        }
-        let ended = self.ended.lock().unwrap();
-        let _ended = self.ended_cv.wait_while(ended, |e| !*e).unwrap();
+        self.poll.shutdown();
     }
 
     // kqueue.go:440

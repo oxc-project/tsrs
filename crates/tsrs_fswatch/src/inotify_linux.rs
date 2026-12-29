@@ -13,7 +13,7 @@ use rustix::fs::inotify::{self, CreateFlags, ReadFlags, Reader, WatchFlags};
 use rustix::io::Errno;
 use rustix::pipe::{PipeFlags, pipe_with};
 use std::mem::MaybeUninit;
-use std::os::fd::BorrowedFd;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::sync::{Arc, Mutex};
 
 use crate::walkdir_unix::walk_dir;
@@ -35,7 +35,7 @@ struct InotifySubscription {
 pub struct InotifyBackend {
     base: WatcherBase,
 
-    poll: WatchLoop,
+    poll: WatchLoop<OwnedFd>,
     subscriptions: Mutex<FxHashMap<i32, Vec<InotifySubscription>>>, // multimap<wd, sub>
 }
 
@@ -79,9 +79,9 @@ impl InotifyBackend {
     }
 
     fn remove_watch(&self, wd: i32) -> Result<(), Error> {
-        self.poll
-            .with_queue(|fd| inotify::remove_watch(fd, wd))
-            .map_err(|err| Error::from_errno(err.raw_os_error()))
+        self.poll.with_queue(|fd| {
+            inotify::remove_watch(fd, wd).map_err(|err| Error::from_errno(err.raw_os_error()))
+        })
     }
 
     // inotify_linux.go:246
@@ -92,10 +92,10 @@ impl InotifyBackend {
         path: &str,
         watch_path: &str,
     ) -> Result<i32, Error> {
-        let wd = self
-            .poll
-            .with_queue(|fd| inotify::add_watch(fd, watch_path, watch_mask()))
-            .map_err(|err| Error::from_errno(err.raw_os_error()))?;
+        let wd = self.poll.with_queue(|fd| {
+            inotify::add_watch(fd, watch_path, watch_mask())
+                .map_err(|err| Error::from_errno(err.raw_os_error()))
+        })?;
         let sub = InotifySubscription {
             path: path.to_string(),
             watch_path: watch_path.to_string(),
@@ -294,7 +294,7 @@ impl WatcherImpl for InotifyBackend {
             .map_err(|err| Error::new(format!("unable to open pipe: {err}")))?;
         let queue = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC)
             .map_err(|err| Error::new(format!("unable to initialize inotify: {err}")))?;
-        self.poll.run(queue, pipe, |fd, wake| self.run_loop(fd, wake))
+        self.poll.run(queue, pipe, |fd, wake| self.run_loop(fd.as_fd(), wake))
     }
 
     // inotify_linux.go:204

@@ -1,5 +1,34 @@
 # Safe storage migration
 
+## Reading the symbol link with the payload
+
+A checked payload lookup can now return the link that supplied its
+discriminant. Instantiated symbols follow that link to the ordinary owner
+before reading its declaration storage. Value-declaration queries use
+the corresponding link from the same read. This saves a second synchronized
+read of the record. The allocator's safety review moved with the projection.
+The AST fixtures now keep computed table keys in the file graph.
+
+The two builds below are the last two in the parser comparison. On the
+same nine projects, median retired instructions fell 0.27%, peak RSS
+fell 0.01% and elapsed time fell 0.71%. All 453 default, 662 shared-graph
+and 648 plain-pointer integration cases passed. The three compiler runs
+had the same three, three and five known differences as the parser run.
+All 260 regressions passed. Strict-provenance Miri passed 18 symbol and
+table cases. The exhaustive index growth case ran in the ordinary suites.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.24 / 72.47 (+0.33%) | 2089.1 / 2088.8 (−0.01%) | 933.5 / 927.2 (−0.67%) |
+| xstate-main | 5.45 / 5.45 (−0.09%) | 219.9 / 219.3 (−0.29%) | 119.5 / 118.6 (−0.71%) |
+| webpack | 9.40 / 9.36 (−0.43%) | 411.1 / 408.8 (−0.57%) | 145.4 / 143.2 (−1.52%) |
+| Compiler | 1.51 / 1.50 (−0.34%) | 74.1 / 74.3 (+0.28%) | 60.8 / 61.7 (+1.55%) |
+| Compiler-Unions | 2.49 / 2.47 (−0.71%) | 78.9 / 79.3 (+0.52%) | 92.2 / 92.9 (+0.81%) |
+| supabase-studio | 40.55 / 40.44 (−0.27%) | 1373.9 / 1377.1 (+0.23%) | 849.7 / 835.4 (−1.68%) |
+| mikro-orm | 37.73 / 37.60 (−0.35%) | 1401.9 / 1386.6 (−1.09%) | 648.3 / 635.6 (−1.96%) |
+| drizzle-orm | 1.50 / 1.50 (+0.27%) | 92.1 / 92.2 (+0.13%) | 46.5 / 45.9 (−1.27%) |
+| date-fns | 2.86 / 2.86 (+0.14%) | 135.0 / 134.8 (−0.12%) | 117.8 / 118.1 (+0.24%) |
+
 ## Typed parser construction
 
 The generator now emits parser constructors for 18 common shapes.

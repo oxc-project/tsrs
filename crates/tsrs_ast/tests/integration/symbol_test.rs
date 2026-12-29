@@ -260,8 +260,7 @@ fn name_filter_keeps_every_key() {
     let large = SymbolTable::new(db);
     let mut names = Vec::new();
     for i in 0..200 {
-        let name: &'static str =
-            Box::leak(format!("member{i}{}", "x".repeat(i % 23)).into_boxed_str());
+        let name = tsrs_core::alloc_str(db, &format!("member{i}{}", "x".repeat(i % 23)));
         names.push(name);
         let table = if i < 10 { &small } else { &large };
         table.set(db, name, Symbol::new(db, SymbolFlags::Property, name));
@@ -288,9 +287,9 @@ fn index_finds_every_key_through_growth_and_deletes() {
         } else {
             SymbolTable::with_capacity(db, presized)
         };
-        let names: Vec<&'static str> =
-            (0..600).map(|i| &*Box::leak(format!("k{i}").into_boxed_str())).collect();
-        let mut expected: Vec<(&'static str, P<Symbol>)> = Vec::new();
+        let names: Vec<&str> =
+            (0..600).map(|i| tsrs_core::alloc_str(db, &format!("k{i}"))).collect();
+        let mut expected: Vec<(&str, P<Symbol>)> = Vec::new();
         for (i, &name) in names.iter().enumerate() {
             let symbol = Symbol::new(db, SymbolFlags::Property, if i == 7 { "odd" } else { name });
             table.set(db, name, symbol);
@@ -324,7 +323,7 @@ fn reserve_and_insert_if_absent_preserve_order_and_existing_symbols() {
         table.reserve(20);
         for i in 0..20 {
             let id = batch * 20 + i;
-            let name: &'static str = Box::leak(format!("sym_{id}").into_boxed_str());
+            let name = tsrs_core::alloc_str(db, &format!("sym_{id}"));
             let sym = Symbol::new(db, SymbolFlags::Property, name);
             assert_eq!(table.insert_if_absent(db, name, sym), Ok(id));
             expected.push((name, sym));
@@ -341,10 +340,8 @@ fn cleared_table_refills_in_insertion_order_and_finds_only_new_keys() {
 
     // The member-layout scratch table: filled past the linear limit (indexed), cleared, refilled with other names.
     let table = SymbolTable::with_capacity_value(0);
-    let name = |prefix: &str, i: usize| -> &'static str {
-        Box::leak(format!("{prefix}{i}").into_boxed_str())
-    };
-    let old: Vec<&'static str> = (0..40).map(|i| name("old", i)).collect();
+    let name = |prefix: &str, i: usize| tsrs_core::alloc_str(db, &format!("{prefix}{i}"));
+    let old: Vec<&str> = (0..40).map(|i| name("old", i)).collect();
     for &n in &old {
         table.set(db, n, Symbol::new(db, SymbolFlags::Property, n));
     }

@@ -515,8 +515,7 @@ fn symbol_table_order_and_snapshot() {
 fn symbol_table_indexed_order_and_delete() {
     let db = &tsrs_ast::FileStorage::new(8192);
 
-    let names: Vec<&'static str> =
-        (0..20).map(|i| &*Box::leak(format!("n{i}").into_boxed_str())).collect();
+    let names: Vec<&str> = (0..20).map(|i| tsrs_core::alloc_str(db, &format!("n{i}"))).collect();
     let syms: Vec<P<Symbol>> =
         names.iter().map(|n| Symbol::new(db, SymbolFlags::Property, n)).collect();
     let table = SymbolTable::with_capacity(db, 2);
@@ -561,10 +560,8 @@ fn symbol_table_long_names_share_the_capped_length() {
     let db = &tsrs_ast::FileStorage::new(8192);
 
     // Entries store the key length capped at 63: keys longer than that are told apart by hash and text.
-    let long = |c: char, n: usize| -> &'static str {
-        Box::leak(format!("{}{c}", "x".repeat(n)).into_boxed_str())
-    };
-    let names: Vec<&'static str> =
+    let long = |c: char, n: usize| tsrs_core::alloc_str(db, &format!("{}{c}", "x".repeat(n)));
+    let names: Vec<&str> =
         (0..40).map(|i| long(char::from(b'a' + (i % 26) as u8), 63 + i / 26)).collect();
     let syms: Vec<P<Symbol>> =
         names.iter().map(|n| Symbol::new(db, SymbolFlags::Property, n)).collect();

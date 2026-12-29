@@ -277,14 +277,17 @@ impl<'db> Symbol<'db> {
         self.0.payload(Path::<SymbolFamily<'db>, _>::root().split().0)
     }
 
-    // Ordinary symbols are much more frequent. The successful payload check
-    // also tells us this isn't a shared link, saving a second atomic load.
+    /// Use the same snapshot to locate the payload and interpret its declarations.
     #[inline]
-    fn with_data<R>(&self, read: impl FnOnce(&SymbolData<'db>) -> R) -> R {
-        match self.0.try_payload(Path::<SymbolFamily<'db>, _>::root().split().0) {
-            Some(data) => read(data),
-            None => read(self.shared_data_owner().expect("missing shared symbol owner").own_data()),
+    fn with_data<R>(&self, read: impl FnOnce(&SymbolData<'db>, SymbolLink<'db>) -> R) -> R {
+        let path = Path::<SymbolFamily<'db>, _>::root().split().0;
+        let (data, link) = self.0.try_payload_with_label(path);
+        if let Some(data) = data {
+            return read(data, link);
         }
+        let owner = Self::link_owner(link).expect("missing shared symbol owner");
+        let (data, link) = owner.0.try_payload_with_label(path);
+        read(data.expect("shared symbol must refer to an ordinary owner"), link)
     }
 
     /// The ordinary owner shared by instantiated symbols. Nested instances
@@ -326,11 +329,11 @@ impl<'db> Symbol<'db> {
     }
     #[inline]
     pub fn name(&self) -> &'db str {
-        self.with_data(|data| data.name.get().as_str())
+        self.with_data(|data, _| data.name.get().as_str())
     }
     #[inline]
     pub fn set_name(&self, db: crate::Db<'db>, name: &'db str) {
-        self.with_data(|data| data.name.set(PackedStr::new(db, name)));
+        self.with_data(|data, _| data.name.set(PackedStr::new(db, name)));
     }
     #[inline]
     pub fn declarations(&self) -> &'db [P<'db, Node<'db>>] {
@@ -338,7 +341,7 @@ impl<'db> Symbol<'db> {
     }
     #[inline]
     pub fn declaration_storage(&self) -> ThinSlice<'db, P<'db, Node<'db>>> {
-        self.with_data(|data| data.declarations.get())
+        self.with_data(|data, _| data.declarations.get())
     }
     /// Go `symbol.Declarations = slices.Clone(declarations)`-like: stores a copy.
     #[inline]
@@ -380,26 +383,26 @@ impl<'db> Symbol<'db> {
     }
     #[inline]
     pub fn value_declaration(&self) -> Option<P<'db, Node<'db>>> {
-        let (owner, link) = self.data_link();
-        if link.flags() & TAG_VALUE_FIRST != 0 {
-            let data = owner.as_deref().unwrap_or(self);
-            return data.own_data().declarations.get().get().first().copied();
-        }
-        link.indirect()?.value_declaration.get()
+        self.with_data(|data, link| {
+            if link.flags() & TAG_VALUE_FIRST != 0 {
+                return data.declarations.get().get().first().copied();
+            }
+            link.indirect()?.value_declaration.get()
+        })
     }
     #[inline]
     pub fn declarations_and_value_declaration(
         &self,
     ) -> (&'db [P<'db, Node<'db>>], Option<P<'db, Node<'db>>>) {
-        let (owner, link) = self.data_link();
-        let data = owner.as_deref().unwrap_or(self);
-        let declarations = data.own_data().declarations.get().get();
-        let value_declaration = if link.flags() & TAG_VALUE_FIRST != 0 {
-            declarations.first().copied()
-        } else {
-            link.indirect().and_then(|t| t.value_declaration.get())
-        };
-        (declarations, value_declaration)
+        self.with_data(|data, link| {
+            let declarations = data.declarations.get().get();
+            let value_declaration = if link.flags() & TAG_VALUE_FIRST != 0 {
+                declarations.first().copied()
+            } else {
+                link.indirect().and_then(|t| t.value_declaration.get())
+            };
+            (declarations, value_declaration)
+        })
     }
     pub fn set_value_declaration(
         &self,

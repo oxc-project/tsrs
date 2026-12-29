@@ -59,7 +59,13 @@ pub type Variant<S, D> = Path<S, Leaf<D>>;
 mod sealed {
     pub trait Label {
         fn with_tag(self, tag: u8) -> Self;
-        fn tag(&self) -> u8;
+        type Snapshot;
+        fn read(&self) -> (u8, Self::Snapshot);
+
+        #[inline]
+        fn tag(&self) -> u8 {
+            self.read().0
+        }
     }
 }
 use sealed::Label;
@@ -115,8 +121,15 @@ impl<S: Family, H, L: Label> Record<S, H, L> {
     /// Read the label once when it also decides which representation to use.
     #[inline]
     pub fn try_payload<D>(&self, path: Variant<S, D>) -> Option<&D> {
-        if self.tag() != path.tag {
-            return None;
+        self.try_payload_with_label(path).0
+    }
+
+    /// Read the variant and any link stored alongside it in the same snapshot.
+    #[inline]
+    pub fn try_payload_with_label<D>(&self, path: Variant<S, D>) -> (Option<&D>, L::Snapshot) {
+        let (tag, snapshot) = self.label.read();
+        if tag != path.tag {
+            return (None, snapshot);
         }
         let offset = Block::<S, H, L, D>::PAYLOAD_OFFSET;
         let start = std::ptr::from_ref(self).addr();
@@ -131,7 +144,7 @@ impl<S: Family, H, L: Label> Record<S, H, L> {
         // tag identifies exactly D. The reservation or containing slab
         // supplies the provenance of the entire allocation. Its owner
         // outlives this borrow of the header.
-        Some(unsafe { &*data })
+        (Some(unsafe { &*data }), snapshot)
     }
 }
 
@@ -203,10 +216,12 @@ impl<T: zerocopy::IntoBytes + zerocopy::Immutable> Label for Choice<T> {
         assert_eq!(self.tag(), tag, "wrong record variant");
         self
     }
+    type Snapshot = ();
+
     #[inline]
-    fn tag(&self) -> u8 {
+    fn read(&self) -> (u8, ()) {
         const { assert!(size_of::<T>() == 1) };
-        self.kind.as_bytes()[0]
+        (self.kind.as_bytes()[0], ())
     }
 }
 use super::ArenaPtr;
@@ -232,10 +247,12 @@ impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable> Label for Parent<'_, N,
         self
     }
 
+    type Snapshot = ();
+
     #[inline]
-    fn tag(&self) -> u8 {
+    fn read(&self) -> (u8, ()) {
         const { assert!(size_of::<T>() == 1) };
-        self.tag.as_bytes()[0]
+        (self.tag.as_bytes()[0], ())
     }
 }
 
@@ -293,9 +310,11 @@ impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable> Label for Parent<'_, N,
         self
     }
 
+    type Snapshot = ();
+
     #[inline]
-    fn tag(&self) -> u8 {
-        (self.link.get().metadata() >> 9) as u8
+    fn read(&self) -> (u8, ()) {
+        ((self.link.get().metadata() >> 9) as u8, ())
     }
 }
 
@@ -358,7 +377,9 @@ pub struct Link<'a, A, B, const BIT: u32> {
     flags: OwnedCell<u32>,
 }
 
-impl<A: Sync, B: Sync, const BIT: u32> Label for Link<'_, A, B, BIT> {
+impl<'a, A: Sync, B: Sync, const BIT: u32> Label for Link<'a, A, B, BIT> {
+    type Snapshot = super::TaggedLink<'a, A, B, BIT>;
+
     #[inline]
     fn with_tag(self, tag: u8) -> Self {
         assert_eq!(self.tag(), tag);
@@ -366,8 +387,9 @@ impl<A: Sync, B: Sync, const BIT: u32> Label for Link<'_, A, B, BIT> {
     }
 
     #[inline]
-    fn tag(&self) -> u8 {
-        ((self.snapshot().flags() >> 24) & 128) as u8
+    fn read(&self) -> (u8, Self::Snapshot) {
+        let link = self.snapshot();
+        (((link.flags() >> 24) & 128) as u8, link)
     }
 }
 

@@ -486,7 +486,7 @@ export declare class C implements NS.Bar { b: string }",
 }
 
 #[test]
-fn watch_diagnostics_leave_no_types_in_the_program_checker_graph() {
+fn no_emit_diagnostics_leave_no_types_in_the_program_checker_graph() {
     use crate::program_test::{config_for, host_for};
 
     let source = "interface Array<T> {}
@@ -501,11 +501,12 @@ interface RegExp {}
 interface String {}
 interface Box<T> { value: T }
 const bad: Box<number> = { value: 'not a number' };";
-    for (extra, incremental, scoped) in [
-        (r#""noEmit":true"#, false, true),
-        (r#""noEmit":true,"incremental":true"#, true, true),
-        (r#""declaration":true"#, false, false),
-        (r#""noEmit":true,"declaration":true"#, false, false),
+    for (extra, incremental, recycling, scoped) in [
+        (r#""noEmit":true"#, false, false, true),
+        (r#""noEmit":true"#, false, true, true),
+        (r#""noEmit":true,"incremental":true"#, true, false, true),
+        (r#""declaration":true"#, false, false, false),
+        (r#""noEmit":true,"declaration":true"#, false, false, false),
     ] {
         let config = tsrs_compiler::ConfigStorage::new();
         let db = &tsrs_compiler::ProgramStorage::new(&config);
@@ -513,14 +514,16 @@ const bad: Box<number> = { value: 'not a number' };";
         let files = [("/src/tsconfig.json", json.as_str()), ("/src/a.ts", source)];
         let ctx = Context::default();
         let mut options = ProgramOptions::new(config_for(db, &files), host_for(db, &files));
-        options.checker_regions = true;
+        options.checker_regions = !recycling;
+        options.checker_recycling = recycling;
         options.single_threaded = tsrs_core::Tristate::True;
         let program = new_program(db, &ctx, options).unwrap();
         let file = program.get_source_file("/src/a.ts").unwrap();
-        assert_eq!(program.get_global_diagnostics(&ctx), []);
         let storage = db.checker.local_records();
         let before = storage.used_bytes();
+        assert_eq!(program.get_global_diagnostics(&ctx), []);
         let types = program.type_count();
+        assert_eq!(storage.used_bytes() == before, scoped, "globals {extra}");
         let reports = if incremental {
             program.get_semantic_diagnostics_for_incremental(&ctx, &[file]).remove(&file).unwrap()
         } else {
@@ -531,5 +534,25 @@ const bad: Box<number> = { value: 'not a number' };";
         assert_eq!(reports[0].file(), Some(file));
         assert!(program.type_count() > types, "{extra}");
         assert_eq!(storage.used_bytes() == before, scoped, "{extra}");
+        if scoped {
+            let counts =
+                || (program.type_count(), program.symbol_count(), program.instantiation_count());
+            let checked = counts();
+            assert_eq!(program.get_global_diagnostics(&ctx), []);
+            assert_eq!(program.with_type_checker(&ctx, Some(file), |c| c.type_count), types as u32);
+            assert_eq!(counts(), checked);
+            let repeated = program.get_semantic_diagnostics(&ctx, Some(file));
+            assert_eq!(repeated.len(), 1);
+            assert_eq!(repeated[0].code(), reports[0].code());
+            assert_eq!(repeated[0].file(), Some(file));
+            assert_eq!(storage.used_bytes(), before);
+            let checked = counts();
+            // A later direct handle must borrow the program's storage.
+            let checker = program.get_type_checker(&ctx);
+            assert!(std::ptr::eq(checker.db, &raw const db.checker));
+            assert!(storage.used_bytes() > before);
+            drop(checker);
+            assert_eq!(counts(), checked, "reopened checker {extra}");
+        }
     }
 }

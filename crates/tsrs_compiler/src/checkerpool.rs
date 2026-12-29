@@ -1,3 +1,6 @@
+mod local;
+
+pub use local::LocalChecker;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use rustc_hash::FxHashMap;
@@ -53,7 +56,7 @@ enum CheckerHandleKind<'db, 'pool> {
     Locked {
         _overlay: Option<tsrs_core::sharedgraph::OverlayScope>,
         _scope: Option<CheckerScope>,
-        guard: MutexGuard<'pool, SlotChecker<'db>>,
+        guard: MutexGuard<'pool, Worker<'db>>,
     },
     // Taken exactly once by Drop to return the checker to the external pool.
     External(Option<ExternalLease<'db, 'pool>>),
@@ -65,9 +68,13 @@ struct ExternalLease<'db, 'pool> {
 }
 
 impl<'db, 'pool> CheckerHandle<'db, 'pool> {
-    fn locked(guard: MutexGuard<'pool, SlotChecker<'db>>) -> Self {
-        let scope = guard.enter();
-        let overlay = crate::sharedgraph::enter_checker(&guard);
+    fn locked(mut guard: MutexGuard<'pool, Worker<'db>>, pool: &CheckerPoolImpl<'db>) -> Self {
+        if !matches!(&*guard, Worker::Retained(_)) {
+            let program = pool.program.upgrade().expect("checker pool outlived program");
+            guard.ensure_retained(&program, pool.create_checkers());
+        }
+        let scope = guard.retained().enter();
+        let overlay = crate::sharedgraph::enter_checker(guard.retained());
         CheckerHandle {
             kind: CheckerHandleKind::Locked { guard, _scope: scope, _overlay: overlay },
         }
@@ -88,7 +95,7 @@ impl<'db> std::ops::Deref for CheckerHandle<'db, '_> {
     type Target = Checker<'db, 'db>;
     fn deref(&self) -> &Checker<'db, 'db> {
         match &self.kind {
-            CheckerHandleKind::Locked { guard, .. } => &guard.checker,
+            CheckerHandleKind::Locked { guard, .. } => &guard.retained().checker,
             CheckerHandleKind::External(lease) => &lease.as_ref().unwrap().checker,
         }
     }
@@ -104,7 +111,7 @@ impl<'db> CheckerHandle<'db, '_> {
     /// Borrow the pool's owner when lending a checker to a resolver.
     pub fn pooled(&mut self) -> &mut PooledChecker<'db, 'db> {
         match &mut self.kind {
-            CheckerHandleKind::Locked { guard, .. } => &mut guard.checker,
+            CheckerHandleKind::Locked { guard, .. } => &mut guard.retained_mut().checker,
             CheckerHandleKind::External(lease) => &mut lease.as_mut().unwrap().checker,
         }
     }
@@ -262,13 +269,98 @@ struct Batch<'a, 'db, 'cx> {
     region: Option<&'a tsrs_core::arena::Region>,
 }
 
-type CheckerSlot<'db> = Mutex<SlotChecker<'db>>;
+type CheckerSlot<'db> = Mutex<Worker<'db>>;
 
-// The retained checker handles requests and the global diagnostic pass.
-// Diagnostics borrow the program's file graph. Recyclable batches
-// use a separate CheckerStorage so their semantic records can be released.
+// A worker owns a private graph until a diagnostics-only pass has
+// finished. A direct handle or shared seed needs program-lifetime data.
+enum Worker<'db> {
+    Scoped(LocalChecker<'db>),
+    Retained(SlotChecker<'db>),
+    Finished,
+}
+
+impl<'db> Worker<'db> {
+    fn retained(&self) -> &SlotChecker<'db> {
+        let Self::Retained(slot) = self else { unreachable!("direct checker expected") };
+        slot
+    }
+
+    fn retained_mut(&mut self) -> &mut SlotChecker<'db> {
+        let Self::Retained(slot) = self else { unreachable!("direct checker expected") };
+        slot
+    }
+
+    fn ensure_retained(
+        &mut self,
+        program: &Program<'db>,
+        state: &PoolWorkers<'db>,
+    ) -> &mut SlotChecker<'db> {
+        if !matches!(self, Self::Retained(_)) {
+            if let Self::Scoped(local) = self {
+                local.with(|c| state.collect_checker(c, false, InitialCounts::default()));
+                *self = Self::Finished;
+            }
+            let mut slot = SlotChecker::new(
+                program,
+                program.checker_regions
+                    || checker_regions_forced()
+                    || program.checker_recycling && max_memory() > 0,
+            );
+            // The previous checker already counted this worker's globals.
+            slot.initial = InitialCounts::of(&slot);
+            *self = Self::Retained(slot);
+        }
+        self.retained_mut()
+    }
+
+    // Consume a batch without exposing its private lifetime. The checker
+    // that ran the global pass can move out of its slot. Later batches
+    // borrow stack-owned storage until this call returns.
+    fn run_batch(
+        &mut self,
+        program: &Program<'db>,
+        state: &PoolWorkers<'db>,
+        replacement: bool,
+        run: impl for<'cx> FnOnce(&mut PooledChecker<'db, 'cx>) -> bool,
+    ) -> bool {
+        let mut local = match std::mem::replace(self, Self::Finished) {
+            Self::Scoped(local) => local,
+            Self::Finished => {
+                let storage = tsrs_checker::CheckerStorage::new(program.db.config);
+                let mut c =
+                    PooledChecker::new(tsrs_checker::new_checker(&storage, program.checker_host()));
+                let initial =
+                    if replacement { InitialCounts::default() } else { InitialCounts::of(&c) };
+                let again = run(&mut c);
+                state.collect_checker(&mut c, again, initial);
+                return again;
+            }
+            Self::Retained(_) => unreachable!("retained worker in a private batch"),
+        };
+        local.with(|c| {
+            let again = run(c);
+            state.collect_checker(c, again, InitialCounts::default());
+            again
+        })
+    }
+
+    fn visit(&mut self, f: impl for<'cx> FnOnce(&mut Checker<'db, 'cx>)) {
+        match self {
+            Self::Retained(slot) => {
+                let _scope = slot.enter();
+                let _overlay = crate::sharedgraph::enter_checker(slot);
+                f(slot);
+            }
+            Self::Scoped(local) => local.with(|checker| f(checker)),
+            Self::Finished => {}
+        }
+    }
+}
+
+// Direct handles and shared forks can return program-lifetime types.
 pub struct SlotChecker<'db> {
     checker: PooledChecker<'db, 'db>,
+    initial: InitialCounts,
     region: Option<tsrs_core::arena::Region>,
 }
 
@@ -278,7 +370,11 @@ pub type CheckerScope = tsrs_core::arena::ScratchScope;
 impl<'db> SlotChecker<'db> {
     fn new(program: &Program<'db>, in_region: bool) -> SlotChecker<'db> {
         if !in_region {
-            return SlotChecker { checker: PooledChecker::new(new_checker(program)), region: None };
+            return SlotChecker {
+                initial: InitialCounts::default(),
+                checker: PooledChecker::new(new_checker(program)),
+                region: None,
+            };
         }
         let region = tsrs_core::arena::Region::new_scratch(1 << 20);
         tsrs_core::memsplit::register_region("checker", &region);
@@ -286,7 +382,11 @@ impl<'db> SlotChecker<'db> {
             let _scope = region.enter_scratch();
             new_checker(program)
         };
-        SlotChecker { checker: PooledChecker::new(checker), region: Some(region) }
+        SlotChecker {
+            initial: InitialCounts::default(),
+            checker: PooledChecker::new(checker),
+            region: Some(region),
+        }
     }
 
     // A replacement for a retired checker: a fork of the frozen shared-graph seed when there is one (it starts with the
@@ -301,7 +401,11 @@ impl<'db> SlotChecker<'db> {
             let fork = seed.and_then(crate::sharedgraph::Seed::fork);
             fork.unwrap_or_else(|| new_checker(program))
         };
-        SlotChecker { checker: PooledChecker::new(checker), region: Some(region) }
+        SlotChecker {
+            initial: InitialCounts::default(),
+            checker: PooledChecker::new(checker),
+            region: Some(region),
+        }
     }
 
     fn enter(&self) -> Option<CheckerScope> {
@@ -322,6 +426,43 @@ impl<'db> std::ops::DerefMut for SlotChecker<'db> {
     }
 }
 
+// Reopening a finished worker recreates the global types. Keep that
+// baseline separate from the live checker's IDs and cache bookkeeping.
+#[derive(Clone, Copy, Default)]
+struct InitialCounts {
+    symbols: u32,
+    types: u32,
+    instantiations: u32,
+}
+
+impl InitialCounts {
+    fn of(c: &Checker<'_, '_>) -> Self {
+        Self {
+            symbols: c.symbol_count,
+            types: c.type_count,
+            instantiations: c.total_instantiation_count,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct CheckerStats {
+    pub(crate) symbols: u64,
+    pub(crate) types: u64,
+    pub(crate) instantiations: u64,
+    pub(crate) lazy_members: tsrs_core::lazymembers::LazyMemberStats,
+}
+
+impl CheckerStats {
+    fn add(&mut self, checker: &Checker<'_, '_>, initial: InitialCounts) {
+        self.symbols += u64::from(checker.symbol_count - initial.symbols);
+        self.types += u64::from(checker.type_count - initial.types);
+        self.instantiations +=
+            u64::from(checker.total_instantiation_count - initial.instantiations);
+        self.lazy_members.add(&checker.lazy_member_stats);
+    }
+}
+
 // Global diagnostics and counters retained after dropping a batch or a
 // shared graph fork. The pool adds them to those of the live checkers.
 #[derive(Default)]
@@ -331,10 +472,7 @@ pub struct RetiredCheckers<'db> {
     /// What each retired checker reported in later files than the one it was checking
     /// (`take_cross_file_diagnostics`).
     cross_file_diagnostics: Vec<P<'db, Diagnostic<'db>>>,
-    pub(crate) symbol_count: u64,
-    pub(crate) type_count: u64,
-    pub(crate) instantiation_count: u64,
-    pub(crate) lazy_member_stats: tsrs_core::lazymembers::LazyMemberStats,
+    stats: CheckerStats,
 }
 
 // With `--maxMemory`, a checker's relation caches are emptied between two files once they hold this many
@@ -577,10 +715,9 @@ impl Drop for CheckerPoolImpl<'_> {
         if state.shared_graph
             || state.recycle
             || state.checkers.len() < 2
-            || state
-                .checkers
-                .iter_mut()
-                .any(|slot| !matches!(slot.get_mut(), Ok(s) if s.region.is_none()))
+            || state.checkers.iter_mut().any(
+                |slot| !matches!(slot.get_mut(), Ok(Worker::Retained(s)) if s.region.is_none()),
+            )
         {
             return;
         }
@@ -887,7 +1024,7 @@ impl<'db> CheckerPoolImpl<'db> {
             return self.get_checker_for_file_exclusive(file);
         }
         let state = self.create_checkers();
-        CheckerHandle::locked(state.checkers[0].lock().unwrap())
+        CheckerHandle::locked(state.checkers[0].lock().unwrap(), self)
     }
 
     // checkerpool.go:346
@@ -902,23 +1039,27 @@ impl<'db> CheckerPoolImpl<'db> {
         self.get_checker_for_file_exclusive(file)
     }
 
+    fn file_slot(&self, file: P<'db, SourceFile<'db>>) -> &CheckerSlot<'db> {
+        let state = self.create_checkers();
+        let i = *state.file_indices.get(&file).expect("a file of the program");
+        let assignment = self.assignment(state);
+        assignment.touch(i);
+        &state.checkers[assignment.owner_at(i)]
+    }
+
     // checkerpool.go:351
     pub(crate) fn get_checker_for_file_exclusive(
         &self,
         file: P<'db, SourceFile<'db>>,
     ) -> CheckerHandle<'db, '_> {
-        let state = self.create_checkers();
-        let i = *state.file_indices.get(&file).expect("a file of the program");
-        let assignment = self.assignment(state);
-        assignment.touch(i);
-        CheckerHandle::locked(state.checkers[assignment.owner_at(i)].lock().unwrap())
+        CheckerHandle::locked(self.file_slot(file).lock().unwrap(), self)
     }
 
     // checkerpool.go:362
     // getCheckerNonExclusive returns the first checker without locking (locks in Rust, see above).
     pub(crate) fn get_checker_non_exclusive(&self) -> CheckerHandle<'db, '_> {
         let state = self.create_checkers();
-        CheckerHandle::locked(state.checkers[0].lock().unwrap())
+        CheckerHandle::locked(state.checkers[0].lock().unwrap(), self)
     }
 
     // A global diagnostic needs every checker, but no per-file scheduling data.
@@ -990,15 +1131,23 @@ impl<'db> CheckerPoolImpl<'db> {
                     program.checker_host().as_ref(),
                     self.checker_count,
                 );
-                let slots: Vec<Mutex<Option<SlotChecker<'db>>>> =
+                let use_scoped = !shared
+                    && program.options().no_emit.is_true()
+                    && !program.options().get_emit_declarations()
+                    && (program.checker_recycling || program.checker_regions);
+                let slots: Vec<Mutex<Option<Worker<'db>>>> =
                     std::iter::repeat_with(|| Mutex::new(None)).take(self.checker_count).collect();
                 // With the shared graph (sharedgraph.rs) the pool's checkers are plain until the type-check pass makes
                 // them forks of the seed.
                 run_work_group(self.single_threaded, self.checker_count, |i| {
-                    let c = SlotChecker::new(
-                        program,
-                        recycle || program.checker_regions || checker_regions_forced(),
-                    );
+                    let c = if use_scoped {
+                        Worker::Scoped(LocalChecker::new(program))
+                    } else {
+                        Worker::Retained(SlotChecker::new(
+                            program,
+                            recycle || program.checker_regions || checker_regions_forced(),
+                        ))
+                    };
 
                     *slots[i].lock().unwrap() = Some(c);
                 });
@@ -1040,7 +1189,9 @@ impl<'db> CheckerPoolImpl<'db> {
                 assignment,
                 shared_graph: shared,
                 seed: shared.then(|| {
-                    Box::new(crate::sharedgraph::Seed::new(checkers[0].lock().unwrap().type_count))
+                    Box::new(crate::sharedgraph::Seed::new(
+                        checkers[0].lock().unwrap().retained().type_count,
+                    ))
                 }),
                 checkers,
                 file_indices,
@@ -1057,8 +1208,18 @@ impl<'db> CheckerPoolImpl<'db> {
         self.assignment(self.create_checkers())
     }
 
-    pub(crate) fn retired(&self) -> &Mutex<RetiredCheckers<'db>> {
-        &self.create_checkers().retired
+    pub(crate) fn stats(&self) -> CheckerStats {
+        let state = self.create_checkers();
+        let mut stats = state.retired.lock().unwrap().stats;
+        for slot in &state.checkers {
+            let mut worker = slot.lock().unwrap();
+            let initial = match &*worker {
+                Worker::Retained(slot) => slot.initial,
+                _ => InitialCounts::default(),
+            };
+            worker.visit(|c| stats.add(c, initial));
+        }
+        stats
     }
 
     // checkerpool.go:451
@@ -1068,20 +1229,24 @@ impl<'db> CheckerPoolImpl<'db> {
         &self,
         cb: impl Fn(usize, &mut Checker<'db, 'db>) + Sync,
     ) {
-        self.visit_workers(self.create_checkers(), cb);
+        let state = self.create_checkers();
+        let run = |idx: usize| {
+            let mut c = CheckerHandle::locked(state.checkers[idx].lock().unwrap(), self);
+            cb(idx, &mut c);
+        };
+        run_work_group(self.single_threaded, state.checkers.len(), run);
+    }
+
+    pub(crate) fn collect_census(&self) {
+        self.visit_workers(self.create_checkers(), |_, c| c.census_collect());
     }
 
     fn visit_workers(
         &self,
         state: &PoolWorkers<'db>,
-        cb: impl Fn(usize, &mut Checker<'db, 'db>) + Sync,
+        cb: impl Fn(usize, &mut Checker<'db, '_>) + Sync,
     ) {
-        let run = |idx: usize| {
-            let mut guard = state.checkers[idx].lock().unwrap();
-            let _scope = guard.enter();
-            let _overlay = crate::sharedgraph::enter_checker(&guard);
-            cb(idx, &mut guard);
-        };
+        let run = |idx: usize| state.checkers[idx].lock().unwrap().visit(|c| cb(idx, c));
         run_work_group(self.single_threaded, state.checkers.len(), run);
     }
 
@@ -1117,7 +1282,7 @@ impl<'db> CheckerPoolImpl<'db> {
         };
         let mut all = std::mem::take(&mut state.retired.lock().unwrap().cross_file_diagnostics);
         for slot in &state.checkers {
-            all.extend(slot.lock().unwrap().take_cross_file_diagnostics());
+            slot.lock().unwrap().visit(|c| all.extend(c.take_cross_file_diagnostics()));
         }
         all
     }
@@ -1192,13 +1357,6 @@ impl<'db> CheckerPoolImpl<'db> {
         let assignment = self.assignment(state);
         let n = state.checkers.len();
         let allow_steal = matches!(pass, FilePass::Diagnostics(DiagnosticPass::Semantic, _));
-        let scoped = program.checker_regions
-            && program.options().no_emit.is_true()
-            && !program.options().get_emit_declarations()
-            && matches!(
-                pass,
-                FilePass::Diagnostics(DiagnosticPass::Semantic | DiagnosticPass::Incremental, _)
-            );
         let file_times = file_times_path().is_some();
         let cost_cache = checker_cost_cache_path().is_some() && n > 1;
         // Each checker's positions in `files`, in the order of `files` (visit_order).
@@ -1357,6 +1515,7 @@ impl<'db> CheckerPoolImpl<'db> {
             // Without `--maxMemory` the checker becomes a fork of the seed now, waiting for it; with it, at its first
             // file boundary after the freeze (`switch_to_fork` below), so that the pool does not wait for the seed.
             if allow_steal && state.shared_graph && !state.recycle {
+                let guard = guard.retained_mut();
                 let _region = guard.enter();
                 state.seed.as_ref().expect("shared checker pool").fork_into(&mut guard.checker);
             }
@@ -1469,41 +1628,23 @@ impl<'db> CheckerPoolImpl<'db> {
                 false
             };
             if let FilePass::Diagnostics(_, action) = pass
-                && (recycle || scoped)
-                && !state.shared_graph
+                && !matches!(*guard, Worker::Retained(_))
             {
-                // A no-emit watch update or build can drop semantic records at the
-                // end of the pass, even without memory pressure. Only diagnostics
-                // and counters cross the batch boundary. The slot still handles
-                // global diagnostics. Shared graph forks must retain their seed.
-                let mut first = true;
+                let mut replacement = false;
                 loop {
-                    let storage = tsrs_checker::CheckerStorage::new(program.db.config);
-                    let mut checker = PooledChecker::new(tsrs_checker::new_checker(
-                        &storage,
-                        program.checker_host(),
-                    ));
-                    // Count initialization once per logical checker. The resident
-                    // slot already accounts for the first one's initialization.
-                    let initial = if first {
-                        (
-                            checker.symbol_count,
-                            checker.type_count,
-                            checker.total_instantiation_count,
-                        )
-                    } else {
-                        (0, 0, 0)
-                    };
-                    let again = run_batch(Batch { checker: &mut checker, action, region: None });
-                    state.collect_checker(&mut checker, again, initial);
+                    let again = guard.run_batch(program, state, replacement, |checker| {
+                        run_batch(Batch { checker, action, region: None })
+                    });
                     // Relaxed: this only removes the batch from the size estimates above.
                     checker_sizes[checker_idx].store(0, std::sync::atomic::Ordering::Relaxed);
                     if !again {
                         break;
                     }
-                    first = false;
+                    // A retirement under memory pressure starts a new logical checker.
+                    replacement = true;
                 }
             } else {
+                let guard = guard.ensure_retained(program, state);
                 let action: &FileAction<'_, 'db, 'db> = match pass {
                     FilePass::Diagnostics(_, action) => action,
                     FilePass::Retained(action) => action,
@@ -1511,13 +1652,13 @@ impl<'db> CheckerPoolImpl<'db> {
                 loop {
                     let again = {
                         let _scope = guard.enter();
-                        let SlotChecker { checker, region } = &mut *guard;
+                        let SlotChecker { checker, region, .. } = &mut *guard;
                         run_batch(Batch { checker, action, region: region.as_ref() })
                     };
                     if !again {
                         break;
                     }
-                    self.retire_checker(state, &mut guard);
+                    self.retire_checker(state, guard);
                 }
             }
             if cost_cache {
@@ -1574,7 +1715,7 @@ impl<'db> CheckerPoolImpl<'db> {
         {
             let _scope = old.enter();
             let _overlay = crate::sharedgraph::enter_checker(&old.checker);
-            state.collect_checker(&mut old.checker, true, (0, 0, 0));
+            state.collect_checker(&mut old.checker, true, old.initial);
             if crate::sharedgraph::debug_regions()
                 && let Some(region) = &old.region
             {
@@ -1629,18 +1770,16 @@ impl<'db> PoolWorkers<'db> {
         &self,
         checker: &mut Checker<'db, '_>,
         retired: bool,
-        initial: (u32, u32, u32),
+        initial: InitialCounts,
     ) {
+        checker.census_collect();
         let globals = checker.get_global_diagnostics();
         let cross_file = checker.take_cross_file_diagnostics();
         let mut totals = self.retired.lock().unwrap();
         totals.count += usize::from(retired);
         totals.global_diagnostics.extend(globals);
         totals.cross_file_diagnostics.extend(cross_file);
-        totals.symbol_count += u64::from(checker.symbol_count - initial.0);
-        totals.type_count += u64::from(checker.type_count - initial.1);
-        totals.instantiation_count += u64::from(checker.total_instantiation_count - initial.2);
-        totals.lazy_member_stats.add(&checker.lazy_member_stats);
+        totals.stats.add(checker, initial);
     }
 }
 
@@ -2074,6 +2213,26 @@ pub fn queues_next(
 }
 
 impl<'db> CheckerPool<'db> for CheckerPoolImpl<'db> {
+    fn with_checker(
+        &self,
+        _ctx: &Context,
+        file: Option<P<'db, SourceFile<'db>>>,
+        run: &mut dyn for<'cx> FnMut(&mut Checker<'db, 'cx>),
+    ) {
+        let state = self.create_checkers();
+        let slot = file.map_or_else(|| &state.checkers[0], |file| self.file_slot(file));
+        let mut worker = slot.lock().unwrap();
+        if matches!(*worker, Worker::Finished) {
+            let program = self.program.upgrade().expect("checker pool outlived program");
+            worker.run_batch(&program, state, false, |c| {
+                run(c);
+                false
+            });
+        } else {
+            worker.visit(run);
+        }
+    }
+
     fn get_checker(
         &self,
         _ctx: &Context,

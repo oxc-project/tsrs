@@ -1372,25 +1372,9 @@ impl<'db> Program<'db> {
     }
 
     /// Run a query whose result can reference the program but cannot
-    /// keep the checker's private types. The project pool may reclaim
-    /// those records when it disposes of its idle checker.
+    /// keep the checker's private types. A no-emit batch or a project
+    /// pool can then release its private records after the checkout.
     pub fn with_type_checker<R>(
-        &self,
-        ctx: &Context,
-        file: Option<P<'db, SourceFile<'db>>>,
-        f: impl for<'cx> FnOnce(&mut Checker<'db, 'cx>) -> R,
-    ) -> R {
-        if let Some(pool) = self.compiler_checker_pool() {
-            let mut checker = match file {
-                Some(file) => pool.get_checker_for_file_non_exclusive(file),
-                None => pool.get_checker_non_exclusive(),
-            };
-            return f(&mut checker);
-        }
-        self.with_project_checker(ctx, file, f)
-    }
-
-    fn with_project_checker<R>(
         &self,
         ctx: &Context,
         file: Option<P<'db, SourceFile<'db>>>,
@@ -1635,7 +1619,7 @@ impl<'db> Program<'db> {
             if self.skip_type_checking(source_file, false) {
                 return Vec::new();
             }
-            let result = self.with_project_checker(ctx, Some(source_file), |c| {
+            let result = self.with_type_checker(ctx, Some(source_file), |c| {
                 if ctx.is_canceled() {
                     return Vec::new();
                 }
@@ -3442,54 +3426,32 @@ impl<'db> Program<'db> {
         self.files.iter().map(|f| f.identifier_count.get()).sum()
     }
 
+    fn checker_stats(&self) -> crate::checkerpool::CheckerStats {
+        self.compiler_checker_pool().map_or_else(Default::default, CheckerPoolImpl::stats)
+    }
+
     pub fn symbol_count(&self) -> usize {
-        let count: usize = self.files.iter().map(|f| f.symbol_count.get()).sum();
-        let val =
-            std::sync::atomic::AtomicUsize::new(count + self.retired_checkers(|r| r.symbol_count));
-        self.for_each_checker_parallel(|_, c| {
-            val.fetch_add(c.symbol_count as usize, std::sync::atomic::Ordering::Relaxed);
-        });
-        val.into_inner()
+        let bound: usize = self.files.iter().map(|f| f.symbol_count.get()).sum();
+        bound + self.checker_stats().symbols as usize
     }
 
     pub fn type_count(&self) -> usize {
-        let val = std::sync::atomic::AtomicUsize::new(self.retired_checkers(|r| r.type_count));
-        self.for_each_checker_parallel(|_, c| {
-            val.fetch_add(c.type_count as usize, std::sync::atomic::Ordering::Relaxed);
-        });
-        val.into_inner()
+        self.checker_stats().types as usize
     }
 
     pub fn instantiation_count(&self) -> usize {
-        let val =
-            std::sync::atomic::AtomicUsize::new(self.retired_checkers(|r| r.instantiation_count));
-        self.for_each_checker_parallel(|_, c| {
-            val.fetch_add(
-                c.total_instantiation_count as usize,
-                std::sync::atomic::Ordering::Relaxed,
-            );
-        });
-        val.into_inner()
+        self.checker_stats().instantiations as usize
     }
 
     pub fn lazy_member_stats(&self) -> tsrs_core::lazymembers::LazyMemberStats {
-        let mut retired = tsrs_core::lazymembers::LazyMemberStats::default();
-        if let Some(pool) = self.compiler_checker_pool() {
-            retired.add(&pool.retired().lock().unwrap().lazy_member_stats);
-        }
-        let total = std::sync::Mutex::new(retired);
-        self.for_each_checker_parallel(|_, c| {
-            total.lock().unwrap().add(&c.lazy_member_stats);
-        });
-        total.into_inner().unwrap()
+        self.checker_stats().lazy_members
     }
 
-    // tsrs-only: a counter of the checkers the type-check pass retired (checkerpool.rs `RetiredCheckers`).
-    fn retired_checkers(
-        &self,
-        f: impl Fn(&crate::checkerpool::RetiredCheckers<'db>) -> u64,
-    ) -> usize {
-        self.compiler_checker_pool().map_or(0, |pool| f(&pool.retired().lock().unwrap()) as usize)
+    /// Finished workers already reported their census when the batch ended.
+    pub fn collect_checker_census(&self) {
+        if let Some(pool) = self.compiler_checker_pool() {
+            pool.collect_census();
+        }
     }
 
     /// Go returns the struct by value (sharing its strings); a reference here, so the hot callers (module mode

@@ -16,7 +16,6 @@ description = "TypeScript project management for tsrs"
 workspace = true
 
 [dependencies]
-ouroboros.workspace = true
 tsrs_core.workspace = true
 tsrs_diagnostics.workspace = true
 tsrs_ast.workspace = true

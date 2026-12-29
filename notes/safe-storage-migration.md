@@ -1,5 +1,61 @@
 # Safe storage migration
 
+## Private checker graphs for no-emit workers
+
+The compiler and project pools now share one owner for the semantic
+records of a worker. A no-emit worker that allows recycling or checker
+regions uses its private checker for both the globals and the first file
+batch. It hands back diagnostics, statistics and census data before
+dropping the graph. Later callback queries have a scoped checker. A
+direct handle can still return program-lifetime records and therefore
+keeps its checker. Shared seeds and declaration emit retain their
+existing ownership.
+
+The ownership case checks that the program's checker graph does not
+grow on a diagnostic batch or callback. It reads the diagnostics after
+teardown and then requests a direct handle. Initializing the replacement
+used to change this case's totals from 87 types and 25 symbols to 164
+and 31. The pool now accounts for initialization once without changing
+the checker's IDs. Asking for statistics no longer creates a replacement.
+
+Both checked and fast runs covered 15,854 variants at the pinned
+reference, with three and five known differences respectively. All 260
+regression cases passed with poisoning and shared checks. Seven targeted
+CLI cases passed. The compiler, project, language service, LSP and API
+suites passed 683 cases with four ignored. The shared-graph and
+plain-pointer configurations passed 644 and 630 cases respectively.
+An unchanged incremental build checked no files and
+a warm edit checked two files and reported TS2322 and TS2362.
+
+### No-emit comparison
+
+The two columns per metric show the union-tail build and the new worker
+on the same release settings. I rotated the four builds in balanced order
+with one warmup in each mode, two single-checker instruction samples and
+four default-checker RSS and time samples per project. Outputs and exit
+status matched across all 288 runs. At the median the worker used 0.14%
+more instructions, 0.17% less peak memory and 0.15% more time. This
+change bounds the lifetime of semantic records. The program still owns
+syntax and binder records.
+
+I also tried increasing the initial link-group capacity limit from 16
+to 32 and doubling the smaller capacities. That saved 0.04% instructions
+against the new worker but cost 0.19% peak RSS and 0.50% time. Using
+64 slots per group with that growth policy saved 0.05% instructions
+and cost 0.60% peak RSS and 0.55% time. Both variants were discarded.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.24 / 72.37 (+0.18%) | 2083.7 / 2092.3 (+0.42%) | 908.0 / 895.4 (−1.39%) |
+| xstate-main | 5.45 / 5.47 (+0.29%) | 220.0 / 219.6 (−0.17%) | 121.0 / 122.5 (+1.21%) |
+| webpack | 9.41 / 9.43 (+0.20%) | 414.0 / 409.3 (−1.15%) | 142.1 / 145.3 (+2.25%) |
+| Compiler | 1.51 / 1.52 (+0.20%) | 74.1 / 74.3 (+0.19%) | 60.6 / 59.2 (−2.41%) |
+| Compiler-Unions | 2.49 / 2.49 (+0.06%) | 79.2 / 78.8 (−0.48%) | 92.4 / 89.7 (−2.91%) |
+| supabase-studio | 40.55 / 40.58 (+0.08%) | 1383.9 / 1374.9 (−0.65%) | 835.0 / 836.3 (+0.15%) |
+| mikro-orm | 37.57 / 37.59 (+0.04%) | 1384.4 / 1379.3 (−0.37%) | 605.5 / 608.5 (+0.49%) |
+| drizzle-orm | 1.51 / 1.51 (+0.14%) | 92.1 / 92.2 (+0.08%) | 47.4 / 47.5 (+0.18%) |
+| date-fns | 2.88 / 2.87 (−0.43%) | 134.0 / 134.7 (+0.54%) | 123.5 / 123.0 (−0.42%) |
+
 ## macOS watcher ownership
 
 A running stream owns the callback passed to CoreServices. The single

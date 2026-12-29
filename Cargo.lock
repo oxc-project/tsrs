@@ -1195,6 +1195,7 @@ dependencies = [
 name = "tsrs_compiler"
 version = "7.1.1"
 dependencies = [
+ "ouroboros",
  "rayon",
  "rustc-hash",
  "rustix",
@@ -1545,7 +1546,6 @@ dependencies = [
 name = "tsrs_project"
 version = "7.1.1"
 dependencies = [
- "ouroboros",
  "rustc-hash",
  "tsrs_api_codec",
  "tsrs_ast",

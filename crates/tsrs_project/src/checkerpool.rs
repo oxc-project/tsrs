@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 mod local;
-use local::{Access, Checkout, Live, LocalChecker};
+use local::{Access, Checkout, Live};
+use tsrs_compiler::checkerpool::LocalChecker;
 
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::{Duration, Instant};

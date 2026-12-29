@@ -98,7 +98,7 @@ pub fn emit_and_report_statistics<'db>(
         }
         stats.report(&|t: &str| input.write(t), input.testing);
         if tsrs_compiler::Checker::census_enabled() {
-            input.program.for_each_checker_parallel(|_, c| c.census_collect());
+            input.program.collect_checker_census();
             tsrs_compiler::Checker::census_write_report();
         }
         statistics = Some(stats);

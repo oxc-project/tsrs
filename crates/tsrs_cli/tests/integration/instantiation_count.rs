@@ -54,6 +54,11 @@ fn intersection_recursion_identity_walk_instantiates_as_tsgo_does() {
 }
 
 #[test]
+fn widening_for_a_generic_contextual_type_instantiates_as_tsgo_does() {
+    assert_matches_tsgo("widening-contextual-constraint");
+}
+
+#[test]
 fn recursive_indexed_access_short_circuits_only_in_fast_mode() {
     let case = "recursive-indexed-access";
     assert_matches_tsgo(case);

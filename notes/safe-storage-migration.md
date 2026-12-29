@@ -1,5 +1,86 @@
 # Safe storage migration
 
+## Keeping one deadline per timer
+
+The editor repeatedly stops and restarts its session timers. The old
+priority queue kept each superseded deadline until its original time
+arrived. A reset could therefore retain another heap entry for every
+edit, even with just one live callback. This workload was absent from
+the [data structure review](data-structure-review.md).
+
+An ordered set of deadline and timer ID pairs provides priority order
+and removal by key. Under one lock, reset replaces the previous entry,
+stop removes it and expiry takes its callback out of the pending map.
+Dispatch runs after unlocking. A callback already taken for dispatch
+can still run after a reset, just as in Go.
+
+An integration case resets two timers 1,024 times each and checks stop,
+expiry and restart. Six integration suites passed 738 cases with four
+ignored. Against the pinned reference, FourSlash passed 4,243 and
+skipped 408. Each run of 15,854 compiler variants retained the existing
+three, three and five known differences across the three modes. All 262 runs with poisoned
+regions passed.
+
+### Measurements
+
+The left side is `527fd927f`. The same M3 Max ran four interleaved
+release builds with full debug symbols and stripping disabled. The
+editor and API workloads use the fixtures described below. Medians
+exclude a warmup. The short and long editor workloads had five and
+four timed runs respectively. The additional 8,000-edit run used
+three timed rounds across the timer and allocator builds and their
+immediate predecessor.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 2.132 → 2.040 (−4.33%) | 62.45 → 59.53 (−4.68%) | 201.2 → 200.2 (−0.47%) |
+| 400, large | 2.782 → 2.776 (−0.23%) | 77.45 → 76.09 (−1.76%) | 222.3 → 220.4 (−0.85%) |
+| 2,000, large | 12.122 → 13.142 (+8.41%) | 178.01 → 82.48 (−53.67%) | 1028.2 → 1002.1 (−2.54%) |
+| 8,000, large | 52.123 → 52.140 (+0.03%) | 82.66 → 85.06 (+2.91%) | 3969.1 → 3935.5 (−0.85%) |
+
+The 2,000-edit result is especially variable. Two of the four
+previous runs reached 272.47 and 273.39 MiB and retired fewer instructions.
+The other two used about 83 MiB. In the longer run the three
+previous measurements were 82.34–83.22 MiB, and the new ones were
+81.66–86.23 MiB. These runs do not establish a consistent RSS saving.
+The bound on pending deadlines follows from removing the old key
+under the same lock as the insertion.
+
+A separate control kept the same release binary and ran 19 pairs
+of 800 small edits. With auto-import suggestions enabled, RSS ranged
+from 51.33 to 117.19 MiB. Turning them off in the test client gave
+49.63 to 49.84 MiB. The diagnostic and hover responses matched.
+This implicates background work in the variance. The shipped editor
+preferences are unchanged.
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.608 → 1.610 (+0.15%) | 17.73 → 17.67 (−0.35%) | 157.6 → 157.2 (−0.25%) |
+| 80 × 600 | 1.608 → 1.609 (+0.06%) | 20.01 → 19.97 (−0.20%) | 113.3 → 113.1 (−0.25%) |
+| 60 × 1,200 | 2.300 → 2.300 (−0.00%) | 23.70 → 23.70 (+0.00%) | 147.2 → 148.1 (+0.58%) |
+| 120 × 250 with library | 2.750 → 2.757 (+0.26%) | 85.03 → 83.64 (−1.64%) | 199.5 → 199.6 (+0.03%) |
+| 2,500 × 100 | 11.124 → 11.095 (−0.26%) | 17.89 → 17.56 (−1.83%) | 1078.8 → 1081.3 (+0.24%) |
+
+The command-line screen used two timed single-checker runs for retired
+instructions and four default-checker runs for peak RSS and elapsed
+time per project. All 320 invocations matched their controls for output
+and exit status. At the median, instructions fell 0.01%, RSS fell
+0.19% and time fell 0.06%. Against `9cb24ea7c20d`, those figures were
++2.59%, −1.13% and +5.46%.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.94 → 72.94 (−0.00%) | 2086.2 → 2081.0 (−0.25%) | 961.2 → 929.6 (−3.29%) |
+| xstate-main | 5.52 → 5.52 (−0.07%) | 219.0 → 218.7 (−0.12%) | 122.0 → 122.9 (+0.75%) |
+| webpack | 9.52 → 9.52 (−0.02%) | 409.9 → 410.2 (+0.07%) | 148.0 → 146.2 (−1.23%) |
+| Compiler | 1.53 → 1.52 (−0.30%) | 74.2 → 73.9 (−0.40%) | 60.9 → 62.8 (+3.17%) |
+| Compiler-Unions | 2.54 → 2.55 (+0.08%) | 79.2 → 79.2 (−0.04%) | 93.3 → 93.0 (−0.34%) |
+| supabase-studio | 38.72 → 38.72 (−0.00%) | 1366.1 → 1373.6 (+0.55%) | 806.7 → 813.0 (+0.78%) |
+| mikro-orm | 38.47 → 38.47 (−0.00%) | 1405.3 → 1395.0 (−0.73%) | 620.7 → 627.7 (+1.12%) |
+| drizzle-orm | 5.53 → 5.52 (−0.10%) | 463.3 → 461.2 (−0.46%) | 160.7 → 159.5 (−0.74%) |
+| date-fns | 4.24 → 4.25 (+0.29%) | 169.7 → 169.0 (−0.40%) | 127.9 → 126.4 (−1.20%) |
+| sentry | 75.67 → 75.54 (−0.17%) | 1968.2 → 1968.5 (+0.02%) | 1180.2 → 1182.8 (+0.22%) |
+
 ## Allocating checker directories near the first used ID
 
 Node and symbol IDs increase across programs. Previously the groups of

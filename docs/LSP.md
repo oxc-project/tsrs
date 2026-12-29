@@ -162,7 +162,7 @@ structure with OS threads:
   for a checker, a client response, another thread forcing a lazy list, a context timeout or background tasks.
 - session-level background work (Go's `background.Queue`, scheduled diagnostics refreshes, snapshot updates on
   timers) runs on a separate fixed pool of 6 background threads with 512 MB stacks (`tsrs_project::background`);
-  Go's `time.AfterFunc` -> one timer thread with a deadline heap that dispatches the callbacks onto those workers.
+  Go's `time.AfterFunc` -> one timer thread with one ordered deadline per armed timer that dispatches the callbacks onto those workers.
 
 Shared data obeys the existing threading contract (PORTING.md "Threading"): source files are parsed and bound by one
 thread and then read-only; programs are immutable after construction (Go's `Program` is too); a checker is used by

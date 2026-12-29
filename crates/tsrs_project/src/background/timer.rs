@@ -1,9 +1,8 @@
 // Go `time.AfterFunc` / `(*time.Timer).Reset` / `Stop` (no Go file: docs/LSP.md "Threading model" maps Go's
-// timers to one timer thread with a deadline heap). Callbacks run on the background workers (Go: each in its own
+// timers to one timer thread with an ordered set of deadlines). Callbacks run on the background workers (Go: each in its own
 // goroutine), so a slow callback does not delay other timers.
 
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::BTreeSet;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -14,11 +13,11 @@ use super::queue::go;
 type Callback = Arc<dyn Fn() + Send + Sync>;
 
 struct TimerState {
-    heap: BinaryHeap<Reverse<(Instant, u64, u64)>>,
-    // timer id -> (generation of its pending deadline, callback); absent when stopped or fired.
-    pending: FxHashMap<u64, (u64, Callback)>,
+    // Exactly one deadline per armed timer. Frequent editor requests
+    // stop and rearm the same timers before their old deadlines pass.
+    deadlines: BTreeSet<(Instant, u64)>,
+    pending: FxHashMap<u64, (Instant, Callback)>,
     next_id: u64,
-    next_generation: u64,
 }
 
 struct TimerThread {
@@ -35,10 +34,9 @@ fn timer_thread() -> &'static TimerThread {
     static START: OnceLock<()> = OnceLock::new();
     let t = TIMERS.get_or_init(|| TimerThread {
         st: Mutex::new(TimerState {
-            heap: BinaryHeap::new(),
+            deadlines: BTreeSet::new(),
             pending: FxHashMap::default(),
             next_id: 0,
-            next_generation: 0,
         }),
         wake: Condvar::new(),
     });
@@ -49,22 +47,18 @@ fn timer_thread() -> &'static TimerThread {
                 let mut st = t.st.lock().unwrap();
                 loop {
                     let now = Instant::now();
-                    match st.heap.peek().copied() {
+                    match st.deadlines.first().copied() {
                         None => st = t.wake.wait(st).unwrap(),
-                        Some(Reverse((deadline, id, generation))) => {
+                        Some((deadline, id)) => {
                             if deadline > now {
                                 st = t.wake.wait_timeout(st, deadline - now).unwrap().0;
                                 continue;
                             }
-                            st.heap.pop();
-                            let fire = match st.pending.get(&id) {
-                                Some((g, f)) if *g == generation => Some(Arc::clone(f)),
-                                _ => None,
-                            };
-                            if let Some(f) = fire {
-                                st.pending.remove(&id);
-                                go(move || f());
-                            }
+                            st.deadlines.pop_first();
+                            let (_, f) = st.pending.remove(&id).expect("deadline without a timer");
+                            drop(st);
+                            go(move || f());
+                            st = t.st.lock().unwrap();
                         }
                     }
                 }
@@ -93,26 +87,31 @@ pub fn after_func(d: Duration, f: impl Fn() + Send + Sync + 'static) -> Timer {
     Timer { id, f }
 }
 
-fn schedule(st: &mut TimerState, id: u64, d: Duration, f: Callback) {
-    st.next_generation += 1;
-    let generation = st.next_generation;
-    st.pending.insert(id, (generation, f));
-    st.heap.push(Reverse((Instant::now() + d, id, generation)));
+fn schedule(st: &mut TimerState, id: u64, d: Duration, f: Callback) -> bool {
+    let deadline = Instant::now() + d;
+    let prev = st.pending.insert(id, (deadline, f));
+    if let Some((old, _)) = &prev {
+        st.deadlines.remove(&(*old, id));
+    }
+    st.deadlines.insert((deadline, id));
+    prev.is_some()
 }
 
 impl Timer {
     // Go `t.Stop()`: reports whether the call stopped the timer (false if it already fired or was stopped).
     pub fn stop(&self) -> bool {
         let t = timer_thread();
-        t.st.lock().unwrap().pending.remove(&self.id).is_some()
+        let mut st = t.st.lock().unwrap();
+        let Some((deadline, _)) = st.pending.remove(&self.id) else { return false };
+        st.deadlines.remove(&(deadline, self.id));
+        true
     }
 
     // Go `t.Reset(d)`: re-arms the timer (also after it fired); reports whether it was pending.
-    pub(crate) fn reset(&self, d: Duration) -> bool {
+    pub fn reset(&self, d: Duration) -> bool {
         let t = timer_thread();
         let mut st = t.st.lock().unwrap();
-        let was_pending = st.pending.contains_key(&self.id);
-        schedule(&mut st, self.id, d, Arc::clone(&self.f));
+        let was_pending = schedule(&mut st, self.id, d, Arc::clone(&self.f));
         drop(st);
         t.wake.notify_one();
         was_pending

@@ -111,3 +111,26 @@ fn queue_close_waits_for_active_tasks() {
     closed_rx.recv().unwrap();
     close_thread.join().unwrap();
 }
+
+#[test]
+fn rescheduling_one_timer_keeps_the_other_deadlines_live() {
+    use tsrs_project::background::after_func;
+    let (send, recv) = mpsc::channel();
+    let fired = send.clone();
+    let later = Duration::from_secs(600);
+    let cancelled = after_func(later, move || fired.send(0).unwrap());
+    let live = after_func(later, move || send.send(1).unwrap());
+    for _ in 0..1024 {
+        assert!(cancelled.reset(later));
+        assert!(live.reset(later));
+    }
+    assert!(cancelled.stop());
+    assert!(!cancelled.stop());
+    assert!(live.reset(Duration::ZERO));
+    assert_eq!(recv.recv_timeout(Duration::from_secs(10)).unwrap(), 1);
+    assert!(!live.stop());
+    assert!(!live.reset(Duration::ZERO));
+    assert_eq!(recv.recv_timeout(Duration::from_secs(10)).unwrap(), 1);
+    assert!(!cancelled.reset(later));
+    assert!(cancelled.stop());
+}

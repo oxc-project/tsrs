@@ -20,7 +20,7 @@ pub enum ReferenceKind {
     LibReferenceDirective,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum FileIncludeKind<'db> {
     Referenced {
         kind: ReferenceKind,
@@ -77,7 +77,7 @@ impl<'db> FileIncludeReason<'db> {
     }
 
     pub(crate) fn as_referenced_file_data(&self) -> ReferencedFileData<'db> {
-        let FileIncludeKind::Referenced { kind, file, index, has_index, synthetic } = self.kind
+        let FileIncludeKind::Referenced { kind, ref file, index, has_index, synthetic } = self.kind
         else {
             panic!("expected a referenced file");
         };

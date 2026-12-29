@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use static_assertions::{assert_impl_all, assert_not_impl_any};
 use tsrs_core::arena::{
-    DiagnosticRoute, GraphArena, RecordArena, RecordWriter, Region, RegionAllocator, RegionScope,
-    ScratchScope,
+    DiagnosticRoute, GraphArena, RecordArena, RecordBatch, RecordWriter, Region, RegionAllocator,
+    RegionScope, ScratchScope,
 };
 use tsrs_core::ptr::{PointerPair, TaggedLink};
 use tsrs_core::{P, PackedSlice, PackedStr};
@@ -22,9 +22,11 @@ assert_not_impl_any!(tsrs_core::reserve::Chunk: Clone, Copy);
 type Local = Cell<u32>;
 assert_impl_all!(P<'static, u32>: Copy, Send, Sync);
 assert_not_impl_any!(P<'static, Local>: Send, Sync);
-assert_impl_all!(PackedStr<'static>: Copy, Send, Sync);
-assert_impl_all!(PackedSlice<'static, u32>: Copy, Send, Sync);
+assert_impl_all!(PackedStr<'static>: Clone, Send, Sync);
+assert_impl_all!(PackedSlice<'static, u32>: Clone, Send, Sync);
 assert_not_impl_any!(PackedSlice<'static, Local>: Send, Sync);
+assert_impl_all!(PackedSlice<'static, u32, &'static u64>: Clone, Send, Sync);
+assert_not_impl_any!(PackedSlice<'static, u32, &'static Local>: Send, Sync);
 assert_impl_all!(PointerPair<'static, u32, u64>: Copy, Send, Sync);
 assert_not_impl_any!(PointerPair<'static, Local, u64>: Send, Sync);
 assert_not_impl_any!(PointerPair<'static, u32, Local>: Send, Sync);
@@ -40,6 +42,10 @@ assert_impl_all!(RecordArena<Local>: Send);
 assert_not_impl_any!(RecordArena<Local>: Sync);
 assert_not_impl_any!(RecordArena<Rc<u32>>: Send, Sync);
 assert_not_impl_any!(RecordWriter<'static, u32>: Send, Sync);
+// The owner may hand over uninitialized slots but cannot share or duplicate them.
+assert_impl_all!(RecordBatch<'static, Local>: Send);
+assert_not_impl_any!(RecordBatch<'static, u32>: Sync, Clone, Copy);
+assert_not_impl_any!(RecordBatch<'static, Rc<u32>>: Send, Sync);
 
 // Dropping a guard restores the calling thread's allocation context.
 assert_impl_all!(Region: Clone, Send, Sync);

@@ -265,7 +265,12 @@ pub(crate) fn clone_node<'db>(
 
 // NodeList
 
-pub struct NodeList<'db>(NodeListData<'db>);
+// A lazy or missing list uses the same descriptor as an overflow
+// slice. The location remains inline for every kind of list.
+pub struct NodeList<'db> {
+    nodes: ThinSlice<'db, P<'db, Node<'db>>, Option<P<'db, crate::lazylist::LazyNodeList<'db>>>>,
+    location: NodeListLocation,
+}
 
 // TextRange is two four-byte positions. An atomic cell must see an eight-byte
 // aligned value to read and write the whole range without a fallback lock.
@@ -301,28 +306,12 @@ pub struct NodeListLocation {
     pub loc: LocationCell,
 }
 
-// Keep ordinary lists inline. Lazy and missing lists use the slice's
-// non-null niche and keep the location in a separate record.
-enum NodeListData<'db> {
-    Eager { nodes: ThinSlice<'db, P<'db, Node<'db>>>, location: NodeListLocation },
-    Indirect(P<'db, IndirectNodeList<'db>>),
-}
-
-pub struct IndirectNodeList<'db> {
-    location: NodeListLocation,
-    // None marks a missing list. An ordinary empty list is eager.
-    record: Option<P<'db, crate::lazylist::LazyNodeList<'db>>>,
-}
-
 impl std::ops::Deref for NodeList<'_> {
     type Target = NodeListLocation;
 
     #[inline]
     fn deref(&self) -> &NodeListLocation {
-        match &self.0 {
-            NodeListData::Eager { location, .. } => location,
-            NodeListData::Indirect(list) => &list.location,
-        }
+        &self.location
     }
 }
 
@@ -383,8 +372,8 @@ impl<'db> NodeFactory<'db> {
         record: Option<P<'db, crate::lazylist::LazyNodeList<'db>>>,
     ) -> P<'db, NodeList<'db>> {
         let location = NodeListLocation { loc: LocationCell::new(loc) };
-        let list = crate::store_local(self.db, self.local, IndirectNodeList { location, record });
-        crate::store_local(self.db, self.local, NodeList(NodeListData::Indirect(list)))
+        let nodes = ThinSlice::alternate_in(self.local, record);
+        crate::store_local(self.db, self.local, NodeList { nodes, location })
     }
 }
 
@@ -397,23 +386,21 @@ impl<'db> NodeList<'db> {
         nodes: &'db [P<'db, Node<'db>>],
     ) -> NodeList<'db> {
         let location = NodeListLocation { loc: LocationCell::new(loc) };
-        NodeList(NodeListData::Eager { nodes: ThinSlice::new(db, nodes), location })
+        NodeList { nodes: ThinSlice::from_slice(db, nodes), location }
     }
     #[inline]
     pub fn nodes(&self) -> &'db [P<'db, Node<'db>>] {
-        match &self.0 {
-            NodeListData::Eager { nodes, .. } => nodes.get(),
-            NodeListData::Indirect(list) => list.record.map_or(&[], |record| record.force_nodes()),
+        match self.nodes.try_get() {
+            Ok(nodes) => nodes,
+            Err(Some(record)) => record.force_nodes(),
+            Err(None) => &[],
         }
     }
 
     /// The record of a list made by `new_lazy_node_list`, even after forcing.
     #[inline]
     pub fn lazy_record(&self) -> Option<P<'db, crate::lazylist::LazyNodeList<'db>>> {
-        match &self.0 {
-            NodeListData::Eager { .. } => None,
-            NodeListData::Indirect(list) => list.record,
-        }
+        self.nodes.try_get().err().flatten()
     }
     #[inline]
     pub fn loc(&self) -> TextRange {
@@ -437,7 +424,7 @@ impl<'db> NodeList<'db> {
 
     /// Empty lists written in the source are present, even at a zero-width location.
     pub fn is_missing(&self) -> bool {
-        matches!(&self.0, NodeListData::Indirect(list) if list.record.is_none())
+        matches!(self.nodes.try_get(), Err(None))
     }
 
     pub fn clone_list(&self, f: &NodeFactory<'db>) -> P<'db, NodeList<'db>> {

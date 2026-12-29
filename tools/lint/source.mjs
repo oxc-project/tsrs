@@ -548,7 +548,7 @@ main(() => {
     }
     if (a.update) {
         const save = (name, header, rows) =>
-            write(path.join(dir, name), header + rows.map((r) => r.join("\t")).join("\n") + "\n");
+            write(path.join(dir, name), header + rows.map((r) => r.join("\t") + "\n").join(""));
         save(
             "send_sync.tsv",
             "# Every unsafe impl Send / Sync (tools/lint/source.mjs --update). Review each change.\n",

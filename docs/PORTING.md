@@ -116,6 +116,15 @@ Use the graph's typed allocation interface.
   shared checker overlay. Use `alloc_str(graph, text)` for text.
   Use the file graph for file data and `&db.data` for checker data.
   Use `Option` when Go distinguishes a nil slice from an empty one.
+- A `PackedStr<'db>` or `ThinSlice<'db, T>` borrows the input and the
+  storage for any overflow descriptor. Borrow the descriptor to read it.
+  Cloning it preserves the borrow and copies no elements. On 64-bit
+  targets `OptionThinSliceCell` stores a nullable pointer in one word.
+  A standalone `Option<ThinSlice<'db, T>>` takes two words.
+- For frequently allocated records, a `RecordBatch` reserves slots of
+  one type from the graph. Its writer closure can be skipped on a hit.
+  Keep the batch with its worker and start new batches on a fork.
+  A published handle borrows the graph even after the batch drops.
 - Use `Option<P<'db, T>>` for a nullable pointer. On compressed targets a
   handle stores a 32-bit offset in eight-byte units from the reservation
   base. Plain handles retain the original pointer. Keep the handle returned

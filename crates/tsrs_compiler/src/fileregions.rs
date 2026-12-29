@@ -197,7 +197,7 @@ fn global_library_files<'db>(
     )]
     for (path, rs) in reasons {
         for r in rs {
-            match r.kind {
+            match &r.kind {
                 K::LibFile(_)
                 | K::AutomaticTypeDirectiveFile(_)
                 | K::Referenced {

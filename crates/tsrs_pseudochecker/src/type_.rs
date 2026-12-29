@@ -48,7 +48,7 @@ pub enum PseudoTypeKind {
 /// Go's `data pseudoTypeData` interface, whose implementations embed the `PseudoType` header, is the `data`
 /// enum; `as_pseudo_type_x()` are Go's `AsPseudoTypeX()` casts (panic on a shape mismatch like the Go type
 /// assertion).
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct PseudoType<'db, 'a> {
     pub kind: PseudoTypeKind,
     pub data: PseudoTypeData<'db, 'a>,
@@ -56,7 +56,7 @@ pub struct PseudoType<'db, 'a> {
 
 /// Go's `pseudoTypeData` implementations. `Base` is `PseudoTypeBase` (the keyword-like kinds); `Literal` serves the
 /// three literal kinds.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum PseudoTypeData<'db, 'a> {
     Base,
     Direct(PseudoTypeDirect<'db>),
@@ -145,7 +145,7 @@ pub struct PseudoTypeDirect<'db> {
 // Most of the time, these locations will produce an error under ID.
 // Specific error nodes (shorthand properties, spread assignments, etc.) are stored on the
 // ErrorNodes field, collected during pseudochecker construction.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct PseudoTypeInferred<'db, 'a> {
     pub expression: P<'db, Node<'db>>,
     error_nodes: PackedSlice<'a, P<'db, Node<'db>>>,
@@ -184,13 +184,13 @@ pub struct PseudoTypeMaybeConstLocation<'db, 'a> {
 }
 
 // PseudoTypeUnion is a collection of psudotypes joined into a union
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct PseudoTypeUnion<'db, 'a> {
     types: PackedSlice<'a, PseudoTypeRef<'db, 'a>>,
 }
 
 impl<'db, 'a> PseudoTypeUnion<'db, 'a> {
-    pub fn types(self) -> &'a [PseudoTypeRef<'db, 'a>] {
+    pub fn types(&self) -> &'a [PseudoTypeRef<'db, 'a>] {
         self.types.get()
     }
 }
@@ -205,7 +205,7 @@ pub struct PseudoParameter<'db, 'a> {
 }
 
 // PseudoTypeSingleCallSignature represents an object type with a single call signature, like an arrow or function expression
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct PseudoTypeSingleCallSignature<'db, 'a> {
     pub signature: P<'db, Node<'db>>,
     parameters: PackedSlice<'a, PseudoParameterRef<'db, 'a>>,
@@ -223,20 +223,20 @@ impl<'db, 'a> PseudoTypeSingleCallSignature<'db, 'a> {
 }
 
 // PseudoTypeTuple represents a tuple originaing from an `as const` array literal
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct PseudoTypeTuple<'db, 'a> {
     elements: PackedSlice<'a, PseudoTypeRef<'db, 'a>>,
 }
 
 impl<'db, 'a> PseudoTypeTuple<'db, 'a> {
-    pub fn elements(self) -> &'a [PseudoTypeRef<'db, 'a>] {
+    pub fn elements(&self) -> &'a [PseudoTypeRef<'db, 'a>] {
         self.elements.get()
     }
 }
 
 /// Go `PseudoObjectElement` (handled as `PseudoObjectElementRef<'a>`); Go's `data pseudoObjectElementData` is the
 /// `data` enum, `as_pseudo_object_method()` & co. are the casts.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct PseudoObjectElement<'db, 'a> {
     pub name: P<'db, Node<'db>>,
     pub optional: bool,
@@ -244,7 +244,7 @@ pub struct PseudoObjectElement<'db, 'a> {
     data: PseudoObjectElementData<'db, 'a>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum PseudoObjectElementData<'db, 'a> {
     Method(PseudoObjectMethod<'db, 'a>),
     PropertyAssignment(PseudoPropertyAssignment<'db, 'a>),
@@ -300,7 +300,7 @@ pub enum PseudoObjectElementKind {
     GetAccessor,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct PseudoObjectMethod<'db, 'a> {
     signature: P<'db, Node<'db>>,
     type_parameters: PackedSlice<'a, P<'db, Node<'db>>>, // TypeParameterDeclaration nodes
@@ -336,13 +336,13 @@ pub struct PseudoGetAccessor<'db, 'a> {
 }
 
 // PseudoTypeObjectLiteral represents an object type originaing from an object literal
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct PseudoTypeObjectLiteral<'db, 'a> {
     elements: PackedSlice<'a, PseudoObjectElementRef<'db, 'a>>,
 }
 
 impl<'db, 'a> PseudoTypeObjectLiteral<'db, 'a> {
-    pub fn elements(self) -> &'a [PseudoObjectElementRef<'db, 'a>] {
+    pub fn elements(&self) -> &'a [PseudoObjectElementRef<'db, 'a>] {
         self.elements.get()
     }
 }
@@ -364,7 +364,7 @@ impl PseudoChecker {
         kind: PseudoTypeKind,
         data: PseudoTypeData<'db, 'a>,
     ) -> PseudoTypeRef<'db, 'a> {
-        self.records().alloc_copy(PseudoType { kind, data })
+        self.records().alloc_dropless(PseudoType { kind, data })
     }
 
     pub(crate) fn new_pseudo_type_direct<'db>(
@@ -494,7 +494,7 @@ impl PseudoChecker {
         optional: bool,
         data: PseudoObjectElementData<'db, 'a>,
     ) -> PseudoObjectElementRef<'db, 'a> {
-        self.records().alloc_copy(PseudoObjectElement { name, optional, kind, data })
+        self.records().alloc_dropless(PseudoObjectElement { name, optional, kind, data })
     }
 
     pub(crate) fn new_pseudo_object_method<'db, 'a>(

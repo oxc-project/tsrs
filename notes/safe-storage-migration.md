@@ -1,5 +1,113 @@
 # Safe storage migration
 
+## Deriving thread safety for packed borrows
+
+A packed slice keeps its original pointer, including its provenance, in
+a private immutable atomic word on 64-bit targets. A shared borrow of
+the element slice and optional overflow data determines whether Rust
+can transfer or share that word. The same rule applies to packed
+strings. The atomic load is relaxed because construction finishes
+before the descriptor is published. The separate mutable cells retain
+their release and acquire operations. The design follows the Rust
+Reference rules for [auto traits](https://doc.rust-lang.org/reference/special-types-and-traits.html#auto-traits)
+and the standard library’s [strict provenance model](https://doc.rust-lang.org/std/ptr/index.html#strict-provenance).
+
+This removes the last two handwritten thread-safety implementations.
+The source audit now lists 81 sites, down from 466 sites and 29
+manual implementations at `9cb24ea7c20d`. There are 21 sites in
+allocation and pointer storage and 60 at system or FFI boundaries.
+The AST, binder, parser, checker, compiler and language services
+forbid unsafe code. The low-level library still contains unsafe code.
+
+The Rust types `ThinSlice` and `PackedStr` now implement `Clone` and
+their readers borrow the descriptor. They no longer implement `Copy`.
+A standalone optional slice can take two words on 64-bit platforms.
+Shared optional slice cells still take one. A node list stores a lazy
+or missing list in the same overflow representation as a long slice,
+keeping the regular list at 16 bytes. Import cache keys borrow the
+name descriptor from the literal where possible. The pseudo-checker
+keeps its copied entries in its own graph.
+
+The integration cases cover thread transfer, long and byte-aligned
+slices, alternatives and lazy lists. Fifteen positive and negative rustc probes
+verified the lifetime and thread bounds in both pointer modes. Strict-provenance Miri
+ran under Stacked Borrows and Tree Borrows with compressed pointers,
+with poisoning, and with plain pointers.
+
+The checked, forced-lazy and fast compiler runs covered 15,854 cases
+each with the expected three, three and five differences. All 262
+poisoned regression invocations passed. The Rust selection passed
+1,083 cases with four ignored. The pinned Go language service suite
+passed 4,243 with 408 skipped. The editor and API replay traces
+matched the pinned Go compiler.
+The upstream Node API suite passed 1,178 cases with four skipped, two
+TODOs and three soft mismatches. An earlier scratch binary reported two
+extra incremental builds. That binary carried an unknown revision, which
+disables cache reuse. Rebuilding the same sources with the checkout’s
+Git revision and verifying that stamp in the executable resolved both
+differences. Lint passed 156 integration cases and 8,829 imported
+baselines, with 26 upstream skips.
+
+Two shorter comparisons isolated the changes. Ten projects with a warmup,
+two measured runs with one checker and four at the default count compared
+the packed borrows and pseudo-checker ownership against the control for
+typed batches. The median changes were −0.01% instructions, +0.10% peak RSS
+and +1.29% elapsed time. Repeating four projects with three single-checker
+runs and twelve default runs measured −0.09%, −0.21% and −0.27% respectively.
+Peak RSS fell on all four. Drizzle rose 0.78% in the first comparison and
+fell 0.70% on repeat. The batch-only build in the repeat used 0.99% less
+peak memory on Drizzle. Its VS Code instruction median rose 1.22%. Individual
+runs of the same binaries on that project sometimes differed by over
+a billion instructions.
+
+The combined build added the checker batches, the pseudo-checker owner
+and these packed borrows to the build after the cleanup queue change.
+The table compares that control with the combined build. Four versions
+ran in rotating order with full debug symbols and no stripping on the
+M3 Max. Each mode had a warmup followed by two runs with one checker
+or four with the default count. All 320 invocations agreed on output
+and exit status within a mode.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.36 → 72.16 (−0.28%) | 2055.1 → 2050.2 (−0.24%) | 895.7 → 905.0 (+1.04%) |
+| xstate-main | 5.49 → 5.48 (−0.18%) | 218.1 → 217.4 (−0.32%) | 120.8 → 121.5 (+0.59%) |
+| webpack | 9.47 → 9.44 (−0.33%) | 404.5 → 402.5 (−0.50%) | 141.1 → 150.3 (+6.50%) |
+| Compiler | 1.51 → 1.51 (−0.26%) | 73.0 → 72.8 (−0.17%) | 63.1 → 62.6 (−0.79%) |
+| Compiler-Unions | 2.53 → 2.53 (−0.16%) | 77.8 → 77.9 (+0.13%) | 92.6 → 92.9 (+0.28%) |
+| supabase-studio | 38.49 → 38.42 (−0.17%) | 1357.8 → 1352.7 (−0.37%) | 838.7 → 802.1 (−4.36%) |
+| mikro-orm | 38.26 → 38.08 (−0.45%) | 1378.6 → 1379.3 (+0.05%) | 634.0 → 624.2 (−1.54%) |
+| drizzle-orm | 5.51 → 5.65 (+2.57%) | 454.8 → 450.6 (−0.91%) | 155.3 → 159.2 (+2.51%) |
+| date-fns | 4.25 → 4.25 (−0.06%) | 167.6 → 167.1 (−0.30%) | 132.3 → 133.1 (+0.59%) |
+| sentry | 75.55 → 75.01 (−0.71%) | 1943.8 → 1942.6 (−0.06%) | 1159.9 → 1171.3 (+0.98%) |
+
+The medians across projects were −0.22% instructions, −0.27% RSS
+and +0.59% time. The two measured single-checker runs on Drizzle used
+more instructions than the control. The same binary used 5.47 billion
+on warmup and 5.64 and 5.65 billion on the measured runs.
+Against the original compiler at `9cb24ea7c20d` the medians were
++2.44% instructions, −1.96% RSS and +5.22% time. Time increased
+on all ten. Peak memory rose 9.27% on VS Code and 1.70% on Sentry.
+
+In the same comparison with the cleanup queue build, the editor
+used slightly fewer instructions and more memory. The API used fewer
+instructions on all five workloads. Each trace ran four to seven
+measured times after warmup.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 1.761 → 1.760 (−0.10%) | 45.92 → 47.27 (+2.93%) | 200.8 → 210.0 (+4.60%) |
+| 400, large | 2.748 → 2.746 (−0.08%) | 67.59 → 67.84 (+0.37%) | 226.2 → 219.7 (−2.89%) |
+| 2,000, large | 13.043 → 13.026 (−0.13%) | 71.55 → 72.49 (+1.32%) | 1001.5 → 1016.1 (+1.46%) |
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.606 → 1.601 (−0.32%) | 17.86 → 17.80 (−0.35%) | 149.9 → 148.3 (−1.10%) |
+| 80 × 600 | 1.601 → 1.598 (−0.20%) | 20.11 → 20.05 (−0.31%) | 116.1 → 113.3 (−2.37%) |
+| 60 × 1,200 | 2.291 → 2.284 (−0.30%) | 23.84 → 23.78 (−0.26%) | 150.3 → 148.1 (−1.45%) |
+| 120 × 250 with library | 2.756 → 2.751 (−0.17%) | 80.11 → 80.39 (+0.35%) | 198.4 → 196.1 (−1.19%) |
+| 2,500 × 100 | 11.091 → 11.081 (−0.09%) | 17.76 → 17.70 (−0.35%) | 1072.5 → 1018.2 (−5.06%) |
+
 ## Reserving typed checker records
 
 The checker can now reserve 32 slots at a time for common payloads,

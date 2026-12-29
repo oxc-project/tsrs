@@ -42,7 +42,8 @@ jobs:
           # Miri gives the compressed reservation an aligned backing allocation.
           for flags in "" "-Zmiri-tree-borrows"; do
             MIRIFLAGS="$MIRIFLAGS $flags" cargo miri test --locked -p tsrs_core --test integration -- \
-              record_test:: ptr_test::field_borrow ptr_test::pointer_pair ptr_test::published_links \
+              record_test:: arena_test::typed_batches ptr_test::packed_lists ptr_test::overflow_descriptors \
+              ptr_test::field_borrow ptr_test::pointer_pair ptr_test::published_links \
               ptr_test::link_flags ptr_test::tagged_link ptr_test::typed_pairs_keep ptr_test::packed_str \
               ptr_test::byte_slices ptr_test::borrowed_descriptors arena_test::borrowed_region_handles \
               arena_test::shared_region_keeps arena_test::region_drops_the_last_value_after_interior_writes \
@@ -68,7 +69,7 @@ jobs:
           cargo miri test --locked -p tsrs_core -p tsrs_ast --features tsrs_core/plain-ptrs --test integration -- \
             ptr_test::field_borrow ptr_test::pointer_pair ptr_test::tagged_link ptr_test::link_flags \
             ptr_test::published_links ptr_test::typed_pairs record_test:: symbol_test::nested_symbol \
-            symbol_test::file_writer_records symbol_test::symbol_constructors \
+            symbol_test::file_writer_records symbol_test::symbol_constructors symbol_test::checker_batches \
             symbol_test::instantiated_symbol symbol_test::inline_tag \
             identifier_test::changing_parents identifier_test::flow_links
 

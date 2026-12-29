@@ -1485,7 +1485,7 @@ pub(crate) fn prefetch_resolutions<'db>(
             if file.ambient_module_names().contains(&module_name) {
                 let resolved_module = P::new(file.db, ResolvedModule::default());
                 resolutions_in_file
-                    .insert(ModeAwareCacheKey::new(file.db, module_name, mode), resolved_module);
+                    .insert(ModeAwareCacheKey::for_import(file.db, entry, mode), resolved_module);
                 let trace = if options_for_file.trace_resolution.is_true() {
                     vec![DiagAndArgs {
                         message: &diagnostics::MODULE_0_WAS_RESOLVED_AS_LOCALLY_DECLARED_AMBIENT_MODULE_IN_FILE_1,
@@ -1509,7 +1509,7 @@ pub(crate) fn prefetch_resolutions<'db>(
                 Err(_) => P::new(file.db, ResolvedModule::default()),
             };
             resolutions_in_file
-                .insert(ModeAwareCacheKey::new(file.db, module_name, mode), resolved_module);
+                .insert(ModeAwareCacheKey::for_import(file.db, entry, mode), resolved_module);
             let mut prepared = None;
             if let Ok((resolved, _)) = &resolution
                 && resolved.is_resolved()
@@ -1922,7 +1922,7 @@ impl<'db> FileLoader<'db> {
                         };
                         let resolved_module = P::new(self.db, ResolvedModule::default());
                         resolutions_in_file.insert(
-                            ModeAwareCacheKey::new(file.db, module_name, mode),
+                            ModeAwareCacheKey::for_import(file.db, entry, mode),
                             resolved_module,
                         );
                         resolutions_trace.extend(trace);
@@ -1951,7 +1951,7 @@ impl<'db> FileLoader<'db> {
                     }
                 };
                 resolutions_in_file
-                    .insert(ModeAwareCacheKey::new(file.db, module_name, mode), resolved_module);
+                    .insert(ModeAwareCacheKey::for_import(file.db, entry, mode), resolved_module);
                 resolutions_trace.extend(trace);
 
                 if !resolved_module.is_resolved() {

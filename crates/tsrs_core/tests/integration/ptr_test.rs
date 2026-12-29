@@ -138,6 +138,15 @@ fn borrowed_descriptors_preserve_input_and_share_the_owner() {
     let text = Cell::new(PackedText::new_in(&records, &s[..1]));
     let slice = Cell::new(Some(PackedSlice::new_in(&records, &items[..1])));
     assert_eq!(size_of::<PackedText<'_>>(), 8);
+    assert_eq!(size_of::<PackedSlice<'_, u32>>(), 8);
+    // Optional slice fields encode None in the published pointer itself.
+    // Only the temporary Rust Option around an atomic loses the null niche.
+    #[cfg(target_pointer_width = "64")]
+    {
+        assert_eq!(std::mem::size_of_val(&slice), 8);
+        assert_eq!(size_of::<Option<PackedSlice<'_, u32>>>(), 16);
+    }
+    #[cfg(target_pointer_width = "32")]
     assert_eq!(size_of::<Option<PackedSlice<'_, u32>>>(), 8);
 
     for len in [0, 1, 65534, 65535, 65536] {
@@ -333,4 +342,26 @@ fn typed_pairs_accept_wide_indirect_handles_without_truncation() {
     let secondary = Pair::pack(PairValue::Secondary(Some(wide), None)).unwrap();
     assert!(matches!(secondary.unpack(), PairValue::Secondary(Some(p), None) if *p == 42));
     assert!(matches!(Pair::indirect(wide).unpack(), PairValue::Indirect(p) if *p == 42));
+}
+
+#[test]
+fn packed_lists_distinguish_empty_missing_and_deferred_values() {
+    type List<'a> = ThinSlice<'a, u32, Option<&'a str>>;
+    let label = String::from("deferred");
+    let source = vec![17_u32; 1 << 16];
+    let graph = tsrs_core::arena::GraphArena::<()>::new(4096);
+    let empty = List::from_slice(&graph, &[]);
+    let missing = List::alternate_in(graph.local(), None);
+    let eager = List::from_slice(&graph, &source);
+    let lazy = List::alternate_in(graph.local(), Some(&label));
+    let saved = lazy.clone();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            assert_eq!(empty.try_get(), Ok(&[][..]));
+            assert_eq!(missing.try_get(), Err(None));
+            assert_eq!(lazy.try_get(), Err(Some(label.as_str())));
+            assert_eq!(saved.try_get(), lazy.try_get());
+            assert!(std::ptr::eq(eager.try_get().unwrap(), source.as_slice()));
+        });
+    });
 }

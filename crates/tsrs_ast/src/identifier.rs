@@ -74,11 +74,11 @@ const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     assert!(std::mem::size_of::<NodeAlloc<Identifier>>() <= 40);
 };
 
-trait IdentifierText<'db>: Copy {
+trait IdentifierText<'db>: Sized {
     fn stored(db: crate::Db<'db>, text: &'db str) -> Self;
     fn source(db: crate::Db<'db>, file: P<'db, &'db str>, text: &'db str) -> (Self, u8);
-    fn read(self, node: &Node<'db>) -> &'db str;
-    fn len(self, node: &Node<'db>) -> usize;
+    fn read(&self, node: &Node<'db>) -> &'db str;
+    fn len(&self, node: &Node<'db>) -> usize;
 }
 
 impl<'db> IdentifierText<'db> for P<'db, &'db str> {
@@ -97,7 +97,7 @@ impl<'db> IdentifierText<'db> for P<'db, &'db str> {
     }
 
     #[inline]
-    fn read(self, node: &Node<'db>) -> &'db str {
+    fn read(&self, node: &Node<'db>) -> &'db str {
         let tag = node.identifier_text_tag();
         let text = *self.get();
         if tag == STORED || tag == STORED_FIXED {
@@ -108,7 +108,7 @@ impl<'db> IdentifierText<'db> for P<'db, &'db str> {
     }
 
     #[inline]
-    fn len(self, node: &Node<'db>) -> usize {
+    fn len(&self, node: &Node<'db>) -> usize {
         let tag = node.identifier_text_tag();
         if tag == STORED || tag == STORED_FIXED { self.get().len() } else { tag as usize }
     }
@@ -127,12 +127,12 @@ impl<'db> IdentifierText<'db> for PackedStr<'db> {
     }
 
     #[inline]
-    fn read(self, _: &Node<'db>) -> &'db str {
+    fn read(&self, _: &Node<'db>) -> &'db str {
         self.as_str()
     }
 
     #[inline]
-    fn len(self, _: &Node<'db>) -> usize {
+    fn len(&self, _: &Node<'db>) -> usize {
         self.as_str().len()
     }
 }
@@ -172,7 +172,7 @@ impl<'db, 'a> IdentifierRef<'db, 'a> {
 
     #[inline]
     pub fn text_len(self) -> usize {
-        IdentifierText::len(self.data().text, self.0)
+        IdentifierText::len(&self.data().text, self.0)
     }
 
     #[inline]

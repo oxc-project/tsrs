@@ -438,16 +438,16 @@ impl<T> fmt::Debug for SP<T> {
 }
 
 pub type PackedStr<'db> = PackedText<'db>;
-pub type ThinSlice<'db, T> = PackedSlice<'db, T>;
+pub type ThinSlice<'db, T, E = std::convert::Infallible> = PackedSlice<'db, T, E>;
 
 /// An immutable string borrow in eight bytes. On 64-bit targets the upper
 /// 16 bits store the length, or a marker for an out-of-line descriptor.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 #[cfg(target_pointer_width = "64")]
 pub struct PackedText<'a>(PackedSlice<'a, u8>);
 
 /// A string borrow already fits in eight bytes on 32-bit targets.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 #[cfg(target_pointer_width = "32")]
 pub struct PackedText<'a>(&'a str);
 
@@ -455,7 +455,7 @@ impl<'db> PackedStr<'db> {
     pub const fn empty() -> Self {
         #[cfg(target_pointer_width = "64")]
         {
-            Self(PackedSlice(std::ptr::NonNull::dangling(), std::marker::PhantomData))
+            Self(PackedSlice::from_pointer(std::ptr::dangling_mut()))
         }
         #[cfg(target_pointer_width = "32")]
         {
@@ -489,7 +489,7 @@ impl<'a> PackedText<'a> {
 
     #[cfg(target_pointer_width = "32")]
     #[inline]
-    pub fn as_str(self) -> &'a str {
+    pub fn as_str(&self) -> &'a str {
         self.0
     }
 }
@@ -501,7 +501,7 @@ impl<'a> PackedText<'a> {
         clippy::disallowed_methods,
         reason = "from_utf8 here: +5% instructions, one checker (notes/lint-paydown-compiler.md)"
     )]
-    pub fn as_str(self) -> &'a str {
+    pub fn as_str(&self) -> &'a str {
         // SAFETY: only slices borrowed from str enter this wrapper. Its
         // atomic storage is private to PackedText and preserves the slice.
         unsafe { std::str::from_utf8_unchecked(self.0.get()) }
@@ -519,24 +519,39 @@ impl fmt::Debug for PackedText<'_> {
 /// The 64-bit representation stores the length above the address. Aligned
 /// elements leave the low bit free for overflow descriptors. Byte-aligned
 /// elements reserve length 65535 instead.
-/// Both forms preserve the original slice's pointer and length.
+/// Both forms preserve the original slice's pointer and length. A
+/// caller may also keep an alternative in the overflow descriptor,
+/// for example a lazy list in place of an eager slice.
 #[cfg(target_pointer_width = "64")]
-pub struct PackedSlice<'a, T>(std::ptr::NonNull<()>, std::marker::PhantomData<&'a [T]>);
+pub struct PackedSlice<'a, T, E = std::convert::Infallible>(
+    std::sync::atomic::AtomicPtr<()>,
+    std::marker::PhantomData<&'a Result<&'a [T], E>>,
+);
+
+#[cfg(target_pointer_width = "64")]
+impl<T, E> PackedSlice<'_, T, E> {
+    // AtomicPtr retains provenance across thread handoff. This word is
+    // immutable after construction. The slice borrow controls Send and Sync.
+    #[inline]
+    const fn from_pointer(pointer: *mut ()) -> Self {
+        Self(std::sync::atomic::AtomicPtr::new(pointer), std::marker::PhantomData)
+    }
+
+    #[inline]
+    fn pointer(&self) -> *mut () {
+        // Relaxed: this descriptor is immutable. Its owner publishes the borrow.
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
 
 /// A slice already fits in eight bytes on 32-bit targets.
 #[cfg(target_pointer_width = "32")]
-pub struct PackedSlice<'a, T>(&'a [T]);
+pub struct PackedSlice<'a, T, E = std::convert::Infallible>(Result<&'a [T], E>);
 
 impl<'db, T> ThinSlice<'db, T> {
     #[inline]
     pub fn new(db: &'db crate::arena::GraphArena<impl Sized>, items: &'db [T]) -> Self {
-        #[cfg(target_pointer_width = "64")]
-        return Self::pack(items, |s| &db.local().alloc_slice(std::slice::from_ref(&s))[0]);
-        #[cfg(target_pointer_width = "32")]
-        {
-            let _ = db;
-            Self(items)
-        }
+        Self::from_slice(db, items)
     }
 }
 
@@ -545,17 +560,50 @@ impl<'a, T> PackedSlice<'a, T> {
     #[inline]
     pub fn new_in<U>(storage: &'a arena::RecordArena<U>, items: &'a [T]) -> Self {
         #[cfg(target_pointer_width = "64")]
-        return Self::pack(items, |s| &storage.alloc_slice(std::slice::from_ref(&s))[0]);
+        return Self::pack(items, |s| storage.alloc_ref_dropless(Ok(s)));
         #[cfg(target_pointer_width = "32")]
         {
             let _ = storage;
-            Self(items)
+            Self(Ok(items))
+        }
+    }
+
+    #[inline]
+    pub fn get(&self) -> &'a [T] {
+        match self.try_get() {
+            Ok(items) => items,
+            Err(never) => match never {},
+        }
+    }
+}
+
+impl<'a, T, E: Copy> PackedSlice<'a, T, E> {
+    /// Borrow a slice with an optional alternate representation.
+    #[inline]
+    pub fn from_slice(db: &'a crate::arena::GraphArena<impl Sized>, items: &'a [T]) -> Self {
+        #[cfg(target_pointer_width = "64")]
+        return Self::pack(items, |s| db.local().alloc_ref_dropless(Ok(s)));
+        #[cfg(target_pointer_width = "32")]
+        {
+            let _ = db;
+            Self(Ok(items))
+        }
+    }
+
+    #[inline]
+    pub fn alternate_in<U>(storage: &'a arena::RecordArena<U>, value: E) -> Self {
+        #[cfg(target_pointer_width = "64")]
+        return Self::new_long(storage.alloc_ref_dropless(Err(value)));
+        #[cfg(target_pointer_width = "32")]
+        {
+            let _ = storage;
+            Self(Err(value))
         }
     }
 
     #[cfg(target_pointer_width = "32")]
     #[inline]
-    pub fn get(self) -> &'a [T] {
+    pub fn try_get(&self) -> Result<&'a [T], E> {
         self.0
     }
 }
@@ -565,85 +613,82 @@ const THIN_LEN_SHIFT: u32 = 48;
 #[cfg(target_pointer_width = "64")]
 const THIN_ADDR_MASK: usize = (1 << THIN_LEN_SHIFT) - 1;
 
-impl<T> Clone for PackedSlice<'_, T> {
+impl<T, E: Copy> Clone for PackedSlice<'_, T, E> {
     #[inline]
     fn clone(&self) -> Self {
-        *self
+        #[cfg(target_pointer_width = "64")]
+        return Self::from_pointer(self.pointer());
+        #[cfg(target_pointer_width = "32")]
+        return Self(self.0);
     }
 }
-impl<T> Copy for PackedSlice<'_, T> {}
 
 /// Identity: the same pointer and length (the shared-graph overlay's "unset" test).
 impl<T> PartialEq for PackedSlice<'_, T> {
     fn eq(&self, other: &Self) -> bool {
         #[cfg(target_pointer_width = "64")]
-        return self.0 == other.0;
+        return self.pointer() == other.pointer();
         #[cfg(target_pointer_width = "32")]
-        return std::ptr::eq(self.0, other.0);
+        return std::ptr::eq(self.get(), other.get());
     }
 }
 
 impl<T> Default for PackedSlice<'_, T> {
     fn default() -> Self {
         #[cfg(target_pointer_width = "64")]
-        return Self::pack(&[], |_| &(&[] as &[T]));
+        return Self::pack(&[], |_| &Ok(&[] as &[T]));
         #[cfg(target_pointer_width = "32")]
-        return Self(&[]);
+        return Self(Ok(&[]));
     }
 }
 
 #[cfg(target_pointer_width = "64")]
-impl<'a, T> PackedSlice<'a, T> {
+impl<'a, T, E: Copy> PackedSlice<'a, T, E> {
     const TAG: usize = if std::mem::align_of::<T>() == 1 { !THIN_ADDR_MASK } else { 1 };
 
     #[inline]
-    fn pack(s: &'a [T], descriptor: impl FnOnce(&'a [T]) -> &'a &'a [T]) -> Self {
+    fn pack(s: &'a [T], descriptor: impl FnOnce(&'a [T]) -> &'a Result<&'a [T], E>) -> Self {
         let p = std::ptr::NonNull::from(s).cast::<()>();
         if p.addr().get() <= THIN_ADDR_MASK
             && s.len() <= (u16::MAX as usize - usize::from(std::mem::align_of::<T>() == 1))
         {
-            return Self(p.map_addr(|a| a | (s.len() << THIN_LEN_SHIFT)), std::marker::PhantomData);
+            return Self::from_pointer(p.as_ptr().map_addr(|a| a | (s.len() << THIN_LEN_SHIFT)));
         }
         Self::new_long(descriptor(s))
     }
 
     #[cold]
-    fn new_long(descriptor: &'a &'a [T]) -> Self {
+    fn new_long(descriptor: &'a Result<&'a [T], E>) -> Self {
         let p = std::ptr::NonNull::from(descriptor).cast::<()>();
         assert!(p.addr().get() >> THIN_LEN_SHIFT == 0, "descriptor address above 2^48");
-        Self(p.map_addr(|a| a | Self::TAG), std::marker::PhantomData)
+        Self::from_pointer(p.as_ptr().map_addr(|a| a | Self::TAG))
     }
 
     /// Whether the length or address required an out-of-line descriptor.
     #[inline]
-    pub fn is_long(self) -> bool {
-        self.0.addr().get() & Self::TAG == Self::TAG
+    pub fn is_long(&self) -> bool {
+        self.pointer().addr() & Self::TAG == Self::TAG
     }
 
     #[inline]
-    pub fn get(self) -> &'a [T] {
-        let w = self.0.addr().get();
-        if self.is_long() {
+    pub fn try_get(&self) -> Result<&'a [T], E> {
+        let pointer = self.pointer();
+        let w = pointer.addr();
+        if w & Self::TAG == Self::TAG {
             return self.get_long();
         }
-        let p = self.0.as_ptr().map_addr(|a| a & THIN_ADDR_MASK);
+        let p = pointer.map_addr(|a| a & THIN_ADDR_MASK);
         // SAFETY: built by `pack` from a `&'a [T]` of this length.
-        unsafe { std::slice::from_raw_parts(p as *const T, w >> THIN_LEN_SHIFT) }
+        Ok(unsafe { std::slice::from_raw_parts(p as *const T, w >> THIN_LEN_SHIFT) })
     }
 
     #[cold]
-    fn get_long(self) -> &'a [T] {
-        // SAFETY: built by `new_long`: a tagged pointer to the `&'a [T]` itself.
-        unsafe { *(self.0.as_ptr().map_addr(|a| a & !Self::TAG) as *const &'a [T]) }
+    fn get_long(&self) -> Result<&'a [T], E> {
+        // SAFETY: built by `new_long` from a descriptor of this exact type.
+        // The storage owner keeps it live through the slice borrow.
+        unsafe { *(self.pointer().map_addr(|a| a & !Self::TAG) as *const Result<&'a [T], E>) }
     }
 }
-
-#[cfg(target_pointer_width = "64")]
-// SAFETY: the represented shared slice is Send when T is Sync.
-unsafe impl<T: Sync> Send for PackedSlice<'_, T> {}
-#[cfg(target_pointer_width = "64")]
-// SAFETY: the represented shared slice is Sync when T is Sync.
-unsafe impl<T: Sync> Sync for PackedSlice<'_, T> {}
 
 impl<T: fmt::Debug> fmt::Debug for PackedSlice<'_, T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -728,37 +773,37 @@ mod plain;
 
 #[cfg(target_pointer_width = "64")]
 shared_pointer!([<'a>] PackedText<'a>, std::sync::atomic::AtomicPtr<()>,
-    |s| s.0.0.as_ptr(),
-    |ptr| PackedText(PackedSlice(std::ptr::NonNull::new(ptr).expect("nonnull string"),std::marker::PhantomData))
+    |s| s.0.0.into_inner(),
+    |ptr| PackedText(PackedSlice::from_pointer(ptr))
 );
 #[cfg(target_pointer_width = "64")]
 shared_pointer!([<'a,T>] PackedSlice<'a,T>, std::sync::atomic::AtomicPtr<()>,
-    |s| s.0.as_ptr(),
-    |ptr| PackedSlice(std::ptr::NonNull::new(ptr).expect("nonnull slice"), std::marker::PhantomData)
+    |s| s.0.into_inner(),
+    |ptr| PackedSlice::from_pointer(ptr)
 );
 #[cfg(target_pointer_width = "64")]
 shared_pointer!([<'a,T>] Option<PackedSlice<'a,T>>, std::sync::atomic::AtomicPtr<()>,
-    |s| s.map_or(std::ptr::null_mut(), |s| s.0.as_ptr()),
-    |ptr| std::ptr::NonNull::new(ptr).map(|p| PackedSlice(p, std::marker::PhantomData))
+    |s| s.map_or(std::ptr::null_mut(), |s| s.0.into_inner()),
+    |ptr| std::ptr::NonNull::new(ptr).map(|p| PackedSlice::from_pointer(p.as_ptr()))
 );
 
 // A 32-bit slice has two words. Keep the pointer and length together.
 #[cfg(target_pointer_width = "32")]
 impl crate::frozen::SharedValue for PackedText<'_> {
-    crate::shared_fallback!(@body);
+    crate::shared_fallback!(@clone);
 }
 
 #[cfg(target_pointer_width = "32")]
 impl<'a, T> crate::frozen::SharedValue for PackedSlice<'a, T> {
-    crate::shared_fallback!(@body);
+    crate::shared_fallback!(@clone);
 }
 #[cfg(target_pointer_width = "32")]
 impl<'a, T> crate::frozen::SharedValue for Option<PackedSlice<'a, T>> {
-    crate::shared_fallback!(@body);
+    crate::shared_fallback!(@clone);
 }
 
-/// A `Cell<&'static [T]>` in one word on 64-bit targets (a `ThinSlice`). `get` returns exactly the slice last `set` (same pointer and
-/// length).
+/// A shared slice cell occupying one word on 64-bit targets.
+/// Reads preserve the borrowed pointer and length for the graph lifetime.
 pub struct ThinSliceCell<'db, T: 'db>(crate::SharedCell<ThinSlice<'db, T>>);
 
 impl<'db, T> ThinSliceCell<'db, T> {
@@ -782,13 +827,14 @@ impl<T> Default for ThinSliceCell<'_, T> {
     }
 }
 
-/// A `Cell<Option<&'db [T]>>` in one word, like `ThinSliceCell` (for Go slices whose nil differs from empty).
+/// An optional shared slice for Go slices whose nil differs from empty.
+/// On 64-bit targets the shared cell reserves a null word for `None`.
 pub struct OptionThinSliceCell<'db, T: 'db>(crate::SharedCell<Option<ThinSlice<'db, T>>>);
 
 impl<'db, T> OptionThinSliceCell<'db, T> {
     #[inline]
     pub fn get(&self) -> Option<&'db [T]> {
-        self.0.get().map(ThinSlice::get)
+        self.0.get().as_ref().map(ThinSlice::get)
     }
     #[inline]
     pub fn set(&self, db: &'db crate::arena::GraphArena<impl Sized>, s: Option<&'db [T]>) {

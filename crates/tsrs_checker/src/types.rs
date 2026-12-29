@@ -2127,10 +2127,10 @@ impl<'db: 'cx, 'cx> LiteralType<'db, 'cx> {
     pub fn value(&self) -> Option<LiteralValue<'db>> {
         Some(match self.record {
             LiteralRecord::Computed(_) => return None,
-            LiteralRecord::String(_, value) => LiteralValue::String(value.as_str()),
+            LiteralRecord::String(_, ref value) => LiteralValue::String(value.as_str()),
             LiteralRecord::Number(_, value) => LiteralValue::Number(value),
             LiteralRecord::Boolean(_, value) => LiteralValue::Boolean(value),
-            LiteralRecord::BigInt(negative, _, base10_value) => {
+            LiteralRecord::BigInt(negative, _, ref base10_value) => {
                 LiteralValue::BigInt(jsnum::PseudoBigInt {
                     negative,
                     base10_value: base10_value.as_str(),

@@ -1,3 +1,1 @@
 # Every unsafe impl Send / Sync (tools/lint/source.mjs --update). Review each change.
-crates/tsrs_core/src/ptr.rs	Send	<T: Sync> PackedSlice<'_, T>
-crates/tsrs_core/src/ptr.rs	Sync	<T: Sync> PackedSlice<'_, T>

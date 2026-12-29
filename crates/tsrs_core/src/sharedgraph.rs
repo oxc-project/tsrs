@@ -307,7 +307,7 @@ impl<'db, T> OvOptionThinSliceCell<'db, T> {
     }
     #[inline]
     pub fn get(&self) -> Option<&'db [T]> {
-        self.0.get().map(crate::ThinSlice::get)
+        self.0.get().as_ref().map(crate::ThinSlice::get)
     }
     #[inline]
     pub fn set(&self, db: &'db crate::arena::GraphArena<impl Sized>, s: Option<&'db [T]>)
@@ -407,7 +407,7 @@ impl<T: crate::frozen::SharedValue> OvExact<T> {
             if let Some(entry) =
                 changes.lock().unwrap().iter().find(|entry| entry.overlay.ptr_eq(&key))
             {
-                return entry.value;
+                return entry.value.clone();
             }
         }
         v

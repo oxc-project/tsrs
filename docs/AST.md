@@ -233,10 +233,12 @@ at every node they visit). Outside it, calling `subtree_facts()` on every node o
 transformers, they prune the JSX module-indicator walk (`parseoptions.rs`) and the JS parameter-decorator walk in the
 compiler; both prune exactly like Go (the pruning is observable: e.g. a function without a body reports only `ContainsTypeScript`).
 
-A `NodeList` takes 16 bytes with compressed pointers. Its eager variant contains a `ThinSlice<P<Node>>` and
-the location. The deferred variant points to a record containing its own location and a reference to the
-lazy parser and binder state. Access `loc` through the list and read its contents with `nodes()`. The
-`lazy_record()` method distinguishes deferred lists from ordinary lists of any length.
+A `NodeList` takes 16 bytes with compressed pointers. Every list keeps its location and a packed
+slice descriptor. An eager list borrows its elements. A deferred list stores a handle to the lazy
+parser and binder state in the descriptor. A missing list uses the same alternative with no handle.
+Read the location through the list. Calling `nodes()` forces a deferred list and returns an empty
+slice for a missing list. Use `is_missing()` to distinguish missing lists from ordinary empty ones
+and `lazy_record()` to find the deferred record even after parsing.
 `ModifierList` holds a `P<NodeList>` and its `ModifierFlags`.
 
 ## SourceFile

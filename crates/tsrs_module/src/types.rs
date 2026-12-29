@@ -40,20 +40,35 @@ pub trait Resolver<'db>: Send + Sync {
 }
 
 // Four-byte alignment lets a key and a compressed result handle share a 16-byte bucket.
-// Read the packed name by value. Equality and hashing use its text, just like a borrowed lookup.
+// Borrow the immutable descriptor. Equality and hashing use its text.
 #[repr(C, packed(4))]
 #[derive(Clone, Copy, Debug)]
 pub struct ModeAwareCacheKey<'db> {
-    name: PackedStr<'db>,
+    name: &'db PackedStr<'db>,
     pub mode: ResolutionMode,
 }
 
 impl<'db> ModeAwareCacheKey<'db> {
     pub fn new(db: tsrs_ast::Db<'db>, name: &'db str, mode: ResolutionMode) -> Self {
-        Self { name: PackedStr::new(db, name), mode }
+        let text = PackedStr::new(db, name);
+        Self { name: db.local().alloc_ref_dropless(text), mode }
     }
 
-    pub fn name(self) -> &'db str {
+    #[inline]
+    pub fn for_import(
+        db: tsrs_ast::Db<'db>,
+        entry: P<'db, tsrs_ast::Node<'db>>,
+        mode: ResolutionMode,
+    ) -> Self {
+        if entry.kind() == tsrs_ast::Kind::StringLiteral {
+            let name = &entry.into_ref().as_string_literal().literal_like_node_base.text;
+            Self { name, mode }
+        } else {
+            Self::new(db, entry.text(), mode)
+        }
+    }
+
+    pub fn name(&self) -> &'db str {
         self.name.as_str()
     }
 }
@@ -73,7 +88,9 @@ impl std::hash::Hash for ModeAwareCacheKey<'_> {
     }
 }
 
-const _: () = assert!(size_of::<ModeAwareCacheKey>() == 12);
+const _: () = assert!(
+    size_of::<ModeAwareCacheKey>() == if cfg!(target_pointer_width = "64") { 12 } else { 8 }
+);
 
 pub trait ResolvedProjectReference<'db>: Send + Sync {
     fn mapper_extensions(&self) -> Vec<String> {

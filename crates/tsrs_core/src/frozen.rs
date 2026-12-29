@@ -77,10 +77,7 @@ impl<T: SharedValue> OwnedCell<T> {
     }
 
     #[inline]
-    pub fn get(&self) -> T
-    where
-        T: Copy,
-    {
+    pub fn get(&self) -> T {
         self.0.get()
     }
 }
@@ -93,7 +90,7 @@ impl<T: SharedValue + fmt::Debug> fmt::Debug for OwnedCell<T> {
 
 /// Shared storage must preserve provenance as well as the value. Pointer-like
 /// records supply their own storage in ptr.rs. Wide fields use checked borrows.
-pub trait SharedValue: Copy {
+pub trait SharedValue: Clone {
     type Storage;
     fn store_new(self) -> Self::Storage;
     fn load_from(cell: &Self::Storage) -> Self;
@@ -157,12 +154,14 @@ impl<T: SharedValue + fmt::Debug> fmt::Debug for SharedCell<T> {
 #[macro_export]
 macro_rules! shared_fallback {
     ($ty:ty) => { impl $crate::frozen::SharedValue for $ty { $crate::shared_fallback!(@body); } };
-    (@body) => {
+    (@body) => { $crate::shared_fallback!(@methods, |cell| *cell.borrow()); };
+    (@clone) => { $crate::shared_fallback!(@methods, |cell| cell.borrow().clone()); };
+    (@methods, |$cell:ident| $read:expr) => {
         type Storage = $crate::FrozenCell<Self>;
         #[inline]
         fn store_new(self) -> Self::Storage { $crate::FrozenCell::new(self) }
         #[inline]
-        fn load_from(cell: &Self::Storage) -> Self { *cell.borrow() }
+        fn load_from($cell: &Self::Storage) -> Self { $read }
         #[inline]
         fn store_into(self, cell: &Self::Storage) { *cell.borrow_mut() = self; }
         #[inline]

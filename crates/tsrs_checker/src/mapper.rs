@@ -168,19 +168,19 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
             MapperValue::Pair { sources, ref targets, .. } => {
                 TypeMapperData::Array { sources, targets: targets.get() }
             }
-            MapperValue::Array { sources, targets, .. } => {
+            MapperValue::Array { ref sources, targets, .. } => {
                 TypeMapperData::Array { sources: sources.get(), targets: targets.get().get() }
             }
             MapperValue::ConditionalArray { ref slots, .. } => {
                 TypeMapperData::ConditionalArray(slots.snapshot())
             }
-            MapperValue::ArrayToSingle { sources, target, .. } => {
+            MapperValue::ArrayToSingle { ref sources, target, .. } => {
                 TypeMapperData::ArrayToSingle { sources: sources.get(), target }
             }
             MapperValue::SingleBackreference { ref source, target, .. } => {
                 TypeMapperData::ArrayToSingle { sources: std::slice::from_ref(source), target }
             }
-            MapperValue::Deferred { sources, parent, .. } => {
+            MapperValue::Deferred { ref sources, parent, .. } => {
                 TypeMapperData::Deferred { sources: sources.get(), parent }
             }
             MapperValue::Function { f, .. } => TypeMapperData::Function { f },
@@ -320,7 +320,7 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
                     t
                 }
             }
-            MapperValue::Array { sources, targets, ordered, .. } => {
+            MapperValue::Array { ref sources, targets, ordered, .. } => {
                 let sources = sources.get();
                 if !ordered {
                     return sources
@@ -333,14 +333,10 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
                     _ => t,
                 }
             }
-            MapperValue::ArrayToSingle { sources, target, .. } => {
-                if sources.get().contains(&t) {
-                    target
-                } else {
-                    t
-                }
+            MapperValue::ArrayToSingle { ref sources, target, .. } => {
+                if sources.get().contains(&t) { target } else { t }
             }
-            MapperValue::Deferred { parent, sources, .. } => {
+            MapperValue::Deferred { parent, ref sources, .. } => {
                 let sources = sources.get();
                 sources.iter().position(|&source| source == t).map_or(t, |index| {
                     c.get_effective_type_argument_at_index(parent, sources, index)
@@ -392,14 +388,14 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
             MapperValue::Pair { sources, targets, .. } => {
                 Some(Self::map_pair(*sources, targets, t))
             }
-            MapperValue::Array { sources, targets, .. } => Some(
+            MapperValue::Array { ref sources, targets, .. } => Some(
                 sources.get().iter().position(|&s| s == t).map_or(t, |i| targets.get().get()[i]),
             ),
             MapperValue::ConditionalArray { slots, .. } => Some(slots.map(t)),
-            MapperValue::ArrayToSingle { sources, target, .. } => {
+            MapperValue::ArrayToSingle { ref sources, target, .. } => {
                 Some(if sources.get().contains(&t) { target } else { t })
             }
-            MapperValue::Deferred { sources, .. } => (!sources.get().contains(&t)).then_some(t),
+            MapperValue::Deferred { ref sources, .. } => (!sources.get().contains(&t)).then_some(t),
             MapperValue::Function { .. } | MapperValue::Inference { .. } => None,
             MapperValue::Merged { ref m1, ref m2, .. } => {
                 m2.get().map_known(m1.get().map_known(t)?)
@@ -433,9 +429,9 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
             MapperValue::SingleBackreference { source, .. } => {
                 return is_this_type_parameter(source);
             }
-            MapperValue::Array { sources, .. }
-            | MapperValue::ArrayToSingle { sources, .. }
-            | MapperValue::Deferred { sources, .. } => sources.get(),
+            MapperValue::Array { ref sources, .. }
+            | MapperValue::ArrayToSingle { ref sources, .. }
+            | MapperValue::Deferred { ref sources, .. } => sources.get(),
             _ => return false,
         };
         matches!(sources, [source] if is_this_type_parameter(*source))

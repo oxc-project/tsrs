@@ -13,22 +13,22 @@ use tsrs_vfs::{Entries, FS, FileInfo, vfstest};
 
 use tsrs_module::packagejson::InfoCacheEntryExt;
 
-struct ResolutionHostStub {
-    fs: Box<dyn FS>,
+struct ResolutionHostStub<F> {
+    fs: F,
     cwd: String,
 }
 
-impl ResolutionHost<'_> for ResolutionHostStub {
+impl<F: FS> ResolutionHost<'_> for ResolutionHostStub<F> {
     fn fs(&self) -> &dyn FS {
-        &*self.fs
+        &self.fs
     }
     fn get_current_directory(&self) -> &str {
         &self.cwd
     }
 }
 
-fn host(fs: impl FS + 'static, cwd: &str) -> &'static ResolutionHostStub {
-    Box::leak(Box::new(ResolutionHostStub { fs: Box::new(fs), cwd: cwd.to_string() }))
+fn host<F: FS>(fs: F, cwd: &str) -> ResolutionHostStub<F> {
+    ResolutionHostStub { fs, cwd: cwd.to_string() }
 }
 
 fn bundler_options(db: tsrs_ast::Db<'_>) -> P<'_, CompilerOptions> {
@@ -69,10 +69,8 @@ fn resolve_dynamic<'db>(
     mode: ModuleKind,
 ) -> String {
     let fs = vfstest::from_map(files, true);
-    let resolver = new_resolver(
-        db,
-        ResolverOptions::new(host(fs, "^/~ts-uri~/custom/ts-nul-authority/"), options),
-    );
+    let host = host(fs, "^/~ts-uri~/custom/ts-nul-authority/");
+    let resolver = new_resolver(db, ResolverOptions::new(&host, options));
     let (resolved, _) =
         resolver.resolve_module_name(db, specifier, source_file, mode, None).unwrap();
     resolved.resolved_file_name.to_string()
@@ -201,10 +199,11 @@ fn resolve_in_dynamic_type_root(target: &str, module: bool) -> (String, Vec<Stri
         ],
         true,
     );
+    let host = host(fs, CWD);
     let resolver = new_resolver(
         db,
         ResolverOptions::new(
-            host(fs, CWD),
+            &host,
             P::new_owned(
                 db,
                 CompilerOptions {
@@ -406,12 +405,10 @@ fn test_generated_dynamic_entrypoint_specifier_resolves_encoded_file() {
         [(SOURCE, ""), (PACKAGE, r#"{"name":"Pkg"}"#), (FILE, "export const value: number;")],
         true,
     );
+    let host = host(fs, "^/~ts-uri~/custom/ts-nul-authority/");
     let resolver = new_resolver(
         db,
-        ResolverOptions::new(
-            host(fs, "^/~ts-uri~/custom/ts-nul-authority/"),
-            dynamic_options(db, ModuleKind::ES_NEXT, None),
-        ),
+        ResolverOptions::new(&host, dynamic_options(db, ModuleKind::ES_NEXT, None)),
     );
     resolver.resolve_module_name(db, "Pkg", SOURCE, ModuleKind::ES_NEXT, None).unwrap();
     let mut package_json = None;
@@ -478,7 +475,8 @@ fn test_resolve_module_name_trailing_slash() {
         ],
         true,
     );
-    let resolver = new_resolver(db, ResolverOptions::new(host(fs, "/repo"), bundler_options(db)));
+    let host = host(fs, "/repo");
+    let resolver = new_resolver(db, ResolverOptions::new(&host, bundler_options(db)));
 
     for name in ["pkg", "pkg/"] {
         let (r, _) = resolver
@@ -492,7 +490,7 @@ fn test_resolve_module_name_trailing_slash() {
 fn test_resolution_data_caches() {
     let db = &tsrs_ast::FileStorage::new(8192);
 
-    let old_host = host(
+    let old_host = &host(
         vfstest::from_map(
             [
                 ("/src/node_modules/pkg/package.json", r#"{"name":"pkg","types":"index.d.ts"}"#),
@@ -502,7 +500,7 @@ fn test_resolution_data_caches() {
         ),
         "/",
     );
-    let new_host = host(
+    let new_host = &host(
         vfstest::from_map(
             [
                 ("/src/node_modules/pkg/package.json", r#"{"name":"pkg","types":"index.d.ts"}"#),
@@ -722,7 +720,7 @@ fn test_resolve_module_name_trailing_slash_race() {
     let db = &tsrs_ast::FileStorage::new(8192);
 
     let (arrived_tx, arrived_rx) = mpsc::channel();
-    let fs: &'static BlockingFS<_> = Box::leak(Box::new(BlockingFS {
+    let fs = &BlockingFS {
         fs: vfstest::from_map(
             [
                 (PKG_JSON_PATH, r#"{"name":"pkg","types":"./typings/index.d.ts"}"#),
@@ -735,8 +733,9 @@ fn test_resolve_module_name_trailing_slash_race() {
         target_path: PKG_JSON_PATH.to_string(),
         gate: Gate::default(),
         arrived: Mutex::new(arrived_tx),
-    }));
-    let resolver = new_resolver(db, ResolverOptions::new(host(fs, "/repo"), bundler_options(db)));
+    };
+    let host = host(fs, "/repo");
+    let resolver = new_resolver(db, ResolverOptions::new(&host, bundler_options(db)));
 
     std::thread::scope(|s| {
         let handles: Vec<_> = ["pkg", "pkg/"]
@@ -786,7 +785,7 @@ fn test_resolve_subpath_nil_contents_race() {
     const ROOT_PKG_JSON: &str = "/repo/node_modules/pkg/package.json";
     let db = &tsrs_ast::FileStorage::new(8192);
 
-    let fs: &'static FlipFileExistsFS<_> = Box::leak(Box::new(FlipFileExistsFS::new(
+    let fs = &FlipFileExistsFS::new(
         vfstest::from_map(
             [
                 (ROOT_PKG_JSON, r#"{"name":"pkg","version":"1.0.0"}"#),
@@ -798,8 +797,9 @@ fn test_resolve_subpath_nil_contents_race() {
             true,
         ),
         ROOT_PKG_JSON,
-    )));
-    let resolver = new_resolver(db, ResolverOptions::new(host(fs, "/repo"), bundler_options(db)));
+    );
+    let host = host(fs, "/repo");
+    let resolver = new_resolver(db, ResolverOptions::new(&host, bundler_options(db)));
 
     std::thread::scope(|s| {
         let handles: Vec<_> = ["/repo/src/a/file.ts", "/repo/src/b/file.ts"]
@@ -882,7 +882,7 @@ fn test_resolve_peer_dependency_nil_contents_race() {
     const PEER_PKG_JSON: &str = "/repo/node_modules/peer/package.json";
     let db = &tsrs_ast::FileStorage::new(8192);
 
-    let fs: &'static FlipFileExistsFS<_> = Box::leak(Box::new(FlipFileExistsFS::new(
+    let fs = &FlipFileExistsFS::new(
         vfstest::from_map(
             [
                 (
@@ -897,8 +897,9 @@ fn test_resolve_peer_dependency_nil_contents_race() {
             true,
         ),
         PEER_PKG_JSON,
-    )));
-    let resolver = new_resolver(db, ResolverOptions::new(host(fs, "/repo"), bundler_options(db)));
+    );
+    let host = host(fs, "/repo");
+    let resolver = new_resolver(db, ResolverOptions::new(&host, bundler_options(db)));
 
     std::thread::scope(|s| {
         let (results_tx, results_rx) = mpsc::channel();
@@ -950,7 +951,7 @@ fn test_extra_extension_resolution() {
             ],
             use_case_sensitive_file_names,
         );
-        let host = host(fs, "/project");
+        let host = &host(fs, "/project");
         let mut options = ResolverOptions::new(
             host,
             P::new_owned(
@@ -1006,7 +1007,7 @@ fn test_extra_extension_type_reference_directives() {
         ],
         true,
     );
-    let host = host(fs, "/project");
+    let host = &host(fs, "/project");
     for (type_roots, name, expected) in [
         (vec![], "./file.box", ""),
         (vec![], "./shimmed.box", "/project/shimmed.d.box.ts"),
@@ -1041,8 +1042,9 @@ fn test_extra_extension_module_from_type_roots() {
     let db = &tsrs_ast::FileStorage::new(8192);
 
     let fs = vfstest::from_map([("/project/types/data.box", "")], true);
+    let host = host(fs, "/project");
     let mut options = ResolverOptions::new(
-        host(fs, "/project"),
+        &host,
         P::new_owned(
             db,
             CompilerOptions {
@@ -1076,8 +1078,9 @@ fn test_extra_extension_module_suffixes() {
             files.push(("/project/blob.toml", ""));
         }
         let fs = vfstest::from_map(files, true);
+        let host = host(fs, "/project");
         let mut options = ResolverOptions::new(
-            host(fs, "/project"),
+            &host,
             P::new_owned(
                 db,
                 CompilerOptions {
@@ -1161,8 +1164,9 @@ fn test_compound_extra_extension_module_suffixes() {
             files.push(("/project/blob.part.toml", ""));
         }
         let fs = vfstest::from_map(files, true);
+        let host = host(fs, "/project");
         let mut options = ResolverOptions::new(
-            host(fs, "/project"),
+            &host,
             P::new_owned(
                 db,
                 CompilerOptions {

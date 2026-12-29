@@ -112,8 +112,7 @@ fn test_implementations_worklist_does_not_blow_up() {
             false, /*useCaseSensitiveFileNames*/
         )));
 
-        let config_host: &'static ParseConfigHostImpl =
-            Box::leak(Box::new(ParseConfigHostImpl { fs: std::sync::Arc::clone(&fs) }));
+        let config_host = &ParseConfigHostImpl { fs: std::sync::Arc::clone(&fs) };
         let (parsed, errors) = tsoptions::get_parsed_command_line_of_config_file(
             db,
             "/tsconfig.json",

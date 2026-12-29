@@ -123,10 +123,10 @@ fn run(scenario: &Json) -> Vec<(String, String, String)> {
             _ => (path.clone(), vfstest::symlink(&str_of(get(value, "symlink")))),
         }));
     }
-    let host: &'static Host = Box::leak(Box::new(Host {
+    let host = &Host {
         fs: Box::new(vfstest::from_map(files, bool_of(get(scenario, "caseSensitive")))),
         cwd: str_of(get(scenario, "cwd")),
-    }));
+    };
     let o = get(scenario, "options").unwrap();
     let mut options = CompilerOptions {
         module: module_kind(num_of(get(o, "module"))),

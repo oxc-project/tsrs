@@ -26,18 +26,16 @@ impl ParseConfigHost for ParseConfigHostImpl {
 
 fn host_for<'db>(
     db: tsrs_compiler::ProgramDb<'db>,
-    files: &[(&str, &str)],
+    fs: Arc<dyn FS>,
 ) -> Arc<dyn CompilerHost<'db> + 'db> {
-    let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true));
     new_compiler_host(db, "/", fs, "", None, None, None)
 }
 
-fn config_for<'db>(
-    db: tsrs_compiler::ProgramDb<'db>,
-    files: &[(&str, &str)],
-) -> P<'db, tsoptions::ParsedCommandLine<'db>> {
-    let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true));
-    let host: &'static ParseConfigHostImpl = Box::leak(Box::new(ParseConfigHostImpl { fs }));
+fn config_for(
+    db: tsrs_compiler::ProgramDb<'_>,
+    fs: Arc<dyn FS>,
+) -> P<'_, tsoptions::ParsedCommandLine<'_>> {
+    let host = &ParseConfigHostImpl { fs };
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
         db,
         "/src/tsconfig.json",
@@ -54,23 +52,20 @@ fn total_worker_arena_bytes() -> usize {
     worker_pool().broadcast(|_| tsrs_core::ptr::arena_used_bytes()).into_iter().sum()
 }
 
-fn make_files(flipped: bool) -> Vec<(&'static str, &'static str)> {
-    let mut files: Vec<(&'static str, &'static str)> = vec![(
-        "/src/tsconfig.json",
-        r#"{"compilerOptions":{"noLib":true,"module":"commonjs"},"files":["index.ts"]}"#,
+fn make_fs(flipped: bool) -> Arc<dyn FS> {
+    let mut files: Vec<(String, String)> = vec![(
+        "/src/tsconfig.json".into(),
+        r#"{"compilerOptions":{"noLib":true,"module":"commonjs"},"files":["index.ts"]}"#.into(),
     )];
     let mut index = String::new();
     for i in 0..64 {
         let specifier = if i == 0 && flipped { "./x0alt" } else { "./x" };
         let _ = writeln!(index, "import {{ v }} from '{specifier}{i}';");
-        files.push((Box::leak(format!("/src/x{i}.ts").into_boxed_str()), "export const v = 1;"));
+        files.push((format!("/src/x{i}.ts"), "export const v = 1;".into()));
     }
-    files.push(("/src/x0alt.ts", "export const v = 2;"));
-    files.push((
-        Box::leak("/src/index.ts".to_string().into_boxed_str()),
-        Box::leak(index.into_boxed_str()),
-    ));
-    files
+    files.push(("/src/x0alt.ts".into(), "export const v = 2;".into()));
+    files.push(("/src/index.ts".into(), index));
+    Arc::new(vfstest::from_map(files, true))
 }
 
 #[test]
@@ -83,9 +78,8 @@ fn update_program_full_rebuild_uses_regions() {
         return;
     }
 
-    let initial_files = make_files(false);
-    let mut opts =
-        ProgramOptions::new(config_for(db, &initial_files), host_for(db, &initial_files));
+    let fs = make_fs(false);
+    let mut opts = ProgramOptions::new(config_for(db, Arc::clone(&fs)), host_for(db, fs));
     opts.regions = Some(Arc::default());
     let program = new_program(db, &tsrs_compiler::Context::default(), opts).unwrap();
     let baseline = total_worker_arena_bytes();
@@ -93,8 +87,7 @@ fn update_program_full_rebuild_uses_regions() {
     let mut current = program;
     for i in 0..30 {
         let flipped = i % 2 == 0;
-        let files = make_files(flipped);
-        let host = host_for(db, &files);
+        let host = host_for(db, make_fs(flipped));
         let (updated, _new_file, reused) = current.update_program(
             &Context::default(),
             &Path::from("/src/index.ts"),

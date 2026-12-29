@@ -62,8 +62,7 @@ fn relative_type_reference_from_a_type_root_into_a_symlinked_package() {
         ),
     ];
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files, true));
-    let config_host: &'static ParseConfigHostImpl =
-        Box::leak(Box::new(ParseConfigHostImpl { fs: Arc::clone(&fs) }));
+    let config_host = &ParseConfigHostImpl { fs: Arc::clone(&fs) };
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
         db,
         "/app/tsconfig.json",

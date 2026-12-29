@@ -60,8 +60,7 @@ fn later_relative_import_restarts_package_imports_at_lower_depth() {
         ("/src/node_modules/lib/util.ts", vfstest::symlink("/src/lib/util.ts")),
     ];
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files, true));
-    let config_host: &'static ParseConfigHostImpl =
-        Box::leak(Box::new(ParseConfigHostImpl { fs: Arc::clone(&fs) }));
+    let config_host = &ParseConfigHostImpl { fs: Arc::clone(&fs) };
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
         db,
         "/src/tsconfig.json",
@@ -162,7 +161,7 @@ pub fn config_for<'db>(
     files: &[(&str, &str)],
 ) -> P<'db, tsoptions::ParsedCommandLine<'db>> {
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true));
-    let host: &'static ParseConfigHostImpl = Box::leak(Box::new(ParseConfigHostImpl { fs }));
+    let host = &ParseConfigHostImpl { fs };
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
         db,
         "/src/tsconfig.json",

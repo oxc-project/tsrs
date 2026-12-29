@@ -123,8 +123,7 @@ fn setup<'db>(
         files.iter().map(|(k, v)| (k.as_str(), v.as_str())),
         true,
     )));
-    let config_host: &'static ParseConfigHostImpl =
-        Box::leak(Box::new(ParseConfigHostImpl { fs: std::sync::Arc::clone(&fs) }));
+    let config_host = &ParseConfigHostImpl { fs: std::sync::Arc::clone(&fs) };
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
         db,
         "/tsconfig.json",

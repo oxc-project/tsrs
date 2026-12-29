@@ -32,8 +32,7 @@ fn emit(files: &[(&str, &str)], file: &str, transforms: &[TransformerFactory]) -
     let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
 
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true));
-    let host: &'static ConfigHost =
-        Box::leak(Box::new(ConfigHost { fs: std::sync::Arc::clone(&fs) }));
+    let host = &ConfigHost { fs: std::sync::Arc::clone(&fs) };
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
         db,
         "/src/tsconfig.json",

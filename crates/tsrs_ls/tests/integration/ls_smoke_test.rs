@@ -93,8 +93,7 @@ fn setup_with<'db>(
 ) -> (LanguageService<'db>, Context) {
     let fs: Arc<dyn FS> =
         Arc::new(bundled::wrap_fs(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true)));
-    let config_host: &'static ParseConfigHostImpl =
-        Box::leak(Box::new(ParseConfigHostImpl { fs: std::sync::Arc::clone(&fs) }));
+    let config_host = &ParseConfigHostImpl { fs: std::sync::Arc::clone(&fs) };
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
         db,
         "/tsconfig.json",

@@ -41,7 +41,7 @@ fn compiler_host<'db>(db: tsrs_compiler::ProgramDb<'db>) -> Arc<dyn CompilerHost
 
 fn config(db: tsrs_compiler::ProgramDb<'_>) -> P<'_, tsoptions::ParsedCommandLine<'_>> {
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(FILES.iter().map(|&(k, v)| (k, v)), true));
-    let host: &'static ConfigHost = Box::leak(Box::new(ConfigHost { fs }));
+    let host = &ConfigHost { fs };
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
         db,
         "/src/tsconfig.json",

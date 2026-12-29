@@ -71,36 +71,39 @@ impl LoadArgs for CycleArgs {
 #[test]
 fn concurrently_load_keys_that_load_each_other() {
     let started = Barrier::new(2);
-    let cache: &'static OwnerCache<&'static str, &'static str, CycleArgs> =
-        Box::leak(Box::new(new_owner_cache(
-            move |key: &&'static str, args: &CycleLoad<'_>| {
-                if args.stack.is_empty() {
-                    started.wait();
-                }
-                let extends = if *key == "a" { "b" } else { "a" };
-                let mut stack = args.stack.clone();
-                stack.push(key);
-                if !stack.contains(&extends) {
-                    args.cache.load_and_acquire(
-                        &extends,
-                        args.owner,
-                        &CycleLoad { owner: args.owner, stack, cache: args.cache },
-                    );
-                }
-                *key
-            },
-            None,
-            None,
-        )));
+    let cache: Arc<OwnerCache<&'static str, &'static str, CycleArgs>> = Arc::new(new_owner_cache(
+        move |key: &&'static str, args: &CycleLoad<'_>| {
+            if args.stack.is_empty() {
+                started.wait();
+            }
+            let extends = if *key == "a" { "b" } else { "a" };
+            let mut stack = args.stack.clone();
+            stack.push(key);
+            if !stack.contains(&extends) {
+                args.cache.load_and_acquire(
+                    &extends,
+                    args.owner,
+                    &CycleLoad { owner: args.owner, stack, cache: args.cache },
+                );
+            }
+            *key
+        },
+        None,
+        None,
+    ));
 
     // Not scoped: on a deadlock the loads never return, and the test must still fail.
     let (done, loads) = mpsc::channel();
     for (i, key) in ["a", "b"].into_iter().enumerate() {
         let done = done.clone();
+        let cache = Arc::clone(&cache);
         std::thread::spawn(move || {
             let owner = i as u64 + 1;
-            let value =
-                cache.load_and_acquire(&key, owner, &CycleLoad { owner, stack: vec![], cache });
+            let value = cache.load_and_acquire(
+                &key,
+                owner,
+                &CycleLoad { owner, stack: vec![], cache: &cache },
+            );
             done.send((i, value)).unwrap();
         });
     }
@@ -125,24 +128,29 @@ fn concurrent_loads_keep_first_stored_value() {
     let (parsing_tx, parsing) = mpsc::channel::<()>();
     let (release, release_rx) = mpsc::channel::<()>();
     let release_rx = std::sync::Mutex::new(release_rx);
-    let cache: &'static OwnerCache<&'static str, &'static str, ValueArgs> =
-        Box::leak(Box::new(new_owner_cache(
-            move |_: &&'static str, value: &&'static str| {
-                if *value == "slow" {
-                    parsing_tx.send(()).unwrap();
-                    release_rx.lock().unwrap().recv().unwrap();
-                }
-                *value
-            },
-            None,
-            None,
-        )));
+    let cache: Arc<OwnerCache<&'static str, &'static str, ValueArgs>> = Arc::new(new_owner_cache(
+        move |_: &&'static str, value: &&'static str| {
+            if *value == "slow" {
+                parsing_tx.send(()).unwrap();
+                release_rx.lock().unwrap().recv().unwrap();
+            }
+            *value
+        },
+        None,
+        None,
+    ));
 
     let (slow_tx, slow) = mpsc::channel();
-    std::thread::spawn(move || slow_tx.send(cache.load_and_acquire(&"a", 1, &"slow")).unwrap());
+    let slow_cache = Arc::clone(&cache);
+    std::thread::spawn(move || {
+        slow_tx.send(slow_cache.load_and_acquire(&"a", 1, &"slow")).unwrap();
+    });
     parsing.recv_timeout(TIMEOUT).expect("the first load never started its parse");
     let (fast_tx, fast) = mpsc::channel();
-    std::thread::spawn(move || fast_tx.send(cache.load_and_acquire(&"a", 2, &"fast")).unwrap());
+    let fast_cache = Arc::clone(&cache);
+    std::thread::spawn(move || {
+        fast_tx.send(fast_cache.load_and_acquire(&"a", 2, &"fast")).unwrap();
+    });
     assert_eq!(fast.recv_timeout(TIMEOUT).expect("a load waited for another load's parse"), "fast");
     release.send(()).unwrap();
     assert_eq!(
@@ -368,8 +376,7 @@ fn load_returns_a_value_stored_while_it_parsed_only_if_compatible() {
 // list other configs, so it must not have joined the live ones.
 #[test]
 fn try_add_owner_to_all_joins_none_unless_all_are_live() {
-    let cache: &'static OwnerCache<u32, Arc<u32>, NoArgs> =
-        Box::leak(Box::new(new_cache(|| Arc::new(0))));
+    let cache = Arc::new(new_cache(|| Arc::new(0)));
     cache.load_and_acquire(&1, 1, &());
     cache.load_and_acquire(&2, 1, &());
     cache.load_and_acquire(&3, 1, &());
@@ -378,7 +385,8 @@ fn try_add_owner_to_all_joins_none_unless_all_are_live() {
     // Two names of one config (a case-insensitive file system) give the same key twice. Not scoped: if the second
     // lock of the same entry waits on the first, the call never returns, and the test must still fail.
     let (done, joined) = mpsc::channel();
-    std::thread::spawn(move || done.send(cache.try_add_owner_to_all(&[2, 1, 2], 3)).unwrap());
+    let joining = Arc::clone(&cache);
+    std::thread::spawn(move || done.send(joining.try_add_owner_to_all(&[2, 1, 2], 3)).unwrap());
     assert!(joined.recv_timeout(TIMEOUT).expect("joining a key listed twice deadlocked"));
     cache.release(&1, 1);
     cache.release(&2, 1);
@@ -394,14 +402,14 @@ fn try_add_owner_to_all_joins_none_unless_all_are_live() {
 #[test]
 fn try_add_owner_to_all_never_deadlocks() {
     const JOINS: u64 = 200_000;
-    let cache: &'static OwnerCache<u32, Arc<u32>, NoArgs> =
-        Box::leak(Box::new(new_cache(|| Arc::new(0))));
+    let cache = Arc::new(new_cache(|| Arc::new(0)));
     cache.load_and_acquire(&1, 0, &());
     cache.load_and_acquire(&2, 0, &());
     // Not scoped: on a deadlock the joins never return, and the test must still fail.
     let (done, joins) = mpsc::channel();
     for (thread, order) in [[1, 2], [2, 1], [1, 2]].into_iter().enumerate() {
         let done = done.clone();
+        let cache = Arc::clone(&cache);
         std::thread::spawn(move || {
             let owner = thread as u64 + 1;
             for _ in 0..JOINS {

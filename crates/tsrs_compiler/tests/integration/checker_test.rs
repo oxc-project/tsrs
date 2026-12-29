@@ -463,7 +463,7 @@ export declare class C implements NS.Bar { b: string }",
     ))));
 
     let host = new_compiler_host(db, "/", Arc::clone(&fs), &bundled::lib_path(), None, None, None);
-    let config_host: &'static ParseConfigHostImpl = Box::leak(Box::new(ParseConfigHostImpl { fs }));
+    let config_host = &ParseConfigHostImpl { fs };
     let (parsed, errors) = tsoptions::get_parsed_command_line_of_config_file(
         db,
         "/tsconfig.json",

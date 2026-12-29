@@ -80,8 +80,7 @@ fn run(s: &Value) -> Value {
         None,
         None,
     );
-    let parse_host: &'static ParseConfigHostImpl =
-        Box::leak(Box::new(ParseConfigHostImpl { fs, cwd: cwd.clone() }));
+    let parse_host = &ParseConfigHostImpl { fs, cwd: cwd.clone() };
     let (config, errors) = tsoptions::get_parsed_command_line_of_config_file(
         db,
         &str_field(s, "config"),

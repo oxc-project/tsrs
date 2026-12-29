@@ -41,11 +41,13 @@ impl fmt::Display for ContextError {
     }
 }
 
-type AfterFunc = Box<dyn FnOnce() + Send>;
+enum AfterFunc {
+    Thread(Box<dyn FnOnce() + Send>),
+    Worker(crate::scoped::Trigger),
+}
 
-// Go's `cancelCtx` (plus `timerCtx`'s deadline). Children are canceled with their parent; `after` holds the
-// `context.AfterFunc` callbacks, each run once on its own thread when the context is canceled (Go runs each in
-// its own goroutine).
+// Go's `cancelCtx` (plus `timerCtx`'s deadline). Children are canceled with their parent.
+// Callbacks run asynchronously, either on their own thread or on the graph's workers.
 struct CancelState {
     deadline: Option<Instant>,
     // Set (under `inner`) once `inner.err` is set, so that polling a live context (the checker's `isCanceled`
@@ -64,7 +66,14 @@ struct CancelInner {
     next_after_id: u64,
 }
 
-fn spawn_after_func(f: AfterFunc) {
+fn start_after_func(action: AfterFunc) {
+    let f = match action {
+        AfterFunc::Worker(signal) => {
+            signal.notify();
+            return;
+        }
+        AfterFunc::Thread(f) => f,
+    };
     std::thread::Builder::new()
         .name("context-afterfunc".to_string())
         .spawn(f)
@@ -111,7 +120,7 @@ impl CancelState {
             }
         }
         for (_, f) in after {
-            spawn_after_func(f);
+            start_after_func(f);
         }
     }
 }
@@ -310,22 +319,38 @@ impl Context {
     // Go `context.AfterFunc(ctx, f)`: runs `f` on its own thread once the context is canceled (right away if it
     // already is). Never runs when `done_is_nil()`.
     pub fn after_func(&self, f: impl FnOnce() + Send + 'static) -> AfterFuncStop {
+        self.after(AfterFunc::Thread(Box::new(f)))
+    }
+
+    /// Signal the graph's workers on cancellation, even if it has already
+    /// occurred. Only senders that cannot enter user code may run inline.
+    /// An owned graph can invoke its callback immediately, so deliver those
+    /// signals from another thread like a regular cancellation callback.
+    pub fn notify_on_cancel(&self, signal: crate::scoped::Trigger) -> AfterFuncStop {
+        if signal.is_queued() {
+            self.after(AfterFunc::Worker(signal))
+        } else {
+            self.after_func(move || signal.notify())
+        }
+    }
+
+    fn after(&self, f: AfterFunc) -> AfterFuncStop {
         let Some(state) = nearest_cancel(self) else {
             return AfterFuncStop { state: None, id: 0 };
         };
         if state.err().is_some() {
-            spawn_after_func(Box::new(f));
+            start_after_func(f);
             return AfterFuncStop { state: None, id: 0 };
         }
         let mut inner = state.inner.lock().unwrap();
         if inner.err.is_some() {
             drop(inner);
-            spawn_after_func(Box::new(f));
+            start_after_func(f);
             return AfterFuncStop { state: None, id: 0 };
         }
         let id = inner.next_after_id;
         inner.next_after_id += 1;
-        inner.after.push((id, Box::new(f)));
+        inner.after.push((id, f));
         AfterFuncStop { state: Some(Arc::downgrade(state)), id }
     }
 }

@@ -19,11 +19,7 @@ pub const TEST_TYPINGS_LOCATION: &str = "/home/src/Library/Caches/typescript";
 
 #[derive(Clone)]
 pub struct WatchFilesCall {
-    #[expect(
-        dead_code,
-        reason = "Retained with the Go test helper record; the currently ported tests do not inspect this field."
-    )]
-    id: WatcherID,
+    pub(crate) id: WatcherID,
     pub(crate) watchers: Vec<lsproto::FileSystemWatcher>,
 }
 
@@ -43,7 +39,7 @@ pub struct ClientMock {
     pub(crate) set_locale_updates_locale: std::sync::atomic::AtomicBool,
     register_content_mapper_selectors_calls: Mutex<Vec<Vec<ContentMapperSelector>>>,
     pub(crate) refresh_code_lens_func: Mutex<Option<Box<dyn Fn(&Context) + Send + Sync>>>,
-    watch_files_func:
+    pub(crate) watch_files_func:
         Mutex<Option<Box<dyn Fn(&WatcherID) -> Result<(), lsproto::Error> + Send + Sync>>>,
 }
 

@@ -983,7 +983,12 @@ impl<'db> ProjectCollectionBuilder<'db> {
         logger: &LogTree,
     ) {
         let start_time = Instant::now();
-        if self.default_projects_invalidated.get() {
+        // Each restored overlay needs an entry in the new config registry
+        // so closing the document releases its own config references. A
+        // previous document may have already loaded the same project.
+        if self.default_projects_invalidated.get()
+            || (self.reopening.is_some() && self.overlays.contains_key(path))
+        {
             self.ensure_configured_project_and_ancestors_for_file(db, file_name, path, logger);
             if !self.is_open_file(path) {
                 return;

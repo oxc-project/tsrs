@@ -788,7 +788,7 @@ impl<'db> CheckerPoolImpl<'db> {
                 p.mu.lock().unwrap().request_associations.remove(&request_id);
             }
         });
-        ctx.after_func(move || remove.notify());
+        ctx.notify_on_cancel(remove);
     }
 
     // checkerpool.go:373

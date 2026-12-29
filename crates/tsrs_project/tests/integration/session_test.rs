@@ -2296,3 +2296,142 @@ fn did_change_file_with_synthetic_imports_reuses_the_program() {
         session.close();
     });
 }
+
+#[test]
+fn a_new_editor_graph_keeps_unsaved_text_and_watched_dependencies() {
+    use tsrs_project::{
+        ParseVersions, RefCountCacheOptions, new_session, new_versioned_parse_cache,
+    };
+    const MAIN: &str = "/home/projects/TS/p1/src/index.ts";
+    const DEP: &str = "/home/projects/TS/p1/src/x.ts";
+    const BUFFER: &str = "import { x } from './x';\nexport const n: number = x;\n";
+    tsrs_compiler::with_session(|db| {
+        let (mut init, utils) = projecttestutil::get_session_init_options(DEFAULT_FILES, None);
+        // A failed registration must be retried by the next snapshot,
+        // even when it belongs to a different compiler owner.
+        // Reject all requests because the project and the config may
+        // register the same glob. A successful one covers both.
+        *utils.client().watch_files_func.lock().unwrap() =
+            Some(Box::new(|_| Err(lsproto::Error::new("busy"))));
+        let history = Arc::new(ParseVersions::default());
+        init.parse_cache = Some(Arc::new(new_versioned_parse_cache(
+            db,
+            RefCountCacheOptions::default(),
+            Some(Arc::clone(&history)),
+        )));
+        let session = new_session(db, &init);
+        session.did_open_file(
+            db,
+            &ctx(),
+            uri(&format!("file://{MAIN}")),
+            1,
+            BUFFER.to_owned(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        let old = ls_program(db, &session, MAIN);
+        assert_eq!(semantic_diagnostics_count(&old, MAIN), 0);
+        session.wait_for_background_tasks();
+        let id = session.snapshot().id();
+        let root_watch = || {
+            utils
+                .client()
+                .watch_files_calls()
+                .into_iter()
+                .map(|call| call.id)
+                .filter(|id| id.0.starts_with("root files for "))
+                .collect::<Vec<_>>()
+        };
+        let previous = root_watch();
+        assert_eq!(previous.len(), 1);
+        *utils.client().watch_files_func.lock().unwrap() = None;
+        // An unreported edit must stay invisible while changing owners.
+        utils.fs().write_file(DEP, "export const x = 'changed';").unwrap();
+        tsrs_compiler::with_session(|next_db| {
+            let (mut next_init, _) = projecttestutil::get_session_init_options(DEFAULT_FILES, None);
+            next_init.fs = Arc::clone(utils.fs());
+            let client = Arc::clone(utils.client());
+            next_init.client = Some(client);
+            next_init.parse_cache = Some(Arc::new(new_versioned_parse_cache(
+                next_db,
+                RefCountCacheOptions::default(),
+                Some(history.for_graph()),
+            )));
+            let next = session.reopen(next_db, &next_init).expect("idle configured project");
+            assert_eq!(next.snapshot().id(), id);
+            let current = ls_program(next_db, &next, MAIN);
+            assert_ne!(
+                old.get_source_file(MAIN).unwrap().key(),
+                current.get_source_file(MAIN).unwrap().key()
+            );
+            assert_eq!(current.get_source_file(MAIN).unwrap().text(), BUFFER);
+            assert_eq!(semantic_diagnostics_count(&current, MAIN), 0);
+            session.close();
+            watch_changed(next_db, &next, DEP, lsproto::FileChangeType::CHANGED);
+            let updated = ls_program(next_db, &next, MAIN);
+            assert_eq!(updated.get_source_file(MAIN).unwrap().text(), BUFFER);
+            assert_eq!(semantic_diagnostics_count(&updated, MAIN), 1);
+            assert!(next.snapshot().id() > id);
+            assert_eq!(semantic_diagnostics_count(&current, MAIN), 0);
+            next.wait_for_background_tasks();
+            assert_eq!(root_watch(), [previous[0].clone(), previous[0].clone()]);
+            next.close();
+        });
+    });
+}
+
+#[test]
+fn a_new_editor_graph_preserves_multiple_unsaved_documents() {
+    use tsrs_project::{
+        ParseVersions, RefCountCacheOptions, new_session, new_versioned_parse_cache,
+    };
+    const MAIN: &str = "/home/projects/TS/p1/src/index.ts";
+    const DEP: &str = "/home/projects/TS/p1/src/x.ts";
+    const BUFFER: &str = "import { x } from './x';\nexport const n: string = x;\n";
+    const TEXT: &str = "export const x = 'unsaved';";
+    tsrs_compiler::with_session(|db| {
+        let (mut init, utils) = projecttestutil::get_session_init_options(DEFAULT_FILES, None);
+        let history = Arc::new(ParseVersions::default());
+        init.parse_cache = Some(Arc::new(new_versioned_parse_cache(
+            db,
+            RefCountCacheOptions::default(),
+            Some(Arc::clone(&history)),
+        )));
+        let session = new_session(db, &init);
+        for (path, buffer) in [(DEP, TEXT), (MAIN, BUFFER)] {
+            session.did_open_file(
+                db,
+                &ctx(),
+                uri(&format!("file://{path}")),
+                14,
+                buffer.to_owned(),
+                lsproto::LanguageKind::TYPE_SCRIPT,
+            );
+        }
+        let old = ls_program(db, &session, MAIN);
+        assert_eq!(semantic_diagnostics_count(&old, MAIN), 0);
+        session.wait_for_background_tasks();
+        tsrs_compiler::with_session(|next_db| {
+            let (mut next_init, _) = projecttestutil::get_session_init_options(DEFAULT_FILES, None);
+            next_init.fs = Arc::clone(utils.fs());
+            let client = Arc::clone(utils.client());
+            next_init.client = Some(client);
+            next_init.parse_cache = Some(Arc::new(new_versioned_parse_cache(
+                next_db,
+                RefCountCacheOptions::default(),
+                Some(history.for_graph()),
+            )));
+            let next = session.reopen(next_db, &next_init).expect("two open documents");
+            session.close();
+            let current = ls_program(next_db, &next, MAIN);
+            assert_eq!(current.get_source_file(DEP).unwrap().text(), TEXT);
+            assert_eq!(current.get_source_file(MAIN).unwrap().text(), BUFFER);
+            assert_eq!(semantic_diagnostics_count(&current, MAIN), 0);
+            next.did_close_file(next_db, &ctx(), uri(&format!("file://{DEP}")));
+            let closed = ls_program(next_db, &next, MAIN);
+            assert_eq!(closed.get_source_file(MAIN).unwrap().text(), BUFFER);
+            assert_eq!(semantic_diagnostics_count(&closed, MAIN), 1);
+            assert_eq!(semantic_diagnostics_count(&current, MAIN), 0);
+            next.close();
+        });
+    });
+}

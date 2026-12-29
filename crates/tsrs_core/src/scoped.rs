@@ -18,7 +18,10 @@ struct State<'db> {
 }
 
 #[derive(Clone, Default)]
-pub struct Workers<'db>(Weak<State<'db>>, Arc<std::sync::OnceLock<Weak<Callbacks<'db>>>>);
+pub struct Workers<'db>(
+    Arc<std::sync::OnceLock<Weak<State<'db>>>>,
+    Arc<std::sync::OnceLock<Weak<Callbacks<'db>>>>,
+);
 
 /// An owned graph has no background thread. Its timer and cancellation
 /// callbacks re-enter it through a weak owner, carrying only the callback ID.
@@ -115,6 +118,10 @@ pub struct Trigger {
 }
 
 impl Trigger {
+    pub(crate) fn is_queued(&self) -> bool {
+        matches!(&self.destination, Destination::Queue(_))
+    }
+
     pub fn notify(&self) {
         match &self.destination {
             Destination::Queue(tx) => {
@@ -172,6 +179,13 @@ impl Drop for Shutdown<'_, '_> {
 
 impl<'db> Workers<'db> {
     pub fn run<R>(count: usize, stack_size: usize, f: impl FnOnce(Self) -> R) -> R {
+        let workers = Self::default();
+        workers.serve(count, stack_size, || f(workers.clone()))
+    }
+
+    /// Run this owner's workers once. A replacement graph can check its
+    /// inputs before starting any threads or publishing callbacks.
+    pub fn serve<R>(&self, count: usize, stack_size: usize, f: impl FnOnce() -> R) -> R {
         assert_ne!(count, 0);
         let (jobs, rx) = mpsc::channel();
         let (notices, notifications) = mpsc::channel();
@@ -183,6 +197,7 @@ impl<'db> Workers<'db> {
             next: AtomicU64::new(0),
             callbacks: Mutex::default(),
         });
+        assert!(self.0.set(Arc::downgrade(&state)).is_ok());
         let rx = Mutex::new(rx);
         std::thread::scope(|scope| {
             let mut guard = Shutdown { state: &state, count: 0 };
@@ -206,19 +221,19 @@ impl<'db> Workers<'db> {
                 .stack_size(stack_size)
                 .spawn_scoped(scope, move || dispatcher.dispatch(notifications, stack_size))
                 .expect("start dispatcher");
-            f(Self(Arc::downgrade(&state), Arc::default()))
+            f()
         })
     }
 
     pub fn enqueue(&self, f: impl FnOnce() + Send + 'db) {
-        if let Some(state) = self.0.upgrade() {
+        if let Some(state) = self.0.get().and_then(Weak::upgrade) {
             let _ = state.jobs.send(Some(Box::new(f)));
         }
     }
 
     pub fn spawn(&self, name: &str, task: impl FnOnce() + Send + 'db) -> std::io::Result<()> {
         let gone = || std::io::Error::new(std::io::ErrorKind::BrokenPipe, "server workers stopped");
-        let state = self.0.upgrade().ok_or_else(gone)?;
+        let state = self.0.get().and_then(Weak::upgrade).ok_or_else(gone)?;
         let (tx, rx) = mpsc::channel();
         // Relaxed: the counter only issues keys. The map lock publishes the job.
         let id = state.next.fetch_add(1, Ordering::Relaxed);
@@ -235,7 +250,7 @@ impl<'db> Workers<'db> {
         &self,
         f: impl Fn(Q) -> R + Send + Sync + 'db,
     ) -> Endpoint<Q, R> {
-        let state = self.0.upgrade().expect("service outside session scope");
+        let state = self.0.get().and_then(Weak::upgrade).expect("service outside session scope");
         // Relaxed: the counter only issues keys. The map lock publishes the job.
         let id = state.next.fetch_add(1, Ordering::Relaxed);
         let old = state.services.lock().unwrap().insert(
@@ -258,7 +273,7 @@ impl<'db> Workers<'db> {
             assert!(old.is_none());
             return Trigger { destination: Destination::Owner(Arc::clone(&local.deliver)), id };
         }
-        let state = self.0.upgrade().expect("callback outside session scope");
+        let state = self.0.get().and_then(Weak::upgrade).expect("callback outside session scope");
         // Relaxed: the counter only issues keys. The map lock publishes the job.
         let id = state.next.fetch_add(1, Ordering::Relaxed);
         let old = state.callbacks.lock().unwrap().insert(id, Arc::new(f));

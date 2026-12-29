@@ -238,7 +238,7 @@ pub struct Session<'db> {
 
     // watches tracks the current watch globs and how many individual WatchedFiles
     // are using each glob.
-    watches: WatchRegistry,
+    watches: Arc<WatchRegistry>,
 
     // globalDiagPublishPending is set to true when a global diagnostics publish
     // task should be enqueued. It is reset when the task runs, coalescing multiple
@@ -276,7 +276,23 @@ pub fn new_session<'db>(
     db: tsrs_compiler::ProgramDb<'db>,
     init: &SessionInit<'db>,
 ) -> Arc<Session<'db>> {
-    let snapshot_host = new_snapshot_host(db, init);
+    make_session(db, init, None)
+}
+
+fn make_session<'db>(
+    db: tsrs_compiler::ProgramDb<'db>,
+    init: &SessionInit<'db>,
+    old: Option<&Session<'_>>,
+) -> Arc<Session<'db>> {
+    let snapshot_host = if let Some(old) = old {
+        crate::snapshothost::new_snapshot_host_with_ids(
+            db,
+            init,
+            Arc::clone(&old.snapshot_host.snapshot_id),
+        )
+    } else {
+        new_snapshot_host(db, init)
+    };
     let session_logger = init.logger.clone().unwrap_or_else(new_nop_logger);
     let relative_pattern_support = lsproto::get_client_capabilities(&init.background_ctx)
         .workspace
@@ -298,12 +314,17 @@ pub fn new_session<'db>(
         to_path: Arc::clone(&snapshot_host.to_path),
         client: init.client.clone(),
         npm_executor: init.npm_executor.clone(),
-        fs: Arc::new(new_overlay_fs(
-            FsRef::Host(Arc::clone(&snapshot_host.fs)),
-            Arc::default(),
-            init.options.position_encoding.clone(),
-            Arc::clone(&snapshot_host.to_path),
-        )),
+        fs: old.map_or_else(
+            || {
+                Arc::new(new_overlay_fs(
+                    FsRef::Host(Arc::clone(&snapshot_host.fs)),
+                    Arc::default(),
+                    init.options.position_encoding.clone(),
+                    Arc::clone(&snapshot_host.to_path),
+                ))
+            },
+            |s| Arc::clone(&s.fs),
+        ),
         workers: db.workers.clone(),
         background_queue: Queue::scoped(db.workers.clone()),
         start_time: Instant::now(),
@@ -314,7 +335,7 @@ pub fn new_session<'db>(
             pending_user_config_changes: false,
         }),
         pending_ata_changes: Mutex::new(FxHashMap::default()),
-        watches: new_watch_registry(),
+        watches: old.map_or_else(|| Arc::new(new_watch_registry()), |s| Arc::clone(&s.watches)),
         snapshot_host,
         content_mapper_registration: Mutex::new((None, 0)),
         compiler_options_for_inferred_projects: Mutex::new(None),
@@ -336,6 +357,47 @@ pub fn new_session<'db>(
 impl<'db> Session<'db> {
     fn arc(&self) -> Arc<Session<'db>> {
         self.self_ref.upgrade().expect("session used after it was dropped")
+    }
+
+    pub fn options_for_reopen(&self) -> Option<Arc<SessionOptions>> {
+        (!self.options.run_external_code && !self.options.telemetry_enabled)
+            .then(|| Arc::clone(&self.options))
+    }
+
+    /// Recreate an idle editor snapshot with the same client and filesystem
+    /// under a new compiler owner. The dispatcher pauses edits and file
+    /// notifications until it selects a session and closes the other one.
+    pub fn reopen<'next>(
+        &self,
+        db: tsrs_compiler::ProgramDb<'next>,
+        init: &SessionInit<'next>,
+    ) -> Option<Arc<Session<'next>>> {
+        let _update = self.snapshot_update_mu.try_lock().ok()?;
+        if !self.pending_file_changes.lock().unwrap().is_empty()
+            || !self.pending_ata_changes.lock().unwrap().is_empty()
+            || self.user_config.lock().unwrap().pending_user_config_changes
+            || self.compiler_options_for_inferred_projects.lock().unwrap().is_some()
+            // Acquire observes the reset after publishing global diagnostics.
+            || self.global_diag_publish_pending.load(Ordering::Acquire)
+            || !self.background_queue.idle()
+        {
+            return None;
+        }
+        let source = self.snapshot.read().unwrap().clone()?;
+        let fresh = make_session(db, init, Some(self));
+        let Some(snapshot) = fresh.snapshot_host.reopen_editor(&source) else {
+            fresh.close();
+            return None;
+        };
+        let root = fresh.snapshot.write().unwrap().replace(snapshot);
+        if let Some(root) = root {
+            root.deref();
+        }
+        *fresh.initial_user_preferences.lock().unwrap() =
+            self.initial_user_preferences.lock().unwrap().clone();
+        fresh.user_config.lock().unwrap().workspace_user_preferences =
+            self.user_config.lock().unwrap().workspace_user_preferences.clone();
+        Some(fresh)
     }
 
     pub fn snapshot_host(&self) -> &Arc<SnapshotHost<'db>> {

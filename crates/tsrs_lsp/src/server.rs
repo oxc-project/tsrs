@@ -1,3 +1,5 @@
+mod graphs;
+
 use std::any::Any;
 use std::collections::hash_map::Entry;
 use std::fmt::Write as _;
@@ -71,8 +73,24 @@ pub type SpawnFunc = Arc<
 // server.go:60
 pub fn new_server<'db>(
     db: tsrs_compiler::ProgramDb<'db>,
-    opts: ServerOptions<'db>,
+    mut opts: ServerOptions<'db>,
 ) -> Arc<Server<'db>> {
+    let cache = opts.parse_cache.take();
+    Server::attach(db, new_connection(opts), cache, None)
+}
+
+/// The input, output and initialization handlers outlive individual projects.
+/// The dispatcher creates the compiler and its workers inside each graph.
+pub fn run_standalone(ctx: &Context, opts: ServerOptions<'_>) -> Result<(), Error> {
+    assert!(opts.parse_cache.is_none(), "a shared cache requires an embedded server");
+    let connection = new_connection(opts);
+    let config = tsrs_tsoptions::ConfigStorage::new();
+    let db = tsrs_compiler::ProgramStorage::new(&config);
+    let transport = Server::attach(&db, Arc::clone(&connection), None, None);
+    transport.run_with(ctx, |ctx| graphs::serve(connection, ctx))
+}
+
+fn new_connection(opts: ServerOptions<'_>) -> Arc<Connection> {
     assert!(!opts.cwd.is_empty(), "Cwd is required");
 
     let output = Arc::new(ClientOutput {
@@ -82,9 +100,8 @@ pub fn new_server<'db>(
         client_seq: AtomicU64::new(0),
         outgoing_queue: new_dynamic_queue(),
     });
-    Arc::new(Server {
-        db,
-        handlers: handlers(),
+    Arc::new(Connection {
+        file_events: Arc::default(),
         r: Mutex::new(Some(opts.in_)),
         w: Mutex::new(opts.out),
         logger: Arc::new(new_logger(Arc::downgrade(&output))),
@@ -109,16 +126,12 @@ pub fn new_server<'db>(
         builtin_watcher: OnceLock::new(),
         last_request_time_ms: AtomicU64::new(0),
         init_complete: Context::background().with_cancel(),
-        session: OnceLock::new(),
-        compiler_options_for_inferred_projects: Mutex::new(None),
-        parse_cache: opts.parse_cache,
         npm_install: opts.npm_install,
         spawn: opts.spawn,
         progress_delay: opts.progress_delay,
         project_progress: OnceLock::new(),
         start_watchdog: opts.set_parent_process_id,
         flake_logging: OnceLock::new(),
-        api_sessions: Mutex::new(FxHashMap::default()),
     })
 }
 
@@ -294,6 +307,13 @@ impl ClientOutput {
 }
 
 impl std::ops::Deref for Server<'_> {
+    type Target = Connection;
+    fn deref(&self) -> &Self::Target {
+        &self.connection
+    }
+}
+
+impl std::ops::Deref for Connection {
     type Target = ClientOutput;
     fn deref(&self) -> &Self::Target {
         &self.output
@@ -304,6 +324,22 @@ impl std::ops::Deref for Server<'_> {
 pub struct Server<'db> {
     db: tsrs_compiler::ProgramDb<'db>,
     handlers: HandlerMap<'db>,
+    connection: Arc<Connection>,
+    history: Option<Arc<project::ParseVersions>>,
+    session: OnceLock<Arc<project::Session<'db>>>,
+
+    // !!! temporary; remove when we have `handleDidChangeConfiguration`/implicit project config support
+    compiler_options_for_inferred_projects: Mutex<Option<P<'db, CompilerOptions>>>,
+    // parseCache can be passed in so separate tests can share ASTs
+    parse_cache: Option<Arc<project::ParseCache<'db>>>,
+
+    // apiSessions holds active API sessions keyed by their ID
+    pub api_sessions: Mutex<FxHashMap<String, Arc<ApiSessionState<'db>>>>,
+}
+
+/// Protocol state shared by successive compiler graphs on one connection.
+pub struct Connection {
+    file_events: Arc<Mutex<graphs::FileEvents>>,
     output: Arc<ClientOutput>,
     r: Mutex<Option<Box<dyn Reader>>>,
     w: Mutex<Box<dyn Writer>>,
@@ -351,13 +387,6 @@ pub struct Server<'db> {
     // Used by tests to wait for full initialization. (A context canceled when it is "closed".)
     init_complete: (Context, CancelFunc),
 
-    session: OnceLock<Arc<project::Session<'db>>>,
-
-    // !!! temporary; remove when we have `handleDidChangeConfiguration`/implicit project config support
-    compiler_options_for_inferred_projects: Mutex<Option<P<'db, CompilerOptions>>>,
-    // parseCache can be passed in so separate tests can share ASTs
-    parse_cache: Option<Arc<project::ParseCache<'db>>>,
-
     npm_install: Option<NpmInstallFunc>,
     spawn: Option<SpawnFunc>,
 
@@ -367,9 +396,6 @@ pub struct Server<'db> {
     start_watchdog: Option<Box<dyn Fn(i32) + Send + Sync>>,
 
     flake_logging: OnceLock<lsproto::DiagnosticFlakeLogLevel>,
-
-    // apiSessions holds active API sessions keyed by their ID
-    pub api_sessions: Mutex<FxHashMap<String, Arc<ApiSessionState<'db>>>>,
 }
 
 // server.go:256
@@ -515,6 +541,33 @@ impl<'db> Server<'db> {
     }
 
     // server.go:255
+    fn session_init(
+        self: &Arc<Self>,
+        options: Arc<project::SessionOptions>,
+    ) -> project::SessionInit<'db> {
+        // tsrs-only: the session refers to the server weakly (`SessionClient`), as the logger does.
+        let client: Arc<dyn project::Client + 'db> = Arc::new(SessionClient(Arc::downgrade(self)));
+        let logger: Arc<dyn logging::Logger> = self.logger_arc();
+        let npm_executor: Arc<dyn project::NpmExecutor + 'db> =
+            Arc::new(SessionClient(Arc::downgrade(self)));
+
+        project::SessionInit {
+            background_ctx: lsproto::with_client_capabilities(
+                &self.background_ctx(),
+                self.client_capabilities_arc(),
+            ),
+            options,
+            fs: self.fs.clone().expect("FS is required"),
+            logger: Some(logger),
+            client: Some(client),
+            npm_executor: Some(npm_executor),
+            spawner: self.content_mapper_spawner(),
+            content_mapper_logger: Some(self.content_mapper_logger()),
+            parse_cache: self.parse_cache.clone(),
+            content_mapped_parse_cache: None,
+        }
+    }
+
     pub fn session(&self) -> &Arc<project::Session<'db>> {
         self.session.get().expect("the session is created by the initialized notification")
     }
@@ -1384,6 +1437,14 @@ impl<'db> Server<'db> {
 
     // server.go:859
     pub fn run(self: &Arc<Self>, ctx: &Context) -> Result<(), Error> {
+        self.run_with(ctx, |ctx| self.dispatch_loop(ctx, None).map(|_| ()))
+    }
+
+    fn run_with(
+        self: &Arc<Self>,
+        ctx: &Context,
+        dispatch: impl FnOnce(&Context) -> Result<(), Error> + Send,
+    ) -> Result<(), Error> {
         let (g, ctx) = ErrGroup::with_context(ctx);
         let _ = self.background_ctx.set(ctx.clone());
         // The input can block after cancellation. Only the reader and the message
@@ -1406,7 +1467,7 @@ impl<'db> Server<'db> {
             }
         });
         let error = std::thread::scope(|scope| {
-            let dispatch = g.go(scope, "lsp-dispatch", || self.dispatch_loop(&ctx));
+            let dispatch = g.go(scope, "lsp-dispatch", || dispatch(&ctx));
             let write = g.go(scope, "lsp-write", || self.write_loop(&ctx));
             let read = g.go(scope, "lsp-input", || self.read_loop(&ctx, messages));
             let _ = dispatch.join();
@@ -1505,14 +1566,28 @@ impl<'db> Server<'db> {
     }
 
     // server.go:968
-    fn dispatch_loop(self: &Arc<Self>, ctx: &Context) -> Result<(), Error> {
+    fn dispatch_loop(
+        self: &Arc<Self>,
+        ctx: &Context,
+        mut resume: Option<Arc<RequestMessage>>,
+    ) -> Result<graphs::Next, Error> {
         let (ctx, lsp_exit) = ctx.with_cancel_cause();
         let _exit_on_return = DeferCall(Some({
             let lsp_exit = lsp_exit.clone();
             move || lsp_exit.call(None)
         }));
+        let requests = workerpool::Requests::new();
         loop {
-            let req = self.request_queue.get(&ctx)?;
+            let req = match resume.take() {
+                Some(req) => req,
+                None => self.request_queue.get(&ctx)?,
+            };
+            if req.method == Method::TEXT_DOCUMENT_DID_CHANGE
+                && requests.idle()
+                && let Some(next) = self.next_graph()
+            {
+                return Ok((next, req));
+            }
 
             self.last_request_time_ms.store(unix_millis_now(), Ordering::SeqCst);
             let mut request_ctx = context::with_locale(&ctx, self.get_locale());
@@ -1542,21 +1617,16 @@ impl<'db> Server<'db> {
                     let s = Arc::clone(self);
                     let lsp_exit = lsp_exit.clone();
                     let request_ctx = request_ctx.clone();
-                    self.db
-                        .workers
-                        .spawn("lsp-request", move || {
-                            workerpool::run_or_exit(move || {
-                                let lease = project::enter_checker_data_lease(&request_ctx);
-                                let result = do_async_work();
-                                drop(lease);
-                                drop(request_ctx);
-                                if let Err(ls_error) = result {
-                                    s.handle_error(req.id.as_ref(), ls_error, &lsp_exit);
-                                }
-                                s.remove_request(req.id.as_ref(), cancel.as_ref());
-                            });
-                        })
-                        .expect("start request worker");
+                    requests.go(&self.db.workers, move || {
+                        let lease = project::enter_checker_data_lease(&request_ctx);
+                        let result = do_async_work();
+                        drop(lease);
+                        drop(request_ctx);
+                        if let Err(ls_error) = result {
+                            s.handle_error(req.id.as_ref(), ls_error, &lsp_exit);
+                        }
+                        s.remove_request(req.id.as_ref(), cancel.as_ref());
+                    });
                 }
                 Ok(None) => {
                     self.remove_request(req.id.as_ref(), cancel.as_ref());
@@ -2080,17 +2150,10 @@ impl<'db> Server<'db> {
             // fall back to watching files in-process.
             self.logger.logf(format_args!("file watching: using builtin in-process watcher (client lacks dynamic watch registration)"));
             self.watch_enabled.store(true, Ordering::SeqCst);
-            let s = Arc::downgrade(self);
-            let background_ctx = self.background_ctx();
-            let events = self.db.workers.service(move |changes: Vec<lsproto::FileEvent>| {
-                if let Some(s) = s.upgrade()
-                    && let Some(session) = s.session.get()
-                {
-                    session.did_change_watched_files(s.db, &background_ctx, &changes);
-                }
-            });
+            self.watch_events();
+            let events = Arc::clone(&self.file_events);
             let on_changes: lspwatcher::OnChanges = Arc::new(move |changes| {
-                let _ = events.call(changes);
+                events.lock().unwrap().deliver(changes);
             });
             let logger: Arc<dyn logging::Logger> = self.logger_arc();
             let _ = self.builtin_watcher.set(lspwatcher::new(
@@ -2154,43 +2217,22 @@ impl<'db> Server<'db> {
 
         self.telemetry_enabled.store(enable_telemetry, Ordering::SeqCst);
 
-        // tsrs-only: the session refers to the server weakly (`SessionClient`), as the logger does.
-        let client: Arc<dyn project::Client + 'db> = Arc::new(SessionClient(Arc::downgrade(self)));
-        let logger: Arc<dyn logging::Logger> = self.logger_arc();
-        let npm_executor: Arc<dyn project::NpmExecutor + 'db> =
-            Arc::new(SessionClient(Arc::downgrade(self)));
-        let session = project::new_session(
-            self.db,
-            &project::SessionInit {
-                background_ctx: lsproto::with_client_capabilities(
-                    &self.background_ctx(),
-                    self.client_capabilities_arc(),
-                ),
-                options: Arc::new(project::SessionOptions {
-                    current_directory: cwd,
-                    default_library_path: self.default_library_path.clone(),
-                    typings_location: self.typings_location.clone(),
-                    position_encoding: self.position_encoding(),
-                    watch_enabled: self.watch_enabled.load(Ordering::SeqCst),
-                    logging_enabled: true,
-                    telemetry_enabled: enable_telemetry,
-                    debounce_delay: Duration::from_millis(500),
-                    push_diagnostics_enabled: !disable_push_diagnostics,
-                    run_external_code,
-                    initial_workspace_roots: Some(workspace_roots),
-                    initial_workspace_folders: workspace_folders,
-                    ..Default::default()
-                }),
-                fs: self.fs.clone().expect("FS is required"),
-                logger: Some(logger),
-                client: Some(client),
-                npm_executor: Some(npm_executor),
-                spawner: self.content_mapper_spawner(),
-                content_mapper_logger: Some(self.content_mapper_logger()),
-                parse_cache: self.parse_cache.clone(),
-                content_mapped_parse_cache: None,
-            },
-        );
+        let options = Arc::new(project::SessionOptions {
+            current_directory: cwd,
+            default_library_path: self.default_library_path.clone(),
+            typings_location: self.typings_location.clone(),
+            position_encoding: self.position_encoding(),
+            watch_enabled: self.watch_enabled.load(Ordering::SeqCst),
+            logging_enabled: true,
+            telemetry_enabled: enable_telemetry,
+            debounce_delay: Duration::from_millis(500),
+            push_diagnostics_enabled: !disable_push_diagnostics,
+            run_external_code,
+            initial_workspace_roots: Some(workspace_roots),
+            initial_workspace_folders: workspace_folders,
+            ..Default::default()
+        });
+        let session = project::new_session(self.db, &self.session_init(options));
         let _ = self.session.set(Arc::clone(&session));
 
         let user_preferences = self.request_configuration(ctx)?;

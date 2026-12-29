@@ -259,6 +259,17 @@ impl ParseVersions {
         })
     }
 
+    /// Check for memory pressure before dispatching an editor change.
+    pub fn should_reopen_editor(&self) -> bool {
+        // Relaxed counts only guide when to attempt reclamation.
+        let live = self.active_nodes.load(Ordering::Relaxed);
+        let budget = (live.saturating_mul(2) / 3).max(12_288);
+        // A failed attempt spends the same budget. No data is published here.
+        self.released_nodes
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n >= budget).then_some(0))
+            .is_ok()
+    }
+
     /// A graph outlives its parse-cache entries. Wait for enough discarded
     /// nodes to amortize another parse of all live files. Unsuccessful
     /// attempts spend the same budget, so a fallback cannot retry every edit.

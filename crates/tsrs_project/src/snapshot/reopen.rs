@@ -2,6 +2,7 @@ use super::*;
 use crate::overlayfs::FileContent;
 use crate::overlayfs::ToPath;
 use crate::project::{Handle, Kind};
+use tsrs_core::tspath;
 use tsrs_vfs::{Entries, FileInfo};
 
 pub struct Identity {
@@ -13,6 +14,8 @@ pub struct Identity {
 // compiler host is frozen against the original SnapshotFS before publication.
 struct Inputs {
     snapshot: Arc<SnapshotFS>,
+    configs: FxHashMap<Path, String>,
+    buffers: Vec<String>,
     path: ToPath,
     case_sensitive: bool,
 }
@@ -23,9 +26,14 @@ impl FS for Inputs {
     }
     fn file_exists(&self, path: &str) -> bool {
         self.snapshot.cache_files.contains_key(&(self.path)(path))
+            || self.configs.contains_key(&(self.path)(path))
     }
     fn read_file(&self, path: &str) -> Option<String> {
-        self.snapshot.cache_files.get(&(self.path)(path)).map(|f| f.content().to_owned())
+        self.snapshot
+            .cache_files
+            .get(&(self.path)(path))
+            .map(|f| f.content().to_owned())
+            .or_else(|| self.configs.get(&(self.path)(path)).cloned())
     }
     fn directory_exists(&self, path: &str) -> bool {
         self.snapshot.cache_directories.contains_key(&(self.path)(path))
@@ -42,6 +50,14 @@ impl FS for Inputs {
         );
         // A cold read lists entries in name order. Iterating the cache map
         // directly can give the reconstructed program a different root order.
+        for file in &self.buffers {
+            if (self.path)(&tspath::get_directory_path(file)) == (self.path)(path) {
+                let name = tspath::get_base_file_name(file);
+                if !entries.files.contains(&name) {
+                    entries.files.push(name);
+                }
+            }
+        }
         entries.files.sort_unstable();
         entries.directories.sort_unstable();
         entries
@@ -83,7 +99,27 @@ impl<'db> SnapshotHost<'db> {
         source: &Snapshot<'_>,
         edit: Option<&PreparedEdit>,
     ) -> Option<Arc<Snapshot<'db>>> {
+        if !source.overlays().is_empty() {
+            return None;
+        }
+        self.reopen_inner(source, edit, false)
+    }
+
+    pub(crate) fn reopen_editor(
+        self: &Arc<Self>,
+        source: &Snapshot<'_>,
+    ) -> Option<Arc<Snapshot<'db>>> {
+        self.reopen_inner(source, None, true)
+    }
+
+    fn reopen_inner(
+        self: &Arc<Self>,
+        source: &Snapshot<'_>,
+        edit: Option<&PreparedEdit>,
+        editor: bool,
+    ) -> Option<Arc<Snapshot<'db>>> {
         let old = &source.project_collection;
+        let overlays = source.overlays();
         let inputs_fs = match edit {
             Some(edit) if edit.belongs_to(source) && edit.changes.changed.len() == 1 => {
                 Arc::clone(&edit.fs)
@@ -92,9 +128,11 @@ impl<'db> SnapshotHost<'db> {
             None => Arc::clone(&source.fs),
         };
         let state = &old.api_state;
-        if (state.open_projects.is_empty() && state.open_files.is_empty())
+        if (!editor && state.open_projects.is_empty() && state.open_files.is_empty())
             || state.open_files.values().any(|file| file.ref_count != 1)
-            || !source.overlays().is_empty()
+            || (editor
+                && (overlays.is_empty()
+                    || overlays.keys().any(|path| old.get_default_project(path).is_none())))
             || source.fs.cache_files.values().any(|file| file.needs_reload)
             || !source.fs.node_modules_realpath_aliases.is_empty()
             || source.compiler_options_for_inferred_projects.is_some()
@@ -104,6 +142,7 @@ impl<'db> SnapshotHost<'db> {
         {
             return None;
         }
+        let mut configs = FxHashMap::default();
         let mut handles = FxHashMap::default();
         let mut open = Set::default();
         for project in old.projects() {
@@ -116,6 +155,12 @@ impl<'db> SnapshotHost<'db> {
                 || !project.typings_files.is_empty()
             {
                 return None;
+            }
+            if !source.fs.cache_files.contains_key(project.config_file_path()) {
+                configs.insert(
+                    project.config_file_path().clone(),
+                    project.command_line?.config_file?.source_file.text().to_owned(),
+                );
             }
             handles.insert(project.id(), project.handle());
             match state.open_projects.get(project.config_file_path()) {
@@ -130,6 +175,8 @@ impl<'db> SnapshotHost<'db> {
             return None;
         }
         let inputs = Inputs {
+            configs,
+            buffers: overlays.values().map(|o| o.base.file_name.clone()).collect(),
             snapshot: Arc::clone(&inputs_fs),
             path: Arc::clone(&self.to_path),
             case_sensitive: source.fs.fs.use_case_sensitive_file_names(),
@@ -143,7 +190,7 @@ impl<'db> SnapshotHost<'db> {
             source.auto_imports.clone(),
             source.auto_imports_watch.clone(),
         );
-        let change = SnapshotChange {
+        let mut change = SnapshotChange {
             fs: Some(FsRef::Host(Arc::new(inputs))),
             file_system_override: source.file_system_override,
             api_request: Some(Arc::new(APISnapshotRequest {
@@ -163,23 +210,89 @@ impl<'db> SnapshotHost<'db> {
             }),
             ..Default::default()
         };
+        if editor {
+            change.api_request = None;
+            // All overlays are already open. Rebuild the projects for each
+            // requested document from the same snapshot, without replaying
+            // a sequence of didOpen events or changing the overlay versions.
+            let documents = &mut change.resource_request.documents;
+            documents.extend(
+                overlays
+                    .values()
+                    .map(|overlay| lsconv::file_name_to_document_uri(&overlay.base.file_name)),
+            );
+            documents.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        }
         let fresh = root.clone_snapshot(
             self.db,
             &Context::background(),
             change,
-            Arc::default(),
+            Arc::clone(&overlays),
             None,
             None,
         );
         root.deref();
         if fresh.api_error.is_some()
             || !equivalent(old, &fresh.project_collection, edit.map(|edit| &edit.path))
+            || (editor && !inherit_watches(source, &fresh))
+            || !overlays.keys().all(|path| {
+                let Some(project) = old.get_default_project(path) else { return false };
+                fresh
+                    .project_collection
+                    .get_default_project(path)
+                    .is_some_and(|p| p.id() == project.id())
+            })
         {
             fresh.deref();
             return None;
         }
         Some(fresh)
     }
+}
+
+fn inherit_watches(before: &Snapshot<'_>, after: &Snapshot<'_>) -> bool {
+    use crate::watch::inherit_registrations;
+    // Closing a buffer removes its cached config lookup as well as its
+    // watcher. Preserve the nearest config and any ancestor queries too.
+    let names = &before.config_file_registry.config_file_names;
+    let current = &after.config_file_registry.config_file_names;
+    if names.len() != current.len()
+        || !names.iter().all(|(key, prior)| {
+            current.get(key).is_some_and(|next| {
+                prior.nearest_config_file_name == next.nearest_config_file_name
+                    && prior.ancestors == next.ancestors
+            })
+        })
+    {
+        return false;
+    }
+    let a = &before.config_file_registry.configs;
+    let b = &after.config_file_registry.configs;
+    a.len() == b.len()
+        && a.iter().all(|(key, old)| {
+            b.get(key).is_some_and(|new| {
+                old.retaining_open_files == new.retaining_open_files
+                    && inherit_registrations(
+                        old.root_files_watch.as_deref(),
+                        new.root_files_watch.as_deref(),
+                    )
+            })
+        })
+        && inherit_registrations(
+            before.auto_imports_watch.as_deref(),
+            after.auto_imports_watch.as_deref(),
+        )
+        && before.project_collection.projects().iter().all(|old| {
+            let Some(new) = after.project_collection.get_project(&old.id()) else { return false };
+            inherit_registrations(
+                old.program_files_watch.as_deref(),
+                new.program_files_watch.as_deref(),
+            ) && inherit_registrations(old.typings_watch.as_deref(), new.typings_watch.as_deref())
+                && inherit_registrations(
+                    old.content_mapper_watch.as_deref(),
+                    new.content_mapper_watch.as_deref(),
+                )
+        })
 }
 
 fn equivalent(

@@ -1,5 +1,98 @@
 # Safe storage migration
 
+## Releasing syntax between editor requests
+
+The standalone language server keeps its connection, input queue and
+watcher outside the project graph. A new owner holds its configuration,
+program, parse cache and server together. The dispatcher checks for
+discarded syntax before a change, when all earlier requests have
+finished. It can switch owners, join the old workers and pass the same
+unprocessed message into the new graph. Only owned messages and client
+state cross that boundary. Embedded servers keep their caller's owner.
+
+A replacement reads the snapshot's cached inputs, including all current
+overlays. Its projects, sources, resolutions, default projects and
+config lookups must match. It inherits the watcher registrations and
+outstanding retries. The dispatcher serializes local watcher delivery
+with the switch and queues events between graphs. Pending work,
+active API sessions, inferred projects, project references, external
+code, telemetry and unsupported snapshots keep the original owner.
+This leaves retention possible in those sessions. A check consumes
+its budget of discarded nodes even if it fails. The budget is two
+thirds of the current weighted live node count, with a floor of 12,288.
+
+Request threads can accept another job within one graph. A blocked pool
+can still start another worker. Cancelling a request now sends a
+callback ID directly to the graph's dispatcher. Owned callbacks can
+re-enter their checker, so those still run on another thread.
+
+Two integration cases exercise watcher retries across a switch and
+closing one of two unsaved buffers. The cancellation cases passed under
+Miri with strict provenance and both aliasing models. Core passed
+246 default, 250 shared-graph and 234 plain cases. Six integration
+suites passed 736 with four ignored. Against the pinned reference,
+4,243 FourSlash cases passed and 408 skipped. The three runs of 15,854
+variants retained the same three, three and five known differences.
+All 262 regression runs passed with poisoning and publication checks.
+The standalone server matched Go on small and larger buffers, watched
+file changes and a two-buffer run with up to 30 concurrent hovers.
+
+### Editor and compiler measurements
+
+I rotated four release builds with symbols and no stripping on the
+same M3 Max. Each edit changed a type-annotated value between a number
+and a string. Each version had a diagnostics request and a hover.
+The larger file also had 125 functions. I compared whole replies.
+The table shows medians after a warmup, with five measurements of the
+shorter runs and four of the longest. The left column of each pair
+is the previous commit, `d8c14e205`.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 2.416 → 3.242 (+34.18%) | 53.39 → 91.66 (+71.67%) | 250.2 → 217.4 (−13.12%) |
+| 400, large | 2.676 → 2.802 (+4.71%) | 92.19 → 76.95 (−16.53%) | 214.8 → 216.3 (+0.70%) |
+| 2,000, large | 12.748 → 13.521 (+6.06%) | 273.23 → 86.16 (−68.46%) | 965.4 → 998.8 (+3.47%) |
+
+The small file's peaks varied widely across runs (51–134 MiB before,
+66–118 MiB after). The larger file consistently used less memory at
+the cost of extra work rebuilding the program. For the longest run the
+original compiler (`9cb24ea7c20d`) used 16.983 billion instructions,
+49.31 MiB and 1,160.1 ms. The gap in peak memory remains.
+
+The same four builds ran ten public command-line projects with a
+warmup per mode, two single-checker instruction measurements and four
+default-checker memory and elapsed time measurements. Output and exit
+status matched across 320 invocations. The median project changed
++0.02% in instructions, −0.04% in RSS and −0.09% in time.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 73.41 → 73.29 (−0.16%) | 2082.8 → 2083.6 (+0.04%) | 917.6 → 900.9 (−1.82%) |
+| xstate-main | 5.51 → 5.51 (+0.01%) | 219.1 → 218.3 (−0.39%) | 121.3 → 121.9 (+0.55%) |
+| webpack | 9.50 → 9.50 (+0.04%) | 408.2 → 405.8 (−0.57%) | 146.6 → 148.2 (+1.11%) |
+| Compiler | 1.52 → 1.52 (−0.03%) | 73.8 → 74.0 (+0.22%) | 62.9 → 63.4 (+0.87%) |
+| Compiler-Unions | 2.54 → 2.54 (−0.10%) | 79.0 → 79.0 (+0.07%) | 92.7 → 93.4 (+0.66%) |
+| supabase-studio | 38.64 → 38.69 (+0.12%) | 1370.8 → 1369.2 (−0.11%) | 803.0 → 797.4 (−0.69%) |
+| mikro-orm | 38.38 → 38.39 (+0.03%) | 1393.7 → 1407.6 (+1.00%) | 617.1 → 617.2 (+0.02%) |
+| drizzle-orm | 5.51 → 5.51 (+0.07%) | 470.1 → 456.7 (−2.87%) | 159.5 → 157.3 (−1.41%) |
+| date-fns | 4.25 → 4.25 (+0.02%) | 169.3 → 168.4 (−0.50%) | 132.9 → 132.6 (−0.21%) |
+| sentry | 75.56 → 75.57 (+0.00%) | 1965.5 → 1966.9 (+0.07%) | 1194.9 → 1180.2 (−1.23%) |
+
+Relative to the original compiler, the corresponding medians were
++2.79%, −1.00% and +5.40%. Every project in this screen took longer.
+
+The configured project API ran the same synthetic edit workloads
+described under API edit measurements below. I used one warmup and
+seven, six, seven, five and four measured runs, respectively.
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.610 → 1.611 (+0.06%) | 17.92 → 17.97 (+0.26%) | 147.9 → 149.3 (+0.97%) |
+| 80 × 600 | 1.604 → 1.604 (+0.01%) | 20.42 → 20.48 (+0.31%) | 116.7 → 117.5 (+0.72%) |
+| 60 × 1,200 | 2.294 → 2.294 (+0.03%) | 24.20 → 24.27 (+0.26%) | 152.7 → 155.9 (+2.14%) |
+| 120 × 250 with library | 2.740 → 2.748 (+0.31%) | 85.05 → 85.22 (+0.20%) | 200.7 → 201.0 (+0.14%) |
+| 2,500 × 100 | 11.403 → 11.395 (−0.07%) | 20.19 → 20.23 (+0.23%) | 1100.8 → 1075.7 (−2.29%) |
+
 ## Initializing records and retaining mapping provenance
 
 The allocator now obtains an exclusive slice of `MaybeUninit<T>` for

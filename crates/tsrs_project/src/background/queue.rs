@@ -125,6 +125,10 @@ impl<'db> Queue<'db> {
     // queue.go:44
     // Wait waits for all active tasks to complete.
     // It does not prevent new tasks from being enqueued while waiting.
+    pub(crate) fn idle(&self) -> bool {
+        *self.pending.count.lock().unwrap() == 0
+    }
+
     pub fn wait(&self) {
         // Waits for background workers, without holding a run slot (`tsrs_core::runslots`).
         tsrs_core::runslots::blocking(|| {

@@ -45,27 +45,23 @@ pub fn run_lsp(ctx: &Context, args: &[String]) -> i32 {
 
     let (ctx, stop) = ctx.with_cancel();
 
-    let result = tsrs_compiler::with_session(|db| {
-        let s = tsrs_lsp::new_server(
-            db,
-            tsrs_lsp::ServerOptions {
-                in_: tsrs_lsp::to_reader(std::io::stdin()),
-                out: tsrs_lsp::to_writer(std::io::stdout()),
-                err: Box::new(std::io::stderr()),
-                cwd,
-                fs: Some(fs),
-                default_library_path,
-                typings_location,
-                parse_cache: None,
-                npm_install: Some(platform::get_npm_install()),
-                spawn: Some(platform::get_lsp_spawn()),
-                progress_delay: Duration::from_millis(250),
-                set_parent_process_id: new_parent_process_watchdog(&ctx, &stop, client_process_id),
-            },
-        );
-
-        s.run(&ctx)
-    });
+    let result = tsrs_lsp::server::run_standalone(
+        &ctx,
+        tsrs_lsp::ServerOptions {
+            in_: tsrs_lsp::to_reader(std::io::stdin()),
+            out: tsrs_lsp::to_writer(std::io::stdout()),
+            err: Box::new(std::io::stderr()),
+            cwd,
+            fs: Some(fs),
+            default_library_path,
+            typings_location,
+            parse_cache: None,
+            npm_install: Some(platform::get_npm_install()),
+            spawn: Some(platform::get_lsp_spawn()),
+            progress_delay: Duration::from_millis(250),
+            set_parent_process_id: new_parent_process_watchdog(&ctx, &stop, client_process_id),
+        },
+    );
     if let Err(err) = result {
         eprintln!("{err}");
         return 1;

@@ -254,6 +254,40 @@ fn sorted_compact(mut v: Vec<String>) -> Vec<String> {
     v
 }
 
+// Existing glob registrations and outstanding retries belong to the
+// connection. Keep their IDs when the fresh snapshot requests exactly
+// the same events. Only mutate the unpublished replacement.
+pub(crate) fn inherit_registrations<T>(
+    before: Option<&WatchedFiles<T>>,
+    after: Option<&WatchedFiles<T>>,
+) -> bool {
+    match (before, after) {
+        (None, None) => true,
+        (Some(before), Some(after)) => {
+            let a = before.watchers();
+            let b = after.watchers();
+            let same = |x: &[lsproto::FileSystemWatcher], y: &[lsproto::FileSystemWatcher]| {
+                x.iter()
+                    .map(to_file_system_watcher_key)
+                    .eq(y.iter().map(to_file_system_watcher_key))
+            };
+            if before.name != after.name
+                || a.ignored_paths != b.ignored_paths
+                || !same(&a.workspace_watchers, &b.workspace_watchers)
+                || !same(&a.outside_workspace_watchers, &b.outside_workspace_watchers)
+            {
+                return false;
+            }
+            if !std::ptr::eq(before, after) {
+                let id = before.mu.read().unwrap().id;
+                after.mu.write().unwrap().id = id;
+            }
+            true
+        }
+        _ => false,
+    }
+}
+
 impl<T> WatchedFiles<T> {
     // watch.go:218
     pub fn watchers(&self) -> Watchers {

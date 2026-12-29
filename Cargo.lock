@@ -1483,6 +1483,7 @@ dependencies = [
 name = "tsrs_lsp"
 version = "7.1.1"
 dependencies = [
+ "ouroboros",
  "rustc-hash",
  "tsrs_api",
  "tsrs_api_transport",

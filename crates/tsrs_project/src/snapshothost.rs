@@ -42,7 +42,7 @@ pub struct SnapshotHost<'db> {
     pub program_counter: ProgramCounter,
     pub(crate) content_mapper_host: Option<Arc<dyn tsrs_contentmapper::Host>>,
 
-    snapshot_id: Arc<AtomicU64>,
+    pub(crate) snapshot_id: Arc<AtomicU64>,
 }
 
 /// Owns one parse-cache reference. Source and node views borrow the lease.

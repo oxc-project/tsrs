@@ -781,3 +781,33 @@ fn indexed_delivery_matches_single_callback_delivery() {
         }
     }
 }
+
+// tsrs-only: Go drops the direct children of a watched root. The events are made up: nothing is written to the root.
+#[test]
+fn a_watched_root_reports_its_direct_children() {
+    let root = if cfg!(windows) { "D:/" } else { "/" };
+    let w = DirWatch::new(
+        root.to_string(),
+        root.to_string(),
+        &Debounce::new_without_loop_for_test(),
+        BytePathComparer::default(),
+        None,
+        false,
+    );
+    let got: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = Arc::clone(&got);
+    w.add_callback(
+        root,
+        root,
+        false,
+        Arc::new(move |events: Vec<Event>, _: Option<Error>| {
+            sink.lock().unwrap().extend(events.into_iter().map(|e| e.path));
+        }),
+        None,
+        "",
+    );
+    w.events.create(&format!("{root}a.ts"));
+    w.events.create(&format!("{root}sub/b.ts"));
+    w.trigger_callbacks_for_test();
+    assert_eq!(*got.lock().unwrap(), [format!("{root}a.ts")]);
+}

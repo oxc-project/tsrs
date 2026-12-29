@@ -69,6 +69,20 @@ fn record_chains_are_read_to_the_end() {
     );
 }
 
+// A directory is modified whenever an entry in it changes; only the entry's own event counts.
+#[test]
+fn modified_directories_are_not_reported() {
+    let mut t = TestT::new(1);
+    let dir = new_tmp_dir(&mut t);
+    std::fs::create_dir(format!("{dir}/sub")).unwrap();
+    std::fs::write(format!("{dir}/a.ts"), "x").unwrap();
+    let w = dir_watch(&dir);
+    let (buf, bytes) = records(&[(3, "sub"), (3, "a.ts")]);
+    record_changes(&w, &buf, bytes);
+    let got: Vec<String> = w.events.get_events().into_iter().map(|e| e.path).collect();
+    assert_eq!(got, [format!("{dir}/a.ts")]);
+}
+
 #[test]
 fn a_drive_root_reports_its_children() {
     let w = dir_watch("D:/");
@@ -112,10 +126,11 @@ fn a_watch_outlives_the_thread_that_made_it() {
 #[test]
 fn watch_paths_need_a_drive_and_a_separator() {
     for path in ["/dir", "C:dir", "C:"] {
-        assert!(
-            tsrs_fswatch::default().watch_directory(path, noop_callback(), vec![]).is_err(),
-            "{path}"
-        );
+        let Err(err) = tsrs_fswatch::default().watch_directory(path, noop_callback(), vec![])
+        else {
+            panic!("{path} was accepted");
+        };
+        assert!(err.to_string().contains("absolute"), "{path}: {err}");
     }
 }
 

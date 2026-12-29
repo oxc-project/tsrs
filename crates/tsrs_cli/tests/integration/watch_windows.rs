@@ -173,6 +173,10 @@ fn changes_are_seen(args: &[&str]) {
     std::fs::create_dir(dir.join("src/sub")).unwrap();
     std::fs::write(dir.join("src/sub/c.ts"), "export const c: number = 'x';\n").unwrap();
     watch.settles_like_a_fresh_build(&dir, 1);
+    std::fs::write(dir.join("src/sub/c.ts"), "export const c: number = 1;\n").unwrap();
+    watch.settles_like_a_fresh_build(&dir, 0);
+    std::fs::write(dir.join("src/sub/c.ts"), "export const c: number = 'x';\n").unwrap();
+    watch.settles_like_a_fresh_build(&dir, 1);
     std::fs::remove_dir_all(dir.join("src/sub")).unwrap();
     watch.settles_like_a_fresh_build(&dir, 0);
     // A rename that changes only the case.
@@ -260,8 +264,12 @@ fn a_deleted_and_recreated_directory_is_watched_again() {
             args[0] == "--watch" || errors.iter().any(|e| e.contains("TS18003"))
         });
         let in_a = |errors: &[String]| errors.iter().any(|e| e.starts_with("src/a.ts"));
-        std::fs::create_dir(dir.join("src")).unwrap();
-        std::fs::write(dir.join("src/a.ts"), "export const a: number = 'x';\n").unwrap();
+        // The directory appears with its file: a file written just after it can be missed (in tsgo too), when the cycle
+        // that the directory started has read it and does not watch it yet.
+        let staged = dir.parent().unwrap().join("staged");
+        std::fs::create_dir(&staged).unwrap();
+        std::fs::write(staged.join("a.ts"), "export const a: number = 'x';\n").unwrap();
+        std::fs::rename(&staged, dir.join("src")).unwrap();
         watch.cycles_until(in_a);
         std::fs::write(dir.join("src/a.ts"), "export const a: number = 1;\n").unwrap();
         watch.cycles_until(|errors| !in_a(errors));

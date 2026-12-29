@@ -55,6 +55,11 @@ jobs:
       # Compares directory-listing answers with the operating system's; the test exists only on Windows.
       - name: Test directory listings
         run: cargo test --locked -p tsrs_vfs --test integration listingvfs_test
+      # The ReadDirectoryChangesW backend, and `--watch` and `-b --watch` on top of it, exist only on Windows.
+      - name: Test the file watcher
+        run: cargo test --locked -p tsrs_fswatch --test integration
+      - name: Test watch mode
+        run: cargo test --locked -p tsrs_cli --test integration watch_windows
 
   # Conformance and every determinism shard wait for these binaries, so they build on a larger runner.
   build-correctness:

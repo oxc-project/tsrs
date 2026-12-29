@@ -1,5 +1,5 @@
-// watcher_test.go (the tests that run on macOS / Linux with the ported backends). Each per-backend test runs
-// against every available watcher (FSEvents + kqueue on macOS, inotify on Linux).
+// watcher_test.go (the tests that run with the ported backends). Each per-backend test runs
+// against every available watcher (FSEvents + kqueue on macOS, inotify on Linux, ReadDirectoryChangesW on Windows).
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -160,11 +160,11 @@ fn rebase_path_cases() {
 #[test]
 fn physical_dir_for_resolves_symlink_ancestor() {
     let mut t = TestT::new(1);
-    let root = t.temp_dir();
+    let root = new_tmp_dir(&mut t);
     let target = format!("{root}/target");
     std::fs::create_dir_all(format!("{target}/nested")).unwrap();
     let link = format!("{root}/link");
-    std::os::unix::fs::symlink(&target, &link).unwrap();
+    make_dir_symlink(&target, &link);
 
     let dir = format!("{link}/nested");
     let want = physical_dir_for(&format!("{target}/nested"));
@@ -551,6 +551,8 @@ fn default_backend_matches_platform() {
         "inotify"
     } else if cfg!(target_os = "macos") {
         "fsevents"
+    } else if cfg!(windows) {
+        "windows"
     } else {
         return;
     };

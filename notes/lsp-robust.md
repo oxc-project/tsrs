@@ -23,12 +23,12 @@ request's context), now set. `Context::err()` on a live cancelable context is on
 | `fswatch/kqueue.go` | `kqueue.rs` (macOS / BSD, `libc`) |
 | `fswatch/inotify_linux.go` | `inotify_linux.rs` (checked with `cargo check --target x86_64-unknown-linux-gnu`; not run) |
 | `fswatch/walkdir_unix.go` | `walkdir_unix.rs` |
+| `fswatch/windows.go` | `windows.rs` (`ReadDirectoryChangesW`; event paths have forward slashes) |
 | `lsp/lspwatcher/lspwatcher.go` | `crates/tsrs_lsp/src/lspwatcher.rs` |
 | server.go builtin-watcher branches (`WatchFiles`, `UnwatchFiles`, `handleInitialized`, `handleShutdown`) | `server.rs`: `builtin_watcher: OnceLock<Arc<lspwatcher::Watcher>>`, created exactly where Go creates it (no dynamic watch registration and `fswatch::default().has_fast_recursive_backend()`) |
 
 Not ported: `fanotify_linux.go` (Linux: `fanotify()` is unavailable, so `default()` is inotify, Go's own fallback on
-kernels without fanotify), `windows.go` (Windows builds get an unavailable watcher), `walkDirGeneric` (only used where
-the unix walker does not exist), the Go tests that need those, `TestSubscribeNoGoroutineLeak` (goroutine counting),
+kernels without fanotify), `walkDirGeneric` / `walkdir_windows.go` (Go's Windows backend never walks), the Go tests that need those, `TestSubscribeNoGoroutineLeak` (goroutine counting),
 the NFD / shared-stream FSEvents test files (fsevents_darwin_nfd_test.go, fsevents_darwin_shared_test.go,
 fsevents_darwin_ffi_arm64_test.go) and about 50 further per-backend scenarios of watcher_test.go (symlink roots,
 consolidation, denied subdirectories, rename-dir trees, replace dir/file, round-trip renames).

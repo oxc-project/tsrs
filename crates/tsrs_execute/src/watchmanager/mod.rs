@@ -339,6 +339,15 @@ impl WatchManager {
             if let Some(closer) = state.watched_dirs.remove(&dir).and_then(|wd| wd.closer) {
                 let _ = closer.close();
             }
+            // tsrs-only: the Windows backend reports a deleted directory through the debounce. A cycle that the
+            // deletion of its files started can be faster and close the watch here first, and the report, which forces
+            // a full rebuild (`handle_watch_terminated`), is lost: `-b --watch` then never reports TS18003. Go has the
+            // same race, but its slower cycles seldom win it.
+            if cfg!(windows) && !(self.dir_exists)(&dir) {
+                self.debug(|| format!("[watch] watched directory is gone: {dir}\n"));
+                self.changed().overflow = true;
+                self.signal_do_cycle();
+            }
         }
         let mut desired: Vec<(&String, &bool)> = desired_dirs.iter().collect();
         // Go ranges a map; sorted here so backends see a stable order.

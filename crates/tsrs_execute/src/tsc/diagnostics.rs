@@ -103,7 +103,7 @@ pub(crate) fn create_builder_status_reporter<'db, 'a>(
     sys: SystemRef<'a>,
     w: Writer<'a>,
     options: &CompilerOptions,
-    testing: Option<&'a dyn super::CommandLineTesting>,
+    testing: Option<std::sync::Arc<dyn super::CommandLineTesting>>,
 ) -> DiagnosticReporter<'db, 'a> {
     if options.quiet.is_true() {
         return Box::new(|_| {});
@@ -112,7 +112,7 @@ pub(crate) fn create_builder_status_reporter<'db, 'a>(
     let format_opts = get_format_opts_of_sys(&*sys);
     let pretty = should_be_pretty(&*sys, Some(options));
     Box::new(move |diagnostic| {
-        if let Some(testing) = testing {
+        if let Some(testing) = &testing {
             testing.on_build_status_report_start(&*w);
         }
         let mut out = Vec::new();
@@ -135,7 +135,7 @@ pub(crate) fn create_builder_status_reporter<'db, 'a>(
         out.extend_from_slice(format_opts.new_line.as_bytes());
         out.extend_from_slice(format_opts.new_line.as_bytes());
         w(&tsrs_core::utf8::from_utf8_lossy(&out));
-        if let Some(testing) = testing {
+        if let Some(testing) = &testing {
             testing.on_build_status_report_end(&*w);
         }
     })
@@ -146,7 +146,7 @@ pub(crate) fn create_builder_status_reporter<'db, 'a>(
 pub(crate) fn create_watch_status_reporter<'a>(
     sys: SystemRef<'a>,
     options: &CompilerOptions,
-    testing: Option<&'a dyn super::CommandLineTesting>,
+    testing: Option<std::sync::Arc<dyn super::CommandLineTesting>>,
 ) -> WatchStatusReporter<'a> {
     let format_opts = get_format_opts_of_sys(&*sys);
     let pretty = should_be_pretty(&*sys, Some(options));
@@ -155,7 +155,7 @@ pub(crate) fn create_watch_status_reporter<'a>(
 
 pub(crate) struct WatchStatusReporter<'a> {
     sys: SystemRef<'a>,
-    testing: Option<&'a dyn super::CommandLineTesting>,
+    testing: Option<std::sync::Arc<dyn super::CommandLineTesting>>,
     format_opts: FormattingOptions,
     pretty: bool,
     options: CompilerOptions,

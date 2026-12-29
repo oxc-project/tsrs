@@ -882,7 +882,11 @@ impl CommandLineTesting for TestSys {
     }
 
     // sys.go GetTrace
-    fn get_trace(&'static self, w: SyncWriter, is_sys_writer: bool) -> Box<tsrs_compiler::TraceFn> {
+    fn get_trace(
+        self: Arc<Self>,
+        w: SyncWriter,
+        is_sys_writer: bool,
+    ) -> Box<tsrs_compiler::TraceFn> {
         Box::new(move |msg: &'static tsrs_diagnostics::Message, args: &[&dyn std::fmt::Display]| {
             w(&format!("{TRACE_START}\n"));
             // With tsc -b building projects in parallel we cannot serialize the package.json lookup trace

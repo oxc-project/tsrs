@@ -34,7 +34,7 @@ use tsrs_vfs::FS;
 use tsrs_vfs::vfstest::{self, MapFile};
 
 use sys::{TestClock, TestSys};
-use tsrs_execute::tsc::{CommandLineTesting, ExitStatus};
+use tsrs_execute::tsc::ExitStatus;
 
 const TSC_LIB_PATH: &str = "/home/src/tslibs/TS/Lib";
 
@@ -84,6 +84,34 @@ fn completed_commands_release_the_system() {
         assert_eq!(result.status, ExitStatus::Success, "{mode}");
         assert!(fs.file_exists("/app/main.js"), "{mode}");
         assert!(weak.upgrade().is_none(), "{mode} kept the system alive after emit");
+    }
+}
+
+#[test]
+fn dropping_watchers_releases_their_system_and_hooks() {
+    // Build mode changes the process-wide default checker count.
+    if !crate::isolated::in_child("tsctests::dropping_watchers_releases_their_system_and_hooks") {
+        return;
+    }
+    for args in [&["--watch"][..], &["--build", "--watch"]] {
+        let config_storage = tsrs_compiler::ConfigStorage::new();
+        let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+        let sys = watch_shallow_test::new_sys(
+            "/app",
+            &[
+                ("/app/tsconfig.json", r#"{"compilerOptions":{"traceResolution":true}}"#),
+                ("/app/main.ts", "import { value } from './dep'; export { value };"),
+                ("/app/dep.ts", "export const value = 1;"),
+            ],
+        );
+        let weak = Arc::downgrade(&sys);
+        let (_, watcher) = watch_shallow_test::command_line(db, &sys, args);
+        let mut watcher = watcher.expect("watch mode");
+        drop(sys);
+        assert!(weak.upgrade().is_some());
+        watcher.do_cycle(&tsrs_compiler::Context::default());
+        drop(watcher);
+        assert!(weak.upgrade().is_none(), "{args:?} kept the system alive");
     }
 }
 
@@ -212,7 +240,7 @@ fn load_scenario(path: &FsPath) -> Scenario {
 
 // sys.go newTestSys: the initial file system comes from the dump (it already contains the default libraries,
 // written after the test's own files like ensureLibPathExists does).
-fn new_test_sys(test: &Scenario) -> &'static TestSys {
+fn new_test_sys(test: &Scenario) -> Arc<TestSys> {
     let clock = TestClock::new();
     let libs: FxHashSet<String> = test.default_libs.iter().cloned().collect();
     let mut initial: Vec<(String, MapFile)> = Vec::new();
@@ -259,14 +287,13 @@ fn new_test_sys(test: &Scenario) -> &'static TestSys {
         test.output_is_tty.unwrap_or(true),
     );
     sys.signature_job = test.signature_job;
-    let sys: &'static TestSys = Box::leak(Box::new(sys));
     let watch_fs = Arc::clone(&sys.fs);
     let backend = mockwatch::MockWatchBackend::new(
         Box::new(move |d: &str| watch_fs.directory_exists(d)),
         !test.ignore_case,
     );
     let _ = sys.mock_watch_backend.set(Arc::new(backend));
-    sys
+    Arc::new(sys)
 }
 
 /// tsrs-only: a write whose event the watch gets with the next edit's, as when a file is saved while a cycle runs,
@@ -299,7 +326,7 @@ fn apply_ops(sys: &TestSys, ops: &[ScenarioOp]) {
 // runner.go executeCommand
 fn execute_command<'db>(
     db: tsrs_compiler::ProgramDb<'db>,
-    sys: &'static TestSys,
+    sys: &Arc<TestSys>,
     baseline: &mut String,
     args: &[String],
 ) -> Option<Box<dyn tsrs_execute::tsc::Watcher<'db> + 'db>> {
@@ -309,18 +336,17 @@ fn execute_command<'db>(
 fn execute_command_with_context<'db>(
     db: tsrs_compiler::ProgramDb<'db>,
     ctx: &tsrs_compiler::Context,
-    sys: &'static TestSys,
+    sys: &Arc<TestSys>,
     baseline: &mut String,
     args: &[String],
 ) -> Option<Box<dyn tsrs_execute::tsc::Watcher<'db> + 'db>> {
     writeln!(baseline, "tsc {}", args.join(" ")).unwrap();
-    let testing: &'static dyn CommandLineTesting = sys;
     let result = tsrs_execute::execute::command_line_with_testing(
         db,
         ctx,
-        sys,
+        Arc::<TestSys>::clone(sys),
         args.to_vec(),
-        Some(testing),
+        Some(Arc::<TestSys>::clone(sys)),
     );
     baseline.push_str(match result.status {
         ExitStatus::Success => "ExitStatus:: Success",
@@ -408,7 +434,7 @@ fn run_scenario(test: &Scenario) -> String {
     let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
 
     let mut baseline = String::new();
-    let sys = new_test_sys(test);
+    let sys = &new_test_sys(test);
     write!(
         baseline,
         "currentDirectory::{}\nuseCaseSensitiveFileNames::{}\nInput::\n",
@@ -452,15 +478,14 @@ fn run_scenario(test: &Scenario) -> String {
         sys.baseline_programs(&mut baseline, &format!("Edit [{}]:: {}\n", index, edit.caption));
 
         // Compute build with all the edits
-        let non_incremental_sys = new_test_sys(test);
+        let non_incremental_sys = &new_test_sys(test);
         apply_ops(non_incremental_sys, &edit.fresh_ops);
-        let testing: &'static dyn CommandLineTesting = non_incremental_sys;
         tsrs_execute::execute::command_line_with_testing(
             db,
             &tsrs_compiler::Context::default(),
-            non_incremental_sys,
+            Arc::<TestSys>::clone(non_incremental_sys),
             args.clone(),
-            Some(testing),
+            Some(Arc::<TestSys>::clone(non_incremental_sys)),
         );
 
         let diff = get_diff_for_incremental(sys, non_incremental_sys);
@@ -535,10 +560,10 @@ fn tsctests() {
     // The baselines are tsgo's output: keep Go's check history (tsrs_core::compat).
     tsrs_core::compat::use_go_history_for_tsgo_baselines();
     if let Ok(scenario) = std::env::var(CHILD_SCENARIO) {
-        let test: &'static Scenario = Box::leak(Box::new(load_scenario(FsPath::new(&scenario))));
+        let test = load_scenario(FsPath::new(&scenario));
         let actual = std::thread::Builder::new()
             .stack_size(512 << 20)
-            .spawn(move || run_scenario(test))
+            .spawn(move || run_scenario(&test))
             .unwrap()
             .join()
             .unwrap_or_else(|payload| std::panic::resume_unwind(payload));

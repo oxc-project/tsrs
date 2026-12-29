@@ -195,7 +195,7 @@ pub enum ExitStatus {
 }
 
 // Go `tsc.CommandLineTesting`: hooks of the tsctests harness (execute/tsctests); the CLI passes none.
-pub trait CommandLineTesting: Sync {
+pub trait CommandLineTesting: Send + Sync {
     fn on_list_files_start(&self, _w: &dyn Fn(&str)) {}
     fn on_list_files_end(&self, _w: &dyn Fn(&str)) {}
     fn on_statistics_start(&self, _w: &dyn Fn(&str)) {}
@@ -222,7 +222,11 @@ pub trait CommandLineTesting: Sync {
         false
     }
     // Go `GetTrace(w, locale)`: the trace function for a program's compiler host, writing to `w`.
-    fn get_trace(&'static self, w: SyncWriter, is_sys_writer: bool) -> Box<tsrs_compiler::TraceFn>;
+    fn get_trace(
+        self: Arc<Self>,
+        w: SyncWriter,
+        is_sys_writer: bool,
+    ) -> Box<tsrs_compiler::TraceFn>;
 }
 
 pub type SyncWriter = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
@@ -236,7 +240,7 @@ pub type MTimesCache = std::sync::Arc<
 pub(crate) fn get_trace_with_writer_from_sys(
     w: SyncWriter,
     is_sys_writer: bool,
-    testing: Option<&'static dyn CommandLineTesting>,
+    testing: Option<Arc<dyn CommandLineTesting>>,
 ) -> Box<tsrs_compiler::TraceFn> {
     match testing {
         None => Box::new(

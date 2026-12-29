@@ -50,7 +50,7 @@ pub fn command_line<'db>(
     sys: &'static dyn System,
     command_line_args: Vec<String>,
 ) -> CommandLineResult<'db> {
-    command_line_with_testing(db, ctx, sys, command_line_args, None)
+    command_line_impl(db, ctx, SystemRef::Borrowed(sys), command_line_args, None)
 }
 
 /// Run with a system shared by the command and its callbacks.
@@ -60,17 +60,18 @@ pub fn command_line_shared<'db>(
     sys: Arc<dyn System + Send>,
     command_line_args: Vec<String>,
 ) -> CommandLineResult<'db> {
-    command_line_impl(db, ctx, SystemRef::Shared(sys), command_line_args, None)
+    command_line_with_testing(db, ctx, sys, command_line_args, None)
 }
 
+/// Watchers and trace functions share ownership of the test hooks they retain.
 pub fn command_line_with_testing<'db>(
     db: tsrs_compiler::ProgramDb<'db>,
     ctx: &Context,
-    sys: &'static dyn System,
+    sys: Arc<dyn System + Send>,
     command_line_args: Vec<String>,
-    testing: Option<&'static dyn tsc::CommandLineTesting>,
+    testing: Option<Arc<dyn tsc::CommandLineTesting>>,
 ) -> CommandLineResult<'db> {
-    command_line_impl(db, ctx, SystemRef::Borrowed(sys), command_line_args, testing)
+    command_line_impl(db, ctx, SystemRef::Shared(sys), command_line_args, testing)
 }
 
 // tsc.go:53 CommandLine(ctx, sys, commandLineArgs, testing)
@@ -79,7 +80,7 @@ fn command_line_impl<'db>(
     ctx: &Context,
     sys: SystemRef<'static>,
     command_line_args: Vec<String>,
-    testing: Option<&'static dyn tsc::CommandLineTesting>,
+    testing: Option<Arc<dyn tsc::CommandLineTesting>>,
 ) -> CommandLineResult<'db> {
     if ctx.is_canceled() {
         return CommandLineResult { watcher: None, status: ExitStatus::Cancelled };
@@ -192,7 +193,7 @@ fn tsc_compilation<'db>(
     system: &SystemRef<'static>,
     host: &SysParseConfigHost<'_>,
     command_line: P<'db, ParsedCommandLine<'db>>,
-    testing: Option<&'static dyn tsc::CommandLineTesting>,
+    testing: Option<Arc<dyn tsc::CommandLineTesting>>,
 ) -> CommandLineResult<'db> {
     let sys = &**system;
     let mut config_file_name = String::new();
@@ -391,8 +392,7 @@ fn tsc_compilation<'db>(
         if testing.is_none() && !tsrs_fswatch::default().available() {
             return not_supported(sys, "watch mode (--watch) on this platform");
         }
-        let backend = testing.and_then(crate::tsc::CommandLineTesting::watch_backend);
-        host.stop_sharing_listings();
+        let backend = testing.as_deref().and_then(crate::tsc::CommandLineTesting::watch_backend);
         let watcher = crate::watcher::run_watcher(
             db,
             ctx,
@@ -436,7 +436,7 @@ fn tsc_compilation<'db>(
         &report_error_summary,
         extended_config_cache,
         compile_times,
-        testing,
+        testing.as_ref(),
     )
 }
 
@@ -493,7 +493,7 @@ fn perform_compilation<'db>(
     report_error_summary: &tsc::DiagnosticsReporter<'db, '_>,
     extended_config_cache: Arc<ExtendedConfigCache<'db>>,
     mut compile_times: CompileTimes,
-    testing: Option<&'static dyn tsc::CommandLineTesting>,
+    testing: Option<&Arc<dyn tsc::CommandLineTesting>>,
 ) -> CommandLineResult<'db> {
     let sys = &**system;
     let content_mapper_host =
@@ -510,14 +510,12 @@ fn perform_compilation<'db>(
         fs,
         sys.default_library_path(),
         Some(extended_config_cache),
-        Some(get_trace_from_sys(system, testing)),
+        Some(get_trace_from_sys(system, testing.cloned())),
         content_mapper_project,
     );
 
     let options = config.compiler_options().unwrap();
-    if testing.is_none() {
-        tsrs_core::allocator::enable_huge_heap_pages();
-    }
+    let testing = testing.map(AsRef::as_ref);
     let leaf_freeing_allowed = leaf_freeing_allowed(&options, testing);
     let leaf_settings = if leaf_freeing_allowed {
         tsrs_compiler::leaf_settings_from_env(tsrs_compiler::checker_count_upper_bound(
@@ -600,7 +598,7 @@ fn perform_incremental_compilation<'db>(
     report_error_summary: &tsc::DiagnosticsReporter<'db, '_>,
     extended_config_cache: Arc<ExtendedConfigCache<'db>>,
     mut compile_times: CompileTimes,
-    testing: Option<&'static dyn tsc::CommandLineTesting>,
+    testing: Option<Arc<dyn tsc::CommandLineTesting>>,
 ) -> CommandLineResult<'db> {
     let sys = &**system;
     let content_mapper_host =
@@ -617,7 +615,7 @@ fn perform_incremental_compilation<'db>(
         fs,
         sys.default_library_path(),
         Some(extended_config_cache),
-        Some(get_trace_from_sys(system, testing)),
+        Some(get_trace_from_sys(system, testing.clone())),
         content_mapper_project,
     );
     if testing.is_none() {
@@ -644,7 +642,7 @@ fn perform_incremental_compilation<'db>(
         );
         (old_program, start.elapsed())
     };
-    let leaf_settings = if leaf_freeing_allowed(&options, testing)
+    let leaf_settings = if leaf_freeing_allowed(&options, testing.as_deref())
         && !options.no_check.is_true()
         && !options.list_files_only.is_true()
         && !options.diagnostics_enabled()
@@ -722,7 +720,7 @@ fn perform_incremental_compilation<'db>(
             incremental: Some(&incremental_program),
             writer: None,
             write_file: None,
-            testing,
+            testing: testing.as_deref(),
             testing_m_times_cache: None,
         },
     );
@@ -773,7 +771,7 @@ fn tsc_build_compilation<'db>(
     ctx: &Context,
     system: SystemRef<'static>,
     build_command: Arc<tsoptions::ParsedBuildCommandLine<'db>>,
-    testing: Option<&'static dyn tsc::CommandLineTesting>,
+    testing: Option<Arc<dyn tsc::CommandLineTesting>>,
 ) -> CommandLineResult<'db> {
     let sys = &*system;
     // tsrs-only: build mode has its own reporters (task output buffers, build status), which a sink does not cover.
@@ -819,7 +817,7 @@ fn tsc_build_compilation<'db>(
 // tsc.go getTraceFromSys / tsc.GetTraceWithWriterFromSys
 pub(crate) fn get_trace_from_sys(
     sys: &SystemRef<'static>,
-    testing: Option<&'static dyn tsc::CommandLineTesting>,
+    testing: Option<Arc<dyn tsc::CommandLineTesting>>,
 ) -> Box<tsrs_compiler::TraceFn> {
     tsc::get_trace_with_writer_from_sys(sys.writer(), true, testing)
 }

@@ -231,7 +231,7 @@ fn content_mapper_watch_lifecycle() {
             edits: Vec::new(),
             signature_job: false,
         };
-        let sys = new_test_sys(&test);
+        let sys = &new_test_sys(&test);
         let mut baseline = String::new();
         let (ctx, cancel) = tsrs_compiler::Context::default().with_cancel();
         let mut watcher = execute_command_with_context(db, &ctx, sys, &mut baseline, &test.args)
@@ -315,7 +315,7 @@ fn content_mapper_watch_new_uppercase_extension() {
             edits: Vec::new(),
             signature_job: false,
         };
-        let sys = new_test_sys(&test);
+        let sys = &new_test_sys(&test);
         let mut baseline = String::new();
         let mut watcher = execute_command(db, sys, &mut baseline, &args).expect("a watcher");
         assert!(!sys.get_output(false).contains("error TS"), "{}", sys.get_output(false));
@@ -589,7 +589,7 @@ fn the_watch_ignores_its_own_outputs() {
         edits: Vec::new(),
         signature_job: false,
     };
-    let sys = new_test_sys(&test);
+    let sys = &new_test_sys(&test);
     let mut baseline = String::new();
     let mut watcher = execute_command(db, sys, &mut baseline, &args).expect("a watcher");
     let mut cycle = |ops: &[ScenarioOp]| {
@@ -895,11 +895,11 @@ fn watch_cycle_stops_with_cancelled_context() {
             edits: Vec::new(),
             signature_job: false,
         };
-        let sys = new_test_sys(&test);
+        let sys = &new_test_sys(&test);
         let mut baseline = String::new();
         let mut watcher = execute_command(db, sys, &mut baseline, &args).expect("a watcher");
         let out = format!("{PROJECT}/out/a.js");
-        let output = tsrs_vfs::FS::read_file(&*tsrs_execute::tsc::System::fs(sys), &out)
+        let output = tsrs_vfs::FS::read_file(&*tsrs_execute::tsc::System::fs(sys.as_ref()), &out)
             .expect("the first build emits");
         apply_ops(
             sys,
@@ -918,12 +918,14 @@ fn watch_cycle_stops_with_cancelled_context() {
         let (ctx, cancel) = tsrs_compiler::Context::default().with_cancel();
         cancel.call();
         watcher.do_cycle(&ctx);
-        let after = tsrs_vfs::FS::read_file(&*tsrs_execute::tsc::System::fs(sys), &out).unwrap();
+        let after =
+            tsrs_vfs::FS::read_file(&*tsrs_execute::tsc::System::fs(sys.as_ref()), &out).unwrap();
         assert_eq!(after, output, "build={build}");
         assert_eq!(sys.get_output(false), "", "build={build}");
 
         watcher.do_cycle(&tsrs_compiler::Context::default());
-        let after = tsrs_vfs::FS::read_file(&*tsrs_execute::tsc::System::fs(sys), &out).unwrap();
+        let after =
+            tsrs_vfs::FS::read_file(&*tsrs_execute::tsc::System::fs(sys.as_ref()), &out).unwrap();
         assert!(after.contains("a = 2"), "build={build}: {after}");
     }
 }
@@ -960,7 +962,7 @@ fn a_declaration_output_rewritten_at_the_same_time_is_read_again() {
         edits: Vec::new(),
         signature_job: false,
     };
-    let sys = new_test_sys(&test);
+    let sys = &new_test_sys(&test);
     sys.clock.freeze();
     let args: Vec<String> = ["--b", "app", "-w"].iter().map(ToString::to_string).collect();
     let mut baseline = String::new();
@@ -968,7 +970,7 @@ fn a_declaration_output_rewritten_at_the_same_time_is_read_again() {
     let output = sys.get_output(false);
     assert!(output.contains("TS2304") && output.contains("TS2322"), "{output}");
     let dts = format!("{ROOT}/core/a.d.ts");
-    let fs = tsrs_execute::tsc::System::fs(sys);
+    let fs = tsrs_execute::tsc::System::fs(sys.as_ref());
     let written = fs.stat(&dts).and_then(|info| info.mod_time()).expect("core emits");
 
     let path = format!("{ROOT}/core/a.ts");

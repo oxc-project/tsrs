@@ -41,7 +41,7 @@ const FAST_BUILD_CHECKERS_PER_CORE: i64 = 2;
 pub struct Options<'db> {
     pub sys: SystemRef<'static>,
     pub command: Arc<ParsedBuildCommandLine<'db>>,
-    pub testing: Option<&'static dyn CommandLineTesting>,
+    pub testing: Option<Arc<dyn CommandLineTesting>>,
 }
 
 #[derive(Default)]
@@ -108,7 +108,7 @@ impl<'db> OrchestratorResult<'db> {
         }
         self.statistics.set_total_time(o.opts.sys.since_start());
         let sys = &o.opts.sys;
-        self.statistics.report(&|t: &str| sys.write(t), o.opts.testing);
+        self.statistics.report(&|t: &str| sys.write(t), o.opts.testing.as_deref());
     }
 }
 
@@ -1362,7 +1362,7 @@ impl<'db> Orchestrator<'db> {
             .iter()
             .filter_map(|config| self.get_task(&self.to_path(config)).watch_incremental_program())
             .collect();
-        if let Some(testing) = self.opts.testing {
+        if let Some(testing) = &self.opts.testing {
             if testing.run_signature_job() {
                 for program in programs {
                     program.compute_placeholder_signatures(
@@ -1827,7 +1827,7 @@ impl<'db> Orchestrator<'db> {
             self.opts.sys.clone(),
             self.get_writer(task),
             &self.opts.command.compiler_options,
-            self.opts.testing,
+            self.opts.testing.clone(),
         )
     }
 
@@ -2041,7 +2041,7 @@ fn create_orchestrator<'db>(
         tsc::create_watch_status_reporter(
             opts.sys.clone(),
             &opts.command.compiler_options,
-            opts.testing,
+            opts.testing.clone(),
         )
     });
 
@@ -2051,7 +2051,10 @@ fn create_orchestrator<'db>(
         Arc::new(move |t: &str| writer.write(t)),
         Box::new(move |d: &str| fs.directory_exists(d)),
     );
-    if watch && let Some(backend) = opts.testing.and_then(tsc::CommandLineTesting::watch_backend) {
+    if watch
+        && let Some(backend) =
+            opts.testing.as_deref().and_then(tsc::CommandLineTesting::watch_backend)
+    {
         WatchManager::set_backend(&mut wm.lock(), backend);
     }
     let cached_fs = Arc::new(tsrs_vfs::cachedvfs::from(sys.fs()));

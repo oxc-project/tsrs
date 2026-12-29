@@ -12,7 +12,7 @@ use rustc_hash::FxHashMap;
 use tsrs_compiler::Context;
 use tsrs_core::context::CancelFunc;
 use tsrs_execute::build::{Options, new_orchestrator};
-use tsrs_execute::tsc::{CommandLineTesting, ExitStatus, System};
+use tsrs_execute::tsc::{ExitStatus, System};
 use tsrs_vfs::{Entries, FS, FileInfo};
 
 use super::mockwatch::FileChange;
@@ -132,7 +132,7 @@ impl FS for HookFs {
 // tscbuild_test.go cancellingBuildSystem: the test system with the hooked file system, and a hook called after each
 // write to its output (emit_test.go cancellingListingWriter).
 struct HookSys {
-    inner: &'static TestSys,
+    inner: Arc<TestSys>,
     fs: Arc<dyn FS>,
     on_write: Option<Hook>,
 }
@@ -179,12 +179,12 @@ impl System for HookSys {
     }
 }
 
-fn hook_sys(sys: &'static TestSys, hooks: Hooks) -> &'static HookSys {
-    Box::leak(Box::new(HookSys {
-        inner: sys,
+fn hook_sys(sys: &Arc<TestSys>, hooks: Hooks) -> Arc<HookSys> {
+    Arc::new(HookSys {
+        inner: Arc::clone(sys),
         fs: Arc::new(HookFs { inner: sys.fs(), hooks }),
         on_write: None,
-    }))
+    })
 }
 
 fn scenario(cwd: &str, files: &[(&str, &str)]) -> Scenario {
@@ -263,7 +263,7 @@ fn build_cancellation_across_references_and_retry() {
             let (ctx, cancel) = Context::default().with_cancel();
             let reads = Arc::new(AtomicUsize::new(0));
             let cancelled = Arc::new(AtomicBool::new(false));
-            let hooked = hook_sys(sys, {
+            let hooked = hook_sys(&sys, {
                 let (reads, cancel, cancelled) =
                     (Arc::clone(&reads), cancel.clone(), Arc::clone(&cancelled));
                 Hooks {
@@ -285,17 +285,17 @@ fn build_cancellation_across_references_and_retry() {
             if single_threaded {
                 build_args.push("--singleThreaded".to_string());
             }
-            let host = tsrs_execute::execute::parse_config_host(hooked);
+            let host = tsrs_execute::execute::parse_config_host(&*hooked);
             let orchestrator = new_orchestrator(
                 db,
                 Options {
-                    sys: tsrs_execute::tsc::SystemRef::Borrowed(hooked),
+                    sys: tsrs_execute::tsc::SystemRef::Shared(Arc::<HookSys>::clone(&hooked)),
                     command: Arc::new(tsrs_tsoptions::parse_build_command_line(
                         db,
                         &build_args,
                         &host,
                     )),
-                    testing: Some(sys as &'static dyn CommandLineTesting),
+                    testing: Some(Arc::<TestSys>::clone(&sys)),
                 },
             );
             let result = orchestrator.build_for_api(db, &ctx, "", false);
@@ -342,13 +342,12 @@ fn build_status_stops_on_cancellation() {
         ));
         let build_args =
             args(&["--build", "--singleThreaded", "--verbose", "--extendedDiagnostics"]);
-        let testing: &'static dyn CommandLineTesting = sys;
         let result = tsrs_execute::execute::command_line_with_testing(
             db,
             &Context::default(),
-            sys,
+            Arc::<TestSys>::clone(&sys),
             build_args.clone(),
-            Some(testing),
+            Some(Arc::<TestSys>::clone(&sys)),
         );
         assert_eq!(result.status, ExitStatus::Success, "{phase}");
         let later = sys.now_time() + Duration::from_secs(3600);
@@ -357,7 +356,7 @@ fn build_status_stops_on_cancellation() {
         }
         let (ctx, cancel) = Context::default().with_cancel();
         let counts = Arc::new(Mutex::new((0, 0, 0)));
-        let hooked = hook_sys(sys, {
+        let hooked = hook_sys(&sys, {
             let (stat_counts, read_counts, time_counts) =
                 (Arc::clone(&counts), Arc::clone(&counts), Arc::clone(&counts));
             let (stat_cancel, read_cancel) = (cancel.clone(), cancel);
@@ -389,7 +388,7 @@ fn build_status_stops_on_cancellation() {
             &ctx,
             hooked,
             build_args,
-            Some(testing),
+            Some(Arc::<TestSys>::clone(&sys)),
         );
 
         assert_eq!(result.status, ExitStatus::Cancelled, "{phase}");
@@ -437,7 +436,7 @@ fn clean_cancellation() {
             let (ctx, cancel) = Context::default().with_cancel();
             let removals = Arc::new(AtomicUsize::new(0));
             let cancel_before_remove = phase == "before remove";
-            let hooked = hook_sys(sys, {
+            let hooked = hook_sys(&sys, {
                 let (exists_cancel, remove_cancel) = (cancel.clone(), cancel.clone());
                 let counted = Arc::clone(&removals);
                 Hooks {
@@ -457,11 +456,11 @@ fn clean_cancellation() {
                 cancel.call();
             }
             let clean_args = args(&["--clean", "--singleThreaded", "--extendedDiagnostics", "a"]);
-            let host = tsrs_execute::execute::parse_config_host(hooked);
+            let host = tsrs_execute::execute::parse_config_host(&*hooked);
             let orchestrator = new_orchestrator(
                 db,
                 Options {
-                    sys: tsrs_execute::tsc::SystemRef::Borrowed(hooked),
+                    sys: tsrs_execute::tsc::SystemRef::Shared(Arc::<HookSys>::clone(&hooked)),
                     command: Arc::new(tsrs_tsoptions::parse_build_command_line(
                         db,
                         &clean_args,
@@ -531,7 +530,7 @@ fn build_watch_skips_reconciliation_after_cancellation() {
         let cancel_path: Arc<Mutex<String>> = Arc::default();
         let cancelled = Arc::new(AtomicBool::new(false));
         let post_cancel_directory_reads = Arc::new(AtomicUsize::new(0));
-        let hooked = hook_sys(sys, {
+        let hooked = hook_sys(&sys, {
             let (cancel_path, cancelled_on_read, cancelled_seen) =
                 (Arc::clone(&cancel_path), Arc::clone(&cancelled), Arc::clone(&cancelled));
             let reads = Arc::clone(&post_cancel_directory_reads);
@@ -549,13 +548,12 @@ fn build_watch_skips_reconciliation_after_cancellation() {
                 ..Hooks::default()
             }
         });
-        let testing: &'static dyn CommandLineTesting = sys;
         let result = tsrs_execute::execute::command_line_with_testing(
             db,
             &Context::default(),
             hooked,
             args(&["--build", "--watch"]),
-            Some(testing),
+            Some(Arc::<TestSys>::clone(&sys)),
         );
         assert_eq!(result.status, ExitStatus::Success, "cancelConfig={cancel_config}");
         let mut watcher = result.watcher.expect("a watcher");
@@ -615,8 +613,8 @@ fn explain_files_stops_on_cancellation() {
         ));
         let (ctx, cancel) = Context::default().with_cancel();
         let writes = Arc::new(AtomicUsize::new(0));
-        let hooked: &'static HookSys = Box::leak(Box::new(HookSys {
-            inner: sys,
+        let hooked = Arc::new(HookSys {
+            inner: Arc::clone(&sys),
             fs: sys.fs(),
             on_write: Some({
                 let writes = Arc::clone(&writes);
@@ -626,10 +624,10 @@ fn explain_files_stops_on_cancellation() {
                     }
                 })
             }),
-        }));
+        });
         sys.clear_output();
 
-        let result = tsrs_execute::execute::command_line(
+        let result = tsrs_execute::execute::command_line_shared(
             db,
             &ctx,
             hooked,
@@ -668,8 +666,8 @@ fn list_files_stops_on_cancellation() {
         ));
         let (ctx, cancel) = Context::default().with_cancel();
         let writes = Arc::new(AtomicUsize::new(0));
-        let hooked: &'static HookSys = Box::leak(Box::new(HookSys {
-            inner: sys,
+        let hooked = Arc::new(HookSys {
+            inner: Arc::clone(&sys),
             fs: sys.fs(),
             on_write: Some({
                 let writes = Arc::clone(&writes);
@@ -678,10 +676,10 @@ fn list_files_stops_on_cancellation() {
                     cancel.call();
                 })
             }),
-        }));
+        });
         sys.clear_output();
 
-        let result = tsrs_execute::execute::command_line(db, &ctx, hooked, args(&[flag]));
+        let result = tsrs_execute::execute::command_line_shared(db, &ctx, hooked, args(&[flag]));
 
         let output = sys.get_output(false);
         assert_eq!(result.status, ExitStatus::Cancelled, "{flag}\n{output}");
@@ -713,8 +711,8 @@ fn idle_watch_ends_at_its_context_deadline() {
             let config_storage = tsrs_compiler::ConfigStorage::new();
             let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
             let (ctx, _cancel) = Context::default().with_timeout(Duration::from_millis(300));
-            let _ =
-                done_tx.send(tsrs_execute::execute::command_line(db, &ctx, sys, watch_args).status);
+            let _ = done_tx
+                .send(tsrs_execute::execute::command_line_shared(db, &ctx, sys, watch_args).status);
         });
         let status = done
             .recv_timeout(Duration::from_secs(20))

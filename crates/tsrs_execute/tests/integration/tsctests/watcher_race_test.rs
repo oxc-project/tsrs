@@ -20,7 +20,7 @@ fn watch<'db>(
     args: &[&str],
 ) -> Watch<'db> {
     let sys = new_sys(PROJECT, files);
-    Watch { sys, watcher: command_line(db, sys, args).1.expect("a watcher") }
+    Watch { watcher: command_line(db, &sys, args).1.expect("a watcher"), sys }
 }
 
 // watcher_race_test.go:357
@@ -45,7 +45,7 @@ fn build_watch_stops_when_context_is_cancelled() {
     let watcher = execute_command_with_context(
         db,
         &ctx,
-        sys,
+        &sys,
         &mut baseline,
         &["--build".to_string(), "--watch".to_string()],
     );
@@ -69,13 +69,13 @@ fn watcher_starts_from_existing_build_info() {
             ),
         ],
     );
-    let (status, _) = command_line(db, sys, &["-p", "tsconfig.json", "--pretty", "false"]);
+    let (status, _) = command_line(db, &sys, &["-p", "tsconfig.json", "--pretty", "false"]);
     assert_eq!(status, "ExitStatus:: Success");
     assert!(
         sys.fs_from_file_map().file_exists("/home/src/workspaces/project/tsconfig.tsbuildinfo")
     );
     sys.clear_output();
-    let (status, watcher) = command_line(db, sys, &["--watch", "--noEmit", "--pretty", "false"]);
+    let (status, watcher) = command_line(db, &sys, &["--watch", "--noEmit", "--pretty", "false"]);
     assert_eq!(status, "ExitStatus:: Success");
     assert!(watcher.is_some());
 }

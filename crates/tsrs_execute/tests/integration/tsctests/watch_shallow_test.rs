@@ -12,15 +12,16 @@ use tsrs_vfs::FS;
 use super::sys::TestSys;
 use super::watch_test::LIB;
 use super::{Scenario, ScenarioFile, execute_command, new_test_sys};
+use std::sync::Arc;
 
 pub(super) struct Watch<'db> {
-    pub(super) sys: &'static TestSys,
+    pub(super) sys: Arc<TestSys>,
     pub(super) watcher: Box<dyn tsc::Watcher<'db> + 'db>,
 }
 
 // Go `newTestSys(&tscInput{cwd, files}, false)`; it writes every default library, of which these tests need the one
 // for the default target.
-pub(super) fn new_sys(cwd: &str, files: &[(&str, &str)]) -> &'static TestSys {
+pub(super) fn new_sys(cwd: &str, files: &[(&str, &str)]) -> Arc<TestSys> {
     let lib = format!(
         "/home/src/tslibs/TS/Lib/{}",
         tsrs_tsoptions::get_default_lib_file_name(&CompilerOptions::default())
@@ -56,7 +57,7 @@ pub(super) fn new_sys(cwd: &str, files: &[(&str, &str)]) -> &'static TestSys {
 // Go `execute.CommandLine(ctx, sys, args, sys)`: the exit status line and the watcher, if any.
 pub(super) fn command_line<'db>(
     db: tsrs_compiler::ProgramDb<'db>,
-    sys: &'static TestSys,
+    sys: &Arc<TestSys>,
     args: &[&str],
 ) -> (String, Option<Box<dyn tsc::Watcher<'db> + 'db>>) {
     let mut baseline = String::new();
@@ -67,8 +68,8 @@ pub(super) fn command_line<'db>(
 }
 
 impl<'db> Watch<'db> {
-    pub(super) fn start(db: tsrs_compiler::ProgramDb<'db>, sys: &'static TestSys) -> Watch<'db> {
-        Watch { sys, watcher: command_line(db, sys, &["--watch"]).1.expect("a watcher") }
+    pub(super) fn start(db: tsrs_compiler::ProgramDb<'db>, sys: Arc<TestSys>) -> Watch<'db> {
+        Watch { watcher: command_line(db, &sys, &["--watch"]).1.expect("a watcher"), sys }
     }
 
     pub(super) fn new(
@@ -120,7 +121,7 @@ impl<'db> Watch<'db> {
     }
 
     fn mod_time(&self, path: &str) -> Option<std::time::SystemTime> {
-        System::fs(self.sys).stat(path)?.mod_time()
+        self.sys.fs().stat(path)?.mod_time()
     }
 
     pub(super) fn output(&self) -> String {
@@ -429,7 +430,7 @@ fn watch_replaced_directory_mixed_update() {
     w.remove("/app/lib/value.ts");
     w.remove("/app/lib");
     w.write("/app/lib/value.ts", "export const value = 2;");
-    System::fs(w.sys).chtimes("/app/lib/value.ts", mod_time, mod_time).unwrap();
+    w.sys.fs().chtimes("/app/lib/value.ts", mod_time, mod_time).unwrap();
     w.write(
         "/app/main.ts",
         r#"import { value } from "./lib/value"; export const updated = value;"#,
@@ -583,9 +584,9 @@ fn watch_restored_declaration_output_events() {
             ("/app/main.ts", "export const main = 1;"),
         ],
     );
-    let (status, _) = command_line(db, sys, &[]);
+    let (status, _) = command_line(db, &sys, &[]);
     assert_eq!(status, "ExitStatus:: Success");
-    let fs = System::fs(sys);
+    let fs = sys.fs();
     let mod_time = fs.stat("/app/main.d.ts").and_then(|s| s.mod_time());
     assert!(sys.fs_from_file_map().file_exists("/app/tsconfig.tsbuildinfo"));
     let mut w = Watch::start(db, sys);
@@ -618,7 +619,7 @@ fn watch_restored_unwritten_declaration_is_input() {
             ("/app/types/keep.txt", ""),
         ],
     );
-    let (status, _) = command_line(db, sys, &[]);
+    let (status, _) = command_line(db, &sys, &[]);
     assert_eq!(status, "ExitStatus:: DiagnosticsPresent_OutputsSkipped");
     assert!(sys.fs_from_file_map().file_exists("/app/tsconfig.tsbuildinfo"));
     assert!(!sys.fs_from_file_map().file_exists("/app/types/a.d.ts"));
@@ -651,7 +652,7 @@ fn shallow_project_files(compiler_options: &str) -> [(&'static str, String); 3] 
     ]
 }
 
-fn sys_of(cwd: &str, files: &[(&'static str, String)]) -> &'static TestSys {
+fn sys_of(cwd: &str, files: &[(&'static str, String)]) -> Arc<TestSys> {
     let files: Vec<(&str, &str)> =
         files.iter().map(|(path, content)| (*path, content.as_str())).collect();
     new_sys(cwd, &files)
@@ -690,7 +691,7 @@ fn watch_shallow_project_with_imported_file() {
     let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
 
     let mut w = Watch::start(db, sys_of("/app", &shallow_project_files("")));
-    assert_shallow_project_watches(w.sys);
+    assert_shallow_project_watches(&w.sys);
     edit_shallow_project_files(&mut w);
 }
 
@@ -702,10 +703,10 @@ fn build_watch_shallow_project_with_imported_file() {
 
     let sys = sys_of("/app", &shallow_project_files(r#""composite":true,"#));
     let mut w = Watch {
+        watcher: command_line(db, &sys, &["--build", "--watch"]).1.expect("a watcher"),
         sys,
-        watcher: command_line(db, sys, &["--build", "--watch"]).1.expect("a watcher"),
     };
-    assert_shallow_project_watches(w.sys);
+    assert_shallow_project_watches(&w.sys);
     edit_shallow_project_files(&mut w);
 }
 
@@ -727,17 +728,17 @@ fn shallow_root_file_project_files(compiler_options: &str) -> [(&'static str, St
 // root file, so /shared must stay watched for the rebuild on recreation.
 fn delete_and_recreate_shallow_root_file(w: &mut Watch<'_>) {
     assert!(
-        is_watched(w.sys, "/shared"),
+        is_watched(&w.sys, "/shared"),
         "the directory of the root file /shared/root.ts must be watched"
     );
 
     w.remove("/shared/root.ts");
     w.send(&[(DELETE, "/shared/root.ts")]);
     assert!(
-        is_watched(w.sys, "/shared"),
+        is_watched(&w.sys, "/shared"),
         "/shared must stay watched while the root file /shared/root.ts is missing"
     );
-    assert!(!is_watched(w.sys, "/"), "/ must never be watched");
+    assert!(!is_watched(&w.sys, "/"), "/ must never be watched");
 
     w.write("/shared/root.ts", "export const r = 2;");
     w.send(&[(UPDATE, "/shared/root.ts")]);
@@ -763,8 +764,8 @@ fn build_watch_shallow_project_recreated_root_file() {
 
     let sys = sys_of("/app", &shallow_root_file_project_files(r#""composite":true,"#));
     let mut w = Watch {
+        watcher: command_line(db, &sys, &["--build", "--watch"]).1.expect("a watcher"),
         sys,
-        watcher: command_line(db, sys, &["--build", "--watch"]).1.expect("a watcher"),
     };
     delete_and_recreate_shallow_root_file(&mut w);
 }
@@ -789,7 +790,7 @@ fn watch_same_timestamp_edit() {
         ("let n: number = 1;", "Found 0 errors. Watching for file changes."),
     ] {
         w.write("/app/a.ts", content);
-        System::fs(w.sys).chtimes("/app/a.ts", mod_time, mod_time).unwrap();
+        w.sys.fs().chtimes("/app/a.ts", mod_time, mod_time).unwrap();
         assert_eq!(w.mod_time("/app/a.ts"), Some(mod_time));
         w.sys.clear_output();
         w.send(&[(UPDATE, "/app/a.ts")]);
@@ -986,14 +987,14 @@ fn build_watch_same_timestamp_edit() {
         ],
     );
     let mut w = Watch {
+        watcher: command_line(db, &sys, &["--build", "--watch"]).1.expect("a watcher"),
         sys,
-        watcher: command_line(db, sys, &["--build", "--watch"]).1.expect("a watcher"),
     };
     assert!(w.output().contains("TS2322"), "{}", w.output());
     let mod_time = w.mod_time("/app/a.ts").unwrap();
     for content in ["let n: number = 1;", r#"let n: number = "x";"#] {
         w.write("/app/a.ts", content);
-        System::fs(w.sys).chtimes("/app/a.ts", mod_time, mod_time).unwrap();
+        w.sys.fs().chtimes("/app/a.ts", mod_time, mod_time).unwrap();
         assert_eq!(w.mod_time("/app/a.ts"), Some(mod_time));
         w.sys.clear_output();
         w.send(&[(UPDATE, "/app/a.ts")]);
@@ -1030,13 +1031,13 @@ fn build_watch_new_root_file_with_old_time() {
         ],
     );
     let mut w = Watch {
+        watcher: command_line(db, &sys, &["--build", "--watch"]).1.expect("a watcher"),
         sys,
-        watcher: command_line(db, sys, &["--build", "--watch"]).1.expect("a watcher"),
     };
     assert!(w.output().contains("Found 0 errors"), "{}", w.output());
     let mod_time = w.mod_time("/app/src/a.ts").unwrap();
     w.write("/app/src/b.ts", r#"export const b: number = "x";"#);
-    System::fs(w.sys).chtimes("/app/src/b.ts", mod_time, mod_time).unwrap();
+    w.sys.fs().chtimes("/app/src/b.ts", mod_time, mod_time).unwrap();
     w.sys.clear_output();
     w.send(&[(UPDATE, "/app/src/b.ts")]);
     let output = w.output();
@@ -1072,8 +1073,8 @@ fn build_watch_moved_in_package_with_old_times() {
         ],
     );
     let mut w = Watch {
+        watcher: command_line(db, &sys, &["--build", "--watch"]).1.expect("a watcher"),
         sys,
-        watcher: command_line(db, sys, &["--build", "--watch"]).1.expect("a watcher"),
     };
     assert!(w.output().contains("Found 0 errors"), "{}", w.output());
     let mod_time = w.mod_time("/app/src/a.ts").unwrap();
@@ -1082,7 +1083,7 @@ fn build_watch_moved_in_package_with_old_times() {
         ("/app/src/node_modules/pkg/index.d.ts", "export declare const value: string;"),
     ] {
         w.write(path, content);
-        System::fs(w.sys).chtimes(path, mod_time, mod_time).unwrap();
+        w.sys.fs().chtimes(path, mod_time, mod_time).unwrap();
     }
     w.sys.clear_output();
     w.send(&[(UPDATE, "/app/src/node_modules")]);

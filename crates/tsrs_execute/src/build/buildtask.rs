@@ -390,7 +390,7 @@ impl<'db> BuildTask<'db> {
         // delete files that are no longer needed
         match result.build_kind {
             BuildKind::Program => {
-                if let (Some(testing), Some(program)) = (orchestrator.opts.testing, result.program)
+                if let (Some(testing), Some(program)) = (&orchestrator.opts.testing, result.program)
                 {
                     testing.on_program(&program);
                 }
@@ -796,7 +796,7 @@ impl<'db> BuildTask<'db> {
                 trace: tsc::get_trace_with_writer_from_sys(
                     Arc::new(move |t: &str| trace_builder.lock().unwrap().push_str(t)),
                     false,
-                    orchestrator.opts.testing,
+                    orchestrator.opts.testing.clone(),
                 ),
                 content_mapper_project,
             });
@@ -914,7 +914,7 @@ impl<'db> BuildTask<'db> {
                 incremental: Some(&incremental_program),
                 writer: Some(&writer),
                 write_file: Some(&write_file),
-                testing: orchestrator.opts.testing,
+                testing: orchestrator.opts.testing.as_deref(),
                 testing_m_times_cache: Some(testing_m_times_cache),
             },
         );

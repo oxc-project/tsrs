@@ -111,7 +111,7 @@ pub struct Watcher<'db> {
     report_diagnostic: DiagnosticReporter<'db, 'db>,
     report_error_summary: DiagnosticsReporter<'db, 'db>,
     report_watch_status: tsc::WatchStatusReporter<'db>,
-    testing: Option<&'static dyn CommandLineTesting>,
+    testing: Option<Arc<dyn CommandLineTesting>>,
 
     // Created once per watch session (when enabled) and reused across cycles.
     content_mapper_host: Option<Arc<dyn contentmapper::Host>>,
@@ -162,7 +162,7 @@ pub(crate) fn run_watcher<'db>(
     command_line_raw: Option<CompilerOptionsValue>,
     report_diagnostic: DiagnosticReporter<'db, 'db>,
     report_error_summary: DiagnosticsReporter<'db, 'db>,
-    testing: Option<&'static dyn CommandLineTesting>,
+    testing: Option<Arc<dyn CommandLineTesting>>,
     backend: Option<Arc<dyn watchmanager::WatchBackend>>,
 ) -> Option<Box<Watcher<'db>>> {
     let writer = sys.writer();
@@ -196,11 +196,7 @@ pub(crate) fn run_watcher<'db>(
             command_line_raw,
             report_diagnostic,
             report_error_summary,
-            report_watch_status: tsc::create_watch_status_reporter(
-                sys,
-                &options,
-                testing.map(|t| t as &dyn CommandLineTesting),
-            ),
+            report_watch_status: tsc::create_watch_status_reporter(sys, &options, testing.clone()),
             testing,
             content_mapper_host: None,
             content_mapper_project: None,
@@ -223,7 +219,7 @@ pub(crate) fn run_watcher<'db>(
             full_builds: 0,
         });
         w.start(db, ctx);
-        if testing.is_some() {
+        if w.testing.is_some() {
             return Some(w);
         }
         let wm = Arc::clone(&w.wm);
@@ -321,7 +317,7 @@ impl<'db> Watcher<'db> {
             self.sys.default_library_path(),
             Some(Arc::clone(&self.extended_config_cache)
                 as Arc<dyn tsoptions::ExtendedConfigCache<'db> + Send + 'db>),
-            Some(crate::execute::get_trace_from_sys(&self.sys, self.testing)),
+            Some(crate::execute::get_trace_from_sys(&self.sys, self.testing.clone())),
             self.content_mapper_project.clone(),
         )
     }
@@ -496,7 +492,7 @@ impl<'db> Watcher<'db> {
                         "[watch] DoCycle: {event_count} event(s) not relevant to compilation, skipping rebuild\n"
                     ));
                 }
-                if let Some(testing) = self.testing {
+                if let Some(testing) = &self.testing {
                     testing.on_program(self.program.as_deref().unwrap());
                 }
                 return;
@@ -580,7 +576,7 @@ impl<'db> Watcher<'db> {
             if let Some(log) = wm.debug_log() {
                 log("[watch] DoCycle: no events, skipping\n");
             }
-            if let Some(testing) = self.testing {
+            if let Some(testing) = &self.testing {
                 testing.on_program(self.program.as_deref().unwrap());
             }
             return;
@@ -716,8 +712,8 @@ impl<'db> Watcher<'db> {
                 self.config_modified = false;
                 self.report_watch_status.report_error_count(result.diagnostics.len());
                 self.free_replaced_program();
-                self.start_signature_job(cached);
-                if let Some(testing) = self.testing {
+                self.start_signature_job();
+                if let Some(testing) = &self.testing {
                     testing.on_program(self.program.as_deref().unwrap());
                 }
                 return Ok(());
@@ -821,8 +817,8 @@ impl<'db> Watcher<'db> {
         }
         self.report_watch_status.report_error_count(result.diagnostics.len());
         self.free_replaced_program();
-        self.start_signature_job(cached);
-        if let Some(testing) = self.testing {
+        self.start_signature_job();
+        if let Some(testing) = &self.testing {
             testing.on_program(self.program.as_deref().unwrap());
         }
         Ok(())
@@ -925,7 +921,7 @@ impl<'db> Watcher<'db> {
     // test harness leaves the placeholders, as Go does, unless the scenario asks for the job (`run_signature_job`).
     fn start_signature_job(&mut self) {
         let Some(program) = self.program.clone() else { return };
-        if let Some(testing) = self.testing {
+        if let Some(testing) = &self.testing {
             if testing.run_signature_job() {
                 program.compute_placeholder_signatures(
                     &tsrs_compiler::Context::default(),
@@ -1068,7 +1064,7 @@ impl<'db> Watcher<'db> {
                 incremental: Some(program),
                 writer: None,
                 write_file: Some(&write_file),
-                testing: self.testing,
+                testing: self.testing.as_deref(),
                 testing_m_times_cache: None,
             },
         )

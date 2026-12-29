@@ -345,7 +345,7 @@ impl<'db> CheckerPoolImpl<'db> {
     ) -> Live<'db> {
         let program = self.live_owner();
         if access == Access::Scoped {
-            return Live::Scoped(LocalChecker::new(&program));
+            return Live::Scoped(LocalChecker::new_for_project(&program));
         }
         let region = Region::new(1 << 20);
         let checker = {

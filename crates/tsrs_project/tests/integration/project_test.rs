@@ -93,3 +93,101 @@ fn project_program_update_kind_cloned_on_change_to_file_with_unchanged_synthetic
         session.close();
     });
 }
+
+// The standard library contributes both scripts and global augmentations.
+// Keep an earlier program alive while a later edit changes its own globals.
+#[test]
+fn library_globals_follow_contributing_files() {
+    tsrs_compiler::with_session(|db| {
+        let initial = "export const result: number = [\"ok\"].length;";
+        let files = [
+            (
+                "/src/tsconfig.json",
+                r#"{"compilerOptions":{"target":"esnext","types":[],"strict":true,"skipLibCheck":true}}"#,
+            ),
+            ("/src/index.ts", initial),
+        ];
+        let (session, _) = setup(db, &files);
+        let uri = lsproto::DocumentUri("file:///src/index.ts".to_string());
+        session.did_open_file(
+            db,
+            &ctx(),
+            uri.clone(),
+            1,
+            initial.to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        let current =
+            || session.get_language_service(db, &ctx(), &uri).unwrap().get_program().to_arc();
+        let read = |program: &tsrs_compiler::Program<'_>| {
+            let file = program.get_source_file("/src/index.ts").unwrap();
+            let diagnostics = program.get_semantic_diagnostics(&ctx(), Some(file));
+            let globals = program.with_type_checker(&ctx(), Some(file), |c| {
+                let global_this = c
+                    .get_global_symbol_exported("globalThis", tsrs_ast::SymbolFlags::Value, None)
+                    .unwrap();
+                let array = c
+                    .get_global_symbol_exported("Array", tsrs_ast::SymbolFlags::Type, None)
+                    .unwrap();
+                (c.owner_id(), global_this.key(), array.key())
+            });
+            (globals, diagnostics.iter().map(|d| d.code()).collect::<Vec<_>>())
+        };
+        let original = current();
+        let (first, diagnostics) = read(&original);
+        assert_eq!(diagnostics, [] as [i32; 0]);
+        let change = |version, text: &str| {
+            session.did_change_file(
+                db,
+                &ctx(),
+                uri.clone(),
+                version,
+                vec![lsproto::TextDocumentContentChangePartialOrWholeDocument {
+                    whole_document: Some(lsproto::TextDocumentContentChangeWholeDocument {
+                        text: text.to_string(),
+                    }),
+                    ..Default::default()
+                }],
+            );
+            read(&current())
+        };
+        let (second, diagnostics) = change(2, "export const result: string = [\"ok\"][0];");
+        assert_eq!(diagnostics, [] as [i32; 0]);
+        assert_ne!(first.0, second.0);
+        if tsrs_vfs::bundled::EMBEDDED && !tsrs_core::sharedgraph::COMPILED_IN {
+            assert_eq!(first.1, second.1);
+            assert_eq!(first.2, second.2);
+        }
+        let (augmented, diagnostics) = change(
+            3,
+            "declare global { interface Array<T> { sample(): T; } }\nexport const result: string = [\"ok\"].sample();",
+        );
+        assert_eq!(diagnostics, [] as [i32; 0]);
+        assert_ne!(second.2, augmented.2);
+        assert_eq!(change(4, "export const result: string = [\"ok\"].sample();").1, [2339]);
+        assert_eq!(
+            change(
+                5,
+                "interface Array<T> { sample(): T; }\nconst result: number = [\"ok\"].sample();"
+            )
+            .1,
+            [2322]
+        );
+        assert_eq!(change(6, "export const result: string = [\"ok\"].sample();").1, [2339]);
+        assert_eq!(
+            change(7, "export const result: number = [\"ok\"].map(x => x.length)[0];").1,
+            [] as [i32; 0]
+        );
+        std::thread::scope(|scope| {
+            let old = scope.spawn(|| read(&original));
+            assert_eq!(
+                change(8, "export const result: number = [\"ok\"].map(x => x)[0];").1,
+                [2322]
+            );
+            let (previous, diagnostics) = old.join().unwrap();
+            assert_eq!(diagnostics, [] as [i32; 0]);
+            assert_eq!(first.2, previous.2);
+        });
+        session.close();
+    });
+}

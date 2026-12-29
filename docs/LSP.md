@@ -239,6 +239,12 @@ Two lifetimes matter when editing the server.
   scratch regions and leases. A pinned or escaped region lives until pool
   teardown.
 
+Scoped project checkers can reuse one set of merged standard library
+symbols per session. Reuse requires the same bound library files in the
+same order. A user script, a user global declaration, a module augmentation
+or a library override forces a new merge. Each checker has its own links
+and types. Direct handles and shared graph forks use their usual bindings.
+
 A scratch region can release its own buffers independently. The session's
 file and program graphs retain their records across edits. For example,
 a drop in the parse-cache entry count does not imply the same drop in resident

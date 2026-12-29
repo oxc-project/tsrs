@@ -329,9 +329,20 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         });
     }
 
-    // checker.go:1306
-    pub(crate) fn initialize_checker(&mut self) {
-        // Initialize global symbol table
+    // First part of initializeChecker (checker.go:1306).
+    fn initialize_global_symbols(
+        &mut self,
+        scope: crate::library::GlobalScope<'_, 'db>,
+    ) -> (Vec<P<'db, Symbol<'db>>>, Vec<&'db [P<'db, Node<'db>>]>) {
+        let pending = match scope {
+            crate::library::GlobalScope::Reuse(saved) => {
+                self.merged_symbols = saved.merged;
+                self.symbol_count += saved.created;
+                return (Vec::new(), Vec::new());
+            }
+            crate::library::GlobalScope::Build(pending) => pending,
+        };
+        let initial_counts = (self.symbol_count, self.type_count);
         let mut ambient_module_symbols: Vec<P<'db, Symbol<'db>>> = Vec::new();
         let program = std::sync::Arc::clone(&self.program);
         let files = program.source_files();
@@ -394,6 +405,20 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             }
         }
         self.add_undefined_to_globals_or_error_on_redeclaration();
+        // Deferred ambient merges can still modify the globals. Do not
+        // cache initialization that did semantic work or emitted errors.
+        if let Some(pending) = pending
+            && ambient_module_symbols.is_empty()
+            && self.type_count == initial_counts.1
+            && self.diagnostics.count() == 0
+        {
+            pending.publish(self, self.symbol_count - initial_counts.0);
+        }
+        (ambient_module_symbols, augmentations)
+    }
+
+    pub(crate) fn initialize_checker(&mut self, scope: crate::library::GlobalScope<'_, 'db>) {
+        let (ambient_module_symbols, augmentations) = self.initialize_global_symbols(scope);
         self.value_symbol_links
             .get(self.undefined_symbol)
             .resolved_type

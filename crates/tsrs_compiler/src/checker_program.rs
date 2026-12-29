@@ -102,6 +102,10 @@ impl<'db> tsrs_checker::Program<'db> for Program<'db> {
         Program::source_file_may_be_emitted(self, source_file, force_dts_emit)
     }
 
+    fn is_bundled_library(&self, file: P<'db, SourceFile<'db>>) -> bool {
+        tsrs_vfs::bundled::embedded_file(file.file_name()) == Some(file.text())
+    }
+
     fn is_source_file_default_library(&self, path: &Path) -> bool {
         Program::is_source_file_default_library(self, path)
     }

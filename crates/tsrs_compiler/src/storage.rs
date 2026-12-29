@@ -3,6 +3,7 @@ pub type ProgramDb<'db> = &'db ProgramStorage<'db>;
 pub struct ProgramStorage<'db> {
     pub workers: tsrs_core::scoped::Workers<'db>,
     pub checker: tsrs_checker::CheckerStorage<'db, 'db>,
+    pub(crate) library: tsrs_checker::LibraryBindings<'db>,
     data: tsrs_core::arena::GraphArena<JsxRuntimeImportSpecifier<'db>>,
 }
 impl<'db> std::ops::Deref for ProgramStorage<'db> {
@@ -16,6 +17,7 @@ impl<'db> ProgramStorage<'db> {
         Self {
             workers: tsrs_core::scoped::Workers::default(),
             checker: tsrs_checker::CheckerStorage::new(config),
+            library: tsrs_checker::LibraryBindings::default(),
             data: tsrs_core::arena::GraphArena::named(65536, "program"),
         }
     }

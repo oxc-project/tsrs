@@ -1,5 +1,61 @@
 # Safe storage migration
 
+## Reusing standard library bindings in project checkers
+
+Scoped project checkers now borrow the session's last set of merged
+standard library symbols. Reuse follows the [incremental compilation
+principle of checking dependencies](https://rustc-dev-guide.rust-lang.org/queries/incremental-compilation-in-detail.html).
+The key contains every contributing bound source file in order, including
+external library modules with global augmentations. Each file must match
+the embedded library on the initial merge. Subsequent hits require the
+same bound records. User scripts, global exports, other augmentations
+and pattern modules take the ordinary path. The checker skips publication
+when the merge reports diagnostics, creates types or defers ambient modules.
+
+The session owns a single entry. A checker copies the symbol merge map
+under a mutex and owns all its semantic links, types and resolution state.
+The shared symbols and their declarations have the file graph's lifetime.
+A changed library set can replace the entry without invalidating handles
+in an older program. Direct API handles and shared graph forks are
+unchanged. Old versions of user syntax can still accumulate in the
+file graph.
+
+An instrumented run used the [two-file edit workload](#language-server-program-construction).
+Over the second 100 edits the file graph allocated 24,864 symbol tables
+before reuse and 600 after. The number of background checker starts
+varies. From the first request to edit 200, resident file graph storage
+grew from 10.06 to 19.33 MiB before and 10.05 to 11.66 MiB after.
+These are measurements of graph storage, excluding backing maps on
+the heap.
+
+I compared the release builds before and after sharing, with full
+debug information and stripping disabled, default project checkers,
+one warmup per build and alternating order. Each number is the median
+for the server process, including startup and shutdown. All replies
+matched. All 48 pairs used less memory and fewer instructions. The
+new build finished sooner in 47. In the slowest 800-edit pair, it
+took 1,040 ms against 449 ms. Its peak RSS also varied from 51 to
+124 MiB across those runs. These results describe this edit workload.
+
+| Edits | Pairs | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 400 | 20 | 2.805 / 1.358 | 117.83 / 51.40 | 233.0 / 138.3 |
+| 800 | 16 | 5.433 / 2.467 | 190.00 / 54.20 | 437.5 / 246.3 |
+| 1,600 | 12 | 10.712 / 4.665 | 335.41 / 57.08 | 845.6 / 466.8 |
+
+I compared diagnostics across eight versions with the pinned Go server,
+adding and removing a global Array member from both a module and a
+script. The project integration case also queries the original program
+concurrently with an edit. The diagnostic and hover workload matched
+Go on all 802 replies. The six default integration suites passed 726
+cases with four ignored. The shared graph and plain pointer selections
+passed 669 and 655 cases. All five compiler modes ran 15,854 variants,
+with the existing three known differences in four modes and five in
+fast mode. All 260 regression runs passed. Fourslash passed 4,243 groups
+with 408 skipped. The Node API passed 1,178 with four skipped, two TODOs
+and the three known soft differences. The Miri workflow passed 77 cases
+with seven ignored. Linux and WebAssembly cross-checks passed.
+
 ## Language server program construction
 
 The project no longer creates and enters a scratch region for each

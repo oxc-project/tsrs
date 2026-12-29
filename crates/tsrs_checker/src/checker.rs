@@ -1970,7 +1970,17 @@ pub fn new_checker<'db: 'cx, 'cx>(
     db: crate::CheckerDb<'db, 'cx>,
     program: std::sync::Arc<dyn Program<'db> + 'db>,
 ) -> Box<Checker<'db, 'cx>> {
+    new_checker_with_library(db, program, None)
+}
+
+/// A scoped project checker can reuse the session's library bindings.
+pub fn new_checker_with_library<'db: 'cx, 'cx>(
+    db: crate::CheckerDb<'db, 'cx>,
+    program: std::sync::Arc<dyn Program<'db> + 'db>,
+    library: Option<&LibraryBindings<'db>>,
+) -> Box<Checker<'db, 'cx>> {
     program.bind_source_files();
+    let scope = crate::library::GlobalScope::prepare(library, program.as_ref());
 
     // Placeholders for pointer fields Go leaves nil until they are assigned below.
     let compiler_options = program.options();
@@ -1993,7 +2003,12 @@ pub fn new_checker<'db: 'cx, 'cx>(
 
     let files = program.source_files();
     let file_index_map = create_file_index_map(files);
-    let global_count = count_global_symbols(files);
+    let globals = match &scope {
+        crate::library::GlobalScope::Reuse(saved) => saved.globals,
+        crate::library::GlobalScope::Build(_) => {
+            SymbolTable::with_capacity(db.config, count_global_symbols(files))
+        }
+    };
     let (shared_results, shared_track) = crate::sharedresults::join(program.as_ref());
     let synthetic_types = SyntheticTypes::default();
     let mut c = Box::new(Checker {
@@ -2071,7 +2086,7 @@ pub fn new_checker<'db: 'cx, 'cx>(
             .is_false_or_unknown(),
         was_canceled: false,
         array_variances: &[VarianceFlags::Covariant],
-        globals: SymbolTable::with_capacity(db.config, global_count),
+        globals,
         string_literal_types: StringLiteralTypes::default(),
         number_literal_types: FxHashMap::default(),
         nan_type: None,
@@ -2408,13 +2423,23 @@ pub fn new_checker<'db: 'cx, 'cx>(
         seed_mode: false,
         is_fork: false,
     });
-    c.undefined_symbol = c.new_symbol(SymbolFlags::Property, "undefined");
+    c.undefined_symbol = match &scope {
+        crate::library::GlobalScope::Reuse(saved) => saved.undefined,
+        crate::library::GlobalScope::Build(_) => c.new_symbol(SymbolFlags::Property, "undefined"),
+    };
     c.arguments_symbol = c.new_symbol(SymbolFlags::Property, "arguments");
     c.require_symbol = c.new_symbol(SymbolFlags::Property, "require");
     c.unknown_symbol = c.new_symbol(SymbolFlags::Property, "unknown");
-    c.global_this_symbol = c.new_symbol_ex(SymbolFlags::Module, "globalThis", CheckFlags::Readonly);
-    c.global_this_symbol.set_exports(db.config, Some(c.globals));
-    c.globals.set(db.config, c.global_this_symbol.name(), c.global_this_symbol);
+    if let crate::library::GlobalScope::Reuse(saved) = &scope {
+        c.global_this_symbol = saved.global_this;
+        // Count the two built-ins even when their file records already exist.
+        c.symbol_count += 2;
+    } else {
+        c.global_this_symbol =
+            c.new_symbol_ex(SymbolFlags::Module, "globalThis", CheckFlags::Readonly);
+        c.global_this_symbol.set_exports(db.config, Some(c.globals));
+        c.globals.set(db.config, c.global_this_symbol.name(), c.global_this_symbol);
+    }
     c.name_resolver = c.create_name_resolver();
     c.name_resolver_for_suggestion = c.create_name_resolver_for_suggestion();
     c.any_type = c.new_intrinsic_type(TypeFlags::Any, "any");
@@ -2566,7 +2591,7 @@ pub fn new_checker<'db: 'cx, 'cx>(
     c.typeof_type = c.get_union_type(&typeof_types);
     c.initialize_closures();
     c.initialize_iteration_resolvers();
-    c.initialize_checker();
+    c.initialize_checker(scope);
     c.alias_cache_blockers -= 1;
     c.export_star_cache_enabled = true;
     c

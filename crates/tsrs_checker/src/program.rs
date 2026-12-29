@@ -49,6 +49,10 @@ pub trait Program<'db>: Send + Sync {
         force_dts_emit: bool,
     ) -> bool;
     fn is_source_file_default_library(&self, path: &Path) -> bool;
+    /// The file has exactly the bundled library text, with no editor changes.
+    fn is_bundled_library(&self, _file: P<'db, SourceFile<'db>>) -> bool {
+        false
+    }
     fn get_project_reference_from_output_dts(
         &self,
         path: &Path,

@@ -25,12 +25,28 @@ pub struct LocalChecker<'db>(Session<'db>);
 
 impl<'db> LocalChecker<'db> {
     pub fn new(program: &Program<'db>) -> Self {
+        Self::create(program, None)
+    }
+
+    /// Project callbacks can reuse the bound symbols of an unedited library.
+    /// Shared graph forks get their bindings from the seed instead.
+    pub fn new_for_project(program: &Program<'db>) -> Self {
+        let library = (!tsrs_core::sharedgraph::COMPILED_IN).then_some(&program.db.library);
+        Self::create(program, library)
+    }
+
+    fn create(
+        program: &Program<'db>,
+        library: Option<&tsrs_checker::LibraryBindings<'db>>,
+    ) -> Self {
         let host = program.checker_host();
         Self(
             SessionBuilder {
                 config: program.db.checker.config,
                 records_builder: |config| tsrs_checker::CheckerStorage::new(config),
-                checker_builder: |db| PooledChecker::new(tsrs_checker::new_checker(db, host)),
+                checker_builder: |db| {
+                    PooledChecker::new(tsrs_checker::new_checker_with_library(db, host, library))
+                },
             }
             .build(),
         )

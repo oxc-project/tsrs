@@ -294,8 +294,8 @@ pub fn alloc_chunk(size: usize, huge: bool) -> *mut u8 {
         exhausted(live);
     };
     drop(c);
-    // SAFETY: inside the reservation.
-    let p = unsafe { base.add(off) };
+    // The range allocator has already bounded this offset inside the reservation.
+    let p = base.wrapping_add(off);
     commit(p, size, huge, peak.saturating_sub(off).min(size));
     p
 }

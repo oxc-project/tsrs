@@ -1,5 +1,34 @@
 # Safe storage migration
 
+## Owned UTF-8 conversion
+
+The standard library now validates an owned buffer and takes it over in
+one operation. Lossy decoding still recovers the original bytes on the
+error path. Borrowed decoding keeps its SIMD validator. The UTF-8 module
+forbids unsafe code. The range allocator also uses safe pointer arithmetic
+after finding a chunk. Of 124 remaining sites in the inventory, 32 are
+allocator and pointer internals and 92 are platform or library boundaries.
+The checker statistics change removed the last three ordering entries in
+the program module.
+
+The comparison isolates these two core changes on the union-tail build.
+The nine-project screen used a warmup, two single-checker and four
+default-checker samples for each of four builds. The median instruction
+count increased 0.09%, RSS increased 0.08% and time decreased 1.04%.
+All 350 core, scanner and VFS integration cases passed.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.71 / 71.81 (+0.15%) | 2084.5 / 2084.0 (−0.03%) | 911.2 / 901.8 (−1.04%) |
+| xstate-main | 5.46 / 5.46 (+0.14%) | 219.7 / 220.4 (+0.32%) | 119.6 / 121.9 (+1.96%) |
+| webpack | 9.41 / 9.42 (+0.08%) | 417.9 / 413.6 (−1.02%) | 147.2 / 151.2 (+2.70%) |
+| Compiler | 1.51 / 1.52 (+0.08%) | 73.9 / 74.1 (+0.33%) | 63.7 / 62.2 (−2.39%) |
+| Compiler-Unions | 2.49 / 2.49 (+0.09%) | 79.2 / 79.4 (+0.16%) | 92.5 / 91.5 (−1.02%) |
+| supabase-studio | 40.56 / 40.60 (+0.08%) | 1384.1 / 1385.2 (+0.08%) | 849.0 / 835.3 (−1.60%) |
+| mikro-orm | 37.57 / 37.76 (+0.51%) | 1389.3 / 1395.4 (+0.44%) | 625.1 / 606.9 (−2.91%) |
+| drizzle-orm | 1.50 / 1.51 (+0.34%) | 92.1 / 92.1 (+0.00%) | 45.6 / 45.5 (−0.27%) |
+| date-fns | 2.86 / 2.86 (−0.09%) | 134.3 / 134.1 (−0.14%) | 128.6 / 124.3 (−3.34%) |
+
 ## Private checker graphs for no-emit workers
 
 The compiler and project pools now share one owner for the semantic

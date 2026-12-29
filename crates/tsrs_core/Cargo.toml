@@ -18,7 +18,7 @@ workspace = true
 [features]
 # Compatibility flag. Borrow checking is always enabled.
 checked-cells = []
-# Opt out of Unix pointer compression (build.rs; for comparisons: `--features tsrs_core/plain-ptrs`).
+# Opt out of 64-bit Unix pointer compression (build.rs; for comparisons: `--features tsrs_core/plain-ptrs`).
 plain-ptrs = []
 # The shared type graph (src/sharedgraph.rs, on with TSRS_SHARED_GRAPH=1). Without it every frozen-object test is a
 # constant false and its read and write paths fold away.

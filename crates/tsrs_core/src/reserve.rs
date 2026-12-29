@@ -133,13 +133,18 @@ fn fail(what: &str) -> ! {
 
 #[cfg(unix)]
 fn reserve() {
+    let flags = libc::MAP_PRIVATE | libc::MAP_ANON;
+    // FreeBSD and DragonFly have no MAP_NORESERVE. Reserve inaccessible
+    // anonymous pages there and commit ranges with mprotect as usual.
+    #[cfg(not(any(target_os = "freebsd", target_os = "dragonfly")))]
+    let flags = flags | libc::MAP_NORESERVE;
     // SAFETY: a fresh anonymous mapping with no access at a hint; nothing else refers to it.
     let p = unsafe {
         libc::mmap(
             std::ptr::without_provenance_mut(RESERVE_MAP_ADDR),
             RESERVE_MAP_LEN,
             libc::PROT_NONE,
-            libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE,
+            flags,
             -1,
             0,
         )

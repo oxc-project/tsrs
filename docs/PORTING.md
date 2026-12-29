@@ -92,6 +92,9 @@ Choose the lifetime by what needs to read the result.
   region or dropping a loader region cannot shorten a graph borrow.
   [The migration notes](../notes/safe-storage-migration.md) track memory
   costs and which graphs can be released independently.
+- Compression defaults on for 64-bit Unix. A 32-bit target already has
+  four-byte pointers and uses native references. For shared scalar fields
+  use the atomic type's alignment, which can exceed the value's alignment.
 - In the compressed allocator, `reserve::alloc_chunk` returns a `Chunk`.
   Move the owner with its storage. Its destructor releases the entire
   committed range, including alignment padding at the end. A pointer

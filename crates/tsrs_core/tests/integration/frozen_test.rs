@@ -1,6 +1,27 @@
 use tsrs_core::frozen::*;
 
 #[test]
+fn shared_word_keeps_atomic_alignment_after_a_four_byte_record() {
+    use std::sync::atomic::AtomicU64;
+    use tsrs_core::arena::RecordArena;
+
+    let arena = RecordArena::<()>::new(4096);
+    let _prefix = arena.alloc_copy(7_u32);
+    let initial = 0x1234_5678_abcd_ef01_u64;
+    let word = arena.alloc_dropless(SharedCell::new(initial));
+    assert!(word.addr().is_multiple_of(align_of::<AtomicU64>()));
+    let word = word.into_ref();
+    std::thread::scope(|scope| {
+        let old = scope.spawn(|| word.replace(!initial)).join().unwrap();
+        assert_eq!(old, initial);
+    });
+    assert_eq!(word.get(), !initial);
+    word.set(initial);
+    assert_eq!(word.take(), initial);
+    assert_eq!(word.get(), 0);
+}
+
+#[test]
 fn borrow_and_mutate() {
     let c = FrozenCell::new(vec![1]);
     c.borrow_mut().push(2);

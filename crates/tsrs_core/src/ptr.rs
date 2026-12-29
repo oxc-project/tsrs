@@ -5,7 +5,7 @@
 //! obtained through `get` also borrows the handle. Consuming a copy with
 //! `into_ref` recovers the shared borrow of the allocation.
 //! Equality, hashing and ordering are by identity, like Go pointers. With compressed pointers (the default on
-//! unix, `cfg(compressed_ptrs)`) a `P<T>` is a 32-bit handle: the value's offset in 8-byte units from the one
+//! 64-bit Unix, `cfg(compressed_ptrs)`) a `P<T>` is a 32-bit handle: the value's offset in 8-byte units from the one
 //! reserved range every arena allocates from (`reserve`). Handles are position independent: nothing that stores a
 //! `P` (or its `to_bits` / `key`) stores an address.
 //!

@@ -5,6 +5,7 @@
 use atomic_refcell::{AtomicRef, AtomicRefCell, AtomicRefMut};
 use std::fmt;
 use std::marker::PhantomData;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub type FrozenRef<'a, T> = AtomicRef<'a, T>;
 pub type FrozenRefMut<'a, T> = AtomicRefMut<'a, T>;
@@ -241,13 +242,37 @@ crate::shared_scalar!(
     u8,
     u16,
     u32,
-    u64,
     usize,
     i32,
     isize,
     bool,
     Option<std::num::NonZeroU32>
 );
+
+// On i686 a u64 only needs four-byte alignment. Give the shared word
+// the alignment of the atomic itself, with the same ordering as AtomicCell.
+impl SharedValue for u64 {
+    type Storage = AtomicU64;
+    #[inline]
+    fn store_new(self) -> Self::Storage {
+        AtomicU64::new(self)
+    }
+    #[inline]
+    fn load_from(cell: &Self::Storage) -> Self {
+        // Observe the state published with this value by a store or swap.
+        cell.load(Ordering::Acquire)
+    }
+    #[inline]
+    fn store_into(self, cell: &Self::Storage) {
+        // Publish preceding writes to readers of this value.
+        cell.store(self, Ordering::Release);
+    }
+    #[inline]
+    fn swap_into(self, cell: &Self::Storage) -> Self {
+        // Acquire the previous publication and release the replacement.
+        cell.swap(self, Ordering::AcqRel)
+    }
+}
 
 // A tag and one compressed handle make one initialized word. The plain
 // representation contains a real pointer, which must stay typed.

@@ -1,5 +1,30 @@
 # Safe storage migration
 
+## Pointer width and reservation support
+
+A 32 GiB reservation overflowed `usize` on i686. On 32-bit Unix,
+`P` now stores a native reference and stays four bytes wide. A shared
+`u64` uses `AtomicU64` directly so its alignment comes from the atomic.
+On i686 the scalar can start on a four-byte boundary. An atomic swap
+requires eight-byte alignment. The integration case allocates both
+widths in order and swaps the shared word from another thread.
+
+FreeBSD and DragonFly BSD do not define `MAP_NORESERVE`. Their 64-bit
+builds reserve the same address range with a [private anonymous
+mapping](https://man.freebsd.org/cgi/man.cgi?format=html&query=mmap&sektion=2)
+and no access. Commitment and zeroing still follow the chunk owner.
+Both pointer configurations now compile for the core and watcher on
+x86-64 FreeBSD, DragonFly BSD, NetBSD and OpenBSD. The checker also
+compiled for i686 FreeBSD. This is cross-compilation coverage only on BSD.
+
+I ran the Linux integration binaries under QEMU. The x86-64 build
+passed all 387 cases in the core, AST, checker and watcher. The i686
+build passed all 373 cases, followed by four cell tests including the
+new alignment case. The new test passed strict-provenance Miri, and
+the Miri workflow passed 77 with seven ignored. The native selections
+passed 667 default, 671 shared-graph and 656 plain-pointer cases,
+followed by four, eight and four cell tests including the new case.
+
 ## Owning the kqueue registrations
 
 Each vnode now lives in one directory entry as an `OwnedFd`. Removing

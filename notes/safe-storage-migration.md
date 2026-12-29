@@ -1,5 +1,68 @@
 # Safe storage migration
 
+## Grouping node and symbol links by ID
+
+Each group of 128 IDs keeps its initialized values together. A byte per
+ID selects a slot, with 255 denoting a missing key. A late insertion
+cannot outgrow that encoding even if millions of other keys arrived
+in between. Each copy owns its values and accounts for their new
+capacity. Ordinary node IDs and block IDs keep distinct storage.
+
+A nine-project comparison against the same parser build used two
+different group layouts. With 128 byte-indexed slots, median instructions
+fell 0.20%, peak RSS fell 0.88%, and elapsed time rose 0.02%. A 64-slot
+bitmap and rank lookup used 0.25% more instructions despite a 0.71% RSS
+reduction. The byte index was also simpler to update.
+
+### Catalog results with the grouped store
+
+I compared the original compiler (`9cb24ea7c20d`), the migrated compiler
+with smaller signatures and value links, and that same build with the
+grouped store. Both candidates used the `04dc96e1b` tree plus those
+layout changes. The measured CLI mode does not use the subsequent watch
+change. The columns show those three builds in order. The two percentages
+compare the last build with the first and second respectively.
+
+Each mode had a warmup followed by three single-checker runs for
+instructions and six default-checker runs for peak RSS and elapsed time.
+I rotated the build order on the Apple M3 Max and collected counters
+with `/usr/bin/time -l` on release binaries with debug symbols and no
+stripping. The exit status and compiler output matched across all
+726 invocations.
+
+Adding the grouped store reduced instructions and peak RSS on 19 of 22
+projects each. The median changes were −0.20%, −0.84% and −0.08% for
+instructions, peak RSS and elapsed time. The combined changes still
+used 1.94% more instructions and 4.88% more time at the median than
+the original compiler, while peak RSS fell 1.30%. VS Code retained a
+10.87% peak RSS increase. Supabase Studio had the largest elapsed time
+increase at 11.96%.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.27 / 73.13 / 71.97 (+2.43% / −1.59%) | 1880.6 / 2118.0 / 2085.0 (+10.87% / −1.56%) | 1037.7 / 1099.2 / 1099.1 (+5.92% / −0.01%) |
+| xstate-main | 5.38 / 5.50 / 5.48 (+1.95% / −0.27%) | 223.7 / 222.5 / 220.4 (−1.45% / −0.92%) | 123.8 / 128.9 / 129.8 (+4.89% / +0.74%) |
+| webpack | 9.16 / 9.45 / 9.44 (+3.11% / −0.08%) | 440.0 / 423.1 / 416.7 (−5.28% / −1.51%) | 171.3 / 178.0 / 171.8 (+0.27% / −3.53%) |
+| mui-docs | 33.27 / 34.82 / 34.72 (+4.34% / −0.29%) | 1418.7 / 1383.8 / 1379.3 (−2.77% / −0.32%) | 1275.2 / 1367.9 / 1120.5 (−12.13% / −18.08%) |
+| Compiler | 1.50 / 1.52 / 1.52 (+1.35% / +0.04%) | 73.6 / 74.8 / 73.9 (+0.45% / −1.19%) | 61.1 / 62.1 / 63.6 (+4.06% / +2.42%) |
+| Compiler-Unions | 2.53 / 2.51 / 2.50 (−1.42% / −0.45%) | 78.6 / 79.5 / 79.0 (+0.50% / −0.63%) | 90.3 / 93.0 / 94.7 (+4.87% / +1.86%) |
+| cal-diy | 27.22 / 27.81 / 27.64 (+1.58% / −0.58%) | 1540.2 / 1516.6 / 1484.3 (−3.63% / −2.13%) | 672.6 / 708.6 / 710.6 (+5.65% / +0.28%) |
+| formbricks-web | 35.96 / 36.56 / 36.52 (+1.54% / −0.13%) | 1712.5 / 1723.1 / 1713.5 (+0.06% / −0.56%) | 721.6 / 762.6 / 767.7 (+6.38% / +0.66%) |
+| supabase-studio | 39.99 / 40.81 / 40.76 (+1.93% / −0.12%) | 1419.5 / 1401.4 / 1384.5 (−2.47% / −1.21%) | 756.9 / 845.1 / 847.5 (+11.96% / +0.28%) |
+| t3code-server | 30.22 / 31.24 / 31.07 (+2.84% / −0.53%) | 1416.7 / 1428.9 / 1418.2 (+0.11% / −0.74%) | 637.1 / 671.7 / 676.7 (+6.23% / +0.75%) |
+| mikro-orm | 37.15 / 37.95 / 38.14 (+2.67% / +0.49%) | 1428.0 / 1423.1 / 1415.4 (−0.88% / −0.54%) | 569.9 / 608.0 / 599.6 (+5.22% / −1.38%) |
+| next-packages-next | 15.20 / 15.55 / 15.52 (+2.06% / −0.22%) | 578.8 / 557.0 / 553.2 (−4.44% / −0.68%) | 224.3 / 240.6 / 241.8 (+7.77% / +0.51%) |
+| next-root | 16.81 / 17.11 / 17.09 (+1.67% / −0.13%) | 439.0 / 458.3 / 453.4 (+3.28% / −1.06%) | 386.8 / 390.9 / 388.2 (+0.37% / −0.69%) |
+| storybook | 8.61 / 8.86 / 8.85 (+2.82% / −0.07%) | 428.1 / 412.0 / 406.4 (−5.07% / −1.37%) | 166.8 / 172.9 / 171.7 (+2.93% / −0.70%) |
+| nuxt | 8.79 / 8.85 / 8.84 (+0.53% / −0.19%) | 425.4 / 408.9 / 409.9 (−3.63% / +0.24%) | 190.3 / 193.3 / 198.9 (+4.53% / +2.92%) |
+| playwright | 6.52 / 6.64 / 6.62 (+1.59% / −0.26%) | 404.6 / 390.6 / 390.7 (−3.43% / +0.02%) | 121.2 / 128.0 / 127.7 (+5.40% / −0.24%) |
+| drizzle-orm | 1.55 / 1.51 / 1.51 (−2.75% / −0.40%) | 93.2 / 92.0 / 92.1 (−1.15% / +0.09%) | 44.6 / 46.7 / 46.2 (+3.65% / −1.01%) |
+| typeorm | 6.86 / 6.96 / 6.95 (+1.30% / −0.11%) | 226.5 / 228.0 / 225.7 (−0.36% / −1.01%) | 172.3 / 176.1 / 173.2 (+0.51% / −1.66%) |
+| date-fns | 3.13 / 2.87 / 2.87 (−8.26% / +0.16%) | 133.5 / 134.3 / 134.1 (+0.45% / −0.10%) | 133.3 / 117.5 / 116.8 (−12.42% / −0.63%) |
+| opencode-core | 21.79 / 22.39 / 22.30 (+2.37% / −0.40%) | 1597.6 / 1555.1 / 1542.4 (−3.46% / −0.81%) | 778.0 / 830.0 / 840.1 (+7.99% / +1.22%) |
+| lobehub | 153.65 / 157.49 / 157.47 (+2.48% / −0.01%) | 5726.6 / 5614.6 / 5566.6 (−2.79% / −0.86%) | 3782.9 / 4051.8 / 4045.9 (+6.95% / −0.15%) |
+| sentry | 72.95 / 75.34 / 75.07 (+2.91% / −0.35%) | 1910.1 / 1996.6 / 1979.0 (+3.61% / −0.88%) | 1120.5 / 1172.5 / 1160.7 (+3.59% / −1.00%) |
+
 ## Smaller signature and value-link records
 
 A signature stores the common argument counts inline. The cached minimum

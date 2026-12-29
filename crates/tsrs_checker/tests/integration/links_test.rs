@@ -187,24 +187,30 @@ fn merged_symbol_fork_reads_the_seed_and_keeps_its_own_merges() {
     assert_eq!(seed.try_get(later).and_then(Cell::get), None);
 }
 
-// A narrow group stores slot offsets from its first slot in 16 bits. A group that gets a link again after more
-// than 2^16 other links must get its dense form and keep every earlier id's slot.
+// Grow the first group long after its initial insertions, then fill every
+// remaining slot in a fork. All 128 local indices must remain distinct.
 #[test]
-fn narrow_groups_turn_dense_without_losing_slots() {
+fn late_insertions_preserve_early_slots_and_missing_ids() {
     let mut store: IdLinkStore<Cell<u64>> = IdLinkStore::default();
     let mut ids: Vec<u32> = vec![5, 7];
     ids.extend((0..70_000u32).map(|i| 128 + i));
-    ids.extend([9, 127]);
+    ids.extend((0..128).rev().filter(|i| !matches!(i, 0 | 5 | 6 | 7 | 8 | 10 | 126)));
     for &id in &ids {
         store.get(id).set(u64::from(id) + 1);
     }
-    assert!(store.index[0].as_ref().unwrap().dense.is_some());
-    assert!(store.index[1].as_ref().unwrap().dense.is_none());
     for &id in &ids {
         assert_eq!(store.try_get(id).map(Cell::get), Some(u64::from(id) + 1), "id {id}");
     }
     for id in [0u32, 6, 8, 10, 126, 70_200] {
         assert!(store.try_get(id).is_none(), "id {id}");
+    }
+    let mut fork = store.clone();
+    for id in [0u32, 6, 8, 10, 126] {
+        fork.get(id).set(u64::from(id) + 1);
+        assert!(store.try_get(id).is_none(), "id {id}");
+    }
+    for id in 0..128 {
+        assert_eq!(fork.try_get(id).map(Cell::get), Some(u64::from(id) + 1), "id {id}");
     }
 }
 

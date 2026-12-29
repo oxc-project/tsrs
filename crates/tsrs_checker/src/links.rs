@@ -279,23 +279,31 @@ impl SymbolReferenceLinkStore {
     }
 }
 
-/// Links keyed by the 31-bit node or symbol id (Go `PagedLinkStore`).
+/// Links keyed by a 31-bit node or symbol ID.
 ///
-/// Each group of 128 ids stores two-byte offsets from its first slot. A group touched again
-/// more than 65,535 keys later promotes only new entries to four-byte slots.
-#[derive(Clone)]
+/// The low seven bits index a table of up to 128 initialized values. Late
+/// insertions allocate in the same group however many other IDs intervened.
 pub struct IdLinkStore<V> {
-    pub index: Vec<Option<Box<IdGroup>>>,
-    records: Records<V>,
+    pub index: Vec<Option<Box<IdGroup<V>>>>,
     group_bytes: usize,
 }
 
-/// Each non-zero slot stores `slot - before`. The dense table stores `slot + 1`.
 #[derive(Clone)]
-pub struct IdGroup {
-    before: u32,
-    pub dense: Option<Box<[u32; ID_GROUP]>>,
-    slots: [u16; ID_GROUP],
+pub struct IdGroup<V> {
+    slots: [u8; ID_GROUP],
+    values: Vec<V>,
+}
+
+impl<V: Clone> Clone for IdLinkStore<V> {
+    fn clone(&self) -> Self {
+        let index = self.index.clone();
+        let group_bytes = index
+            .iter()
+            .flatten()
+            .map(|g| size_of::<IdGroup<V>>() + g.values.capacity() * size_of::<V>())
+            .sum();
+        Self { index, group_bytes }
+    }
 }
 
 /// Preserves the configuration entry point used by embedders.
@@ -306,60 +314,76 @@ pub fn set_sparse_id_pages(_on: bool) {}
 
 const ID_GROUP_SHIFT: u32 = 7;
 const ID_GROUP: usize = 1 << ID_GROUP_SHIFT;
+const ID_MASK: u32 = ID_GROUP as u32 - 1;
+const MISSING: u8 = u8::MAX;
+const _: () = assert!(ID_GROUP <= MISSING as usize);
 
 impl<V> Default for IdLinkStore<V> {
     fn default() -> Self {
-        Self { index: Vec::new(), records: Records::default(), group_bytes: 0 }
+        Self { index: Vec::new(), group_bytes: 0 }
     }
 }
 
 impl<V> IdLinkStore<V> {
     #[inline]
-    fn slot(&self, id: u32) -> Option<u32> {
-        let group = self.index.get((id >> ID_GROUP_SHIFT) as usize)?.as_ref()?;
-        let i = id as usize & (ID_GROUP - 1);
-        match group.slots[i] {
-            0 => group.dense.as_ref()?[i].checked_sub(1),
-            offset => Some(group.before.wrapping_add(u32::from(offset))),
-        }
+    fn group(&self, id: u32) -> Option<&IdGroup<V>> {
+        self.index.get((id >> ID_GROUP_SHIFT) as usize)?.as_deref()
     }
 
     #[inline]
     pub fn try_get(&self, id: u32) -> Option<&V> {
-        Some(&self.records[self.slot(id)? as usize])
+        let group = self.group(id)?;
+        group.values.get(usize::from(group.slots[(id & ID_MASK) as usize]))
     }
-}
 
-impl<V: Default> IdLinkStore<V> {
     #[inline]
-    #[cfg_attr(feature = "site-counts", track_caller)]
-    pub fn get(&mut self, id: u32) -> &V {
-        let slot = self.slot(id).unwrap_or_else(|| self.create(id, V::default()));
-        &self.records[slot as usize]
+    fn value(&self, index: u32) -> &V {
+        &self.index[(index >> ID_GROUP_SHIFT) as usize].as_ref().unwrap().values
+            [(index & ID_MASK) as usize]
     }
 
     #[inline(never)]
     #[cfg_attr(feature = "site-counts", track_caller)]
     fn create(&mut self, id: u32, value: V) -> u32 {
         crate::sitecount::hit("links", std::any::type_name::<V>());
-        let slot = self.records.push(value);
-        let group_index = (id >> ID_GROUP_SHIFT) as usize;
-        grow_index(&mut self.index, group_index);
-        let i = id as usize & (ID_GROUP - 1);
-        let group = self.index[group_index].get_or_insert_with(|| {
-            self.group_bytes += size_of::<IdGroup>();
-            Box::new(IdGroup { before: slot.wrapping_sub(1), dense: None, slots: [0; ID_GROUP] })
+        let at = (id >> ID_GROUP_SHIFT) as usize;
+        grow_index(&mut self.index, at);
+        let group = self.index[at].get_or_insert_with(|| {
+            self.group_bytes += size_of::<IdGroup<V>>();
+            Box::new(IdGroup { slots: [MISSING; ID_GROUP], values: Vec::new() })
         });
-        if let Ok(offset) = u16::try_from(slot.wrapping_sub(group.before)) {
-            group.slots[i] = offset;
-        } else {
-            let dense = group.dense.get_or_insert_with(|| {
-                self.group_bytes += size_of::<[u32; ID_GROUP]>();
-                Box::new([0; ID_GROUP])
-            });
-            dense[i] = slot + 1;
+        let i = (id & ID_MASK) as usize;
+        let n = group.values.len();
+        assert_eq!(group.slots[i], MISSING);
+        if n == group.values.capacity() {
+            let extra = if n < 16 { n.max(4) } else { 16 };
+            group.values.reserve_exact(extra.min(ID_GROUP - n));
+            self.group_bytes += (group.values.capacity() - n) * size_of::<V>();
         }
-        slot
+        group.values.push(value);
+        group.slots[i] = n as u8;
+        (id & !ID_MASK) | n as u32
+    }
+}
+
+impl<V: Default> IdLinkStore<V> {
+    #[inline]
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    fn ensure(&mut self, id: u32) -> u32 {
+        if let Some(group) = self.group(id) {
+            let slot = group.slots[(id & ID_MASK) as usize];
+            if slot != MISSING {
+                return (id & !ID_MASK) | u32::from(slot);
+            }
+        }
+        self.create(id, V::default())
+    }
+
+    #[inline]
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    pub fn get(&mut self, id: u32) -> &V {
+        let index = self.ensure(id);
+        self.value(index)
     }
 }
 
@@ -612,7 +636,6 @@ impl<'db, K: IdKey<'db>, V: Default> SplitIdStore<'db, K, IdLinkStore<V>> {
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub(crate) fn insert_new(&mut self, key: P<'db, K>, value: V) {
         let (store, id) = self.store_mut(K::raw_id(&self.generator, key));
-        debug_assert!(store.slot(id).is_none());
         store.create(id, value);
     }
 
@@ -625,11 +648,12 @@ impl<'db, K: IdKey<'db>, V: Default> SplitIdStore<'db, K, IdLinkStore<V>> {
 }
 
 /// Go `nodeLinkStore` with per-id presence. Reserved ids are compact and indexed. Nodes with
-/// ordinary ids assigned before this checker sees them use a sparse map into the same records.
+/// ordinary ids assigned before this checker sees them use a sparse map and separate pages.
 pub struct NodeValueLinkStore<V> {
     generator: ast::NodeIdGenerator,
     reserved: IdLinkStore<V>,
     ordinary: FxHashMap<u32, u32>,
+    values: Records<V>,
 }
 
 impl<V> Default for NodeValueLinkStore<V> {
@@ -638,6 +662,7 @@ impl<V> Default for NodeValueLinkStore<V> {
             generator: ast::NodeIdGenerator::default(),
             reserved: IdLinkStore::default(),
             ordinary: FxHashMap::default(),
+            values: Records::default(),
         }
     }
 }
@@ -648,7 +673,7 @@ impl<V> NodeValueLinkStore<V> {
         if let (true, key) = split_raw_id(raw) {
             self.reserved.try_get(key)
         } else {
-            Some(&self.reserved.records[*self.ordinary.get(&raw)? as usize])
+            Some(&self.values[*self.ordinary.get(&raw)? as usize])
         }
     }
 
@@ -680,6 +705,7 @@ impl<V> NodeValueLinkStore<V> {
             generator: ast::NodeIdGenerator::default(),
             reserved: self.reserved.clone(),
             ordinary: self.ordinary.clone(),
+            values: self.values.clone(),
         }
     }
 }
@@ -758,7 +784,7 @@ impl<'db, K: IdKey<'db>, V> std::ops::Index<LinkId<V>> for SplitIdStore<'db, K, 
     #[inline]
     fn index(&self, id: LinkId<V>) -> &V {
         let store = if id.ordinary { &self.ordinary_store } else { &self.block_store };
-        &store.records[id.index as usize]
+        store.value(id.index)
     }
 }
 
@@ -768,7 +794,7 @@ impl<'db, K: IdKey<'db>, V: Default> SplitIdStore<'db, K, IdLinkStore<V>> {
     pub(crate) fn ensure(&mut self, key: P<'db, K>) -> LinkId<V> {
         let raw = K::raw_id(&self.generator, key);
         let (store, id) = self.store_mut(raw);
-        let index = store.slot(id).unwrap_or_else(|| store.create(id, V::default()));
+        let index = store.ensure(id);
         LinkId::new(index, raw & ast::BLOCK_ID_TAG == 0)
     }
 }
@@ -777,7 +803,7 @@ impl<V> std::ops::Index<LinkId<V>> for NodeValueLinkStore<V> {
     type Output = V;
     #[inline]
     fn index(&self, id: LinkId<V>) -> &V {
-        &self.reserved.records[id.index as usize]
+        if id.ordinary { &self.values[id.index as usize] } else { self.reserved.value(id.index) }
     }
 }
 
@@ -787,15 +813,14 @@ impl<V: Default> NodeValueLinkStore<V> {
     pub(crate) fn ensure<'db>(&mut self, node: P<'db, Node<'db>>) -> LinkId<V> {
         let raw = self.generator.get_raw_node_id(node);
         if let (true, key) = split_raw_id(raw) {
-            let index =
-                self.reserved.slot(key).unwrap_or_else(|| self.reserved.create(key, V::default()));
+            let index = self.reserved.ensure(key);
             LinkId::new(index, false)
         } else {
             let index = *self.ordinary.entry(raw).or_insert_with(|| {
                 crate::sitecount::hit("links", std::any::type_name::<V>());
-                self.reserved.records.push(V::default())
+                self.values.push(V::default())
             });
-            LinkId::new(index, false)
+            LinkId::new(index, true)
         }
     }
 }
@@ -834,9 +859,7 @@ impl<K, V> StorageBytes for LinkStore<'_, K, V> {
 
 impl<V> StorageBytes for IdLinkStore<V> {
     fn storage_bytes(&self) -> usize {
-        self.group_bytes
-            + self.index.capacity() * size_of::<Option<Box<IdGroup>>>()
-            + self.records.storage_bytes()
+        self.group_bytes + self.index.capacity() * size_of::<Option<Box<IdGroup<V>>>>()
     }
 }
 
@@ -854,7 +877,9 @@ impl<'db, K: IdKey<'db>, S: StorageBytes> StorageBytes for SplitIdStore<'db, K, 
 
 impl<V> StorageBytes for NodeValueLinkStore<V> {
     fn storage_bytes(&self) -> usize {
-        self.reserved.storage_bytes() + self.ordinary.capacity() * size_of::<(u32, u32)>()
+        self.reserved.storage_bytes()
+            + self.values.storage_bytes()
+            + self.ordinary.capacity() * size_of::<(u32, u32)>()
     }
 }
 

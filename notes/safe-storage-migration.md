@@ -1,5 +1,79 @@
 # Safe storage migration
 
+## Scoped contextual property lookups
+
+A contextual union can be visited several times for one literal. Earlier
+queries cloned an Arc to keep the position list alive during recursion.
+The checker now borrows the list and the lookup name from its semantic
+graph. A union where every position contributes needs no list. For a
+large union of intersections, the checker can instead keep one property
+symbol per arm. The symbol must be the only concrete property. A later
+lookup reads its current type from the symbol links. It never saves
+the resolved type across a recursive check. Unresolved links, exact
+optional properties, tuples and generic mapped types keep the full
+lookup. A change of member epoch invalidates the remaining shortcuts, including partway through a query.
+
+I compared the short path with a fresh lookup at each hit in a debug
+build. The original diagnostics and exit status matched for all 22
+projects with one checker and for five with the default count. The
+regression fixture uses 256 intersections, a mapped property, overlapping
+concrete properties, an index signature and an optional property. The
+pinned Go compiler produced its three expected diagnostics.
+
+All 262 regression runs passed with arena poisoning and shared-object
+checks. Five runs of 15,854 compiler variants had only the known
+differences (3, 3, 3, 3 and 5). Integration selections passed 727 with
+four ignored by default, 672 with a shared graph and 657 with plain
+pointers. Strict-provenance Miri passed 77 with seven ignored. The Go
+fourslash suite passed 4,243 with 408 skipped, and the Node API suite
+passed 1,178 with four skipped, two TODOs and three soft mismatches.
+
+The three release builds used full debug symbols on the same Apple M3
+Max. I rotated their order with one warmup each, three single-checker
+runs for instructions and six default-checker runs for RSS and time.
+All 726 invocations agreed on output and exit status. The columns below
+compare version 278 with version 284. In addition to these lookups the
+latter includes the Darwin memory query change described below.
+
+The median project changed by −0.01% in instructions, −0.04% in RSS
+and +0.03% in time. Supabase Studio retired 6.07% fewer instructions
+and finished 3.89% sooner. The earlier trial of this representation
+also reduced its instructions by 4.61% and time by 4.59%. On LobeHub
+the instruction median rose 0.80%. Both builds had runs near 155.45
+and 156.70 billion, in different proportions. Formbricks also varied
+across runs. I would not attribute either difference to this change.
+
+Compared with the original `9cb24ea7c20d` in the same rotation, version
+284 used 2.71% less peak RSS at the median, retired 0.05% more
+instructions and took 3.16% longer. VS Code still used 10.74% more
+peak RSS. MikroORM took 10.48% longer with the default checker count
+and 11.0% longer with one checker.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.40 → 70.40 (−0.00%) | 2083.6 → 2086.4 (+0.13%) | 895.3 → 894.4 (−0.11%) |
+| xstate-main | 5.38 → 5.38 (−0.08%) | 218.7 → 218.5 (−0.10%) | 120.8 → 119.2 (−1.30%) |
+| webpack | 9.21 → 9.20 (−0.04%) | 407.0 → 409.7 (+0.67%) | 143.4 → 144.5 (+0.73%) |
+| mui-docs | 34.21 → 34.18 (−0.09%) | 1179.4 → 1168.0 (−0.96%) | 1059.5 → 1066.2 (+0.64%) |
+| Compiler | 1.46 → 1.46 (+0.04%) | 74.1 → 74.0 (−0.15%) | 59.5 → 60.7 (+2.02%) |
+| Compiler-Unions | 2.43 → 2.43 (+0.04%) | 79.2 → 79.0 (−0.29%) | 90.7 → 92.0 (+1.42%) |
+| cal-diy | 27.25 → 27.24 (−0.05%) | 1459.9 → 1466.8 (+0.47%) | 660.9 → 652.6 (−1.24%) |
+| formbricks-web | 36.94 → 35.94 (−2.72%) | 1657.5 → 1664.0 (+0.39%) | 733.5 → 741.9 (+1.14%) |
+| supabase-studio | 40.12 → 37.68 (−6.07%) | 1370.0 → 1371.5 (+0.11%) | 830.4 → 798.1 (−3.89%) |
+| t3code-server | 30.53 → 30.53 (+0.01%) | 1380.6 → 1380.0 (−0.05%) | 650.3 → 632.5 (−2.73%) |
+| mikro-orm | 37.05 → 37.05 (+0.00%) | 1383.8 → 1392.6 (+0.64%) | 589.6 → 603.5 (+2.35%) |
+| next-packages-next | 15.18 → 15.18 (−0.02%) | 536.1 → 538.8 (+0.50%) | 241.0 → 239.6 (−0.57%) |
+| next-root | 16.83 → 16.80 (−0.14%) | 446.7 → 448.4 (+0.38%) | 405.1 → 407.3 (+0.55%) |
+| storybook | 8.71 → 8.71 (+0.01%) | 390.9 → 386.5 (−1.12%) | 171.5 → 171.6 (+0.07%) |
+| nuxt | 8.71 → 8.71 (+0.08%) | 400.8 → 400.6 (−0.03%) | 197.7 → 196.3 (−0.70%) |
+| playwright | 6.49 → 6.50 (+0.19%) | 373.9 → 376.3 (+0.64%) | 131.2 → 127.5 (−2.82%) |
+| drizzle-orm | 1.50 → 1.50 (+0.26%) | 92.2 → 92.2 (−0.05%) | 45.8 → 46.1 (+0.50%) |
+| typeorm | 6.85 → 6.85 (+0.01%) | 224.5 → 224.4 (−0.04%) | 177.5 → 177.2 (−0.17%) |
+| date-fns | 2.86 → 2.86 (−0.10%) | 134.8 → 134.3 (−0.43%) | 123.1 → 123.1 (−0.02%) |
+| opencode-core | 21.95 → 21.95 (−0.02%) | 1529.4 → 1526.6 (−0.19%) | 823.0 → 855.7 (+3.97%) |
+| lobehub | 155.45 → 156.69 (+0.80%) | 5503.4 → 5497.7 (−0.10%) | 3987.5 → 4018.7 (+0.78%) |
+| sentry | 73.85 → 73.41 (−0.59%) | 1964.3 → 1963.1 (−0.06%) | 1163.8 → 1141.7 (−1.90%) |
+
 ## Darwin memory readings
 
 The driver and the checker's memory limit now share one typed Darwin

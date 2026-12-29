@@ -1637,8 +1637,10 @@ pub struct Checker<'db, 'cx> {
     pub(crate) name_counts_pool: Vec<crate::checker_11::NameCounts<'db, 'cx>>,
     /// `contextual_property_type_of_large_union` (`checker_15.rs`): per (union, name hash), the name, the
     /// `members_reset_epoch` it was computed in and the positions of the constituents that can contribute.
-    pub(crate) contextual_relevant:
-        FxHashMap<(P<'cx, Type<'db, 'cx>>, u32), Vec<(&'db str, u32, std::sync::Arc<[u32]>)>>,
+    pub(crate) contextual_relevant: FxHashMap<
+        (P<'cx, Type<'db, 'cx>>, u32),
+        Vec<(&'cx str, u32, ContextualPositions<'db, 'cx>)>,
+    >,
     /// `discriminant_property_types` (`relater_1.rs`): per (union, name hash), the name (a checker-owned copy),
     /// the `members_reset_epoch` it was computed in and, by constituent, the property type when known for good.
     pub(crate) discriminant_property_types: FxHashMap<

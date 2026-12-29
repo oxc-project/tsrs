@@ -3162,7 +3162,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     /// The cached answer of `get_type_of_symbol`'s per-kind functions, read without creating links or assigning an id,
     /// so that `get_type_of_symbol` returns it without a frame (the functions that compute it are out of line).
     #[inline]
-    fn resolved_type_of_value_symbol(
+    pub(crate) fn resolved_type_of_value_symbol(
         &self,
         symbol: P<'db, Symbol<'db>>,
     ) -> Option<P<'cx, Type<'db, 'cx>>> {

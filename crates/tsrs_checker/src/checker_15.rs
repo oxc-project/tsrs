@@ -5,6 +5,16 @@ use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
 
+/// Retain only an index per contributing arm or a symbol per arm. A
+/// missing symbol uses the ordinary worker. A symbol can remain stable
+/// while its resolved type changes between contextual lookups.
+#[derive(Clone, Copy)]
+pub(crate) enum ContextualPositions<'db, 'cx> {
+    All,
+    Selected(&'cx [u32]),
+    Members(&'cx [Option<P<'db, Symbol<'db>>>]),
+}
+
 // Non-function declarations in checker.go:30510-end (hand-ported by checker-foundation):
 //   type ObjectLiteralDiscriminator (checker.go:31202)
 
@@ -868,7 +878,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> Option<P<'cx, Type<'db, 'cx>>> {
         let name = key.as_str();
         if t.flags().intersects(TypeFlags::Intersection) {
-            let mut types: Vec<P<'cx, Type<'db, 'cx>>> = Vec::new();
+            let mut types = smallvec::SmallVec::new();
             // tsrs: Go's nil slice is an empty `SmallVec`, which leaves up to four on the stack.
             let mut index_info_candidates: smallvec::SmallVec<[P<'cx, Type<'db, 'cx>>; 4]> =
                 smallvec::SmallVec::new();
@@ -931,10 +941,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         self.get_type_from_index_infos_of_contextual_type(t, name, name_type)
     }
 
-    /// tsrs-only: `get_type_of_property_of_contextual_type_ex` of a large union, visiting only the constituents
-    /// that can give a type (None when that is all of them, or the union is small). A contextual union of object
-    /// types is asked about each property of an object literal three or four times; on the 38k-file codebase such
-    /// unions average over 100 constituents, nearly all without the property, and most (union, name) pairs repeat.
+    /// A contextual union is usually queried once for each pass over an
+    /// object literal. Retain positions or member identities in the
+    /// checker's graph so recursive lookups can update the cache.
     /// A constituent is skipped when the callback returns None for it without side effects whenever it is asked:
     /// a plain object type with resolved members, no such member, no index infos, and a name that no `Object` or
     /// `Function` member has. The same proof applies to an intersection if every object in it meets these
@@ -964,38 +973,43 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             .contextual_relevant
             .get(&(t, key.hash()))
             .and_then(|entries| entries.iter().find(|e| e.0 == name))
-            .map(|e| (e.1, std::sync::Arc::clone(&e.2)));
+            .map(|e| (e.1, e.2));
         let relevant = match cached {
             Some((e, relevant)) if e == epoch => relevant,
             _ => {
                 if self.has_unfinished_members() {
                     return None;
                 }
-                let relevant: std::sync::Arc<[u32]> = (0..types.len() as u32)
-                    .filter(|&i| !self.is_skippable_contextual_constituent(types[i as usize], key))
-                    .collect();
+                let relevant = self.contextual_positions(types, key);
                 let entries = self.contextual_relevant.entry((t, key.hash())).or_default();
                 entries.retain(|e| e.0 != name);
-                entries.push((
-                    alloc_str(self.db.config, name),
-                    epoch,
-                    std::sync::Arc::clone(&relevant),
-                ));
+                entries.push((alloc_str(&self.db.data, name), epoch, relevant));
                 relevant
             }
         };
-        if relevant.len() == types.len() {
-            return None;
-        }
+        let (mut positions, members) = match relevant {
+            ContextualPositions::All => return None,
+            ContextualPositions::Selected(selected) => (Some(selected.iter()), None),
+            ContextualPositions::Members(symbols) => (None, Some(symbols)),
+        };
         let mut mapped_types = self.free_type_lists.pop().unwrap_or_default();
-        let mut positions = relevant.iter();
         let mut next = 0;
         while next < types.len() {
             // Resolving an earlier property can reset base types. Visit the entire remaining suffix
             // then, without replaying a lookup that may have instantiated a mapped type.
             if self.members_reset_epoch == epoch {
-                let Some(&i) = positions.next() else { break };
-                next = i as usize;
+                if let Some(positions) = &mut positions {
+                    let Some(&index) = positions.next() else { break };
+                    next = index as usize;
+                } else if let Some(prop) = members.and_then(|symbols| symbols[next])
+                    && let Some(ty) = self.resolved_type_of_value_symbol(prop)
+                {
+                    let result =
+                        if ty.flags().intersects(TypeFlags::Any) { self.unknown_type } else { ty };
+                    mapped_types.push(result);
+                    next += 1;
+                    continue;
+                }
             }
             let s = types[next];
             next += 1;
@@ -1022,6 +1036,94 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         };
         self.free_type_list(mapped_types);
         Some(result)
+    }
+
+    fn contextual_positions(
+        &mut self,
+        types: &[P<'cx, Type<'db, 'cx>>],
+        key: HashedName<'_>,
+    ) -> ContextualPositions<'db, 'cx> {
+        // Building one entry per arm pays off on wide intersections.
+        // Guard once for all arms against Object and Function members.
+        if types.len() >= 64
+            && types[0].flags() == TypeFlags::Intersection
+            && !self.may_be_augment_member(key)
+        {
+            let members: Vec<_> =
+                types.iter().map(|&part| self.sole_contextual_value(part, key)).collect();
+            if members.iter().any(Option::is_some) {
+                return ContextualPositions::Members(alloc_vec(&self.db.data, members));
+            }
+        }
+        let mut positions = (0..types.len() as u32)
+            .filter(|&i| self.is_skippable_contextual_constituent(types[i as usize], key));
+        let Some(first) = positions.next() else { return ContextualPositions::All };
+        let mut selected = Vec::new();
+        let mut start = 0;
+        for omitted in std::iter::once(first).chain(positions) {
+            selected.extend(start..omitted);
+            start = omitted + 1;
+        }
+        selected.extend(start..types.len() as u32);
+        ContextualPositions::Selected(alloc_vec(&self.db.data, selected))
+    }
+
+    /// An intersection with one concrete value ignores every index
+    /// signature. Only inspect already resolved, stable members. This
+    /// must neither instantiate a property nor resolve a constraint.
+    /// A property with a resolved link takes the cache hit in
+    /// `get_type_of_symbol`. A circular mapped property has no such link.
+    fn sole_contextual_value(
+        &self,
+        t: P<'cx, Type<'db, 'cx>>,
+        key: HashedName<'_>,
+    ) -> Option<P<'db, Symbol<'db>>> {
+        if t.flags() != TypeFlags::Intersection {
+            return None;
+        }
+        let mut hit = None;
+        for &part in t.types() {
+            if !part.flags().intersects(TypeFlags::Object) {
+                continue;
+            }
+            self.resolved_property_source_of_reduced(part)?;
+            if is_tuple_type(part) {
+                return None;
+            }
+            if part.data_tag() == TypeDataTag::Mapped {
+                let m = part.as_mapped_type();
+                if m.resolved_apparent_type.get() != Some(part)
+                    || m.declaration.get()?.as_mapped_type_node().name_type.is_some()
+                {
+                    return None;
+                }
+                // Match is_generic_mapped_type_worker without triggering resolution.
+                // An as clause can change the name for a nongeneric constraint.
+                let ct = m.constraint_type.get()?;
+                let f = ct.flags();
+                if f.intersects(TypeFlags::UnionOrIntersection | TypeFlags::Substitution) {
+                    if ct.object_flags_lazy()
+                        & (ObjectFlags::IsGenericTypeComputed | ObjectFlags::IsGenericIndexType)
+                        != ObjectFlags::IsGenericTypeComputed
+                    {
+                        return None;
+                    }
+                } else if f.intersects(TypeFlags::Object | TypeFlags::Instantiable) {
+                    return None;
+                }
+            }
+            if let Some(p) = peek_member_hashed(part, key)? {
+                let flags = p.flags();
+                if !flags.intersects(SymbolFlags::Property | SymbolFlags::Variable)
+                    || hit.is_some()
+                    || self.exact_optional_property_types && flags.intersects(SymbolFlags::Optional)
+                {
+                    return None;
+                }
+                hit = Some(p);
+            }
+        }
+        hit
     }
 
     /// See `contextual_property_type_of_large_union`.
@@ -1184,7 +1286,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     /// tsrs: appends to `types` in place (Go returns the appended slice).
     fn append_contextual_property_type_constituent(
         &self,
-        types: &mut Vec<P<'cx, Type<'db, 'cx>>>,
+        types: &mut smallvec::SmallVec<[P<'cx, Type<'db, 'cx>>; 4]>,
         t: Option<P<'cx, Type<'db, 'cx>>>,
     ) {
         // any doesn't provide any contextual information but could spoil the overall result by nullifying contextual information

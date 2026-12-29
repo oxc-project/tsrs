@@ -839,10 +839,11 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
                     && contains_non_missing_undefined_type(c, t)
                     && !contains_non_missing_undefined_type(c, ptt)
                 {
-                    pt = Some(self.pc.new_pseudo_type_union(&[
-                        pt.unwrap(),
-                        pseudochecker::pseudo_type_undefined(),
-                    ]));
+                    pt =
+                        Some(self.pc.new_pseudo_type_union(&[
+                            pt.unwrap(),
+                            self.pc.pseudo_type_undefined(),
+                        ]));
                 }
                 result = self.pseudo_type_to_node_with_checker_fallback(c, pt.unwrap(), t);
             } else {
@@ -863,10 +864,11 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
                     }
                 }
                 if should_add_undefined {
-                    pt = Some(self.pc.new_pseudo_type_union(&[
-                        pt.unwrap(),
-                        pseudochecker::pseudo_type_undefined(),
-                    ]));
+                    pt =
+                        Some(self.pc.new_pseudo_type_union(&[
+                            pt.unwrap(),
+                            self.pc.pseudo_type_undefined(),
+                        ]));
                     if self.pseudo_type_equivalent_to_type(c, pt, Some(t), false, report_errors) {
                         result = self.pseudo_type_to_node_with_checker_fallback(c, pt.unwrap(), t);
                         reported_inference_fallback = false;

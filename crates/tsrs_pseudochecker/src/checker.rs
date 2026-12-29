@@ -19,7 +19,8 @@ pub struct PseudoChecker {
 }
 
 impl PseudoChecker {
-    pub(crate) fn records(&self) -> &RecordArena {
+    /// Storage for this builder's temporary type records and lists.
+    pub fn records(&self) -> &RecordArena {
         self.records.get_or_init(|| Box::new(RecordArena::new(4096)))
     }
 }

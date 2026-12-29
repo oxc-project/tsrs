@@ -349,7 +349,7 @@ impl PseudoChecker {
     // This is basically `checkExpression` for pseudotypes
     fn type_from_expression<'db>(&self, node: P<'db, Node<'db>>) -> Option<PseudoTypeRef<'db, '_>> {
         match node.kind() {
-            Kind::OmittedExpression => return Some(pseudo_type_undefined()),
+            Kind::OmittedExpression => return Some(self.pseudo_type_undefined()),
             Kind::ParenthesizedExpression => {
                 // assertions transformed on reparse, just unwrap
                 return self.type_from_expression(node.as_parenthesized_expression().expression());
@@ -358,10 +358,10 @@ impl PseudoChecker {
                 // !!! TODO: in strada, this uses symbol information to ensure `node` refers to the global `undefined` symbol instead
                 // we should probably import `resolveName` and use it here to check for the same; but we have to setup some barebones pseudoglobals for that to work!
                 if node.as_identifier().text() == "undefined" {
-                    return Some(pseudo_type_undefined());
+                    return Some(self.pseudo_type_undefined());
                 }
             }
-            Kind::NullKeyword => return Some(pseudo_type_null()),
+            Kind::NullKeyword => return Some(self.pseudo_type_null()),
             Kind::ArrowFunction | Kind::FunctionExpression => {
                 return Some(self.type_from_function_like_expression(node));
             }
@@ -395,42 +395,42 @@ impl PseudoChecker {
                 return Some(self.new_pseudo_type_maybe_const_location(
                     node,
                     self.new_pseudo_type_inferred(node, false),
-                    pseudo_type_string(),
+                    self.pseudo_type_string(),
                 ));
             }
             Kind::NumericLiteral => {
                 return Some(self.new_pseudo_type_maybe_const_location(
                     node,
                     self.new_pseudo_type_numeric_literal(node),
-                    pseudo_type_number(),
+                    self.pseudo_type_number(),
                 ));
             }
             Kind::NoSubstitutionTemplateLiteral | Kind::StringLiteral => {
                 return Some(self.new_pseudo_type_maybe_const_location(
                     node,
                     self.new_pseudo_type_string_literal(node),
-                    pseudo_type_string(),
+                    self.pseudo_type_string(),
                 ));
             }
             Kind::BigIntLiteral => {
                 return Some(self.new_pseudo_type_maybe_const_location(
                     node,
                     self.new_pseudo_type_big_int_literal(node),
-                    pseudo_type_big_int(),
+                    self.pseudo_type_big_int(),
                 ));
             }
             Kind::TrueKeyword => {
                 return Some(self.new_pseudo_type_maybe_const_location(
                     node,
-                    pseudo_type_true(),
-                    pseudo_type_boolean(),
+                    self.pseudo_type_true(),
+                    self.pseudo_type_boolean(),
                 ));
             }
             Kind::FalseKeyword => {
                 return Some(self.new_pseudo_type_maybe_const_location(
                     node,
-                    pseudo_type_false(),
-                    pseudo_type_boolean(),
+                    self.pseudo_type_false(),
+                    self.pseudo_type_boolean(),
                 ));
             }
             _ => {}
@@ -666,14 +666,14 @@ impl PseudoChecker {
             return Some(self.new_pseudo_type_maybe_const_location(
                 node,
                 self.new_pseudo_type_big_int_literal(expr),
-                pseudo_type_big_int(),
+                self.pseudo_type_big_int(),
             ));
         }
         if inner.kind() == Kind::NumericLiteral {
             return Some(self.new_pseudo_type_maybe_const_location(
                 node,
                 self.new_pseudo_type_numeric_literal(expr),
-                pseudo_type_number(),
+                self.pseudo_type_number(),
             ));
         }
         debug::fail_bad_syntax_kind(&inner.kind_string(), &[])
@@ -830,7 +830,7 @@ impl PseudoChecker {
             return expr; // will just error later, more like than not, unless the `undefined` is explicit in the pseudo
         }
         // Explicitly add an `| undefined`
-        self.new_pseudo_type_union(&[expr, pseudo_type_undefined()])
+        self.new_pseudo_type_union(&[expr, self.pseudo_type_undefined()])
     }
 
     // lookup.go:631

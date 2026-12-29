@@ -1,8 +1,6 @@
-use std::sync::LazyLock;
-
 use crate::PseudoChecker;
 use tsrs_ast::Node;
-use tsrs_core::{ArenaPtr, P, PackedSlice, arena::Region};
+use tsrs_core::{ArenaPtr, P, PackedSlice};
 
 pub type PseudoTypeRef<'db, 'a> = ArenaPtr<'a, PseudoType<'db, 'a>>;
 pub type PseudoParameterRef<'db, 'a> = ArenaPtr<'a, PseudoParameter<'db, 'a>>;
@@ -72,36 +70,34 @@ pub enum PseudoTypeData<'db, 'a> {
     Literal(PseudoTypeLiteral<'db>),
 }
 
-// Keyword records contain no source nodes. Their owner is process-wide.
-fn new_static_pseudo_type<'db>(kind: PseudoTypeKind) -> PseudoTypeRef<'db, 'db> {
-    static KEYWORDS: LazyLock<Region> = LazyLock::new(|| Region::new_scratch(4096));
-    KEYWORDS.allocator().alloc_copy(PseudoType { kind, data: PseudoTypeData::Base })
-}
+// Keyword types borrow the same storage as the union or signature that
+// requested them. A completed builder releases every keyword it created.
+impl PseudoChecker {
+    pub fn pseudo_type_undefined<'db>(&self) -> PseudoTypeRef<'db, '_> {
+        self.new_pseudo_type(PseudoTypeKind::Undefined, PseudoTypeData::Base)
+    }
+    pub fn pseudo_type_null<'db>(&self) -> PseudoTypeRef<'db, '_> {
+        self.new_pseudo_type(PseudoTypeKind::Null, PseudoTypeData::Base)
+    }
 
-pub fn pseudo_type_undefined<'db>() -> PseudoTypeRef<'db, 'db> {
-    new_static_pseudo_type(PseudoTypeKind::Undefined)
-}
-pub fn pseudo_type_null<'db>() -> PseudoTypeRef<'db, 'db> {
-    new_static_pseudo_type(PseudoTypeKind::Null)
-}
-
-pub fn pseudo_type_string<'db>() -> PseudoTypeRef<'db, 'db> {
-    new_static_pseudo_type(PseudoTypeKind::String)
-}
-pub fn pseudo_type_number<'db>() -> PseudoTypeRef<'db, 'db> {
-    new_static_pseudo_type(PseudoTypeKind::Number)
-}
-pub fn pseudo_type_big_int<'db>() -> PseudoTypeRef<'db, 'db> {
-    new_static_pseudo_type(PseudoTypeKind::BigInt)
-}
-pub fn pseudo_type_boolean<'db>() -> PseudoTypeRef<'db, 'db> {
-    new_static_pseudo_type(PseudoTypeKind::Boolean)
-}
-pub fn pseudo_type_false<'db>() -> PseudoTypeRef<'db, 'db> {
-    new_static_pseudo_type(PseudoTypeKind::False)
-}
-pub fn pseudo_type_true<'db>() -> PseudoTypeRef<'db, 'db> {
-    new_static_pseudo_type(PseudoTypeKind::True)
+    pub fn pseudo_type_string<'db>(&self) -> PseudoTypeRef<'db, '_> {
+        self.new_pseudo_type(PseudoTypeKind::String, PseudoTypeData::Base)
+    }
+    pub fn pseudo_type_number<'db>(&self) -> PseudoTypeRef<'db, '_> {
+        self.new_pseudo_type(PseudoTypeKind::Number, PseudoTypeData::Base)
+    }
+    pub fn pseudo_type_big_int<'db>(&self) -> PseudoTypeRef<'db, '_> {
+        self.new_pseudo_type(PseudoTypeKind::BigInt, PseudoTypeData::Base)
+    }
+    pub fn pseudo_type_boolean<'db>(&self) -> PseudoTypeRef<'db, '_> {
+        self.new_pseudo_type(PseudoTypeKind::Boolean, PseudoTypeData::Base)
+    }
+    pub fn pseudo_type_false<'db>(&self) -> PseudoTypeRef<'db, '_> {
+        self.new_pseudo_type(PseudoTypeKind::False, PseudoTypeData::Base)
+    }
+    pub fn pseudo_type_true<'db>(&self) -> PseudoTypeRef<'db, '_> {
+        self.new_pseudo_type(PseudoTypeKind::True, PseudoTypeData::Base)
+    }
 }
 
 macro_rules! pseudo_type_cast {

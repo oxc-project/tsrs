@@ -1,6 +1,6 @@
 use tsrs_ast::{Kind, NodeFactory};
 use tsrs_core::{arena::Region, ptr::allocated_here};
-use tsrs_pseudochecker::{PseudoTypeKind, new_pseudo_checker, pseudo_type_undefined};
+use tsrs_pseudochecker::{PseudoTypeKind, new_pseudo_checker};
 
 #[test]
 fn nested_types_and_their_lists_survive_an_unrelated_emit_scope() {
@@ -19,7 +19,7 @@ fn nested_types_and_their_lists_survive_an_unrelated_emit_scope() {
         let scratch = Region::new_scratch(4096);
         let _entered = scratch.enter_scratch();
         let direct = checker.get_type_of_declaration(node).unwrap();
-        let union = checker.new_pseudo_type_union(&[direct, pseudo_type_undefined()]);
+        let union = checker.new_pseudo_type_union(&[direct, checker.pseudo_type_undefined()]);
         assert!(!allocated_here(direct));
         assert!(!allocated_here(union));
         union
@@ -33,7 +33,7 @@ fn nested_types_and_their_lists_survive_an_unrelated_emit_scope() {
 #[test]
 fn unions_keep_the_shorter_lived_input_borrow() {
     let outer = new_pseudo_checker(false);
-    let first = outer.new_pseudo_type_union(&[pseudo_type_undefined()]);
+    let first = outer.new_pseudo_type_union(&[outer.pseudo_type_undefined()]);
     {
         let inner = new_pseudo_checker(true);
         let second = inner.new_pseudo_type_union(&[first]);
@@ -43,4 +43,28 @@ fn unions_keep_the_shorter_lived_input_borrow() {
     }
     let later = outer.new_pseudo_type_union(&[first]);
     assert_eq!(later.as_pseudo_type_union().types()[0], first);
+}
+
+#[test]
+fn keyword_records_belong_to_their_builder() {
+    let outer = new_pseudo_checker(true);
+    let inner = new_pseudo_checker(false);
+    let keywords = [
+        (inner.pseudo_type_undefined(), PseudoTypeKind::Undefined),
+        (inner.pseudo_type_null(), PseudoTypeKind::Null),
+        (inner.pseudo_type_number(), PseudoTypeKind::Number),
+        (inner.pseudo_type_string(), PseudoTypeKind::String),
+        (inner.pseudo_type_big_int(), PseudoTypeKind::BigInt),
+        (inner.pseudo_type_boolean(), PseudoTypeKind::Boolean),
+        (inner.pseudo_type_false(), PseudoTypeKind::False),
+        (inner.pseudo_type_true(), PseudoTypeKind::True),
+    ];
+    for (keyword, kind) in keywords {
+        assert_eq!(keyword.kind, kind);
+        assert!(inner.records().contains(keyword.addr()));
+        assert!(!outer.records().contains(keyword.addr()));
+    }
+    let union = outer.new_pseudo_type_union(&[keywords[0].0, keywords[1].0]);
+    assert!(outer.records().contains(union.addr()));
+    assert_eq!(union.as_pseudo_type_union().types(), [keywords[0].0, keywords[1].0]);
 }

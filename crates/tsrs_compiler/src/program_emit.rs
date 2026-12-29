@@ -8,7 +8,7 @@
 // file's checker (`newEmitHost`) and then prints it; so does tsrs. Each file's result goes into a slot indexed by its
 // position in the emit list, and `combine_emit_results` runs in input order, which is Go's observable order.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -252,6 +252,49 @@ impl Program {
                 .map(|(_, result)| Some(result))
                 .collect(),
         ))
+    }
+
+    /// tsrs-only: whether `noEmitOnError` lets every one of `files` be emitted, decided in one pass over the checkers
+    /// instead of one `handle_no_emit_options` per file. True only if each of those calls would return `None`: no
+    /// configuration, program or global diagnostics, and no syntactic, semantic or declaration diagnostics in any of the
+    /// files. False also when that is not known (no built-in checker pool, a single-threaded program, a cancelled
+    /// `ctx`); the caller then asks file by file.
+    pub fn no_emit_on_error_allows_all(
+        &'static self,
+        ctx: &Context,
+        files: &[P<SourceFile>],
+    ) -> bool {
+        if self.single_threaded()
+            || self.options().list_files_only.is_true()
+            || !self.get_config_file_parsing_diagnostics().is_empty()
+            || !self.get_program_diagnostics().is_empty()
+            || !self.get_global_diagnostics(ctx).is_empty()
+            || files.iter().any(|&f| !self.get_syntactic_diagnostics(ctx, Some(f)).is_empty())
+        {
+            return false;
+        }
+        let declarations = self.options().get_emit_declarations();
+        // Relaxed: a flag that only ever turns off, read once the checkers' threads have been joined.
+        let clean = AtomicBool::new(true);
+        let ran = self.for_each_checker_group(ctx, files, |checker, _, file| {
+            if !clean.load(Ordering::Relaxed) {
+                return;
+            }
+            let semantic = !self.skip_type_checking(file, false)
+                && !self.get_semantic_diagnostics_with_checker(ctx, checker, file).is_empty();
+            if semantic
+                || declarations
+                    && !ctx.is_canceled()
+                    && !self.get_declaration_diagnostics_with_checker(ctx, checker, file).is_empty()
+            {
+                clean.store(false, Ordering::Relaxed);
+            }
+        });
+        // Checking a file can report globals (the sweep after the semantic diagnostics).
+        ran && clean.into_inner()
+            && !ctx.is_canceled()
+            && self.get_global_diagnostics(ctx).is_empty()
+            && !ctx.is_canceled()
     }
 
     /// The emit of `emit`, with each emitted file's result kept apart (in the order of the files), and without the

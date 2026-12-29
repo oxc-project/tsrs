@@ -1,5 +1,23 @@
 # Safe storage migration
 
+## Windows pipe descriptor ownership
+
+The transport exported a tuple constructor and a writable pointer
+field for an owner whose destructor calls
+[LocalFree](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-localfree).
+Safe code could supply a pointer that Windows never allocated.
+The owner now accepts only non-null results at the
+[SID](https://learn.microsoft.com/en-us/windows/win32/api/sddl/nf-sddl-convertsidtostringsidw)
+and [descriptor](https://learn.microsoft.com/en-us/windows/win32/api/sddl/nf-sddl-convertstringsecuritydescriptortosecuritydescriptorw)
+conversion sites. Callers can use `as_ptr()` while the owner is live.
+The integration test owns the results of its independent Win32 queries.
+
+Two external Rust examples could construct the owner and replace its
+pointer before the change. Both now fail the privacy check. The normal
+factory call compiled both times. Windows x86-64 checks and strict Clippy
+covered the integration binary. The 39 transport tests ran on macOS.
+The Windows pipe test still needs a Windows host to run.
+
 ## Benchmark correction
 
 Use the corrected version 284 comparison below for the catalog. The local

@@ -6,7 +6,7 @@ use std::io::{self, Read, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
-use std::ptr;
+use std::ptr::{self, NonNull};
 use std::sync::{Arc, Mutex};
 
 use windows_sys::Win32::Foundation::{
@@ -25,20 +25,29 @@ use windows_sys::Win32::System::Pipes::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-/// A Win32 allocation returned by an SDDL conversion function.
-pub struct LocalAllocation(pub *mut c_void);
+/// Owns one buffer returned by a Win32 security conversion. Only the
+/// successful conversion calls in this module may construct an owner.
+pub struct LocalAllocation(NonNull<c_void>);
+
+impl LocalAllocation {
+    /// Borrow the buffer for a Win32 call. The allocation must stay live
+    /// for the call and retains responsibility for freeing the buffer.
+    pub fn as_ptr(&self) -> *mut c_void {
+        self.0.as_ptr()
+    }
+}
 
 impl Drop for LocalAllocation {
     fn drop(&mut self) {
         // SAFETY: the conversion functions allocate these pointers with LocalAlloc; this is their matching free.
-        unsafe { LocalFree(self.0) };
+        unsafe { LocalFree(self.as_ptr()) };
     }
 }
 
 fn current_user_sid() -> io::Result<String> {
     let mut raw_token = ptr::null_mut();
     // SAFETY: the process pseudo-handle is valid; `raw_token` is a writable out-parameter.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut raw_token) } == 0 {
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut raw_token) } == 0 {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: a successful OpenProcessToken returned a newly owned, non-null handle.
@@ -47,7 +56,7 @@ fn current_user_sid() -> io::Result<String> {
     let mut bytes = 0;
     // SAFETY: a null buffer and zero length ask Windows for the required TokenUser size.
     let first_call = unsafe {
-        GetTokenInformation(token.as_raw_handle(), TokenUser, ptr::null_mut(), 0, &mut bytes)
+        GetTokenInformation(token.as_raw_handle(), TokenUser, ptr::null_mut(), 0, &raw mut bytes)
     };
     if first_call != 0 || bytes < size_of::<TOKEN_USER>() as u32 {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid token user size"));
@@ -67,7 +76,7 @@ fn current_user_sid() -> io::Result<String> {
             TokenUser,
             token_user.as_mut_ptr().cast(),
             bytes,
-            &mut bytes,
+            &raw mut bytes,
         )
     } == 0
     {
@@ -80,12 +89,14 @@ fn current_user_sid() -> io::Result<String> {
     let sid = unsafe { (*token_user.as_ptr().cast::<TOKEN_USER>()).User.Sid };
     let mut sid_wide = ptr::null_mut();
     // SAFETY: `sid` points into the live TokenUser allocation; Windows writes a LocalAlloc result.
-    if unsafe { ConvertSidToStringSidW(sid, &mut sid_wide) } == 0 {
+    if unsafe { ConvertSidToStringSidW(sid, &raw mut sid_wide) } == 0 {
         return Err(io::Error::last_os_error());
     }
+    let sid_wide = NonNull::new(sid_wide)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing current user SID"))?;
     let _sid_allocation = LocalAllocation(sid_wide.cast());
     let mut sid_units = Vec::new();
-    let mut cursor = sid_wide;
+    let mut cursor = sid_wide.as_ptr();
     // SAFETY: ConvertSidToStringSidW returns a NUL-terminated UTF-16 string. The allocation is
     // held by `_sid_allocation` until after the returned string has been constructed.
     unsafe {
@@ -112,14 +123,16 @@ pub fn private_security_descriptor() -> io::Result<LocalAllocation> {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl.as_ptr(),
             SDDL_REVISION_1,
-            &mut descriptor,
+            &raw mut descriptor,
             ptr::null_mut(),
         )
     } == 0
     {
         return Err(io::Error::last_os_error());
     }
-    Ok(LocalAllocation(descriptor))
+    NonNull::new(descriptor)
+        .map(LocalAllocation)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing security descriptor"))
 }
 
 /// A listener owns its first pipe instance from bind until the single accept. This makes the
@@ -144,7 +157,7 @@ impl PipeListener {
         let descriptor = private_security_descriptor()?;
         let attributes = SECURITY_ATTRIBUTES {
             nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: descriptor.0,
+            lpSecurityDescriptor: descriptor.as_ptr(),
             bInheritHandle: 0,
         };
         // SAFETY: the path is NUL-terminated; the descriptor and SECURITY_ATTRIBUTES remain live
@@ -159,7 +172,7 @@ impl PipeListener {
                 64 * 1024,
                 64 * 1024,
                 0,
-                &attributes,
+                &raw const attributes,
             )
         };
         if raw_pipe == INVALID_HANDLE_VALUE {

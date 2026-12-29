@@ -9,30 +9,38 @@ use windows_sys::Win32::Security::Authorization::SDDL_REVISION_1;
 use std::fs::OpenOptions;
 use tsrs_api_transport::transport::pipe_os::*;
 
+use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo, SE_FILE_OBJECT,
 };
 use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
 
+// The independent Win32 queries below return two more LocalFree buffers.
+// Their ownership never crosses into the pipe implementation.
+struct QueryResult(*mut c_void);
+
+impl Drop for QueryResult {
+    fn drop(&mut self) {
+        // SAFETY: each successful query gives this guard its sole output buffer.
+        unsafe { LocalFree(self.0) };
+    }
+}
+
 fn dacl_sddl(descriptor: *mut c_void) -> String {
     let mut raw_sddl = ptr::null_mut();
     // SAFETY: `descriptor` is a live security descriptor and `raw_sddl` is a writable
     // out-parameter. The returned string is freed with LocalFree below.
-    assert_ne!(
-        unsafe {
-            ConvertSecurityDescriptorToStringSecurityDescriptorW(
-                descriptor,
-                SDDL_REVISION_1,
-                DACL_SECURITY_INFORMATION,
-                &mut raw_sddl,
-                ptr::null_mut(),
-            )
-        },
-        0,
-        "{}",
-        io::Error::last_os_error()
-    );
-    let _allocation = LocalAllocation(raw_sddl.cast());
+    let converted = unsafe {
+        ConvertSecurityDescriptorToStringSecurityDescriptorW(
+            descriptor,
+            SDDL_REVISION_1,
+            DACL_SECURITY_INFORMATION,
+            &raw mut raw_sddl,
+            ptr::null_mut(),
+        )
+    };
+    assert_ne!(converted, 0, "{}", io::Error::last_os_error());
+    let _allocation = QueryResult(raw_sddl.cast());
     let mut units = Vec::new();
     let mut cursor = raw_sddl;
     // SAFETY: the conversion returned a NUL-terminated UTF-16 string held by `_allocation`.
@@ -71,15 +79,15 @@ fn private_pipe_accepts_current_user_with_one_protected_ace() {
                 ptr::null_mut(),
                 ptr::null_mut(),
                 ptr::null_mut(),
-                &mut descriptor,
+                &raw mut descriptor,
             )
         };
         assert_eq!(status, 0, "{}", io::Error::from_raw_os_error(status as i32));
-        let _allocation = LocalAllocation(descriptor);
+        let _allocation = QueryResult(descriptor);
         dacl_sddl(descriptor)
     };
     let expected_descriptor = private_security_descriptor().expect("current-user DACL");
-    let expected = dacl_sddl(expected_descriptor.0);
+    let expected = dacl_sddl(expected_descriptor.as_ptr());
     // Windows can expand generic-all access to file-all access on a named-pipe handle.
     let normalize_access = |sddl: &str| sddl.replace(";;FA;;;", ";;GA;;;");
     assert_eq!(

@@ -287,7 +287,7 @@ impl Program {
                     && !ctx.is_canceled()
                     && !self.get_declaration_diagnostics_with_checker(ctx, checker, file).is_empty()
             {
-                clean.store(false, Ordering::Relaxed);
+                clean.store(false, Ordering::Relaxed); // Relaxed: as for the load.
             }
         });
         // Checking a file can report globals (the sweep after the semantic diagnostics).

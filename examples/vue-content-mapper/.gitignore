@@ -1,0 +1,6 @@
+dist/
+dist-stock/
+prepared/
+baseline/
+samples/
+.case-*/

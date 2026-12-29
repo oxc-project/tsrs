@@ -1,0 +1,36 @@
+{
+  "name": "tsrs-vue-content-mapper-example",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "vite",
+    "check": "node run.mjs --check",
+    "build": "node run.mjs",
+    "test": "node smoke.mjs",
+    "build:stock": "node run.mjs --stock",
+    "preview": "vite preview",
+    "inspect": "node inspect.mjs",
+    "format": "oxfmt --write src",
+    "format:script": "node lsp.mjs"
+  },
+  "dependencies": {
+    "vue": "3.5.48"
+  },
+  "devDependencies": {
+    "@jridgewell/sourcemap-codec": "1.6.0",
+    "@vitejs/plugin-vue": "6.1.2",
+    "@vue/compiler-dom": "3.5.48",
+    "@vue/content-mapper": "4.0.0-alpha.20",
+    "local-vue-bridge": "file:./bridge",
+    "oxc-minify": "0.157.0",
+    "oxc-parser": "0.157.0",
+    "oxfmt": "0.85.0",
+    "tsrs": "7.1.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.6",
+    "vscode-jsonrpc": "8.2.1"
+  }
+}

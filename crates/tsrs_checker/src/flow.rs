@@ -2878,26 +2878,35 @@ impl Checker {
                 false
             }
             Kind::ElementAccessExpression => {
+                if !Self::is_element_assignment_target(node) {
+                    return false;
+                }
                 let access = parent.as_element_access_expression();
-                if access.expression != root {
-                    return false;
-                }
-                let grandparent = parent.parent().unwrap();
-                if grandparent.kind() != Kind::BinaryExpression {
-                    return false;
-                }
-                let binary = grandparent.as_binary_expression();
-                if binary.operator_token.kind() != Kind::EqualsToken
-                    || binary.left != parent
-                    || ast::is_assignment_target(grandparent)
-                {
-                    return false;
-                }
                 let index_type = self.get_type_of_expression(access.argument_expression);
                 self.is_type_assignable_to_kind(index_type, TypeFlags::NumberLike)
             }
             _ => false,
         }
+    }
+
+    /// Whether `node` is 'x' in an 'x[n] = value' operation: the only case in which
+    /// `is_evolving_array_operation_target` reads types (it relates the type of 'n') and not just the tree.
+    pub(crate) fn is_element_assignment_target(node: P<Node>) -> bool {
+        let root = Self::get_reference_root(node);
+        let parent = root.parent().unwrap();
+        if parent.kind() != Kind::ElementAccessExpression
+            || parent.as_element_access_expression().expression != root
+        {
+            return false;
+        }
+        let grandparent = parent.parent().unwrap();
+        if grandparent.kind() != Kind::BinaryExpression {
+            return false;
+        }
+        let binary = grandparent.as_binary_expression();
+        binary.operator_token.kind() == Kind::EqualsToken
+            && binary.left == parent
+            && !ast::is_assignment_target(grandparent)
     }
 
     // When adding evolving array element types we do not perform subtype reduction. Instead,

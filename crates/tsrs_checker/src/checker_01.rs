@@ -336,6 +336,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> (Vec<P<'db, Symbol<'db>>>, Vec<&'db [P<'db, Node<'db>>]>) {
         let pending = match scope {
             crate::library::GlobalScope::Reuse(saved) => {
+                self.published_library_symbols = Some(saved.published);
                 self.merged_symbols = saved.merged;
                 self.symbol_count += saved.created;
                 return (Vec::new(), Vec::new());

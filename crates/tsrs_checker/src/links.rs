@@ -561,6 +561,15 @@ impl<'db, K: IdKey<'db>, S> SplitIdStore<'db, K, S> {
 }
 
 impl<'db, K: IdKey<'db>, V> SplitIdStore<'db, K, InlineIdStore<V>> {
+    /// Slots in allocated groups, including defaults for the unused IDs.
+    pub(crate) fn slots(&self) -> impl Iterator<Item = &V> {
+        [&self.block_store, &self.ordinary_store]
+            .into_iter()
+            .flat_map(|store| store.blocks.iter().flatten())
+            .flat_map(|block| block.iter().flatten())
+            .flat_map(|group| group.iter())
+    }
+
     #[must_use]
     pub fn fork(&self) -> Self
     where

@@ -150,10 +150,12 @@ identity changes. Use `Rc` for the worker's emit context and `Weak` for callback
 - **Shared, frozen after binding**: AST nodes and node lists, `SourceFile`, binder symbols and symbol tables,
   flow nodes, parse/bind diagnostics, `TsConfigSourceFile`. Their mutable fields are written by the parser/binder
   (or config parser) that builds them and are read-only once the file is bound. Checkers only read them.
-- **Checker-owned**: types, signatures, links, transient/merged/late-bound symbols and the tables a checker
-  creates, synthetic nodes and diagnostics a checker creates. Only that checker touches them. Go keeps all
-  checker state about shared objects in link stores keyed by the object; so do we. Go clones a symbol before
-  mutating it unless it is transient (e.g. `mergeSymbol`); so do we.
+- **Checker-owned** types, signatures, links, synthetic nodes, diagnostics and temporary symbols normally
+  stay in one checker. Like Go, keep checker state about shared objects in link stores keyed by the object.
+  Only mutate a transient symbol in place when the checker owns it.
+- **Published library bindings** can outlive the project checker that merged them. Every checker, including
+  the publisher, must copy a shared transient symbol and its tables before a later merge writes to it.
+  Redirect the original declarations to the copy in that checker's own merge map.
 - **Lazily initialized shared data** mirrors Go's synchronization: node/symbol ids are atomics, `SourceFile`
   line maps, position maps and identifier sets are `OnceLock`s, binding runs under a `std::sync::Once`
   (Go `bindOnce`), a file with lazy JSDoc keeps its JSDoc cache in an `RwLock`ed map (`lazy_jsdoc_cache`; Go

@@ -191,3 +191,85 @@ fn library_globals_follow_contributing_files() {
         session.close();
     });
 }
+
+// Model a late member colliding with an already merged library symbol.
+// Check the publisher and the next reader independently. All declarations
+// of the merged interface must follow the checker-local copy in one hop.
+#[test]
+fn a_late_merge_leaves_the_shared_library_unchanged() {
+    use tsrs_ast::{SymbolFlags, SymbolTable};
+    tsrs_compiler::with_session(|db| {
+        let files = [
+            (
+                "/src/tsconfig.json",
+                r#"{"compilerOptions":{"target":"esnext","types":[],"skipLibCheck":true}}"#,
+            ),
+            ("/src/index.ts", "export {};"),
+        ];
+        let (session, _) = setup(db, &files);
+        let uri = lsproto::DocumentUri("file:///src/index.ts".to_string());
+        session.did_open_file(
+            db,
+            &ctx(),
+            uri.clone(),
+            1,
+            "export {};".to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        let mut previous = None;
+        for version in 1..=2 {
+            if version > 1 {
+                session.did_change_file(
+                    db,
+                    &ctx(),
+                    uri.clone(),
+                    version,
+                    vec![lsproto::TextDocumentContentChangePartialOrWholeDocument {
+                        whole_document: Some(lsproto::TextDocumentContentChangeWholeDocument {
+                            text: "export const item = 1;".into(),
+                        }),
+                        ..Default::default()
+                    }],
+                );
+            }
+            let service = session.get_language_service(db, &ctx(), &uri).unwrap();
+            let program = service.get_program();
+            let file = program.get_source_file("/src/index.ts").unwrap();
+            program.with_type_checker(&ctx(), Some(file), |c| {
+                let array = c.get_global_symbol_exported("Array", SymbolFlags::Type, None).unwrap();
+                let key = "__lateMember";
+                assert!(array.members().unwrap().lookup(key).is_none());
+                let original = array
+                    .declarations()
+                    .iter()
+                    .filter_map(|node| node.symbol())
+                    .find(|&symbol| c.get_merged_symbol(symbol) == array && symbol != array)
+                    .unwrap();
+                let extension = c.new_symbol(SymbolFlags::Interface, "Array");
+                let member = c.new_symbol(SymbolFlags::Property, key);
+                extension.set_members(
+                    c.db.config,
+                    Some(SymbolTable::from_entries(c.db.config, [(key, member)].into_iter())),
+                );
+                let combined = c.merge_symbol(array, extension, false);
+                assert_eq!(combined.members().unwrap().lookup(key), Some(member));
+                assert_eq!(c.get_merged_symbol(original), combined);
+                if tsrs_vfs::bundled::EMBEDDED && !tsrs_core::sharedgraph::COMPILED_IN {
+                    assert_ne!(combined, array);
+                    assert!(array.members().unwrap().lookup(key).is_none());
+                    assert_eq!(c.get_merged_symbol(array), combined);
+                    // Another collision through the old handle must keep
+                    // the first addition and reuse the private symbol.
+                    let next = c.new_symbol(SymbolFlags::Interface, "Array");
+                    assert_eq!(c.merge_symbol(array, next, false), combined);
+                    assert_eq!(c.get_merged_symbol(next), combined);
+                    assert_eq!(combined.members().unwrap().lookup(key), Some(member));
+                    if let Some(first) = previous.replace(array.key()) {
+                        assert_eq!(first, array.key());
+                    }
+                }
+            });
+        }
+        session.close();
+    });
+}

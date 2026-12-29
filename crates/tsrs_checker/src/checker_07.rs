@@ -2481,7 +2481,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         };
         for (id, source_symbol) in source.entries() {
             let target_symbol = target.lookup(id);
-            let merged = if let Some(target_symbol) = target_symbol {
+            let mut merged = if let Some(target_symbol) = target_symbol {
                 self.merge_symbol(target_symbol, source_symbol, unidirectional)
             } else {
                 self.get_merged_symbol(source_symbol)
@@ -2503,6 +2503,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 // should be the merged module symbol. But the symbol for `B` has only one declaration, so its parent should
                 // be the module augmentation symbol, which contains its only declaration.
                 if merged.flags().intersects(SymbolFlags::Transient) {
+                    merged = self.writable_merge_target(merged);
                     merged.set_parent(merged_parent);
                 }
             }
@@ -2510,12 +2511,36 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
     }
 
-    /**
-     * Note: if target is transient, then it is mutable, and mergeSymbol with both mutate and return it.
-     * If target is not transient, mergeSymbol will produce a transient clone, mutate that and return it.
-     */
-    // checker.go:14381
-    pub(crate) fn merge_symbol(
+    fn writable_merge_target(&mut self, target: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
+        if self.published_library_symbols.as_ref().is_some_and(|symbols| symbols.contains(&target))
+        {
+            return self.copy_library_symbol(target);
+        }
+        target
+    }
+
+    #[cold]
+    fn copy_library_symbol(&mut self, target: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
+        if let Some(copy) = self.merged_symbols.try_get_if_id_assigned(target).and_then(Cell::get)
+            && !self.published_library_symbols.as_ref().unwrap().contains(&copy)
+        {
+            return copy;
+        }
+        let copy = self.clone_symbol(target);
+        // get_merged_symbol follows one link. Redirect the original
+        // declarations too, including ones merged by a different checker.
+        for slot in self.merged_symbols.slots() {
+            if slot.get() == Some(target) {
+                slot.set(Some(copy));
+            }
+        }
+        copy
+    }
+
+    /// Merge into a checker-owned transient symbol. The publishing checker
+    /// and later readers copy a shared library target before the first write.
+    // checker.go:14465
+    pub fn merge_symbol(
         &mut self,
         target: P<'db, Symbol<'db>>,
         source: P<'db, Symbol<'db>>,
@@ -2530,7 +2555,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 // See `declarationFileNoCrashOnExtraExportModifier` for an example
                 return target;
             }
-            if !target.flags().intersects(SymbolFlags::Transient) {
+            if target.flags().intersects(SymbolFlags::Transient) {
+                target = self.writable_merge_target(target);
+            } else {
                 let resolved_target = self.resolve_symbol(target);
                 if resolved_target == self.unknown_symbol {
                     return source;

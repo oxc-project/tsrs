@@ -1,5 +1,70 @@
 # Safe storage migration
 
+## Isolating writes after library publication
+
+The pinned Go checker merges into a transient symbol in place and
+clones other targets. Its merge map resolves each declaration with
+one lookup. Sharing standard library bindings across checker lifetimes
+adds an exception in Rust. After publication a transient target can
+also belong to another checker. Both the publisher and its readers now
+copy that target and its tables on the first late write, and redirect
+the original declarations in their own merge maps. They reuse the
+same private copy for subsequent writes through an old handle.
+
+I exercised this boundary by merging a member into the library's
+merged Array interface from each of two project versions. The test
+failed on the previous code because the merge returned the published
+symbol. The check now passes, including a second collision. This
+constructs a collision through the checker API. It does not depend on
+a particular library version having a duplicate computed member.
+
+The reference Go server and the dev build agreed on 802 hover and
+diagnostic replies. The default integration selection passed 727
+cases with four ignored. Shared graph and plain pointer builds passed
+671 and 656 cases in the storage and compiler suites. The compiler ran
+15,854 variants in three modes with the known three, three and five
+differences. All 260 regression runs passed with poisoning. Fourslash
+passed 4,243 groups with 408 skipped. The Node API passed 1,178 with
+four skipped, two TODOs and three known soft differences. The Miri
+workflow passed 77 checks with seven ignored.
+
+The eight-version edit sequence that adds and removes global members
+also matched the Go server. I repeated the [two-file workload](#language-server-program-construction)
+with and without the publication check, starting from `dc7327982`.
+Each comparison used full release debug information, no stripping, a
+warmup per build and alternating pairs on the M3 Max. All replies
+matched. The server can start different numbers of background checkers.
+At 1,600 edits the initial 12 pairs had median changes of +1.62% in
+instructions, +1.88% in peak RSS and −1.89% in elapsed time. Another
+32 pairs had changes of −0.64%, −1.02% and +0.75%. Across both sets,
+instructions were lower in 24 pairs, RSS in 23 and time in 22.
+
+| Edits | Pairs | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 400 | 18 | 1.369 / 1.298 | 51.81 / 49.57 | 136.8 / 137.8 |
+| 800 | 14 | 2.477 / 2.440 | 53.89 / 52.83 | 250.6 / 248.4 |
+| 1,600 | 44 | 4.637 / 4.626 | 56.97 / 56.83 | 469.7 / 470.1 |
+
+A separate CLI comparison used the same pair, rotated with two other
+experiments. There was one warmup in each mode, two single-checker
+instruction counts and four default-checker measurements of peak RSS
+and time. All 320 results matched. The CLI does not enable the cache.
+Median instructions rose 0.03%, peak RSS fell 0.05% and time fell 0.35%.
+The largest time increase was 2.48% on vscode.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.39 → 70.41 (+0.03%) | 2084.0 → 2087.5 (+0.17%) | 887.9 → 909.9 (+2.48%) |
+| xstate-main | 5.39 → 5.38 (−0.13%) | 218.6 → 218.0 (−0.25%) | 119.6 → 121.1 (+1.25%) |
+| webpack | 9.20 → 9.20 (+0.03%) | 407.4 → 407.6 (+0.05%) | 146.1 → 146.5 (+0.22%) |
+| Compiler | 1.47 → 1.47 (−0.11%) | 74.0 → 73.9 (−0.08%) | 62.3 → 62.0 (−0.53%) |
+| Compiler-Unions | 2.43 → 2.43 (+0.03%) | 78.9 → 78.6 (−0.33%) | 92.1 → 90.7 (−1.55%) |
+| supabase-studio | 40.18 → 40.16 (−0.03%) | 1363.8 → 1366.9 (+0.23%) | 823.4 → 824.1 (+0.08%) |
+| mikro-orm | 37.23 → 37.05 (−0.47%) | 1402.3 → 1389.6 (−0.91%) | 607.3 → 601.8 (−0.90%) |
+| drizzle-orm | 1.49 → 1.49 (+0.24%) | 92.1 → 92.1 (−0.02%) | 44.9 → 44.8 (−0.16%) |
+| date-fns | 2.85 → 2.85 (+0.30%) | 134.5 → 134.0 (−0.31%) | 118.2 → 116.7 (−1.26%) |
+| sentry | 73.81 → 73.87 (+0.09%) | 1961.9 → 1967.8 (+0.30%) | 1151.1 → 1130.9 (−1.75%) |
+
 ## Owning compressed allocations
 
 `reserve::alloc_chunk` now returns a `Chunk` that owns the committed

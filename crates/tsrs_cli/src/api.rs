@@ -79,6 +79,11 @@ pub fn new_api_session<'db>(
     db: tsrs_compiler::ProgramDb<'db>,
     flags: &ApiFlags,
 ) -> Result<(Arc<Session<'db>>, Arc<CallbackFs>), String> {
+    let (options, callback_fs) = api_session_options(flags)?;
+    Ok((Session::new_server(db, options), callback_fs))
+}
+
+fn api_session_options(flags: &ApiFlags) -> Result<(SessionOptions, Arc<CallbackFs>), String> {
     let base: Arc<dyn FS> = Arc::new(bundled::wrap_fs(osvfs::fs()));
     let config = CallbackConfig::parse(&flags.callbacks)?;
     let callback_fs = Arc::new(CallbackFs::new(base, &config, Some(flags.case_sensitive)));
@@ -87,8 +92,7 @@ pub fn new_api_session<'db>(
         SessionOptions::new(flags.cwd.clone(), bundled::default_lib_path(), fs, !flags.is_async);
     options.run_external_code = flags.run_external_code;
     options.content_mapper_spawner = Some(Arc::new(tsrs_contentmapper::ProcessSpawner));
-    let session = Session::new_server(db, options);
-    Ok((session, callback_fs))
+    Ok((options, callback_fs))
 }
 
 /// `tsrs --api` (Go `runAPI` + `StdioServer.Run`). stdout carries only protocol bytes.
@@ -110,14 +114,11 @@ pub fn run_api(ctx: &Context, args: &[String]) -> i32 {
     let shutdown = options.shutdown.clone();
     let _cancel = ctx.after_func(move || shutdown.cancel());
     let pipe = (!flags.pipe_path.is_empty()).then(|| std::path::PathBuf::from(&flags.pipe_path));
-    let result = tsrs_compiler::with_session(|db| {
-        transport::serve(pipe.as_deref(), options, |caller| {
-            let (session, callback_fs) =
-                new_api_session(db, &flags).expect("callbacks validated above");
-            callback_fs.set_connection(Arc::clone(&caller));
-            session.set_connection(Arc::new(ClientConnAdapter(caller)));
-            Arc::new(SessionHandler::new(session))
-        })
+    let result = transport::serve(pipe.as_deref(), options, |caller| {
+        let (session, callback_fs) =
+            api_session_options(&flags).expect("callbacks validated above");
+        callback_fs.set_connection(Arc::clone(&caller));
+        Arc::new(SessionHandler::standalone(session, Arc::new(ClientConnAdapter(caller))))
     });
     match result {
         Ok(()) => 0,

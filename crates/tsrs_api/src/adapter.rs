@@ -8,7 +8,7 @@ use std::sync::Arc;
 use tsrs_api_transport as transport;
 
 use crate::handler::{ApiError, ApiResult, ClientConn, Handler as _};
-use crate::session::Session;
+use crate::session::{Server, Session, SessionOptions};
 
 type Reply = Result<transport::Response, transport::ApiError>;
 struct Invocation {
@@ -23,9 +23,21 @@ struct Invocation {
 /// dropped (contract: `crates/tsrs_api_transport/README.md`).
 pub struct SessionHandler(tsrs_core::scoped::Endpoint<Invocation, Reply>);
 impl SessionHandler {
+    /// Own a wire session on the connection. The transport already runs
+    /// requests on its own handler threads and provides the cancellation
+    /// and reentrancy context for each one.
+    pub fn standalone(
+        options: SessionOptions,
+        connection: Arc<dyn ClientConn>,
+    ) -> impl transport::Handler {
+        let server = Server::new(options);
+        server.with_session(|session| session.set_connection(connection));
+        Adapter::Owned(server)
+    }
+
     pub fn new(session: Arc<Session<'_>>) -> Self {
         let workers = session.snapshot_host.db.workers.clone();
-        Self::scoped(&workers, ScopedHandler(session))
+        Self::scoped(&workers, Adapter::Borrowed(session))
     }
     pub fn scoped<'db>(
         workers: &tsrs_core::scoped::Workers<'db>,
@@ -70,9 +82,21 @@ impl transport::Handler for SessionHandler {
     }
 }
 
-struct ScopedHandler<'db>(Arc<Session<'db>>);
+enum Adapter<'db> {
+    Borrowed(Arc<Session<'db>>),
+    Owned(Server),
+}
 
-impl transport::Handler for ScopedHandler<'_> {
+impl Adapter<'_> {
+    fn with_session<R>(&self, f: impl for<'db> FnOnce(&Session<'db>) -> R) -> R {
+        match self {
+            Self::Borrowed(session) => f(session),
+            Self::Owned(server) => server.with_session(f),
+        }
+    }
+}
+
+impl transport::Handler for Adapter<'_> {
     fn handle_request(
         &self,
         cx: &transport::RequestContext,
@@ -84,7 +108,7 @@ impl transport::Handler for ScopedHandler<'_> {
         let (ctx, cancel) = tsrs_core::context::Context::background().with_cancel();
         let registration = cx.cancel.after_cancel(move || cancel.call());
         let result = crate::session::with_request_context(&ctx, || {
-            self.0.handle_nested_request(method, params, cx.depth)
+            self.with_session(|session| session.handle_nested_request(method, params, cx.depth))
         });
         registration.stop();
         // Go: errors are CodeInternalError with err.Error().
@@ -101,13 +125,17 @@ impl transport::Handler for ScopedHandler<'_> {
     }
 
     fn handle_notification(&self, _cx: &transport::RequestContext, method: &str, params: &[u8]) {
-        let _ = self.0.handle_notification(method, params);
+        let _ = self.with_session(|session| session.handle_notification(method, params));
     }
 }
 
-impl Drop for ScopedHandler<'_> {
+impl Drop for Adapter<'_> {
+    #[expect(
+        clippy::redundant_closure_for_method_calls,
+        reason = "Session::close fixes the graph lifetime, while with_session requires a closure valid for any graph"
+    )]
     fn drop(&mut self) {
-        self.0.close();
+        self.with_session(|session| session.close());
     }
 }
 

@@ -34,7 +34,21 @@ struct Graph {
     session: Arc<Session<'this>>,
 }
 
-fn create(parent: &Session<'_>, options: SessionOptions) -> Arc<Graph> {
+/// A standalone connection only returns wire data. It can borrow its root
+/// session directly on each transport thread, just as it borrows a snapshot.
+pub struct Server(Arc<Graph>);
+
+impl Server {
+    pub(crate) fn new(options: SessionOptions) -> Self {
+        Self(create(None, options))
+    }
+
+    pub(crate) fn with_session<R>(&self, f: impl for<'db> FnOnce(&Session<'db>) -> R) -> R {
+        self.0.with_session(|session| f(session))
+    }
+}
+
+fn create(parent: Option<&Session<'_>>, options: SessionOptions) -> Arc<Graph> {
     Arc::new_cyclic(|weak: &Weak<Graph>| {
         let weak = std::sync::Weak::clone(weak);
         GraphBuilder {
@@ -50,8 +64,9 @@ fn create(parent: &Session<'_>, options: SessionOptions) -> Arc<Graph> {
                 local.bind(&program.workers);
                 local
             },
-            session_builder: |options, program| {
-                Session::standalone(program, options.clone(), None, Some(parent))
+            session_builder: |options, program| match parent {
+                Some(parent) => Session::standalone(program, options.clone(), None, Some(parent)),
+                None => Session::new_server(program, options.clone()),
             },
         }
         .build()
@@ -162,7 +177,7 @@ impl Graphs {
         p: Params<'_>,
     ) -> ApiResult<Option<Checkout<'_>>> {
         if matches!(method, "createSnapshot" | "createSourceFile" | "createSourceFileFromFile") {
-            let graph = create(parent, self.options.clone());
+            let graph = create(Some(parent), self.options.clone());
             let mut state = self.entries.lock().unwrap();
             let entries = state.as_mut().ok_or_else(|| ApiError::client("session is closed"))?;
             entries.push(Entry { graph: Arc::clone(&graph), requests: 1 });

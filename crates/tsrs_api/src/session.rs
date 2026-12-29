@@ -118,6 +118,7 @@ pub struct LanguageServerState {
 }
 
 mod graphs;
+pub(crate) use graphs::Server;
 
 pub struct Session<'db> {
     graphs: Option<Arc<graphs::Graphs>>,

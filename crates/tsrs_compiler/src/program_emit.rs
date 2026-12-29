@@ -254,16 +254,16 @@ impl Program {
         ))
     }
 
-    /// tsrs-only: whether `noEmitOnError` lets every one of `files` be emitted, decided in one pass over the checkers
-    /// instead of one `handle_no_emit_options` per file. True only if each of those calls would return `None`: no
-    /// configuration, program or global diagnostics, and no syntactic, semantic or declaration diagnostics in any of the
-    /// files. False also when that is not known (no built-in checker pool, a single-threaded program, a cancelled
-    /// `ctx`); the caller then asks file by file.
+    /// tsrs-only: whether `noEmitOnError` lets every one of `files` be emitted, decided in passes over the checkers
+    /// instead of one `handle_no_emit_options` per file. The passes keep the order of `GetDiagnosticsOfAnyProgram`:
+    /// configuration, program, syntactic and global diagnostics, the semantic diagnostics, the global ones again, and
+    /// the declaration diagnostics. False also when the answer is not known (no built-in checker pool, a
+    /// single-threaded program, a cancelled `ctx`); the caller then asks file by file.
     ///
-    /// One case is not what asking file by file from the start gives: a file whose check reports the program's first
-    /// global diagnostic. Every file has been checked by then, so the calls that follow hold back all files, also those
-    /// that would have been emitted before that check. In Go the emitted set depends on scheduling there, and nothing
-    /// is one of its outcomes.
+    /// A file can be the first to need a missing global type, and Go's per-file tasks then emit whichever files asked
+    /// before it was reported. The answers here are two of Go's outcomes: if a semantic check reports it, no file is
+    /// emitted (the calls that follow find it up front); if only a declaration transform does, every file is, since Go
+    /// does not look at the globals again after that.
     pub fn no_emit_on_error_allows_all(
         &'static self,
         ctx: &Context,
@@ -278,28 +278,27 @@ impl Program {
         {
             return false;
         }
-        let declarations = self.options().get_emit_declarations();
-        // Relaxed: a flag that only ever turns off, read once the checkers' threads have been joined.
-        let clean = AtomicBool::new(true);
-        let ran = self.for_each_checker_group(ctx, files, |checker, _, file| {
-            if !clean.load(Ordering::Relaxed) {
-                return;
-            }
-            let semantic = !self.skip_type_checking(file, false)
-                && !self.get_semantic_diagnostics_with_checker(ctx, checker, file).is_empty();
-            if semantic
-                || declarations
-                    && !ctx.is_canceled()
-                    && !self.get_declaration_diagnostics_with_checker(ctx, checker, file).is_empty()
-            {
-                clean.store(false, Ordering::Relaxed); // Relaxed: as for the load.
-            }
-        });
-        // Checking a file can report globals (the sweep after the semantic diagnostics).
-        ran && clean.into_inner()
+        // Whether `has_errors` is false for every file, asked on the file's checker.
+        let all_clean = |has_errors: &(
+                              dyn Fn(&mut crate::checkerpool::Checker, P<SourceFile>) -> bool + Sync
+                          )| {
+            // Relaxed: a flag that only ever turns off, read once the checkers' threads have been joined.
+            let clean = AtomicBool::new(true);
+            let ran = self.for_each_checker_group(ctx, files, |checker, _, file| {
+                if clean.load(Ordering::Relaxed) && has_errors(checker, file) {
+                    clean.store(false, Ordering::Relaxed); // Relaxed: as for the load.
+                }
+            });
+            ran && clean.into_inner() && !ctx.is_canceled()
+        };
+        all_clean(&|checker, file| {
+            !self.get_semantic_diagnostics_with_checker(ctx, checker, file).is_empty()
+        }) && self.get_global_diagnostics(ctx).is_empty()
             && !ctx.is_canceled()
-            && self.get_global_diagnostics(ctx).is_empty()
-            && !ctx.is_canceled()
+            && (!self.options().get_emit_declarations()
+                || all_clean(&|checker, file| {
+                    !self.get_declaration_diagnostics_with_checker(ctx, checker, file).is_empty()
+                }))
     }
 
     /// The emit of `emit`, with each emitted file's result kept apart (in the order of the files), and without the

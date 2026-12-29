@@ -91,7 +91,8 @@ export import Renamed = Kind.A;"#,
 import * as ns from "./mid";
 declare const k: "Other";
 const local = { y: 3 };
-export const values = [obj.x, obj.y, local.y, Kind.A, Kind["B-C"], Kind[k], ns.Renamed, A.B.Remote.Outside];"#,
+export const values = [obj.x, obj.y, local.y, Kind.A, Kind["B-C"], Kind[k], ns.Renamed, A.B.Remote.Outside];
+export const keys = [Kind[`B-C`], values[0], values[0x1], values[`length`]];"#,
     )
     .unwrap();
 
@@ -102,6 +103,7 @@ export const values = [obj.x, obj.y, local.y, Kind.A, Kind["B-C"], Kind[k], ns.R
 import * as ns from "./mid";
 const local = { y: 3 };
 export const values = [obj.x, obj.y, local.y, 42 /* Kind.A */, 17 /* Kind["B-C"] */, Kind[k], 42 /* ns.Renamed */, 4 /* A.B.Remote.Outside */];
+export const keys = [17 /* Kind[`B-C`] */, values[0], values[0x1], values[`length`]];
 "#
     );
     let _ = std::fs::remove_dir_all(dir);

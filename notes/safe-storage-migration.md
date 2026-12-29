@@ -1,5 +1,77 @@
 # Safe storage migration
 
+## Allocating checker directories near the first used ID
+
+Node and symbol IDs increase across programs. Previously the groups of
+128 values saved space within a checker, but the directory still
+allocated every pointer between zero and the latest ID. A long session
+was paying for all its earlier checkers with each new one.
+In a 2,400-edit profile the 51 sampled allocations over 80 KiB all came
+from value-symbol, type-node or signature link directories.
+
+The directory now begins at a multiple of 16 groups near the first ID.
+It can extend at either end. A lookup below the start wraps to an
+out-of-bounds index and returns no value. The store keeps global group
+numbers in existing links and preserves the origin in a fork.
+Small inline values use the same scheme for their 1,024-ID blocks.
+This retains the dense groups measured in
+[the earlier comparison](perf-round2-followups.md) and avoids a second
+page lookup. IDs very far apart in one checker can still span a large
+directory.
+
+In the optimized dev build, mimalloc reported 156.0 GiB of cumulative
+allocation over 25,000 edits before and 10.6 GiB after. The large
+allocation bin went from 143.0 GiB to 113.8 MiB. Process peak RSS in
+those runs was 118.9 and 108.7 MiB. Those totals measure allocator
+traffic separately from peak residency.
+
+The late-ID integration case now checks the covered range. Another
+case grows one store left and its fork right near the top of the 31-bit
+ID space, then rechecks the old values. Six integration suites passed
+737 cases with four ignored. The core, FourSlash, conformance and
+poisoning runs had the same results as the editor change below.
+
+### Effect in release builds
+
+The measurements below isolate the directory change in the same
+four-build comparison described under editor requests. The small
+editor case again had high variance. The ranges of peak RSS overlapped.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 3.242 → 2.187 (−32.54%) | 91.66 → 60.25 (−34.27%) | 217.4 → 203.3 (−6.49%) |
+| 400, large | 2.802 → 2.793 (−0.29%) | 76.95 → 77.13 (+0.22%) | 216.3 → 214.5 (−0.82%) |
+| 2,000, large | 13.521 → 13.140 (−2.82%) | 86.16 → 81.51 (−5.40%) | 998.8 → 992.6 (−0.62%) |
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 73.29 → 72.91 (−0.52%) | 2083.6 → 2084.9 (+0.06%) | 900.9 → 906.2 (+0.59%) |
+| xstate-main | 5.51 → 5.52 (+0.29%) | 218.3 → 219.1 (+0.40%) | 121.9 → 121.5 (−0.33%) |
+| webpack | 9.50 → 9.52 (+0.23%) | 405.8 → 408.8 (+0.74%) | 148.2 → 150.8 (+1.71%) |
+| Compiler | 1.52 → 1.52 (+0.12%) | 74.0 → 74.0 (−0.01%) | 63.4 → 61.4 (−3.17%) |
+| Compiler-Unions | 2.54 → 2.54 (+0.14%) | 79.0 → 78.7 (−0.45%) | 93.4 → 93.5 (+0.17%) |
+| supabase-studio | 38.69 → 38.71 (+0.07%) | 1369.2 → 1365.1 (−0.30%) | 797.4 → 781.1 (−2.05%) |
+| mikro-orm | 38.39 → 38.46 (+0.17%) | 1407.6 → 1400.9 (−0.48%) | 617.2 → 615.6 (−0.26%) |
+| drizzle-orm | 5.51 → 5.52 (+0.12%) | 456.7 → 457.7 (+0.23%) | 157.3 → 158.4 (+0.69%) |
+| date-fns | 4.25 → 4.25 (+0.03%) | 168.4 → 169.0 (+0.34%) | 132.6 → 130.5 (−1.56%) |
+| sentry | 75.57 → 75.64 (+0.10%) | 1966.9 → 1967.9 (+0.05%) | 1180.2 → 1154.2 (−2.21%) |
+
+At the median this cost 0.12% more instructions and 0.06% more peak
+RSS on the command-line screen. Time fell 0.29%. Against
+`9cb24ea7c20d` the medians were +2.67%, −1.06% and +4.97%.
+
+The directory change also reduced peak RSS on all five configured
+project API runs. Against the original compiler, the 60-edit case
+still took 2.27% longer (151.6 to 155.1 ms).
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.611 → 1.609 (−0.14%) | 17.97 → 17.73 (−1.30%) | 149.3 → 145.6 (−2.48%) |
+| 80 × 600 | 1.604 → 1.607 (+0.19%) | 20.48 → 20.00 (−2.36%) | 117.5 → 115.9 (−1.36%) |
+| 60 × 1,200 | 2.294 → 2.300 (+0.26%) | 24.27 → 23.70 (−2.32%) | 155.9 → 155.1 (−0.56%) |
+| 120 × 250 with library | 2.748 → 2.749 (+0.02%) | 85.22 → 84.45 (−0.90%) | 201.0 → 197.5 (−1.73%) |
+| 2,500 × 100 | 11.395 → 11.128 (−2.34%) | 20.23 → 17.89 (−11.58%) | 1075.7 → 1064.8 (−1.01%) |
+
 ## Releasing syntax between editor requests
 
 The standalone language server keeps its connection, input queue and

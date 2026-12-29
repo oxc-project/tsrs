@@ -390,6 +390,10 @@ fn ids_past_the_old_cap_stay_dense() {
             (symbol, node, i + 1)
         })
         .collect();
+    assert!(
+        symbols.block_store.indexed_groups().len() < 32,
+        "allocated the prefix below the first block"
+    );
     for &(symbol, node, n) in &held {
         let id = ast::get_symbol_id(symbol).0;
         let key = u32::try_from(id - ast::BLOCK_ID_OFFSET).unwrap();
@@ -400,7 +404,7 @@ fn ids_past_the_old_cap_stay_dense() {
         assert_eq!(symbols.try_get_if_id_assigned(symbol).map(Cell::get), Some(n));
         assert_eq!(symbols.block_store.try_get(key).map(Cell::get), Some(n));
         assert!(
-            symbols.block_store.index.len() as u32 > key >> 7,
+            symbols.block_store.indexed_groups().contains(&((key >> 7) as usize)),
             "symbol key {key} was not indexed"
         );
         let cell = nodes.get(node);
@@ -490,4 +494,33 @@ fn zero_sized_links_can_cross_a_page_boundary() {
         assert_eq!(store.try_get(i), Some(&()));
     }
     assert!(store.try_get(2050).is_none());
+}
+
+#[test]
+fn a_late_group_can_extend_both_ends_after_a_fork() {
+    const START: u32 = 0x7fff_0000;
+    let mut store = IdLinkStore::<Cell<u32>>::default();
+    store.get(START).set(51);
+    store.get(START + 127).set(64);
+    assert!(store.indexed_groups().len() <= 16);
+    assert!(store.try_get(0).is_none());
+    assert!(store.try_get(START - 1).is_none());
+    let mut fork = store.clone();
+    for k in 1..=220 {
+        let delta = k * 129;
+        store.get(START - delta).set(k);
+        fork.get(START + delta).set(k);
+    }
+    for k in 1..=220 {
+        let delta = k * 129;
+        assert_eq!(store.try_get(START - delta).map(Cell::get), Some(k));
+        assert_eq!(fork.try_get(START + delta).map(Cell::get), Some(k));
+        assert!(store.try_get(START + delta).is_none());
+        assert!(fork.try_get(START - delta).is_none());
+    }
+    for index in [&store, &fork] {
+        assert_eq!(index.try_get(START).map(Cell::get), Some(51));
+        assert_eq!(index.try_get(START + 127).map(Cell::get), Some(64));
+        assert!(index.indexed_groups().len() < 512);
+    }
 }

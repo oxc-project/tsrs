@@ -284,7 +284,9 @@ impl SymbolReferenceLinkStore {
 /// The low seven bits index a table of up to 128 initialized values. Late
 /// insertions allocate in the same group however many other IDs intervened.
 pub struct IdLinkStore<V> {
+    /// The first slot represents `first_group`, not necessarily group zero.
     pub index: Vec<Option<Box<IdGroup<V>>>>,
+    first_group: usize,
     group_bytes: usize,
 }
 
@@ -302,7 +304,7 @@ impl<V: Clone> Clone for IdLinkStore<V> {
             .flatten()
             .map(|g| size_of::<IdGroup<V>>() + g.values.capacity() * size_of::<V>())
             .sum();
-        Self { index, group_bytes }
+        Self { index, group_bytes, first_group: self.first_group }
     }
 }
 
@@ -320,14 +322,19 @@ const _: () = assert!(ID_GROUP <= MISSING as usize);
 
 impl<V> Default for IdLinkStore<V> {
     fn default() -> Self {
-        Self { index: Vec::new(), group_bytes: 0 }
+        Self { index: Vec::new(), group_bytes: 0, first_group: 0 }
     }
 }
 
 impl<V> IdLinkStore<V> {
+    /// Range covered by the dense directory, in groups of 128 IDs.
+    pub fn indexed_groups(&self) -> std::ops::Range<usize> {
+        self.first_group..self.first_group + self.index.len()
+    }
     #[inline]
     fn group(&self, id: u32) -> Option<&IdGroup<V>> {
-        self.index.get((id >> ID_GROUP_SHIFT) as usize)?.as_deref()
+        let at = (id >> ID_GROUP_SHIFT) as usize;
+        self.index.get(at.wrapping_sub(self.first_group))?.as_deref()
     }
 
     #[inline]
@@ -338,8 +345,10 @@ impl<V> IdLinkStore<V> {
 
     #[inline]
     fn value(&self, index: u32) -> &V {
-        &self.index[(index >> ID_GROUP_SHIFT) as usize].as_ref().unwrap().values
-            [(index & ID_MASK) as usize]
+        &self.index[((index >> ID_GROUP_SHIFT) as usize).wrapping_sub(self.first_group)]
+            .as_ref()
+            .unwrap()
+            .values[(index & ID_MASK) as usize]
     }
 
     #[inline(never)]
@@ -347,7 +356,7 @@ impl<V> IdLinkStore<V> {
     fn create(&mut self, id: u32, value: V) -> u32 {
         crate::sitecount::hit("links", std::any::type_name::<V>());
         let at = (id >> ID_GROUP_SHIFT) as usize;
-        grow_index(&mut self.index, at);
+        let at = grow_index(&mut self.index, &mut self.first_group, at);
         let group = self.index[at].get_or_insert_with(|| {
             self.group_bytes += size_of::<IdGroup<V>>();
             Box::new(IdGroup { slots: [MISSING; ID_GROUP], values: Vec::new() })
@@ -396,9 +405,22 @@ impl<V: Default> IdLinkStore<V> {
     }
 }
 
-/// Makes `index[at]` exist. Grows by a quarter, not double: ids keep arriving in every checker's blocks for the
-/// whole run, so an id store's index ends near the top of the id space in every checker.
-fn grow_index<T>(index: &mut Vec<Option<T>>, at: usize) {
+/// IDs grow across all the programs of a server. A fresh checker needs
+/// the span it touches, even if the first ID is already in the millions.
+/// Keep global IDs in links. Moving the directory never moves the groups
+/// or changes the meaning of a previously issued link.
+fn grow_index<T>(index: &mut Vec<Option<T>>, first: &mut usize, key: usize) -> usize {
+    if index.is_empty() {
+        *first = key & !15;
+    } else if key < *first {
+        // Older files may be checked later. Leave room on the left for
+        // more of them so descending insertions also grow geometrically.
+        let extra = (*first - key).max(index.len() / 4).min(*first);
+        index.resize_with(index.len() + extra, || None);
+        index.rotate_right(extra);
+        *first -= extra;
+    }
+    let at = key - *first;
     if at >= index.len() {
         let need = at + 1;
         if need > index.capacity() {
@@ -406,6 +428,7 @@ fn grow_index<T>(index: &mut Vec<Option<T>>, at: usize) {
         }
         index.resize_with(need, || None);
     }
+    at
 }
 
 /// Small records that treat a missing id as unset. Each 1024-id block stores up to 32 groups,
@@ -413,6 +436,7 @@ fn grow_index<T>(index: &mut Vec<Option<T>>, at: usize) {
 #[derive(Clone)]
 pub struct InlineIdStore<V> {
     blocks: Vec<Option<Box<InlineBlock<V>>>>,
+    first_block: usize,
     block_bytes: usize,
 }
 
@@ -426,14 +450,15 @@ type InlineBlock<V> = [Option<Box<InlineGroup<V>>>; INLINE_BLOCK_GROUPS];
 
 impl<V> Default for InlineIdStore<V> {
     fn default() -> Self {
-        Self { blocks: Vec::new(), block_bytes: 0 }
+        Self { blocks: Vec::new(), first_block: 0, block_bytes: 0 }
     }
 }
 
 impl<V> InlineIdStore<V> {
     #[inline]
     pub fn try_get(&self, id: u32) -> Option<&V> {
-        let block = self.blocks.get((id >> INLINE_BLOCK_SHIFT) as usize)?.as_ref()?;
+        let n = (id >> INLINE_BLOCK_SHIFT) as usize;
+        let block = self.blocks.get(n.wrapping_sub(self.first_block))?.as_ref()?;
         let group =
             block[(id >> INLINE_GROUP_SHIFT) as usize & (INLINE_BLOCK_GROUPS - 1)].as_ref()?;
         Some(&group[id as usize & (INLINE_GROUP - 1)])
@@ -446,7 +471,12 @@ impl<V: Default> InlineIdStore<V> {
     pub fn get(&mut self, id: u32) -> &V {
         let b = (id >> INLINE_BLOCK_SHIFT) as usize;
         let g = (id >> INLINE_GROUP_SHIFT) as usize & (INLINE_BLOCK_GROUPS - 1);
-        if self.blocks.get(b).and_then(Option::as_ref).is_none_or(|block| block[g].is_none()) {
+        if self
+            .blocks
+            .get(b.wrapping_sub(self.first_block))
+            .and_then(Option::as_ref)
+            .is_none_or(|block| block[g].is_none())
+        {
             return self.create(id);
         }
         self.try_get(id).unwrap()
@@ -457,7 +487,7 @@ impl<V: Default> InlineIdStore<V> {
     fn create(&mut self, id: u32) -> &V {
         crate::sitecount::hit("links", std::any::type_name::<V>());
         let b = (id >> INLINE_BLOCK_SHIFT) as usize;
-        grow_index(&mut self.blocks, b);
+        let b = grow_index(&mut self.blocks, &mut self.first_block, b);
         let block = self.blocks[b].get_or_insert_with(|| {
             self.block_bytes += size_of::<InlineBlock<V>>();
             Box::new(std::array::from_fn(|_| None))
